@@ -187,11 +187,13 @@ dispatch with `expected_tree` and none of `units`, `units_file`, `all_units_exce
   and no claim, and trusts nothing it was sent beyond the commit and the tree;
 - its jobs' limits add up to 60 minutes along its critical path (G16): the guard 1, `plan` 4, hygiene 30, shards and
   closure 20, `summary` 5 (`scripts/ci/ci-gate-start.test.mjs` holds the sum, and that every job has a limit of its
-  own). These limits bound what runs along that chain; they do not bound the whole run. Time waiting for a runner is
-  outside every limit, and the 20 is per job of a matrix: a matrix planned with more jobs than its `max-parallel`
-  (`closure-macos` allows 2 at once, `ci/shards.json` up to 4 closure jobs) runs them in waves of 20 each. No test
-  holds the planned jobs to `max-parallel` yet, so until one does G16 on a gate start rests on the dispatcher's
-  estimate.
+  own). No `ci.yml` job carries a limit above 60 either way. These limits bound what runs along that chain; they do not
+  bound the whole run. Time waiting for a runner is outside every limit, and the 20 is per job of a matrix, so a matrix
+  must end inside one wave: `ci-plan.mjs` refuses a gate start at `plan` when a matrix is planned with more jobs than its
+  own `max-parallel` in `ci.yml` (`closure-macos` allows 2 at once, so a macOS gate start with more than 2 closure jobs
+  is refused, not run in waves of 20; `ci/shards.json` still allows up to 4). Each matrix is held to its own
+  `max-parallel` only. A gate start's plan prints one line that restates the limits (`G16 estimate (job limits; queue
+  time not counted)`); it adds up job limits and is no measure of the whole run.
 
 With one of the three selectors a dispatch is the older fixture admission, unchanged. With neither a selector nor a tree
 it is refused. The workflow cannot tell a gate start from a hand-run `gh workflow run` with the same three inputs: they

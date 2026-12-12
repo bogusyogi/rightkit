@@ -182,7 +182,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.windows_shard_count != '0' }}
     name: windows ${{ matrix.id }}
     runs-on: windows-2025
-    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 20 || 150 }}
+    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 20 || 60 }}
     strategy:
       fail-fast: false
       max-parallel: 12
@@ -262,7 +262,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.macos_shard_count != '0' }}
     name: macos ${{ matrix.id }}
     runs-on: xcode-27
-    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 20 || 150 }}
+    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 20 || 60 }}
     strategy:
       fail-fast: false
       max-parallel: 5
@@ -342,7 +342,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.windows_closure_count != '0' }}
     name: windows ${{ matrix.id }}
     runs-on: windows-2025
-    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 20 || 90 }}
+    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 20 || 60 }}
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -414,7 +414,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.macos_closure_count != '0' }}
     name: macos ${{ matrix.id }}
     runs-on: xcode-27
-    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 20 || 90 }}
+    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 20 || 60 }}
     strategy:
       fail-fast: false
       max-parallel: 2
