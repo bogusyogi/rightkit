@@ -100,7 +100,7 @@ function committedVersion(registry, unit, sha, git) {
 
 /**
  * The directories a unit's admission scans (GATE-CONTRACT GC-A03: a unit is gated on what it reads, not on the whole commit): an npm
- * package is packages/<name>, a crate crates/<unit>. The gate widens each to the unit's dependency closure (app-closure.mjs: path
+ * package is packages/<name>, a crate crates/<unit>. The gate widens each to the unit's dependency closure (path
  * dependencies, the unit's own workspace and lock, its pnpm root); the repository-wide file-only scans (secret scan, licences, workflow
  * lint, ...) run regardless. Every other Cargo workspace and pnpm root (sample apps, other crates) is whole-repo CI's (ci.yml), not this
  * unit's admission.

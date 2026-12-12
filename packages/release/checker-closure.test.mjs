@@ -8,7 +8,6 @@ import { CHECKER_CLOSURE_FILES, CHECKER_IDENTITY, explainKeyChange, fileScanCach
 import { codeClosure } from "./code-closure.mjs";
 import { crateFeatureContextDigest } from "./cargo-selection.mjs";
 import { createNodeCheckCacheDigest } from "./node-check-cache.mjs";
-import { appRuleGateIdentity, formatMissTag, sidecarGateIdentity } from "./gate/legacy-main.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -19,66 +18,6 @@ test("F2: CHECKER_CLOSURE_FILES equals the exact recursive import closure of det
   assert.deepEqual([...CHECKER_CLOSURE_FILES], actual);
   assert.equal(CHECKER_CLOSURE_FILES.includes("./package.json"), false);
   assert.match(CHECKER_IDENTITY, /^checker#[0-9a-f]{16}$/);
-});
-
-test("Negative control #3 (F2): package.json version bump leaves checker, sidecar, app-rule and node-check keys stable; checker edit changes identity", async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-checker-closure-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-
-  const entries = [
-    path.join(HERE, "deterministic-scans.mjs"),
-    path.join(HERE, "stage-sidecar.mjs"),
-    path.join(HERE, "seam-broker.mjs"),
-    path.join(HERE, "managed-cargo.mjs"),
-    path.join(HERE, "app-check.mjs"),
-    path.join(HERE, "cargo-profile-contract.mjs"),
-  ];
-  for (const { name, text } of codeClosure(entries, HERE)) {
-    const out = path.join(dir, name);
-    fs.mkdirSync(path.dirname(out), { recursive: true });
-    fs.writeFileSync(out, text);
-  }
-  for (const rel of ["consumer-contracts.json", "ownership-mandatory-set.json", "templates/cargo-profiles.toml", "package.json", "CHANGELOG.md"]) {
-    const src = path.join(HERE, rel);
-    if (!fs.existsSync(src)) continue;
-    const out = path.join(dir, rel);
-    fs.mkdirSync(path.dirname(out), { recursive: true });
-    fs.writeFileSync(out, fs.readFileSync(src));
-  }
-  fs.writeFileSync(path.join(dir, "sample.test.mjs"), "export const x = 1;\n");
-  fs.writeFileSync(path.join(dir, "NOTES.md"), "# Notes\n");
-
-  const snap = fs.mkdtempSync(path.join(os.tmpdir(), "rk-checker-snap-"));
-  t.after(() => fs.rmSync(snap, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(snap, "entry.mjs"), "export const ok = true;\n");
-
-  const loadId = async (nonce) => (await import(`${pathToFileURL(path.join(dir, "deterministic-scans.mjs")).href}?v=${nonce}`)).CHECKER_IDENTITY;
-  const idBefore = await loadId("1");
-  const sidecarBefore = sidecarGateIdentity(dir);
-  const appRuleBefore = appRuleGateIdentity(dir);
-  const nodeKeyBefore = createNodeCheckCacheDigest({ snapshot: snap, tree: "t".repeat(40), files: ["entry.mjs"], gateIdentity: "g", gatePackage: dir, nodePath: process.execPath })(
-    { id: "node-check:entry.mjs", class: "A", tool: "node", root: "content", args: ["--check", "entry.mjs"], env: {} },
-    { cwd: snap, command: process.execPath, childEnv: { PATH: process.env.PATH ?? "" } },
-  );
-
-  const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
-  pkg.version = "9.9.9";
-  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(pkg, null, 2));
-  fs.writeFileSync(path.join(dir, "CHANGELOG.md"), "## 9.9.9\n- note\n");
-  fs.writeFileSync(path.join(dir, "NOTES.md"), "# Updated notes\n");
-  fs.writeFileSync(path.join(dir, "sample.test.mjs"), "export const x = 2;\n");
-
-  assert.equal(await loadId("2"), idBefore);
-  assert.equal(sidecarGateIdentity(dir), sidecarBefore);
-  assert.equal(appRuleGateIdentity(dir), appRuleBefore);
-  const nodeKeyAfter = createNodeCheckCacheDigest({ snapshot: snap, tree: "t".repeat(40), files: ["entry.mjs"], gateIdentity: "g", gatePackage: dir, nodePath: process.execPath })(
-    { id: "node-check:entry.mjs", class: "A", tool: "node", root: "content", args: ["--check", "entry.mjs"], env: {} },
-    { cwd: snap, command: process.execPath, childEnv: { PATH: process.env.PATH ?? "" } },
-  );
-  assert.equal(nodeKeyAfter, nodeKeyBefore);
-
-  fs.appendFileSync(path.join(dir, "lock-graph.mjs"), "\n// logic change\n");
-  assert.notEqual(await loadId("3"), idBefore);
 });
 
 test("Internal Class A row keys stay invariant when gate .mjs files move to a new path or change unrelated modules", async (t) => {
@@ -134,35 +73,6 @@ test("Internal Class A row keys stay invariant when gate .mjs files move to a ne
   assert.equal(runB.ok, true);
   assert.deepEqual(runB.cacheHits, ["license"]);
   assert.deepEqual(runB.classACacheDecision.dispatchedRows, []);
-});
-
-test("F2: miss reason is recorded under admission & formatted cleanly for every non-cached row", async (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rk-miss-diff-"));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(root, "package.json"), '{"name":"miss-fixture","license":"MIT"}');
-  const cacheDir = path.join(root, "cache");
-  let digestVal = JSON.stringify({ files: [["package.json", "a".repeat(40)]] }) + ":" + "0".repeat(64);
-  const cache = { ...fileScanCache(cacheDir), digest: () => digestVal };
-  const plan = {
-    roots: { contentRoot: root, liveRoot: root },
-    scans: [{ id: "license", class: "A", command: "internal:license", internal: "license", files: ["package.json"] }],
-  };
-
-  const first = await runScans(plan, { classes: ["A"], cache, classACacheForecast: (rows) => rows.map((r) => ({ id: r.id, expected: "run" })) });
-  assert.equal(first.ok, true);
-  assert.equal(first.scans[0].cacheMiss.kind, "new");
-  assert.equal(formatMissTag(first.scans[0]), "[miss: new]");
-
-  digestVal = JSON.stringify({ files: [["package.json", "b".repeat(40)]] }) + ":" + "0".repeat(64);
-  const second = await runScans(plan, { classes: ["A"], cache, classACacheForecast: (rows) => rows.map((r) => ({ id: r.id, expected: "run" })) });
-  assert.equal(second.ok, true);
-  assert.equal(second.scans[0].cacheMiss.kind, "changed");
-  assert.deepEqual(second.scans[0].cacheMiss.why.inputs, ["files/package.json"]);
-  assert.equal(formatMissTag(second.scans[0]), "[miss: inputs(files/package.json)]");
-
-  const cmdDiff = explainKeyChange({ command: "cargo check -p a", inputs: "{}" }, { command: "cargo check -p a --locked", inputs: "{}" });
-  assert.ok(cmdDiff.changedParts.includes("command"));
-  assert.equal(formatMissTag({ cacheMiss: { kind: "changed", why: cmdDiff } }), "[miss: command]");
 });
 
 test("F1: crateFeatureContextDigest isolates unrelated siblings and path deps", (t) => {

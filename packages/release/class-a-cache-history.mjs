@@ -10,7 +10,7 @@ const digest = /^[0-9a-f]{64}$/;
 // The gate code that builds row keys. A row's history names the scheme that recorded it: a key that drifted with
 // unchanged inputs under the same scheme is a divergence (the gate cannot explain its own key), while one recorded by
 // another gate build is a key-scheme change, which reads as a miss for that row (AA19), not a refusal.
-const KEY_SCHEME_FILES = ["./deterministic-scans.mjs", "./step1c.mjs", "./class-a-cache-history.mjs", "./bin/rightkit-gate.mjs", "./gate/legacy-main.mjs"];
+const KEY_SCHEME_FILES = ["./deterministic-scans.mjs", "./step1c.mjs", "./class-a-cache-history.mjs", "./bin/rightkit-gate.mjs"];
 export const KEY_SCHEME = (() => {
   const h = createHash("sha256");
   for (const file of KEY_SCHEME_FILES) {

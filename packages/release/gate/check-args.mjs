@@ -13,3 +13,21 @@ export function checkAnsweredWithoutGate(args) {
   const option = (name) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; };
   return args.includes("--list") || ruleTierProblem(args, option) !== null;
 }
+
+/**
+ * `rightkit-gate check ...` and `right-release check ...`, with `args` what follows `check`. `check --list` prints the app rule
+ * list and a bad `--rule-tier` is a usage error; neither asks a gate. Everything else is `--to check` at the door, with `--repo`
+ * the app directory unless the caller named one. Returns the exit code.
+ */
+export async function runCheck(args, { cwd = process.cwd(), repo = null } = {}) {
+  if (checkAnsweredWithoutGate(args)) {
+    const option = (name) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; };
+    const problem = ruleTierProblem(args, option);
+    if (problem) { console.error(problem); return 2; }
+    const { main } = await import("../app-check.mjs");
+    return main(args, { label: "check", cwd });
+  }
+  const { runGoDoor } = await import("./go-door.mjs");
+  const named = args.some((a) => a === "--repo" || a.startsWith("--repo="));
+  return runGoDoor(["--to", "check", ...args, ...(repo && !named ? ["--repo", repo] : [])], { cwd });
+}

@@ -100,7 +100,6 @@ export const APP_CALLERS = Object.freeze({
     "scripts/ci/workflow-yaml.mjs": "a comment",
     "scripts/linux-cloud-setup.sh": "a usage comment",
     "scripts/preflight.mjs": "comments",
-    "scripts/sim/door-lifecycle.mjs": "a simulation importing main",
     "scripts/sim/door-policy.mjs": "hook policy simulation",
   }),
 });

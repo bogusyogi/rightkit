@@ -1,5 +1,4 @@
 import { validateSidecarManifest } from "./stage-sidecar.mjs";
-import { RIGHTKIT_IDENTITY_FILE, isRightKitIdentity } from "./broker-exception.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -21,6 +20,13 @@ import { guardVerdict } from "./guard-verdict.mjs";
 import { sourceSwitchFindings } from "./release-switch-scan.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+// RightKit's own repository is the one whose packages/release/package.json is named @rightkit/release; a few rules skip it
+// (moved here from broker-exception.mjs, which went with the old gate: bogusyogi/orthic#36 RK-02).
+const RIGHTKIT_IDENTITY_FILE = "packages/release/package.json";
+const RIGHTKIT_IDENTITY_NAME = "@rightkit/release";
+const isRightKitIdentity = (packageJsonText) => {
+  try { return JSON.parse(String(packageJsonText))?.name === RIGHTKIT_IDENTITY_NAME; } catch { return false; }
+};
 export const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), "utf8"); } catch { return null; } };
 export const readJson = (root, rel) => { const text = readText(root, rel); try { return text === null ? null : JSON.parse(text); } catch { return null; } };
 

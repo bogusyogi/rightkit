@@ -10,6 +10,7 @@ import { repositoryName } from "../consumer-input-contracts.mjs";
 import * as crateWorkspaces from "../crate-workspaces.mjs";
 import * as appCheck from "../app-check.mjs";
 import { runInstallHookCommand } from "./install-hook-command.mjs";
+import { planScans } from "../deterministic-scans.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const quiet = { out: () => {}, err: () => {} };
@@ -333,14 +334,24 @@ test("externalInputs follows a path that leaves the crate and stops on a compute
   assert.match(two.unresolved, /include macro with a computed path/);
 });
 
-test("the planner and the publish scan runner read the moved helpers from crate-workspaces.mjs, and legacy-main still exports the same functions", async () => {
-  const legacy = await import("./legacy-main.mjs");
-  for (const name of ["discoverNpmUnits", "discoverPnpmRoots", "discoverRustWorkspaces", "discoverRustUnits", "vendorOwners", "externalInputs", "pathspecBatches", "manifestChangeIsLockReflected", "parseWorkspaceGlobs", "globToRegExp"]) {
-    assert.equal(legacy[name], crateWorkspaces[name], name);
-  }
-  assert.equal(legacy.cargoProfileRuleLines, appCheck.cargoProfileRuleLines);
+test("the planner and the publish scan runner read the discovery helpers from crate-workspaces.mjs; nothing loads the old controller", async () => {
   assert.doesNotMatch(fs.readFileSync(new URL("./scan-steps.mjs", import.meta.url), "utf8"), /^import .*legacy-main/m, "scan-steps does not load the old controller");
   assert.match(fs.readFileSync(path.join(ROOT, "scripts", "ci", "run-deterministic-scans.mjs"), "utf8"), /import \{ externalInputs \} from "\.\.\/\.\.\/packages\/release\/crate-workspaces\.mjs";/);
+  assert.equal(fs.existsSync(new URL("./legacy-main.mjs", import.meta.url)), false, "the old controller is gone");
+  for (const name of ["discoverNpmUnits", "discoverPnpmRoots", "discoverRustWorkspaces", "discoverRustUnits", "vendorOwners", "externalInputs"]) assert.equal(typeof crateWorkspaces[name], "function", name);
+  assert.equal(typeof appCheck.cargoProfileRuleLines, "function");
+});
+
+// Kept from affected-units.test.mjs (the old unit-list module went with the old controller): planScans is the planner's own.
+test("planScans: dependency-freshness is off the blocking path unless advice is asked for", (t) => {
+  const scratch = ((dir) => (fs.existsSync(dir) ? dir : os.tmpdir()))(process.platform === "win32" ? "D:\\scratch" : "/Volumes/D/scratch");
+  const dir = fs.mkdtempSync(path.join(scratch, "rk-freshness-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, ".rightkit"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".rightkit", "update.json"), "{}\n");
+  const base = { changed: [], contentRoot: dir, rustUnits: [], npmUnits: [] };
+  assert.equal(planScans(base).scans.some((x) => x.id === "dependency-freshness"), false);
+  assert.equal(planScans({ ...base, freshnessAdvice: true }).scans.some((x) => x.id === "dependency-freshness"), true);
 });
 
 test("install-hook-command refuses outside a git repository, and inside one calls installHook without the old controller", async (t) => {

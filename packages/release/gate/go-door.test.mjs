@@ -1,12 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { runGoDoor, wantsGoGate, locateManagedGate, SWITCHED_STAGES, DOOR_BUDGET_S, REQUEST_POLLS, CI_FIND_S, CI_POLL_S, CI_READ_FAILURES, runNameCarries, classASummary, CLASS_A_SLOWEST } from "./go-door.mjs";
 import { GATE_COMMIT } from "./gate-pin.mjs";
 
 const REPO = path.resolve("/repo");
+const entryFile = fileURLToPath(new URL("../bin/rightkit-gate.mjs", import.meta.url));
 
 const quiet = () => {};
 const fakeGate = (status, reply) => {
@@ -308,13 +312,12 @@ test("RK-01: the door takes only the flags it acts on; every other token is 2 wi
   assert.deepEqual(spelled.calls[0], ["/opt/gate/gate", "run", path.resolve("/other"), "--to", "check", "--commit", "abc", "--json", "--timeout", String(DOOR_BUDGET_S)]);
 });
 
-test("T75: the names others import come from legacy-main.mjs, and the entry no longer re-exports them (RK-01 PR-3)", async () => {
-  const legacy = await import("./legacy-main.mjs");
-  assert.equal(typeof legacy.main, "function", "scripts/sim/door-lifecycle.mjs imports main");
-  assert.equal(typeof legacy.cargoHomeOf, "function", "packages/release tests import their names from legacy-main.mjs");
+test("T75: the entry exports nothing and the old controller is gone; the check and install-hook routes live outside it (RK-02)", async () => {
   const gateFile = await import("../bin/rightkit-gate.mjs");
   assert.deepEqual(Object.keys(gateFile), [], "the entry exports nothing: it routes");
-  const { checkAnsweredWithoutGate, ruleTierProblem } = await import("./check-args.mjs");
+  assert.equal(fs.existsSync(new URL("./legacy-main.mjs", import.meta.url)), false, "gate/legacy-main.mjs is deleted");
+  const { checkAnsweredWithoutGate, ruleTierProblem, runCheck } = await import("./check-args.mjs");
+  assert.equal(typeof runCheck, "function");
   assert.equal(checkAnsweredWithoutGate(["--list"]), true);
   assert.equal(checkAnsweredWithoutGate(["--rule-tier", "bad"]), true);
   assert.equal(checkAnsweredWithoutGate(["--commit", "HEAD"]), false);
@@ -732,4 +735,53 @@ test("door: the summary is printed before the answer, on a pass and on a failure
   assert.equal(told(2, { status: "refused", problems: ["no step list"] }).lines.filter((l) => l.includes("Class A:")).length, 0);
   // The gate down or out of time: nothing is summarised, because nothing was answered.
   for (const status of [3, 4]) assert.equal(told(status, { class_a: classA }).lines.filter((l) => l.includes("Class A:")).length, 0);
+});
+
+test("the entry sends a door stage to the door, answers --version and --help itself, and anything else is 2 with nothing started (RK-01 PR-3, RK-02)", (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rk-entry-routes-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const bare = { ...process.env, LOCALAPPDATA: path.join(tmp, "AppData", "Local"), HOME: tmp, USERPROFILE: tmp };
+  for (const name of ["RK_GATE", "GATE_HOME", "GITHUB_ACTIONS", "RUNNER_TEMP"]) delete bare[name];
+  const entry = (args) => {
+    const r = spawnSync(process.execPath, [entryFile, ...args], { cwd: process.cwd(), encoding: "utf8", windowsHide: true, env: bare });
+    assert.ifError(r.error);
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+  };
+  // Not a door stage and not a command the entry answers: the old controller's own routes are gone. The message is the entry's, so the
+  // door (whose own refusal says the gate is not installed) was not reached.
+  for (const args of [[], ["--class-a"], ["--full-a"], ["--all"], ["--pre-push"], ["--worktree"], ["--only", "eol-policy"], ["--unit", "cargo:x"], ["bogus"], ["checks"], ["--list"]]) {
+    const r = entry(args);
+    assert.equal(r.status, 2, `rightkit-gate ${args.join(" ")}`);
+    assert.match(r.stderr, /^rightkit-gate: (no command|"[^"]*") is not a command of the door; nothing ran\nusage: rightkit-gate --to check\|compile\|ci /, `rightkit-gate ${args.join(" ")}`);
+    assert.equal(r.stdout, "", `rightkit-gate ${args.join(" ")}`);
+  }
+  // The old gate's subcommands were removed with it: each says so, and nothing runs.
+  for (const name of ["stage", "clippy", "candidate-receipt", "snapshot", "env-digest", "live-scans"]) {
+    const r = entry([name, "--platform", "win"]);
+    assert.equal(r.status, 2, name);
+    assert.match(r.stderr, new RegExp(`^rightkit-gate: ${name} was removed with the old gate: .*; nothing ran\\nusage: rightkit-gate --to check`), name);
+    assert.equal(r.stdout, "", name);
+  }
+  // A door stage is the door's, whatever else is on the line.
+  for (const args of [["--to", "check"], ["--commit", "HEAD", "--to=compile"], ["check"]]) {
+    const r = entry(args);
+    assert.equal(r.status, 2, args.join(" "));
+    assert.match(r.stderr, /the RustRight gate is not installed on this host/, `${args.join(" ")} is the door's`);
+  }
+  // Stages that are not the door's are refused by the door before it looks for a gate.
+  for (const stage of ["package", "tool", "release"]) {
+    const r = entry(["--to", stage]);
+    assert.equal(r.status, 2, stage);
+    assert.match(r.stderr, new RegExp(`^rightkit-gate: unsupported stage --to ${stage}; use --to check, --to compile, or --to ci`), stage);
+    assert.doesNotMatch(r.stderr, /not installed/, `${stage} is refused before a gate is looked for`);
+  }
+  // --version and --help need no gate (install-hook is tested in gate-extraction.test.mjs and scan-steps.test.mjs).
+  const version = entry(["--version"]);
+  assert.equal(version.status, 0, version.stderr);
+  assert.equal(version.stdout.trim(), JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
+  for (const flag of ["--help", "-h"]) {
+    const help = entry([flag]);
+    assert.equal(help.status, 0, `${flag}: ${help.stderr}`);
+    assert.match(help.stdout, /^usage: rightkit-gate /m, flag);
+  }
 });

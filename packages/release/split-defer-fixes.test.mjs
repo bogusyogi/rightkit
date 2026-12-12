@@ -6,7 +6,6 @@ import path from "node:path";
 import { expandPackageRecipeTarget } from "./package-recipe-targets.mjs";
 import { runBuildStateMachine } from "./release-state.mjs";
 import { packageHookBinaries, writePackageHookSignedReceipt } from "./package-hook-signed.mjs";
-import { packageSignedInPlace } from "./gate/legacy-main.mjs";
 
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `rk-${name}-`));
 const read = (file) => fs.readFileSync(new URL(file, import.meta.url), "utf8");
@@ -57,19 +56,16 @@ test("runBuildStateMachine: ignoreSealed rebuilds instead of resuming a sealed r
   assert.equal(ran.at(-1), "seal");
 });
 
-test("build-release and the gate honor RK_GATE_IGNORE_SEALED", () => {
+test("build-release honors RK_GATE_IGNORE_SEALED", () => {
   const build = read("./build-release.mjs");
   assert.match(build, /const ignoreSealed = process\.env\.RK_GATE_IGNORE_SEALED === "1";/);
   assert.match(build, /const sealedExists = !ignoreSealed && existsSync\(sealedManifestPath\);/);
   assert.match(build, /const sealed = !ignoreSealed && config\?\.app/);
   assert.match(build, /renameSync\(sealedDir, aside\);\s+\}\s+sealRelease\(/);
-  const gate = read("./gate/legacy-main.mjs");
-  assert.match(gate, /!ignoreSealed && receipt\.stages\.compile\?\.ok && compileStageReuse/);
-  assert.match(gate, /stage === "compile" && !ignoreSealed && receipt\.stages\.compile\?\.ok/);
 });
 
 // Fix 3: a packageHook that signs an EXE in place leaves a receipt the gate accepts.
-test("packageHook signed-in-place receipt records changed binaries only, and the gate's reader accepts it", () => {
+test("packageHook signed-in-place receipt records changed binaries only", () => {
   const root = tmp("hook");
   const stateRoot = tmp("state");
   const exe = path.join(root, "bin", "tool.exe");
@@ -87,23 +83,12 @@ test("packageHook signed-in-place receipt records changed binaries only, and the
   assert.equal(doc.contract, "rightkit-external-bin-v1");
   assert.deepEqual(doc.files.map((f) => f.path), ["bin/tool.exe"]);
   assert.notEqual(doc.files[0].preSignSha256, doc.files[0].signedSha256);
-  const ds = { path: root, ledger: { entries: [{ kind: "staged", path: "bin/tool.exe", sha256: doc.files[0].preSignSha256 }] } };
-  assert.equal(packageSignedInPlace({ ds, receipt: file }).get("bin/tool.exe").sha256After, doc.files[0].signedSha256);
   assert.equal(packageHookBinaries({ args: "x.exe" }, root).length, 0);
 });
 
-test("the worker records the hook's in-place signing; the gate reads both receipts and still verifies Authenticode; a dead parked build stops staging", () => {
+test("the worker records the hook's in-place signing", () => {
   const worker = read("./release.mjs");
   assert.match(worker, /const hookBinaries = packageHookBinaries\(nativeAssembly\.packageHook, root\);\s+await runCommand\(nativeAssembly\.packageHook, root\);\s+if \(!opts\.dryRun\) writePackageHookSignedReceipt\(root, hookBinaries\);/);
-  const gate = read("./gate/legacy-main.mjs");
-  assert.match(gate, /for \(const receiptName of \["external-bin\.json", "package-hook-signed\.json"\]\)[^\n]+\n\s+await assertSignedInPlaceSigned\(o, ds\.path, packageSigned\);/);
-  const web = gate.indexOf("ok = await stageWebBuildOnce(");
-  const identity = gate.indexOf("ok = await stageWindowsIdentityOnce(");
-  const sidecars = gate.indexOf("stageSidecarsOnce(", identity);
-  const guard = "if (ok && parkedPackage?.failure()) ok = false;";
-  assert.ok(gate.slice(gate.lastIndexOf("\n", web - 120), web).includes(guard), "guard before web staging");
-  assert.ok(gate.slice(web, identity).includes(guard), "guard between web and identity");
-  assert.ok(gate.slice(identity, sidecars).includes(guard), "guard between identity and sidecars");
 });
 
 test("installCargoShim on win32 survives leftover read-only cargo.exe after killed run", async () => {

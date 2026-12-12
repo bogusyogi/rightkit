@@ -132,8 +132,9 @@ if (first === "--version" || first === "-v") {
   run("release.mjs", ["--doctor", ...args.slice(1)]);
 } else if (first === "check") {
   const { appDirectory } = await import("../app-check.mjs");
-  const { runReleaseCheck } = await import("../gate/legacy-main.mjs");
-  process.exit(await runReleaseCheck(args.slice(1), { cwd: appDirectory(args, process.cwd()) }));
+  const { runCheck } = await import("../gate/check-args.mjs");
+  // The same route as `rightkit-gate check`: one Class A at the door, for the app directory unless --repo names another.
+  process.exit(await runCheck(args.slice(1), { cwd: process.cwd(), repo: appDirectory(args, process.cwd()) }));
 } else if (first === "hooks" && args[1] === "install") {
   const app = args.indexOf("--app");
   if (app >= 0 && (!args[app + 1] || args[app + 1].startsWith("-"))) {
