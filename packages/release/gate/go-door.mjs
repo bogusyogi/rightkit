@@ -84,6 +84,40 @@ function failingChecks(reply) {
   return checks.filter((c) => c && (c.status === "fail" || c.status === "not-run"));
 }
 
+/** How many of the checks that ran are named, slowest first. */
+export const CLASS_A_SLOWEST = 10;
+
+/**
+ * What the gate's Class A did, in two lines for the log: how many checks there were, how many ran and how many came
+ * from the gate's cache, how long it took, and the slowest of those that ran. The gate's reply carries all of it
+ * (`class_a.counts`, `class_a.seconds`, and `seconds` on each check that ran); the door used to print one word. A run's
+ * log then showed that Class A took 16 minutes or 24 and not why (bogusyogi/orthic#36: `hygiene`, 13 runs, 950 to 1444 s
+ * against a limit of 1800). Read-only: nothing here changes the answer, and a reply without the numbers prints nothing.
+ */
+export function classASummary(reply, { top = CLASS_A_SLOWEST } = {}) {
+  const classA = reply?.class_a;
+  const counts = classA?.counts;
+  const whole = (n) => Number.isInteger(n) && n >= 0;
+  if (!counts || typeof counts !== "object" || !whole(counts.total)) return [];
+  const seconds = (n) => `${(Math.round(n * 10) / 10).toFixed(1)} s`;
+  const parts = [];
+  for (const [key, label] of [["ran", "ran"], ["cached", "from the gate's cache"], ["failed", "failed"], ["skipped", "skipped"]]) {
+    if (whole(counts[key]) && (counts[key] > 0 || key === "ran" || key === "cached")) parts.push(`${counts[key]} ${label}`);
+  }
+  const took = Number.isFinite(classA.seconds) && classA.seconds >= 0 ? `, ${seconds(classA.seconds)}` : "";
+  const lines = [`rightkit-gate: Class A: ${counts.total} checks: ${parts.join(", ")}${took}`];
+  const timed = (Array.isArray(classA.checks) ? classA.checks : [])
+    .filter((c) => c && typeof (c.id ?? c.name) === "string" && Number.isFinite(c.seconds) && c.seconds >= 0)
+    .map((c) => ({ id: String(c.id ?? c.name).replace(/[^A-Za-z0-9._:@/+-]/g, "?").slice(0, 120), seconds: c.seconds }))
+    .sort((a, b) => b.seconds - a.seconds || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  if (timed.length && top > 0) {
+    const shown = timed.slice(0, top);
+    const sum = timed.reduce((total, c) => total + c.seconds, 0);
+    lines.push(`rightkit-gate: Class A: slowest ${shown.length} of the ${timed.length} that ran (${seconds(sum)} of check time in all): ${shown.map((c) => `${c.id} ${seconds(c.seconds)}`).join(", ")}`);
+  }
+  return lines;
+}
+
 const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 
 export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platform = process.platform, spawn = spawnSync, out = (l) => console.log(l), err = (l) => console.error(l), exists = fs.existsSync, now = Date.now, sleep = sleepSync } = {}) {
@@ -119,6 +153,7 @@ export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platfo
   const reply = parseJson(r.stdout);
   if (r.status === 3) { err("rightkit-gate: the RustRight gate service is not running on this host; start it with `gate serve` and `gate broker` (INSTALL.md)"); return 2; }
   if (r.status === 4) { err(`rightkit-gate: the RustRight gate gave no answer in time${reply?.request ? ` (request ${reply.request}; \`gate status ${reply.request}\` gives its answer)` : ""}; not asked again`); return 2; }
+  for (const line of classASummary(reply)) out(line);
   // `gate ci --to ci` (hosted) leaves `status` at "queued" when it ran jobs and gives its one answer in `final`.
   const status = stage === "ci" ? (reply?.final ?? reply?.status) : (reply?.status ?? reply?.final);
   if (stage === "ci") {
