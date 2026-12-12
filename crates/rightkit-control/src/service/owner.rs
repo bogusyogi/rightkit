@@ -570,7 +570,8 @@ mod tests {
 
     #[test]
     fn a_storage_order_may_read_a_key_the_app_names() {
-        let key = readable_storage_key(READABLE, &json!({"key": "settings.panel"})).unwrap();
+        let params = json!({"key": "settings.panel"});
+        let key = readable_storage_key(READABLE, &params).unwrap();
         assert_eq!(key, "settings.panel");
     }
 
