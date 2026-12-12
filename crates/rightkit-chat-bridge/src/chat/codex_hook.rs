@@ -1167,7 +1167,7 @@ fn sender_of(path: &Path, prefix: &str) -> String {
         .unwrap_or_else(|| "another chat".to_string())
 }
 
-/// A message waiting unclaimed in a Codex chat's hook inbox.
+/// A message the busy route left in a Codex chat's hook inbox (`park`), still waiting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parked {
     pub thread: String,
@@ -1176,8 +1176,28 @@ pub struct Parked {
     pub sender: String,
 }
 
-/// The messages that have waited unclaimed in a Codex hook inbox for at least `waited`, oldest
-/// first, at most `PRUNE_EXAMINE` per chat.
+/// Records that the busy route left message `id` in this chat's hook inbox with no wake line
+/// (`parked/<id>`), so a later pass may give it one once the chat is idle. Nothing else parks:
+/// a message held by a setting, a stopped chat or a quiet one, or one whose wake line was
+/// already queued, is never offered a second line.
+pub fn park(thread: &str, id: &str) {
+    if let Some(root) = Tool::Codex.inbox_root() {
+        park_in(&root, thread, id);
+    }
+}
+
+fn park_in(root: &Path, thread: &str, id: &str) {
+    if !safe_component(thread) || !safe_component(id) {
+        return;
+    }
+    let dir = root.join(thread).join("parked");
+    if rightkit_fs::private_cached::ensure_dir(&dir).is_ok() {
+        let _ = write_private(&dir.join(id), b"");
+    }
+}
+
+/// The parked messages that have waited at least `waited` and are still waiting unclaimed,
+/// oldest first. A record whose message is gone or claimed is removed.
 pub fn parked(waited: Duration) -> Vec<Parked> {
     let Some(root) = Tool::Codex.inbox_root() else {
         return Vec::new();
@@ -1196,25 +1216,30 @@ fn parked_in(root: &Path, waited: Duration) -> Vec<Parked> {
         if !safe_component(&name) {
             continue;
         }
-        let entries = std::fs::read_dir(thread.path()).into_iter().flatten().flatten();
-        for entry in entries.take(PRUNE_EXAMINE) {
-            let path = entry.path();
-            if path.extension().is_none_or(|x| x != "txt") {
-                continue;
-            }
-            let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+        let dir = thread.path();
+        let records = std::fs::read_dir(dir.join("parked")).into_iter().flatten().flatten();
+        for record in records.take(PRUNE_EXAMINE) {
+            let Some(id) = record.file_name().to_str().map(str::to_string) else {
                 continue;
             };
-            let at = mtime(&path);
-            if !safe_component(id) || now.duration_since(at).is_ok_and(|age| age < waited) {
+            if !safe_component(&id) {
                 continue;
             }
+            if !still_waiting(&dir, &id) {
+                let _ = std::fs::remove_file(record.path());
+                continue;
+            }
+            let at = mtime(&record.path());
+            if now.duration_since(at).is_ok_and(|age| age < waited) {
+                continue;
+            }
+            let sender = sender_of(&dir.join(format!("{id}.txt")), &prefix);
             out.push((
                 at,
                 Parked {
                     thread: name.clone(),
-                    id: id.to_string(),
-                    sender: sender_of(&path, &prefix),
+                    id,
+                    sender,
                 },
             ));
         }
@@ -1223,52 +1248,27 @@ fn parked_in(root: &Path, waited: Duration) -> Vec<Parked> {
     out.into_iter().map(|(_, p)| p).collect()
 }
 
-/// Records that a parked message was given its one wake line (`claimed/<id>.rerouted`, made
-/// exclusively); false when it already was, or the record cannot be made.
-pub fn mark_rerouted(thread: &str, id: &str) -> bool {
+/// Whether message `id` still waits unclaimed in the chat inbox `dir`.
+fn still_waiting(dir: &Path, id: &str) -> bool {
+    dir.join(format!("{id}.txt")).exists() && !handed_to_chat(&dir.join("claimed"), id, true)
+}
+
+/// Takes the park record of message `id`: true exactly once, for the one caller whose removal
+/// succeeded, and only while the message still waits unclaimed. That caller gives the one
+/// wake line; every other caller, and a pass after a hook run claimed it, gets false.
+pub fn take_parked(thread: &str, id: &str) -> bool {
     let Some(root) = Tool::Codex.inbox_root() else {
         return false;
     };
-    mark_rerouted_in(&root, thread, id)
+    take_parked_in(&root, thread, id)
 }
 
-fn mark_rerouted_in(root: &Path, thread: &str, id: &str) -> bool {
+fn take_parked_in(root: &Path, thread: &str, id: &str) -> bool {
     if !safe_component(thread) || !safe_component(id) {
         return false;
     }
-    let claimed = root.join(thread).join("claimed");
-    std::fs::create_dir_all(&claimed).is_ok()
-        && std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(claimed.join(format!("{id}.rerouted")))
-            .is_ok()
-}
-
-/// Takes back `mark_rerouted` after Codex refused the wake line, so a later pass may try again.
-pub fn unmark_rerouted(thread: &str, id: &str) {
-    if let Some(root) = Tool::Codex.inbox_root()
-        && safe_component(thread)
-        && safe_component(id)
-    {
-        let mark = root.join(thread).join("claimed").join(format!("{id}.rerouted"));
-        let _ = std::fs::remove_file(mark);
-    }
-}
-
-/// The message id of a prompt that is exactly a wake line
-/// (`envelope::wake_line`: `<product> Chat: message from <who>; id <id>`).
-fn stale_wake_id(prompt: &str) -> Option<&str> {
-    let line = prompt.trim();
-    if !line.starts_with(&format!(
-        "{}: message from ",
-        super::brand::brand().chat_label()
-    )) || line.contains('\n')
-    {
-        return None;
-    }
-    let id = line.rsplit_once("; id ")?.1.trim();
-    safe_component(id).then_some(id)
+    let dir = root.join(thread);
+    std::fs::remove_file(dir.join("parked").join(id)).is_ok() && still_waiting(&dir, id)
 }
 
 /// Whether the switch for this hook harness's chats is on (on when it cannot be read).
@@ -1650,23 +1650,27 @@ mod parked_tests {
         root
     }
 
-    #[test]
-    fn a_waiting_message_is_listed_with_its_sender_once_it_has_waited() {
-        let root = inbox("listed");
+    fn waiting(root: &Path, id: &str) {
         let label = super::super::brand::brand().chat_label();
         std::fs::write(
-            root.join("thread-1").join("m-1.txt"),
-            format!("[{label} from Codex chat \"Gate boss\"; id m-1; reply: x]\nthe body"),
+            root.join("thread-1").join(format!("{id}.txt")),
+            format!("[{label} from Codex chat \"Gate boss\"; id {id}; reply: x]\nthe body"),
         )
         .expect("a message");
-        std::fs::write(root.join("thread-1").join("claimed").join("m-0.1.sent"), b"")
-            .expect("a sent mark");
+    }
+
+    #[test]
+    fn only_a_message_the_busy_route_parked_is_listed() {
+        let root = inbox("only-parked");
+        waiting(&root, "m-held");
+        waiting(&root, "m-busy");
+        park_in(&root, "thread-1", "m-busy");
         let listed = parked_in(&root, Duration::ZERO);
         assert_eq!(
             listed,
             vec![Parked {
                 thread: "thread-1".to_string(),
-                id: "m-1".to_string(),
+                id: "m-busy".to_string(),
                 sender: "Codex chat \"Gate boss\"".to_string(),
             }]
         );
@@ -1674,17 +1678,42 @@ mod parked_tests {
     }
 
     #[test]
-    fn a_parked_message_is_offered_its_wake_line_once() {
+    fn a_parked_message_is_taken_for_its_wake_line_once() {
         let root = inbox("once");
-        assert!(mark_rerouted_in(&root, "thread-1", "m-1"));
-        assert!(!mark_rerouted_in(&root, "thread-1", "m-1"));
-        assert!(!handed_to_chat(&root.join("thread-1").join("claimed"), "m-1", true));
+        waiting(&root, "m-1");
+        park_in(&root, "thread-1", "m-1");
+        assert!(take_parked_in(&root, "thread-1", "m-1"));
+        assert!(!take_parked_in(&root, "thread-1", "m-1"));
+        assert!(parked_in(&root, Duration::ZERO).is_empty());
     }
 
     #[test]
-    fn an_unsafe_name_is_never_marked() {
+    fn a_parked_message_a_hook_run_claimed_is_never_taken_and_its_record_goes() {
+        let root = inbox("claimed");
+        waiting(&root, "m-1");
+        park_in(&root, "thread-1", "m-1");
+        let claimed = root.join("thread-1").join("claimed").join("m-1.5.claimed");
+        std::fs::write(&claimed, b"").expect("a claim");
+        assert!(parked_in(&root, Duration::ZERO).is_empty());
+        assert!(!root.join("thread-1").join("parked").join("m-1").exists());
+        park_in(&root, "thread-1", "m-1");
+        assert!(!take_parked_in(&root, "thread-1", "m-1"));
+    }
+
+    #[test]
+    fn a_parked_message_already_handed_over_is_never_taken() {
+        let root = inbox("gone");
+        park_in(&root, "thread-1", "m-1");
+        assert!(!take_parked_in(&root, "thread-1", "m-1"));
+        assert!(parked_in(&root, Duration::ZERO).is_empty());
+    }
+
+    #[test]
+    fn an_unsafe_name_is_never_parked_or_taken() {
         let root = inbox("unsafe");
-        assert!(!mark_rerouted_in(&root, "../thread-1", "m-1"));
-        assert!(!mark_rerouted_in(&root, "thread-1", "../m-1"));
+        park_in(&root, "../thread-1", "m-1");
+        park_in(&root, "thread-1", "../m-1");
+        assert!(!root.join("thread-1").join("parked").exists());
+        assert!(!take_parked_in(&root, "thread-1", "../m-1"));
     }
 }

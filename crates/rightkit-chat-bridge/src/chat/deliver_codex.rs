@@ -1298,6 +1298,7 @@ fn deliver_by_hook(session: &LocalSession, env: &Envelope) -> Option<Receipt> {
     match state {
         ChatState::Busy => {
             codex_hook::enqueue(thread, id, &text).ok()?;
+            codex_hook::park(thread, id);
             for _ in 0..HOOK_POLLS {
                 std::thread::sleep(CONSUME_POLL_GAP);
                 match codex_hook::outcome(thread, id) {
@@ -2144,6 +2145,9 @@ fn deliver_hidden(session: &LocalSession, env: &Envelope) -> Option<Receipt> {
             ))
         }));
     }
+    if state == ChatState::Busy {
+        codex_hook::park(thread, id);
+    }
     if state != ChatState::Idle {
         return Some(shim::queued(&super::brand::branded(
             "Queued behind this Codex chat's running work: a turn started meanwhile, so the message is in @product@'s inbox and the chat reads it through @product@'s hook after its next tool call or when its run ends.",
@@ -2356,41 +2360,65 @@ fn queue_wake_line_inner(
 /// How long a message waits in the hook inbox before a pass offers it a wake line.
 const PARKED_FOR: Duration = Duration::from_secs(30);
 
-/// Messages left in the hook inbox while their chat looked busy, in chats now positively idle:
-/// each gets one wake line through `codex queue`, so the chat reads it without waiting for its
-/// owner's next prompt (bogusyogi/pulse#861). A message is offered once
-/// (`codex_hook::mark_rerouted`, taken back only when Codex refused the line); a chat that is
-/// busy, stopped or in any state not proven idle keeps its messages for the hook. The hook hands
-/// the message over on the woken turn's prompt, once (its claim), whichever run claims it first.
+/// What a pass does with a message the busy route parked (`codex_hook::park`), from the
+/// chat's state now and this computer's delivery settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ParkedStep {
+    /// The chat is busy, quiet or not known to be idle: the hook hands it over; ask again later.
+    Wait,
+    /// Idle, with hidden delivery on: one wake line through `codex queue`, as `deliver` gives an
+    /// idle chat whose message waits in the hook inbox. The hook hands the message over on the
+    /// woken turn's prompt.
+    Queue,
+    /// Stopped by its owner, or hidden delivery off (a wake line is not how this computer
+    /// delivers): the message stays for the owner's next prompt or tool call; no line.
+    Leave,
+}
+
+fn parked_step(state: ChatState, hidden: bool) -> ParkedStep {
+    match state {
+        ChatState::Idle if hidden => ParkedStep::Queue,
+        ChatState::Idle | ChatState::Stopped => ParkedStep::Leave,
+        ChatState::Busy | ChatState::Quiet | ChatState::Unknown => ParkedStep::Wait,
+    }
+}
+
+/// Messages the busy route left in the hook inbox, in chats now positively idle: each gets one
+/// wake line through `codex queue`, so the chat reads it without waiting for its owner's next
+/// prompt (bogusyogi/pulse#861). Only a parked message is offered (`codex_hook::park`, set by
+/// the busy routes alone, which queue no line), only once (`take_parked` succeeds for one caller
+/// and only while the message still waits unclaimed), and only when hidden delivery is how this
+/// computer reaches an idle chat. A stopped chat, or hidden delivery off, leaves the message for
+/// the owner's next prompt; a busy, quiet or unknown chat is asked again on a later pass. No
+/// headless wake is started: the message is already in the hook inbox, and a wake's stdin would
+/// hand it over a second time.
 pub(super) fn wake_parked() {
     let parked = codex_hook::parked(PARKED_FOR);
     if parked.is_empty() {
         return;
     }
-    let Some(binary) = codex_binary().filter(|b| !is_batch_file(b)) else {
-        return;
-    };
+    let hidden =
+        hooks_running() && Store::open_default().is_ok_and(|store| store.codex_hidden_delivery());
+    let binary = codex_binary().filter(|b| !is_batch_file(b));
     for item in parked {
-        if chat_state_of(&item.thread, true) != ChatState::Idle
-            || !codex_hook::mark_rerouted(&item.thread, &item.id)
-        {
-            continue;
-        }
-        let line = super::envelope::wake_line_from(&item.sender, &item.id);
-        let args = [
-            "queue".to_string(),
-            "--thread".to_string(),
-            item.thread.clone(),
-            "--message".to_string(),
-            line,
-        ];
-        let outcome = match run_capture(&binary, &args, QUEUE_TIMEOUT) {
-            Ok(out) if out.success && queued_id(&out.stdout).is_some() => "queued",
-            Ok(out) if !out.success => {
-                codex_hook::unmark_rerouted(&item.thread, &item.id);
-                "refused"
+        let step = parked_step(chat_state_of(&item.thread, true), hidden && binary.is_some());
+        let outcome = match step {
+            ParkedStep::Wait => continue,
+            ParkedStep::Leave => {
+                if !codex_hook::take_parked(&item.thread, &item.id) {
+                    continue;
+                }
+                "left"
             }
-            _ => "unknown",
+            ParkedStep::Queue => {
+                let Some(binary) = binary.as_deref() else {
+                    continue;
+                };
+                if !codex_hook::take_parked(&item.thread, &item.id) {
+                    continue;
+                }
+                queue_parked_line(binary, &item)
+            }
         };
         if let Ok(store) = Store::open_default() {
             super::trace::mark(&store, &item.id, "parked_wake", outcome);
@@ -2400,6 +2428,23 @@ pub(super) fn wake_parked() {
             "chat.wake.parked",
             serde_json::json!({ "harness": "codex", "outcome": outcome }),
         );
+    }
+}
+
+/// The one wake line for a parked message: `queued`, `refused` or `unknown`. Never retried: a
+/// refused or unclear line leaves the message for the hook.
+fn queue_parked_line(binary: &Path, item: &codex_hook::Parked) -> &'static str {
+    let args = [
+        "queue".to_string(),
+        "--thread".to_string(),
+        item.thread.clone(),
+        "--message".to_string(),
+        super::envelope::wake_line_from(&item.sender, &item.id),
+    ];
+    match run_capture(binary, &args, QUEUE_TIMEOUT) {
+        Ok(out) if out.success && queued_id(&out.stdout).is_some() => "queued",
+        Ok(out) if !out.success => "refused",
+        _ => "unknown",
     }
 }
 
@@ -2676,6 +2721,27 @@ mod chat_state_tests {
         let (state, at, _) = read_rollout_run_state(&path, None);
         let seen = secs("2026-12-12T16:02:52Z");
         assert_eq!(chat_state(state, at, Some(hook(seen, 298, false))), ChatState::Idle);
+    }
+
+    #[test]
+    fn a_parked_message_follows_the_chat_state_and_the_hidden_delivery_setting() {
+        assert_eq!(parked_step(ChatState::Idle, true), ParkedStep::Queue);
+        assert_eq!(parked_step(ChatState::Idle, false), ParkedStep::Leave);
+        assert_eq!(parked_step(ChatState::Stopped, true), ParkedStep::Leave);
+        for state in [ChatState::Busy, ChatState::Quiet, ChatState::Unknown] {
+            assert_eq!(parked_step(state, true), ParkedStep::Wait, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn the_same_second_tie_waits_then_wakes_once_the_turn_end_is_later() {
+        let path = rollout("tie", &[COMPLETE]);
+        let (state, at, _) = read_rollout_run_state(&path, None);
+        let tie = secs("2026-12-12T16:03:02Z");
+        let busy = chat_state(state, at, Some(hook(tie, 60, false)));
+        assert_eq!(parked_step(busy, true), ParkedStep::Wait);
+        let earlier = chat_state(state, at, Some(hook(tie - 10, 60, false)));
+        assert_eq!(parked_step(earlier, true), ParkedStep::Queue);
     }
 
     #[test]
