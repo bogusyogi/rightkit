@@ -6,10 +6,11 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { CHECKER_DIR, PER_FILE_INPUTS, TOOL_FINGERPRINTS, checkerFiles, checkerLock, checkerFingerprint, checkerIdentity, outsideReads, parseJsonc, perFileKeyWord, perFileReads, tsconfigReach, tscReads } from "./check-reads.mjs";
+import { CHECKER_DIR, PER_FILE_INPUTS, TOOL_FINGERPRINTS, cargoLayoutWord, cargoPackageReads, cargoWorkspace, checkerFiles, checkerLock, checkerFingerprint, checkerIdentity, outsideReads, parseJsonc, perFileKeyWord, perFileReads, tsconfigReach, tscReads } from "./check-reads.mjs";
 import { PER_FILE, generateSteps, holdToReads, lockRootsOf, plan, scanCommand, trackedFiles, tscOpens } from "./scan-steps.mjs";
 import { TSC_PROJECT } from "../deterministic-scans.mjs";
 import { codeClosure } from "../code-closure.mjs";
+import { loadTomlParse } from "../toml-parser.mjs";
 
 // bogusyogi/orthic#36 (reviewer's conditions, comment 7644173975): a Class A check may say it reads less than the
 // repository only where that is shown, held on every run, and keyed on the checker's code and the tools.
@@ -633,4 +634,337 @@ test("on this repository each per-file rule reads its files and its inputs, and 
   assert.deepEqual([...reads("toml-parse")].filter((f) => !f.endsWith(".toml")), ["pnpm-lock.yaml"]);
   for (const rule of ["rustfmt", "node-check", "json-parse"]) assert.equal(reads(rule).has("pnpm-lock.yaml"), false, rule);
   assert.equal(rustfmt.has("package.json") || rustfmt.has("packages/release/gate/scan-steps.mjs"), false);
+});
+
+// ---- cargo-package-list:<crate> ----
+
+const toml = loadTomlParse();
+const crateToml = (name, more = "") => `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n${more}`;
+// A workspace in memory: a and b are members, a depends on b by path, p is a member that is never published,
+// x is left out of the workspace, and v is outside the members and comes in by a patch.
+const MINI = Object.freeze({
+  "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\nexclude = ["crates/x"]\nresolver = "2"\n\n[patch.crates-io]\nv = { path = "vendor/v" }\n',
+  "Cargo.lock": "version = 4\n",
+  "rust-toolchain.toml": TOOLCHAIN,
+  ".gitignore": "target\n",
+  ".cargo/config.toml": "[net]\noffline = true\n",
+  "crates/a/Cargo.toml": crateToml("a", '\n[dependencies]\nb = { path = "../b", version = "0.1.0" }\n'),
+  "crates/a/src/lib.rs": "",
+  "crates/b/Cargo.toml": crateToml("b"),
+  "crates/b/src/lib.rs": "",
+  "crates/p/Cargo.toml": crateToml("p", "publish = false\n"),
+  "crates/p/src/lib.rs": "",
+  "crates/x/Cargo.toml": crateToml("x"),
+  "crates/x/src/lib.rs": "",
+  "vendor/v/Cargo.toml": crateToml("v"),
+  "vendor/v/src/lib.rs": "",
+  "README.md": "mini\n",
+});
+const cargoOf = (files, ws = ".") => cargoWorkspace(ws, Object.keys(files), { read: (f) => files[f], parse: toml });
+const listRow = (name, cwd = ".") => ({ id: `cargo-package-list:${name}`, tool: "cargo", cwd, args: ["package", "-p", name, "--list", "--allow-dirty", "--locked"] });
+const cargoReads = (files, row, isLink = () => false) => cargoPackageReads(row, { tracked: Object.keys(files), workspace: (dir) => cargoOf(files, dir), isLink });
+const MINI_MANIFESTS = ["Cargo.toml", "crates/a/Cargo.toml", "crates/b/Cargo.toml", "crates/p/Cargo.toml", "vendor/v/Cargo.toml"];
+
+test("cargoWorkspace: the manifests cargo loads are the workspace's, its members' and every path dependency's", () => {
+  const ws = cargoOf(MINI);
+  assert.deepEqual(ws.manifests, MINI_MANIFESTS, "x is excluded; v comes in by the patch");
+  assert.deepEqual([...ws.crates].map(([name, c]) => [name, c.dir]).sort(), [["a", "crates/a"], ["b", "crates/b"], ["p", "crates/p"], ["v", "vendor/v"]]);
+  // Each table that can hold a path leads to that crate's manifest, and that crate's own paths are followed.
+  const far = { "far/w/Cargo.toml": crateToml("w", '\n[dependencies]\nz = { path = "../z" }\n'), "far/z/Cargo.toml": crateToml("z") };
+  const tables = {
+    "[dependencies]": '\n[dependencies]\nw = { path = "../../far/w" }\n',
+    "[dev-dependencies]": '\n[dev-dependencies]\nw = { path = "../../far/w" }\n',
+    "[build-dependencies]": '\n[build-dependencies]\nw = { path = "../../far/w" }\n',
+    "a target's table": '\n[target.\'cfg(unix)\'.dependencies]\nw = { path = "../../far/w" }\n',
+    "a dotted key": '\n[dependencies.w]\npath = "../../far/w"\n',
+  };
+  for (const [what, text] of Object.entries(tables)) {
+    const found = cargoOf({ ...MINI, ...far, "crates/b/Cargo.toml": crateToml("b", text) });
+    assert.deepEqual(found.manifests.filter((f) => f.startsWith("far/")), ["far/w/Cargo.toml", "far/z/Cargo.toml"], what);
+  }
+  const rootTables = { "[workspace.dependencies]": '\n[workspace.dependencies]\nw = { path = "far/w" }\n', "[replace]": '\n[replace]\n"w:0.1.0" = { path = "far/w" }\n', "a second patch": '\n[patch."https://example.invalid/w"]\nw = { path = "far/w" }\n' };
+  for (const [what, text] of Object.entries(rootTables)) {
+    const found = cargoOf({ ...MINI, ...far, "Cargo.toml": MINI["Cargo.toml"] + text });
+    assert.deepEqual(found.manifests.filter((f) => f.startsWith("far/")), ["far/w/Cargo.toml", "far/z/Cargo.toml"], what);
+  }
+  // A path with no manifest in the commit adds nothing, and a dependency without a path is not a place.
+  assert.deepEqual(cargoOf({ ...MINI, "crates/b/Cargo.toml": crateToml("b", '\n[dependencies]\nserde = "1"\ngone = { path = "../gone" }\n') }).manifests, MINI_MANIFESTS);
+  // Members named one by one, a member in a deeper folder, and a folder under an excluded one.
+  const named = cargoOf({ ...MINI, "Cargo.toml": '[workspace]\nmembers = ["crates/a", "crates/b", "tools/*/core"]\nexclude = ["tools/old"]\n', "tools/t/core/Cargo.toml": crateToml("t"), "tools/old/core/Cargo.toml": crateToml("old"), "tools/t/Cargo.toml": crateToml("not-a-member"), "tools/u/v/core/Cargo.toml": crateToml("too-deep"), "tools/t/core/fuzz/Cargo.toml": crateToml("inside-a-member"), "elsewhere/crates/a/Cargo.toml": crateToml("same-end") });
+  assert.deepEqual(named.manifests, ["Cargo.toml", "crates/a/Cargo.toml", "crates/b/Cargo.toml", "tools/t/core/Cargo.toml"]);
+  // A name that only looks like a pattern's is not a member: `.` in a name is not any character.
+  assert.deepEqual(cargoOf({ ...MINI, "Cargo.toml": '[workspace]\nmembers = ["cr.tes/*"]\n' }).manifests, ["Cargo.toml"]);
+});
+
+test("cargoWorkspace: what cannot be shown is not guessed", () => {
+  const without = ({ [Object.keys(MINI)[0]]: _, ...rest }) => rest;
+  assert.equal(cargoOf(without(MINI)), null, "no manifest in the folder");
+  assert.equal(cargoOf({ ...MINI, "Cargo.toml": crateToml("alone") }), null, "a manifest with no [workspace]: cargo looks in the folders above");
+  assert.equal(cargoOf({ ...MINI, "Cargo.toml": 'workspace = "elsewhere"\n' }), null, "workspace is not a table");
+  for (const pattern of ["crates/**", "crates/?", "crates/[ab]", "crates/{a,b}", "!crates/a"]) {
+    assert.equal(cargoOf({ ...MINI, "Cargo.toml": `[workspace]\nmembers = ["${pattern}"]\n` }), null, pattern);
+  }
+  for (const outside of ["../other", "/abs/crate", "crates/../../other", "..", "C:/abs/crate", "C:\\\\abs\\\\crate"]) {
+    assert.equal(cargoOf({ ...MINI, "Cargo.toml": `[workspace]\nmembers = ["crates/*", "${outside}"]\n` }), null, `a member at ${outside}`);
+    assert.equal(cargoOf({ ...MINI, "crates/b/Cargo.toml": crateToml("b", `\n[dependencies]\nw = { path = "${/^(\/|[A-Z]:)/.test(outside) ? outside : `../../${outside}`}" }\n`) }), null, `a path dependency at ${outside}`);
+  }
+  assert.equal(cargoOf({ ...MINI, "crates/b/Cargo.toml": "[package\n" }), null, "a member's manifest that cannot be read");
+  assert.equal(cargoOf({ ...MINI, "vendor/v/Cargo.toml": "= =\n" }), null, "a path dependency's manifest that cannot be read");
+  // An excluded folder outside the repository takes nothing away and is no reason to give up.
+  assert.deepEqual(cargoOf({ ...MINI, "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\nexclude = ["../elsewhere", "crates/x"]\n' }).manifests, MINI_MANIFESTS.filter((f) => !f.startsWith("vendor/")));
+  // Two crates of one name: neither is known by that name.
+  const twice = cargoOf({ ...MINI, "vendor/v/Cargo.toml": crateToml("b") });
+  assert.equal(twice.crates.get("b"), null);
+  assert.equal(twice.crates.get("a").dir, "crates/a");
+});
+
+test("cargoWorkspace: the layout word changes with the name of any file in the workspace's crates, and with nothing else", () => {
+  const word = (files) => cargoOf(files).layout;
+  const base = word(MINI);
+  assert.match(base, /^[0-9a-f]{32}$/);
+  const plus = (f) => word({ ...MINI, [f]: "" });
+  const minus = (f) => { const { [f]: _, ...rest } = MINI; return word(rest); };
+  for (const f of ["crates/b/src/bin/tool.rs", "crates/b/build.rs", "crates/p/tests/t.rs", "vendor/v/examples/e.rs", "crates/x/src/more.rs", "crates/q/notes.txt", "crates/README.md"]) assert.notEqual(plus(f), base, `a new file ${f}`);
+  for (const f of ["crates/b/src/lib.rs", "crates/p/src/lib.rs", "vendor/v/src/lib.rs"]) assert.notEqual(minus(f), base, `${f} taken away`);
+  const { "crates/b/src/lib.rs": moved, ...rest } = MINI;
+  assert.notEqual(word({ ...rest, "crates/b/src/main.rs": moved }), base, "a file renamed");
+  for (const f of ["docs/notes.md", "packages/a/src/index.ts", "vendor/other/file.rs", "cratesx/a/src/lib.rs", "elsewhere/crates/b/src/lib.rs", ".cargo/extra.toml"]) assert.equal(plus(f), base, `${f} is in no crate of the workspace`);
+  // The order the files are listed in is not in the word.
+  assert.equal(cargoWorkspace(".", Object.keys(MINI).reverse(), { read: (f) => MINI[f], parse: toml }).layout, base);
+  // What is in a file is not in the word: the row of the crate that holds the file reads it.
+  assert.equal(word({ ...MINI, "crates/b/src/lib.rs": "pub fn changed() {}\n", "README.md": "changed\n" }), base);
+  // Two sets of names that differ only in where one name ends and the next begins are two words.
+  assert.notEqual(word({ ...MINI, "crates/b/k": "", "crates/b/l": "" }), word({ ...MINI, "crates/b/kcrates/b/l": "" }));
+  // A workspace that takes the repository's root as a member: every file is in a crate.
+  const rooted = (files) => cargoOf({ ...files, "Cargo.toml": `${crateToml("root")}\n[workspace]\nmembers = [".", "crates/*"]\n` }).layout;
+  assert.notEqual(rooted({ ...MINI, "docs/notes.md": "" }), rooted(MINI));
+  const rootedBare = (files) => cargoOf({ ...files, "Cargo.toml": '[workspace]\nmembers = [".", "crates/*"]\n' }).layout;
+  assert.notEqual(rootedBare({ ...MINI, "docs/notes.md": "" }), rootedBare(MINI), "and when the root's manifest names no crate");
+});
+
+test("cargoPackageReads: the crate's folder, every manifest of the workspace, the lockfile, the settings above, and the files the manifest names outside", () => {
+  const common = [".cargo", ".gitignore", "Cargo.lock", "Cargo.toml"];
+  const others = ["rust-toolchain.toml", "vendor/v/Cargo.toml"];
+  assert.deepEqual(cargoReads(MINI, listRow("a")), [...common, "crates/a", "crates/b/Cargo.toml", "crates/p/Cargo.toml", ...others]);
+  assert.deepEqual(cargoReads(MINI, listRow("b")), [...common, "crates/a/Cargo.toml", "crates/b", "crates/p/Cargo.toml", ...others]);
+  assert.deepEqual(cargoReads(MINI, { ...listRow("b"), args: ["package", "--package", "b", "--list"] }), cargoReads(MINI, listRow("b")), "--package is -p");
+  // Files the manifest names outside the crate's folder are read; those inside are in the folder already.
+  const named = (more, extra = {}) => cargoReads({ ...MINI, ...extra, "crates/b/Cargo.toml": crateToml("b", more) }, listRow("b")).filter((f) => !cargoReads(MINI, listRow("b")).includes(f));
+  assert.deepEqual(named('readme = "../../README.md"\nlicense-file = "../../LICENSE"\nbuild = "../build-all.rs"\n'), ["LICENSE", "README.md", "crates/build-all.rs"]);
+  assert.deepEqual(named('readme = "docs/README.md"\nbuild = "build.rs"\n'), []);
+  assert.deepEqual(named('\n[lib]\npath = "../shared/lib.rs"\n\n[[bin]]\nname = "t"\npath = "../shared/bin.rs"\n\n[[example]]\nname = "e"\npath = "../shared/e.rs"\n\n[[test]]\nname = "u"\npath = "../shared/u.rs"\n\n[[bench]]\nname = "n"\npath = "../shared/n.rs"\n'), ["crates/shared/bin.rs", "crates/shared/e.rs", "crates/shared/lib.rs", "crates/shared/n.rs", "crates/shared/u.rs"]);
+  // A readme or a licence taken from the workspace is the file the workspace names, from the workspace's folder.
+  const inherited = { ...MINI, "Cargo.toml": `${MINI["Cargo.toml"]}\n[workspace.package]\nreadme = "docs/crate.md"\nlicense-file = "LICENSE"\n`, "crates/b/Cargo.toml": crateToml("b", "readme.workspace = true\nlicense-file.workspace = true\n") };
+  assert.deepEqual(cargoReads(inherited, listRow("b")).filter((f) => !cargoReads(MINI, listRow("b")).includes(f)), ["LICENSE", "docs/crate.md"]);
+  assert.deepEqual(named("readme.workspace = true\n"), [], "the workspace names none");
+  assert.deepEqual(cargoReads({ ...inherited, "crates/b/Cargo.toml": crateToml("b") }, listRow("b")), cargoReads(MINI, listRow("b")), "the workspace names them and the crate does not take them");
+  assert.deepEqual(named('readme = "../../README.md"\nlicense-file = "../../README.md"\n'), ["README.md"], "a file named twice is read once");
+  assert.deepEqual(named("readme = false\n"), [], "no readme is no file");
+  // The .gitignore files above the crate, and no other crate's.
+  const ignores = cargoReads({ ...MINI, "crates/.gitignore": "*.tmp\n", "crates/a/.gitignore": "x\n", "docs/.gitignore": "y\n" }, listRow("b"));
+  assert.ok(ignores.includes("crates/.gitignore") && ignores.includes(".gitignore"));
+  assert.equal(ignores.includes("crates/a/.gitignore") || ignores.includes("docs/.gitignore"), false);
+  // The old name of the toolchain file, and no toolchain file at all.
+  const { "rust-toolchain.toml": _toolchain, ".cargo/config.toml": _config, "Cargo.lock": _lock, ...bare } = MINI;
+  assert.ok(cargoReads({ ...bare, "rust-toolchain": `${CHANNEL}\n` }, listRow("b")).includes("rust-toolchain"));
+  assert.deepEqual(cargoReads(bare, listRow("b")), [".gitignore", "Cargo.toml", "crates/a/Cargo.toml", "crates/b", "crates/p/Cargo.toml", "vendor/v/Cargo.toml"], "what is not in the commit is not named");
+  // A workspace in a folder of the repository: its lockfile, and the settings in its folder and above it.
+  const deep = Object.fromEntries(Object.entries(MINI).map(([f, text]) => [f === "README.md" || f === ".gitignore" ? f : `sub/${f}`, text]));
+  const fromSub = cargoReads({ ...deep, ".cargo/config.toml": "", "rust-toolchain.toml": "", "sub/crates/.cargo/config.toml": "", "other/.cargo/config.toml": "" }, listRow("b", "sub"));
+  assert.deepEqual(fromSub, [".cargo", ".gitignore", "rust-toolchain.toml", "sub/.cargo", "sub/Cargo.lock", "sub/Cargo.toml", "sub/crates/a/Cargo.toml", "sub/crates/b", "sub/crates/p/Cargo.toml", "sub/rust-toolchain.toml", "sub/vendor/v/Cargo.toml"]);
+  assert.deepEqual(cargoReads(deep, listRow("b", "sub/")), cargoReads(deep, listRow("b", "sub")), "the row's folder with a slash at its end");
+  assert.deepEqual(cargoReads(deep, listRow("b", "sub\\")), cargoReads(deep, listRow("b", "sub")), "or written the Windows way");
+});
+
+test("cargoPackageReads: `.` when what the row reads cannot be shown", () => {
+  const whole = (files, row, why, isLink) => assert.deepEqual(cargoReads(files, row, isLink), ["."], why);
+  whole(MINI, { ...listRow("b"), args: ["package", "--list"] }, "the row names no crate");
+  whole(MINI, { ...listRow("b"), args: ["package", "-p", "a", "-p", "b", "--list"] }, "the row names two");
+  whole(MINI, { ...listRow("b"), args: undefined }, "the row has no words");
+  whole(MINI, listRow("nobody"), "a crate the workspace does not hold");
+  whole(MINI, listRow("x"), "a crate left out of the workspace");
+  whole(MINI, listRow("b", "crates"), "a row that runs where no workspace is");
+  whole({ ...MINI, "Cargo.toml": '[workspace]\nmembers = ["crates/**"]\n' }, listRow("b"), "a workspace that cannot be read");
+  whole({ ...MINI, "vendor/v/Cargo.toml": crateToml("b") }, listRow("b"), "two crates of the name");
+  whole({ ...MINI, "Cargo.toml": `${crateToml("root")}\n[workspace]\nmembers = ["crates/*"]\n` }, listRow("root"), "the crate is the repository's root");
+  const b = (more) => ({ ...MINI, "crates/b/Cargo.toml": crateToml("b", more) });
+  whole(b('readme = "../../../README.md"\n'), listRow("b"), "a readme outside the repository");
+  whole(b('license-file = "/etc/LICENSE"\n'), listRow("b"), "a licence at a fixed place on the machine");
+  whole(b('license-file = "C:/LICENSE"\n'), listRow("b"), "or on a Windows drive");
+  whole(b('build = "../../../build.rs"\n'), listRow("b"), "a build script outside the repository");
+  whole(b('\n[[bin]]\nname = "t"\npath = "../../../t.rs"\n'), listRow("b"), "a target outside the repository");
+  whole(b('include = ["src/**", "../shared/**"]\n'), listRow("b"), "an include pattern that climbs out");
+  whole(b('exclude = ["..\\\\shared"]\n'), listRow("b"), "an exclude pattern that climbs out, written the Windows way");
+  whole({ ...MINI, "Cargo.toml": `${MINI["Cargo.toml"]}\n[workspace.package]\nreadme = "../README.md"\n`, "crates/b/Cargo.toml": crateToml("b", "readme.workspace = true\n") }, listRow("b"), "the workspace's readme is outside the repository");
+  whole({ ...MINI, "crates/b/assets/link": "" }, listRow("b"), "a link in the crate: cargo lists what it points at", (f) => f === "crates/b/assets/link");
+  // A link in another crate is that crate's row's, and a pattern that stays inside is fine.
+  assert.notDeepEqual(cargoReads({ ...MINI, "crates/a/link": "" }, listRow("b"), (f) => f === "crates/a/link"), ["."]);
+  assert.notDeepEqual(cargoReads(b('include = ["src/**", "docs/a..b.md"]\nexclude = ["src/x"]\n'), listRow("b")), ["."]);
+});
+
+test("cargoLayoutWord: a narrowed row carries its workspace's word; a row that reads the repository carries none", () => {
+  const workspace = (dir) => cargoOf(MINI, dir);
+  assert.equal(cargoLayoutWord(listRow("b"), ["crates/b"], workspace), `--inputs=${cargoOf(MINI).layout} `);
+  assert.equal(cargoLayoutWord(listRow("b"), ["."], workspace), "");
+  assert.equal(cargoLayoutWord(listRow("b", "nowhere"), ["."], workspace), "", "and its workspace is not asked for");
+  // The word is that of the workspace the row runs in.
+  const sub = Object.fromEntries(Object.entries(MINI).map(([f, text]) => [`sub/${f}`, text]));
+  assert.equal(cargoLayoutWord(listRow("b", "sub"), ["sub/crates/b"], (dir) => cargoOf(sub, dir)), `--inputs=${cargoOf(sub, "sub").layout} `);
+});
+
+// cargo is run where the step list of a Cargo workspace is made, and by the test of cargo itself.
+const haveCargo = (() => { try { execFileSync("cargo", ["--version"], { cwd: ROOT, stdio: "ignore" }); return true; } catch { return false; } })();
+
+function cargoRepo(t) {
+  const dir = temp(t, "rk-reads-cargo-");
+  const write = writer(dir);
+  for (const [f, text] of Object.entries(MINI)) write(f, text);
+  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main");
+  const commit = (message) => { git("add", "-A"); git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", message); return git("rev-parse", "HEAD"); };
+  // The gate's key for a whole check, as in workspace() above.
+  const object = (sha, p) => { try { return git("rev-parse", "--verify", "--quiet", p === "." ? `${sha}^{tree}` : `${sha}:${p}`); } catch { return "absent"; } };
+  const keys = (sha) => {
+    const { list } = generateSteps(dir, { host: "linux", runner: "right-release" });
+    return new Map(list.checks.map((c) => [c.id, crypto.createHash("sha256").update(JSON.stringify([c.cmd, c.reads.map((p) => [p, object(sha, p)])])).digest("hex")]));
+  };
+  return { dir, write, git, commit, keys };
+}
+
+test("a change inside a crate runs that crate's listing again; a new, lost or renamed file and a manifest run every listing; another change runs none", { skip: haveCargo ? false : "cargo is not on this machine: the step list of a Cargo workspace cannot be made" }, (t) => {
+  const { dir, write, git, commit, keys } = cargoRepo(t);
+  let before = keys(commit("one"));
+  const rows = ["cargo-package-list:a", "cargo-package-list:b"];
+  assert.deepEqual([...before.keys()].filter((id) => id.startsWith("cargo-package-list")), rows, "p is never published and x is not in the workspace: neither has a row");
+  assert.ok(before.has("cargo-metadata"));
+  const step = (change, expected, why) => {
+    change();
+    const after = keys(commit(why));
+    assert.deepEqual(changed(before, after).filter((id) => id.startsWith("cargo-package-list")), expected, why);
+    assert.ok(changed(before, after).includes("cargo-metadata"), "a check that reads the repository runs again on any change");
+    before = after;
+  };
+  const edit = (f, text) => () => write(f, text);
+  step(edit("crates/a/src/lib.rs", "pub fn a() {}\n"), ["cargo-package-list:a"], "an edit in a");
+  step(edit("crates/b/src/lib.rs", "pub fn b() {}\n"), ["cargo-package-list:b"], "an edit in b: a depends on b, and its listing does not read b's code");
+  step(edit("crates/a/README.md", "a\n"), rows, "a new file in a: every row looks for every member's targets by name");
+  step(edit("crates/a/README.md", "a, changed\n"), ["cargo-package-list:a"], "and an edit to it is a's alone");
+  step(edit("crates/b/src/bin/tool.rs", "fn main() {}\n"), rows, "a new target in b");
+  step(() => git("mv", "crates/b/src/bin/tool.rs", "crates/b/src/bin/other.rs"), rows, "a target renamed");
+  step(() => git("rm", "-q", "crates/b/src/bin/other.rs"), rows, "a target taken away");
+  step(edit("crates/b/Cargo.toml", crateToml("b", 'description = "b"\n')), rows, "a member's manifest");
+  step(edit("crates/p/Cargo.toml", crateToml("p", 'publish = false\ndescription = "p"\n')), rows, "the manifest of a member with no row");
+  step(edit("crates/p/src/lib.rs", "pub fn p() {}\n"), [], "an edit inside a member with no row");
+  step(edit("crates/p/src/main.rs", "fn main() {}\n"), rows, "a new target in a member with no row");
+  step(edit("vendor/v/Cargo.toml", crateToml("v", 'description = "v"\n')), rows, "a path dependency's manifest");
+  step(edit("vendor/v/src/lib.rs", "pub fn v() {}\n"), [], "an edit inside a path dependency");
+  step(edit("crates/x/src/lib.rs", "pub fn x() {}\n"), [], "an edit in a crate left out of the workspace");
+  step(edit("crates/NOTES.md", "notes\n"), rows, "a new file where members are looked for");
+  step(edit("Cargo.toml", `${MINI["Cargo.toml"]}\n[workspace.package]\nlicense = "MIT"\n`), rows, "the workspace's manifest");
+  step(edit("Cargo.lock", "version = 4\n# changed\n"), rows, "the lockfile");
+  step(edit("rust-toolchain.toml", `${TOOLCHAIN}# changed\n`), rows, "the toolchain file");
+  step(edit(".cargo/config.toml", "[net]\noffline = true\n\n[term]\nquiet = false\n"), rows, "cargo's settings");
+  step(edit(".cargo/extra.toml", "\n"), rows, "a new file of cargo's settings");
+  step(edit(".gitignore", "target\n*.tmp\n"), rows, "what the listing leaves out");
+  step(edit("README.md", "mini, changed\n"), [], "the repository's README");
+  step(edit("docs/notes.md", "notes\n"), [], "a new folder outside the crates");
+  step(edit("packages/a/src/index.ts", "export {};\n"), [], "other code");
+  // A crate that starts to name a file outside its folder reads it from that commit on.
+  step(edit("crates/b/Cargo.toml", crateToml("b", 'readme = "../../README.md"\n')), rows, "b's manifest now names the README");
+  step(edit("README.md", "mini, changed again\n"), ["cargo-package-list:b"], "and b's listing reads it");
+  // The step list holds the same reads and word the functions give for the same commit.
+  const { list } = generateSteps(dir, { host: "linux", runner: "right-release" });
+  const tracked = trackedFiles(dir);
+  const ws = cargoWorkspace(".", tracked, { read: (f) => fs.readFileSync(path.join(dir, f), "utf8"), parse: toml });
+  for (const name of ["a", "b"]) {
+    const check = list.checks.find((c) => c.id === `cargo-package-list:${name}`);
+    assert.deepEqual(check.reads, cargoPackageReads(listRow(name), { tracked, workspace: () => ws, isLink: () => false }));
+    assert.equal(check.cmd, `right-release scan --inputs=${ws.layout} cargo-package-list:${name}`);
+  }
+});
+
+test("a link in a crate, and a workspace that cannot be read, put the listing back on the whole repository with no word", { skip: process.platform === "win32" ? "makes a link" : haveCargo ? false : "cargo is not on this machine" }, (t) => {
+  const { dir, write, commit, keys } = cargoRepo(t);
+  commit("one");
+  const row = (id) => generateSteps(dir, { host: "linux", runner: "right-release" }).list.checks.find((c) => c.id === id);
+  fs.symlinkSync("../../README.md", path.join(dir, "crates/b/README.md"));
+  commit("a link");
+  assert.deepEqual([row("cargo-package-list:b").reads, row("cargo-package-list:b").cmd], [["."], "right-release scan cargo-package-list:b"]);
+  assert.notDeepEqual(row("cargo-package-list:a").reads, ["."], "a's listing does not list b's link");
+  write("Cargo.toml", '[workspace]\nmembers = ["crates/[ab]", "crates/p"]\nexclude = ["crates/x"]\nresolver = "2"\n');
+  const sha = commit("a pattern this code does not read");
+  for (const id of ["cargo-package-list:a", "cargo-package-list:b"]) assert.deepEqual([row(id).reads, row(id).cmd], [["."], `right-release scan ${id}`]);
+  assert.equal(keys(sha).size > 0, true);
+});
+
+test("cargo itself: a listing is the same in a tree that holds only what its row reads and the names of the other files, and fails without the names", { skip: haveCargo ? false : "cargo is not on this machine" }, (t) => {
+  const full = temp(t, "rk-reads-cargo-full-");
+  const write = writer(full);
+  const { "Cargo.lock": _lock, ...files } = MINI; // cargo writes the lockfile below
+  for (const [f, text] of Object.entries({ ...files, "crates/a/src/lib.rs": "pub fn a() {}\n", "crates/a/README.md": "a\n", "crates/b/src/lib.rs": "pub fn b() {}\n", "crates/b/tests/t.rs": "#[test]\nfn t() {}\n" })) write(f, text);
+  const cargo = (cwd, ...args) => { try { return { ok: true, out: execFileSync("cargo", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CARGO_TERM_COLOR: "never" } }) }; } catch (error) { return { ok: false, out: String(error.stderr) }; } };
+  const locked = cargo(full, "generate-lockfile", "--offline");
+  assert.ok(locked.ok, locked.out);
+  const repo = (dir) => { for (const args of [["init", "-q", "-b", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "one"]]) execFileSync("git", args, { cwd: dir }); };
+  repo(full);
+  const tracked = trackedFiles(full);
+  const ws = cargoWorkspace(".", tracked, { read: (f) => fs.readFileSync(path.join(full, f), "utf8"), parse: toml });
+  const listing = (dir, name) => cargo(dir, "package", "-p", name, "--list", "--allow-dirty", "--locked", "--offline");
+  for (const name of ["a", "b"]) {
+    const reads = cargoPackageReads(listRow(name), { tracked, workspace: () => ws, isLink: () => false });
+    assert.notDeepEqual(reads, ["."]);
+    const whole = listing(full, name);
+    assert.ok(whole.ok, whole.out);
+    assert.match(whole.out, /^src\/lib\.rs$/m);
+    const narrow = (names) => {
+      const dir = temp(t, "rk-reads-cargo-narrow-");
+      for (const f of tracked) {
+        const read = reads.some((p) => under(f, p));
+        if (!read && !names) continue;
+        fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+        if (read) fs.copyFileSync(path.join(full, f), path.join(dir, f)); else fs.writeFileSync(path.join(dir, f), "");
+      }
+      repo(dir);
+      return listing(dir, name);
+    };
+    assert.deepEqual(narrow(true), whole, `${name}: its reads and the other files' names`);
+    const bare = narrow(false);
+    assert.equal(bare.ok, false, `${name}: without the other members' files cargo cannot load the workspace`);
+    assert.match(bare.out, /no targets specified in the manifest/);
+  }
+});
+
+test("on this repository every crate listing names what it reads: its crate, every manifest of the workspace and the settings, and no other crate's code", () => {
+  const { list } = generateSteps(ROOT, { host: "linux", runner: RUNNER });
+  const tracked = trackedFiles(ROOT);
+  const checks = list.checks.filter((c) => c.id.startsWith("cargo-package-list:"));
+  assert.ok(checks.length > 200, `${checks.length} crate listings`);
+  // Counted here from the tracked files, not from the code under test: the root workspace takes crates/*.
+  const root = toml(fs.readFileSync(path.join(ROOT, "Cargo.toml"), "utf8"));
+  assert.deepEqual(root.workspace.members, ["crates/*"]);
+  const members = tracked.filter((f) => /^crates\/[^/]+\/Cargo\.toml$/.test(f) && !root.workspace.exclude.includes(path.posix.dirname(f)));
+  assert.ok(members.length >= checks.length);
+  const nameAt = new Map(members.map((f) => [toml(fs.readFileSync(path.join(ROOT, f), "utf8")).package.name, path.posix.dirname(f)]));
+  const words = new Set();
+  for (const check of checks) {
+    const name = check.id.slice("cargo-package-list:".length);
+    const dir = nameAt.get(name);
+    assert.ok(dir, `${name} is a member`);
+    assert.equal(check.reads.includes("."), false, `${check.id} does not read the repository`);
+    const reads = new Set(check.reads);
+    for (const f of [dir, "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".gitignore", ".cargo", ...members.filter((m) => path.posix.dirname(m) !== dir)]) assert.ok(reads.has(f), `${check.id} reads ${f}`);
+    for (const p of check.reads) assert.ok(p === dir || path.posix.basename(p) === "Cargo.toml" || ["Cargo.lock", "rust-toolchain.toml", ".gitignore", ".cargo"].includes(p), `${check.id} reads ${p}`);
+    const word = /^(.*) scan (--inputs=[0-9a-f]{32}) (\S+)$/.exec(check.cmd);
+    assert.deepEqual(word?.slice(1), [RUNNER, word?.[2], check.id], check.cmd);
+    words.add(word[2]);
+  }
+  assert.equal(words.size, 1, "one workspace, one word");
+  // A change to one of these runs no crate listing again, and a change in a crate runs that crate's only.
+  const reading = (f) => checks.filter((c) => c.reads.some((p) => under(f, p))).map((c) => c.id);
+  for (const f of ["README.md", "docs/CI.md", "packages/release/CHANGELOG.md", "packages/onboarding/src/index.ts", ".github/workflows/ci.yml", "pnpm-lock.yaml"]) assert.deepEqual(reading(f), [], f);
+  const one = checks[0].id.slice("cargo-package-list:".length);
+  const inside = tracked.find((f) => f.startsWith(`${nameAt.get(one)}/src/`));
+  assert.ok(inside, `${one} has a source file`);
+  assert.deepEqual(reading(inside), [checks[0].id]);
+  assert.equal(reading(`${nameAt.get(one)}/Cargo.toml`).length, checks.length);
 });

@@ -245,3 +245,114 @@ export function outsideReads(listed, reads, root, { realpath = (f) => fs.realpat
   }
   return [...out].sort();
 }
+
+// ---- cargo-package-list:<crate> ----
+
+// `cargo package -p <crate> --list --locked` loads the whole workspace before it lists one crate's files. It reads
+// the workspace's manifest, every member's, every path dependency's and Cargo.lock, and it looks in every member's
+// folder for that member's targets (src/lib.rs, src/bin/*, tests/* ...): it needs their names, never what is in
+// them. Then it lists the crate's own folder, leaving out what the .gitignore files above it say, and the files the
+// crate's manifest names outside its folder. So a row reads those files, and its command carries one word made from
+// the names of every file in the workspace's crates (cargoLayoutWord, as `scan --inputs=<word>`): a file added to,
+// taken from or renamed in any crate runs every row again, and an edit inside a file runs only the row of the crate
+// that holds it.
+const DEPENDENCY_TABLES = Object.freeze(["dependencies", "dev-dependencies", "build-dependencies"]);
+const manifestAt = (dir) => (dir === "." ? "Cargo.toml" : `${dir}/Cargo.toml`);
+const isTable = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const tablesIn = (v) => (isTable(v) ? Object.values(v).filter(isTable) : []);
+function dependencyPaths(manifest) {
+  const holders = [manifest, ...tablesIn(manifest.target)];
+  const specs = holders.flatMap((h) => DEPENDENCY_TABLES.flatMap((k) => tablesIn(h[k])));
+  specs.push(...tablesIn(manifest.workspace?.dependencies), ...tablesIn(manifest.patch).flatMap(tablesIn), ...tablesIn(manifest.replace));
+  return specs.map((spec) => spec.path).filter((p) => typeof p === "string");
+}
+// A path a manifest names, from the repository's root; null when it is not a place in the repository.
+function placeFrom(dir, p) {
+  const named = String(p).split("\\").join("/");
+  if (path.posix.isAbsolute(named) || /^[A-Za-z]:/.test(named)) return null; // a fixed place on the machine
+  const resolved = path.posix.normalize(path.posix.join(dir, named)).replace(/\/$/, "") || ".";
+  return resolved === ".." || resolved.startsWith("../") ? null : resolved;
+}
+const rowDir = (row) => path.posix.normalize(String(row?.cwd ?? ".").split("\\").join("/")).replace(/\/$/, "") || ".";
+
+// The Cargo workspace whose root manifest is in folder `ws`: every manifest cargo reads to load it, its crates by
+// name, and `layout`, one word for the names of every file in its crates. null when that cannot be shown: no
+// workspace manifest there, a manifest that cannot be read, a member pattern other than names with `*` for one
+// folder, or a member or path dependency outside the repository.
+export function cargoWorkspace(ws, tracked, { read, parse }) {
+  const known = new Set(tracked);
+  if (!known.has(manifestAt(ws))) return null;
+  const parsed = new Map();
+  const load = (file) => { if (!parsed.has(file)) parsed.set(file, parse(read(file))); return parsed.get(file); };
+  try {
+    const root = load(manifestAt(ws));
+    if (!isTable(root.workspace)) return null; // cargo would look for the workspace in the folders above
+    const members = strings(root.workspace.members);
+    if (members.some((m) => /[?[\]{}!]|\*\*/.test(m))) return null;
+    const places = members.map((m) => placeFrom(ws, m));
+    if (places.includes(null)) return null;
+    const excluded = strings(root.workspace.exclude).map((e) => placeFrom(ws, e)).filter((e) => e !== null);
+    const shapes = places.map((p) => p.split("*").map((s) => s.replace(/[.+^$()|\\]/g, "\\$&")).join("[^/]+"));
+    const memberDir = (d) => shapes.some((s) => new RegExp(`^${s}$`).test(d)) && !excluded.some((e) => under(d, e));
+    const files = new Set([manifestAt(ws), ...tracked.filter((f) => path.posix.basename(f) === "Cargo.toml" && memberDir(path.posix.dirname(f)))]);
+    const todo = [...files];
+    while (todo.length) {
+      const file = todo.pop();
+      for (const p of dependencyPaths(load(file))) {
+        const target = placeFrom(path.posix.dirname(file), p);
+        if (target === null) return null;
+        const manifest = manifestAt(target);
+        if (known.has(manifest) && !files.has(manifest)) { files.add(manifest); todo.push(manifest); }
+      }
+    }
+    const crates = new Map();
+    for (const file of files) {
+      const name = load(file).package?.name;
+      if (typeof name !== "string") continue;
+      crates.set(name, crates.has(name) ? null : { dir: path.posix.dirname(file), manifest: load(file) }); // two crates of one name: not known
+    }
+    // Every file in a folder a member pattern matches, with a manifest or not, and in each crate cargo loads.
+    const crateDirs = [...crates.values()].filter(Boolean).map((c) => c.dir);
+    const inCrates = (f) => places.includes(".") || shapes.some((s) => new RegExp(`^${s}(/|$)`).test(f)) || crateDirs.some((d) => under(f, d));
+    const layout = crypto.createHash("sha256").update(tracked.filter(inCrates).sort().join("\0")).digest("hex").slice(0, 32);
+    return { dir: ws, root, manifests: [...files].sort(), crates, layout };
+  } catch { return null; }
+}
+
+// What `cargo-package-list:<crate>` reads. `["."]` when it cannot be shown: the row names no single crate, the
+// workspace cannot be read (cargoWorkspace), the crate is not in it or is the repository's root, a file of the
+// crate is a link, or its manifest names a file outside the repository or a pattern that climbs out of its folder.
+export function cargoPackageReads(row, { tracked, workspace, isLink }) {
+  const args = Array.isArray(row?.args) ? row.args : [];
+  const named = args.flatMap((a, i) => (a === "-p" || a === "--package" ? [args[i + 1]] : []));
+  const ws = workspace(rowDir(row));
+  const crate = named.length === 1 && ws ? ws.crates.get(named[0]) : null;
+  if (!crate || crate.dir === ".") return ["."];
+  const pkg = isTable(crate.manifest.package) ? crate.manifest.package : {};
+  const targets = ["bin", "example", "test", "bench"].flatMap((k) => (Array.isArray(crate.manifest[k]) ? crate.manifest[k] : [])).concat([crate.manifest.lib]);
+  const files = [pkg.readme, pkg["license-file"], pkg.build, ...targets.map((t) => t?.path)].filter((p) => typeof p === "string").map((p) => placeFrom(crate.dir, p));
+  for (const key of ["readme", "license-file"]) {
+    if (pkg[key]?.workspace === true && typeof ws.root.workspace.package?.[key] === "string") files.push(placeFrom(ws.dir, ws.root.workspace.package[key]));
+  }
+  if (files.includes(null) || [...strings(pkg.include), ...strings(pkg.exclude)].some((p) => String(p).split(/[\\/]/).includes(".."))) return ["."];
+  if (tracked.some((f) => under(f, crate.dir) && isLink(f))) return ["."];
+  const known = new Set(tracked);
+  const above = [];
+  const climb = (from, visit) => { for (let d = from; ; d = path.posix.dirname(d)) { visit((name) => (d === "." ? name : `${d}/${name}`)); if (d === ".") break; } };
+  // .gitignore files above the crate decide what its folder lists; cargo and rustup look for their settings from
+  // the folder the row runs in.
+  climb(path.posix.dirname(crate.dir), (at) => { if (known.has(at(".gitignore"))) above.push(at(".gitignore")); });
+  climb(ws.dir, (at) => {
+    above.push(...["rust-toolchain.toml", "rust-toolchain"].map(at).filter((f) => known.has(f)));
+    if (tracked.some((f) => f.startsWith(`${at(".cargo")}/`))) above.push(at(".cargo"));
+  });
+  const lock = ws.dir === "." ? "Cargo.lock" : `${ws.dir}/Cargo.lock`;
+  const outside = [...ws.manifests, ...(known.has(lock) ? [lock] : []), ...above, ...files].filter((f) => !under(f, crate.dir));
+  return [...new Set([crate.dir, ...outside])].sort();
+}
+
+// The word a narrowed row's command carries for the names of the files in the workspace's crates; "" for a row
+// that reads the repository, whose key already holds them.
+export function cargoLayoutWord(row, reads, workspace) {
+  return reads.includes(".") ? "" : `--inputs=${workspace(rowDir(row)).layout} `;
+}
