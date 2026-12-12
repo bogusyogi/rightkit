@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { QUIET_NOTICE_MS, withQuietNotice } from "./bin/rightkit-gate.mjs";
+import { QUIET_NOTICE_MS, withQuietNotice } from "./gate/legacy-main.mjs";
 
 test("a line printed after ten seconds of silence is preceded by how long the gate printed nothing", () => {
   const lines = []; let t = 1000; const clock = { last: 0 };

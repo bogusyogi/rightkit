@@ -36,6 +36,17 @@ test("G17: check, compile and ci are the door's stages and all go to the Go gate
   const g = fakeGate(0, { status: "pass" });
   assert.equal(runGoDoor(["--to", "package"], io(g.spawn)), 2);
   assert.equal(g.calls.length, 0, "a stage the door does not offer runs nothing, not the old gate");
+  // RK-01 PR-3: `--to package` and `--to tool` (and any other word) say so, with nothing spawned, in either spelling.
+  for (const stage of ["package", "tool", "release", "build"]) {
+    for (const argv of [["--to", stage], [`--to=${stage}`, "--commit", "abc"]]) {
+      const lines = [];
+      const code = runGoDoor(argv, { ...io(g.spawn), err: (l) => lines.push(l) });
+      assert.equal(code, 2, argv.join(" "));
+      assert.equal(lines.length, 1, argv.join(" "));
+      assert.match(lines[0], new RegExp(`^rightkit-gate: unsupported stage --to ${stage}; use --to check, --to compile, or --to ci`), argv.join(" "));
+    }
+  }
+  assert.equal(g.calls.length, 0, "no stage the door does not offer spawned anything");
 });
 
 // What the gate says for each subcommand, in the shapes cli.go sends. run: [exit, reply, stderr]; wait: [exit, stderr];
@@ -297,10 +308,17 @@ test("RK-01: the door takes only the flags it acts on; every other token is 2 wi
   assert.deepEqual(spelled.calls[0], ["/opt/gate/gate", "run", path.resolve("/other"), "--to", "check", "--commit", "abc", "--json", "--timeout", String(DOOR_BUDGET_S)]);
 });
 
-test("T75: names others import still resolve after the door changed", async () => {
+test("T75: the names others import come from legacy-main.mjs, and the entry no longer re-exports them (RK-01 PR-3)", async () => {
+  const legacy = await import("./legacy-main.mjs");
+  assert.equal(typeof legacy.main, "function", "scripts/sim/door-lifecycle.mjs imports main");
+  assert.equal(typeof legacy.cargoHomeOf, "function", "packages/release tests import their names from legacy-main.mjs");
   const gateFile = await import("../bin/rightkit-gate.mjs");
-  assert.equal(typeof gateFile.main, "function", "scripts/sim/door-lifecycle.mjs imports main");
-  assert.equal(typeof gateFile.externalInputs, "function", "scripts/ci/run-deterministic-scans.mjs imports externalInputs");
+  assert.deepEqual(Object.keys(gateFile), [], "the entry exports nothing: it routes");
+  const { checkAnsweredWithoutGate, ruleTierProblem } = await import("./check-args.mjs");
+  assert.equal(checkAnsweredWithoutGate(["--list"]), true);
+  assert.equal(checkAnsweredWithoutGate(["--rule-tier", "bad"]), true);
+  assert.equal(checkAnsweredWithoutGate(["--commit", "HEAD"]), false);
+  assert.equal(ruleTierProblem(["--rule-tier", "release"], () => "release"), null);
   const door = await import("../door.mjs");
   assert.equal(typeof door.requireDoor, "function", "ScrapeRight imports requireDoor");
 });

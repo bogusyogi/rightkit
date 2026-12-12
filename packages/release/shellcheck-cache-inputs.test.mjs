@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { buildCacheDigest } from "./bin/rightkit-gate.mjs";
+import { buildCacheDigest } from "./gate/legacy-main.mjs";
 
 const scan = {
   id: "shellcheck", class: "A", tool: "shellcheck", root: "content",

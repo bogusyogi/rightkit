@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { buildCacheDigest } from "./bin/rightkit-gate.mjs";
+import { buildCacheDigest } from "./gate/legacy-main.mjs";
 import { parseLock } from "./lock-graph.mjs";
 
 // A repo shaped like Pulse: crate pulse-core has a lib and a bin; the bin (src/main.rs) include_str!s the root package.json.

@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
-import { main, GATE_SELF } from "./bin/rightkit-gate.mjs";
+import { main, GATE_SELF } from "./gate/legacy-main.mjs";
 import { runReleaseCheck } from "./gate/legacy-main.mjs";
 import { resolveTargetRoot } from "./cargo-target.mjs";
 
@@ -62,6 +62,47 @@ test("rightkit-gate check --list and a bad --rule-tier are answered with no gate
     assert.equal(door.status, 2, `check ${args.join(" ")}`);
     assert.match(door.stderr, new RegExp(`^rightkit-gate: ${flag} is not supported by the door`, "m"), `check ${args.join(" ")}`);
     assert.doesNotMatch(door.stderr, /not installed/, `check ${args.join(" ")}: refused before a gate is looked for`);
+  }
+});
+test("the entry sends a door stage to the door, a few subcommands with a live caller to the old controller, and anything else is 2 with nothing started (RK-01 PR-3)", (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rk-entry-routes-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const bare = { ...process.env, LOCALAPPDATA: path.join(tmp, "AppData", "Local"), HOME: tmp, USERPROFILE: tmp };
+  for (const name of ["RK_GATE", "GATE_HOME", "GITHUB_ACTIONS", "RUNNER_TEMP"]) delete bare[name];
+  const entry = (args) => {
+    const r = spawnSync(process.execPath, [gate, ...args], { cwd: process.cwd(), encoding: "utf8", windowsHide: true, env: bare });
+    assert.ifError(r.error);
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+  };
+  // Not a door stage and not on the list: the old controller's own routes are closed. The message is the entry's, so neither the
+  // old controller nor the door (whose own refusal says the gate is not installed) was reached.
+  for (const args of [[], ["--class-a"], ["--full-a"], ["--all"], ["--pre-push"], ["--worktree"], ["--only", "eol-policy"], ["--unit", "cargo:x"], ["bogus"], ["checks"], ["--list"]]) {
+    const r = entry(args);
+    assert.equal(r.status, 2, `rightkit-gate ${args.join(" ")}`);
+    assert.match(r.stderr, /^rightkit-gate: (no command|"[^"]*") is not a command of the door; nothing ran\nusage: rightkit-gate --to check\|compile\|ci /, `rightkit-gate ${args.join(" ")}`);
+    assert.equal(r.stdout, "", `rightkit-gate ${args.join(" ")}`);
+  }
+  // A door stage is the door's, whatever else is on the line, and never the old controller's.
+  for (const args of [["--to", "check"], ["--commit", "HEAD", "--to=compile"], ["check"]]) {
+    const r = entry(args);
+    assert.equal(r.status, 2, args.join(" "));
+    assert.match(r.stderr, /the RustRight gate is not installed on this host/, `${args.join(" ")} is the door's`);
+  }
+  // Stages that are not the door's are refused by the door before it looks for a gate.
+  for (const stage of ["package", "tool", "release"]) {
+    const r = entry(["--to", stage]);
+    assert.equal(r.status, 2, stage);
+    assert.match(r.stderr, new RegExp(`^rightkit-gate: unsupported stage --to ${stage}; use --to check, --to compile, or --to ci`), stage);
+    assert.doesNotMatch(r.stderr, /not installed/, `${stage} is refused before a gate is looked for`);
+  }
+  // The subcommands that still have a live caller reach the old controller (install-hook has its own test below).
+  const version = entry(["--version"]);
+  assert.equal(version.status, 0, version.stderr);
+  assert.equal(version.stdout.trim(), JSON.parse(fs.readFileSync(new URL("./package.json", import.meta.url), "utf8")).version);
+  for (const flag of ["--help", "-h"]) {
+    const help = entry([flag]);
+    assert.equal(help.status, 0, `${flag}: ${help.stderr}`);
+    assert.match(help.stdout, /^usage: rightkit-gate /m, flag);
   }
 });
 test("both hook entry points retire only RightKit hooks, restore foreign hooks and register agent hook idempotently", (t) => {

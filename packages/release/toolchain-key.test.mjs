@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { buildCacheDigest, resolvedToolchainKey } from "./bin/rightkit-gate.mjs";
+import { buildCacheDigest, resolvedToolchainKey } from "./gate/legacy-main.mjs";
 import { openClassBHistory } from "./class-a-cache-history.mjs";
 import { gateIdentity } from "./gate/compile.mjs";
 import { parseLock } from "./lock-graph.mjs";

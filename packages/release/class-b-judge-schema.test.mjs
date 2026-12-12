@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import { CLASS_B_JUDGE_SCHEMA, classBJudgeFiles } from "./bin/rightkit-gate.mjs";
+import { CLASS_B_JUDGE_SCHEMA, classBJudgeFiles } from "./gate/legacy-main.mjs";
 
 // 2026-12-02: cargo-target-shim.mjs clears Windows ReadOnly on leftover cargo.exe before copy and still verifies clientSha256.
 // 2026-12-03: seam-broker.mjs splits a seam call into prepare and finish so an asynchronous call (GC-A35 submit-ahead) shares

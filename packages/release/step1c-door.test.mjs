@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { concreteHostTarget, failureBreakdownLines, FAILURE_BREAKDOWN_FIELDS, l16Refusal, snapshotAppRootOf, stageWebBuildOnce } from "./bin/rightkit-gate.mjs";
+import { concreteHostTarget, failureBreakdownLines, FAILURE_BREAKDOWN_FIELDS, l16Refusal, snapshotAppRootOf, stageWebBuildOnce } from "./gate/legacy-main.mjs";
 import { mainOnlyProblem } from "./step1c.mjs";
 
 const git = (table) => (cmd, args) => {

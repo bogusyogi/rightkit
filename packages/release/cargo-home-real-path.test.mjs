@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { cargoHomeOf } from "./bin/rightkit-gate.mjs";
+import { cargoHomeOf } from "./gate/legacy-main.mjs";
 import { cargoWorkspaceTopology } from "./snapshot-metadata.mjs";
 
 function homes(t) {

@@ -8,7 +8,7 @@ import { CHECKER_CLOSURE_FILES, CHECKER_IDENTITY, explainKeyChange, fileScanCach
 import { codeClosure } from "./code-closure.mjs";
 import { crateFeatureContextDigest } from "./cargo-selection.mjs";
 import { createNodeCheckCacheDigest } from "./node-check-cache.mjs";
-import { appRuleGateIdentity, formatMissTag, sidecarGateIdentity } from "./bin/rightkit-gate.mjs";
+import { appRuleGateIdentity, formatMissTag, sidecarGateIdentity } from "./gate/legacy-main.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 

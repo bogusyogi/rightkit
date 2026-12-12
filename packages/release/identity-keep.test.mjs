@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { identityStateKey, keepIdentityPackage, restoreIdentityPackage } from "./bin/rightkit-gate.mjs";
+import { identityStateKey, keepIdentityPackage, restoreIdentityPackage } from "./gate/legacy-main.mjs";
 
 const TREE = "a".repeat(40);
 const sha = (s) => createHash("sha256").update(s).digest("hex");

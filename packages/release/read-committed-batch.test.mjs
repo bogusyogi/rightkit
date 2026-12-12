@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { readCommittedBatch } from "./bin/rightkit-gate.mjs";
+import { readCommittedBatch } from "./gate/legacy-main.mjs";
 import { defaultSpawn } from "./deterministic-scans.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");

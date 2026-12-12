@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import * as gate from "./bin/rightkit-gate.mjs";
+import * as gate from "./gate/legacy-main.mjs";
 import { cargoBinGroups } from "./stage-sidecar.mjs";
 
 test("NN09: the warm-up's splits reach the gate log and the run's split record", () => {

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
-import { main, runSharedUnitList } from "./bin/rightkit-gate.mjs";
+import { main, runSharedUnitList } from "./gate/legacy-main.mjs";
 import { takeSnapshotLock } from "./snapshot.mjs";
 
 const GIT = ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"];

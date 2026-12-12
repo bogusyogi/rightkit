@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { PROTECTED_RECORD_REF, callerRefusal, genuineGithubRun, ignoredCallerVariable } from "./bin/rightkit-gate.mjs";
+import { PROTECTED_RECORD_REF, callerRefusal, genuineGithubRun, ignoredCallerVariable } from "./gate/legacy-main.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const none = () => false; const broker = (p) => /rustright[\\/]runtime$/.test(p);
@@ -58,7 +58,7 @@ test("F4: a check that skipped executing scans says PARTIAL and never prints a f
 });
 test("a run from the command line has every default file function (0.6.68 lost readFile, writeFile, mkdir, chmod and readdir to a comment)", async () => {
   const fs2 = await import("node:fs"); const os2 = await import("node:os"); const path2 = await import("node:path");
-  const { main } = await import("./bin/rightkit-gate.mjs");
+  const { main } = await import("./gate/legacy-main.mjs");
   const dir = fs2.mkdtempSync(path2.join(os2.tmpdir(), "rk-units-")); const file = path2.join(dir, "units.json"); fs2.writeFileSync(file, JSON.stringify({ units: ["cargo:rightkit-time"] }));
   const errs = []; const spawn = (c, a) => ({ status: c === "git" && a[1] === "--show-toplevel" ? 0 : 1, stdout: c === "git" && a[1] === "--show-toplevel" ? `${dir}\n` : "", stderr: "stub" });
   await main(["--to", "check", "--units-file", file, "--commit", "0".repeat(40)], { cwd: dir, out: () => {}, err: (s) => errs.push(String(s)), spawn });

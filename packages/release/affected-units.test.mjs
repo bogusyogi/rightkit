@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { buildInventory, classifyUnitResults, selectAffectedAcrossInventories, selectAffectedUnits, unitListReport } from "./affected-units.mjs";
-import { privateUnitManifest } from "./bin/rightkit-gate.mjs";
+import { privateUnitManifest } from "./gate/legacy-main.mjs";
 import { scopeScans } from "./app-closure.mjs";
 import { batchClippyInvocations } from "./local-publish.mjs";
 import { planScans } from "./deterministic-scans.mjs";

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { sidecarSourceDirs, sidecarSourceKey, treeScopedStaging, webBuildCacheList } from "./bin/rightkit-gate.mjs";
+import { sidecarSourceDirs, sidecarSourceKey, treeScopedStaging, webBuildCacheList } from "./gate/legacy-main.mjs";
 import { isRememberedRead } from "./deterministic-scans.mjs";
 
 const C = "c".repeat(40);
@@ -60,7 +60,7 @@ test("sidecar staging is told its build mode; a caller's RIGHTKIT_BUILD_MODE nev
 });
 test("the staged files are compared by path and sha256, not by when the receipt was written", async () => {
   const fs = await import("node:fs"); const os = await import("node:os"); const path = await import("node:path");
-  const { stagedFilesDigest } = await import("./bin/rightkit-gate.mjs");
+  const { stagedFilesDigest } = await import("./gate/legacy-main.mjs");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-receipt-")); const f = path.join(dir, "stage-sidecar.json");
   const files = [{ path: "src-tauri/binaries/e.exe", sha256: "a".repeat(64) }];
   fs.writeFileSync(f, JSON.stringify({ stagedAt: "2026-11-24T10:00:00Z", files })); const one = stagedFilesDigest(f);
@@ -135,7 +135,7 @@ test("a scoped snapshot walk reads only the watcher's changed paths, applies the
 });
 
 test("the stage close walks only what the watcher proves changed, and says why when it walks everything", async () => {
-  const { snapshotChangeScope } = await import("./bin/rightkit-gate.mjs");
+  const { snapshotChangeScope } = await import("./gate/legacy-main.mjs");
   const ds = { path: "/snap/abc", tree: "t".repeat(40), fullyProven: true };
   const ask = (reply) => ({ residentAsk: () => reply, env: {} });
   assert.deepEqual(await snapshotChangeScope(ask({ ok: true, generation: 7, base: { tree: ds.tree, changed: ["a"], renamed: ["b"] } }), ds), { scope: { exact: ["a"], roots: ["b"] }, generation: 7 });

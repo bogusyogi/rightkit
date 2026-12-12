@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { launchBackground, sidecarStagingCurrent, stageWebBuildOnce, startSidecarWarmups } from "./bin/rightkit-gate.mjs";
+import { launchBackground, sidecarStagingCurrent, stageWebBuildOnce, startSidecarWarmups } from "./gate/legacy-main.mjs";
 import { parseStageSidecarArgs } from "./stage-sidecar-command.mjs";
 
 // GC-A35: the broker holds queued work while the gate does local work in the compile stage.

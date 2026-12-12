@@ -6,7 +6,7 @@ import path from "node:path";
 import { expandPackageRecipeTarget } from "./package-recipe-targets.mjs";
 import { runBuildStateMachine } from "./release-state.mjs";
 import { packageHookBinaries, writePackageHookSignedReceipt } from "./package-hook-signed.mjs";
-import { packageSignedInPlace } from "./bin/rightkit-gate.mjs";
+import { packageSignedInPlace } from "./gate/legacy-main.mjs";
 
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `rk-${name}-`));
 const read = (file) => fs.readFileSync(new URL(file, import.meta.url), "utf8");

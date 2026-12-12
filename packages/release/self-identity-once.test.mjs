@@ -9,7 +9,7 @@ import { processIdentity } from "./gate-seam.mjs";
 // AA18 (accept-l, 2 Dec): every gate asked the OS for its own birth time twice, once for the seam lock body and once for the
 // snapshot lock; a process's birth time never changes, so the second answer comes from memory.
 test("the gate reads its own birth identity once: the seam lock's read serves the snapshot lock's", async () => {
-  const { seamLockFor } = await import("./bin/rightkit-gate.mjs");
+  const { seamLockFor } = await import("./gate/legacy-main.mjs");
   const probes = [];
   const counted = (cmd, args, opts) => { if (/powershell|(^|\/)ps$/i.test(cmd)) probes.push(cmd); return spawnSync(cmd, args, { ...opts, encoding: "utf8", windowsHide: true }); };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "self-identity-"));

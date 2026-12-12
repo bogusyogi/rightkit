@@ -317,7 +317,7 @@ test("the lock body is { pid, identity, commit, token } with the broker's identi
 
 test("the door's lock step resolves the judge's client as the seam does (absolute `which rustright`): with the real Mac/Dell executor shape, which carries no client field, the judge still asks the broker and reclaims on its IDLE echo (rightkit#1548)", async () => {
   if (process.platform === "win32") return;
-  const { seamLockFor } = await import("./bin/rightkit-gate.mjs");
+  const { seamLockFor } = await import("./gate/legacy-main.mjs");
   const { spawnSync } = await import("node:child_process");
   const dir = sockDir(); const sock = sockAt(dir, "b"); const seenFile = path.join(dir, "seen.json");
   const clientDir = path.join(dir, "runtime"); fs.mkdirSync(clientDir); const client = path.join(clientDir, "rustright");
@@ -347,7 +347,7 @@ test("the door's lock step resolves the judge's client as the seam does (absolut
 });
 
 test("appRootOf finds the nested app on Windows whatever the letter case of the cwd, keeps the committed spelling, and refuses a sibling prefix (rightkit#1553)", async () => {
-  const { appRootOf } = await import("./bin/rightkit-gate.mjs");
+  const { appRootOf } = await import("./gate/legacy-main.mjs");
   const dirs = new Set([".", "tauri-app-next"]);
   const dell = appRootOf({ root: "D:/Claude/heardright", cwd: "D:\\claude\\heardright\\tauri-app-next", configDirs: dirs, platform: "win32" });
   assert.equal(dell.appDir, "tauri-app-next");
@@ -369,7 +369,7 @@ test("appRootOf finds the nested app on Windows whatever the letter case of the 
 });
 
 test("a staged entry re-signed in place is admitted only from its staged bytes to the reported signed bytes (rightkit#1555)", async () => {
-  const { signedInPlaceAdmits } = await import("./bin/rightkit-gate.mjs");
+  const { signedInPlaceAdmits } = await import("./gate/legacy-main.mjs");
   const a = "a".repeat(64), b = "b".repeat(64), c = "c".repeat(64);
   const was = { path: "src-tauri/binaries/engine.exe", kind: "staged", sha256: a, size: 10 };
   assert.equal(signedInPlaceAdmits(was, { sha256: b }, { sha256Before: a, sha256After: b }), true);
@@ -380,7 +380,7 @@ test("a staged entry re-signed in place is admitted only from its staged bytes t
 });
 
 test("the gate verifies every reported in-place file's Authenticode signature and signer itself (rightkit#1555)", async () => {
-  const { assertSignedInPlaceSigned } = await import("./bin/rightkit-gate.mjs");
+  const { assertSignedInPlaceSigned } = await import("./gate/legacy-main.mjs");
   const { SIGN_SUBJECT } = await import("./suite-signing-policy.mjs");
   const snap = path.join(os.tmpdir(), "rk-snap-verify");
   const map = new Map([["src-tauri/binaries/engine.exe", { sha256Before: "a".repeat(64), sha256After: "b".repeat(64) }]]);

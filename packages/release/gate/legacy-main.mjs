@@ -69,6 +69,7 @@ import { contentStore, installProbeMemo } from "../probe-memo.mjs";
 import { discoveryRun, sealedRepoInfo, setTreeListingStore } from "../snapshot-git.mjs";
 import { processIdentity, snapshotLockBody, verdictFileName } from "../gate-seam.mjs";
 import { closeDeadRuns, endOf, openRunRecord, recordsRun } from "../run-record.mjs";
+import { ruleTierProblem } from "./check-args.mjs";
 
 const PRIVATE_SCOPED_COMPILE = Symbol("private scoped compile");
 const CLASS_A_HISTORY = Symbol("Class A cache history");
@@ -3351,18 +3352,6 @@ export function withQuietNotice(write, { now = () => Date.now(), clock = quietCl
     clock.last = t;
     write(m);
   };
-}
-// A bad --rule-tier is refused before any snapshot or lock is taken, so a refused call changes no state (rightkit#2228).
-function ruleTierProblem(args, option) {
-  if (args.filter((arg) => arg === "--rule-tier").length > 1 || (args.includes("--rule-tier") && option("--rule-tier") === undefined)) return "rightkit-gate: check requires exactly one value for --rule-tier";
-  const requestedTier = option("--rule-tier") ?? "compile";
-  return ["compile", "release"].includes(requestedTier) ? null : `rightkit-gate: check --rule-tier must be compile or release, not ${JSON.stringify(requestedTier)}`;
-}
-// What `rightkit-gate check` answers itself, with no gate asked: the rule list, and a --rule-tier that is not a
-// tier. Neither checks a commit. Every other `check` goes to the RustRight gate (orthic#36 proposal 127).
-export function checkAnsweredWithoutGate(args) {
-  const option = (name) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; };
-  return args.includes("--list") || ruleTierProblem(args, option) !== null;
 }
 async function checkRoute({ o, args, argv, io, option, sub }) {
   const commitCheck = sub === "check"

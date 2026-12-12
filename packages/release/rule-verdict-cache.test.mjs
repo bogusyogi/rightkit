@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { ruleVerdictCache } from "./bin/rightkit-gate.mjs";
+import { ruleVerdictCache } from "./gate/legacy-main.mjs";
 
 test("a stored passing rule verdict is read, and passing it again writes nothing", () => {
   const common = fs.mkdtempSync(path.join(os.tmpdir(), "rk-rule-verdict-"));

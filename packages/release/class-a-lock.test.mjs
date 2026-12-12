@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
-import { main } from "./bin/rightkit-gate.mjs";
+import { main } from "./gate/legacy-main.mjs";
 import { classASnapshotRoot, takeSnapshotLock } from "./snapshot.mjs";
 
 // bogusyogi/rightkit#2089: Class A (`--to check`) never takes, waits on or co-holds the lock a compile holds.

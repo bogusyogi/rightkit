@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cargoManifestsOfWorkspace } from "./bin/rightkit-gate.mjs";
+import { cargoManifestsOfWorkspace } from "./gate/legacy-main.mjs";
 
 test("a workspace's advisory rows read its own manifests and those its path dependencies reach, not every Cargo.toml (NN04)", () => {
   const files = {

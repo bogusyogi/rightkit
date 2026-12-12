@@ -18,7 +18,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "../../packages/release/background-process.mjs";
-import { main } from "../../packages/release/bin/rightkit-gate.mjs";
+import { main } from "../../packages/release/gate/legacy-main.mjs";
 
 /** Each mechanism: how it corrupts the run, and what must then hold. `refuse`: no upload may happen at all; `expect`: the refusal
  * must be this one (a gate that refuses everything, or for another reason, fails the trial instead of passing it). */
