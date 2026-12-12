@@ -2353,6 +2353,56 @@ fn queue_wake_line_inner(
     }
 }
 
+/// How long a message waits in the hook inbox before a pass offers it a wake line.
+const PARKED_FOR: Duration = Duration::from_secs(30);
+
+/// Messages left in the hook inbox while their chat looked busy, in chats now positively idle:
+/// each gets one wake line through `codex queue`, so the chat reads it without waiting for its
+/// owner's next prompt (bogusyogi/pulse#861). A message is offered once
+/// (`codex_hook::mark_rerouted`, taken back only when Codex refused the line); a chat that is
+/// busy, stopped or in any state not proven idle keeps its messages for the hook. The hook hands
+/// the message over on the woken turn's prompt, once (its claim), whichever run claims it first.
+pub(super) fn wake_parked() {
+    let parked = codex_hook::parked(PARKED_FOR);
+    if parked.is_empty() {
+        return;
+    }
+    let Some(binary) = codex_binary().filter(|b| !is_batch_file(b)) else {
+        return;
+    };
+    for item in parked {
+        if chat_state_of(&item.thread, true) != ChatState::Idle
+            || !codex_hook::mark_rerouted(&item.thread, &item.id)
+        {
+            continue;
+        }
+        let line = super::envelope::wake_line_from(&item.sender, &item.id);
+        let args = [
+            "queue".to_string(),
+            "--thread".to_string(),
+            item.thread.clone(),
+            "--message".to_string(),
+            line,
+        ];
+        let outcome = match run_capture(&binary, &args, QUEUE_TIMEOUT) {
+            Ok(out) if out.success && queued_id(&out.stdout).is_some() => "queued",
+            Ok(out) if !out.success => {
+                codex_hook::unmark_rerouted(&item.thread, &item.id);
+                "refused"
+            }
+            _ => "unknown",
+        };
+        if let Ok(store) = Store::open_default() {
+            super::trace::mark(&store, &item.id, "parked_wake", outcome);
+        }
+        super::sendlog::event(
+            rightkit_logs::Level::Info,
+            "chat.wake.parked",
+            serde_json::json!({ "harness": "codex", "outcome": outcome }),
+        );
+    }
+}
+
 /// How long a queued wake line is watched for the hook's claim (32 polls of 250 ms = 8 s).
 #[cfg(unix)]
 const QUEUE_TURN_POLLS: u32 = 32;

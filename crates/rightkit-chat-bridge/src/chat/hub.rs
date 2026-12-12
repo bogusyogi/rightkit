@@ -965,6 +965,8 @@ fn delivery_pass(store: &Store) {
     retry_outbound(store);
     lane.stage("receipts");
     super::receipts::background(store);
+    lane.stage("wake_parked");
+    super::deliver_codex::wake_parked();
 }
 
 /// The poll of linked computers for the page: may take as long as ssh does.

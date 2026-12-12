@@ -1153,15 +1153,107 @@ fn waiting_senders(dir: &Path) -> Vec<String> {
     files.sort();
     files
         .iter()
-        .map(|(_, path)| {
-            let mut head = String::new();
-            let _ = std::fs::File::open(path).and_then(|f| f.take(4096).read_to_string(&mut head));
-            head.lines()
-                .find_map(|l| l.trim().strip_prefix(prefix.as_str()))
-                .and_then(|rest| rest.split_once("; id ").map(|(who, _)| who.to_string()))
-                .unwrap_or_else(|| "another chat".to_string())
-        })
+        .map(|(_, path)| sender_of(path, &prefix))
         .collect()
+}
+
+/// The sender named by a waiting message's envelope line; "another chat" when it is missing.
+fn sender_of(path: &Path, prefix: &str) -> String {
+    let mut head = String::new();
+    let _ = std::fs::File::open(path).and_then(|f| f.take(4096).read_to_string(&mut head));
+    head.lines()
+        .find_map(|l| l.trim().strip_prefix(prefix))
+        .and_then(|rest| rest.split_once("; id ").map(|(who, _)| who.to_string()))
+        .unwrap_or_else(|| "another chat".to_string())
+}
+
+/// A message waiting unclaimed in a Codex chat's hook inbox.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Parked {
+    pub thread: String,
+    pub id: String,
+    /// The sender as its envelope line names it.
+    pub sender: String,
+}
+
+/// The messages that have waited unclaimed in a Codex hook inbox for at least `waited`, oldest
+/// first, at most `PRUNE_EXAMINE` per chat.
+pub fn parked(waited: Duration) -> Vec<Parked> {
+    let Some(root) = Tool::Codex.inbox_root() else {
+        return Vec::new();
+    };
+    parked_in(&root, waited)
+}
+
+fn parked_in(root: &Path, waited: Duration) -> Vec<Parked> {
+    let prefix = format!("[{} from ", super::brand::brand().chat_label());
+    let now = SystemTime::now();
+    let mut out: Vec<(SystemTime, Parked)> = Vec::new();
+    for thread in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let Some(name) = thread.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        if !safe_component(&name) {
+            continue;
+        }
+        let entries = std::fs::read_dir(thread.path()).into_iter().flatten().flatten();
+        for entry in entries.take(PRUNE_EXAMINE) {
+            let path = entry.path();
+            if path.extension().is_none_or(|x| x != "txt") {
+                continue;
+            }
+            let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let at = mtime(&path);
+            if !safe_component(id) || now.duration_since(at).is_ok_and(|age| age < waited) {
+                continue;
+            }
+            out.push((
+                at,
+                Parked {
+                    thread: name.clone(),
+                    id: id.to_string(),
+                    sender: sender_of(&path, &prefix),
+                },
+            ));
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.into_iter().map(|(_, p)| p).collect()
+}
+
+/// Records that a parked message was given its one wake line (`claimed/<id>.rerouted`, made
+/// exclusively); false when it already was, or the record cannot be made.
+pub fn mark_rerouted(thread: &str, id: &str) -> bool {
+    let Some(root) = Tool::Codex.inbox_root() else {
+        return false;
+    };
+    mark_rerouted_in(&root, thread, id)
+}
+
+fn mark_rerouted_in(root: &Path, thread: &str, id: &str) -> bool {
+    if !safe_component(thread) || !safe_component(id) {
+        return false;
+    }
+    let claimed = root.join(thread).join("claimed");
+    std::fs::create_dir_all(&claimed).is_ok()
+        && std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(claimed.join(format!("{id}.rerouted")))
+            .is_ok()
+}
+
+/// Takes back `mark_rerouted` after Codex refused the wake line, so a later pass may try again.
+pub fn unmark_rerouted(thread: &str, id: &str) {
+    if let Some(root) = Tool::Codex.inbox_root()
+        && safe_component(thread)
+        && safe_component(id)
+    {
+        let mark = root.join(thread).join("claimed").join(format!("{id}.rerouted"));
+        let _ = std::fs::remove_file(mark);
+    }
 }
 
 /// The message id of a prompt that is exactly a wake line
@@ -1544,5 +1636,55 @@ mod harness_tests {
         assert_eq!(pick_harness("muse", "s-1", &[], &two), None);
         let other = [seen(60, "museum", &[])];
         assert_eq!(pick_harness("muse", "s-1", &[], &other), None);
+    }
+}
+
+#[cfg(test)]
+mod parked_tests {
+    use super::*;
+
+    fn inbox(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("chat-parked-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("thread-1").join("claimed")).expect("an inbox");
+        root
+    }
+
+    #[test]
+    fn a_waiting_message_is_listed_with_its_sender_once_it_has_waited() {
+        let root = inbox("listed");
+        let label = super::super::brand::brand().chat_label();
+        std::fs::write(
+            root.join("thread-1").join("m-1.txt"),
+            format!("[{label} from Codex chat \"Gate boss\"; id m-1; reply: x]\nthe body"),
+        )
+        .expect("a message");
+        std::fs::write(root.join("thread-1").join("claimed").join("m-0.1.sent"), b"")
+            .expect("a sent mark");
+        let listed = parked_in(&root, Duration::ZERO);
+        assert_eq!(
+            listed,
+            vec![Parked {
+                thread: "thread-1".to_string(),
+                id: "m-1".to_string(),
+                sender: "Codex chat \"Gate boss\"".to_string(),
+            }]
+        );
+        assert!(parked_in(&root, Duration::from_secs(3600)).is_empty());
+    }
+
+    #[test]
+    fn a_parked_message_is_offered_its_wake_line_once() {
+        let root = inbox("once");
+        assert!(mark_rerouted_in(&root, "thread-1", "m-1"));
+        assert!(!mark_rerouted_in(&root, "thread-1", "m-1"));
+        assert!(!handed_to_chat(&root.join("thread-1").join("claimed"), "m-1", true));
+    }
+
+    #[test]
+    fn an_unsafe_name_is_never_marked() {
+        let root = inbox("unsafe");
+        assert!(!mark_rerouted_in(&root, "../thread-1", "m-1"));
+        assert!(!mark_rerouted_in(&root, "thread-1", "../m-1"));
     }
 }
