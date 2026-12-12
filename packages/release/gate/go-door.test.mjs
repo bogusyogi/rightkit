@@ -629,6 +629,17 @@ test("#2245: a run that was run again on GitHub is 2 whatever it concluded, beca
   }
 });
 
+test("a newer gate's `dispatched` with a start record is waited on like the pinned gate's pass; `running` cancels only the request's own jobs", () => {
+  const dispatched = ciDoor({ gate: [0, serviceAnswer(startRecord(), { status: "dispatched" })] });
+  assert.equal(dispatched.code, ciDoor({}).code, dispatched.text);
+  assert.ok(dispatched.reads.length > 0, "the run is read: a start is not a pass");
+  const running = ciDoor({ gate: [4, { status: "running", to: "ci", jobs: [{ job: "mine", new: true }, { job: "held" }], running_jobs: [{ id: "held", deadline: "2026-12-12T13:00:00Z" }] }] });
+  assert.equal(running.code, 2, running.text);
+  assert.match(running.text, /still running: held until 2026-12-12T13:00:00Z/);
+  const cancelled = running.calls.filter((c) => c[1] === "cancel").map((c) => c[2]);
+  assert.deepEqual(cancelled, ["mine"], "a held running job is not cancelled");
+});
+
 test("#2245: a pass with no start record, a start that did not happen, a bare dispatched, a queued answer and a refusal are 2 and read no run", () => {
   const cases = {
     "pass with no dispatch": [0, serviceAnswer(null)],

@@ -266,9 +266,11 @@ function runGate(argv, { cwd = process.cwd(), env = process.env, platform = proc
       const d = reply?.dispatch;
       if (d && typeof d === "object" && d.status !== "dispatched") return notPass(`CI was not started (${d.status ?? "no status"}${d.reason ? `: ${d.reason}` : ""})`);
       if (status === "refused") return notPass(`the gate refused${reply?.error ? `: ${reply.error}` : ""}`);
-      if (status === "dispatched") return notPass("the gate said only that CI was started, with no pass and no start record");
+      // A RustRight gate after rr-02-05 answers a started CI run with `dispatched` (Class A and the local jobs passed); the
+      // pinned fbd696b answers `pass`. Either is only a start: the run's own conclusion decides.
+      if (status === "dispatched" && !(d && typeof d === "object")) return notPass("the gate said only that CI was started, with no start record");
       if (status === "queued") return notPass("the gate queued jobs and started no CI (a gate that waits for its jobs before CI is needed); the job(s) keep running");
-      if (status === "pass" && r.status === 0) return waitForCiRun(reply, { commit, repo, env, spawn, out, err, now, sleep, deadline });
+      if ((status === "pass" || status === "dispatched") && r.status === 0) return waitForCiRun(reply, { commit, repo, env, spawn, out, err, now, sleep, deadline });
     } else if (status === "pass" && r.status === 0) {
       out(`rightkit-gate: --to ${stage}: pass (RustRight gate, ${GO_STAGES[stage]})`);
       return 0;
@@ -336,8 +338,11 @@ function cancelJobs(ctx, jobs) {
 // the door cancels its own work on every timeout).
 function requestTimedOut(ctx, { reply, stderr }) {
   const { gate, repo, env, spawn, err, sleep, left } = ctx;
-  if (reply?.status === "timeout") {
-    err("rightkit-gate: the RustRight gate stopped waiting for its jobs in time; not asked again");
+  if (reply?.status === "timeout" || reply?.status === "running") {
+    // `running` (newer gate) lists the jobs still running with the deadline the gate holds them to; `timeout` (pinned gate)
+    // does not. Either way only the jobs this request queued (`new`) are cancelled: a running job may be one another request waits on.
+    const running = Array.isArray(reply?.running_jobs) ? reply.running_jobs.filter((j) => j && typeof j.id === "string" && j.id) : [];
+    err(`rightkit-gate: the RustRight gate stopped waiting for its jobs in time; not asked again${running.length ? ` (still running: ${running.map((j) => `${j.id}${j.deadline ? ` until ${j.deadline}` : ""}`).join(", ")})` : ""}`);
     cancelJobs(ctx, newJobs(reply));
     return 2;
   }
