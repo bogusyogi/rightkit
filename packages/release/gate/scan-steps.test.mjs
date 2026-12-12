@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { CLASS_A_RULES, generateSteps, libraryOf, plan, scanCommand } from "./scan-steps.mjs";
+import { CLASS_A_RULES, generateSteps, libraryOf, plan, scanCommand, windowsEnvWords } from "./scan-steps.mjs";
 import { repositoryName } from "../consumer-input-contracts.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -250,4 +250,29 @@ test("85: libraryOf finds a library by src/lib.rs or [lib], and doctest = false 
   assert.deepEqual(libraryOf(dir, row("b"), dirs), { has: false, doctests: false });
   assert.deepEqual(libraryOf(dir, row("c"), dirs), { has: true, doctests: false });
   assert.deepEqual(libraryOf(dir, { tool: "cargo", args: ["test", "--locked"], cwd: "crates/a" }), { has: true, doctests: true });
+});
+
+test("a Windows step list has no step that starts with a NAME=value word: cmd.exe does not take it", () => {
+  const word = /^[A-Za-z_][A-Za-z0-9_]*=/;
+  const cmds = (list) => [
+    ...list.setup.map((s) => s.cmd),
+    ...list.checks.map((c) => c.cmd),
+    ...list.workspaces.flatMap((w) => [...w.b, ...w.build, ...w.tests, ...(w.package ?? [])].map((s) => (typeof s === "string" ? s : s.cmd))),
+  ];
+  const win = cmds(generateSteps(ROOT, { host: "win32" }).list);
+  assert.deepEqual(win.filter((c) => word.test(c)), [], "no Windows step starts with a NAME=value word");
+  assert.ok(win.some((c) => c.startsWith('set "RUSTDOCFLAGS=-D warnings"&& cargo doc ')), "the rustdoc step sets its flags with set");
+  // The POSIX hosts keep the form their shell takes.
+  for (const host of ["linux", "darwin"]) {
+    assert.ok(cmds(generateSteps(ROOT, { host }).list).some((c) => c.startsWith("RUSTDOCFLAGS='-D warnings' cargo doc ")), `${host}: the rustdoc step keeps NAME=value`);
+  }
+});
+
+test("windowsEnvWords turns the leading NAME=value words into set, and leaves the rest of the step alone", () => {
+  assert.equal(windowsEnvWords("RUSTDOCFLAGS='-D warnings' cargo doc --no-deps"), 'set "RUSTDOCFLAGS=-D warnings"&& cargo doc --no-deps');
+  assert.equal(windowsEnvWords("RK_REPOSITORY_NAME=rightkit RK_CHECK_INPUTS=ab12 right-release scan x"), 'set "RK_REPOSITORY_NAME=rightkit"&& set "RK_CHECK_INPUTS=ab12"&& right-release scan x');
+  assert.equal(windowsEnvWords("A='it'\"'\"'s & more' tool"), 'set "A=it\'s & more"&& tool');
+  assert.equal(windowsEnvWords("cargo test --locked"), "cargo test --locked");
+  assert.equal(windowsEnvWords("node -e FOO=1"), "node -e FOO=1", "a word after the program is an argument");
+  assert.throws(() => windowsEnvWords("A=%PATH% tool"), /cannot be set for a Windows step/);
 });
