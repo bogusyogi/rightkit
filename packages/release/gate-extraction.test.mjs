@@ -48,10 +48,17 @@ test("rightkit-gate check --list and a bad --rule-tier are answered with no gate
     assert.match(bad.stderr, /^rightkit-gate: check (--rule-tier must be compile or release|requires exactly one value for --rule-tier)/, args.join(" "));
     assert.doesNotMatch(bad.stderr, /RustRight gate/, `${args.join(" ")}: the gate was not asked`);
   }
-  for (const args of [[], ["--commit", "HEAD"], ["--rule-tier", "release"], ["--full-a", "--rule-tier", "release", "--commit", "HEAD"], ["--only", "eol-policy"]]) {
+  for (const args of [[], ["--commit", "HEAD"], ["--rule-tier", "release"]]) {
     const door = noGate(args);
     assert.equal(door.status, 2, `check ${args.join(" ")}`);
     assert.match(door.stderr, /the RustRight gate is not installed on this host/, `check ${args.join(" ")} goes to the Go gate`);
+  }
+  // The flags of the old gate are not the door's: it refuses them before it looks for a gate (RK-01).
+  for (const [args, flag] of [[["--full-a", "--rule-tier", "release", "--commit", "HEAD"], "--full-a"], [["--only", "eol-policy"], "--only"]]) {
+    const door = noGate(args);
+    assert.equal(door.status, 2, `check ${args.join(" ")}`);
+    assert.match(door.stderr, new RegExp(`^rightkit-gate: ${flag} is not supported by the door`, "m"), `check ${args.join(" ")}`);
+    assert.doesNotMatch(door.stderr, /not installed/, `check ${args.join(" ")}: refused before a gate is looked for`);
   }
 });
 test("both hook entry points retire only RightKit hooks, restore foreign hooks and register agent hook idempotently", (t) => {
