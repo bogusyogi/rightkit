@@ -505,7 +505,7 @@ pub(super) fn ssh_link_identity(store: &Store, device: &str) -> Option<(Link, St
 }
 
 /// The ssh link a device link falls back to, when the same computer is also linked over ssh.
-fn twin_of(store: &Store, link: &Link) -> Option<Link> {
+pub(super) fn twin_of(store: &Store, link: &Link) -> Option<Link> {
     super::mesh::mesh_id(link)?;
     resolved(store)
         .into_iter()
@@ -549,21 +549,6 @@ pub fn find_by_device_id(store: &Store, device_id: &str) -> Option<Link> {
                 || twin.as_ref().is_some_and(|t| same(t.device_id.as_deref()))
         })
         .map(|(link, _)| link)
-}
-
-/// The other half of `link`'s computer: the ssh link a device link falls back to, or the device
-/// link an ssh link is the twin of (`resolved`). `None` when the computer has one link.
-pub fn twin_of(store: &Store, link: &Link) -> Option<Link> {
-    let same = |a: &Link| a.device == link.device && a.ssh == link.ssh;
-    resolved(store).into_iter().find_map(|(l, twin)| {
-        if same(&l) {
-            twin
-        } else if twin.as_ref().is_some_and(same) {
-            Some(l)
-        } else {
-            None
-        }
-    })
 }
 
 /// Where `<cli>` lives when the link does not say: PATH, then the installed app on a Mac,

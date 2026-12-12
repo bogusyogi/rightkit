@@ -842,38 +842,34 @@ impl FromChat {
 /// can be determined.
 fn sender_link(store: &Store, env: &Envelope) -> Option<links::Link> {
     let id = env.from.device_id.trim();
-    if id.is_empty() || id == local_device_id(store) {
+    if id.is_empty() || id.eq_ignore_ascii_case(&local_device_id(store)) {
         return None;
     }
     links::find_by_device_id(store, id)
 }
 
-/// A post claiming to be a linked computer, by its device id (any case) or, with no device id
-/// that names a link, by the computer's name, that is signed by no key the computer's links pin
-/// (the link and its twin): a caller-chosen sender impersonating a known computer (#191),
-/// refused rather than delivered marked unverified. Before either link has pinned a key (the
-/// trust-on-first-use window right after `chat link`) its early messages still arrive marked
-/// unverified, so day-one delivery is not blocked; a meshed envelope is left to the device
-/// link's own authenticated stream.
+/// A post claiming to be a linked computer by its stable device id (in any case) that the
+/// computer did not sign: a caller-chosen sender impersonating a known computer (#191), refused
+/// rather than delivered marked unverified. `forged_by` decides from the computer's links.
+/// A meshed envelope is left to the device link's own authenticated stream. A post with no device
+/// id naming a link is not judged here: it names no linked computer and shows UNVERIFIED under
+/// the name it gave (`origin_of`).
 fn forged_sender_detail(store: &Store, env: &Envelope) -> Option<String> {
     let meshed = !env.mesh.is_empty() && env.mesh == env.from.device_id;
     if meshed {
         return None;
     }
-    let link = sender_link(store, env).or_else(|| {
-        let name = env.from.device.trim();
-        if name.is_empty() {
-            None
-        } else {
-            links::find(store, name)
-        }
-    })?;
+    let link = sender_link(store, env)?;
     let twin = links::twin_of(store, &link);
     forged_by(&link, twin.as_ref(), |l| signed_by(store, l, env))
 }
 
-/// `forged_sender_detail`'s verdict for a computer's `link` and its `twin`: refused when either
-/// pins a chat key and `signed` holds for neither of those that do.
+/// `forged_sender_detail`'s verdict for a computer's `link` (the device link when it has one)
+/// and its ssh `twin`. When either pins a chat key, a post signed by none of those keys is
+/// refused. When neither does: a computer linked by device link alone posts only over that link
+/// (meshed), so an unmeshed post naming it is refused; one with an ssh link whose key is not
+/// pinned yet (the trust-on-first-use window right after `chat link`) is let through, marked
+/// unverified.
 fn forged_by(
     link: &links::Link,
     twin: Option<&links::Link>,
@@ -883,14 +879,19 @@ fn forged_by(
         .chain(twin)
         .filter(|l| l.chat_key.is_some())
         .collect();
-    if pinned.is_empty() || pinned.into_iter().any(signed) {
-        return None;
-    }
-    Some(brand::branded(&format!(
-        "this message claims to be from \"{}\", a linked computer, but is not signed by its \
-         pinned chat key; it was refused, not delivered",
-        link.device
-    )))
+    let device_link_only = mesh::mesh_id(link).is_some() && twin.is_none();
+    let refused = if pinned.is_empty() {
+        device_link_only
+    } else {
+        !pinned.into_iter().any(signed)
+    };
+    refused.then(|| {
+        brand::branded(&format!(
+            "this message claims to be from \"{}\", a linked computer, but is not signed by its \
+             pinned chat key; it was refused, not delivered",
+            link.device
+        ))
+    })
 }
 
 /// Who sent `env`, as this computer states it. The machine is stamped here, with the name of
@@ -961,7 +962,7 @@ pub fn origin_of(env: &Envelope) -> envelope::Origin {
 fn claims_this_computer(store: &Store, env: &Envelope) -> bool {
     let id = env.from.device_id.trim();
     if !id.is_empty() {
-        return id == local_device_id(store);
+        return id.eq_ignore_ascii_case(&local_device_id(store));
     }
     let me = local_identity(store).map(|me| me.alias).unwrap_or_default();
     env.from.device.trim().eq_ignore_ascii_case(&me) && sender_link(store, env).is_none()
@@ -4258,44 +4259,137 @@ mod from_chat_tests {
 mod forged_tests {
     use super::*;
 
-    fn link(device: &str, key: Option<&str>) -> links::Link {
+    fn link(device: &str, ssh: &str, key: Option<&str>) -> links::Link {
         links::Link {
             device: device.to_string(),
+            ssh: ssh.to_string(),
             chat_key: key.map(str::to_string),
             ..links::Link::default()
         }
     }
 
-    #[test]
-    fn a_post_signed_by_no_pinned_key_of_the_computer_is_refused() {
-        let dev = link("Mac", Some("aa"));
-        let detail = forged_by(&dev, None, |_| false).expect("refused");
-        assert!(detail.contains("\"Mac\""), "{detail}");
-        assert!(forged_by(&dev, None, |_| true).is_none());
+    fn fresh(name: &str) -> Store {
+        let dir = std::env::temp_dir().join(format!("chat-forged-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp store");
+        Store::new(&dir)
+    }
+
+    /// A receiver whose ssh link to the sender pins the sender's device id and chat key, and a
+    /// post from that sender, signed for the receiver when `signed`.
+    fn linked_pair(name: &str, signed: bool) -> (Store, Envelope) {
+        let sender = fresh(&format!("{name}-from"));
+        let receiver = fresh(&format!("{name}-to"));
+        let mut to_sender = link("Mac", "mac.local", chat_public_key(&sender).as_deref());
+        to_sender.device_id = Some(local_device_id(&sender));
+        receiver.save_links(&[to_sender]).expect("links");
+        let env = Envelope::new(
+            Sender {
+                device: "Mac".to_string(),
+                session: "s-1".to_string(),
+                name: "Claude chat on Mac".to_string(),
+                harness: "claude".to_string(),
+                device_id: local_device_id(&sender),
+            },
+            Target {
+                device: "Dell".to_string(),
+                session: "s-2".to_string(),
+            },
+            "hello",
+        )
+        .expect("envelope");
+        let mut to_receiver = link("Dell", "dell", None);
+        to_receiver.device_id = Some(local_device_id(&receiver));
+        let env = if signed { seal(&sender, &to_receiver, env) } else { env };
+        (receiver, env)
     }
 
     #[test]
-    fn the_twin_s_pinned_key_counts_when_the_named_link_pins_none() {
-        let dev = link("Mac", None);
-        let ssh = link("mac-ssh", Some("bb"));
+    fn a_post_signed_by_the_pinned_key_is_not_refused() {
+        let (receiver, env) = linked_pair("signed", true);
+        assert!(!env.sig.is_empty(), "the sender has a chat key");
+        assert_eq!(forged_sender_detail(&receiver, &env), None);
+    }
+
+    #[test]
+    fn an_unsigned_post_naming_a_keyed_computer_is_refused_through_receive() {
+        let (receiver, env) = linked_pair("unsigned", false);
+        assert!(forged_sender_detail(&receiver, &env).is_some());
+        let receipt = receive(&receiver, &env);
+        assert_eq!(receipt.state, ReceiptState::Refused);
+        assert!(receipt.detail.contains("claims to be from \"Mac\""), "{}", receipt.detail);
+    }
+
+    #[test]
+    fn the_device_id_in_another_case_still_names_the_computer() {
+        let (receiver, mut env) = linked_pair("case", false);
+        env.from.device_id = env.from.device_id.to_uppercase();
+        assert!(forged_sender_detail(&receiver, &env).is_some());
+    }
+
+    #[test]
+    fn this_computer_s_own_id_in_another_case_is_its_own() {
+        let (receiver, mut env) = linked_pair("own", false);
+        env.from.device_id = local_device_id(&receiver).to_uppercase();
+        assert!(claims_this_computer(&receiver, &env));
+        assert_eq!(receive(&receiver, &env).state, ReceiptState::Refused);
+    }
+
+    #[test]
+    fn a_post_with_no_linked_device_id_is_not_judged_by_its_name() {
+        let (receiver, mut env) = linked_pair("noid", false);
+        env.from.device_id = String::new();
+        assert_eq!(forged_sender_detail(&receiver, &env), None);
+        env.from.device_id = "an-unlinked-computer".to_string();
+        assert_eq!(forged_sender_detail(&receiver, &env), None);
+    }
+
+    #[test]
+    fn the_twin_s_pinned_key_counts_when_the_device_link_pins_none() {
+        let dev = link("Mac", "mesh:dev-1", None);
+        let ssh = link("Mac", "mac.local", Some("bb"));
         assert!(forged_by(&dev, Some(&ssh), |_| false).is_some());
-        assert!(forged_by(&dev, Some(&ssh), |l| l.device == "mac-ssh").is_none());
-        assert!(forged_by(&dev, Some(&ssh), |l| l.device == "Mac").is_some());
+        assert!(forged_by(&dev, Some(&ssh), |l| l.ssh == "mac.local").is_none());
+        assert!(forged_by(&dev, Some(&ssh), |l| l.ssh == "mesh:dev-1").is_some());
     }
 
     #[test]
-    fn before_any_key_is_pinned_a_post_is_not_refused() {
-        assert!(forged_by(&link("Mac", None), Some(&link("m", None)), |_| false).is_none());
+    fn an_unmeshed_post_naming_a_device_link_only_computer_is_refused() {
+        assert!(forged_by(&link("Mac", "mesh:dev-1", None), None, |_| false).is_some());
     }
 
     #[test]
-    fn a_file_receipt_names_the_files_for_each_state() {
+    fn an_ssh_link_before_its_key_is_pinned_lets_the_post_through() {
+        assert!(forged_by(&link("Mac", "mac.local", None), None, |_| false).is_none());
+        let dev = link("Mac", "mesh:dev-1", None);
+        assert!(forged_by(&dev, Some(&link("Mac", "mac.local", None)), |_| false).is_none());
+    }
+
+    fn outcome(status: &str) -> SendOutcome {
+        SendOutcome {
+            msg_id: "m-1".to_string(),
+            to: placeholder("Claude chat", "Mac"),
+            status: status.to_string(),
+            detail: "Delivered.".to_string(),
+        }
+    }
+
+    #[test]
+    fn a_file_send_s_receipt_names_the_files_after_its_detail() {
+        let done = with_file_receipt(outcome("delivered"), 2, 10);
+        assert!(done.detail.starts_with("Delivered. "), "{}", done.detail);
+        assert!(done.detail.contains("2 file(s) (10 bytes) went to that computer"));
+        let held = with_file_receipt(outcome("held"), 1, 5);
+        assert!(held.detail.contains("held there"), "{}", held.detail);
+        assert_eq!(with_file_receipt(outcome("refused"), 1, 5).detail, "Delivered.");
+    }
+
+    #[test]
+    fn a_file_receipt_line_for_each_state() {
         for state in [ReceiptState::Delivered, ReceiptState::Queued, ReceiptState::Sent] {
             let line = file_receipt_line(state, 2, 10).expect("a line");
             assert!(line.contains("2 file(s) (10 bytes) went to that computer"), "{line}");
         }
-        let held = file_receipt_line(ReceiptState::Held, 1, 5).expect("a line");
-        assert!(held.contains("held there"), "{held}");
         for state in [ReceiptState::Refused, ReceiptState::Unknown, ReceiptState::Unsupported] {
             assert!(file_receipt_line(state, 1, 5).is_none());
         }
