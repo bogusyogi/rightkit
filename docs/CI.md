@@ -4,8 +4,8 @@ The pipeline this document implements (check → build → qualify → release) 
 [`PIPELINE-ARCHITECTURE.md`](PIPELINE-ARCHITECTURE.md); this file is the mechanics.
 
 No push, pull request or schedule starts CI ([GC-T25](GATE-CONTRACT.md)): the gate dispatches `ci.yml` for a commit
-after Class A and the local build passed for it. Until that dispatch route is proven green on `main`, `ci.yml` keeps its
-push and pull-request triggers; they are removed in the change that proves it. Native Windows & macOS qualification
+after Class A and the local build passed for it. `ci.yml` has no push or pull-request trigger (G17): a push or a pull
+request starts nothing, so every route that waits on a green `ci.yml` run of `main` needs a gate-dispatched one. Native Windows & macOS qualification
 starts through `workflow_dispatch` requests. `publish.yml` qualifies sealed archives;
 `publish-direct.yml` uploads every green qualification run's sealed bytes as soon as it completes;
 `publish-reviewed.yml` promotes committed, reviewed candidates (locally qualified bytes).
@@ -145,7 +145,7 @@ qualification.
 
 ## What runs
 
-A native dispatch of `ci.yml` (never a push: push and pull request runs are static validation only, and their Windows and macOS jobs stay skipped) is compared with the last commit the same runner passed on. With no such commit, everything runs.
+A native dispatch of `ci.yml` (a push and a pull request start no run) is compared with the last commit the same runner passed on. With no such commit, everything runs.
 
 - **The hook in a Linux cloud container.** Plain `cargo check`, `test`, `clippy` and `build` pass the one-door agent hook when it runs on Linux with
   `CLAUDE_CODE_REMOTE=true` (Adrian, 9 December 2026, O3: "On Linux, the cloud agents can compile"; SSOT D12, Linux runs direct). Every other
@@ -169,7 +169,7 @@ Not covered yet: `swift/ios-app-template`, `spikes`. `desktop-app-template` is n
 
 ## Sharded CI
 
-`ci.yml` retains static validation on push/PR; native shard & closure jobs run only on dispatch.
+`ci.yml` runs only on dispatch (G17): static validation and the native shard & closure jobs are one gate-dispatched run.
 Both `ci.yml` & `publish.yml` require `request_id` & full `expected_sha`; first guard checks ID syntax
 & SHA equality before planning or native work. Run names carry request correlation. These inputs
 are correlation & commit binding, not signed authority; repository access remains unchanged.
@@ -217,7 +217,7 @@ jobs besides.
 | `hygiene` | Linux | Required `--steps lock,fmt` for selected crates & shared secret scan of selected crate/package sources; installs frozen release dependency closure with lifecycle scripts disabled |
 | `ownership` | Linux | Independent required ownership validation; advisory dependency graphs follow without delaying native qualification |
 | `mark-green-windows`, `mark-green-macos` | Linux | Dispatch only: advance that OS's compilation baseline when guard, plan, hygiene & exact host command proof pass; overall ownership remains required independently |
-| `summary` | Linux | Required check: push/PR proves static jobs passed & native jobs stayed skipped; dispatch additionally requires planned native reports |
+| `summary` | Linux | Required check: proves the static jobs passed and requires the planned native reports of the dispatch |
 
 How units are cut: a crate is never split, so all of its feature rows share one job and one target directory. Crates are packed
 into groups of about 12 build commands (`rustWeight` in `shards.mjs`: test rows, doubled for a serial rerun, plus clippy, rustdoc &
@@ -295,7 +295,7 @@ gate report names it under "Now green" for removal in next commit.
 ## Two hosts, one owner
 
 - One integration owner owns HEAD, index, commits & pushes to `main`; workers edit disjoint paths in primary checkout.
-- Each dispatched native CI run qualifies its exact commit on both native runners (a push run is static only). Owner reports commit & observed result.
+- Each dispatched native CI run qualifies its exact commit on both native runners (no push starts a run). Owner reports commit & observed result.
 - Green CI proves hosted qualification. Installed-build verification separately names installed commit.
 
 ## Publishing
