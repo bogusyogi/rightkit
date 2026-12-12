@@ -279,6 +279,44 @@ export function gateStartProblem({ head, headTree, githubSha, expectedSha, expec
 }
 
 /**
+ * Why a gate start's matrix may not go on, or null. A job's limit holds per job and G16's 60 minutes assume the matrix
+ * runs in one wave, so a gate start planned with more jobs than the matrix's `max-parallel` is refused here rather than
+ * run in waves of its job limit each (orthic#36 RK-06; GC-T25).
+ */
+export function gateStartWaveProblem({ job, planned, maxParallel }) {
+  if (!Number.isInteger(maxParallel) || maxParallel < 1) return `${job} has no integer max-parallel to hold a gate start to (G16)`;
+  if (planned <= maxParallel) return null;
+  return `${job} is planned with ${planned} jobs but max-parallel is ${maxParallel}: its limit holds per wave, so the run would take more than one wave and pass G16's 60 minutes; narrow the gate start`;
+}
+
+/** The `max-parallel` of ci.yml's `shards-<key>` and `closure-<key>` matrices, as parsed from the workflow (the parser yields strings; a whole number becomes a number, anything else stays as written). */
+export function matrixMaxParallel(workflow, key) {
+  const read = (value) => (/^\d+$/.test(String(value)) ? Number(value) : value);
+  return Object.fromEntries(["shards", "closure"].map((kind) => [kind, read(workflow?.jobs?.[`${kind}-${key}`]?.strategy?.["max-parallel"])]));
+}
+
+const GATE_START_ARM = /^\$\{\{ needs\.plan\.outputs\.gate_start == 'true' && (\d+) \|\| (\d+) \}\}$/;
+
+/** One job's limit on a gate start, from ci.yml: a plain number, or the first arm of `gate_start == 'true' && N || M`. */
+function gateStartLimit(workflow, job) {
+  const value = String(workflow?.jobs?.[job]?.["timeout-minutes"]);
+  if (/^\d+$/.test(value)) return Number(value);
+  const arms = GATE_START_ARM.exec(value);
+  if (!arms) throw new Error(`${job}: timeout-minutes ${JSON.stringify(value)} is neither a number nor the gate-start form`);
+  return Number(arms[1]);
+}
+
+/** G16 along a gate start's critical path, from the limits written in ci.yml (queue time is outside every limit). */
+export function gateStartEstimate(workflow) {
+  const limit = (job) => gateStartLimit(workflow, job);
+  const native = Math.max(...["shards-windows", "shards-macos", "closure-windows", "closure-macos"].map(limit));
+  const parts = { guard: limit("private-repo-guard"), plan: limit("plan"), hygiene: limit("hygiene"), native, summary: limit("summary") };
+  const beside = Math.max(parts.hygiene + native, limit("ownership"), limit("publish-route"));
+  const total = parts.guard + parts.plan + beside + parts.summary;
+  return { ...parts, total, text: `G16 estimate (job limits; queue time not counted): guard ${parts.guard} + plan ${parts.plan} + hygiene ${parts.hygiene} + native ${native} + summary ${parts.summary} = ${total} minutes` };
+}
+
+/**
  * The `gate.mjs --plan` arguments of one runner, and how they were chosen. Never `--all` unless the request is an all-units
  * exception. `request` is a dispatch request (above); a gate start takes the commit's own diff from `parent` (the first
  * gate start, item 138 (1); advancing the last-green marker is its own item); a push uses its last-green `base`, else its own diff from `parent`;

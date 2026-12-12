@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { gateStartProblem, resolveDispatchRequest, selectionArgs } from "./shards.mjs";
+import { gateStartEstimate, gateStartProblem, gateStartWaveProblem, matrixMaxParallel, resolveDispatchRequest, selectionArgs } from "./shards.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -52,6 +52,47 @@ test("a gate start goes on only when the checkout, the run's commit and both inp
   assert.match(gateStartProblem({ ...ok, expectedSha: "" }), /needs expected_sha and expected_tree/);
   assert.match(gateStartProblem({ ...ok, expectedTree: undefined }), /needs expected_sha and expected_tree/);
   assert.match(gateStartProblem({ ...ok, head: "" }), /cannot be read/);
+});
+
+test("a gate start's matrix ends inside one wave: more planned jobs than max-parallel is refused, naming the job and both numbers", () => {
+  assert.equal(gateStartWaveProblem({ job: "closure-macos", planned: 2, maxParallel: 2 }), null);
+  assert.equal(gateStartWaveProblem({ job: "shards-macos", planned: 0, maxParallel: 5 }), null);
+  assert.match(gateStartWaveProblem({ job: "closure-macos", planned: 4, maxParallel: 2 }), /closure-macos is planned with 4 jobs but max-parallel is 2.*G16/);
+  // A second pair of values: a hard-coded number would pass one pair and fail the other.
+  assert.equal(gateStartWaveProblem({ job: "shards-windows", planned: 12, maxParallel: 12 }), null);
+  assert.match(gateStartWaveProblem({ job: "shards-windows", planned: 13, maxParallel: 12 }), /shards-windows is planned with 13 jobs but max-parallel is 12/);
+  // A matrix with no integer max-parallel cannot hold a gate start to one wave.
+  for (const bad of [undefined, "5", 0, 2.5]) assert.match(gateStartWaveProblem({ job: "closure-windows", planned: 1, maxParallel: bad }), /closure-windows has no integer max-parallel/);
+});
+
+test("ci.yml: all four matrices carry an integer max-parallel, and ci-plan reads those values through matrixMaxParallel", () => {
+  const values = { windows: { shards: 12, closure: 4 }, macos: { shards: 5, closure: 2 } };
+  for (const key of ["windows", "macos"]) {
+    const read = matrixMaxParallel(CI, key);
+    for (const kind of ["shards", "closure"]) {
+      const written = CI.jobs[`${kind}-${key}`].strategy["max-parallel"];
+      assert.match(String(written), /^[1-9]\d*$/, `${kind}-${key}`);
+      assert.equal(read[kind], Number(written));
+    }
+    assert.deepEqual(read, values[key]);
+  }
+  assert.deepEqual(matrixMaxParallel({ jobs: {} }, "macos"), { shards: undefined, closure: undefined });
+  // ci-plan holds both matrices of every runner to it, for a gate start only, and takes the values from ci.yml.
+  const source = fs.readFileSync(path.join(ROOT, "scripts/ci/ci-plan.mjs"), "utf8");
+  assert.match(source, /if \(gateStart\) \{[^}]*matrixMaxParallel\(workflow, runner\.key\)[\s\S]*?gateStartWaveProblem\(\{ job: `\$\{kind\}-\$\{runner\.key\}`, planned, maxParallel: limits\[kind\] \}\)/);
+  assert.match(source, /\["shards", plan\.shards\.length\], \["closure", plan\.closure\.length\]/);
+  assert.match(source, /parseYaml\(fs\.readFileSync\(path\.join\(ROOT, "\.github\/workflows\/ci\.yml"\)/);
+});
+
+test("ci-plan's G16 estimate line is computed from ci.yml's gate-start limits, not written down", () => {
+  const estimate = gateStartEstimate(CI);
+  assert.equal(estimate.text, "G16 estimate (job limits; queue time not counted): guard 1 + plan 4 + hygiene 30 + native 20 + summary 5 = 60 minutes");
+  // Changing a limit in the workflow changes the line.
+  const longer = structuredClone(CI);
+  longer.jobs["closure-macos"]["timeout-minutes"] = "${{ needs.plan.outputs.gate_start == 'true' && 25 || 60 }}";
+  assert.match(gateStartEstimate(longer).text, /native 25 \+ summary 5 = 65 minutes$/);
+  const source = fs.readFileSync(path.join(ROOT, "scripts/ci/ci-plan.mjs"), "utf8");
+  assert.match(source, /if \(gateStart\) summary\.push\("", gateStartEstimate\(workflow\)\.text\)/);
 });
 
 const plan = (env, ...args) => spawnSync(process.execPath, [path.join(ROOT, "scripts/ci/ci-plan.mjs"), ...args], {
@@ -170,7 +211,7 @@ test("G16: every job of ci.yml carries a limit of its own; none is left to GitHu
   for (const [name, job] of Object.entries(CI.jobs)) {
     const value = String(job["timeout-minutes"]);
     const numbers = /^\d+$/.test(value) ? [Number(value)] : (/^\$\{\{ needs\.plan\.outputs\.gate_start == 'true' && (\d+) \|\| (\d+) \}\}$/.exec(value) ?? []).slice(1).map(Number);
-    assert.ok(numbers.length > 0 && numbers.every((n) => n >= 1 && n <= 150), `${name}: ${value}`);
+    assert.ok(numbers.length > 0 && numbers.every((n) => n >= 1 && n <= 60), `${name}: ${value}`);
   }
 });
 

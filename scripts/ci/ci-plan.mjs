@@ -14,7 +14,8 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { gateStartProblem, planHost, planHygiene, requiredShardCommands, resolveDispatchRequest, scanBase, selectionArgs, shardsConfig } from "./shards.mjs";
+import { gateStartEstimate, gateStartProblem, gateStartWaveProblem, matrixMaxParallel, planHost, planHygiene, requiredShardCommands, resolveDispatchRequest, scanBase, selectionArgs, shardsConfig } from "./shards.mjs";
+import { parseYaml } from "./workflow-yaml.mjs";
 import { claimDigest, claimIdentity, claimKey } from "./rightkit-dispatch.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -119,6 +120,7 @@ async function main() {
   const packages = universe.npm.map((dir) => ({ ...JSON.parse(fs.readFileSync(path.join(ROOT, dir, "package.json"), "utf8")), dir }));
   const swiftTests = ["swift/RightKitSwift"].filter((dir) => fs.existsSync(path.join(ROOT, dir, "Tests")));
 
+  const workflow = gateStart ? parseYaml(fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8")) : null;
   const output = {};
   const selections = [];
   const evidence = [];
@@ -133,6 +135,14 @@ async function main() {
     if ((selection.all || selection.rust?.all || selection.npm?.all) && request?.kind !== "all") throw new Error(`${runner.label}: the gate selected every unit (${how}); only an all-units exception may`);
     selections.push(selection);
     const plan = planHost({ host: runner.host, label: runner.label, universe, selection, config, shards });
+    if (gateStart) {
+      // A gate start's job limits assume one wave (G16): each matrix is held to its own max-parallel in ci.yml.
+      const limits = matrixMaxParallel(workflow, runner.key);
+      for (const [kind, planned] of [["shards", plan.shards.length], ["closure", plan.closure.length]]) {
+        const problem = gateStartWaveProblem({ job: `${kind}-${runner.key}`, planned, maxParallel: limits[kind] });
+        if (problem) throw new Error(problem);
+      }
+    }
     for (const [step, jobs] of [["test", plan.shards], ["closure", plan.closure]]) {
       for (const job of jobs) evidence.push({ artifact: `qa-evidence-${runner.label}-${job.id}`, host: runner.host, tokens: job.tokens, steps: step, commands: requiredShardCommands(job.tokens, { config, packages, swiftTests }) });
     }
@@ -154,6 +164,7 @@ async function main() {
   output.scan_crates = hygiene.crates.join(" ");
   output.scan_packages = hygiene.packages.join(" ");
 
+  if (gateStart) summary.push("", gateStartEstimate(workflow).text);
   summary.push("", `Hygiene: ${hygiene.crates.length} crate(s) and ${hygiene.packages.length} package(s) for lock, fmt and the secret scan.`);
 
   const text = `${summary.join("\n")}\n`;
