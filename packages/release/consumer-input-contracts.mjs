@@ -193,7 +193,7 @@ export function repositoryName(repo) {
   const m = /github\.com[:/]+[^/\s]+\/([^/\s]+?)(?:\.git)?\/?$/i.exec(String(r.stdout ?? "").trim());
   if (r.status === 0 && m) return m[1];
   // The RustRight gate checks a copy of the commit with no remote; its step list names the repository instead
-  // (gate/scan-steps.mjs writes RK_REPOSITORY_NAME from the checkout's origin).
+  // (gate/scan-steps.mjs writes `scan --repository=<name>` from the checkout's origin, and `scan` sets this).
   const named = process.env.RK_REPOSITORY_NAME;
   return typeof named === "string" && /^[A-Za-z0-9_.-]+$/.test(named) ? named : null;
 }

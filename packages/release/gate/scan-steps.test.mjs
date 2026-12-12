@@ -4,7 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
 import { CLASS_A_RULES, generateSteps, libraryOf, plan, scanCommand } from "./scan-steps.mjs";
+import { repositoryName } from "../consumer-input-contracts.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const quiet = { out: () => {}, err: () => {} };
@@ -57,6 +59,99 @@ test("scan: an unknown rule cannot run (2), a broken file is a finding (1), a go
     assert.equal(await scanCommand(["json-parse", "good.json"], { cwd: dir, ...quiet }), 0);
     assert.equal(await scanCommand(["json-parse", "bad.json"], { cwd: dir, ...quiet }), 1);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// orthic#36 (reviewer's condition on rightkit#2284): the gate runs a check through cmd.exe on Windows, which does not
+// take `NAME=value` words before a command. What the step list has to say to a check is an argument of `scan`.
+test("no Class A check's command starts with a NAME=value word, on any host; app-rules is told the repository's name by an argument", () => {
+  for (const host of ["linux", "darwin", "win32"]) {
+    const { list } = generateSteps(ROOT, { host });
+    const commands = list.checks.map((c) => c.cmd);
+    assert.ok(commands.length > 500, `${host}: ${commands.length} checks`);
+    assert.deepEqual(commands.filter((c) => /^\s*[A-Za-z_][A-Za-z0-9_]*=/.test(c)), [], `${host}: checks that only a POSIX shell can run`);
+    assert.equal(list.checks.find((c) => c.id === "app-rules").cmd, "right-release scan --repository=rightkit app-rules", host);
+  }
+});
+
+test("scan: --repository names the repository for app-rules for that run only; --inputs is taken and not read; a word that is not one of them cannot run", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-scan-words-"));
+  const before = process.env.RK_REPOSITORY_NAME;
+  try {
+    fs.writeFileSync(path.join(dir, "good.json"), "{\"a\": 1}\n");
+    fs.writeFileSync(path.join(dir, "bad.json"), "{\"a\": \n");
+    const digest = "0123456789abcdef0123456789abcdef";
+    assert.equal(await scanCommand([`--inputs=${digest}`, "json-parse", "good.json"], { cwd: dir, ...quiet }), 0);
+    assert.equal(await scanCommand([`--inputs=${digest}`, "json-parse", "bad.json"], { cwd: dir, ...quiet }), 1, "the word changes nothing of what the rule finds");
+    assert.equal(await scanCommand([`--inputs=${digest}`, "--repository=some-app", "json-parse", "good.json"], { cwd: dir, ...quiet }), 0, "both, in either order");
+    assert.equal(await scanCommand(["--repository=some-app", `--inputs=${digest}`, "json-parse", "good.json"], { cwd: dir, ...quiet }), 0);
+    // After the rule every word is a file: a file may be named like an option.
+    fs.writeFileSync(path.join(dir, "--inputs=x.json"), "{\"a\": \n");
+    assert.equal(await scanCommand(["json-parse", "--inputs=x.json"], { cwd: dir, ...quiet }), 1);
+    const lines = [];
+    const refused = async (...argv) => { lines.length = 0; return scanCommand(argv, { cwd: dir, out: () => {}, err: (l) => lines.push(l) }); };
+    for (const argv of [
+      ["--inputs=", "json-parse", "good.json"], ["--inputs=XYZ", "json-parse", "good.json"], [`--inputs=${digest}0`, "json-parse", "good.json"], [`--inputs=${digest.slice(1)}`, "json-parse", "good.json"],
+      [`--inputs=${digest}`, `--inputs=${digest}`, "json-parse", "good.json"], ["--repository=", "app-rules"], ["--repository=a b", "app-rules"], ["--repository=a&b", "app-rules"], ["--repository=a\nb", "app-rules"],
+      ["--repository=x", "--repository=x", "app-rules"], ["--no-such=1", "json-parse", "good.json"], ["--inputs", digest, "json-parse", "good.json"], [`--inputs=${digest}`], ["--repository=some-app"],
+      [`--inputs=${digest.toUpperCase()}`, "json-parse", "good.json"], [`--inputs=${"g".repeat(32)}`, "json-parse", "good.json"], [`--inputs${digest}`, "json-parse", "good.json"], ["--repositorysome-app", "app-rules"], [],
+    ]) {
+      assert.equal(await refused(...argv), 2, JSON.stringify(argv));
+      assert.match(lines.join("\n"), /^usage: right-release scan /, JSON.stringify(argv));
+    }
+    // A word is an option only from its first character on.
+    assert.equal(await refused("x--repository=some-app", "json-parse", "good.json"), 2);
+    assert.match(lines.join("\n"), /x--repository=some-app is not a Class A rule/);
+    // app-rules reads the name while it runs, and the process is left as it was.
+    const seen = [];
+    const runAppCheck = (options) => { seen.push([process.env.RK_REPOSITORY_NAME, options.mode, options.commit]); return { exitCode: 0, lines: [], errLines: [] }; };
+    delete process.env.RK_REPOSITORY_NAME;
+    assert.equal(await scanCommand(["--repository=some-app", "app-rules"], { cwd: dir, ...quiet, runAppCheck }), 0);
+    assert.equal(process.env.RK_REPOSITORY_NAME, undefined, "not left set");
+    assert.equal(await scanCommand(["app-rules"], { cwd: dir, ...quiet, runAppCheck }), 0);
+    process.env.RK_REPOSITORY_NAME = "from-the-shell";
+    assert.equal(await scanCommand(["--repository=some-app", "app-rules"], { cwd: dir, ...quiet, runAppCheck }), 0);
+    assert.equal(process.env.RK_REPOSITORY_NAME, "from-the-shell", "put back");
+    assert.equal(await scanCommand(["app-rules"], { cwd: dir, ...quiet, runAppCheck }), 0);
+    assert.deepEqual(seen, [["some-app", "commit", "HEAD"], [undefined, "commit", "HEAD"], ["some-app", "commit", "HEAD"], ["from-the-shell", "commit", "HEAD"]]);
+    // A run that throws leaves the process as it was too.
+    delete process.env.RK_REPOSITORY_NAME;
+    await assert.rejects(scanCommand(["--repository=some-app", "app-rules"], { cwd: dir, ...quiet, runAppCheck: () => { throw new Error("stopped"); } }), /stopped/);
+    assert.equal(process.env.RK_REPOSITORY_NAME, undefined);
+    // The name reaches the rules: with no remote in the folder, repositoryName gives what the variable holds.
+    process.env.RK_REPOSITORY_NAME = "some-app";
+    assert.equal(repositoryName(dir), "some-app");
+  } finally {
+    if (before === undefined) delete process.env.RK_REPOSITORY_NAME; else process.env.RK_REPOSITORY_NAME = before;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the step list names the repository from the checkout's origin, and names none it could not pass as one plain word", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-scan-origin-"));
+  const before = process.env.RK_REPOSITORY_NAME;
+  delete process.env.RK_REPOSITORY_NAME;
+  try {
+    const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+    git("init", "-q", "-b", "main");
+    fs.writeFileSync(path.join(dir, "README.md"), "mini\n");
+    fs.writeFileSync(path.join(dir, "a.json"), "{}\n");
+    git("add", "-A");
+    git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "one");
+    const appRules = () => generateSteps(dir, { host: "linux" }).list.checks.find((c) => c.id === "app-rules").cmd;
+    assert.equal(appRules(), "right-release scan app-rules", "no origin: no name");
+    git("remote", "add", "origin", "https://github.com/some-owner/some-app.git");
+    assert.equal(appRules(), "right-release scan --repository=some-app app-rules");
+    git("remote", "set-url", "origin", "git@github.com:some-owner/Some.App_2");
+    assert.equal(appRules(), "right-release scan --repository=Some.App_2 app-rules");
+    for (const odd of ["a&b", "a;b", "a$(b)", "a'b", "a%b%"]) {
+      git("remote", "set-url", "origin", `https://github.com/some-owner/${odd}.git`);
+      assert.equal(repositoryName(dir), odd, "the origin does give that name");
+      assert.equal(appRules(), "right-release scan app-rules", `${odd} is not written into a command`);
+    }
+  } finally {
+    if (before !== undefined) process.env.RK_REPOSITORY_NAME = before;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // orthic#36 proposal 77: the root Cargo workspace is one gate workspace per crate.

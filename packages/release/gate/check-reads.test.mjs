@@ -418,7 +418,7 @@ test("perFileKeyWord: an input the rule also checks is in the command, by its by
   const withList = [...tracked, ".rightkit/fixture-files.json"];
   const read = (bytes) => (f) => { assert.equal(f, ".rightkit/fixture-files.json"); return bytes; };
   const word = perFileKeyWord("json-parse", ["*.json"], withList, { read: read("one") });
-  assert.match(word, /^RK_CHECK_INPUTS=[0-9a-f]{32} $/);
+  assert.match(word, /^--inputs=[0-9a-f]{32} $/);
   assert.equal(perFileKeyWord("json-parse", ["*.json"], withList, { read: read("one") }), word);
   assert.notEqual(perFileKeyWord("json-parse", ["*.json"], withList, { read: read("two") }), word);
   const none = { read: () => { throw new Error("no file to read"); } };
@@ -440,7 +440,7 @@ function fileGate(git, root) {
     const out = {};
     for (const [rule, patterns] of Object.entries(PER_FILE)) {
       const tracked = all.map(([f]) => f);
-      const check = { id: rule, cmd: `${reads === perFileReads ? perFileKeyWord(rule, patterns, tracked, { root }) : ""}right-release scan ${rule}`, reads: reads(rule, patterns, tracked), files: patterns };
+      const check = { id: rule, cmd: `right-release scan ${reads === perFileReads ? perFileKeyWord(rule, patterns, tracked, { root }) : ""}${rule}`, reads: reads(rule, patterns, tracked), files: patterns };
       const inReads = all.filter(([f]) => check.reads.some((r) => under(f, r)));
       const listed = inReads.filter(([f]) => takes(f, check.files));
       const slot = crypto.createHash("sha256").update(JSON.stringify([check.id, check.cmd, inReads.filter(([f]) => !takes(f, check.files))])).digest("hex");
@@ -523,8 +523,8 @@ test("a per-file rule runs again on a file that changed, on every file when one 
   const tracked = trackedFiles(dir);
   const { list } = generateSteps(dir, { host: "linux", runner: "right-release" });
   const json = list.checks.find((c) => c.id === "json-parse");
-  assert.match(json.cmd, /^RK_CHECK_INPUTS=[0-9a-f]{32} right-release scan json-parse$/);
-  assert.equal(json.cmd, `${perFileKeyWord("json-parse", PER_FILE["json-parse"], tracked, { root: dir })}right-release scan json-parse`);
+  assert.match(json.cmd, /^right-release scan --inputs=[0-9a-f]{32} json-parse$/);
+  assert.equal(json.cmd, `right-release scan ${perFileKeyWord("json-parse", PER_FILE["json-parse"], tracked, { root: dir })}json-parse`);
   const node = list.checks.find((c) => c.id === "node-check");
   assert.deepEqual([node.cmd, node.reads, node.files], ["right-release scan node-check", perFileReads("node-check", PER_FILE["node-check"], tracked), PER_FILE["node-check"]]);
   assert.deepEqual(json.reads, perFileReads("json-parse", PER_FILE["json-parse"], tracked));
@@ -608,7 +608,7 @@ test("on this repository each per-file rule reads its files and its inputs, and 
     if (!check) continue; // a rule whose tool is not on this machine is not in the list (generateSteps notes it)
     assert.deepEqual(check.files, patterns);
     assert.deepEqual(check.reads, perFileReads(rule, patterns, tracked, { root: ROOT }), rule);
-    assert.equal(check.cmd, `${perFileKeyWord(rule, patterns, tracked, { root: ROOT })}${RUNNER} scan ${rule}`);
+    assert.equal(check.cmd, `${RUNNER} scan ${perFileKeyWord(rule, patterns, tracked, { root: ROOT })}${rule}`);
     assert.equal(check.reads.includes("."), false, `${rule} does not read the repository`);
     for (const f of check.reads) assert.ok(known.has(f), `${rule} reads ${f}, a file of the commit`);
   }
