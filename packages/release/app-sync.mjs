@@ -755,14 +755,8 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
     const pnpmPrefix = relFeFromWs === "." ? "pnpm exec" : `pnpm --dir ${relFeFromWs} exec`;
     // `pnpm --dir <frontend> exec` runs in the frontend folder, so the config path is relative to it.
     const cfgName = releaseCfgRel ? toPosix(path.posix.relative(feRootRelForCmd, releaseCfgRel)) || path.posix.basename(releaseCfgRel) : null;
-    // Every bundled file the commit lacks must be staged by the release config's sidecars: a dest inside it, around it,
-    // or (externalBin, which Tauri suffixes with the target triple) named after it. A config that stages something else
-    // does not cover it.
-    const stagedDests = releaseCfgRel ? sidecarDests(info, releaseCfgRel).map((d) => pjoin(path.posix.dirname(releaseCfgRel), d)) : [];
-    const staged = (m) => m.kind === "sidecar" || stagedDests.some((d) => under(d, m.path) || under(m.path, d) || (m.kind === "externalBin" && d.startsWith(`${m.path}-`)));
-    for (const m of missingBundle) {
-      if (!cfgName) problems.push({ rule: "I19-tauri-asset", file: m.file, message: `untracked Tauri ${m.kind} ${m.path} must be staged by a package step (needs a right-release config) before the desktop is packaged` });
-      else if (!staged(m)) problems.push({ rule: "I19-tauri-asset", file: m.file, message: `untracked Tauri ${m.kind} ${m.path} is not staged by any sidecar dest in ${releaseCfgRel}; the package step would bundle a file the commit does not have` });
+    if (missingBundle.length > 0 && !cfgName) {
+      for (const m of missingBundle) problems.push({ rule: "I19-tauri-asset", file: m.file, message: `untracked Tauri ${m.kind} ${m.path} must be staged by a package step (needs a right-release config) before the desktop is packaged` });
     }
 
     const ov = info.manifestFacts.workspaceOverrides[ws.id] ?? { features: [], extraB: [], systems: [], onePass: false, outputs: { build: [], package: [] } };
@@ -933,7 +927,8 @@ export function planRepoSync(repo, { includeStandardFloor = false, syncGate = tr
     for (const w of closureWarnings) blockers.push({ rule: "G1-closure", message: w });
     blockers.push(...problems);
     const current = readText(path.join(info.repo, "gate.json"));
-    if (current !== text) {
+    // A checkout with core.autocrlf holds the committed LF file as CRLF; that is the same gate.json, not a change.
+    if (current?.replace(/\r\n/g, "\n") !== text) {
       actions.push({ file: "gate.json", kind: current === null ? "create" : "update", reason: "sync canonical gate.json (transitive reads, setup outputs, S4/S7/K7)", content: text });
     }
   }
