@@ -19,7 +19,7 @@ import { BIOME_CONFIG_FILES, CHECKER_IDENTITY, OXLINT_CONFIG_FILES, ESLINT_CONFI
 import { codeClosure } from "../code-closure.mjs";
 import { changedLockNames, parseLock, reach } from "../lock-graph.mjs";
 import { resolveExecutor } from "../gate-executor.mjs";
-import { EXTERNAL_INPUT_FILE_LIMIT, discoverNpmUnits, discoverPnpmRoots, discoverRustUnits, discoverRustWorkspaces, externalInputs, globToRegExp, hasTomlTable, manifestChangeIsLockReflected, manifestTables, parseWorkspaceGlobs, pathspecBatches, rustUnitName, tomlString, tomlStrings, tomlValue, vendorOwners, workspaceExcludes, workspaceMetadata } from "../crate-workspaces.mjs";
+import { discoverNpmUnits, discoverPnpmRoots, discoverRustUnits, discoverRustWorkspaces, EXTERNAL_INPUT_FILE_LIMIT, externalInputs, globToRegExp, hasTomlTable, manifestChangeIsLockReflected, manifestTables, parseWorkspaceGlobs, pathspecBatches, rustUnitName, tomlString, tomlStrings, tomlValue, vendorOwners, WORKSPACE_MEMBERSHIP_KEYS, workspaceExcludes, workspaceMetadata } from "../crate-workspaces.mjs";
 import { cargoProfileRuleLines } from "../app-check.mjs";
 export { cargoProfileRuleLines };
 // These moved to crate-workspaces.mjs and app-check.mjs; this module keeps exporting them so every importer still works.

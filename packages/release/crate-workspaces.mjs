@@ -290,7 +290,7 @@ export function workspaceExcludes(readFile, root, cargoDir) {
 }
 
 const LOCK_REFLECTED_TABLE = /^patch\..+$/;
-const WORKSPACE_MEMBERSHIP_KEYS = /^\s*(members|exclude|default-members)\s*=\s*\[[\s\S]*?\]\s*(#.*)?$/gm;
+export const WORKSPACE_MEMBERSHIP_KEYS = /^\s*(members|exclude|default-members)\s*=\s*\[[\s\S]*?\]\s*(#.*)?$/gm;
 const versionNeutral = (t) => String(t ?? "").replace(/(\bversion\s*=\s*)"[^"]*"/g, '$1"*"').replace(/^(\s*[\w.-]+\s*=\s*)"[^"]*"/gm, '$1"*"');
 
 export function manifestChangeIsLockReflected(before, after) {

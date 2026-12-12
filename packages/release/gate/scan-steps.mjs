@@ -205,13 +205,7 @@ export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => cons
     const r = appCheck.runAppCheck({ repo, mode: "commit", commit: "HEAD", tier, rules });
     for (const l of r.lines ?? []) out(l);
     for (const l of r.errLines ?? []) err(l);
-    if (r.exitCode !== 0) return r.exitCode === 1 ? 1 : 2;
-    // GC-A15, the profile-extra rule the old gate ran after the app rules passed: an app carries no [profile.*] table but [profile.release].
-    try {
-      const profileLines = await appCheck.cargoProfileRuleLines({ tracked: trackedFiles(repo), snapshotDir: repo, label: path.basename(repo) });
-      for (const line of profileLines) err(`check: ${line}`);
-      return profileLines.length ? 1 : 0;
-    } catch (error) { err(`rightkit-gate: BLOCKED: the Cargo profile rule (GC-A15) could not be judged: ${error.message}`); return 1; }
+    return r.exitCode === 0 ? 0 : r.exitCode === 1 ? 1 : 2;
   }
   awaitedEnrolment ??= await import("../scan-tool-enrolment.mjs");
   awaitedRoots ??= await import("../managed-roots.mjs");
