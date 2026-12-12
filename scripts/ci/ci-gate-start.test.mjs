@@ -1,13 +1,13 @@
 // orthic#36 item 138 (GC-T25, G16, G17): .github/workflows/ci.yml can be started by the RustRight gate, which sends
 // request_id, expected_sha and expected_tree and nothing else. A gate start verifies the commit's own diff, never every
-// unit; the fixture admission (units + compile_proof + claim) is unchanged; its jobs end inside 60 minutes.
+// unit; the fixture admission (units + compile_proof + claim) is retired (it verified signed broker receipts); its jobs end inside 60 minutes.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { gateStartProblem, resolveDispatchRequest, selectionArgs } from "./shards.mjs";
+import { assertGateStartFits, fitNpmJobsToWave, gateStartEstimate, gateStartProblem, gateStartWaveProblem, matrixMaxParallel, planHost, resolveDispatchRequest, selectionArgs } from "./shards.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -54,6 +54,118 @@ test("a gate start goes on only when the checkout, the run's commit and both inp
   assert.match(gateStartProblem({ ...ok, head: "" }), /cannot be read/);
 });
 
+test("a gate start's matrix ends inside one wave: more planned jobs than max-parallel is refused, naming the job and both numbers", () => {
+  assert.equal(gateStartWaveProblem({ job: "closure-macos", planned: 2, maxParallel: 2 }), null);
+  assert.equal(gateStartWaveProblem({ job: "shards-macos", planned: 0, maxParallel: 5 }), null);
+  assert.match(gateStartWaveProblem({ job: "closure-macos", planned: 4, maxParallel: 2 }), /closure-macos is planned with 4 jobs but max-parallel is 2.*G16/);
+  // A second pair of values: a hard-coded number would pass one pair and fail the other.
+  assert.equal(gateStartWaveProblem({ job: "shards-windows", planned: 12, maxParallel: 12 }), null);
+  assert.match(gateStartWaveProblem({ job: "shards-windows", planned: 13, maxParallel: 12 }), /shards-windows is planned with 13 jobs but max-parallel is 12/);
+  // A matrix with no integer max-parallel cannot hold a gate start to one wave.
+  for (const bad of [undefined, "5", 0, 2.5]) assert.match(gateStartWaveProblem({ job: "closure-windows", planned: 1, maxParallel: bad }), /closure-windows has no integer max-parallel/);
+});
+
+test("ci.yml: all four matrices carry an integer max-parallel, and ci-plan reads those values through matrixMaxParallel", () => {
+  const values = { windows: { shards: 12, closure: 4 }, macos: { shards: 5, closure: 2 } };
+  for (const key of ["windows", "macos"]) {
+    const read = matrixMaxParallel(CI, key);
+    for (const kind of ["shards", "closure"]) {
+      const written = CI.jobs[`${kind}-${key}`].strategy["max-parallel"];
+      assert.match(String(written), /^[1-9]\d*$/, `${kind}-${key}`);
+      assert.equal(read[kind], Number(written));
+    }
+    assert.deepEqual(read, values[key]);
+  }
+  assert.deepEqual(matrixMaxParallel({ jobs: {} }, "macos"), { shards: undefined, closure: undefined });
+  // ci-plan cuts both matrices of every runner to it on every run, refuses what still does not fit on a gate start only, and takes the values from ci.yml.
+  const source = fs.readFileSync(path.join(ROOT, "scripts/ci/ci-plan.mjs"), "utf8");
+  assert.match(source, /const limits = matrixMaxParallel\(workflow, runner\.key\);\s*const plan = planHost\(\{[^}]*maxJobs: limits \}\)/);
+  assert.match(source, /if \(gateStart\) assertGateStartFits\(\{ workflow, key: runner\.key, plan \}\)/);
+  assert.match(source, /parseYaml\(fs\.readFileSync\(path\.join\(ROOT, "\.github\/workflows\/ci\.yml"\)/);
+});
+
+test("ci-plan's G16 estimate line is computed from ci.yml's gate-start limits, not written down", () => {
+  const estimate = gateStartEstimate(CI);
+  assert.equal(estimate.text, "G16 estimate (job limits; queue time not counted): guard 1 + plan 4 + hygiene 30 + native 20 + summary 5 = 60 minutes");
+  // Changing a limit in the workflow changes the line.
+  const longer = structuredClone(CI);
+  longer.jobs["closure-macos"]["timeout-minutes"] = "${{ needs.plan.outputs.gate_start == 'true' && 25 || 60 }}";
+  assert.match(gateStartEstimate(longer).text, /native 25 \+ summary 5 = 65 minutes$/);
+  const source = fs.readFileSync(path.join(ROOT, "scripts/ci/ci-plan.mjs"), "utf8");
+  assert.match(source, /if \(gateStart\) summary\.push\("", gateStartEstimate\(workflow\)\.text\)/);
+});
+
+test("G16 estimate: the longest chain beside hygiene + native counts, and the line names it (ownership and publish-route are parallel to the native matrices)", () => {
+  const base = gateStartEstimate(CI);
+  assert.equal(base.beside, 50); assert.equal(base.longest, "hygiene + native");
+  const slowOwnership = structuredClone(CI);
+  slowOwnership.jobs.ownership["timeout-minutes"] = 60;
+  const a = gateStartEstimate(slowOwnership);
+  assert.equal(a.total, 1 + 4 + 60 + 5);
+  assert.equal(a.text, "G16 estimate (job limits; queue time not counted): guard 1 + plan 4 + ownership 60 + summary 5 = 70 minutes");
+  const slowRoute = structuredClone(CI);
+  slowRoute.jobs["publish-route"]["timeout-minutes"] = 55;
+  const b = gateStartEstimate(slowRoute);
+  assert.equal(b.total, 1 + 4 + 55 + 5);
+  assert.match(b.text, /plan 4 \+ publish-route 55 \+ summary 5 = 65 minutes$/);
+  // Hygiene and native still add: lengthening hygiene alone moves the total by the same amount.
+  const slowHygiene = structuredClone(CI);
+  slowHygiene.jobs.hygiene["timeout-minutes"] = "${{ needs.plan.outputs.gate_start == 'true' && 35 || 45 }}";
+  assert.equal(gateStartEstimate(slowHygiene).total, base.total + 5);
+});
+
+// ci-plan's shard sizing and ci.yml's max-parallel agree (orthic#36 RK-06; G16): npm jobs have no cache key, so they are merged to fit one wave.
+const manyNpm = (count) => Array.from({ length: count }, (_, i) => `packages/pkg-${String(i).padStart(2, "0")}`);
+const tokensOf = (jobs) => jobs.flatMap((job) => job.tokens.split(" ")).sort();
+
+test("planHost cuts npm jobs to the matrix's max-parallel, covers every unit once, and never merges rust jobs", () => {
+  const dirs = manyNpm(40);
+  const selection = { rust: { test: [], check: [] }, npm: { test: dirs }, root: ["suite"], swift: [] };
+  const uncapped = planHost({ host: "macos", label: "xcode-27", universe: { rust: [], npm: dirs }, selection });
+  assert.ok(uncapped.shards.length > 5, "the fixture must plan more jobs than one wave, or it shows nothing");
+  for (const cap of [5, 3, 12]) {
+    const capped = planHost({ host: "macos", label: "xcode-27", universe: { rust: [], npm: dirs }, selection, maxJobs: { shards: cap, closure: 2 } });
+    assert.ok(capped.shards.length <= Math.min(cap, uncapped.shards.length), `cap ${cap}: ${capped.shards.length} jobs`);
+    assert.deepEqual(tokensOf(capped.shards), tokensOf(uncapped.shards), `cap ${cap}: units changed`);
+    assert.equal(new Set(capped.shards.map((job) => job.id)).size, capped.shards.length);
+    assert.equal(capped.shards.filter((job) => job.kind === "root").length, 1, "the root job is not merged into npm");
+    assert.equal(capped.shards.reduce((n, job) => n + job.units, 0), uncapped.shards.reduce((n, job) => n + job.units, 0));
+  }
+  // The merge stops at the cap: a cap of 5 leaves exactly five jobs when more were planned.
+  assert.equal(planHost({ host: "macos", label: "xcode-27", universe: { rust: [], npm: dirs }, selection, maxJobs: { shards: 5 } }).shards.length, 5);
+  // Rust jobs are not merged: a plan that cannot fit is left over the cap, for gateStartWaveProblem to refuse by name.
+  const crates = Array.from({ length: 8 }, (_, i) => `crate-${i}`);
+  const rust = planHost({ host: "macos", label: "xcode-27", universe: { rust: crates, npm: [] }, selection: { rust: { test: crates, check: [] }, npm: { test: [] }, root: [], swift: [] }, shards: { solo: crates }, maxJobs: { shards: 5, closure: 2 } });
+  assert.equal(rust.shards.length, 8);
+  assert.match(gateStartWaveProblem({ job: "shards-macos", planned: rust.shards.length, maxParallel: 5 }), /shards-macos is planned with 8 jobs but max-parallel is 5/);
+});
+
+test("planHost deals closure jobs into at most the closure matrix's max-parallel, and every npm package of this repository fits ci.yml's macOS matrix", () => {
+  const dependents = Array.from({ length: 45 }, (_, i) => `dep-${String(i).padStart(2, "0")}`);
+  const selection = { rust: { test: [], check: dependents }, npm: { test: [] }, root: [], swift: [] };
+  const free = planHost({ host: "macos", label: "xcode-27", universe: { rust: dependents, npm: [] }, selection });
+  assert.equal(free.closure.length, 4, "closureMaxJobs alone would plan four");
+  const limits = matrixMaxParallel(CI, "macos");
+  const fit = planHost({ host: "macos", label: "xcode-27", universe: { rust: dependents, npm: [] }, selection, maxJobs: limits });
+  assert.equal(fit.closure.length, limits.closure);
+  assert.deepEqual(tokensOf(fit.closure), tokensOf(free.closure));
+  // The npm packages of this repository, planned as ci.yml's macOS matrix would be for a commit that touches every one of them.
+  const npm = fs.readdirSync(path.join(ROOT, "packages")).filter((d) => fs.existsSync(path.join(ROOT, "packages", d, "package.json"))).map((d) => `packages/${d}`);
+  const all = planHost({ host: "macos", label: "xcode-27", universe: { rust: [], npm }, selection: { rust: { test: [], check: [] }, npm: { test: npm }, root: [], swift: [] }, maxJobs: limits });
+  assert.ok(all.shards.length <= limits.shards, `${all.shards.length} npm jobs, max-parallel ${limits.shards}`);
+});
+
+test("fitNpmJobsToWave merges the two smallest npm jobs first and stops at the cap or at the last npm job", () => {
+  const job = (id, kind, units) => ({ id, kind, tokens: Array.from({ length: units }, (_, i) => `${kind}:${id}-${i}`).join(" "), units });
+  const jobs = [job("npm-a", "npm", 6), job("npm-b", "npm", 1), job("rust-x", "rust", 2), job("npm-c", "npm", 2)];
+  fitNpmJobsToWave(jobs, 3);
+  assert.deepEqual(jobs.map((j) => [j.id, j.units]).sort(), [["npm-a", 6], ["npm-b", 3], ["rust-x", 2]]);
+  assert.equal(jobs.find((j) => j.id === "npm-b").tokens.split(" ").length, 3);
+  const none = [job("rust-a", "rust", 1), job("rust-b", "rust", 1)];
+  assert.equal(fitNpmJobsToWave(none, 1).length, 2, "rust jobs are never merged");
+  assert.equal(fitNpmJobsToWave([job("npm-a", "npm", 1), job("npm-b", "npm", 1)], undefined).length, 2, "no cap, no merge");
+});
+
 const plan = (env, ...args) => spawnSync(process.execPath, [path.join(ROOT, "scripts/ci/ci-plan.mjs"), ...args], {
   cwd: ROOT, encoding: "utf8",
   env: { PATH: process.env.PATH, HOME: process.env.HOME, GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REPOSITORY: "bogusyogi/rightkit", ...env },
@@ -79,10 +191,15 @@ test("ci-plan: a gate start on another tree, commit or repository stops before a
       assert.equal(refused.stdout, "", `${why}: nothing is planned`);
     }
   }
-  // The fixture path still asks for its proof: a selector with no compile proof is not admitted as a gate start.
-  const fixture = plan({ ...good, RK_UNITS: "rust:rightkit-decimal" }, "--verify-admission");
-  assert.equal(fixture.status, 1);
-  assert.doesNotMatch(fixture.stderr, /gate start/);
+  // The fixture route is retired (it verified signed broker receipts): a selector is refused by name, with or without a compile proof, and never planned.
+  for (const env of [{ ...good, RK_UNITS: "rust:rightkit-decimal" }, { ...good, RK_UNITS: "rust:rightkit-decimal", RK_COMPILE_PROOF: "{}" }]) {
+    for (const args of [["--verify-admission"], []]) {
+      const fixture = plan(env, ...args);
+      assert.equal(fixture.status, 1, args.join(" "));
+      assert.match(fixture.stderr, /the signed compile-proof fixture route is retired/, args.join(" "));
+      assert.equal(fixture.stdout, "", "nothing is planned");
+    }
+  }
 });
 
 // --- the workflow itself -------------------------------------------------------------------------------------------
@@ -95,9 +212,22 @@ test("ci.yml is startable by the gate: the trigger and the three inputs, in the 
   const inputs = CI.on.workflow_dispatch.inputs;
   const required = Object.entries(inputs).filter(([, spec]) => String(spec.required) === "true").map(([name]) => name).sort();
   assert.deepEqual(required.filter((name) => !["expected_sha", "expected_tree", "request_id"].includes(name)), []);
-  assert.deepEqual(required, ["expected_sha", "request_id"], "expected_tree stays optional: the fixture dispatcher does not send it");
+  assert.deepEqual(required, ["expected_sha", "request_id"], "expected_tree stays optional in the form, though the gate always sends it");
+  assert.equal(inputs.compile_proof, undefined, "no signed compile proof input: the fixture route is retired");
   assert.equal(inputs.expected_tree.type, "string");
   assert.equal(CI["run-name"], "rightkit-shared-ci ${{ inputs.request_id || github.event_name }}", "the door finds the run by the request id in its name");
+});
+
+test("G17: a pull request never starts ci.yml; only the gate's dispatch and a push to main do, and a started run is never cancelled", () => {
+  assert.deepEqual(Object.keys(CI.on).sort(), ["push", "workflow_dispatch"]);
+  assert.deepEqual(CI.on.push, { branches: ["main"] });
+  for (const key of ["pull_request", "pull_request_target", "schedule"]) assert.ok(!(key in CI.on), `no ${key} trigger key`);
+  assert.ok(!/^\s{0,4}(pull_request|pull_request_target|schedule)\s*:/m.test(CI_TEXT.slice(0, CI_TEXT.indexOf("\njobs:"))), "no trigger-shaped key before the jobs");
+  assert.equal(String(CI.concurrency["cancel-in-progress"]), "false");
+  const conditions = [];
+  const collect = (node) => { if (node && typeof node === "object") for (const [k, v] of Object.entries(node)) { if (k === "if") conditions.push(String(v)); collect(v); } };
+  collect(CI.jobs);
+  assert.ok(conditions.length > 0 && conditions.every((c) => !/pull_request/.test(c)), "no step or job condition mentions pull_request");
 });
 
 test("ci.yml: the guard checks expected_tree, and plan stops on another commit or tree before preflight", () => {
@@ -119,7 +249,7 @@ test("ci.yml: the guard checks expected_tree, and plan stops on another commit o
   assert.equal(CI.jobs.plan.outputs.gate_start, "${{ steps.plan.outputs.gate_start }}");
 });
 
-test("ci.yml: a gate start still runs Class A, Cargo.lock and rustfmt, and the secret scan (item 138 (5))", () => {
+test("ci.yml: a gate start runs Cargo.lock and rustfmt and the secret scan, and no hosted job runs Class A (item 138 (5); G17)", () => {
   const steps = CI.jobs.hygiene.steps;
   const admission = steps.find((step) => step.id === "ci_admission");
   assert.equal(admission.if, "${{ github.event_name == 'workflow_dispatch' }}");
@@ -133,8 +263,13 @@ test("ci.yml: a gate start still runs Class A, Cargo.lock and rustfmt, and the s
     assert.ok(!/gate_start|expected_tree/.test(step.if), `${step.name}: no way around it for a gate start`);
     assert.ok(steps.indexOf(step) > steps.indexOf(admission));
   }
-  const classA = steps.find((step) => /rightkit-gate\.mjs --to check/.test(step.run ?? ""));
-  assert.equal(classA.if, undefined, "Class A runs for every event");
+  // Class A runs in the gate's own local run before dispatch, never in a hosted job, on any trigger (push included).
+  for (const [name, job] of Object.entries(CI.jobs)) {
+    for (const step of job.steps ?? []) {
+      assert.ok(!/rightkit-gate/.test(step.run ?? ""), `${name}: ${step.name ?? step.run} must not run the gate's check door`);
+      assert.ok(!/rk-gate-class-a-|gate-home\/|\.rustright-gate/.test(`${step.run ?? ""}${JSON.stringify(step.with ?? {})}`), `${name}: ${step.name ?? step.run} must not stage the gate or its Class A cache`);
+    }
+  }
   for (const job of ["shards-windows", "shards-macos", "closure-windows", "closure-macos"]) assert.ok(CI.jobs[job].needs.includes("hygiene"), `${job} waits for hygiene`);
 });
 
@@ -170,7 +305,7 @@ test("G16: every job of ci.yml carries a limit of its own; none is left to GitHu
   for (const [name, job] of Object.entries(CI.jobs)) {
     const value = String(job["timeout-minutes"]);
     const numbers = /^\d+$/.test(value) ? [Number(value)] : (/^\$\{\{ needs\.plan\.outputs\.gate_start == 'true' && (\d+) \|\| (\d+) \}\}$/.exec(value) ?? []).slice(1).map(Number);
-    assert.ok(numbers.length > 0 && numbers.every((n) => n >= 1 && n <= 150), `${name}: ${value}`);
+    assert.ok(numbers.length > 0 && numbers.every((n) => n >= 1 && n <= 60), `${name}: ${value}`);
   }
 });
 
@@ -197,10 +332,45 @@ test("the summary job checks out every file its verdict imports (run 48827660232
   assert.ok(seen.size > 3, "the walk followed shards.mjs into packages/release");
 });
 
-test("G17: a pull request never starts ci.yml; only the gate's dispatch and a push to main do", () => {
-  const text = fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci.yml"), "utf8");
-  const on = parseYaml(text).on;
-  assert.deepEqual(Object.keys(on).sort(), ["push", "workflow_dispatch"]);
-  assert.deepEqual(on.push, { branches: ["main"] });
-  assert.ok(!/^\s{2}pull_request(_target)?:/m.test(text), "no pull_request trigger key");
+test("GC-T25: only ci.yml and chrome-pins.yml start on a push (to main); no workflow starts on a pull request; every gate build in a workflow carries main.commit", () => {
+  const dir = path.join(ROOT, ".github/workflows");
+  for (const name of fs.readdirSync(dir).filter((f) => f.endsWith(".yml"))) {
+    const text = fs.readFileSync(path.join(dir, name), "utf8");
+    const on = parseYaml(text).on ?? {};
+    for (const key of ["pull_request", "pull_request_target"]) assert.ok(!(key in on), `${name}: no ${key} trigger`);
+    if ("push" in on) {
+      assert.ok(["ci.yml", "chrome-pins.yml"].includes(name), `${name}: a push trigger outside ci.yml and chrome-pins.yml`);
+      assert.deepEqual(on.push.branches, ["main"], `${name}: a push starts it only on main`);
+    }
+    for (const line of text.split("\n")) {
+      if (/\bgo build\b/.test(line) && /gate/.test(line)) assert.match(line, /-ldflags "-X main\.commit=[0-9a-f]{40}"/, `${name}: a gate build tells the gate its own commit: ${line.trim()}`);
+    }
+  }
+});
+
+// The gate-start path of ci-plan: it plans the commit's diff, cuts the plan to max-parallel and refuses what still does not fit. ci-plan runs `gate.mjs --plan`
+// against HEAD^..HEAD, so a run of the whole script depends on what the commit under test touches (a commit that changes scripts/ci is itself refused for
+// "Rust global input(s) changed"); the refusal is therefore exercised through assertGateStartFits, the one function ci-plan calls, on real planHost output.
+test("ci-plan's gate-start path: assertGateStartFits refuses a plan that is over one wave, names the job, and passes the plan the planner cuts", () => {
+  const planned = (n, kind = "npm") => Array.from({ length: n }, (_, i) => ({ id: `${kind}-${i}`, kind, tokens: `${kind}:${i}`, units: 1 }));
+  const fits = (key, shards, closure) => assertGateStartFits({ workflow: CI, key, plan: { shards: planned(shards), closure: planned(closure, "closure") } });
+  assert.doesNotThrow(() => fits("macos", 5, 2));
+  assert.doesNotThrow(() => fits("windows", 12, 4));
+  assert.doesNotThrow(() => fits("macos", 0, 0));
+  assert.throws(() => fits("macos", 6, 0), /^Error: shards-macos is planned with 6 jobs but max-parallel is 5/);
+  assert.throws(() => fits("macos", 5, 3), /^Error: closure-macos is planned with 3 jobs but max-parallel is 2/);
+  assert.throws(() => fits("windows", 13, 0), /^Error: shards-windows is planned with 13 jobs but max-parallel is 12/);
+  // A matrix with no max-parallel cannot be held to one wave, even with nothing planned.
+  const none = structuredClone(CI); delete none.jobs["shards-macos"].strategy["max-parallel"];
+  assert.throws(() => assertGateStartFits({ workflow: none, key: "macos", plan: { shards: [], closure: [] } }), /shards-macos has no integer max-parallel to hold a gate start to \(G16\)/);
+  // The plan the planner cuts for a commit that touches every npm package of this repository passes it, as the plan job runs it.
+  const npm = fs.readdirSync(path.join(ROOT, "packages")).filter((d) => fs.existsSync(path.join(ROOT, "packages", d, "package.json"))).map((d) => `packages/${d}`);
+  const selection = { rust: { test: [], check: [] }, npm: { test: npm }, root: [], swift: [] };
+  const cut = planHost({ host: "macos", label: "xcode-27", universe: { rust: [], npm }, selection, maxJobs: matrixMaxParallel(CI, "macos") });
+  assert.doesNotThrow(() => assertGateStartFits({ workflow: CI, key: "macos", plan: cut }));
+  const uncut = planHost({ host: "macos", label: "xcode-27", universe: { rust: [], npm }, selection });
+  if (uncut.shards.length > 5) assert.throws(() => assertGateStartFits({ workflow: CI, key: "macos", plan: uncut }), /shards-macos is planned with \d+ jobs but max-parallel is 5/);
+  // ci-plan calls it for a gate start, once per runner, after planning with the matrices' limits, and nowhere else wraps it.
+  const source = fs.readFileSync(path.join(ROOT, "scripts/ci/ci-plan.mjs"), "utf8");
+  assert.match(source, /planHost\(\{[^}]*maxJobs: limits \}\);\s*\/\/[^\n]*\n\s*if \(gateStart\) assertGateStartFits\(\{ workflow, key: runner\.key, plan \}\);/);
 });

@@ -5,8 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { CLASS_A_RULES, generateSteps, libraryOf, plan, scanCommand } from "./scan-steps.mjs";
+import { CLASS_A_RULES, generateSteps, libraryOf, plan, scanCommand, windowsEnvWords } from "./scan-steps.mjs";
 import { repositoryName } from "../consumer-input-contracts.mjs";
+import * as crateWorkspaces from "../crate-workspaces.mjs";
+import * as appCheck from "../app-check.mjs";
+import { runInstallHookCommand } from "./install-hook-command.mjs";
+import { planScans } from "../deterministic-scans.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const quiet = { out: () => {}, err: () => {} };
@@ -250,4 +254,116 @@ test("85: libraryOf finds a library by src/lib.rs or [lib], and doctest = false 
   assert.deepEqual(libraryOf(dir, row("b"), dirs), { has: false, doctests: false });
   assert.deepEqual(libraryOf(dir, row("c"), dirs), { has: true, doctests: false });
   assert.deepEqual(libraryOf(dir, { tool: "cargo", args: ["test", "--locked"], cwd: "crates/a" }), { has: true, doctests: true });
+});
+
+test("a Windows step list has no step that starts with a NAME=value word: cmd.exe does not take it", () => {
+  const word = /^[A-Za-z_][A-Za-z0-9_]*=/;
+  const cmds = (list) => [
+    ...list.setup.map((s) => s.cmd),
+    ...list.checks.map((c) => c.cmd),
+    ...list.workspaces.flatMap((w) => [...w.b, ...w.build, ...w.tests, ...(w.package ?? [])].map((s) => (typeof s === "string" ? s : s.cmd))),
+  ];
+  const win = cmds(generateSteps(ROOT, { host: "win32" }).list);
+  assert.deepEqual(win.filter((c) => word.test(c)), [], "no Windows step starts with a NAME=value word");
+  assert.ok(win.some((c) => c.startsWith('set "RUSTDOCFLAGS=-D warnings"&& cargo doc ')), "the rustdoc step sets its flags with set");
+  // The POSIX hosts keep the form their shell takes.
+  for (const host of ["linux", "darwin"]) {
+    assert.ok(cmds(generateSteps(ROOT, { host }).list).some((c) => c.startsWith("RUSTDOCFLAGS='-D warnings' cargo doc ")), `${host}: the rustdoc step keeps NAME=value`);
+  }
+});
+
+test("windowsEnvWords turns the leading NAME=value words into set, and leaves the rest of the step alone", () => {
+  assert.equal(windowsEnvWords("RUSTDOCFLAGS='-D warnings' cargo doc --no-deps"), 'set "RUSTDOCFLAGS=-D warnings"&& cargo doc --no-deps');
+  assert.equal(windowsEnvWords("RK_REPOSITORY_NAME=rightkit RK_CHECK_INPUTS=ab12 right-release scan x"), 'set "RK_REPOSITORY_NAME=rightkit"&& set "RK_CHECK_INPUTS=ab12"&& right-release scan x');
+  assert.equal(windowsEnvWords("A='it'\"'\"'s & more' tool"), 'set "A=it\'s & more"&& tool');
+  assert.equal(windowsEnvWords("cargo test --locked"), "cargo test --locked");
+  assert.equal(windowsEnvWords("node -e FOO=1"), "node -e FOO=1", "a word after the program is an argument");
+  assert.throws(() => windowsEnvWords("A=%PATH% tool"), /cannot be set for a Windows step/);
+});
+
+// The discovery helpers moved from gate/legacy-main.mjs to crate-workspaces.mjs. They had no tests of their own; these pin what the planner's inputs read from them.
+const memoryTree = (files) => {
+  const rel = (f) => path.relative("/r", f).split(path.sep).join("/");
+  return {
+    tracked: (name) => Object.keys(files).filter((f) => f === name || f.endsWith(`/${name}`)),
+    readFile: (f) => { const body = files[rel(f)]; if (body === undefined) throw new Error(`absent ${rel(f)}`); return body; },
+    exists: (f) => rel(f) in files,
+  };
+};
+
+test("discoverNpmUnits reads pnpm-workspace.yaml globs, honours a negation, and names units from their package names", () => {
+  const { tracked, readFile, exists } = memoryTree({
+    "package.json": '{"name":"@acme/root"}', "pnpm-workspace.yaml": 'packages:\n  - "apps/*"\n  - "!apps/skip"\n',
+    "apps/a/package.json": '{"name":"@acme/a"}', "apps/skip/package.json": '{"name":"@acme/skip"}', "tools/x/package.json": '{"name":"@acme/x"}',
+  });
+  assert.deepEqual(crateWorkspaces.discoverNpmUnits({ root: "/r", tracked, readFile, exists }), [{ name: "acme-a", dir: "apps/a" }]);
+});
+
+test("discoverPnpmRoots finds nested lock roots with a manifest, and skips node_modules and a lock with no package.json beside it", () => {
+  const { tracked, exists } = memoryTree({
+    "package.json": "{}", "tools/sub/package.json": "{}", "tools/sub/pnpm-lock.yaml": "", "node_modules/x/package.json": "{}", "node_modules/x/pnpm-lock.yaml": "", "lonely/pnpm-lock.yaml": "",
+  });
+  assert.deepEqual(crateWorkspaces.discoverPnpmRoots({ root: "/r", tracked, exists }), [".", "tools/sub"]);
+});
+
+test("discoverRustWorkspaces keeps a workspace's members and names the excluded member and the fixture it skips", () => {
+  const { tracked, readFile } = memoryTree({
+    "Cargo.toml": '[workspace]\nmembers = ["crates/a"]\nexclude = ["crates/b"]\n', "Cargo.lock": "", "crates/a/Cargo.toml": "", "crates/b/Cargo.toml": "", "fixtures/f/Cargo.toml": "",
+  });
+  const found = crateWorkspaces.discoverRustWorkspaces({
+    root: "/r", tracked, readFile, fixtures: ["fixtures"],
+    metadata: () => ({ cargoDir: ".", members: [{ name: "a", dir: "crates/a", manifest: "crates/a/Cargo.toml", publish: true }] }),
+  });
+  assert.deepEqual(found.units.map((u) => [u.name, u.dir, u.cargoDir]), [["a", "crates/a", "."]]);
+  assert.deepEqual(found.skipped.map((s) => s.manifest), ["crates/b/Cargo.toml", "fixtures/f/Cargo.toml"]);
+  assert.match(found.skipped[0].why, /excluded from the Cargo workspace \. by its manifest/);
+  assert.match(found.skipped[1].why, /under the fixture directory fixtures/);
+});
+
+test("vendorOwners maps a vendored crate to every unit whose manifest points at it, and ignores a manifest it cannot read", () => {
+  const manifests = { a: 'x = { path = "../../vendor/foo" }', c: "y = { path = '../../vendor/foo/' }" };
+  const units = [{ name: "a" }, { name: "b" }, { name: "c" }];
+  assert.deepEqual(crateWorkspaces.vendorOwners(units, (u) => { if (!(u.name in manifests)) throw new Error("absent"); return manifests[u.name]; }), { "vendor/foo": ["a", "c"] });
+});
+
+test("externalInputs follows a path that leaves the crate and stops on a computed include path", () => {
+  const exists = () => true;
+  const one = crateWorkspaces.externalInputs({ dir: "crates/a", files: ["crates/a/src/lib.rs"], readBlob: () => 'const X: &str = include_str!("../x.txt");', exists });
+  assert.deepEqual(one, { paths: ["crates/x.txt"], unresolved: null, leavesCrate: null });
+  const two = crateWorkspaces.externalInputs({ dir: "crates/a", files: ["crates/a/src/lib.rs"], readBlob: () => 'include!(concat!(env!("GEN"), "/g.rs"));', exists });
+  assert.match(two.unresolved, /include macro with a computed path/);
+});
+
+test("the planner and the publish scan runner read the discovery helpers from crate-workspaces.mjs; nothing loads the old controller", async () => {
+  assert.doesNotMatch(fs.readFileSync(new URL("./scan-steps.mjs", import.meta.url), "utf8"), /^import .*legacy-main/m, "scan-steps does not load the old controller");
+  assert.match(fs.readFileSync(path.join(ROOT, "scripts", "ci", "run-deterministic-scans.mjs"), "utf8"), /import \{ externalInputs \} from "\.\.\/\.\.\/packages\/release\/crate-workspaces\.mjs";/);
+  assert.equal(fs.existsSync(new URL("./legacy-main.mjs", import.meta.url)), false, "the old controller is gone");
+  for (const name of ["discoverNpmUnits", "discoverPnpmRoots", "discoverRustWorkspaces", "discoverRustUnits", "vendorOwners", "externalInputs"]) assert.equal(typeof crateWorkspaces[name], "function", name);
+  assert.equal(typeof appCheck.cargoProfileRuleLines, "function");
+});
+
+// Kept from affected-units.test.mjs (the old unit-list module went with the old controller): planScans is the planner's own.
+test("planScans: dependency-freshness is off the blocking path unless advice is asked for", (t) => {
+  const scratch = ((dir) => (fs.existsSync(dir) ? dir : os.tmpdir()))(process.platform === "win32" ? "D:\\scratch" : "/Volumes/D/scratch");
+  const dir = fs.mkdtempSync(path.join(scratch, "rk-freshness-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, ".rightkit"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".rightkit", "update.json"), "{}\n");
+  const base = { changed: [], contentRoot: dir, rustUnits: [], npmUnits: [] };
+  assert.equal(planScans(base).scans.some((x) => x.id === "dependency-freshness"), false);
+  assert.equal(planScans({ ...base, freshnessAdvice: true }).scans.some((x) => x.id === "dependency-freshness"), true);
+});
+
+test("install-hook-command refuses outside a git repository, and inside one calls installHook without the old controller", async (t) => {
+  const outside = [];
+  assert.equal(await runInstallHookCommand({ cwd: ROOT, out: () => {}, err: (m) => outside.push(m), spawn: () => ({ status: 128, stdout: "", stderr: "fatal" }) }), 2);
+  assert.deepEqual(outside, ["rightkit-gate: not inside a git repository"]);
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-install-hook-")));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const spawn = (cmd, args) => (args[0] === "rev-parse" && args[1] === "--show-toplevel" ? { status: 0, stdout: `${dir}\n`, stderr: "" } : { status: 1, stdout: "", stderr: "" });
+  const lines = [];
+  assert.equal(await runInstallHookCommand({ cwd: dir, out: (m) => lines.push(m), err: (m) => lines.push(m), spawn }), 0);
+  assert.ok(lines.some((l) => /no git hook is written/.test(l)), lines.join("\n"));
+  const settings = JSON.parse(fs.readFileSync(path.join(dir, ".claude", "settings.json"), "utf8"));
+  assert.match(settings.hooks.PreToolUse[0].hooks[0].command, /rightkit-agent-hook/);
 });

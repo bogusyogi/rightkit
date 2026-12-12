@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { cargoProfileRuleLines } from "./bin/rightkit-gate.mjs";
+import { cargoProfileRuleLines } from "./app-check.mjs";
 
 const PACKAGE = (name) => `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n`;
 

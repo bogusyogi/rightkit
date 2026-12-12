@@ -10,8 +10,6 @@ import { spawnSync as nodeSpawnSync } from "./background-process.mjs";
 import { endRun, startRun, unitStagesTo } from "./gate-stages.mjs";
 import { RIGHTKIT_REPOSITORY, buildDirectOrigin, directStageEvidence, verifyDirectOrigin } from "./direct-origin.mjs";
 import { SWAP_HELPER_ARCHIVE_BIN, exclusionsFor } from "./pack-digest.mjs";
-import { verifyQualificationReceipts } from "./qualification-verify.mjs";
-import { makeCiCompileProof, verifyCiCompileProof } from "./ci-compile-admission.mjs";
 import { assignJobs, describeCommand, directRowsNotRun, expectedStageCommands } from "./stage-commands.mjs";
 import { carriedCargoMapOf, settlePendingSeam } from "./stage-seam.mjs";
 import { UNSCOPED, readLedger, readLedgerDir } from "./cargo-ledger.mjs";
@@ -273,16 +271,11 @@ export function knownRedEntry({ unit, root, platform, toRelease = false, readTex
   return null;
 }
 
-export async function runUnitGate({ selector, to, root, commonDir, commit, tree, executor, env, platform, check, source = null, stageGuard = null, envExtra = {}, loadOwner = () => import("./local-publish.mjs"), out = console.log, err = console.error, releaser = null, loadPipeline = loadInGatePipeline, resolve = resolveUnit, writeReport, fetchReceipt = readBrokerReceipt, stageCommands = defaultStageCommands, readKnownRed, verifyReceipts = verifyQualificationReceipts, selfGit = null, ciProofOut = null }) {
+export async function runUnitGate({ selector, to, root, commonDir, commit, tree, executor, env, platform, check, source = null, stageGuard = null, envExtra = {}, loadOwner = () => import("./local-publish.mjs"), out = console.log, err = console.error, releaser = null, loadPipeline = loadInGatePipeline, resolve = resolveUnit, writeReport, fetchReceipt = readBrokerReceipt, stageCommands = defaultStageCommands, readKnownRed }) {
   const stages = unitStagesTo(to);
   if (!stages) { err(`rightkit-gate: invalid unit stage ${to}`); return 2; }
   let unit;
   try { unit = resolve(selector, root); } catch (error) { err(`rightkit-gate: BLOCKED: ${error.message}`); return 1; }
-  const ciProof = ciProofOut !== null;
-  if (ciProof && (typeof ciProofOut !== "string" || !ciProofOut || selector !== "cargo:rightkit-decimal" || to !== "compile" || executor?.kind !== "broker" || !source || !stageGuard)) {
-    err("rightkit-gate: BLOCKED: CI compile proof requires the managed snapshot broker route for cargo:rightkit-decimal through compile");
-    return 1;
-  }
   if (stages.includes("compile")) {
     try {
       const red = knownRedEntry({ unit, root, platform, toRelease: stages.includes("release"), ...(readKnownRed ? { readText: readKnownRed } : {}) });
@@ -299,7 +292,7 @@ export async function runUnitGate({ selector, to, root, commonDir, commit, tree,
   const report = { schema: "rightkit.unit-gate-report/1", unit, commit, tree, runtime, executor: executor.kind, stages: {} };
   const save = () => { if (writeReport) writeReport(report); };
   let state, owner, artifact, currentStage, checkTier = null, compileTests = null;
-  const attested = (stages.includes("qualify") || ciProof) && executor?.kind === "broker";
+  const attested = stages.includes("qualify") && executor?.kind === "broker";
   const directLinux = stages.includes("qualify") && executor?.kind === "direct" && platform === "linux";
   const directStages = {};
   const directQualification = () => {
@@ -311,15 +304,6 @@ export async function runUnitGate({ selector, to, root, commonDir, commit, tree,
   const stageEnv = async (stage, action) => {
     const run = startRun({ commonDir, commit, tree, stage });
     try { return await action({ ...env, ...envExtra, ...run.env }); } finally { endRun(run); }
-  };
-  const gitAt = selfGit ?? ((...args) => {
-    const r = defaultRun("git", args, { cwd: source?.checkout ?? root });
-    if (r.error || r.status !== 0) throw new Error(`git ${args[0]} failed`);
-    return r.stdout;
-  });
-  const selfCheck = (file) => {
-    try { verifyReceipts(fs.readFileSync(file, "utf8"), { sha: commit, git: gitAt }); }
-    catch (error) { throw new Error(`the local check of the qualification's signed broker receipts failed; the hosted admission would refuse it, so nothing is dispatched: ${String(error.message).replace(/^publication admission refused: /, "")}`); }
   };
   const receipts = {};
   const stageLedgerDir = () => { const carried = carriedCargoMapOf(envExtra); return carried?.map?.ledgerDir ?? null; };
@@ -381,7 +365,6 @@ export async function runUnitGate({ selector, to, root, commonDir, commit, tree,
         }
         requireBrokerHost(executor);
         const qualification = writeQualification({ report, artifact, unit, commit, tree, runtime, executor });
-        selfCheck(qualification);
         released = await stageEnv(stage, async (runEnv) => (releaser ?? releaseUnit)({ unit, root, checkout: source?.checkout ?? root, commit, tree, executor, env: runEnv, artifact, qualification, platform, out,
           ...(releaser ? {} : { pipeline: await loadPipeline({ root: source ? root : null, snapshotsRoot: managedSnapshotsRoot({ env: runEnv, platform }), pathApi: platform === "win32" ? path.win32 : path.posix }) }) }));
       }
@@ -401,21 +384,10 @@ export async function runUnitGate({ selector, to, root, commonDir, commit, tree,
       const qualification = directQualification();
       out(`rightkit-gate: [qualify] ${unit.kind}:${unit.name} direct-origin qualification ${qualification} verified locally; nothing was dispatched`);
     }
-    if (ciProof) {
-      currentStage = "compile";
-      if (state && owner) { await owner.closeLocalUnit(state); state = null; }
-      const proof = JSON.stringify(makeCiCompileProof({ commit, tree, receipts: receipts.compile }));
-      verifyCiCompileProof(proof, { sha: commit, scope: "rust:rightkit-decimal", git: gitAt });
-      const fd = fs.openSync(ciProofOut, "wx", 0o600);
-      try { fs.writeFileSync(fd, `${proof}\n`); fs.closeSync(fd); }
-      catch (error) { try { fs.closeSync(fd); } catch {} try { fs.unlinkSync(ciProofOut); } catch {} throw error; }
-      out(`rightkit-gate: [compile] CI proof ${ciProofOut} verified locally`);
-    }
-    if (attested && !ciProof && !stages.includes("release")) {
+    if (attested && !stages.includes("release")) {
       currentStage = "qualify";
       const qualification = writeQualification({ report, artifact, unit, commit, tree, runtime, executor });
-      selfCheck(qualification);
-      out(`rightkit-gate: [qualify] ${unit.kind}:${unit.name} qualification ${qualification} verified locally; nothing was dispatched`);
+      out(`rightkit-gate: [qualify] ${unit.kind}:${unit.name} qualification ${qualification} written; nothing was dispatched`);
     }
     return 0;
   } catch (error) {

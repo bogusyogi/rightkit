@@ -225,7 +225,7 @@ export function runWinPackageRecipe({ appRoot, config = {}, target, deps = {} } 
   const plan = validateWinPackage({ appRoot, config, target });
   const env = deps.env ?? process.env;
   if (!deps.spawn && deps.dryRun !== true) {
-    const refusal = (deps.doorRefusal ?? doorRefusal)({ cwd: plan.appRoot, env, command: "win-package-recipe" });
+    const refusal = (deps.doorRefusal ?? doorRefusal)({ cwd: plan.appRoot, env, command: "win-package-recipe", stage: "compile" });
     if (refusal) throw new WinPackageConfigError([refusal]);
   }
   const base = defaultWinPackageDeps({ appRoot: plan.appRoot, target, env });

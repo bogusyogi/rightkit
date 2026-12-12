@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkApproval, checkHold, checkLocalClassA, checkMain, checkPullRun } from "./merge-batch.mjs";
+import { checkApproval, checkHold, checkLocalClassA, checkMain, checkMainGateRun, pushOnlyEvents, selectMainGateRun } from "./merge-batch.mjs";
 
 const HEAD = "c312fe437b6857450b04f2eee3c3e1a5ea196098";
 const MAIN = "9977f1cc8a83e2d048fae69f7f979ae72f4344ee";
@@ -29,23 +29,13 @@ test("(a) an approval must name this pull request at the exact head; a cited bas
   ], HEAD, 2203), "a");
 });
 
-const failedOutput = (ids) => `rightkit-gate: --to check: the code failed: ${ids.map((id) => `${id} (log /logs/${id}.log)`).join(", ")}`;
-const LOGS = {
-  "/logs/actionlint.log": "FAIL actionlint: required tool actionlint is missing or not runnable (the enrolled actionlint /x cannot be resolved (ENOENT)); a required scan is never skipped",
-  "/logs/ghsa-audit.log": "FAIL ghsa-audit: the GitHub advisory database (OSV) could not be asked: fetch failed; class A refuses",
-  "/logs/cargo-deny.log": "FAIL cargo-deny: advisory RUSTSEC-2026-0001 found in ecdsa 0.17.0",
-  "/logs/rustfmt.log": "FAIL rustfmt: crates/x/src/lib.rs is not formatted",
-};
-const read = (p) => { if (!(p in LOGS)) throw new Error("ENOENT"); return LOGS[p]; };
-
-test("(b) only the five environment failures pass, each read from its own log", () => {
-  assert.deepEqual(checkLocalClassA({ status: 0, output: "rightkit-gate: --to check: pass (RustRight gate, check)" }, read).failed, []);
-  assert.deepEqual(checkLocalClassA({ status: 1, output: failedOutput(["actionlint", "ghsa-audit"]) }, read).failed, ["actionlint", "ghsa-audit"]);
-  refused(() => checkLocalClassA({ status: 1, output: failedOutput(["rustfmt"]) }, read), "b");
-  refused(() => checkLocalClassA({ status: 1, output: failedOutput(["cargo-deny"]) }, read), "b");
-  refused(() => checkLocalClassA({ status: 1, output: failedOutput(["shellcheck"]) }, read), "b");
-  refused(() => checkLocalClassA({ status: 2, output: "rightkit-gate: the RustRight gate service is not running" }, read), "b");
-  refused(() => checkLocalClassA({ status: 0, output: "" }, read), "b");
+test("(b) the local Class A must pass whole: no scan is exempt now that no hosted job runs Class A", () => {
+  assert.deepEqual(checkLocalClassA({ status: 0, output: "rightkit-gate: --to check: pass (RustRight gate, check)" }).failed, []);
+  for (const id of ["actionlint", "ghsa-audit", "cargo-deny", "shellcheck", "rustfmt"]) {
+    refused(() => checkLocalClassA({ status: 1, output: `rightkit-gate: --to check: the code failed: ${id} (log /logs/${id}.log)` }), "b");
+  }
+  refused(() => checkLocalClassA({ status: 2, output: "rightkit-gate: the RustRight gate service is not running" }), "b");
+  refused(() => checkLocalClassA({ status: 0, output: "" }), "b");
 });
 
 const ci = (over) => ({ id: 10, name: "rightkit-shared-ci push", event: "push", head_branch: "main", head_sha: MAIN, status: "completed", conclusion: "success", created_at: "2026-12-10T13:00:00Z", path: ".github/workflows/ci.yml", ...over });
@@ -54,6 +44,7 @@ test("(c) main's latest ci push run must be on main's tip, completed and green",
   assert.equal(checkMain([ci()], MAIN).id, 10);
   refused(() => checkMain([ci({ conclusion: "failure" })], MAIN), "c");
   refused(() => checkMain([ci(), ci({ id: 11, status: "in_progress", conclusion: null, created_at: "2026-12-10T13:30:00Z" })], MAIN), "c");
+  refused(() => checkMain([ci(), ci({ id: 12, event: "workflow_dispatch", status: "in_progress", conclusion: null, created_at: "2026-12-10T13:40:00Z" })], MAIN), "c");
   refused(() => checkMain([ci({ head_sha: HEAD })], MAIN), "c");
   refused(() => checkMain([], MAIN), "c");
 });
@@ -64,21 +55,38 @@ test("(e) a qualifying or publishing run in progress refuses", () => {
   assert.equal(checkMain([ci(), { id: 22, name: "publish", event: "workflow_dispatch", head_branch: "main", status: "completed", conclusion: "success", path: ".github/workflows/publish.yml" }], MAIN).id, 10);
 });
 
-const prRun = (over) => ({ id: 30, status: "completed", conclusion: "success", pull_requests: [{ base: { sha: MAIN } }], ...over });
-const jobs = [{ name: "hygiene", conclusion: "success" }, { name: "windows ${{ matrix.id }}", conclusion: "skipped" }, { name: "mark-green-macos", conclusion: "skipped" }];
-const TOOLS = ["2026-12-10T13:37:51Z cargo-deny 0.20.2", "2026-12-10T13:37:52Z cargo-audit-audit 0.22.2", "2026-12-10T13:37:52Z   ACTIONLINT_VERSION: 1.7.12", "2026-12-10T13:37:52Z /home/runner/work/_temp/actionlint.tar.gz: OK", "2026-12-10T13:37:52Z version: 0.11.0"];
-const PASS = [...TOOLS, "2026-12-10T13:54:54Z rightkit-gate: --to check: pass (RustRight gate, check)"].join("\n");
+const gateRun = (over) => ({ id: 30, event: "workflow_dispatch", head_sha: MAIN, head_branch: "main", status: "completed", conclusion: "success", created_at: "2026-12-10T13:50:00Z", path: ".github/workflows/ci.yml", ...over });
+const jobs = [{ name: "hygiene", conclusion: "success" }, { name: "windows ${{ matrix.id }}", conclusion: "success" }, { name: "mark-green-macos", conclusion: "skipped" }];
+const ctx = { newMain: MAIN };
+const input = (over = {}) => ({ run: gateRun(), jobs, ...over });
 
-test("(d) the pull-request run must be green, on main's tip, compile nothing and show the gate's pass", () => {
-  const ok = checkPullRun({ run: prRun(), jobs, hygieneLog: PASS }, { head: HEAD, mainSha: MAIN });
+test("after the merge: the gate-dispatched ci run on main's new tip must be green with no failed job and the gate's pass; no run on the pull-request head is asked for", () => {
+  const ok = checkMainGateRun(input(), ctx);
   assert.equal(ok.run.id, 30);
-  assert.equal(ok.quotes.length, 6);
-  refused(() => checkPullRun({ run: prRun(), jobs, hygieneLog: PASS.replace("cargo-deny 0.20.2", "cargo-deny 0.19.0") }, { head: HEAD, mainSha: MAIN }), "d");
-  refused(() => checkPullRun({ run: undefined, jobs, hygieneLog: PASS }, { head: HEAD, mainSha: MAIN }), "d");
-  refused(() => checkPullRun({ run: prRun({ conclusion: "failure" }), jobs, hygieneLog: PASS }, { head: HEAD, mainSha: MAIN }), "d");
-  refused(() => checkPullRun({ run: prRun({ pull_requests: [{ base: { sha: "840ae8b8c7c6b2deb8c9a397728357e323ac1323" } }] }), jobs, hygieneLog: PASS }, { head: HEAD, mainSha: MAIN }), "d");
-  refused(() => checkPullRun({ run: prRun(), jobs: [...jobs, { name: "windows shard-1", conclusion: "success" }], hygieneLog: PASS }, { head: HEAD, mainSha: MAIN }), "d");
-  refused(() => checkPullRun({ run: prRun(), jobs, hygieneLog: "rightkit-gate: --to check: the code failed: actionlint" }, { head: HEAD, mainSha: MAIN }), "d");
+  assert.equal(ok.quotes.length, 1);
+  refused(() => checkMainGateRun(input({ run: undefined }), ctx), "after");
+  refused(() => checkMainGateRun(input({ run: gateRun({ conclusion: "failure" }) }), ctx), "after");
+  refused(() => checkMainGateRun(input({ run: gateRun({ status: "in_progress", conclusion: null }) }), ctx), "after");
+  refused(() => checkMainGateRun(input({ jobs: [...jobs, { name: "windows shard-1", conclusion: "failure" }] }), ctx), "after");
+});
+
+test("after the merge: a push run never qualifies, nor does a dispatch run on another commit", () => {
+  refused(() => checkMainGateRun(input({ run: gateRun({ event: "push" }) }), ctx), "after");
+  refused(() => checkMainGateRun(input({ run: gateRun({ event: "pull_request" }) }), ctx), "after");
+  refused(() => checkMainGateRun(input({ run: gateRun({ head_sha: HEAD }) }), ctx), "after");
+  refused(() => checkMainGateRun(input({ run: gateRun({ head_sha: undefined }) }), ctx), "after");
+});
+
+test("after the merge: selecting the run reads only ci.yml runs on the new tip; a push-only tip is null (keep waiting), a dispatch is accepted, none yet is null", () => {
+  const push = ci({ head_sha: MAIN });
+  assert.equal(selectMainGateRun([push, gateRun()], MAIN).id, 30);
+  assert.equal(selectMainGateRun([gateRun({ id: 31, created_at: "2026-12-10T14:00:00Z" }), gateRun()], MAIN).id, 31);
+  assert.equal(selectMainGateRun([gateRun({ head_sha: HEAD })], MAIN), null);
+  assert.equal(selectMainGateRun([], MAIN), null);
+  assert.equal(selectMainGateRun([push], MAIN), null);
+  assert.equal(selectMainGateRun([push, ci({ id: 12, event: "pull_request" })], MAIN), null);
+  assert.deepEqual(pushOnlyEvents([push, ci({ id: 12, event: "pull_request", head_sha: MAIN }), gateRun()], MAIN), ["push", "pull_request"]);
+  assert.deepEqual(pushOnlyEvents([gateRun()], MAIN), []);
 });
 
 const post = (id, at, body) => ({ id, created_at: at, body });

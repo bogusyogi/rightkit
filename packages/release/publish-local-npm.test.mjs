@@ -76,13 +76,61 @@ test("--archive must be the commit's package at its version", () => {
   assert.ok(!host.calls.some((c) => c.args.includes("publish")));
 });
 
-test("the gate package is refused before any credential is used when no acceptance receipt admits the archive", () => {
+const GATE_ARGS = (file) => ["npm", "--package", "@rightkit/release", "--commit", SHA, "--archive", file];
+const gateHost = () => {
   const gate = { name: "@rightkit/release", version: "9.9.9" };
   const host = fakeHost({ packedManifest: gate });
   const run = (command, args, options) => (command === "git" && args[0] === "show" ? { status: 0, stdout: JSON.stringify(gate) } : host.run(command, args, options));
-  const saved = process.env.RK_GATE_CONTRACT_RECEIPT; delete process.env.RK_GATE_CONTRACT_RECEIPT;
-  try {
-    assert.throws(() => publishLocalNpm(["npm", "--package", "@rightkit/release", "--commit", SHA, "--archive", archive()], { run, log: () => {}, platform: "win32", npmrc: () => "x", exists: () => true }), /NN31/);
-  } finally { if (saved !== undefined) process.env.RK_GATE_CONTRACT_RECEIPT = saved; }
+  return { host, run };
+};
+const sha256Of = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
+const win = (run) => ({ run, log: () => {}, platform: "win32", npmrc: () => "x", exists: () => true, verifyTries: 1, verifyDelaySeconds: 0 });
+
+test("the gate package is refused before any credential is used when the gate's stored output does not admit the archive", () => {
+  const { host, run } = gateHost();
+  const asked = [];
+  const admit = (input) => { asked.push(input); return { ok: false, problems: ["stale or foreign archive: no output the gate stored has that SHA-256"], facts: {} }; };
+  assert.throws(() => publishLocalNpm(GATE_ARGS(archive()), { ...win(run), admit }), /is not published without the gate's own stored output .*NN31.*stale or foreign archive/);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].workspace, "release-package");
   assert.ok(!host.calls.some((c) => c.args.includes("publish")));
+});
+
+test("the gate package without --archive is refused before any child process starts", () => {
+  const { host, run } = gateHost();
+  assert.throws(() => publishLocalNpm(["npm", "--package", "@rightkit/release", "--commit", SHA], win(run)), /--archive .* is required for @rightkit\/release.*gate stored/);
+  assert.deepEqual(host.calls, []);
+});
+
+test("the gate package publishes the admitted archive without install, workspace build or pack", () => {
+  const { host, run } = gateHost();
+  const file = archive();
+  const admit = ({ archiveFile }) => ({ ok: true, problems: [], facts: { archiveSha256: sha256Of(fs.readFileSync(archiveFile)), storedFile: "D:\\gate\\store\\release.tgz" } });
+  const logged = [];
+  const out = publishLocalNpm(GATE_ARGS(file), { ...win(run), log: (m) => logged.push(m), admit });
+  assert.equal(out.name, "@rightkit/release");
+  const argvs = host.calls.map((c) => (c.command.endsWith("cmd.exe") ? c.args.slice(3) : [c.command, ...c.args]));
+  assert.ok(argvs.some((a) => a[0] === "npm" && a[1] === "publish"));
+  for (const a of argvs) {
+    assert.ok(!["pnpm", "pack", "install"].includes(a[0]) && !a.includes("install") && !a.includes("-r") && !a.includes("pack"), `rebuild call: ${a.join(" ")}`);
+  }
+  assert.ok(!argvs.some((a) => a[0] === "git" && a[1] === "archive"));
+  assert.ok(logged.some((m) => m.includes("admitted D:\\gate\\store\\release.tgz sha256 ")));
+});
+
+test("an archive that changes between the gate's admission and the publish is refused before npm publish", () => {
+  const { host, run } = gateHost();
+  const admit = ({ archiveFile }) => {
+    const admittedSha = sha256Of(fs.readFileSync(archiveFile));
+    fs.writeFileSync(archiveFile, "swapped bytes");
+    return { ok: true, problems: [], facts: { archiveSha256: admittedSha, storedFile: "x" } };
+  };
+  assert.throws(() => publishLocalNpm(GATE_ARGS(archive()), { ...win(run), admit }), /changed between the gate's admission .* and the publish/);
+  assert.ok(!host.calls.some((c) => c.args.includes("publish")));
+});
+
+test("a package other than the gate package still publishes without asking the gate", () => {
+  const host = fakeHost();
+  const out = publishLocalNpm(["npm", "--package", "@rightkit/ci", "--commit", SHA, "--archive", archive()], { ...win(host.run), admit: () => { throw new Error("the gate must not be asked"); } });
+  assert.equal(out.name, "@rightkit/ci");
 });

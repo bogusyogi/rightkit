@@ -4,8 +4,8 @@
 // Rules:
 //   1. the hygiene job installs the pinned cargo-deny, cargo-audit, checksum-verified actionlint and checksum- and
 //      version-verified ShellCheck (the version class A accepts: PINNED_SCAN_TOOLS) before it scans;
-//   2. the hygiene job runs Class A for EVERY change: one unconditional step through the RustRight gate's door
-//      (`rightkit-gate.mjs --to check` on the commit; R2.2 step 3b, #2118), not gated on Rust tokens;
+//   2. no hosted job runs Class A (orthic G17): Class A runs in the gate's own local run before dispatch, so no job of the
+//      workflow runs the gate's check door, builds the RustRight gate, or restores or saves a gate home's Class A cache;
 //   3. every job that runs class B (shards, closures) needs hygiene and receives its result as RK_SCANS_JOB_RESULT, so a job
 //      that did not run the scans can only proceed on the hygiene job's success.
 import fs from "node:fs";
@@ -17,8 +17,9 @@ export const SCAN_TOOLS = "cargo-deny@0.20.2,cargo-audit@0.22.2";
 export const ACTIONLINT_ENV = { ACTIONLINT_VERSION: "1.7.12", ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8" };
 // The ShellCheck class A accepts (packages/release/deterministic-scans.mjs PINNED_SCAN_TOOLS; scan-receipt.test.mjs proves they agree).
 export const SHELLCHECK_ENV = { SHELLCHECK_VERSION: "0.11.0", SHELLCHECK_SHA256: "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198" };
-export const SCANS_RUN = 'node packages/release/bin/rightkit-gate.mjs --to check --commit "${{ github.sha }}"';
-const isScanStep = (s) => /rightkit-gate\.mjs/.test(s.run ?? "") && /--to\s+check\b/.test(s.run ?? "");
+const isClassAStep = (s) => /rightkit-gate/.test(s.run ?? "") && /--to\s+check\b/.test(s.run ?? "");
+const gateHomeText = (s) => `${s.run ?? ""}\n${JSON.stringify(s.with ?? {})}`;
+const isGateHomeStep = (s) => /rk-gate-class-a-|gate-home\/|\bGATE_HOME\b|\.rustright-gate|gate-bin\/gate/.test(gateHomeText(s));
 export const SCANS_RESULT_ENV = "${{ needs.hygiene.result }}";
 export const CLASS_B_JOBS = ["shards-windows", "shards-macos", "closure-windows", "closure-macos"];
 
@@ -42,13 +43,11 @@ export function assertCiScansDoc(doc, name = "ci.yml") {
   const sc = steps.filter((s) => /SHELLCHECK_VERSION/.test(s.run ?? ""));
   check(sc.length === 1 && same(sc[0].env, SHELLCHECK_ENV) && sc[0].if === undefined && /releases\/download\/v\$\{SHELLCHECK_VERSION\}\/shellcheck-v\$\{SHELLCHECK_VERSION\}\.linux\.x86_64\.tar\.xz/.test(sc[0].run) && /sha256sum --check --strict/.test(sc[0].run) && /version: \$\{SHELLCHECK_VERSION\}/.test(sc[0].run) && /\$RUNNER_TEMP\/shellcheck-bin.*\$GITHUB_PATH/.test(sc[0].run), "hygiene must checksum-verify, version-check & expose the pinned ShellCheck, unconditionally");
 
-  const scanSteps = steps.filter(isScanStep);
-  check(scanSteps.length === 1, "hygiene must run exactly one rightkit-gate --to check step");
-  check(!steps.some((s) => /gate\.mjs/.test(s.run ?? "") && /--steps\s+[^\s]*scans/.test(s.run ?? "")), "hygiene must not run the old scan runner (gate.mjs --steps scans): Class A is the RustRight gate's");
-  const scan = scanSteps[0];
-  check(scan?.run?.trim() === SCANS_RUN, "the Class A step must run the door on the pushed commit");
-  check(scan !== undefined && scan.if === undefined, "the scans step must run for every change: no `if` (no token, path or event condition)");
-  check(scan !== undefined && steps.indexOf(scan) > steps.indexOf(tools[0]) && steps.indexOf(scan) > steps.indexOf(lint[0]) && steps.indexOf(scan) > steps.indexOf(sc[0]), "the scan tools must be installed before the scans step");
+  for (const [jobName, job] of Object.entries(jobs)) {
+    check(!stepsOf(job).some(isClassAStep), `${jobName} must not run the gate's check door (--to check): Class A runs in the gate's local run before dispatch (G17)`);
+    check(!stepsOf(job).some(isGateHomeStep), `${jobName} must not build the RustRight gate or restore or save a gate home's Class A cache (G17)`);
+  }
+  check(!steps.some((s) => /gate\.mjs/.test(s.run ?? "") && /--steps\s+[^\s]*scans/.test(s.run ?? "")), "hygiene must not run the old scan runner (gate.mjs --steps scans)");
   check(same(needsOf(hygiene), ["plan"]) && hygiene?.if === undefined, "hygiene must need plan only and run unconditionally");
 
   for (const jobName of CLASS_B_JOBS) {
@@ -69,7 +68,7 @@ export function assertCiScansDoc(doc, name = "ci.yml") {
 
 const edit = (fn) => (doc) => { fn(doc.jobs, doc); };
 const hyg = (j) => j.hygiene.steps;
-const scanStep = (j) => hyg(j).find(isScanStep);
+const classAStep = { name: "Class A through the gate", run: 'node packages/release/bin/rightkit-gate.mjs --to check --commit "${{ github.sha }}"' };
 export const MUTATIONS = [
   ["cargo-deny and cargo-audit are no longer installed", edit((j) => { j.hygiene.steps = hyg(j).filter((s) => !(s.uses ?? "").startsWith("taiki-e/")); })],
   ["the scan tools are unpinned", edit((j) => { hyg(j).find((s) => (s.uses ?? "").startsWith("taiki-e/")).with.tool = "cargo-deny,cargo-audit"; })],
@@ -80,12 +79,12 @@ export const MUTATIONS = [
   ["ShellCheck is no longer installed (the runner image's ShellCheck would judge the scripts)", edit((j) => { j.hygiene.steps = hyg(j).filter((s) => !/SHELLCHECK_VERSION/.test(s.run ?? "")); })],
   ["ShellCheck loses its checksum", edit((j) => { const s = hyg(j).find((x) => /SHELLCHECK_VERSION/.test(x.run ?? "")); s.run = s.run.replace("sha256sum --check --strict", "true"); })],
   ["ShellCheck is pinned to another version", edit((j) => { hyg(j).find((x) => /SHELLCHECK_VERSION/.test(x.run ?? "")).env.SHELLCHECK_VERSION = "0.10.0"; })],
-  ["the scans step is removed (npm, workflow and docs changes skip the scans)", edit((j) => { j.hygiene.steps = hyg(j).filter((s) => s !== scanStep(j)); })],
-  ["the scans step is gated on Rust tokens", edit((j) => { scanStep(j).if = "${{ !cancelled() && needs.plan.outputs.hygiene_tokens != '' }}"; })],
-  ["the scans step is gated on the event", edit((j) => { scanStep(j).if = "${{ github.event_name == 'push' }}"; })],
-  ["the Class A step checks another commit", edit((j) => { const s = scanStep(j); s.run = s.run.replace("${{ github.sha }}", "HEAD~1"); })],
+  ["hosted Class A comes back in hygiene", edit((j) => { j.hygiene.steps.push(structuredClone(classAStep)); })],
+  ["hosted Class A comes back in another job", edit((j) => { j.summary.steps = [...stepsOf(j.summary), structuredClone(classAStep)]; })],
+  ["hosted Class A comes back on a push only", edit((j) => { j.hygiene.steps.push({ ...structuredClone(classAStep), if: "${{ github.event_name == 'push' }}" }); })],
+  ["the gate's Class A cache is restored again", edit((j) => { j.hygiene.steps.push({ uses: "actions/cache/restore@x", with: { path: "${{ runner.temp }}/gate-home/cache", key: "rk-gate-class-a-Linux-x" } }); })],
+  ["the RustRight gate is staged on the runner again", edit((j) => { j.hygiene.steps.push({ run: 'cp .rustright-gate/gate "$RUNNER_TEMP/gate-bin/gate"' }); })],
   ["the old scan runner comes back beside the gate", edit((j) => { j.hygiene.steps.push({ run: 'node scripts/ci/gate.mjs --select "$HYGIENE_TOKENS" --steps scans' }); })],
-  ["the scans step moves before the tools", edit((j) => { const s = scanStep(j); j.hygiene.steps = [s, ...hyg(j).filter((x) => x !== s)]; })],
   ["hygiene becomes conditional", edit((j) => { j.hygiene.if = "${{ needs.plan.outputs.hygiene_tokens != '' }}"; })],
   ...CLASS_B_JOBS.flatMap((name) => [
     [`${name} stops needing hygiene`, edit((j) => { j[name].needs = j[name].needs.filter((n) => n !== "hygiene"); })],

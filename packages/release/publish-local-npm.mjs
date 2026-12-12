@@ -6,9 +6,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { NPM_KEYCHAIN_SERVICE, readKeychainToken } from "./publication-gate.mjs";
-import { gateReleaseGuard } from "./gate-release-admission.mjs";
+import { GATE_PACKAGE, gateReleaseGuard } from "./gate-release-admission.mjs";
 
 const REGISTRY = "https://registry.npmjs.org/";
+// The workspace of gate.json whose `package` step packs @rightkit/release: its output is the only archive the guard admits.
+export const RELEASE_PACKAGE_WORKSPACE = "release-package";
 const GATE = fileURLToPath(new URL("./bin/rightkit-gate.mjs", import.meta.url));
 
 function fail(message) { throw new Error(message); }
@@ -55,6 +57,7 @@ export function parseArgs(argv) {
   if (out.kind !== "npm") fail("publish-local supports npm; crates publish with publish-local cargo once it lands");
   if (!/^@rightkit\/[a-z0-9-]+$/.test(out.pkg ?? "")) fail("--package @rightkit/<name> is required");
   if (!/^[0-9a-f]{7,40}$/.test(out.commit ?? "")) fail("--commit <sha> is required");
+  if (out.pkg === GATE_PACKAGE && !out.archive) fail(`--archive <the .tgz the gate stored> is required for ${GATE_PACKAGE}: it is published as the gate's own stored output and never packed here; \`gate stored <repo> --commit <sha> --to package --workspace ${RELEASE_PACKAGE_WORKSPACE}\` names the folder that holds it`);
   return out;
 }
 
@@ -65,7 +68,7 @@ export function toolCommand(command, args, platform = process.platform, comspec 
   return [command, args];
 }
 
-export function publishLocalNpm(argv, { run = (cmd, args, opts) => spawnSync(cmd, args, { ...opts, windowsHide: true }), log = console.log, platform = process.platform, readToken = () => readKeychainToken(run), npmrc = accountNpmrc, exists = fs.existsSync, verifyTries = 60, verifyDelaySeconds = 15 } = {}) {
+export function publishLocalNpm(argv, { run = (cmd, args, opts) => spawnSync(cmd, args, { ...opts, windowsHide: true }), log = console.log, platform = process.platform, readToken = () => readKeychainToken(run), npmrc = accountNpmrc, exists = fs.existsSync, verifyTries = 60, verifyDelaySeconds = 15, admit = undefined } = {}) {
   const o = parseArgs(argv);
   if (platform !== "darwin" && platform !== "win32") fail(`publish-local npm runs on the Mac (the token is the Keychain item ${NPM_KEYCHAIN_SERVICE}) or Windows (the account's own npm sign-in); this host is ${platform}`);
   const userNpmrc = platform === "win32" ? npmrc() : null;
@@ -89,8 +92,8 @@ export function publishLocalNpm(argv, { run = (cmd, args, opts) => spawnSync(cmd
   if (already.status === 200 && already.body?.version === version) fail(`${o.pkg}@${version} is already on npm; bump the version`);
   if (already.status !== 404) fail(`cannot tell whether ${o.pkg}@${version} is on npm (${already.error ?? `HTTP ${already.status}`}); nothing published`);
 
-  log(`publish-local: Class A for npm:${o.pkg} on ${commit.slice(0, 12)}`);
-  const classA = run(process.execPath, [GATE, "--to", "check", "--unit", `npm:${o.pkg}`, "--commit", commit], { cwd: o.repo, stdio: ["ignore", "inherit", "inherit"] });
+  log(`publish-local: Class A (the whole commit) for npm:${o.pkg} on ${commit.slice(0, 12)}`);
+  const classA = run(process.execPath, [GATE, "--to", "check", "--commit", commit], { cwd: o.repo, stdio: ["ignore", "inherit", "inherit"] });
   if (classA.status !== 0) fail(`Class A failed for npm:${o.pkg} on ${commit} (exit ${classA.status}); nothing published`);
 
   const scratchRoot = ["/Volumes/D/scratch", "D:\\scratch"].find((d) => fs.existsSync(d)) ?? os.tmpdir();
@@ -107,6 +110,7 @@ export function publishLocalNpm(argv, { run = (cmd, args, opts) => spawnSync(cmd
       if (!packedManifest) fail(`--archive ${o.archive} has no readable package/package.json`);
       if (packedManifest.name !== o.pkg || packedManifest.version !== version) fail(`--archive ${o.archive} is ${packedManifest.name}@${packedManifest.version}, not ${o.pkg}@${version} of ${commit.slice(0, 12)}`);
     } else {
+      if (o.pkg === GATE_PACKAGE) fail(`${GATE_PACKAGE} is never packed here: it is published from the gate's stored output (--archive)`);
       const tree = path.join(work, "tree");
       fs.mkdirSync(tree);
       const archive = run("git", ["archive", "--format=tar", commit], { cwd: o.repo, maxBuffer: 1 << 30 });
@@ -128,7 +132,14 @@ export function publishLocalNpm(argv, { run = (cmd, args, opts) => spawnSync(cmd
     const sha1 = crypto.createHash("sha1").update(bytes).digest("hex");
     log(`publish-local: ${o.archive ? "given" : "packed"} ${path.basename(tgzFile)} sha1 ${sha1}`);
 
-    try { gateReleaseGuard({ name: o.pkg, archiveFile: tgzFile, commit }); } catch (error) { fail(error.message); }
+    let admitted = { required: false };
+    try { admitted = gateReleaseGuard({ name: o.pkg, archiveFile: tgzFile, commit, repo: o.repo, workspace: RELEASE_PACKAGE_WORKSPACE, version, ...(admit ? { admit } : {}) }); } catch (error) { fail(error.message); }
+    if (admitted.required) {
+      // Admission hashed the file before npm reads it: hash it once more, now, so a swap in between is refused.
+      const now = crypto.createHash("sha256").update(fs.readFileSync(tgzFile)).digest("hex");
+      if (now !== admitted.facts.archiveSha256) fail(`${path.basename(tgzFile)} changed between the gate's admission (sha256 ${admitted.facts.archiveSha256}) and the publish (sha256 ${now}); nothing published`);
+      log(`publish-local: admitted ${admitted.facts.storedFile} sha256 ${now}`);
+    }
     const publishArgs = ["publish", tgzFile, "--access", "public", "--provenance=false", "--registry", REGISTRY];
     let pub;
     if (userNpmrc) {

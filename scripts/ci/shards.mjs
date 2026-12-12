@@ -123,6 +123,20 @@ export function shardsConfig(overrides = {}) {
   return merged;
 }
 
+/** Merge npm jobs of `jobs` in place, the two with the fewest packages first (ties by id), until `jobs` has at most `cap` entries or fewer than two npm jobs are left. A merged job keeps the first one's id. */
+export function fitNpmJobsToWave(jobs, cap) {
+  if (!Number.isInteger(cap) || cap < 1) return jobs;
+  while (jobs.length > cap) {
+    const npm = jobs.filter((job) => job.kind === "npm").sort((a, b) => a.units - b.units || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    if (npm.length < 2) break;
+    const [keep, drop] = npm;
+    keep.tokens = `${keep.tokens} ${drop.tokens}`.split(" ").sort().join(" ");
+    keep.units += drop.units;
+    jobs.splice(jobs.indexOf(drop), 1);
+  }
+  return jobs;
+}
+
 /**
  * The jobs one runner OS needs.
  *   host:      "windows" | "macos"
@@ -130,9 +144,13 @@ export function shardsConfig(overrides = {}) {
  *   universe:  { rust: [crate names], npm: [package dirs] }   (every unit, from `gate.mjs --plan --all`)
  *   selection: { rust: { test, check }, npm: { test }, root: [suite ids], swift: [package ids] }   (gate --plan for this host)
  *   config:    ci/gate.config.json
+ *   maxJobs:   { shards, closure } the matrix's `max-parallel` in ci.yml (matrixMaxParallel), or absent for no cap. The plan is cut to fit one wave of it:
+ *              closure jobs are dealt into at most that many; npm jobs (they have no cache key, so merging two moves no cache) are merged, the two
+ *              smallest first, until the shard matrix fits. Rust and Swift jobs are never merged (their cache keys would change): a plan that still
+ *              does not fit is left over the cap for gateStartWaveProblem to refuse by name (orthic#36 RK-06; G16).
  * Returns { shards, closure }: arrays of { id, kind, tokens, units, rust, swift, cacheKey } sorted by id.
  */
-export function planHost({ host, label, universe, selection, config = {}, shards = DEFAULT_SHARDS }) {
+export function planHost({ host, label, universe, selection, config = {}, shards = DEFAULT_SHARDS, maxJobs = {} }) {
   const settings = shardsConfig(shards);
   const out = [];
   const closure = [];
@@ -152,7 +170,7 @@ export function planHost({ host, label, universe, selection, config = {}, shards
   // Dependents that must still compile: the sorted list is dealt round-robin into ceil(n / chunk size) jobs, at most
   // closureMaxJobs. Their artifacts are mostly shared third-party crates, so a cache keyed by job number is reused.
   const dependents = [...new Set((selection.rust?.check ?? []).filter(applies))].sort();
-  const jobs = Math.min(settings.closureMaxJobs, Math.ceil(dependents.length / settings.closureChunkSize));
+  const jobs = Math.min(settings.closureMaxJobs, Number.isInteger(maxJobs.closure) && maxJobs.closure >= 1 ? maxJobs.closure : Infinity, Math.ceil(dependents.length / settings.closureChunkSize));
   for (let index = 0; index < jobs; index += 1) {
     const members = dependents.filter((_, i) => i % jobs === index);
     const id = `closure-${index + 1}`;
@@ -177,6 +195,8 @@ export function planHost({ host, label, universe, selection, config = {}, shards
   for (const dir of (selection.swift ?? []).filter((d) => d !== SWIFT_ROOT_MANIFEST)) {
     out.push({ id: `swift-${sanitizeId(dir.replace(/^swift\//, ""))}`, kind: "swift", tokens: `swift:${dir}`, units: 1, rust: false, swift: true, cacheKey: "" });
   }
+
+  fitNpmJobsToWave(out, maxJobs.shards);
 
   const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   // Never silently drop a selected unit because its universe entry or group is missing.
@@ -276,6 +296,56 @@ export function gateStartProblem({ head, headTree, githubSha, expectedSha, expec
   if (head !== expectedSha) return `the checkout is ${head}, not expected_sha ${expectedSha}`;
   if (headTree !== expectedTree) return `the commit's tree is ${headTree}, not expected_tree ${expectedTree}`;
   return null;
+}
+
+/**
+ * Why a gate start's matrix may not go on, or null. A job's limit holds per job and G16's 60 minutes assume the matrix
+ * runs in one wave, so a gate start planned with more jobs than the matrix's `max-parallel` is refused here rather than
+ * run in waves of its job limit each (orthic#36 RK-06; GC-T25).
+ */
+export function gateStartWaveProblem({ job, planned, maxParallel }) {
+  if (!Number.isInteger(maxParallel) || maxParallel < 1) return `${job} has no integer max-parallel to hold a gate start to (G16)`;
+  if (planned <= maxParallel) return null;
+  return `${job} is planned with ${planned} jobs but max-parallel is ${maxParallel}: its limit holds per wave, so the run would take more than one wave and pass G16's 60 minutes; narrow the gate start`;
+}
+
+/** Throws the first wave problem of a gate start's planned matrices (`plan` is planHost's { shards, closure }) for one runner key, read against ci.yml's max-parallel. */
+export function assertGateStartFits({ workflow, key, plan }) {
+  const limits = matrixMaxParallel(workflow, key);
+  for (const [kind, planned] of [["shards", plan.shards.length], ["closure", plan.closure.length]]) {
+    const problem = gateStartWaveProblem({ job: `${kind}-${key}`, planned, maxParallel: limits[kind] });
+    if (problem) throw new Error(problem);
+  }
+}
+
+/** The `max-parallel` of ci.yml's `shards-<key>` and `closure-<key>` matrices, as parsed from the workflow (the parser yields strings; a whole number becomes a number, anything else stays as written). */
+export function matrixMaxParallel(workflow, key) {
+  const read = (value) => (/^\d+$/.test(String(value)) ? Number(value) : value);
+  return Object.fromEntries(["shards", "closure"].map((kind) => [kind, read(workflow?.jobs?.[`${kind}-${key}`]?.strategy?.["max-parallel"])]));
+}
+
+const GATE_START_ARM = /^\$\{\{ needs\.plan\.outputs\.gate_start == 'true' && (\d+) \|\| (\d+) \}\}$/;
+
+/** One job's limit on a gate start, from ci.yml: a plain number, or the first arm of `gate_start == 'true' && N || M`. */
+function gateStartLimit(workflow, job) {
+  const value = String(workflow?.jobs?.[job]?.["timeout-minutes"]);
+  if (/^\d+$/.test(value)) return Number(value);
+  const arms = GATE_START_ARM.exec(value);
+  if (!arms) throw new Error(`${job}: timeout-minutes ${JSON.stringify(value)} is neither a number nor the gate-start form`);
+  return Number(arms[1]);
+}
+
+/** G16 along a gate start's critical path, from the limits written in ci.yml (queue time is outside every limit). */
+export function gateStartEstimate(workflow) {
+  const limit = (job) => gateStartLimit(workflow, job);
+  const native = Math.max(...["shards-windows", "shards-macos", "closure-windows", "closure-macos"].map(limit));
+  const parts = { guard: limit("private-repo-guard"), plan: limit("plan"), hygiene: limit("hygiene"), native, summary: limit("summary") };
+  // After plan, hygiene then the native matrices run as one chain, beside ownership and publish-route; summary waits for all of them (ci.yml `needs`).
+  const chains = [["hygiene + native", parts.hygiene + native], ["ownership", limit("ownership")], ["publish-route", limit("publish-route")]];
+  const [longest, beside] = chains.reduce((best, chain) => (chain[1] > best[1] ? chain : best));
+  const total = parts.guard + parts.plan + beside + parts.summary;
+  const middle = longest === "hygiene + native" ? `hygiene ${parts.hygiene} + native ${native}` : `${longest} ${beside}`;
+  return { ...parts, beside, longest, total, text: `G16 estimate (job limits; queue time not counted): guard ${parts.guard} + plan ${parts.plan} + ${middle} + summary ${parts.summary} = ${total} minutes` };
 }
 
 /**

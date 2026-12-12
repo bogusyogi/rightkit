@@ -1953,7 +1953,8 @@ export function gateOnRunnerSteps(checkout) {
     "          set -euo pipefail",
     // Git Bash on Windows: the door looks for the file it is given, so the name carries .exe there.
     "          exe=\"\"; if [ \"$RUNNER_OS\" = Windows ]; then exe=.exe; fi",
-    "          (cd .rustright-gate/qualification-gate/src && go build -trimpath -o \"$RUNNER_TEMP/gate-bin/gate$exe\" .)",
+    // The door needs the gate's version line to say the pinned commit; a build in a checkout with no .git reads none, so it is named here.
+    `          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=${RUSTRIGHT_GATE.commit}" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)`,
     // The gate's source is not the repository's: it is gone before the door reads the tree.
     "          rm -rf .rustright-gate",
     "          echo \"RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe\" >> \"$GITHUB_ENV\"",

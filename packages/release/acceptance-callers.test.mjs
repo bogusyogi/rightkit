@@ -3,6 +3,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { APP_CALLERS, callerListProblems, FAIL, judgeCallers, PASS } from "./acceptance-callers.mjs";
+import { parseDoorArgs } from "./gate/go-door.mjs";
 
 const SHA = "9da554ea136a70b7a82fb466ca7e00e0fd85ce37";
 const defs = {
@@ -50,7 +51,39 @@ test("AA20 discovery: a file naming the gate that is in neither list fails; a ca
 test("APP_CALLERS lists every file of RightKit that names the gate, and each caller's call is still there", () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   assert.deepEqual(callerListProblems(APP_CALLERS, path.resolve(here, "..", "..")), []);
-  for (const c of APP_CALLERS.callers.filter((x) => x.kind === "admission")) {
-    assert.ok(c.args.includes("--full-a") && !c.refuseArgs.includes("--full-a"), c.id);
+});
+
+// What the door accepts (go-door.mjs parseDoorArgs and runGoDoor): --to check|compile|ci, --repo, --commit, --workspace, and --rule-tier
+// compile with --to check only. A caller that sends anything else is exit 2 with nothing started.
+const doorArgv = (args) => (args[0] === "check" ? ["--to", "check", ...args.slice(1)] : args);
+const doorProblem = (argv) => {
+  const parsed = parseDoorArgs(argv);
+  if (parsed.problem) return parsed.problem;
+  if (!["check", "compile", "ci"].includes(parsed.to)) return `--to ${parsed.to} is not a door stage`;
+  if (parsed["rule-tier"] !== undefined && (parsed.to !== "check" || parsed["rule-tier"] !== "compile")) return `--rule-tier ${parsed["rule-tier"]} is refused with --to ${parsed.to}`;
+  return null;
+};
+
+test("every recorded caller's arguments, and the admission command it records, are accepted by the door", () => {
+  const sha = "9da554ea136a70b7a82fb466ca7e00e0fd85ce37";
+  for (const c of APP_CALLERS.callers) {
+    assert.equal(doorProblem(doorArgv(c.args.map((a) => a.replaceAll("{sha}", sha)))), null, `${c.id}: ${c.args.join(" ")}`);
+    if (c.refuseArgs) assert.equal(doorProblem(doorArgv(c.refuseArgs.map((a) => a.replaceAll("{sha}", sha)))), null, `${c.id} refuseArgs`);
   }
+  const admission = APP_CALLERS.callers.find((c) => c.kind === "admission");
+  const recorded = admission.marker.replace("${sha}", sha).replace(/^rightkit-gate /, "").split(" ");
+  assert.equal(doorProblem(recorded), null, admission.marker);
+  assert.deepEqual(recorded, ["--to", "check", "--commit", sha]);
+});
+
+test("the door refuses what the old callers sent: --full-a, --scope, --rule-tier release, --to release, --unit", () => {
+  for (const argv of [["--to", "check", "--full-a"], ["--to", "check", "--scope", "x"], ["--to", "check", "--rule-tier", "release"], ["--to", "release", "--unit", "cargo:x"]]) {
+    assert.notEqual(doorProblem(argv), null, argv.join(" "));
+  }
+});
+
+test("AA20 an admission caller with no content-only run to refuse is judged on the run it has", async () => {
+  const one = { callers: [{ id: "admit", file: "admit.mjs", kind: "admission", marker: "x", verdictExport: "gateVerdict", args: ["check"], repo: "rightkit" }], namesOnly: {} };
+  const r = await judgeCallers(one, "/repo", { run: gate({ check: full }), verdictOf: async () => gateVerdict, listProblems: [] });
+  assert.equal(r.verdict, PASS, r.why);
 });

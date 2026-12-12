@@ -1,5 +1,10 @@
+# RETIRED (orthic#36 RK-02): the draft release this workflow publishes from was written by `rightkit-gate stage`, which
+# the door no longer has (it exits 2: "stage was removed with the old gate"). Nothing writes `rightkit-staging-<commit>`
+# or `qa-receipt-<platform>.json` now, so the `publish` job is switched off and the `retired` job fails with that reason
+# until the replacement (`right-release publish`, RK-03) is wired in. The text below describes the old route.
+#
 # The trusted publisher for every Right Suite app. The gate ends at package (GATE-CONTRACT NN-5): a native host
-# signs and seals an app through `rightkit-gate --to package`, installed QA runs outside the gate on the exact sealed
+# signs and seals an app through `right-release` (the door takes only --to check, compile or ci), installed QA runs outside the gate on the exact sealed
 # package and writes the QA receipt, then `rightkit-gate stage` puts the sealed set and its receipts in the app
 # repository's draft release rightkit-staging-<commit> and dispatches this workflow. App repositories are private and
 # run no Actions, so publication runs here, once, for all of them. Only the publish job, in the protected
@@ -51,7 +56,16 @@ concurrency:
   group: publish-app-${{ inputs.app }}
   cancel-in-progress: false
 jobs:
+  retired:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Refuse, this route has no producer
+        run: |
+          echo "::error::publish-app is retired: rightkit-gate stage, which wrote its input, was removed with the old gate; nothing was published"
+          exit 1
   publish:
+    if: ${{ false }}
     environment: app-publication
     runs-on: ubuntu-24.04
     timeout-minutes: 90

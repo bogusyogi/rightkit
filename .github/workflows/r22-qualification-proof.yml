@@ -1,7 +1,6 @@
 name: R2.2 migration baseline proof
 on:
-  push:
-    branches: [qualification/release-gate-r22]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -103,7 +102,7 @@ jobs:
         run: |
           set -euo pipefail
           cd rustright/qualification-gate/src
-          go build -o "$GITHUB_WORKSPACE/gate.exe" .
+          go build -trimpath -ldflags "-X main.commit=9aeb601ffa37dfe4ccb3991d0c08d42d1e7919e0" -o "$GITHUB_WORKSPACE/gate.exe" .
           cd "$GITHUB_WORKSPACE/rightkit"
           node scripts/ci/r22-receipt-proof.mjs "$GITHUB_WORKSPACE/gate.exe"
   # R2.2 step 3 parity: RightKit's own commit through `rightkit-gate --to check`, which the door sends to the
@@ -162,7 +161,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: bogusyogi/rustright
-          ref: 9aeb601ffa37dfe4ccb3991d0c08d42d1e7919e0
+          ref: fbd696b0269d4a2ec849937981da767ee2ea1697
           persist-credentials: false
           path: .rustright-gate
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
@@ -173,7 +172,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          (cd .rustright-gate/qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-bin/gate" .)
+          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=fbd696b0269d4a2ec849937981da767ee2ea1697" -o "$RUNNER_TEMP/gate-bin/gate" .)
           rm -rf .rustright-gate
           echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"
           echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate" >> "$GITHUB_ENV"
@@ -204,7 +203,7 @@ jobs:
   # cold on a hosted runner, then the same request again must compile nothing.
   rightkit-build-through-gate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 350
+    timeout-minutes: 60
     env:
       NODE_VERSION: '26.15.0'
     steps:
@@ -255,7 +254,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: bogusyogi/rustright
-          ref: 9aeb601ffa37dfe4ccb3991d0c08d42d1e7919e0
+          ref: fbd696b0269d4a2ec849937981da767ee2ea1697
           persist-credentials: false
           path: .rustright-gate
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
@@ -270,7 +269,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          (cd .rustright-gate/qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-bin/gate" .)
+          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=fbd696b0269d4a2ec849937981da767ee2ea1697" -o "$RUNNER_TEMP/gate-bin/gate" .)
           rm -rf .rustright-gate
           echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"
           echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate" >> "$GITHUB_ENV"
