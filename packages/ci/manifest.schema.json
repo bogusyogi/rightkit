@@ -276,11 +276,11 @@
     },
     "ciSeed": {
       "type": "object",
-      "description": "rust-hybrid only. The recorded approval of ONE seeding run of the ci job longer than its 38-minute limit (OWNER-DECISIONS G16): a dispatch with seed_rust_cache, on its first attempt, of the default branch's own tip gets timeoutMinutes; every other run keeps 38. Valid only where Adrian's words stand at `issue`; the reviewer checks the quote there before the entry lands. Refused once `expires` has passed or when it is more than 7 days ahead; removed in the first commit after the seeding run succeeds.",
+      "description": "rust-hybrid only. The recorded approval of ONE seeding run of the ci job longer than its 38-minute limit (OWNER-DECISIONS G16): a dispatch with seed_rust_cache, on its first attempt, of the default branch's own tip gets timeoutMinutes; every other run keeps 38. timeoutMinutes is the ci job's limit, not the run's: the run Adrian approves is the whole chain, guard 2 + check 15 + ci + prune 5, which is timeoutMinutes + 22, so an approved run of 95 minutes means 73 here at most. Every OS leg of the job gets the limit, so the estimate behind it is the slowest leg's. The code gives the limit to the first attempt of each such dispatch; a second seeding dispatch needs Adrian's words again. Valid only where Adrian's words stand at `issue`; the reviewer checks the quote there before the entry lands. Refused once `expires` has passed or when it is more than 7 days ahead; removed in the first commit after the seeding run succeeds.",
       "additionalProperties": false,
       "required": ["timeoutMinutes", "approvedBy", "quote", "issue", "expires"],
       "properties": {
-        "timeoutMinutes": { "type": "integer", "minimum": 39, "maximum": 360 },
+        "timeoutMinutes": { "type": "integer", "minimum": 39, "maximum": 360, "description": "The ci job's limit in minutes for the seeding run: the run Adrian approved less 22 (guard 2 + check 15 + prune 5), at most." },
         "approvedBy": { "const": "Adrian" },
         "quote": { "type": "string", "minLength": 2, "maxLength": 500 },
         "issue": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,60}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}#[1-9][0-9]{0,9}$" },

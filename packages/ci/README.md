@@ -73,20 +73,20 @@ Not covered yet: the rust-hybrid `release-candidate` lane (`admission` and `cand
 The rust-hybrid `ci` job stops at 38 minutes and saves the gate's home only when it succeeded. An app whose cold build takes longer could therefore never save a home: every run cold, stopped, nothing saved. The way out is one run with a higher limit. A run over 60 minutes is Adrian's alone to approve (OWNER-DECISIONS G16), so the higher limit is never an input and never a standing number. It is one entry in `.rightgit.json`, rendered into the workflow by `right-git sync`, in a reviewed commit of the app:
 
 ```json
-{ "ciSeed": { "timeoutMinutes": 95, "approvedBy": "Adrian", "quote": "<his words approving this run>", "issue": "bogusyogi/orthic#36", "expires": "2026-12-15" } }
+{ "ciSeed": { "timeoutMinutes": 73, "approvedBy": "Adrian", "quote": "<his words approving a run of 95 minutes>", "issue": "bogusyogi/orthic#36", "expires": "2026-12-15" } }
 ```
 
 The route, in order:
 
 1. **The app first shows its cold build cannot be brought under 38 minutes** (fewer legs per run, workspaces split across jobs). That is the app's own work.
-2. **The app lead asks Adrian** for one seeding run, with a measured estimate. `timeoutMinutes` is the number he approved, not a rounder one.
+2. **The app lead asks Adrian** for one seeding run, with a measured estimate of the whole run. `timeoutMinutes` is the `ci` job's limit, not the run's. The jobs run one after another, guard 2 + check 15 + `ci` + prune 5, so the run he approves is `timeoutMinutes` + 22: an approved run of 95 minutes means `timeoutMinutes` 73 at most, not 95. With `ciAllOs` every OS leg gets the limit, so the estimate is the slowest leg's. The seeding job prints both numbers.
 3. **The `ciSeed` commit is proposed on the board** (`issue` names where his words stand). `approvedBy` is a string anyone can type, so the reviewer checks the quote against that source before the commit lands.
-4. **The lead posts the seeding dispatch before starting it:** this workflow, on the default branch, with `seed_rust_cache=true`.
+4. **The lead posts the seeding dispatch before starting it:** this workflow, on the default branch, with `seed_rust_cache=true`. No other dispatch of the default branch is started while the seeding run is going: a newer dispatch's `supersede` job cancels an older run that has not started, has a failed job, or, where three green runs exist, is younger than 0.7 of their median (`supersede.mjs`), and a cancelled seeding run has spent the approval.
 5. **The entry is removed in the first commit after the seeding run succeeds.**
 
 What the code holds:
 
-- **One run.** The `ci` job's limit renders as an expression that gives `timeoutMinutes` only to a dispatch with `seed_rust_cache`, on its first attempt (`github.run_attempt == 1`; a re-run reuses the inputs and would be a second run over 60), of the default branch's own tip (the one run that saves the home). Every other run keeps 38. A dispatch of another branch runs that branch's own workflow file, so the code binds the default branch only; elsewhere G16 holds by rule.
+- **One first attempt per dispatch, not one run.** The `ci` job's limit renders as an expression that gives `timeoutMinutes` only to a dispatch with `seed_rust_cache`, on its first attempt (`github.run_attempt == 1`; a re-run reuses the inputs and would be a second run over 60), of the default branch's own tip (the one run that saves the home). Every other run keeps 38. The code cannot count dispatches: until `expires`, each new seeding dispatch of the tip is a first attempt and gets the limit again. So the one run is held by rule: a second seeding dispatch, after one that failed, timed out or was cancelled, needs Adrian's words again. A dispatch of another branch runs that branch's own workflow file, so the code binds the default branch only; elsewhere G16 holds by rule.
 - **The last day, inside the run.** The seeding job's first step compares today (UTC) with the rendered `expires` and stops before the checkout once it has passed (`RK_SEED_EXPIRED`). `sync` and `drift` alone would not do: they run only when someone runs them.
 - **The last day, in the manifest.** `validateManifest` refuses an entry whose `expires` has passed or is more than 7 days ahead, an `approvedBy` other than "Adrian", a missing quote or issue, and a `timeoutMinutes` that is not above 38 or is over 360. After its day the manifest is refused until the entry is removed.
 - Without `ciSeed` the limit is the plain 38 and no seeding step is rendered. With it and without `ciIncremental`, the `seed_rust_cache` input is rendered for this purpose only.

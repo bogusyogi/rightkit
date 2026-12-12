@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 
 import { resolveStableRoot } from "./cache-policy.mjs";
+import { underGateStep } from "./gate-step-env.mjs";
 
 const GB = 1024 ** 3;
 const SELF = fileURLToPath(import.meta.url);
@@ -227,10 +228,16 @@ function spawnOwnerWatcher(details) {
  * resource budget admit the work: no slot for the run and no memory or CPU wait. What the release runs itself, outside build-launch, is local work the broker
  * never sees (`localSteps`: its own `pnpm install`); the caller takes the slot around just those steps. A direct host takes the slot for the whole run. A
  * parent that already owns one (RIGHTSUITE_HEAVY_WORK_OWNER=1) is inherited, never taken twice.
+ * A step the RustRight gate runs takes none, for the run or for its local steps: the gate admitted the whole step (its lease, its lanes, its job
+ * tokens) and runs other jobs' compiles beside it on purpose. The slot would hold the step behind another gate job's build for up to 900 s, then wait
+ * for the CPU to fall under 90% and a seventh of memory to be free, which is not how a machine looks while the gate works, and fail the step.
  * @returns {{ take: boolean, localSteps: boolean, inherited: boolean, skipReason: string | null }}
  */
+export const GATE_STEP_SLOT_SKIP = "a step of the RustRight gate: the gate admitted this work and schedules the machine; no second slot and no memory or CPU wait";
+
 export function heavySlotDecision({ env = process.env, brokerHost = false } = {}) {
   if (env.RIGHTSUITE_HEAVY_WORK_OWNER === "1") return { take: false, localSteps: false, inherited: true, skipReason: null };
+  if (underGateStep(env)) return { take: false, localSteps: false, inherited: false, skipReason: GATE_STEP_SLOT_SKIP };
   if (brokerHost) return { take: false, localSteps: true, inherited: false, skipReason: "broker host: build-launch makes the build steps broker jobs, which the broker's scheduler admits; the slot is held only around the release's own local steps" };
   return { take: true, localSteps: false, inherited: false, skipReason: null };
 }
@@ -341,7 +348,7 @@ function releaseOwned(lockDir, token) {
   if (owner?.token === token) rmSync(lockDir, { recursive: true, force: true });
 }
 
-export async function runHeavyCommand(args, { env = process.env } = {}) {
+export async function runHeavyCommand(args, { env = process.env, acquire = acquireHeavyWorkSlot, run = spawnAttached } = {}) {
   let command;
   let commandArgs;
   if (args[0] === "--shell-base64") {
@@ -354,9 +361,10 @@ export async function runHeavyCommand(args, { env = process.env } = {}) {
     [command, ...commandArgs] = values;
   }
   if (!command) throw new Error("heavy-command: expected -- <command> or --shell-base64 <value>");
-  if (env.RIGHTSUITE_HEAVY_WORK_OWNER === "1") return spawnAttached(command, commandArgs, env);
-  const slot = acquireHeavyWorkSlot();
-  try { return await spawnAttached(command, commandArgs, heavyCommandEnvironment(env), slot); } finally { slot.release(); }
+  // An owner's child, or a step of the RustRight gate (heavySlotDecision): the command runs as given, with no slot.
+  if (env.RIGHTSUITE_HEAVY_WORK_OWNER === "1" || underGateStep(env)) return run(command, commandArgs, env);
+  const slot = acquire();
+  try { return await run(command, commandArgs, heavyCommandEnvironment(env), slot); } finally { slot.release(); }
 }
 
 function spawnAttached(command, args, env, slot) {

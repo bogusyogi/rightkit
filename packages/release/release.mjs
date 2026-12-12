@@ -73,6 +73,7 @@ import { UNBOUND_ADVICE_CHECKS, UNBOUND_ADVICE_GATES, unboundRepository } from "
 import { defaultReleaseConfigFile, importReleaseConfig, releaseConfigFieldProblems } from "./release-config.mjs";
 import { describeRegistryError, formatNotRun, runAdmission } from "./admission.mjs";
 import { sccacheRefusal } from "./admission-host.mjs";
+import { sccacheRequired, underGateStep } from "./gate-step-env.mjs";
 
 const TOOL_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const HARDENING_SCAN = path.resolve(TOOL_ROOT, "hardeningscan.mjs");
@@ -858,7 +859,11 @@ if (opts.upload && !target.publish) {
   }
 }
 
-if (process.env.RIGHT_RELEASE_CACHE_MODE === "shared" && process.env.RIGHT_RELEASE_CACHE_OWNER === "rightkit-v2") {
+if (underGateStep(process.env)) {
+  // `cargo sweep` deletes build output of toolchains that are no longer installed. Under a gate step the checkout's
+  // `target` is a link into the gate's target folder, and what is kept there is the gate's to decide.
+  console.log("right-release: no stale-artifact sweep under a gate step: the target folder is the gate's");
+} else if (process.env.RIGHT_RELEASE_CACHE_MODE === "shared" && process.env.RIGHT_RELEASE_CACHE_OWNER === "rightkit-v2") {
   console.log("right-release: shared cache prune delegated to RightKit Cache V2");
 } else {
   sweepStaleRustArtifacts();
@@ -943,7 +948,7 @@ function git(cwd, runArgs) {
 }
 
 function assertSharedSccachePrerequisite() {
-  if (process.env.RIGHT_RELEASE_CACHE_MODE !== "shared") return null;
+  if (!sccacheRequired(process.env.RIGHT_RELEASE_CACHE_MODE, process.env)) return null;
   const result = spawnSync("sccache", ["--version"], { encoding: "utf8", windowsHide: true });
   const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
   const version = output.match(/\b(\d+)\.(\d+)\.(\d+)\b/);

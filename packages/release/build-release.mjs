@@ -40,7 +40,7 @@ import { signingReceiptPath } from "./signing-receipts.mjs";
 import { MEDIA_SIDECAR_RECEIPT_NAME, validateMediaSidecarConfig, validateMediaSidecarReceipt, windowsSidecarSigningProblems } from "./media-sidecar.mjs";
 import { validateNotarizationReceipt } from "./macos-notarization.mjs";
 import { brokerManagedHost } from "./cargo-contract.mjs";
-import { settleBuildEnvironment, underGateStep } from "./gate-step-env.mjs";
+import { sccacheRequired, settleBuildEnvironment } from "./gate-step-env.mjs";
 import { ensureLegacyTargetLink, resolveReleaseCacheMode } from "./release-cache-mode.mjs";
 import { resolveTargetRoot } from "./cargo-target.mjs";
 import { assertNsisInPlaceUpgradeContract } from "./nsis-upgrade-contract.mjs";
@@ -285,7 +285,7 @@ try {
     ? resolveCacheLayout({ cacheRoot: sharedCacheRoot, platform, architecture: cacheIdentity.architecture, app: config.app, fingerprint: cacheKey, kind: "release" })
     : undefined;
   // A gate step compiles behind the gate's own stand-in, so it asks for no sccache (item 140).
-  if (cacheMode === "shared" && !underGateStep(process.env)) assertSccacheVersion(toolVersions.sccache);
+  if (sccacheRequired(cacheMode, process.env)) assertSccacheVersion(toolVersions.sccache);
 
   const preflight = buildPreflight({ config, configPath, appRoot, repoRoot: layout.repoRoot, platform, nativeLayout, target, pinnedCargoLocks, releaseSource, sourceRoot, artifactPaths: splitDeferred ? { mode: "split", boundTargets: [] } : artifactPaths });
   const preflightBlockers = preflightFailures(preflight);

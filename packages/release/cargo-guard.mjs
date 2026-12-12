@@ -183,6 +183,11 @@ export function cargoCacheEnvironment(args, {
 } = {}) {
   // A step the RustRight gate runs: the gate's stand-in wrapper and its target folder stand, outside the shared cache
   // root, and no sccache name is set (orthic#36 item 140). The guard marker is still set so a nested call sees it.
+  // By design this returns before the two checks below it: "RUSTC_WRAPPER must be sccache" and "--target-dir and
+  // CARGO_TARGET_DIR stay inside the shared cache root" are rules of the shared cache, and a gate step uses the gate's
+  // cache instead. The gate's stand-in is not sccache and its target folder is under the gate's home, so both checks
+  // would refuse every gate step. An explicit --target-dir is likewise passed to Cargo unchecked. Outside a gate step
+  // both checks stand unchanged.
   if (underGateStep(env)) return { ...gateStepEnvironment(env, env), RIGHTSUITE_CARGO_CACHE_GUARD: "1" };
   const paths = pathApi(platform);
   const cacheRoot = resolveSharedCacheRoot({ platform, env });
@@ -228,7 +233,10 @@ function spawnCargo(command, args, env) {
 
 export async function runCargoGuard(args, { env = process.env, policyOptions = {}, resolveCargo = resolveRealCargo, resolveRustc = resolveRealRustc, runHeavy = runHeavyCommand, runLight = spawnCargo, resolveShim = resolveManagedCargoShim, resolveClientRoute = resolveBrokerClientRoute, isBrokerHost = brokerManagedHost } = {}) {
   assertComputePolicyAllowsCargo(args, { ...policyOptions, env });
-  if (isBrokerHost(env)) {
+  // A step the RustRight gate runs is the gate's build already: it is never handed to the machine's broker shim or to
+  // the RustRight client, which would start a second build under the old broker with its own target and wrapper
+  // (orthic#36 item 140 (a)). It runs the real Cargo below, with the gate's environment from cargoCacheEnvironment.
+  if (!underGateStep(env) && isBrokerHost(env)) {
     const shim = resolveShim({ env });
     if (shim) return runLight(shim, args, env);
     if (shouldGuardCargo(args)) {

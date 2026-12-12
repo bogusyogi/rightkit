@@ -13,6 +13,15 @@
 /** The names a gate step owns. Compared without regard to case, as Windows does. */
 export const GATE_STEP_NAMES = Object.freeze(["RUSTC_WRAPPER", "CARGO_TARGET_DIR", "CARGO_HOME"]);
 
+/**
+ * What else the gate gives a workspace step, and a build keeps when the gate gave it (rustright broker.go): the job
+ * tokens Cargo draws its compilers from, the gate's stand-in as rustdoc (doctests are held to the lease too), the
+ * workspace wrapper of a one-pass workspace (without it the package step would not find what the lint step built) and
+ * the plain-text setting of the gate's log. The gate does not own these names: one it did not give stays as it is.
+ * Only a strip can take them away, and the iOS plan's does; `gateStepEnvironment` puts the gate's back (item 140 (b)).
+ */
+export const GATE_STEP_KEPT_NAMES = Object.freeze(["CARGO_MAKEFLAGS", "RUSTDOC", "RUSTC_WORKSPACE_WRAPPER", "CARGO_TERM_COLOR"]);
+
 const filled = (value) => typeof value === "string" && value !== "";
 
 /** True inside a step the RustRight gate runs: it sets both names for every workspace step and takes neither from its caller. */
@@ -21,8 +30,17 @@ export function underGateStep(env = process.env) {
 }
 
 /**
- * `env` with the gate's own values for the three names (a name the gate did not give is left out) and no SCCACHE_* name.
- * `given` is the environment this process was started with.
+ * Whether a build must find sccache before it starts. Shared cache mode compiles through sccache; a gate step compiles
+ * behind the gate's stand-in in every mode, so it asks for none (item 140: "require no sccache, in every cache mode").
+ * Every place that refuses a build for want of sccache asks this.
+ */
+export function sccacheRequired(cacheMode, env = process.env) {
+  return cacheMode === "shared" && !underGateStep(env);
+}
+
+/**
+ * `env` with the gate's own values for the three names (a name the gate did not give is left out), no SCCACHE_* name,
+ * and the kept names as the gate gave them. `given` is the environment this process was started with.
  */
 export function gateStepEnvironment(env, given) {
   const next = {};
@@ -32,7 +50,9 @@ export function gateStepEnvironment(env, given) {
     next[name] = value;
   }
   for (const [name, value] of Object.entries(given)) {
-    if (GATE_STEP_NAMES.includes(name.toUpperCase()) && value !== undefined) next[name] = value;
+    const upper = name.toUpperCase();
+    if (GATE_STEP_NAMES.includes(upper) && value !== undefined) next[name] = value;
+    else if (GATE_STEP_KEPT_NAMES.includes(upper) && filled(value)) next[name] = value;
   }
   return next;
 }

@@ -5,6 +5,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, rea
 import path from "node:path";
 import { spawn as spawnProcess, spawnSync } from "./background-process.mjs";
 import { CARRIER_MISSING_CODE, carriedCargoMapOf, runStageCargo, runStageCargoAsync } from "./stage-seam.mjs";
+import { underGateStep } from "./gate-step-env.mjs";
 
 export const directPlatform = (platform = process.platform) => platform !== "darwin" && platform !== "win32";
 
@@ -18,7 +19,12 @@ export const linuxBrokerDeclared = (env = process.env, platform = process.platfo
   directPlatform(platform) && [LINUX_BROKER_CLIENT_ENV, LINUX_BROKER_SOCKET_ENV, LINUX_BROKER_CLIENT_SHA256_ENV].some((name) => env?.[name] !== undefined);
 
 export const NO_BROKER_ENV = "RIGHTKIT_GATE_NO_BROKER";
-export const gateNoBroker = (env = process.env) => Boolean(env?.[NO_BROKER_ENV] && env?.RK_GATE_RUN);
+// No broker for this run. Two things say so: a recorded broker exception of a RightKit gate run, and a step the RustRight
+// gate runs. A gate step is the gate's build already (its target, its stand-in, its job tokens); the machine's old
+// broker, its client and its cargo shim take no part in it, whether or not they are still installed (orthic#36 item 140
+// follow-up). Everything that routes a command reads this one answer: the build door (build-launch.mjs), `rustright`
+// as a command (command-resolve.mjs), runCargoSync, directHost, and brokerManagedHost (cargo-contract.mjs).
+export const gateNoBroker = (env = process.env) => Boolean((env?.[NO_BROKER_ENV] && env?.RK_GATE_RUN) || underGateStep(env));
 
 export const directHost = (platform = process.platform, env = process.env) => (directPlatform(platform) && !linuxBrokerDeclared(env, platform)) || gateNoBroker(env);
 
