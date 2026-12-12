@@ -9,7 +9,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { brokerManagedHost } from "./cargo-contract.mjs";
 import { cargoCacheEnvironment, runCargoGuard } from "./cargo-guard.mjs";
-import { GATE_STEP_NAMES, gateStepEnvironment, settleBuildEnvironment, underGateStep } from "./gate-step-env.mjs";
+import { GATE_STEP_KEPT_NAMES, GATE_STEP_NAMES, gateStepEnvironment, settleBuildEnvironment, underGateStep } from "./gate-step-env.mjs";
 import { planIosNativeBuild } from "./ios-build-context.mjs";
 import { releaseEnvironment } from "./release-state.mjs";
 import { planSwiftBuild } from "./swift-build-context.mjs";
@@ -246,4 +246,43 @@ test("(a) off a broker host nothing looks for the broker, in a gate step or out 
   const step = await guardRun(["build"], gateGiven(), { isBrokerHost: () => false });
   assert.deepEqual(step.calls.map((call) => call.via), ["heavy"]);
   assert.equal(step.calls[0].env.RUSTC_WRAPPER, gateGiven().RUSTC_WRAPPER);
+});
+
+const gateExtras = () => ({
+  CARGO_MAKEFLAGS: "--jobserver-auth=fifo:" + path.join(GATE_HOME, "tokens"),
+  RUSTDOC: path.join(GATE_HOME, "bin", "gate-rustc"),
+  RUSTC_WORKSPACE_WRAPPER: "clippy-driver",
+  CARGO_TERM_COLOR: "never",
+});
+
+test("(b) the iOS plan's strip no longer costs a gate step its job tokens, its rustdoc stand-in, its workspace wrapper or its log setting", () => {
+  assert.deepEqual([...GATE_STEP_KEPT_NAMES], ["CARGO_MAKEFLAGS", "RUSTDOC", "RUSTC_WORKSPACE_WRAPPER", "CARGO_TERM_COLOR"]);
+  const host = gateGiven({ CARGO_HOME: "/Users/dev/.cargo", ...gateExtras() });
+  const ios = planIosNativeBuild({ vaultRoot: path.join(tmp, "vault"), appRoot: path.join(tmp, "app"), toolVersions: { xcodebuild: "Xcode 26.1" }, hostArch: "arm64", hostEnv: host });
+  const stripped = ios.sanitizeEnv({ ...host, ...modeEnvironment("legacy", host) });
+  for (const name of GATE_STEP_KEPT_NAMES) assert.ok(!(name in stripped), name + ": the plan's strip drops it");
+  const env = childEnvironment("legacy", host, { plan: ios });
+  for (const name of GATE_STEP_KEPT_NAMES) assert.equal(env[name], host[name], name);
+  for (const name of GATE_STEP_NAMES) assert.equal(env[name], host[name], name);
+  // What the strip is for still holds under a gate step: flags of the caller's own do not reach an iOS build.
+  const flagged = childEnvironment("legacy", { ...host, RUSTFLAGS: "-C target-cpu=native", CARGO_ENCODED_RUSTFLAGS: "-Dwarnings" }, { plan: planIosNativeBuild({ vaultRoot: path.join(tmp, "vault"), appRoot: path.join(tmp, "app"), toolVersions: { xcodebuild: "Xcode 26.1" }, hostArch: "arm64", hostEnv: { ...host, RUSTFLAGS: "-C target-cpu=native", CARGO_ENCODED_RUSTFLAGS: "-Dwarnings" } }) });
+  assert.ok(!("RUSTFLAGS" in flagged) && !("CARGO_ENCODED_RUSTFLAGS" in flagged));
+  // Outside a gate step the strip is what it was: none of the four names reaches the build.
+  const dev = { ...outside(), ...gateExtras() };
+  const plain = childEnvironment("legacy", dev, { plan: planIosNativeBuild({ vaultRoot: path.join(tmp, "vault"), appRoot: path.join(tmp, "app"), toolVersions: { xcodebuild: "Xcode 26.1" }, hostArch: "arm64", hostEnv: dev }), sccacheInstalled: () => true });
+  for (const name of GATE_STEP_KEPT_NAMES) assert.ok(!(name in plain), name + ": unchanged outside the gate");
+});
+
+test("(b) every other build keeps the four names as it always did, and a name the gate did not give is not made up", () => {
+  const host = gateGiven(gateExtras());
+  for (const mode of ["shared", "legacy", "broker"]) {
+    const env = childEnvironment(mode, host);
+    for (const name of GATE_STEP_KEPT_NAMES) assert.equal(env[name], host[name], mode + " " + name);
+  }
+  const bare = childEnvironment("legacy", gateGiven());
+  for (const name of GATE_STEP_KEPT_NAMES) assert.ok(!(name in bare), name);
+  // The gate does not own these names: with no value from the gate, the build's own stays; an empty value restores nothing.
+  assert.deepEqual(gateStepEnvironment({ RUSTDOC: "/usr/bin/rustdoc", KEEP: "1" }, { RUSTC_WRAPPER: "/g/gate-rustc", CARGO_MAKEFLAGS: "" }), { RUSTDOC: "/usr/bin/rustdoc", KEEP: "1", RUSTC_WRAPPER: "/g/gate-rustc" });
+  // Names are matched as Windows spells them.
+  assert.deepEqual(gateStepEnvironment({ KEEP: "1" }, { Cargo_Makeflags: "--jobserver-auth=gate-tokens", Rustdoc: "C:\\gate\\gate-rustc.exe" }), { KEEP: "1", Cargo_Makeflags: "--jobserver-auth=gate-tokens", Rustdoc: "C:\\gate\\gate-rustc.exe" });
 });
