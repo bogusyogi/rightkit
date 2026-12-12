@@ -452,11 +452,16 @@ function fileGate(git, root) {
   };
 }
 
+// The temporary repositories name the toolchain this repository names. cargo runs in them when the step list is
+// made, and where rustup is installed another channel would have it fetched.
+const TOOLCHAIN = fs.readFileSync(path.join(ROOT, "rust-toolchain.toml"), "utf8");
+const CHANNEL = /^channel\s*=\s*"([^"]+)"/m.exec(TOOLCHAIN)[1];
+
 function rustRepo(t) {
   const dir = temp(t, "rk-reads-files-");
   const write = writer(dir);
   write("Cargo.toml", '[workspace]\nmembers = ["crates/a", "crates/b"]\n');
-  write("rust-toolchain.toml", '[toolchain]\nchannel = "1.90.0"\n');
+  write("rust-toolchain.toml", TOOLCHAIN);
   for (const name of ["a", "b"]) {
     write(`crates/${name}/Cargo.toml`, `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n`);
     write(`crates/${name}/src/lib.rs`, "pub mod m;\n");
@@ -497,8 +502,8 @@ test("a per-file rule runs again on a file that changed, on every file when one 
   assert.deepEqual(run("crates/a/Cargo.toml", '[package]\nname = "a"\nversion = "0.1.0"\nedition = "2024"\n'), { ...NONE, "rustfmt": rust, "toml-parse": ["crates/a/Cargo.toml"] }, "a manifest holds the edition");
   assert.deepEqual(run("crates/b/rustfmt.toml", "max_width = 120\n"), { ...NONE, "rustfmt": rust, "toml-parse": ["crates/b/rustfmt.toml"] }, "a formatter configuration that is new");
   assert.deepEqual(run("crates/b/.rustfmt.toml", "max_width = 100\n"), { ...NONE, "rustfmt": rust, "toml-parse": ["crates/b/.rustfmt.toml"] });
-  assert.deepEqual(run("rust-toolchain.toml", '[toolchain]\nchannel = "1.91.0"\n'), { ...NONE, "rustfmt": rust, "toml-parse": ["rust-toolchain.toml"] }, "the toolchain the formatter comes from");
-  assert.deepEqual(run("crates/a/rust-toolchain", "1.91.0\n"), { ...NONE, "rustfmt": rust }, "the toolchain file without an extension");
+  assert.deepEqual(run("rust-toolchain.toml", `${TOOLCHAIN}# changed\n`), { ...NONE, "rustfmt": rust, "toml-parse": ["rust-toolchain.toml"] }, "the toolchain the formatter comes from");
+  assert.deepEqual(run("crates/a/rust-toolchain", `${CHANNEL}\n`), { ...NONE, "rustfmt": rust }, "the toolchain file without an extension");
   assert.deepEqual(run("vendor/upstream-files.json", '{ "files": { "vendor/x.rs": "00" } }\n'), { ...NONE, "rustfmt": rust, "json-parse": ["vendor/upstream-files.json"] }, "which vendored files are left as they are");
   assert.deepEqual(run("tools/x.mjs", "export const x = 1;\n"), { ...NONE, "node-check": ["tools/x.mjs"] }, "one script");
   assert.deepEqual(run("tools/package.json", '{ "name": "tools", "type": "commonjs" }\n'), { ...NONE, "node-check": ["tools/x.mjs", "tools/y.js"], "json-parse": ["tools/package.json"] }, "a package.json says whether a .js file is a module");
