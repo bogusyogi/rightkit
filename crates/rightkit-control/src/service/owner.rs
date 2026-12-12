@@ -560,3 +560,38 @@ pub fn host_owner<R: Runtime>(
     std::mem::forget(hosted);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::readable_storage_key;
+    use serde_json::json;
+
+    const READABLE: &[&str] = &["settings.panel", "onboarding.done"];
+
+    #[test]
+    fn a_storage_order_may_read_a_key_the_app_names() {
+        let key = readable_storage_key(READABLE, &json!({"key": "settings.panel"})).unwrap();
+        assert_eq!(key, "settings.panel");
+    }
+
+    #[test]
+    fn a_storage_order_for_a_key_the_app_did_not_name_is_not_allowed() {
+        let e = readable_storage_key(READABLE, &json!({"key": "auth.token"})).unwrap_err();
+        assert_eq!(e.code, "not_allowed");
+        assert!(e.message.contains("auth.token"), "{}", e.message);
+    }
+
+    #[test]
+    fn an_app_that_names_no_storage_key_reads_nothing() {
+        let e = readable_storage_key(&[], &json!({"key": "settings.panel"})).unwrap_err();
+        assert_eq!(e.code, "not_allowed");
+    }
+
+    #[test]
+    fn a_storage_order_without_a_key_is_a_bad_request() {
+        for params in [json!({}), json!({"key": ""}), json!({"key": 3})] {
+            let e = readable_storage_key(READABLE, &params).unwrap_err();
+            assert_eq!(e.code, "bad_request", "{params}");
+        }
+    }
+}
