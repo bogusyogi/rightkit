@@ -141,6 +141,13 @@ test("ci.yml is startable by the gate: the trigger and the three inputs, in the 
   assert.equal(CI["run-name"], "rightkit-shared-ci ${{ inputs.request_id || github.event_name }}", "the door finds the run by the request id in its name");
 });
 
+test("G17: ci.yml's on: has exactly workflow_dispatch; no push or pull request starts it, and a started run is never cancelled", () => {
+  assert.deepEqual(Object.keys(CI.on), ["workflow_dispatch"]);
+  assert.ok(!/^\s{0,4}(push|pull_request|pull_request_target|schedule)\s*:/m.test(CI_TEXT.slice(0, CI_TEXT.indexOf("\njobs:"))), "no trigger-shaped key before the jobs");
+  assert.equal(String(CI.concurrency["cancel-in-progress"]), "false");
+  assert.ok(!/github\.event_name\s*[!=]=\s*'(push|pull_request)'/.test(CI_TEXT), "no condition names a push or a pull request");
+});
+
 test("ci.yml: the guard checks expected_tree, and plan stops on another commit or tree before preflight", () => {
   const guard = CI.jobs["private-repo-guard"].steps[0];
   assert.equal(guard.env.RK_EXPECTED_TREE, "${{ inputs.expected_tree }}");

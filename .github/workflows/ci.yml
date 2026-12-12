@@ -43,16 +43,12 @@ on:
         type: string
         required: false
         default: ""
-  pull_request:
-  push:
-    branches: [main]
 permissions:
   contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # Let main establish a green baseline; default single pending slot coalesces newer pushes.
-  # Superseded PR runs may cancel. Immutable qualification uses separate per-run groups.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Only the gate starts this workflow (workflow_dispatch, G17). A started run is never cancelled by a later one.
+  cancel-in-progress: false
 env:
   NODE_VERSION: "26.15.0"
 jobs:
@@ -146,7 +142,6 @@ jobs:
           RK_PUSH_BEFORE: ${{ github.event.before }}
         run: node scripts/preflight.mjs
       - name: Resolve authenticated per-OS baseline
-        if: github.event_name != 'pull_request'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/ci/last-green.mjs resolve --out last-green.json
@@ -224,11 +219,9 @@ jobs:
           rust: ${{ matrix.rust }}
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          # Push-triggered runs build without the Rust cache: 61 pushes on 2026-10-23 each restored hundreds of MB per
-          # shard and exhausted the account's Actions storage egress (macOS verify of @rightkit/legal 0.6.3 could not fetch its
-          # artifact). Broker-requested runs restore and save; pull requests restore only.
+          # Only a gate dispatch starts this workflow (G17), so every run restores and saves the Rust cache.
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: ${{ github.event_name != 'push' }}
+          restore-cache: true
       # @rightkit/release's template-contract test runs a real class A check, which runs cargo-deny & cargo-audit only from an
       # enrolled executable; a shard that tests packages/release needs the pinned ones (hygiene pins the same versions).
       - name: Install the pinned Cargo scan tools for the release template contract
@@ -304,11 +297,9 @@ jobs:
           rust: ${{ matrix.rust }}
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          # Push-triggered runs build without the Rust cache: 61 pushes on 2026-10-23 each restored hundreds of MB per
-          # shard and exhausted the account's Actions storage egress (macOS verify of @rightkit/legal 0.6.3 could not fetch its
-          # artifact). Broker-requested runs restore and save; pull requests restore only.
+          # Only a gate dispatch starts this workflow (G17), so every run restores and saves the Rust cache.
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: ${{ github.event_name != 'push' }}
+          restore-cache: true
           derived-data: ${{ matrix.swift && 'xcode-27' || '' }}
       - name: Install the pinned Cargo scan tools for the release template contract
         if: ${{ contains(format(' {0} ', matrix.tokens), ' npm:packages/release ') }}
@@ -384,11 +375,9 @@ jobs:
           rust: "true"
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          # Push-triggered runs build without the Rust cache: 61 pushes on 2026-10-23 each restored hundreds of MB per
-          # shard and exhausted the account's Actions storage egress (macOS verify of @rightkit/legal 0.6.3 could not fetch its
-          # artifact). Broker-requested runs restore and save; pull requests restore only.
+          # Only a gate dispatch starts this workflow (G17), so every run restores and saves the Rust cache.
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: ${{ github.event_name != 'push' }}
+          restore-cache: true
       - name: Dependent closure check
         shell: bash
         env:
@@ -456,11 +445,9 @@ jobs:
           rust: "true"
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          # Push-triggered runs build without the Rust cache: 61 pushes on 2026-10-23 each restored hundreds of MB per
-          # shard and exhausted the account's Actions storage egress (macOS verify of @rightkit/legal 0.6.3 could not fetch its
-          # artifact). Broker-requested runs restore and save; pull requests restore only.
+          # Only a gate dispatch starts this workflow (G17), so every run restores and saves the Rust cache.
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: ${{ github.event_name != 'push' }}
+          restore-cache: true
       - name: Dependent closure check
         shell: bash
         env:
@@ -525,11 +512,9 @@ jobs:
           ignore-install-scripts: "true"
           cache-key: rk-ubuntu-hygiene
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          # Push-triggered runs build without the Rust cache: 61 pushes on 2026-10-23 each restored hundreds of MB per
-          # shard and exhausted the account's Actions storage egress (macOS verify of @rightkit/legal 0.6.3 could not fetch its
-          # artifact). Broker-requested runs restore and save; pull requests restore only.
+          # Only a gate dispatch starts this workflow (G17), so every run restores and saves the Rust cache.
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: ${{ github.event_name != 'push' }}
+          restore-cache: true
       - name: Install the pinned Cargo scan tools
         uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
         with:
@@ -632,8 +617,8 @@ jobs:
       - name: Size of the gate's Class A home
         if: ${{ always() }}
         run: du -sh "$GATE_HOME"/cache "$GATE_HOME"/artifacts "$GATE_HOME"/builds 2>/dev/null || true
-      - name: Keep the gate's Class A results for the next run (pushes to main only)
-        if: ${{ success() && github.event_name == 'push' }}
+      - name: Keep the gate's Class A results for the next run
+        if: ${{ success() && github.event_name == 'workflow_dispatch' }}
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: |
