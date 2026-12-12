@@ -863,59 +863,45 @@ function rustCacheKeyLine(manifest, lane) {
 }
 
 /**
- * The ci job's Rust build cache (orthic#36 FAULT-LIST row 18).
+ * The ci job's build cache is the gate's own home (bogusyogi/rightkit#2264, orthic#36 item 139).
  *
- * Without ciIncremental: Swatinem/rust-cache, unchanged. No lane names a compiler wrapper: the gate's stand-in is the
- * only one (RustRight STANDARD.md W1), and `right-release sync` refuses a workflow that names sccache or RUSTC_WRAPPER.
- *
- * With ciIncremental (CARGO_INCREMENTAL=1): Swatinem/rust-cache never saves again on an exact key hit, so
- * every run restored the first target saved after a Cargo.lock change and the gap grew with every commit. Now:
- * - restore the newest entry of the same OS and toolchain (same Cargo.lock first);
- * - a miss stops the job and says why (D15), unless an owner-approved seeding run dispatched ci.yml with seed_rust_cache;
- * - on the default branch (a push, or that seeding dispatch), save under a per-run key only when the run compiled
- *   something, then delete this OS and toolchain's older entries, so the repository holds one entry per OS
- *   (about 2 GB each for Legion, 7572424836) instead of one per push.
+ * The door hands every compile to the RustRight gate, which builds in `<GATE_HOME>/builds/<repository>/target/<workspace>`
+ * from its own copy of the commit, never in the checkout's `target` folder, and keeps what it has already proved in
+ * `<GATE_HOME>/cache` and `artifacts`. A cache of the checkout's `target` (Swatinem/rust-cache, and the `ciIncremental`
+ * entries before this) held folders no gate step writes. So the job carries the gate's home across runs instead:
+ * - restore the newest entry of the same OS, gate commit and toolchain;
+ * - with `ciIncremental`, a miss stops the job and says why (D15), unless an owner-approved seeding run dispatched
+ *   ci.yml with seed_rust_cache; without it a miss builds cold, as a rust-cache miss did;
+ * - save under a per-run key only after the job succeeded, only on a dispatch of the default branch that builds that
+ *   branch's own tip, and only when the run compiled something; a failed or stopped job saves nothing (item 137);
+ * - a separate job then deletes the older entries of that OS, gate commit and toolchain, so the repository holds one
+ *   entry each (Legion's target was about 2 GB per OS, 7572424836) instead of one per run.
+ * No lane names a compiler wrapper: the gate's stand-in is the only one (RustRight STANDARD.md W1).
  */
-const RUST_CACHE_PATHS = (workspaces) => [
+const GATE_HOME_CACHE_PATHS = Object.freeze([
+  "            \${{ runner.temp }}/gate-home/cache",
+  "            \${{ runner.temp }}/gate-home/artifacts",
+  "            \${{ runner.temp }}/gate-home/builds",
   "            ~/.cargo/registry/index/",
   "            ~/.cargo/registry/cache/",
   "            ~/.cargo/git/db/",
-  ...workspaces.map((workspace) => `            ${rustTargetDir(workspace)}`),
-];
-const rustTargetDir = (workspace) => (workspace === "." ? "target" : `${workspace}/target`);
-const RUST_CACHE_PIN = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0";
+]);
+const GATE_HOME_CACHE_PIN = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0";
 // Only a dispatch on the default branch ref that builds that ref's own tip saves (a gate dispatch of an older commit would
 // otherwise leave the newest entry behind the tip); a seeding dispatch on any other ref builds cold and saves nothing.
-const RUST_CACHE_SAVES = "github.ref_name == github.event.repository.default_branch && inputs.expected_sha == github.sha";
-function rustCacheKeys(artifactPrefix) {
-  const toolchain = `${artifactPrefix}-rust-\${{ runner.os }}-\${{ steps.rust-toolchain-id.outputs.id }}`;
-  const lock = `${toolchain}-\${{ hashFiles('**/Cargo.lock') }}`;
-  return { toolchain, lock, key: `${lock}-\${{ github.run_id }}-\${{ github.run_attempt }}` };
+const GATE_HOME_SAVES = "github.ref_name == github.event.repository.default_branch && inputs.expected_sha == github.sha";
+/** `<prefix>-gate-<OS>-<gate commit>`: every entry of one OS built by one gate. A gate that moved reads no older home. */
+const gateHomeCachePrefix = (artifactPrefix) => `${artifactPrefix}-gate-\${{ runner.os }}-${RUSTRIGHT_GATE.commit.slice(0, 12)}`;
+function gateHomeCacheKeys(artifactPrefix) {
+  const toolchain = `${gateHomeCachePrefix(artifactPrefix)}-\${{ steps.rust-toolchain-id.outputs.id }}`;
+  return { toolchain, key: `${toolchain}-\${{ github.run_id }}-\${{ github.run_attempt }}` };
 }
-function ciRustCacheRestore(manifest, artifactPrefix, rustWorkspaces, cacheKeyLine) {
-  if (manifest.ciIncremental !== true) {
-    return [
-      "      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2",
-      "        if: steps.rust-changes.outputs.required == 'true'",
-      "        with:",
-      "          workspaces: |",
-      ...rustWorkspaces.map((workspace) => `            ${workspace} -> target`),
-      `          shared-key: ${artifactPrefix}-rust`,
-      "          add-job-id-key: false",
-      ...(cacheKeyLine ? [cacheKeyLine] : []),
-      "          cache-workspace-crates: false",
-      // A failed or stopped job saves nothing (orthic#36 item 137): rust-cache never saves again on an exact key hit, so a
-      // partial cache saved once is restored by every later run.
-      "          cache-on-failure: false",
-      "          save-if: \${{ github.ref_name == github.event.repository.default_branch }}",
-      "",
-    ].join("\n");
-  }
-  const keys = rustCacheKeys(artifactPrefix);
+function ciGateHomeRestore(manifest, artifactPrefix, rustWorkspaces) {
+  const keys = gateHomeCacheKeys(artifactPrefix);
+  const seeded = manifest.ciIncremental === true;
   return [
-    "      - name: Name the Rust toolchain for the build cache key",
+    "      - name: Name the Rust toolchain for the gate home's cache key",
     "        id: rust-toolchain-id",
-    "        if: steps.rust-changes.outputs.required == 'true'",
     "        shell: bash",
     // Each workspace's own rustc: a workspace's rust-toolchain.toml (Legion's engine/) applies only inside it (orthic#36, A25).
     "        env:",
@@ -923,100 +909,117 @@ function ciRustCacheRestore(manifest, artifactPrefix, rustWorkspaces, cacheKeyLi
     "        run: |",
     "          set -euo pipefail",
     "          # shellcheck disable=SC2086",
-    "          id=\"$(for w in $WORKSPACES; do (cd \"$w\" && rustc -Vv); done | sha256sum | cut -c1-16)\"",
+    "          id=\"$(for w in $WORKSPACES; do [ -d \"$w\" ] || continue; (cd \"$w\" && rustc -Vv); done | sha256sum | cut -c1-16)\"",
     "          echo \"id=$id\" >> \"$GITHUB_OUTPUT\"",
-    "      - name: Restore the Rust build cache of the newest default-branch run",
-    "        id: rust-cache",
-    "        if: steps.rust-changes.outputs.required == 'true'",
-    `        uses: actions/cache/restore@${RUST_CACHE_PIN}`,
+    // Not behind the Rust change detection: the gate decides what runs from its home, and an empty home runs everything.
+    "      - name: Restore the gate's home of the newest default-branch run",
+    "        id: gate-home",
+    `        uses: actions/cache/restore@${GATE_HOME_CACHE_PIN}`,
     "        with:",
     "          path: |",
-    ...RUST_CACHE_PATHS(rustWorkspaces),
+    ...GATE_HOME_CACHE_PATHS,
     `          key: ${keys.key}`,
     "          restore-keys: |",
-    `            ${keys.lock}-`,
     `            ${keys.toolchain}-`,
     // D15: "if cash misses, it should stop, and I need to know why".
-    "      - name: Stop on a Rust build cache miss (D15)",
-    "        if: steps.rust-changes.outputs.required == 'true'",
+    `      - name: ${seeded ? "Stop on a gate home cache miss (D15)" : "Say whether the gate's home was restored"}`,
     "        shell: bash",
     "        env:",
-    "          MATCHED: \${{ steps.rust-cache.outputs.cache-matched-key }}",
+    "          MATCHED: \${{ steps.gate-home.outputs.cache-matched-key }}",
     // Cold admission is explicit (reviewer, 7580608696): only a dispatch with seed_rust_cache, which the owner approves
     // for that run, builds cold, on any ref; so a toolchain change is admitted by dispatching its own branch. There is
-    // no label or push route. Only the default branch saves (RUST_CACHE_SAVES), so a branch's seeding run seeds nothing.
-    "          SEED: \${{ github.event_name == 'workflow_dispatch' && inputs.seed_rust_cache }}",
+    // no label or push route. Only the default branch saves (GATE_HOME_SAVES), so a branch's seeding run seeds nothing.
+    ...(seeded ? ["          SEED: \${{ github.event_name == 'workflow_dispatch' && inputs.seed_rust_cache }}"] : []),
     `          PREFIX: ${keys.toolchain}-`,
     "        run: |",
     "          set -euo pipefail",
-    "          touch \"$RUNNER_TEMP/rust-cache-restored\"",
-    "          if [ -n \"$MATCHED\" ]; then echo \"Rust build cache restored from $MATCHED\"; exit 0; fi",
-    "          why=\"no entry under $PREFIX: never seeded, evicted after 7 days unused, or the toolchain changed\"",
-    "          if [ \"$SEED\" = \"true\" ]; then echo \"::warning::RK_CACHE_SEED: $why; building cold to seed it, as this dispatch was approved to.\"; exit 0; fi",
-    "          echo \"::error::RK_CACHE_MISS (D15): $why. Nothing was compiled. Bring this to the owner; only a seeding run the owner approved (this workflow dispatched on this ref with seed_rust_cache=true) builds cold, and only on the default branch does it save.\"",
-    "          exit 1",
+    "          touch \"$RUNNER_TEMP/gate-home-restored\"",
+    "          if [ -n \"$MATCHED\" ]; then echo \"The gate's home was restored from $MATCHED\"; exit 0; fi",
+    "          why=\"no entry under $PREFIX: never seeded, evicted after 7 days unused, or the toolchain or the gate changed\"",
+    ...(seeded
+      ? [
+        "          if [ \"$SEED\" = \"true\" ]; then echo \"::warning::RK_CACHE_SEED: $why; building cold to seed it, as this dispatch was approved to.\"; exit 0; fi",
+        "          echo \"::error::RK_CACHE_MISS (D15): $why. Nothing was compiled. Bring this to the owner; only a seeding run the owner approved (this workflow dispatched on this ref with seed_rust_cache=true) builds cold, and only on the default branch does it save.\"",
+        "          exit 1",
+      ]
+      : ["          echo \"::warning::RK_CACHE_COLD: $why; the gate builds everything this run.\""]),
     "",
   ].join("\n");
 }
-function ciRustCacheSave(manifest, artifactPrefix, rustWorkspaces) {
-  if (manifest.ciIncremental !== true) return "";
-  const keys = rustCacheKeys(artifactPrefix);
-  const targets = rustWorkspaces.map(rustTargetDir).join(" ");
+function ciGateHomeSave(artifactPrefix) {
+  const keys = gateHomeCacheKeys(artifactPrefix);
   return [
     "",
-    "      - name: Did this run compile anything",
-    "        id: rust-cache-changed",
-    `        if: \${{ always() && steps.rust-changes.outputs.required == 'true' && ${RUST_CACHE_SAVES} }}`,
+    // success(): a failed or stopped job saves nothing, so a half-built home is never the newest entry (item 137).
+    "      - name: Did the gate compile anything this run",
+    "        id: gate-home-changed",
+    `        if: \${{ success() && ${GATE_HOME_SAVES} }}`,
     "        shell: bash",
-    "        env:",
-    `          TARGETS: ${targets}`,
     "        run: |",
     "          set -euo pipefail",
     "          changed=false",
-    "          # shellcheck disable=SC2086",
-    "          if [ -f \"$RUNNER_TEMP/rust-cache-restored\" ] && find $TARGETS -newer \"$RUNNER_TEMP/rust-cache-restored\" -type f -print -quit 2>/dev/null | grep -q .; then changed=true; fi",
+    "          cd \"$GATE_HOME\"",
+    "          if [ -f \"$RUNNER_TEMP/gate-home-restored\" ] && find builds/*/target -newer \"$RUNNER_TEMP/gate-home-restored\" -type f ! -name .gate-last-built.json -print -quit 2>/dev/null | grep -q .; then changed=true; fi",
     "          echo \"changed=$changed\" >> \"$GITHUB_OUTPUT\"",
-    "          echo \"Rust build cache: compiled since the restore: $changed (an unchanged target is not saved again)\"",
-    "      - name: Save the Rust build cache for the next run",
-    "        id: rust-cache-save",
-    "        if: \${{ always() && steps.rust-cache-changed.outputs.changed == 'true' }}",
-    `        uses: actions/cache/save@${RUST_CACHE_PIN}`,
+    "          echo \"The gate's home: compiled since the restore: $changed (an unchanged home is not saved again)\"",
+    "          du -sh cache artifacts builds 2>/dev/null || true",
+    "      - name: Save the gate's home for the next run",
+    "        id: gate-home-save",
+    "        if: \${{ success() && steps.gate-home-changed.outputs.changed == 'true' }}",
+    `        uses: actions/cache/save@${GATE_HOME_CACHE_PIN}`,
     "        with:",
     "          path: |",
-    ...RUST_CACHE_PATHS(rustWorkspaces),
+    ...GATE_HOME_CACHE_PATHS,
     `          key: ${keys.key}`,
-    
+  ].join("\n");
+}
+/**
+ * A job that only reads the gate's home (the regenerate lane's re-check): the newest entry of its OS and gate commit,
+ * whatever the toolchain, and no save. Ends with a newline.
+ */
+function gateHomeRestoreOnly(artifactPrefix) {
+  const prefix = gateHomeCachePrefix(artifactPrefix);
+  return [
+    "      - name: Restore the gate's home of the newest default-branch run (never saved here)",
+    "        if: steps.changes.outputs.changed == 'true'",
+    `        uses: actions/cache/restore@${GATE_HOME_CACHE_PIN}`,
+    "        with:",
+    "          path: |",
+    ...GATE_HOME_CACHE_PATHS,
+    `          key: ${prefix}-regenerate-\${{ github.run_id }}-\${{ github.run_attempt }}`,
+    "          restore-keys: |",
+    `            ${prefix}-`,
+    "",
   ].join("\n");
 }
 
 /**
- * ciIncremental: the prune runs in its own job (orthic#36 7573345560), so the ci job, which runs pull-request code and the
+ * The prune runs in its own job (orthic#36 7573345560), so the ci job, which runs the dispatched commit's code and the
  * repository's build scripts, keeps `contents: read`. This job checks nothing out and runs no repository code; it holds
- * `actions: write` only to delete cache entries, and only on a default-branch push or an approved seeding dispatch, and only after every ci leg succeeded (proposal 25).
- * It keeps the newest entry of each OS and toolchain and deletes the rest, so the repository holds at most one entry per
- * OS and toolchain; an older toolchain's entry stays for open pull requests until GitHub evicts it after 7 days unused.
+ * `actions: write` only to delete cache entries, and only on a dispatch of the default branch's own tip, and only after every ci leg succeeded (proposal 25).
+ * It keeps the newest entry of each OS, gate commit and toolchain and deletes the rest; an older toolchain's or gate's
+ * entry stays until GitHub evicts it after 7 days unused.
  */
-function ciRustCachePruneJob(manifest, artifactPrefix) {
-  if (manifest.ciIncremental !== true) return "";
+function ciGateHomePruneJob(artifactPrefix) {
   return [
-    "  rust-cache-prune:",
+    "  gate-home-prune:",
     "    needs: [ci]",
-    `    if: \${{ needs.ci.result == 'success' && ${RUST_CACHE_SAVES} }}`,
+    `    if: \${{ needs.ci.result == 'success' && ${GATE_HOME_SAVES} }}`,
     "    runs-on: ubuntu-24.04",
     "    timeout-minutes: 5",
     "    permissions:",
     "      actions: write",
     "    steps:",
-    "      - name: Keep only the newest Rust build cache of each OS and toolchain",
+    "      - name: Keep only the newest gate home of each OS, gate commit and toolchain",
     "        shell: bash",
     "        env:",
     "          GH_TOKEN: \${{ github.token }}",
-    `          PREFIX: ${artifactPrefix}-rust-`,
+    `          PREFIX: ${artifactPrefix}-gate-`,
     "        run: |",
     "          set -euo pipefail",
     "          seen=\" \"",
     "          while read -r key; do",
-    "            group=\"$(printf '%s\\n' \"$\{key#\"$PREFIX\"}\" | cut -d- -f1-2)\"",
+    "            group=\"$(printf '%s\\n' \"$\{key#\"$PREFIX\"}\" | cut -d- -f1-3)\"",
     "            case \"$seen\" in",
     "              *\" $group \"*) gh cache delete \"$key\" --repo \"$GITHUB_REPOSITORY\"; echo \"deleted $key\" ;;",
     "              *) seen=\"$seen$group \"; echo \"kept $key\" ;;",
@@ -1818,6 +1821,47 @@ const CLASS_A_TOOL_STEPS = Object.freeze([
   "          done",
 ]);
 
+// The door (`rightkit-gate check`, `rightkit-gate --to compile`) hands its work to the RustRight gate and, with none on the
+// host, runs nothing and exits 2; on a hosted runner it also needs GATE_HOME (bogusyogi/rightkit#2264, orthic#36 item 139).
+// So every job that calls the door first builds the gate from one pinned commit, the way RightKit's own ci.yml does, and
+// names its home: a folder of this run's own, under the runner's temp folder. Pinned by full commit: a checkout of a
+// commit id is the verification, and nothing is downloaded but the source and the Go toolchain.
+// The commit is the one whose `gate ci` reads the commit's own gate.json (what `right-release sync` writes) and whose
+// dispatch the door reads; move it in one place, with the tests, when the gate moves.
+export const RUSTRIGHT_GATE = Object.freeze({
+  repository: "bogusyogi/rustright",
+  commit: "35e390f0e61b996615373b2d4beb01823acfa96a",
+  setupGo: "actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff",
+  goVersion: "1.24.4",
+});
+export const GATE_ON_RUNNER_STEP_NAME = "Build the pinned RustRight gate and name its home";
+export function gateOnRunnerSteps(checkout) {
+  return [
+    "      - name: Check out the RustRight gate at its pinned commit",
+    `        uses: ${checkout}`,
+    "        with:",
+    `          repository: ${RUSTRIGHT_GATE.repository}`,
+    `          ref: ${RUSTRIGHT_GATE.commit}`,
+    "          persist-credentials: false",
+    "          path: .rustright-gate",
+    `      - uses: ${RUSTRIGHT_GATE.setupGo}`,
+    "        with:",
+    `          go-version: ${JSON.stringify(RUSTRIGHT_GATE.goVersion)}`,
+    "          cache: false",
+    `      - name: ${GATE_ON_RUNNER_STEP_NAME}`,
+    "        shell: bash",
+    "        run: |",
+    "          set -euo pipefail",
+    // Git Bash on Windows: the door looks for the file it is given, so the name carries .exe there.
+    "          exe=\"\"; if [ \"$RUNNER_OS\" = Windows ]; then exe=.exe; fi",
+    "          (cd .rustright-gate/qualification-gate/src && go build -trimpath -o \"$RUNNER_TEMP/gate-bin/gate$exe\" .)",
+    // The gate's source is not the repository's: it is gone before the door reads the tree.
+    "          rm -rf .rustright-gate",
+    "          echo \"RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe\" >> \"$GITHUB_ENV\"",
+    "          echo \"GATE_HOME=$RUNNER_TEMP/gate-home\" >> \"$GITHUB_ENV\"",
+  ];
+}
+
 export const CHECK_JOB_LANES = Object.freeze(["ci", "qualification", "package-smoke", "release-candidate", "swift-check", "publish-npm"]);
 
 // Gate-dispatched lanes (GATE-CONTRACT GC-T25): no push, pull request or schedule starts CI. These lanes render only
@@ -1986,6 +2030,7 @@ export function checkJob(manifest, lane = "ci") {
     ...(pm.setup ? [pm.setup] : []),
     `      - run: ${install}`,
     ...(lockfilePatch ? lockfilePatch.slice(1).split("\n") : []),
+    ...gateOnRunnerSteps(pins.checkout),
     ...CLASS_A_TOOL_STEPS,
     `      - run: ${gate} check --commit HEAD`,
     "",
@@ -2129,8 +2174,6 @@ export function buildRenderContext(manifest, repoPath, lane = "ci") {
     SWIFT_PRIVATE_CONFIGURE_STEP: swiftPrivatePackagesConfigureStep(manifest),
     SWIFT_PRIVATE_CLEANUP_STEP: swiftPrivatePackagesCleanupStep(manifest),
     QA_EVIDENCE_STEP: qaEvidenceStep(manifest),
-    CI_CACHE_WORKSPACE_CRATES: manifest.ciIncremental === true ? "true" : "false",
-    CI_CARGO_INCREMENTAL: manifest.ciIncremental === true ? "1" : "0",
     CI_DERIVED_DATA_STEP: derivedDataStep(manifest),
     // Default-branch dispatches are never cancelled by the workflow-level group: the `supersede` job decides
     // (queue mode: nobody cancels them). Dispatches on other refs keep cancelling an older run of the same commit.
@@ -2146,15 +2189,16 @@ export function buildRenderContext(manifest, repoPath, lane = "ci") {
       : "",
     CI_CONCURRENCY_GROUP: manifest.concurrency?.mainPushes === "queue" ? CI_GROUP_PER_REF : CI_GROUP_SUPERSEDE,
     CHECK_JOB: checkJob(manifest, lane),
-    // The door's compile stage runs class A first on the job's own runner, so that runner needs class A's pinned tools too.
-    CLASS_A_TOOLS_STEP: `\n${CLASS_A_TOOL_STEPS.join("\n")}`,
+    // The door's compile stage runs class A first on the job's own runner, so that runner needs the gate and class A's pinned tools too.
+    CLASS_A_TOOLS_STEP: `\n${[...gateOnRunnerSteps(CHECK_ACTION_PINS.sha.checkout), ...CLASS_A_TOOL_STEPS].join("\n")}`,
     CI_SUPERSEDE_JOB: manifest.concurrency?.mainPushes === "queue" ? "" : supersedeJob(manifest),
     CI_JOB_CONCURRENCY: manifest.concurrency?.mainPushes === "queue" ? "" : ciJobConcurrency(manifest),
     ...gateShardContext(manifest, pm),
     RUST_CACHE_KEY: cacheKeyLine ? `${cacheKeyLine}\n` : "",
-    CI_RUST_CACHE_RESTORE: ciRustCacheRestore(manifest, artifactPrefix, rustWorkspaces, cacheKeyLine),
-    CI_RUST_CACHE_SAVE: ciRustCacheSave(manifest, artifactPrefix, rustWorkspaces),
-    CI_RUST_CACHE_PRUNE_JOB: ciRustCachePruneJob(manifest, artifactPrefix),
+    CI_GATE_HOME_RESTORE: ciGateHomeRestore(manifest, artifactPrefix, rustWorkspaces),
+    CI_GATE_HOME_SAVE: ciGateHomeSave(artifactPrefix),
+    CI_GATE_HOME_PRUNE_JOB: ciGateHomePruneJob(artifactPrefix),
+    GATE_HOME_RESTORE_ONLY: gateHomeRestoreOnly(artifactPrefix),
   };
 
   // Every key below is populated ONLY when its source manifest section is

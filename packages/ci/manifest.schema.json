@@ -242,7 +242,7 @@
         "keySuffix": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
-          "description": "Appended to the Swatinem/rust-cache key as <lane>-<keySuffix>. rust-cache never re-saves on an exact key hit; change the suffix to rotate the cache."
+          "description": "Appended to the release-candidate lane's Swatinem/rust-cache key as <lane>-<keySuffix>. rust-cache never re-saves on an exact key hit; change the suffix to rotate the cache. No effect on ci and regenerate, which carry the gate's home."
         }
       }
     },
@@ -272,7 +272,7 @@
     "ciIncremental": {
       "type": "boolean",
       "default": false,
-      "description": "rust-hybrid only. When true, the ci job uses Swatinem/rust-cache with cache-workspace-crates, CARGO_INCREMENTAL=1, and caches Xcode DerivedData on macOS legs."
+      "description": "rust-hybrid only. When true, the ci job stops when no gate home cache entry is found (D15; a dispatch with seed_rust_cache admits a cold build) and caches Xcode DerivedData on macOS legs. It no longer sets CARGO_INCREMENTAL: the gate builds under GATE_HOME and hands a step only the variables gate.json declares."
     },
     "regenerate": {
       "type": "object",
