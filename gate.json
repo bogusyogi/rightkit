@@ -44,9 +44,15 @@
     {
       "id": "release-package",
       "dir": "packages/release",
-      "reads": ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "packages/release"],
+      "reads": ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "packages/release", "docs/GATE-CONTRACT.md", ".github/workflows", "scripts/ci", "ci"],
+      "setup": [
+        {"cmd": "pnpm install --frozen-lockfile --filter @rightkit/release... --ignore-scripts", "reads": ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "packages/release/package.json"], "outputs": ["node_modules", "../../node_modules"]}
+      ],
       "b": [
         {"cmd": "node --check bin/rightkit-gate.mjs"}
+      ],
+      "tests": [
+        {"cmd": "pnpm test"}
       ],
       "package": [
         {"cmd": "pnpm pack --pack-destination .gate-pack", "outputs": [".gate-pack"]}
