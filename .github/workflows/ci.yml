@@ -16,15 +16,10 @@ on:
       # The RustRight gate starts this workflow with request_id, expected_sha and expected_tree and nothing else
       # (`gh workflow run ci.yml --ref main -f ...`, rustright qualification-gate dispatch.go; orthic#36 item 138, GC-T25).
       # A dispatch with expected_tree and none of units, units_file, all_units_exception is a gate start: it verifies the
-      # commit's own diff from its parent, never every unit, and needs no compile_proof. With one of the three it is the
-      # older fixture admission, unchanged: proof and claim are still required (ci-plan.mjs --verify-admission).
+      # commit's own diff from its parent, never every unit, and takes no proof. With one of the three, the older decimal
+      # fixture admission (a signed compile proof and a claim) is retired: ci-plan.mjs --verify-admission refuses it.
       expected_tree:
         description: Tree id of expected_sha, as the gate passed it (a gate start)
-        type: string
-        required: false
-        default: ""
-      compile_proof:
-        description: Signed local compile proof for the admitted CI fixture (not sent by a gate start)
         type: string
         required: false
         default: ""
@@ -156,8 +151,6 @@ jobs:
           RK_UNITS: ${{ inputs.units }}
           RK_UNITS_FILE: ${{ inputs.units_file }}
           RK_ALL_UNITS_EXCEPTION: ${{ inputs.all_units_exception }}
-          RK_COMPILE_PROOF: ${{ inputs.compile_proof }}
-          RK_REQUEST_ID: ${{ inputs.request_id }}
           RK_EXPECTED_SHA: ${{ inputs.expected_sha }}
           RK_EXPECTED_TREE: ${{ inputs.expected_tree }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -550,8 +543,8 @@ jobs:
           chmod +x "$RUNNER_TEMP/shellcheck-bin/shellcheck"
           "$RUNNER_TEMP/shellcheck-bin/shellcheck" --version | grep -Fx "version: ${SHELLCHECK_VERSION}"
           echo "$RUNNER_TEMP/shellcheck-bin" >> "$GITHUB_PATH"
-      # Class A scans run for EVERY change (Rust, npm, workflow, scripts, docs), never only for crates: with no base they
-      # cover every tracked file. Shard and closure jobs need this job and receive its result (RK_SCANS_JOB_RESULT).
+      # Shard and closure jobs need this job and receive its result (RK_SCANS_JOB_RESULT). Class A is not run here: it ran in
+      # the gate's local run before dispatch.
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
           version: 12.29.0
@@ -563,73 +556,22 @@ jobs:
           pnpm_config_ignore_scripts: "true"
           pnpm_config_ignore_pnpmfile: "true"
         run: pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
-      # A fixture dispatch: the signed compile proof and the exact claim. A gate start: the commit and the tree only
-      # (it carries no proof). Either way the step must succeed for the Cargo.lock, rustfmt and secret-scan steps below
-      # to run on a dispatch, so a gate start runs them (item 138 (5)).
-      - name: Verify the dispatch (a fixture's compile proof and exact claim, or a gate start's commit and tree)
+      # A gate start: the commit and the tree only (it carries no signed proof or claim). Any other dispatch is refused here.
+      # The step must succeed for the Cargo.lock, rustfmt and secret-scan steps below to run on a dispatch, so a gate start
+      # runs them (item 138 (5)).
+      - name: Verify the dispatch (a gate start's commit and tree)
         id: ci_admission
         if: ${{ github.event_name == 'workflow_dispatch' }}
         env:
           RK_UNITS: ${{ inputs.units }}
           RK_UNITS_FILE: ${{ inputs.units_file }}
           RK_ALL_UNITS_EXCEPTION: ${{ inputs.all_units_exception }}
-          RK_COMPILE_PROOF: ${{ inputs.compile_proof }}
-          RK_REQUEST_ID: ${{ inputs.request_id }}
           RK_EXPECTED_SHA: ${{ inputs.expected_sha }}
           RK_EXPECTED_TREE: ${{ inputs.expected_tree }}
-          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/ci/ci-plan.mjs --verify-admission
-      # R2.2 step 3b (#2118): Class A runs in the RustRight gate. The door (rightkit-gate --to check) runs gate ci with
-      # RightKit's owner step list (right-release steps): every planned rule and the app rules, over the whole commit.
-      # The rules that read history (G28, G30) run in the plan job's preflight. Revert this commit to point CI back.
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: bogusyogi/rustright
-          ref: fbd696b0269d4a2ec849937981da767ee2ea1697
-          persist-credentials: false
-          path: .rustright-gate
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
-        with:
-          go-version: '1.24.4'
-          cache: false
-      - name: Build the RustRight gate and write RightKit's owner step list
-        shell: bash
-        run: |
-          set -euo pipefail
-          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=fbd696b0269d4a2ec849937981da767ee2ea1697" -o "$RUNNER_TEMP/gate-bin/gate" .)
-          rm -rf .rustright-gate
-          rustup toolchain install
-          echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"
-          echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/gate-home/owner"
-          node packages/release/cli/right-release.mjs steps --host linux --runner "node packages/release/cli/right-release.mjs" > "$RUNNER_TEMP/gate-home/owner/$(basename "$GITHUB_WORKSPACE").json"
-      # The gate keys every Class A pass on its command and the bytes it reads (and on what its setup left), so an earlier
-      # run's home is safe to start from: only checks whose inputs changed run again (GC-A27: no repeated work).
-      - name: Restore the gate's Class A results from an earlier run
-        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        with:
-          path: |
-            ${{ runner.temp }}/gate-home/cache
-            ${{ runner.temp }}/gate-home/artifacts
-            ${{ runner.temp }}/gate-home/builds
-          key: rk-gate-class-a-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'pnpm-lock.yaml', '*/pnpm-lock.yaml', 'packages/*/pnpm-lock.yaml') }}-${{ github.sha }}
-          restore-keys: |
-            rk-gate-class-a-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'pnpm-lock.yaml', '*/pnpm-lock.yaml', 'packages/*/pnpm-lock.yaml') }}-
-            rk-gate-class-a-${{ runner.os }}-
-      - name: Class A through the RustRight gate (rightkit-gate --to check, every change)
-        run: node packages/release/bin/rightkit-gate.mjs --to check --commit "${{ github.sha }}"
-      - name: Size of the gate's Class A home
-        if: ${{ always() }}
-        run: du -sh "$GATE_HOME"/cache "$GATE_HOME"/artifacts "$GATE_HOME"/builds 2>/dev/null || true
-      - name: Keep the gate's Class A results for the next run (a dispatch or a push to main)
-        if: ${{ success() && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
-        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        with:
-          path: |
-            ${{ runner.temp }}/gate-home/cache
-            ${{ runner.temp }}/gate-home/artifacts
-            ${{ runner.temp }}/gate-home/builds
-          key: rk-gate-class-a-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'pnpm-lock.yaml', '*/pnpm-lock.yaml', 'packages/*/pnpm-lock.yaml') }}-${{ github.sha }}
+      # No Class A in a hosted job (orthic G17): Class A runs in the gate's own local run before this workflow is dispatched,
+      # and CI is reached only after it. This job keeps the source identity checks above, Cargo.lock and rustfmt, the secret
+      # scan and the import check below.
       - name: Cargo.lock and rustfmt (selected crates)
         if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || steps.ci_admission.outcome == 'success') && needs.plan.outputs.hygiene_tokens != '' }}
         shell: bash
@@ -643,7 +585,7 @@ jobs:
           SCAN_CRATES: ${{ needs.plan.outputs.scan_crates }}
           SCAN_PACKAGES: ${{ needs.plan.outputs.scan_packages }}
         run: node scripts/ci/secret-scan.mjs --crates "$SCAN_CRATES" --dirs "$SCAN_PACKAGES"
-      # Importing an export executes candidate code: this runs only after every file-only class A step (scans, Cargo.lock/rustfmt, secret scan) passed. Hygiene gates every
+      # Importing an export executes candidate code: this runs only after the file-only steps (Cargo.lock/rustfmt, secret scan) passed. Hygiene gates every
       # native shard, so a module that runs at import stops the run before any runner starts.
       - name: Fetch every package of the lockfile into the store (the import check installs the exported tree offline from it)
         env:

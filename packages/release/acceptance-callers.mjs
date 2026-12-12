@@ -9,15 +9,6 @@ export const FAIL = "fail";
 export const APP_CALLERS = Object.freeze({
   callers: Object.freeze([
     Object.freeze({
-      id: "ci",
-      file: ".github/workflows/ci.yml",
-      kind: "exit0",
-      marker: 'run: node packages/release/bin/rightkit-gate.mjs --to check --commit "${{ github.sha }}"',
-      args: ["--to", "check", "--commit", "{sha}"],
-      why: "a workflow step (R2.2 step 3b: through the RustRight gate's door): anything but 0 fails CI and skips every native shard",
-      repo: "app",
-    }),
-    Object.freeze({
       id: "publish-app",
       file: ".github/workflows/publish-app.yml",
       kind: "exit0",
@@ -84,7 +75,7 @@ export const APP_CALLERS = Object.freeze({
     "packages/outdated/src/gate.ts": "runs the gate commands an app configures (exit 0 needed); the same plain check the exit0 callers prove",
     "packages/outdated/update.schema.json": "schema text",
     ".github/workflows/r22-qualification-proof.yml": "R2.2 qualification branch only: runs rightkit-gate --to check through the RustRight door as the step 3 parity proof; not an app check caller",
-    "scripts/ci/ci-scans-contract.mjs": "the contract that ci.yml hygiene runs Class A through rightkit-gate --to check (names the step, never runs it)",
+    "scripts/ci/ci-scans-contract.mjs": "the contract that no job of ci.yml runs Class A (G17): it names the forbidden rightkit-gate --to check step, never runs it",
     ".github/workflows/publish.yml": "reads the gate's qualification receipt and the admission receipt; publish-admission is the caller",
     ".github/workflows/qualify-direct.yml": "asks the door for a release stage the door no longer has and fails with a named reason (not a check caller; the publication route is right-release publish)",
     "scripts/ci/crate-scan-workspaces.mjs": "a comment",

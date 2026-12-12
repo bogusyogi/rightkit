@@ -1,6 +1,6 @@
 // orthic#36 item 138 (GC-T25, G16, G17): .github/workflows/ci.yml can be started by the RustRight gate, which sends
 // request_id, expected_sha and expected_tree and nothing else. A gate start verifies the commit's own diff, never every
-// unit; the fixture admission (units + compile_proof + claim) is unchanged; its jobs end inside 60 minutes.
+// unit; the fixture admission (units + compile_proof + claim) is retired (it verified signed broker receipts); its jobs end inside 60 minutes.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -191,10 +191,15 @@ test("ci-plan: a gate start on another tree, commit or repository stops before a
       assert.equal(refused.stdout, "", `${why}: nothing is planned`);
     }
   }
-  // The fixture path still asks for its proof: a selector with no compile proof is not admitted as a gate start.
-  const fixture = plan({ ...good, RK_UNITS: "rust:rightkit-decimal" }, "--verify-admission");
-  assert.equal(fixture.status, 1);
-  assert.doesNotMatch(fixture.stderr, /gate start/);
+  // The fixture route is retired (it verified signed broker receipts): a selector is refused by name, with or without a compile proof, and never planned.
+  for (const env of [{ ...good, RK_UNITS: "rust:rightkit-decimal" }, { ...good, RK_UNITS: "rust:rightkit-decimal", RK_COMPILE_PROOF: "{}" }]) {
+    for (const args of [["--verify-admission"], []]) {
+      const fixture = plan(env, ...args);
+      assert.equal(fixture.status, 1, args.join(" "));
+      assert.match(fixture.stderr, /the signed compile-proof fixture route is retired/, args.join(" "));
+      assert.equal(fixture.stdout, "", "nothing is planned");
+    }
+  }
 });
 
 // --- the workflow itself -------------------------------------------------------------------------------------------
@@ -207,7 +212,8 @@ test("ci.yml is startable by the gate: the trigger and the three inputs, in the 
   const inputs = CI.on.workflow_dispatch.inputs;
   const required = Object.entries(inputs).filter(([, spec]) => String(spec.required) === "true").map(([name]) => name).sort();
   assert.deepEqual(required.filter((name) => !["expected_sha", "expected_tree", "request_id"].includes(name)), []);
-  assert.deepEqual(required, ["expected_sha", "request_id"], "expected_tree stays optional: the fixture dispatcher does not send it");
+  assert.deepEqual(required, ["expected_sha", "request_id"], "expected_tree stays optional in the form, though the gate always sends it");
+  assert.equal(inputs.compile_proof, undefined, "no signed compile proof input: the fixture route is retired");
   assert.equal(inputs.expected_tree.type, "string");
   assert.equal(CI["run-name"], "rightkit-shared-ci ${{ inputs.request_id || github.event_name }}", "the door finds the run by the request id in its name");
 });
@@ -243,7 +249,7 @@ test("ci.yml: the guard checks expected_tree, and plan stops on another commit o
   assert.equal(CI.jobs.plan.outputs.gate_start, "${{ steps.plan.outputs.gate_start }}");
 });
 
-test("ci.yml: a gate start still runs Class A, Cargo.lock and rustfmt, and the secret scan (item 138 (5))", () => {
+test("ci.yml: a gate start runs Cargo.lock and rustfmt and the secret scan, and no hosted job runs Class A (item 138 (5); G17)", () => {
   const steps = CI.jobs.hygiene.steps;
   const admission = steps.find((step) => step.id === "ci_admission");
   assert.equal(admission.if, "${{ github.event_name == 'workflow_dispatch' }}");
@@ -257,8 +263,13 @@ test("ci.yml: a gate start still runs Class A, Cargo.lock and rustfmt, and the s
     assert.ok(!/gate_start|expected_tree/.test(step.if), `${step.name}: no way around it for a gate start`);
     assert.ok(steps.indexOf(step) > steps.indexOf(admission));
   }
-  const classA = steps.find((step) => /rightkit-gate\.mjs --to check/.test(step.run ?? ""));
-  assert.equal(classA.if, undefined, "Class A runs for every event");
+  // Class A runs in the gate's own local run before dispatch, never in a hosted job, on any trigger (push included).
+  for (const [name, job] of Object.entries(CI.jobs)) {
+    for (const step of job.steps ?? []) {
+      assert.ok(!/rightkit-gate/.test(step.run ?? ""), `${name}: ${step.name ?? step.run} must not run the gate's check door`);
+      assert.ok(!/rk-gate-class-a-|gate-home\/|\.rustright-gate/.test(`${step.run ?? ""}${JSON.stringify(step.with ?? {})}`), `${name}: ${step.name ?? step.run} must not stage the gate or its Class A cache`);
+    }
+  }
   for (const job of ["shards-windows", "shards-macos", "closure-windows", "closure-macos"]) assert.ok(CI.jobs[job].needs.includes("hygiene"), `${job} waits for hygiene`);
 });
 

@@ -36,11 +36,6 @@ export function verifyQualificationReceipts(text, { sha, git }) {
   return verifyReceiptStages(q, { sha, git, stages: ATTESTED_STAGES });
 }
 
-export function verifyCiCompileReceipts(q, { sha, git, stageNonce }) {
-  requireThat(typeof stageNonce === "string" && SHA256_HEX.test(stageNonce), "the CI compile nonce is invalid");
-  return verifyReceiptStages(q, { sha, git, stages: ["compile"] });
-}
-
 function verifyReceiptStages(q, { sha, git, stages }) {
   const tree = String(git("rev-parse", `${sha}^{tree}`)).trim();
   requireThat(/^[0-9a-f]{40}$/.test(tree), `cannot read the tree of ${sha.slice(0, 12)}`);

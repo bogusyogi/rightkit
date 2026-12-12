@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ProvenanceError, canonicalJson, signedBytes, verifyProvenanceSignature } from "./receipt-signature.mjs";
-import { verifyCiCompileReceipts, verifyQualificationReceipts } from "./qualification-verify.mjs";
+import { verifyQualificationReceipts } from "./qualification-verify.mjs";
 import { expectedStageCommands } from "./stage-commands.mjs";
 import { readSeamStageReceipts } from "./unit-gate.mjs";
 
@@ -192,14 +192,16 @@ test("a receipt with no signed gate object (the deleted carrier-era shape) is re
   refused(qualificationOf((stage, row, i) => (i === 0 && stage === "compile" ? noGate(row) : seamReceipt(row))), /carries no signed gate object/);
 });
 
-test("verifyCiCompileReceipts accepts a seam compile stage and refuses a receipt of another commit", () => {
-  const stageNonce = "e".repeat(64);
+test("the CI compile-proof route is retired (orthic#36): no compile-only verifier or proof module is left, a compile-only qualification admits nothing, and another commit's receipt is refused", async () => {
+  const verifier = await import("./qualification-verify.mjs");
+  assert.equal(verifier.verifyCiCompileReceipts, undefined, "no compile-only verifier for a CI proof");
+  assert.equal(fs.existsSync(new URL("./ci-compile-admission.mjs", import.meta.url)), false, "no CI compile proof module");
+  assert.equal(typeof verifier.verifyQualificationReceipts, "function", "the publication verifier stays");
   const compileOnly = qualificationOf((stage, row) => seamReceipt(row), ["compile"]);
-  const verified = verifyCiCompileReceipts(compileOnly, { sha, git, stageNonce });
-  assert.equal(verified.compile.length, count("compile"));
-  const wrong = qualificationOf((stage, row, i) => seamReceipt(row, i === 0 ? { gate: { commit: otherSha } } : {}), ["compile"]);
-  assert.throws(() => verifyCiCompileReceipts(wrong, { sha, git, stageNonce }), /was built from commit/);
-  assert.throws(() => verifyCiCompileReceipts(compileOnly, { sha, git, stageNonce: "nope" }), /CI compile nonce is invalid/);
+  assert.throws(() => verifyQualificationReceipts(JSON.stringify(compileOnly), { sha, git }), /package stage carries no signed broker receipts/);
+  const wrong = qualificationOf((stage, row, i) => seamReceipt(row, i === 0 && stage === "compile" ? { gate: { commit: otherSha } } : {}));
+  assert.throws(() => verifyQualificationReceipts(JSON.stringify(wrong), { sha, git }), /was built from commit/);
+  assert.throws(() => verifyQualificationReceipts(JSON.stringify({ ...wrong, tree: "0".repeat(40) }), { sha, git }), /dispatched commit's tree/);
 });
 
 test("the signature half checks the job, the host, the broker and the algorithm", () => {
@@ -241,8 +243,6 @@ test("readSeamStageReceipts reads the receipt each verified seam ledger row name
     const got = readSeamStageReceipts(ledger);
     assert.deepEqual(got.map((r) => r.id), files.map((f) => f.receipt.id));
     assert.deepEqual(Object.keys(got[0]).sort(), ["id", "provenance"]);
-    const q = { stages: { compile: { receipts: got } } };
-    verifyCiCompileReceipts({ unit, tree, stages: q.stages }, { sha, git, stageNonce: "e".repeat(64) });
     assert.deepEqual(readSeamStageReceipts(ledger, new Set(["call-0"])).map((r) => r.id), files.slice(1).map((f) => f.receipt.id));
     fs.writeFileSync(files[0].file, "{}\n");
     assert.throws(() => readSeamStageReceipts(ledger), /sha256 differs/);

@@ -3,10 +3,10 @@
 The pipeline this document implements (check → build → qualify → release) and its invariants are in
 [`PIPELINE-ARCHITECTURE.md`](PIPELINE-ARCHITECTURE.md); this file is the mechanics.
 
-**Merge order** ([GC-T25](GATE-CONTRACT.md), orthic#36): `gate.json` dispatches `ci.yml` with `--ref main` and the guard refuses unless `expected_sha` is the commit it runs on, so a gate-started CI run can only prove main's tip; none can run on a pull-request head. The order is therefore: review, merge, then a gate-started `--to ci` on main's new tip proves it, and nothing publishes until that run is green. `scripts/ci/merge-batch.mjs` follows it. Before the squash merge it requires the reviewer's approval at the exact head, the head's local Class A, a head that contains main's tip, a green `ci` push run on main's tip, no run in progress on main and no hold; it asks for no CI run on the head. After the merge it checks the tree equals the head's tree and runs Class A on the new tip; with `--wait-main` it waits for the gate-dispatched `ci.yml` run (event `workflow_dispatch`) whose `head_sha` is the new tip and refuses unless its jobs and hygiene Class A are green. A push run on that tip compiles nothing and never qualifies.
+**Merge order** ([GC-T25](GATE-CONTRACT.md), orthic#36): `gate.json` dispatches `ci.yml` with `--ref main` and the guard refuses unless `expected_sha` is the commit it runs on, so a gate-started CI run can only prove main's tip; none can run on a pull-request head. The order is therefore: review, merge, then a gate-started `--to ci` on main's new tip proves it, and nothing publishes until that run is green. `scripts/ci/merge-batch.mjs` follows it. Before the squash merge it requires the reviewer's approval at the exact head, the head's local Class A, a head that contains main's tip, a green `ci` push run on main's tip, no run in progress on main and no hold; it asks for no CI run on the head. After the merge it checks the tree equals the head's tree and runs Class A on the new tip; with `--wait-main` it waits for the gate-dispatched `ci.yml` run (event `workflow_dispatch`) whose `head_sha` is the new tip and refuses unless its jobs are green (the hygiene log's hosted Class A line this check reads is gone: see the merge-batch note in the changelog). A push run on that tip compiles nothing and never qualifies.
 
 A pull request never starts CI ([GC-T25](GATE-CONTRACT.md), G17): the gate dispatches `ci.yml` for a commit
-after Class A and the local build passed for it, and that dispatch runs the full plan. `ci.yml` has exactly two triggers, `workflow_dispatch` and a push to `main`: a push to `main` runs only the cheap rows (the guard, the plan, hygiene with its Class A, ownership and the summary; no compile leg) that mark `main` green, until exact commit admission replaces `main-green`. A pull request starts nothing. Native Windows & macOS qualification
+after Class A and the local build passed for it, and that dispatch runs the full plan. `ci.yml` has exactly two triggers, `workflow_dispatch` and a push to `main`: a push to `main` runs only the cheap rows (the guard, the plan, hygiene without Class A, ownership and the summary; no compile leg) that mark `main` green, until exact commit admission replaces `main-green`. A pull request starts nothing. Native Windows & macOS qualification
 starts through `workflow_dispatch` requests. `publish.yml` qualifies sealed archives;
 `publish-direct.yml` uploads every green qualification run's sealed bytes as soon as it completes;
 `publish-reviewed.yml` promotes committed, reviewed candidates (locally qualified bytes).
@@ -29,7 +29,6 @@ The public-repository guard rejects private forks.
 | `scripts/ci/select.mjs` | Pure selection logic, covered by `scripts/ci/select.test.mjs` |
 | `scripts/ci/ci-plan.mjs`, `scripts/ci/shards.mjs` | The `plan` job: per-OS selection cut into jobs; pure logic covered by `scripts/ci/shards.test.mjs` |
 | `scripts/ci/ci-summary.mjs`, `scripts/ci/secret-scan.mjs` | The final `summary` verdict and the secret crate scan of the `hygiene` job |
-| `.github/workflows/class-a-cache-prune.yml` | After a green main run of `ci.yml`, deletes the `rk-gate-class-a-Linux-` entries older than that run's own save (which must exist); no checkout, no repository code (proposal 25, bogusyogi/orthic#36) |
 | `ci/shards.json` | Shard sizes & units that always get a job of their own |
 | `ci/gate.config.json` | Per-crate feature sets, extra paths, serial runs, host limits |
 | `ci/known-red.json` | Units that are red today, per host, each with a reason |
@@ -60,8 +59,8 @@ What is implemented today:
   the file and the change. `node scripts/preflight.mjs --list` lists the rules; `--commit <rev>` checks another commit, `--repo <dir>` another repository and `--worktree` the tree on disk for a developer's own run (it never admits a build).
 - Commit and push run no gate and no local hook check (`docs/GATE-CONTRACT.md`; Adrian, 2026-10-28: the gate is
   for building). RightKit commits no git hook, there is no `scripts/local-gate.mjs` and no `rightkit-gate --pre-push`
-  (an unknown option, exit 2); CI's `plan` job runs preflight first and `hygiene` runs the class A scans on every
-  push. Native compile, clippy, rustdoc & package tests remain mandatory in publication qualification. The full gate
+  (an unknown option, exit 2); CI's `plan` job runs preflight first and Class A runs in the gate's own local run before
+  dispatch (G17) and in no hosted job. Native compile, clippy, rustdoc & package tests remain mandatory in publication qualification. The full gate
   `rightkit-gate [--base <ref>]` keeps full class A & B coverage; the local-build record
   (`.rightkit-local-build.json`) grants local build & test, and RightKit publishes locally too (`right-release publish-local`, see Publishing below). On the Mac and the Dell cargo runs only through the broker: `rustright cargo`, or
   the managed `cargo` shim (`cargo-guard.mjs`); plain cargo is refused. A deferred scan fails the gate. Each crate is its own
@@ -83,13 +82,13 @@ What is implemented today:
   (`scripts/ci/run-deterministic-scans.mjs`, `publicationContent`). The receipt binds registry & requested units.
   It uploads the scan receipt (classes `["A"]`), which `publish-reviewed.yml` verifies against the original run (commit,
   each crate's `crates/<x>/Cargo.lock` digest, tool versions, every scan passed) before any upload.
-- `ci.yml` runs the class A scans in the `hygiene` job (`gate.mjs --steps scans`) with the same pinned
-  tools, before any compile or test step, for every change: Rust, npm, workflow, scripts and docs. The
-  plan job passes `scan_base`, the oldest changed-path base of the runners; without a base (a full
-  run) every tracked file is scanned. Shard and closure jobs `needs: hygiene`, so they start only after
-  it succeeds, and receive its result as `RK_SCANS_JOB_RESULT`. A gate job that neither ran the scans
-  step nor received that success runs no class B work and fails.
-  `scripts/ci/ci-scans-contract.mjs` asserts these rules on the parsed `ci.yml` and proves them by mutation.
+- `ci.yml` runs no Class A (orthic G17): Class A runs in the gate's own local run before the workflow is dispatched and
+  CI is reached only after it, so no hosted job, a push to `main` included, runs the gate's check door, builds the
+  RustRight gate or keeps a gate home's cache. The `hygiene` job keeps the source identity checks, Cargo.lock and
+  rustfmt, the secret scan and the import check. Shard and closure jobs `needs: hygiene`, so they start only after
+  it succeeds, and receive its result as `RK_SCANS_JOB_RESULT`; a gate job that did not receive that success runs no
+  class B work and fails.
+  `scripts/ci/ci-scans-contract.mjs` asserts these rules, and that no job runs Class A, on the parsed `ci.yml` and proves them by mutation.
 - Native CI & publication qualification run `cargo doc --no-deps` through `scripts/ci/gate.mjs`
   for configured feature sets, with rustdoc warnings treated as errors. Class B in shard jobs does not
   run through the shared runner (clippy and check command lines are shared, execution is not).
@@ -184,7 +183,7 @@ dispatch with `expected_tree` and none of `units`, `units_file`, `all_units_exce
   tree is `expected_tree` (`ci-plan.mjs` checks the same again, and once more in hygiene's admission step);
 - it verifies the units changed between the commit and its parent (what a push with no baseline selects), never every
   unit; it proves no baseline, so the `mark-green` jobs stay skipped;
-- hygiene runs Class A, then Cargo.lock, rustfmt and the secret scan, before any native job; it needs no compile proof
+- hygiene runs Cargo.lock, rustfmt and the secret scan, before any native job (Class A ran in the gate's local run before the dispatch); it needs no compile proof
   and no claim, and trusts nothing it was sent beyond the commit and the tree;
 - its jobs' limits add up to 60 minutes along its critical path (G16): the guard 1, `plan` 4, hygiene 30, shards and
   closure 20, `summary` 5 (`scripts/ci/ci-gate-start.test.mjs` holds the sum, and that every job has a limit of its
@@ -201,7 +200,7 @@ dispatch with `expected_tree` and none of `units`, `units_file`, `all_units_exce
 
 With one of the three selectors a dispatch is the older fixture admission, unchanged. With neither a selector nor a tree
 it is refused. The workflow cannot tell a gate start from a hand-run `gh workflow run` with the same three inputs: they
-are plain strings, and the run that skipped the local compile gets no trust for it. It runs the same Class A and the same
+are plain strings, and the run that skipped the local compile gets no trust for it. It runs the same hygiene steps (no Class A: that is the gate's local run) and the same
 native jobs on the commit GitHub holds, publishes nothing, and is bounded by the same limits; `rightkit-gate --to ci`
 answers only for the run whose name carries the id the gate itself issued. `main-green.mjs` reads the latest `ci` run on
 main's tip whichever way it was started, as it did before: such a run passes every job a push run passes and the native
@@ -238,11 +237,10 @@ seeding run's cache when the run fails (`cache-on-failure` follows `seed_rust_ca
 so a failed seed can still leave a partial `target` on an exact key; whether that changes is those workflows' own item.
 `scripts/ci/rk-setup-cache.test.mjs` holds the list to these three steps.
 
-The scoped nonpublishing CI admission is being implemented for `rust:rightkit-decimal`; it remains disabled until the
-dispatcher verifier closure & full workflow tree are reviewed and enrolled. The intended route requires gate-enforced local
-Class A before a signed compile proof, then hosted proof & exact dispatch-claim verification and a fresh hosted Class A pass
-before native jobs. The broker does not independently attest the local Class A verdict or its ordering; broker-side
-enforcement remains outstanding. This CI run validates source and does not qualify a sealed publication artifact.
+The scoped decimal fixture admission for `rust:rightkit-decimal` (a signed compile proof and an exact dispatch claim) is
+retired: `ci-plan.mjs --verify-admission` refuses every dispatch except a gate start, and `ci.yml` has no `compile_proof`
+input. Class A runs in the gate's own local run before the dispatch (G17); the hosted job verifies only the commit and the
+tree. This CI run validates source and does not qualify a sealed publication artifact.
 
 Concurrency: Windows matrices cap shard jobs at 12 & closure jobs at 4; macOS caps them at 5 & 2.
 GitHub admits jobs under account-wide runner limits; these caps do not reserve capacity for other workflows.
