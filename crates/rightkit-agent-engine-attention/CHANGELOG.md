@@ -1,10 +1,16 @@
 # Changelog
 
+## 0.2.6
+
+Written, not compiled, not installed, no journey run. Additive; no existing signature or wire shape changes.
+
+- 0.2.5 on crates.io was published without `ATTENTION_ROUTES`, which landed after that publish, so a host that needs it (`rightkit-agent-server`) cannot resolve it from 0.2.5. This release carries it and nothing else new.
+- `ATTENTION_ROUTES`: every method and path `attention_routes` mounts, for a host that merges the router to check its contract against (rightkit#2201, orthic#36 proposal 111). Available without the `server` feature. A unit test reads the `.route(...)` calls in `src/server.rs` and fails when they and the list differ. Additive.
+
 ## 0.2.5
 
 Compiled and clippy-clean on Linux (stable, ignoring the 1.98 floor); not installed, no journey run. Additive; no existing signature or wire shape changes.
 
-- `ATTENTION_ROUTES`: every method and path `attention_routes` mounts, for a host that merges the router to check its contract against (rightkit#2201, orthic#36 proposal 111). Available without the `server` feature. A unit test reads the `.route(...)` calls in `src/server.rs` and fails when they and the list differ. Additive.
 - R11 A17 and A22. `raise_with` and `RaiseOptions` add three things to raising an item: a `Deferral` (raised already snoozed to a stated time, with the reason), an `AttentionReceipt` (the condition that matched, the evidence read, what is missing, when Prana looks again and why it deferred), and a `merge_key` (related events inside `MERGE_WINDOW_SECS`, 15 minutes, join one open item with all their evidence and facts). `raise` is unchanged and calls `raise_with` with no options.
 - `InboxItem` gains optional `receipt` and `merge_key`, skipped when absent, so stored items read unchanged.
 - `view` sorts an item into one of the three computed views, `InboxView::{Decide, Review, Watch}`: a human request or urgent item needs a decision, an item with proposed actions is prepared for review, anything else is watched. No store sits behind the views.
