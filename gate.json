@@ -11,10 +11,10 @@
       "reads": ["package.json", "packages/release/gate/go-door.mjs", "packages/build-control-policy/src/host-gate.mjs"]
     },
     {
-      "id": "gate-admission-closed",
-      "cmd": "node --test packages/release/gate-admission-closed.test.mjs",
+      "id": "gate-admission-stored",
+      "cmd": "node --test packages/release/gate-admission-stored.test.mjs",
       "dir": ".",
-      "reads": ["packages/release"]
+      "reads": ["packages/release", "scripts/ci"]
     }
   ],
   "workspaces": [

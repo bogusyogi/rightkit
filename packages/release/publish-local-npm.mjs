@@ -128,7 +128,7 @@ export function publishLocalNpm(argv, { run = (cmd, args, opts) => spawnSync(cmd
     const sha1 = crypto.createHash("sha1").update(bytes).digest("hex");
     log(`publish-local: ${o.archive ? "given" : "packed"} ${path.basename(tgzFile)} sha1 ${sha1}`);
 
-    try { gateReleaseGuard({ name: o.pkg, archiveFile: tgzFile, commit }); } catch (error) { fail(error.message); }
+    try { gateReleaseGuard({ name: o.pkg, archiveFile: tgzFile, commit, repo: o.repo, version }); } catch (error) { fail(error.message); }
     const publishArgs = ["publish", tgzFile, "--access", "public", "--provenance=false", "--registry", REGISTRY];
     let pub;
     if (userNpmrc) {

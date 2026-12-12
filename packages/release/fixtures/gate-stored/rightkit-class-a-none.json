@@ -1,0 +1,11 @@
+{
+ "class_a": "none",
+ "commit": "1c34dbc58c5fa96451fdeb9b8dcc473a0a0ac30c",
+ "to": "package",
+ "workspaces": {
+  "root": {
+   "not_stored": [],
+   "stored": []
+  }
+ }
+}

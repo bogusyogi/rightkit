@@ -189,8 +189,8 @@ test("a twelve-line fixture result is refused by name, and a refused real-app ve
     const old = admitFromFiles({ receiptFile, archiveFile, commit: COMMIT, pipelineFile, treeOf: () => TREE });
     refused(old, /twelve-line fixture acceptance, removed on 30 Nov 2026.*real-app acceptance verdict/);
     let publishes = 0;
-    const enter = () => { gateReleaseGuard({ name: GATE_PACKAGE, archiveFile, commit: COMMIT, env: { RK_GATE_CONTRACT_RECEIPT: receiptFile }, pipelineFile, admit: (a) => admitFromFiles({ ...a, treeOf: () => TREE }) }); publishes += 1; };
-    assert.throws(enter, /is not published: its contract-test receipt does not admit this archive/); assert.equal(publishes, 0, "no publish after the twelve-line result");
+    const enter = () => { gateReleaseGuard({ name: GATE_PACKAGE, archiveFile, commit: COMMIT, admit: (a) => admitFromFiles({ receiptFile, archiveFile: a.archiveFile, commit: a.commit, pipelineFile, treeOf: () => TREE }) }); publishes += 1; };
+    assert.throws(enter, /is not published without the gate's own stored output .* does not admit it \(\d+ problem\(s\)\)/); assert.equal(publishes, 0, "no publish after the twelve-line result");
     const lines = Object.fromEntries(APP_LINES.map((l) => [l.id, { line: l.line, words: l.words, status: l.id === "AA06" ? "fail" : "pass", detail: "x" }]));
     fs.writeFileSync(receiptFile, JSON.stringify({ schema: APP_ACCEPTANCE_VERDICT_SCHEMA, host: "dell", commit: COMMIT, tree: TREE, gate: { path: "x", sealedSha256: SEALED }, judgeFiles: appJudgeFileHashes(), pass: false, jobClaims: "job-claims", gateSeal: "gate-seal", apps: [], lines, jobs: [] }));
     assert.throws(enter, /AA06 is "fail"/); assert.equal(publishes, 0, "no publish after a failed line");
