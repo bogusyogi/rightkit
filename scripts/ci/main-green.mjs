@@ -9,6 +9,8 @@
 // and the latest `ci` run on main started by the gate (`workflow_dispatch`; ci.yml refuses a dispatch whose expected_sha is
 // not the commit it runs on) or, until the push trigger is removed, by a push. It refuses (exit 1, its own message, nothing
 // published) unless that run is on the tip, completed and green. No run, a run on another commit, or an API error refuses.
+// publish-npm-owner publishes one chosen commit, not the tip, so it also passes --commit <sha> (or env COMMIT): then the same
+// kind of run must be green on that exact commit too (commitGreenProblem), and both rules must hold. The tip rule is unchanged.
 // It records nothing and commits nothing, so it never holds or reddens main (G17). A push or pull request never has to start
 // CI for RightKit to publish: the owner, 11 December 2026, "no push to ci", and RightKit stays "publishable from ci as and when".
 // Taking a refused route up again: a dispatched route is dispatched again once main is green; the relay re-derives
@@ -31,6 +33,18 @@ export function mainGreenProblem({ mainSha, runs }) {
   return null;
 }
 
+// The exact-commit rule (publish-npm-owner): the newest qualifying ci run on main for this very commit, whatever main's tip is.
+export function commitGreenProblem({ commit, runs }) {
+  if (!/^[0-9a-f]{40}$/.test(String(commit ?? ""))) return `the selected commit ${JSON.stringify(commit ?? null)} is not a full 40-character SHA`;
+  const ci = (runs ?? []).filter((r) => QUALIFYING_EVENTS.has(r.event) && r.head_branch === "main" && r.head_sha === commit)
+    .sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)));
+  const latest = ci[0];
+  if (!latest) return `commit ${commit} has no gate-dispatched ci run on main`;
+  if (latest.status !== "completed") return `ci run ${latest.id} (${latest.event}) on commit ${commit} is ${latest.status}`;
+  if (latest.conclusion !== "success") return `ci run ${latest.id} (${latest.event}) on commit ${commit} is ${latest.conclusion}`;
+  return null;
+}
+
 async function get(path, token) {
   const r = await fetch(`https://api.github.com/${path}`, {
     headers: { accept: "application/vnd.github+json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
@@ -49,7 +63,34 @@ export async function checkMainGreen({ repo = process.env.GITHUB_REPOSITORY, tok
   }
 }
 
+export async function checkCommitGreen({ commit, repo = process.env.GITHUB_REPOSITORY, token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN } = {}) {
+  if (!/^[0-9a-f]{40}$/.test(String(commit ?? ""))) return commitGreenProblem({ commit, runs: [] });
+  try {
+    const runs = (await get(`repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${commit}&per_page=100`, token)).workflow_runs;
+    return commitGreenProblem({ commit, runs });
+  } catch (e) {
+    return `commit ${commit}'s ci runs could not be read (${e.message})`;
+  }
+}
+
+// `--commit <sha>` or `--commit=<sha>`, else env COMMIT; null when neither is given (the tip rule alone).
+export function selectedCommit(argv = process.argv, env = process.env) {
+  const i = argv.findIndex((a) => a === "--commit" || a.startsWith("--commit="));
+  if (i >= 0) return argv[i] === "--commit" ? String(argv[i + 1] ?? "") : argv[i].slice("--commit=".length);
+  return env.COMMIT ? env.COMMIT : null;
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  const commit = selectedCommit();
+  if (commit !== null) {
+    const bad = (await checkCommitGreen({ commit })) ?? (await checkMainGreen());
+    if (bad) {
+      console.log(`::error::RK_MAIN_NOT_GREEN: ${bad}. Nothing was published. The selected commit's ci run and main's tip's must both be green; dispatch ci for the commit (or wait for main) and run this again.`);
+      process.exit(1);
+    }
+    console.log(`main-green: ci is green on commit ${commit} and on main's tip`);
+    process.exit(0);
+  }
   const problem = await checkMainGreen();
   if (problem) {
     const level = process.argv.includes("--notice") ? "notice" : "error";
