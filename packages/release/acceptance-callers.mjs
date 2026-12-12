@@ -77,6 +77,7 @@ export const APP_CALLERS = Object.freeze({
     "ci/consumers/npm/release/consumer.mjs": "asserts the package's bin names",
     "desktop-app-template/deny.toml": "a comment",
     "e2e-app/deny.toml": "a comment",
+    "infrastructure/rightkit-cli/cmd/rightkit/main.go": "Go CLI door (M0) translates drop-in rightkit-gate arguments onto the RustRight gate; does not call legacy rightkit-gate",
     "packages/build-control-policy/src/host-gate.mjs": "locates the gate entry for the host hook; calls nothing",
     "packages/build-control-policy/src/index.mjs": "recognises a gate command line in the host hook; calls nothing",
     "packages/ci/sync.mjs": "the version floor of the rendered check job (consumer-check-job)",

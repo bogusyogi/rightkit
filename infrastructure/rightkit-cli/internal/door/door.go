@@ -23,6 +23,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -61,12 +63,15 @@ type CI struct {
 	Reason    string `json:"reason,omitempty"`
 }
 
-// Output is where the gate stored what a step declared as its outputs, with the gate's own record of their sums.
+// Output is where the gate stored what a step declared as its outputs, with the authoritative SHA-256 digests
+// the gate returned for each file (rustright fbd696b0 E2).
 type Output struct {
-	Workspace string `json:"workspace"`
-	Step      string `json:"step"`
-	Key       string `json:"key"`
-	Dir       string `json:"dir"`
+	Workspace string            `json:"workspace"`
+	Step      string            `json:"step"`
+	Class     string            `json:"class,omitempty"`
+	Key       string            `json:"key"`
+	Dir       string            `json:"dir"`
+	Sha256    map[string]string `json:"sha256,omitempty"`
 }
 
 type Result struct {
@@ -104,6 +109,23 @@ func stringsOf(v any) []string {
 		if s, ok := item.(string); ok {
 			out = append(out, s)
 		}
+	}
+	return out
+}
+
+func stringMap(v any) map[string]string {
+	m, ok := v.(map[string]any)
+	if !ok || len(m) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(m))
+	for k, val := range m {
+		if s, ok := val.(string); ok && s != "" {
+			out[k] = s
+		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -158,7 +180,17 @@ func (r *Result) take(job M) {
 	for _, step := range objs(job["steps"]) {
 		status := str(step, "status")
 		if dir := str(step, "artifacts"); dir != "" && (status == "pass" || status == "cached") {
-			r.Outputs = append(r.Outputs, Output{Workspace: str(job, "workspace"), Step: str(step, "name"), Key: str(step, "key"), Dir: dir})
+			key := str(step, "key")
+			if key == "" {
+				key = filepath.Base(dir)
+			}
+			r.Outputs = append(r.Outputs, Output{
+				Workspace: str(job, "workspace"),
+				Step:      str(step, "name"),
+				Key:       key,
+				Dir:       dir,
+				Sha256:    stringMap(step["sha256"]),
+			})
 		}
 		if cache, ok := step["cache"].(map[string]any); ok {
 			for _, u := range objs(cache["unexpected"]) {
@@ -334,8 +366,30 @@ func finish(o Options, res Result, reply M, code int) (Result, int) {
 			res.take(job)
 		}
 	}
-	for _, out := range objs(reply["outputs"]) { // the gate's own account of where outputs are, when it gives one
-		res.Outputs = append(res.Outputs, Output{Workspace: str(out, "workspace"), Step: str(out, "step"), Key: str(out, "key"), Dir: str(out, "artifacts")})
+	// RR-1 (rustright fbd696b0 E2): cached workspaces carry
+	// "stored": { "<workspace>": [{"step": "...", "class": "...", "folder": "...", "sha256": {"<rel>": "<hex>"}}] }.
+	if storedMap, ok := reply["stored"].(map[string]any); ok {
+		wsIDs := make([]string, 0, len(storedMap))
+		for ws := range storedMap {
+			wsIDs = append(wsIDs, ws)
+		}
+		sort.Strings(wsIDs)
+		for _, ws := range wsIDs {
+			for _, item := range objs(storedMap[ws]) {
+				folder := str(item, "folder")
+				if folder == "" {
+					continue
+				}
+				res.Outputs = append(res.Outputs, Output{
+					Workspace: ws,
+					Step:      str(item, "step"),
+					Class:     str(item, "class"),
+					Key:       filepath.Base(folder),
+					Dir:       folder,
+					Sha256:    stringMap(item["sha256"]),
+				})
+			}
+		}
 	}
 	exit := ExitOK
 	switch status := either(str(reply, "final") != "", str(reply, "final"), str(reply, "status")); status {

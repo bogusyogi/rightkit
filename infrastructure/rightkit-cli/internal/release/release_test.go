@@ -37,8 +37,8 @@ func tool() string {
 }
 
 // stored makes what the gate would have stored for a package step: the collected dist folder under
-// artifacts/<key>, and the gate's own record of its sums beside it. It is made by running the real collect step.
-func stored(t *testing.T, root string) (dir string) {
+// artifacts/<key>, and the exact sha256 map rustright fbd696b0 returns in its reply.
+func stored(t *testing.T, root string) (dir string, digests map[string]string) {
 	t.Helper()
 	target := t.TempDir()
 	testutil.Write(t, target, map[string]string{"release/" + tool(): "the program's bytes\n"})
@@ -52,7 +52,7 @@ func stored(t *testing.T, root string) (dir string) {
 		t.Fatalf("collect: %v", err)
 	}
 	dir = filepath.Join(t.TempDir(), "artifacts", "KEY1")
-	sums := map[string]string{}
+	digests = map[string]string{}
 	entries, _ := os.ReadDir(filepath.Join(target, generate.DistFolder))
 	for _, e := range entries {
 		src := filepath.Join(target, generate.DistFolder, e.Name())
@@ -60,17 +60,15 @@ func stored(t *testing.T, root string) (dir string) {
 			t.Fatal(err)
 		}
 		sum, _, _ := Sha256File(src)
-		sums[generate.DistFolder+"/"+e.Name()] = sum + ":-rw-r--r--"
+		digests[generate.DistFolder+"/"+e.Name()] = sum
 	}
-	raw, _ := json.Marshal(sums)
-	_ = os.WriteFile(dir+".sums.json", raw, 0o644)
-	return dir
+	return dir, digests
 }
 
-func gateAnswers(dir string) testutil.Answer {
+func gateAnswers(dir string, digests map[string]string) testutil.Answer {
 	return testutil.Answer{Args: []string{"ci"}, Always: true, Stdout: testutil.JSON(M{"status": "queued", "final": "pass",
 		"results": []any{M{"job": "J1", "status": "pass", "workspace": "main", "gate_commit": "abc",
-			"steps": []any{M{"name": "package:1", "status": "pass", "key": "KEY1", "artifacts": dir}}}}})}
+			"steps": []any{M{"name": "package:1", "status": "pass", "key": "KEY1", "artifacts": dir, "sha256": digests}}}}})}
 }
 
 func setup(t *testing.T, visibility, publish string) (root, sha, dest string) {
@@ -101,7 +99,7 @@ func TestTheVersionComesFromTheFileTheApplicationNames(t *testing.T) {
 
 func TestCollectMakesTheDeclaredOutputAndFailsOnAMissingFile(t *testing.T) {
 	root, _, _ := setup(t, "private", dirPublish)
-	dir := stored(t, root)
+	dir, _ := stored(t, root)
 	var man Manifest
 	raw, _ := os.ReadFile(filepath.Join(dir, generate.DistFolder, ManifestFile))
 	if err := json.Unmarshal(raw, &man); err != nil || man.App != "tool" || man.Version != "1.2.3" || man.System != System() || len(man.Files) != 1 || man.Files[0].Name != tool() {
@@ -113,7 +111,7 @@ func TestCollectMakesTheDeclaredOutputAndFailsOnAMissingFile(t *testing.T) {
 			t.Errorf("the manifest names something volatile (%s):\n%s", volatile, raw)
 		}
 	}
-	again := stored(t, root)
+	again, _ := stored(t, root)
 	if second, _ := os.ReadFile(filepath.Join(again, generate.DistFolder, ManifestFile)); !bytes.Equal(raw, second) {
 		t.Error("packaging the same files twice gave two manifests")
 	}
@@ -175,8 +173,8 @@ func run(t *testing.T, root string, publish bool, answers ...testutil.Answer) (R
 // read back, record. Then the same again changes nothing, and another commit cannot take the version.
 func TestAReleasePublishesExactlyWhatTheGateStored(t *testing.T) {
 	root, sha, dest := setup(t, "private", dirPublish)
-	dir := stored(t, root)
-	rep, code, _ := run(t, root, true, gateAnswers(dir))
+	dir, digests := stored(t, root)
+	rep, code, _ := run(t, root, true, gateAnswers(dir, digests))
 	if code != 0 || rep.Status != "published" || rep.Version != "1.2.3" {
 		t.Fatalf("%+v %d", rep, code)
 	}
@@ -190,12 +188,12 @@ func TestAReleasePublishesExactlyWhatTheGateStored(t *testing.T) {
 	if json.Unmarshal(raw, &record) != nil || record.Commit != sha || record.Version != "1.2.3" || record.Packages[0].Files[0].Sha256 != want || record.PublishedAt == "" {
 		t.Fatalf("the record carries the provenance: %s", raw)
 	}
-	if rep, code, _ = run(t, root, true, gateAnswers(dir)); code != 0 || rep.Status != "already-published" {
+	if rep, code, _ = run(t, root, true, gateAnswers(dir, digests)); code != 0 || rep.Status != "already-published" {
 		t.Fatalf("the same release again: %+v %d", rep, code)
 	}
 	testutil.Write(t, root, map[string]string{"notes.md": "another commit, the same version\n"})
 	testutil.Commit(t, root, "second")
-	rep, code, calls := run(t, root, true, gateAnswers(dir))
+	rep, code, calls := run(t, root, true, gateAnswers(dir, digests))
 	if code == 0 || rep.Status != "refused" || !strings.Contains(rep.Reason, "already published") {
 		t.Fatalf("a version is published once: %+v %d", rep, code)
 	}
@@ -206,14 +204,14 @@ func TestAReleasePublishesExactlyWhatTheGateStored(t *testing.T) {
 
 // Every way the stored package can differ from what was packaged is refused, and nothing reaches the destination.
 func TestAStoreThatIsNotWhatWasPackagedIsNeverPublished(t *testing.T) {
-	for name, tamper := range map[string]func(dir string){
-		"a file changed, its size kept": func(dir string) {
+	for name, tamper := range map[string]func(dir string, digests map[string]string){
+		"a file changed, its size kept": func(dir string, _ map[string]string) {
 			_ = os.WriteFile(filepath.Join(dir, generate.DistFolder, tool()), []byte("the program's bytez\n"), 0o644)
 		},
-		"a file added": func(dir string) {
+		"a file added": func(dir string, _ map[string]string) {
 			_ = os.WriteFile(filepath.Join(dir, generate.DistFolder, "extra.bin"), []byte("x"), 0o644)
 		},
-		"the manifest rewritten to match a changed file": func(dir string) {
+		"the manifest rewritten to match a changed file": func(dir string, _ map[string]string) {
 			path := filepath.Join(dir, generate.DistFolder, tool())
 			_ = os.WriteFile(path, []byte("other bytes\n"), 0o644)
 			sum, size, _ := Sha256File(path)
@@ -225,13 +223,29 @@ func TestAStoreThatIsNotWhatWasPackagedIsNeverPublished(t *testing.T) {
 			raw, _ = json.Marshal(man)
 			_ = os.WriteFile(manPath, raw, 0o644)
 		},
-		"the gate's record of the sums removed": func(dir string) { _ = os.Remove(dir + ".sums.json") },
+		"gate digest map omits the file": func(_ string, digests map[string]string) {
+			delete(digests, generate.DistFolder+"/"+tool())
+		},
+		"gate digest map carries an unmanifested dist file": func(_ string, digests map[string]string) {
+			digests[generate.DistFolder+"/extra.bin"] = "0000"
+		},
+		"gate records the file as a link, not content": func(_ string, digests map[string]string) {
+			digests[generate.DistFolder+"/"+tool()] = "link to ../elsewhere/" + tool()
+		},
+		"gate digest map omits the manifest": func(_ string, digests map[string]string) {
+			delete(digests, generate.DistFolder+"/"+ManifestFile)
+		},
+		"the ran package step carries no digests at all": func(_ string, digests map[string]string) {
+			for k := range digests {
+				delete(digests, k)
+			}
+		},
 	} {
 		root, _, dest := setup(t, "private", dirPublish)
-		dir := stored(t, root)
-		tamper(dir)
-		rep, code, _ := run(t, root, true, gateAnswers(dir))
-		if code == 0 || rep.Status != "refused" || !strings.Contains(rep.Reason, "Nothing was published") {
+		dir, digests := stored(t, root)
+		tamper(dir, digests)
+		rep, code, _ := run(t, root, true, gateAnswers(dir, digests))
+		if code == 0 || rep.Status != "refused" || !(strings.Contains(rep.Reason, "Nothing was published") || strings.Contains(rep.Reason, "RR-1")) {
 			t.Errorf("%s: %+v %d", name, rep, code)
 		}
 		if entries, _ := os.ReadDir(dest); len(entries) != 0 {
@@ -250,33 +264,39 @@ func TestAGateThatDidNotPassPublishesNothing(t *testing.T) {
 
 func TestPackageVerifiesAndPublishesNothing(t *testing.T) {
 	root, _, dest := setup(t, "private", dirPublish)
-	dir := stored(t, root)
-	rep, code, _ := run(t, root, false, gateAnswers(dir))
+	dir, digests := stored(t, root)
+	rep, code, _ := run(t, root, false, gateAnswers(dir, digests))
 	if entries, _ := os.ReadDir(dest); code != 0 || rep.Status != "packaged" || len(rep.Packages) != 1 || len(entries) != 0 {
 		t.Fatalf("%+v %d %v", rep, code, entries)
 	}
 }
 
-// A workspace the gate answers from its store requires authoritative output references (RR-1).
-// Historical job guessing is strictly refused even if an earlier job record exists on disk.
+// A workspace the gate answers from its store requires authoritative stored folder + SHA-256 digests (rustright fbd696b0 RR-1).
+// Historical jobs/ guessing is strictly refused even if an earlier job record exists on disk.
 func TestAPackageTheGateAnsweredFromItsStoreIsFoundAndVerified(t *testing.T) {
 	root, sha, _ := setup(t, "private", dirPublish)
-	dir := stored(t, root)
+	dir, digests := stored(t, root)
 	cached := testutil.Answer{Args: []string{"ci"}, Always: true, Stdout: testutil.JSON(M{"status": "pass", "final": "pass", "cached": []any{"main"}, "results": []any{}})}
 	if rep, code, _ := run(t, root, false, cached); code == 0 || !strings.Contains(rep.Reason, "RR-1") {
-		t.Fatalf("without authoritative outputs the release is refused naming RR-1: %+v", rep)
+		t.Fatalf("without authoritative stored entry the release is refused naming RR-1: %+v", rep)
 	}
-	// Even with an earlier job record on disk, historical job guessing is forbidden.
+	// Even with an earlier job record on disk, historical jobs/ guessing is forbidden.
 	job := filepath.Join(os.Getenv("GATE_HOME"), "jobs", "0001-aa")
 	testutil.Write(t, job, map[string]string{"result.json": testutil.JSON(M{"repo": root, "commit": sha, "workspace": "main", "status": "pass",
-		"steps": []any{M{"name": "package:1", "status": "pass", "key": "KEY1", "artifacts": dir}}})})
+		"steps": []any{M{"name": "package:1", "status": "pass", "key": "KEY1", "artifacts": dir, "sha256": digests}}})})
 	if rep, code, _ := run(t, root, false, cached); code == 0 || !strings.Contains(rep.Reason, "RR-1") {
-		t.Fatalf("historical job guessing must be refused: %+v %d", rep, code)
+		t.Fatalf("historical jobs/ guessing must be refused: %+v %d", rep, code)
 	}
-	// With RR-1 in the gate, its own answer names the place and verification succeeds.
+	// A stored entry without sha256 digests is also refused.
+	noDigests := testutil.Answer{Args: []string{"ci"}, Always: true, Stdout: testutil.JSON(M{"status": "pass", "final": "pass", "cached": []any{"main"}, "results": []any{},
+		"stored": M{"main": []any{M{"step": "package:1", "class": "package", "folder": dir}}}})}
+	if rep, code, _ := run(t, root, false, noDigests); code == 0 || !strings.Contains(rep.Reason, "RR-1") {
+		t.Fatalf("stored entry without sha256 digests must be refused: %+v %d", rep, code)
+	}
+	// With rustright fbd696b0 RR-1, stored names the folder and sha256 digests and verification succeeds.
 	_ = os.RemoveAll(job)
 	named := testutil.Answer{Args: []string{"ci"}, Always: true, Stdout: testutil.JSON(M{"status": "pass", "final": "pass", "cached": []any{"main"}, "results": []any{},
-		"outputs": []any{M{"workspace": "main", "step": "package:1", "key": "KEY1", "artifacts": dir}}})}
+		"stored": M{"main": []any{M{"step": "package:1", "class": "package", "folder": dir, "sha256": digests}}}})}
 	if rep, code, _ := run(t, root, false, named); code != 0 || rep.Packages[0].LocatedBy != "the gate's answer to this request" {
 		t.Fatalf("%+v %d", rep, code)
 	}
@@ -285,12 +305,12 @@ func TestAPackageTheGateAnsweredFromItsStoreIsFoundAndVerified(t *testing.T) {
 // Dirty working-tree edits to rightkit.json never affect release: the exact commit's rightkit.json is read.
 func TestReleaseReadsSpecFromCommitNotWorkingTree(t *testing.T) {
 	root, _, _ := setup(t, "private", dirPublish)
-	dir := stored(t, root)
+	dir, digests := stored(t, root)
 	// Corrupt working-tree rightkit.json without committing it.
 	if err := os.WriteFile(filepath.Join(root, spec.File), []byte("{corrupt working tree"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rep, code, _ := run(t, root, true, gateAnswers(dir))
+	rep, code, _ := run(t, root, true, gateAnswers(dir, digests))
 	if code != 0 || rep.Status != "published" {
 		t.Fatalf("release must read rightkit.json from the exact commit, not working tree: %+v %d", rep, code)
 	}
@@ -305,7 +325,7 @@ func runs(list ...M) testutil.Answer {
 func TestAPublicReleaseNeedsCIToHavePassedNotToHaveStarted(t *testing.T) {
 	root, sha, _ := setup(t, "public", dirPublish)
 	testutil.Git(t, root, "remote", "add", "origin", "https://github.com/example/tool.git")
-	dir := stored(t, root)
+	dir, digests := stored(t, root)
 	title := "Gate " + sha + " (request R1)"
 	for name, c := range map[string]struct {
 		runs testutil.Answer
@@ -321,7 +341,7 @@ func TestAPublicReleaseNeedsCIToHavePassedNotToHaveStarted(t *testing.T) {
 		"loose substring title":     {runs(M{"displayTitle": "Other workflow mentioning " + sha, "headSha": sha, "attempt": 1, "status": "completed", "conclusion": "success"}), "CI has not run for this commit"},
 		"GitHub could not be asked": {testutil.Answer{Args: []string{"run", "list"}, Exit: 1}, "could not be asked"},
 	} {
-		rep, code, calls := run(t, root, true, c.runs, gateAnswers(dir))
+		rep, code, calls := run(t, root, true, c.runs, gateAnswers(dir, digests))
 		if code == 0 || rep.Status != "refused" || !strings.Contains(rep.Reason, c.want) {
 			t.Errorf("%s: %+v %d", name, rep, code)
 		}
@@ -331,7 +351,7 @@ func TestAPublicReleaseNeedsCIToHavePassedNotToHaveStarted(t *testing.T) {
 			}
 		}
 	}
-	rep, code, calls := run(t, root, true, runs(M{"displayTitle": title, "headSha": sha, "attempt": 1, "status": "completed", "conclusion": "success", "url": "https://github.com/example/tool/actions/runs/7"}), gateAnswers(dir))
+	rep, code, calls := run(t, root, true, runs(M{"displayTitle": title, "headSha": sha, "attempt": 1, "status": "completed", "conclusion": "success", "url": "https://github.com/example/tool/actions/runs/7"}), gateAnswers(dir, digests))
 	if code != 0 || rep.Status != "published" {
 		t.Fatalf("%+v %d", rep, code)
 	}

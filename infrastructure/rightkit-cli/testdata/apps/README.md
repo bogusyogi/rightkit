@@ -16,6 +16,11 @@ of them differs from what the generator writes
 
 The `configs/` folders hold configuration only, not sources.
 
+Every manifest and lockfile here (`Cargo.toml`, `Cargo.lock`, `package.json`, `pnpm-lock.yaml`,
+`tsconfig.json`, `tauri.conf.json`) is committed with a `.fixture` suffix, so RightKit's own hygiene
+scans do not take these reference apps for workspaces of RightKit and install, type-check or compile
+them. The tests that copy an app out (`e2e`) strip the suffix as they copy.
+
 Private and public differ in exactly three things: `"visibility"`, the `ci`
 key in the generated `gate.json`, and the workflow file. Compare `minimal/`
 with `configs/rust-library/`.

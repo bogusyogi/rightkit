@@ -139,11 +139,14 @@ func refuse(rep Report, format string, args ...any) (Report, int) {
 	return rep, door.ExitFailed
 }
 
-// verify holds a stored package to two records made when it was built: the manifest the package step wrote, and
-// the gate's own sums of the output it stored. Every file is read and hashed now. Nothing else is trusted: not a
-// path, not a size, not a result file.
+// verify holds a stored package to two authoritative records: the manifest the package step wrote, and the
+// SHA-256 digests returned directly by the gate in its reply (rustright fbd696b0 E2). Every file is read and
+// hashed now. Nothing else is trusted: not a path, not a size, not a jobs/ record, not a self-reported file.
 func verify(out door.Output) (Manifest, error) {
 	var man Manifest
+	if len(out.Sha256) == 0 {
+		return man, fmt.Errorf("the gate's answer carries no authoritative SHA-256 digests for the stored package")
+	}
 	dist := filepath.Join(out.Dir, generate.DistFolder)
 	raw, err := os.ReadFile(filepath.Join(dist, ManifestFile))
 	if err != nil {
@@ -152,17 +155,8 @@ func verify(out door.Output) (Manifest, error) {
 	if err := json.Unmarshal(raw, &man); err != nil {
 		return man, fmt.Errorf("the stored manifest cannot be read: %v", err)
 	}
-	sums := map[string]string{}
-	sumsRaw, err := os.ReadFile(out.Dir + ".sums.json")
-	if err == nil {
-		err = json.Unmarshal(sumsRaw, &sums)
-	}
-	if err != nil {
-		return man, fmt.Errorf("the gate's record of the stored output's sums cannot be read: %v", err)
-	}
 	gateSays := func(name string) string {
-		sum, _, _ := strings.Cut(sums[generate.DistFolder+"/"+name], ":")
-		return sum
+		return out.Sha256[generate.DistFolder+"/"+name]
 	}
 	onDisk, err := os.ReadDir(dist)
 	if err != nil {
@@ -171,13 +165,22 @@ func verify(out door.Output) (Manifest, error) {
 	if len(onDisk) != len(man.Files)+1 {
 		return man, fmt.Errorf("the stored package holds %d files and its manifest names %d", len(onDisk)-1, len(man.Files))
 	}
-	if sum, _, _ := Sha256File(filepath.Join(dist, ManifestFile)); sum != gateSays(ManifestFile) {
+	manSum, _, err := Sha256File(filepath.Join(dist, ManifestFile))
+	if err != nil || gateSays(ManifestFile) == "" || manSum != gateSays(ManifestFile) {
 		return man, fmt.Errorf("the stored manifest is not the one the gate recorded")
 	}
+	expected := map[string]bool{generate.DistFolder + "/" + ManifestFile: true}
 	for _, f := range man.Files {
+		expected[generate.DistFolder+"/"+f.Name] = true
 		sum, size, err := Sha256File(filepath.Join(dist, f.Name))
-		if err != nil || sum != f.Sha256 || size != f.Size || sum != gateSays(f.Name) {
-			return man, fmt.Errorf("%s in the gate's store is not the file that was packaged (sha256 %s; manifest %s; gate %s)", f.Name, sum, f.Sha256, gateSays(f.Name))
+		want := gateSays(f.Name)
+		if err != nil || want == "" || sum != f.Sha256 || size != f.Size || sum != want {
+			return man, fmt.Errorf("%s in the gate's store is not the file that was packaged (sha256 %s; manifest %s; gate %s)", f.Name, sum, f.Sha256, want)
+		}
+	}
+	for rel := range out.Sha256 {
+		if strings.HasPrefix(rel, generate.DistFolder+"/") && !expected[rel] {
+			return man, fmt.Errorf("the gate recorded %s in %s, which is not named by the manifest", rel, generate.DistFolder)
 		}
 	}
 	return man, nil
@@ -261,7 +264,7 @@ func Run(o Options, pol policy.Policy) (Report, int) {
 	}
 	located := map[string]door.Output{}
 	for _, out := range res.Outputs {
-		if strings.HasPrefix(out.Step, "package:") {
+		if out.Class == "package" || strings.HasPrefix(out.Step, "package:") {
 			if _, err := os.Stat(filepath.Join(out.Dir, generate.DistFolder)); err == nil {
 				located[out.Workspace] = out
 			}
@@ -269,8 +272,8 @@ func Run(o Options, pol policy.Policy) (Report, int) {
 	}
 	for _, ws := range packaged {
 		out, by := located[ws], "the gate's answer to this request"
-		if out.Dir == "" {
-			return refuse(rep, "the gate answered workspace %s from its store without an authoritative output path; historical job guessing is forbidden (requires RustRight RR-1)", ws)
+		if out.Dir == "" || len(out.Sha256) == 0 {
+			return refuse(rep, "the gate answered workspace %s without an authoritative stored package folder and SHA-256 digests; historical jobs/ guessing is forbidden (requires rustright fbd696b0 RR-1)", ws)
 		}
 		man, err := verify(out)
 		if err != nil {

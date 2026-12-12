@@ -1,42 +1,17 @@
 # RustRight changes
 
-RustRight is the foundation and this design runs on it as it is at `35e390f`.
-One change is needed for a clean release path. Three are optional. None changes
-what the gate decides.
+RustRight is the foundation and this design runs on `rustright@fbd696b0` or newer.
+RR-1 has landed; three optional items remain. None changes what the gate decides.
 
-## RR-1 (needed): the reply says where declared outputs are
+## RR-1 (landed in `rustright@fbd696b0`): stored packages and authoritative digests
 
-**Gap.** When every step of a workspace is answered from the store, the reply
-lists the workspace under `cached` and queues no job. The location of a stored
-output (`artifacts/<key>`) appears only in a job's `result.json`. So after a
-package has been built once, a caller asking for the same commit again is told
-"pass" and cannot learn where the verified package is. The gate has just
-checked that very store (`outputsStored`), so it knows.
+**Shipped in `rustright@fbd696b0` (E2):**
+- A `--to package` (or `--to build`) request answered from the store carries:
+  `stored: { "<workspace>": [{"step": "package:1", "class": "package", "folder": "<GATE_HOME>/artifacts/<key>", "sha256": {"<rel>": "<hex>"}}] }`.
+- Steps that ran carry `"sha256"` beside `"artifacts"` in the job's result.
+- Read-only inspection is also available via `gate stored <repo> --commit <sha> --to package [--workspace <id>]`.
 
-**Change.** In `pipeline.go`, `pipelineRun`, inside the workspace loop after
-`workspacePlan`, for every planned step with declared outputs:
-
-```go
-for _, step := range steps {
-    if len(step.Outputs) > 0 {
-        outs = append(outs, M{"workspace": ws.ID, "step": step.Name, "key": step.Key, "artifacts": p("artifacts", step.Key)})
-    }
-}
-// after the loop:  out["outputs"] = outs
-```
-
-About six lines, one new reply key, no behaviour change. A test: package a
-commit, ask again, and require `outputs` to name the same folder the first
-job's result named; a mutation that drops the key.
-
-**Until then.** RightKit falls back to the newest passed job of the same
-repository, commit and workspace in `<GATE_HOME>/jobs`, and holds what it finds
-to the gate's sums like any other package. This was exercised against the real
-gate (`evidence/e2e-real-gate.txt`, step 9). It is weaker in one way:
-`RECEIPTS.md` says to correlate by job id, not by commit, and `gate trim`
-removes old job records while a stored output is still in use; RightKit then
-refuses and names RR-1. RightKit already reads `outputs` when it is present
-(`TestAPackageTheGateAnsweredFromItsStoreIsFoundAndVerified`).
+**In RightKit:** `internal/door` parses both `stored` and step `sha256`, and `internal/release` verifies every packaged file strictly against the gate-returned `sha256` digests and refuses if they are absent or mismatched. There is no fallback reading `<GATE_HOME>/jobs/`.
 
 ## RR-2 (optional): `gate run --wait`
 

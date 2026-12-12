@@ -223,7 +223,7 @@ func TestOneShotIsGateCIAndNeedsAHomeOfItsOwn(t *testing.T) {
 	t.Setenv("RIGHTKIT_ALLOW_ONESHOT", "")
 	t.Setenv("GATE_HOME", t.TempDir())
 	gate, calls := testutil.Fake(t, testutil.Answer{Args: []string{"ci"}, Stdout: testutil.JSON(M2{"status": "queued", "final": "pass", "class_a": classA(0),
-		"results": []any{M2{"job": "J1", "status": "pass", "workspace": "main", "steps": []any{M2{"name": "package:1", "status": "pass", "key": "K", "artifacts": "/home/artifacts/K"}}}}})})
+		"results": []any{M2{"job": "J1", "status": "pass", "workspace": "main", "steps": []any{M2{"name": "package:1", "status": "pass", "key": "K", "artifacts": "/home/artifacts/K", "sha256": M2{"dist/app": "abc123"}}}}}})})
 	if res, code := Run(Options{Root: root, To: "compile", OneShot: true, Gate: gate}); code != ExitUsage || res.Local != "refused" || !strings.Contains(res.Reason, "developer hosts") {
 		t.Fatalf("without opt-in on developer host: %+v %d", res, code)
 	}
@@ -234,11 +234,32 @@ func TestOneShotIsGateCIAndNeedsAHomeOfItsOwn(t *testing.T) {
 	}
 	t.Setenv("GATE_HOME", t.TempDir())
 	res, code := Run(Options{Root: root, To: "package", OneShot: true, Gate: gate})
-	if code != ExitOK || res.Local != "pass" || len(res.Outputs) != 1 || res.Outputs[0].Dir != "/home/artifacts/K" || res.Outputs[0].Key != "K" {
+	if code != ExitOK || res.Local != "pass" || len(res.Outputs) != 1 || res.Outputs[0].Dir != "/home/artifacts/K" || res.Outputs[0].Key != "K" || res.Outputs[0].Sha256["dist/app"] != "abc123" {
 		t.Fatalf("%+v %d", res, code)
 	}
 	if c := calls(); len(c) != 1 || !strings.HasPrefix(c[0], "ci "+root+" --to package --commit "+sha) {
 		t.Fatalf("one `gate ci`: %v", c)
+	}
+}
+
+// RR-1 (rustright fbd696b0): cached workspaces return stored: { <ws>: [{step, class, folder, sha256}] }.
+func TestStoredOutputsFromCachedWorkspaceAreParsedWithDigests(t *testing.T) {
+	root, _ := repo(t)
+	gate, _ := testutil.Fake(t, testutil.Answer{Args: []string{"run"}, Stdout: testutil.JSON(M2{
+		"status": "pass", "cached": []any{"main"}, "jobs": []any{},
+		"stored": M2{
+			"main": []any{
+				M2{"step": "package:1", "class": "package", "folder": "/home/artifacts/KEY99", "sha256": M2{"dist/tool": "deadbeef"}},
+			},
+		},
+	})})
+	res, code := Run(Options{Root: root, To: "package", Gate: gate})
+	if code != ExitOK || res.Local != "pass" || len(res.Outputs) != 1 {
+		t.Fatalf("%+v %d", res, code)
+	}
+	o := res.Outputs[0]
+	if o.Workspace != "main" || o.Step != "package:1" || o.Class != "package" || o.Key != "KEY99" || o.Dir != "/home/artifacts/KEY99" || o.Sha256["dist/tool"] != "deadbeef" {
+		t.Fatalf("unexpected stored output: %+v", o)
 	}
 }
 

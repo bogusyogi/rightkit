@@ -71,7 +71,8 @@ func copyTree(t *testing.T, from, to string) {
 			return err
 		}
 		raw, _ := os.ReadFile(path)
-		testutil.Write(t, to, map[string]string{filepath.ToSlash(rel): string(raw)})
+		dst := strings.TrimSuffix(filepath.ToSlash(rel), ".fixture")
+		testutil.Write(t, to, map[string]string{dst: string(raw)})
 		return nil
 	})
 }
