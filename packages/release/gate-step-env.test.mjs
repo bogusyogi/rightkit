@@ -8,10 +8,13 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { HOST_ROWS } from "./admission-host.mjs";
+import { BUILD_LAUNCH_REFUSED, buildLaunch } from "./build-launch.mjs";
 import { brokerManagedHost } from "./cargo-contract.mjs";
 import { cargoCacheEnvironment, runCargoGuard } from "./cargo-guard.mjs";
+import { resolveCommand } from "./command-resolve.mjs";
 import { GATE_STEP_KEPT_NAMES, GATE_STEP_NAMES, gateStepEnvironment, sccacheRequired, settleBuildEnvironment, underGateStep } from "./gate-step-env.mjs";
 import { planIosNativeBuild } from "./ios-build-context.mjs";
+import { directHost, gateNoBroker, runCargoSync } from "./managed-cargo.mjs";
 import { releaseEnvironment } from "./release-state.mjs";
 import { planSwiftBuild } from "./swift-build-context.mjs";
 
@@ -202,11 +205,14 @@ test("(a) runCargoGuard on a broker host: a gate step runs the real Cargo with t
   assert.deepEqual(light.calls, [{ via: "light", command: "/toolchain/bin/cargo", argv: ["metadata", "--format-version", "1"], env: host }]);
 });
 
-test("(a) the machine's own answer is used, not a stand-in for it: a Mac or Windows host with the broker's socket is broker-managed, and a gate step still passes it", async () => {
-  const host = gateGiven({ RUSTRIGHT_BUILD_BROKER_SOCKET: "/tmp/broker.sock" });
+test("(a) with the machine's own answer: a Mac or Windows host with the broker's socket is broker-managed, a gate step on it is not, and the guard runs the real Cargo", async () => {
   for (const platform of ["darwin", "win32"]) {
     const isBrokerHost = (env) => brokerManagedHost(env, platform, () => false);
-    assert.equal(isBrokerHost(host), true, platform + ": the host is broker-managed");
+    const dev = { ...outside(), RUSTRIGHT_BUILD_BROKER_SOCKET: "/tmp/broker.sock" };
+    assert.equal(isBrokerHost(dev), true, platform + ": the host is broker-managed");
+    const viaShim = await guardRun(["test", "--workspace"], dev, { isBrokerHost });
+    assert.deepEqual(viaShim.calls.map((call) => call.via), ["shim-lookup", "light"], platform);
+    const host = gateGiven({ RUSTRIGHT_BUILD_BROKER_SOCKET: "/tmp/broker.sock" });
     const { calls } = await guardRun(["test", "--workspace"], host, { isBrokerHost });
     assert.deepEqual(calls.map((call) => call.via), ["heavy"], platform);
     assert.equal(calls[0].env.RUSTC_WRAPPER, host.RUSTC_WRAPPER, platform);
@@ -344,4 +350,76 @@ test("every place that refuses a build for want of sccache asks the one question
   assert.match(text["build-release.mjs"], /if \(sccacheRequired\(cacheMode, process\.env\)\) assertSccacheVersion\(toolVersions\.sccache\);/);
   assert.match(text["admission-host.mjs"], /if \(!sccacheRequired\(mode, ctx\.env\)\) return \{ na: /);
   for (const name of callers) assert.match(text[name], /import \{[^}]*\bsccacheRequired\b[^}]*\} from "\.\/gate-step-env\.mjs";/, name);
+});
+
+// A gate step takes no part in the machine's old broker, at every place that routes a command.
+const brokerSocket = { RUSTRIGHT_BUILD_BROKER_SOCKET: "/tmp/broker.sock" };
+const hostsWithOldBroker = [["darwin", "/Users/dev/.rustright/agent-bin", ":"], ["win32", "C:\\Users\\dev\\.rustright\\agent-bin", ";"]];
+
+test("no broker for a gate step: the one answer every route reads", () => {
+  assert.equal(gateNoBroker(gateGiven()), true);
+  assert.equal(gateNoBroker({ GATE_COMMIT: "a".repeat(40) }), false);
+  assert.equal(gateNoBroker({ GATE_WORKSPACE: "engine" }), false);
+  assert.equal(gateNoBroker(outside()), false);
+  // A RightKit gate run's recorded broker exception still says so, and still needs both of its names.
+  assert.equal(gateNoBroker({ RIGHTKIT_GATE_NO_BROKER: "ex-1", RK_GATE_RUN: "run-1" }), true);
+  assert.equal(gateNoBroker({ RIGHTKIT_GATE_NO_BROKER: "ex-1" }), false);
+  assert.equal(gateNoBroker({ RK_GATE_RUN: "run-1" }), false);
+  for (const [platform] of hostsWithOldBroker) {
+    assert.equal(brokerManagedHost({ ...outside(), ...brokerSocket }, platform, () => false), true, platform + ": the host is broker-managed");
+    assert.equal(brokerManagedHost(gateGiven(brokerSocket), platform, () => false), false, platform + ": not for a gate step");
+    assert.equal(directHost(platform, gateGiven(brokerSocket)), true, platform);
+    assert.equal(directHost(platform, { ...outside(), ...brokerSocket }), false, platform);
+  }
+});
+
+test("the build door on a host with the old broker: a gate step's commands run as themselves, and the broker's cargo shim is taken off PATH", () => {
+  for (const [platform, agentBin, delimiter] of hostsWithOldBroker) {
+    const toolchain = platform === "win32" ? "C:\\Users\\dev\\.cargo\\bin" : "/Users/dev/.cargo/bin";
+    const searchPath = [agentBin, toolchain].join(delimiter);
+    const exists = (file) => String(file).startsWith(agentBin) || String(file).startsWith(toolchain);
+    const host = (env) => ({ env: { ...env, PATH: searchPath }, platform, exists, readFile: () => "" });
+    const step = host(gateGiven(brokerSocket));
+    for (const [command, args, expected] of [
+      ["cargo", ["build", "--release"], ["cargo", "build", "--release"]],
+      ["pnpm", ["tauri", "build"], ["pnpm", "tauri", "build"]],
+      ["swift", ["build", "-c", "release"], ["swift", "build", "-c", "release"]],
+      ["rustright", ["cargo", "test"], ["cargo", "test"]],
+    ]) {
+      const launch = buildLaunch(command, args, step);
+      assert.deepEqual([launch.command, ...launch.args], expected, platform + " " + command);
+      assert.equal(launch.env.PATH, toolchain, platform + " " + command + ": the shim's folder is off PATH");
+    }
+    // `rustright` has no other direct form: a broker verb is refused, not sent to the client.
+    assert.throws(() => buildLaunch("rustright", ["status"], step), (error) => error.code === BUILD_LAUNCH_REFUSED && /only rustright cargo\|rustc\|rustdoc map to the toolchain/.test(error.message), platform);
+    // Outside a gate step the same host sends the same command to the broker's client, as before.
+    const dev = host({ ...outside(), ...brokerSocket });
+    const sent = buildLaunch("cargo", ["build", "--release"], { ...dev, exists: (file) => exists(file) || /rustright(\.exe)?$/i.test(String(file)) });
+    assert.notDeepEqual([sent.command, ...sent.args], ["cargo", "build", "--release"], platform + ": not run directly outside a gate step");
+    assert.match([sent.command, ...sent.args].join(" "), /rustright/, platform);
+  }
+});
+
+test("runCargoSync and `rustright` as a command: direct under a gate step, the client outside one", () => {
+  for (const [platform, agentBin, delimiter] of hostsWithOldBroker) {
+    const toolchain = platform === "win32" ? "C:\\Users\\dev\\.cargo\\bin" : "/Users/dev/.cargo/bin";
+    const exists = () => true; // the runtime client, the socket and the shim are all installed
+    const run = (env) => {
+      const spawned = [];
+      runCargoSync(["build", "--release"], { env }, { platform, exists, spawn: (command, argv, options) => { spawned.push({ command, argv, env: options.env }); return { status: 0, stdout: "", stderr: "" }; } });
+      return spawned;
+    };
+    const step = run(gateGiven({ ...brokerSocket, PATH: [agentBin, toolchain].join(delimiter) }));
+    assert.equal(step.length, 1, platform);
+    assert.equal(step[0].command, "cargo", platform);
+    assert.deepEqual(step[0].argv, ["build", "--release"], platform);
+    assert.equal(step[0].env.RUSTC_WRAPPER, gateGiven().RUSTC_WRAPPER, platform);
+    const dev = run({ ...outside(), ...brokerSocket });
+    assert.equal(dev.length, 1, platform);
+    assert.match(dev[0].command, /rustright(\.exe)?$/, platform + ": the runtime client");
+    assert.deepEqual(dev[0].argv, ["cargo", "build", "--release"], platform);
+    const resolved = resolveCommand("rustright", ["cargo", "build"], { env: gateGiven(brokerSocket), platform });
+    assert.deepEqual([resolved.command, ...resolved.args], ["cargo", "build"], platform);
+    assert.throws(() => resolveCommand("rustright", ["status"], { env: gateGiven(brokerSocket), platform }), /has no direct form/, platform);
+  }
 });
