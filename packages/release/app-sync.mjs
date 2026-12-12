@@ -3,6 +3,12 @@
 // `right-release.config.*`, Cargo manifests, Tauri configs, and build scripts; renders or verifies
 // standardized `gate.json`, `rust-toolchain.toml`, canonical K7 `[profile.release]` tables,
 // `.cargo/config.toml` hygiene, and `package.json` door scripts without overwriting app-owned config.
+//
+// A workspace's `reads` mirror what `rustright/qualification-gate/src/standard/inputs.go` reads: the crates the
+// workspace compiles (its Cargo root, that root's members, every crate they reach by `path`), every file
+// `include_str!`/`include_bytes!` names, every path a build script watches, and a Tauri app's frontend and bundled
+// files. Nothing here runs Cargo: the closure is read from the committed manifests, so the output is the same on
+// every machine.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -15,9 +21,11 @@ import { defaultReleaseConfigFile, isJsonReleaseConfig } from "./release-config.
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
 export const STANDARD_VERSION = "2026-12-11.1";
 export const CANONICAL_RUST_CHANNEL = "1.100.1";
-export const CANONICAL_RUST_COMPONENTS = Object.freeze(["clippy", "rustfmt"]);
-export const CANONICAL_TOOLCHAIN_TOML = `[toolchain]\nchannel = "${CANONICAL_RUST_CHANNEL}"\ncomponents = ["clippy", "rustfmt"]\n`;
+export const CANONICAL_RUST_COMPONENTS = Object.freeze(["rustfmt", "clippy"]);
+export const CANONICAL_TOOLCHAIN_TOML = `[toolchain]\nchannel = "${CANONICAL_RUST_CHANNEL}"\ncomponents = ["rustfmt", "clippy"]\n`;
 export const CANONICAL_RELEASE_PROFILE = Object.freeze({ panic: "unwind", strip: "symbols" });
+// Every Cargo command of a Tauri workspace clears the bundled files the commit does not have (S3): the package step stages them.
+export const TAURI_CLEAR_CONFIG = '{"bundle":{"externalBin":null,"resources":null}}';
 
 // Mirror of rustright/qualification-gate/src/run.go machineEnv so undeclared compile-time vars are detected.
 const MACHINE_ENV = new Set(
@@ -35,7 +43,21 @@ const VITE_BUILTIN_ENV = new Set(["DEV", "PROD", "MODE", "SSR", "BASE_URL"]);
 const SECRET_ENV_PATTERN = /(?:SECRET|TOKEN|PRIVATE_KEY|PASSWORD|PASSWD|API_KEY|SIGNING_KEY|CERTIFICATE|AUTH_KEY|CLIENT_SECRET|CREDENTIAL)/i;
 const FIXTURE_DIR_PATTERN = /(^|\/)(?:fixtures?|testdata|examples?|vendor|archive|out|node_modules|target|\.work|\.factory-work|\.sandbox|dogfood|fixture-app|sample-app|probes|spikes|ci\/consumers)\//;
 
+// What gate-standard reads (inputs.go), as the same patterns.
+const RE_INCLUDED = /\binclude_(?:str|bytes)!\s*\(\s*"([^"]+)"/g;
+const RE_RERUN = /cargo::?rerun-if-changed=([^"{}\s)]+|\{[A-Za-z_][A-Za-z0-9_]*\})/g;
+const RE_STR_CONST = /\bconst\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*&(?:'static\s+)?str\s*=\s*"([^"]+)"/g;
+const RE_PATH_VALUE = /\bpath\s*=\s*"([^"]+)"/g;
+const RE_MEMBERS = /\bmembers\s*=\s*\[([\s\S]*?)\]/;
+
 const toPosix = (p) => String(p).replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "") || ".";
+const clean = (p) => path.posix.normalize(String(p).replace(/\\/g, "/")).replace(/\/+$/, "") || ".";
+const pjoin = (...parts) => clean(path.posix.join(...parts));
+const under = (p, r) => { const root = clean(r); return root === "." || p === root || p.startsWith(`${root}/`); };
+const coveredBy = (p, reads) => reads.some((r) => under(p, r));
+const globRe = (pattern) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]")}$`);
+const isTable = (v) => v && typeof v === "object" && !Array.isArray(v);
+const stepCmd = (step) => (typeof step === "string" ? step : String(step?.cmd ?? ""));
 const readText = (file) => { try { return fs.readFileSync(file, "utf8"); } catch { return null; } };
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "")); } catch { return null; } };
 
@@ -145,108 +167,107 @@ function collapseReads(entries) {
   return minimal.sort();
 }
 
-// Compute transitive local & patched path dependencies for one Cargo workspace root (P0-3).
-// Uses `cargo metadata --locked --offline --format-version 1` (never `--no-deps`!).
-function resolveWorkspaceReads(repo, wsDir, files) {
-  const absWs = wsDir === "." ? repo : path.join(repo, wsDir);
-  const manifestPath = path.join(absWs, "Cargo.toml");
-  const reads = new Set();
+// The crate a file is part of: the nearest folder above it with a manifest ("-" for none), as inputs.go owner().
+function ownerOf(file, fileSet) {
+  for (let d = path.posix.dirname(file); ; d = path.posix.dirname(d)) {
+    if (fileSet.has(pjoin(d, "Cargo.toml"))) return d;
+    if (d === "." || d === "/") return "-";
+  }
+}
+
+// The crates a workspace compiles and the folders and files that make them read (S1): its Cargo root, that root's
+// members, every crate those reach by `path`. A crate is read whole; a virtual root and a root package are read by
+// manifest and sources. Read from the committed manifests and never by running Cargo, so it is the same on every host.
+function crateClosure(info, ws) {
+  const files = info.fileSet;
+  const dir = clean(`/${ws.dir}`).replace(/^\/+|\/+$/g, "") || ".";
+  const crates = [];
+  const members = new Set();
+  const needs = new Set();
   const warnings = [];
-  const addInsideRepo = (absPath) => {
-    const rel = toPosix(path.relative(repo, path.resolve(absPath)));
-    if (!rel || rel === "." || rel.startsWith("..") || path.isAbsolute(rel)) return false;
-    reads.add(rel);
-    return true;
+  const seen = new Set();
+  const text = (crate) => info.readRepo(pjoin(crate, "Cargo.toml")) ?? "";
+  const visit = (crate, viaMember = false) => {
+    const c = clean(crate);
+    if (viaMember) members.add(c);
+    if (seen.has(c) || !files.has(pjoin(c, "Cargo.toml"))) return;
+    seen.add(c);
+    crates.push(c);
   };
-  if (wsDir !== ".") reads.add(wsDir);
+  if (files.has(pjoin(dir, "Cargo.toml"))) visit(dir, true);
   else {
-    for (const f of ["Cargo.toml", "Cargo.lock", "clippy.toml", "rust-toolchain.toml"]) {
-      if (files.includes(f)) reads.add(f);
+    // A Tauri frontend folder whose Cargo root is the `[workspace]` manifest one folder below it.
+    for (const f of [...files].sort()) {
+      if (path.posix.basename(f) === "Cargo.toml" && clean(path.posix.dirname(path.posix.dirname(f))) === dir && (info.readRepo(f) ?? "").includes("[workspace]")) visit(path.posix.dirname(f), true);
     }
   }
+  for (let i = 0; i < crates.length; i += 1) {
+    const crate = crates[i];
+    const manifest = text(crate);
+    const hasPackage = manifest.includes("[package]");
+    needs.add(crate);
+    if (crate === "." || !hasPackage) {
+      needs.delete(crate);
+      needs.add(pjoin(crate, "Cargo.toml"));
+      if (hasPackage) {
+        needs.add(pjoin(crate, "src"));
+        // The rest of a root package's own build (the checker names only its manifest and src).
+        for (const extra of ["build.rs", "tests", "benches", "examples"]) if (info.treePaths.has(pjoin(crate, extra))) needs.add(pjoin(crate, extra));
+      }
+    }
+    const list = RE_MEMBERS.exec(manifest);
+    if (list) {
+      for (const pattern of list[1].matchAll(/"([^"]+)"/g)) {
+        const re = globRe(pjoin(crate, pattern[1], "Cargo.toml"));
+        for (const f of [...files].sort()) if (re.test(f)) visit(path.posix.dirname(f), true);
+      }
+    }
+    for (const m of manifest.matchAll(RE_PATH_VALUE)) {
+      if (m[1].endsWith(".rs")) { // a target's source, inside the crate: a root package reads it by path
+        if (crate === "." && !coveredBy(pjoin(crate, m[1]), [...needs])) needs.add(pjoin(crate, m[1]));
+        continue;
+      }
+      const target = pjoin(crate, m[1]);
+      if (target === ".." || target.startsWith("../")) { warnings.push(`workspace ${ws.id}: ${crate}/Cargo.toml reads ${m[1]}, outside the repository`); continue; }
+      visit(target);
+    }
+  }
+  // A crate reached by `path` that inherits (`workspace = true`) reads the Cargo root of the workspace it sits in: that manifest keys the build too.
+  for (const crate of crates) {
+    if (crate === dir || !/\bworkspace\s*=\s*true\b/.test(text(crate))) continue;
+    for (let d = path.posix.dirname(crate); d !== "." && d !== "/"; d = path.posix.dirname(d)) {
+      const manifest = pjoin(d, "Cargo.toml");
+      if (files.has(manifest) && (info.readRepo(manifest) ?? "").includes("[workspace]")) {
+        if (!seen.has(d)) needs.add(manifest);
+        break;
+      }
+    }
+  }
+  return { crates, members, needs: [...needs], warnings };
+}
 
-  let resolvedViaCargo = false;
+// Libraries and doctests of the workspace's own packages, from the manifests (never from running Cargo).
+function packageFacts(info, closure) {
+  let hasLib = false;
   let hasDocLib = false;
-  let hasTests = false;
-  if (fs.existsSync(manifestPath)) {
-    const r = spawnSync("cargo", ["metadata", "--locked", "--offline", "--format-version", "1", "--manifest-path", manifestPath], {
-      cwd: absWs,
-      encoding: "utf8",
-      windowsHide: true,
-      maxBuffer: 1 << 27,
-    });
-    if (r.status === 0 && r.stdout) {
-      try {
-        const meta = JSON.parse(r.stdout);
-        resolvedViaCargo = true;
-        const members = new Set(meta.workspace_members ?? []);
-        for (const pkg of meta.packages ?? []) {
-          if (!members.has(pkg.id)) continue;
-          for (const t of pkg.targets ?? []) {
-            const kinds = t.kind ?? [];
-            if (t.doctest !== false && kinds.some((k) => k === "lib" || k === "rlib" || k === "proc-macro")) hasDocLib = true;
-            if (kinds.includes("test")) hasTests = true;
-          }
-        }
-        for (const pkg of meta.packages ?? []) {
-          if (pkg.source !== null) continue; // crates.io or git dependency; tracked via Cargo.lock
-          const pkgDir = path.dirname(pkg.manifest_path);
-          if (!addInsideRepo(pkgDir)) {
-            warnings.push(`workspace ${wsDir}: local package ${pkg.name} lives outside repository (${pkgDir})`);
-          }
-        }
-      } catch (e) {
-        warnings.push(`workspace ${wsDir}: cargo metadata JSON parse failed (${e.message})`);
-      }
-    } else {
-      warnings.push(`workspace ${wsDir}: offline cargo metadata unavailable (${String(r.stderr ?? "").trim().split("\n")[0] || "exit " + r.status}); falling back to static TOML scan`);
-    }
+  const root = closure.crates[0];
+  let excluded = [];
+  try {
+    const parsed = parseToml(info.readRepo(pjoin(root ?? ".", "Cargo.toml")) ?? "");
+    excluded = (Array.isArray(parsed.workspace?.exclude) ? parsed.workspace.exclude : []).filter((e) => typeof e === "string").map((e) => globRe(pjoin(root, e)));
+  } catch { /* ignore */ }
+  for (const crate of closure.crates) {
+    if (!closure.members.has(crate) || excluded.some((re) => re.test(crate))) continue;
+    let parsed = {};
+    try { parsed = parseToml(info.readRepo(pjoin(crate, "Cargo.toml")) ?? ""); } catch { continue; }
+    if (!parsed.package) continue;
+    const lib = isTable(parsed.lib) ? parsed.lib : {};
+    if (!info.fileSet.has(pjoin(crate, typeof lib.path === "string" ? lib.path : "src/lib.rs"))) continue;
+    hasLib = true;
+    const types = Array.isArray(lib["crate-type"]) ? lib["crate-type"] : ["lib"];
+    if (lib.doctest !== false && (lib["proc-macro"] === true || types.some((t) => t === "lib" || t === "rlib"))) hasDocLib = true;
   }
-
-  if (!resolvedViaCargo && fs.existsSync(manifestPath)) {
-    const raw = readText(manifestPath) ?? "";
-    try {
-      const parsed = parseToml(raw);
-      for (const m of parsed.workspace?.members ?? []) {
-        if (typeof m === "string" && !m.includes("*")) addInsideRepo(path.join(absWs, m));
-        else if (typeof m === "string") addInsideRepo(path.join(absWs, m.split("*")[0].replace(/\/$/, "")));
-      }
-    } catch { /* ignore */ }
-    for (const m of raw.matchAll(/path\s*=\s*"([^"]+)"/g)) {
-      addInsideRepo(path.join(absWs, m[1]));
-    }
-  }
-
-  if (!resolvedViaCargo && fs.existsSync(manifestPath)) {
-    // Static fallback over the workspace's own packages (its root package and declared members, never path
-    // dependencies): a tracked src/lib.rs whose manifest does not set doctest = false, or a tests/*.rs.
-    const wsPrefix = wsDir === "." ? "" : `${wsDir}/`;
-    let members = [];
-    try { members = (parseToml(readText(manifestPath) ?? "").workspace?.members ?? []).filter((m) => typeof m === "string"); } catch { /* ignore */ }
-    const memberRe = (m) => new RegExp(`^${toPosix(path.posix.join(wsPrefix, m)).replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]+")}$`);
-    const pkgDirs = new Set([wsDir === "." ? "." : wsDir]);
-    for (const m of members) {
-      const re = memberRe(m);
-      for (const f of files) if (f.endsWith("/Cargo.toml") && re.test(path.posix.dirname(f))) pkgDirs.add(path.posix.dirname(f));
-    }
-    for (const dir of pkgDirs) {
-      const pre = dir === "." ? "" : `${dir}/`;
-      let lib = {};
-      try { lib = parseToml(readText(path.join(repo, `${pre}Cargo.toml`)) ?? "").lib ?? {}; } catch { /* ignore */ }
-      const types = Array.isArray(lib["crate-type"]) ? lib["crate-type"] : ["lib"];
-      const doctestable = lib.doctest !== false && (lib["proc-macro"] === true || types.some((t) => t === "lib" || t === "rlib"));
-      if (doctestable && files.includes(`${pre}${typeof lib.path === "string" ? toPosix(lib.path) : "src/lib.rs"}`)) hasDocLib = true;
-      if (files.some((f) => f.startsWith(`${pre}tests/`) && /^[^/]+\.rs$/.test(f.slice(pre.length + 6)))) hasTests = true;
-    }
-  }
-
-  // The root rust-toolchain.toml always (sync writes it in the same pass), and the nearest one and clippy.toml if present.
-  reads.add("rust-toolchain.toml");
-  for (const cand of [path.join(absWs, "rust-toolchain.toml"), path.join(repo, "clippy.toml")]) {
-    if (fs.existsSync(cand)) addInsideRepo(cand);
-  }
-
-  return { reads: collapseReads(reads), resolvedViaCargo, hasDocLib, hasTests, warnings };
+  return { hasLib, hasDocLib };
 }
 
 // Inspect Tauri configs, build.rs hazards, .cargo/config.toml, staging scripts, and compile-time env vars.
@@ -254,6 +275,13 @@ export function discoverRepo(repo) {
   const absRepo = path.resolve(repo);
   const files = trackedFiles(absRepo);
   const fileSet = new Set(files);
+  const treePaths = new Set(["."]);
+  for (const f of files) for (let d = f; d !== "." && !treePaths.has(d); d = path.posix.dirname(d)) treePaths.add(d);
+  const textCache = new Map();
+  const readRepo = (rel) => {
+    if (!textCache.has(rel)) textCache.set(rel, readText(path.join(absRepo, rel)));
+    return textCache.get(rel);
+  };
   const manifestFacts = readAppManifestFacts(absRepo);
   const defaultBranch = git(absRepo, ["rev-parse", "--abbrev-ref", "HEAD"]) || "main";
   const capabilities = new Set(manifestFacts.capabilities);
@@ -269,7 +297,8 @@ export function discoverRepo(repo) {
     const isWs = /^\[workspace\]/m.test(raw);
     const hasTauri = /\btauri-build\b/.test(raw) || files.some((f) => f.startsWith(dir === "." ? "src-tauri/tauri." : `${dir}/tauri.`));
     const isWindowsOnly = /(^|\/)(windows|winadmin)$/.test(dir);
-    const isQa = /(^|\/)(qa-e2e|native-e2e|qa\/steps)$/.test(dir);
+    // QA harnesses: compiled here (lint and test --no-run), run against the installed app elsewhere.
+    const isQa = /(^|\/)(qa-e2e|native-e2e|qa-steps|qa\/steps)$/.test(dir) || /-e2e$/.test(dir);
     const hasWasm = /\bwasm-bindgen\b/.test(raw) || /(^|\/)wasm$/.test(dir);
     workspaceRoots.push({
       id: dir === "." ? "root" : dir.replace(/\/src-tauri$/, "").replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "") || "root",
@@ -290,41 +319,35 @@ export function discoverRepo(repo) {
   if (files.some((f) => path.basename(f) === "Package.swift" && !isFixture(f))) capabilities.add("swift");
   if (files.some((f) => f.endsWith("go.mod") && !isFixture(f))) capabilities.add("go");
 
-  // Tauri configs & asset checks
+  // Tauri configs & asset checks (the checker reads `tauri.conf.json`; platform overrides are read too, after it).
+  const committed = (p) => treePaths.has(clean(p));
   const tauriConfigs = [];
-  for (const f of files.filter((p) => path.basename(p).startsWith("tauri.") && p.endsWith(".json") && !isFixture(p))) {
+  const tauriFiles = files.filter((p) => path.basename(p).startsWith("tauri.") && p.endsWith(".json") && !isFixture(p))
+    .sort((a, b) => (path.basename(a) === "tauri.conf.json" ? 0 : 1) - (path.basename(b) === "tauri.conf.json" ? 0 : 1) || a.localeCompare(b));
+  for (const f of tauriFiles) {
     const doc = readJson(path.join(absRepo, f));
     if (!doc) continue;
     capabilities.add("tauri-desktop");
-    const baseDir = path.dirname(f);
+    const baseDir = path.posix.dirname(f);
     const frontendDist = doc.build?.frontendDist ?? doc.build?.distDir ?? null;
-    const externalBin = Array.isArray(doc.bundle?.externalBin) ? doc.bundle.externalBin : [];
-    const resources = doc.bundle?.resources ?? null;
+    let bundle = isTable(doc.bundle) ? doc.bundle : {};
+    const resourceKeys = (b) => (Array.isArray(b.resources) ? b.resources : isTable(b.resources) ? Object.keys(b.resources) : []).filter((k) => typeof k === "string");
+    if (!(Array.isArray(bundle.externalBin) && bundle.externalBin.length) && !resourceKeys(bundle).length && isTable(doc.tauri?.bundle)) bundle = doc.tauri.bundle;
+    const externalBin = (Array.isArray(bundle.externalBin) ? bundle.externalBin : []).filter((k) => typeof k === "string");
+    const resources = resourceKeys(bundle);
+    // What the bundle names, from the config's folder, as the checker resolves it (a glob's literal head).
+    const bundled = [
+      ...externalBin.map((entry) => ({ kind: "externalBin", path: pjoin(baseDir, entry.split("*")[0]) })),
+      ...resources.map((entry) => ({ kind: "resource", path: pjoin(baseDir, entry.split("*")[0]) })),
+    ].filter((e) => !(e.path === ".." || e.path.startsWith("../")));
     const untracked = [];
-    if (frontendDist) {
-      const relFd = toPosix(path.posix.normalize(path.posix.join(baseDir, frontendDist)));
-      if (!files.some((p) => p === relFd || p.startsWith(`${relFd}/`))) untracked.push({ kind: "frontendDist", path: relFd });
+    let frontendPath = null;
+    if (frontendDist && !String(frontendDist).includes("://")) {
+      frontendPath = pjoin(baseDir, frontendDist);
+      if (!committed(frontendPath)) untracked.push({ kind: "frontendDist", path: frontendPath });
     }
-    for (const eb of externalBin) {
-      const relEb = toPosix(path.posix.normalize(path.posix.join(baseDir, eb)));
-      if (!files.some((p) => p.startsWith(relEb))) untracked.push({ kind: "externalBin", path: relEb });
-    }
-    if (resources && typeof resources === "object" && !Array.isArray(resources)) {
-      for (const k of Object.keys(resources)) {
-        const relPattern = toPosix(path.posix.normalize(path.posix.join(baseDir, k)));
-        const hasGlob = /[*?]/.test(relPattern);
-        let matched = false;
-        if (hasGlob) {
-          const re = new RegExp(`^${relPattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*/g, ".*").replace(/\*/g, "[^/]*")}$`);
-          matched = files.some((p) => re.test(p));
-        } else {
-          const clean = relPattern.replace(/\/+$/, "");
-          matched = files.some((p) => p === clean || p.startsWith(`${clean}/`));
-        }
-        if (!matched) untracked.push({ kind: "resource", path: relPattern });
-      }
-    }
-    tauriConfigs.push({ file: f, baseDir: toPosix(baseDir), frontendDist, externalBin, resources, untracked });
+    for (const e of bundled) if (!committed(e.path)) untracked.push({ kind: e.kind, path: e.path });
+    tauriConfigs.push({ file: f, baseDir: toPosix(baseDir), frontendDist, frontendPath, externalBin, resources, bundled, untracked });
   }
 
   // Toolchains
@@ -365,9 +388,28 @@ export function discoverRepo(repo) {
     if (/target-dir\s*=/m.test(raw)) cargoConfigFindings.push({ file: f, rule: "cargo-target-dir", message: "overrides target-dir (gate owns CARGO_TARGET_DIR)" });
   }
 
+  // Rust sources: what each crate includes and what its build script watches (S1, M2), grouped by the crate that owns the file.
+  const crateFacts = new Map(); // crate -> { includes: [repo path], watches: [{ buildRs, target }] }
+  for (const f of files.filter((p) => p.endsWith(".rs"))) {
+    const raw = readText(path.join(absRepo, f)) ?? "";
+    const crate = ownerOf(f, fileSet);
+    if (!crateFacts.has(crate)) crateFacts.set(crate, { includes: [], watches: [] });
+    const facts = crateFacts.get(crate);
+    for (const m of raw.matchAll(RE_INCLUDED)) facts.includes.push(pjoin(path.posix.dirname(f), m[1]));
+    if (path.posix.basename(f) !== "build.rs") continue;
+    const consts = new Map();
+    for (const m of raw.matchAll(RE_STR_CONST)) consts.set(m[1], m[2]);
+    for (const m of raw.matchAll(RE_RERUN)) {
+      const watched = m[1].startsWith("{") ? consts.get(m[1].slice(1, -1)) : m[1]; // a constant of the script's
+      if (!watched) continue;
+      const target = pjoin(path.posix.dirname(f), watched);
+      if (target === ".git" || target.startsWith(".git/")) continue; // B1's
+      facts.watches.push({ buildRs: f, target });
+    }
+  }
+
   // build.rs hazards (B1, B2, missing rerun-if-changed) & compile-time env vars (P0-4)
   const buildRsFindings = [];
-  const watchedOutside = [];
   const envVarsFound = new Map();
   const recordEnv = (name, file) => {
     const kind = classifyBuildEnv(name);
@@ -392,8 +434,6 @@ export function discoverRepo(repo) {
       const rel = toPosix(path.posix.normalize(path.posix.join(dir, target)));
       if (!rel.startsWith("..") && !files.some((p) => p === rel || p.startsWith(`${rel}/`))) {
         buildRsFindings.push({ file: f, rule: "B2-missing-watch", message: `build.rs unconditionally watches nonexistent path ${target} (causes permanent rebuilds)` });
-      } else if (!rel.startsWith("..")) {
-        watchedOutside.push({ buildRs: f, rel });
       }
     }
     for (const m of raw.matchAll(/(?:std::env::var(?:_os)?|env::var(?:_os)?)\s*\(\s*"([A-Z0-9_]+)"/g)) recordEnv(m[1], f);
@@ -452,13 +492,16 @@ export function discoverRepo(repo) {
     capabilities: [...capabilities].sort(),
     manifestFacts,
     files,
+    fileSet,
+    treePaths,
+    readRepo,
+    crateFacts,
     workspaceRoots,
     tauriConfigs,
     toolchains,
     profileFindings,
     cargoConfigFindings,
     buildRsFindings,
-    watchedOutside,
     envVars: [...envVarsFound.values()].sort((a, b) => a.name.localeCompare(b.name)),
     stagingFindings,
     doorFindings,
@@ -526,9 +569,38 @@ export function toolchainTomlFor(rel, toolchain = { profile: null, targets: [] }
     "[toolchain]",
     `channel = "${CANONICAL_RUST_CHANNEL}"`,
     ...(toolchain.profile ? [`profile = "${toolchain.profile}"`] : []),
-    'components = ["clippy", "rustfmt"]',
+    `components = [${CANONICAL_RUST_COMPONENTS.map((c) => JSON.stringify(c)).join(", ")}]`,
     ...(toolchain.targets.length ? [`targets = [${toolchain.targets.map((t) => JSON.stringify(t)).join(", ")}]`] : []),
   ].join("\n") + "\n";
+}
+
+// The `dest` of every sidecar a release config stages (JSON, or the legacy module read as text, never run).
+function sidecarDests(info, cfgRel) {
+  const raw = info.readRepo(cfgRel) ?? "";
+  const out = [];
+  if (cfgRel.endsWith(".json")) {
+    try { for (const s of JSON.parse(raw.replace(/^\uFEFF/, "")).sidecars ?? []) if (typeof s?.dest === "string") out.push(s.dest); } catch { /* ignore */ }
+    return out;
+  }
+  for (const m of raw.matchAll(/\bsidecars\s*:\s*\[/g)) {
+    let depth = 1;
+    let i = m.index + m[0].length;
+    const from = i;
+    for (; i < raw.length && depth > 0; i += 1) depth += raw[i] === "[" ? 1 : raw[i] === "]" ? -1 : 0;
+    for (const d of raw.slice(from, i).matchAll(/\bdest\s*:\s*["'`]([^"'`$]+)["'`]/g)) out.push(d[1]);
+  }
+  return out;
+}
+
+// Whether an existing rust-toolchain.toml already says what sync would write: the same channel, profile, targets and
+// components, whatever the order of the components (an app pinned [clippy, rustfmt] is not churned).
+function sameToolchain(current, want) {
+  if (current === null) return false;
+  if (current === want) return true;
+  try {
+    const norm = (text) => JSON.stringify(Object.entries(parseToml(text).toolchain ?? {}).map(([k, v]) => [k, Array.isArray(v) ? [...v].sort() : v]).sort(([x], [y]) => x.localeCompare(y)));
+    return norm(current) === norm(want);
+  } catch { return false; }
 }
 
 // Render canonical `gate.json` for a discovered repository.
@@ -544,41 +616,40 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
   const closureWarnings = [];
   const problems = [];
   for (const ws of activeWs) {
-    const { reads, warnings, hasDocLib, hasTests } = resolveWorkspaceReads(info.repo, ws.dir, info.files);
-    closureWarnings.push(...warnings);
-    const readSet = new Set(reads);
+    const closure = crateClosure(info, ws);
+    closureWarnings.push(...closure.warnings);
+    const { hasLib, hasDocLib } = packageFacts(info, closure);
 
-    // A build.rs's watched files belong to the workspace that compiles it: its folder is in this workspace's reads.
-    for (const w of info.watchedOutside) {
-      if (reads.some((r) => w.buildRs === r || w.buildRs.startsWith(`${r}/`))) readSet.add(w.rel);
-    }
-    const extraReads = info.manifestFacts.extraReads[ws.id];
-    for (const extra of Array.isArray(extraReads) ? extraReads : []) readSet.add(extra);
-    if (info.manifestFacts.sidecar) readSet.add(info.manifestFacts.sidecar);
+    // The workspace's own Cargo reads: its crates, and the root files every Cargo run in it reads.
+    const cargoReads = new Set(closure.needs);
+    if (ws.dir !== ".") cargoReads.add(ws.dir);
+    else for (const f of ["Cargo.toml", "Cargo.lock"]) if (info.fileSet.has(f)) cargoReads.add(f);
+    cargoReads.add("rust-toolchain.toml");
+    for (const cand of ["clippy.toml", pjoin(ws.dir, "rust-toolchain.toml")]) if (info.fileSet.has(cand)) cargoReads.add(cand);
+    // `cargo fmt` reads the crates' sources, rustfmt's config and the pin, nothing a build includes or a check adds (S1).
+    const fmtReads = new Set(cargoReads);
+    for (const cand of ["rustfmt.toml", ".rustfmt.toml", pjoin(ws.dir, "rustfmt.toml"), pjoin(ws.dir, ".rustfmt.toml")]) if (info.fileSet.has(cand)) fmtReads.add(cand);
+    fmtReads.delete("clippy.toml");
 
-    const wsReads = collapseReads(readSet);
-    checks.push({
-      id: `fmt-${ws.id}`,
-      dir: ws.dir,
-      reads: wsReads,
-      cmd: "cargo fmt --all -- --check",
-    });
+    // The Tauri config the workspace compiles: owned by one of its crates (or, failing that, sitting in or just below its folder).
+    const confsHere = info.tauriConfigs.filter((t) => closure.crates.includes(ownerOf(t.file, info.fileSet)));
+    const matchingTauri = confsHere[0] ?? info.tauriConfigs.find((t) => t.baseDir === ws.dir || t.baseDir === (ws.dir === "." ? "src-tauri" : `${ws.dir}/src-tauri`));
+    const tauriHere = confsHere.length ? confsHere : matchingTauri ? [matchingTauri] : [];
 
-    // Build Tauri frontend setup if this workspace has a Tauri config with untracked frontendDist
+    // Setup: build the Tauri frontend when the commit does not have it.
     const setup = [];
-    const matchingTauri = info.tauriConfigs.find(
-      (t) => t.baseDir === ws.dir || t.baseDir === (ws.dir === "." ? "src-tauri" : `${ws.dir}/src-tauri`),
-    );
-    if (matchingTauri && matchingTauri.frontendDist) {
+    const wsReads = new Set();
+    if (matchingTauri && matchingTauri.frontendPath && matchingTauri.untracked.some((u) => u.kind === "frontendDist")) {
       const feRootRel = toPosix(path.posix.normalize(path.posix.join(matchingTauri.baseDir, "..")));
       const fePrefix = feRootRel === "." ? "" : `${feRootRel}/`;
       const relToWs = toPosix(path.posix.relative(ws.dir === "." ? "." : ws.dir, feRootRel));
       const pnpmDirFlag = relToWs === "." ? "" : `--dir ${relToWs} `;
       const feReads = info.files.filter((f) => f.startsWith(fePrefix) && FRONTEND_FILE.test(f.slice(fePrefix.length)));
-      for (const d of ["src", "public"]) if (info.files.some((f) => f.startsWith(`${fePrefix}${d}/`))) feReads.push(`${fePrefix}${d}`);
+      // The frontend bundles its legal texts (@rightkit/legal: legal/legal-manifest.json, legal/*.md) and generated contracts.
+      for (const d of ["src", "public", "legal", "shared"]) if (info.files.some((f) => f.startsWith(`${fePrefix}${d}/`))) feReads.push(`${fePrefix}${d}`);
       feReads.sort();
-      for (const r of feReads) readSet.add(r);
-      const distRelToWs = toPosix(path.posix.relative(ws.dir === "." ? "." : ws.dir, toPosix(path.posix.normalize(path.posix.join(matchingTauri.baseDir, matchingTauri.frontendDist)))));
+      for (const r of feReads) wsReads.add(r);
+      const distRelToWs = toPosix(path.posix.relative(ws.dir === "." ? "." : ws.dir, matchingTauri.frontendPath));
       // Setup outputs are from the workspace folder and may sit above it (a Tauri frontend above src-tauri, gate G2),
       // never outside the repository.
       const inRepo = (p) => !toPosix(path.posix.normalize(path.posix.join(ws.dir, p))).split("/").includes("..");
@@ -599,65 +670,131 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
         });
       }
     }
+    // What the setup steps make, from the repository's root.
+    const made = setup.flatMap((s) => (s.outputs ?? []).map((o) => pjoin(ws.dir, o)));
 
-    // Detect if this Tauri workspace has a right-release.config.{mjs,json} for sidecar staging & packaging.
+    // M2: files `include_str!`/`include_bytes!` name, and paths a build script watches, in every crate compiled here.
+    for (const crate of closure.crates) {
+      const facts = info.crateFacts.get(crate);
+      if (!facts) continue;
+      for (const target of facts.includes) cargoReads.add(target);
+      for (const w of facts.watches) if (info.treePaths.has(w.target) || coveredBy(w.target, made)) cargoReads.add(w.target);
+    }
+    for (const extra of Array.isArray(info.manifestFacts.extraReads[ws.id]) ? info.manifestFacts.extraReads[ws.id] : []) cargoReads.add(extra);
+    if (info.manifestFacts.sidecar) cargoReads.add(info.manifestFacts.sidecar);
+    checks.push({
+      id: `fmt-${ws.id}`,
+      dir: ws.dir,
+      reads: collapseReads(fmtReads),
+      cmd: "cargo fmt --all -- --check",
+    });
+    // R1: one lock check per workspace.
+    checks.push({
+      id: `lock-${ws.id}`,
+      dir: ws.dir,
+      reads: [pjoin(ws.dir, "Cargo.toml"), pjoin(ws.dir, "Cargo.lock")].sort(),
+      cmd: "cargo metadata --locked --offline --no-deps",
+    });
+    for (const r of cargoReads) wsReads.add(r);
+
+    // The frontend (committed, or made by setup above) and the bundled files the commit has.
+    const missingBundle = [];
+    for (const conf of tauriHere) {
+      if (conf.frontendPath && !conf.untracked.some((u) => u.kind === "frontendDist")) wsReads.add(conf.frontendPath);
+      for (const e of conf.bundled) {
+        if (info.treePaths.has(e.path)) wsReads.add(e.path);
+        else if (!coveredBy(e.path, made)) missingBundle.push({ ...e, file: conf.file });
+      }
+    }
+    // The release config a Tauri workspace stages and packages with.
     let releaseCfgRel = null;
     if (matchingTauri) {
       const feRootRel = toPosix(path.posix.normalize(path.posix.join(matchingTauri.baseDir, "..")));
       const fePrefix = feRootRel === "." ? "" : `${feRootRel}/`;
       for (const cand of [`${fePrefix}right-release.config.mjs`, `${fePrefix}right-release.config.json`, "right-release.config.mjs", "right-release.config.json"]) {
-        if (info.files.includes(cand)) { releaseCfgRel = cand; break; }
+        if (info.fileSet.has(cand)) { releaseCfgRel = cand; break; }
       }
-      if (releaseCfgRel) readSet.add(releaseCfgRel);
+      if (releaseCfgRel) wsReads.add(releaseCfgRel);
     }
+    // A sidecar the release config stages into a bundled folder the commit does not have is made by the package step (S3).
+    if (releaseCfgRel) {
+      for (const dest of sidecarDests(info, releaseCfgRel)) {
+        const abs = pjoin(path.posix.dirname(releaseCfgRel), dest);
+        const holder = tauriHere.flatMap((conf) => conf.bundled.map((e) => ({ ...e, file: conf.file }))).find((e) => under(abs, e.path));
+        if (holder && !info.treePaths.has(abs) && !missingBundle.some((m) => under(abs, m.path) || under(m.path, abs))) missingBundle.push({ kind: "sidecar", path: abs, file: holder.file });
+      }
+    }
+    // M1: every Tauri workspace clears externalBin and resources in b, build and tests, whether or not the commit has them.
+    const clear = tauriHere.length > 0;
 
-    const hasUntrackedSidecars = Boolean(
-      matchingTauri && matchingTauri.untracked.some((u) => u.kind === "externalBin" || u.kind === "resource"),
-    );
     const feRootRelForCmd = matchingTauri ? toPosix(path.posix.normalize(path.posix.join(matchingTauri.baseDir, ".."))) : ".";
     const relFeFromWs = toPosix(path.posix.relative(ws.dir === "." ? "." : ws.dir, feRootRelForCmd));
     const pnpmPrefix = relFeFromWs === "." ? "pnpm exec" : `pnpm --dir ${relFeFromWs} exec`;
     // `pnpm --dir <frontend> exec` runs in the frontend folder, so the config path is relative to it.
     const cfgName = releaseCfgRel ? toPosix(path.posix.relative(feRootRelForCmd, releaseCfgRel)) || path.posix.basename(releaseCfgRel) : null;
-
-    const bSteps = [];
-    if (hasUntrackedSidecars && cfgName) {
-      // Stage Cargo sidecars and pinned runtime assets inside `b` (never `setup`, which refuses Rust compiles)
-      // BEFORE compiling the Tauri workspace so `tauri-build` finds every externalBin/resource and compiles once.
-      bSteps.push({ cmd: `${pnpmPrefix} right-release stage-sidecar --config ${cfgName} --target x86_64-pc-windows-msvc`, systems: ["windows"] });
-      bSteps.push({ cmd: `${pnpmPrefix} right-release stage-sidecar --config ${cfgName} --target aarch64-apple-darwin`, systems: ["macos"] });
+    if (missingBundle.length > 0 && !cfgName) {
+      for (const m of missingBundle) problems.push({ rule: "I19-tauri-asset", file: m.file, message: `untracked Tauri ${m.kind} ${m.path} must be staged by a package step (needs a right-release config) before the desktop is packaged` });
     }
+
     const ov = info.manifestFacts.workspaceOverrides[ws.id] ?? { features: [], extraB: [], systems: [] };
+    // M1: every command of a Tauri workspace clears the bundle, per system.
+    const wsSystems = ov.systems.length ? ov.systems : ws.isWindowsOnly ? ["windows"] : null;
+    const variants = [
+      { systems: ["windows"], wrap: (c) => `set TAURI_CONFIG=${TAURI_CLEAR_CONFIG}&& ${c}` },
+      { systems: ["macos", "linux"], wrap: (c) => `TAURI_CONFIG='${TAURI_CLEAR_CONFIG}' ${c}` },
+    ];
+    const emit = (step) => {
+      if (!clear || /TAURI_CONFIG/.test(stepCmd(step))) return [step];
+      const obj = typeof step === "string" ? { cmd: step } : step;
+      const rows = [];
+      for (const v of variants) {
+        let sys = v.systems;
+        if (Array.isArray(obj.systems)) sys = sys.filter((s) => obj.systems.includes(s));
+        if (wsSystems) sys = sys.filter((s) => wsSystems.includes(s));
+        if (sys.length) rows.push({ ...obj, cmd: v.wrap(obj.cmd), systems: sys });
+      }
+      return rows;
+    };
+
     const feat = ov.features.length ? ` --features ${ov.features.join(",")}` : "";
     const cargo = (sub, rest) => `cargo ${sub} --workspace${feat} ${rest}`;
     const feDir = matchingTauri ? (feRootRelForCmd === "." ? "" : `${feRootRelForCmd}/`) : null;
     const fePkg = feDir === null ? null : readJson(path.join(info.repo, `${feDir}package.json`));
-    const hasTs = Boolean(fePkg && (fePkg.devDependencies?.typescript || fePkg.dependencies?.typescript) && info.files.includes(`${feDir}tsconfig.json`));
-    if (hasTs) bSteps.push(`${pnpmPrefix} tsc --noEmit`);
-    bSteps.push(cargo("clippy", "--all-targets --locked --release -- -D warnings"));
-    for (const step of ov.extraB) bSteps.push(step);
-    if (!ws.isQa) bSteps.push(cargo("test", "--locked --release --no-run --lib --bins --tests"));
-    else if (hasTests) bSteps.push("cargo test --workspace --locked --release --no-run");
-    if (!ws.isQa && hasDocLib) bSteps.push(cargo("test", "--locked --release --doc"));
+    const hasTs = Boolean(fePkg && (fePkg.devDependencies?.typescript || fePkg.dependencies?.typescript) && info.fileSet.has(`${feDir}tsconfig.json`));
+    // No `--lib` where the workspace has no library target: Cargo refuses it.
+    const libFlag = hasLib ? " --lib" : "";
 
+    const bRaw = [];
+    if (hasTs) bRaw.push(`${pnpmPrefix} tsc --noEmit`);
+    bRaw.push(cargo("clippy", "--all-targets --locked --release -- -D warnings"));
+    bRaw.push(...ov.extraB);
+    if (!ws.isQa) bRaw.push(cargo("test", `--locked --release --no-run${libFlag} --bins --tests`));
+    else bRaw.push(cargo("test", "--locked --release --no-run"));
+    if (!ws.isQa && hasDocLib) bRaw.push(cargo("test", "--locked --release --doc"));
+
+    // Package: stage the sidecars the commit lacks, then package (M1: staging is a package step, never a `b` step).
     const pkgSteps = [];
     if (matchingTauri && cfgName) {
+      if (missingBundle.length > 0) {
+        pkgSteps.push({ cmd: `${pnpmPrefix} right-release stage-sidecar --config ${cfgName} --target x86_64-pc-windows-msvc`, systems: ["windows"] });
+        pkgSteps.push({ cmd: `${pnpmPrefix} right-release stage-sidecar --config ${cfgName} --target aarch64-apple-darwin`, systems: ["macos"] });
+      }
       pkgSteps.push({ cmd: `${pnpmPrefix} right-release package --config ${cfgName} --platform win`, systems: ["windows"] });
       pkgSteps.push({ cmd: `${pnpmPrefix} right-release package --config ${cfgName} --platform mac`, systems: ["macos"] });
     }
 
-    const wsEntry = {
+    workspaces.push({
       id: ws.id,
       dir: ws.dir,
-      reads: collapseReads(readSet),
-      ...(ov.systems.length ? { systems: ov.systems } : ws.isWindowsOnly ? { systems: ["windows"] } : {}),
+      reads: collapseReads(wsReads),
+      ...(wsSystems ? { systems: wsSystems } : {}),
       ...(setup.length ? { setup } : {}),
-      b: bSteps,
-      build: [cargo("build", "--locked --release")],
+      b: bRaw.flatMap(emit),
+      build: emit(cargo("build", "--locked --release")),
       ...(pkgSteps.length ? { package: pkgSteps } : {}),
-      ...(ws.isQa ? {} : { tests: [cargo("test", "--locked --release --no-fail-fast --lib --bins --tests")] }),
-    };
-    workspaces.push(wsEntry);
+      // S5: a QA harness is compiled here and run against the installed app elsewhere, so its tests row is explicitly empty.
+      tests: ws.isQa ? [] : emit(cargo("test", `--locked --release --no-fail-fast${libFlag} --bins --tests`)),
+    });
   }
 
   // Preserve app-specific Class A checks (e.g. audit, deny, openapi, contract checks) while replacing fmt/lock checks.
@@ -708,7 +845,7 @@ export function planRepoSync(repo, { includeStandardFloor = false, syncGate = tr
     for (const rel of tcTargets) {
       const want = toolchainTomlFor(rel, info.manifestFacts.toolchain);
       const current = readText(path.join(info.repo, rel));
-      if (current !== want) {
+      if (!sameToolchain(current, want)) {
         actions.push({ file: rel, kind: current === null ? "create" : "update", reason: `pin Rust ${CANONICAL_RUST_CHANNEL} with clippy+rustfmt and only the targets the app declares`, content: want });
       }
     }
@@ -784,13 +921,6 @@ export function planRepoSync(repo, { includeStandardFloor = false, syncGate = tr
       blockers.push({ rule: "P0-4-secret-env", file: ev.files[0], message: `secret-like build-time env var ${ev.name} requires security classification before declaring` });
     } else if (!info.manifestFacts.envAllow.includes(ev.name)) {
       blockers.push({ rule: "I20-undeclared-env", file: ev.files[0], message: `undeclared build-time env var ${ev.name} (classify and add to right-release.config standard.env)` });
-    }
-  }
-  for (const tc of info.tauriConfigs) {
-    for (const u of tc.untracked) {
-      if (u.kind !== "frontendDist") {
-        blockers.push({ rule: "I19-tauri-asset", file: tc.file, message: `untracked Tauri ${u.kind} ${u.path} must be built/staged before desktop compile` });
-      }
     }
   }
 
