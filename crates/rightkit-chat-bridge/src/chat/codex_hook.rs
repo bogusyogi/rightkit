@@ -101,6 +101,17 @@ const MESSAGE_CAP: usize = 131_072;
 /// A claim whose output was never confirmed written (crash, closed pipe) is given back to the
 /// inbox after this long. A hook run takes seconds, so a longer wait only means the next run.
 const CLAIM_TIMEOUT_SECS: u64 = 120;
+/// How long a hook run may take before it must not hand messages over. Codex and Claude are
+/// installed with a 10-second hook timeout (`install.rs`, the plugins' `hooks.json`), and on Windows
+/// the plugin's PowerShell launcher spends part of it before this process starts. Output written
+/// after the harness gave up is thrown away while the write itself succeeds, so a late run marked
+/// its messages handed over and they never arrived (#855). A late run gives them back instead.
+const EMIT_BUDGET: Duration = Duration::from_secs(6);
+
+/// Whether a run that has taken `elapsed` may still hand its claimed messages to the chat.
+fn in_time(elapsed: Duration) -> bool {
+    elapsed <= EMIT_BUDGET
+}
 const PRUNE_AFTER: Duration = Duration::from_secs(7 * 24 * 3600);
 const PRUNE_EXAMINE: usize = 200;
 /// Put in front of every delivery. The second sentence exists because neither tool draws
@@ -722,9 +733,22 @@ struct Emission {
 }
 
 fn run(tool: Tool) -> i32 {
+    let started = std::time::Instant::now();
     let mut confirm = None;
     let mut emission = None;
-    if let Some(output) = hook_output(tool, &mut confirm, &mut emission) {
+    let output = hook_output(tool, &mut confirm, &mut emission);
+    if let Some(Emission { dir, held }) = emission.take_if(|_| !in_time(started.elapsed())) {
+        // Too late for the harness to read it: back to the inbox for the next hook run. Nothing
+        // is printed; receipt notices taken for this output are dropped with it.
+        hook_note(tool, "late_released", held.len());
+        if let Some(root) = chat_root() {
+            let store = super::store::Store::at_chat_folder(&root);
+            for c in &held {
+                super::trace::mark(&store, &c.id, "hook_claim", "late_released");
+            }
+        }
+        release_claims(&dir, &held);
+    } else if let Some(output) = output {
         use std::io::Write;
         // `println!` panics on a closed pipe; the claim must survive that, so write by hand.
         let mut out = std::io::stdout().lock();
@@ -1275,6 +1299,15 @@ fn host_probe() {}
 #[cfg(test)]
 mod harness_tests {
     use super::*;
+
+    #[test]
+    fn a_run_past_the_budget_hands_nothing_over() {
+        assert!(in_time(Duration::from_millis(5_900)));
+        assert!(in_time(EMIT_BUDGET));
+        assert!(!in_time(EMIT_BUDGET + Duration::from_millis(1)));
+        // The 10-second wake turn of #855 is well past it.
+        assert!(!in_time(Duration::from_millis(10_100)));
+    }
 
     fn seen(pid: u32, name: &str, cmd: &[&str]) -> Seen {
         Seen {
