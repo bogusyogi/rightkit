@@ -1,4 +1,5 @@
 import { validateSidecarManifest } from "./stage-sidecar.mjs";
+import { RIGHTKIT_IDENTITY_FILE, isRightKitIdentity } from "./broker-exception.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1785,4 +1786,14 @@ export async function main(argv, { out = (s) => process.stdout.write(`${s}\n`), 
   for (const line of result.lines) out(line);
   for (const line of result.errLines) err(line);
   return result.exitCode;
+}
+
+// GC-A15: an app carries no [profile.*] table but [profile.release]. One "<label or dir> ..." line per finding; RightKit's own repository is judged per unit and gives none.
+export async function cargoProfileRuleLines({ tracked, snapshotDir, label }) {
+  let rightkitRepo = false;
+  if (tracked.includes(RIGHTKIT_IDENTITY_FILE)) { try { rightkitRepo = isRightKitIdentity(fs.readFileSync(path.join(snapshotDir, ...RIGHTKIT_IDENTITY_FILE.split("/")), "utf8")); } catch { rightkitRepo = false; } }
+  if (rightkitRepo) return [];
+  const appRoots = [...new Set(tracked.filter((f) => /(^|\/)right-release\.config\.(json|mjs)$/.test(f)).map((f) => path.posix.dirname(f)))].sort();
+  const { scanCargoProfileContract, formatCargoProfileFindings } = await import("./cargo-profile-contract.mjs");
+  return appRoots.flatMap((dir) => formatCargoProfileFindings(scanCargoProfileContract(path.join(snapshotDir, ...(dir === "." ? [] : dir.split("/"))), { sources: false }).filter((f) => f.rule === "profile-extra" && /^\[profile\.[^\]]+\] is not allowed/.test(f.message)), dir === "." ? label : dir));
 }

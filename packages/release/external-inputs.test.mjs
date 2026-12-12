@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { externalInputs } from "./bin/rightkit-gate.mjs";
+import { externalInputs } from "./crate-workspaces.mjs";
 
 const repo = (files) => {
   const dirs = new Set(["."]);

@@ -19,7 +19,6 @@ import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { planScans, runScans, scanFailures, scanDeferrals, scanToolPolicyFromPipeline, defaultSpawnAsync, writeTscProject, TSC_PROJECT } from "../deterministic-scans.mjs";
 import { TOOL_FINGERPRINTS, checkerFingerprint, outsideReads, perFileKeyWord, perFileReads, tscReads } from "./check-reads.mjs";
-import * as legacyMain from "./legacy-main.mjs";
 import * as appCheck from "../app-check.mjs";
 import * as lockGraph from "../lock-graph.mjs";
 import * as crateWorkspaces from "../crate-workspaces.mjs";
@@ -121,22 +120,21 @@ export function memoPlan(root, { platform = process.platform, includeTests = fal
   return planned;
 }
 
-// The planner's inputs, as the old gate's whole-commit check builds them (gate/legacy-main.mjs main): the
+// The planner's inputs, as the old gate's whole-commit check builds them (gate/legacy-main.mjs main; its discovery helpers now live in crate-workspaces.mjs): the
 // Cargo workspaces and their units (with the gate config's fixtures left out), the npm units and pnpm roots,
 // ci/gate.config.json's feature sets, the end-to-end crates, each lock, the crates' reverse dependents and
 // vendored inputs, and ci/shards.json's solo list. Without them the planner would see other units and
 // other feature sets than the gate it replaces (T57).
 export function planContext(root, { files = trackedFiles(root), platform = process.platform } = {}) {
-  const legacy = legacyMain;
   const read = (f) => fs.readFileSync(path.isAbsolute(f) ? f : path.join(root, f), "utf8");
   const exists = (f) => fs.existsSync(path.isAbsolute(f) ? f : path.join(root, f));
   const tracked = (name) => files.filter((f) => f === name || f.endsWith(`/${name}`));
   let fixtures = [];
   try { const f = JSON.parse(read("ci/gate.config.json")).fixtures; if (Array.isArray(f)) fixtures = f.filter((d) => typeof d === "string"); } catch { /* none */ }
   const spawn = (cmd, args, opts = {}) => spawnSync(cmd, args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 30, windowsHide: true, ...opts });
-  const npmUnits = legacy.discoverNpmUnits({ root, tracked, readFile: read, exists });
-  const npmRoots = legacy.discoverPnpmRoots({ root, tracked, exists });
-  const rust = memoJson(root, `rust-${platform}`, () => legacy.discoverRustWorkspaces({ root, spawn, cargoCommand: ["cargo"], tracked, fixtures, readFile: read }));
+  const npmUnits = crateWorkspaces.discoverNpmUnits({ root, tracked, readFile: read, exists });
+  const npmRoots = crateWorkspaces.discoverPnpmRoots({ root, tracked, exists });
+  const rust = memoJson(root, `rust-${platform}`, () => crateWorkspaces.discoverRustWorkspaces({ root, spawn, cargoCommand: ["cargo"], tracked, fixtures, readFile: read }));
   let crateFeatures = {}; let packageFeatures = {}; let swiftPackages = {};
   try { const c = JSON.parse(read("ci/gate.config.json")); crateFeatures = c.rust ?? {}; packageFeatures = c.npm ?? {}; swiftPackages = c.swift && typeof c.swift === "object" ? c.swift : {}; } catch { /* none */ }
   const e2eCrateDirs = rust.units.length ? new Set(appCheck.e2eCrates(root, files).crates.map((c) => c.dir)) : null;
@@ -152,7 +150,7 @@ export function planContext(root, { files = trackedFiles(root), platform = proce
     const graph = new Map();
     for (const [name, set] of crateWorkspaces.pathDependencies(root, io, crateWorkspaces.crateWorkspaces(root, io))) if (known.has(name)) graph.set(name, new Set([...set].filter((d) => known.has(d))));
     crateDependents = (names) => crateWorkspaces.reverseDependents([...names].filter((n) => known.has(n)), graph);
-    externalInputs = legacy.vendorOwners(crateUnits, (u) => read(path.join(u.dir, "Cargo.toml")));
+    externalInputs = crateWorkspaces.vendorOwners(crateUnits, (u) => read(path.join(u.dir, "Cargo.toml")));
   }
   let shardSolo = [];
   try { const solo = JSON.parse(read("ci/shards.json")).solo; if (Array.isArray(solo)) shardSolo = solo.filter((n) => typeof n === "string"); } catch { /* none */ }
