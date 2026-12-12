@@ -22,6 +22,28 @@ const STORED_TIMEOUT_MS = 60_000;
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const treeInfo = (repo, commit) => { try { return treeInRepo(repo)(commit); } catch { return null; } };
 
+// bogusyogi/orthic#36 RK-03 condition (b): the commit's own gate.json says which steps of a workspace make a final output. A selected workspace whose
+// `package` step has a step that declares no `outputs` leaves the gate nothing to keep for it, so `gate stored` cannot vouch for it: refuse it by name
+// whatever the reply lists. A workspace with no `package` step is not asked for an archive and is not refused here; a selected id gate.json does not
+// declare is refused, and so is a gate.json that cannot be read or has no workspaces.
+const gateJsonAtCommit = (repo, commit) => JSON.parse(String(execFileSync("git", ["-C", repo, "show", `${commit}:gate.json`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 24, windowsHide: true })));
+export function declaredWithoutOutputs(gateJson, ids) {
+  const problems = [];
+  const spaces = isObject(gateJson) && Array.isArray(gateJson.workspaces) ? gateJson.workspaces : null;
+  if (!spaces) return ["the commit's gate.json declares no workspaces, so no declared step can be checked for outputs"];
+  for (const id of ids) {
+    const space = spaces.find((w) => isObject(w) && w.id === id);
+    if (!space) { problems.push(`workspace ${id}: the commit's gate.json does not declare it`); continue; }
+    if (space.package === undefined) continue;
+    const steps = Array.isArray(space.package) ? space.package : [space.package];
+    steps.forEach((st, i) => {
+      const outs = isObject(st) ? st.outputs : undefined;
+      if (!Array.isArray(outs) || outs.length === 0 || outs.some((o) => typeof o !== "string" || !o.trim())) problems.push(`workspace ${id}: package step ${i + 1}${isObject(st) && typeof st.cmd === "string" ? ` (${st.cmd})` : ""} declares no outputs in gate.json, so the gate keeps nothing for it`);
+    });
+  }
+  return problems;
+}
+
 // The name and version of the package inside an archive, read the way publish-local-npm.mjs reads it.
 function packedManifest(archiveFile, spawn) {
   const r = spawn("tar", ["-xzOf", path.basename(archiveFile), "package/package.json"], { cwd: path.dirname(path.resolve(archiveFile)), encoding: "utf8", maxBuffer: 1 << 24, windowsHide: true });
@@ -112,7 +134,7 @@ export function gateAdmissionRefusal({ gateAdmission, commit, readStored, files 
   return null;
 }
 
-export function admitStoredGateRelease({ archiveFile, commit, repo = process.cwd(), workspace = null, version = null, env = process.env, platform = process.platform, spawn = spawnSync, spawnTar = spawnSync, exists = fs.existsSync, homedir = os.homedir, managedGate = locateManagedGate, readFile = fs.readFileSync, treeOf = treeInfo, timeoutMs = STORED_TIMEOUT_MS } = {}) {
+export function admitStoredGateRelease({ archiveFile, commit, repo = process.cwd(), workspace = null, version = null, env = process.env, platform = process.platform, spawn = spawnSync, spawnTar = spawnSync, exists = fs.existsSync, homedir = os.homedir, managedGate = locateManagedGate, readFile = fs.readFileSync, readGateJson = gateJsonAtCommit, treeOf = treeInfo, timeoutMs = STORED_TIMEOUT_MS } = {}) {
   const facts = { host: platform === "darwin" ? "mac" : platform === "win32" ? "dell" : platform, version: null, archiveSha256: null, commit: commit ?? null, tree: null, to: "package", workspace, step: null, rel: null, storedFile: null };
   const refuse = (...problems) => ({ ok: false, problems, facts });
   if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit)) return refuse(`the release commit must be a full 40-hex commit id, not ${JSON.stringify(commit ?? null)}`);
@@ -125,6 +147,9 @@ export function admitStoredGateRelease({ archiveFile, commit, repo = process.cwd
   if (stored.early) return refuse(...stored.problems);
   const { problems, entries } = stored;
   const root = path.resolve(repo);
+  let declared = null;
+  try { declared = readGateJson(root, commit); } catch (e) { problems.push(`the commit's gate.json cannot be read (${e.code ?? e.message}), so the steps it declares cannot be checked for outputs`); }
+  if (declared !== null) problems.push(...declaredWithoutOutputs(declared, workspace ? [workspace] : Object.keys(isObject(stored.reply?.workspaces) ? stored.reply.workspaces : {})));
   const matches = entries.filter((e) => e.digest === facts.archiveSha256);
   if (!matches.length) problems.push(`stale or foreign archive: no output the gate stored for ${commit} has the SHA-256 ${facts.archiveSha256}`);
   else if (matches.length > 1) problems.push(`the archive's SHA-256 ${facts.archiveSha256} is stored more than once (${matches.map((m) => `${m.workspace}/${m.step}/${m.rel}`).join(", ")}): the output it came from is not one`);

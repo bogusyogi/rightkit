@@ -12,11 +12,13 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { GATE_COMMIT } from "./gate/gate-pin.mjs";
-import { admitStoredGateRelease as admitWithLocator, gateReleaseGuard, main, GATE_PACKAGE } from "./gate-release-admission.mjs";
+import { admitStoredGateRelease as admitWithLocator, declaredWithoutOutputs, gateReleaseGuard, main, GATE_PACKAGE } from "./gate-release-admission.mjs";
 
 // The stand-in is the managed gate for the tests that ask it questions; `admitWithLocator` is the real locating.
 const STAND_IN_GATE = () => ({ gate: process.execPath });
-const admitStoredGateRelease = (args) => admitWithLocator({ managedGate: STAND_IN_GATE, ...args });
+// The commit's gate.json (RK-03 condition b) is handed in too: a stand-in whose workspaces (every id these tests' replies name) have a package step that declares its outputs.
+const declaredGate = (packageStep = [{ cmd: "pnpm pack --pack-destination .gate-pack", outputs: [".gate-pack"] }]) => ({ workspaces: ["root", "other", "a", "b"].map((id) => ({ id, dir: ".", b: [{ cmd: "node --check x.mjs" }], package: packageStep })) });
+const admitStoredGateRelease = (args) => admitWithLocator({ managedGate: STAND_IN_GATE, readGateJson: () => declaredGate(), ...args });
 
 const COMMIT = "c".repeat(40); const TREE = "d".repeat(40); const VERSION = "0.6.100";
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -242,6 +244,26 @@ test("the managed gate is the one started: the same stand-in, handed in as the m
   const r = admitStoredGateRelease({ archiveFile, commit: COMMIT, repo, env, version: VERSION, treeOf: () => TREE });
   assert.equal(r.ok, true, r.problems.join(" | "));
   assert.equal(starts().length, 1);
+}));
+
+test("a selected workspace whose package step declares no outputs in the commit's gate.json is refused, whatever the gate stored", () => withScene(({ admit }) => {
+  const ok = admit();
+  assert.equal(ok.ok, true, ok.problems.join(" | "));
+  // The negative control passes above; each declaration below leaves the gate's reply untouched (it still stores the archive).
+  for (const [label, step] of [["no outputs key", [{ cmd: "pnpm pack" }]], ["empty outputs", [{ cmd: "pnpm pack", outputs: [] }]], ["blank output", [{ cmd: "pnpm pack", outputs: [" "] }]], ["second step bare", [{ cmd: "pnpm pack", outputs: [".gate-pack"] }, { cmd: "node sign.mjs" }]], ["step not an object", ["pnpm pack"]]]) {
+    refused(admit({ readGateJson: () => declaredGate(step) }), /workspace root: package step \d+.* declares no outputs in gate\.json/);
+    assert.ok(label);
+  }
+  // A workspace with no package step is not asked for an archive; one gate.json does not declare is refused; an unreadable or empty gate.json is refused.
+  assert.equal(admit({ readGateJson: () => ({ workspaces: [{ id: "root", b: [{ cmd: "x" }] }] }) }).ok, true);
+  refused(admit({ readGateJson: () => ({ workspaces: [{ id: "other", package: [{ cmd: "x", outputs: ["o"] }] }] }) }), /workspace root: the commit's gate\.json does not declare it/);
+  refused(admit({ readGateJson: () => { throw Object.assign(new Error("no such path"), { code: "ENOENT" }); } }), /gate\.json cannot be read \(ENOENT\)/);
+  refused(admit({ readGateJson: () => ({}) }), /gate\.json declares no workspaces/);
+  // Only a selected workspace counts: with --workspace, a sibling's bare package step is not this archive's problem.
+  const two = { workspaces: [{ id: "root", package: [{ cmd: "pack", outputs: ["o"] }] }, { id: "docs", package: [{ cmd: "pack" }] }] };
+  assert.equal(admit({ workspace: "root", readGateJson: () => two }).ok, true);
+  assert.deepEqual(declaredWithoutOutputs(two, ["docs"]).length, 1);
+  assert.deepEqual(declaredWithoutOutputs(two, ["root"]), []);
 }));
 
 test("a managed-folder gate that is not the pinned one is never asked `stored`: admission is refused before the reply is read", () => withScene(({ repo, archiveFile, env, starts, admit }) => {
