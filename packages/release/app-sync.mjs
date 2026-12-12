@@ -130,8 +130,14 @@ export function readAppManifestFacts(repo) {
   for (const [id, raw] of Object.entries(table(std.workspaces, "workspaces"))) {
     const at = `workspaces.${id}`;
     const ov = table(raw, at);
-    for (const key of Object.keys(ov)) if (!["features", "extraB", "systems"].includes(key)) problems.push(`${at}.${key} is not a key sync reads (features, extraB, systems)`);
+    for (const key of Object.keys(ov)) if (!["features", "extraB", "systems", "onePass"].includes(key)) problems.push(`${at}.${key} is not a key sync reads (features, extraB, systems, onePass)`);
+    let onePass = false;
+    if (ov.onePass !== undefined && ov.onePass !== null) {
+      if (typeof ov.onePass === "boolean") onePass = ov.onePass;
+      else problems.push(`${at}.onePass must be true or false`);
+    }
     workspaceOverrides[id] = {
+      onePass,
       features: list(ov.features, `${at}.features`, (f) => typeof f === "string" && CARGO_FEATURE.test(f), "a Cargo feature name"),
       systems: list(ov.systems, `${at}.systems`, isSystem, `one of ${STANDARD_SYSTEMS.join(", ")}`),
       // A row is a command line, or { cmd, systems } as sync's own rows are.
@@ -150,7 +156,7 @@ export function readAppManifestFacts(repo) {
     ciWorkflow: typeof std.ciWorkflow === "string" ? std.ciWorkflow : null,
     toolchain: { profile, targets: list(tc.targets, "toolchain.targets", (t) => typeof t === "string" && RUST_TARGET.test(t), "a Rust target name") },
     fingerprints: list(std.fingerprints, "fingerprints", oneLine, "a one-line command"),
-    // { [workspaceId]: { features: string[], extraB: (string|step)[], systems: string[] } }, validated above.
+    // { [workspaceId]: { features: string[], extraB: (string|step)[], systems: string[], onePass: boolean } }, validated above.
     workspaceOverrides,
     standardProblems: problems.map((message) => ({ rule: "standard-overrides", file: source, message })),
   };
@@ -250,6 +256,7 @@ function crateClosure(info, ws) {
 function packageFacts(info, closure) {
   let hasLib = false;
   let hasDocLib = false;
+  let hasExtraTargets = false;
   const root = closure.crates[0];
   let excluded = [];
   try {
@@ -261,13 +268,15 @@ function packageFacts(info, closure) {
     let parsed = {};
     try { parsed = parseToml(info.readRepo(pjoin(crate, "Cargo.toml")) ?? ""); } catch { continue; }
     if (!parsed.package) continue;
+    // Example and bench targets: only `clippy --all-targets` and `test --no-run --all-targets` compile them.
+    if (["examples", "benches"].some((d) => info.treePaths.has(pjoin(crate, d))) || Array.isArray(parsed.example) || Array.isArray(parsed.bench)) hasExtraTargets = true;
     const lib = isTable(parsed.lib) ? parsed.lib : {};
     if (!info.fileSet.has(pjoin(crate, typeof lib.path === "string" ? lib.path : "src/lib.rs"))) continue;
     hasLib = true;
     const types = Array.isArray(lib["crate-type"]) ? lib["crate-type"] : ["lib"];
     if (lib.doctest !== false && (lib["proc-macro"] === true || types.some((t) => t === "lib" || t === "rlib"))) hasDocLib = true;
   }
-  return { hasLib, hasDocLib };
+  return { hasLib, hasDocLib, hasExtraTargets };
 }
 
 // Inspect Tauri configs, build.rs hazards, .cargo/config.toml, staging scripts, and compile-time env vars.
@@ -610,7 +619,9 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
   const activeWs = info.workspaceRoots.filter((w) => !excludeSet.has(w.dir) && !excludeSet.has(w.id));
 
   const checks = [];
-  if (includeStandardFloor) checks.push({ id: "standard", standard: true });
+  // The standard check is the app's floor: once a gate.json carries it, a sync keeps it; the flag adds it.
+  const carriesFloor = Array.isArray(existing?.checks) && existing.checks.some((c) => c && c.standard === true);
+  if (includeStandardFloor || carriesFloor) checks.push({ id: "standard", standard: true });
 
   const workspaces = [];
   const closureWarnings = [];
@@ -618,7 +629,7 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
   for (const ws of activeWs) {
     const closure = crateClosure(info, ws);
     closureWarnings.push(...closure.warnings);
-    const { hasLib, hasDocLib } = packageFacts(info, closure);
+    const { hasLib, hasDocLib, hasExtraTargets } = packageFacts(info, closure);
 
     // The workspace's own Cargo reads: its crates, and the root files every Cargo run in it reads.
     const cargoReads = new Set(closure.needs);
@@ -736,7 +747,7 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
       for (const m of missingBundle) problems.push({ rule: "I19-tauri-asset", file: m.file, message: `untracked Tauri ${m.kind} ${m.path} must be staged by a package step (needs a right-release config) before the desktop is packaged` });
     }
 
-    const ov = info.manifestFacts.workspaceOverrides[ws.id] ?? { features: [], extraB: [], systems: [] };
+    const ov = info.manifestFacts.workspaceOverrides[ws.id] ?? { features: [], extraB: [], systems: [], onePass: false };
     // M1: every command of a Tauri workspace clears the bundle, per system.
     const wsSystems = ov.systems.length ? ov.systems : ws.isWindowsOnly ? ["windows"] : null;
     const variants = [
@@ -764,11 +775,18 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
     // No `--lib` where the workspace has no library target: Cargo refuses it.
     const libFlag = hasLib ? " --lib" : "";
 
+    // `one_pass` lints while it compiles (the gate runs every step of the workspace under clippy-driver), so the
+    // clippy row goes. Its compile row then has to cover what `clippy --all-targets` covered: examples and benches
+    // are compiled by `--all-targets` only, so a workspace that has them gets it in place of `--lib --bins --tests`.
+    const onePass = ov.onePass === true;
+    if (onePass && ov.extraB.some((s) => /\bcargo\s+clippy\b/.test(stepCmd(s)))) {
+      problems.push({ rule: "S7-one-pass", file: info.manifestFacts.sidecar ?? info.manifestFacts.configFile, message: `workspace ${ws.id}: onePass lints while it compiles, and an extraB clippy row lints the same crates again` });
+    }
     const bRaw = [];
     if (hasTs) bRaw.push(`${pnpmPrefix} tsc --noEmit`);
-    bRaw.push(cargo("clippy", "--all-targets --locked --release -- -D warnings"));
+    if (!onePass) bRaw.push(cargo("clippy", "--all-targets --locked --release -- -D warnings"));
     bRaw.push(...ov.extraB);
-    if (!ws.isQa) bRaw.push(cargo("test", `--locked --release --no-run${libFlag} --bins --tests`));
+    if (!ws.isQa) bRaw.push(cargo("test", onePass && hasExtraTargets ? "--locked --release --no-run --all-targets" : `--locked --release --no-run${libFlag} --bins --tests`));
     else bRaw.push(cargo("test", "--locked --release --no-run"));
     if (!ws.isQa && hasDocLib) bRaw.push(cargo("test", "--locked --release --doc"));
 
@@ -788,6 +806,7 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
       dir: ws.dir,
       reads: collapseReads(wsReads),
       ...(wsSystems ? { systems: wsSystems } : {}),
+      ...(onePass ? { one_pass: true } : {}),
       ...(setup.length ? { setup } : {}),
       b: bRaw.flatMap(emit),
       build: emit(cargo("build", "--locked --release")),

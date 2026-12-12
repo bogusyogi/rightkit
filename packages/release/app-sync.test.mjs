@@ -170,7 +170,7 @@ test("an override that is not what its place takes is reported and never written
       toolchain: { profile: 'minimal"\n[evil]\nx = "1', targets: ["aarch64-apple-ios", 'x"]\nevil = ["y', 7, "--help"] },
       fingerprints: ["rustc --version", 5, "node --version\nrm -rf ."],
       workspaces: {
-        root: { extraB: ["cargo doc --workspace --locked --release", "", "cargo a\ncargo b", { cmd: "cargo check", run: "x" }, { cmd: "cargo check --locked --release", systems: ["linux"] }, { cmd: "cargo check", systems: ["solaris"] }, 5] },
+        root: { extraB: ["cargo doc --workspace --locked --release", "", "cargo a\ncargo b", { cmd: "cargo check", run: "x" }, { cmd: "cargo check --locked --release", systems: ["linux"] }, { cmd: "cargo check", systems: ["solaris"] }, 5], onePass: "yes" },
         hub: { features: ["device-link", "serde/derive", "a b", "--config=evil", "x;rm"], systems: ["macos", "solaris"], typo: 1 },
         nope: { features: ["x"] },
         "hub-qa-e2e": "macos",
@@ -193,7 +193,8 @@ test("an override that is not what its place takes is reported and never written
       'workspaces.hub.features has "a b", which is not a Cargo feature name',
       'workspaces.hub.features has "x;rm", which is not a Cargo feature name',
       'workspaces.hub.systems has "solaris", which is not one of windows, macos, linux',
-      "workspaces.hub.typo is not a key sync reads (features, extraB, systems)",
+      "workspaces.hub.typo is not a key sync reads (features, extraB, systems, onePass)",
+      "workspaces.root.onePass must be true or false",
       "workspaces.nope names no workspace of this repository (it has hub, hub-qa-e2e, root)",
       'workspaces.root.extraB has "", which is not a one-line command or { cmd, systems }',
       'workspaces.root.extraB has "cargo a\\ncargo b", which is not a one-line command or { cmd, systems }',
@@ -211,6 +212,8 @@ test("an override that is not what its place takes is reported and never written
     assert.deepEqual(gate.fingerprints, ["rustc --version"]);
     assert.deepEqual(ws.hub.build, [{ cmd: UNIX("cargo build --workspace --features device-link,serde/derive --locked --release"), systems: ["macos"] }]);
     assert.deepEqual(ws.hub.systems, ["macos"]);
+    assert.equal(ws.root.one_pass, undefined, "an onePass that is not a boolean is not written");
+    assert.ok(ws.root.b[0].startsWith("cargo clippy "), "and the clippy row stays");
     assert.ok(ws.root.b.includes("cargo doc --workspace --locked --release"));
     assert.ok(ws.root.b.some((s) => s?.cmd === "cargo check --locked --release" && s.systems.join() === "linux"));
     assert.equal(ws["hub-qa-e2e"].systems, undefined, "an override that is not a table changes nothing");
@@ -423,6 +426,78 @@ test("rust-toolchain.toml is canonical [rustfmt, clippy]; an app pinned [clippy,
     assert.equal(read("tools/x/rust-toolchain.toml"), '[toolchain]\nchannel = "1.100.1"\ncomponents = ["rustfmt", "clippy"]\n');
     assert.deepEqual(planRepoSync(r.repo).actions, [], "a second sync writes nothing");
   } finally { r.cleanup(); }
+});
+
+// ---- one_pass: the clippy row goes, and the compile row keeps what clippy --all-targets covered ----
+const onePassFiles = (extra = {}, overrides = { root: { onePass: true } }) => ({
+  "Cargo.toml": '[workspace]\nmembers = ["a"]\nresolver = "2"\n',
+  "Cargo.lock": lock("a"),
+  "a/Cargo.toml": pkg("a"),
+  "a/src/lib.rs": "pub fn f() {}\n",
+  "right-release.standard.json": JSON.stringify({ workspaces: overrides }),
+  ...extra,
+});
+
+test("onePass writes one_pass and drops the clippy row; with example or bench targets the compile row is --all-targets, without them --lib --bins --tests", () => {
+  const plain = syncedRepo(onePassFiles());
+  try {
+    const ws = plain.gate.workspaces[0];
+    assert.equal(ws.one_pass, true);
+    assert.deepEqual(ws.b, [
+      "cargo test --workspace --locked --release --no-run --lib --bins --tests",
+      "cargo test --workspace --locked --release --doc",
+    ], "no clippy row beside one_pass");
+    assert.deepEqual(plain.plan.blockers, []);
+    assert.deepEqual(planRepoSync(plain.repo).actions, [], "a second sync writes nothing");
+  } finally { plain.cleanup(); }
+  for (const extra of [{ "a/examples/demo.rs": "fn main() {}\n" }, { "a/benches/speed.rs": "fn main() {}\n" }]) {
+    const r = syncedRepo(onePassFiles(extra));
+    try {
+      assert.equal(r.gate.workspaces[0].one_pass, true);
+      assert.deepEqual(r.gate.workspaces[0].b, [
+        "cargo test --workspace --locked --release --no-run --all-targets",
+        "cargo test --workspace --locked --release --doc",
+      ], Object.keys(extra)[0]);
+    } finally { r.cleanup(); }
+  }
+  // Without onePass the same example is compiled and linted by the clippy row, so the compile row is unchanged.
+  const off = syncedRepo(onePassFiles({ "a/examples/demo.rs": "fn main() {}\n" }, { root: { onePass: false } }));
+  try {
+    assert.equal(off.gate.workspaces[0].one_pass, undefined);
+    assert.deepEqual(off.gate.workspaces[0].b.slice(0, 2), [
+      "cargo clippy --workspace --all-targets --locked --release -- -D warnings",
+      "cargo test --workspace --locked --release --no-run --lib --bins --tests",
+    ]);
+  } finally { off.cleanup(); }
+});
+
+test("onePass with an extraB clippy row is a blocker: the same crates would be linted twice", () => {
+  const r = syncedRepo(onePassFiles({}, { root: { onePass: true, extraB: ["cargo clippy --workspace --all-targets --locked --release -- -D warnings"] } }));
+  try {
+    assert.deepEqual(r.plan.blockers.map((b) => [b.rule, b.file]), [["S7-one-pass", "right-release.standard.json"]]);
+  } finally { r.cleanup(); }
+});
+
+// ---- The standard marker survives a sync ----
+test("a gate.json that carries the standard check keeps it, first, on every sync; --include-standard-floor adds it and nothing else removes it", () => {
+  const marker = { id: "standard", standard: true };
+  const withMarker = syncedRepo(onePassFiles({ "gate.json": JSON.stringify({ checks: [{ id: "audit", dir: ".", reads: ["Cargo.lock"], cmd: "cargo deny check" }, marker] }) }));
+  try {
+    assert.deepEqual(withMarker.gate.checks[0], marker, "the marker is the first check");
+    assert.ok(withMarker.gate.checks.some((c) => c.id === "audit"), "the app's own check is kept");
+    assert.equal(withMarker.gate.checks.filter((c) => c.standard).length, 1);
+    assert.deepEqual(planRepoSync(withMarker.repo).actions, [], "a second sync writes nothing");
+  } finally { withMarker.cleanup(); }
+
+  const without = syncedRepo(onePassFiles());
+  try {
+    assert.equal(without.gate.checks.some((c) => c.standard), false, "no marker is added unprompted");
+    const flagged = planRepoSync(without.repo, { includeStandardFloor: true });
+    const written = JSON.parse(flagged.actions.find((a) => a.file === "gate.json").content);
+    assert.deepEqual(written.checks[0], marker);
+    applyRepoSync(flagged);
+    assert.deepEqual(planRepoSync(without.repo).actions, [], "once written, a sync without the flag keeps it");
+  } finally { without.cleanup(); }
 });
 
 // ---- The output does not depend on the machine ----
