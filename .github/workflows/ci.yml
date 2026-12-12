@@ -58,6 +58,9 @@ env:
 jobs:
   private-repo-guard:
     runs-on: ubuntu-24.04
+    # Two shell tests and no checkout: 2 to 3 seconds in every run measured. Without a limit of its own the job had
+    # GitHub's default of 360 minutes and stood outside the sum below, although every other job waits for it.
+    timeout-minutes: 1
     steps:
       - name: Validate broker dispatch correlation
         if: ${{ github.event_name == 'workflow_dispatch' }}
@@ -83,11 +86,12 @@ jobs:
       contents: read
       actions: read
     runs-on: ubuntu-24.04
-    # G16 (orthic#36 item 138 (2)): a gate start's critical path is plan, then hygiene, then the longer of shards and
-    # closure, then summary. Their limits on a gate start are 5 + 30 + 20 + 5 = 60 minutes; ownership (45) and
-    # publish-route (20) run beside hygiene and the shards and end inside their 50. GitHub has no limit for a whole run,
-    # and time spent waiting for a runner is not counted by any of these.
-    timeout-minutes: 5
+    # G16 (orthic#36 item 138 (2)): a gate start's critical path is the guard, then plan, then hygiene, then the longer of
+    # shards and closure, then summary. Their limits on a gate start are 1 + 4 + 30 + 20 + 5 = 60 minutes; ownership (45)
+    # and publish-route (20) run beside hygiene and the shards and end inside their 50. GitHub has no limit for a whole
+    # run, and time spent waiting for a runner is not counted by any of these. plan took 30 to 47 seconds in the runs
+    # measured, so 4 minutes is five times its longest.
+    timeout-minutes: 4
     outputs:
       windows_shards: ${{ steps.plan.outputs.windows_shards }}
       windows_shard_count: ${{ steps.plan.outputs.windows_shard_count }}

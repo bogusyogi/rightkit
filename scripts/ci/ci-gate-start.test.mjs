@@ -149,17 +149,29 @@ function gateStartLimit(job) {
 }
 
 test("G16: a gate start's critical path ends inside 60 minutes of job limits (item 138 (2))", () => {
-  const limit = Object.fromEntries(["plan", "hygiene", "shards-windows", "shards-macos", "closure-windows", "closure-macos", "ownership", "publish-route", "summary"].map((job) => [job, gateStartLimit(job)]));
+  const limit = Object.fromEntries(["private-repo-guard", "plan", "hygiene", "shards-windows", "shards-macos", "closure-windows", "closure-macos", "ownership", "publish-route", "summary"].map((job) => [job, gateStartLimit(job)]));
   const native = Math.max(limit["shards-windows"], limit["shards-macos"], limit["closure-windows"], limit["closure-macos"]);
-  // plan -> hygiene -> shards and closure (in parallel) -> summary; ownership and publish-route run beside them from plan.
+  // guard -> plan -> hygiene -> shards and closure (in parallel) -> summary; ownership and publish-route run beside them from plan.
+  assert.equal(CI.jobs["private-repo-guard"].needs, undefined, "the guard is the first job");
+  assert.deepEqual(CI.jobs.plan.needs, ["private-repo-guard"]);
   for (const job of ["shards-windows", "shards-macos", "closure-windows", "closure-macos"]) assert.deepEqual([...CI.jobs[job].needs].sort(), ["hygiene", "plan"]);
   for (const job of ["hygiene", "ownership", "publish-route"]) assert.deepEqual(CI.jobs[job].needs, ["plan"]);
   const beside = Math.max(limit.hygiene + native, limit.ownership, limit["publish-route"]);
-  const total = limit.plan + beside + limit.summary;
-  assert.deepEqual({ plan: limit.plan, hygiene: limit.hygiene, native, summary: limit.summary, total }, { plan: 5, hygiene: 30, native: 20, summary: 5, total: 60 });
+  const total = limit["private-repo-guard"] + limit.plan + beside + limit.summary;
+  assert.deepEqual({ guard: limit["private-repo-guard"], plan: limit.plan, hygiene: limit.hygiene, native, summary: limit.summary, total }, { guard: 1, plan: 4, hygiene: 30, native: 20, summary: 5, total: 60 });
   assert.ok(total <= 60, `the limits along a gate start's critical path add up to ${total} minutes`);
   // The marker jobs do not run on a gate start: it proves no baseline.
   for (const job of ["mark-green-windows", "mark-green-macos"]) assert.ok(CI.jobs[job].if.includes("needs.plan.outputs.proves_baseline == 'true'"));
+});
+
+test("G16: every job of ci.yml carries a limit of its own; none is left to GitHub's 360 minutes", () => {
+  const without = Object.entries(CI.jobs).filter(([, job]) => job["timeout-minutes"] === undefined).map(([name]) => name);
+  assert.deepEqual(without, []);
+  for (const [name, job] of Object.entries(CI.jobs)) {
+    const value = String(job["timeout-minutes"]);
+    const numbers = /^\d+$/.test(value) ? [Number(value)] : (/^\$\{\{ needs\.plan\.outputs\.gate_start == 'true' && (\d+) \|\| (\d+) \}\}$/.exec(value) ?? []).slice(1).map(Number);
+    assert.ok(numbers.length > 0 && numbers.every((n) => n >= 1 && n <= 150), `${name}: ${value}`);
+  }
 });
 
 test("the summary job checks out every file its verdict imports (run 48827660232 ended in ERR_MODULE_NOT_FOUND)", () => {
