@@ -2,7 +2,7 @@
 # One command that prepares a fresh Linux box (cloud VM, container, WSL2) to compile RightKit crates through the gate:
 #   bash scripts/linux-cloud-setup.sh
 # then:
-#   node packages/release/bin/rightkit-gate.mjs --commit <sha> --to compile --units-file <file> --receipt-dir <new dir>
+#   node packages/release/bin/rightkit-gate.mjs --to compile --commit <sha> [--workspace <id>]...
 #
 # Every step below is one that a real run on WSL2 (Ubuntu 24.04, 2026-11-10, commit 09aaf01e1) needed before the gate went green.
 # Needs: bash, curl, tar, xz, git, apt-get, a C toolchain (build-essential), and this checkout. Downloads are pinned by sha256 and refused otherwise.

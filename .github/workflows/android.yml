@@ -27,6 +27,7 @@ concurrency:
 jobs:
   cargo-ndk-check:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - name: Validate broker dispatch correlation
         shell: bash

@@ -5,11 +5,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ProvenanceError, canonicalJson, signedBytes, verifyProvenanceSignature } from "./receipt-signature.mjs";
-import { verifyCiCompileReceipts, verifyQualificationReceipts } from "./qualification-verify.mjs";
+import * as verifier from "./qualification-verify.mjs";
 import { expectedStageCommands } from "./stage-commands.mjs";
 import { readSeamStageReceipts } from "./unit-gate.mjs";
 
-const sha = "a".repeat(40), tree = "b".repeat(40), otherSha = "c".repeat(40), otherTree = "d".repeat(40);
+const sha = "a".repeat(40), tree = "b".repeat(40);
 const HOST = "mac.test", BROKER_DIGEST = "9".repeat(64);
 const DATA = "/data/rightkit", SNAP = `${DATA}/snapshots/repokey01`, VERDICTS = `${DATA}/class-a-verdicts`;
 const PRIMARY = "/work/claude/app";
@@ -57,149 +57,12 @@ const seamReceipt = (row, options = {}) => {
   return { id: payload.jobId, provenance: envelope(signer, payload) };
 };
 
-function qualificationOf(build, stages = ["compile", "package"]) {
-  const q = { schema: "rightkit.unit-qualification/1", unit, commit: sha, tree, stages: {} };
-  for (const stage of stages) q.stages[stage] = { ok: true, receipts: expected[stage].filter((row) => row.direct !== true).map((row, index) => build(stage, row, index)) };
-  return q;
-}
-const good = () => qualificationOf((stage, row) => seamReceipt(row));
-
-const gitFor = ({ pins = { darwin: key.pin } } = {}) => (...args) => {
-  if (args[0] === "rev-parse" && args[1] === `${sha}^{tree}`) return tree;
-  if (args[0] === "show" && args[1] === `${sha}:ci/rk-pipeline.json`) return JSON.stringify({ attestation: pins });
-  if (args[0] === "show" && args[1] === `${sha}:ci/gate.config.json`) return JSON.stringify(config);
-  throw new Error(`unexpected git ${args.join(" ")}`);
-};
-const git = gitFor();
-const verify = (q, options = {}) => verifyQualificationReceipts(JSON.stringify(q), { sha, git: options.git ?? git });
-const refused = (q, pattern, options) => assert.throws(() => verify(q, options), (error) => { assert.match(error.message, /^publication admission refused: /); assert.match(error.message, pattern); return true; });
-const count = (stage) => expected[stage].filter((row) => row.direct !== true).length;
-
-test("a seam qualification verifies from the signed gate object and no caller nonce", () => {
-  const verified = verify(good());
-  assert.equal(verified.compile.length, count("compile"));
-  assert.equal(verified.package.length, count("package"));
-  assert.ok(verified.compile.every((r) => r.host === HOST && r.keyId === key.keyId && /^job-/.test(r.jobId)));
-});
-
-test("a seam receipt with a nonce no caller sent is accepted, and a tampered nonce is only a signature failure", () => {
-  const q = qualificationOf((stage, row) => seamReceipt(row, { over: { nonce: "anything-at-all" } }));
-  verify(q);
-  const tampered = good();
-  tampered.stages.compile.receipts[0].provenance.payload.nonce = "changed-after-signing";
-  refused(tampered, /signature does not verify/);
-});
-
-test("a wrong signature is refused (payload changed after signing; another key; a non-hex value)", () => {
-  const q = good();
-  q.stages.package.receipts[0].provenance.payload.requestDigest = "5".repeat(64);
-  refused(q, /does not verify against the enrolled pins.*signature does not verify/);
-  const stranger = makeKey();
-  refused(qualificationOf((stage, row) => seamReceipt(row, { signer: { ...stranger, keyId: key.keyId } })), /signature does not verify/);
-  const bad = good();
-  bad.stages.compile.receipts[0].provenance.signature.value = "zz".repeat(64);
-  refused(bad, /signature is not hex/);
-});
-
-test("a host the commit's ci/rk-pipeline.json does not enroll is refused", () => {
-  const other = makeKey({ host: "elsewhere.test" });
-  refused(qualificationOf((stage, row) => seamReceipt(row, { signer: other })), /signed for host "elsewhere.test", which ci\/rk-pipeline.json does not enroll/);
-});
-
-test("a receipt signed for the enrolled host by another key than the pinned one is refused", () => {
-  const impostor = makeKey({ host: HOST });
-  refused(qualificationOf((stage, row) => seamReceipt(row, { signer: impostor })), /does not verify against the enrolled pins/);
-});
-
-test("a receipt of another commit or another tree is refused", () => {
-  refused(qualificationOf((stage, row, i) => seamReceipt(row, i === 0 && stage === "compile" ? { gate: { commit: otherSha } } : {})), /was built from commit cccccccccccc, not the dispatched aaaaaaaaaaaa/);
-  refused(qualificationOf((stage, row, i) => seamReceipt(row, i === 0 && stage === "package" ? { gate: { tree: otherTree } } : {})), /was built from tree dddddddddddd/);
-});
-
-test("a receipt whose snapshot changed during the job (snapshotUnchanged not true) is refused", () => {
-  refused(qualificationOf((stage, row, i) => seamReceipt(row, i === 0 && stage === "compile" ? { gate: { snapshotUnchanged: false } } : {})), /did not leave the snapshot unchanged/);
-  refused(qualificationOf((stage, row, i) => seamReceipt(row, i === 0 && stage === "compile" ? { gate: { snapshotUnchanged: "true" } } : {})), /did not leave the snapshot unchanged/);
-});
-
-test("a receipt with no gate evidence bound to this commit's Class A verdict is refused", () => {
-  refused(qualificationOf((stage, row, i) => seamReceipt(row, i === 0 && stage === "compile" ? { gate: { classA: verdictOf(row, otherSha) } } : {})), /names the Class A verdict class-a-cccccccccccc/);
-  refused(qualificationOf((stage, row, i) => seamReceipt(row, i === 0 && stage === "compile" ? { gate: { classA: "relative/verdict.json" } } : {})), /names no absolute snapshot or Class A verdict path/);
-  refused(qualificationOf((stage, row, i) => seamReceipt(row, i === 0 && stage === "compile" ? { gate: { snapshot: null } } : {})), /names no absolute snapshot or Class A verdict path/);
-});
-
-test("receipts of two different snapshots are refused", () => {
-  const other = "/data/rightkit/snapshots/repokey02";
-  refused(qualificationOf((stage, row, i) => seamReceipt(row, i === 1 && stage === "compile" ? { gate: { snapshot: other } } : {})), /another snapshot than the qualification's other jobs/);
-  refused(qualificationOf((stage, row) => seamReceipt(row, { gate: { snapshot: other } })), /not the snapshot \/data\/rightkit\/snapshots\/repokey02 its gate evidence names/);
-});
-
-test("Class A verdicts in two different directories are refused", () => {
-  refused(qualificationOf((stage, row, i) => seamReceipt(row, i === 0 && stage === "package" ? { gate: { classA: verdictOf(row).replace(VERDICTS, `${DATA}/elsewhere`) } } : {})), /another directory than the qualification's other jobs/);
-});
-
-test("a receipt that is none of the stage's commands is refused", () => {
-  refused(qualificationOf((stage, row, i) => seamReceipt(row, i === 0 && stage === "compile" ? { argv: ["build", "--locked", "-p", "rightkit-decimal"] } : {})), /ran \["build","--locked","-p","rightkit-decimal"\], which is not \(or no longer\) a command of the compile stage/);
-  refused(qualificationOf((stage, row, i) => (i === 0 && stage === "compile" ? seamReceipt({ ...row, cwd: "crates/other-crate" }, { argv: row.argvs[0] }) : seamReceipt(row))), /which is not \(or no longer\) a command of the compile stage|not in one checkout|another workspace/);
-});
-
-test("a stage command no receipt covers is refused, naming it", () => {
-  const q = good();
-  q.stages.compile.receipts.pop();
-  refused(q, /carries no signed receipt of the compile stage's cargo .* \(1 of \d+ required command\(s\) missing\)/);
-  const none = good();
-  none.stages.package.receipts = [];
-  refused(none, /package stage carries no signed broker receipts/);
-});
-
-test("a job id used twice, within a stage or across stages, is refused", () => {
-  const q = good();
-  q.stages.compile.receipts.push(q.stages.compile.receipts[0]);
-  refused(q, /appears more than once in the qualification/);
-  const across = good();
-  across.stages.package.receipts[0] = across.stages.compile.receipts[0];
-  refused(across, /appears more than once in the qualification/);
-});
-
-test("a receipt whose signed jobId is not its own id is refused", () => {
-  const q = good();
-  q.stages.compile.receipts[0].id = "job-renamed";
-  refused(q, /the receipt is for another job/);
-});
-
-test("a result that is not SUCCEEDED with exit 0 is refused", () => {
-  refused(qualificationOf((stage, row, i) => seamReceipt(row, i === 0 && stage === "compile" ? { result: { status: "FAILED", exitCode: 101 } } : {})), /did not succeed \(FAILED, exit 101\)/);
-  refused(qualificationOf((stage, row, i) => seamReceipt(row, i === 0 && stage === "compile" ? { result: { exitCode: 1 } } : {})), /did not succeed \(SUCCEEDED, exit 1\)/);
-});
-
-test("receipts of two hosts in one qualification are refused", () => {
-  const second = makeKey({ host: "dell.test" });
-  const pins = { darwin: key.pin, win32: second.pin };
-  refused(qualificationOf((stage, row, i) => seamReceipt(row, i === 1 && stage === "compile" ? { signer: second } : {})), /signed by the win32 host, another host than the qualification's other jobs \(darwin\)/, { git: gitFor({ pins }) });
-});
-
-test("a qualification for another tree, or with no unit, is refused", () => {
-  refused({ ...good(), tree: otherTree }, /the qualification receipt is for tree dddddddddddd/);
-  refused({ ...good(), unit: {} }, /names no unit/);
-});
-
-test("a seam receipt whose request ran outside the snapshot, or carries no workspace, is refused", () => {
-  refused(qualificationOf((stage, row, i) => seamReceipt(row, i === 0 && stage === "compile" ? { over: { request: { ...seamPayload(row).request, workspace: `/elsewhere/${row.cwd}` } } } : {})), /another workspace than the qualification's other jobs|not the snapshot/);
-  refused(qualificationOf((stage, row, i) => seamReceipt(row, i === 0 && stage === "compile" ? { over: { request: { ...seamPayload(row).request, workspace: "" } } } : {})), /records no workspace/);
-});
-
-test("a receipt with no signed gate object (the deleted carrier-era shape) is refused", () => {
-  const noGate = (row) => { const { gate: _gate, ...rest } = seamPayload(row); return { id: rest.jobId, provenance: envelope(key, rest) }; };
-  refused(qualificationOf((stage, row, i) => (i === 0 && stage === "compile" ? noGate(row) : seamReceipt(row))), /carries no signed gate object/);
-});
-
-test("verifyCiCompileReceipts accepts a seam compile stage and refuses a receipt of another commit", () => {
-  const stageNonce = "e".repeat(64);
-  const compileOnly = qualificationOf((stage, row) => seamReceipt(row), ["compile"]);
-  const verified = verifyCiCompileReceipts(compileOnly, { sha, git, stageNonce });
-  assert.equal(verified.compile.length, count("compile"));
-  const wrong = qualificationOf((stage, row, i) => seamReceipt(row, i === 0 ? { gate: { commit: otherSha } } : {}), ["compile"]);
-  assert.throws(() => verifyCiCompileReceipts(wrong, { sha, git, stageNonce }), /was built from commit/);
-  assert.throws(() => verifyCiCompileReceipts(compileOnly, { sha, git, stageNonce: "nope" }), /CI compile nonce is invalid/);
+test("the signed qualification-receipt verifier is retired (GC-A27, RK-03): a hosted publish is admitted by the gate's exact-commit ci run, and only the shadow consolidated verifiers stay", () => {
+  for (const name of ["verifyQualificationReceipts", "enrolledPins", "ATTESTED_STAGES", "verifyCiCompileReceipts"]) assert.equal(verifier[name], undefined, `${name} is gone`);
+  assert.equal(fs.existsSync(new URL("./ci-compile-admission.mjs", import.meta.url)), false, "no CI compile proof module");
+  assert.equal(typeof verifier.verifyConsolidatedQualificationJob, "function", "the R2.2 shadow verifier (the owner's decision) stays");
+  assert.equal(typeof verifier.verifyConsolidatedNonSuccessJob, "function");
+  assert.equal(typeof verifier.hostPathKey, "function");
 });
 
 test("the signature half checks the job, the host, the broker and the algorithm", () => {
@@ -241,8 +104,6 @@ test("readSeamStageReceipts reads the receipt each verified seam ledger row name
     const got = readSeamStageReceipts(ledger);
     assert.deepEqual(got.map((r) => r.id), files.map((f) => f.receipt.id));
     assert.deepEqual(Object.keys(got[0]).sort(), ["id", "provenance"]);
-    const q = { stages: { compile: { receipts: got } } };
-    verifyCiCompileReceipts({ unit, tree, stages: q.stages }, { sha, git, stageNonce: "e".repeat(64) });
     assert.deepEqual(readSeamStageReceipts(ledger, new Set(["call-0"])).map((r) => r.id), files.slice(1).map((f) => f.receipt.id));
     fs.writeFileSync(files[0].file, "{}\n");
     assert.throws(() => readSeamStageReceipts(ledger), /sha256 differs/);
@@ -250,29 +111,4 @@ test("readSeamStageReceipts reads the receipt each verified seam ledger row name
     assert.throws(() => readSeamStageReceipts(ledger), /cannot be read/);
     assert.deepEqual(readSeamStageReceipts(path.join(dir, "nothing")), []);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-});
-
-test("Windows: the canonical \\\\?\\ snapshot and the submitted workspace are one checkout whatever the prefix, separators and case; a Mac compares case-sensitively", () => {
-  const winKey = makeKey({ host: "dell.test" });
-  const winExpected = expectedStageCommands({ kind: unit.kind, unit: unit.name, config, platform: "win32" });
-  const winSnap = "\\\\?\\D:\\Rightkit\\Snapshots\\repokey01";
-  const winWorkspace = (row) => (row.cwd === "." ? "D:\\rightkit\\snapshots\\repokey01" : `D:\\rightkit\\snapshots\\repokey01\\${row.cwd.replaceAll("/", "\\")}`);
-  const q = { schema: "rightkit.unit-qualification/1", unit, commit: sha, tree, stages: {} };
-  for (const stage of ["compile", "package"]) q.stages[stage] = { ok: true, receipts: winExpected[stage].filter((row) => row.direct !== true).map((row) => {
-    const base = seamPayload(row, { signer: winKey });
-    const payload = { ...base, request: { ...base.request, workspace: winWorkspace(row), workspaceRoot: "D:\\claude\\app" }, gate: { ...base.gate, snapshot: winSnap, classA: `\\\\?\\D:\\Rightkit\\class-a-verdicts\\${verdictOf(row).split("/").at(-1)}` } };
-    return { id: payload.jobId, provenance: envelope(winKey, payload) };
-  }) };
-  const verified = verifyQualificationReceipts(JSON.stringify(q), { sha, git: gitFor({ pins: { win32: winKey.pin } }) });
-  assert.equal(verified.compile.length, winExpected.compile.filter((row) => row.direct !== true).length);
-  const mac = qualificationOf((stage, row) => seamReceipt(row, { gate: { snapshot: SNAP.toUpperCase() } }));
-  refused(mac, /is not the snapshot/);
-});
-
-test("the signed workspaceRoot of a seam job is the primary checkout, not the snapshot: realistic receipts verify; a missing one or one that differs between jobs is refused", () => {
-  assert.ok(!PRIMARY.startsWith(SNAP));
-  const ok = verifyQualificationReceipts(JSON.stringify(qualificationOf((stage, row) => seamReceipt(row))), { sha, git: gitFor() });
-  assert.ok(ok.compile.length > 0);
-  refused(qualificationOf((stage, row, i) => seamReceipt(row, i === 0 && stage === "package" ? { over: { request: { ...seamPayload(row).request, workspaceRoot: "/work/claude/other-app" } } } : {})), /another one than the qualification's other jobs/);
-  refused(qualificationOf((stage, row, i) => seamReceipt(row, i === 0 && stage === "compile" ? { over: { request: { ...seamPayload(row).request, workspaceRoot: null } } } : {})), /names no absolute workspace root/);
 });

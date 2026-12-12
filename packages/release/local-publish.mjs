@@ -18,7 +18,8 @@ import { pathDependencyDirs, readCargoPackage } from "./crate-graph.mjs";
 import { recordPublished, stageSourceVersions, workspaceFeedOptions } from "./rightkit-sync.mjs";
 import { prepareSwapHelper, SWAP_HELPER_CARGO_ARGS, SWAP_HELPER_PACKAGE } from "./swap-helper-bundle.mjs";
 import { exclusionsFor, npmContentDigest } from "./pack-digest.mjs";
-import { requireDoorRun, gateStateDir } from "./gate-stages.mjs";
+import { gateStateDir, requireDoorRun } from "./gate-stages.mjs";
+import { doorRefusal } from "./door.mjs";
 import { crateRunsOn, crossCompileEnv, crossTargetsFor, oneOutput, scopedCrossTargets } from "./cross-targets.mjs";
 import { crossFeatureSets, defaultCheckFeatureSets, hostFeatureSets } from "./feature-sets.mjs";
 import { testProgramEnv } from "./test-env.mjs";
@@ -559,12 +560,12 @@ function assertLocalHost(deps, workspaceRoot, kind, { qualifyOnly = false, unit 
   return platform;
 }
 
-export function requireEngineDoor(parsed, { env = process.env, git = defaultGit, command = "right-release publish --local" } = {}) {
+export function requireEngineDoor(parsed, { env = process.env, git = defaultGit, command = "right-release publish --local", doorRefusal: refusalOf = doorRefusal, ...gate } = {}) {
   const root = parsed.workspaceRoot;
   const common = git(["rev-parse", "--git-common-dir"], root);
   const commit = git(["rev-parse", "HEAD"], root);
-  if (!common || !/^[0-9a-f]{40}$/.test(commit ?? "")) refuse(`${command} runs only inside a rightkit-gate door run of a git checkout (no HEAD or common dir in ${root})`);
-  const denial = requireDoorRun({ env, commonDir: path.resolve(root, common), commit, command });
+  if (!common || !/^[0-9a-f]{40}$/.test(commit ?? "")) refuse(`${command} runs only in a git checkout with a commit the gate has stored (no HEAD or common dir in ${root}): have right-release run the gate's package stage for this commit first (the door has no --to package)`);
+  const denial = refusalOf({ cwd: root, env, command, stage: "package", ...gate });
   if (denial) refuse(denial);
   return { commit, commonDir: path.resolve(root, common) };
 }
@@ -577,7 +578,7 @@ export async function runLocalPublish(kind, argv, deps = {}) {
 
 export async function runLocalPublishUploadEngine(kind, argv, deps = {}) {
   const parsed = parseLocalPublishArgs(kind, argv, deps.cwd);
-  (deps.requireDoor ?? requireEngineDoor)(parsed, { env: deps.env ?? process.env, command: `right-release publish ${kind} --local` });
+  (deps.requireDoor ?? requireEngineDoor)(parsed, { env: deps.env ?? process.env, ...(deps.doorRefusal ? { doorRefusal: deps.doorRefusal } : {}), ...(deps.gateDoor ?? {}), command: `right-release publish ${kind} --local` });
   if (parsed.batch) return runLocalPublishBatch(parsed, deps);
   return publishUnit(parsed, deps, null);
 }

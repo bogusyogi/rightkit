@@ -5,10 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { CHECKER_DIR, PER_FILE_INPUTS, TOOL_FINGERPRINTS, cargoLayoutWord, cargoPackageReads, cargoWorkspace, checkerFiles, checkerLock, checkerFingerprint, checkerIdentity, outsideReads, parseJsonc, perFileKeyWord, perFileReads, tsconfigReach, tscReads } from "./check-reads.mjs";
-import { PER_FILE, generateSteps, holdToReads, lockRootsOf, plan, scanCommand, trackedFiles, tscOpens } from "./scan-steps.mjs";
-import { TSC_PROJECT } from "../deterministic-scans.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { CHECKER_DIR, FEED_NOT_READ, PER_FILE_INPUTS, TOOL_FINGERPRINTS, VERSION_FEED, cargoLayoutWord, cargoPackageReads, cargoWorkspace, checkerFeed, checkerFiles, checkerLock, checkerFingerprint, checkerIdentity, feedReads, outsideReads, parseJsonc, perFileKeyWord, perFileReads, tsconfigReach, tscReads, watchOpens } from "./check-reads.mjs";
+import { PER_FILE, generateSteps, holdToReads, lockRootsOf, plan, scanCommand, trackedFiles, trackedLinks, tscOpens } from "./scan-steps.mjs";
+import { TSC_PROJECT, runScans } from "../deterministic-scans.mjs";
 import { codeClosure } from "../code-closure.mjs";
 import { loadTomlParse } from "../toml-parser.mjs";
 
@@ -63,9 +63,97 @@ test("the checker's identity changes with its code and its data, and not with a 
 
 test("every check's key holds the tools on the machine and the checker's code: the step list names them as fingerprints", () => {
   assert.deepEqual([...TOOL_FINGERPRINTS], ["node --version", "pnpm --version"]);
+  // In this repository the version feed is a file of the commit, so the checker's word leaves it out.
+  const word = checkerFingerprint(undefined, { without: [VERSION_FEED] });
+  assert.notEqual(word, checkerFingerprint());
   const { list } = generateSteps(ROOT, { host: "linux", runner: RUNNER, fingerprints: ["rustc --version", "node --version"] });
-  assert.deepEqual(list.fingerprints, ["node --version", "pnpm --version", checkerFingerprint(), "rustc --version"]);
-  assert.deepEqual(generateSteps(ROOT, { host: "linux", runner: RUNNER }).list.fingerprints, ["node --version", "pnpm --version", checkerFingerprint()]);
+  assert.deepEqual(list.fingerprints, ["node --version", "pnpm --version", word, "rustc --version"]);
+  assert.deepEqual(generateSteps(ROOT, { host: "linux", runner: RUNNER }).list.fingerprints, ["node --version", "pnpm --version", word]);
+});
+
+// ---- the version feed ----
+
+test("the checker's word can leave a file of its folder out, and then only that file's changes are not in it", (t) => {
+  const dir = temp(t);
+  const write = writer(dir);
+  write("cli/right-release.mjs", "export const a = 1;\n");
+  write(VERSION_FEED, { npm: { a: "1.0.0" } });
+  write("gate/rightkit-versions.json", { other: 1 });
+  const whole = checkerIdentity(dir);
+  const without = () => checkerIdentity(dir, { without: [VERSION_FEED] });
+  const first = without();
+  assert.match(first, /^[0-9a-f]{32}$/);
+  assert.notEqual(first, whole);
+  assert.equal(checkerIdentity(dir, { without: [] }), whole);
+  assert.equal(checkerIdentity(dir, { without: ["no-such-file.json"] }), whole, "a name the folder does not hold");
+  write(VERSION_FEED, { npm: { a: "1.0.1" } });
+  assert.equal(without(), first, "the feed changed");
+  assert.notEqual(checkerIdentity(dir), whole, "and the whole word saw it");
+  fs.rmSync(path.join(dir, VERSION_FEED));
+  assert.equal(without(), first, "the feed taken away");
+  write("gate/rightkit-versions.json", { other: 2 });
+  const second = without();
+  assert.notEqual(second, first, "a file of the same name in another folder is not the feed");
+  write("cli/right-release.mjs", "export const a = 2;\n");
+  assert.notEqual(without(), second, "code");
+  assert.equal(checkerFingerprint(dir, { without: [VERSION_FEED] }), `echo right-release-checker-${without()}`);
+  assert.equal(checkerFingerprint(dir), `echo right-release-checker-${checkerIdentity(dir)}`);
+});
+
+test("checkerFeed: the feed as a file of the commit, and none when the checker or the feed is not in it", (t) => {
+  const repo = temp(t);
+  const checker = path.join(repo, "packages", "release");
+  fs.mkdirSync(checker, { recursive: true });
+  const tracked = ["README.md", "packages/release/rightkit-versions.json", "packages/other/rightkit-versions.json"];
+  assert.equal(checkerFeed(tracked, repo, checker), "packages/release/rightkit-versions.json");
+  assert.equal(checkerFeed(tracked.filter((f) => !f.startsWith("packages/release/")), repo, checker), null, "the commit does not hold the feed");
+  assert.equal(checkerFeed(["rightkit-versions.json"], repo, checker), null, "a feed at the root is not this checker's");
+  assert.equal(checkerFeed(["rightkit-versions.json"], repo, repo), "rightkit-versions.json", "the checker's folder is the repository");
+  const anywhere = [...tracked, "rightkit-versions.json", "null/rightkit-versions.json"];
+  assert.equal(checkerFeed(anywhere, path.join(repo, "packages", "other"), checker), null, "the checker is beside the repository");
+  assert.equal(checkerFeed(anywhere, checker, repo), null, "the checker is above the repository");
+  assert.equal(checkerFeed(anywhere, checker, path.join(repo, "packages")), null, "the checker is the folder that holds the repository");
+  assert.equal(checkerFeed(tracked, undefined, checker), null, "the repository is not known");
+  // In this repository the checker is at packages/release.
+  assert.equal(checkerFeed(trackedFiles(ROOT), ROOT), "packages/release/rightkit-versions.json");
+});
+
+test("feedReads: a check that reads less than the repository names the feed unless its rule is shown not to open it", () => {
+  const feed = "packages/release/rightkit-versions.json";
+  assert.deepEqual(feedReads("a-new-rule", ["zeta", "docs/a.md"], feed), ["docs/a.md", feed, "zeta"], "added, in order");
+  const same = (rule, reads, f, why) => assert.equal(feedReads(rule, reads, f), reads, why);
+  same("a-new-rule", ["docs/a.md"], null, "the feed is not a file of the commit");
+  same("a-new-rule", ["."], feed, "the repository holds it");
+  same("a-new-rule", ["packages/release"], feed, "a folder it reads holds it");
+  same("a-new-rule", ["docs", feed], feed, "it names it already");
+  for (const rule of FEED_NOT_READ) same(rule, ["docs/a.md"], feed, rule);
+  assert.deepEqual(feedReads("a-new-rule", ["packages/release/rightkit-versions.json.bak", "packages/rel"], feed), ["packages/rel", feed, "packages/release/rightkit-versions.json.bak"], "a name that only begins the same does not hold it");
+  assert.deepEqual([...FEED_NOT_READ], ["cargo-package-list", "changelog-version", "json-parse", "node-check", "ownership-catalog", "rustfmt", "signing-receipt-in-snapshot", "toml-parse", "tsc", "yaml-parse"]);
+});
+
+test("on this repository a change to the version feed alone runs the checks that read it, and no other", () => {
+  const feed = "packages/release/rightkit-versions.json";
+  const { list } = generateSteps(ROOT, { host: "linux", runner: RUNNER });
+  const rule = (c) => c.id.split(":")[0];
+  const holds = (c) => c.reads.some((p) => under(feed, p));
+  // Every check either reads the feed or is of a rule shown not to open it.
+  assert.deepEqual(list.checks.filter((c) => !holds(c) && !FEED_NOT_READ.includes(rule(c))).map((c) => c.id), []);
+  // The checks a feed-only change runs again: those that read the repository, the feed's own check, the type
+  // checks that read packages/release, and json-parse on that one file (its other files keep their pass).
+  const again = list.checks.filter(holds);
+  const whole = again.filter((c) => c.reads.includes("."));
+  const narrow = again.filter((c) => !c.reads.includes("."));
+  assert.deepEqual(list.checks.filter((c) => c.reads.includes(".")).length, whole.length);
+  assert.deepEqual([...new Set(narrow.map(rule))].sort(), ["json-parse", "rightkit-version-feed", "tsc"]);
+  assert.ok(narrow.filter((c) => rule(c) === "tsc").every((c) => c.reads.includes("packages/release")), "a type check holds the feed only through the release package's folder");
+  assert.ok(again.length < list.checks.length / 8, `${again.length} of ${list.checks.length} checks read the feed`);
+  // json-parse is a per-file rule: the feed is one of the files it parses, not one that decides how it parses.
+  const json = list.checks.find((c) => c.id === "json-parse");
+  assert.ok(json.files.some((p) => p === "*.json" || p.endsWith(".json")), "json-parse runs on .json files");
+  // No cargo listing, changelog check or parser of another kind reads it.
+  for (const r of ["cargo-package-list", "changelog-version", "toml-parse", "yaml-parse", "node-check", "rustfmt", "ownership-catalog", "signing-receipt-in-snapshot"]) {
+    assert.deepEqual(list.checks.filter((c) => rule(c) === r && holds(c)).map((c) => c.id), [], r);
+  }
 });
 
 // ---- tsconfig.json ----
@@ -710,6 +798,21 @@ test("cargoWorkspace: what cannot be shown is not guessed", () => {
   }
   assert.equal(cargoOf({ ...MINI, "crates/b/Cargo.toml": "[package\n" }), null, "a member's manifest that cannot be read");
   assert.equal(cargoOf({ ...MINI, "vendor/v/Cargo.toml": "= =\n" }), null, "a path dependency's manifest that cannot be read");
+  // A .cargo/config in the workspace's folder or above it that names crates by path: cargo loads other manifests.
+  const config = (text, file = ".cargo/config.toml", ws = ".") => cargoOf({ ...MINI, "sub/Cargo.toml": MINI["Cargo.toml"], "sub/vendor/v/Cargo.toml": crateToml("v"), [file]: text }, ws);
+  assert.equal(config('paths = ["vendor/v"]\n'), null, "paths");
+  assert.equal(config('[patch.crates-io]\nv = { path = "vendor/v" }\n'), null, "[patch]");
+  assert.equal(config('paths = ["vendor/v"]\n', ".cargo/config"), null, "the old name of the file");
+  assert.equal(config("[net\n"), null, "a config that cannot be read");
+  assert.equal(config('paths = ["vendor/v"]\n', ".cargo/config.toml", "sub"), null, "a config above the workspace's folder");
+  assert.equal(config('paths = ["vendor/v"]\n', "sub/.cargo/config.toml", "sub"), null, "a config in a workspace that is in a folder");
+  const deep = { ...MINI, "sub/deep/Cargo.toml": MINI["Cargo.toml"] };
+  assert.notEqual(cargoOf(deep, "sub/deep"), null);
+  assert.equal(cargoOf({ ...deep, "sub/.cargo/config.toml": 'paths = ["vendor/v"]\n' }, "sub/deep"), null, "a config between the workspace's folder and the root");
+  assert.notEqual(config('[net]\noffline = true\n\n[alias]\nb = "build"\n\n[build]\njobs = 2\n'), null, "a config that names no crate");
+  assert.notEqual(config('paths = ["vendor/v"]\n', "sub/.cargo/config.toml"), null, "a config in a folder cargo does not pass on its way up");
+  assert.notEqual(config('paths = ["vendor/v"]\n', "crates/a/.cargo/config.toml"), null, "a config below the workspace's folder");
+  assert.notEqual(config('paths = ["vendor/v"]\n', ".cargo/audit.toml"), null, "another file of .cargo");
   // An excluded folder outside the repository takes nothing away and is no reason to give up.
   assert.deepEqual(cargoOf({ ...MINI, "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\nexclude = ["../elsewhere", "crates/x"]\n' }).manifests, MINI_MANIFESTS.filter((f) => !f.startsWith("vendor/")));
   // Two crates of one name: neither is known by that name.
@@ -786,6 +889,8 @@ test("cargoPackageReads: `.` when what the row reads cannot be shown", () => {
   whole(MINI, listRow("b", "crates"), "a row that runs where no workspace is");
   whole({ ...MINI, "Cargo.toml": '[workspace]\nmembers = ["crates/**"]\n' }, listRow("b"), "a workspace that cannot be read");
   whole({ ...MINI, "vendor/v/Cargo.toml": crateToml("b") }, listRow("b"), "two crates of the name");
+  whole({ ...MINI, ".cargo/config.toml": 'paths = ["vendor/v"]\n' }, listRow("b"), "a .cargo config that names crates by path");
+  whole({ ...MINI, ".cargo/config.toml": '[patch.crates-io]\nv = { path = "vendor/v" }\n' }, listRow("b"), "or patches one");
   whole({ ...MINI, "Cargo.toml": `${crateToml("root")}\n[workspace]\nmembers = ["crates/*"]\n` }, listRow("root"), "the crate is the repository's root");
   const b = (more) => ({ ...MINI, "crates/b/Cargo.toml": crateToml("b", more) });
   whole(b('readme = "../../../README.md"\n'), listRow("b"), "a readme outside the repository");
@@ -967,4 +1072,156 @@ test("on this repository every crate listing names what it reads: its crate, eve
   assert.ok(inside, `${one} has a source file`);
   assert.deepEqual(reading(inside), [checks[0].id]);
   assert.equal(reading(`${nameAt.get(one)}/Cargo.toml`).length, checks.length);
+});
+
+test("the step list of a repository that holds the checker leaves the feed out of the checker's word and names it in the checks that may open it; elsewhere the feed stays in the word", (t) => {
+  const { dir, write, commit } = rustRepo(t);
+  write("Package.swift", "// swift-tools-version:5.9\n");
+  write("Package.resolved", { pins: [], version: 2 });
+  write("tool/cli/right-release.mjs", "export {};\n");
+  commit("a Swift package and a checker without a feed");
+  const tool = path.join(dir, "tool");
+  const feed = `tool/${VERSION_FEED}`;
+  const steps = (options = {}) => generateSteps(dir, { host: "linux", runner: "right-release", ...options }).list;
+  const reads = (list, id) => list.checks.find((c) => c.id === id).reads;
+  const naming = (list) => list.checks.filter((c) => c.reads.some((p) => p.endsWith(VERSION_FEED))).map((c) => c.id);
+
+  // The checker that runs this test is not in the temporary repository: the whole word, and no check names a feed.
+  const outside = steps();
+  assert.ok(outside.fingerprints.includes(checkerFingerprint()));
+  assert.equal(outside.fingerprints.includes(checkerFingerprint(undefined, { without: [VERSION_FEED] })), false);
+  assert.deepEqual(naming(outside), []);
+  assert.deepEqual(reads(outside, "swift-lock"), ["Package.resolved", "Package.swift"]);
+
+  // A checker in the repository whose commit holds no feed: the same.
+  const bare = steps({ checkerDir: tool });
+  assert.ok(bare.fingerprints.includes(checkerFingerprint(tool)));
+  assert.deepEqual(naming(bare), []);
+
+  // With the feed in the commit: out of the word, and in the reads of the rule that is not shown not to open it.
+  write(feed, { npm: { a: "1.0.0" } });
+  commit("the feed");
+  const inside = steps({ checkerDir: tool });
+  assert.ok(inside.fingerprints.includes(checkerFingerprint(tool, { without: [VERSION_FEED] })));
+  assert.equal(inside.fingerprints.includes(checkerFingerprint(tool)), false);
+  assert.deepEqual(reads(inside, "swift-lock"), ["Package.resolved", "Package.swift", feed]);
+  // json-parse holds it as one of the files it parses. No other check names it.
+  assert.deepEqual(naming(inside), ["json-parse", "swift-lock"]);
+  assert.ok(inside.checks.some((c) => c.id.startsWith("cargo-package-list:")) && inside.checks.some((c) => c.id === "rustfmt"), "the listed rules are in this list");
+  for (const c of inside.checks) assert.ok(c.reads.some((p) => under(feed, p)) || FEED_NOT_READ.includes(c.id.split(":")[0]), c.id);
+
+  // A new version in the feed changes no fingerprint, and only the feed's own object in what the checks read.
+  write(feed, { npm: { a: "1.0.1" } });
+  commit("a published version");
+  const after = steps({ checkerDir: tool });
+  assert.deepEqual(after.fingerprints, inside.fingerprints);
+  assert.deepEqual(after.checks, inside.checks);
+});
+
+// ---- FEED_NOT_READ held on every run (orthic#36, reviewer's condition on rightkit#2297) ----
+
+test("watchOpens: an open of a watched file by any of the calls that open a file is named; no other file is; the calls are put back", async (t) => {
+  const dir = temp(t);
+  const write = writer(dir);
+  write("feed.json", { a: 1 });
+  write("other.json", { b: 2 });
+  const feed = path.join(dir, "feed.json");
+  const originals = [fs.readFileSync, fs.openSync, fs.promises.readFile, fs.createReadStream];
+  const opened = (run) => watchOpens([feed], run);
+  assert.deepEqual(await opened(async () => { fs.readFileSync(path.join(dir, "other.json")); }), [], "another file");
+  assert.deepEqual(await opened(async () => {}), [], "nothing");
+  assert.deepEqual(await opened(async () => { fs.readFileSync(feed); }), [feed], "readFileSync");
+  assert.deepEqual(await opened(async () => { fs.closeSync(fs.openSync(feed, "r")); }), [feed], "openSync");
+  assert.deepEqual(await opened(async () => { await fs.promises.readFile(feed); }), [feed], "promises.readFile");
+  assert.deepEqual(await opened(async () => { await (await fs.promises.open(feed)).close(); }), [feed], "promises.open");
+  assert.deepEqual(await opened(async () => { await new Promise((resolve, reject) => fs.readFile(feed, (e) => (e ? reject(e) : resolve()))); }), [feed], "readFile with a callback");
+  assert.deepEqual(await opened(async () => { const stream = fs.createReadStream(feed); await new Promise((resolve) => { stream.once("close", resolve); stream.destroy(); }); }), [feed], "createReadStream");
+  assert.deepEqual(await opened(async () => { fs.readFileSync(pathToFileURL(feed)); }), [feed], "a URL");
+  assert.deepEqual(await opened(async () => { fs.readFileSync(Buffer.from(feed)); }), [feed], "a path as bytes");
+  assert.deepEqual(await opened(async () => { fs.readFileSync(path.join(dir, "sub", "..", "feed.json")); }), [feed], "a path that is not normal");
+  const named = process.cwd();
+  assert.deepEqual(await opened(async () => { fs.readFileSync(path.relative(named, feed)); }), [feed], "a path from the folder it runs in");
+  assert.deepEqual(await opened(async () => { fs.readFileSync(feed); fs.readFileSync(feed); }), [feed], "named once");
+  await assert.rejects(opened(async () => { throw new Error("stopped"); }), /stopped/);
+  assert.deepEqual([fs.readFileSync, fs.openSync, fs.promises.readFile, fs.createReadStream], originals, "put back, also after a run that threw");
+});
+
+test("scan: a rule that FEED_NOT_READ says does not open the version feed is refused when it does", async (t) => {
+  const { dir, write, git, commit } = rustRepo(t);
+  write("tool/cli/right-release.mjs", "export {};\n");
+  write(`tool/${VERSION_FEED}`, { npm: { a: "1.0.0" } });
+  commit("a checker with its feed");
+  const tool = path.join(dir, "tool");
+  const feed = path.join(tool, VERSION_FEED);
+  const lines = [];
+  const scan = (argv, { reading = [], ...more } = {}) => {
+    lines.length = 0;
+    const run = async (...args) => { for (const f of reading) { fs.readFileSync(f); await fs.promises.readFile(f); } return runScans(...args); };
+    return scanCommand(argv, { cwd: dir, checkerDir: tool, out: () => {}, err: (l) => lines.push(l), hold: async () => 0, run, ...more });
+  };
+  assert.ok(FEED_NOT_READ.includes("node-check") && FEED_NOT_READ.includes("json-parse"));
+  // A rule that does not open the feed passes, as it did.
+  assert.equal(await scan(["node-check"]), 0, lines.join("\n"));
+  assert.equal(await scan(["toml-parse"]), 0, lines.join("\n"));
+  // The same rule, made to open the feed: refused, with the rule and the feed named.
+  for (const rule of ["node-check", "toml-parse", "yaml-parse"]) {
+    assert.equal(await scan([rule], { reading: [feed] }), 1, rule);
+    assert.match(lines.join("\n"), new RegExp(`FAIL ${rule}: the rule opened the version feed \\(tool/${VERSION_FEED}\\)`), rule);
+  }
+  // Also when it is given files that are not the feed, and when it opens the feed by a path of the checker's folder.
+  assert.equal(await scan(["json-parse", "data/a.json"], { reading: [feed] }), 1, "json-parse is given another file");
+  assert.equal(await scan(["json-parse", "data/a.json"], { reading: [path.join(dir, "tool", VERSION_FEED)] }), 1);
+  // json-parse may open the feed where the feed is one of the files it checks.
+  assert.equal(await scan(["json-parse", `tool/${VERSION_FEED}`], { reading: [feed] }), 0, lines.join("\n"));
+  assert.equal(await scan(["json-parse"], { reading: [feed] }), 0, lines.join("\n"));
+  // A checker that is not in the repository has no feed in the commit: nothing to hold the rule to.
+  assert.equal(await scan(["node-check"], { reading: [feed], checkerDir: CHECKER_DIR }), 0, lines.join("\n"));
+});
+
+test("cargoWorkspace: a tracked .cargo or .cargo/config* that is a link sends the workspace back to the whole repository", () => {
+  const at = (files, links, ws = ".") => cargoWorkspace(ws, Object.keys(files), { read: (f) => files[f], parse: toml, isLink: (f) => links.includes(f) });
+  // An ordinary file: unchanged, and a workspace that is not given isLink is read as before.
+  assert.deepEqual(at(MINI, []).manifests, MINI_MANIFESTS, "an ordinary .cargo/config.toml");
+  assert.deepEqual(cargoOf(MINI).manifests, MINI_MANIFESTS, "no isLink");
+  assert.deepEqual(at(MINI, ["README.md", "other/.cargo"]).manifests, MINI_MANIFESTS, "a link elsewhere");
+  // A link for the folder: tracked as `.cargo` itself, with nothing below it.
+  const { ".cargo/config.toml": _config, ...linkedDir } = { ...MINI, ".cargo": "../shared/cargo" };
+  assert.equal(at(linkedDir, [".cargo"]), null, "a .cargo that is a link");
+  assert.deepEqual(at(linkedDir, []).manifests, MINI_MANIFESTS, "the same path as a file that is not a link");
+  // A link for the file, under either name cargo reads.
+  assert.equal(at(MINI, [".cargo/config.toml"]), null, "a .cargo/config.toml that is a link");
+  assert.equal(at({ ...MINI, ".cargo/config": "" }, [".cargo/config"]), null, "a .cargo/config that is a link");
+  assert.deepEqual(at({ ...MINI, ".cargo/config": "" }, []).manifests, MINI_MANIFESTS, "and an ordinary one");
+  // Above the workspace's folder counts as it does for `paths` and [patch].
+  const deep = Object.fromEntries(Object.entries(MINI).map(([f, text]) => [f === ".cargo/config.toml" ? f : `sub/${f}`, text]));
+  assert.ok(at(deep, [], "sub"), "an ordinary file above");
+  assert.equal(at(deep, [".cargo/config.toml"], "sub"), null, "a link above the workspace");
+  assert.equal(at({ ...deep, "sub/.cargo": "x" }, ["sub/.cargo"], "sub"), null, "a link in the workspace's folder");
+  // The rows of such a workspace read the repository.
+  const row = listRow("b");
+  const files = { ...MINI };
+  const reads = (links) => cargoPackageReads(row, { tracked: Object.keys(files), workspace: (dir) => at(files, links, dir), isLink: () => false });
+  assert.notDeepEqual(reads([]), ["."]);
+  assert.deepEqual(reads([".cargo/config.toml"]), ["."]);
+});
+
+test("trackedLinks: the paths git holds as links (mode 120000) are named, with no link made on disk; the step list reads the repository for a link .cargo", (t) => {
+  const { dir, write, git, commit } = rustRepo(t);
+  write(".cargo/config.toml", "[net]\noffline = true\n");
+  commit("an ordinary config");
+  assert.deepEqual([...trackedLinks(dir)], []);
+  const row = () => generateSteps(dir, { host: "linux", runner: "right-release" }).list.checks.find((c) => c.id === "cargo-package-list:a");
+  assert.notDeepEqual(row().reads, ["."], "an ordinary file: the crate and what it reads");
+  // The config becomes a link in the index, as a checkout that makes links holds it.
+  const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: dir, input: "../shared/config.toml", encoding: "utf8" }).trim();
+  git("update-index", "--cacheinfo", `120000,${blob},.cargo/config.toml`);
+  assert.deepEqual([...trackedLinks(dir)], [".cargo/config.toml"]);
+  // The worktree file still exists as a plain file, as on a machine that cannot make links: the commit's mode decides.
+  assert.deepEqual(row().reads, ["."], "a link config: the whole repository");
+  // `.cargo` itself as a link.
+  git("update-index", "--force-remove", ".cargo/config.toml");
+  fs.rmSync(path.join(dir, ".cargo"), { recursive: true });
+  git("update-index", "--add", "--cacheinfo", `120000,${blob},.cargo`);
+  assert.deepEqual([...trackedLinks(dir)], [".cargo"]);
+  assert.deepEqual(row().reads, ["."], "a link .cargo: the whole repository");
 });

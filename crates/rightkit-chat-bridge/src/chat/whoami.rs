@@ -8,8 +8,8 @@
 
 use super::store::Store;
 use super::{
-    Ancestor, ChatProcess, LocalSession, chat_process, deliver_claude, proof_trace, prove_caller,
-    read_ancestry, registry_chat,
+    Ancestor, ChatProcess, LocalSession, chat_process, chat_process_noting, deliver_claude,
+    proof_trace, prove_caller, read_ancestry,
 };
 use serde_json::{Value, json};
 
@@ -49,6 +49,10 @@ pub fn report(sessions: &[LocalSession], env: &dyn Fn(&str) -> Option<String>) -
             })
             .collect()
     });
+    // Each ancestor is read once for its step and for the proof's first look at it; the proof's
+    // second look reads again, as `identify` does.
+    let first_looks: std::cell::RefCell<Vec<(u32, Option<ChatProcess>)>> =
+        std::cell::RefCell::new(Vec::new());
     let steps: Vec<Value> = ancestry
         .iter()
         .flat_map(|found| found.ancestors.iter())
@@ -57,8 +61,10 @@ pub fn report(sessions: &[LocalSession], env: &dyn Fn(&str) -> Option<String>) -
                 pid: step.pid,
                 name: step.name.clone(),
             };
-            let (_, notes) = registry_chat(sessions, &claude_dirs, step.pid);
-            let matched = match chat_process(sessions, &registered, &claude_dirs, &ancestor) {
+            let (found, notes) =
+                chat_process_noting(sessions, &registered, &claude_dirs, &ancestor);
+            first_looks.borrow_mut().push((step.pid, found.clone()));
+            let matched = match found {
                 Some(ChatProcess::One(caller)) => {
                     json!({"kind": "claude chat", "id": head(&caller.id), "name": caller.name,
                            "proven": caller.detected})
@@ -73,7 +79,17 @@ pub fn report(sessions: &[LocalSession], env: &dyn Fn(&str) -> Option<String>) -
         .collect();
     let socket = var("CLAUDE_CODE_MESSAGING_SOCKET");
     let result = prove_caller(sessions, env, ancestors.as_deref(), &|ancestor| {
-        chat_process(sessions, &registered, &claude_dirs, ancestor)
+        let first = {
+            let mut looks = first_looks.borrow_mut();
+            looks
+                .iter()
+                .position(|(pid, _)| *pid == ancestor.pid)
+                .map(|at| looks.swap_remove(at).1)
+        };
+        match first {
+            Some(found) => found,
+            None => chat_process(sessions, &registered, &claude_dirs, ancestor),
+        }
     });
     let result = match result {
         Ok(caller) => json!({"ok": true, "id": head(&caller.id), "name": caller.name,

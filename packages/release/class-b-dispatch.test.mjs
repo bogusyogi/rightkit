@@ -34,11 +34,10 @@ test("every workspace has its own chain, started at the same time", async () => 
   while (release.length || started.length < 6) { release.shift()?.(); await new Promise((r) => setImmediate(r)); }
   await done;
 });
-test("the gate hands commands over without a per-workspace limit and without a window of its own, and ci/shards.json solo is no reason to split a compile", () => {
-  const gate = fs.readFileSync(path.join(here, "gate", "legacy-main.mjs"), "utf8"); const scansSrc = fs.readFileSync(path.join(here, "deterministic-scans.mjs"), "utf8");
-  assert.match(gate, /classBPipeline: Number.POSITIVE_INFINITY, \.\.\.\(brokerHost/); assert.doesNotMatch(gate, /classBWindow|BROKER_CLASS_B_WINDOW/); assert.doesNotMatch(scansSrc, /classBWindow|BROKER_CLASS_B_WINDOW/);
+test("the scans hand commands over without a window of their own, and ci/shards.json solo is no reason to split a compile", () => {
+  const scansSrc = fs.readFileSync(path.join(here, "deterministic-scans.mjs"), "utf8");
+  assert.doesNotMatch(scansSrc, /classBWindow|BROKER_CLASS_B_WINDOW/);
   assert.doesNotMatch(scansSrc, /why = "ci\/shards\.json solo"/); assert.doesNotMatch(scansSrc, /clippyBatchPlan\(clippyEntries, \{ solo: shardSolo/);
-  assert.doesNotMatch(gate, /solo\.includes\(unit\) \|\| sidecarBoundCrate/);
 });
 
 // 2026-12-02 RustRight c6a66a4e: the test batch was submitted only after clippy's receipt, 2.6 s after clippy's job

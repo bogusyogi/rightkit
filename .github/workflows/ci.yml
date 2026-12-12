@@ -16,15 +16,10 @@ on:
       # The RustRight gate starts this workflow with request_id, expected_sha and expected_tree and nothing else
       # (`gh workflow run ci.yml --ref main -f ...`, rustright qualification-gate dispatch.go; orthic#36 item 138, GC-T25).
       # A dispatch with expected_tree and none of units, units_file, all_units_exception is a gate start: it verifies the
-      # commit's own diff from its parent, never every unit, and needs no compile_proof. With one of the three it is the
-      # older fixture admission, unchanged: proof and claim are still required (ci-plan.mjs --verify-admission).
+      # commit's own diff from its parent, never every unit, and takes no proof. With one of the three, the older decimal
+      # fixture admission (a signed compile proof and a claim) is retired: ci-plan.mjs --verify-admission refuses it.
       expected_tree:
         description: Tree id of expected_sha, as the gate passed it (a gate start)
-        type: string
-        required: false
-        default: ""
-      compile_proof:
-        description: Signed local compile proof for the admitted CI fixture (not sent by a gate start)
         type: string
         required: false
         default: ""
@@ -49,9 +44,9 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # Let main establish a green baseline; default single pending slot coalesces newer pushes.
-  # Immutable qualification uses separate per-run groups.
+  group: ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' && inputs.request_id) || github.ref }}
+  # Let main establish a green baseline; default single pending slot coalesces newer pushes (G17: a push to main is the only run a pull request's merge starts).
+  # A gate dispatch has its own group (its request_id), so a push to main never replaces it while pending; a push keeps the ref group.
   cancel-in-progress: false
 env:
   NODE_VERSION: "26.15.0"
@@ -146,7 +141,6 @@ jobs:
           RK_PUSH_BEFORE: ${{ github.event.before }}
         run: node scripts/preflight.mjs
       - name: Resolve authenticated per-OS baseline
-        if: github.event_name != 'pull_request'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/ci/last-green.mjs resolve --out last-green.json
@@ -157,8 +151,6 @@ jobs:
           RK_UNITS: ${{ inputs.units }}
           RK_UNITS_FILE: ${{ inputs.units_file }}
           RK_ALL_UNITS_EXCEPTION: ${{ inputs.all_units_exception }}
-          RK_COMPILE_PROOF: ${{ inputs.compile_proof }}
-          RK_REQUEST_ID: ${{ inputs.request_id }}
           RK_EXPECTED_SHA: ${{ inputs.expected_sha }}
           RK_EXPECTED_TREE: ${{ inputs.expected_tree }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -182,7 +174,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.windows_shard_count != '0' }}
     name: windows ${{ matrix.id }}
     runs-on: windows-2025
-    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 20 || 150 }}
+    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 20 || 60 }}
     strategy:
       fail-fast: false
       max-parallel: 12
@@ -224,9 +216,7 @@ jobs:
           rust: ${{ matrix.rust }}
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          # Push-triggered runs build without the Rust cache: 61 pushes on 2026-10-23 each restored hundreds of MB per
-          # shard and exhausted the account's Actions storage egress (macOS verify of @rightkit/legal 0.6.3 could not fetch its
-          # artifact). Broker-requested runs restore and save; pull requests restore only.
+          # A gate dispatch restores and saves the Rust cache; a push to main restores nothing (61 pushes on 2026-10-23 exhausted the Actions storage egress).
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
           restore-cache: ${{ github.event_name != 'push' }}
       # @rightkit/release's template-contract test runs a real class A check, which runs cargo-deny & cargo-audit only from an
@@ -262,7 +252,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.macos_shard_count != '0' }}
     name: macos ${{ matrix.id }}
     runs-on: xcode-27
-    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 20 || 150 }}
+    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 20 || 60 }}
     strategy:
       fail-fast: false
       max-parallel: 5
@@ -304,9 +294,7 @@ jobs:
           rust: ${{ matrix.rust }}
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          # Push-triggered runs build without the Rust cache: 61 pushes on 2026-10-23 each restored hundreds of MB per
-          # shard and exhausted the account's Actions storage egress (macOS verify of @rightkit/legal 0.6.3 could not fetch its
-          # artifact). Broker-requested runs restore and save; pull requests restore only.
+          # A gate dispatch restores and saves the Rust cache; a push to main restores nothing (61 pushes on 2026-10-23 exhausted the Actions storage egress).
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
           restore-cache: ${{ github.event_name != 'push' }}
           derived-data: ${{ matrix.swift && 'xcode-27' || '' }}
@@ -342,7 +330,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.windows_closure_count != '0' }}
     name: windows ${{ matrix.id }}
     runs-on: windows-2025
-    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 20 || 90 }}
+    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 20 || 60 }}
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -384,9 +372,7 @@ jobs:
           rust: "true"
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          # Push-triggered runs build without the Rust cache: 61 pushes on 2026-10-23 each restored hundreds of MB per
-          # shard and exhausted the account's Actions storage egress (macOS verify of @rightkit/legal 0.6.3 could not fetch its
-          # artifact). Broker-requested runs restore and save; pull requests restore only.
+          # A gate dispatch restores and saves the Rust cache; a push to main restores nothing (61 pushes on 2026-10-23 exhausted the Actions storage egress).
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
           restore-cache: ${{ github.event_name != 'push' }}
       - name: Dependent closure check
@@ -414,7 +400,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.macos_closure_count != '0' }}
     name: macos ${{ matrix.id }}
     runs-on: xcode-27
-    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 20 || 90 }}
+    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 20 || 60 }}
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -456,9 +442,7 @@ jobs:
           rust: "true"
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          # Push-triggered runs build without the Rust cache: 61 pushes on 2026-10-23 each restored hundreds of MB per
-          # shard and exhausted the account's Actions storage egress (macOS verify of @rightkit/legal 0.6.3 could not fetch its
-          # artifact). Broker-requested runs restore and save; pull requests restore only.
+          # A gate dispatch restores and saves the Rust cache; a push to main restores nothing (61 pushes on 2026-10-23 exhausted the Actions storage egress).
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
           restore-cache: ${{ github.event_name != 'push' }}
       - name: Dependent closure check
@@ -525,9 +509,7 @@ jobs:
           ignore-install-scripts: "true"
           cache-key: rk-ubuntu-hygiene
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          # Push-triggered runs build without the Rust cache: 61 pushes on 2026-10-23 each restored hundreds of MB per
-          # shard and exhausted the account's Actions storage egress (macOS verify of @rightkit/legal 0.6.3 could not fetch its
-          # artifact). Broker-requested runs restore and save; pull requests restore only.
+          # A gate dispatch restores and saves the Rust cache; a push to main restores nothing (61 pushes on 2026-10-23 exhausted the Actions storage egress).
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
           restore-cache: ${{ github.event_name != 'push' }}
       - name: Install the pinned Cargo scan tools
@@ -561,8 +543,8 @@ jobs:
           chmod +x "$RUNNER_TEMP/shellcheck-bin/shellcheck"
           "$RUNNER_TEMP/shellcheck-bin/shellcheck" --version | grep -Fx "version: ${SHELLCHECK_VERSION}"
           echo "$RUNNER_TEMP/shellcheck-bin" >> "$GITHUB_PATH"
-      # Class A scans run for EVERY change (Rust, npm, workflow, scripts, docs), never only for crates: with no base they
-      # cover every tracked file. Shard and closure jobs need this job and receive its result (RK_SCANS_JOB_RESULT).
+      # Shard and closure jobs need this job and receive its result (RK_SCANS_JOB_RESULT). Class A is not run here: it ran in
+      # the gate's local run before dispatch.
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
           version: 12.29.0
@@ -574,73 +556,22 @@ jobs:
           pnpm_config_ignore_scripts: "true"
           pnpm_config_ignore_pnpmfile: "true"
         run: pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
-      # A fixture dispatch: the signed compile proof and the exact claim. A gate start: the commit and the tree only
-      # (it carries no proof). Either way the step must succeed for the Cargo.lock, rustfmt and secret-scan steps below
-      # to run on a dispatch, so a gate start runs them (item 138 (5)).
-      - name: Verify the dispatch (a fixture's compile proof and exact claim, or a gate start's commit and tree)
+      # A gate start: the commit and the tree only (it carries no signed proof or claim). Any other dispatch is refused here.
+      # The step must succeed for the Cargo.lock, rustfmt and secret-scan steps below to run on a dispatch, so a gate start
+      # runs them (item 138 (5)).
+      - name: Verify the dispatch (a gate start's commit and tree)
         id: ci_admission
         if: ${{ github.event_name == 'workflow_dispatch' }}
         env:
           RK_UNITS: ${{ inputs.units }}
           RK_UNITS_FILE: ${{ inputs.units_file }}
           RK_ALL_UNITS_EXCEPTION: ${{ inputs.all_units_exception }}
-          RK_COMPILE_PROOF: ${{ inputs.compile_proof }}
-          RK_REQUEST_ID: ${{ inputs.request_id }}
           RK_EXPECTED_SHA: ${{ inputs.expected_sha }}
           RK_EXPECTED_TREE: ${{ inputs.expected_tree }}
-          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/ci/ci-plan.mjs --verify-admission
-      # R2.2 step 3b (#2118): Class A runs in the RustRight gate. The door (rightkit-gate --to check) runs gate ci with
-      # RightKit's owner step list (right-release steps): every planned rule and the app rules, over the whole commit.
-      # The rules that read history (G28, G30) run in the plan job's preflight. Revert this commit to point CI back.
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: bogusyogi/rustright
-          ref: 9aeb601ffa37dfe4ccb3991d0c08d42d1e7919e0
-          persist-credentials: false
-          path: .rustright-gate
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
-        with:
-          go-version: '1.24.4'
-          cache: false
-      - name: Build the RustRight gate and write RightKit's owner step list
-        shell: bash
-        run: |
-          set -euo pipefail
-          (cd .rustright-gate/qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-bin/gate" .)
-          rm -rf .rustright-gate
-          rustup toolchain install
-          echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"
-          echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/gate-home/owner"
-          node packages/release/cli/right-release.mjs steps --host linux --runner "node packages/release/cli/right-release.mjs" > "$RUNNER_TEMP/gate-home/owner/$(basename "$GITHUB_WORKSPACE").json"
-      # The gate keys every Class A pass on its command and the bytes it reads (and on what its setup left), so an earlier
-      # run's home is safe to start from: only checks whose inputs changed run again (GC-A27: no repeated work).
-      - name: Restore the gate's Class A results from an earlier run
-        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        with:
-          path: |
-            ${{ runner.temp }}/gate-home/cache
-            ${{ runner.temp }}/gate-home/artifacts
-            ${{ runner.temp }}/gate-home/builds
-          key: rk-gate-class-a-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'pnpm-lock.yaml', '*/pnpm-lock.yaml', 'packages/*/pnpm-lock.yaml') }}-${{ github.sha }}
-          restore-keys: |
-            rk-gate-class-a-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'pnpm-lock.yaml', '*/pnpm-lock.yaml', 'packages/*/pnpm-lock.yaml') }}-
-            rk-gate-class-a-${{ runner.os }}-
-      - name: Class A through the RustRight gate (rightkit-gate --to check, every change)
-        run: node packages/release/bin/rightkit-gate.mjs --to check --commit "${{ github.sha }}"
-      - name: Size of the gate's Class A home
-        if: ${{ always() }}
-        run: du -sh "$GATE_HOME"/cache "$GATE_HOME"/artifacts "$GATE_HOME"/builds 2>/dev/null || true
-      - name: Keep the gate's Class A results for the next run (pushes to main only)
-        if: ${{ success() && github.event_name == 'push' }}
-        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        with:
-          path: |
-            ${{ runner.temp }}/gate-home/cache
-            ${{ runner.temp }}/gate-home/artifacts
-            ${{ runner.temp }}/gate-home/builds
-          key: rk-gate-class-a-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'pnpm-lock.yaml', '*/pnpm-lock.yaml', 'packages/*/pnpm-lock.yaml') }}-${{ github.sha }}
+      # No Class A in a hosted job (orthic G17): Class A runs in the gate's own local run before this workflow is dispatched,
+      # and CI is reached only after it. This job keeps the source identity checks above, Cargo.lock and rustfmt, the secret
+      # scan and the import check below.
       - name: Cargo.lock and rustfmt (selected crates)
         if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || steps.ci_admission.outcome == 'success') && needs.plan.outputs.hygiene_tokens != '' }}
         shell: bash
@@ -654,7 +585,7 @@ jobs:
           SCAN_CRATES: ${{ needs.plan.outputs.scan_crates }}
           SCAN_PACKAGES: ${{ needs.plan.outputs.scan_packages }}
         run: node scripts/ci/secret-scan.mjs --crates "$SCAN_CRATES" --dirs "$SCAN_PACKAGES"
-      # Importing an export executes candidate code: this runs only after every file-only class A step (scans, Cargo.lock/rustfmt, secret scan) passed. Hygiene gates every
+      # Importing an export executes candidate code: this runs only after the file-only steps (Cargo.lock/rustfmt, secret scan) passed. Hygiene gates every
       # native shard, so a module that runs at import stops the run before any runner starts.
       - name: Fetch every package of the lockfile into the store (the import check installs the exported tree offline from it)
         env:

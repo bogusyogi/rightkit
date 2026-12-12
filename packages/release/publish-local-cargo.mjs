@@ -56,7 +56,7 @@ export function parseArgs(argv) {
   }
   if (!/^rightkit-[a-z0-9-]+$/.test(out.crate ?? "")) fail("--crate rightkit-<name> is required");
   if (!/^[0-9a-f]{7,40}$/.test(out.commit ?? "")) fail("--commit <sha> is required");
-  if (!out.report) fail("--compile-report <file> is required: the unit-gate report of `rightkit-gate --to compile --unit cargo:<name> --commit <sha> --receipt-out <file>`");
+  if (!out.report) fail("--compile-report <file> is required: the unit-gate report of a green compile of that commit (`rightkit-gate --to compile --workspace <id> --commit <sha>`, where a root crate's id is `crate-<name>` (made by the owner step list: `splitRootByCrate` in packages/release/gate/scan-steps.mjs) and any other id is a workspace of the repository's gate.json; the door no longer takes --unit or --receipt-out)");
   return out;
 }
 

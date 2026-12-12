@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseUnitNames, readCrateWorkspace, readNpmWorkspace } from "./publish.mjs";
-import { externalInputs } from "../../packages/release/bin/rightkit-gate.mjs";
+import { externalInputs } from "../../packages/release/crate-workspaces.mjs";
 import { planScans, runScans, scanDeferrals, scanFailures, scanToolPolicyFromPipeline } from "../../packages/release/deterministic-scans.mjs";
 import { brokerManagedHost } from "../../packages/release/cargo-contract.mjs";
 import { owningWorkspace, scanUnitName } from "./crate-scan-workspaces.mjs";

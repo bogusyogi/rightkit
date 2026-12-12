@@ -211,6 +211,36 @@ fn trace_message_id(args: &Value) -> Option<String> {
 /// Ask the hub to run `op` and wait up to `wait` for its reply. An `Err` that
 /// `is_unknown_outcome` means the request may still have been carried out.
 pub fn call(store: &Store, op: &str, args: Value, wait: Duration) -> Result<Value, String> {
+    call_settling(store, op, args, wait, wait)
+}
+
+/// When the caller stops waiting, and the wait it then reports: at `wait` in any case, and
+/// at `verdict` once the hub has claimed the request.
+fn stop_waiting(
+    elapsed: Duration,
+    wait: Duration,
+    verdict: Duration,
+    claimed: bool,
+) -> Option<Duration> {
+    if elapsed >= wait {
+        Some(wait)
+    } else if claimed && elapsed >= verdict {
+        Some(verdict)
+    } else {
+        None
+    }
+}
+
+/// `call`, but a request the hub has claimed waits only `verdict` for its reply and is then
+/// reported accepted. An unclaimed request still waits up to `wait` for the claim, so a short
+/// `verdict` never withdraws a request the hub would have taken.
+pub fn call_settling(
+    store: &Store,
+    op: &str,
+    args: Value,
+    wait: Duration,
+    verdict: Duration,
+) -> Result<Value, String> {
     if !hub_running(store) {
         return Err(super::brand::branded("Start @product@ and try again."));
     }
@@ -255,13 +285,13 @@ pub fn call(store: &Store, op: &str, args: Value, wait: Duration) -> Result<Valu
             return Ok(value);
         }
         let elapsed = started.elapsed();
-        if elapsed >= wait {
+        if let Some(waited) = stop_waiting(elapsed, wait, verdict, claimed.exists()) {
             // Never claimed: withdraw it. Claimed: the hub has it and is still working on it.
             if fs::remove_file(&request).is_ok() {
                 return Err(super::brand::branded(&format!(
                     "{UNKNOWN_OUTCOME}: @product@ did not answer within {} s; the request was \
                      withdrawn before the hub took it.",
-                    wait.as_secs()
+                    waited.as_secs()
                 )));
             }
             // The answer may have landed between the last look and the withdrawal.
@@ -280,7 +310,7 @@ pub fn call(store: &Store, op: &str, args: Value, wait: Duration) -> Result<Valu
                         "{ACCEPTED}: @product@ here has the message and is still delivering it (no \
                          verdict from the chat within {} s); it reaches the chat once, or is \
                          kept in the chat's inbox.",
-                        wait.as_secs()
+                        waited.as_secs()
                     )));
                 }
                 let grace = Instant::now();
@@ -297,7 +327,7 @@ pub fn call(store: &Store, op: &str, args: Value, wait: Duration) -> Result<Valu
             return Err(super::brand::branded(&format!(
                 "{UNKNOWN_OUTCOME}: @product@ did not answer within {} s; the request may still be \
                  carried out.",
-                wait.as_secs()
+                waited.as_secs()
             )));
         }
         if elapsed >= CLAIM_WITHIN && request.exists() {
@@ -649,5 +679,34 @@ pub fn recover_stale_claims(store: &Store) {
                 let _ = fs::remove_file(entry.path());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(secs: u64) -> Duration {
+        Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn a_plain_call_stops_at_its_wait_only() {
+        assert_eq!(stop_waiting(s(14), s(15), s(15), true), None);
+        assert_eq!(stop_waiting(s(15), s(15), s(15), false), Some(s(15)));
+        assert_eq!(stop_waiting(s(15), s(15), s(15), true), Some(s(15)));
+    }
+
+    #[test]
+    fn a_claimed_request_stops_at_the_verdict_wait() {
+        assert_eq!(stop_waiting(s(2), s(15), s(3), true), None);
+        assert_eq!(stop_waiting(s(3), s(15), s(3), true), Some(s(3)));
+    }
+
+    #[test]
+    fn an_unclaimed_request_keeps_waiting_for_the_claim() {
+        assert_eq!(stop_waiting(s(3), s(15), s(3), false), None);
+        assert_eq!(stop_waiting(s(9), s(15), s(3), false), None);
+        assert_eq!(stop_waiting(s(15), s(15), s(3), false), Some(s(15)));
     }
 }

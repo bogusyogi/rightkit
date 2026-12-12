@@ -43,21 +43,3 @@ test("AA04: the warm-up keeps each result the moment its group lands and writes 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "landed-"));
   assert.equal(sidecar.warmupDoneFile(dir, 42), path.join(dir, "warmup-done-42.json"));
 });
-
-test("AA04: the gate stages beside the warm-up, then settles it, and the staging walk takes the watcher's scope", () => {
-  const gate = fs.readFileSync(new URL("./gate/legacy-main.mjs", import.meta.url), "utf8");
-  const stageAt = gate.indexOf('else if (stage === "compile") {');
-  const body = gate.slice(stageAt, gate.indexOf('else if (stage === "package") {', stageAt));
-  const identity = body.indexOf("ok = await stageWindowsIdentityOnce(");
-  const beside = body.indexOf("warmPids: sidecarWarm.pids");
-  const settle = body.indexOf("finally { if (sidecarWarm) await sidecarWarm.settle(");
-  assert.ok(identity > 0 && beside > identity && settle > beside, "identity < staging beside the warm-up < settle");
-  const fn = gate.slice(gate.indexOf("async function stageSidecarsOnceUnlocked("), gate.indexOf("export const SIDECAR_PREBUILT_ENV"));
-  assert.match(fn, /walked = await scopedDoorWalk\(o, ds, root, before\)/);
-  assert.match(fn, /\[SIDECAR_WARMUP_PID_ENV\]: String\(warmPid\)/);
-  assert.match(fn, /r = await \(o\.launchBackground \?\? launchBackground\)\(process\.execPath, stageArgs, stageOpts\)\.done/, "the staging beside the warm-up does not block the gate's event loop");
-  assert.match(fn, /if \(warmPids\?\.get\(config\)\) \(ds\.sidecarKeeps \?\?= \[\]\)\.push\(keepState\(\)\);/, "the copy kept for the next run is written in the background");
-  assert.match(fn, /await fs\.promises\.copyFile\(from, to\)/);
-  const close = gate.slice(gate.indexOf("export async function closeSnapshotStage("), gate.indexOf("export async function closeSnapshotStage(") + 400);
-  assert.match(close, /if \(ds\.sidecarKeeps\?\.length\) await Promise\.all\(ds\.sidecarKeeps\.splice\(0\)\);/, "the close waits for it");
-});

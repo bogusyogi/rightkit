@@ -1,7 +1,8 @@
 # Owner-run npm publication with provenance (Adrian, 2026-10-31: "isn't there a way to go via path, to git and publish that i can run?").
 # The owner starts it by hand for one package directory and one commit on main; it publishes exactly that commit's package with
-# `npm publish --provenance`, so the version carries the signed GitHub build attestation pnpm's trust policy expects. It does not
-# require a green CI run: starting it is the owner's decision, the same as an owner publish from a terminal (rightkit#1326).
+# `npm publish --provenance`, so the version carries the signed GitHub build attestation pnpm's trust policy expects. It needs a
+# green ci run (a gate dispatch, or a push to main that ran the cheap rows only) on that exact commit and on main's tip (main-green --commit); that run qualified the commit
+# repo-wide, not the package alone. Starting it is still the owner's decision (rightkit#1326).
 #   gh workflow run publish-npm-owner.yml --repo bogusyogi/rightkit --ref main -f package=packages/release -f commit=<sha>
 name: publish-npm-owner
 run-name: publish-npm-owner ${{ inputs.package }} @ ${{ inputs.commit }}
@@ -22,7 +23,8 @@ concurrency:
   group: publish
   cancel-in-progress: false
 jobs:
-  # B07 part 3, case 2 (orthic#67): no publish while main's latest ci push run is red, in progress or not on main's tip.
+  # B07 part 3, case 2 (orthic#67): no publish while main's latest ci run is red, in progress or not on main's tip, and none
+  # unless the selected commit has its own green ci run (--commit), so an older commit is not admitted on the tip's result.
   main-green:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -38,7 +40,11 @@ jobs:
       - name: No publish while main is red or mid-run
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/ci/main-green.mjs
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }
+          node scripts/ci/main-green.mjs --commit "$COMMIT"
 
   publish:
     needs: main-green
@@ -72,6 +78,15 @@ jobs:
           set -euo pipefail
           git fetch --no-tags origin main
           git merge-base --is-ancestor "$COMMIT" origin/main || { echo "::error::$COMMIT is not on main"; exit 1; }
+      - name: The package folder is a public @rightkit package
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          set -euo pipefail
+          [[ -f "$PACKAGE/package.json" ]] || { echo "::error::$PACKAGE has no package.json at this commit"; exit 1; }
+          name=$(node -p "require('./$PACKAGE/package.json').name")
+          [[ "$name" =~ ^@rightkit/[a-z0-9-]+$ ]] || { echo "::error::$PACKAGE is named $name, not an @rightkit/<name> package"; exit 1; }
+          [[ "$(node -p "require('./$PACKAGE/package.json').private === true")" == "false" ]] || { echo "::error::$name is private"; exit 1; }
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "26.15.0"

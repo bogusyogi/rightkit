@@ -6,7 +6,7 @@ import { spawnSync } from "./background-process.mjs";
 import { existsSync, readFileSync } from "node:fs";
 import { CommandSpecError, loadAppConfig, resolveInvocation, validateStep } from "./command-spec.mjs";
 import { defaultReleaseConfigFile } from "./release-config.mjs";
-import { requireDoorRun } from "./gate-stages.mjs";
+import { doorRefusal } from "./door.mjs";
 import { doorContextFor } from "./source-split.mjs";
 
 export function parseWebBuildArgs(argv) {
@@ -32,11 +32,8 @@ export function planWebBuild(config) {
   return steps.map((step, index) => validateStep(step, `web.build[${index}]`));
 }
 
-export function webBuildDoorRefusal({ appRoot, env = process.env, spawnSyncFn = spawnSync, requireDoor = requireDoorRun }) {
-  let context;
-  try { context = doorContextFor({ cwd: appRoot, env, run: spawnSyncFn }); } catch (error) { return `right-release web-build: ${error.code ?? "RK_SOURCE_SPLIT"}: ${error.message}`; }
-  if (!context) return "right-release web-build runs only inside a git repository, under a door run";
-  return requireDoor({ env, commonDir: context.commonDir, commit: context.commit, command: "right-release web-build" });
+export function webBuildDoorRefusal({ appRoot, env = process.env, spawnSyncFn = spawnSync, requireDoor = doorRefusal }) {
+  return requireDoor({ cwd: appRoot, env, run: spawnSyncFn, command: "right-release web-build", stage: "check" });
 }
 
 export function typecheckOnlyTsc(invocation, { readFile = (f) => readFileSync(f, "utf8") } = {}) {
@@ -60,7 +57,7 @@ export const directWebLaunch = (cmd, args) => ({ command: cmd, args });
 
 function doorError(refusal) { const error = new Error(refusal); error.code = "RK_DOOR"; return error; }
 
-export function runWebBuild(steps, { appRoot, env = process.env, dryRun = false, spawnSyncFn = spawnSync, requireDoor = requireDoorRun, log = console.log, door = directWebLaunch, readFile } = {}) {
+export function runWebBuild(steps, { appRoot, env = process.env, dryRun = false, spawnSyncFn = spawnSync, requireDoor = doorRefusal, log = console.log, door = directWebLaunch, readFile } = {}) {
   const refusal = webBuildDoorRefusal({ appRoot, env, spawnSyncFn, requireDoor });
   if (refusal) throw doorError(refusal);
   for (const step of steps) {
@@ -76,7 +73,7 @@ export function runWebBuild(steps, { appRoot, env = process.env, dryRun = false,
   return 0;
 }
 
-export async function main(argv = process.argv.slice(2), { env = process.env, requireDoor = requireDoorRun, spawnSyncFn = spawnSync, loadConfig = loadAppConfig, log = console.log } = {}) {
+export async function main(argv = process.argv.slice(2), { env = process.env, requireDoor = doorRefusal, spawnSyncFn = spawnSync, loadConfig = loadAppConfig, log = console.log } = {}) {
   const opts = parseWebBuildArgs(argv);
   const appRoot = path.dirname(path.resolve(opts.config));
   const refusal = webBuildDoorRefusal({ appRoot, env, spawnSyncFn, requireDoor });

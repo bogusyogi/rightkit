@@ -1,0 +1,826 @@
+{
+  "fingerprints": [
+    "rustc --version",
+    "node --version",
+    "pnpm --version"
+  ],
+  "env": [
+    "PULSE_BUILD",
+    "PULSE_GOOGLE_CLIENT_ID"
+  ],
+  "checks": [
+    {
+      "id": "fmt-root",
+      "dir": ".",
+      "reads": [
+        "Cargo.lock",
+        "Cargo.toml",
+        "core",
+        "crates/pulse-env",
+        "crates/pulse-sys",
+        "crates/pulse-wait",
+        "gateway",
+        "plugin-launcher",
+        "rust-toolchain.toml"
+      ],
+      "cmd": "cargo fmt --all -- --check"
+    },
+    {
+      "id": "lock-root",
+      "dir": ".",
+      "reads": [
+        "Cargo.lock",
+        "Cargo.toml"
+      ],
+      "cmd": "cargo metadata --locked --offline --no-deps"
+    },
+    {
+      "id": "fmt-engine",
+      "dir": "engine",
+      "reads": [
+        "core",
+        "crates/pulse-env",
+        "crates/pulse-sys",
+        "crates/pulse-wait",
+        "engine",
+        "rust-toolchain.toml"
+      ],
+      "cmd": "cargo fmt --all -- --check"
+    },
+    {
+      "id": "lock-engine",
+      "dir": "engine",
+      "reads": [
+        "engine/Cargo.lock",
+        "engine/Cargo.toml"
+      ],
+      "cmd": "cargo metadata --locked --offline --no-deps"
+    },
+    {
+      "id": "fmt-hub-qa-e2e",
+      "dir": "hub/qa-e2e",
+      "reads": [
+        "crates/pulse-env",
+        "crates/pulse-wait",
+        "hub/qa-e2e",
+        "rust-toolchain.toml"
+      ],
+      "cmd": "cargo fmt --all -- --check"
+    },
+    {
+      "id": "lock-hub-qa-e2e",
+      "dir": "hub/qa-e2e",
+      "reads": [
+        "hub/qa-e2e/Cargo.lock",
+        "hub/qa-e2e/Cargo.toml"
+      ],
+      "cmd": "cargo metadata --locked --offline --no-deps"
+    },
+    {
+      "id": "fmt-hub",
+      "dir": "hub/src-tauri",
+      "reads": [
+        "core",
+        "crates/pulse-env",
+        "crates/pulse-sys",
+        "crates/pulse-wait",
+        "engine",
+        "hub/src-tauri",
+        "rust-toolchain.toml"
+      ],
+      "cmd": "cargo fmt --all -- --check"
+    },
+    {
+      "id": "lock-hub",
+      "dir": "hub/src-tauri",
+      "reads": [
+        "hub/src-tauri/Cargo.lock",
+        "hub/src-tauri/Cargo.toml"
+      ],
+      "cmd": "cargo metadata --locked --offline --no-deps"
+    },
+    {
+      "id": "fmt-membrane-engine",
+      "dir": "membrane/engine",
+      "reads": [
+        "crates/pulse-env",
+        "crates/pulse-sys",
+        "crates/pulse-wait",
+        "membrane/engine",
+        "rust-toolchain.toml"
+      ],
+      "cmd": "cargo fmt --all -- --check"
+    },
+    {
+      "id": "lock-membrane-engine",
+      "dir": "membrane/engine",
+      "reads": [
+        "membrane/engine/Cargo.lock",
+        "membrane/engine/Cargo.toml"
+      ],
+      "cmd": "cargo metadata --locked --offline --no-deps"
+    },
+    {
+      "id": "fmt-qa-steps",
+      "dir": "qa/steps",
+      "reads": [
+        "crates/pulse-env",
+        "qa/steps",
+        "rust-toolchain.toml"
+      ],
+      "cmd": "cargo fmt --all -- --check"
+    },
+    {
+      "id": "lock-qa-steps",
+      "dir": "qa/steps",
+      "reads": [
+        "qa/steps/Cargo.lock",
+        "qa/steps/Cargo.toml"
+      ],
+      "cmd": "cargo metadata --locked --offline --no-deps"
+    },
+    {
+      "id": "fmt-relay-tools",
+      "dir": "relay-tools",
+      "reads": [
+        "crates/pulse-env",
+        "relay-tools",
+        "rust-toolchain.toml"
+      ],
+      "cmd": "cargo fmt --all -- --check"
+    },
+    {
+      "id": "lock-relay-tools",
+      "dir": "relay-tools",
+      "reads": [
+        "relay-tools/Cargo.lock",
+        "relay-tools/Cargo.toml"
+      ],
+      "cmd": "cargo metadata --locked --offline --no-deps"
+    },
+    {
+      "id": "fmt-rightkit-mesh-ffi",
+      "dir": "rightkit-mesh-ffi",
+      "reads": [
+        "crates/pulse-wait",
+        "rightkit-mesh-ffi",
+        "rust-toolchain.toml"
+      ],
+      "cmd": "cargo fmt --all -- --check"
+    },
+    {
+      "id": "lock-rightkit-mesh-ffi",
+      "dir": "rightkit-mesh-ffi",
+      "reads": [
+        "rightkit-mesh-ffi/Cargo.lock",
+        "rightkit-mesh-ffi/Cargo.toml"
+      ],
+      "cmd": "cargo metadata --locked --offline --no-deps"
+    },
+    {
+      "id": "fmt-winadmin",
+      "dir": "winadmin",
+      "reads": [
+        "crates/pulse-env",
+        "crates/pulse-wait",
+        "rust-toolchain.toml",
+        "winadmin"
+      ],
+      "cmd": "cargo fmt --all -- --check"
+    },
+    {
+      "id": "lock-winadmin",
+      "dir": "winadmin",
+      "reads": [
+        "winadmin/Cargo.lock",
+        "winadmin/Cargo.toml"
+      ],
+      "cmd": "cargo metadata --locked --offline --no-deps"
+    },
+    {
+      "id": "fmt-windows",
+      "dir": "windows",
+      "reads": [
+        "crates/pulse-env",
+        "crates/pulse-wait",
+        "rust-toolchain.toml",
+        "windows"
+      ],
+      "cmd": "cargo fmt --all -- --check"
+    },
+    {
+      "id": "lock-windows",
+      "dir": "windows",
+      "reads": [
+        "windows/Cargo.lock",
+        "windows/Cargo.toml"
+      ],
+      "cmd": "cargo metadata --locked --offline --no-deps"
+    },
+    {
+      "id": "comments",
+      "cmd": "node scripts/comments/comments.mjs check",
+      "dir": ".",
+      "reads": [
+        "android",
+        "brand",
+        "ci/comment-baseline.json",
+        "core",
+        "crates",
+        "deploy",
+        "docs",
+        "engine",
+        "gateway",
+        "hub",
+        "ios",
+        "mac",
+        "membrane",
+        "plugin-launcher",
+        "plugins",
+        "qa",
+        "relay-tools",
+        "right-release.config.mjs",
+        "rightkit-mesh-ffi",
+        "scripts",
+        "scripts/comments/comments.mjs",
+        "scripts/lib/repo-files.mjs",
+        "swift",
+        "winadmin",
+        "windows"
+      ]
+    },
+    {
+      "id": "no-fake-data",
+      "cmd": "node scripts/lint/no-fake-data.mjs check",
+      "dir": ".",
+      "reads": [
+        ".agents",
+        ".cargo",
+        ".claude",
+        ".claude-plugin",
+        ".github",
+        ".gitignore",
+        ".rightkit",
+        "Cargo.toml",
+        "android",
+        "brand",
+        "ci",
+        "ci/fake-data-baseline.json",
+        "core",
+        "crates",
+        "deploy",
+        "engine",
+        "gateway",
+        "hub",
+        "ios",
+        "mac",
+        "membrane",
+        "package.json",
+        "plugin-launcher",
+        "plugins",
+        "qa",
+        "relay-tools",
+        "release",
+        "right-release.config.mjs",
+        "rightkit-mesh-ffi",
+        "rules",
+        "scripts",
+        "scripts/lib/repo-files.mjs",
+        "scripts/lint/no-fake-data.mjs",
+        "settings",
+        "swift",
+        "winadmin",
+        "windows"
+      ]
+    },
+    {
+      "id": "protected-keys",
+      "cmd": "node scripts/check-protected-keys.mjs",
+      "dir": ".",
+      "reads": [
+        "core/Cargo.toml",
+        "mac/Notch/Sources/System/HubBridge.swift",
+        "scripts/check-protected-keys.mjs",
+        "windows/src/settings.rs"
+      ]
+    },
+    {
+      "id": "shared-names",
+      "cmd": "node scripts/check-shared-names.mjs",
+      "dir": ".",
+      "reads": [
+        "core/src/hub_sections.rs",
+        "engine/src/activity_lease.rs",
+        "mac/Notch/Sources/Sessions/ActivityLease.swift",
+        "scripts/check-shared-names.mjs",
+        "windows/src/bridge.rs"
+      ]
+    },
+    {
+      "id": "ffi-header",
+      "cmd": "node scripts/check-ffi-header.mjs",
+      "dir": ".",
+      "reads": [
+        "rightkit-mesh-ffi/include/rightkit_mesh_ffi.h",
+        "rightkit-mesh-ffi/src/lib.rs",
+        "scripts/check-ffi-header.mjs"
+      ]
+    },
+    {
+      "id": "hub-sections",
+      "cmd": "node scripts/gen-hub-sections.mjs --check",
+      "dir": ".",
+      "reads": [
+        "core/src/hub_sections.rs",
+        "scripts/gen-hub-sections.mjs",
+        "windows/src/hub_sections_gen.rs"
+      ]
+    },
+    {
+      "id": "windows-i18n",
+      "cmd": "node scripts/gen-windows-i18n.mjs --check",
+      "dir": ".",
+      "reads": [
+        "mac/Notch/Sources/Localizable.xcstrings",
+        "scripts/gen-windows-i18n.mjs",
+        "windows/i18n-windows-only.json",
+        "windows/src/i18n.rs"
+      ]
+    },
+    {
+      "id": "settings-generated",
+      "cmd": "node scripts/gen-settings.mjs --check",
+      "dir": ".",
+      "reads": [
+        "core/src/hub_sections.rs",
+        "docs/settings.md",
+        "hub/src/settings.gen.ts",
+        "mac/Notch/Sources/Settings/GeneratedHubSections.swift",
+        "mac/Notch/Sources/Settings/GeneratedSettings.swift",
+        "scripts/gen-settings.mjs",
+        "settings/manifest.toml",
+        "windows/src"
+      ]
+    },
+    {
+      "id": "claims",
+      "cmd": "node scripts/check-claims.mjs",
+      "dir": ".",
+      "reads": [
+        "openwork.md",
+        "scripts/check-claims.mjs"
+      ]
+    },
+    {
+      "id": "signin",
+      "cmd": "node scripts/check-signin.mjs",
+      "dir": ".",
+      "reads": [
+        "hub/src",
+        "hub/src-tauri",
+        "ios",
+        "mac",
+        "scripts/check-signin.mjs",
+        "swift",
+        "windows/src"
+      ]
+    },
+    {
+      "id": "audit-root",
+      "cmd": "cargo audit",
+      "dir": ".",
+      "reads": [
+        "Cargo.lock",
+        ".cargo"
+      ]
+    },
+    {
+      "id": "audit-engine",
+      "cmd": "cargo audit",
+      "dir": "engine",
+      "reads": [
+        ".cargo/audit.toml",
+        "engine/.cargo",
+        "engine/Cargo.lock"
+      ]
+    },
+    {
+      "id": "audit-hub",
+      "cmd": "cargo audit",
+      "dir": "hub/src-tauri",
+      "reads": [
+        ".cargo/audit.toml",
+        "hub/src-tauri/.cargo",
+        "hub/src-tauri/Cargo.lock"
+      ]
+    },
+    {
+      "id": "audit-membrane",
+      "cmd": "cargo audit",
+      "dir": "membrane/engine",
+      "reads": [
+        ".cargo/audit.toml",
+        "membrane/engine/.cargo",
+        "membrane/engine/Cargo.lock"
+      ]
+    },
+    {
+      "id": "audit-windows",
+      "cmd": "cargo audit",
+      "dir": "windows",
+      "reads": [
+        ".cargo/audit.toml",
+        "windows/.cargo",
+        "windows/Cargo.lock"
+      ]
+    },
+    {
+      "id": "audit-winadmin",
+      "cmd": "cargo audit",
+      "dir": "winadmin",
+      "reads": [
+        ".cargo/audit.toml",
+        "winadmin/.cargo",
+        "winadmin/Cargo.lock"
+      ]
+    }
+  ],
+  "workspaces": [
+    {
+      "id": "root",
+      "dir": ".",
+      "reads": [
+        "Cargo.lock",
+        "Cargo.toml",
+        "clippy.toml",
+        "core",
+        "crates/pulse-env",
+        "crates/pulse-sys",
+        "crates/pulse-wait",
+        "gateway",
+        "package.json",
+        "plugin-launcher",
+        "plugins/pulse-chat/skills/pulse-chat/SKILL.md",
+        "right-release.standard.json",
+        "rules/initial.json",
+        "rust-toolchain.toml"
+      ],
+      "one_pass": true,
+      "b": [
+        "cargo test --workspace --features pulse-core/browser,pulse-core/google,pulse-core/profile,pulse-wait/tokio --locked --release --no-run --lib --bins --tests",
+        "cargo test --workspace --features pulse-core/browser,pulse-core/google,pulse-core/profile,pulse-wait/tokio --locked --release --doc"
+      ],
+      "build": [
+        "cargo build --workspace --features pulse-core/browser,pulse-core/google,pulse-core/profile,pulse-wait/tokio --locked --release"
+      ],
+      "tests": [
+        "cargo test --workspace --features pulse-core/browser,pulse-core/google,pulse-core/profile,pulse-wait/tokio --locked --release --no-fail-fast --lib --bins --tests"
+      ]
+    },
+    {
+      "id": "engine",
+      "dir": "engine",
+      "reads": [
+        "clippy.toml",
+        "core",
+        "crates/pulse-env",
+        "crates/pulse-sys",
+        "crates/pulse-wait",
+        "engine",
+        "package.json",
+        "plugins/pulse-chat/skills/pulse-chat/SKILL.md",
+        "right-release.standard.json",
+        "rules/initial.json",
+        "rust-toolchain.toml"
+      ],
+      "one_pass": true,
+      "b": [
+        "cargo test --workspace --features device-link,sync --locked --release --no-run --lib --bins --tests",
+        "cargo test --workspace --features device-link,sync --locked --release --doc"
+      ],
+      "build": [
+        "cargo build --workspace --features device-link,sync --locked --release"
+      ],
+      "tests": [
+        "cargo test --workspace --features device-link,sync --locked --release --no-fail-fast --lib --bins --tests"
+      ]
+    },
+    {
+      "id": "hub-qa-e2e",
+      "dir": "hub/qa-e2e",
+      "reads": [
+        "clippy.toml",
+        "crates/pulse-env",
+        "crates/pulse-wait",
+        "hub/qa-e2e",
+        "right-release.standard.json",
+        "rust-toolchain.toml"
+      ],
+      "b": [
+        "cargo clippy --workspace --all-targets --locked --release -- -D warnings",
+        "cargo test --workspace --locked --release --no-run"
+      ],
+      "build": [
+        "cargo build --workspace --locked --release"
+      ],
+      "tests": []
+    },
+    {
+      "id": "hub",
+      "dir": "hub/src-tauri",
+      "reads": [
+        "clippy.toml",
+        "core",
+        "crates/pulse-env",
+        "crates/pulse-sys",
+        "crates/pulse-wait",
+        "engine",
+        "hub/index.html",
+        "hub/onboarding.html",
+        "hub/package.json",
+        "hub/pnpm-lock.yaml",
+        "hub/pnpm-workspace.yaml",
+        "hub/public",
+        "hub/src",
+        "hub/src-tauri",
+        "hub/tsconfig.json",
+        "hub/vite.config.ts",
+        "package.json",
+        "plugins/pulse-chat/skills/pulse-chat/SKILL.md",
+        "right-release.config.mjs",
+        "right-release.standard.json",
+        "rules/initial.json",
+        "rust-toolchain.toml"
+      ],
+      "setup": [
+        {
+          "cmd": "pnpm --dir .. install --frozen-lockfile",
+          "reads": [
+            "hub/package.json",
+            "hub/pnpm-lock.yaml",
+            "hub/pnpm-workspace.yaml"
+          ],
+          "outputs": [
+            "../node_modules"
+          ]
+        },
+        {
+          "cmd": "pnpm --dir .. exec vite build",
+          "reads": [
+            "hub/index.html",
+            "hub/onboarding.html",
+            "hub/package.json",
+            "hub/pnpm-lock.yaml",
+            "hub/pnpm-workspace.yaml",
+            "hub/public",
+            "hub/src",
+            "hub/tsconfig.json",
+            "hub/vite.config.ts"
+          ],
+          "outputs": [
+            "../dist"
+          ]
+        }
+      ],
+      "b": [
+        {
+          "cmd": "set TAURI_CONFIG={\"bundle\":{\"externalBin\":null,\"resources\":null}}&& pnpm --dir .. exec tsc --noEmit",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "TAURI_CONFIG='{\"bundle\":{\"externalBin\":null,\"resources\":null}}' pnpm --dir .. exec tsc --noEmit",
+          "systems": [
+            "macos",
+            "linux"
+          ]
+        },
+        {
+          "cmd": "set TAURI_CONFIG={\"bundle\":{\"externalBin\":null,\"resources\":null}}&& cargo clippy --workspace --all-targets --locked --release -- -D warnings",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "TAURI_CONFIG='{\"bundle\":{\"externalBin\":null,\"resources\":null}}' cargo clippy --workspace --all-targets --locked --release -- -D warnings",
+          "systems": [
+            "macos",
+            "linux"
+          ]
+        },
+        {
+          "cmd": "set TAURI_CONFIG={\"bundle\":{\"externalBin\":null,\"resources\":null}}&& cargo test --workspace --locked --release --no-run --lib --bins --tests",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "TAURI_CONFIG='{\"bundle\":{\"externalBin\":null,\"resources\":null}}' cargo test --workspace --locked --release --no-run --lib --bins --tests",
+          "systems": [
+            "macos",
+            "linux"
+          ]
+        },
+        {
+          "cmd": "set TAURI_CONFIG={\"bundle\":{\"externalBin\":null,\"resources\":null}}&& cargo test --workspace --locked --release --doc",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "TAURI_CONFIG='{\"bundle\":{\"externalBin\":null,\"resources\":null}}' cargo test --workspace --locked --release --doc",
+          "systems": [
+            "macos",
+            "linux"
+          ]
+        }
+      ],
+      "build": [
+        {
+          "cmd": "set TAURI_CONFIG={\"bundle\":{\"externalBin\":null,\"resources\":null}}&& cargo build --workspace --locked --release",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "TAURI_CONFIG='{\"bundle\":{\"externalBin\":null,\"resources\":null}}' cargo build --workspace --locked --release",
+          "systems": [
+            "macos",
+            "linux"
+          ]
+        }
+      ],
+      "package": [
+        {
+          "cmd": "pnpm --dir .. exec right-release package --config ../right-release.config.mjs --platform win",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "pnpm --dir .. exec right-release package --config ../right-release.config.mjs --platform mac",
+          "systems": [
+            "macos"
+          ]
+        }
+      ],
+      "tests": [
+        {
+          "cmd": "set TAURI_CONFIG={\"bundle\":{\"externalBin\":null,\"resources\":null}}&& cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "TAURI_CONFIG='{\"bundle\":{\"externalBin\":null,\"resources\":null}}' cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests",
+          "systems": [
+            "macos",
+            "linux"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "membrane-engine",
+      "dir": "membrane/engine",
+      "reads": [
+        "clippy.toml",
+        "crates/pulse-env",
+        "crates/pulse-sys",
+        "crates/pulse-wait",
+        "membrane/engine",
+        "membrane/schemas",
+        "right-release.standard.json",
+        "rust-toolchain.toml"
+      ],
+      "b": [
+        "cargo clippy --workspace --all-targets --locked --release -- -D warnings",
+        "cargo test --workspace --locked --release --no-run --lib --bins --tests",
+        "cargo test --workspace --locked --release --doc"
+      ],
+      "build": [
+        "cargo build --workspace --locked --release"
+      ],
+      "tests": [
+        "cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests"
+      ]
+    },
+    {
+      "id": "qa-steps",
+      "dir": "qa/steps",
+      "reads": [
+        "clippy.toml",
+        "crates/pulse-env",
+        "qa/steps",
+        "right-release.standard.json",
+        "rust-toolchain.toml"
+      ],
+      "b": [
+        "cargo clippy --workspace --all-targets --locked --release -- -D warnings",
+        "cargo test --workspace --locked --release --no-run"
+      ],
+      "build": [
+        "cargo build --workspace --locked --release"
+      ],
+      "tests": []
+    },
+    {
+      "id": "relay-tools",
+      "dir": "relay-tools",
+      "reads": [
+        "clippy.toml",
+        "crates/pulse-env",
+        "relay-tools",
+        "right-release.standard.json",
+        "rust-toolchain.toml"
+      ],
+      "b": [
+        "cargo clippy --workspace --all-targets --locked --release -- -D warnings",
+        "cargo test --workspace --locked --release --no-run --bins --tests"
+      ],
+      "build": [
+        "cargo build --workspace --locked --release"
+      ],
+      "tests": [
+        "cargo test --workspace --locked --release --no-fail-fast --bins --tests"
+      ]
+    },
+    {
+      "id": "rightkit-mesh-ffi",
+      "dir": "rightkit-mesh-ffi",
+      "reads": [
+        "clippy.toml",
+        "crates/pulse-wait",
+        "right-release.standard.json",
+        "rightkit-mesh-ffi",
+        "rust-toolchain.toml"
+      ],
+      "systems": [
+        "macos"
+      ],
+      "b": [
+        "cargo clippy --workspace --all-targets --locked --release -- -D warnings",
+        "cargo test --workspace --locked --release --no-run --lib --bins --tests",
+        "cargo test --workspace --locked --release --doc"
+      ],
+      "build": [
+        "cargo build --workspace --locked --release"
+      ],
+      "tests": [
+        "cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests"
+      ]
+    },
+    {
+      "id": "winadmin",
+      "dir": "winadmin",
+      "reads": [
+        "clippy.toml",
+        "crates/pulse-env",
+        "crates/pulse-wait",
+        "right-release.standard.json",
+        "rust-toolchain.toml",
+        "winadmin"
+      ],
+      "systems": [
+        "windows"
+      ],
+      "b": [
+        "cargo clippy --workspace --all-targets --locked --release -- -D warnings",
+        "cargo test --workspace --locked --release --no-run --bins --tests"
+      ],
+      "build": [
+        "cargo build --workspace --locked --release"
+      ],
+      "tests": [
+        "cargo test --workspace --locked --release --no-fail-fast --bins --tests"
+      ]
+    },
+    {
+      "id": "windows",
+      "dir": "windows",
+      "reads": [
+        "brand/icon-pack/windows/Pulse.ico",
+        "clippy.toml",
+        "crates/pulse-env",
+        "crates/pulse-wait",
+        "right-release.standard.json",
+        "rust-toolchain.toml",
+        "windows"
+      ],
+      "systems": [
+        "windows"
+      ],
+      "b": [
+        "cargo clippy --workspace --all-targets --locked --release -- -D warnings",
+        "cargo test --workspace --locked --release --no-run --bins --tests"
+      ],
+      "build": [
+        "cargo build --workspace --locked --release"
+      ],
+      "tests": [
+        "cargo test --workspace --locked --release --no-fail-fast --bins --tests"
+      ]
+    }
+  ]
+}

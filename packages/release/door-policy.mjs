@@ -212,11 +212,12 @@ export function doorViolation(command, depth = 0) {
   return null;
 }
 
-export const CLIPPY_ROUTE = "rightkit-gate clippy [<cargo clippy args>]";
+// The Go gate has no clippy command; clippy runs as the check's clippy rows (bogusyogi/orthic#36 RK-02 owner decision 1).
+export const CLIPPY_ROUTE = "rightkit-gate --to check";
 
 export function doorDenial(violation) {
   if (violation === "cargo clippy") {
-    return `[HOOK:one-door:block]\nWhy: \`${violation}\` builds outside the one door. Every check, compile and package goes through rightkit-gate, class A first.\nRequired: ${CLIPPY_ROUTE} (Clippy on HEAD's commit, class A first).`;
+    return `[HOOK:one-door:block]\nWhy: \`${violation}\` builds outside the one door. Every check, compile and package goes through rightkit-gate, class A first.\nRequired: ${CLIPPY_ROUTE} (the check runs Clippy on the commit, class A first).`;
   }
   const mobile = /^(cargo )?tauri (android|ios)$|^xcodebuild (archive|install)|^gradle (assemble|bundle|build|publish|install)/.test(violation) ? (/ios|xcodebuild/.test(violation) ? "ios" : "android") : null;
   // The gate ends at package (GATE-CONTRACT NN-5): there is no dev, test, qualify or release stage to name. A dev or test entry

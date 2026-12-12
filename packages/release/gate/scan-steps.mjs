@@ -18,8 +18,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { planScans, runScans, scanFailures, scanDeferrals, scanToolPolicyFromPipeline, defaultSpawnAsync, writeTscProject, TSC_PROJECT } from "../deterministic-scans.mjs";
-import { TOOL_FINGERPRINTS, cargoLayoutWord, cargoPackageReads, cargoWorkspace, checkerFingerprint, outsideReads, perFileKeyWord, perFileReads, tscReads } from "./check-reads.mjs";
-import * as legacyMain from "./legacy-main.mjs";
+import { CHECKER_DIR, TOOL_FINGERPRINTS, VERSION_FEED, cargoLayoutWord, cargoPackageReads, cargoWorkspace, checkerFeed, checkerFingerprint, FEED_NOT_READ, feedReads, outsideReads, perFileKeyWord, perFileReads, tscReads, watchOpens } from "./check-reads.mjs";
 import * as appCheck from "../app-check.mjs";
 import * as lockGraph from "../lock-graph.mjs";
 import * as crateWorkspaces from "../crate-workspaces.mjs";
@@ -59,6 +58,14 @@ const READS_ARE_FILES = new Set(["changelog-version", "ownership-catalog", "righ
 export const HISTORY_RULES = Object.freeze(["commit-citations", "lint-waiver-added"]);
 
 const ruleOf = (id) => String(id).split(":")[0];
+
+// The tracked paths that are links in the commit (git mode 120000): a checkout that cannot make links holds them as files.
+export function trackedLinks(root) {
+  try {
+    return new Set(execFileSync("git", ["ls-files", "-s", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 30, windowsHide: true }).split("\0").filter(Boolean)
+      .map((l) => /^120000 [0-9a-f]+ \d\t(.*)$/s.exec(l)?.[1]).filter((f) => f !== undefined));
+  } catch { return new Set(); }
+}
 
 export function trackedFiles(root) {
   try {
@@ -121,22 +128,21 @@ export function memoPlan(root, { platform = process.platform, includeTests = fal
   return planned;
 }
 
-// The planner's inputs, as the old gate's whole-commit check builds them (gate/legacy-main.mjs main): the
+// The planner's inputs, as the old gate's whole-commit check builds them (gate/legacy-main.mjs main; its discovery helpers now live in crate-workspaces.mjs): the
 // Cargo workspaces and their units (with the gate config's fixtures left out), the npm units and pnpm roots,
 // ci/gate.config.json's feature sets, the end-to-end crates, each lock, the crates' reverse dependents and
 // vendored inputs, and ci/shards.json's solo list. Without them the planner would see other units and
 // other feature sets than the gate it replaces (T57).
 export function planContext(root, { files = trackedFiles(root), platform = process.platform } = {}) {
-  const legacy = legacyMain;
   const read = (f) => fs.readFileSync(path.isAbsolute(f) ? f : path.join(root, f), "utf8");
   const exists = (f) => fs.existsSync(path.isAbsolute(f) ? f : path.join(root, f));
   const tracked = (name) => files.filter((f) => f === name || f.endsWith(`/${name}`));
   let fixtures = [];
   try { const f = JSON.parse(read("ci/gate.config.json")).fixtures; if (Array.isArray(f)) fixtures = f.filter((d) => typeof d === "string"); } catch { /* none */ }
   const spawn = (cmd, args, opts = {}) => spawnSync(cmd, args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 30, windowsHide: true, ...opts });
-  const npmUnits = legacy.discoverNpmUnits({ root, tracked, readFile: read, exists });
-  const npmRoots = legacy.discoverPnpmRoots({ root, tracked, exists });
-  const rust = memoJson(root, `rust-${platform}`, () => legacy.discoverRustWorkspaces({ root, spawn, cargoCommand: ["cargo"], tracked, fixtures, readFile: read }));
+  const npmUnits = crateWorkspaces.discoverNpmUnits({ root, tracked, readFile: read, exists });
+  const npmRoots = crateWorkspaces.discoverPnpmRoots({ root, tracked, exists });
+  const rust = memoJson(root, `rust-${platform}`, () => crateWorkspaces.discoverRustWorkspaces({ root, spawn, cargoCommand: ["cargo"], tracked, fixtures, readFile: read }));
   let crateFeatures = {}; let packageFeatures = {}; let swiftPackages = {};
   try { const c = JSON.parse(read("ci/gate.config.json")); crateFeatures = c.rust ?? {}; packageFeatures = c.npm ?? {}; swiftPackages = c.swift && typeof c.swift === "object" ? c.swift : {}; } catch { /* none */ }
   const e2eCrateDirs = rust.units.length ? new Set(appCheck.e2eCrates(root, files).crates.map((c) => c.dir)) : null;
@@ -152,7 +158,7 @@ export function planContext(root, { files = trackedFiles(root), platform = proce
     const graph = new Map();
     for (const [name, set] of crateWorkspaces.pathDependencies(root, io, crateWorkspaces.crateWorkspaces(root, io))) if (known.has(name)) graph.set(name, new Set([...set].filter((d) => known.has(d))));
     crateDependents = (names) => crateWorkspaces.reverseDependents([...names].filter((n) => known.has(n)), graph);
-    externalInputs = legacy.vendorOwners(crateUnits, (u) => read(path.join(u.dir, "Cargo.toml")));
+    externalInputs = crateWorkspaces.vendorOwners(crateUnits, (u) => read(path.join(u.dir, "Cargo.toml")));
   }
   let shardSolo = [];
   try { const solo = JSON.parse(read("ci/shards.json")).solo; if (Array.isArray(solo)) shardSolo = solo.filter((n) => typeof n === "string"); } catch { /* none */ }
@@ -190,7 +196,7 @@ let awaitedEnrolment = null; let awaitedRoots = null;
 
 const SCAN_OPTION = Object.freeze({ repository: /^[A-Za-z0-9_.-]+$/, inputs: /^[0-9a-f]{32}$/ });
 
-export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => console.log(l), err = (l) => console.error(l), hold = holdToReads, runAppCheck = appCheck.runAppCheck } = {}) {
+export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => console.log(l), err = (l) => console.error(l), hold = holdToReads, runAppCheck = appCheck.runAppCheck, run = runScans, checkerDir = CHECKER_DIR } = {}) {
   if (argv[0] === "--list") { for (const id of CLASS_A_RULES) out(id); return 0; }
   const usage = "usage: right-release scan --list | right-release scan [--repository=<name>] [--inputs=<digest>] <id> [files...]";
   // Words the step list puts before the rule. They are arguments, and not `NAME=value` words before the command,
@@ -237,7 +243,20 @@ export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => cons
   if (!rows.length) { out(`scan ${id}: nothing to check`); return 0; }
   const deferred = rows.filter((s) => s.deferred);
   if (deferred.length) { for (const s of deferred) err(`scan ${s.id}: could not run: ${s.deferred}`); return 2; }
-  const result = await runScans({ ...planned, scans: rows }, { classes: ["A"], toolPolicy: toolPolicy(root, process.platform), trackedFiles: trackedFiles(root) });
+  const tracked = trackedFiles(root);
+  // A rule that is held not to open the version feed (FEED_NOT_READ) is refused when it does: the gate keeps its
+  // pass through a change to the feed only because the rule never reads it. A per-file rule may open the feed as
+  // one of the files it is given (json-parse), and so may one that is given no files and checks them all.
+  const feed = FEED_NOT_READ.includes(ruleOf(id)) ? checkerFeed(tracked, root, checkerDir) : null;
+  const feedIsInput = feed !== null && Boolean(PER_FILE[ruleOf(id)]?.some((p) => feed.endsWith(p.slice(1)))) && (!files.length || files.map((f) => f.split(path.sep).join("/")).includes(feed));
+  let result;
+  const runRows = async () => { result = await run({ ...planned, scans: rows }, { classes: ["A"], toolPolicy: toolPolicy(root, process.platform), trackedFiles: tracked }); };
+  const feedOpened = feed === null || feedIsInput ? [] : await watchOpens([path.join(root, feed), path.join(checkerDir, VERSION_FEED)], runRows);
+  if (feed === null || feedIsInput) await runRows();
+  if (feedOpened.length) {
+    err(`FAIL ${id}: the rule opened the version feed (${feed}), and the step list says it does not (FEED_NOT_READ in gate/check-reads.mjs): the gate would keep its pass when only the feed changes. Name the feed in the rule's reads and take the rule out of FEED_NOT_READ, or stop it opening the feed.`);
+    return 1;
+  }
   for (const line of scanDeferrals(result)) err(line);
   const failures = scanFailures(result);
   for (const line of failures) err(`FAIL ${line}`);
@@ -353,9 +372,27 @@ export function splitRootByCrate(root, w, { exists = (f) => fs.existsSync(path.j
 
 const HOSTS = { linux: "linux", darwin: "darwin", win32: "win32", windows: "win32", macos: "darwin" };
 
+// A step starts with its environment as `NAME=value` words, in POSIX form (value single-quoted when it needs it). The
+// gate runs a Windows step through cmd.exe (qualification-gate/src/proc_windows.go, shellCommand), which does not take
+// that form: it would look for a program called `RUSTDOCFLAGS=-D`. For a Windows list each leading word becomes
+// `set "NAME=value"&& `, which cmd.exe does take (the quotes keep `&`, `|`, `<`, `>` and `^` in the value). Only the
+// leading words change; a value cmd.exe would expand (`%`) or end early (`"`) cannot be set this way and fails here.
+const ENV_WORD = /^([A-Za-z_][A-Za-z0-9_]*)=((?:[^\s'"]|'(?:[^']|'"'"')*')*)(?:\s+|$)/;
+export function windowsEnvWords(cmd) {
+  let rest = String(cmd);
+  const sets = [];
+  for (let m = ENV_WORD.exec(rest); m; m = ENV_WORD.exec(rest)) {
+    const value = m[2].replace(/'((?:[^']|'"'"')*)'/g, (_, inner) => inner.replace(/'"'"'/g, "'"));
+    if (/["%]/.test(value)) throw new Error(`right-release steps: ${m[1]} cannot be set for a Windows step (its value holds a quote or a percent sign): ${cmd}`);
+    sets.push(`set "${m[1]}=${value}"&& `);
+    rest = rest.slice(m[0].length);
+  }
+  return sets.join("") + rest;
+}
+
 // The step list for one host, in the shape of RustRight's qualification gate (qualification-gate/src/config.go):
 // `checks` (Class A, one per rule or per row) and `workspaces` with `b`, `build`, `package` and `tests`.
-export function generateSteps(root, { host, runner = "right-release", fingerprints = [] } = {}) {
+export function generateSteps(root, { host, runner = "right-release", fingerprints = [], checkerDir = CHECKER_DIR } = {}) {
   const platform = HOSTS[host];
   if (!platform) throw new Error(`right-release steps: --host must be linux, darwin or win32 (got ${JSON.stringify(host)})`);
   const planned = plan(root, { platform, includeTests: true });
@@ -377,15 +414,19 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   const cargoWorkspaces = new Map();
   const tomlParse = loadTomlParse();
   const cargoWorkspaceOf = (dir) => {
-    if (!cargoWorkspaces.has(dir)) cargoWorkspaces.set(dir, cargoWorkspace(dir, tracked, { read: (f) => fs.readFileSync(path.join(root, f), "utf8"), parse: tomlParse }));
+    if (!cargoWorkspaces.has(dir)) cargoWorkspaces.set(dir, cargoWorkspace(dir, tracked, { read: (f) => fs.readFileSync(path.join(root, f), "utf8"), parse: tomlParse, isLink }));
     return cargoWorkspaces.get(dir);
   };
-  const isLink = (f) => { try { return fs.lstatSync(path.join(root, f)).isSymbolicLink(); } catch { return true; } };
+  const links = trackedLinks(root);
+  const isLink = (f) => { if (links.has(f)) return true; try { return fs.lstatSync(path.join(root, f)).isSymbolicLink(); } catch { return true; } };
+  // The version feed, where it is a file of this commit: the checks that read it name it, and the checker's word
+  // leaves it out, so recording a published version does not run every check again (gate/check-reads.mjs).
+  const feed = checkerFeed(tracked, root, checkerDir);
   checks.push({ id: "app-rules", cmd: `${runner} scan ${repoName && SCAN_OPTION.repository.test(repoName) ? `--repository=${repoName} ` : ""}app-rules`, dir: ".", reads: ["."] });
   for (const [rule, rows] of [...byRule].sort(([a], [b]) => a.localeCompare(b))) {
     if (PER_FILE[rule]) {
       // The files the rule checks and the files that decide how (gate/check-reads.mjs), not the repository.
-      checks.push({ id: rule, cmd: `${runner} scan ${perFileKeyWord(rule, PER_FILE[rule], tracked, { root })}${rule}`, dir: ".", reads: perFileReads(rule, PER_FILE[rule], tracked, { root }), files: PER_FILE[rule] });
+      checks.push({ id: rule, cmd: `${runner} scan ${perFileKeyWord(rule, PER_FILE[rule], tracked, { root, checkerDir })}${rule}`, dir: ".", reads: perFileReads(rule, PER_FILE[rule], tracked, { root, checkerDir }), files: PER_FILE[rule] });
       continue;
     }
     const perRow = rows.length > 1 && rows.every((r) => r.id.includes(":"));
@@ -400,6 +441,8 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     if (perRow) for (const r of rows) checks.push(check(r.id, r));
     else checks.push(check(rule, rows.length === 1 ? rows[0] : null));
   }
+  // A check that reads less than the repository names the feed too, unless its rule is shown not to open it.
+  for (const c of checks) c.reads = feedReads(c.id.split(":")[0], c.reads, feed);
   // Class B and tests: one Cargo workspace per folder the rows run in. A test row is built in `b` with
   // --no-run and run in `tests` with the same words, so the test step compiles nothing.
   const workspaces = new Map();
@@ -483,10 +526,19 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     setup,
     // In every check's key: the tools on the machine, and the checker's own code. A check that reads less than the
     // repository would otherwise keep its pass when the code that judges it changes (bogusyogi/orthic#36).
-    fingerprints: [...new Set([...TOOL_FINGERPRINTS, checkerFingerprint(), ...fingerprints])],
+    fingerprints: [...new Set([...TOOL_FINGERPRINTS, checkerFingerprint(checkerDir, { without: feed === null ? [] : [VERSION_FEED] }), ...fingerprints])],
     checks,
     workspaces: [...workspaces.values()].filter((w) => w.b.length).map((w) => ({ ...w, build: w.build, tests: w.tests })),
   };
+  if (platform === "win32") {
+    const step = (x) => (typeof x === "string" ? windowsEnvWords(x) : { ...x, cmd: windowsEnvWords(x.cmd) });
+    list.setup = list.setup.map(step);
+    list.checks = list.checks.map(step);
+    for (const w of list.workspaces) {
+      for (const key of ["b", "build", "tests", "package"]) if (Array.isArray(w[key])) w[key] = w[key].map(step);
+      if (w.setup) w.setup = w.setup.map(step);
+    }
+  }
   return { list, notes, rows: planned.scans.length };
 }
 

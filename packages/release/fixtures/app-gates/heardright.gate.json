@@ -1,0 +1,213 @@
+{
+  "env": [
+    "SWIFT_EXEC"
+  ],
+  "checks": [
+    {
+      "id": "fmt-tauri-app-next",
+      "dir": "tauri-app-next",
+      "reads": [
+        "rust-toolchain.toml",
+        "tauri-app-next"
+      ],
+      "cmd": "cargo fmt --all -- --check"
+    },
+    {
+      "id": "lock-tauri-app-next",
+      "dir": "tauri-app-next",
+      "reads": [
+        "tauri-app-next/Cargo.lock",
+        "tauri-app-next/Cargo.toml"
+      ],
+      "cmd": "cargo metadata --locked --offline --no-deps"
+    },
+    {
+      "id": "fmt-tauri-app-next-qa-e2e",
+      "dir": "tauri-app-next/qa-e2e",
+      "reads": [
+        "rust-toolchain.toml",
+        "tauri-app-next/heardright-env",
+        "tauri-app-next/qa-e2e"
+      ],
+      "cmd": "cargo fmt --all -- --check"
+    },
+    {
+      "id": "lock-tauri-app-next-qa-e2e",
+      "dir": "tauri-app-next/qa-e2e",
+      "reads": [
+        "tauri-app-next/qa-e2e/Cargo.lock",
+        "tauri-app-next/qa-e2e/Cargo.toml"
+      ],
+      "cmd": "cargo metadata --locked --offline --no-deps"
+    }
+  ],
+  "workspaces": [
+    {
+      "id": "tauri-app-next",
+      "dir": "tauri-app-next",
+      "reads": [
+        "right-release.standard.json",
+        "rust-toolchain.toml",
+        "tauri-app-next"
+      ],
+      "setup": [
+        {
+          "cmd": "pnpm install --frozen-lockfile",
+          "reads": [
+            "tauri-app-next/package.json",
+            "tauri-app-next/pnpm-lock.yaml",
+            "tauri-app-next/pnpm-workspace.yaml"
+          ],
+          "outputs": [
+            "node_modules"
+          ]
+        },
+        {
+          "cmd": "pnpm exec vite build",
+          "reads": [
+            "tauri-app-next/index.html",
+            "tauri-app-next/legal",
+            "tauri-app-next/package.json",
+            "tauri-app-next/pnpm-lock.yaml",
+            "tauri-app-next/pnpm-workspace.yaml",
+            "tauri-app-next/public",
+            "tauri-app-next/src",
+            "tauri-app-next/tsconfig.json",
+            "tauri-app-next/vite.config.ts"
+          ],
+          "outputs": [
+            "dist"
+          ]
+        }
+      ],
+      "b": [
+        {
+          "cmd": "set TAURI_CONFIG={\"bundle\":{\"externalBin\":null,\"resources\":null}}&& pnpm exec tsc --noEmit",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "TAURI_CONFIG='{\"bundle\":{\"externalBin\":null,\"resources\":null}}' pnpm exec tsc --noEmit",
+          "systems": [
+            "macos",
+            "linux"
+          ]
+        },
+        {
+          "cmd": "set TAURI_CONFIG={\"bundle\":{\"externalBin\":null,\"resources\":null}}&& cargo clippy --workspace --all-targets --locked --release -- -D warnings",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "TAURI_CONFIG='{\"bundle\":{\"externalBin\":null,\"resources\":null}}' cargo clippy --workspace --all-targets --locked --release -- -D warnings",
+          "systems": [
+            "macos",
+            "linux"
+          ]
+        },
+        {
+          "cmd": "set TAURI_CONFIG={\"bundle\":{\"externalBin\":null,\"resources\":null}}&& cargo test --workspace --locked --release --no-run --lib --bins --tests",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "TAURI_CONFIG='{\"bundle\":{\"externalBin\":null,\"resources\":null}}' cargo test --workspace --locked --release --no-run --lib --bins --tests",
+          "systems": [
+            "macos",
+            "linux"
+          ]
+        },
+        {
+          "cmd": "set TAURI_CONFIG={\"bundle\":{\"externalBin\":null,\"resources\":null}}&& cargo test --workspace --locked --release --doc",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "TAURI_CONFIG='{\"bundle\":{\"externalBin\":null,\"resources\":null}}' cargo test --workspace --locked --release --doc",
+          "systems": [
+            "macos",
+            "linux"
+          ]
+        }
+      ],
+      "build": [
+        {
+          "cmd": "set TAURI_CONFIG={\"bundle\":{\"externalBin\":null,\"resources\":null}}&& cargo build --workspace --locked --release",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "TAURI_CONFIG='{\"bundle\":{\"externalBin\":null,\"resources\":null}}' cargo build --workspace --locked --release",
+          "systems": [
+            "macos",
+            "linux"
+          ]
+        }
+      ],
+      "package": [
+        {
+          "cmd": "pnpm exec right-release stage-sidecar --config right-release.config.mjs --target x86_64-pc-windows-msvc",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "pnpm exec right-release stage-sidecar --config right-release.config.mjs --target aarch64-apple-darwin",
+          "systems": [
+            "macos"
+          ]
+        },
+        {
+          "cmd": "pnpm exec right-release package --config right-release.config.mjs --platform win",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "pnpm exec right-release package --config right-release.config.mjs --platform mac",
+          "systems": [
+            "macos"
+          ]
+        }
+      ],
+      "tests": [
+        {
+          "cmd": "set TAURI_CONFIG={\"bundle\":{\"externalBin\":null,\"resources\":null}}&& cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "TAURI_CONFIG='{\"bundle\":{\"externalBin\":null,\"resources\":null}}' cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests",
+          "systems": [
+            "macos",
+            "linux"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tauri-app-next-qa-e2e",
+      "dir": "tauri-app-next/qa-e2e",
+      "reads": [
+        "right-release.standard.json",
+        "rust-toolchain.toml",
+        "tauri-app-next/heardright-env",
+        "tauri-app-next/qa-e2e"
+      ],
+      "b": [
+        "cargo clippy --workspace --all-targets --locked --release -- -D warnings",
+        "cargo test --workspace --locked --release --no-run"
+      ],
+      "build": [
+        "cargo build --workspace --locked --release"
+      ],
+      "tests": []
+    }
+  ]
+}

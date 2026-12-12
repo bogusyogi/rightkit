@@ -13,6 +13,7 @@ const commands = new Map([
   ["package", "build-release.mjs"],
   ["publish", "upload-release.mjs"],
   ["upload", "upload-release.mjs"],
+  ["admit-seal", "gate-admission-fill.mjs"],
   ["deps", "deps.mjs"],
   ["update", "outdated-command.mjs"],
   ["publish-update", "publish-update.mjs"],
@@ -132,8 +133,9 @@ if (first === "--version" || first === "-v") {
   run("release.mjs", ["--doctor", ...args.slice(1)]);
 } else if (first === "check") {
   const { appDirectory } = await import("../app-check.mjs");
-  const { runReleaseCheck } = await import("../gate/legacy-main.mjs");
-  process.exit(await runReleaseCheck(args.slice(1), { cwd: appDirectory(args, process.cwd()) }));
+  const { runCheck } = await import("../gate/check-args.mjs");
+  // The same route as `rightkit-gate check`: one Class A at the door, for the app directory unless --repo names another.
+  process.exit(await runCheck(args.slice(1), { cwd: process.cwd(), repo: appDirectory(args, process.cwd()) }));
 } else if (first === "hooks" && args[1] === "install") {
   const app = args.indexOf("--app");
   if (app >= 0 && (!args[app + 1] || args[app + 1].startsWith("-"))) {
@@ -310,6 +312,7 @@ Commands:
                                                       Show the QA admission policy, or set an app's mode (both stages, or one with --stage)
   qa policy approve-runner --runner <file> --version <v> --platform mac|win --set-by adrian [--note <text>]
                                                       Approve a rightkit-qa runner build for one platform: the file must report "rightkit-qa <v>" from --version and <v> must be the published version
+  admit-seal [--repo <dir>] [--commit <sha>]          After the gate's package run passed: write what the gate stored for the commit into its sealed release as gateAdmission (upload refuses a seal without it)
   publish-update --release <id> --platform mac|win --tier patch|update
                                                       Upload sealed bytes to R2 & register RightApps
   release                                             Compatibility alias for build

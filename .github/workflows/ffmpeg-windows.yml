@@ -28,7 +28,7 @@ concurrency:
 jobs:
   build:
     runs-on: windows-2025
-    timeout-minutes: 120
+    timeout-minutes: 60
     env:
       VARIANT: ${{ inputs.variant }}
       TOOL: ${{ inputs.tool }}

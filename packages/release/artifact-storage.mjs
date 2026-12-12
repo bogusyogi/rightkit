@@ -54,6 +54,22 @@ export function resolveArtifactInput({ root, app, version, declared, managedRoot
   return existsSync(managed) ? managed : local;
 }
 
+// The file a build wrote into its own managed artifact folder (RIGHT_RELEASE_ARTIFACT_DIR) for a declared artifact, found by name. The folder keeps
+// every earlier build of the same app version, so a same-named file older than this build's lease is not this build's output and is refused, not sealed
+// (bogusyogi/orthic#36 RK-03). `since` is the lease's createdAt; a build that cannot say it takes nothing from the folder. The slack covers a file system
+// whose modification times are coarser than a millisecond.
+export const MANAGED_ARTIFACT_SLACK_MS = 2000;
+export function managedArtifactCandidate({ managedDir, file, since, exists = existsSync, stat = statSync } = {}) {
+  const candidate = path.join(managedDir, path.basename(file));
+  if (!exists(candidate)) return null;
+  if (!Number.isFinite(since)) return null;
+  const written = stat(candidate).mtimeMs;
+  if (written + MANAGED_ARTIFACT_SLACK_MS < since) {
+    throw new Error(`stale artifact ${candidate}: it was written ${Math.round((since - written) / 1000)} s before this build began, so it is an earlier build's file under the same name; build it again or name the file this build writes`);
+  }
+  return candidate;
+}
+
 export function markerPath({ app, version, managedRoot } = {}) {
   return path.join(resolveArtifactDir({ app, version, managedRoot }), ".rightkit-artifact.json");
 }
@@ -64,7 +80,8 @@ export function publishedPointerPath({ app, managedRoot } = {}) {
 
 export function beginArtifactLease({ app, version, managedRoot, now = Date.now(), ownerPid = process.pid,
   ownerHost = os.hostname(), processIdentity = artifactProcessIdentity,
-  log = (event) => console.error(JSON.stringify(event)), leaseMs = 2 * 60 * 60 * 1000 } = {}) {
+  log = (event) => console.error(JSON.stringify(event)), leaseMs = 2 * 60 * 60 * 1000, keepCreatedAt = false } = {}) {
+  // keepCreatedAt: a resumed build keeps the first lease's createdAt, so the artifact an earlier process of this build wrote is not "stale".
   if (!Number.isFinite(now) || !Number.isSafeInteger(ownerPid) || ownerPid < 1 || !Number.isFinite(leaseMs) || leaseMs <= 0
     || typeof ownerHost !== "string" || !ownerHost) {
     throw new TypeError("artifact lease requires finite now/leaseMs and positive ownerPid");
@@ -80,8 +97,10 @@ export function beginArtifactLease({ app, version, managedRoot, now = Date.now()
     assertSafeMutation(file);
     const identity = processIdentity(ownerPid);
     let reclaimed;
+    let createdAt = now;
     if (existsSync(file)) {
       const previous = readArtifactMarker(file);
+      if (keepCreatedAt && previous.app === app && previous.version === version && Number.isFinite(previous.createdAt) && previous.createdAt <= now) createdAt = previous.createdAt;
       const state = leaseOwnerState(previous, { host: ownerHost, processIdentity });
       const sameOwner = previous.ownerPid === ownerPid && (!previous.ownerHost || previous.ownerHost === ownerHost)
         && (!previous.ownerStartTime || !identity.startTime || previous.ownerStartTime === identity.startTime);
@@ -92,7 +111,7 @@ export function beginArtifactLease({ app, version, managedRoot, now = Date.now()
         reason: state, ownerPid: previous.ownerPid, ownerHost: previous.ownerHost ?? ownerHost,
         ownerStartTime: previous.ownerStartTime ?? null, newOwnerPid: ownerPid, timestamp: now };
     }
-    const marker = { schemaVersion: ARTIFACT_MARKER_SCHEMA, app, version, createdAt: now, ownerPid,
+    const marker = { schemaVersion: ARTIFACT_MARKER_SCHEMA, app, version, createdAt, ownerPid,
       ownerHost, ownerStartTime: identity.startTime ?? null, leaseUntil: now + leaseMs };
     writeJson(file, marker);
     if (reclaimed) log(reclaimed);

@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { classAConcurrency, journeyBinariesProblem, journeyReceiptEntries } from "./step1c.mjs";
-import { testWidth } from "./gate/tests.mjs";
 
 test("GC-I10: journeyBinariesProblem rejects an empty or missing list", () => {
   assert.match(journeyBinariesProblem([]), /GC-I10: journeyBinaries is empty/);
@@ -37,9 +36,8 @@ test("GC-I10: journeyReceiptEntries output validates for real binaries and fails
   }
 });
 
-test("NN-10: classAConcurrency and testWidth cap concurrency by both CPU and RAM when totalMemBytes is given", () => {
+test("NN-10: classAConcurrency caps concurrency by both CPU and RAM when totalMemBytes is given", () => {
   const gib = 1024 ** 3;
   assert.equal(classAConcurrency({ cpus: 64, totalMemBytes: 4 * gib }), 2);
   assert.equal(classAConcurrency({ cpus: 64, totalMemBytes: 64 * gib }), 17);
-  assert.deepEqual(testWidth({ cpus: 64, totalMemBytes: 4 * gib, programs: 10 }), { budget: 2, atOnce: 2, threads: 1 });
 });
