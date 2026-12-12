@@ -286,3 +286,15 @@ test("(b) every other build keeps the four names as it always did, and a name th
   // Names are matched as Windows spells them.
   assert.deepEqual(gateStepEnvironment({ KEEP: "1" }, { Cargo_Makeflags: "--jobserver-auth=gate-tokens", Rustdoc: "C:\\gate\\gate-rustc.exe" }), { KEEP: "1", Cargo_Makeflags: "--jobserver-auth=gate-tokens", Rustdoc: "C:\\gate\\gate-rustc.exe" });
 });
+
+test("(c) by design the guard's shared-cache checks do not apply to a gate step: wrapper and target folder, named either way", () => {
+  const host = gateGiven();
+  const elsewhere = path.join(tmp, "not-the-shared-cache", "target");
+  for (const args of [["build", "--target-dir", elsewhere], ["build", "--target-dir=" + elsewhere]]) {
+    const env = cargoCacheEnvironment(args, { env: host, cwd: tmp, platform: "linux", exists: () => false, isBrokerHost: () => false });
+    assert.equal(env.RUSTC_WRAPPER, host.RUSTC_WRAPPER);
+    assert.equal(env.CARGO_TARGET_DIR, host.CARGO_TARGET_DIR);
+    // Outside a gate step the same command is refused.
+    assert.throws(() => cargoCacheEnvironment(args, { env: { ...outside(), RIGHTKIT_SHARED_CACHE_ROOT: path.join(tmp, "shared") }, cwd: tmp, platform: "linux", exists: () => false, isBrokerHost: () => false }), /--target-dir must stay inside shared cache root/);
+  }
+});

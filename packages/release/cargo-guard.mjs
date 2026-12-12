@@ -183,6 +183,11 @@ export function cargoCacheEnvironment(args, {
 } = {}) {
   // A step the RustRight gate runs: the gate's stand-in wrapper and its target folder stand, outside the shared cache
   // root, and no sccache name is set (orthic#36 item 140). The guard marker is still set so a nested call sees it.
+  // By design this returns before the two checks below it: "RUSTC_WRAPPER must be sccache" and "--target-dir and
+  // CARGO_TARGET_DIR stay inside the shared cache root" are rules of the shared cache, and a gate step uses the gate's
+  // cache instead. The gate's stand-in is not sccache and its target folder is under the gate's home, so both checks
+  // would refuse every gate step. An explicit --target-dir is likewise passed to Cargo unchecked. Outside a gate step
+  // both checks stand unchanged.
   if (underGateStep(env)) return { ...gateStepEnvironment(env, env), RIGHTSUITE_CARGO_CACHE_GUARD: "1" };
   const paths = pathApi(platform);
   const cacheRoot = resolveSharedCacheRoot({ platform, env });
