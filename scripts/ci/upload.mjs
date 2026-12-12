@@ -30,10 +30,10 @@ import { shippedDependencyProblems } from "./registry-spec.mjs";
 // The two success outcomes of a publication row. packages/release/publication-outcomes.mjs is their one definition (the consumer, unit-gate.mjs,
 // reads it); the credentialed upload jobs' sparse checkouts (publish-reviewed.yml, publish-direct.yml) carry no packages/ path by contract, so this
 // file may not import it. publish.test.mjs holds these equal to that module.
-// GATE-CONTRACT NN31 at this entry. The gate package is uploaded only when an earlier step of the same job, one that holds no registry credential,
-// ran the admission (packages/release/gate-release-admission.mjs --record) and wrote its record. This file may not import that module (see the
-// note above), so it reads the record and requires it to be for exactly the unit, version, sealed bytes and commit it is about to upload. A job
-// whose checkout cannot run the admission writes no record, so it cannot upload the gate package; every other package is untouched.
+// GATE-CONTRACT NN31 at this entry. The gate package is uploaded only against a record that the admission wrote (packages/release/gate-release-admission.mjs
+// --record, which reads `gate stored` on a gate host) or against the maintainer's per-version waiver (bogusyogi/rightkit#2051). This file may not import that
+// module (see the note above), so it reads the record and requires it to be for exactly the unit, version, sealed bytes and commit it is about to upload.
+// publish-direct.yml writes no record (a hosted job has no gate host), so a hosted upload of the gate package needs the waiver; every other package is untouched.
 export const GATE_PACKAGE = "@rightkit/release";
 export const GATE_ADMISSION_RECORD_ENV = "RK_GATE_ADMISSION_RECORD";
 export const GATE_ADMISSION_RECORD_SCHEMA = "rightkit.gate-release-admission/1";

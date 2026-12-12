@@ -51,7 +51,8 @@ import { buildPathPrefix, collectPreflight, formatPreflight, preflightFailures }
 import { acquireRunHeavySlot, heavyCommandEnvironment, summarizePreBrokerWaits, terminateProcessTree, withLocalHeavySlot } from "./heavy-command.mjs";
 import { processGroupCpuSeconds } from "./process-liveness.mjs";
 import { cancelAndReapManagedRequest, firstManagedRequestId, progressClock, releaseProgressLimits } from "./progress-control.mjs";
-import { beginArtifactLease, completeArtifactLease, materializeArtifacts, retainArtifacts, resolveArtifactDir, resolveManagedRoot } from "./artifact-storage.mjs";
+import { beginArtifactLease, completeArtifactLease, managedArtifactCandidate, markerPath, materializeArtifacts, readArtifactMarker, retainArtifacts, resolveArtifactDir, resolveManagedRoot } from "./artifact-storage.mjs";
+import { gateAdmissionRecord, readGateStored } from "./gate-release-admission.mjs";
 import { macosCodesignEnvironment } from "./codesign-environment.mjs";
 import { ANDROID_RECEIPT_NAME, androidSealEntry, validateAndroidTarget, verifyAndroidReceipt } from "./android-release.mjs";
 import { IOS_RECEIPT_NAME, iosSealEntry, verifyIosReceipt } from "./ios-package-recipe.mjs";
@@ -515,7 +516,10 @@ try {
           mkdirSync(path.dirname(aside), { recursive: true });
           renameSync(sealedDir, aside);
         }
-        sealRelease({ configRoot: appRoot, managedCargoTarget, artifactPaths, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields: rightKitResolution ? registryManifestFields(rightKitResolution.snapshot, RELEASE_TOOL_VERSION) : undefined, splitSealSource: splitSource ? { commit: releaseSource.commit, tree: releaseSource.tree, snapshotAppRoot: appRoot, checkoutAppRoot: releaseSource.checkoutAppRoot } : null });
+        // What the gate stored for this commit, when it can say: the upload gate (github-upload-gate.mjs) asks again and compares. A seal made where the gate has
+        // nothing stored yet (inside the gate's own package step) carries none, and its upload is refused for want of it.
+        const gateAdmission = gateAdmissionRecord({ commit, stored: readGateStored({ commit, repo: repoRoot }) });
+        sealRelease({ gateAdmission, configRoot: appRoot, managedCargoTarget, artifactPaths, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields: rightKitResolution ? registryManifestFields(rightKitResolution.snapshot, RELEASE_TOOL_VERSION) : undefined, splitSealSource: splitSource ? { commit: releaseSource.commit, tree: releaseSource.tree, snapshotAppRoot: appRoot, checkoutAppRoot: releaseSource.checkoutAppRoot } : null });
         verifySealedRelease(sealedDir);
         if (cacheMode === "shared") markCacheEntrySuccessful({ layout: sharedLayout });
         checkpoint(stateRoot, "sealed");
@@ -666,7 +670,7 @@ function sqlCipherFeatures(text) {
     .filter((value) => /sqlcipher|openssl/i.test(value));
 }
 
-function sealRelease({ configRoot, managedCargoTarget, artifactPaths = null, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields, splitSealSource = null }) {
+function sealRelease({ gateAdmission = null, configRoot, managedCargoTarget, artifactPaths = null, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields, splitSealSource = null }) {
   const targetPrefix = "src-tauri/target/";
   const effectiveTargetPrefix = nativeLayout?.targetPrefix ?? targetPrefix;
   const resolveArtifactPath = artifactPaths?.mode === "split" ? (file) => {
@@ -682,8 +686,11 @@ function sealRelease({ configRoot, managedCargoTarget, artifactPaths = null, and
     const local = path.resolve(configRoot, file);
     if (existsSync(local)) return local;
     const managed = resolveArtifactDir({ app: config.app, version: config.version, managedRoot });
-    const managedCandidate = path.join(managed, path.basename(file));
-    if (existsSync(managedCandidate)) return managedCandidate;
+    let since = null;
+    try { since = readArtifactMarker(markerPath({ app: config.app, version: config.version, managedRoot })).createdAt; } catch { since = null; }
+    let managedCandidate = null;
+    try { managedCandidate = managedArtifactCandidate({ managedDir: managed, file, since }); } catch (error) { fail(error.message); }
+    if (managedCandidate) return managedCandidate;
     return local;
   };
   const sources = new Map();
@@ -832,6 +839,7 @@ function sealRelease({ configRoot, managedCargoTarget, artifactPaths = null, and
     files,
     routes,
     inputs: inputHashes,
+    ...(gateAdmission ? { gateAdmission } : {}),
     tools: toolVersions,
     checkpoints: ["preflight_complete", "build_complete", "signed", ...(hardeningScanned ? ["hardened"] : []), "sealed"],
     sealedAt: new Date().toISOString(),
