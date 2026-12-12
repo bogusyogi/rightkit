@@ -228,7 +228,10 @@ function spawnCargo(command, args, env) {
 
 export async function runCargoGuard(args, { env = process.env, policyOptions = {}, resolveCargo = resolveRealCargo, resolveRustc = resolveRealRustc, runHeavy = runHeavyCommand, runLight = spawnCargo, resolveShim = resolveManagedCargoShim, resolveClientRoute = resolveBrokerClientRoute, isBrokerHost = brokerManagedHost } = {}) {
   assertComputePolicyAllowsCargo(args, { ...policyOptions, env });
-  if (isBrokerHost(env)) {
+  // A step the RustRight gate runs is the gate's build already: it is never handed to the machine's broker shim or to
+  // the RustRight client, which would start a second build under the old broker with its own target and wrapper
+  // (orthic#36 item 140 (a)). It runs the real Cargo below, with the gate's environment from cargoCacheEnvironment.
+  if (!underGateStep(env) && isBrokerHost(env)) {
     const shim = resolveShim({ env });
     if (shim) return runLight(shim, args, env);
     if (shouldGuardCargo(args)) {

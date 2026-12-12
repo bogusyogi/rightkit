@@ -7,7 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { cargoCacheEnvironment } from "./cargo-guard.mjs";
+import { brokerManagedHost } from "./cargo-contract.mjs";
+import { cargoCacheEnvironment, runCargoGuard } from "./cargo-guard.mjs";
 import { GATE_STEP_NAMES, gateStepEnvironment, settleBuildEnvironment, underGateStep } from "./gate-step-env.mjs";
 import { planIosNativeBuild } from "./ios-build-context.mjs";
 import { releaseEnvironment } from "./release-state.mjs";
@@ -161,4 +162,88 @@ test("cargo-guard under a gate step accepts the gate's stand-in and its target f
   const plain = cargoCacheEnvironment(["build"], { env: dev, cwd: tmp, platform: "linux", exists: () => false, isBrokerHost: () => false });
   assert.equal(plain.RUSTC_WRAPPER, "sccache");
   assert.ok(plain.SCCACHE_DIR && plain.SCCACHE_CACHE_SIZE === "32G");
+});
+
+// orthic#36 item 140 follow-ups (a), (b), (c).
+
+/** `runCargoGuard` itself, on a machine the old broker manages: every way out of it is recorded. */
+const guardRun = async (args, env, { shim = "/Users/dev/.rustright/agent-bin/cargo", route = { client: "/opt/rustright/bin/rustright", env: { ...env, RUSTRIGHT_BUILD_BROKER_SOCKET: "/tmp/broker.sock" } }, isBrokerHost = () => true } = {}) => {
+  const calls = [];
+  const code = await runCargoGuard(args, {
+    env,
+    policyOptions: { exists: () => false },
+    resolveCargo: () => "/toolchain/bin/cargo",
+    resolveRustc: () => "/toolchain/bin/rustc",
+    runHeavy: async (argv, options) => { calls.push({ via: "heavy", argv, env: options.env }); return 0; },
+    runLight: async (command, argv, childEnv) => { calls.push({ via: "light", command, argv, env: childEnv }); return 0; },
+    resolveShim: () => { calls.push({ via: "shim-lookup" }); return shim; },
+    resolveClientRoute: () => { calls.push({ via: "client-lookup" }); return route; },
+    isBrokerHost,
+  });
+  return { code, calls };
+};
+
+test("(a) runCargoGuard on a broker host: a gate step runs the real Cargo with the gate's environment, never the shim or the client", async () => {
+  const host = gateGiven({ CARGO_HOME: "/Users/dev/.cargo", RUSTRIGHT_BUILD_BROKER_SOCKET: "/tmp/broker.sock" });
+  // The three ways the broker branch ends outside a gate step: the shim, the client route, a refusal.
+  for (const [label, options] of [["shim on PATH", {}], ["client route", { shim: null }], ["refused route", { shim: null, route: { refusal: "RightKit broker socket is unavailable" } }], ["nothing found", { shim: null, route: null }]]) {
+    const { code, calls } = await guardRun(["build", "--release"], host, options);
+    assert.equal(code, 0, label);
+    assert.deepEqual(calls.map((call) => call.via), ["heavy"], label);
+    assert.deepEqual(calls[0].argv, ["--", "/toolchain/bin/cargo", "build", "--release"], label);
+    for (const name of GATE_STEP_NAMES) assert.equal(calls[0].env[name], host[name], label + " " + name);
+    assert.deepEqual(sccacheNames(calls[0].env), [], label);
+    assert.equal(calls[0].env.RUSTC, "/toolchain/bin/rustc", label);
+    assert.equal(calls[0].env.GATE_WORKSPACE, host.GATE_WORKSPACE, label);
+  }
+  // A command that compiles nothing goes to the real Cargo too, not to the broker's shim.
+  const light = await guardRun(["metadata", "--format-version", "1"], host);
+  assert.deepEqual(light.calls, [{ via: "light", command: "/toolchain/bin/cargo", argv: ["metadata", "--format-version", "1"], env: host }]);
+});
+
+test("(a) the machine's own answer is used, not a stand-in for it: a Mac or Windows host with the broker's socket is broker-managed, and a gate step still passes it", async () => {
+  const host = gateGiven({ RUSTRIGHT_BUILD_BROKER_SOCKET: "/tmp/broker.sock" });
+  for (const platform of ["darwin", "win32"]) {
+    const isBrokerHost = (env) => brokerManagedHost(env, platform, () => false);
+    assert.equal(isBrokerHost(host), true, platform + ": the host is broker-managed");
+    const { calls } = await guardRun(["test", "--workspace"], host, { isBrokerHost });
+    assert.deepEqual(calls.map((call) => call.via), ["heavy"], platform);
+    assert.equal(calls[0].env.RUSTC_WRAPPER, host.RUSTC_WRAPPER, platform);
+  }
+});
+
+test("(a) outside a gate step the broker host's rule is unchanged: shim, then client, else a refusal and no Cargo", async () => {
+  const dev = { ...outside(), RUSTRIGHT_BUILD_BROKER_SOCKET: "/tmp/broker.sock" };
+  // One of the two names is not a gate step.
+  for (const env of [dev, { ...dev, GATE_COMMIT: "a".repeat(40) }, { ...dev, GATE_WORKSPACE: "engine" }]) {
+    const viaShim = await guardRun(["build"], env);
+    assert.deepEqual(viaShim.calls, [{ via: "shim-lookup" }, { via: "light", command: "/Users/dev/.rustright/agent-bin/cargo", argv: ["build"], env }]);
+    const viaClient = await guardRun(["build"], env, { shim: null });
+    assert.deepEqual(viaClient.calls.map((call) => call.via), ["shim-lookup", "client-lookup", "light"]);
+    assert.equal(viaClient.calls[2].command, "/opt/rustright/bin/rustright");
+    assert.deepEqual(viaClient.calls[2].argv, ["cargo", "build"]);
+    assert.equal(viaClient.calls[2].env.RUSTRIGHT_BUILD_BROKER_SOCKET, "/tmp/broker.sock");
+    const error = console.error;
+    const said = [];
+    console.error = (line) => said.push(String(line));
+    try {
+      for (const route of [{ refusal: "RightKit broker socket is unavailable" }, null]) {
+        const refused = await guardRun(["build"], env, { shim: null, route });
+        assert.equal(refused.code, 1);
+        assert.deepEqual(refused.calls.map((call) => call.via), ["shim-lookup", "client-lookup"]);
+      }
+    } finally { console.error = error; }
+    assert.equal(said.length, 2);
+    assert.ok(said.every((line) => /refusing to run cargo outside the broker/.test(line)));
+  }
+});
+
+test("(a) off a broker host nothing looks for the broker, in a gate step or out of one", async () => {
+  const dev = { ...outside(), RIGHTKIT_SHARED_CACHE_ROOT: path.join(tmp, "shared") };
+  const plain = await guardRun(["build"], dev, { isBrokerHost: () => false });
+  assert.deepEqual(plain.calls.map((call) => call.via), ["heavy"]);
+  assert.equal(plain.calls[0].env.RUSTC_WRAPPER, "sccache");
+  const step = await guardRun(["build"], gateGiven(), { isBrokerHost: () => false });
+  assert.deepEqual(step.calls.map((call) => call.via), ["heavy"]);
+  assert.equal(step.calls[0].env.RUSTC_WRAPPER, gateGiven().RUSTC_WRAPPER);
 });
