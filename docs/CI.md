@@ -185,8 +185,13 @@ dispatch with `expected_tree` and none of `units`, `units_file`, `all_units_exce
   unit; it proves no baseline, so the `mark-green` jobs stay skipped;
 - hygiene runs Class A, then Cargo.lock, rustfmt and the secret scan, before any native job; it needs no compile proof
   and no claim, and trusts nothing it was sent beyond the commit and the tree;
-- its jobs' limits add up to 60 minutes along its critical path (G16): `plan` 5, hygiene 30, shards and closure 20,
-  `summary` 5. Time waiting for a runner is outside every limit.
+- its jobs' limits add up to 60 minutes along its critical path (G16): the guard 1, `plan` 4, hygiene 30, shards and
+  closure 20, `summary` 5 (`scripts/ci/ci-gate-start.test.mjs` holds the sum, and that every job has a limit of its
+  own). These limits bound what runs along that chain; they do not bound the whole run. Time waiting for a runner is
+  outside every limit, and the 20 is per job of a matrix: a matrix planned with more jobs than its `max-parallel`
+  (`closure-macos` allows 2 at once, `ci/shards.json` up to 4 closure jobs) runs them in waves of 20 each. No test
+  holds the planned jobs to `max-parallel` yet, so until one does G16 on a gate start rests on the dispatcher's
+  estimate.
 
 With one of the three selectors a dispatch is the older fixture admission, unchanged. With neither a selector nor a tree
 it is refused. The workflow cannot tell a gate start from a hand-run `gh workflow run` with the same three inputs: they
@@ -219,6 +224,13 @@ Swift root-manifest check share the `root` job. `ci/shards.json` can change the 
 
 Rust cache paths follow Cargo workspace roots: root members share `. -> target`; a standalone crate with its own workspace uses
 `crates/<name> -> target`. Each workspace is named once per job. Cache restoration does not establish compile evidence.
+
+`rk-setup` saves no Rust cache from a job that failed or was stopped (`cache-on-failure: false`, orthic#36 item 137):
+`rust-cache` never saves again on an exact key hit, so a partial `target` saved once is what every later run with that
+key restores. Item 137 is not closed by that. The seeding steps of `publish.yml` and `qualify-direct.yml` still save a
+seeding run's cache when the run fails (`cache-on-failure` follows `seed_rust_cache`, by the seeding route's design),
+so a failed seed can still leave a partial `target` on an exact key; whether that changes is those workflows' own item.
+`scripts/ci/rk-setup-cache.test.mjs` holds the list to these three steps.
 
 The scoped nonpublishing CI admission is being implemented for `rust:rightkit-decimal`; it remains disabled until the
 dispatcher verifier closure & full workflow tree are reviewed and enrolled. The intended route requires gate-enforced local
