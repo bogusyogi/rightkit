@@ -4415,15 +4415,42 @@ mod forged_tests {
     }
 
     #[test]
-    fn two_paired_computers_of_one_name_do_not_share_a_twin() {
+    fn a_namesake_listed_first_never_takes_the_twin_of_the_computer_its_id_names() {
         let (receiver, _) = linked_pair("same-name", false);
         let mut links = receiver.links();
         links[0].device = "SameBox".to_string();
         receiver.save_links(&links).expect("links");
-        paired(&[("mesh-same-a", "SameBox"), ("mesh-same-b", "SameBox")]);
-        let a = links::twin_of(&receiver, &link("SameBox", "mesh:mesh-same-a", None));
-        let b = links::twin_of(&receiver, &link("SameBox", "mesh:mesh-same-b", None));
-        assert!(a.is_some() != b.is_some(), "one ssh link is the twin of one computer only");
+        let pinned = links[0].device_id.clone().expect("the ssh link pins the sender's id");
+        let (a, b) = (
+            link("SameBox", "mesh:mesh-same-a", None),
+            link("SameBox", "mesh:mesh-same-b", None),
+        );
+        links::remember_chat_id(&receiver, &b, &pinned);
+        for order in [
+            [("mesh-same-a", "SameBox"), ("mesh-same-b", "SameBox")],
+            [("mesh-same-b", "SameBox"), ("mesh-same-a", "SameBox")],
+        ] {
+            paired(&order);
+            assert!(links::twin_of(&receiver, &a).is_none(), "{order:?}");
+            assert_eq!(
+                links::twin_of(&receiver, &b).map(|t| t.ssh),
+                Some("mac.local".to_string()),
+                "{order:?}"
+            );
+        }
+        paired(&[]);
+    }
+
+    #[test]
+    fn an_ambiguous_name_decides_no_twin() {
+        let (receiver, _) = linked_pair("ambiguous", false);
+        let mut links = receiver.links();
+        links[0].device = "TwoBox".to_string();
+        links[0].device_id = None;
+        receiver.save_links(&links).expect("links");
+        paired(&[("mesh-two-a", "TwoBox"), ("mesh-two-b", "TwoBox")]);
+        assert!(links::twin_of(&receiver, &link("TwoBox", "mesh:mesh-two-a", None)).is_none());
+        assert!(links::twin_of(&receiver, &link("TwoBox", "mesh:mesh-two-b", None)).is_none());
         paired(&[]);
     }
 

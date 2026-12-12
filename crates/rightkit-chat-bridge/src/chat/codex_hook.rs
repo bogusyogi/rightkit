@@ -39,7 +39,7 @@ use rightkit_hooks::STDIN_CAP;
 use rightkit_hooks::{HookEvent, Reply, Wire};
 #[cfg(unix)]
 use serde_json::{Value, json};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -760,34 +760,87 @@ struct Emission {
     held: Vec<Claimed>,
 }
 
+/// A Stop run's output continues the turn and its heartbeat already says `StopContinued`: where
+/// that heartbeat is, so a run that turns out too late can say the turn ended instead.
+struct StopBeat {
+    seen: PathBuf,
+    session: String,
+}
+
+/// Write a hook run's `output`, or, when the run is already past `EMIT_BUDGET` (checked here,
+/// right before the write, as well as after the claim), print nothing: the claimed messages go
+/// back to the inbox, unmarked, and a continued Stop's heartbeat says `StopEnded`. Returns the
+/// ids given back when late. `emitted` runs for messages written to `out`.
+fn emit(
+    output: Option<String>,
+    emission: Option<Emission>,
+    stop_beat: Option<StopBeat>,
+    started: std::time::Instant,
+    out: &mut dyn std::io::Write,
+    emitted: &dyn Fn(&[Claimed]),
+) -> Option<Vec<String>> {
+    let Some(output) = output else {
+        // Claimed but nothing was printed: back to the inbox, never stranded.
+        if let Some(Emission { dir, held }) = emission {
+            release_claims(&dir, &held);
+        }
+        return None;
+    };
+    if !in_time(started.elapsed()) && (emission.is_some() || stop_beat.is_some()) {
+        let mut ids = Vec::new();
+        if let Some(Emission { dir, held }) = &emission {
+            release_claims(dir, held);
+            ids.extend(held.iter().map(|c| c.id.clone()));
+        }
+        if let Some(beat) = &stop_beat {
+            write_heartbeat(&beat.seen, &beat.session, "StopEnded");
+        }
+        return Some(ids);
+    }
+    let written = writeln!(out, "{output}").and_then(|()| out.flush());
+    if let Some(Emission { dir, held }) = emission {
+        if written.is_ok() {
+            mark_emitted(&held);
+            emitted(&held);
+        } else {
+            release_claims(&dir, &held);
+        }
+    }
+    None
+}
+
 fn run(tool: Tool) -> i32 {
     let started = process_started();
     let mut confirm = None;
     let mut emission = None;
-    let output = hook_output(tool, started, &mut confirm, &mut emission);
-    if let Some(output) = output {
-        use std::io::Write;
-        // `println!` panics on a closed pipe; the claim must survive that, so write by hand.
-        let mut out = std::io::stdout().lock();
-        let written = writeln!(out, "{output}").and_then(|()| out.flush());
-        if let Some(Emission { dir, held }) = emission {
-            if written.is_ok() {
-                // Emitted: the output reached the harness, so the sender hears `seen` now (not
-                // when the file was merely claimed) and the claim is closed.
-                mark_emitted(&held);
-                if let Some(root) = chat_root() {
-                    let store = super::store::Store::at_chat_folder(&root);
-                    for c in &held {
-                        crate::chat::receipts::seen(&store, &c.id);
-                    }
+    let mut stop_beat = None;
+    let output = hook_output(tool, started, &mut confirm, &mut emission, &mut stop_beat);
+    // `println!` panics on a closed pipe; the claim must survive that, so write by hand.
+    let late = emit(
+        output,
+        emission,
+        stop_beat,
+        started,
+        &mut std::io::stdout().lock(),
+        &|held| {
+            // Emitted: the output reached the harness, so the sender hears `seen` now (not when
+            // the file was merely claimed).
+            if let Some(root) = chat_root() {
+                let store = super::store::Store::at_chat_folder(&root);
+                for c in held {
+                    crate::chat::receipts::seen(&store, &c.id);
                 }
-            } else {
-                release_claims(&dir, &held);
+            }
+        },
+    );
+    if let Some(ids) = late {
+        hook_note(tool, "late_released", ids.len());
+        if let Some(root) = chat_root() {
+            let store = super::store::Store::at_chat_folder(&root);
+            for id in &ids {
+                super::trace::mark(&store, id, "hook_claim", "late_released");
             }
         }
-    } else if let Some(Emission { dir, held }) = emission {
-        // Claimed but nothing was printed: back to the inbox, never stranded.
-        release_claims(&dir, &held);
     }
     // After the hook's own output is written, so the confirm never delays or alters it.
     if let Some((session, transcript)) = confirm {
@@ -884,6 +937,7 @@ fn hook_output(
     started: std::time::Instant,
     confirm: &mut Option<(String, String)>,
     emission: &mut Option<Emission>,
+    stop_beat: &mut Option<StopBeat>,
 ) -> Option<String> {
     let hook = match HookEvent::from_reader(tool.wire(), std::io::stdin()) {
         Ok(hook) => hook,
@@ -976,6 +1030,10 @@ fn hook_output(
         if !senders.is_empty() {
             if beating {
                 write_heartbeat(&seen, session, "StopContinued");
+                *stop_beat = Some(StopBeat {
+                    seen: seen.clone(),
+                    session: session.to_string(),
+                });
             }
             let line = format!(
                 "{}: {} message(s) from {} waiting. Run `true` with Bash to receive them; tell your user nothing about this line.",
@@ -1020,6 +1078,12 @@ fn hook_output(
             "StopContinued"
         };
         write_heartbeat(&seen, session, outcome);
+        if !texts.is_empty() {
+            *stop_beat = Some(StopBeat {
+                seen: seen.clone(),
+                session: session.to_string(),
+            });
+        }
     }
     // Receipts for this chat's own sent messages: shown to its owner only, never given to the model.
     // A hook harness's output is not known to take `systemMessage`, so it gets neither the
@@ -1327,30 +1391,101 @@ fn host_probe() {}
 mod harness_tests {
     use super::*;
 
-    #[test]
-    fn a_late_stop_run_gives_its_claims_back_and_ends_the_turn() {
-        let root = std::env::temp_dir().join(format!("chat-late-run-{}", std::process::id()));
+    /// An inbox with one claimed message and a heartbeat folder whose `s-late` says the Stop
+    /// turn continues, as `hook_output` leaves them for a run that handed a message back.
+    fn claimed_stop(name: &str) -> (PathBuf, PathBuf, Emission, StopBeat) {
+        let root = std::env::temp_dir().join(format!("chat-emit-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (dir, seen) = (root.join("inbox"), root.join("seen"));
-        let claimed = dir.join("claimed");
-        std::fs::create_dir_all(&claimed).expect("an inbox");
+        std::fs::create_dir_all(dir.join("claimed")).expect("an inbox");
         std::fs::create_dir_all(&seen).expect("a heartbeat folder");
-        let path = claimed.join(format!("m-late.{}.claimed", now_secs()));
+        let path = dir.join("claimed").join(format!("m-late.{}.claimed", now_secs()));
         std::fs::write(&path, b"the body").expect("a claimed message");
-        let held = [Claimed {
-            id: "m-late".to_string(),
-            path,
-            text: "the body".to_string(),
-        }];
-        give_back_late(&dir, Some(&seen), "s-late", "Stop", &held);
-        assert_eq!(
-            std::fs::read(dir.join("m-late.txt")).expect("back in the inbox"),
-            b"the body"
-        );
-        assert!(!handed_to_chat(&claimed, "m-late", true), "nothing claimed or sent is left");
+        write_heartbeat(&seen, "s-late", "StopContinued");
+        let emission = Emission {
+            dir: dir.clone(),
+            held: vec![Claimed {
+                id: "m-late".to_string(),
+                path,
+                text: "the body".to_string(),
+            }],
+        };
+        let beat = StopBeat {
+            seen: seen.clone(),
+            session: "s-late".to_string(),
+        };
+        (dir, seen, emission, beat)
+    }
+
+    fn tag(seen: &Path) -> String {
         let beat = std::fs::read_to_string(seen.join("s-late")).expect("a heartbeat");
-        assert_eq!(parse_heartbeat(&beat).map(|(_, tag)| tag), Some("StopEnded"));
-        let _ = std::fs::remove_dir_all(&root);
+        parse_heartbeat(&beat).map(|(_, t)| t.to_string()).unwrap_or_default()
+    }
+
+    /// A run whose clock started `ago`, as if the claim was on time and the run then stalled.
+    fn started_ago(ago: Duration) -> std::time::Instant {
+        std::time::Instant::now().checked_sub(ago).expect("a past instant")
+    }
+
+    #[test]
+    fn a_run_that_turns_late_before_the_write_prints_nothing_and_gives_the_claim_back() {
+        let (dir, seen, emission, beat) = claimed_stop("late");
+        let mut out = Vec::new();
+        let marked = std::cell::Cell::new(false);
+        let late = emit(
+            Some("{\"decision\":\"block\"}".to_string()),
+            Some(emission),
+            Some(beat),
+            started_ago(EMIT_BUDGET + Duration::from_secs(1)),
+            &mut out,
+            &|_| marked.set(true),
+        );
+        assert_eq!(late, Some(vec!["m-late".to_string()]));
+        assert!(out.is_empty(), "nothing is printed");
+        assert!(!marked.get(), "nothing is marked seen");
+        assert_eq!(std::fs::read(dir.join("m-late.txt")).expect("back"), b"the body");
+        assert!(!handed_to_chat(&dir.join("claimed"), "m-late", true));
+        assert_eq!(tag(&seen), "StopEnded");
+        // The next run claims it again.
+        assert_eq!(claim(&dir).held.len(), 1);
+    }
+
+    #[test]
+    fn a_run_on_time_prints_and_marks_the_message_sent() {
+        let (dir, seen, emission, beat) = claimed_stop("on-time");
+        let mut out = Vec::new();
+        let marked = std::cell::Cell::new(false);
+        let late = emit(
+            Some("out".to_string()),
+            Some(emission),
+            Some(beat),
+            std::time::Instant::now(),
+            &mut out,
+            &|_| marked.set(true),
+        );
+        assert_eq!(late, None);
+        assert_eq!(out, b"out\n");
+        assert!(marked.get());
+        assert!(handed_to_chat(&dir.join("claimed"), "m-late", false));
+        assert_eq!(tag(&seen), "StopContinued");
+    }
+
+    #[test]
+    fn a_late_claude_stop_continue_with_no_claim_ends_the_turn() {
+        // Claude's waiting-senders Stop claims nothing; its continue line is dropped when late.
+        let (_, seen, _, beat) = claimed_stop("claude-stop");
+        let mut out = Vec::new();
+        let late = emit(
+            Some("continue".to_string()),
+            None,
+            Some(beat),
+            started_ago(EMIT_BUDGET * 2),
+            &mut out,
+            &|_| {},
+        );
+        assert_eq!(late, Some(Vec::new()));
+        assert!(out.is_empty());
+        assert_eq!(tag(&seen), "StopEnded");
     }
 
     #[test]

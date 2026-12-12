@@ -437,30 +437,54 @@ fn resolved(store: &Store) -> Vec<(Link, Option<Link>)> {
     if meshed.is_empty() {
         return ssh.into_iter().map(|link| (link, None)).collect();
     }
+    // Each paired computer takes the ssh link that pins its chat device id first, all of them
+    // before any name decides; a name decides only for a computer whose id matched none and
+    // that no other paired computer shares the name with, and never an ssh link pinned to
+    // another id. So a namesake listed first cannot take the ssh key of a later computer.
     let mut taken = vec![false; ssh.len()];
-    let mut out: Vec<(Link, Option<Link>)> = Vec::new();
-    for link in meshed {
-        let wanted = same_computer_key(&link.device);
-        let chat_id = identity_of(store, &link).and_then(|i| i.chat_device_id);
-        let by_id = chat_id.as_deref().and_then(|id| {
-            ssh.iter().enumerate().position(|(i, saved)| {
-                !taken[i] && ssh_chat_id(store, saved).as_deref() == Some(id)
-            })
+    let mut twins: Vec<Option<usize>> = vec![None; meshed.len()];
+    let chat_ids: Vec<Option<String>> = meshed
+        .iter()
+        .map(|link| identity_of(store, link).and_then(|i| i.chat_device_id))
+        .collect();
+    for (m, id) in chat_ids.iter().enumerate() {
+        let Some(id) = id else { continue };
+        let found = ssh.iter().enumerate().position(|(i, saved)| {
+            !taken[i] && ssh_chat_id(store, saved).as_deref() == Some(id.as_str())
         });
-        let twin = by_id.or_else(|| {
-            ssh.iter().enumerate().position(|(i, saved)| {
-                !taken[i]
-                    && (same_computer_key(&saved.device) == wanted
-                        || reported_name(store, saved)
-                            .is_some_and(|n| same_computer_key(&n) == wanted))
-            })
-        });
-        let twin = twin.map(|i| {
+        if let Some(i) = found {
             taken[i] = true;
-            ssh[i].clone()
-        });
-        out.push((link, twin));
+            twins[m] = Some(i);
+        }
     }
+    for (m, link) in meshed.iter().enumerate() {
+        let wanted = same_computer_key(&link.device);
+        let namesakes = meshed
+            .iter()
+            .filter(|l| same_computer_key(&l.device) == wanted)
+            .count();
+        if twins[m].is_some() || namesakes != 1 {
+            continue;
+        }
+        let found = ssh.iter().enumerate().position(|(i, saved)| {
+            let pinned_elsewhere = ssh_chat_id(store, saved)
+                .is_some_and(|id| chat_ids.iter().any(|c| c.as_deref() == Some(id.as_str())));
+            !taken[i]
+                && !pinned_elsewhere
+                && (same_computer_key(&saved.device) == wanted
+                    || reported_name(store, saved)
+                        .is_some_and(|n| same_computer_key(&n) == wanted))
+        });
+        if let Some(i) = found {
+            taken[i] = true;
+            twins[m] = Some(i);
+        }
+    }
+    let mut out: Vec<(Link, Option<Link>)> = meshed
+        .into_iter()
+        .zip(twins)
+        .map(|(link, twin)| (link, twin.map(|i| ssh[i].clone())))
+        .collect();
     for (i, link) in ssh.into_iter().enumerate() {
         if !taken[i] {
             out.push((link, None));
@@ -911,6 +935,16 @@ fn identity_key(link: &Link) -> String {
 fn identity_of(store: &Store, link: &Link) -> Option<PeerIdentity> {
     let all: BTreeMap<String, PeerIdentity> = store.read_state(IDENTITY_FILE)?;
     all.get(&identity_key(link)).cloned()
+}
+
+/// Record `chat_id` as the chat device id `link`'s computer reported, for tests.
+#[cfg(test)]
+pub(super) fn remember_chat_id(store: &Store, link: &Link, chat_id: &str) {
+    let key = identity_key(link);
+    let id = chat_id.to_string();
+    let _ = store.update_state(IDENTITY_FILE, move |all: &mut BTreeMap<String, PeerIdentity>| {
+        all.entry(key).or_default().chat_device_id = Some(id);
+    });
 }
 
 /// Keep what `link`'s computer reported in `listing` (and `chat_id`), when it reported anything.
