@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { runGoDoor, wantsGoGate, locateGate, SWITCHED_STAGES, UNIT_SWITCHED_STAGES, UNIT_WAIT_S, DOOR_BUDGET_S, CI_FIND_S, CI_POLL_S, CI_READ_FAILURES, runNameCarries } from "./go-door.mjs";
+import { runGoDoor, wantsGoGate, locateGate, SWITCHED_STAGES, UNIT_SWITCHED_STAGES, UNIT_WAIT_S, DOOR_BUDGET_S, CI_FIND_S, CI_POLL_S, CI_READ_FAILURES, runNameCarries, classASummary, CLASS_A_SLOWEST } from "./go-door.mjs";
 
 const REPO = path.resolve("/repo");
 
@@ -313,4 +313,82 @@ test("#2245: hosted CI gives its one answer in final; the door reads the run, an
   const failed = ciDoor({ gate: [1, { ...answer, final: "fail", dispatch: undefined }], env: hostedEnv });
   assert.equal(failed.code, 1);
   assert.equal(failed.reads.length, 0);
+});
+
+// bogusyogi/orthic#36: the door says what the gate's Class A did, so a run's log shows why it took as long as it did.
+const ran = (id, seconds, status = "pass") => ({ id, status, seconds, log: `/l/${id}.log` });
+const cachedRow = (id) => ({ id, status: "cached" });
+
+test("Class A summary: counts, the time, and the slowest of the checks that ran, from the reply of either gate", () => {
+  // The gate RightKit's own ci.yml pins (9aeb601f): counts without `skipped`.
+  const older = { status: "pass", class_a: { status: "pass", seconds: 1423.04, counts: { total: 566, cached: 560, ran: 6, failed: 0 },
+    checks: [cachedRow("app-rules"), ran("clippy-rightkit-agent", 611.26), ran("oxlint", 2.04), ran("tsc-packages", 310.5), cachedRow("actionlint"), ran("rustfmt", 0.449), ran("b", 7), ran("a", 7)] } };
+  assert.deepEqual(classASummary(older), [
+    "rightkit-gate: Class A: 566 checks: 6 ran, 560 from the gate's cache, 1423.0 s",
+    "rightkit-gate: Class A: slowest 6 of the 6 that ran (938.2 s of check time in all): clippy-rightkit-agent 611.3 s, tsc-packages 310.5 s, a 7.0 s, b 7.0 s, oxlint 2.0 s, rustfmt 0.4 s",
+  ]);
+  // The gate the templates pin (fbd696b): `skipped`, and its own `slowest` and budget, which the door does not need.
+  const newer = { status: "class-a-failed", class_a: { status: "fail", seconds: 17.368, budget_s: 180, within_budget: true, slowest: [{ id: "x", seconds: 99 }],
+    counts: { total: 14, cached: 9, ran: 4, failed: 1, skipped: 1 }, checks: [ran("ghsa-audit", 16.375, "fail"), ran("standard", 0.21), cachedRow("fmt-root")] } };
+  assert.deepEqual(classASummary(newer), [
+    "rightkit-gate: Class A: 14 checks: 4 ran, 9 from the gate's cache, 1 failed, 1 skipped, 17.4 s",
+    "rightkit-gate: Class A: slowest 2 of the 2 that ran (16.6 s of check time in all): ghsa-audit 16.4 s, standard 0.2 s",
+  ]);
+  // Everything from the cache: one line, and no list of nothing.
+  assert.deepEqual(classASummary({ class_a: { seconds: 2.3, counts: { total: 2, cached: 2, ran: 0, failed: 0 }, checks: [cachedRow("a"), cachedRow("b")] } }),
+    ["rightkit-gate: Class A: 2 checks: 0 ran, 2 from the gate's cache, 2.3 s"]);
+});
+
+test("Class A summary: ten are named at most, and the count and the sum are of all that ran", () => {
+  assert.equal(CLASS_A_SLOWEST, 10);
+  const checks = Array.from({ length: 14 }, (_, i) => ran(`check-${String(i).padStart(2, "0")}`, i + 1));
+  const lines = classASummary({ class_a: { seconds: 120, counts: { total: 14, cached: 0, ran: 14, failed: 0 }, checks } });
+  assert.equal(lines[1], "rightkit-gate: Class A: slowest 10 of the 14 that ran (105.0 s of check time in all): "
+    + [13, 12, 11, 10, 9, 8, 7, 6, 5, 4].map((i) => `check-${String(i).padStart(2, "0")} ${i + 1}.0 s`).join(", "));
+  assert.equal(classASummary({ class_a: { counts: { total: 14, cached: 0, ran: 14, failed: 0 }, checks } }, { top: 2 })[1],
+    "rightkit-gate: Class A: slowest 2 of the 14 that ran (105.0 s of check time in all): check-13 14.0 s, check-12 13.0 s");
+  assert.equal(classASummary({ class_a: { counts: { total: 14, cached: 0, ran: 14, failed: 0 }, checks } }, { top: 0 }).length, 1);
+});
+
+test("Class A summary: a reply without the numbers prints nothing, and nothing in a reply can write a second line", () => {
+  for (const reply of [null, undefined, "pass", {}, { status: "pass" }, { class_a: null }, { class_a: {} }, { class_a: { counts: null } }, { class_a: { counts: "566" } },
+    { class_a: { counts: { cached: 1, ran: 1 } } }, { class_a: { counts: { total: "566" } } }, { class_a: { counts: { total: -1 } } }, { class_a: { counts: { total: 1.5 } } }]) {
+    assert.deepEqual(classASummary(reply), [], JSON.stringify(reply));
+  }
+  // Counts that are not whole numbers are left out; a time that is not a number is left out; rows without a time are not listed.
+  assert.deepEqual(classASummary({ class_a: { seconds: "12", counts: { total: 3, cached: "2", ran: 1, failed: null, skipped: -4 },
+    checks: [ran("ok", 1.25), { id: "no-time", status: "pass" }, { id: "text-time", seconds: "9" }, { id: "negative", seconds: -1 }, { id: "nan", seconds: Number.NaN }, null, "row", { seconds: 5 }] } }), [
+    "rightkit-gate: Class A: 3 checks: 1 ran",
+    "rightkit-gate: Class A: slowest 1 of the 1 that ran (1.3 s of check time in all): ok 1.3 s",
+  ]);
+  // An id is the repository's own text (gate.json). It is cut to what an id can hold, so it cannot start a line of its own.
+  const hostile = classASummary({ class_a: { counts: { total: 1, cached: 0, ran: 1, failed: 0 }, checks: [ran("x\n::error::forged\r\n##[group]y z", 3), ran("n".repeat(300), 1)] } });
+  assert.equal(hostile.length, 2);
+  for (const line of hostile) assert.ok(!/[\r\n]/.test(line));
+  assert.ok(hostile[1].includes("x?::error::forged?????group?y?z 3.0 s"), hostile[1]);
+  assert.ok(hostile[1].includes(`, ${"n".repeat(120)} 1.0 s`), "an id is cut at 120 characters");
+});
+
+test("door: the summary is printed before the answer, on a pass and on a failure, and changes neither", () => {
+  const classA = { status: "pass", seconds: 61.2, counts: { total: 3, cached: 1, ran: 2, failed: 0 }, checks: [cachedRow("a"), ran("b", 60), ran("c", 1)] };
+  const told = (status, reply, env) => {
+    const lines = [];
+    const g = fakeGate(status, reply);
+    const code = runGoDoor(["--to", "check"], { ...io(g.spawn, env), out: (l) => lines.push(`out ${l}`), err: (l) => lines.push(`err ${l}`) });
+    return { code, lines };
+  };
+  const summary = ["out rightkit-gate: Class A: 3 checks: 2 ran, 1 from the gate's cache, 61.2 s", "out rightkit-gate: Class A: slowest 2 of the 2 that ran (61.0 s of check time in all): b 60.0 s, c 1.0 s"];
+  assert.deepEqual(told(0, { status: "pass", class_a: classA }), { code: 0, lines: [...summary, "out rightkit-gate: --to check: pass (RustRight gate, check)"] });
+  // Hosted CI, where the door asks `gate ci`: the same lines.
+  assert.deepEqual(told(0, { status: "pass", final: "pass", class_a: classA }, { RK_GATE: "/g", GITHUB_ACTIONS: "true", GATE_HOME: "/tmp/h" }).lines.slice(0, 2), summary);
+  const failed = { ...classA, status: "fail", counts: { total: 3, cached: 1, ran: 2, failed: 1 }, checks: [cachedRow("a"), ran("b", 60, "fail"), ran("c", 1)] };
+  assert.deepEqual(told(1, { status: "class-a-failed", class_a: failed }), { code: 1, lines: [
+    "out rightkit-gate: Class A: 3 checks: 2 ran, 1 from the gate's cache, 1 failed, 61.2 s", summary[1],
+    "err rightkit-gate: --to check: the code failed: b (log /l/b.log)",
+  ] });
+  // A reply with no counts (an older answer, a refusal) reads as it always did.
+  assert.deepEqual(told(0, { status: "pass", class_a: { checks: [] } }), { code: 0, lines: ["out rightkit-gate: --to check: pass (RustRight gate, check)"] });
+  assert.equal(told(2, { status: "refused", problems: ["no step list"] }).lines.filter((l) => l.includes("Class A:")).length, 0);
+  // The gate down or out of time: nothing is summarised, because nothing was answered.
+  for (const status of [3, 4]) assert.equal(told(status, { class_a: classA }).lines.filter((l) => l.includes("Class A:")).length, 0);
 });
