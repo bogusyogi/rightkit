@@ -137,6 +137,12 @@ fn permission_mode_label(mode: rightkit_agent_policy::PermissionMode) -> &'stati
     }
 }
 
+pub(crate) fn live_session_permission_mode_wire(live: &LiveSession) -> Option<&'static str> {
+    live.permission_mode_tx
+        .as_ref()
+        .map(|tx| tx.borrow().wire_name())
+}
+
 pub(crate) fn live_session_permission_mode(live: &LiveSession) -> String {
     live.permission_mode_tx
         .as_ref()

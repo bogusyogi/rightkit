@@ -265,6 +265,7 @@ pub(crate) fn session_row(s: &LiveSession) -> serde_json::Value {
         "thinkingBudgetTokens": s.thinking_budget_tokens,
         "disableThinking": s.disable_thinking,
         "safeMode": s.safe_mode,
+        "permissionMode": crate::api_permissions::live_session_permission_mode_wire(s),
         // Tags are set via PATCH which persists to storage; live sessions have none by default.
         "tags": [],
         // Cumulative session spend in USD, or null when unpriced/not-yet-known.
