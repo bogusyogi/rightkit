@@ -4,11 +4,11 @@
 // and renders it into the reviewed workflow. These tests hold the conditions of the reviewer's verdict (7639718331).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { CI_JOB_LIMIT_MINUTES, CI_SEED_MAX_DAYS, validateManifest } from "./manifest.mjs";
+import { CI_JOB_LIMIT_MINUTES, CI_OTHER_JOBS_MINUTES, CI_SEED_MAX_DAYS, ciSeedRunMinutes, validateManifest } from "./manifest.mjs";
 import { renderLanes } from "./sync.mjs";
 
 const DAY = 86400000;
@@ -25,7 +25,8 @@ const BASE = {
   gate: { path: "tools/gate" },
   candidate: { os: ["macos-15"], buildScript: "b", checkScript: "c", artifactRoot: "t", admissionScript: "a", stageSummaryScript: "s" },
 };
-const SEED = { timeoutMinutes: 95, approvedBy: "Adrian", quote: "yes, one seeding run of 95 minutes on Windows", issue: "bogusyogi/orthic#36", expires: day(3) };
+// Adrian approved a run of 95 minutes; the ci job's share of it is 73 (the reviewer's condition (a) on #2272).
+const SEED = { timeoutMinutes: 73, approvedBy: "Adrian", quote: "yes, one seeding run of 95 minutes on Windows", issue: "bogusyogi/orthic#36", expires: day(3) };
 const TIP = "github.ref_name == github.event.repository.default_branch && inputs.expected_sha == github.sha";
 const INPUT = "github.event_name == 'workflow_dispatch' && inputs.seed_rust_cache";
 
@@ -59,7 +60,7 @@ test("with ciSeed the approved minutes reach one run only: a seeding dispatch, f
   for (const manifest of [{ ...BASE, ciSeed: SEED }, { ...BASE, ciIncremental: true, ciSeed: SEED }]) {
     const content = render(manifest).ci;
     const job = ciJob(content);
-    assert.equal(limitOf(job), `\${{ (${INPUT} && github.run_attempt == 1 && ${TIP}) && 95 || ${CI_JOB_LIMIT_MINUTES} }}`);
+    assert.equal(limitOf(job), `\${{ (${INPUT} && github.run_attempt == 1 && ${TIP}) && 73 || ${CI_JOB_LIMIT_MINUTES} }}`);
     assert.equal(CI_JOB_LIMIT_MINUTES, 38, "every other run keeps the limit job-limits.test.mjs sums to 60");
     assert.match(content, /\n {6}seed_rust_cache:\n {8}description: .*\n {8}type: boolean\n {8}default: false\n/, "the seeding input is a boolean that defaults to false");
     // The run that gets the minutes is the run that saves: the save rule carries the same tip condition.
@@ -70,6 +71,49 @@ test("with ciSeed the approved minutes reach one run only: a seeding dispatch, f
     assert.match(content, /\n {2}gate-home-prune:\n[\s\S]*?\n {4}timeout-minutes: 5\n/);
   }
   assert.equal(render({ ...BASE, ciSeed: SEED })["release-candidate"], render(BASE)["release-candidate"], "the release-candidate lane is untouched");
+});
+
+test("the rendered minutes are the manifest's, whatever the number", () => {
+  // The reviewer's condition (c) on #2272: with one fixture value, a renderer that hard-codes it passes every test.
+  const seen = new Set();
+  for (const timeoutMinutes of [CI_JOB_LIMIT_MINUTES + 1, 73, 95, 101, 360]) {
+    const content = render({ ...BASE, ciSeed: { ...SEED, timeoutMinutes } }).ci;
+    const job = ciJob(content);
+    const limit = limitOf(job);
+    assert.equal(limit, `\${{ (${INPUT} && github.run_attempt == 1 && ${TIP}) && ${timeoutMinutes} || ${CI_JOB_LIMIT_MINUTES} }}`);
+    assert.ok(job.includes(`\n          MINUTES: "${timeoutMinutes}"\n`), "the seeding step prints the same number");
+    assert.ok(job.includes(`\n          RUN_MINUTES: "${timeoutMinutes + 22}"\n`), "and the whole run's");
+    assert.equal((content.match(new RegExp(`&& ${timeoutMinutes} \\|\\|`, "g")) ?? []).length, 1, "once, on the ci job");
+    seen.add(limit);
+  }
+  assert.equal(seen.size, 5, "five entries render five limits");
+});
+
+test("the run Adrian approves is the whole chain: the ci job's limit plus the guard, check and prune jobs", () => {
+  const content = render({ ...BASE, ciSeed: SEED }).ci;
+  const limit = (name) => Number(new RegExp(`\\n {2}${name}:\\n[\\s\\S]*?\\n {4}timeout-minutes: (\\d+)\\n`).exec(content)[1]);
+  const others = limit("private-repo-guard") + limit("check") + limit("gate-home-prune");
+  assert.equal(others, CI_OTHER_JOBS_MINUTES, "the constant is the sum of the three rendered limits");
+  assert.equal(CI_OTHER_JOBS_MINUTES, 22);
+  assert.equal(CI_JOB_LIMIT_MINUTES + CI_OTHER_JOBS_MINUTES, 60, "a plain run fits in 60 (G16)");
+  // The four jobs run one after another, so their limits add up.
+  assert.match(content, /\n {2}check:\n(?: {4}.*\n)*? {4}needs: \[private-repo-guard\]\n/);
+  assert.match(ciJob(content), /^\n {2}ci:\n {4}needs: \[private-repo-guard, check\]\n/);
+  assert.match(content.slice(content.indexOf("\n  gate-home-prune:\n")), /^\n {2}gate-home-prune:\n {4}needs: \[ci\]\n/);
+  // `supersede` runs beside `check`, after the guard, and no job waits for it: it adds nothing while it is no longer.
+  assert.match(content, /\n {2}supersede:\n {4}needs: \[private-repo-guard\]\n/);
+  assert.ok(limit("supersede") <= limit("check"));
+  assert.ok(!/needs: \[[^\]]*supersede/.test(content));
+  assert.equal(ciSeedRunMinutes(73), 95, "an approved run of 95 minutes means timeoutMinutes 73 at most");
+  assert.equal(ciSeedRunMinutes(SEED.timeoutMinutes), SEED.timeoutMinutes + others);
+  // The documents an app lead reads state the same sum.
+  const here = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
+  assert.ok(here("./README.md").includes(`so the run he approves is \`timeoutMinutes\` + ${others}: an approved run of 95 minutes means \`timeoutMinutes\` ${95 - others} at most, not 95.`));
+  const schema = JSON.parse(here("./manifest.schema.json")).properties.ciSeed;
+  assert.ok(schema.description.includes(`which is timeoutMinutes + ${others}, so an approved run of 95 minutes means ${95 - others} here at most.`));
+  assert.ok(schema.properties.timeoutMinutes.description.includes(`less ${others} (guard 2 + check 15 + prune 5)`));
+  assert.ok(here("./README.md").includes("- **One first attempt per dispatch, not one run.**"));
+  assert.ok(here("./README.md").includes("a second seeding dispatch, after one that failed, timed out or was cancelled, needs Adrian's words again."));
 });
 
 test("the seeding run's first step stops it, before the checkout, once the approval's last day has passed", { skip: process.platform === "win32" }, () => {
@@ -88,11 +132,11 @@ test("the seeding run's first step stops it, before the checkout, once the appro
     // A stand-in `date` that answers the day under test, and refuses any other use.
     writeFileSync(path.join(bin, "date"), "#!/bin/sh\n[ \"$1\" = \"-u\" ] && [ \"$2\" = \"+%F\" ] || exit 9\necho \"$FAKE_TODAY\"\n");
     chmodSync(path.join(bin, "date"), 0o755);
-    const run = (today, env = {}) => spawnSync("bash", ["-c", script], { encoding: "utf8", env: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, FAKE_TODAY: today, EXPIRES: "2026-12-15", ATTEMPT: "1", TIP: "true", MINUTES: "95", ...env } });
+    const run = (today, env = {}) => spawnSync("bash", ["-c", script], { encoding: "utf8", env: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, FAKE_TODAY: today, EXPIRES: "2026-12-15", ATTEMPT: "1", TIP: "true", MINUTES: "73", RUN_MINUTES: "95", ...env } });
     for (const today of ["2026-12-12", "2026-12-15"]) {
       const result = run(today);
       assert.equal(result.status, 0, `${today}: ${result.stdout}${result.stderr}`);
-      assert.match(result.stdout, /^Seeding run: this job's limit is 95 minutes, once \(ciSeed, last day 2026-12-15\)\.$/m);
+      assert.match(result.stdout, /^Seeding run: this job's limit is 73 minutes on this attempt \(ciSeed, last day 2026-12-15\)\. With the guard, check and prune jobs the run may take 95 minutes: Adrian's approval must cover that number\.$/m);
     }
     for (const today of ["2026-12-16", "2027-01-01", "2026-12-15x"]) {
       const result = run(today);
@@ -121,7 +165,7 @@ test("an entry is refused unless it carries Adrian's name, his words, where they
   for (const approvedBy of ["adrian", "Adrian ", "Orchestrator", "", undefined, null, ["Adrian"]]) one({ ...SEED, approvedBy }, /^ciSeed\.approvedBy must be "Adrian": a run over 60 minutes needs Adrian's own words \(OWNER-DECISIONS G16\)$/);
   for (const quote of ["", " ", "y", undefined, 7, "line one\nline two", "x".repeat(501)]) one({ ...SEED, quote }, /^ciSeed\.quote must be Adrian's own words approving this run, on one line .*\(OWNER-DECISIONS G16\)$/);
   for (const issue of ["", undefined, "36", "#36", "orthic#36", "bogusyogi/orthic", "bogusyogi/orthic#0", "https://github.com/bogusyogi/orthic/issues/36", "bogusyogi/orthic#36 "]) one({ ...SEED, issue }, /^ciSeed\.issue must name where Adrian's words stand, as <owner>\/<repository>#<number>; the reviewer checks the quote there before the entry lands$/);
-  for (const timeoutMinutes of [CI_JOB_LIMIT_MINUTES, 1, 0, -5, 361, 90.5, "95", undefined, null]) one({ ...SEED, timeoutMinutes }, /^ciSeed\.timeoutMinutes must be a whole number above 38 \(the ci job's own limit\) and at most 360: the measured estimate Adrian approved for this one run$/);
+  for (const timeoutMinutes of [CI_JOB_LIMIT_MINUTES, 1, 0, -5, 361, 90.5, "95", undefined, null]) one({ ...SEED, timeoutMinutes }, /^ciSeed\.timeoutMinutes must be a whole number above 38 \(the ci job's own limit\) and at most 360: the ci job's limit for this one run\. The run Adrian approves is the whole chain, this limit plus 22 minutes \(guard 2 \+ check 15 \+ prune 5\), so it is his number less 22 at most$/);
   assert.deepEqual(withSeed({ ...SEED, timeoutMinutes: CI_JOB_LIMIT_MINUTES + 1 }), []);
   assert.deepEqual(withSeed({ ...SEED, timeoutMinutes: 360 }), []);
   one({ ...SEED, note: "x" }, /^ciSeed has an unknown field: note$/);

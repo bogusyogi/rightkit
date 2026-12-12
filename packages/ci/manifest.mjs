@@ -892,6 +892,12 @@ const GATE_HOME_CACHE_PIN = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0";
 // The rust-hybrid ci job's limit: 60 less the guard (2), the check job (15) and the prune job (5). job-limits.test.mjs
 // holds the sum.
 export const CI_JOB_LIMIT_MINUTES = 38;
+// What the rest of the chain may take around the ci job: guard 2 + check 15 + prune 5. The jobs run one after another
+// (guard, check, ci, prune), so a run's longest is the ci job's limit plus this. ci-seed.test.mjs reads the three
+// rendered limits and holds the sum.
+export const CI_OTHER_JOBS_MINUTES = 22;
+/** The longest a seeding run can take with this ciSeed.timeoutMinutes: the number Adrian's approval must cover (G16). */
+export const ciSeedRunMinutes = (timeoutMinutes) => timeoutMinutes + CI_OTHER_JOBS_MINUTES;
 export const CI_SEED_MAX_DAYS = 7;
 const CI_SEED_KEYS = ["timeoutMinutes", "approvedBy", "quote", "issue", "expires"];
 const CI_SEED_ISSUE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,60}\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}#[1-9][0-9]{0,9}$/;
@@ -901,7 +907,9 @@ const utcDay = (date) => date.toISOString().slice(0, 10);
  * ciSeed (rust-hybrid ci only; orthic#36 item 142): the recorded approval of ONE seeding run longer than the ci job's
  * limit. A cold build that passes the limit is stopped and saves nothing, so every later run is cold too; the one way
  * out is a run with a higher limit, and a run over 60 minutes is Adrian's alone to approve (OWNER-DECISIONS G16). The
- * entry is that approval written down: who, his words, where they stand, the minutes he approved and the last day.
+ * entry is that approval written down: who, his words, where they stand, the ci job's limit and the last day.
+ * `timeoutMinutes` is the ci job's limit, not the run's: he approves a whole run, and the run is that limit plus the
+ * other jobs of the chain (ciSeedRunMinutes), so the entry carries his number less CI_OTHER_JOBS_MINUTES at most.
  * `approvedBy` is a string anyone can type, so the entry is valid only where his words exist at `issue`; the reviewer
  * checks the quote against that source before the commit lands. The code holds the rest: the shape, the last day (at
  * most 7 days ahead, refused once past), and that the raised limit reaches one run only (ciJobTimeoutMinutes).
@@ -917,7 +925,7 @@ function validateCiSeed(manifest, errors, now) {
   if (manifest.profile !== "rust-hybrid") errors.push("ciSeed is only valid for profile 'rust-hybrid'");
   for (const key of Object.keys(seed)) if (!CI_SEED_KEYS.includes(key)) errors.push(`ciSeed has an unknown field: ${key}`);
   if (!Number.isInteger(seed.timeoutMinutes) || seed.timeoutMinutes <= CI_JOB_LIMIT_MINUTES || seed.timeoutMinutes > 360) {
-    errors.push(`ciSeed.timeoutMinutes must be a whole number above ${CI_JOB_LIMIT_MINUTES} (the ci job's own limit) and at most 360: the measured estimate Adrian approved for this one run`);
+    errors.push(`ciSeed.timeoutMinutes must be a whole number above ${CI_JOB_LIMIT_MINUTES} (the ci job's own limit) and at most 360: the ci job's limit for this one run. The run Adrian approves is the whole chain, this limit plus ${CI_OTHER_JOBS_MINUTES} minutes (guard 2 + check 15 + prune 5), so it is his number less ${CI_OTHER_JOBS_MINUTES} at most`);
   }
   if (seed.approvedBy !== "Adrian") errors.push(`ciSeed.approvedBy must be "Adrian": ${g16}`);
   if (typeof seed.quote !== "string" || seed.quote.trim().length < 2 || seed.quote.length > 500 || /[\r\n]/.test(seed.quote)) {
@@ -963,6 +971,7 @@ function ciSeedExpiryStep(manifest) {
     "          ATTEMPT: \${{ github.run_attempt }}",
     `          TIP: \${{ ${GATE_HOME_SAVES} }}`,
     `          MINUTES: "${manifest.ciSeed.timeoutMinutes}"`,
+    `          RUN_MINUTES: "${ciSeedRunMinutes(manifest.ciSeed.timeoutMinutes)}"`,
     "        run: |",
     "          set -euo pipefail",
     "          today=\"$(date -u +%F)\"",
@@ -970,7 +979,7 @@ function ciSeedExpiryStep(manifest) {
     "            echo \"::error::RK_SEED_EXPIRED (G16): the seeding approval in .rightgit.json (ciSeed) ended on $EXPIRES and today is $today (UTC). Nothing was compiled. Remove the entry; a new seeding run needs Adrian's own words.\"",
     "            exit 1",
     "          fi",
-    `          if [ "$ATTEMPT" = "1" ] && [ "$TIP" = "true" ]; then echo "Seeding run: this job's limit is $MINUTES minutes, once (ciSeed, last day $EXPIRES)."; else echo "::warning::RK_SEED_NOT_RAISED: the approval covers the first attempt of one dispatch of the default branch's own tip. This is attempt $ATTEMPT (tip: $TIP), so the limit stays ${CI_JOB_LIMIT_MINUTES} minutes."; fi`,
+    `          if [ "$ATTEMPT" = "1" ] && [ "$TIP" = "true" ]; then echo "Seeding run: this job's limit is $MINUTES minutes on this attempt (ciSeed, last day $EXPIRES). With the guard, check and prune jobs the run may take $RUN_MINUTES minutes: Adrian's approval must cover that number."; else echo "::warning::RK_SEED_NOT_RAISED: the approval covers the first attempt of one dispatch of the default branch's own tip. This is attempt $ATTEMPT (tip: $TIP), so the limit stays ${CI_JOB_LIMIT_MINUTES} minutes."; fi`,
     "",
   ].join("\n");
 }
