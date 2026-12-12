@@ -161,13 +161,20 @@ export function pushOnlyEvents(runs, newMain) {
   return [...new Set(runs.filter((r) => isCi(r) && r.head_sha === newMain && r.event !== "workflow_dispatch").map((r) => r.event))];
 }
 
-export function checkMainGateRun({ run, jobs, hygieneLog }, { newMain }) {
+// The run and jobs part of the check, shared with publication admission (scripts/ci/publish-admission.mjs): a gate-dispatched ci
+// run on exactly `newMain`, completed and successful, every job success or skipped. The hygiene log is not read here.
+export function checkGateRunJobs({ run, jobs }, { newMain }) {
   if (!run) refuse("after", `no gate-dispatched ci run on main's tip ${short(newMain)}`);
   if (run.event !== "workflow_dispatch") refuse("after", `ci run ${run.id} is a ${run.event} run, not the gate's dispatch (a push run compiles nothing)`);
   if (run.head_sha !== newMain) refuse("after", `ci run ${run.id} is on ${short(run.head_sha ?? "unknown")}, not main's tip ${short(newMain)}`);
   if (run.status !== "completed" || run.conclusion !== "success") refuse("after", `the gate-dispatched ci run ${run.id} is ${run.status} ${run.conclusion ?? ""}`.trim());
   const bad = jobs.filter((j) => j.conclusion !== "success" && j.conclusion !== "skipped");
   if (bad.length) refuse("after", `ci run ${run.id} has jobs that did not succeed (${bad.map((j) => `${j.name}: ${j.conclusion}`).join(", ")})`);
+  return run;
+}
+
+export function checkMainGateRun({ run, jobs, hygieneLog }, { newMain }) {
+  checkGateRunJobs({ run, jobs }, { newMain });
   const text = String(hygieneLog);
   const pass = text.split("\n").find((l) => GATE_PASS.test(l));
   if (!pass) refuse("after", "the hygiene log does not show the gate's Class A passing, so the exempt scans are not shown passing on this tree");

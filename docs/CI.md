@@ -339,6 +339,12 @@ registry, unit, request ID and admitted full SHA (`admission: broker`). Hosted s
 Guard rejects a mismatched commit, a dispatch without a request ID or without a qualification, before scans.
 Admission is established in the run: the scans job ends with `publish-admission.mjs admit`, which runs
 the full `rightkit-gate check --commit <sha>` (app rules, class A, RightKit's own rules; exit 0 with its pass lines), then requires
+exact-commit CI evidence for the dispatched commit (`verifyCiEvidence`, read with the run's read-only `GITHUB_TOKEN`: a completed,
+successful `ci.yml` run, event `workflow_dispatch` on main, `head_sha` the commit, started by the gate, so its run name is
+`rightkit-shared-ci <request_id>` and its `plan` job passed the gate-start step that held the checkout to `expected_sha` and
+`expected_tree`; every job success or skipped; the run and job part is `checkGateRunJobs`, shared with `merge-batch.mjs`; the gate
+dispatches that run only after its local Class A and compile pass, G17). Signed broker receipts are no longer verified here (GC-A27;
+RK-03); the qualification's archive digests are still bound to the sealed archive by `publish-admission.mjs bind`. Then it requires
 each unit's committed version, absent from its registry, and only allowsets the committed exception policy grants. A broker
 request ID is correlation only: this run cannot verify the broker, so an invented one grants nothing. The receipt is the
 `publish-admission-<attempt>` artifact; publish-direct refuses an upload whose receipt does not bind this run, attempt, commit,

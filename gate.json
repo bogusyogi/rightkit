@@ -12,7 +12,7 @@
     },
     {
       "id": "ci-workflow-contracts",
-      "cmd": "node --test scripts/ci/main-green.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-admission-verdict.test.mjs scripts/ci/publish-direct-no-receipts.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/workflow-job-limits.test.mjs",
+      "cmd": "node --test scripts/ci/main-green.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-admission-verdict.test.mjs scripts/ci/publish-admission-ci-evidence.test.mjs scripts/ci/publish-direct-no-receipts.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/workflow-job-limits.test.mjs",
       "dir": ".",
       "reads": ["scripts/ci", ".github/workflows", "packages/release/workflow-yaml.mjs"]
     },

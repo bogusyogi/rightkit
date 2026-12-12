@@ -13,9 +13,11 @@
 //   2. every unit is exactly one workspace package (npm) or crate (crates/<unit>) at that commit, with a publishable version;
 //   3. that version is not on the registry yet (a version is published once; an unreadable registry is no proof of absence);
 //   4. every allowset entry is granted by the committed exception policy (rk-preflight.mjs exceptionAllowsets, the broker's own).
-//   5. the qualification is AUTHENTICATED, not asserted: its compile and package stages carry the local broker's signed job receipts
-//      (rustright.provenance.v1), verified here against the attestation pins committed in ci/rk-pipeline.json AT THE DISPATCHED COMMIT,
-//      each bound by its nonce to this commit, its real git tree, the unit and the stage (verifyQualificationReceipts).
+//   5. the dispatched commit was qualified by exact-commit CI evidence, not by receipts (GC-A27; signed build receipts are retired): a
+//      completed, successful `ci.yml` run, event workflow_dispatch on main, head_sha == the commit, started by the gate (its run name is
+//      `rightkit-shared-ci <request_id>` and its plan job passed the gate-start step that holds the checkout's commit and tree to the
+//      gate's expected_sha and expected_tree), every job success or skipped (checkGateRunJobs, shared with merge-batch.mjs;
+//      verifyCiEvidence). The gate dispatches that run only after its local Class A and compile pass (G17), so the run is the proof.
 // The receipt (publish-admission-<attempt>) is an artifact of this run and attempt. publish-direct's uploader reads it from the run's
 // own artifact listing and refuses the upload unless it binds this repository, commit, run, attempt, registry, units, versions,
 // allowsets and a passed gate to the sealed manifest and the verify receipts (verifyRunAdmission). Nothing here is signed by a
@@ -29,7 +31,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { SWAP_HELPER_ARCHIVE_BIN, SWAP_HELPER_ARCHIVE_RECEIPT, exclusionsFor, npmContentDigest } from "../../packages/release/pack-digest.mjs";
-import { ATTESTED_STAGES, enrolledPins, verifyQualificationReceipts } from "../../packages/release/qualification-verify.mjs";
+import { checkGateRunJobs } from "./merge-batch.mjs";
 import { RIGHTKIT_REPOSITORY, verifyDirectOrigin } from "../../packages/release/direct-origin.mjs";
 import { SWAP_HELPER_PACKAGE } from "../../packages/release/swap-helper-bundle.mjs";
 
@@ -145,7 +147,7 @@ export async function admit({ env, git, runGate, fetchImpl = fetch, policy }) {
   const sha = env.GITHUB_SHA, registry = env.REGISTRY, units = words(env.UNITS);
   requireThat(["npm", "crates"].includes(registry) && units.length > 0 && new Set(units).size === units.length, "admission needs a registry and distinct units");
   // One door, two origins (GATE-CONTRACT: "on dell and mac, via broker / on linux no broker"; Adrian, 2026-11-01, rightkit#1341).
-  // broker: right-release publish on a broker-managed Mac or Dell, with the broker's signed receipts for compile and package.
+  // broker: right-release publish on a broker-managed Mac or Dell; the gate's exact-commit ci run is the proof (verifyCiEvidence).
   // direct: a Linux origin (GB-29) running the gate direct; its qualification carries a direct-origin record re-derived below.
   // Hosted self-admission (no local compile or qualify at all) stays retired.
   requireThat(env.ADMISSION === "broker" || env.ADMISSION === "direct", "admission must be broker or direct: hosted self-admission is retired; publish through right-release publish");
@@ -184,18 +186,20 @@ export async function admit({ env, git, runGate, fetchImpl = fetch, policy }) {
     requireThat(qualification.unit.version === versions[qualification.unit.name], `the qualification receipt qualified ${qualification.unit.name}@${qualification.unit.version}, the committed version is ${versions[qualification.unit.name]}`);
     return { schema: ADMISSION_SCHEMA, mode: "direct", requestId: "", repository: REPOSITORY, sourceSha: sha, runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, qualification, registry, units, versions, allow, gate };
   }
-  // Authenticate it (after the cheap scope and version checks above): unsigned booleans admit nothing.
-  qualification.provenance = verifyQualificationReceipts(env.QUALIFICATION, { sha, git });
-  // The check and qualify stages run in the gate's own process with no broker job, so no signed receipt can exist for them: their `ok`
-  // is the caller's word and is recorded as such. The evidence that remains is this run's own gate (below), its own qualification and
-  // the sealed archive's digest being bound to the qualification's artifactSha256 (bindPackedToQualification).
-  qualification.unattested = ["check", "qualify"];
+  // Prove the commit (after the cheap scope and version checks above): the gate's exact-commit ci run, never a receipt the caller wrote.
+  const tree = String(git("rev-parse", `${sha}^{tree}`)).trim();
+  requireThat(/^[0-9a-f]{40}$/.test(tree) && qualification.tree === tree, `the qualification receipt is for tree ${String(qualification.tree).slice(0, 12)}, the dispatched commit's tree is ${tree.slice(0, 12)}`);
+  qualification.ciEvidence = await fetchCiEvidence({ sha, tree, env, fetchImpl });
+  // The stage booleans of the qualification are the caller's word and are recorded as such. The evidence is the ci run above, this run's
+  // own gate (above), and the sealed archive's digest being bound to the qualification's artifactSha256 (bindPackedToQualification).
+  qualification.unattested = ["check", "compile", "package", "qualify"];
   requireThat(qualification.unit.version === versions[qualification.unit.name], `the qualification receipt qualified ${qualification.unit.name}@${qualification.unit.version}, the committed version is ${versions[qualification.unit.name]}`);
   return { schema: ADMISSION_SCHEMA, mode: env.ADMISSION, requestId: env.ADMISSION === "broker" ? env.REQUEST_ID : "", repository: REPOSITORY, sourceSha: sha, runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, qualification, registry, units, versions, allow, gate };
 }
 
 export const QUALIFICATION_SCHEMA = "rightkit.unit-qualification/1";
-/** The dispatcher's `qualification` input: the gate's local receipt, as rightkit-dispatch forwarded it. Every field is checked
+/** The dispatcher's `qualification` input: the gate's local receipt, as rightkit-dispatch forwarded it (any signed broker receipts it still
+ * carries are not read: they prove nothing here; the ci evidence does). Every field is checked
  * against what this run knows (commit, registry, units); the stages must all be ok; one artifact sha256 binds the bytes. */
 export function readQualificationInput(text, { sha, registry, units }) {
   requireThat(typeof text === "string" && text.trim(), "broker admission needs the gate's qualification receipt (input `qualification`); a dispatch without one is not gated");
@@ -228,7 +232,63 @@ export function readQualificationInput(text, { sha, registry, units }) {
   return { schema: q.schema, commit: q.commit, tree: q.tree, runtime: q.runtime ?? null, executor: q.executor ?? null, unit: { kind: q.unit.kind, name: q.unit.name, version: q.unit.version }, artifactSha256: q.artifactSha256, ...content };
 }
 
-export { enrolledPins, verifyQualificationReceipts };
+const CI_RUN_NAME = /^rightkit-shared-ci ([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/;
+/** The ci.yml plan job's step that holds the checkout to the gate's expected_sha and expected_tree; it runs only on a gate start. */
+export const GATE_START_JOB = "plan";
+export const GATE_START_STEP = "The checkout is the commit and tree the gate passed (a gate start)";
+const isCiRun = (run) => String(run?.path ?? "").replace(/@.*$/, "") === ".github/workflows/ci.yml";
+
+/**
+ * The exact-commit proof for a hosted publish of `sha`: the first of `runs` (newest first) that is the gate's own dispatch of ci.yml on
+ * main at exactly `sha`, completed and successful with every job success or skipped, and whose plan job passed the gate-start step (so the
+ * run was started with request_id and expected_tree, and its checkout was that commit and tree). `jobsOf(run)` returns the run's jobs
+ * (with steps). Returns { runId, name, requestId, headSha, event, tree } or refuses naming why each candidate failed.
+ */
+export async function verifyCiEvidence({ sha, tree, runs, jobsOf }) {
+  requireThat(/^[0-9a-f]{40}$/.test(sha ?? "") && /^[0-9a-f]{40}$/.test(tree ?? ""), "the commit or its tree is not a full id");
+  const candidates = (runs ?? []).filter((run) => isCiRun(run) && run.event === "workflow_dispatch" && run.head_sha === sha && run.head_branch === "main")
+    .sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)));
+  requireThat(candidates.length > 0, `no gate-dispatched ci run on main at ${sha.slice(0, 12)}: publish only a commit the gate has qualified (dispatch ci for it through the gate first)`);
+  const why = [];
+  for (const run of candidates) {
+    try {
+      const title = [run.display_title, run.name].map((value) => CI_RUN_NAME.exec(String(value ?? ""))).find(Boolean);
+      if (!title) throw new Error(`ci run ${run.id} is not named \`rightkit-shared-ci <request_id>\` (a gate start carries a request id)`);
+      if ((run.run_attempt ?? 1) !== 1) throw new Error(`ci run ${run.id} is attempt ${run.run_attempt}: it was run again outside the gate`);
+      const jobs = await jobsOf(run);
+      if (!Array.isArray(jobs) || jobs.length === 0) throw new Error(`ci run ${run.id} lists no jobs`);
+      checkGateRunJobs({ run, jobs }, { newMain: sha });
+      const plan = jobs.filter((job) => job.name === GATE_START_JOB);
+      if (!(plan.length === 1 && (plan[0].steps ?? []).some((step) => step.name === GATE_START_STEP && step.conclusion === "success"))) throw new Error(`ci run ${run.id} was not a gate start: its ${GATE_START_JOB} job did not pass "${GATE_START_STEP}" (no expected_tree held the checkout to this commit's tree)`);
+      return { runId: run.id, name: title[0], requestId: title[1], headSha: sha, event: run.event, tree };
+    } catch (error) { why.push(String(error.message).replace(/^\(after\) /, "")); }
+  }
+  return refuse(`no exact-commit ci evidence for ${sha.slice(0, 12)}: ${why.join("; ")}`);
+}
+
+/** Reads main's ci runs at `sha` and their jobs from the GitHub API (GITHUB_TOKEN of the run, read-only), then verifyCiEvidence. */
+export async function fetchCiEvidence({ sha, tree, env, fetchImpl = fetch }) {
+  const token = env.GITHUB_TOKEN ?? env.GH_TOKEN;
+  const get = async (route) => {
+    let response;
+    try { response = await fetchImpl(`https://api.github.com/${route}`, { headers: { accept: "application/vnd.github+json", "user-agent": "rightkit-publish-admission (github.com/bogusyogi/rightkit)", ...(token ? { authorization: `Bearer ${token}` } : {}) }, redirect: "error", signal: AbortSignal.timeout(60_000) }); }
+    catch (error) { refuse(`the ci evidence could not be read (${route}: ${error.message}); an unreadable API is no proof`); }
+    requireThat(response.ok, `the ci evidence could not be read (${route}: HTTP ${response.status}); an unreadable API is no proof`);
+    return response.json();
+  };
+  const runs = (await get(`repos/${REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${sha}&event=workflow_dispatch&per_page=100`)).workflow_runs;
+  requireThat(Array.isArray(runs), "the ci runs answer carries no workflow_runs");
+  const jobsOf = async (run) => {
+    const jobs = [];
+    for (let page = 1; page <= 10; page += 1) {
+      const answer = await get(`repos/${REPOSITORY}/actions/runs/${run.id}/jobs?per_page=100&page=${page}`);
+      jobs.push(...(answer.jobs ?? []));
+      if (jobs.length >= (answer.total_count ?? 0) || !(answer.jobs ?? []).length) break;
+    }
+    return jobs;
+  };
+  return verifyCiEvidence({ sha, tree, runs, jobsOf });
+}
 
 /**
  * The hosted pack must reproduce the locally qualified content: the sealed manifest's entry for the unit carries a content digest
@@ -303,7 +363,8 @@ export function verifyAdmissionReceipt(receipt, { repository, sourceSha, runId, 
     requireThat(/^[0-9a-f]{64}$/.test(q.directOrigin?.candidate ?? "") && q.directOrigin?.executor?.kind === "direct" && q.directOrigin?.executor?.platform === "linux", "direct receipt carries no verified direct Linux origin");
     return receipt;
   }
-  requireThat(ATTESTED_STAGES.every((stage) => Array.isArray(q.provenance?.[stage]) && q.provenance[stage].length > 0), "receipt qualification carries no verified broker provenance for its compile and package stages");
+  const ci = q.ciEvidence;
+  requireThat(ci && Number.isInteger(ci.runId) && ci.runId > 0 && ci.headSha === sourceSha && ci.event === "workflow_dispatch" && /^[0-9a-f]{40}$/.test(ci.tree ?? "") && CI_RUN_NAME.test(ci.name ?? ""), "receipt qualification carries no exact-commit ci evidence (a gate-dispatched ci.yml run at this commit)");
   return receipt;
 }
 

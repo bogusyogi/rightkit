@@ -56,7 +56,7 @@ Each line names the test that holds it (`<file>`: the test's name) or the refusa
 14. A group's pass is stored under the group's key only and is a hit only with every member's own run. `packages/release/feature-partition.test.mjs`: "a test group's stored pass carries each member's own run"; "a pass projected from a group onto a member's own key is never read".
 15. A group runs as one invocation only for members whose feature resolution it preserves. `packages/release/feature-partition.test.mjs`: "partitionByFeatures keeps the equivalent members together".
 16. A row's key holds only what its tool reads. `packages/release/feature-partition.test.mjs`: "a row's inherited environment is keyed on what its tool reads (rightkit#1540)".
-17. CI admits a seam qualification only from the signature against the enrolled pin and the signed gate binding, with every stage command covered and paths compared as the host compares them. `packages/release/qualification-verify.test.mjs`: the 26 tests.
+17. CI admits a hosted publish of a commit only on the gate's exact-commit `ci.yml` run (a completed, successful `workflow_dispatch` run at that commit, started by the gate, every job success or skipped); signed build receipts are retired (GC-A27, RK-03). `scripts/ci/publish-admission-ci-evidence.test.mjs`.
 18. The direct read wrapper passes a seam compile through and refuses a bare compile in the snapshot. `packages/release/gate-seam.test.mjs`: "the direct read wrapper passes a seam compile".
 
 GAP: the gate's integration tests against the installed broker (plan section 7, steps 4 and 8); every line above is a test of the gate alone.

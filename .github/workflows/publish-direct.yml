@@ -175,7 +175,6 @@ jobs:
             packages/release/publish-cargo.mjs
             packages/release/qa-build-features.mjs
             packages/release/qa-control-scan.mjs
-            packages/release/qualification-verify.mjs
             packages/release/direct-origin.mjs
             packages/release/recipe-build.mjs
             packages/release/release-cache-mode.mjs
@@ -209,8 +208,8 @@ jobs:
             scripts/ci/registry-spec.mjs
             scripts/ci/reviewed-candidate.mjs
             scripts/ci/publish-admission.mjs
+            scripts/ci/merge-batch.mjs
             packages/release/pack-digest.mjs
-            packages/release/qualification-verify.mjs
             packages/release/direct-origin.mjs
             packages/release/swap-helper-bundle.mjs
             scripts/ci/supplemental-proof.mjs

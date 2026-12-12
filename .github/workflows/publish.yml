@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       admission:
-        description: "Who admitted this request: broker (RustRight rightkit-dispatch on a managed Mac or Dell, with rightkit-gate's qualification receipt and signed broker receipts) or direct (rightkit-gate on a Linux origin, no broker, with its qualification receipt and direct-origin record; rightkit#1341). Hosted self-admission is retired."
+        description: "Who admitted this request: broker (RustRight rightkit-dispatch on a managed Mac or Dell, with rightkit-gate's qualification receipt; the commit must also have the gate's exact-commit ci run, GC-A27) or direct (rightkit-gate on a Linux origin, no broker, with its qualification receipt and direct-origin record; rightkit#1341). Hosted self-admission is retired."
         type: choice
         options: [broker, direct]
         default: broker
@@ -225,7 +225,8 @@ jobs:
       # pack or any build lane: the gate over what the requested units read (rightkit-gate check --commit <sha> --scope <unit dir>: the unit's closure plus the repository-wide
       # file-only scans; other workspaces are ci.yml's, GC-A03), then every unit's committed version,
       # not yet on its registry, with only the allowsets the committed exception policy grants. It runs the same for every dispatch;
-      # `admission` only says who asked (a broker's request id is correlation, never authority). publish-direct refuses an upload
+      # `admission` only says who asked (a broker's request id is correlation, never authority). A broker request is admitted by the gate's exact-commit
+      # ci run on this commit (publish-admission.mjs verifyCiEvidence, read with the run's read-only token), not by signed receipts. publish-direct refuses an upload
       # without this attempt's receipt.
       - name: Admit this request (the gate over the units' closure, then scope, version and allowsets)
         working-directory: live
@@ -240,6 +241,7 @@ jobs:
           ALLOW_NO_TEST: ${{ inputs.allow_no_test }}
           ALLOW_IGNORED: ${{ inputs.allow_ignored }}
           ALLOW_MISSING_ASSETS: ${{ inputs.allow_missing_assets }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/ci/publish-admission.mjs admit --out "$RUNNER_TEMP/publish-admission"
       - name: Keep the admission receipt
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
