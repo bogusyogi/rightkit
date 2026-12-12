@@ -8,7 +8,7 @@ export function ruleTierProblem(args, option) {
   const requestedTier = option("--rule-tier") ?? "compile";
   // The door's own sentence (go-door.mjs runGoDoor): the Go gate runs one Class A for the commit, the compile tier.
   if (requestedTier === "release") return "rightkit-gate: --rule-tier release is not supported by the door: the Go gate runs one Class A for the commit, the compile tier; nothing ran";
-  return ["compile", "release"].includes(requestedTier) ? null : `rightkit-gate: check --rule-tier must be compile or release, not ${JSON.stringify(requestedTier)}`;
+  return requestedTier === "compile" ? null : `rightkit-gate: check --rule-tier must be compile, not ${JSON.stringify(requestedTier)}`;
 }
 
 export function checkAnsweredWithoutGate(args) {

@@ -147,14 +147,18 @@ export function checkMain(runs, mainSha) {
 }
 
 // After the merge: the qualifying run on main's new tip. A push run is never it (the cheap rows compile nothing); only a
-// gate-dispatched ci.yml run whose head_sha is the new tip counts. Returns the newest such run, or refuses.
+// gate-dispatched ci.yml run whose head_sha is the new tip counts. Returns the newest such run, or null while there is none:
+// the merge itself starts a push run on the tip, so a push-only tip means the dispatch has not come yet, and the caller keeps
+// waiting (see pushOnlyEvents for the timeout message).
 export function selectMainGateRun(runs, newMain) {
   const onTip = runs.filter((r) => isCi(r) && r.head_sha === newMain);
-  const dispatch = onTip.filter((r) => r.event === "workflow_dispatch")
-    .sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))[0];
-  if (dispatch) return dispatch;
-  if (onTip.length) refuse("after", `main ${short(newMain)} has only a ${onTip.map((r) => r.event).join(", ")} ci run: a push run compiles nothing and does not qualify; the gate's dispatch (--to ci on main's tip) is the qualifying run`);
-  return null;
+  return onTip.filter((r) => r.event === "workflow_dispatch")
+    .sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))[0] ?? null;
+}
+
+// The events of the non-dispatch ci runs on the tip, for the timeout message when only those appeared.
+export function pushOnlyEvents(runs, newMain) {
+  return [...new Set(runs.filter((r) => isCi(r) && r.head_sha === newMain && r.event !== "workflow_dispatch").map((r) => r.event))];
 }
 
 export function checkMainGateRun({ run, jobs, hygieneLog }, { newMain }) {
@@ -254,7 +258,8 @@ export async function mergeBatch({ pr, method = "squash", apply = false, waitMai
       return { head, mainSha, newMain, mainTree, mainRun: run.id };
     }
     const waited = (Date.now() - started) / 60_000;
-    if (!run && waited > WAIT_APPEAR_MINUTES) refuse("after", `no gate-dispatched ci run appeared on main ${short(newMain)} within ${WAIT_APPEAR_MINUTES} minutes; start the gate's --to ci on main's tip, or read it by hand`);
+    const only = pushOnlyEvents(runs, newMain);
+    if (!run && waited > WAIT_APPEAR_MINUTES) refuse("after", `no gate-dispatched ci run appeared on main ${short(newMain)} within ${WAIT_APPEAR_MINUTES} minutes${only.length ? ` (only a ${only.join(", ")} ci run is there: a push run compiles nothing and does not qualify)` : ""}; start the gate's --to ci on main's tip, or read it by hand`);
     if (waited > WAIT_MAIN_MINUTES) refuse("after", `the gate-dispatched ci run ${run.id} on ${short(newMain)} did not finish within ${WAIT_MAIN_MINUTES} minutes; read it by hand`);
     await new Promise((r) => setTimeout(r, 30_000));
   }

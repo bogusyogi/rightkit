@@ -564,7 +564,7 @@ export function requireEngineDoor(parsed, { env = process.env, git = defaultGit,
   const root = parsed.workspaceRoot;
   const common = git(["rev-parse", "--git-common-dir"], root);
   const commit = git(["rev-parse", "HEAD"], root);
-  if (!common || !/^[0-9a-f]{40}$/.test(commit ?? "")) refuse(`${command} runs only in a git checkout with a commit the gate has stored (no HEAD or common dir in ${root}): run rightkit-gate --to package first`);
+  if (!common || !/^[0-9a-f]{40}$/.test(commit ?? "")) refuse(`${command} runs only in a git checkout with a commit the gate has stored (no HEAD or common dir in ${root}): have right-release run the gate's package stage for this commit first (the door has no --to package)`);
   const denial = refusalOf({ cwd: root, env, command, stage: "package", ...gate });
   if (denial) refuse(denial);
   return { commit, commonDir: path.resolve(root, common) };

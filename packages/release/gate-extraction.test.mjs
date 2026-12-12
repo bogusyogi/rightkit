@@ -38,7 +38,7 @@ test("rightkit-gate check --list and a bad --rule-tier are answered with no gate
   for (const args of [["--rule-tier", "bad"], ["--rule-tier"], ["--rule-tier", "compile", "--rule-tier", "release"]]) {
     const bad = noGate(args);
     assert.equal(bad.status, 2, args.join(" "));
-    assert.match(bad.stderr, /^rightkit-gate: check (--rule-tier must be compile or release|requires exactly one value for --rule-tier)/, args.join(" "));
+    assert.match(bad.stderr, /^rightkit-gate: check (--rule-tier must be compile,|requires exactly one value for --rule-tier)/, args.join(" "));
     assert.doesNotMatch(bad.stderr, /RustRight gate/, `${args.join(" ")}: the gate was not asked`);
   }
   const release = noGate(["--rule-tier", "release"]);

@@ -53,13 +53,14 @@ test("the stage a command needs is the one it asks for: web-build check, package
   assert.equal(webBuildDoorRefusal({ appRoot: "/repo", env: { RK_GATE_RUN: "0".repeat(32) }, spawnSyncFn: git(), requireDoor: (o) => doorRefusal({ ...o, readStored }) }), null);
   const hex = (args) => (args[0] === "rev-parse" && args[1] === "HEAD" ? HEAD : "/repo/.git");
   assert.deepEqual(seen, ["check"]);
-  assert.throws(() => requireEngineDoor({ workspaceRoot: "/repo" }, { git: hex, doorRefusal: (o) => { seen.push(o.stage); return "refused: run rightkit-gate --to package"; } }), /rightkit-gate --to package/);
+  assert.throws(() => requireEngineDoor({ workspaceRoot: "/repo" }, { git: hex, doorRefusal: (o) => { seen.push(o.stage); return "refused: have `right-release` run the gate's package stage"; } }), /right-release. run the gate's package stage/);
   assert.deepEqual(seen, ["check", "package"]);
 });
 
 test("an env record alone no longer admits: with no gate answer the command refuses", () => {
   const r = doorRefusal({ cwd: "/repo", env: { RK_GATE_RUN: "0".repeat(32) }, command: "x", stage: "package", run: git(), managedGate: () => ({ gate: null, problem: "the managed gate is not installed on this host" }) });
-  assert.match(r, /rightkit-gate --to package/);
+  assert.match(r, /have `right-release` run the gate's package stage for this commit first/);
+  assert.doesNotMatch(r, /rightkit-gate --to package/);
 });
 
 test("readGateStored keeps asking for package by default and still demands a stored output there", () => {

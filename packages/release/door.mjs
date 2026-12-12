@@ -7,7 +7,8 @@ import { readGateStored, GATE_STORED_STAGES } from "./gate-release-admission.mjs
 // in the environment admits a command. `readStored` is the injection point for a stand-in gate (never RK_GATE); `managedGate`, `spawn` and
 // `readFile` pass through to the reader. Returns a sentence naming what to run, or null.
 export function doorRefusal({ cwd = process.cwd(), env = process.env, command = "this build step", stage = "check", run = spawnSync, readStored = readGateStored, ...gate } = {}) {
-  const next = `run \`rightkit-gate --to ${stage}\` for this commit first`;
+  // The door takes --to check, compile and ci only; a package-stage answer is stored when right-release runs the gate's package stage.
+  const next = stage === "package" ? "have `right-release` run the gate's package stage for this commit first (the door has no `--to package`)" : `run \`rightkit-gate --to ${stage}\` for this commit first`;
   if (!GATE_STORED_STAGES.includes(stage)) return `${command}: unknown door stage ${JSON.stringify(stage)} (one of ${GATE_STORED_STAGES.join(", ")})`;
   const git = (args) => { const r = run("git", args, { cwd, encoding: "utf8", windowsHide: true }); return r.status === 0 ? String(r.stdout ?? "").trim() : null; };
   const top = git(["rev-parse", "--show-toplevel"]);

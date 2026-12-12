@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkApproval, checkHold, checkLocalClassA, checkMain, checkMainGateRun, selectMainGateRun } from "./merge-batch.mjs";
+import { checkApproval, checkHold, checkLocalClassA, checkMain, checkMainGateRun, pushOnlyEvents, selectMainGateRun } from "./merge-batch.mjs";
 
 const HEAD = "c312fe437b6857450b04f2eee3c3e1a5ea196098";
 const MAIN = "9977f1cc8a83e2d048fae69f7f979ae72f4344ee";
@@ -91,14 +91,16 @@ test("after the merge: a push run never qualifies, nor does a dispatch run on an
   refused(() => checkMainGateRun(input({ run: gateRun({ head_sha: undefined }) }), ctx), "after");
 });
 
-test("after the merge: selecting the run reads only ci.yml runs on the new tip; a push-only tip refuses, a dispatch is accepted, none yet is null", () => {
+test("after the merge: selecting the run reads only ci.yml runs on the new tip; a push-only tip is null (keep waiting), a dispatch is accepted, none yet is null", () => {
   const push = ci({ head_sha: MAIN });
   assert.equal(selectMainGateRun([push, gateRun()], MAIN).id, 30);
   assert.equal(selectMainGateRun([gateRun({ id: 31, created_at: "2026-12-10T14:00:00Z" }), gateRun()], MAIN).id, 31);
   assert.equal(selectMainGateRun([gateRun({ head_sha: HEAD })], MAIN), null);
   assert.equal(selectMainGateRun([], MAIN), null);
-  refused(() => selectMainGateRun([push], MAIN), "after");
-  refused(() => selectMainGateRun([push, ci({ id: 12, event: "pull_request" })], MAIN), "after");
+  assert.equal(selectMainGateRun([push], MAIN), null);
+  assert.equal(selectMainGateRun([push, ci({ id: 12, event: "pull_request" })], MAIN), null);
+  assert.deepEqual(pushOnlyEvents([push, ci({ id: 12, event: "pull_request", head_sha: MAIN }), gateRun()], MAIN), ["push", "pull_request"]);
+  assert.deepEqual(pushOnlyEvents([gateRun()], MAIN), []);
 });
 
 const post = (id, at, body) => ({ id, created_at: at, body });

@@ -542,7 +542,7 @@ macOS and Windows tie privacy grants (mic, screen, Files and Folders, Removable 
 
 ## The door check for an app's own build steps
 
-An app's payload assembler or installer packager is a step its release config declares and `right-release` runs inside a stage. `door.mjs` (0.6.8) gives that step the check `right-release` makes for itself: `requireDoor(command, { stage })` exits 2 with the refusal unless the managed, pinned gate's `gate stored` answers for HEAD of a clean tracked tree at `stage` (default `check`) or a stronger one, so `node scripts/release/<step>.mjs` by hand is refused instead of becoming a side door around class A. `doorRefusal(options)` returns the message (or `null`) for a step that wants to report rather than exit. Refused: by hand, an ended run, a run for another commit, a forged nonce, outside a git checkout.
+An app's payload assembler or installer packager is a step its release config declares and `right-release` runs inside a stage. `door.mjs` (0.6.8) gives that step the check `right-release` makes for itself: `requireDoor(command, { stage })` exits 2 with the refusal unless the managed, pinned gate's `gate stored` answers for HEAD of a clean tracked tree at `stage` (default `check`) or a stronger one, so `node scripts/release/<step>.mjs` by hand is refused instead of becoming a side door around class A. `doorRefusal(options)` returns the message (or `null`) for a step that wants to report rather than exit. Refused: by hand, a dirty tracked tree, a commit the gate has not stored at the stage, a gate that is not the pinned one, outside a git checkout.
 
 ```js
 import { requireDoor } from "@rightkit/release/door.mjs";
