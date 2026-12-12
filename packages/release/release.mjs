@@ -73,6 +73,7 @@ import { UNBOUND_ADVICE_CHECKS, UNBOUND_ADVICE_GATES, unboundRepository } from "
 import { defaultReleaseConfigFile, importReleaseConfig, releaseConfigFieldProblems } from "./release-config.mjs";
 import { describeRegistryError, formatNotRun, runAdmission } from "./admission.mjs";
 import { sccacheRefusal } from "./admission-host.mjs";
+import { sccacheRequired } from "./gate-step-env.mjs";
 
 const TOOL_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const HARDENING_SCAN = path.resolve(TOOL_ROOT, "hardeningscan.mjs");
@@ -943,7 +944,7 @@ function git(cwd, runArgs) {
 }
 
 function assertSharedSccachePrerequisite() {
-  if (process.env.RIGHT_RELEASE_CACHE_MODE !== "shared") return null;
+  if (!sccacheRequired(process.env.RIGHT_RELEASE_CACHE_MODE, process.env)) return null;
   const result = spawnSync("sccache", ["--version"], { encoding: "utf8", windowsHide: true });
   const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
   const version = output.match(/\b(\d+)\.(\d+)\.(\d+)\b/);

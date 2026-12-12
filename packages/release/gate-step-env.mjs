@@ -30,6 +30,15 @@ export function underGateStep(env = process.env) {
 }
 
 /**
+ * Whether a build must find sccache before it starts. Shared cache mode compiles through sccache; a gate step compiles
+ * behind the gate's stand-in in every mode, so it asks for none (item 140: "require no sccache, in every cache mode").
+ * Every place that refuses a build for want of sccache asks this.
+ */
+export function sccacheRequired(cacheMode, env = process.env) {
+  return cacheMode === "shared" && !underGateStep(env);
+}
+
+/**
  * `env` with the gate's own values for the three names (a name the gate did not give is left out), no SCCACHE_* name,
  * and the kept names as the gate gave them. `given` is the environment this process was started with.
  */

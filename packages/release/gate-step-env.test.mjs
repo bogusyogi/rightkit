@@ -2,14 +2,15 @@
 // guard leave RUSTC_WRAPPER, CARGO_TARGET_DIR and CARGO_HOME exactly as the gate gave them and set no SCCACHE_* name, in
 // every cache mode and for the Swift and iOS plans. Outside a gate step the old rule is unchanged.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { HOST_ROWS } from "./admission-host.mjs";
 import { brokerManagedHost } from "./cargo-contract.mjs";
 import { cargoCacheEnvironment, runCargoGuard } from "./cargo-guard.mjs";
-import { GATE_STEP_KEPT_NAMES, GATE_STEP_NAMES, gateStepEnvironment, settleBuildEnvironment, underGateStep } from "./gate-step-env.mjs";
+import { GATE_STEP_KEPT_NAMES, GATE_STEP_NAMES, gateStepEnvironment, sccacheRequired, settleBuildEnvironment, underGateStep } from "./gate-step-env.mjs";
 import { planIosNativeBuild } from "./ios-build-context.mjs";
 import { releaseEnvironment } from "./release-state.mjs";
 import { planSwiftBuild } from "./swift-build-context.mjs";
@@ -84,7 +85,7 @@ test("under a gate step sccache is never asked for, and a gate that gave no wrap
     assert.ok(!("RUSTC_WRAPPER" in env), `${mode}: no wrapper of this package's own`);
   }
   const source = readFileSync(path.join(here, "build-release.mjs"), "utf8");
-  assert.match(source, /if \(cacheMode === "shared" && !underGateStep\(process\.env\)\) assertSccacheVersion\(toolVersions\.sccache\);/, "shared mode requires no sccache version under a gate step");
+  assert.match(source, /if \(sccacheRequired\(cacheMode, process\.env\)\) assertSccacheVersion\(toolVersions\.sccache\);/, "shared mode requires no sccache version under a gate step");
   assert.equal(source.split("assertSccacheVersion(").length - 1, 2, "one call and the definition");
   assert.match(source, /const env = settleBuildEnvironment\(swiftPlan \? swiftPlan\.sanitizeEnv\(baseEnv\) : baseEnv, \{ hostEnv: process\.env, brokerTarget, splitSource, cacheMode,/, "the build's environment is settled once, after the Swift or iOS strip");
   assert.ok(!/delete env\.RUSTC_WRAPPER|env\.RUSTC_WRAPPER\s*=|env\.CARGO_TARGET_DIR\s*=|env\.CARGO_HOME\s*=/.test(source), "nothing in build-release sets or removes the three names after that");
@@ -297,4 +298,50 @@ test("(c) by design the guard's shared-cache checks do not apply to a gate step:
     // Outside a gate step the same command is refused.
     assert.throws(() => cargoCacheEnvironment(args, { env: { ...outside(), RIGHTKIT_SHARED_CACHE_ROOT: path.join(tmp, "shared") }, cwd: tmp, platform: "linux", exists: () => false, isBrokerHost: () => false }), /--target-dir must stay inside shared cache root/);
   }
+});
+
+// Item 140 said "require no sccache, in every cache mode". Two places still asked for it under a gate step.
+const cacheRow = HOST_ROWS.find((row) => row.id === "host-cache-mode");
+const rowContext = (env, { sccache = null, platform = "mac", hostPlatform = "darwin" } = {}) => ({
+  env: { ...env, PATH: "/usr/local/bin" }, platform, hostPlatform, root: tmp,
+  projectType: () => "tauri", nativeIos: () => false,
+  exists: (file) => sccache !== null && /^[\\/]usr[\\/]local[\\/]bin[\\/]sccache$/.test(file),
+  spawn: () => ({ status: 0, stdout: sccache, stderr: "" }),
+});
+
+test("sccache is required in shared mode only, and never under a gate step", () => {
+  assert.equal(sccacheRequired("shared", outside()), true);
+  assert.equal(sccacheRequired("shared", gateGiven()), false);
+  assert.equal(sccacheRequired("shared", { GATE_COMMIT: "a".repeat(40) }), true, "one name is not a gate step");
+  for (const mode of ["legacy", "broker", undefined]) for (const env of [outside(), gateGiven()]) assert.equal(sccacheRequired(mode, env), false, String(mode));
+});
+
+test("the admission row for the cache mode asks a gate step for no sccache, and everyone else as before", () => {
+  assert.ok(cacheRow, "the row exists");
+  // A Mac or Windows host defaults to shared mode. Outside a gate step it must have sccache 0.15 or newer.
+  for (const [platform, hostPlatform] of [["mac", "darwin"], ["win", "win32"]]) {
+    const where = { platform, hostPlatform };
+    assert.match(cacheRow.run(rowContext(outside(), where))[0], /shared cache mode requires sccache >= 0\.15\.0/, platform);
+    assert.match(cacheRow.run(rowContext(outside(), { ...where, sccache: "sccache 0.14.0" }))[0], /requires sccache >= 0\.15\.0 \(found 0\.14\.0\)/, platform);
+    assert.equal(cacheRow.run(rowContext(outside(), { ...where, sccache: "sccache 0.15.1" })), undefined, platform);
+    // Under a gate step the same host, with no sccache at all, is not refused, and the row says why.
+    const step = cacheRow.run(rowContext(gateGiven(), where));
+    assert.deepEqual(Object.keys(step), ["na"], platform);
+    assert.match(step.na, /RustRight gate.*needs no sccache/, platform);
+    assert.match(cacheRow.run(rowContext({ ...outside(), GATE_COMMIT: "a".repeat(40) }, where))[0], /requires sccache/, platform + ": one name is not a gate step");
+  }
+  // A mode that is not a mode is still refused under a gate step.
+  assert.match(cacheRow.run(rowContext(gateGiven({ RIGHT_RELEASE_CACHE_MODE: "fast" })))[0], /RIGHT_RELEASE_CACHE_MODE must be legacy or shared/);
+  assert.match(cacheRow.run(rowContext({ ...outside(), RIGHT_RELEASE_CACHE_MODE: "legacy" })).na, /cache mode legacy needs no sccache/);
+});
+
+test("every place that refuses a build for want of sccache asks the one question", () => {
+  const sources = readdirSync(here).filter((name) => name.endsWith(".mjs") && !name.endsWith(".test.mjs")).map((name) => [name, readFileSync(path.join(here, name), "utf8")]);
+  const callers = sources.filter(([, text]) => /sccacheRefusal\(/.test(text)).map(([name]) => name).sort();
+  assert.deepEqual(callers, ["admission-host.mjs", "build-release.mjs", "release.mjs"], "a new caller must ask sccacheRequired too");
+  const text = Object.fromEntries(sources);
+  assert.match(text["release.mjs"], /function assertSharedSccachePrerequisite\(\) \{\n  if \(!sccacheRequired\(process\.env\.RIGHT_RELEASE_CACHE_MODE, process\.env\)\) return null;/);
+  assert.match(text["build-release.mjs"], /if \(sccacheRequired\(cacheMode, process\.env\)\) assertSccacheVersion\(toolVersions\.sccache\);/);
+  assert.match(text["admission-host.mjs"], /if \(!sccacheRequired\(mode, ctx\.env\)\) return \{ na: /);
+  for (const name of callers) assert.match(text[name], /import \{[^}]*\bsccacheRequired\b[^}]*\} from "\.\/gate-step-env\.mjs";/, name);
 });

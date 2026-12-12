@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { PROTECTED_SECRETS, protectedSecretStoreCommand } from "./protected-credentials.mjs";
 import { brokerManagedHost } from "./cargo-contract.mjs";
+import { sccacheRequired } from "./gate-step-env.mjs";
 import { CredentialProviderError, providerPlatformOf, updaterCredentialProvider } from "./credential-provider.mjs";
 import { ManagedHostEnvSecretError, isManagedHost } from "./managed-host-secrets.mjs";
 import { resolveMacosDeveloperIdIdentity } from "./macos-signing-identity.mjs";
@@ -342,6 +343,7 @@ export const HOST_ROWS = Object.freeze([
       try { mode = resolveReleaseCacheMode({ requested: ctx.env.RIGHT_RELEASE_CACHE_MODE, platform: ctx.platform, env: ctx.env }); } catch (error) { return [error.message]; }
       if (brokerManagedHost(ctx.env, ctx.hostPlatform, ctx.exists)) return { na: "broker-managed host: the broker owns CARGO_TARGET_DIR and the shared-cache checks are skipped" };
       if (mode !== "shared") return { na: `cache mode ${mode} needs no sccache` };
+      if (!sccacheRequired(mode, ctx.env)) return { na: "a step of the RustRight gate compiles behind the gate's stand-in and needs no sccache" };
       const result = probe(ctx, "sccache", ["--version"]);
       const version = /sccache\s+(\d+)\.(\d+)\.(\d+)/i.exec(result.found && !failed(result) ? result.stdout : "");
       if (!version || (Number(version[1]) === 0 && Number(version[2]) < 15)) return [sccacheRefusal(version ? version.slice(1).join(".") : null)];
