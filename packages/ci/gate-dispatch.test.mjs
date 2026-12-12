@@ -11,6 +11,7 @@ import { checkJob, GATE_DISPATCH_LANES, GATE_ON_RUNNER_STEP_NAME, RUSTRIGHT_GATE
 import { renderLanes } from "./sync.mjs";
 import { decideSupersede } from "./supersede.mjs";
 import { runNameCarries } from "../release/gate/go-door.mjs";
+import { GATE_COMMIT } from "../release/gate/gate-pin.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const GATE_INPUTS = ["request_id", "expected_sha", "expected_tree"];
@@ -286,6 +287,11 @@ function jobsOf(content) {
 }
 const stepsOf = (job) => job.split(/\n(?= {6}- )/).slice(1).map((step) => `${step.replace(/\n+$/, "")}\n`);
 const callsDoor = (step) => /^ {6}(?:- | {2})run: [^\n]*rightkit-gate\b/m.test(step);
+
+test("the gate the door runs and the gate the runners build are one commit (bogusyogi/orthic#36 RK-01)", () => {
+  assert.match(GATE_COMMIT, /^[0-9a-f]{40}$/);
+  assert.equal(GATE_COMMIT, RUSTRIGHT_GATE.commit, "packages/release/gate/gate-pin.mjs and RUSTRIGHT_GATE.commit move together");
+});
 
 test("every job that calls the door carries the pinned gate, RK_GATE and GATE_HOME before the call (rightkit#2264, item 139)", () => {
   assert.match(RUSTRIGHT_GATE.commit, /^[0-9a-f]{40}$/, "the gate is pinned by a full commit id");

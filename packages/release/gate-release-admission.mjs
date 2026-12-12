@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
@@ -7,7 +8,7 @@ import { contractJobNonce } from "./gate-seam.mjs";
 import { verifyPublicationClaim } from "./receipt-signature.mjs";
 import { APP_ACCEPTANCE_VERDICT_SCHEMA, RETIRED_TWELVE_LINE_SCHEMA, admitAppAcceptanceResult, appJudgeFileHashes } from "./app-acceptance-admission.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
-import { locateGate } from "./gate/go-door.mjs";
+import { locateManagedGate } from "./gate/go-door.mjs";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const defaultTreeOf = (commit) => String(execFileSync("git", ["-C", path.dirname(CONTRACT_FILE), "rev-parse", `${commit}^{tree}`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true })).trim();
@@ -99,7 +100,7 @@ function packedManifest(archiveFile, spawn) {
   try { return r.status === 0 ? JSON.parse(String(r.stdout ?? "")) : null; } catch { return null; }
 }
 
-export function admitStoredGateRelease({ archiveFile, commit, repo = process.cwd(), workspace = null, version = null, env = process.env, platform = process.platform, spawn = spawnSync, spawnTar = spawnSync, exists = fs.existsSync, readFile = fs.readFileSync, treeOf = treeInfo, timeoutMs = STORED_TIMEOUT_MS } = {}) {
+export function admitStoredGateRelease({ archiveFile, commit, repo = process.cwd(), workspace = null, version = null, env = process.env, platform = process.platform, spawn = spawnSync, spawnTar = spawnSync, exists = fs.existsSync, homedir = os.homedir, managedGate = locateManagedGate, readFile = fs.readFileSync, treeOf = treeInfo, timeoutMs = STORED_TIMEOUT_MS } = {}) {
   const facts = { host: platform === "darwin" ? "mac" : platform === "win32" ? "dell" : platform, version: null, archiveSha256: null, commit: commit ?? null, tree: null, to: "package", workspace, step: null, rel: null, storedFile: null };
   const refuse = (...problems) => ({ ok: false, problems, facts });
   if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit)) return refuse(`the release commit must be a full 40-hex commit id, not ${JSON.stringify(commit ?? null)}`);
@@ -108,8 +109,9 @@ export function admitStoredGateRelease({ archiveFile, commit, repo = process.cwd
   try { archiveBytes = readFile(archiveFile); } catch (e) { return refuse(`the archive ${archiveFile} cannot be read (${e.code ?? e.message})`); }
   facts.archiveSha256 = sha256(archiveBytes);
 
-  const gate = locateGate({ env, platform, exists });
-  if (!gate) return refuse("the RustRight gate is not installed on this host (set RK_GATE, or put gate on PATH): nothing was asked of it, and the old gate is not used in its place");
+  const located = managedGate({ env, platform, exists, homedir });
+  if (!located.gate) return refuse(`${located.problem}: nothing was asked of it, and the old gate is not used in its place`);
+  const gate = located.gate;
   const root = path.resolve(repo);
   const r = spawn(gate, ["stored", root, "--commit", commit, "--to", "package", ...(workspace ? ["--workspace", workspace] : [])], { cwd: root, env, encoding: "utf8", maxBuffer: 1 << 26, timeout: timeoutMs, windowsHide: true });
   if (r.error) return refuse(`\`gate stored\` could not be run (${r.error.code ?? r.error.message})`);

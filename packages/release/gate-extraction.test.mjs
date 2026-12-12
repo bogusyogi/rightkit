@@ -32,9 +32,12 @@ test("release check keeps gate list, rule-tier validation, and full Class A disp
 test("rightkit-gate check --list and a bad --rule-tier are answered with no gate asked; every other check goes to the Go gate (127)", (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rk-check-list-"));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-  // A host with no gate: whatever reaches the door stops there with 2 and says so.
+  // A host with no gate: the managed RustRight folder (LOCALAPPDATA on Windows, HOME on macOS) is an empty temporary one, and
+  // no gate or hosted-CI variable is passed on. Whatever reaches the door stops there with 2 and says so.
+  const bare = { ...process.env, LOCALAPPDATA: path.join(tmp, "AppData", "Local"), HOME: tmp, USERPROFILE: tmp };
+  for (const name of ["RK_GATE", "GATE_HOME", "GITHUB_ACTIONS", "RUNNER_TEMP"]) delete bare[name];
   const noGate = (args) => {
-    const r = spawnSync(process.execPath, [gate, "check", ...args], { cwd: process.cwd(), encoding: "utf8", windowsHide: true, env: { ...process.env, RK_GATE: path.join(tmp, "no-gate-here") } });
+    const r = spawnSync(process.execPath, [gate, "check", ...args], { cwd: process.cwd(), encoding: "utf8", windowsHide: true, env: bare });
     assert.ifError(r.error);
     return { status: r.status, stdout: r.stdout, stderr: r.stderr };
   };

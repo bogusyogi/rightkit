@@ -182,12 +182,14 @@ function boardComments() {
   for (let page = 1; page <= Math.ceil(n / 100); page += 1) out.push(...api(`repos/${BOARD.repo}/issues/${BOARD.issue}/comments?per_page=100&page=${page}`));
   return out;
 }
-function localClassA(sha, gate) {
-  return sh(process.execPath, ["packages/release/bin/rightkit-gate.mjs", "--to", "check", "--commit", sha], { env: { ...process.env, RK_GATE: gate } });
+// The door runs the gate installed in the RustRight folder and refuses RK_GATE on a local host, so none is passed on.
+function localClassA(sha) {
+  const env = { ...process.env };
+  delete env.RK_GATE;
+  return sh(process.execPath, ["packages/release/bin/rightkit-gate.mjs", "--to", "check", "--commit", sha], { env });
 }
 
-export async function mergeBatch({ pr, method = "merge", gate = process.env.RK_GATE, apply = false, waitMain = false, log = console.log }) {
-  if (!gate) refuse("b", "RK_GATE is not set to the installed gate");
+export async function mergeBatch({ pr, method = "merge", apply = false, waitMain = false, log = console.log }) {
   const prInfo = api(`repos/${REPO}/pulls/${pr}`);
   if (prInfo.state !== "open") refuse("d", `#${pr} is ${prInfo.state}`);
   const head = prInfo.head.sha;
@@ -200,7 +202,7 @@ export async function mergeBatch({ pr, method = "merge", gate = process.env.RK_G
   const verdict = checkApproval(board, head, pr);
   log(`(a) approved in comment ${verdict.id}; limit: one GitHub account posts for every lane, so the author is not proven`);
   const fs = await import("node:fs");
-  const local = checkLocalClassA(localClassA(head, gate), (p) => fs.readFileSync(p, "utf8"));
+  const local = checkLocalClassA(localClassA(head), (p) => fs.readFileSync(p, "utf8"));
   log(`(b) local Class A on ${short(head)}: pass${local.failed.length ? `, except the environment checks ${local.failed.join(", ")} (each its own reason; not a pass)` : ""}`);
   const runs = api(`repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=10`).workflow_runs;
   // Waiting states first and in_progress last: a run that moves from queued to in progress between two queries is
@@ -223,7 +225,7 @@ export async function mergeBatch({ pr, method = "merge", gate = process.env.RK_G
   const [mainTree, headTree] = [git("rev-parse", `${newMain}^{tree}`), git("rev-parse", `${head}^{tree}`)];
   if (mainTree !== headTree) refuse("after", `main ${short(newMain)} tree ${mainTree} differs from the tested tree ${headTree}: merge nothing more and post it`);
   log(`merged: main ${short(newMain)} tree ${mainTree} equals the tree run ${prRun.id} checked (head ${short(head)}, tree ${headTree})`);
-  const after = checkLocalClassA(localClassA(newMain, gate), (p) => fs.readFileSync(p, "utf8"));
+  const after = checkLocalClassA(localClassA(newMain), (p) => fs.readFileSync(p, "utf8"));
   log(`after: local Class A on main ${short(newMain)}: pass${after.failed.length ? ` except the environment checks ${after.failed.join(", ")}` : ""}; read main's ci run before anything else merges`);
   if (!waitMain) return { head, mainSha, newMain, mainTree };
   // Bounded: a run must appear within 5 minutes of the merge and complete within 60, or the script refuses.

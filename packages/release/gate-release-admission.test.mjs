@@ -146,7 +146,7 @@ test("the real command and the publication entries: refused by name without an a
   const script = fileURLToPath(new URL("./gate-release-admission.mjs", import.meta.url));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-adm-"));
   try {
-    const env = { ...process.env, RK_GATE: path.join(dir, "no-such-gate") }; // no gate to ask: nothing here may start the installed one
+    const env = { ...process.env, LOCALAPPDATA: path.join(dir, "AppData", "Local"), HOME: dir, USERPROFILE: dir }; delete env.RK_GATE; // an empty RustRight folder: no gate to ask, so nothing here may start the installed one
     const run = (...args) => { const r = spawnSync(process.execPath, [script, ...args], { encoding: "utf8", timeout: 60000, windowsHide: true, env }); return { code: r.status, text: `${r.stdout}${r.stderr}` }; };
     const none = run(); assert.equal(none.code, 1); assert.match(none.text, /--archive .* is required/); assert.match(none.text, /--commit <40-hex release commit> is required/);
     assert.doesNotMatch(none.text, /--receipt/);

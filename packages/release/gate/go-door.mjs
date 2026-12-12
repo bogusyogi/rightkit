@@ -4,6 +4,9 @@
 // `right-release` (E2), never a fourth door command. It never falls back to the legacy JS gate, never
 // retries, and never passes `--nonce` (R2).
 //
+// One managed gate (bogusyogi/orthic#36 RK-01): the one installed in the RustRight folder, never one found on PATH, and
+// only after `gate version` reports the pinned commit (gate-pin.mjs). RK_GATE is honoured on hosted CI alone.
+//
 // Hosted CI (GITHUB_ACTIONS=true) has no resident service, so the door asks `gate ci`, which runs the same
 // pipeline in one process. Elsewhere it asks the running service with `gate run`, and waits for every job it
 // queued with `gate wait`.
@@ -19,8 +22,11 @@
 // started, so a request is never run wider or different from what was typed.
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { GATE_COMMIT } from "./gate-pin.mjs";
 
 // R1: the three canonical door stages mapped onto the Go gate's `--to` targets.
 export const GO_STAGES = Object.freeze({ check: "check", compile: "build", ci: "ci" });
@@ -50,13 +56,47 @@ const RETIRED_HINT = "pass --workspace <id> from gate.json, or nothing for the w
 // The flags the door reads; each takes one value. `--rule-tier` is judged by the entry before the door and not passed on.
 const VALUE_FLAGS = Object.freeze(["--to", "--repo", "--commit", "--workspace", "--rule-tier"]);
 
-export function locateGate({ env = process.env, platform = process.platform, exists = fs.existsSync } = {}) {
-  if (env.RK_GATE) return exists(env.RK_GATE) ? env.RK_GATE : null;
-  const names = platform === "win32" ? ["gate.exe"] : ["gate"];
-  for (const dir of String(env.PATH ?? env.Path ?? "").split(path.delimiter).filter(Boolean)) {
-    for (const name of names) { const candidate = path.join(dir, name); if (exists(candidate)) return candidate; }
+const NOT_INSTALLED = "the RustRight gate is not installed on this host";
+const INSTALL_HINT = "RustRight qualification-gate/INSTALL.md; PATH is not searched; nothing ran, and the old gate is not used in its place";
+const MANAGED_NAME = Object.freeze({ win32: "gate.exe", darwin: "gate" });
+
+/**
+ * The one gate this host manages: Windows %LOCALAPPDATA%\RustRight\bin\gate.exe, macOS ~/Library/RustRight/bin/gate (RustRight
+ * INSTALL.md); any other host has none. PATH is never searched. `RK_GATE` is honoured only on hosted CI, with GATE_HOME set,
+ * for the gate the pipeline template built under RUNNER_TEMP/gate-bin (packages/ci/manifest.mjs gateOnRunnerSteps); anywhere
+ * else it is refused. Returns { gate } or { problem }.
+ */
+export function locateManagedGate({ env = process.env, platform = process.platform, exists = fs.existsSync, homedir = os.homedir } = {}) {
+  if (env.RK_GATE) {
+    if (env.GITHUB_ACTIONS !== "true" || !env.GATE_HOME) return { problem: "RK_GATE is not honoured on a managed host: the door runs the gate installed in the RustRight folder, and only hosted CI names its own built gate (with GATE_HOME)" };
+    const same = (a, b) => (platform === "win32" ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b));
+    if (!env.RUNNER_TEMP || !same(path.dirname(env.RK_GATE), path.join(env.RUNNER_TEMP, "gate-bin"))) return { problem: `RK_GATE ${env.RK_GATE} is not under RUNNER_TEMP/gate-bin, where the pipeline builds its gate; not honoured` };
+    return exists(env.RK_GATE) ? { gate: env.RK_GATE } : { problem: `RK_GATE ${env.RK_GATE} does not exist; ${NOT_INSTALLED}; nothing ran` };
   }
-  return null;
+  const name = MANAGED_NAME[platform];
+  if (!name) return { problem: `${NOT_INSTALLED} (${platform} has no managed gate folder: only Windows and macOS do); nothing ran, and the old gate is not used in its place` };
+  const candidate = platform === "win32"
+    ? path.win32.join(env.LOCALAPPDATA || path.win32.join(homedir(), "AppData", "Local"), "RustRight", "bin", name)
+    : path.posix.join(homedir(), "Library", "RustRight", "bin", name);
+  return exists(candidate) ? { gate: candidate } : { problem: `${NOT_INSTALLED} (looked for ${candidate}; ${INSTALL_HINT})` };
+}
+
+// `gate version` prints `simple-gate <version> <commit>`; a build with changes not committed, or without its commit,
+// adds words after it or says `unknown (...)`, and none of those is the pinned gate.
+const GATE_VERSION_LINE = /^simple-gate \d+\.\d+\.\d+ ([0-9a-f]{40})$/;
+
+/** The located gate's own commit, read from `gate version` once, and the sha256 of its file. Returns { commit, sha256 } or { problem }. */
+export function verifyManagedGate(gate, { spawn, env, readFile }) {
+  const v = spawn(gate, ["version"], { env, encoding: "utf8", maxBuffer: 1 << 20, windowsHide: true, timeout: 60_000 });
+  if (v?.error) return { problem: `the installed gate could not be asked its version (${v.error.code ?? v.error.message}); nothing ran` };
+  const said = String(v?.stdout ?? "").trim();
+  const shown = JSON.stringify(said.replace(/[^\x20-\x7e]/g, "?").slice(0, 160));
+  if (v?.status !== 0) return { problem: `the installed gate's version could not be read (gate version exited ${v?.status}, said ${shown}); the door needs ${GATE_COMMIT}; nothing ran` };
+  const commit = GATE_VERSION_LINE.exec(said)?.[1];
+  if (commit !== GATE_COMMIT) return { problem: `the installed gate is ${commit ?? shown}, the door needs ${GATE_COMMIT}; nothing ran` };
+  let bytes;
+  try { bytes = readFile(gate); } catch (e) { return { problem: `the installed gate file cannot be read to be hashed (${e.code ?? e.message}); nothing ran` }; }
+  return { commit, sha256: createHash("sha256").update(bytes).digest("hex") };
 }
 
 // The stage asked for, read loosely: it only routes, and parseDoorArgs judges every token.
@@ -145,7 +185,7 @@ export function classASummary(reply, { top = CLASS_A_SLOWEST } = {}) {
 
 const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 
-export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platform = process.platform, spawn = spawnSync, out = (l) => console.log(l), err = (l) => console.error(l), exists = fs.existsSync, now = Date.now, sleep = sleepSync } = {}) {
+export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platform = process.platform, spawn = spawnSync, out = (l) => console.log(l), err = (l) => console.error(l), exists = fs.existsSync, homedir = os.homedir, readFile = fs.readFileSync, managedGate = locateManagedGate, now = Date.now, sleep = sleepSync } = {}) {
   const startedAt = now();
   const stage = wantsGoGate(argv);
   if (!stage) {
@@ -161,12 +201,17 @@ export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platfo
   // The entry judges --rule-tier for `check` only; on any other stage it would be taken and acted on by nothing.
   if (parsed["rule-tier"] && stage !== "check") { err(`rightkit-gate: --rule-tier is not supported by the door with --to ${stage}`); return 2; }
   if (parsed["rule-tier"]) out("rightkit-gate: --rule-tier is accepted and not passed on: the Go gate runs one Class A for the commit");
-  const gate = locateGate({ env, platform, exists });
-  if (!gate) { err("rightkit-gate: the RustRight gate is not installed on this host (set RK_GATE, or put gate on PATH: RustRight qualification-gate/INSTALL.md); nothing ran, and the old gate is not used in its place"); return 2; }
+  const located = managedGate({ env, platform, exists, homedir });
+  if (!located.gate) { err(`rightkit-gate: ${located.problem}`); return 2; }
+  const gate = located.gate;
   const repo = path.resolve(parsed.repo ?? cwd);
   const commit = parsed.commit ?? "HEAD";
   const hosted = env.GITHUB_ACTIONS === "true";
   if (hosted && !env.GATE_HOME) { err("rightkit-gate: hosted CI runs `gate ci`, which needs GATE_HOME set to this run's own folder; nothing ran"); return 2; }
+  // The gate must be the pinned one before it is asked anything but its version.
+  const identity = verifyManagedGate(gate, { spawn, env, readFile });
+  if (identity.problem) { err(`rightkit-gate: ${identity.problem}`); return 2; }
+  out(`rightkit-gate: the RustRight gate: commit ${identity.commit}, ${gate} sha256 ${identity.sha256}`);
   // One deadline for the whole command; the gate is told the seconds that are left, and at least one.
   const deadline = startedAt + DOOR_BUDGET_S * 1000;
   const left = () => Math.max(0, Math.ceil((deadline - now()) / 1000));

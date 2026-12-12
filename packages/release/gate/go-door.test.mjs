@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { runGoDoor, wantsGoGate, locateGate, SWITCHED_STAGES, DOOR_BUDGET_S, REQUEST_POLLS, CI_FIND_S, CI_POLL_S, CI_READ_FAILURES, runNameCarries, classASummary, CLASS_A_SLOWEST } from "./go-door.mjs";
+import { createHash } from "node:crypto";
+import { runGoDoor, wantsGoGate, locateManagedGate, SWITCHED_STAGES, DOOR_BUDGET_S, REQUEST_POLLS, CI_FIND_S, CI_POLL_S, CI_READ_FAILURES, runNameCarries, classASummary, CLASS_A_SLOWEST } from "./go-door.mjs";
+import { GATE_COMMIT } from "./gate-pin.mjs";
 
 const REPO = path.resolve("/repo");
 
@@ -12,7 +14,16 @@ const fakeGate = (status, reply) => {
   const spawn = (cmd, args) => { calls.push([cmd, ...args]); return { status, stdout: reply === undefined ? "" : JSON.stringify(reply), stderr: "" }; };
   return { spawn, calls };
 };
-const io = (spawn, env = { RK_GATE: "/opt/gate/gate", PATH: "" }) => ({ cwd: REPO, env, spawn, exists: () => true, out: quiet, err: quiet });
+// The managed gate these tests run: the door's locating is replaced (managedGate), and `gate version` answers the pinned
+// commit without being counted among the calls the tests read. locateManagedGate itself is tested below.
+const MANAGED = "/opt/gate/gate";
+const GATE_BYTES = Buffer.from("the managed gate program");
+const GATE_SHA256 = createHash("sha256").update(GATE_BYTES).digest("hex");
+const IDENTITY_LINE = /^rightkit-gate: the RustRight gate: commit /;
+const managedGate = ({ exists }) => (exists(MANAGED) ? { gate: MANAGED } : { problem: "the RustRight gate is not installed on this host (test stand-in)" });
+const versionOf = (commit) => ({ status: 0, stdout: `simple-gate 0.5.0 ${commit}\n`, stderr: "" });
+const pinned = (spawn) => (cmd, args, opts) => (args[0] === "version" ? versionOf(GATE_COMMIT) : spawn(cmd, args, opts));
+const io = (spawn, env = { PATH: "" }) => ({ cwd: REPO, env, spawn: pinned(spawn), exists: () => true, readFile: () => GATE_BYTES, managedGate, out: quiet, err: quiet });
 
 test("G17: check, compile and ci are the door's stages and all go to the Go gate; package is not a door stage", () => {
   assert.deepEqual([...SWITCHED_STAGES], ["check", "compile", "ci"]);
@@ -130,8 +141,120 @@ test("door: no gate on the host is 2 with nothing run, and refused flags are ref
   assert.equal(runGoDoor(["--to", "check"], { ...io(g.spawn, { PATH: "" }), exists: () => false }), 2);
   for (const flag of ["--no-broker", "--all-units-exception", "--worktree"]) assert.equal(runGoDoor(["--to", "check", flag, "x"], io(g.spawn)), 2, flag);
   assert.equal(g.calls.length, 0);
-  const b = path.resolve("/b");
-  assert.equal(locateGate({ env: { PATH: [path.resolve("/a"), b].join(path.delimiter) }, platform: process.platform, exists: (p) => p === path.join(b, process.platform === "win32" ? "gate.exe" : "gate") }), path.join(b, process.platform === "win32" ? "gate.exe" : "gate"));
+});
+
+const WIN_LOCAL = "C:\\Users\\x\\AppData\\Local";
+const WIN_GATE = `${WIN_LOCAL}\\RustRight\\bin\\gate.exe`;
+const MAC_GATE = "/Users/x/Library/RustRight/bin/gate";
+// The door as a host with real locating sees it: no managedGate injection, the spawn stub counting every call it gets.
+function realDoor(env, { platform = "darwin", exists = () => true, version = versionOf(GATE_COMMIT), reply = { status: "pass" } } = {}) {
+  const calls = [];
+  const lines = [];
+  const spawn = (cmd, args) => { calls.push([cmd, ...args]); return args[0] === "version" ? version : { status: 0, stdout: JSON.stringify(reply), stderr: "" }; };
+  const code = runGoDoor(["--to", "check"], { cwd: REPO, env, platform, homedir: () => "/Users/x", exists, readFile: () => GATE_BYTES, spawn, out: (l) => lines.push(l), err: (l) => lines.push(l) });
+  return { code, calls, text: lines.join("\n"), versions: calls.filter((c) => c[1] === "version"), runs: calls.filter((c) => c[1] === "run" || c[1] === "ci") };
+}
+
+test("RK-01: the managed gate is the RustRight folder's own: Windows %LOCALAPPDATA%, macOS ~/Library; PATH is never searched", () => {
+  assert.deepEqual(locateManagedGate({ env: { LOCALAPPDATA: WIN_LOCAL }, platform: "win32", exists: (p) => p === WIN_GATE }), { gate: WIN_GATE });
+  assert.deepEqual(locateManagedGate({ env: {}, platform: "darwin", exists: (p) => p === MAC_GATE, homedir: () => "/Users/x" }), { gate: MAC_GATE });
+  // A gate on PATH only is not installed.
+  for (const [platform, name] of [["win32", "gate.exe"], ["darwin", "gate"]]) {
+    const onPath = [path.join("/a", name), path.join("/b", name)];
+    const found = locateManagedGate({ env: { PATH: ["/a", "/b"].join(path.delimiter), Path: ["/a", "/b"].join(path.delimiter), LOCALAPPDATA: WIN_LOCAL }, platform, exists: (p) => onPath.includes(p), homedir: () => "/Users/x" });
+    assert.equal(found.gate, undefined, platform);
+    assert.match(found.problem, /^the RustRight gate is not installed on this host \(looked for /, platform);
+    assert.match(found.problem, /PATH is not searched/);
+  }
+  // The folder is named in the refusal, so a host that keeps the gate elsewhere sees where the door looked.
+  assert.ok(locateManagedGate({ env: { LOCALAPPDATA: WIN_LOCAL }, platform: "win32", exists: () => false }).problem.includes(WIN_GATE));
+  // Any other host has no managed folder and looks at nothing.
+  const linux = locateManagedGate({ env: { PATH: "/usr/bin" }, platform: "linux", exists: () => { throw new Error("looked"); } });
+  assert.match(linux.problem, /^the RustRight gate is not installed on this host \(linux has no managed gate folder/);
+});
+
+test("RK-01: RK_GATE is refused on a local host, and is honoured on hosted CI only for the gate built under RUNNER_TEMP/gate-bin", () => {
+  assert.match(locateManagedGate({ env: { RK_GATE: MAC_GATE }, platform: "darwin", exists: () => true, homedir: () => "/Users/x" }).problem, /^RK_GATE is not honoured on a managed host/);
+  const hosted = (over) => ({ GITHUB_ACTIONS: "true", GATE_HOME: path.resolve("/runner/home"), RUNNER_TEMP: path.resolve("/runner/tmp"), RK_GATE: path.join(path.resolve("/runner/tmp"), "gate-bin", "gate"), ...over });
+  assert.deepEqual(locateManagedGate({ env: hosted(), platform: process.platform, exists: () => true }), { gate: hosted().RK_GATE });
+  // Hosted without GATE_HOME, or GITHUB_ACTIONS not the word true, is not hosted CI.
+  for (const over of [{ GATE_HOME: undefined }, { GATE_HOME: "" }, { GITHUB_ACTIONS: "1" }, { GITHUB_ACTIONS: undefined }]) {
+    assert.match(locateManagedGate({ env: hosted(over), platform: process.platform, exists: () => true }).problem, /^RK_GATE is not honoured on a managed host/, JSON.stringify(over));
+  }
+  // Outside RUNNER_TEMP/gate-bin: another folder, a folder that only starts like it, a deeper one, or no RUNNER_TEMP.
+  const tmp = path.resolve("/runner/tmp");
+  for (const over of [{ RK_GATE: path.join(tmp, "other", "gate") }, { RK_GATE: path.join(tmp, "gate-bin2", "gate") }, { RK_GATE: path.join(tmp, "gate-bin", "sub", "gate") }, { RK_GATE: path.resolve("/opt/gate/gate") }, { RUNNER_TEMP: undefined }]) {
+    assert.match(locateManagedGate({ env: hosted(over), platform: process.platform, exists: () => true }).problem, /is not under RUNNER_TEMP\/gate-bin/, JSON.stringify(over));
+  }
+  // A named gate that is not there is not installed, and is not replaced by the folder's.
+  const gone = locateManagedGate({ env: hosted(), platform: process.platform, exists: (p) => p !== hosted().RK_GATE });
+  assert.equal(gone.gate, undefined);
+  assert.match(gone.problem, /does not exist; the RustRight gate is not installed on this host/);
+});
+
+test("RK-01: through the door a local RK_GATE, a gate on PATH only and a linux host are 2 with the gate never started", () => {
+  const local = realDoor({ RK_GATE: MAC_GATE, PATH: "/Users/x/bin" });
+  assert.equal(local.code, 2);
+  assert.match(local.text, /^rightkit-gate: RK_GATE is not honoured on a managed host/);
+  assert.equal(local.calls.length, 0, "nothing was spawned, not even for its version");
+  const onPath = realDoor({ PATH: "/usr/local/bin" }, { exists: (p) => p === "/usr/local/bin/gate" });
+  assert.equal(onPath.code, 2);
+  assert.match(onPath.text, /the RustRight gate is not installed on this host/);
+  assert.equal(onPath.calls.length, 0);
+  const linux = realDoor({ PATH: "/usr/bin" }, { platform: "linux" });
+  assert.equal(linux.code, 2);
+  assert.match(linux.text, /linux has no managed gate folder/);
+  assert.equal(linux.calls.length, 0);
+  // The managed gate is found, asked its version once, and run.
+  const good = realDoor({ PATH: "" }, { exists: (p) => p === MAC_GATE });
+  assert.equal(good.code, 0, good.text);
+  assert.deepEqual(good.versions, [[MAC_GATE, "version"]]);
+  assert.equal(good.runs.length, 1);
+  assert.equal(good.runs[0][0], MAC_GATE);
+  // Hosted CI: the gate the pipeline built, named by RK_GATE, is run as `gate ci`.
+  const tmp = path.resolve("/runner/tmp");
+  const built = path.join(tmp, "gate-bin", "gate");
+  const hosted = realDoor({ RK_GATE: built, GITHUB_ACTIONS: "true", GATE_HOME: path.resolve("/runner/home"), RUNNER_TEMP: tmp }, { platform: process.platform, reply: { status: "pass", final: "pass" } });
+  assert.equal(hosted.code, 0, hosted.text);
+  assert.equal(hosted.runs[0][0], built);
+  assert.equal(hosted.runs[0][1], "ci");
+});
+
+test("RK-01: a gate that is not the pinned commit, or does not say, is 2 with gate version the only call", () => {
+  const rows = [
+    [versionOf("a".repeat(40)), /^rightkit-gate: the installed gate is a{40}, the door needs fbd696b0269d4a2ec849937981da767ee2ea1697; nothing ran$/],
+    [{ status: 0, stdout: `simple-gate 0.5.0 ${GATE_COMMIT} with changes not committed\n`, stderr: "" }, /the installed gate is ".*with changes not committed", the door needs /],
+    [{ status: 0, stdout: "simple-gate 0.5.0 unknown (built without its commit: go build in the repository, or -ldflags -X main.commit=<sha>)\n", stderr: "" }, /the installed gate is ".*unknown \(built without its commit/],
+    [{ status: 0, stdout: `simple-gate 0.5.0 ${GATE_COMMIT.slice(0, 39)}\n`, stderr: "" }, /the installed gate is ".*", the door needs/],
+    [{ status: 0, stdout: `simple-gate 0.5.0 ${GATE_COMMIT.toUpperCase()}\n`, stderr: "" }, /the installed gate is ".*", the door needs/],
+    [{ status: 0, stdout: `simple-gate 0.5 ${GATE_COMMIT}\n`, stderr: "" }, /the installed gate is ".*", the door needs/],
+    [{ status: 0, stdout: "", stderr: "" }, /the installed gate is "", the door needs/],
+    [{ status: 1, stdout: `simple-gate 0.5.0 ${GATE_COMMIT}\n`, stderr: "" }, /version could not be read \(gate version exited 1, /],
+    [{ status: 3, stdout: "", stderr: "" }, /version could not be read \(gate version exited 3, /],
+    [{ status: null, stdout: "", stderr: "", error: Object.assign(new Error("spawn"), { code: "ENOENT" }) }, /could not be asked its version \(ENOENT\); nothing ran/],
+  ];
+  for (const [version, message] of rows) {
+    const door = realDoor({ PATH: "" }, { exists: (p) => p === MAC_GATE, version });
+    assert.equal(door.code, 2, JSON.stringify(version));
+    assert.match(door.text, message);
+    assert.match(door.text, /nothing ran/);
+    assert.deepEqual(door.calls, [[MAC_GATE, "version"]], "only the version was asked, so no `gate run` or `gate ci` call");
+    assert.equal(door.runs.length, 0);
+  }
+});
+
+test("RK-01: the pinned gate is run, and one line says its commit and the sha256 of its program", () => {
+  const door = realDoor({ PATH: "" }, { exists: (p) => p === MAC_GATE });
+  assert.equal(door.code, 0, door.text);
+  assert.ok(door.text.split("\n").includes(`rightkit-gate: the RustRight gate: commit ${GATE_COMMIT}, ${MAC_GATE} sha256 ${GATE_SHA256}`), door.text);
+  assert.equal(door.text.split("\n").filter((l) => IDENTITY_LINE.test(l)).length, 1);
+  // The file that cannot be read cannot be named, so nothing runs.
+  const lines = [];
+  const calls = [];
+  const code = runGoDoor(["--to", "check"], { cwd: REPO, env: {}, platform: "darwin", homedir: () => "/Users/x", exists: () => true, readFile: () => { throw Object.assign(new Error("denied"), { code: "EACCES" }); }, spawn: (cmd, args) => { calls.push(args[0]); return args[0] === "version" ? versionOf(GATE_COMMIT) : { status: 0, stdout: "{}", stderr: "" }; }, out: (l) => lines.push(l), err: (l) => lines.push(l) });
+  assert.equal(code, 2);
+  assert.deepEqual(calls, ["version"]);
+  assert.match(lines.join("\n"), /cannot be read to be hashed \(EACCES\); nothing ran/);
 });
 
 test("RK-01: the door takes only the flags it acts on; every other token is 2 with the gate never asked", () => {
@@ -496,7 +619,7 @@ test("#2245: hosted CI gives its one answer in final; the door reads the run, an
   const answer = { status: "queued", final: "pass", to: "ci", repo: REPO, commit: SHA_A, jobs: [{ job: "j1" }], results: [{ job: "j1", status: "pass" }], dispatch: startRecord() };
   const green = ciDoor({ gate: [0, answer], env: hostedEnv });
   assert.equal(green.code, 0, green.text);
-  assert.deepEqual(green.calls[0], ["/g", "ci", REPO, "--to", "ci", "--commit", SHA_A, "--json"]);
+  assert.deepEqual(green.calls[0], [MANAGED, "ci", REPO, "--to", "ci", "--commit", SHA_A, "--json"]);
   assert.equal(green.reads.length, 1);
   const failed = ciDoor({ gate: [1, { ...answer, final: "fail", dispatch: undefined }], env: hostedEnv });
   assert.equal(failed.code, 1);
@@ -574,7 +697,7 @@ test("door: the summary is printed before the answer, on a pass and on a failure
   const told = (status, reply, env) => {
     const lines = [];
     const g = fakeGate(status, reply);
-    const code = runGoDoor(["--to", "check"], { ...io(g.spawn, env), out: (l) => lines.push(`out ${l}`), err: (l) => lines.push(`err ${l}`) });
+    const code = runGoDoor(["--to", "check"], { ...io(g.spawn, env), out: (l) => { if (!IDENTITY_LINE.test(l)) lines.push(`out ${l}`); }, err: (l) => lines.push(`err ${l}`) });
     return { code, lines };
   };
   const summary = ["out rightkit-gate: Class A: 3 checks: 2 ran, 1 from the gate's cache, 61.2 s", "out rightkit-gate: Class A: slowest 2 of the 2 that ran (61.0 s of check time in all): b 60.0 s, c 1.0 s"];

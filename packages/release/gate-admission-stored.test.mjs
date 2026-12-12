@@ -2,6 +2,8 @@
 // reply and on nothing the caller hands over. The stand-in gate here is this Node binary, made to load a script that
 // records its arguments and prints a reply in the shape `gate stored` prints (rustright qualification-gate cli.go
 // cmdStored, pipeline.go stored(); two real replies are kept in fixtures/gate-stored). No build, no cargo.
+// The admission locates the managed gate (bogusyogi/orthic#36 RK-01 PR 2): the stand-in is handed in as that gate (`managedGate`),
+// because RK_GATE and PATH no longer locate one; one test below runs the real locator and shows it starts nothing.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -9,7 +11,11 @@ import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { admitStoredGateRelease, gateReleaseGuard, main, GATE_PACKAGE } from "./gate-release-admission.mjs";
+import { admitStoredGateRelease as admitWithLocator, gateReleaseGuard, main, GATE_PACKAGE } from "./gate-release-admission.mjs";
+
+// The stand-in is the managed gate for the tests that ask it questions; `admitWithLocator` is the real locating.
+const STAND_IN_GATE = () => ({ gate: process.execPath });
+const admitStoredGateRelease = (args) => admitWithLocator({ managedGate: STAND_IN_GATE, ...args });
 
 const COMMIT = "c".repeat(40); const TREE = "d".repeat(40); const VERSION = "0.6.100";
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -47,7 +53,7 @@ function withScene(body, { pkg = { name: GATE_PACKAGE, version: VERSION }, raw =
     const storedFile = path.join(folder, "release.tgz"); fs.copyFileSync(archiveFile, storedFile);
     const preload = path.join(dir, "stand-in-gate.cjs"); fs.writeFileSync(preload, STAND_IN);
     const log = path.join(dir, "starts.log"); const plan = path.join(dir, "plan.json");
-    const env = { RK_GATE: process.execPath, NODE_OPTIONS: `--require ${JSON.stringify(preload)}`, RK_TEST_GATE_LOG: log, RK_TEST_GATE_PLAN: plan, PATH: process.env.PATH ?? "", SystemRoot: process.env.SystemRoot };
+    const env = { NODE_OPTIONS: `--require ${JSON.stringify(preload)}`, RK_TEST_GATE_LOG: log, RK_TEST_GATE_PLAN: plan, PATH: process.env.PATH ?? "", SystemRoot: process.env.SystemRoot };
     const entry = (over = {}) => ({ step: "pack", class: "B", folder, sha256: { "release.tgz": sha(bytes) }, ...over });
     const reply = (over = {}) => ({ class_a: "pass", commit: COMMIT, to: "package", workspaces: { root: { not_stored: [], stored: [entry()] } }, ...over });
     const say = (text, code = 0) => fs.writeFileSync(plan, JSON.stringify({ stdout: typeof text === "string" ? text : `${JSON.stringify(text, null, 1)}\n`, code }));
@@ -96,7 +102,7 @@ test("the command writes a record only when it admits, and the uploader accepts 
   withScene(({ dir, repo, archiveFile, bytes, env, storedFile }) => {
     const record = path.join(dir, "admission.json"); const lines = [];
     const argv = ["--archive", archiveFile, "--commit", COMMIT, "--repo", repo, "--version", VERSION, "--record", record];
-    assert.equal(main(argv, { out: (l) => lines.push(l), env }), 0, lines.join("\n"));
+    assert.equal(main(argv, { out: (l) => lines.push(l), env, admit: admitStoredGateRelease }), 0, lines.join("\n"));
     const rec = JSON.parse(fs.readFileSync(record, "utf8"));
     assert.equal(rec.schema, "rightkit.gate-release-admission/1"); assert.equal(rec.ok, true); assert.equal(rec.unit, GATE_PACKAGE); assert.equal(rec.version, VERSION);
     assert.equal(rec.archiveSha256, sha(bytes)); assert.equal(rec.commit, COMMIT); assert.equal(rec.step, "pack"); assert.equal(rec.rel, "release.tgz"); assert.equal(rec.storedFile, storedFile);
@@ -111,7 +117,7 @@ test("a refusal leaves no record, and removes one an earlier admission left at t
   fs.writeFileSync(record, JSON.stringify({ schema: "rightkit.gate-release-admission/1", ok: true }));
   say(reply({ class_a: "fail" }), 1);
   const lines = [];
-  assert.equal(main(["--archive", archiveFile, "--commit", COMMIT, "--repo", repo, "--record", record], { out: (l) => lines.push(l), env }), 1);
+  assert.equal(main(["--archive", archiveFile, "--commit", COMMIT, "--repo", repo, "--record", record], { out: (l) => lines.push(l), env, admit: admitStoredGateRelease }), 1);
   assert.match(lines.join("\n"), /gate-release-admission REFUSED/);
   assert.equal(fs.existsSync(record), false, "a refused admission left a record");
 }));
@@ -208,20 +214,30 @@ test("no successful verdict, no admission: Class A not pass, an output not kept,
     arrange();
     refused(admit(over), re);
     const record = path.join(dir, "admission.json"); const lines = [];
-    assert.equal(main(["--archive", archiveFile, "--commit", over.commit ?? COMMIT, "--repo", repo, "--record", record], { out: (l) => lines.push(l), env }), 1, `${label}: the command admitted`);
+    assert.equal(main(["--archive", archiveFile, "--commit", over.commit ?? COMMIT, "--repo", repo, "--record", record], { out: (l) => lines.push(l), env, admit: admitStoredGateRelease }), 1, `${label}: the command admitted`);
     assert.equal(fs.existsSync(record), false, `${label}: a refused admission wrote a record`);
   }
 }));
 
 test("no gate, or a gate that cannot answer, admits nothing and starts no other gate", () => withScene(({ dir, archiveFile, repo, env, starts, admit }) => {
-  refused(admit({ env: { ...env, RK_GATE: path.join(dir, "no-such-gate") } }), /the RustRight gate is not installed on this host/);
-  refused(admit({ env: { PATH: path.join(dir, "empty") } }), /the RustRight gate is not installed on this host/);
-  assert.equal(starts().length, 0);
-  const broke = (error, status = null) => admit({ env: { RK_GATE: "gate" }, exists: () => true, spawn: () => ({ error, status, stdout: "", stderr: "" }) });
+  // The real locator: a host whose RustRight folder is empty has no gate, and a stand-in named by RK_GATE or found on PATH is not one.
+  const bare = { LOCALAPPDATA: path.join(dir, "AppData", "Local"), HOME: dir, USERPROFILE: dir, PATH: path.join(dir, "empty") };
+  refused(admitWithLocator({ archiveFile, commit: COMMIT, repo, env: bare, version: VERSION, treeOf: () => TREE, homedir: () => dir }), /the RustRight gate is not installed on this host/);
+  refused(admitWithLocator({ archiveFile, commit: COMMIT, repo, env: { ...env, ...bare, RK_GATE: process.execPath }, version: VERSION, treeOf: () => TREE, homedir: () => dir }), /RK_GATE is not honoured on a managed host/);
+  refused(admitWithLocator({ archiveFile, commit: COMMIT, repo, env: { ...env, ...bare, PATH: path.dirname(process.execPath) }, version: VERSION, treeOf: () => TREE, homedir: () => dir, exists: (p) => path.basename(p).startsWith("node") }), /the RustRight gate is not installed on this host/);
+  assert.equal(starts().length, 0, "a gate that is not the managed one was started");
+  const broke = (error, status = null) => admit({ exists: () => true, spawn: () => ({ error, status, stdout: "", stderr: "" }) });
   refused(broke(Object.assign(new Error("spawn gate ENOENT"), { code: "ENOENT" })), /could not be run \(ENOENT\)/);
   refused(broke(Object.assign(new Error("spawnSync gate ETIMEDOUT"), { code: "ETIMEDOUT" })), /could not be run \(ETIMEDOUT\)/);
-  refused(admit({ env: { RK_GATE: "gate" }, exists: () => true, spawn: () => ({ status: null, signal: "SIGTERM", stdout: "", stderr: "" }) }), /no JSON document on stdout \(exit null\)/);
+  refused(admit({ exists: () => true, spawn: () => ({ status: null, signal: "SIGTERM", stdout: "", stderr: "" }) }), /no JSON document on stdout \(exit null\)/);
   assert.ok(archiveFile && repo);
+}));
+
+test("the managed gate is the one started: the same stand-in, handed in as the managed gate, is started once when the admission is open", () => withScene(({ repo, archiveFile, env, starts }) => {
+  // The negative control of the test above: without it the 'never started' assertions would pass for a stand-in nothing can start.
+  const r = admitStoredGateRelease({ archiveFile, commit: COMMIT, repo, env, version: VERSION, treeOf: () => TREE });
+  assert.equal(r.ok, true, r.problems.join(" | "));
+  assert.equal(starts().length, 1);
 }));
 
 test("admission consumes without rebuilding: every start is `gate stored`, once, and nothing is written but the record", () => withScene(({ dir, repo, archiveFile, env, starts, say, reply, folder }) => {
@@ -253,21 +269,21 @@ test("the publish guard admits only the gate package, on the gate's reply, and r
   assert.throws(() => gateReleaseGuard({ name: GATE_PACKAGE, archiveFile: "/p/r.tgz", commit: COMMIT, repo: "/r", version: "1.2.3", env: {}, admit: (a) => { seen.push(a); return { ok: false, problems: ["the gate stored no such archive"] }; } }),
     /^Error: @rightkit\/release is not published without the gate's own stored output for this exact archive \(GATE-CONTRACT NN31\): the gate does not admit it \(1 problem\(s\)\): the gate stored no such archive$/);
   assert.deepEqual(seen, [{ archiveFile: "/p/r.tgz", commit: COMMIT, repo: "/r", workspace: null, version: "1.2.3", env: {} }]);
-  const facts = gateReleaseGuard({ name: GATE_PACKAGE, archiveFile, commit: COMMIT, repo, version: VERSION, env });
+  const facts = gateReleaseGuard({ name: GATE_PACKAGE, archiveFile, commit: COMMIT, repo, version: VERSION, env, admit: admitStoredGateRelease });
   assert.equal(facts.required, true); assert.equal(facts.facts.archiveSha256, sha(fs.readFileSync(archiveFile)));
   say(reply({ class_a: "none" }), 1);
-  assert.throws(() => gateReleaseGuard({ name: GATE_PACKAGE, archiveFile, commit: COMMIT, repo, version: VERSION, env }), /is not published without the gate's own stored output .*NN31.*"none", not "pass"/);
+  assert.throws(() => gateReleaseGuard({ name: GATE_PACKAGE, archiveFile, commit: COMMIT, repo, version: VERSION, env, admit: admitStoredGateRelease }), /is not published without the gate's own stored output .*NN31.*"none", not "pass"/);
 }));
 
 test("the command takes no receipt, no go-gate result and no pipeline, and starts no gate for a usage error", () => withScene(({ repo, archiveFile, env, starts }) => {
   for (const gone of ["--receipt", "--go-gate", "--pipeline", "--repo-root"]) {
     const lines = [];
-    assert.equal(main([gone, "x", "--archive", archiveFile, "--commit", COMMIT, "--repo", repo], { out: (l) => lines.push(l), env }), 64);
+    assert.equal(main([gone, "x", "--archive", archiveFile, "--commit", COMMIT, "--repo", repo], { out: (l) => lines.push(l), env, admit: admitStoredGateRelease }), 64);
     assert.match(lines.join("\n"), new RegExp(`unknown option ${gone}`));
   }
   const lines = [];
-  assert.equal(main([], { out: (l) => lines.push(l), env }), 1);
+  assert.equal(main([], { out: (l) => lines.push(l), env, admit: admitStoredGateRelease }), 1);
   assert.match(lines.join("\n"), /--archive <package archive in question> is required/); assert.match(lines.join("\n"), /--commit <40-hex release commit> is required/);
-  assert.equal(main(["--archive", archiveFile, "--commit", "HEAD"], { out: () => {}, env }), 1);
+  assert.equal(main(["--archive", archiveFile, "--commit", "HEAD"], { out: () => {}, env, admit: admitStoredGateRelease }), 1);
   assert.equal(starts().length, 0, "a usage error started the gate");
 }));
