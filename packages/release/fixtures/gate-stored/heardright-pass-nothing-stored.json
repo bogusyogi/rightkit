@@ -1,0 +1,15 @@
+{
+ "class_a": "pass",
+ "commit": "557d24cd36bf14fc567be45540886e8e425ebd4a",
+ "to": "package",
+ "workspaces": {
+  "tauri-app-next": {
+   "not_stored": [],
+   "stored": []
+  },
+  "tauri-app-next-qa-e2e": {
+   "not_stored": [],
+   "stored": []
+  }
+ }
+}

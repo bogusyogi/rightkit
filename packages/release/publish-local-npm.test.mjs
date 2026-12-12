@@ -76,13 +76,14 @@ test("--archive must be the commit's package at its version", () => {
   assert.ok(!host.calls.some((c) => c.args.includes("publish")));
 });
 
-test("the gate package is refused before any credential is used when no acceptance receipt admits the archive", () => {
+test("the gate package is refused before any credential is used when the gate's stored output does not admit the archive", () => {
   const gate = { name: "@rightkit/release", version: "9.9.9" };
   const host = fakeHost({ packedManifest: gate });
   const run = (command, args, options) => (command === "git" && args[0] === "show" ? { status: 0, stdout: JSON.stringify(gate) } : host.run(command, args, options));
-  const saved = process.env.RK_GATE_CONTRACT_RECEIPT; delete process.env.RK_GATE_CONTRACT_RECEIPT;
+  // No gate to ask: the guard refuses by name (NN31) and starts nothing else.
+  const saved = process.env.RK_GATE; process.env.RK_GATE = path.join(os.tmpdir(), "rk-no-such-gate");
   try {
-    assert.throws(() => publishLocalNpm(["npm", "--package", "@rightkit/release", "--commit", SHA, "--archive", archive()], { run, log: () => {}, platform: "win32", npmrc: () => "x", exists: () => true }), /NN31/);
-  } finally { if (saved !== undefined) process.env.RK_GATE_CONTRACT_RECEIPT = saved; }
+    assert.throws(() => publishLocalNpm(["npm", "--package", "@rightkit/release", "--commit", SHA, "--archive", archive()], { run, log: () => {}, platform: "win32", npmrc: () => "x", exists: () => true }), /is not published without the gate's own stored output .*NN31.*the RustRight gate is not installed/);
+  } finally { if (saved === undefined) delete process.env.RK_GATE; else process.env.RK_GATE = saved; }
   assert.ok(!host.calls.some((c) => c.args.includes("publish")));
 });

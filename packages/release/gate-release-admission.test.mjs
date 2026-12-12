@@ -6,7 +6,7 @@ import path from "node:path";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { admitGateRelease, admitFromFiles, gateReleaseGuard, GATE_PACKAGE, GATE_RECEIPT_ENV } from "./gate-release-admission.mjs";
+import { admitGateRelease, admitFromFiles, gateReleaseGuard, main, GATE_PACKAGE } from "./gate-release-admission.mjs";
 import { NN_ALL_IDS, CONTRACT_RECEIPT_SCHEMA, CONTRACT_SIGNED_LAUNCHES, archiveIdentity, archiveOfSeal } from "./legacy-contract-receipt.mjs";
 import { contractJobNonce } from "./gate-seam.mjs";
 import { claimSignedBytes, signedBytes, verifyPublicationClaim, PUBLICATION_CLAIM_SCHEMA } from "./receipt-signature.mjs";
@@ -142,37 +142,30 @@ test("the archive is tied to the tested gate by the seal itself, not by what the
     has(admit(fixture(jobs, { gate: { kind: "candidate", version: "0.6.58", sealedSha256: seal2, archiveSha256: archive.sha256, archiveIntegrity: archive.integrity } }), { manifestBytes: m, sourceBytes: b }), /source record is for version 0\.6\.57, the receipt says 0\.6\.58/); }
 });
 
-test("the real command and the publication entries: refused by name without an admitting receipt; a record is written only when admitted", async () => {
+test("the real command and the publication entries: refused by name without an admitting gate reply; no receipt is read", async () => {
   const script = fileURLToPath(new URL("./gate-release-admission.mjs", import.meta.url));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-adm-"));
   try {
-    const run = (...args) => { const r = spawnSync(process.execPath, [script, ...args], { encoding: "utf8", timeout: 60000, windowsHide: true }); return { code: r.status, text: `${r.stdout}${r.stderr}` }; };
-    const none = run(); assert.equal(none.code, 1); assert.match(none.text, /--receipt <contract-test receipt> is required/); assert.match(none.text, /--archive .* is required/); assert.match(none.text, /--commit <40-hex release commit> is required/);
+    const env = { ...process.env, RK_GATE: path.join(dir, "no-such-gate") }; // no gate to ask: nothing here may start the installed one
+    const run = (...args) => { const r = spawnSync(process.execPath, [script, ...args], { encoding: "utf8", timeout: 60000, windowsHide: true, env }); return { code: r.status, text: `${r.stdout}${r.stderr}` }; };
+    const none = run(); assert.equal(none.code, 1); assert.match(none.text, /--archive .* is required/); assert.match(none.text, /--commit <40-hex release commit> is required/);
+    assert.doesNotMatch(none.text, /--receipt/);
     assert.equal(run("--nope").code, 64);
-    const f = fixture(goodJobs());
-    const receiptFile = path.join(dir, "contract-test-receipt.dell.json"); fs.writeFileSync(receiptFile, JSON.stringify(f.receipt));
-    fs.mkdirSync(path.join(dir, "job-claims")); for (const [id, bytes] of f.bundle) fs.writeFileSync(path.join(dir, "job-claims", `${id}.json`), bytes);
-    fs.mkdirSync(path.join(dir, "gate-seal")); fs.writeFileSync(path.join(dir, "gate-seal", "manifest.txt"), manifestBytes); fs.writeFileSync(path.join(dir, "gate-seal", "trusted-gate-source.json"), sourceBytes);
+    for (const gone of ["--receipt", "--pipeline", "--repo-root", "--go-gate"]) { const r = run(gone, "x"); assert.equal(r.code, 64); assert.match(r.text, new RegExp(`unknown option ${gone}`)); }
     const archiveFile = path.join(dir, "pkg.tgz"); fs.writeFileSync(archiveFile, "other bytes");
-    const pipelineFile = path.join(dir, "rk-pipeline.json"); fs.writeFileSync(pipelineFile, JSON.stringify(pipeline));
     const recFile = path.join(dir, "admission.json");
-    const refused = run("--receipt", receiptFile, "--archive", archiveFile, "--commit", COMMIT, "--pipeline", pipelineFile, "--record", recFile);
-    assert.equal(refused.code, 1); assert.match(refused.text, /gate-release-admission REFUSED/); assert.match(refused.text, /the archive in question is/);
-    assert.doesNotMatch(refused.text, /its claim is not in the bundle|nothing ties the archive/, "the folders beside the receipt were read");
+    const refused = run("--archive", archiveFile, "--commit", COMMIT, "--repo", dir, "--record", recFile);
+    assert.equal(refused.code, 1); assert.match(refused.text, /gate-release-admission REFUSED/); assert.match(refused.text, /the RustRight gate is not installed on this host/);
     assert.equal(fs.existsSync(recFile), false, "a refused admission writes no record");
-    fs.writeFileSync(receiptFile, JSON.stringify({ ...f.receipt, jobClaims: "../elsewhere" }));
-    assert.match(run("--receipt", receiptFile, "--archive", archiveFile, "--commit", COMMIT, "--pipeline", pipelineFile).text, /names its job claims folder as "\.\.\/elsewhere"/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 
-  assert.equal(GATE_PACKAGE, "@rightkit/release"); assert.equal(GATE_RECEIPT_ENV, "RK_GATE_CONTRACT_RECEIPT");
+  assert.equal(GATE_PACKAGE, "@rightkit/release");
   let asked = 0; const never = () => { asked += 1; return { ok: false, problems: ["x"] }; };
   assert.deepEqual(gateReleaseGuard({ name: "@rightkit/theme", archiveFile: "/p/t.tgz", commit: COMMIT, env: {}, admit: never }), { required: false }); assert.equal(asked, 0);
-  for (const env of [{}, { RK_GATE_CONTRACT_RECEIPT: "" }, null]) assert.throws(() => gateReleaseGuard({ name: GATE_PACKAGE, archiveFile: "/p/r.tgz", commit: COMMIT, env, admit: never }), /is not published without a passing contract-test receipt for this exact archive \(GATE-CONTRACT NN31\): RK_GATE_CONTRACT_RECEIPT names no receipt/);
-  assert.equal(asked, 0);
   const seen = [];
-  assert.throws(() => gateReleaseGuard({ name: GATE_PACKAGE, archiveFile: "/p/r.tgz", commit: COMMIT, env: { RK_GATE_CONTRACT_RECEIPT: "/h/receipt.json" }, admit: (a) => { seen.push(a); return { ok: false, problems: ["launch S12:crate shows no verified broker job"] }; } }), /does not admit this archive \(1 problem\(s\)\): launch S12:crate shows no verified broker job/);
-  assert.deepEqual(seen[0], { receiptFile: "/h/receipt.json", archiveFile: "/p/r.tgz", commit: COMMIT, pipelineFile: null });
-  assert.deepEqual(gateReleaseGuard({ name: GATE_PACKAGE, archiveFile: "/p/r.tgz", commit: COMMIT, env: { RK_GATE_CONTRACT_RECEIPT: "/h/receipt.json" }, admit: () => ({ ok: true, problems: [], facts: { host: "dell" } }) }), { required: true, facts: { host: "dell" } });
+  assert.throws(() => gateReleaseGuard({ name: GATE_PACKAGE, archiveFile: "/p/r.tgz", commit: COMMIT, repo: "/r", env: {}, admit: (a) => { seen.push(a); return { ok: false, problems: ["the archive is not in the gate's stored output"] }; } }), /is not published without the gate's own stored output for this exact archive \(GATE-CONTRACT NN31\): the gate does not admit it \(1 problem\(s\)\): the archive is not in the gate's stored output/);
+  assert.deepEqual(seen[0], { archiveFile: "/p/r.tgz", commit: COMMIT, repo: "/r", workspace: null, version: null, env: {} });
+  assert.deepEqual(gateReleaseGuard({ name: GATE_PACKAGE, archiveFile: "/p/r.tgz", commit: COMMIT, env: {}, admit: () => ({ ok: true, problems: [], facts: { host: "dell" } }) }), { required: true, facts: { host: "dell" } });
   const missing = admitFromFiles({ receiptFile: path.join(os.tmpdir(), "rk-no-such-receipt.json"), archiveFile: path.join(os.tmpdir(), "rk-no-such.tgz"), commit: COMMIT });
   assert.equal(missing.ok, false); assert.match(missing.problems.join(" | "), /the receipt .* cannot be read \(ENOENT\)/);
   assert.match(admitFromFiles({ receiptFile: "x", archiveFile: "y", commit: "short" }).problems.join(" | "), /no 40-hex release commit was given/);
@@ -184,7 +177,7 @@ test("the real command and the publication entries: refused by name without an a
   assert.doesNotMatch(upload, /from "\.\.\/\.\.\/packages\//); assert.doesNotMatch(upload, /import\("\.\.\/\.\.\/packages\//);
   assert.ok(guardAt < upload.indexOf('if (dryRun) { log(`dry run: would run npm'), "before the dry-run branch"); assert.ok(guardAt < upload.indexOf('const result = spawn("npm", args,'), "before npm is started");
   const local = src("./publish-local-npm.mjs");
-  const localAt = local.indexOf("gateReleaseGuard({ name: o.pkg, archiveFile: tgzFile, commit })");
+  const localAt = local.indexOf("gateReleaseGuard({ name: o.pkg, archiveFile: tgzFile, commit, repo: o.repo, version })");
   const firstPublish = local.indexOf('tool("npm", [...publishArgs');
   assert.ok(localAt > 0 && firstPublish > 0 && localAt < local.indexOf("const token = readToken();") && localAt < firstPublish, "publish-local-npm.mjs calls the guard on the file it publishes (packed or --archive) before the token and before npm, on the Mac and on Windows");
 });
@@ -196,6 +189,14 @@ test("the upload entry reads an admission record: required for the gate package,
   const check = (text, u = unit, env = { [GATE_ADMISSION_RECORD_ENV]: "/t/admission.json" }) => gateAdmissionProblem({ unit: u, commit: COMMIT, env, readFile: () => { if (text === null) throw Object.assign(new Error("absent"), { code: "ENOENT" }); return text; } });
   assert.equal(gateAdmissionProblem({ unit: { name: "@rightkit/theme", version: "1.0.0", sha256: "0".repeat(64) }, commit: COMMIT, env: {}, readFile: () => { throw new Error("must not read"); } }), null);
   assert.equal(check(record()), null);
+  // The record the command itself writes is one the uploader accepts.
+  const written = fs.mkdtempSync(path.join(os.tmpdir(), "rk-adm-record-"));
+  try {
+    const recFile = path.join(written, "admission.json");
+    const facts = { host: "dell", version: unit.version, archiveSha256: unit.sha256, commit: COMMIT, to: "package", workspace: "root", step: "pack", rel: "release.tgz", storedFile: "/gate/artifacts/k/release.tgz", tree: null };
+    assert.equal(main(["--archive", "/p/r.tgz", "--commit", COMMIT, "--record", recFile], { out: () => {}, env: {}, admit: () => ({ ok: true, problems: [], facts }) }), 0);
+    assert.equal(check(fs.readFileSync(recFile, "utf8")), null);
+  } finally { fs.rmSync(written, { recursive: true, force: true }); }
   assert.match(check(record(), unit, {}), /is not uploaded without a passing contract-test admission .* names no admission record/);
   assert.match(check(null), /cannot be read \(ENOENT\)/); assert.match(check("not json"), /cannot be read/);
   assert.match(check(record({ ok: false })), /not a passing rightkit\.gate-release-admission\/1/); assert.match(check(record({ schema: "other/1" })), /not a passing/);
