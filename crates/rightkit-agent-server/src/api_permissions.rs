@@ -155,6 +155,9 @@ mod session_row_permission_mode_tests {
 
     #[tokio::test]
     async fn a_session_row_carries_the_live_mode_in_the_spelling_the_route_accepts() {
+        let _ = rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
+            rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
+        );
         let state = DaemonState::new("test-token");
         let workspace = std::env::temp_dir().to_string_lossy().to_string();
         let live = state.create_session("row-permission-mode", None, &workspace, "mode", None);
@@ -174,6 +177,11 @@ mod session_row_permission_mode_tests {
             let wire = row["permissionMode"]
                 .as_str()
                 .expect("the session row carries permissionMode");
+            assert_eq!(wire, mode.wire_name());
+            assert_eq!(
+                rightkit_agent_policy::parse_permission_mode_strict(wire),
+                Some(mode)
+            );
             assert_eq!(parse_requested_permission_mode(wire), Some(mode));
         }
     }
