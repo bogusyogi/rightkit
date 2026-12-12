@@ -27,6 +27,9 @@ export function heavyWorkRoot({ platform = process.platform, env = process.env, 
   });
 }
 
+// Under a gate step the gate's CARGO_BUILD_JOBS is kept, as any caller's is. A gate step that was given none still gets
+// the 2 and 2 below from `build-release.mjs`, which builds its environment here; `runHeavyCommand` (the cargo guard's
+// route) does not pass through here under a gate step and adds nothing. The gate's job tokens bound the compilers either way.
 export function heavyCommandEnvironment(env = process.env) {
   return {
     ...env,

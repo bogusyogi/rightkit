@@ -2,19 +2,20 @@
 // guard leave RUSTC_WRAPPER, CARGO_TARGET_DIR and CARGO_HOME exactly as the gate gave them and set no SCCACHE_* name, in
 // every cache mode and for the Swift and iOS plans. Outside a gate step the old rule is unchanged.
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { HOST_ROWS } from "./admission-host.mjs";
 import { BUILD_LAUNCH_REFUSED, buildLaunch } from "./build-launch.mjs";
+import { runCacheCommand } from "./cache-command.mjs";
 import { brokerManagedHost } from "./cargo-contract.mjs";
 import { cargoCacheEnvironment, runCargoGuard } from "./cargo-guard.mjs";
 import { resolveCommand } from "./command-resolve.mjs";
 import { GATE_STEP_KEPT_NAMES, GATE_STEP_NAMES, gateStepEnvironment, sccacheRequired, settleBuildEnvironment, underGateStep } from "./gate-step-env.mjs";
 import { resolveSharedCacheRoot } from "./cache-policy.mjs";
-import { GATE_STEP_SLOT_SKIP, acquireRunHeavySlot, heavySlotDecision, runHeavyCommand, withLocalHeavySlot } from "./heavy-command.mjs";
+import { GATE_STEP_SLOT_SKIP, acquireRunHeavySlot, heavyCommandEnvironment, heavySlotDecision, runHeavyCommand, withLocalHeavySlot } from "./heavy-command.mjs";
 import { planIosNativeBuild } from "./ios-build-context.mjs";
 import { directHost, gateNoBroker, runCargoSync } from "./managed-cargo.mjs";
 import { ensureLegacyTargetLink, resolveReleaseCacheMode } from "./release-cache-mode.mjs";
@@ -580,4 +581,49 @@ test("the cargo guard's heavy command runs as given under a gate step: no slot, 
   assert.equal(calls[0].command, "/toolchain/bin/cargo");
   assert.equal(calls[0].env.CARGO_BUILD_JOBS, "12");
   assert.equal(calls[0].env.RUSTC_WRAPPER, host.RUSTC_WRAPPER);
+});
+
+// The reviewer's nit on rightkit#2273 (bogusyogi/orthic#36, 7642183787): two things the follow-ups left as they are.
+// They are stated in the CHANGELOG, and held here so that changing either is a decision and not an accident.
+test("stated, not changed: a gate step's build keeps the gate's job count, and gets 2 and 2 when the gate gave none", () => {
+  const given = heavyCommandEnvironment(gateGiven({ CARGO_BUILD_JOBS: "12", RUST_TEST_THREADS: "5" }));
+  assert.equal(given.CARGO_BUILD_JOBS, "12");
+  assert.equal(given.RUST_TEST_THREADS, "5");
+  const none = heavyCommandEnvironment(gateGiven());
+  assert.equal(none.CARGO_BUILD_JOBS, "2");
+  assert.equal(none.RUST_TEST_THREADS, "2");
+  // The gate's own names pass through untouched.
+  for (const name of ["GATE_COMMIT", "GATE_WORKSPACE", "CARGO_TARGET_DIR", "RUSTC_WRAPPER"]) assert.equal(none[name], gateGiven()[name]);
+  // build-release.mjs builds its environment through it, under a gate step as outside one.
+  assert.match(readFileSync(path.join(here, "build-release.mjs"), "utf8"), /const baseEnv = macosCodesignEnvironment\(\{\n {4}\.\.\.heavyCommandEnvironment\(process\.env\),\n/);
+});
+
+test("stated, not changed: on a host with the old broker the cache commands are skipped, and under a gate step they are not", async () => {
+  const cacheRoot = mkdtempSync(path.join(os.tmpdir(), "rk-gate-step-cache-"));
+  try {
+    const oldBroker = { RUSTRIGHT_BUILD_BROKER_SOCKET: "/tmp/rustright-broker.sock", RIGHT_RELEASE_PLATFORM: "linux", RIGHT_RELEASE_CACHE_ROOT: cacheRoot };
+    // The machine's own answer, for a Mac that has nothing of the old broker on disk but its socket name.
+    const isBrokerHost = (env) => brokerManagedHost(env, "darwin", () => false);
+    const quiet = { stdout: () => {}, stderr: () => {}, isBrokerHost };
+    for (const command of ["status", "prune"]) {
+      const skipped = await runCacheCommand([command, "--json"], { env: { ...outside(), ...oldBroker }, ...quiet });
+      assert.deepEqual({ skipped: skipped.skipped, brokerManaged: skipped.brokerManaged, cacheRoot: skipped.cacheRoot }, { skipped: true, brokerManaged: true, cacheRoot: null }, command);
+      const ran = await runCacheCommand([command, "--json"], { env: { ...gateGiven(), ...oldBroker }, ...quiet });
+      assert.equal(ran.skipped, undefined, `${command}: not skipped under a gate step`);
+      assert.equal(ran.brokerManaged, undefined);
+      assert.equal(ran.command, command);
+    }
+    // Prune is a dry run unless told to apply, so nothing here deleted anything.
+    const prune = await runCacheCommand(["prune", "--json"], { env: { ...gateGiven(), ...oldBroker }, ...quiet });
+    assert.equal(prune.dryRun, true);
+    assert.deepEqual(prune.removedIds, []);
+  } finally {
+    rmSync(cacheRoot, { recursive: true, force: true });
+  }
+});
+
+test("the gate-step signal is described as what it is: a scheduling bypass by hand, not a security boundary", () => {
+  const header = readFileSync(path.join(here, "gate-step-env.mjs"), "utf8").split("\n/** ")[0];
+  assert.ok(!/admits nothing/i.test(header), "the old claim is gone");
+  for (const said of ["not a security boundary", "requires no sccache", "legacy cache mode", "no heavy-work slot", "old broker", "scheduling bypass"]) assert.ok(header.includes(said), said);
 });

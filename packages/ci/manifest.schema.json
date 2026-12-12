@@ -136,7 +136,7 @@
           "on": { "type": "object", "propertyNames": { "enum": ["push", "pull_request", "workflow_dispatch"] } },
           "concurrency": { "type": "object", "additionalProperties": false, "required": ["group"], "properties": { "group": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$" }, "cancelInProgress": { "type": "boolean" } } },
           "checkout": { "type": "object" },
-          "timeoutMinutes": { "type": "integer", "minimum": 1, "maximum": 58 },
+          "timeoutMinutes": { "type": "integer", "minimum": 1, "maximum": 58, "description": "The work jobs' limit in minutes. 58 is the most any entry can have (custom, swift-host). The schema cannot state the rest: guard (2) + plan + work + collect must fit in 60 (OWNER-DECISIONS G16), so a dispatch-matrix entry is refused above 53 with the default plan limit (5), and above 43 when it also has a collect job (default 10). validateManifest names the exact bound for the entry." },
           "runsOn": { "oneOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" } }] },
           "os": { "type": "array", "items": { "type": "string" } },
           "packages": { "type": "array", "items": { "type": "string" } },

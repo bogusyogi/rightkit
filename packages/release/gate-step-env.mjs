@@ -7,8 +7,13 @@
 // the wrapper on a broker host; under a gate step they now leave those three names exactly as the gate gave them and
 // set no SCCACHE_* name. Outside a gate step nothing here changes what the build gets.
 //
-// The signal is plain environment: setting GATE_COMMIT and GATE_WORKSPACE by hand only changes which wrapper and
-// target a local build uses. It admits nothing.
+// The signal is plain environment and is not a security boundary: it grants no access and proves nothing about who
+// started the build. Setting GATE_COMMIT and GATE_WORKSPACE by hand makes a local build a gate step at every place
+// that asks `underGateStep`. It then keeps its own wrapper, target and Cargo home, requires no sccache, builds in
+// legacy cache mode (no shared-cache lease, slot, prune or floors), takes no heavy-work slot and takes no part in the
+// machine's old broker. That is a scheduling bypass on the machine of whoever sets the names: the build runs beside
+// whatever else is running there, ordered by nothing. It reaches no artifact, key or publication a plain local build
+// does not reach.
 
 /** The names a gate step owns. Compared without regard to case, as Windows does. */
 export const GATE_STEP_NAMES = Object.freeze(["RUSTC_WRAPPER", "CARGO_TARGET_DIR", "CARGO_HOME"]);
