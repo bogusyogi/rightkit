@@ -29,23 +29,13 @@ test("(a) an approval must name this pull request at the exact head; a cited bas
   ], HEAD, 2203), "a");
 });
 
-const failedOutput = (ids) => `rightkit-gate: --to check: the code failed: ${ids.map((id) => `${id} (log /logs/${id}.log)`).join(", ")}`;
-const LOGS = {
-  "/logs/actionlint.log": "FAIL actionlint: required tool actionlint is missing or not runnable (the enrolled actionlint /x cannot be resolved (ENOENT)); a required scan is never skipped",
-  "/logs/ghsa-audit.log": "FAIL ghsa-audit: the GitHub advisory database (OSV) could not be asked: fetch failed; class A refuses",
-  "/logs/cargo-deny.log": "FAIL cargo-deny: advisory RUSTSEC-2026-0001 found in ecdsa 0.17.0",
-  "/logs/rustfmt.log": "FAIL rustfmt: crates/x/src/lib.rs is not formatted",
-};
-const read = (p) => { if (!(p in LOGS)) throw new Error("ENOENT"); return LOGS[p]; };
-
-test("(b) only the five environment failures pass, each read from its own log", () => {
-  assert.deepEqual(checkLocalClassA({ status: 0, output: "rightkit-gate: --to check: pass (RustRight gate, check)" }, read).failed, []);
-  assert.deepEqual(checkLocalClassA({ status: 1, output: failedOutput(["actionlint", "ghsa-audit"]) }, read).failed, ["actionlint", "ghsa-audit"]);
-  refused(() => checkLocalClassA({ status: 1, output: failedOutput(["rustfmt"]) }, read), "b");
-  refused(() => checkLocalClassA({ status: 1, output: failedOutput(["cargo-deny"]) }, read), "b");
-  refused(() => checkLocalClassA({ status: 1, output: failedOutput(["shellcheck"]) }, read), "b");
-  refused(() => checkLocalClassA({ status: 2, output: "rightkit-gate: the RustRight gate service is not running" }, read), "b");
-  refused(() => checkLocalClassA({ status: 0, output: "" }, read), "b");
+test("(b) the local Class A must pass whole: no scan is exempt now that no hosted job runs Class A", () => {
+  assert.deepEqual(checkLocalClassA({ status: 0, output: "rightkit-gate: --to check: pass (RustRight gate, check)" }).failed, []);
+  for (const id of ["actionlint", "ghsa-audit", "cargo-deny", "shellcheck", "rustfmt"]) {
+    refused(() => checkLocalClassA({ status: 1, output: `rightkit-gate: --to check: the code failed: ${id} (log /logs/${id}.log)` }), "b");
+  }
+  refused(() => checkLocalClassA({ status: 2, output: "rightkit-gate: the RustRight gate service is not running" }), "b");
+  refused(() => checkLocalClassA({ status: 0, output: "" }), "b");
 });
 
 const ci = (over) => ({ id: 10, name: "rightkit-shared-ci push", event: "push", head_branch: "main", head_sha: MAIN, status: "completed", conclusion: "success", created_at: "2026-12-10T13:00:00Z", path: ".github/workflows/ci.yml", ...over });
@@ -67,21 +57,17 @@ test("(e) a qualifying or publishing run in progress refuses", () => {
 
 const gateRun = (over) => ({ id: 30, event: "workflow_dispatch", head_sha: MAIN, head_branch: "main", status: "completed", conclusion: "success", created_at: "2026-12-10T13:50:00Z", path: ".github/workflows/ci.yml", ...over });
 const jobs = [{ name: "hygiene", conclusion: "success" }, { name: "windows ${{ matrix.id }}", conclusion: "success" }, { name: "mark-green-macos", conclusion: "skipped" }];
-const TOOLS = ["2026-12-10T13:37:51Z cargo-deny 0.20.2", "2026-12-10T13:37:52Z cargo-audit-audit 0.22.2", "2026-12-10T13:37:52Z   ACTIONLINT_VERSION: 1.7.12", "2026-12-10T13:37:52Z /home/runner/work/_temp/actionlint.tar.gz: OK", "2026-12-10T13:37:52Z version: 0.11.0"];
-const PASS = [...TOOLS, "2026-12-10T13:54:54Z rightkit-gate: --to check: pass (RustRight gate, check)"].join("\n");
 const ctx = { newMain: MAIN };
-const input = (over = {}) => ({ run: gateRun(), jobs, hygieneLog: PASS, ...over });
+const input = (over = {}) => ({ run: gateRun(), jobs, ...over });
 
 test("after the merge: the gate-dispatched ci run on main's new tip must be green with no failed job and the gate's pass; no run on the pull-request head is asked for", () => {
   const ok = checkMainGateRun(input(), ctx);
   assert.equal(ok.run.id, 30);
-  assert.equal(ok.quotes.length, 6);
-  refused(() => checkMainGateRun(input({ hygieneLog: PASS.replace("cargo-deny 0.20.2", "cargo-deny 0.19.0") }), ctx), "after");
+  assert.equal(ok.quotes.length, 1);
   refused(() => checkMainGateRun(input({ run: undefined }), ctx), "after");
   refused(() => checkMainGateRun(input({ run: gateRun({ conclusion: "failure" }) }), ctx), "after");
   refused(() => checkMainGateRun(input({ run: gateRun({ status: "in_progress", conclusion: null }) }), ctx), "after");
   refused(() => checkMainGateRun(input({ jobs: [...jobs, { name: "windows shard-1", conclusion: "failure" }] }), ctx), "after");
-  refused(() => checkMainGateRun(input({ hygieneLog: "rightkit-gate: --to check: the code failed: actionlint" }), ctx), "after");
 });
 
 test("after the merge: a push run never qualifies, nor does a dispatch run on another commit", () => {

@@ -9,9 +9,8 @@
 //       pull request or the head.
 //       Limit: every lane posts as one GitHub account, so this reads that an approval line names the head; it cannot
 //       prove the reviewer wrote that line.
-//   (b) a local Class A through the installed gate passed on the head. Only the five checks proposal 45(a) exempts may
-//       fail, each with its environment reason in its own log; any other failure, or one of the five failing on a
-//       finding, refuses. An environment failure is never counted as a pass: (d) must show those scans passing.
+//   (b) a local Class A through the installed gate passed whole on the head; any failed check refuses (no hosted job
+//       runs Class A, so nothing is left to a later run).
 //   (c) main's latest `ci` push run is completed and green, and no `ci` run is in progress on main.
 //   (d) the head is current: it contains main's present tip (git merge-base --is-ancestor), so the merged tree is main's
 //       tip plus the change. No CI run on the head is asked for: a pull request starts no CI (G17, GC-T25) and the gate
@@ -25,8 +24,8 @@
 //       repository does not hold RightKit. Publishing is never refused by a hold.
 // After the merge (part 2): main's new tree must equal the head's tree and both tree ids are printed for the board, and
 // the same local Class A runs on main's new tip. The qualifying run is then the gate-dispatched `ci.yml` run
-// (workflow_dispatch, --ref main) whose head_sha is main's new tip: its jobs must all have succeeded and its hygiene log
-// must show the gate's Class A passing with the four tools at CI's pins (checkMainGateRun). A push run on that tip only
+// (workflow_dispatch, --ref main) whose head_sha is main's new tip: its jobs must all have succeeded and every job
+// must be success or skipped (checkMainGateRun); Class A ran in the gate's local run before the dispatch. A push run on that tip only
 // runs the cheap rows and compiles nothing, so it never qualifies. With --wait-main the script waits for that run and
 // refuses unless it is green; without it, that run is read by hand before anything else merges. Nothing publishes
 // until that run is green (exact-commit admission).
@@ -36,23 +35,8 @@ import { pathToFileURL } from "node:url";
 
 export const REPO = "bogusyogi/rightkit";
 export const BOARD = { repo: "bogusyogi/orthic", issue: 36 };
-export const ENV_EXEMPT = Object.freeze({
-  actionlint: /required tool actionlint is missing or not runnable .*ENOENT/,
-  shellcheck: /required tool shellcheck is missing or not runnable .*ENOENT/,
-  "cargo-audit": /cargo needs cargo-audit .*cannot be resolved \(ENOENT\)/,
-  "cargo-deny": /cargo needs cargo-deny .*cannot be resolved \(ENOENT\)/,
-  "ghsa-audit": /advisory database \(OSV\) could not be asked: fetch failed/,
-});
 const PUBLISH_WORKFLOWS = /^(qualify-direct|publish|publish-direct|publish-relay|publish-owner|publish-npm-owner|publish-reviewed|publish-swift|publish-app|registry-admin)$/;
 const GATE_PASS = /rightkit-gate: --to check: pass \(RustRight gate, check\)/;
-// 45(a) condition 5 as read at 19:40 IST: the gate's single pass line stands for the five scans only when the same job
-// shows the four tools installed at CI's pins (ci.yml; 45(b)). A pin that moves makes this refuse until it is updated.
-export const TOOL_EVIDENCE = Object.freeze({
-  actionlint: [/ACTIONLINT_VERSION: 1\.7\.12\b/, /actionlint\.tar\.gz: OK/],
-  shellcheck: [/^\S*\s*version: 0\.11\.0$/m],
-  "cargo-deny": [/^\S*\s*cargo-deny 0\.20\.2$/m],
-  "cargo-audit": [/^\S*\s*cargo-audit-audit 0\.22\.2$/m],
-});
 
 class Refusal extends Error {}
 // The run name carries the event ("rightkit-shared-ci push"), so a run is matched by its workflow file.
@@ -84,24 +68,13 @@ export function checkApproval(comments, head, pr) {
   return verdict;
 }
 
-// (b) The door prints "the code failed: id (log path), ..." on a failure. Each failed id must be one of the five and
-// its log must show the environment reason; the log is read, never assumed.
-export function checkLocalClassA({ status, output }, readLog) {
+// (b) A local Class A through the installed gate must pass whole. The five scans proposal 45(a) once exempted locally
+// (actionlint, shellcheck, cargo-audit, cargo-deny, ghsa-audit) were proven by a hosted Class A; no hosted job runs Class A
+// now (G17), and the gate host has the tools, so a failing scan is a failure like any other.
+export function checkLocalClassA({ status, output }) {
   if (status === 0 && GATE_PASS.test(output)) return { failed: [] };
-  if (status !== 1) refuse("b", `the local Class A did not answer pass or fail (exit ${status}): ${String(output).trim().split("\n").pop()}`);
-  const listed = /the code failed: (.*)$/m.exec(output);
-  if (!listed) refuse("b", "the local Class A failed and named no check");
-  const failed = [...listed[1].matchAll(/([\w:@./-]+) \(log ([^)]+)\)/g)].map((m) => ({ id: m[1], log: m[2] }));
-  if (!failed.length) refuse("b", "the local Class A failed and named no check");
-  for (const f of failed) {
-    const reason = ENV_EXEMPT[f.id];
-    if (!reason) refuse("b", `${f.id} failed, and it is not one of the five environment exemptions (45a)`);
-    let text;
-    try { text = readLog(f.log); } catch { refuse("b", `${f.id}: its log ${f.log} cannot be read`); }
-    const fails = String(text).split("\n").filter((l) => l.startsWith("FAIL "));
-    if (!fails.length || !fails.every((l) => reason.test(l))) refuse("b", `${f.id} failed on something other than its environment reason`);
-  }
-  return { failed: failed.map((f) => f.id) };
+  if (status === 1) refuse("b", `the local Class A failed: ${String(output).trim().split("\n").pop()}`);
+  refuse("b", `the local Class A did not answer pass or fail (exit ${status}): ${String(output).trim().split("\n").pop()}`);
 }
 
 export const HOLD_MINUTES = 60;
@@ -173,20 +146,10 @@ export function checkGateRunJobs({ run, jobs }, { newMain }) {
   return run;
 }
 
-export function checkMainGateRun({ run, jobs, hygieneLog }, { newMain }) {
+// Class A ran in the gate's own local run before it dispatched this run (G17); no hosted job repeats it, so no job log is read.
+export function checkMainGateRun({ run, jobs }, { newMain }) {
   checkGateRunJobs({ run, jobs }, { newMain });
-  const text = String(hygieneLog);
-  const pass = text.split("\n").find((l) => GATE_PASS.test(l));
-  if (!pass) refuse("after", "the hygiene log does not show the gate's Class A passing, so the exempt scans are not shown passing on this tree");
-  const quotes = [pass.trim()];
-  for (const [tool, patterns] of Object.entries(TOOL_EVIDENCE)) {
-    for (const p of patterns) {
-      const line = text.split("\n").find((l) => p.test(l));
-      if (!line) refuse("after", `the hygiene log does not show ${tool} installed at CI's pin (45a, condition 5)`);
-      quotes.push(line.trim());
-    }
-  }
-  return { run, quotes };
+  return { run, quotes: [`ci run ${run.id}: ${run.conclusion}, ${jobs.length} job(s) success or skipped`] };
 }
 
 function sh(cmd, args, opts = {}) {
@@ -230,9 +193,8 @@ export async function mergeBatch({ pr, method = "squash", apply = false, waitMai
   const board = boardComments();
   const verdict = checkApproval(board, head, pr);
   log(`(a) approved in comment ${verdict.id}; limit: one GitHub account posts for every lane, so the author is not proven`);
-  const fs = await import("node:fs");
-  const local = checkLocalClassA(localClassA(head), (p) => fs.readFileSync(p, "utf8"));
-  log(`(b) local Class A on ${short(head)}: pass${local.failed.length ? `, except the environment checks ${local.failed.join(", ")} (each its own reason; not a pass)` : ""}`);
+  checkLocalClassA(localClassA(head));
+  log(`(b) local Class A on ${short(head)}: pass`);
   const runs = api(`repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=10`).workflow_runs;
   // Waiting states first and in_progress last: a run that moves from queued to in progress between two queries is
   // then seen by the later one, and a run that completes in between no longer matters.
@@ -248,8 +210,8 @@ export async function mergeBatch({ pr, method = "squash", apply = false, waitMai
   const [mainTree, headTree] = [git("rev-parse", `${newMain}^{tree}`), git("rev-parse", `${head}^{tree}`)];
   if (mainTree !== headTree) refuse("after", `main ${short(newMain)} tree ${mainTree} differs from the tested tree ${headTree}: merge nothing more and post it`);
   log(`merged: main ${short(newMain)} tree ${mainTree} equals the head's tree (head ${short(head)}, tree ${headTree})`);
-  const after = checkLocalClassA(localClassA(newMain), (p) => fs.readFileSync(p, "utf8"));
-  log(`after: local Class A on main ${short(newMain)}: pass${after.failed.length ? ` except the environment checks ${after.failed.join(", ")}` : ""}; the qualifying run is the gate-dispatched ci run on ${short(newMain)} (gate --to ci); nothing publishes and nothing else merges until it is green`);
+  checkLocalClassA(localClassA(newMain));
+  log(`after: local Class A on main ${short(newMain)}: pass; the qualifying run is the gate-dispatched ci run on ${short(newMain)} (gate --to ci); nothing publishes and nothing else merges until it is green`);
   if (!waitMain) return { head, mainSha, newMain, mainTree };
   // Bounded: the gate's dispatch must appear within WAIT_APPEAR_MINUTES of the merge and complete within 60, or the script refuses.
   const started = Date.now();
@@ -258,10 +220,8 @@ export async function mergeBatch({ pr, method = "squash", apply = false, waitMai
     const run = selectMainGateRun(runs, newMain);
     if (run?.status === "completed") {
       const jobs = api(`repos/${REPO}/actions/runs/${run.id}/jobs?per_page=100`).jobs;
-      const hygiene = jobs.find((j) => j.name === "hygiene");
-      const hygieneLog = hygiene ? sh("gh", ["api", `repos/${REPO}/actions/jobs/${hygiene.id}/logs`]).stdout : "";
-      const { quotes } = checkMainGateRun({ run, jobs, hygieneLog }, { newMain });
-      log(`after: gate-dispatched ci run ${run.id} on main's tip ${short(newMain)} is green; hygiene log:\n    ${quotes.join("\n    ")}`);
+      const { quotes } = checkMainGateRun({ run, jobs }, { newMain });
+      log(`after: gate-dispatched ci run ${run.id} on main's tip ${short(newMain)} is green (${quotes.join("; ")})`);
       return { head, mainSha, newMain, mainTree, mainRun: run.id };
     }
     const waited = (Date.now() - started) / 60_000;
