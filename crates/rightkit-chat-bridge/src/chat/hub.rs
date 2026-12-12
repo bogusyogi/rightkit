@@ -1156,7 +1156,8 @@ pub fn on_local_reply(reply: ReplyMessage) {
     if let Some(off) = super::chat_off_detail(store) {
         return note(off);
     }
-    // This runs on a thread of its own (`ReplyHub`), so the lookup waits as long as it takes.
+    // This runs on a reply thread (`spawn_local_reply`): a sender the snapshot does not list is
+    // looked up in one lookup slot within `REPLY_LOOKUP_WAIT`, and refused past that.
     let Some(from) = local_chat_waiting(store, &reply.from_session_id, ChatId::SessionOrHost)
     else {
         return note(super::brand::branded(

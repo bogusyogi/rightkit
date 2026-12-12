@@ -505,7 +505,7 @@ pub(super) fn ssh_link_identity(store: &Store, device: &str) -> Option<(Link, St
 }
 
 /// The ssh link a device link falls back to, when the same computer is also linked over ssh.
-fn twin_of(store: &Store, link: &Link) -> Option<Link> {
+pub(super) fn twin_of(store: &Store, link: &Link) -> Option<Link> {
     super::mesh::mesh_id(link)?;
     resolved(store)
         .into_iter()
@@ -540,17 +540,13 @@ pub fn find(store: &Store, device: &str) -> Option<Link> {
 /// The link whose peer reported this stable device id (a device link's own id, or the chat
 /// device id its ssh twin pinned).
 pub fn find_by_device_id(store: &Store, device_id: &str) -> Option<Link> {
+    let same = |id: Option<&str>| id.is_some_and(|id| id.eq_ignore_ascii_case(device_id));
     resolved(store)
         .into_iter()
         .find(|(l, twin)| {
-            l.device_id.as_deref() == Some(device_id)
-                || identity_of(store, l)
-                    .and_then(|i| i.chat_device_id)
-                    .as_deref()
-                    == Some(device_id)
-                || twin
-                    .as_ref()
-                    .is_some_and(|t| t.device_id.as_deref() == Some(device_id))
+            same(l.device_id.as_deref())
+                || same(identity_of(store, l).and_then(|i| i.chat_device_id).as_deref())
+                || twin.as_ref().is_some_and(|t| same(t.device_id.as_deref()))
         })
         .map(|(link, _)| link)
 }
