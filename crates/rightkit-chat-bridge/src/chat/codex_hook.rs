@@ -112,6 +112,34 @@ const EMIT_BUDGET: Duration = Duration::from_secs(6);
 fn in_time(elapsed: Duration) -> bool {
     elapsed <= EMIT_BUDGET
 }
+
+/// When this process started, as close as the process can tell: its creation time from the
+/// operating system (whole seconds, so up to a second early, which errs towards giving back),
+/// else now. Time the harness spent before the process existed (the plugin's launcher) is not
+/// seen, which is why `EMIT_BUDGET` leaves 4 seconds of the 10.
+fn process_started() -> std::time::Instant {
+    let now = std::time::Instant::now();
+    let age = sysinfo::get_current_pid().ok().and_then(|pid| {
+        let mut system = sysinfo::System::new();
+        system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), false);
+        let began = system.process(pid)?.start_time();
+        Some(Duration::from_secs(now_secs().saturating_sub(began)))
+    });
+    age.and_then(|age| now.checked_sub(age.min(EMIT_BUDGET * 2)))
+        .unwrap_or(now)
+}
+
+/// A late run's claims go back to the inbox `dir` (never printed, never marked seen), and a Stop
+/// run's heartbeat in `seen` says the turn ended: before, it said `StopContinued`, so the chat
+/// counted as busy and its released messages waited for a wake that never came.
+fn give_back_late(dir: &Path, seen: Option<&Path>, session: &str, event: &str, held: &[Claimed]) {
+    release_claims(dir, held);
+    if event == "Stop"
+        && let Some(seen) = seen
+    {
+        write_heartbeat(seen, session, "StopEnded");
+    }
+}
 const PRUNE_AFTER: Duration = Duration::from_secs(7 * 24 * 3600);
 const PRUNE_EXAMINE: usize = 200;
 /// Put in front of every delivery. The second sentence exists because neither tool draws
@@ -733,22 +761,11 @@ struct Emission {
 }
 
 fn run(tool: Tool) -> i32 {
-    let started = std::time::Instant::now();
+    let started = process_started();
     let mut confirm = None;
     let mut emission = None;
-    let output = hook_output(tool, &mut confirm, &mut emission);
-    if let Some(Emission { dir, held }) = emission.take_if(|_| !in_time(started.elapsed())) {
-        // Too late for the harness to read it: back to the inbox for the next hook run. Nothing
-        // is printed; receipt notices taken for this output are dropped with it.
-        hook_note(tool, "late_released", held.len());
-        if let Some(root) = chat_root() {
-            let store = super::store::Store::at_chat_folder(&root);
-            for c in &held {
-                super::trace::mark(&store, &c.id, "hook_claim", "late_released");
-            }
-        }
-        release_claims(&dir, &held);
-    } else if let Some(output) = output {
+    let output = hook_output(tool, started, &mut confirm, &mut emission);
+    if let Some(output) = output {
         use std::io::Write;
         // `println!` panics on a closed pipe; the claim must survive that, so write by hand.
         let mut out = std::io::stdout().lock();
@@ -864,6 +881,7 @@ fn hook_note(tool: Tool, outcome: &str, count: usize) {
 
 fn hook_output(
     tool: Tool,
+    started: std::time::Instant,
     confirm: &mut Option<(String, String)>,
     emission: &mut Option<Emission>,
 ) -> Option<String> {
@@ -978,6 +996,15 @@ fn hook_output(
     }
     if !claims.held.is_empty() || !claims.refused.is_empty() {
         hook_note(tool, "claimed", claims.held.len() + claims.refused.len());
+    }
+    if !claims.held.is_empty() && !in_time(started.elapsed()) {
+        // Too late for the harness to read: nothing is printed and the messages go back.
+        hook_note(tool, "late_released", claims.held.len());
+        for c in &claims.held {
+            super::trace::mark(&store, &c.id, "hook_claim", "late_released");
+        }
+        give_back_late(&dir, beating.then_some(seen.as_path()), session, event, &claims.held);
+        return None;
     }
     // `seen` is reported by `run` once the output below has been written, not at the claim.
     let texts: Vec<String> = claims.held.iter().map(|c| c.text.clone()).collect();
@@ -1299,6 +1326,38 @@ fn host_probe() {}
 #[cfg(test)]
 mod harness_tests {
     use super::*;
+
+    #[test]
+    fn a_late_stop_run_gives_its_claims_back_and_ends_the_turn() {
+        let root = std::env::temp_dir().join(format!("chat-late-run-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (dir, seen) = (root.join("inbox"), root.join("seen"));
+        let claimed = dir.join("claimed");
+        std::fs::create_dir_all(&claimed).expect("an inbox");
+        std::fs::create_dir_all(&seen).expect("a heartbeat folder");
+        let path = claimed.join(format!("m-late.{}.claimed", now_secs()));
+        std::fs::write(&path, b"the body").expect("a claimed message");
+        let held = [Claimed {
+            id: "m-late".to_string(),
+            path,
+            text: "the body".to_string(),
+        }];
+        give_back_late(&dir, Some(&seen), "s-late", "Stop", &held);
+        assert_eq!(
+            std::fs::read(dir.join("m-late.txt")).expect("back in the inbox"),
+            b"the body"
+        );
+        assert!(!handed_to_chat(&claimed, "m-late", true), "nothing claimed or sent is left");
+        let beat = std::fs::read_to_string(seen.join("s-late")).expect("a heartbeat");
+        assert_eq!(parse_heartbeat(&beat).map(|(_, tag)| tag), Some("StopEnded"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_run_clock_starts_no_later_than_now() {
+        let before = std::time::Instant::now();
+        assert!(process_started() <= before + Duration::from_millis(50));
+    }
 
     #[test]
     fn a_run_past_the_budget_hands_nothing_over() {
