@@ -31,9 +31,13 @@ function packedManifest(archiveFile, spawn) {
 // What the gate stored for one commit, read through `gate stored` alone (it runs nothing and reads the store). One function for both callers:
 // the archive admission below and the upload gate of an app's sealed release (github-upload-gate.mjs). `early` is true when there is no reply
 // to read (no gate, a spawn error, no JSON, no workspace): the entries are then empty. Otherwise `problems` may be non-empty beside `entries`.
-export function readGateStored({ commit, repo = process.cwd(), workspace = null, env = process.env, platform = process.platform, spawn = spawnSync, exists = fs.existsSync, homedir = os.homedir, managedGate = locateManagedGate, readFile = fs.readFileSync, timeoutMs = STORED_TIMEOUT_MS } = {}) {
+// `to` is the stage asked for (default "package"); the reply must be for that stage or a stronger one. `requireOutputs` (default true) is false for the
+// door admission of a command that needs only the stage's verdict, not an archive: an empty store is then not a problem.
+export const GATE_STORED_STAGES = Object.freeze(["check", "compile", "package"]);
+export function readGateStored({ commit, to = "package", requireOutputs = true, repo = process.cwd(), workspace = null, env = process.env, platform = process.platform, spawn = spawnSync, exists = fs.existsSync, homedir = os.homedir, managedGate = locateManagedGate, readFile = fs.readFileSync, timeoutMs = STORED_TIMEOUT_MS } = {}) {
   const early = (...problems) => ({ ok: false, early: true, problems, entries: [], reply: null });
   if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit)) return early(`the release commit must be a full 40-hex commit id, not ${JSON.stringify(commit ?? null)}`);
+  if (!GATE_STORED_STAGES.includes(to)) return early(`the stage must be one of ${GATE_STORED_STAGES.join(", ")}, not ${JSON.stringify(to ?? null)}`);
   const located = managedGate({ env, platform, exists, homedir });
   if (!located.gate) return early(`${located.problem}: nothing was asked of it, and the old gate is not used in its place`);
   const gate = located.gate;
@@ -41,7 +45,7 @@ export function readGateStored({ commit, repo = process.cwd(), workspace = null,
   const identity = verifyManagedGate(gate, { spawn, env, readFile });
   if (identity.problem) return early(`the gate is not the pinned one: ${identity.problem}`);
   const root = path.resolve(repo);
-  const r = spawn(gate, ["stored", root, "--commit", commit, "--to", "package", ...(workspace ? ["--workspace", workspace] : [])], { cwd: root, env, encoding: "utf8", maxBuffer: 1 << 26, timeout: timeoutMs, windowsHide: true });
+  const r = spawn(gate, ["stored", root, "--commit", commit, "--to", to, ...(workspace ? ["--workspace", workspace] : [])], { cwd: root, env, encoding: "utf8", maxBuffer: 1 << 26, timeout: timeoutMs, windowsHide: true });
   if (r.error) return early(`\`gate stored\` could not be run (${r.error.code ?? r.error.message})`);
   let reply = null;
   try { reply = JSON.parse(String(r.stdout ?? "").trim()); } catch { reply = null; }
@@ -49,7 +53,7 @@ export function readGateStored({ commit, repo = process.cwd(), workspace = null,
   const problems = [];
   if (r.status !== 0) problems.push(`\`gate stored\` exited ${r.status}: Class A did not pass for the commit, or a declared output is not kept`);
   if (reply.commit !== commit) problems.push(`\`gate stored\` answered for commit ${JSON.stringify(reply.commit ?? null)}, not ${commit}`);
-  if (reply.to !== "package") problems.push(`\`gate stored\` answered for stage ${JSON.stringify(reply.to ?? null)}, not "package"`);
+  if (to === "package" ? reply.to !== "package" : GATE_STORED_STAGES.indexOf(reply.to) < GATE_STORED_STAGES.indexOf(to)) problems.push(`\`gate stored\` answered for stage ${JSON.stringify(reply.to ?? null)}, not ${JSON.stringify(to)}${to === "package" ? "" : " or a stronger one"}`);
   if (reply.class_a !== "pass") problems.push(`Class A for ${commit} is ${JSON.stringify(reply.class_a ?? null)}, not "pass"`);
   const spaces = isObject(reply.workspaces) ? reply.workspaces : null;
   if (!spaces || Object.keys(spaces).length === 0) return { ...early(...problems, "`gate stored` lists no workspace"), reply };
@@ -68,7 +72,7 @@ export function readGateStored({ commit, repo = process.cwd(), workspace = null,
       }
     }
   }
-  if (!entries.length) problems.push("`gate stored` lists no stored output at all: a passing Class A with nothing stored admits no archive");
+  if (requireOutputs && !entries.length) problems.push("`gate stored` lists no stored output at all: a passing Class A with nothing stored admits no archive");
   return { ok: problems.length === 0, early: false, problems, entries, reply };
 }
 
