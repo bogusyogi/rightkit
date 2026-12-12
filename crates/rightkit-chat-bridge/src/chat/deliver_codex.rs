@@ -1016,10 +1016,24 @@ fn zstd_rollout_run_state(path: &Path) -> (RunState, u64) {
 
 /// The run state of a thread, found through its rollout path in the state database.
 fn thread_run_state(id: &str) -> RunState {
+    thread_run(id).0
+}
+
+/// The thread's run state and when its rollout was last written (unix seconds).
+fn thread_run(id: &str) -> (RunState, Option<u64>) {
     match rollout_path_of(id) {
-        Some(path) => rollout_run_state(&path),
-        None => RunState::Unknown,
+        Some(path) => (rollout_run_state(&path), rollout_written_secs(&path)),
+        None => (RunState::Unknown, None),
     }
+}
+
+fn rollout_written_secs(path: &Path) -> Option<u64> {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_secs())
 }
 
 /// How long a found rollout path is kept.
@@ -1211,8 +1225,8 @@ fn short(text: &str) -> String {
 /// What the hook and the rollout file together say a Codex chat is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ChatState {
-    /// A turn is running: the rollout says so, or the hook ran within `HOOK_ACTIVE_WITHIN`
-    /// and that run was not the end of a run.
+    /// A turn is running: the rollout says so, or the hook ran within `HOOK_ACTIVE_WITHIN`,
+    /// that run was not the end of a run, and the rollout has not recorded a turn ending since.
     Busy,
     /// The owner stopped the last turn (and nothing above says it is running).
     Stopped,
@@ -1225,8 +1239,20 @@ pub(super) enum ChatState {
     Unknown,
 }
 
-fn chat_state(run: RunState, hook: Option<codex_hook::HookActivity>) -> ChatState {
-    let recent = hook.is_some_and(|h| !h.ended && h.age_secs <= HOOK_ACTIVE_WITHIN.as_secs());
+fn chat_state(
+    run: RunState,
+    written: Option<u64>,
+    hook: Option<codex_hook::HookActivity>,
+) -> ChatState {
+    let ended_since = |h: codex_hook::HookActivity| {
+        matches!(
+            run,
+            RunState::Finished | RunState::Idle | RunState::Stopped
+        ) && written.is_some_and(|at| at > h.seen_secs)
+    };
+    let recent = hook.is_some_and(|h| {
+        !h.ended && h.age_secs <= HOOK_ACTIVE_WITHIN.as_secs() && !ended_since(h)
+    });
     if run == RunState::Running || recent {
         return ChatState::Busy;
     }
@@ -1245,12 +1271,12 @@ fn chat_state(run: RunState, hook: Option<codex_hook::HookActivity>) -> ChatStat
 
 /// The state of one thread from its hook heartbeat and, when `read_rollout`, its rollout.
 pub(super) fn chat_state_of(thread: &str, read_rollout: bool) -> ChatState {
-    let run = if read_rollout {
-        thread_run_state(thread)
+    let (run, written) = if read_rollout {
+        thread_run(thread)
     } else {
-        RunState::Unknown
+        (RunState::Unknown, None)
     };
-    chat_state(run, codex_hook::hook_activity(thread))
+    chat_state(run, written, codex_hook::hook_activity(thread))
 }
 
 /// The hook route (busy chats), the hold routes and the wake route (idle chats); `None`
@@ -1263,7 +1289,8 @@ fn deliver_by_hook(session: &LocalSession, env: &Envelope) -> Option<Receipt> {
     }
     let hook =
         codex_hook::hook_activity(thread).filter(|h| h.age_secs <= HOOK_SEEN_WITHIN.as_secs())?;
-    let state = chat_state(thread_run_state(thread), Some(hook));
+    let (run, written) = thread_run(thread);
+    let state = chat_state(run, written, Some(hook));
     let id = shim::env_id(env);
     let text = thread_text(env);
     match state {
@@ -2048,9 +2075,9 @@ fn deliver_by_app(session: &LocalSession, env: &Envelope) -> Option<Receipt> {
         // only when the rollout proves the last turn ended (`task_complete`, or no turn ever
         // started) and the hook shows no run in progress. Running, stopped, or any state that
         // cannot be proven idle takes the hook / queue routes, which never interrupt a turn.
-        let run = thread_run_state(thread);
+        let (run, written) = thread_run(thread);
         if !matches!(run, RunState::Finished | RunState::Idle)
-            || chat_state(run, codex_hook::hook_activity(thread)) != ChatState::Idle
+            || chat_state(run, written, codex_hook::hook_activity(thread)) != ChatState::Idle
         {
             return None;
         }
@@ -2482,5 +2509,60 @@ mod lock_tests {
         let kept = highest_db_in(&home, "state", |_, _| None);
         assert_eq!(kept.as_deref(), Some(db.as_path()));
         let _ = std::fs::remove_dir_all(&home);
+    }
+}
+
+#[cfg(test)]
+mod chat_state_tests {
+    use super::*;
+
+    fn hook(seen_secs: u64, age_secs: u64, ended: bool) -> codex_hook::HookActivity {
+        codex_hook::HookActivity {
+            seen_secs,
+            age_secs,
+            ended,
+        }
+    }
+
+    #[test]
+    fn a_turn_that_ended_after_a_hook_that_lost_its_stop_record_is_idle() {
+        let state = chat_state(RunState::Finished, Some(1_010), Some(hook(1_000, 300, false)));
+        assert_eq!(state, ChatState::Idle);
+    }
+
+    #[test]
+    fn a_hook_run_newer_than_the_last_turn_end_is_still_busy() {
+        let state = chat_state(RunState::Finished, Some(1_000), Some(hook(1_005, 30, false)));
+        assert_eq!(state, ChatState::Busy);
+    }
+
+    #[test]
+    fn a_hook_run_in_the_same_second_as_the_turn_end_is_still_busy() {
+        let state = chat_state(RunState::Finished, Some(1_000), Some(hook(1_000, 30, false)));
+        assert_eq!(state, ChatState::Busy);
+    }
+
+    #[test]
+    fn a_running_rollout_is_busy_whatever_the_hook_says() {
+        let state = chat_state(RunState::Running, Some(1_010), Some(hook(1_000, 30, true)));
+        assert_eq!(state, ChatState::Busy);
+    }
+
+    #[test]
+    fn a_recent_hook_with_no_readable_rollout_is_busy() {
+        let state = chat_state(RunState::Unknown, None, Some(hook(1_000, 30, false)));
+        assert_eq!(state, ChatState::Busy);
+    }
+
+    #[test]
+    fn a_stop_recorded_after_a_lost_stop_hook_is_stopped() {
+        let state = chat_state(RunState::Stopped, Some(1_010), Some(hook(1_000, 30, false)));
+        assert_eq!(state, ChatState::Stopped);
+    }
+
+    #[test]
+    fn an_ended_hook_run_is_idle() {
+        let state = chat_state(RunState::Unknown, None, Some(hook(1_000, 30, true)));
+        assert_eq!(state, ChatState::Idle);
     }
 }
