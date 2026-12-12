@@ -120,7 +120,7 @@ fn in_time(elapsed: Duration) -> bool {
 fn process_started() -> std::time::Instant {
     let now = std::time::Instant::now();
     let age = sysinfo::get_current_pid().ok().and_then(|pid| {
-        let mut system = sysinfo::System::new();
+        let mut system = sysinfo::System::new().ok()?;
         system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), false);
         let began = system.process(pid)?.start_time();
         Some(Duration::from_secs(now_secs().saturating_sub(began)))
