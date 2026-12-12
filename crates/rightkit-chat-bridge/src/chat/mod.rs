@@ -419,6 +419,17 @@ pub fn all_peers_within(store: &Store, me: &Identity, wait: Option<Duration>) ->
     )
 }
 
+/// [`all_peers`] from this computer's chats as the caller already has them (the hub's snapshot,
+/// `serve`): no sweep of the chat folders.
+pub fn all_peers_from(store: &Store, me: &Identity, sessions: &[LocalSession]) -> Vec<Peer> {
+    roster::merge_with(
+        sessions,
+        &me.alias,
+        &links::list_all_within(store, None),
+        &links::live_sessions_elsewhere(store),
+    )
+}
+
 /// This computer's chats only (what a linked computer asks for). A Claude Desktop chat whose
 /// process runs on another computer, and that a linked computer last listed live, is not listed
 /// here: this computer's row for it is stale, and listing it twice would show the chat on two
@@ -781,11 +792,48 @@ fn save_reply_route_for(
 /// The harness a chat on this computer runs in: "claude", "codex", "muse" or another hook harness, empty when it is not
 /// one of this computer's chats (a plain terminal).
 pub fn harness_of_chat(store: &Store, id: &str) -> String {
-    roster::local_sessions(store)
-        .into_iter()
+    harness_in(&roster::local_sessions(store), id)
+}
+
+/// `harness_of_chat` from a roster already read.
+fn harness_in(sessions: &[LocalSession], id: &str) -> String {
+    sessions
+        .iter()
         .find(|s| s.id == id)
-        .map(|s| s.kind)
+        .map(|s| s.kind.clone())
         .unwrap_or_default()
+}
+
+/// What every envelope of one send from `from` carries whoever it goes to: the sending chat's
+/// harness and, for a chat proven from the calling process (#191), the user's latest turns from its
+/// transcript (#400). Read once per send: a group send read the whole roster and the transcript
+/// again for every chat.
+struct FromChat {
+    harness: String,
+    stamp: Option<Vec<envelope::UserWords>>,
+}
+
+impl FromChat {
+    /// `sessions`: the roster this send already read; `None` reads it.
+    fn read(
+        store: &Store,
+        me: &Identity,
+        from: &Caller,
+        sessions: Option<&[LocalSession]>,
+    ) -> FromChat {
+        let harness = if from.id == CLI_CALLER_ID {
+            String::new()
+        } else {
+            match sessions {
+                Some(sessions) => harness_in(sessions, &from.id),
+                None => harness_of_chat(store, &from.id),
+            }
+        };
+        let stamp = from
+            .detected
+            .then(|| said::stamp_for(store, me, &harness, &from.id));
+        FromChat { harness, stamp }
+    }
 }
 
 /// The link a message came over, as this computer knows it. The sender's own words are not
@@ -1053,6 +1101,13 @@ fn harness_variable(kind: &str) -> String {
     }
 }
 
+/// How often a Claude registry file that exists but could not be read, parsed or start-checked is
+/// read before its folder is passed over, and the pause between reads. Claude rewrites the file
+/// every few minutes, and a read during the rewrite sees a partial file (1 send in 9 went out as
+/// the CLI on Windows).
+const REGISTRY_TRIES: u32 = 3;
+const REGISTRY_PAUSE: Duration = Duration::from_millis(25);
+
 /// The Claude chat whose own registry file (`<dir>/<pid>.json`) names process `pid`, for the
 /// first folder in `claude_dirs` where one verifies: its `pid` is `pid`, it is not the host app's own
 /// registration, it names a session, and its recorded start is the process's (a file an ended
@@ -1063,108 +1118,191 @@ fn registry_chat(
     claude_dirs: &[std::path::PathBuf],
     pid: u32,
 ) -> (Option<Caller>, Vec<String>) {
+    registry_chat_with(
+        sessions,
+        claude_dirs,
+        pid,
+        &|path| std::fs::read(path),
+        &deliver_claude::start_check,
+        REGISTRY_PAUSE,
+    )
+}
+
+/// The start check a registry read applies (`deliver_claude::start_check`): the gap in seconds
+/// between the recorded and the live start, `None` when nothing is recorded.
+type StartCheck<'a> =
+    dyn Fn(u32, Option<&str>, Option<&str>) -> Option<Result<f64, &'static str>> + 'a;
+
+/// What one read of a registry file found.
+enum RegistryRead {
+    Chat(Caller),
+    /// Passed over for good: no file, another pid, the host app's own, no session.
+    Skip(String),
+    /// Passed over for now: unreadable, not JSON, or the start check failed; read again.
+    Retry(String),
+}
+
+/// `registry_chat` with the file reader, the start check and the pause between reads given, so
+/// a test can fail a read.
+fn registry_chat_with(
+    sessions: &[LocalSession],
+    claude_dirs: &[std::path::PathBuf],
+    pid: u32,
+    read: &dyn Fn(&std::path::Path) -> std::io::Result<Vec<u8>>,
+    start_check: &StartCheck<'_>,
+    pause: Duration,
+) -> (Option<Caller>, Vec<String>) {
     let mut notes = Vec::new();
     for dir in claude_dirs {
         let path = dir.join(format!("{pid}.json"));
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                notes.push(format!(
-                    "{}: no registry file ({})",
-                    dir.display(),
-                    error.kind()
-                ));
-                continue;
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            match registry_read(sessions, dir, &path, pid, read, start_check) {
+                RegistryRead::Chat(caller) => return (Some(caller), notes),
+                RegistryRead::Skip(note) => notes.push(note),
+                RegistryRead::Retry(note) if tries >= REGISTRY_TRIES => {
+                    notes.push(format!("{note} (read {tries} times)"));
+                }
+                RegistryRead::Retry(_) => {
+                    std::thread::sleep(pause);
+                    continue;
+                }
             }
-        };
-        // Claude writes plain JSON; a byte-order mark is tolerated the way the roster does.
-        let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
-        let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
-            notes.push(format!(
-                "{}: registry file is not valid JSON",
-                dir.display()
-            ));
-            continue;
-        };
-        let text = |key: &str| {
-            value
-                .get(key)
-                .and_then(serde_json::Value::as_str)
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(str::to_string)
-        };
-        if let Some(entry) = text("entrypoint")
-            .filter(|e| e.starts_with(brand::brand().entrypoint_prefix.as_str()) || e == "cc-post")
-        {
-            notes.push(format!(
-                "{}: registry file is {}'s own (entrypoint {entry}), not a chat",
-                dir.display(),
-                brand::product()
-            ));
-            continue;
+            break;
         }
-        let recorded_pid = value.get("pid").and_then(serde_json::Value::as_u64);
-        if recorded_pid != Some(u64::from(pid)) {
-            notes.push(format!(
-                "{}: registry file names pid {recorded_pid:?}, not {pid}",
-                dir.display()
-            ));
-            continue;
-        }
-        let Some(id) = text("sessionId") else {
-            notes.push(format!("{}: registry file has no sessionId", dir.display()));
-            continue;
-        };
-        let recorded = text("procStart");
-        let domain = text("pidDomain");
-        match deliver_claude::start_check(pid, recorded.as_deref(), domain.as_deref()) {
-            None => {}
-            Some(Ok(gap)) if gap <= 2.0 => {}
-            Some(Ok(gap)) => {
-                notes.push(format!(
-                    "{}: start identity false: the recorded start differs from the live process by {gap:.0} s (pid reused by another process)",
-                    dir.display()
-                ));
-                continue;
-            }
-            Some(Err(why)) => {
-                notes.push(format!("{}: start identity false: {why}", dir.display()));
-                continue;
-            }
-        }
-        let listed = sessions.iter().find(|s| s.id == id);
-        return (
-            Some(Caller {
-                name: listed.map_or_else(|| "Claude chat".to_string(), sender_name_of),
-                reply_socket: text("messagingSocketPath"),
-                id,
-                detected: true,
-            }),
-            notes,
-        );
     }
     (None, notes)
 }
 
+/// One read of `<dir>/<pid>.json` (`registry_chat_with`).
+fn registry_read(
+    sessions: &[LocalSession],
+    dir: &std::path::Path,
+    path: &std::path::Path,
+    pid: u32,
+    read: &dyn Fn(&std::path::Path) -> std::io::Result<Vec<u8>>,
+    start_check: &StartCheck<'_>,
+) -> RegistryRead {
+    let bytes = match read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return RegistryRead::Skip(format!(
+                "{}: no registry file ({})",
+                dir.display(),
+                error.kind()
+            ));
+        }
+        // Windows refuses a read while Claude writes the file.
+        Err(error) => {
+            return RegistryRead::Retry(format!(
+                "{}: registry file unreadable ({})",
+                dir.display(),
+                error.kind()
+            ));
+        }
+    };
+    // Claude writes plain JSON; a byte-order mark is tolerated the way the roster does.
+    let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return RegistryRead::Retry(format!(
+            "{}: registry file is not valid JSON",
+            dir.display()
+        ));
+    };
+    let text = |key: &str| {
+        value
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    };
+    if let Some(entry) = text("entrypoint")
+        .filter(|e| e.starts_with(brand::brand().entrypoint_prefix.as_str()) || e == "cc-post")
+    {
+        return RegistryRead::Skip(format!(
+            "{}: registry file is {}'s own (entrypoint {entry}), not a chat",
+            dir.display(),
+            brand::product()
+        ));
+    }
+    let recorded_pid = value.get("pid").and_then(serde_json::Value::as_u64);
+    if recorded_pid != Some(u64::from(pid)) {
+        return RegistryRead::Skip(format!(
+            "{}: registry file names pid {recorded_pid:?}, not {pid}",
+            dir.display()
+        ));
+    }
+    let Some(id) = text("sessionId") else {
+        return RegistryRead::Skip(format!("{}: registry file has no sessionId", dir.display()));
+    };
+    let recorded = text("procStart");
+    let domain = text("pidDomain");
+    match start_check(pid, recorded.as_deref(), domain.as_deref()) {
+        None => {}
+        Some(Ok(gap)) if gap <= 2.0 => {}
+        Some(Ok(gap)) => {
+            return RegistryRead::Retry(format!(
+                "{}: start identity false: the recorded start differs from the live process by {gap:.0} s (pid reused by another process)",
+                dir.display()
+            ));
+        }
+        Some(Err(why)) => {
+            return RegistryRead::Retry(format!("{}: start identity false: {why}", dir.display()));
+        }
+    }
+    let listed = sessions.iter().find(|s| s.id == id);
+    RegistryRead::Chat(Caller {
+        name: listed.map_or_else(|| "Claude chat".to_string(), sender_name_of),
+        reply_socket: text("messagingSocketPath"),
+        id,
+        detected: true,
+    })
+}
+
 /// What `ancestor` is, from the Claude registry folders `claude_dirs` (a `<pid>.json` that
 /// names it, whose recorded start matches the process) and the chats harness hooks
-/// registered (`registered`). the host app's own registration (the hub's) is not a chat.
+/// registered (`registered`). the host app's own registration (the hub's) is not a chat, nor is a
+/// harness registration whose process is not that harness's own (`is_harness_process`): an older
+/// hook registered its parent, a Claude chat, as Muse.
 pub fn chat_process(
     sessions: &[LocalSession],
     registered: &[store::RegisteredSession],
     claude_dirs: &[std::path::PathBuf],
     ancestor: &Ancestor,
 ) -> Option<ChatProcess> {
+    chat_process_noting(sessions, registered, claude_dirs, ancestor).0
+}
+
+/// `chat_process`, plus why each registry folder did not name the process (`registry_chat`),
+/// from the same reads.
+fn chat_process_noting(
+    sessions: &[LocalSession],
+    registered: &[store::RegisteredSession],
+    claude_dirs: &[std::path::PathBuf],
+    ancestor: &Ancestor,
+) -> (Option<ChatProcess>, Vec<String>) {
+    let (caller, notes) = registry_chat(sessions, claude_dirs, ancestor.pid);
+    let found = match caller {
+        Some(caller) => Some(ChatProcess::One(caller)),
+        None => other_chat_process(registered, ancestor),
+    };
+    (found, notes)
+}
+
+/// `chat_process` for a process no Claude registry file names.
+fn other_chat_process(
+    registered: &[store::RegisteredSession],
+    ancestor: &Ancestor,
+) -> Option<ChatProcess> {
     let pid = ancestor.pid;
-    if let (Some(caller), _) = registry_chat(sessions, claude_dirs, pid) {
-        return Some(ChatProcess::One(caller));
-    }
     let harness = |kind: &str| kind == "codex" || codex_hook::valid_hook_harness(kind);
-    if let Some(found) = registered
-        .iter()
-        .find(|r| r.pid == pid && harness(r.kind.as_str()))
-    {
+    if let Some(found) = registered.iter().find(|r| {
+        r.pid == pid
+            && harness(r.kind.as_str())
+            && codex_hook::is_harness_process(r.kind.as_str(), &ancestor.name)
+    }) {
         return Some(ChatProcess::Harness(found.kind.clone()));
     }
     if is_agy(&ancestor.name) {
@@ -1197,12 +1335,28 @@ fn is_agy(name: &str) -> bool {
 ///   chat variable when the processes could not be read.
 ///
 /// Every variable is only checked against the process, never trusted alone.
+///
+/// Before it settles on any ancestor, or on no chat, it looks once more at the nearer ancestors
+/// it passed over: a Claude chat's registry file read while Claude rewrote it fails its check,
+/// and the chat that launched it (a farther Claude chat) must not stand in for it. Only a
+/// verified registry file counts then too.
 pub fn prove_caller(
     sessions: &[LocalSession],
     env: &dyn Fn(&str) -> Option<String>,
     ancestors: Option<&[Ancestor]>,
     chat_process: &dyn Fn(&Ancestor) -> Option<ChatProcess>,
 ) -> Result<Caller, ChatError> {
+    prove_caller_noting(sessions, env, ancestors, chat_process).map(|(caller, _)| caller)
+}
+
+/// `prove_caller`, plus a trace note (a token) when the proof took the second look or ended at a
+/// harness without its variable.
+fn prove_caller_noting(
+    sessions: &[LocalSession],
+    env: &dyn Fn(&str) -> Option<String>,
+    ancestors: Option<&[Ancestor]>,
+    chat_process: &dyn Fn(&Ancestor) -> Option<ChatProcess>,
+) -> Result<(Caller, Option<String>), ChatError> {
     let var = |name: &str| {
         env(name)
             .map(|v| v.trim().to_string())
@@ -1247,31 +1401,55 @@ pub fn prove_caller(
         None => Ok(cli_caller()),
     };
     let Some(ancestors) = ancestors else {
-        return unproven("this computer's process list could not be read to check it");
+        return unproven("this computer's process list could not be read to check it")
+            .map(|caller| (caller, None));
     };
+    let accept = |caller: Caller| {
+        if let Some(socket) = var("CLAUDE_CODE_MESSAGING_SOCKET")
+            && caller
+                .reply_socket
+                .as_deref()
+                .is_some_and(|own| own != socket)
+        {
+            return Err(refuse(
+                "CLAUDE_CODE_MESSAGING_SOCKET",
+                socket.as_str(),
+                format!("this command runs in the Claude chat \"{}\"", caller.name).as_str(),
+            ));
+        }
+        Ok(caller)
+    };
+    let second_look = |passed: &[&Ancestor]| {
+        passed
+            .iter()
+            .copied()
+            .find_map(|ancestor| match chat_process(ancestor) {
+                Some(ChatProcess::One(caller)) => Some((ancestor.pid, caller)),
+                _ => None,
+            })
+    };
+    let mut passed: Vec<&Ancestor> = Vec::new();
     for ancestor in ancestors {
-        match chat_process(ancestor) {
-            None => continue,
-            Some(ChatProcess::One(caller)) => {
-                if let Some(socket) = var("CLAUDE_CODE_MESSAGING_SOCKET")
-                    && caller
-                        .reply_socket
-                        .as_deref()
-                        .is_some_and(|own| own != socket)
-                {
-                    return Err(refuse(
-                        "CLAUDE_CODE_MESSAGING_SOCKET",
-                        socket.as_str(),
-                        format!("this command runs in the Claude chat \"{}\"", caller.name)
-                            .as_str(),
-                    ));
-                }
-                return Ok(caller);
+        let found = match chat_process(ancestor) {
+            None => {
+                passed.push(ancestor);
+                continue;
             }
-            Some(ChatProcess::Harness(kind)) => {
+            Some(found) => {
+                if let Some((pid, caller)) = second_look(passed.as_slice()) {
+                    let note = format!("proven_on_second_look_pid_{pid}");
+                    return accept(caller).map(|caller| (caller, Some(note)));
+                }
+                found
+            }
+        };
+        match found {
+            ChatProcess::One(caller) => return accept(caller).map(|caller| (caller, None)),
+            ChatProcess::Harness(kind) => {
                 let variable = harness_variable(&kind);
                 let Some(id) = var(variable.as_str()) else {
-                    return Ok(cli_caller());
+                    let note = format!("harness_{kind}_pid_{}_without_variable", ancestor.pid);
+                    return Ok((cli_caller(), Some(note)));
                 };
                 let listed = sessions.iter().find(|s| s.id == id);
                 if let Some(other) = listed.filter(|s| s.kind != kind) {
@@ -1291,16 +1469,23 @@ pub fn prove_caller(
                     .flat_map(char::to_uppercase)
                     .chain(kind.chars().skip(1))
                     .collect();
-                return Ok(Caller {
-                    name: listed.map_or_else(|| format!("{word} chat"), sender_name_of),
-                    id,
-                    reply_socket: None,
-                    detected: false,
-                });
+                return Ok((
+                    Caller {
+                        name: listed.map_or_else(|| format!("{word} chat"), sender_name_of),
+                        id,
+                        reply_socket: None,
+                        detected: false,
+                    },
+                    None,
+                ));
             }
         }
     }
-    unproven("this command does not run inside any chat")
+    if let Some((pid, caller)) = second_look(passed.as_slice()) {
+        let note = format!("proven_on_second_look_pid_{pid}");
+        return accept(caller).map(|caller| (caller, Some(note)));
+    }
+    unproven("this command does not run inside any chat").map(|caller| (caller, None))
 }
 
 /// Work out the calling chat. With `from` (`--from`, a chat id or title on this computer) it is
@@ -1357,7 +1542,8 @@ pub fn identify(
             })
             .collect()
     });
-    prove_caller(sessions, env, ancestors.as_deref(), &|ancestor| {
+    PROOF_NOTE.with(|kept| *kept.borrow_mut() = None);
+    let (caller, note) = prove_caller_noting(sessions, env, ancestors.as_deref(), &|ancestor| {
         chat_process(sessions, &registered, &claude_dirs, ancestor)
     })
     .map_err(|error| match error {
@@ -1366,7 +1552,50 @@ pub fn identify(
             proof_trace(sessions, ancestry.as_ref(), &claude_dirs)
         )),
         other => other,
-    })
+    })?;
+    // A plain terminal while a Claude chat's variables are set is a proof that failed: keep why
+    // for the send trace (`trace_sender_proof`) and the whole proof trace in the log.
+    let claude_variables = CLAUDE_VARIABLES
+        .iter()
+        .any(|name| env(name).is_some_and(|value| !value.trim().is_empty()));
+    let note = note.or_else(|| {
+        (caller.id == CLI_CALLER_ID && claude_variables)
+            .then(|| "cli_with_claude_variables".to_string())
+    });
+    if let Some(note) = note {
+        if caller.id == CLI_CALLER_ID && claude_variables {
+            sendlog::event(
+                rightkit_logs::Level::Warn,
+                "chat.sender.unproven",
+                json!({
+                    "reason": note.as_str(),
+                    "proofTrace": proof_trace(sessions, ancestry.as_ref(), &claude_dirs),
+                }),
+            );
+        }
+        PROOF_NOTE.with(|kept| *kept.borrow_mut() = Some(note));
+    }
+    Ok(caller)
+}
+
+/// The variables a Claude chat sets for the commands it runs.
+const CLAUDE_VARIABLES: [&str; 3] = [
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_SESSION_ID",
+    "CLAUDE_CODE_SESSION_ID",
+];
+
+thread_local! {
+    /// Why the last `identify` on this thread proved as it did, when it is worth a trace mark.
+    static PROOF_NOTE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Mark the send trace `id` with why the sender proof just made (`identify`) fell back to a plain
+/// terminal or needed its second look, so `<cli> chat trace` shows it. Nothing otherwise.
+pub fn trace_sender_proof(store: &Store, id: &str) {
+    if let Some(note) = PROOF_NOTE.with(|kept| kept.borrow_mut().take()) {
+        trace::mark(store, id, "sender.proof", &note);
+    }
 }
 
 /// The process start a Claude registry file records: `procStart` on macOS, `procStartFt` on
@@ -1550,6 +1779,17 @@ fn direct_post_trusted() -> bool {
 const HUB_VERDICT_WAIT: Duration = Duration::from_secs(15);
 const _: () = assert!(HUB_VERDICT_WAIT.as_millis() + 5_000 <= links::REMOTE_TIMEOUT.as_millis());
 
+/// How long one chat of a group send waits for its verdict once the hub has the message; past it
+/// the message is reported `queued` and its receipt comes later. One slow chat then never holds
+/// the sender (a 12-chat send took over 4 minutes).
+const GROUP_VERDICT_WAIT: Duration = Duration::from_secs(3);
+const _: () = assert!(GROUP_VERDICT_WAIT.as_millis() < HUB_VERDICT_WAIT.as_millis());
+
+/// Whether `verdict` is a group send's short wait, not a single send's `HUB_VERDICT_WAIT`.
+fn group_verdict(verdict: Duration) -> bool {
+    verdict < HUB_VERDICT_WAIT
+}
+
 /// Put `env` into a chat on this computer the way that works here: through
 /// the running hub (a registered peer) when a direct post would be dropped,
 /// else directly. `reply_socket` as in `deliver_local_via`. Refused while the
@@ -1560,7 +1800,18 @@ pub fn deliver_here(
     env: &Envelope,
     reply_socket: Option<&str>,
 ) -> Receipt {
-    let receipt = deliver_here_by_route(store, session, env, reply_socket);
+    deliver_here_within(store, session, env, reply_socket, HUB_VERDICT_WAIT)
+}
+
+/// `deliver_here`, waiting at most `verdict` for the chat's verdict once the hub has the message.
+fn deliver_here_within(
+    store: &Store,
+    session: &LocalSession,
+    env: &Envelope,
+    reply_socket: Option<&str>,
+    verdict: Duration,
+) -> Receipt {
+    let receipt = deliver_here_by_route(store, session, env, reply_socket, verdict);
     if reached_chat(receipt.state) {
         store.note_chat_met(&session.id);
     }
@@ -1573,6 +1824,7 @@ fn deliver_here_by_route(
     session: &LocalSession,
     env: &Envelope,
     reply_socket: Option<&str>,
+    verdict: Duration,
 ) -> Receipt {
     if let Some(off) = chat_off(store, &env.id, &session.id) {
         return off;
@@ -1580,8 +1832,12 @@ fn deliver_here_by_route(
     let needs_hub = session.kind == "claude" && !direct_post_trusted();
     // The hub owns the reply listener on both platforms: a delivery it posts advertises a
     // real reply address. A CLI without one keeps a local message for its target. The hub is preferred
-    // whenever it runs; the direct post stays for when it does not (and is trusted).
-    let prefer_hub = session.kind == "claude" && control::hub_running(store);
+    // whenever it runs; the direct post stays for when it does not (and is trusted). One chat of
+    // a group send (`verdict` shorter than `HUB_VERDICT_WAIT`) of any kind also goes through the
+    // hub when it runs, so the sender waits at most `verdict`: here a Codex delivery takes up to
+    // about 20 s and an Antigravity turn up to 50 s. A single send keeps its own route.
+    let prefer_hub =
+        (session.kind == "claude" || group_verdict(verdict)) && control::hub_running(store);
     if (needs_hub || prefer_hub) && control::hub_running(store) {
         // A message the chat already has is answered from its delivery record without asking
         // the hub (the hub checks the record again under its lock before it pushes).
@@ -1599,7 +1855,7 @@ fn deliver_here_by_route(
             state,
             detail,
         };
-        return match control::call(store, "deliver", args, HUB_VERDICT_WAIT) {
+        return match control::call_settling(store, "deliver", args, HUB_VERDICT_WAIT, verdict) {
             Ok(reply) if reply["ok"].as_bool() == Some(true) => result(
                 reply["status"]
                     .as_str()
@@ -1715,16 +1971,103 @@ fn resolve_target(
     me: &Identity,
     to: &str,
 ) -> Result<(Peer, Option<LocalSession>), ChatError> {
-    resolve_target_routed(store, me, to, None).map(|(peer, known, _)| (peer, known))
+    resolve_target_routed(store, me, to, None, None).map(|(peer, known, _)| (peer, known))
+}
+
+/// The listings a group send resolves every pick against (`resolve_target_routed`): each linked
+/// computer is asked once for the whole send, not once per pick (12 picks took 12 s), and the
+/// listing of every link waits at most `mesh::PEERS_WAIT`, never an offline link's
+/// `REMOTE_TIMEOUT` (60 s), before any delivery starts.
+#[derive(Default)]
+struct Listings {
+    by_link: std::cell::RefCell<Vec<LinkListing>>,
+    all: std::cell::RefCell<Option<Vec<links::RemoteChats>>>,
+}
+
+/// A link's name and what it answered.
+type LinkListing = (String, Result<links::RemoteListing, String>);
+
+impl Listings {
+    /// `links::list_chats_or_twin`, asked once per link.
+    fn chats_of(&self, store: &Store, link: &links::Link) -> Result<links::RemoteListing, String> {
+        let kept = self
+            .by_link
+            .borrow()
+            .iter()
+            .find(|(device, _)| device.eq_ignore_ascii_case(&link.device))
+            .map(|(_, listing)| listing.clone());
+        if let Some(listing) = kept {
+            return listing;
+        }
+        let listing = links::list_chats_or_twin(store, link);
+        self.by_link
+            .borrow_mut()
+            .push((link.device.clone(), listing.clone()));
+        listing
+    }
+
+    /// `links::list_all_within` with `mesh::PEERS_WAIT`, asked once. A link that does not answer
+    /// in time is listed from its kept listing, as unreachable.
+    fn all(&self, store: &Store) -> Vec<links::RemoteChats> {
+        if let Some(remotes) = self.all.borrow().as_ref() {
+            return remotes.clone();
+        }
+        let remotes = links::list_all_within(store, Some(mesh::PEERS_WAIT));
+        *self.all.borrow_mut() = Some(remotes.clone());
+        remotes
+    }
+
+    /// `resolve_target` for one pick, against `sessions` and the kept listings.
+    fn resolve(
+        &self,
+        store: &Store,
+        me: &Identity,
+        to: &str,
+        sessions: &[LocalSession],
+    ) -> Result<(Peer, Option<LocalSession>), ChatError> {
+        resolve_target_routed(store, me, to, Some(sessions), Some(self))
+            .map(|(peer, known, _)| (peer, known))
+    }
+
+    /// `all_peers`, from `sessions` and the kept listing.
+    fn peers(&self, store: &Store, me: &Identity, sessions: &[LocalSession]) -> Vec<Peer> {
+        roster::merge_with(
+            sessions,
+            &me.alias,
+            &self.all(store),
+            &links::live_sessions_elsewhere(store),
+        )
+    }
+}
+
+/// `all_peers` from `sessions`, this computer's chats as already read; with `listings` from the
+/// listings kept for this send.
+fn peers_in(
+    store: &Store,
+    me: &Identity,
+    listings: Option<&Listings>,
+    sessions: &[LocalSession],
+) -> Vec<Peer> {
+    match listings {
+        Some(kept) => kept.peers(store, me, sessions),
+        None => roster::merge_with(
+            sessions,
+            &me.alias,
+            &links::list_all_within(store, None),
+            &links::live_sessions_elsewhere(store),
+        ),
+    }
 }
 
 /// `resolve_target`, plus the receipt sentence when a name matched several chats and went to the
-/// only live one (`roster::resolve_routed`).
+/// only live one (`roster::resolve_routed`). `listings` keeps what linked computers answered
+/// for the next pick of the same send.
 fn resolve_target_routed(
     store: &Store,
     me: &Identity,
     to: &str,
     supplied: Option<&[LocalSession]>,
+    listings: Option<&Listings>,
 ) -> Result<(Peer, Option<LocalSession>, Option<String>), ChatError> {
     let scanned = std::cell::LazyCell::new(|| roster::local_sessions(store));
     let sessions = || supplied.unwrap_or_else(|| scanned.as_slice());
@@ -1760,7 +2103,7 @@ fn resolve_target_routed(
             if session.kind == "claude"
                 && session.liveness != "live"
                 && links::live_sessions_elsewhere(store).contains(session.id.as_str())
-                && let Some(peer) = all_peers(store, me)
+                && let Some(peer) = peers_in(store, me, listings, sessions())
                     .into_iter()
                     .find(|p| !p.local && p.session == session.id)
             {
@@ -1812,7 +2155,10 @@ fn resolve_target_routed(
         };
         let query = format!("{before}{}{after}", link.device);
         named = Some((link.device.clone(), query.clone()));
-        let listing = links::list_chats_or_twin(store, &link);
+        let listing = match listings {
+            Some(kept) => kept.chats_of(store, &link),
+            None => links::list_chats_or_twin(store, &link),
+        };
         if let Err(e) = &listing
             && to.contains(':')
             && !to.contains(" on ")
@@ -1839,7 +2185,11 @@ fn resolve_target_routed(
         && sessions
             .iter()
             .any(|s| s.name.eq_ignore_ascii_case(to.trim()));
-    let remotes = links::list_all_within(store, local_title.then_some(mesh::PEERS_WAIT));
+    let wait = local_title.then_some(mesh::PEERS_WAIT);
+    let remotes = match listings {
+        Some(kept) => kept.all(store),
+        None => links::list_all_within(store, wait),
+    };
     let peers = roster::merge_with(
         sessions,
         &me.alias,
@@ -2034,7 +2384,17 @@ pub fn send_self_traced(
                 detail: off.detail,
             });
         }
-        send_to_peer(store, me, from, peer, None, text, None, id)
+        send_to_peer(
+            store,
+            me,
+            from,
+            peer,
+            None,
+            text,
+            None,
+            id,
+            Within::standard(),
+        )
     })();
     sending.finish(match &result {
         Ok(outcome) => ReceiptState::parse(&outcome.status)
@@ -2176,6 +2536,49 @@ pub fn trace_result<T, E>(
     result
 }
 
+/// `send_text` against this computer's chats as the caller already has them (the hub's snapshot,
+/// `serve::chat_send`): the target, the sender's harness and the delivery come from `sessions`,
+/// with no sweep of the chat folders. An exact id the list lacks (a chat newer than the snapshot,
+/// or no snapshot yet) is looked up on its own (`roster::local_session_by_id_within`), whatever
+/// its kind; a lookup past its wait is a delivery error ("send it again"), never "not found".
+pub fn send_text_from_roster(
+    store: &Store,
+    me: &Identity,
+    from: &Caller,
+    to: &str,
+    text: &str,
+    sessions: &[LocalSession],
+) -> Result<SendOutcome, ChatError> {
+    let extended: Vec<LocalSession>;
+    let mut sessions = sessions;
+    if let Some(id) = exact_local_id(to)
+        && !sessions.iter().any(|s| s.id.eq_ignore_ascii_case(id))
+    {
+        match roster::local_session_by_id_within(store, id, roster::LOOKUP_WAIT) {
+            Ok(Some(found)) if found.id.eq_ignore_ascii_case(id) => {
+                extended = sessions.iter().cloned().chain([found]).collect();
+                sessions = &extended;
+            }
+            Ok(_) => {}
+            Err(roster::LookupTimedOut) => {
+                return Err(ChatError::Delivery(format!(
+                    "couldn't look up the chat \"{id}\" on this computer in time; send it again"
+                )));
+            }
+        }
+    }
+    send_text_routed(
+        store,
+        me,
+        from,
+        to,
+        text,
+        None,
+        Some(sessions),
+        &new_trace_id(),
+    )
+}
+
 pub fn send_text_traced(
     store: &Store,
     me: &Identity,
@@ -2234,7 +2637,7 @@ fn send_text_routed(
             });
         }
         let (peer, known, note) = trace_result(store, id, "recipient.lookup", || {
-            resolve_target_routed(store, me, to, sessions)
+            resolve_target_routed(store, me, to, sessions, None)
         })?;
         let now = envelope::now_ms();
         if stale == Some(false) && roster::is_stale_recipient(&peer, now) {
@@ -2263,7 +2666,22 @@ fn send_text_routed(
             ))));
         }
         let described = roster::describe(&peer, now);
-        let mut outcome = send_to_peer(store, me, from, peer, known, text, None, id)?;
+        // The roster this send already read names the sender's harness: no second read.
+        let from_chat = sessions.map(|s| FromChat::read(store, me, from, Some(s)));
+        let mut outcome = send_to_peer(
+            store,
+            me,
+            from,
+            peer,
+            known,
+            text,
+            None,
+            id,
+            Within {
+                verdict: HUB_VERDICT_WAIT,
+                from_chat: from_chat.as_ref(),
+            },
+        )?;
         if stale.is_some() || note.is_some() {
             let mut named = format!("to {described}");
             if let Some(note) = note {
@@ -2340,6 +2758,7 @@ pub fn send_reply_traced(
             text,
             None,
             id,
+            Within::standard(),
         )
     })();
     sending.finish(match &result {
@@ -2541,7 +2960,17 @@ pub fn send_with_files_traced(
             "chat.attach.sent",
             json!({ "files": paths.len(), "bytes": bytes }),
         );
-        send_to_peer(store, me, from, peer, None, text, Some(attachment), id)
+        send_to_peer(
+            store,
+            me,
+            from,
+            peer,
+            None,
+            text,
+            Some(attachment),
+            id,
+            Within::standard(),
+        )
     })();
     sending.finish(match &result {
         Ok(outcome) => ReceiptState::parse(&outcome.status)
@@ -2704,6 +3133,20 @@ pub fn broadcast_traced(
     text: &str,
     id: &str,
 ) -> Result<Vec<SendOutcome>, ChatError> {
+    broadcast_from_roster_traced(store, me, from, picks, text, None, id)
+}
+
+/// `broadcast_traced` against `sessions`, this computer's chats as the caller already read them
+/// (the CLI reads them once to prove the sender); `None` reads them here.
+pub fn broadcast_from_roster_traced(
+    store: &Store,
+    me: &Identity,
+    from: &Caller,
+    picks: &[Pick],
+    text: &str,
+    sessions: Option<&[LocalSession]>,
+    id: &str,
+) -> Result<Vec<SendOutcome>, ChatError> {
     trace::begin(store, id);
     if let Some(off) = chat_off(store, "", "") {
         return Ok(picks
@@ -2719,22 +3162,35 @@ pub fn broadcast_traced(
     let mut outcomes: Vec<SendOutcome> = Vec::new();
     let selection = trace::start(store, id, "group.selection");
     let mut targets: Vec<(Peer, Option<LocalSession>, String)> = Vec::new();
-    let sessions = roster::local_sessions(store);
+    let scanned;
+    let sessions: &[LocalSession] = match sessions {
+        Some(sessions) => sessions,
+        None => {
+            scanned = roster::local_sessions(store);
+            &scanned
+        }
+    };
+    // Several picks, and any group pick, resolve against one read of this computer's chats and
+    // one bounded listing of the linked ones (`Listings`). One `--to` resolves as `send` does.
+    let listings = Listings::default();
+    let kept = (picks.len() > 1).then_some(&listings);
     let mut members: Option<Vec<Peer>> = None;
     for pick in picks {
         match pick {
             Pick::Chat(to) => {
                 let child = new_trace_id();
                 trace::mark(store, &child, "group.member", "selected");
-                match trace_result(store, &child, "recipient.lookup", || {
-                    resolve_target(store, me, to)
+                match trace_result(store, &child, "recipient.lookup", || match kept {
+                    Some(kept) => kept.resolve(store, me, to, sessions),
+                    None => resolve_target_routed(store, me, to, Some(sessions), None)
+                        .map(|(peer, known, _)| (peer, known)),
                 }) {
                     Ok((peer, known)) => targets.push((peer, known, child)),
                     Err(e) => outcomes.push(failed_traced(to, &me.alias, &e, &child)),
                 }
             }
             group => {
-                let all = members.get_or_insert_with(|| all_peers(store, me));
+                let all = members.get_or_insert_with(|| listings.peers(store, me, sessions));
                 for peer in all.iter() {
                     if peer.local && peer.session == from.id {
                         continue;
@@ -2775,13 +3231,38 @@ pub fn broadcast_traced(
         )));
     }
     selection.finish("ok");
-    for (peer, known, child) in plan {
+    // One chat's slow verdict must not hold the others: with more than one, each waits
+    // `GROUP_VERDICT_WAIT` and they run side by side, so the send takes about as long as its
+    // slowest chat, not the sum.
+    let verdict = if plan.len() > 1 {
+        GROUP_VERDICT_WAIT
+    } else {
+        HUB_VERDICT_WAIT
+    };
+    for (_, _, child) in &plan {
+        trace::begin(store, child);
+        trace::mark(store, child, "group.parent", id);
+        trace::mark(store, id, "group.child", child);
+    }
+    let from_chat = FromChat::read(store, me, from, Some(sessions));
+    let from_chat = &from_chat;
+    let sent = run_bounded(plan, GROUP_SENDS_AT_ONCE, |(peer, known, child)| {
         let label = peer.display.clone();
-        trace::begin(store, &child);
-        trace::mark(store, &child, "group.parent", id);
-        trace::mark(store, id, "group.child", &child);
         let sending = trace::start(store, &child, "sender.send");
-        let result = send_to_peer(store, me, from, peer, known, text, None, &child);
+        let result = send_to_peer(
+            store,
+            me,
+            from,
+            peer,
+            known,
+            text,
+            None,
+            &child,
+            Within {
+                verdict,
+                from_chat: Some(from_chat),
+            },
+        );
         sending.finish(match &result {
             Ok(outcome) => ReceiptState::parse(&outcome.status)
                 .unwrap_or(ReceiptState::Unknown)
@@ -2789,11 +3270,66 @@ pub fn broadcast_traced(
             Err(error) => trace_error_code(error),
         });
         match result {
-            Ok(outcome) => outcomes.push(outcome),
-            Err(e) => outcomes.push(failed_traced(&label, &me.alias, &e, &child)),
+            Ok(outcome) => outcome,
+            Err(e) => failed_traced(&label, &me.alias, &e, &child),
+        }
+    });
+    outcomes.extend(sent);
+    Ok(outcomes)
+}
+
+/// The most deliveries of one group send that run at once.
+const GROUP_SENDS_AT_ONCE: usize = 16;
+const _: () = assert!(GROUP_SENDS_AT_ONCE > 1 && GROUP_SENDS_AT_ONCE <= FANOUT_LIMIT);
+
+/// `run` over every item, on at most `limit` threads at once; the results in `items`' order.
+fn run_bounded<T, R, F>(items: Vec<T>, limit: usize, run: F) -> Vec<R>
+where
+    T: Send,
+    R: Send,
+    F: Fn(T) -> R + Sync,
+{
+    let total = items.len();
+    let queue = std::sync::Mutex::new(items.into_iter().enumerate());
+    let done: std::sync::Mutex<Vec<Option<R>>> =
+        std::sync::Mutex::new((0..total).map(|_| None).collect());
+    std::thread::scope(|scope| {
+        for _ in 0..limit.clamp(1, total.max(1)) {
+            scope.spawn(|| {
+                loop {
+                    let next = queue.lock().unwrap_or_else(|p| p.into_inner()).next();
+                    let Some((index, item)) = next else {
+                        break;
+                    };
+                    let result = run(item);
+                    done.lock().unwrap_or_else(|p| p.into_inner())[index] = Some(result);
+                }
+            });
+        }
+    });
+    done.into_inner()
+        .unwrap_or_else(|p| p.into_inner())
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// How long a send waits at most for a chat here once the hub has the message, and the sender's
+/// harness and stamp when the caller already read them for the whole send (`None` reads them
+/// per send).
+#[derive(Clone, Copy)]
+struct Within<'a> {
+    verdict: Duration,
+    from_chat: Option<&'a FromChat>,
+}
+
+impl Within<'static> {
+    fn standard() -> Self {
+        Within {
+            verdict: HUB_VERDICT_WAIT,
+            from_chat: None,
         }
     }
-    Ok(outcomes)
 }
 
 /// Send `text` to a chat already resolved to `peer` (with its local session when it is on this
@@ -2808,24 +3344,29 @@ fn send_to_peer(
     text: &str,
     attachment: Option<Attachment>,
     id: &str,
+    within: Within<'_>,
 ) -> Result<SendOutcome, ChatError> {
+    let Within { verdict, from_chat } = within;
     if peer.local && peer.session == from.id {
         return Err(ChatError::Invalid(
             "that is this chat; pick another one".to_string(),
         ));
     }
     receipts::note_sender(store, &from.id);
-    let harness = if from.id == CLI_CALLER_ID {
-        String::new()
-    } else {
-        harness_of_chat(store, &from.id)
+    let read;
+    let from_chat = match from_chat {
+        Some(from_chat) => from_chat,
+        None => {
+            read = FromChat::read(store, me, from, None);
+            &read
+        }
     };
     let env = Envelope::new(
         Sender {
             device: me.alias.clone(),
             session: from.id.clone(),
             name: format!("{} on {}", from.name, me.alias),
-            harness,
+            harness: from_chat.harness.clone(),
             device_id: local_device_id(store),
         },
         Target {
@@ -2837,13 +3378,11 @@ fn send_to_peer(
     let mut env = env;
     env.id = id.to_string();
     env.attachment = attachment;
-    // The user's latest turns in the sending chat, read here from its transcript (#400), only
-    // for a chat proven from the calling process (#191).
-    let mut env = if from.detected {
-        let stamp = said::stamp_for(store, me, &env.from.harness, &from.id);
-        env.stamped(stamp)
-    } else {
-        env
+    // The user's latest turns in the sending chat (`FromChat`), only for a chat proven from the
+    // calling process (#191).
+    let mut env = match &from_chat.stamp {
+        Some(stamp) => env.stamped(stamp.clone()),
+        None => env,
     };
     env.verified = from.detected;
     if is_self_peer(&peer) {
@@ -2866,7 +3405,8 @@ fn send_to_peer(
                 .ok_or_else(|| ChatError::NotFound(peer.display.clone()))?,
         };
         let delivery = trace::start(store, id, "delivery.local");
-        let receipt = deliver_here(store, &session, &env, from.reply_socket.as_deref());
+        let receipt =
+            deliver_here_within(store, &session, &env, from.reply_socket.as_deref(), verdict);
         delivery.finish(receipt.state.as_str());
         if receipt.state != ReceiptState::Refused {
             store.note_sent(receipt.state.as_str());
@@ -2884,7 +3424,12 @@ fn send_to_peer(
     let delivery = trace::start(store, id, "delivery.remote");
     let env = seal(store, &link, env);
     let started = std::time::Instant::now();
-    let (posted, trace) = links::post_traced_in(store, &link, &env);
+    // One chat of a group send asks the other computer for the same short verdict wait.
+    let (posted, trace) = if group_verdict(verdict) {
+        links::post_traced_within(store, &link, &env, verdict)
+    } else {
+        links::post_traced_in(store, &link, &env)
+    };
     // One `chat.send` line in the hub log for every send to another computer, whatever came back
     // (#500). No message text, title or address.
     let state = match &posted {
@@ -2932,6 +3477,14 @@ const ENVELOPE_MAX_AGE_MS: u64 = 24 * 60 * 60 * 1000;
 /// post retried after its receipt came too late) is answered with the receipt it got the first
 /// time, so the sender gets a definite answer and the chat gets it once.
 pub fn receive(store: &Store, env: &Envelope) -> Receipt {
+    receive_within(store, env, None)
+}
+
+/// `receive`, with the verdict wait a group send's device-link post asked for (`verdict_ms`,
+/// `receiver_verdict`): the chat here is then reported `queued` past that wait, so one slow
+/// chat on this computer does not hold the sender.
+pub fn receive_within(store: &Store, env: &Envelope, verdict_ms: Option<u64>) -> Receipt {
+    let verdict = receiver_verdict(verdict_ms);
     let started = std::time::Instant::now();
     let mut repeat = false;
     if let Some(link) = sender_link(store, env) {
@@ -2942,7 +3495,7 @@ pub fn receive(store: &Store, env: &Envelope) -> Receipt {
     }
     let acceptance = trace::start(store, &env.id, "receiver.accept");
     let mut reason = "";
-    let receipt = receive_inner(store, env, &mut repeat, &mut reason);
+    let receipt = receive_inner(store, env, &mut repeat, &mut reason, verdict);
     acceptance.finish(receipt.state.as_str());
     let took_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     // The sender stops waiting 15 s after its first attempt and, after a redial, 45 s in all, and
@@ -2965,7 +3518,10 @@ pub fn receive(store: &Store, env: &Envelope) -> Receipt {
         "chat.receive",
         json!({
             "state": receipt.state.as_str(),
-            "reason": (receipt.state == ReceiptState::Refused).then_some(reason),
+            // A refusal's reason, and `lookup_timeout` for an `unknown` whose chat could not be
+            // looked up in time.
+            "reason": (receipt.state == ReceiptState::Refused || reason == "lookup_timeout")
+                .then_some(reason),
             "repeat": repeat,
             "durationMs": took_ms,
             "lateReceipt": late
@@ -3019,11 +3575,20 @@ fn settled_delivery(
     }
 }
 
+/// The verdict wait a post asked for, held between 1 s and `HUB_VERDICT_WAIT`;
+/// `HUB_VERDICT_WAIT` when it asked for none.
+fn receiver_verdict(verdict_ms: Option<u64>) -> Duration {
+    verdict_ms.map_or(HUB_VERDICT_WAIT, |ms| {
+        Duration::from_millis(ms).clamp(Duration::from_secs(1), HUB_VERDICT_WAIT)
+    })
+}
+
 fn receive_inner(
     store: &Store,
     env: &Envelope,
     repeat: &mut bool,
     reason: &mut &'static str,
+    verdict: Duration,
 ) -> Receipt {
     let refuse = |detail: &str| Receipt {
         msg_id: env.id.clone(),
@@ -3046,24 +3611,42 @@ fn receive_inner(
              (use `@cli@ chat send` here)",
         ));
     }
-    // The target comes from the hub's own roster scan (at most a few seconds old) and a fresh sweep
-    // only when that scan does not list it: every delivery used to sweep every chat folder itself
-    // (on the Dell ~7 GB), so under a disk stall a burst of deliveries queued behind sweeps that
-    // took minutes.
+    // In the hub the target comes from the scan lane's snapshot, and a lookup of that one chat
+    // (at most `LOOKUP_WAIT`) only when the snapshot does not list it; never a sweep. Every
+    // delivery used to sweep every chat folder itself (on the Dell ~7 GB), so under a disk stall a
+    // burst of deliveries queued behind sweeps that took minutes. A `receive` in a CLI process (no
+    // hub there) sweeps for itself, as before.
     let lookup = trace::start(store, &env.id, "receiver.lookup");
-    let mut sessions = hub::local_chats(store, hub::SESSION_SCAN_EVERY);
-    if !sessions.iter().any(|s| s.id == env.to.session) {
-        sessions = roster::local_sessions(store);
-    }
-    lookup.finish(if sessions.iter().any(|s| s.id == env.to.session) {
-        "ok"
-    } else {
-        "not_found"
+    let found = hub::local_chat(
+        store,
+        &env.to.session,
+        roster::LOOKUP_WAIT,
+        hub::ChatId::Session,
+    );
+    lookup.finish(match &found {
+        Ok(Some(_)) => "ok",
+        Ok(None) => "not_found",
+        Err(roster::LookupTimedOut) => "timed_out",
     });
-    let Some(session) = sessions.iter().find(|s| s.id == env.to.session) else {
-        *reason = "chat_gone";
-        return refuse("That chat isn't open on this computer any more.");
+    let session = match found {
+        Ok(Some(session)) => session,
+        Ok(None) => {
+            *reason = "chat_gone";
+            return refuse("That chat isn't open on this computer any more.");
+        }
+        // Whether the chat is open is not known: `unknown` (send again), never `refused`.
+        Err(roster::LookupTimedOut) => {
+            *reason = "lookup_timeout";
+            return Receipt {
+                msg_id: env.id.clone(),
+                session: env.to.session.clone(),
+                ..Receipt::unknown(
+                    "This computer could not look the chat up in time; send the message again.",
+                )
+            };
+        }
     };
+    let session = &session;
     let repeat_until = std::time::Instant::now() + REPEAT_WAIT;
     match store.journal_seen(store::origin_key(env), &env.id, &store::payload_hash(env)) {
         store::Seen::New => {}
@@ -3093,7 +3676,7 @@ fn receive_inner(
         }
     }
     let delivery = trace::start(store, &env.id, "receiver.delivery");
-    let mut receipt = deliver_here(store, session, env, None);
+    let mut receipt = deliver_here_within(store, session, env, None, verdict);
     delivery.finish(receipt.state.as_str());
     // A repeat that raced the first delivery (it had not marked the id in progress when this one
     // looked) is told "being delivered right now"; wait for the first to finish and give its receipt.
@@ -3190,5 +3773,398 @@ mod restart_tests {
             &caller(true),
             &route(Some("d:/work"), "Pulsar")
         ));
+    }
+}
+
+#[cfg(test)]
+mod group_send_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn outcomes_keep_the_plan_order() {
+        // Later items finish first, so completion order is the reverse of the plan.
+        let items: Vec<u64> = (0..24).collect();
+        let out = run_bounded(items, 8, |n| {
+            std::thread::sleep(Duration::from_millis(48 - 2 * n));
+            n * 10
+        });
+        assert_eq!(out, (0..24).map(|n| n * 10).collect::<Vec<u64>>());
+    }
+
+    #[test]
+    fn no_more_than_the_limit_run_at_once() {
+        let running = AtomicUsize::new(0);
+        let most = AtomicUsize::new(0);
+        let out = run_bounded((0..40).collect::<Vec<usize>>(), 4, |n| {
+            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+            most.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(20));
+            running.fetch_sub(1, Ordering::SeqCst);
+            n
+        });
+        assert_eq!(out.len(), 40);
+        let most = most.load(Ordering::SeqCst);
+        assert!(most <= 4, "{most} ran at once");
+        assert!(most >= 2, "the items ran one at a time");
+    }
+
+    #[test]
+    fn a_receiver_honours_the_shorter_wait_a_group_post_asks_for() {
+        assert_eq!(receiver_verdict(None), HUB_VERDICT_WAIT);
+        assert_eq!(receiver_verdict(Some(3_000)), GROUP_VERDICT_WAIT);
+        assert_eq!(receiver_verdict(Some(0)), Duration::from_secs(1));
+        assert_eq!(receiver_verdict(Some(600_000)), HUB_VERDICT_WAIT);
+        assert!(group_verdict(receiver_verdict(Some(3_000))));
+        assert!(!group_verdict(receiver_verdict(None)));
+    }
+
+    #[test]
+    fn an_empty_plan_and_a_zero_limit_still_run() {
+        let empty: Vec<u8> = run_bounded(Vec::<u8>::new(), 16, |n| n);
+        assert!(empty.is_empty());
+        assert_eq!(run_bounded(vec![1, 2, 3], 0, |n: i32| n + 1), vec![2, 3, 4]);
+    }
+}
+
+#[cfg(test)]
+mod proof_tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    const REGISTRY: &[u8] = br#"{"pid":46064,"sessionId":"s-46064","entrypoint":"cli"}"#;
+
+    fn dirs() -> Vec<PathBuf> {
+        vec![PathBuf::from("sessions")]
+    }
+
+    fn no_start(_: u32, _: Option<&str>, _: Option<&str>) -> Option<Result<f64, &'static str>> {
+        None
+    }
+
+    fn chat(pid: u32) -> Caller {
+        Caller {
+            id: format!("s-{pid}"),
+            name: "Claude chat".to_string(),
+            reply_socket: Some(format!("socket-{pid}")),
+            detected: true,
+        }
+    }
+
+    fn ancestor(pid: u32, name: &str) -> Ancestor {
+        Ancestor {
+            pid,
+            name: name.to_string(),
+        }
+    }
+
+    /// The Dell's ancestry: bash < the chat 46064 < a claude.exe registered as Muse < claude.exe.
+    fn walk() -> Vec<Ancestor> {
+        vec![
+            ancestor(700, "bash.exe"),
+            ancestor(46064, "claude.exe"),
+            ancestor(32988, "claude.exe"),
+            ancestor(100, "claude.exe"),
+        ]
+    }
+
+    fn no_env(_: &str) -> Option<String> {
+        None
+    }
+
+    fn claude_env(name: &str) -> Option<String> {
+        (name == "CLAUDE_CODE_SESSION_ID").then(|| "s-46064".to_string())
+    }
+
+    #[test]
+    fn a_registry_file_read_mid_rewrite_is_read_again() {
+        let reads = Cell::new(0);
+        let read = |_: &Path| {
+            reads.set(reads.get() + 1);
+            Ok(if reads.get() == 1 {
+                br#"{"pid":460"#.to_vec()
+            } else {
+                REGISTRY.to_vec()
+            })
+        };
+        let (found, _) = registry_chat_with(&[], &dirs(), 46064, &read, &no_start, Duration::ZERO);
+        assert_eq!(
+            found.map(|c| (c.id, c.detected)),
+            Some(("s-46064".to_string(), true))
+        );
+        assert_eq!(reads.get(), 2);
+    }
+
+    #[test]
+    fn a_refused_read_and_a_failed_start_check_are_tried_again() {
+        let reads = Cell::new(0);
+        let read = |_: &Path| {
+            reads.set(reads.get() + 1);
+            if reads.get() == 1 {
+                Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+            } else {
+                Ok(REGISTRY.to_vec())
+            }
+        };
+        let checks = Cell::new(0);
+        let check = |_: u32, _: Option<&str>, _: Option<&str>| {
+            checks.set(checks.get() + 1);
+            Some(if checks.get() == 1 {
+                Err("the live process's start time could not be read")
+            } else {
+                Ok(0.5)
+            })
+        };
+        let (found, _) = registry_chat_with(&[], &dirs(), 46064, &read, &check, Duration::ZERO);
+        assert!(found.is_some_and(|c| c.detected));
+        assert_eq!((reads.get(), checks.get()), (3, 2));
+    }
+
+    #[test]
+    fn a_registry_file_that_never_verifies_is_given_up_after_three_reads() {
+        let reads = Cell::new(0);
+        let read = |_: &Path| {
+            reads.set(reads.get() + 1);
+            Ok(b"{".to_vec())
+        };
+        let (found, notes) =
+            registry_chat_with(&[], &dirs(), 46064, &read, &no_start, Duration::ZERO);
+        assert!(found.is_none());
+        assert_eq!(reads.get(), REGISTRY_TRIES);
+        assert!(notes[0].ends_with("(read 3 times)"), "{notes:?}");
+    }
+
+    #[test]
+    fn a_missing_or_foreign_registry_file_is_read_once() {
+        let reads = Cell::new(0);
+        let missing = |_: &Path| {
+            reads.set(reads.get() + 1);
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+        };
+        let (found, _) =
+            registry_chat_with(&[], &dirs(), 46064, &missing, &no_start, Duration::ZERO);
+        assert!(found.is_none());
+        assert_eq!(reads.get(), 1);
+        reads.set(0);
+        let foreign = |_: &Path| {
+            reads.set(reads.get() + 1);
+            Ok(REGISTRY.to_vec())
+        };
+        let (found, _) = registry_chat_with(&[], &dirs(), 7, &foreign, &no_start, Duration::ZERO);
+        assert!(found.is_none());
+        assert_eq!(reads.get(), 1);
+    }
+
+    #[test]
+    fn a_harness_registration_on_another_process_is_not_a_harness() {
+        let registered = vec![store::RegisteredSession {
+            id: "m1".to_string(),
+            kind: "muse".to_string(),
+            name: String::new(),
+            cwd: String::new(),
+            pid: 32988,
+            updated: 0,
+        }];
+        let claude = ancestor(32988, "claude.exe");
+        assert_eq!(chat_process(&[], &registered, &[], &claude), None);
+        let muse = ancestor(32988, "muse.exe");
+        assert_eq!(
+            chat_process(&[], &registered, &[], &muse),
+            Some(ChatProcess::Harness("muse".to_string()))
+        );
+    }
+
+    #[test]
+    fn a_harness_process_is_named_for_the_harness() {
+        for name in ["muse", "muse.exe", "Muse-bin-1.4.11-R6667.1"] {
+            assert!(codex_hook::is_harness_process("muse", name), "{name}");
+        }
+        for name in ["claude.exe", "amuse.exe", "musescore.exe", "bash.exe"] {
+            assert!(!codex_hook::is_harness_process("muse", name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_chat_whose_check_flaked_is_looked_at_again_before_a_harness_without_its_variable() {
+        let looks = Cell::new(0);
+        let process = |a: &Ancestor| match a.pid {
+            46064 => {
+                looks.set(looks.get() + 1);
+                (looks.get() > 1).then(|| ChatProcess::One(chat(46064)))
+            }
+            32988 => Some(ChatProcess::Harness("muse".to_string())),
+            _ => None,
+        };
+        let walked = walk();
+        let (caller, note) =
+            prove_caller_noting(&[], &claude_env, Some(walked.as_slice()), &process)
+                .expect("proven");
+        assert_eq!((caller.id.as_str(), caller.detected), ("s-46064", true));
+        assert_eq!(note.as_deref(), Some("proven_on_second_look_pid_46064"));
+    }
+
+    #[test]
+    fn a_chat_whose_check_flaked_wins_over_the_chat_that_launched_it() {
+        let looks = Cell::new(0);
+        let process = |a: &Ancestor| match a.pid {
+            46064 => {
+                looks.set(looks.get() + 1);
+                (looks.get() > 1).then(|| ChatProcess::One(chat(46064)))
+            }
+            32988 => Some(ChatProcess::One(chat(32988))),
+            _ => None,
+        };
+        let walked = walk();
+        let (caller, note) =
+            prove_caller_noting(&[], &claude_env, Some(walked.as_slice()), &process)
+                .expect("proven");
+        assert_eq!((caller.id.as_str(), caller.detected), ("s-46064", true));
+        assert_eq!(note.as_deref(), Some("proven_on_second_look_pid_46064"));
+        // A nearer chat that still does not prove leaves the farther one, with no note.
+        let never_nearer = |a: &Ancestor| match a.pid {
+            32988 => Some(ChatProcess::One(chat(32988))),
+            _ => None,
+        };
+        let (caller, note) =
+            prove_caller_noting(&[], &no_env, Some(walked.as_slice()), &never_nearer)
+                .expect("proven");
+        assert_eq!(caller.id, "s-32988");
+        assert!(note.is_none());
+    }
+
+    #[test]
+    fn a_harness_without_its_variable_is_a_terminal_when_no_nearer_chat_proves() {
+        let process = |a: &Ancestor| (a.pid == 32988).then(|| ChatProcess::Harness("muse".into()));
+        let walked = walk();
+        let (caller, note) =
+            prove_caller_noting(&[], &claude_env, Some(walked.as_slice()), &process)
+                .expect("terminal");
+        assert_eq!(caller.id, CLI_CALLER_ID);
+        assert_eq!(
+            note.as_deref(),
+            Some("harness_muse_pid_32988_without_variable")
+        );
+    }
+
+    #[test]
+    fn a_chat_whose_check_flaked_is_looked_at_again_before_no_chat_is_found() {
+        let looks = Cell::new(0);
+        let process = |a: &Ancestor| {
+            if a.pid != 46064 {
+                return None;
+            }
+            looks.set(looks.get() + 1);
+            (looks.get() > 1).then(|| ChatProcess::One(chat(46064)))
+        };
+        let walked = walk();
+        let caller = prove_caller(&[], &claude_env, Some(walked.as_slice()), &process)
+            .expect("proven, not refused");
+        assert_eq!(caller.id, "s-46064");
+        // Without the second look the chat variable has nothing to stand on and is refused.
+        let never = |_: &Ancestor| None;
+        assert!(prove_caller(&[], &claude_env, Some(walked.as_slice()), &never).is_err());
+    }
+
+    #[test]
+    fn the_second_look_keeps_the_socket_check_and_takes_only_a_proven_chat() {
+        let looks = Cell::new(0);
+        let process = |a: &Ancestor| match a.pid {
+            46064 => {
+                looks.set(looks.get() + 1);
+                (looks.get() > 1).then(|| ChatProcess::One(chat(46064)))
+            }
+            32988 => Some(ChatProcess::Harness("muse".to_string())),
+            _ => None,
+        };
+        let other_socket =
+            |name: &str| (name == "CLAUDE_CODE_MESSAGING_SOCKET").then(|| "socket-999".to_string());
+        let walked = walk();
+        assert!(prove_caller(&[], &other_socket, Some(walked.as_slice()), &process).is_err());
+        // A nearer process that becomes a harness on the second look proves nothing.
+        let flips = Cell::new(0);
+        let harness_later = |a: &Ancestor| match a.pid {
+            46064 => {
+                flips.set(flips.get() + 1);
+                (flips.get() > 1).then(|| ChatProcess::Harness("muse".to_string()))
+            }
+            32988 => Some(ChatProcess::Harness("muse".to_string())),
+            _ => None,
+        };
+        let caller = prove_caller(&[], &claude_env, Some(walked.as_slice()), &harness_later)
+            .expect("terminal");
+        assert_eq!(caller.id, CLI_CALLER_ID);
+    }
+}
+
+#[cfg(test)]
+mod from_chat_tests {
+    use super::*;
+
+    fn session(id: &str, kind: &str) -> LocalSession {
+        LocalSession {
+            id: id.to_string(),
+            kind: kind.to_string(),
+            name: format!("{kind} chat"),
+            cwd: String::new(),
+            status: String::new(),
+            updated_ms: None,
+            liveness: "live".to_string(),
+            pid: None,
+            messaging_socket: None,
+            peer_protocol: None,
+            entrypoint: None,
+            raw: serde_json::Value::Null,
+        }
+    }
+
+    fn caller(id: &str, detected: bool) -> Caller {
+        Caller {
+            id: id.to_string(),
+            name: "chat".to_string(),
+            reply_socket: None,
+            detected,
+        }
+    }
+
+    /// A store in a folder that does not exist: a read that reached it would find nothing.
+    fn nowhere() -> Store {
+        Store::new(&std::env::temp_dir().join("from-chat-tests-never-created"))
+    }
+
+    #[test]
+    fn the_harness_comes_from_the_roster_given() {
+        let sessions = [session("a-1", "claude"), session("m-2", "muse")];
+        assert_eq!(harness_in(&sessions, "m-2"), "muse");
+        assert_eq!(harness_in(&sessions, "a-1"), "claude");
+        assert_eq!(harness_in(&sessions, "gone"), "");
+    }
+
+    #[test]
+    fn a_send_reads_the_sender_from_the_roster_it_already_has() {
+        let me = Identity {
+            alias: "here".to_string(),
+        };
+        let sessions = [session("m-2", "muse")];
+        let chat = caller("m-2", false);
+        let read = FromChat::read(&nowhere(), &me, &chat, Some(&sessions[..]));
+        assert_eq!(read.harness, "muse");
+        assert!(
+            read.stamp.is_none(),
+            "an unproven chat carries no user words"
+        );
+    }
+
+    #[test]
+    fn a_terminal_has_no_harness_and_no_stamp() {
+        let me = Identity {
+            alias: "here".to_string(),
+        };
+        let sessions = [session(CLI_CALLER_ID, "claude")];
+        let terminal = caller(CLI_CALLER_ID, false);
+        let read = FromChat::read(&nowhere(), &me, &terminal, Some(&sessions[..]));
+        assert_eq!(read.harness, "");
+        assert!(read.stamp.is_none());
     }
 }

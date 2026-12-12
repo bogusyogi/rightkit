@@ -1519,6 +1519,9 @@ const WAKE_WAIT_DIRECT: Duration = Duration::from_secs(40);
 const _: () =
     assert!(WAKE_WAIT_DIRECT.as_millis() + 5_000 <= super::links::REMOTE_TIMEOUT.as_millis());
 
+/// Held by the wake of an idle Desktop chat running in this process.
+static WAKE_TURN: Mutex<()> = Mutex::new(());
+
 /// A message for an idle Claude Desktop chat: the chat has no
 /// process, so Desktop's own entry is used to start it. `claude://code/continue?session=local_<id>`
 /// (the link `claude_chats::reopen` uses) shows the chat, and Desktop starts its CLI with
@@ -1629,6 +1632,10 @@ fn wake_idle_desktop_for_inner(
             "This idle chat has no Claude Desktop record.",
         ));
     };
+    // Desktop shows one chat at a time and each link replaces the chat shown, so a chat switched
+    // away from before its CLI started is not woken: wakes run one at a time, each until its
+    // registry file appears or its wait ends (a group send reaches several idle chats at once).
+    let mut turn = Some(WAKE_TURN.lock().unwrap_or_else(|p| p.into_inner()));
     if !crate::claude_chats::open_link(host) {
         super::sendlog::event(
             rightkit_logs::Level::Info,
@@ -1650,6 +1657,7 @@ fn wake_idle_desktop_for_inner(
                 .find(|s| s.raw["hostSessionId"].as_str() == Some(host))
         });
         let Some(woken) = woken else { continue };
+        turn.take();
         match deliver_via(&woken, env, reply_socket) {
             Ok(receipt) => {
                 return Ok(Receipt {

@@ -1177,7 +1177,7 @@ pub struct PostTrace {
 /// `post`, with how it travelled.
 pub fn post_traced(link: &Link, env: &Envelope) -> (Result<Value, String>, PostTrace) {
     let store = Store::open_default().ok();
-    post_traced_inner(store.as_ref(), link, env)
+    post_traced_inner(store.as_ref(), link, env, None)
 }
 
 /// Deliver using the caller's actual state store, including transport timings.
@@ -1186,13 +1186,43 @@ pub fn post_traced_in(
     link: &Link,
     env: &Envelope,
 ) -> (Result<Value, String>, PostTrace) {
-    post_traced_inner(Some(store), link, env)
+    post_traced_inner(Some(store), link, env, None)
+}
+
+/// `post_traced_in` for one chat of a group send: the device link carries `verdict` (the
+/// receiver waits at most that for the chat's verdict) and the call waits at most `verdict` plus
+/// `VERDICT_MARGIN`. No answer by then is `unknown`, not retried over ssh: the receiver goes on
+/// and its late receipt follows. An ssh post cannot carry the wait (an older `chat post` takes
+/// one argument) and keeps its own.
+pub fn post_traced_within(
+    store: &Store,
+    link: &Link,
+    env: &Envelope,
+    verdict: Duration,
+) -> (Result<Value, String>, PostTrace) {
+    post_traced_inner(Some(store), link, env, Some(verdict))
+}
+
+/// What a group post's device-link call waits beyond the receiver's verdict wait: the link
+/// itself, and the receiver finding the chat.
+pub const VERDICT_MARGIN: Duration = Duration::from_secs(5);
+
+/// The `chat.deliver` params: the envelope and, for a group send, the receiver's verdict wait
+/// (`verdict_ms`, which an older receiver ignores).
+fn deliver_params(env: &Envelope, verdict: Option<Duration>) -> Value {
+    let mut params = serde_json::json!({ "envelope": encode_envelope(env) });
+    if let Some(verdict) = verdict {
+        params["verdict_ms"] =
+            serde_json::json!(u64::try_from(verdict.as_millis()).unwrap_or(u64::MAX));
+    }
+    params
 }
 
 fn post_traced_inner(
     store: Option<&Store>,
     link: &Link,
     env: &Envelope,
+    verdict: Option<Duration>,
 ) -> (Result<Value, String>, PostTrace) {
     if super::mesh::mesh_id(link).is_none() {
         let trace = PostTrace {
@@ -1214,9 +1244,14 @@ fn post_traced_inner(
     if let Some(store) = store {
         super::receipts::note_outbound(store, env, link);
     }
-    let params = serde_json::json!({ "envelope": encode_envelope(env) });
+    let params = deliver_params(env, verdict);
     let span = store.map(|store| super::trace::start(store, &env.id, "transport.mesh"));
-    let result = super::mesh::call(link, super::mesh::DELIVER, params);
+    let result = match verdict {
+        Some(verdict) => {
+            super::mesh::call_within(link, super::mesh::DELIVER, params, verdict + VERDICT_MARGIN)
+        }
+        None => super::mesh::call(link, super::mesh::DELIVER, params),
+    };
     if let Some(span) = span {
         span.finish(match &result {
             Ok(receipt) => receipt["status"].as_str().unwrap_or("answered"),
@@ -1231,10 +1266,11 @@ fn post_traced_inner(
         // device-link receive and on `chat post` alike, so the message reaches the chat at most
         // once whichever attempt arrived first. Anything but a definite receipt stays `unknown`.
         // A refusal that may have arrived (the redial was refused after a first attempt was
-        // written) is terminal for the ssh twin (R05): `unknown`, never retried over ssh.
+        // written) is terminal for the ssh twin (R05): `unknown`, never retried over ssh. So is a
+        // group post past its wait (`post_traced_within`).
         Err(failure)
             if failure.may_have_arrived
-                && !SAME_ID_RETRY_CODES.contains(&failure.code.as_str()) =>
+                && (verdict.is_some() || !SAME_ID_RETRY_CODES.contains(&failure.code.as_str())) =>
         {
             trace.mesh_error = Some(failure.code.clone());
             (
@@ -1565,4 +1601,43 @@ pub fn said(link: &Link, target: &str, limit: usize) -> Result<Value, String> {
     )?;
     let line = last_json_line(&out).ok_or_else(|| format!("{} printed no answer", link.device))?;
     serde_json::from_str(line).map_err(|e| format!("{} printed something else: {e}", link.device))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::envelope::{Sender, Target};
+
+    fn env() -> Envelope {
+        Envelope::new(
+            Sender {
+                device: "here".to_string(),
+                session: "s-1".to_string(),
+                name: "chat on here".to_string(),
+                harness: String::new(),
+                device_id: String::new(),
+            },
+            Target {
+                device: "there".to_string(),
+                session: "s-2".to_string(),
+            },
+            "hello",
+        )
+        .expect("envelope")
+    }
+
+    #[test]
+    fn a_group_post_carries_its_verdict_wait() {
+        let env = env();
+        let params = deliver_params(&env, Some(Duration::from_secs(3)));
+        assert_eq!(params["verdict_ms"], serde_json::json!(3000));
+        assert_eq!(params["envelope"], serde_json::json!(encode_envelope(&env)));
+    }
+
+    #[test]
+    fn a_single_post_carries_only_the_envelope() {
+        let params = deliver_params(&env(), None);
+        assert!(params.get("verdict_ms").is_none());
+        assert!(params["envelope"].is_string());
+    }
 }
