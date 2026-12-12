@@ -24,7 +24,7 @@
     },
     {
       "id": "gate-admission-stored",
-      "cmd": "node --test packages/release/gate-admission-stored.test.mjs packages/release/gate-admission-fill.test.mjs",
+      "cmd": "node --test packages/release/gate-admission-stored.test.mjs packages/release/gate-admission-fill.test.mjs packages/release/door-admission.test.mjs",
       "dir": ".",
       "reads": ["packages/release", "scripts/ci", "gate.json"]
     }
