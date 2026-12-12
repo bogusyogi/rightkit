@@ -84,7 +84,7 @@ export function gateAdmissionRecord({ commit, stored }) {
 // The refusal (a sentence) when a sealed manifest's gateAdmission does not hold, or null. `readStored` is asked only after the manifest's own claim is
 // well formed and names `commit`, and only once: it is `gate stored` and nothing else. The fresh reply must be a clean pass with exactly the sealed entries.
 export function gateAdmissionRefusal({ gateAdmission, commit, readStored }) {
-  if (!isObject(gateAdmission)) return "the sealed release carries no gateAdmission, so nothing ties its bytes to what the gate stored for a qualified commit; seal it again where the gate can say what it stored";
+  if (!isObject(gateAdmission)) return "the sealed release carries no gateAdmission, so nothing ties its bytes to what the gate stored for a qualified commit; run `right-release admit-seal` after the gate's package run for this commit has passed";
   if (gateAdmission.commit !== commit) return `the sealed release's gateAdmission is for commit ${JSON.stringify(gateAdmission.commit ?? null)}, the checkout is at ${commit}`;
   if (gateAdmission.to !== "package") return `the sealed release's gateAdmission is for stage ${JSON.stringify(gateAdmission.to ?? null)}, not "package"`;
   const sealed = gateAdmission.entries;

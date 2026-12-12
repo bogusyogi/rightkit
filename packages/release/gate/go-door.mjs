@@ -27,6 +27,8 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { GATE_COMMIT } from "./gate-pin.mjs";
+import { fillGateAdmission, unfilledSealedReleases } from "../gate-admission-fill.mjs";
+import { readGateStored } from "../gate-release-admission.mjs";
 
 // R1: the three canonical door stages mapped onto the Go gate's `--to` targets.
 export const GO_STAGES = Object.freeze({ check: "check", compile: "build", ci: "ci" });
@@ -185,7 +187,7 @@ export function classASummary(reply, { top = CLASS_A_SLOWEST } = {}) {
 
 const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 
-export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platform = process.platform, spawn = spawnSync, out = (l) => console.log(l), err = (l) => console.error(l), exists = fs.existsSync, homedir = os.homedir, readFile = fs.readFileSync, managedGate = locateManagedGate, now = Date.now, sleep = sleepSync } = {}) {
+function runGate(argv, { cwd = process.cwd(), env = process.env, platform = process.platform, spawn = spawnSync, out = (l) => console.log(l), err = (l) => console.error(l), exists = fs.existsSync, homedir = os.homedir, readFile = fs.readFileSync, managedGate = locateManagedGate, now = Date.now, sleep = sleepSync } = {}) {
   const startedAt = now();
   const stage = wantsGoGate(argv);
   if (!stage) {
@@ -269,6 +271,28 @@ export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platfo
   const detail = [reply?.error, ...(problems.length ? problems : [reply?.reason])].filter((t) => typeof t === "string" && t);
   err(`rightkit-gate: --to ${stage}: ${status ?? `the gate exited ${r.status}`}${detail.length ? `: ${detail.join("; ")}` : ""}`);
   return 2;
+}
+
+/**
+ * The door's one answer, and after a pass the step that completes a sealed app release (bogusyogi/orthic#36 RK-03): the seal was made inside the
+ * gate's package step, before the gate stored that output, so it carries no gateAdmission. When a sealed release of this repository lacks one, `gate stored`
+ * is asked once for the exact commit and stage and a clean reply is written into the manifest (gate-admission-fill.mjs). A repository with no such
+ * sealed release costs nothing: no gate start, no spawn. A failed fill is told on stderr and never changes the gate's own exit.
+ */
+export function runGoDoor(argv, options = {}) {
+  const code = runGate(argv, options);
+  if (code !== 0) return code;
+  const { cwd = process.cwd(), env = process.env, platform = process.platform, spawn = spawnSync, err = (l) => console.error(l), out = (l) => console.log(l), exists = fs.existsSync, homedir = os.homedir, readFile = fs.readFileSync, managedGate = locateManagedGate } = options;
+  const parsed = parseDoorArgs(argv);
+  const repo = path.resolve(parsed.repo ?? cwd);
+  if (!unfilledSealedReleases({ repo, commit: null }).length) return code;
+  const asked = parsed.commit ?? "HEAD";
+  const head = SHA.test(asked) ? { stdout: asked } : spawn("git", ["-C", repo, "rev-parse", `${asked}^{commit}`], { encoding: "utf8", windowsHide: true });
+  const commit = String(head?.stdout ?? "").trim();
+  const result = fillGateAdmission({ repo, commit, readStored: ({ commit: c, repo: r }) => readGateStored({ commit: c, repo: r, env, platform, spawn, exists, homedir, managedGate, readFile }) });
+  for (const dir of result.filled) out(`rightkit-gate: gateAdmission written for ${commit} into ${dir}`);
+  for (const p of result.problems) err(`rightkit-gate: ${p}`);
+  return code;
 }
 
 const spawnOptions = (repo, env) => ({ cwd: repo, env, encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });

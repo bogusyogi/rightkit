@@ -13,6 +13,7 @@ const commands = new Map([
   ["package", "build-release.mjs"],
   ["publish", "upload-release.mjs"],
   ["upload", "upload-release.mjs"],
+  ["admit-seal", "gate-admission-fill.mjs"],
   ["deps", "deps.mjs"],
   ["update", "outdated-command.mjs"],
   ["publish-update", "publish-update.mjs"],
@@ -311,6 +312,7 @@ Commands:
                                                       Show the QA admission policy, or set an app's mode (both stages, or one with --stage)
   qa policy approve-runner --runner <file> --version <v> --platform mac|win --set-by adrian [--note <text>]
                                                       Approve a rightkit-qa runner build for one platform: the file must report "rightkit-qa <v>" from --version and <v> must be the published version
+  admit-seal [--repo <dir>] [--commit <sha>]          After the gate's package run passed: write what the gate stored for the commit into its sealed release as gateAdmission (upload refuses a seal without it)
   publish-update --release <id> --platform mac|win --tier patch|update
                                                       Upload sealed bytes to R2 & register RightApps
   release                                             Compatibility alias for build
