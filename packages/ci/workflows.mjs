@@ -63,6 +63,39 @@ const MAX_ITEM_JOBS = 6;
 const MAX_PACKAGES = 32;
 
 const COMMON_KEYS = ["kind", "file", "on", "concurrency", "checkout", "timeoutMinutes"];
+// A run's critical path fits in 60 minutes (OWNER-DECISIONS G16, ruling 130). The jobs of a workflow run in one chain:
+// the guard, then (dispatch-matrix only) the plan, then the work jobs side by side, then (when declared) collect.
+export const WORKFLOW_RUN_BUDGET_MINUTES = 60;
+export const WORKFLOW_GUARD_MINUTES = 2;
+const PLAN_DEFAULT_MINUTES = 5;
+const COLLECT_DEFAULT_MINUTES = 10;
+
+const isMinutes = (value) => Number.isInteger(value) && value >= 1;
+
+/**
+ * The limits of one workflow's jobs. `timeoutMinutes` is the limit of its work jobs and defaults to what the others
+ * leave of the budget; `plan.timeoutMinutes` (default 5) and `collect.timeoutMinutes` (default 10) are their own.
+ * `problem` is set when a limit is not a positive integer or the chain adds up to more than the budget.
+ */
+export function workflowLimits(config) {
+  const matrix = config.kind === "dispatch-matrix";
+  const hasCollect = matrix && isObject(config.collect);
+  const given = (value, fallback) => (value === undefined ? fallback : value);
+  const plan = matrix ? given(isObject(config.plan) ? config.plan.timeoutMinutes : undefined, PLAN_DEFAULT_MINUTES) : 0;
+  const collect = hasCollect ? given(config.collect.timeoutMinutes, COLLECT_DEFAULT_MINUTES) : 0;
+  const named = [...(config.timeoutMinutes === undefined ? [] : [["timeoutMinutes", config.timeoutMinutes]]), ...(matrix ? [["plan.timeoutMinutes", plan]] : []), ...(hasCollect ? [["collect.timeoutMinutes", collect]] : [])];
+  const bad = named.find(([, value]) => !isMinutes(value));
+  if (bad) return { problem: `${bad[0]} must be a whole number of minutes, 1 or more` };
+  const rest = WORKFLOW_RUN_BUDGET_MINUTES - WORKFLOW_GUARD_MINUTES - plan - collect;
+  const parts = [`private-repo-guard ${WORKFLOW_GUARD_MINUTES}`, ...(matrix ? [`plan ${plan}`] : []), ...(hasCollect ? [`collect ${collect}`] : [])].join(", ");
+  if (rest < 1) return { problem: `${parts} leave nothing of ${WORKFLOW_RUN_BUDGET_MINUTES} minutes for the work jobs; a run's critical path fits in ${WORKFLOW_RUN_BUDGET_MINUTES} minutes (OWNER-DECISIONS G16)` };
+  const work = given(config.timeoutMinutes, rest);
+  const total = WORKFLOW_GUARD_MINUTES + plan + work + collect;
+  if (total > WORKFLOW_RUN_BUDGET_MINUTES) {
+    return { problem: `timeoutMinutes ${work} with ${parts} adds up to ${total} minutes; a run's critical path fits in ${WORKFLOW_RUN_BUDGET_MINUTES} minutes (OWNER-DECISIONS G16), so timeoutMinutes can be ${rest} at most` };
+  }
+  return { guard: WORKFLOW_GUARD_MINUTES, plan, work, collect, total };
+}
 const KIND_KEYS = {
   custom: ["runsOn", "toolchain", "steps", "artifact"],
   "swift-host": ["os", "packages", "swiftArgs", "toolchain", "artifact"],
@@ -271,9 +304,9 @@ function validateDispatchMatrix(config, label, errors, on) {
   if (config.inputs !== undefined) validateInputs(config.inputs, label, errors);
   const plan = config.plan;
   if (!isObject(plan)) {
-    errors.push(`${label}.plan must be an object { run, shell, runsOn?, workingDirectory? }; the plan script writes matrix=<JSON> to $GITHUB_OUTPUT`);
+    errors.push(`${label}.plan must be an object { run, shell, runsOn?, workingDirectory?, timeoutMinutes? }; the plan script writes matrix=<JSON> to $GITHUB_OUTPUT`);
   } else {
-    unknownKeys(plan, ["run", "shell", "runsOn", "workingDirectory"], `${label}.plan`, errors);
+    unknownKeys(plan, ["run", "shell", "runsOn", "workingDirectory", "timeoutMinutes"], `${label}.plan`, errors);
     validateStep({ shell: plan.shell, run: plan.run, workingDirectory: plan.workingDirectory }, `${label}.plan`, errors);
     if (plan.runsOn !== undefined && (typeof plan.runsOn !== "string" || !RUNNER_RE.test(plan.runsOn))) errors.push(`${label}.plan.runsOn must be one safe runner label`);
   }
@@ -305,7 +338,7 @@ function validateDispatchMatrix(config, label, errors, on) {
       errors.push(`${label}.collect must be an object`);
       return;
     }
-    unknownKeys(collect, ["runsOn", "download", "steps"], `${label}.collect`, errors);
+    unknownKeys(collect, ["runsOn", "download", "steps", "timeoutMinutes"], `${label}.collect`, errors);
     if (collect.runsOn !== undefined && (typeof collect.runsOn !== "string" || !RUNNER_RE.test(collect.runsOn))) errors.push(`${label}.collect.runsOn must be one safe runner label`);
     if (collect.download !== undefined) {
       if (!isObject(collect.download) || Object.keys(collect.download).some((key) => key !== "pattern" && key !== "path")
@@ -365,9 +398,8 @@ export function validateWorkflows(manifest, errors) {
       }
     }
     if (config.checkout !== undefined) validateCheckout(config.checkout, errors);
-    if (config.timeoutMinutes !== undefined && (!Number.isInteger(config.timeoutMinutes) || config.timeoutMinutes < 1 || config.timeoutMinutes > 360)) {
-      errors.push(`${label}.timeoutMinutes must be an integer from 1 to 360`);
-    }
+    const limits = workflowLimits(config);
+    if (limits.problem) errors.push(`${label}: ${limits.problem}`);
     if (config.kind === "custom") validateCustom(config, label, errors);
     else if (config.kind === "swift-host") validateSwiftHost(config, label, errors);
     else validateDispatchMatrix(config, label, errors, config.on);
@@ -538,7 +570,9 @@ function triggerLines(manifest, config, name) {
 }
 
 function buildJobs(manifest, name, config) {
-  const timeoutMinutes = config.timeoutMinutes ?? 60;
+  const limits = workflowLimits(config);
+  if (limits.problem) throw new Error(`workflows.${name}: ${limits.problem}`);
+  const timeoutMinutes = limits.work;
   if (config.kind === "custom") {
     const runners = typeof config.runsOn === "string" ? [config.runsOn] : config.runsOn;
     return [{
@@ -569,7 +603,7 @@ function buildJobs(manifest, name, config) {
   const jobs = [{
     id: "plan",
     runsOn: config.plan.runsOn ?? "ubuntu-24.04",
-    timeoutMinutes,
+    timeoutMinutes: limits.plan,
     outputs: { matrix: "${{ steps.plan.outputs.matrix }}" },
     inputs,
     steps: [{ raw: planStepLines(config.plan) }],
@@ -593,7 +627,7 @@ function buildJobs(manifest, name, config) {
       needs: config.jobs.map((job) => job.id),
       condition: "${{ !cancelled() && needs.private-repo-guard.result == 'success' }}",
       runsOn: config.collect.runsOn ?? "ubuntu-24.04",
-      timeoutMinutes,
+      timeoutMinutes: limits.collect,
       download: config.collect.download,
       steps: config.collect.steps,
       inputs,
@@ -630,6 +664,7 @@ export function renderWorkflow(manifest, repoPath, name, config) {
     "jobs:",
     "  private-repo-guard:",
     "    runs-on: ubuntu-24.04",
+    `    timeout-minutes: ${WORKFLOW_GUARD_MINUTES}`,
     "    steps:",
     "      - name: Refuse private repository",
     "        if: ${{ github.event.repository.private }}",

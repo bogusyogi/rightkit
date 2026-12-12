@@ -909,7 +909,10 @@ function ciGateHomeRestore(manifest, artifactPrefix, rustWorkspaces) {
     "        run: |",
     "          set -euo pipefail",
     "          # shellcheck disable=SC2086",
-    "          id=\"$(for w in $WORKSPACES; do [ -d \"$w\" ] || continue; (cd \"$w\" && rustc -Vv); done | sha256sum | cut -c1-16)\"",
+    "          versions=\"$(for w in $WORKSPACES; do [ -d \"$w\" ] || continue; (cd \"$w\" && rustc -Vv); done)\"",
+    // No declared workspace folder in this checkout: the id still names a toolchain, the checkout root's.
+    "          if [ -z \"$versions\" ]; then versions=\"$(rustc -Vv)\"; fi",
+    "          id=\"$(printf '%s\\n' \"$versions\" | sha256sum | cut -c1-16)\"",
     "          echo \"id=$id\" >> \"$GITHUB_OUTPUT\"",
     // Not behind the Rust change detection: the gate decides what runs from its home, and an empty home runs everything.
     "      - name: Restore the gate's home of the newest default-branch run",
