@@ -343,6 +343,9 @@ test("Class A summary: ten are named at most, and the count and the sum are of a
   assert.equal(CLASS_A_SLOWEST, 10);
   const checks = Array.from({ length: 14 }, (_, i) => ran(`check-${String(i).padStart(2, "0")}`, i + 1));
   const lines = classASummary({ class_a: { seconds: 120, counts: { total: 14, cached: 0, ran: 14, failed: 0 }, checks } });
+  // Nothing from the cache is said, not left out: it is the number a reader of a slow run looks for. No failure and no skip are left out.
+  assert.equal(lines[0], "rightkit-gate: Class A: 14 checks: 14 ran, 0 from the gate's cache, 120.0 s");
+  assert.equal(classASummary({ class_a: { counts: { total: 3, cached: 0, ran: 0, failed: 0, skipped: 0 } } })[0], "rightkit-gate: Class A: 3 checks: 0 ran, 0 from the gate's cache");
   assert.equal(lines[1], "rightkit-gate: Class A: slowest 10 of the 14 that ran (105.0 s of check time in all): "
     + [13, 12, 11, 10, 9, 8, 7, 6, 5, 4].map((i) => `check-${String(i).padStart(2, "0")} ${i + 1}.0 s`).join(", "));
   assert.equal(classASummary({ class_a: { counts: { total: 14, cached: 0, ran: 14, failed: 0 }, checks } }, { top: 2 })[1],
@@ -356,11 +359,20 @@ test("Class A summary: a reply without the numbers prints nothing, and nothing i
     assert.deepEqual(classASummary(reply), [], JSON.stringify(reply));
   }
   // Counts that are not whole numbers are left out; a time that is not a number is left out; rows without a time are not listed.
+  // A check is named by its `id`, which is what every gate sends; a row with only a `name`, or an id that is not text, is not one.
   assert.deepEqual(classASummary({ class_a: { seconds: "12", counts: { total: 3, cached: "2", ran: 1, failed: null, skipped: -4 },
-    checks: [ran("ok", 1.25), { id: "no-time", status: "pass" }, { id: "text-time", seconds: "9" }, { id: "negative", seconds: -1 }, { id: "nan", seconds: Number.NaN }, null, "row", { seconds: 5 }] } }), [
+    checks: [ran("ok", 1.25), { id: "no-time", status: "pass" }, { id: "text-time", seconds: "9" }, { id: "negative", seconds: -1 }, { id: "nan", seconds: Number.NaN }, null, "row", { seconds: 5 }, { name: "only-a-name", seconds: 5 }, { id: 7, seconds: 5 }] } }), [
     "rightkit-gate: Class A: 3 checks: 1 ran",
     "rightkit-gate: Class A: slowest 1 of the 1 that ran (1.3 s of check time in all): ok 1.3 s",
   ]);
+  // A time below zero is no time; a check that ran in no time at all did run; rows that are not a list are no rows.
+  assert.deepEqual(classASummary({ class_a: { seconds: -3, counts: { total: 2, cached: 1, ran: 1 }, checks: [ran("instant", 0), cachedRow("c")] } }), [
+    "rightkit-gate: Class A: 2 checks: 1 ran, 1 from the gate's cache",
+    "rightkit-gate: Class A: slowest 1 of the 1 that ran (0.0 s of check time in all): instant 0.0 s",
+  ]);
+  for (const checks of ["rows", { length: 1, 0: ran("a", 1) }, 7, null]) {
+    assert.deepEqual(classASummary({ class_a: { seconds: 1, counts: { total: 1, cached: 0, ran: 1 }, checks } }), ["rightkit-gate: Class A: 1 checks: 1 ran, 0 from the gate's cache, 1.0 s"]);
+  }
   // An id is the repository's own text (gate.json). It is cut to what an id can hold, so it cannot start a line of its own.
   const hostile = classASummary({ class_a: { counts: { total: 1, cached: 0, ran: 1, failed: 0 }, checks: [ran("x\n::error::forged\r\n##[group]y z", 3), ran("n".repeat(300), 1)] } });
   assert.equal(hostile.length, 2);

@@ -98,7 +98,7 @@ export function classASummary(reply, { top = CLASS_A_SLOWEST } = {}) {
   const classA = reply?.class_a;
   const counts = classA?.counts;
   const whole = (n) => Number.isInteger(n) && n >= 0;
-  if (!counts || typeof counts !== "object" || !whole(counts.total)) return [];
+  if (!counts || !whole(counts.total)) return [];
   const seconds = (n) => `${(Math.round(n * 10) / 10).toFixed(1)} s`;
   const parts = [];
   for (const [key, label] of [["ran", "ran"], ["cached", "from the gate's cache"], ["failed", "failed"], ["skipped", "skipped"]]) {
@@ -107,8 +107,8 @@ export function classASummary(reply, { top = CLASS_A_SLOWEST } = {}) {
   const took = Number.isFinite(classA.seconds) && classA.seconds >= 0 ? `, ${seconds(classA.seconds)}` : "";
   const lines = [`rightkit-gate: Class A: ${counts.total} checks: ${parts.join(", ")}${took}`];
   const timed = (Array.isArray(classA.checks) ? classA.checks : [])
-    .filter((c) => c && typeof (c.id ?? c.name) === "string" && Number.isFinite(c.seconds) && c.seconds >= 0)
-    .map((c) => ({ id: String(c.id ?? c.name).replace(/[^A-Za-z0-9._:@/+-]/g, "?").slice(0, 120), seconds: c.seconds }))
+    .filter((c) => c && typeof c.id === "string" && Number.isFinite(c.seconds) && c.seconds >= 0)
+    .map((c) => ({ id: c.id.replace(/[^A-Za-z0-9._:@/+-]/g, "?").slice(0, 120), seconds: c.seconds }))
     .sort((a, b) => b.seconds - a.seconds || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   if (timed.length && top > 0) {
     const shown = timed.slice(0, top);
