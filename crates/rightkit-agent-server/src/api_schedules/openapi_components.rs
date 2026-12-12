@@ -413,7 +413,7 @@ pub(crate) fn schedules_openapi_components() -> Map<String, Value> {
         "PausedBotSchedule".to_string(),
         json!({
             "type": "object",
-            "required": ["id", "kind", "expression", "atUnixMs", "paused"],
+            "required": ["id", "kind"],
             "properties": {
                 "id": {"type": "string"},
                 "kind": {"type": "string"},
