@@ -12,6 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { syncBuiltinESMExports } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const posix = (p) => String(p).split(path.sep).join("/");
@@ -84,11 +85,55 @@ export function checkerFeed(tracked, root, dir = CHECKER_DIR) {
 // (changelog-version, ownership-catalog, signing-receipt-in-snapshot), or only the files it is given (the per-file
 // rules: the feed is one of json-parse's files and is keyed as that file), or starts a tool on its own read set
 // (tsc, cargo). Shown on this repository by running every such check with each file call traced. A rule that reads
-// less than the repository and is not named here has the feed added to what it reads.
+// less than the repository and is not named here has the feed added to what it reads. `scan` holds each of these
+// rules to it on every run (watchOpens): a scan that opens the feed is refused.
 export const FEED_NOT_READ = Object.freeze(["cargo-package-list", "changelog-version", "json-parse", "node-check", "ownership-catalog", "rustfmt", "signing-receipt-in-snapshot", "toml-parse", "tsc", "yaml-parse"]);
 
 // A check's reads with the feed, where the checker's word no longer holds it and the reads do not already.
 export const feedReads = (rule, reads, feed) => (feed === null || FEED_NOT_READ.includes(rule) || reads.some((p) => under(feed, p)) ? reads : [...reads, feed].sort());
+
+// FEED_NOT_READ is a claim about code that can change, so a scan of such a rule is held to it on every run: the
+// calls that open a file are watched (in this process) while it runs, and an open of the feed is reported. A rule
+// that starts a tool (tsc, rustfmt, cargo) is held by its own reads instead (holdToReads). `files` are the paths
+// to watch; the result is the ones that were opened, as given.
+const REAL_PATH = fs.realpathSync;
+const OPENERS = ["readFileSync", "openSync", "readFile", "open", "createReadStream", "copyFileSync", "copyFile"];
+const PROMISE_OPENERS = ["readFile", "open", "copyFile"];
+export async function watchOpens(files, run) {
+  const key = (p) => (process.platform === "win32" ? p.toLowerCase() : p);
+  const watched = new Map();
+  for (const f of files) {
+    const abs = path.resolve(f);
+    watched.set(key(abs), f);
+    try { watched.set(key(REAL_PATH(abs)), f); } catch { /* not on disk: the plain path is all there is */ }
+  }
+  const opened = new Set();
+  const note = (p) => {
+    let name = null;
+    try { name = p instanceof URL ? fileURLToPath(p) : typeof p === "string" ? p : Buffer.isBuffer(p) ? p.toString() : null; } catch { return; }
+    if (name === null) return;
+    const abs = path.resolve(name);
+    let hit = watched.get(key(abs));
+    if (hit === undefined) { try { hit = watched.get(key(REAL_PATH(abs))); } catch { /* not on disk */ } }
+    if (hit !== undefined) opened.add(hit);
+  };
+  const saved = [];
+  const wrap = (holder, name) => {
+    const original = holder[name];
+    if (typeof original !== "function") return;
+    saved.push([holder, name, original]);
+    holder[name] = function (...args) { note(args[0]); return original.apply(this, args); };
+  };
+  for (const name of OPENERS) wrap(fs, name);
+  for (const name of PROMISE_OPENERS) wrap(fs.promises, name);
+  syncBuiltinESMExports();
+  try { await run(); }
+  finally {
+    for (const [holder, name, original] of saved.reverse()) holder[name] = original;
+    syncBuiltinESMExports();
+  }
+  return [...opened].sort();
+}
 
 // ---- the rules the gate runs per file ----
 
@@ -315,7 +360,7 @@ const rowDir = (row) => path.posix.normalize(String(row?.cwd ?? ".").split("\\")
 // name, and `layout`, one word for the names of every file in its crates. null when that cannot be shown: no
 // workspace manifest there, a manifest that cannot be read, a member pattern other than names with `*` for one
 // folder, or a member or path dependency outside the repository.
-export function cargoWorkspace(ws, tracked, { read, parse }) {
+export function cargoWorkspace(ws, tracked, { read, parse, isLink = () => false }) {
   const known = new Set(tracked);
   if (!known.has(manifestAt(ws))) return null;
   const parsed = new Map();
@@ -325,9 +370,13 @@ export function cargoWorkspace(ws, tracked, { read, parse }) {
     if (!isTable(root.workspace)) return null; // cargo would look for the workspace in the folders above
     // A .cargo/config in the workspace's folder or above it that names crates by path (`paths`, `[patch]`) changes
     // the manifests cargo loads. Those are not followed here, so nothing is said about such a workspace.
+    // A tracked `.cargo` or `.cargo/config*` that is a link (git mode 120000) leads cargo to a file that is not
+    // where the commit says: nothing is said about such a workspace either.
     for (let d = ws; ; d = path.posix.dirname(d)) {
+      const at = (f) => (d === "." ? f : `${d}/${f}`);
+      if ([".cargo", ".cargo/config.toml", ".cargo/config"].some((f) => known.has(at(f)) && isLink(at(f)))) return null;
       for (const name of ["config.toml", "config"]) {
-        const file = d === "." ? `.cargo/${name}` : `${d}/.cargo/${name}`;
+        const file = at(`.cargo/${name}`);
         if (known.has(file) && ["paths", "patch"].some((key) => load(file)[key] !== undefined)) return null;
       }
       if (d === ".") break;

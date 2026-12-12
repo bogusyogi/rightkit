@@ -5,10 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { CHECKER_DIR, FEED_NOT_READ, PER_FILE_INPUTS, TOOL_FINGERPRINTS, VERSION_FEED, cargoLayoutWord, cargoPackageReads, cargoWorkspace, checkerFeed, checkerFiles, checkerLock, checkerFingerprint, checkerIdentity, feedReads, outsideReads, parseJsonc, perFileKeyWord, perFileReads, tsconfigReach, tscReads } from "./check-reads.mjs";
-import { PER_FILE, generateSteps, holdToReads, lockRootsOf, plan, scanCommand, trackedFiles, tscOpens } from "./scan-steps.mjs";
-import { TSC_PROJECT } from "../deterministic-scans.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { CHECKER_DIR, FEED_NOT_READ, PER_FILE_INPUTS, TOOL_FINGERPRINTS, VERSION_FEED, cargoLayoutWord, cargoPackageReads, cargoWorkspace, checkerFeed, checkerFiles, checkerLock, checkerFingerprint, checkerIdentity, feedReads, outsideReads, parseJsonc, perFileKeyWord, perFileReads, tsconfigReach, tscReads, watchOpens } from "./check-reads.mjs";
+import { PER_FILE, generateSteps, holdToReads, lockRootsOf, plan, scanCommand, trackedFiles, trackedLinks, tscOpens } from "./scan-steps.mjs";
+import { TSC_PROJECT, runScans } from "../deterministic-scans.mjs";
 import { codeClosure } from "../code-closure.mjs";
 import { loadTomlParse } from "../toml-parser.mjs";
 
@@ -1116,4 +1116,112 @@ test("the step list of a repository that holds the checker leaves the feed out o
   const after = steps({ checkerDir: tool });
   assert.deepEqual(after.fingerprints, inside.fingerprints);
   assert.deepEqual(after.checks, inside.checks);
+});
+
+// ---- FEED_NOT_READ held on every run (orthic#36, reviewer's condition on rightkit#2297) ----
+
+test("watchOpens: an open of a watched file by any of the calls that open a file is named; no other file is; the calls are put back", async (t) => {
+  const dir = temp(t);
+  const write = writer(dir);
+  write("feed.json", { a: 1 });
+  write("other.json", { b: 2 });
+  const feed = path.join(dir, "feed.json");
+  const originals = [fs.readFileSync, fs.openSync, fs.promises.readFile, fs.createReadStream];
+  const opened = (run) => watchOpens([feed], run);
+  assert.deepEqual(await opened(async () => { fs.readFileSync(path.join(dir, "other.json")); }), [], "another file");
+  assert.deepEqual(await opened(async () => {}), [], "nothing");
+  assert.deepEqual(await opened(async () => { fs.readFileSync(feed); }), [feed], "readFileSync");
+  assert.deepEqual(await opened(async () => { fs.closeSync(fs.openSync(feed, "r")); }), [feed], "openSync");
+  assert.deepEqual(await opened(async () => { await fs.promises.readFile(feed); }), [feed], "promises.readFile");
+  assert.deepEqual(await opened(async () => { (await fs.promises.open(feed)).close(); }), [feed], "promises.open");
+  assert.deepEqual(await opened(async () => { await new Promise((resolve, reject) => fs.readFile(feed, (e) => (e ? reject(e) : resolve()))); }), [feed], "readFile with a callback");
+  assert.deepEqual(await opened(async () => { fs.createReadStream(feed).destroy(); }), [feed], "createReadStream");
+  assert.deepEqual(await opened(async () => { fs.readFileSync(pathToFileURL(feed)); }), [feed], "a URL");
+  assert.deepEqual(await opened(async () => { fs.readFileSync(Buffer.from(feed)); }), [feed], "a path as bytes");
+  assert.deepEqual(await opened(async () => { fs.readFileSync(path.join(dir, "sub", "..", "feed.json")); }), [feed], "a path that is not normal");
+  const named = process.cwd();
+  assert.deepEqual(await opened(async () => { fs.readFileSync(path.relative(named, feed)); }), [feed], "a path from the folder it runs in");
+  assert.deepEqual(await opened(async () => { fs.readFileSync(feed); fs.readFileSync(feed); }), [feed], "named once");
+  await assert.rejects(opened(async () => { throw new Error("stopped"); }), /stopped/);
+  assert.deepEqual([fs.readFileSync, fs.openSync, fs.promises.readFile, fs.createReadStream], originals, "put back, also after a run that threw");
+});
+
+test("scan: a rule that FEED_NOT_READ says does not open the version feed is refused when it does", async (t) => {
+  const { dir, write, git, commit } = rustRepo(t);
+  write("tool/cli/right-release.mjs", "export {};\n");
+  write(`tool/${VERSION_FEED}`, { npm: { a: "1.0.0" } });
+  commit("a checker with its feed");
+  const tool = path.join(dir, "tool");
+  const feed = path.join(tool, VERSION_FEED);
+  const lines = [];
+  const scan = (argv, { reading = [], ...more } = {}) => {
+    lines.length = 0;
+    const run = async (...args) => { for (const f of reading) { fs.readFileSync(f); await fs.promises.readFile(f); } return runScans(...args); };
+    return scanCommand(argv, { cwd: dir, checkerDir: tool, out: () => {}, err: (l) => lines.push(l), hold: async () => 0, run, ...more });
+  };
+  assert.ok(FEED_NOT_READ.includes("node-check") && FEED_NOT_READ.includes("json-parse"));
+  // A rule that does not open the feed passes, as it did.
+  assert.equal(await scan(["node-check"]), 0, lines.join("\n"));
+  assert.equal(await scan(["toml-parse"]), 0, lines.join("\n"));
+  // The same rule, made to open the feed: refused, with the rule and the feed named.
+  for (const rule of ["node-check", "toml-parse", "yaml-parse"]) {
+    assert.equal(await scan([rule], { reading: [feed] }), 1, rule);
+    assert.match(lines.join("\n"), new RegExp(`FAIL ${rule}: the rule opened the version feed \\(tool/${VERSION_FEED}\\)`), rule);
+  }
+  // Also when it is given files that are not the feed, and when it opens the feed by a path of the checker's folder.
+  assert.equal(await scan(["json-parse", "data/a.json"], { reading: [feed] }), 1, "json-parse is given another file");
+  assert.equal(await scan(["json-parse", "data/a.json"], { reading: [path.join(dir, "tool", VERSION_FEED)] }), 1);
+  // json-parse may open the feed where the feed is one of the files it checks.
+  assert.equal(await scan(["json-parse", `tool/${VERSION_FEED}`], { reading: [feed] }), 0, lines.join("\n"));
+  assert.equal(await scan(["json-parse"], { reading: [feed] }), 0, lines.join("\n"));
+  // A checker that is not in the repository has no feed in the commit: nothing to hold the rule to.
+  assert.equal(await scan(["node-check"], { reading: [feed], checkerDir: CHECKER_DIR }), 0, lines.join("\n"));
+});
+
+test("cargoWorkspace: a tracked .cargo or .cargo/config* that is a link sends the workspace back to the whole repository", () => {
+  const at = (files, links, ws = ".") => cargoWorkspace(ws, Object.keys(files), { read: (f) => files[f], parse: toml, isLink: (f) => links.includes(f) });
+  // An ordinary file: unchanged, and a workspace that is not given isLink is read as before.
+  assert.deepEqual(at(MINI, []).manifests, MINI_MANIFESTS, "an ordinary .cargo/config.toml");
+  assert.deepEqual(cargoOf(MINI).manifests, MINI_MANIFESTS, "no isLink");
+  assert.deepEqual(at(MINI, ["README.md", "other/.cargo"]).manifests, MINI_MANIFESTS, "a link elsewhere");
+  // A link for the folder: tracked as `.cargo` itself, with nothing below it.
+  const { ".cargo/config.toml": _config, ...linkedDir } = { ...MINI, ".cargo": "../shared/cargo" };
+  assert.equal(at(linkedDir, [".cargo"]), null, "a .cargo that is a link");
+  assert.deepEqual(at(linkedDir, []).manifests, MINI_MANIFESTS, "the same path as a file that is not a link");
+  // A link for the file, under either name cargo reads.
+  assert.equal(at(MINI, [".cargo/config.toml"]), null, "a .cargo/config.toml that is a link");
+  assert.equal(at({ ...MINI, ".cargo/config": "" }, [".cargo/config"]), null, "a .cargo/config that is a link");
+  assert.deepEqual(at({ ...MINI, ".cargo/config": "" }, []).manifests, MINI_MANIFESTS, "and an ordinary one");
+  // Above the workspace's folder counts as it does for `paths` and [patch].
+  const deep = Object.fromEntries(Object.entries(MINI).map(([f, text]) => [f === ".cargo/config.toml" ? f : `sub/${f}`, text]));
+  assert.ok(at(deep, [], "sub"), "an ordinary file above");
+  assert.equal(at(deep, [".cargo/config.toml"], "sub"), null, "a link above the workspace");
+  assert.equal(at({ ...deep, "sub/.cargo": "x" }, ["sub/.cargo"], "sub"), null, "a link in the workspace's folder");
+  // The rows of such a workspace read the repository.
+  const row = listRow("b");
+  const files = { ...MINI };
+  const reads = (links) => cargoPackageReads(row, { tracked: Object.keys(files), workspace: (dir) => at(files, links, dir), isLink: () => false });
+  assert.notDeepEqual(reads([]), ["."]);
+  assert.deepEqual(reads([".cargo/config.toml"]), ["."]);
+});
+
+test("trackedLinks: the paths git holds as links (mode 120000) are named, with no link made on disk; the step list reads the repository for a link .cargo", (t) => {
+  const { dir, write, git, commit } = rustRepo(t);
+  write(".cargo/config.toml", "[net]\noffline = true\n");
+  commit("an ordinary config");
+  assert.deepEqual([...trackedLinks(dir)], []);
+  const row = () => generateSteps(dir, { host: "linux", runner: "right-release" }).list.checks.find((c) => c.id === "cargo-package-list:a");
+  assert.notDeepEqual(row().reads, ["."], "an ordinary file: the crate and what it reads");
+  // The config becomes a link in the index, as a checkout that makes links holds it.
+  const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: dir, input: "../shared/config.toml", encoding: "utf8" }).trim();
+  git("update-index", "--cacheinfo", `120000,${blob},.cargo/config.toml`);
+  assert.deepEqual([...trackedLinks(dir)], [".cargo/config.toml"]);
+  // The worktree file still exists as a plain file, as on a machine that cannot make links: the commit's mode decides.
+  assert.deepEqual(row().reads, ["."], "a link config: the whole repository");
+  // `.cargo` itself as a link.
+  git("update-index", "--force-remove", ".cargo/config.toml");
+  fs.rmSync(path.join(dir, ".cargo"), { recursive: true });
+  git("update-index", "--add", "--cacheinfo", `120000,${blob},.cargo`);
+  assert.deepEqual([...trackedLinks(dir)], [".cargo"]);
+  assert.deepEqual(row().reads, ["."], "a link .cargo: the whole repository");
 });

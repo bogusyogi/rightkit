@@ -18,7 +18,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { planScans, runScans, scanFailures, scanDeferrals, scanToolPolicyFromPipeline, defaultSpawnAsync, writeTscProject, TSC_PROJECT } from "../deterministic-scans.mjs";
-import { CHECKER_DIR, TOOL_FINGERPRINTS, VERSION_FEED, cargoLayoutWord, cargoPackageReads, cargoWorkspace, checkerFeed, checkerFingerprint, feedReads, outsideReads, perFileKeyWord, perFileReads, tscReads } from "./check-reads.mjs";
+import { CHECKER_DIR, TOOL_FINGERPRINTS, VERSION_FEED, cargoLayoutWord, cargoPackageReads, cargoWorkspace, checkerFeed, checkerFingerprint, FEED_NOT_READ, feedReads, outsideReads, perFileKeyWord, perFileReads, tscReads, watchOpens } from "./check-reads.mjs";
 import * as appCheck from "../app-check.mjs";
 import * as lockGraph from "../lock-graph.mjs";
 import * as crateWorkspaces from "../crate-workspaces.mjs";
@@ -58,6 +58,14 @@ const READS_ARE_FILES = new Set(["changelog-version", "ownership-catalog", "righ
 export const HISTORY_RULES = Object.freeze(["commit-citations", "lint-waiver-added"]);
 
 const ruleOf = (id) => String(id).split(":")[0];
+
+// The tracked paths that are links in the commit (git mode 120000): a checkout that cannot make links holds them as files.
+export function trackedLinks(root) {
+  try {
+    return new Set(execFileSync("git", ["ls-files", "-s", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 30, windowsHide: true }).split("\0").filter(Boolean)
+      .map((l) => /^120000 [0-9a-f]+ \d\t(.*)$/s.exec(l)?.[1]).filter((f) => f !== undefined));
+  } catch { return new Set(); }
+}
 
 export function trackedFiles(root) {
   try {
@@ -188,7 +196,7 @@ let awaitedEnrolment = null; let awaitedRoots = null;
 
 const SCAN_OPTION = Object.freeze({ repository: /^[A-Za-z0-9_.-]+$/, inputs: /^[0-9a-f]{32}$/ });
 
-export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => console.log(l), err = (l) => console.error(l), hold = holdToReads, runAppCheck = appCheck.runAppCheck } = {}) {
+export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => console.log(l), err = (l) => console.error(l), hold = holdToReads, runAppCheck = appCheck.runAppCheck, run = runScans, checkerDir = CHECKER_DIR } = {}) {
   if (argv[0] === "--list") { for (const id of CLASS_A_RULES) out(id); return 0; }
   const usage = "usage: right-release scan --list | right-release scan [--repository=<name>] [--inputs=<digest>] <id> [files...]";
   // Words the step list puts before the rule. They are arguments, and not `NAME=value` words before the command,
@@ -235,7 +243,20 @@ export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => cons
   if (!rows.length) { out(`scan ${id}: nothing to check`); return 0; }
   const deferred = rows.filter((s) => s.deferred);
   if (deferred.length) { for (const s of deferred) err(`scan ${s.id}: could not run: ${s.deferred}`); return 2; }
-  const result = await runScans({ ...planned, scans: rows }, { classes: ["A"], toolPolicy: toolPolicy(root, process.platform), trackedFiles: trackedFiles(root) });
+  const tracked = trackedFiles(root);
+  // A rule that is held not to open the version feed (FEED_NOT_READ) is refused when it does: the gate keeps its
+  // pass through a change to the feed only because the rule never reads it. A per-file rule may open the feed as
+  // one of the files it is given (json-parse), and so may one that is given no files and checks them all.
+  const feed = FEED_NOT_READ.includes(ruleOf(id)) ? checkerFeed(tracked, root, checkerDir) : null;
+  const feedIsInput = feed !== null && Boolean(PER_FILE[ruleOf(id)]?.some((p) => feed.endsWith(p.slice(1)))) && (!files.length || files.map((f) => f.split(path.sep).join("/")).includes(feed));
+  let result;
+  const runRows = async () => { result = await run({ ...planned, scans: rows }, { classes: ["A"], toolPolicy: toolPolicy(root, process.platform), trackedFiles: tracked }); };
+  const feedOpened = feed === null || feedIsInput ? [] : await watchOpens([path.join(root, feed), path.join(checkerDir, VERSION_FEED)], runRows);
+  if (feed === null || feedIsInput) await runRows();
+  if (feedOpened.length) {
+    err(`FAIL ${id}: the rule opened the version feed (${feed}), and the step list says it does not (FEED_NOT_READ in gate/check-reads.mjs): the gate would keep its pass when only the feed changes. Name the feed in the rule's reads and take the rule out of FEED_NOT_READ, or stop it opening the feed.`);
+    return 1;
+  }
   for (const line of scanDeferrals(result)) err(line);
   const failures = scanFailures(result);
   for (const line of failures) err(`FAIL ${line}`);
@@ -393,10 +414,11 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   const cargoWorkspaces = new Map();
   const tomlParse = loadTomlParse();
   const cargoWorkspaceOf = (dir) => {
-    if (!cargoWorkspaces.has(dir)) cargoWorkspaces.set(dir, cargoWorkspace(dir, tracked, { read: (f) => fs.readFileSync(path.join(root, f), "utf8"), parse: tomlParse }));
+    if (!cargoWorkspaces.has(dir)) cargoWorkspaces.set(dir, cargoWorkspace(dir, tracked, { read: (f) => fs.readFileSync(path.join(root, f), "utf8"), parse: tomlParse, isLink }));
     return cargoWorkspaces.get(dir);
   };
-  const isLink = (f) => { try { return fs.lstatSync(path.join(root, f)).isSymbolicLink(); } catch { return true; } };
+  const links = trackedLinks(root);
+  const isLink = (f) => { if (links.has(f)) return true; try { return fs.lstatSync(path.join(root, f)).isSymbolicLink(); } catch { return true; } };
   // The version feed, where it is a file of this commit: the checks that read it name it, and the checker's word
   // leaves it out, so recording a published version does not run every check again (gate/check-reads.mjs).
   const feed = checkerFeed(tracked, root, checkerDir);
