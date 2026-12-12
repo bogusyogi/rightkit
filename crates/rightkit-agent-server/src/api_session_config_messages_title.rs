@@ -275,6 +275,10 @@ pub(crate) fn session_row(s: &LiveSession) -> serde_json::Value {
     })
 }
 
+pub(crate) fn stored_session_permission_mode(config_json: &str) -> &'static str {
+    resumed_permission_mode(config_json).0.wire_name()
+}
+
 /// The permission mode a resumed session starts in (sessions rule 35). A
 /// stored Ask or Plan is restored. Bypass, and every mode more permissive than
 /// Ask, is never restored: the session resumes in Ask. The second value is the

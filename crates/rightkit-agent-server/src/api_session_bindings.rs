@@ -279,6 +279,7 @@ pub(crate) async fn session_binding_row(
         "status": stored.status,
         "specId": cfg.get("specId").cloned().unwrap_or(serde_json::Value::Null),
         "safeMode": cfg.get("safeMode").cloned().unwrap_or(serde_json::Value::Bool(false)),
+        "permissionMode": crate::api::stored_session_permission_mode(&stored.config_json),
         "driverKind": cfg.get("driverKind").cloned().unwrap_or_else(|| serde_json::json!("native")),
         "tags": serde_json::from_str::<Vec<String>>(&stored.tags).unwrap_or_default(),
     }))

@@ -262,6 +262,7 @@ pub(crate) async fn list_sessions(
                     "thinkingBudgetTokens": cfg.get("thinkingBudgetTokens").cloned().unwrap_or(serde_json::Value::Null),
                     "disableThinking": cfg.get("disableThinking").cloned().unwrap_or(serde_json::Value::Bool(false)),
                     "safeMode": cfg.get("safeMode").cloned().unwrap_or(serde_json::Value::Bool(false)),
+                    "permissionMode": crate::api::stored_session_permission_mode(&r.config_json),
                     "forkedFromSessionId": cfg.get("forkedFromSessionId").cloned().unwrap_or(serde_json::Value::Null),
                     // Match the live session_row() shape so the frontend sees the
                     // same fields whether a session is live or dormant.
@@ -2432,5 +2433,82 @@ mod fork_history_tests {
             .unwrap();
         }
         assert!(!copy.exists());
+    }
+}
+
+#[cfg(test)]
+mod stored_row_permission_mode_tests {
+    use super::*;
+
+    fn stored_row(
+        id: &str,
+        config: serde_json::Value,
+    ) -> rightkit_agent_engine_storage::SessionRow {
+        rightkit_agent_engine_storage::SessionRow {
+            id: id.to_string(),
+            title: id.to_string(),
+            workspace_root: std::env::temp_dir().to_string_lossy().to_string(),
+            created_at: "2026-12-12T00:00:00Z".to_string(),
+            updated_at: "2026-12-12T00:00:00Z".to_string(),
+            parent_session_id: None,
+            role: None,
+            status: "idle".to_string(),
+            config_json: config.to_string(),
+            tags: String::new(),
+            recovery_marker: None,
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn stored_rows_carry_the_mode_a_resume_starts_in() {
+        let _ = rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
+            rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
+        );
+        let storage =
+            rightkit_agent_engine_storage::Storage::open_in_memory().expect("in-memory storage");
+        let cases = [
+            (
+                "stored-plan",
+                serde_json::json!({"permissionMode": "plan"}),
+                "plan",
+            ),
+            (
+                "stored-ask",
+                serde_json::json!({"permissionMode": "ask"}),
+                "ask",
+            ),
+            (
+                "stored-bypass",
+                serde_json::json!({"permissionMode": "bypass"}),
+                "ask",
+            ),
+            (
+                "stored-auto-safe",
+                serde_json::json!({"permissionMode": "auto-safe"}),
+                "ask",
+            ),
+            ("stored-none", serde_json::json!({}), "ask"),
+        ];
+        for (id, config, _) in &cases {
+            storage
+                .create_session(&stored_row(id, config.clone()))
+                .expect("store row");
+        }
+        let state =
+            DaemonState::new("test-token").with_storage(crate::api::SharedStorage::new(storage));
+        let Json(rows) = list_sessions(State(state.clone()), Query(SessionListQuery::default()))
+            .await
+            .expect("list sessions");
+        for (id, _, expected) in &cases {
+            let listed = rows
+                .iter()
+                .find(|row| row["id"] == *id)
+                .unwrap_or_else(|| panic!("{id} is listed"));
+            assert_eq!(listed["permissionMode"], *expected, "list row {id}");
+            let bound = crate::api::session_binding_row(&state, id)
+                .await
+                .expect("binding row");
+            assert_eq!(bound["permissionMode"], *expected, "binding row {id}");
+        }
     }
 }
