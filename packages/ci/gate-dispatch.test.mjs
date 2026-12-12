@@ -317,7 +317,7 @@ test("every job that calls the door carries the pinned gate, RK_GATE and GATE_HO
       assert.ok(steps[setupGo].includes(`\n          go-version: ${JSON.stringify(RUSTRIGHT_GATE.goVersion)}\n`), `${where}: the Go version is named`);
       const run = steps[build];
       assert.ok(!/if:/.test(run) && !/if:/.test(steps[checkout]) && !/if:/.test(steps[setupGo]), `${where}: the gate steps have no condition`);
-      assert.ok(run.includes('go build -trimpath -o "$RUNNER_TEMP/gate-bin/gate$exe" .'), `${where}: built from the pinned source`);
+      assert.ok(run.includes(`go build -trimpath -ldflags "-X main.commit=${RUSTRIGHT_GATE.commit}" -o "$RUNNER_TEMP/gate-bin/gate$exe" .`), `${where}: built from the pinned source and told its own commit (gate version must report the pin)`);
       assert.ok(run.includes('echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe" >> "$GITHUB_ENV"'), `${where}: RK_GATE names the built gate`);
       assert.ok(run.includes('echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"'), `${where}: GATE_HOME is a folder of this run's own`);
       assert.ok(run.includes("rm -rf .rustright-gate"), `${where}: the gate's source is gone before the door reads the tree`);

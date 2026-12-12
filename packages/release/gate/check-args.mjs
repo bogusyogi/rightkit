@@ -28,6 +28,25 @@ export async function runCheck(args, { cwd = process.cwd(), repo = null } = {}) 
     return main(args, { label: "check", cwd });
   }
   const { runGoDoor } = await import("./go-door.mjs");
-  const named = args.some((a) => a === "--repo" || a.startsWith("--repo="));
-  return runGoDoor(["--to", "check", ...args, ...(repo && !named ? ["--repo", repo] : [])], { cwd });
+  // --config and --app-root only say where the app is (app-check.mjs appDirectory); the door takes that as --repo, so they are
+  // read here, turned into the directory and not passed on (the door refuses a flag it does not take).
+  const { rest, located } = withoutAppLocation(args);
+  const named = rest.some((a) => a === "--repo" || a.startsWith("--repo="));
+  let app = repo;
+  if (!app && located) app = (await import("../app-check.mjs")).appDirectory(args, cwd);
+  return runGoDoor(["--to", "check", ...rest, ...(app && !named ? ["--repo", app] : [])], { cwd });
+}
+
+/** `args` without --config and --app-root (either spelling, with their values); `located` says whether either was there. */
+export function withoutAppLocation(args) {
+  const rest = [];
+  let located = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const a = String(args[i]);
+    const flag = a.includes("=") ? a.slice(0, a.indexOf("=")) : a;
+    if (flag !== "--config" && flag !== "--app-root") { rest.push(args[i]); continue; }
+    located = true;
+    if (flag === a) i += 1;
+  }
+  return { rest, located };
 }

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { GATE_COMMIT } from "./gate/gate-pin.mjs";
 import { gateAdmissionRecord, gateAdmissionRefusal, readGateStored } from "./gate-release-admission.mjs";
 import { MANAGED_ARTIFACT_SLACK_MS, managedArtifactCandidate } from "./artifact-storage.mjs";
 
@@ -14,9 +15,11 @@ const D1 = "1".repeat(64); const D2 = "2".repeat(64); const D3 = "3".repeat(64);
 const FOLDER = path.resolve(os.tmpdir(), "gate-store", "step-key");
 const reply = (over = {}) => ({ class_a: "pass", commit: COMMIT, to: "package", workspaces: { app: { not_stored: [], stored: [
   { step: "package", class: "package", folder: FOLDER, sha256: { "setup.exe": D1, "setup.exe.sig": D2 } }] } }, ...over });
-const standIn = (stdout, status = 0, calls = []) => (file, argv, options) => { calls.push({ file, argv, cwd: options.cwd }); return { status, stdout: typeof stdout === "string" ? stdout : JSON.stringify(stdout) }; };
-const reader = (stdout, status = 0) => { const calls = []; return { calls, read: ({ commit }) => readGateStored({ commit, repo: os.tmpdir(), managedGate: () => ({ gate: "gate" }), spawn: standIn(stdout, status, calls) }) }; };
-const recordOf = (r) => gateAdmissionRecord({ commit: COMMIT, stored: readGateStored({ commit: COMMIT, repo: os.tmpdir(), managedGate: () => ({ gate: "gate" }), spawn: standIn(r) }) });
+// `gate version` is the pin check made before `gate stored` (the door's own); it is answered here and not counted among the calls.
+const standIn = (stdout, status = 0, calls = [], commit = GATE_COMMIT) => (file, argv, options) => { if (argv[0] === "version") return { status: 0, stdout: `simple-gate 0.5.0 ${commit}\n`, stderr: "" }; calls.push({ file, argv, cwd: options.cwd }); return { status, stdout: typeof stdout === "string" ? stdout : JSON.stringify(stdout) }; };
+const readFile = () => Buffer.from("gate");
+const reader = (stdout, status = 0, pinned = GATE_COMMIT) => { const calls = []; return { calls, read: ({ commit }) => readGateStored({ commit, repo: os.tmpdir(), managedGate: () => ({ gate: "gate" }), readFile, spawn: standIn(stdout, status, calls, pinned) }) }; };
+const recordOf = (r) => gateAdmissionRecord({ commit: COMMIT, stored: readGateStored({ commit: COMMIT, repo: os.tmpdir(), managedGate: () => ({ gate: "gate" }), readFile, spawn: standIn(r) }) });
 
 test("the record names the commit, the stage and every stored file with its digest, in a fixed order; a reply that is not a clean pass gives none", () => {
   const rec = recordOf(reply());
@@ -34,6 +37,11 @@ test("the reader asks the gate once, for `stored` only, in the repository, and r
   assert.equal(r.calls.length, 1);
   assert.deepEqual(r.calls[0].argv, ["stored", path.resolve(os.tmpdir()), "--commit", COMMIT, "--to", "package"]);
   assert.equal(r.calls[0].cwd, path.resolve(os.tmpdir()));
+  // A gate in the RustRight folder that is not the pinned one is never asked `stored`.
+  const other = reader(reply(), 0, "9".repeat(40));
+  const wrong = other.read({ commit: COMMIT });
+  assert.equal(wrong.ok, false); assert.equal(wrong.early, true); assert.match(wrong.problems.join(" | "), /not the pinned one: the installed gate is 9{40}, the door needs /);
+  assert.equal(other.calls.length, 0, "`gate stored` was asked of a gate that is not the pinned one");
   const none = readGateStored({ commit: COMMIT, repo: os.tmpdir(), managedGate: () => ({ gate: null, problem: "the managed gate is not installed on this host" }), spawn: () => { throw new Error("must not start a process"); } });
   assert.equal(none.ok, false); assert.equal(none.early, true); assert.match(none.problems.join(" | "), /managed gate is not installed on this host/);
   assert.match(readGateStored({ commit: "HEAD", managedGate: () => ({ gate: "gate" }), spawn: () => { throw new Error("must not start a process"); } }).problems.join(" | "), /40-hex commit id/);

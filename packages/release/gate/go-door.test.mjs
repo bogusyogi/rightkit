@@ -154,6 +154,13 @@ test("RK-01: a service reply of timeout cancels its own new jobs on a local --to
 test("door: no gate on the host is 2 with nothing run, and refused flags are refused", () => {
   const g = fakeGate(0, { status: "pass" });
   assert.equal(runGoDoor(["--to", "check"], { ...io(g.spawn, { PATH: "" }), exists: () => false }), 2);
+  // A tier the gate does not run is refused, not taken and dropped; a value that is no tier is named as such.
+  const release = scripted(["--to", "check", "--rule-tier", "release"]);
+  assert.equal(release.code, 2); assert.equal(release.calls.length, 0, "a release tier request starts nothing");
+  assert.match(release.text, /^rightkit-gate: --rule-tier release is not supported by the door: /);
+  const badTier = scripted(["--to", "check", "--rule-tier", "bad"]);
+  assert.equal(badTier.code, 2); assert.equal(badTier.calls.length, 0);
+  assert.match(badTier.text, /^rightkit-gate: --rule-tier must be compile or release, not "bad"$/);
   for (const flag of ["--no-broker", "--all-units-exception", "--worktree"]) assert.equal(runGoDoor(["--to", "check", flag, "x"], io(g.spawn)), 2, flag);
   assert.equal(g.calls.length, 0);
 });
@@ -307,7 +314,7 @@ test("RK-01: the door takes only the flags it acts on; every other token is 2 wi
   assert.equal(stage.code, 2);
   assert.match(stage.text, /unsupported stage --to package/);
   // What the door does take, in both spellings: the gate is given the same request.
-  const spelled = scripted(["--to=check", "--repo=/other", "--commit=abc", "--rule-tier", "release"]);
+  const spelled = scripted(["--to=check", "--repo=/other", "--commit=abc", "--rule-tier", "compile"]);
   assert.equal(spelled.code, 0, spelled.text);
   assert.deepEqual(spelled.calls[0], ["/opt/gate/gate", "run", path.resolve("/other"), "--to", "check", "--commit", "abc", "--json", "--timeout", String(DOOR_BUDGET_S)]);
 });
@@ -324,6 +331,10 @@ test("T75: the entry exports nothing and the old controller is gone; the check a
   assert.equal(ruleTierProblem(["--rule-tier", "release"], () => "release"), null);
   const door = await import("../door.mjs");
   assert.equal(typeof door.requireDoor, "function", "ScrapeRight imports requireDoor");
+  // --config and --app-root say where the app is; they are turned into --repo by the check route and never reach the door, which refuses them.
+  const { withoutAppLocation } = await import("./check-args.mjs");
+  assert.deepEqual(withoutAppLocation(["--config", "a/b.json", "--commit", "x", "--app-root=/app"]), { rest: ["--commit", "x"], located: true });
+  assert.deepEqual(withoutAppLocation(["--commit", "x"]), { rest: ["--commit", "x"], located: false });
 });
 
 test("RK-01: every --workspace is forwarded as given and in order, to the gate that validates it; the old crate mapping is gone", () => {

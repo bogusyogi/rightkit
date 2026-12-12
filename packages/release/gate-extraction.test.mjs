@@ -41,7 +41,7 @@ test("rightkit-gate check --list and a bad --rule-tier are answered with no gate
     assert.match(bad.stderr, /^rightkit-gate: check (--rule-tier must be compile or release|requires exactly one value for --rule-tier)/, args.join(" "));
     assert.doesNotMatch(bad.stderr, /RustRight gate/, `${args.join(" ")}: the gate was not asked`);
   }
-  for (const args of [[], ["--commit", "HEAD"], ["--rule-tier", "release"]]) {
+  for (const args of [[], ["--commit", "HEAD"], ["--rule-tier", "compile"]]) {
     const door = noGate(args);
     assert.equal(door.status, 2, `check ${args.join(" ")}`);
     assert.match(door.stderr, /the RustRight gate is not installed on this host/, `check ${args.join(" ")} goes to the Go gate`);

@@ -53,7 +53,7 @@ const REFUSED_FLAGS = Object.freeze({
 // Flags of the retired unit gate. The gate takes a workspace id from gate.json, or nothing for the whole commit.
 const RETIRED_FLAGS = Object.freeze(["--unit", "--units-file", "--changed", "--base", "--receipt-dir", "--receipt-out", "--platform", "--nonce"]);
 const RETIRED_HINT = "pass --workspace <id> from gate.json, or nothing for the whole commit";
-// The flags the door reads; each takes one value. `--rule-tier` is judged by the entry before the door and not passed on.
+// The flags the door reads; each takes one value. `--rule-tier` is judged here for `check` (compile only) and is not passed on: compile is what the gate runs.
 const VALUE_FLAGS = Object.freeze(["--to", "--repo", "--commit", "--workspace", "--rule-tier"]);
 
 const NOT_INSTALLED = "the RustRight gate is not installed on this host";
@@ -200,7 +200,9 @@ export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platfo
   if (stage === "ci" && workspaces.length) { err("rightkit-gate: --to ci: the CI workflow runs the whole commit; it cannot be limited to a workspace"); return 2; }
   // The entry judges --rule-tier for `check` only; on any other stage it would be taken and acted on by nothing.
   if (parsed["rule-tier"] && stage !== "check") { err(`rightkit-gate: --rule-tier is not supported by the door with --to ${stage}`); return 2; }
-  if (parsed["rule-tier"]) out("rightkit-gate: --rule-tier is accepted and not passed on: the Go gate runs one Class A for the commit");
+  // The Go gate runs one Class A for the commit, which is the compile tier; a tier it does not run is refused, never taken and dropped.
+  if (parsed["rule-tier"] === "release") { err("rightkit-gate: --rule-tier release is not supported by the door: the Go gate runs one Class A for the commit, the compile tier; nothing ran"); return 2; }
+  if (parsed["rule-tier"] && parsed["rule-tier"] !== "compile") { err(`rightkit-gate: --rule-tier must be compile or release, not ${JSON.stringify(parsed["rule-tier"])}`); return 2; }
   const located = managedGate({ env, platform, exists, homedir });
   if (!located.gate) { err(`rightkit-gate: ${located.problem}`); return 2; }
   const gate = located.gate;

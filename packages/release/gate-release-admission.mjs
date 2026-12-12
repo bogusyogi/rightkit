@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { locateManagedGate } from "./gate/go-door.mjs";
+import { locateManagedGate, verifyManagedGate } from "./gate/go-door.mjs";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -30,12 +30,15 @@ function packedManifest(archiveFile, spawn) {
 // What the gate stored for one commit, read through `gate stored` alone (it runs nothing and reads the store). One function for both callers:
 // the archive admission below and the upload gate of an app's sealed release (github-upload-gate.mjs). `early` is true when there is no reply
 // to read (no gate, a spawn error, no JSON, no workspace): the entries are then empty. Otherwise `problems` may be non-empty beside `entries`.
-export function readGateStored({ commit, repo = process.cwd(), workspace = null, env = process.env, platform = process.platform, spawn = spawnSync, exists = fs.existsSync, homedir = os.homedir, managedGate = locateManagedGate, timeoutMs = STORED_TIMEOUT_MS } = {}) {
+export function readGateStored({ commit, repo = process.cwd(), workspace = null, env = process.env, platform = process.platform, spawn = spawnSync, exists = fs.existsSync, homedir = os.homedir, managedGate = locateManagedGate, readFile = fs.readFileSync, timeoutMs = STORED_TIMEOUT_MS } = {}) {
   const early = (...problems) => ({ ok: false, early: true, problems, entries: [], reply: null });
   if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit)) return early(`the release commit must be a full 40-hex commit id, not ${JSON.stringify(commit ?? null)}`);
   const located = managedGate({ env, platform, exists, homedir });
   if (!located.gate) return early(`${located.problem}: nothing was asked of it, and the old gate is not used in its place`);
   const gate = located.gate;
+  // The same check the door makes (RK-01): the file in the RustRight folder answers only when it reports the pinned commit.
+  const identity = verifyManagedGate(gate, { spawn, env, readFile });
+  if (identity.problem) return early(`the gate is not the pinned one: ${identity.problem}`);
   const root = path.resolve(repo);
   const r = spawn(gate, ["stored", root, "--commit", commit, "--to", "package", ...(workspace ? ["--workspace", workspace] : [])], { cwd: root, env, encoding: "utf8", maxBuffer: 1 << 26, timeout: timeoutMs, windowsHide: true });
   if (r.error) return early(`\`gate stored\` could not be run (${r.error.code ?? r.error.message})`);
@@ -107,7 +110,7 @@ export function admitStoredGateRelease({ archiveFile, commit, repo = process.cwd
   try { archiveBytes = readFile(archiveFile); } catch (e) { return refuse(`the archive ${archiveFile} cannot be read (${e.code ?? e.message})`); }
   facts.archiveSha256 = sha256(archiveBytes);
 
-  const stored = readGateStored({ commit, repo, workspace, env, platform, spawn, exists, homedir, managedGate, timeoutMs });
+  const stored = readGateStored({ commit, repo, workspace, env, platform, spawn, exists, homedir, managedGate, readFile, timeoutMs });
   if (stored.early) return refuse(...stored.problems);
   const { problems, entries } = stored;
   const root = path.resolve(repo);

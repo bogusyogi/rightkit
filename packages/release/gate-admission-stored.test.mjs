@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { GATE_COMMIT } from "./gate/gate-pin.mjs";
 import { admitStoredGateRelease as admitWithLocator, gateReleaseGuard, main, GATE_PACKAGE } from "./gate-release-admission.mjs";
 
 // The stand-in is the managed gate for the tests that ask it questions; `admitWithLocator` is the real locating.
@@ -35,6 +36,8 @@ function packArchive(dir, name, pkg) {
 
 // The stand-in prints what the plan file says and exits as it says; it logs every start with its arguments.
 const STAND_IN = `const fs = require("node:fs");
+// The pin check (gate version) is answered first and is not a start of gate stored.
+if (process.argv[1] === "version") { fs.writeSync(1, "simple-gate 0.5.0 " + process.env.RK_TEST_GATE_VERSION_COMMIT + "\\n"); process.exit(0); }
 fs.appendFileSync(process.env.RK_TEST_GATE_LOG, JSON.stringify({ argv: process.argv.slice(1), cwd: process.cwd() }) + "\\n");
 const plan = JSON.parse(fs.readFileSync(process.env.RK_TEST_GATE_PLAN, "utf8"));
 fs.writeSync(1, plan.stdout);
@@ -53,7 +56,7 @@ function withScene(body, { pkg = { name: GATE_PACKAGE, version: VERSION }, raw =
     const storedFile = path.join(folder, "release.tgz"); fs.copyFileSync(archiveFile, storedFile);
     const preload = path.join(dir, "stand-in-gate.cjs"); fs.writeFileSync(preload, STAND_IN);
     const log = path.join(dir, "starts.log"); const plan = path.join(dir, "plan.json");
-    const env = { NODE_OPTIONS: `--require ${JSON.stringify(preload)}`, RK_TEST_GATE_LOG: log, RK_TEST_GATE_PLAN: plan, PATH: process.env.PATH ?? "", SystemRoot: process.env.SystemRoot };
+    const env = { NODE_OPTIONS: `--require ${JSON.stringify(preload)}`, RK_TEST_GATE_LOG: log, RK_TEST_GATE_PLAN: plan, RK_TEST_GATE_VERSION_COMMIT: GATE_COMMIT, PATH: process.env.PATH ?? "", SystemRoot: process.env.SystemRoot };
     const entry = (over = {}) => ({ step: "pack", class: "B", folder, sha256: { "release.tgz": sha(bytes) }, ...over });
     const reply = (over = {}) => ({ class_a: "pass", commit: COMMIT, to: "package", workspaces: { root: { not_stored: [], stored: [entry()] } }, ...over });
     const say = (text, code = 0) => fs.writeFileSync(plan, JSON.stringify({ stdout: typeof text === "string" ? text : `${JSON.stringify(text, null, 1)}\n`, code }));
@@ -226,10 +229,11 @@ test("no gate, or a gate that cannot answer, admits nothing and starts no other 
   refused(admitWithLocator({ archiveFile, commit: COMMIT, repo, env: { ...env, ...bare, RK_GATE: process.execPath }, version: VERSION, treeOf: () => TREE, homedir: () => dir }), /RK_GATE is not honoured on a managed host/);
   refused(admitWithLocator({ archiveFile, commit: COMMIT, repo, env: { ...env, ...bare, PATH: path.dirname(process.execPath) }, version: VERSION, treeOf: () => TREE, homedir: () => dir, exists: (p) => path.basename(p).startsWith("node") }), /the RustRight gate is not installed on this host/);
   assert.equal(starts().length, 0, "a gate that is not the managed one was started");
-  const broke = (error, status = null) => admit({ exists: () => true, spawn: () => ({ error, status, stdout: "", stderr: "" }) });
+  const pinned = (answer) => (c, a, o) => (a[0] === "version" ? { status: 0, stdout: `simple-gate 0.5.0 ${GATE_COMMIT}\n`, stderr: "" } : answer(c, a, o));
+  const broke = (error, status = null) => admit({ exists: () => true, spawn: pinned(() => ({ error, status, stdout: "", stderr: "" })) });
   refused(broke(Object.assign(new Error("spawn gate ENOENT"), { code: "ENOENT" })), /could not be run \(ENOENT\)/);
   refused(broke(Object.assign(new Error("spawnSync gate ETIMEDOUT"), { code: "ETIMEDOUT" })), /could not be run \(ETIMEDOUT\)/);
-  refused(admit({ exists: () => true, spawn: () => ({ status: null, signal: "SIGTERM", stdout: "", stderr: "" }) }), /no JSON document on stdout \(exit null\)/);
+  refused(admit({ exists: () => true, spawn: pinned(() => ({ status: null, signal: "SIGTERM", stdout: "", stderr: "" })) }), /no JSON document on stdout \(exit null\)/);
   assert.ok(archiveFile && repo);
 }));
 
@@ -240,11 +244,18 @@ test("the managed gate is the one started: the same stand-in, handed in as the m
   assert.equal(starts().length, 1);
 }));
 
+test("a managed-folder gate that is not the pinned one is never asked `stored`: admission is refused before the reply is read", () => withScene(({ repo, archiveFile, env, starts, admit }) => {
+  refused(admit({ env: { ...env, RK_TEST_GATE_VERSION_COMMIT: "9".repeat(40) } }), /not the pinned one: the installed gate is 9{40}, the door needs /);
+  refused(admit({ env: { ...env, RK_TEST_GATE_VERSION_COMMIT: `${GATE_COMMIT} with changes not committed` } }), /not the pinned one/);
+  assert.equal(starts().length, 0, "`gate stored` was asked of a gate that is not the pinned one");
+  assert.ok(archiveFile && repo);
+}));
+
 test("admission consumes without rebuilding: every start is `gate stored`, once, and nothing is written but the record", () => withScene(({ dir, repo, archiveFile, env, starts, say, reply, folder }) => {
   const listing = () => fs.readdirSync(dir, { recursive: true }).filter((f) => f !== "starts.log").sort();
   const before = listing();
   const calls = [];
-  const spy = (command, args, options) => { calls.push({ command, args }); return spawnSync(command, args, options); };
+  const spy = (command, args, options) => { if (args[0] !== "version") calls.push({ command, args }); return spawnSync(command, args, options); };
   const r = admitStoredGateRelease({ archiveFile, commit: COMMIT, repo, env, version: VERSION, spawn: spy, treeOf: () => TREE });
   assert.equal(r.ok, true, r.problems.join(" | "));
   assert.equal(calls.length, 1, "one gate start per admission");

@@ -162,7 +162,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: bogusyogi/rustright
-          ref: 9aeb601ffa37dfe4ccb3991d0c08d42d1e7919e0
+          ref: fbd696b0269d4a2ec849937981da767ee2ea1697
           persist-credentials: false
           path: .rustright-gate
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
@@ -173,7 +173,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          (cd .rustright-gate/qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-bin/gate" .)
+          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=fbd696b0269d4a2ec849937981da767ee2ea1697" -o "$RUNNER_TEMP/gate-bin/gate" .)
           rm -rf .rustright-gate
           echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"
           echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate" >> "$GITHUB_ENV"
@@ -255,7 +255,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: bogusyogi/rustright
-          ref: 9aeb601ffa37dfe4ccb3991d0c08d42d1e7919e0
+          ref: fbd696b0269d4a2ec849937981da767ee2ea1697
           persist-credentials: false
           path: .rustright-gate
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
@@ -270,7 +270,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          (cd .rustright-gate/qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-bin/gate" .)
+          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=fbd696b0269d4a2ec849937981da767ee2ea1697" -o "$RUNNER_TEMP/gate-bin/gate" .)
           rm -rf .rustright-gate
           echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"
           echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate" >> "$GITHUB_ENV"
