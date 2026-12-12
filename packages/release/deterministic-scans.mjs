@@ -1443,15 +1443,25 @@ export function planScans({
   const workspaceDirs = [...new Set([...(npmMap ? [...npmMap.values()].map((u) => u.dir) : []), ...listDir(path.join(liveRoot, "packages")).map((n) => `packages/${n}`)])].sort();
   const manifestOf = (dir) => { try { return JSON.parse(readFile(path.join(liveRoot, dir, "package.json")).replace(/^﻿/, "")); } catch { return null; } };
   const workspaceNames = new Map(workspaceDirs.map((d) => [manifestOf(d)?.name, d]).filter(([n]) => typeof n === "string"));
-  const usesWorkspaceSibling = (dir) => {
+  const siblingsOf = (dir) => {
     const m = manifestOf(dir);
-    return ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"].some((k) => Object.keys(m?.[k] ?? {}).some((n) => n !== m.name && workspaceNames.has(n)));
+    return [...new Set(["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"].flatMap((k) => Object.keys(m?.[k] ?? {})))].filter((n) => n !== m.name && workspaceNames.has(n)).map((n) => workspaceNames.get(n));
+  };
+  const usesWorkspaceSibling = (dir) => siblingsOf(dir).length > 0;
+  // The workspace packages a package's type check may open: the ones it declares, and theirs. The check's project
+  // maps these and no other (bogusyogi/orthic#36): an import of a package that is not declared does not resolve,
+  // so the row reads the folders named here and the gate can keep its pass until one of them changes.
+  const siblingClosure = (dir) => {
+    const seen = new Set();
+    const todo = [dir];
+    while (todo.length) for (const next of siblingsOf(todo.pop())) if (next !== dir && !seen.has(next)) { seen.add(next); todo.push(next); }
+    return [...seen].sort();
   };
   for (const name of pkgNames) {
     const dir = npmDir(name);
     if (exists(path.join(liveRoot, dir, "tsconfig.json"))) {
       add(usesWorkspaceSibling(dir)
-        ? { id: `tsc:${name}`, class: A, executes: true, tool: "pnpm", args: ["exec", "tsc", "--noEmit", "-p", TSC_PROJECT], tscWorkspace: [...workspaceNames.values()].sort(), env: PNPM_RUN_ENV, cwd: dir }
+        ? { id: `tsc:${name}`, class: A, executes: true, tool: "pnpm", args: ["exec", "tsc", "--noEmit", "-p", TSC_PROJECT], tscWorkspace: siblingClosure(dir), env: PNPM_RUN_ENV, cwd: dir }
         : { id: `tsc:${name}`, class: A, executes: true, tool: "pnpm", args: ["exec", "tsc", "--noEmit", "-p", "tsconfig.json"], env: PNPM_RUN_ENV, cwd: dir });
     }
     if (hasConfig(dir, ESLINT_CONFIG_FILES)) add({ id: `eslint:${name}`, class: A, executes: true, tool: "pnpm", args: ["exec", "eslint", "."], env: PNPM_RUN_ENV, cwd: dir });
