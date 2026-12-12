@@ -16,7 +16,7 @@ import { verifySealedRelease } from "./release-state.mjs";
 import { LEGACY_RELEASES_ENV } from "./rightkit-registry-resolver.mjs";
 
 const COMMIT = "a".repeat(40); const OTHER = "b".repeat(40);
-const D1 = "1".repeat(64); const D2 = "2".repeat(64); const D3 = "3".repeat(64);
+const D1 = createHash("sha256").update("installer bytes").digest("hex"); const D2 = "2".repeat(64); const D3 = "3".repeat(64);
 const FOLDER = path.resolve(os.tmpdir(), "gate-store", "step-key");
 const RELEASE_ID = "app-1.0.0-aaaaaaaa";
 process.env[LEGACY_RELEASES_ENV] = RELEASE_ID;
@@ -88,6 +88,10 @@ test("the filled manifest is admitted by the upload gate's check, and a tampered
     assert.match(ask(filled, reply({ workspaces: { app: { not_stored: [], stored: [] } } })).out, /lists no stored output at all/);
     assert.match(ask(filled, reply({ workspaces: { app: { not_stored: ["package"], stored: [] } } })).out, /keeps no output for step\(s\) package/);
     assert.match(ask(filled, reply({ class_a: "fail" }), 1).out, /Class A for a{40} is "fail"/);
+    // Sealed bytes the gate did not store are refused, though the record restates the stored entries.
+    const foreign = [{ ...s.manifest.files[0], sha256: D3 }];
+    assert.match(gateAdmissionRefusal({ gateAdmission: filled, commit: COMMIT, readStored: ({ commit }) => reader(reply()).read({ commit, repo: s.repo }), files: foreign }), /not output the gate stored/);
+    assert.equal(gateAdmissionRefusal({ gateAdmission: filled, commit: COMMIT, readStored: ({ commit }) => reader(reply()).read({ commit, repo: s.repo }), files: s.manifest.files }), null, "the sealed installer is a stored digest");
     // The manifest as the seal leaves it (no record): refused before the gate is asked.
     const never = () => { throw new Error("the gate must not be asked"); };
     assert.match(gateAdmissionRefusal({ gateAdmission: s.manifest.gateAdmission, commit: COMMIT, readStored: never }), /carries no gateAdmission.*admit-seal/);
@@ -211,4 +215,14 @@ test("wiring: the upload gate checks the manifest's gateAdmission, the CLI has a
   const check = gate.checks.find((c) => c.cmd.includes("packages/release/gate-admission-fill.test.mjs"));
   assert.ok(check, "a Class A check runs this file");
   assert.ok(check.reads.includes("packages/release"));
+});
+
+test("a seal whose installer bytes are not any output the gate stored gets no record", () => {
+  const s = sealedRepo();
+  try {
+    const got = fillGateAdmission({ repo: s.repo, commit: COMMIT, readStored: reader(withDigest(D3)).read });
+    assert.deepEqual(got.filled, []);
+    assert.match(got.problems.join(" | "), /sealed file\(s\) setup\.exe are not output the gate stored/);
+    assert.equal(s.read().gateAdmission, undefined);
+  } finally { s.done(); }
 });

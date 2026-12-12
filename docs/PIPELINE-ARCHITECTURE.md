@@ -1,5 +1,7 @@
 # RightKit pipeline architecture
 
+> **Superseded by RK-02 (orthic#36):** `rightkit-gate stage` and `rightkit-gate env-digest --snapshot` were removed with the old gate (the door answers `stage` with exit 2), so the `stage` rows and steps below, and the draft release `rightkit-staging-<commit>` they feed to `publish-app.yml` (retired), describe the old route. The replacement is `right-release publish` (RK-03).
+
 > **Locked 2026-10-28:** [docs/GATE-CONTRACT.md](GATE-CONTRACT.md) is the locked target-state contract; it changes only on Adrian's explicit reopen. This document & its tests describe current architecture/evidence until reconciliation is complete; the contract does not waive existing tests or invariants.
 >
 > **Step 1C (0.6.96):** the gate door ends at package (`check`, `compile`, `package`). `--to dev|test|qualify|render|release` are refused at the door (`--to qualify|release` still run with `--unit`), and install, QA and release run outside the gate. Text below that names those stages describes the architecture before Step 1C; GATE-CONTRACT.md GC-A07 and its Step 1C amendments govern.

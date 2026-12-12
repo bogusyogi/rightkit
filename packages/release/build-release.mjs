@@ -332,7 +332,7 @@ try {
   throwIfInterrupted();
   const managedRoot = resolveManagedRoot({ env: process.env });
   const managedArtifactDir = resolveArtifactDir({ app: config.app, version: config.version, managedRoot });
-  beginArtifactLease({ app: config.app, version: config.version, managedRoot });
+  beginArtifactLease({ app: config.app, version: config.version, managedRoot, keepCreatedAt: Boolean(resumeFrom) });
   env.RIGHTKIT_MANAGED_ROOT = managedRoot;
   env.RIGHT_RELEASE_ARTIFACT_DIR = managedArtifactDir;
   const buildRoot = brokerTarget ? null : path.join(vaultRoot, "build", config.app, config.version, shortCommit, platformDir);

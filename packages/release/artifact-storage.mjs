@@ -80,7 +80,8 @@ export function publishedPointerPath({ app, managedRoot } = {}) {
 
 export function beginArtifactLease({ app, version, managedRoot, now = Date.now(), ownerPid = process.pid,
   ownerHost = os.hostname(), processIdentity = artifactProcessIdentity,
-  log = (event) => console.error(JSON.stringify(event)), leaseMs = 2 * 60 * 60 * 1000 } = {}) {
+  log = (event) => console.error(JSON.stringify(event)), leaseMs = 2 * 60 * 60 * 1000, keepCreatedAt = false } = {}) {
+  // keepCreatedAt: a resumed build keeps the first lease's createdAt, so the artifact an earlier process of this build wrote is not "stale".
   if (!Number.isFinite(now) || !Number.isSafeInteger(ownerPid) || ownerPid < 1 || !Number.isFinite(leaseMs) || leaseMs <= 0
     || typeof ownerHost !== "string" || !ownerHost) {
     throw new TypeError("artifact lease requires finite now/leaseMs and positive ownerPid");
@@ -96,8 +97,10 @@ export function beginArtifactLease({ app, version, managedRoot, now = Date.now()
     assertSafeMutation(file);
     const identity = processIdentity(ownerPid);
     let reclaimed;
+    let createdAt = now;
     if (existsSync(file)) {
       const previous = readArtifactMarker(file);
+      if (keepCreatedAt && previous.app === app && previous.version === version && Number.isFinite(previous.createdAt) && previous.createdAt <= now) createdAt = previous.createdAt;
       const state = leaseOwnerState(previous, { host: ownerHost, processIdentity });
       const sameOwner = previous.ownerPid === ownerPid && (!previous.ownerHost || previous.ownerHost === ownerHost)
         && (!previous.ownerStartTime || !identity.startTime || previous.ownerStartTime === identity.startTime);
@@ -108,7 +111,7 @@ export function beginArtifactLease({ app, version, managedRoot, now = Date.now()
         reason: state, ownerPid: previous.ownerPid, ownerHost: previous.ownerHost ?? ownerHost,
         ownerStartTime: previous.ownerStartTime ?? null, newOwnerPid: ownerPid, timestamp: now };
     }
-    const marker = { schemaVersion: ARTIFACT_MARKER_SCHEMA, app, version, createdAt: now, ownerPid,
+    const marker = { schemaVersion: ARTIFACT_MARKER_SCHEMA, app, version, createdAt, ownerPid,
       ownerHost, ownerStartTime: identity.startTime ?? null, leaseUntil: now + leaseMs };
     writeJson(file, marker);
     if (reclaimed) log(reclaimed);

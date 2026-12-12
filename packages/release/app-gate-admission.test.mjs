@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { GATE_COMMIT } from "./gate/gate-pin.mjs";
 import { gateAdmissionRecord, gateAdmissionRefusal, readGateStored } from "./gate-release-admission.mjs";
-import { MANAGED_ARTIFACT_SLACK_MS, managedArtifactCandidate } from "./artifact-storage.mjs";
+import { MANAGED_ARTIFACT_SLACK_MS, beginArtifactLease, managedArtifactCandidate, readArtifactMarker, markerPath } from "./artifact-storage.mjs";
 
 const COMMIT = "a".repeat(40); const OTHER = "b".repeat(40);
 const D1 = "1".repeat(64); const D2 = "2".repeat(64); const D3 = "3".repeat(64);
@@ -106,4 +106,17 @@ test("the wiring: the upload gate asks after the commit check and before the con
   assert.match(release, /gateAdmissionRecord\(\{ commit, stored: readGateStored\(\{ commit, repo: repoRoot \}\) \}\);\n\s+sealRelease\(\{ gateAdmission,/);
   assert.doesNotMatch(release, /const managedCandidate = path\.join\(managed, path\.basename\(file\)\);/, "the undated basename fallback is gone");
   assert.match(release, /managedArtifactCandidate\(\{ managedDir: managed, file, since \}\)/);
+});
+
+test("a resumed build keeps its first lease's createdAt, so the artifact its earlier process wrote is not stale; a fresh build starts a new one", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lease-"));
+  try {
+    const base = { app: "app", version: "1.0.0", managedRoot: root, log: () => {}, processIdentity: () => ({}) };
+    const first = beginArtifactLease({ ...base, now: 1_000_000 });
+    assert.equal(first.createdAt, 1_000_000);
+    const resumed = beginArtifactLease({ ...base, now: 9_000_000, keepCreatedAt: true });
+    assert.equal(resumed.createdAt, 1_000_000, "the resume keeps the first lease's start");
+    assert.equal(readArtifactMarker(markerPath({ app: "app", version: "1.0.0", managedRoot: root })).createdAt, 1_000_000);
+    assert.equal(beginArtifactLease({ ...base, now: 9_500_000 }).createdAt, 9_500_000, "a build that is not a resume dates itself");
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

@@ -49,7 +49,7 @@ export async function authorizeGitHubUpload({
   const sealed = verifySealedRelease(path.join(repoRoot, ".right-release", "sealed", releaseId, platformDir));
   if (sealed.manifest.commit !== candidateCommit) throw new Error("sealed release was built from a different commit than the current checkout");
   // The seal must name what the gate stored for this commit, and the gate must still say so (orthic#36 RK-03). Asked once, `gate stored` only.
-  const admissionRefusal = gateAdmissionRefusal({ gateAdmission: sealed.manifest.gateAdmission, commit: candidateCommit, readStored: ({ commit }) => readStored({ commit, repo: repoRoot }) });
+  const admissionRefusal = gateAdmissionRefusal({ gateAdmission: sealed.manifest.gateAdmission, commit: candidateCommit, readStored: ({ commit }) => readStored({ commit, repo: repoRoot }), files: sealed.manifest.files });
   if (admissionRefusal) throw new Error(`gate admission refused: ${admissionRefusal}`);
 
   const configPath = path.resolve(cwd, configName);

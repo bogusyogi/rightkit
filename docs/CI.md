@@ -168,7 +168,7 @@ Not covered yet: `swift/ios-app-template`, `spikes`. `desktop-app-template` is n
 
 ## Sharded CI
 
-`ci.yml` runs only on dispatch (G17): static validation and the native shard & closure jobs are one gate-dispatched run.
+`ci.yml` runs on dispatch and on a push to `main` (G17; a push runs the cheap rows only): static validation and the native shard & closure jobs are one gate-dispatched run.
 Both `ci.yml` & `publish.yml` require `request_id` & full `expected_sha`; first guard checks ID syntax
 & SHA equality before planning or native work. Run names carry request correlation. These inputs
 are correlation & commit binding, not signed authority; repository access remains unchanged.
@@ -210,7 +210,7 @@ jobs besides.
 | Job | Runs on | What it does |
 |---|---|---|
 | `private-repo-guard` | Linux | Refuses a private repository |
-| `plan` | Linux | `scripts/ci/ci-plan.mjs`: asks `gate.mjs --plan --host <os>` what Windows and macOS each have to verify (each OS against its own last-green marker; a pull request against its merge base), then cuts that into the jobs below |
+| `plan` | Linux | `scripts/ci/ci-plan.mjs`: asks `gate.mjs --plan --host <os>` what Windows and macOS each have to verify (each OS against its own last-green marker), then cuts that into the jobs below |
 | `shards-windows`, `shards-macos` | one job per shard | `gate.mjs --select "<tokens>" --steps test`: clippy, feature checks & rustdoc before selected crate tests; failed preflight skips that unit’s tests & consumers while independent units continue; npm package tests; root suites; each Swift package. `fail-fast: false`, so one red shard never hides another |
 | `closure-windows`, `closure-macos` | up to 4 jobs per OS | `--steps closure`: every dependent of a changed crate is compiled with default features and with its `checkFeatureSets` rows (all features unless the config says otherwise) |
 | `hygiene` | Linux | Required `--steps lock,fmt` for selected crates & shared secret scan of selected crate/package sources; installs frozen release dependency closure with lifecycle scripts disabled |

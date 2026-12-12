@@ -54,6 +54,7 @@ test("(c) main's latest ci push run must be on main's tip, completed and green",
   assert.equal(checkMain([ci()], MAIN).id, 10);
   refused(() => checkMain([ci({ conclusion: "failure" })], MAIN), "c");
   refused(() => checkMain([ci(), ci({ id: 11, status: "in_progress", conclusion: null, created_at: "2026-12-10T13:30:00Z" })], MAIN), "c");
+  refused(() => checkMain([ci(), ci({ id: 12, event: "workflow_dispatch", status: "in_progress", conclusion: null, created_at: "2026-12-10T13:40:00Z" })], MAIN), "c");
   refused(() => checkMain([ci({ head_sha: HEAD })], MAIN), "c");
   refused(() => checkMain([], MAIN), "c");
 });

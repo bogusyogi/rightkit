@@ -100,6 +100,14 @@ test("door: hosted CI runs gate ci, and needs its own GATE_HOME", () => {
   assert.equal(none.calls.length, 0);
 });
 
+test("door: hosted compile reads the gate's final answer, not its pre-run queued status", () => {
+  const env = { RK_GATE: "/g", GITHUB_ACTIONS: "true", GATE_HOME: "/tmp/h" };
+  const pass = fakeGate(0, { status: "queued", final: "pass" });
+  assert.equal(runGoDoor(["--to", "compile"], io(pass.spawn, env)), 0);
+  const fail = fakeGate(1, { status: "queued", final: "fail" });
+  assert.equal(runGoDoor(["--to", "compile"], io(fail.spawn, env)), 1);
+});
+
 test("door: the gate's 3 (down), a refused list and a queued check are 2, never 0 or 3", () => {
   for (const [status, reply] of [[3, undefined], [2, { status: "bad-config", problems: ["x"] }], [0, { status: "queued", jobs: [{ job: "j" }] }], [0, undefined]]) {
     assert.equal(runGoDoor(["--to", "check"], io(fakeGate(status, reply).spawn)), 2, `gate exit ${status} ${JSON.stringify(reply)}`);

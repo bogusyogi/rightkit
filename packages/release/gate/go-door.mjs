@@ -236,7 +236,7 @@ function runGate(argv, { cwd = process.cwd(), env = process.env, platform = proc
   }
   for (const line of classASummary(reply)) out(line);
   // `gate ci --to ci` (hosted) leaves `status` at "queued" when it ran jobs and gives its one answer in `final`.
-  const status = stage === "ci" ? (reply?.final ?? reply?.status) : (reply?.status ?? reply?.final);
+  const status = (stage === "ci" || hosted) ? (reply?.final ?? reply?.status) : (reply?.status ?? reply?.final);
   const label = `--to ${stage}${workspaces.map((w) => ` --workspace ${w}`).join("")}`;
   // The same request is already held by another: wait for its jobs under this budget, and submit nothing again.
   if (status === "busy" && !hosted) {

@@ -49,9 +49,9 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' && inputs.request_id) || github.ref }}
   # Let main establish a green baseline; default single pending slot coalesces newer pushes (G17: a push to main is the only run a pull request's merge starts).
-  # A started run is never cancelled by a later one. Immutable qualification uses separate per-run groups.
+  # A gate dispatch has its own group (its request_id), so a push to main never replaces it while pending; a push keeps the ref group.
   cancel-in-progress: false
 env:
   NODE_VERSION: "26.15.0"

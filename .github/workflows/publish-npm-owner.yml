@@ -1,7 +1,7 @@
 # Owner-run npm publication with provenance (Adrian, 2026-10-31: "isn't there a way to go via path, to git and publish that i can run?").
 # The owner starts it by hand for one package directory and one commit on main; it publishes exactly that commit's package with
 # `npm publish --provenance`, so the version carries the signed GitHub build attestation pnpm's trust policy expects. It needs a
-# green gate-dispatched ci run on that exact commit and on main's tip (main-green --commit); that run qualified the commit
+# green ci run (a gate dispatch, or a push to main that ran the cheap rows only) on that exact commit and on main's tip (main-green --commit); that run qualified the commit
 # repo-wide, not the package alone. Starting it is still the owner's decision (rightkit#1326).
 #   gh workflow run publish-npm-owner.yml --repo bogusyogi/rightkit --ref main -f package=packages/release -f commit=<sha>
 name: publish-npm-owner

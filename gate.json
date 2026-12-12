@@ -12,9 +12,9 @@
     },
     {
       "id": "ci-workflow-contracts",
-      "cmd": "node --test scripts/ci/main-green.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-direct-no-receipts.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/workflow-job-limits.test.mjs",
+      "cmd": "node --test scripts/ci/main-green.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-admission-verdict.test.mjs scripts/ci/publish-direct-no-receipts.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/workflow-job-limits.test.mjs",
       "dir": ".",
-      "reads": ["scripts/ci", ".github/workflows"]
+      "reads": ["scripts/ci", ".github/workflows", "packages/release/workflow-yaml.mjs"]
     },
     {
       "id": "ci-gate-start",
@@ -26,7 +26,7 @@
       "id": "gate-admission-stored",
       "cmd": "node --test packages/release/gate-admission-stored.test.mjs packages/release/gate-admission-fill.test.mjs",
       "dir": ".",
-      "reads": ["packages/release", "scripts/ci"]
+      "reads": ["packages/release", "scripts/ci", "gate.json"]
     }
   ],
   "workspaces": [

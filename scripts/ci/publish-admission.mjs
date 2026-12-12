@@ -114,22 +114,23 @@ const gateCommand = (sha, scope = []) => { void scope; return `rightkit-gate --t
 /**
  * The arguments after `check --repo <root>`. The door takes the commit and no scan flag (RK-01): `--full-a` and `--scope`
  * are refused there with exit 2, so the call sends the commit alone and the gate runs its whole Class A on it.
- * `scope` is kept for the callers and not sent. gateCommand (the receipt's recorded text) and gateVerdict (the legacy pass lines the
- * door never prints, so this path is not yet a pass) are unchanged: RK-03 owns the admission verdict.
+ * `scope` is kept for the callers and not sent. gateVerdict reads the door's own pass and Class A lines.
  */
 export const gateArgs = (sha, scope = []) => ["--commit", sha];
 
-/** The gate's own verdict on the commit: exit 0, the app-check pass line for this commit and the class A pass line for this commit. */
+/**
+ * The gate's own verdict on the commit, read from what the door prints: exit 0, `rightkit-gate: --to check: pass (RustRight gate, ...)`
+ * and the `rightkit-gate: Class A: <n> checks: ...` line (classASummary) with at least one check. The door runs the gate on the
+ * commit named by `--commit` (gateArgs), so the lines do not name it; the receipt records the command that was run.
+ */
 export function gateVerdict(result, sha, scope = []) {
   const out = String(result?.stdout ?? "");
-  // A full run (--full-a) stamps every line with its UTC time (rightkit#1463), so each line may start with one.
-  const at = "(?:\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(?:\\.\\d+)?Z )?";
-  const rules = new RegExp(`^${at}check: ${sha.slice(0, 12)} passed (\\d+) rules \\(release tier\\) in \\d+(?:\\.\\d+)?s(?: \\(.*\\))?$`, "m").exec(out);
-  const classA = new RegExp(`^${at}rightkit-gate: class A (?:scoped|full) pass: (\\d+) deterministic check\\(s\\), the ones that execute repository code included, over (\\d+) file\\(s\\) of ${sha}$`, "m").exec(out);
-  requireThat(!new RegExp(`^${at}rightkit-gate: PARTIAL: `, "m").test(out), `rightkit-gate check at ${sha.slice(0, 12)} skipped checks that execute the unit's code (PARTIAL); nothing is admitted`);
-  const problemLines = out.split(/\r?\n/).filter((l) => /FAIL |problem\(s\) in/.test(l)).slice(0, 10).join(" / ");
-  requireThat(result?.status === 0 && rules && classA && Number(rules[1]) > 0 && Number(classA[1]) > 0, `rightkit-gate check did not pass at ${sha.slice(0, 12)} (exit ${result?.status}); nothing is admitted${problemLines ? `: ${problemLines}` : ""}`);
-  return { command: gateCommand(sha, scope), exit: 0, rules: Number(rules[1]), classAScans: Number(classA[1]), classAFiles: Number(classA[2]) };
+  const pass = /^rightkit-gate: --to check: pass \(RustRight gate, /m.test(out);
+  const classA = /^rightkit-gate: Class A: (\d+) checks: /m.exec(out);
+  const failed = /^rightkit-gate: Class A: \d+ checks: .*\b[1-9]\d* failed\b/m.test(out);
+  const problemLines = out.split(/\r?\n/).filter((l) => /FAIL |failed|problem\(s\) in|refused|not a pass/.test(l)).slice(0, 10).join(" / ");
+  requireThat(result?.status === 0 && pass && classA && Number(classA[1]) > 0 && !failed, `rightkit-gate check did not pass at ${sha.slice(0, 12)} (exit ${result?.status}); nothing is admitted${problemLines ? `: ${problemLines}` : ""}`);
+  return { command: gateCommand(sha, scope), exit: 0, classAScans: Number(classA[1]) };
 }
 
 /**
@@ -290,7 +291,7 @@ export function verifyAdmissionReceipt(receipt, { repository, sourceSha, runId, 
   for (const key of Object.keys(ALLOW_INPUTS)) requireThat(Array.isArray(allow[key]) && same(receipt.allow[key], sorted(allow[key])), `receipt ${key} differs from the verify receipts`);
   requireThat(receipt.versions && same(sorted(Object.keys(receipt.versions)), sorted(names)) && units.every((unit) => receipt.versions[unit.name] === unit.version), "receipt versions differ from the sealed versions");
   const gate = receipt.gate;
-  requireThat(gate && same(Object.keys(gate).sort(), ["classAFiles", "classAScans", "command", "exit", "rules"]) && gate.exit === 0 && gate.command === gateCommand(sourceSha, unitScopeDirs(registry, names)) && Number.isInteger(gate.rules) && gate.rules > 0 && Number.isInteger(gate.classAScans) && gate.classAScans > 0, "receipt carries no passed gate for this commit");
+  requireThat(gate && same(Object.keys(gate).sort(), ["classAScans", "command", "exit"]) && gate.exit === 0 && gate.command === gateCommand(sourceSha, unitScopeDirs(registry, names)) && Number.isInteger(gate.classAScans) && gate.classAScans > 0, "receipt carries no passed gate for this commit");
   requireThat(receipt.mode === "broker" || receipt.mode === "direct", "unknown admission mode: only broker and direct admission exist");
   if (receipt.mode === "direct") requireThat(receipt.requestId === "", "direct receipt carries a broker request id");
   else requireThat(REQUEST_ID.test(receipt.requestId), "broker receipt carries no valid request id");

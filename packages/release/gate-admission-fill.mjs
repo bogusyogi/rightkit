@@ -11,6 +11,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { gateAdmissionRecord, readGateStored } from "./gate-release-admission.mjs";
+import { unboundSealedFiles } from "./sealed-file-binding.mjs";
 import { verifySealedRelease } from "./release-state.mjs";
 
 const FULL_COMMIT = /^[0-9a-f]{40}$/;
@@ -51,6 +52,8 @@ export function fillGateAdmission({ repo = process.cwd(), commit, readStored = r
     try {
       const { manifest } = verify(sealedDir);
       if (manifest.commit !== commit) throw new Error(`sealed manifest is for commit ${manifest.commit}, not ${commit}`);
+      const loose = unboundSealedFiles(manifest.files, record.entries.map((e) => e.sha256));
+      if (loose.length || !manifest.files?.length) throw new Error(`sealed file(s) ${loose.join(", ") || "(none listed)"} are not output the gate stored for ${commit}`);
       const temp = `${manifestPath}.tmp-${process.pid}`;
       fs.writeFileSync(temp, `${JSON.stringify({ ...manifest, gateAdmission: record }, null, 2)}\n`);
       fs.renameSync(temp, manifestPath);

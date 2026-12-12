@@ -249,3 +249,19 @@ test("the summary job checks out every file its verdict imports (run 48827660232
   assert.deepEqual(outside, []);
   assert.ok(seen.size > 3, "the walk followed shards.mjs into packages/release");
 });
+
+test("GC-T25: only ci.yml and chrome-pins.yml start on a push (to main); no workflow starts on a pull request; every gate build in a workflow carries main.commit", () => {
+  const dir = path.join(ROOT, ".github/workflows");
+  for (const name of fs.readdirSync(dir).filter((f) => f.endsWith(".yml"))) {
+    const text = fs.readFileSync(path.join(dir, name), "utf8");
+    const on = parseYaml(text).on ?? {};
+    for (const key of ["pull_request", "pull_request_target"]) assert.ok(!(key in on), `${name}: no ${key} trigger`);
+    if ("push" in on) {
+      assert.ok(["ci.yml", "chrome-pins.yml"].includes(name), `${name}: a push trigger outside ci.yml and chrome-pins.yml`);
+      assert.deepEqual(on.push.branches, ["main"], `${name}: a push starts it only on main`);
+    }
+    for (const line of text.split("\n")) {
+      if (/\bgo build\b/.test(line) && /gate/.test(line)) assert.match(line, /-ldflags "-X main\.commit=[0-9a-f]{40}"/, `${name}: a gate build tells the gate its own commit: ${line.trim()}`);
+    }
+  }
+});

@@ -131,8 +131,10 @@ export function checkHold(comments, now) {
 
 // (c) and (e) from the runs on main.
 export function checkMain(runs, mainSha) {
-  const ci = runs.filter((r) => isCi(r) && r.event === "push" && r.head_branch === "main");
-  const busy = ci.filter((r) => r.status !== "completed");
+  const onMain = runs.filter((r) => isCi(r) && r.head_branch === "main");
+  // Any ci run in progress on main blocks, a gate dispatch included; only push runs decide whether main is green.
+  const busy = onMain.filter((r) => r.status !== "completed");
+  const ci = onMain.filter((r) => r.event === "push");
   if (busy.length) refuse("c", `a ci run is in progress on main (${busy.map((r) => r.id).join(", ")})`);
   const latest = ci.sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))[0];
   if (!latest) refuse("c", "main has no ci push run to read");

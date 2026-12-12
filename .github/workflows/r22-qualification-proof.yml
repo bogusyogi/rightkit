@@ -1,7 +1,6 @@
 name: R2.2 migration baseline proof
 on:
-  push:
-    branches: [qualification/release-gate-r22]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -103,7 +102,7 @@ jobs:
         run: |
           set -euo pipefail
           cd rustright/qualification-gate/src
-          go build -o "$GITHUB_WORKSPACE/gate.exe" .
+          go build -trimpath -ldflags "-X main.commit=9aeb601ffa37dfe4ccb3991d0c08d42d1e7919e0" -o "$GITHUB_WORKSPACE/gate.exe" .
           cd "$GITHUB_WORKSPACE/rightkit"
           node scripts/ci/r22-receipt-proof.mjs "$GITHUB_WORKSPACE/gate.exe"
   # R2.2 step 3 parity: RightKit's own commit through `rightkit-gate --to check`, which the door sends to the

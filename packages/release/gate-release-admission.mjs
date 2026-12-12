@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { locateManagedGate, verifyManagedGate } from "./gate/go-door.mjs";
+import { unboundSealedFiles } from "./sealed-file-binding.mjs";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -83,7 +84,9 @@ export function gateAdmissionRecord({ commit, stored }) {
 
 // The refusal (a sentence) when a sealed manifest's gateAdmission does not hold, or null. `readStored` is asked only after the manifest's own claim is
 // well formed and names `commit`, and only once: it is `gate stored` and nothing else. The fresh reply must be a clean pass with exactly the sealed entries.
-export function gateAdmissionRefusal({ gateAdmission, commit, readStored }) {
+// `files` is the sealed manifest's `files` ([{ name, sha256 }]): when given, every sealed file's SHA-256 must be one the gate stored for the commit,
+// so bytes the gate did not produce are not admitted because the commit is qualified.
+export function gateAdmissionRefusal({ gateAdmission, commit, readStored, files }) {
   if (!isObject(gateAdmission)) return "the sealed release carries no gateAdmission, so nothing ties its bytes to what the gate stored for a qualified commit; run `right-release admit-seal` after the gate's package run for this commit has passed";
   if (gateAdmission.commit !== commit) return `the sealed release's gateAdmission is for commit ${JSON.stringify(gateAdmission.commit ?? null)}, the checkout is at ${commit}`;
   if (gateAdmission.to !== "package") return `the sealed release's gateAdmission is for stage ${JSON.stringify(gateAdmission.to ?? null)}, not "package"`;
@@ -98,6 +101,10 @@ export function gateAdmissionRefusal({ gateAdmission, commit, readStored }) {
   const gone = [...then.keys()].filter((k) => !now.has(k));
   const added = [...now.keys()].filter((k) => !then.has(k));
   if (changed.length || gone.length || added.length) return `the gate's stored output for ${commit} is not the one the release was sealed against (changed digest: ${changed.join(", ") || "none"}; no longer stored: ${gone.join(", ") || "none"}; newly stored: ${added.join(", ") || "none"})`;
+  if (files !== undefined) {
+    const loose = unboundSealedFiles(files, now.values());
+    if (loose.length || !Array.isArray(files) || files.length === 0) return `the sealed file(s) ${loose.join(", ") || "(none listed)"} are not output the gate stored for ${commit}; bytes the gate did not produce are not admitted`;
+  }
   return null;
 }
 
