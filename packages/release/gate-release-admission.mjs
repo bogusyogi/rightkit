@@ -26,30 +26,27 @@ function packedManifest(archiveFile, spawn) {
   try { return r.status === 0 ? JSON.parse(String(r.stdout ?? "")) : null; } catch { return null; }
 }
 
-export function admitStoredGateRelease({ archiveFile, commit, repo = process.cwd(), workspace = null, version = null, env = process.env, platform = process.platform, spawn = spawnSync, spawnTar = spawnSync, exists = fs.existsSync, readFile = fs.readFileSync, treeOf = treeInfo, timeoutMs = STORED_TIMEOUT_MS } = {}) {
-  const facts = { host: platform === "darwin" ? "mac" : platform === "win32" ? "dell" : platform, version: null, archiveSha256: null, commit: commit ?? null, tree: null, to: "package", workspace, step: null, rel: null, storedFile: null };
-  const refuse = (...problems) => ({ ok: false, problems, facts });
-  if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit)) return refuse(`the release commit must be a full 40-hex commit id, not ${JSON.stringify(commit ?? null)}`);
-  if (!archiveFile) return refuse("no package archive was named");
-  let archiveBytes;
-  try { archiveBytes = readFile(archiveFile); } catch (e) { return refuse(`the archive ${archiveFile} cannot be read (${e.code ?? e.message})`); }
-  facts.archiveSha256 = sha256(archiveBytes);
-
+// What the gate stored for one commit, read through `gate stored` alone (it runs nothing and reads the store). One function for both callers:
+// the archive admission below and the upload gate of an app's sealed release (github-upload-gate.mjs). `early` is true when there is no reply
+// to read (no gate, a spawn error, no JSON, no workspace): the entries are then empty. Otherwise `problems` may be non-empty beside `entries`.
+export function readGateStored({ commit, repo = process.cwd(), workspace = null, env = process.env, platform = process.platform, spawn = spawnSync, exists = fs.existsSync, timeoutMs = STORED_TIMEOUT_MS } = {}) {
+  const early = (...problems) => ({ ok: false, early: true, problems, entries: [], reply: null });
+  if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit)) return early(`the release commit must be a full 40-hex commit id, not ${JSON.stringify(commit ?? null)}`);
   const gate = locateGate({ env, platform, exists });
-  if (!gate) return refuse("the RustRight gate is not installed on this host (set RK_GATE, or put gate on PATH): nothing was asked of it, and the old gate is not used in its place");
+  if (!gate) return early("the RustRight gate is not installed on this host (set RK_GATE, or put gate on PATH): nothing was asked of it, and the old gate is not used in its place");
   const root = path.resolve(repo);
   const r = spawn(gate, ["stored", root, "--commit", commit, "--to", "package", ...(workspace ? ["--workspace", workspace] : [])], { cwd: root, env, encoding: "utf8", maxBuffer: 1 << 26, timeout: timeoutMs, windowsHide: true });
-  if (r.error) return refuse(`\`gate stored\` could not be run (${r.error.code ?? r.error.message})`);
+  if (r.error) return early(`\`gate stored\` could not be run (${r.error.code ?? r.error.message})`);
   let reply = null;
   try { reply = JSON.parse(String(r.stdout ?? "").trim()); } catch { reply = null; }
-  if (!isObject(reply)) return refuse(`\`gate stored\` gave no JSON document on stdout (exit ${r.status})`);
+  if (!isObject(reply)) return early(`\`gate stored\` gave no JSON document on stdout (exit ${r.status})`);
   const problems = [];
   if (r.status !== 0) problems.push(`\`gate stored\` exited ${r.status}: Class A did not pass for the commit, or a declared output is not kept`);
   if (reply.commit !== commit) problems.push(`\`gate stored\` answered for commit ${JSON.stringify(reply.commit ?? null)}, not ${commit}`);
   if (reply.to !== "package") problems.push(`\`gate stored\` answered for stage ${JSON.stringify(reply.to ?? null)}, not "package"`);
   if (reply.class_a !== "pass") problems.push(`Class A for ${commit} is ${JSON.stringify(reply.class_a ?? null)}, not "pass"`);
   const spaces = isObject(reply.workspaces) ? reply.workspaces : null;
-  if (!spaces || Object.keys(spaces).length === 0) return refuse(...problems, "`gate stored` lists no workspace");
+  if (!spaces || Object.keys(spaces).length === 0) return { ...early(...problems, "`gate stored` lists no workspace"), reply };
   const selected = workspace ? [workspace] : Object.keys(spaces);
   const entries = [];
   for (const id of selected) {
@@ -66,6 +63,52 @@ export function admitStoredGateRelease({ archiveFile, commit, repo = process.cwd
     }
   }
   if (!entries.length) problems.push("`gate stored` lists no stored output at all: a passing Class A with nothing stored admits no archive");
+  return { ok: problems.length === 0, early: false, problems, entries, reply };
+}
+
+// An app's sealed release names what the gate stored for its commit (orthic#36 RK-03, "bind admitted inputs to final bytes"): the manifest's
+// gateAdmission is { commit, to, entries: [{ workspace, step, rel, sha256 }] }, written from one `gate stored` reply, and the upload asks the gate again.
+// A reply that is not a clean pass has no record: a seal made then carries none.
+const entryKey = (e) => `${e.workspace}/${e.step}/${e.rel}`;
+const byKey = (a, b) => (entryKey(a) < entryKey(b) ? -1 : entryKey(a) > entryKey(b) ? 1 : 0);
+export function gateAdmissionRecord({ commit, stored }) {
+  if (!stored || stored.ok !== true || !stored.entries?.length) return null;
+  return { commit, to: "package", entries: stored.entries.map((e) => ({ workspace: e.workspace, step: e.step, rel: e.rel, sha256: e.digest })).sort(byKey) };
+}
+
+// The refusal (a sentence) when a sealed manifest's gateAdmission does not hold, or null. `readStored` is asked only after the manifest's own claim is
+// well formed and names `commit`, and only once: it is `gate stored` and nothing else. The fresh reply must be a clean pass with exactly the sealed entries.
+export function gateAdmissionRefusal({ gateAdmission, commit, readStored }) {
+  if (!isObject(gateAdmission)) return "the sealed release carries no gateAdmission, so nothing ties its bytes to what the gate stored for a qualified commit; seal it again where the gate can say what it stored";
+  if (gateAdmission.commit !== commit) return `the sealed release's gateAdmission is for commit ${JSON.stringify(gateAdmission.commit ?? null)}, the checkout is at ${commit}`;
+  if (gateAdmission.to !== "package") return `the sealed release's gateAdmission is for stage ${JSON.stringify(gateAdmission.to ?? null)}, not "package"`;
+  const sealed = gateAdmission.entries;
+  if (!Array.isArray(sealed) || sealed.length === 0) return "the sealed release's gateAdmission lists no stored entry";
+  for (const e of sealed) if (!isObject(e) || typeof e.workspace !== "string" || typeof e.step !== "string" || typeof e.rel !== "string" || typeof e.sha256 !== "string" || !HEX64.test(e.sha256)) return "the sealed release's gateAdmission has an entry that is not { workspace, step, rel, sha256 (64-hex) }";
+  const fresh = readStored({ commit });
+  if (!fresh || fresh.ok !== true) return `the gate does not report the stored output of ${commit} now: ${(fresh?.problems ?? ["no answer"]).slice(0, 4).join("; ")}`;
+  const now = new Map(fresh.entries.map((e) => [entryKey(e), e.digest]));
+  const then = new Map(sealed.map((e) => [entryKey(e), e.sha256]));
+  const changed = [...then].filter(([k, d]) => now.has(k) && now.get(k) !== d).map(([k]) => k);
+  const gone = [...then.keys()].filter((k) => !now.has(k));
+  const added = [...now.keys()].filter((k) => !then.has(k));
+  if (changed.length || gone.length || added.length) return `the gate's stored output for ${commit} is not the one the release was sealed against (changed digest: ${changed.join(", ") || "none"}; no longer stored: ${gone.join(", ") || "none"}; newly stored: ${added.join(", ") || "none"})`;
+  return null;
+}
+
+export function admitStoredGateRelease({ archiveFile, commit, repo = process.cwd(), workspace = null, version = null, env = process.env, platform = process.platform, spawn = spawnSync, spawnTar = spawnSync, exists = fs.existsSync, readFile = fs.readFileSync, treeOf = treeInfo, timeoutMs = STORED_TIMEOUT_MS } = {}) {
+  const facts = { host: platform === "darwin" ? "mac" : platform === "win32" ? "dell" : platform, version: null, archiveSha256: null, commit: commit ?? null, tree: null, to: "package", workspace, step: null, rel: null, storedFile: null };
+  const refuse = (...problems) => ({ ok: false, problems, facts });
+  if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit)) return refuse(`the release commit must be a full 40-hex commit id, not ${JSON.stringify(commit ?? null)}`);
+  if (!archiveFile) return refuse("no package archive was named");
+  let archiveBytes;
+  try { archiveBytes = readFile(archiveFile); } catch (e) { return refuse(`the archive ${archiveFile} cannot be read (${e.code ?? e.message})`); }
+  facts.archiveSha256 = sha256(archiveBytes);
+
+  const stored = readGateStored({ commit, repo, workspace, env, platform, spawn, exists, timeoutMs });
+  if (stored.early) return refuse(...stored.problems);
+  const { problems, entries } = stored;
+  const root = path.resolve(repo);
   const matches = entries.filter((e) => e.digest === facts.archiveSha256);
   if (!matches.length) problems.push(`stale or foreign archive: no output the gate stored for ${commit} has the SHA-256 ${facts.archiveSha256}`);
   else if (matches.length > 1) problems.push(`the archive's SHA-256 ${facts.archiveSha256} is stored more than once (${matches.map((m) => `${m.workspace}/${m.step}/${m.rel}`).join(", ")}): the output it came from is not one`);

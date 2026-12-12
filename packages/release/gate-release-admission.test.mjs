@@ -16,7 +16,7 @@ const archive = { sha256: sha(Buffer.from("the packed gate archive")) };
 // bogusyogi/rightkit#2242-#2244 (orthic#36 RK-03, PR 4): the signed build receipts are retired. The admission module holds the stored-output
 // reader and the one re-export the R22 proof job (scripts/ci/r22-receipt-proof.mjs) imports; nothing reads a receipt.
 test("the signed-receipt readers are gone from the admission module; the R22 proof's re-export stays", () => {
-  assert.deepEqual(Object.keys(admission).sort(), ["GATE_PACKAGE", "admitStoredGateRelease", "gateReleaseGuard", "main", "verifyConsolidatedGateClaim"]);
+  assert.deepEqual(Object.keys(admission).sort(), ["GATE_PACKAGE", "admitStoredGateRelease", "gateAdmissionRecord", "gateAdmissionRefusal", "gateReleaseGuard", "main", "readGateStored", "verifyConsolidatedGateClaim"]);
   assert.equal(typeof admission.verifyConsolidatedGateClaim, "function");
   const source = fs.readFileSync(new URL("./gate-release-admission.mjs", import.meta.url), "utf8");
   for (const gone of ["admitGateRelease", "admitFromFiles", "legacy-contract-receipt", "app-acceptance-admission", "gate-seam", "RK_GATE_CONTRACT_RECEIPT"]) assert.equal(source.includes(gone), false, `${gone} is no longer in gate-release-admission.mjs`);

@@ -54,6 +54,22 @@ export function resolveArtifactInput({ root, app, version, declared, managedRoot
   return existsSync(managed) ? managed : local;
 }
 
+// The file a build wrote into its own managed artifact folder (RIGHT_RELEASE_ARTIFACT_DIR) for a declared artifact, found by name. The folder keeps
+// every earlier build of the same app version, so a same-named file older than this build's lease is not this build's output and is refused, not sealed
+// (bogusyogi/orthic#36 RK-03). `since` is the lease's createdAt; a build that cannot say it takes nothing from the folder. The slack covers a file system
+// whose modification times are coarser than a millisecond.
+export const MANAGED_ARTIFACT_SLACK_MS = 2000;
+export function managedArtifactCandidate({ managedDir, file, since, exists = existsSync, stat = statSync } = {}) {
+  const candidate = path.join(managedDir, path.basename(file));
+  if (!exists(candidate)) return null;
+  if (!Number.isFinite(since)) return null;
+  const written = stat(candidate).mtimeMs;
+  if (written + MANAGED_ARTIFACT_SLACK_MS < since) {
+    throw new Error(`stale artifact ${candidate}: it was written ${Math.round((since - written) / 1000)} s before this build began, so it is an earlier build's file under the same name; build it again or name the file this build writes`);
+  }
+  return candidate;
+}
+
 export function markerPath({ app, version, managedRoot } = {}) {
   return path.join(resolveArtifactDir({ app, version, managedRoot }), ".rightkit-artifact.json");
 }
