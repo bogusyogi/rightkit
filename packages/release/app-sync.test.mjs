@@ -494,8 +494,8 @@ test("an app's own checks survive a sync (a pnpm install command and a core-test
   ];
   const r = syncedRepo(onePassFiles({ "gate.json": JSON.stringify({ checks: [...syncOwn, ...own] }) }));
   try {
-    assert.deepEqual(r.gate.checks.map((c) => c.id), ["fmt-root", ...own.map((c) => c.id)], "sync's fmt row, then every app check, in order");
-    assert.deepEqual(r.gate.checks.slice(1), own, "an app check is kept as the app wrote it");
+    assert.deepEqual(r.gate.checks.map((c) => c.id), ["standard", "fmt-root", ...own.map((c) => c.id)], "the standard check, sync's fmt row, then every app check, in order");
+    assert.deepEqual(r.gate.checks.slice(2), own, "an app check is kept as the app wrote it");
     assert.deepEqual(planRepoSync(r.repo).actions, [], "a second sync writes nothing");
   } finally { r.cleanup(); }
 });
@@ -504,7 +504,7 @@ test("sync writes no lock-<id> row: cargo metadata --locked --offline --no-deps 
   const r = syncedRepo(onePassFiles());
   try {
     assert.deepEqual(r.gate.checks.filter((c) => /^lock-/.test(c.id) || /cargo\s+metadata/.test(c.cmd ?? "")), []);
-    assert.deepEqual(r.gate.checks.map((c) => c.id), ["fmt-root"]);
+    assert.deepEqual(r.gate.checks.map((c) => c.id), ["standard", "fmt-root"]);
     // The lock is still held: the `--locked` build rows refuse a stale one, and a workspace is found by its Cargo.lock.
     const ws = r.gate.workspaces[0];
     for (const row of [...ws.b, ...ws.build, ...ws.tests]) if (/\bcargo (?:build|test|clippy)\b/.test(row)) assert.match(row, / --locked /, row);
@@ -686,8 +686,15 @@ for (const app of ["heardright", "pulse", "coderight"]) {
       assert.deepEqual(r.plan.blockers, [], `${app}: no blocker`);
       const gate = r.gate;
       // Checks: the app's own, as committed; fmt rows for the same workspaces; the lock rows, which checked nothing, gone.
-      const isOwn = (c) => !/^(?:fmt|lock)-/.test(c.id);
+      const isOwn = (c) => !/^(?:fmt|lock)-/.test(c.id) && !c.standard;
       assert.deepEqual(gate.checks.filter(isOwn), old.checks.filter(isOwn), `${app}: app checks`);
+      // RK-04: the committed copy predates the floor; the sync adds exactly the one marker RustRight reads, first.
+      assert.equal(old.checks.some((c) => c.standard), false, `${app}: the fixture predates the marker`);
+      assert.deepEqual(gate.checks[0], { id: "standard", standard: true }, `${app}: the standard check is first`);
+      assert.equal(gate.checks.filter((c) => c.standard || c.id === "standard").length, 1, `${app}: one standard check`);
+      // The one_pass report lists exactly the workspaces that still lint in a separate clippy row, in id order.
+      assert.deepEqual(r.plan.onePassCandidates.map((c) => c.id), old.workspaces.filter((w) => !w.one_pass).map((w) => w.id).sort(), `${app}: one_pass candidates`);
+      assert.deepEqual(r.plan.onePassCandidates.map((c) => c.id), gate.workspaces.filter((w) => !w.one_pass).map((w) => w.id).sort(), `${app}: candidates are the generated separate-clippy workspaces`);
       assert.deepEqual(gate.checks.filter((c) => /^fmt-/.test(c.id)).map((c) => c.id).sort(), old.checks.filter((c) => /^fmt-/.test(c.id)).map((c) => c.id).sort(), `${app}: fmt rows`);
       assert.deepEqual(gate.checks.filter((c) => /^lock-/.test(c.id)), []);
       assert.deepEqual(gate.env, old.env);
@@ -715,26 +722,46 @@ for (const app of ["heardright", "pulse", "coderight"]) {
   });
 }
 
-// ---- The standard marker survives a sync ----
-test("a gate.json that carries the standard check keeps it, first, on every sync; --include-standard-floor adds it and nothing else removes it", () => {
+// ---- The standard marker is mandatory (RK-04) ----
+test("every sync writes the standard check first; a missing, altered or duplicated marker is drift, never kept; --include-standard-floor changes nothing", () => {
   const marker = { id: "standard", standard: true };
-  const withMarker = syncedRepo(onePassFiles({ "gate.json": JSON.stringify({ checks: [{ id: "audit", dir: ".", reads: ["Cargo.lock"], cmd: "cargo deny check" }, marker] }) }));
+  const audit = { id: "audit", dir: ".", reads: ["Cargo.lock"], cmd: "cargo deny check" };
+  const bare = syncedRepo(onePassFiles());
+  try {
+    assert.deepEqual(bare.gate.checks[0], marker, "no flag, no prior marker: it is written");
+    assert.equal(bare.gate.checks.filter((c) => c.standard).length, 1);
+    assert.deepEqual(planRepoSync(bare.repo).actions, [], "a second sync writes nothing");
+    assert.deepEqual(planRepoSync(bare.repo, { includeStandardFloor: true }).actions, [], "the legacy flag changes nothing");
+  } finally { bare.cleanup(); }
+
+  const withMarker = syncedRepo(onePassFiles({ "gate.json": JSON.stringify({ checks: [audit, marker] }) }));
   try {
     assert.deepEqual(withMarker.gate.checks[0], marker, "the marker is the first check");
     assert.ok(withMarker.gate.checks.some((c) => c.id === "audit"), "the app's own check is kept");
     assert.equal(withMarker.gate.checks.filter((c) => c.standard).length, 1);
     assert.deepEqual(planRepoSync(withMarker.repo).actions, [], "a second sync writes nothing");
-  } finally { withMarker.cleanup(); }
 
-  const without = syncedRepo(onePassFiles());
-  try {
-    assert.equal(without.gate.checks.some((c) => c.standard), false, "no marker is added unprompted");
-    const flagged = planRepoSync(without.repo, { includeStandardFloor: true });
-    const written = JSON.parse(flagged.actions.find((a) => a.file === "gate.json").content);
-    assert.deepEqual(written.checks[0], marker);
-    applyRepoSync(flagged);
-    assert.deepEqual(planRepoSync(without.repo).actions, [], "once written, a sync without the flag keeps it");
-  } finally { without.cleanup(); }
+    // Removed, altered (a command of its own, a narrowed scope, the flag off) or doubled: each is drift a check refuses.
+    const gatePath = path.join(withMarker.repo, "gate.json");
+    const good = JSON.parse(fs.readFileSync(gatePath, "utf8"));
+    const rest = good.checks.filter((c) => !c.standard);
+    const tampered = {
+      missing: [...rest],
+      "own command": [{ id: "standard", standard: true, cmd: "true" }, ...rest],
+      "narrowed reads": [{ id: "standard", standard: true, reads: ["Cargo.toml"] }, ...rest],
+      "flag off": [{ id: "standard", standard: false }, ...rest],
+      "renamed": [{ id: "std", standard: true }, ...rest],
+      "not first": [...rest, marker],
+      doubled: [marker, marker, ...rest],
+    };
+    for (const [what, checks] of Object.entries(tampered)) {
+      fs.writeFileSync(gatePath, `${JSON.stringify({ ...good, checks }, null, 2)}\n`);
+      const plan = planRepoSync(withMarker.repo);
+      assert.equal(plan.clean, false, `${what}: a check run refuses`);
+      const fixed = JSON.parse(plan.actions.find((a) => a.file === "gate.json").content);
+      assert.deepEqual(fixed.checks, good.checks, `${what}: sync restores the canonical marker and keeps every other check`);
+    }
+  } finally { withMarker.cleanup(); }
 });
 
 // ---- The output does not depend on the machine ----

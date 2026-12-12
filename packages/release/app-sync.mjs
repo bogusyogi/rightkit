@@ -630,15 +630,22 @@ function dependsOnTauri(info, closure) {
 }
 
 // Render canonical `gate.json` for a discovered repository.
-export function renderGateJson(info, { includeStandardFloor = false } = {}) {
+// RK-04: the standard check is mandatory on every app sync writes a gate.json for. `includeStandardFloor` is kept so the old
+// `--include-standard-floor` flag still parses; it changes nothing, because the marker is always written.
+// RustRight reads it as exactly {"id": "standard", "standard": true} (qualification-gate/src/config.go:358-373) and takes the
+// command and the SHA-256 pins of the standard program from the machine's floor.json (config.go:782-824), never from this file.
+export const STANDARD_CHECK = Object.freeze({ id: "standard", standard: true });
+
+export function renderGateJson(info, { includeStandardFloor: _legacyFlag = false } = {}) {
   const existing = readJson(path.join(info.repo, "gate.json"));
   const excludeSet = new Set(info.manifestFacts.excludeWorkspaces);
   const activeWs = info.workspaceRoots.filter((w) => !excludeSet.has(w.dir) && !excludeSet.has(w.id));
 
   const checks = [];
-  // The standard check is the app's floor: once a gate.json carries it, a sync keeps it; the flag adds it.
-  const carriesFloor = Array.isArray(existing?.checks) && existing.checks.some((c) => c && c.standard === true);
-  if (includeStandardFloor || carriesFloor) checks.push({ id: "standard", standard: true });
+  // The standard check is the app's floor and always the first check. Whatever an existing gate.json held under `standard`
+  // (missing, altered, a second copy, extra keys) is replaced by the canonical marker, so a check run shows it as drift.
+  checks.push({ ...STANDARD_CHECK });
+  const onePassCandidates = [];
 
   const workspaces = [];
   const closureWarnings = [];
@@ -801,7 +808,11 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
     }
     const bRaw = [];
     if (hasTs) bRaw.push(`${pnpmPrefix} tsc --noEmit`);
-    if (!onePass) bRaw.push(cargo("clippy", "--all-targets --locked --release -- -D warnings"));
+    if (!onePass) {
+      bRaw.push(cargo("clippy", "--all-targets --locked --release -- -D warnings"));
+      // A separate clippy row today: the app owner may move it to `one_pass` once a planted-lint test proves equal coverage.
+      onePassCandidates.push({ id: ws.id, dir: ws.dir, extraClippyRow: ov.extraB.some((s) => /\bcargo\s+clippy\b/.test(stepCmd(s))) });
+    }
     bRaw.push(...ov.extraB);
     if (!ws.isQa) bRaw.push(cargo("test", onePass && hasExtraTargets ? "--locked --release --no-run --all-targets" : `--locked --release --no-run${libFlag} --bins --tests`));
     else bRaw.push(cargo("test", "--locked --release --no-run"));
@@ -868,7 +879,8 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
   for (const id of Object.keys(info.manifestFacts.workspaceOverrides)) {
     if (!known.has(id)) problems.push({ rule: "standard-overrides", file: info.manifestFacts.sidecar ?? info.manifestFacts.configFile, message: `workspaces.${id} names no workspace of this repository (it has ${[...known].sort().join(", ") || "none"})` });
   }
-  return { gateJson: out, text: `${JSON.stringify(out, null, 2)}\n`, closureWarnings, problems };
+  onePassCandidates.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return { gateJson: out, text: `${JSON.stringify(out, null, 2)}\n`, closureWarnings, problems, onePassCandidates };
 }
 
 // Compute full sync plan without touching disk.
@@ -876,6 +888,7 @@ export function planRepoSync(repo, { includeStandardFloor = false, syncGate = tr
   const info = discoverRepo(repo);
   const actions = [];
   const blockers = [...info.manifestFacts.standardProblems];
+  let onePassCandidates = [];
 
   // 1. rust-toolchain.toml
   if (info.workspaceRoots.length > 0) {
@@ -902,7 +915,8 @@ export function planRepoSync(repo, { includeStandardFloor = false, syncGate = tr
 
   // 3. gate.json
   if (syncGate && info.workspaceRoots.length > 0) {
-    const { text, closureWarnings, problems } = renderGateJson(info, { includeStandardFloor });
+    const { text, closureWarnings, problems, onePassCandidates: candidates } = renderGateJson(info, { includeStandardFloor });
+    onePassCandidates = candidates;
     for (const w of closureWarnings) blockers.push({ rule: "G1-closure", message: w });
     blockers.push(...problems);
     const current = readText(path.join(info.repo, "gate.json"));
@@ -964,7 +978,7 @@ export function planRepoSync(repo, { includeStandardFloor = false, syncGate = tr
     }
   }
 
-  return { info, actions, blockers, clean: actions.length === 0 && blockers.length === 0 };
+  return { info, actions, blockers, onePassCandidates, clean: actions.length === 0 && blockers.length === 0 };
 }
 
 export function applyRepoSync(plan) {
