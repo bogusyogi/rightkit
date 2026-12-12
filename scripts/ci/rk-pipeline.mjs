@@ -201,7 +201,7 @@ export const QUALIFICATION_SCHEMA = "rightkit.unit-qualification/1";
 /** The gate's qualification receipt for exactly this commit, registry and unit set: schema, commit, unit kind/name/version,
  * every local stage ok (check, compile, package, qualify) and the qualified artifact's sha256. Anything else refuses. */
 export function readQualification(file, { sha, units, registry, readFile = (f) => fs.readFileSync(f, "utf8") }) {
-  if (!file) throw new Error("dispatch requires --qualification <file>: the rightkit-gate unit qualification receipt (rightkit-gate --to release writes it); a dispatch without one is not gated");
+  if (!file) throw new Error("dispatch requires --qualification <file>: the rightkit-gate unit qualification receipt (the door has no --to release; packaging and publication run through right-release); a dispatch without one is not gated");
   let q;
   try { q = JSON.parse(readFile(file)); } catch (error) { throw new Error(`cannot read the qualification receipt ${file}: ${error.message}`); }
   const kind = registry === "npm" ? "npm" : "cargo";
@@ -442,8 +442,8 @@ export async function cmdDispatch(opts, deps = {}) {
     fail(`HEAD ${sha.slice(0, 12)} is not origin/main ${String(remote).slice(0, 12)}; push first, the dispatcher pins the commit`);
     return 2;
   }
-  // The gate's qualification receipt (rightkit-gate --to release writes it after the local check, compile, package and qualify
-  // stages passed): the hosted run is bound to the locally qualified bytes. Without it nothing is dispatched; `loop` has none.
+  // The unit qualification receipt (the door has no --to release; packaging and publication run through right-release; the
+  // receipt records the local check, compile, package and qualify stages passed): the hosted run is bound to the locally qualified bytes. Without it nothing is dispatched; `loop` has none.
   let qualification;
   try { qualification = readQualification(opts.qualification, { sha, units: opts.units, registry: opts.registry }); }
   catch (error) { fail(`dispatch refused: ${error.message}`); return 2; }

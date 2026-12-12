@@ -183,8 +183,8 @@ Each item closes a gap in section 5; file each as a GitHub issue in its owning r
    `buildRules.checkAdmission.trustedGate = { "path": "<non-writable dir>/node_modules/@rightkit/release/bin/rightkit-gate.mjs", "sha256": "<shasum -a 256 | Get-FileHash>" }`.
 2. Each app: pin `@rightkit/release` (exact version), `pnpm install`, then `pnpm exec rightkit-gate install-hook`.
 3. Develop: `pnpm exec rightkit-gate --to dev -- --platform mac` (Dell: `win`); compile and test: `pnpm exec rightkit-gate --to compile`.
-4. Release (private apps): `pnpm exec rightkit-gate --to qualify --platform mac` on the Mac and
-   `--platform win` on the Dell, then `pnpm exec rightkit-gate stage --platform <p> --tier patch|update` on each.
+4. Release (private apps): qualification and release run through `right-release` (the door has no `--to qualify`; it takes `--to check`, `compile` or `ci`) on the Mac and
+   on the Dell with `--platform win`, then `pnpm exec rightkit-gate stage --platform <p> --tier patch|update` on each.
    Public apps qualify on CI.
 5. Publisher prerequisites (once, in `bogusyogi/rightkit` settings): environment `app-publication` with required
    reviewers and secrets `APP_REPO_TOKEN` (contents read/write on the app repositories), `CLOUDFLARE_API_TOKEN`,

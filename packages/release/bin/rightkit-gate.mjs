@@ -15,7 +15,7 @@ const REMOVED = Object.freeze({
   "env-digest": "the RustRight gate keys its own cache",
   "live-scans": "the RustRight gate runs the scans as steps of `--to check`",
 });
-const USAGE = "usage: rightkit-gate --to check|compile|ci [--repo <dir>] [--commit <sha>] [--workspace <id>]... | rightkit-gate check [--list | --rule-tier compile|release] | rightkit-gate install-hook | --version | --help";
+const USAGE = "usage: rightkit-gate --to check|compile|ci [--repo <dir>] [--commit <sha>] [--workspace <id>]... | rightkit-gate check [--list | --rule-tier compile] | rightkit-gate install-hook | --version | --help";
 const packageVersion = () => JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 // R1-R3: every `--to` door stage goes exclusively to the RustRight Go gate. `check` is `--to check` (orthic#36 proposal
 // 127), except the two forms that check no commit: `check --list` prints the rule list and a `--rule-tier` that is not a
