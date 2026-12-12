@@ -1,0 +1,345 @@
+{
+  "checks": [
+    {
+      "id": "fmt-apps-coderight-tauri-qa-e2e",
+      "dir": "apps/coderight-tauri/qa-e2e",
+      "reads": [
+        "apps/coderight-tauri/qa-e2e",
+        "rust-toolchain.toml"
+      ],
+      "cmd": "cargo fmt --all -- --check"
+    },
+    {
+      "id": "lock-apps-coderight-tauri-qa-e2e",
+      "dir": "apps/coderight-tauri/qa-e2e",
+      "reads": [
+        "apps/coderight-tauri/qa-e2e/Cargo.lock",
+        "apps/coderight-tauri/qa-e2e/Cargo.toml"
+      ],
+      "cmd": "cargo metadata --locked --offline --no-deps"
+    },
+    {
+      "id": "fmt-apps-coderight-tauri",
+      "dir": "apps/coderight-tauri/src-tauri",
+      "reads": [
+        "apps/coderight-tauri/src-tauri",
+        "engine/Cargo.toml",
+        "engine/crates/config",
+        "engine/crates/driver_host",
+        "engine/crates/tool_host",
+        "rust-toolchain.toml"
+      ],
+      "cmd": "cargo fmt --all -- --check"
+    },
+    {
+      "id": "lock-apps-coderight-tauri",
+      "dir": "apps/coderight-tauri/src-tauri",
+      "reads": [
+        "apps/coderight-tauri/src-tauri/Cargo.lock",
+        "apps/coderight-tauri/src-tauri/Cargo.toml"
+      ],
+      "cmd": "cargo metadata --locked --offline --no-deps"
+    },
+    {
+      "id": "fmt-engine",
+      "dir": "engine",
+      "reads": [
+        "engine",
+        "rust-toolchain.toml"
+      ],
+      "cmd": "cargo fmt --all -- --check"
+    },
+    {
+      "id": "lock-engine",
+      "dir": "engine",
+      "reads": [
+        "engine/Cargo.lock",
+        "engine/Cargo.toml"
+      ],
+      "cmd": "cargo metadata --locked --offline --no-deps"
+    },
+    {
+      "id": "desktop-deny",
+      "cmd": "cargo deny --locked check",
+      "dir": "apps/coderight-tauri/src-tauri",
+      "reads": [
+        "apps/coderight-tauri/src-tauri",
+        "engine"
+      ]
+    },
+    {
+      "id": "engine-audit",
+      "cmd": "cargo audit --file Cargo.lock",
+      "dir": "engine",
+      "reads": [
+        "engine/Cargo.lock"
+      ]
+    },
+    {
+      "id": "desktop-audit",
+      "cmd": "cargo audit --file Cargo.lock",
+      "dir": "apps/coderight-tauri/src-tauri",
+      "reads": [
+        "apps/coderight-tauri/src-tauri/Cargo.lock",
+        "apps/coderight-tauri/src-tauri/.cargo"
+      ]
+    },
+    {
+      "id": "qa-e2e-audit",
+      "cmd": "cargo audit --file Cargo.lock",
+      "dir": "apps/coderight-tauri/qa-e2e",
+      "reads": [
+        "apps/coderight-tauri/qa-e2e/Cargo.lock"
+      ]
+    },
+    {
+      "id": "desktop-dark-base",
+      "cmd": "node scripts/check-locked-dark-base.mjs",
+      "dir": "apps/coderight-tauri",
+      "reads": [
+        "apps/coderight-tauri/src",
+        "apps/coderight-tauri/src-tauri/src",
+        "apps/coderight-tauri/scripts/check-locked-dark-base.mjs",
+        "apps/coderight-ios/CodeRight",
+        "apps/coderight-web/src"
+      ]
+    },
+    {
+      "id": "desktop-openapi",
+      "cmd": "node scripts/check-openapi-contract.mjs && node scripts/check-daemon-openapi-client.mjs",
+      "dir": "apps/coderight-tauri",
+      "reads": [
+        "apps/coderight-tauri",
+        "engine"
+      ]
+    },
+    {
+      "id": "engine-deny",
+      "cmd": "cargo deny --config ../apps/coderight-tauri/src-tauri/deny.toml --locked check",
+      "dir": "engine",
+      "reads": [
+        "engine",
+        "apps/coderight-tauri/src-tauri/deny.toml"
+      ]
+    },
+    {
+      "id": "qa-e2e-deny",
+      "cmd": "cargo deny --config ../src-tauri/deny.toml --locked check",
+      "dir": "apps/coderight-tauri/qa-e2e",
+      "reads": [
+        "apps/coderight-tauri/qa-e2e",
+        "apps/coderight-tauri/src-tauri/deny.toml"
+      ]
+    }
+  ],
+  "workspaces": [
+    {
+      "id": "apps-coderight-tauri-qa-e2e",
+      "dir": "apps/coderight-tauri/qa-e2e",
+      "reads": [
+        "apps/coderight-tauri/qa-e2e",
+        "rust-toolchain.toml"
+      ],
+      "b": [
+        "cargo clippy --workspace --all-targets --locked --release -- -D warnings",
+        "cargo test --workspace --locked --release --no-run"
+      ],
+      "build": [
+        "cargo build --workspace --locked --release"
+      ],
+      "tests": []
+    },
+    {
+      "id": "apps-coderight-tauri",
+      "dir": "apps/coderight-tauri/src-tauri",
+      "reads": [
+        "apps/coderight-tauri/index.html",
+        "apps/coderight-tauri/legal",
+        "apps/coderight-tauri/package.json",
+        "apps/coderight-tauri/pnpm-lock.yaml",
+        "apps/coderight-tauri/pnpm-workspace.yaml",
+        "apps/coderight-tauri/right-release.config.mjs",
+        "apps/coderight-tauri/src",
+        "apps/coderight-tauri/src-tauri",
+        "apps/coderight-tauri/tsconfig.json",
+        "apps/coderight-tauri/vite.config.ts",
+        "engine/Cargo.toml",
+        "engine/crates/config",
+        "engine/crates/driver_host",
+        "engine/crates/tool_host",
+        "rust-toolchain.toml"
+      ],
+      "setup": [
+        {
+          "cmd": "pnpm --dir .. install --frozen-lockfile",
+          "reads": [
+            "apps/coderight-tauri/package.json",
+            "apps/coderight-tauri/pnpm-lock.yaml",
+            "apps/coderight-tauri/pnpm-workspace.yaml"
+          ],
+          "outputs": [
+            "../node_modules"
+          ]
+        },
+        {
+          "cmd": "pnpm --dir .. exec vite build",
+          "reads": [
+            "apps/coderight-tauri/index.html",
+            "apps/coderight-tauri/legal",
+            "apps/coderight-tauri/package.json",
+            "apps/coderight-tauri/pnpm-lock.yaml",
+            "apps/coderight-tauri/pnpm-workspace.yaml",
+            "apps/coderight-tauri/src",
+            "apps/coderight-tauri/tsconfig.json",
+            "apps/coderight-tauri/vite.config.ts"
+          ],
+          "outputs": [
+            "../dist"
+          ]
+        }
+      ],
+      "b": [
+        {
+          "cmd": "set TAURI_CONFIG={\"bundle\":{\"externalBin\":null,\"resources\":null}}&& pnpm --dir .. exec tsc --noEmit",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "TAURI_CONFIG='{\"bundle\":{\"externalBin\":null,\"resources\":null}}' pnpm --dir .. exec tsc --noEmit",
+          "systems": [
+            "macos",
+            "linux"
+          ]
+        },
+        {
+          "cmd": "set TAURI_CONFIG={\"bundle\":{\"externalBin\":null,\"resources\":null}}&& cargo clippy --workspace --all-targets --locked --release -- -D warnings",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "TAURI_CONFIG='{\"bundle\":{\"externalBin\":null,\"resources\":null}}' cargo clippy --workspace --all-targets --locked --release -- -D warnings",
+          "systems": [
+            "macos",
+            "linux"
+          ]
+        },
+        {
+          "cmd": "set TAURI_CONFIG={\"bundle\":{\"externalBin\":null,\"resources\":null}}&& cargo test --workspace --locked --release --no-run --lib --bins --tests",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "TAURI_CONFIG='{\"bundle\":{\"externalBin\":null,\"resources\":null}}' cargo test --workspace --locked --release --no-run --lib --bins --tests",
+          "systems": [
+            "macos",
+            "linux"
+          ]
+        },
+        {
+          "cmd": "set TAURI_CONFIG={\"bundle\":{\"externalBin\":null,\"resources\":null}}&& cargo test --workspace --locked --release --doc",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "TAURI_CONFIG='{\"bundle\":{\"externalBin\":null,\"resources\":null}}' cargo test --workspace --locked --release --doc",
+          "systems": [
+            "macos",
+            "linux"
+          ]
+        }
+      ],
+      "build": [
+        {
+          "cmd": "set TAURI_CONFIG={\"bundle\":{\"externalBin\":null,\"resources\":null}}&& cargo build --workspace --locked --release",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "TAURI_CONFIG='{\"bundle\":{\"externalBin\":null,\"resources\":null}}' cargo build --workspace --locked --release",
+          "systems": [
+            "macos",
+            "linux"
+          ]
+        }
+      ],
+      "package": [
+        {
+          "cmd": "pnpm --dir .. exec right-release stage-sidecar --config right-release.config.mjs --target x86_64-pc-windows-msvc",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "pnpm --dir .. exec right-release stage-sidecar --config right-release.config.mjs --target aarch64-apple-darwin",
+          "systems": [
+            "macos"
+          ]
+        },
+        {
+          "cmd": "pnpm --dir .. exec right-release package --config right-release.config.mjs --platform win",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "pnpm --dir .. exec right-release package --config right-release.config.mjs --platform mac",
+          "systems": [
+            "macos"
+          ]
+        }
+      ],
+      "tests": [
+        {
+          "cmd": "set TAURI_CONFIG={\"bundle\":{\"externalBin\":null,\"resources\":null}}&& cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests",
+          "systems": [
+            "windows"
+          ]
+        },
+        {
+          "cmd": "TAURI_CONFIG='{\"bundle\":{\"externalBin\":null,\"resources\":null}}' cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests",
+          "systems": [
+            "macos",
+            "linux"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "engine",
+      "dir": "engine",
+      "reads": [
+        "assets/harness-radar/projects.previous.yaml",
+        "assets/harness-radar/projects.snapshot.yaml",
+        "assets/harness-radar/sources.toml",
+        "assets/skills/architecture/SKILL.md",
+        "assets/skills/auto-jury/SKILL.md",
+        "assets/skills/brand/SKILL.md",
+        "assets/skills/cr-baseline-behavior/SKILL.md",
+        "assets/skills/docs-sync/SKILL.md",
+        "assets/skills/grounded-fact/SKILL.md",
+        "assets/skills/jobstatus/SKILL.md",
+        "assets/skills/repository-auditor/SKILL.md",
+        "assets/skills/repro-before-fix/SKILL.md",
+        "assets/skills/verify-live/SKILL.md",
+        "engine",
+        "rust-toolchain.toml"
+      ],
+      "b": [
+        "cargo clippy --workspace --all-targets --locked --release -- -D warnings",
+        "cargo test --workspace --locked --release --no-run --lib --bins --tests",
+        "cargo test --workspace --locked --release --doc"
+      ],
+      "build": [
+        "cargo build --workspace --locked --release"
+      ],
+      "tests": [
+        "cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests"
+      ]
+    }
+  ]
+}

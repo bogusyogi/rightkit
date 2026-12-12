@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { applyRepoSync, COMPILER_WRAPPER_NAMES, normalizeCargoProfilesText, planRepoSync } from "./app-sync.mjs";
 import { runSyncCli } from "./app-sync-command.mjs";
 import { validateManifest } from "../ci/manifest.mjs";
@@ -140,7 +141,7 @@ test("right-release sync renders a Pulse-shaped app from its standard sidecar, a
     assert.deepEqual(ws["hub-qa-e2e"].systems, ["macos"]);
     for (const w of gate.workspaces) assert.ok(w.reads.includes("right-release.standard.json"), `${w.id} re-keys when the overrides change`);
     assert.deepEqual(gate.fingerprints, ["rustc --version", "node --version"]);
-    assert.deepEqual(gate.checks.filter((c) => /^lock-/.test(c.id)).map((c) => c.id).sort(), gate.workspaces.map((w) => `lock-${w.id}`).sort(), "STANDARD R1: one lock check per workspace");
+    assert.deepEqual(gate.checks.filter((c) => /^lock-/.test(c.id)), [], "no lock row: `cargo metadata --locked --offline --no-deps` checks nothing");
 
     const toolchain = fs.readFileSync(path.join(repo, "rust-toolchain.toml"), "utf8");
     assert.match(toolchain, /^profile = "minimal"$/m);
@@ -478,78 +479,241 @@ test("onePass with an extraB clippy row is a blocker: the same crates would be l
   } finally { r.cleanup(); }
 });
 
-// ---- outputs: the final outputs an app declares, put on the rows that make them ----
-test("outputs go on the build rows and on the package row, a path with systems only where the row runs on those systems", () => {
+// ---- Required checks stay; the lock row that checked nothing is gone ----
+test("an app's own checks survive a sync (a pnpm install command and a core-tests id too); only sync's own fmt and lock rows go", () => {
+  const own = [
+    { id: "desktop-lint", cmd: "pnpm install --frozen-lockfile && pnpm lint", dir: ".", reads: ["package.json"] },
+    { id: "desktop-web", cmd: "pnpm typecheck && pnpm test && pnpm audit --prod", dir: ".", reads: ["package.json"] },
+    { id: "core-tests", cmd: "node --test core", dir: ".", reads: ["core"] },
+    { id: "ui-format", cmd: "pnpm prettier --check .", dir: ".", reads: ["package.json"] },
+  ];
+  const syncOwn = [
+    { id: "fmt-root", dir: ".", reads: ["Cargo.toml"], cmd: "cargo fmt --all -- --check" },
+    { id: "lock-root", dir: ".", reads: ["Cargo.lock", "Cargo.toml"], cmd: "cargo metadata --locked --offline --no-deps" },
+    { id: "a-format", dir: ".", reads: ["Cargo.toml"], cmd: "cargo fmt --all -- --check" },
+  ];
+  const r = syncedRepo(onePassFiles({ "gate.json": JSON.stringify({ checks: [...syncOwn, ...own] }) }));
+  try {
+    assert.deepEqual(r.gate.checks.map((c) => c.id), ["fmt-root", ...own.map((c) => c.id)], "sync's fmt row, then every app check, in order");
+    assert.deepEqual(r.gate.checks.slice(1), own, "an app check is kept as the app wrote it");
+    assert.deepEqual(planRepoSync(r.repo).actions, [], "a second sync writes nothing");
+  } finally { r.cleanup(); }
+});
+
+test("sync writes no lock-<id> row: cargo metadata --locked --offline --no-deps passes with a stale or missing lock, so it checks nothing", () => {
+  const r = syncedRepo(onePassFiles());
+  try {
+    assert.deepEqual(r.gate.checks.filter((c) => /^lock-/.test(c.id) || /cargo\s+metadata/.test(c.cmd ?? "")), []);
+    assert.deepEqual(r.gate.checks.map((c) => c.id), ["fmt-root"]);
+    // The lock is still held: the `--locked` build rows refuse a stale one, and a workspace is found by its Cargo.lock.
+    const ws = r.gate.workspaces[0];
+    for (const row of [...ws.b, ...ws.build, ...ws.tests]) if (/\bcargo (?:build|test|clippy)\b/.test(row)) assert.match(row, / --locked /, row);
+  } finally { r.cleanup(); }
+});
+
+// ---- The shipped feature set on a Tauri desktop build ----
+test("a Tauri workspace builds the shipped shape: every cargo row carries tauri/custom-protocol, before the app's own features; other workspaces and extraB rows do not", () => {
+  const hubToml = `[workspace]\n\n${pkg("hub", '[features]\ndevice-link = []\n\n[dependencies]\ntauri = "2"\n')}`;
+  const repo = pulseShapedRepo({ "hub/src-tauri/Cargo.toml": hubToml });
+  try {
+    assert.equal(runSyncCli(["--repo", repo], quiet), 0, "sync reports no blocker");
+    const gate = JSON.parse(fs.readFileSync(path.join(repo, "gate.json"), "utf8"));
+    const ws = Object.fromEntries(gate.workspaces.map((w) => [w.id, w]));
+    const f = "--features tauri/custom-protocol,device-link";
+    assert.deepEqual(ws.hub.b, [
+      ...pair("pnpm --dir .. exec tsc --noEmit"),
+      ...pair(`cargo clippy --workspace ${f} --all-targets --locked --release -- -D warnings`),
+      ...pair(`cargo test --workspace ${f} --locked --release --no-run --lib --bins --tests`),
+      ...pair(`cargo test --workspace ${f} --locked --release --doc`),
+    ]);
+    assert.deepEqual(ws.hub.build, pair(`cargo build --workspace ${f} --locked --release`));
+    assert.deepEqual(ws.hub.tests, pair(`cargo test --workspace ${f} --locked --release --no-fail-fast --lib --bins --tests`));
+    for (const id of ["root", "hub-qa-e2e"]) {
+      for (const step of [...ws[id].b, ...ws[id].build, ...ws[id].tests]) assert.ok(!/custom-protocol/.test(typeof step === "string" ? step : step.cmd), `${id}: ${JSON.stringify(step)}`);
+    }
+    assert.deepEqual(planRepoSync(repo).actions, [], "a second sync writes nothing");
+  } finally { fs.rmSync(repo, { recursive: true, force: true }); }
+
+  // With no feature of its own the row carries the one; a `tauri` that only a target table names counts; a row the app wrote is its own.
+  const targetToml = `[workspace]\n\n${pkg("desk", "\n[target.'cfg(windows)'.dependencies]\ntauri = \"2\"\n")}`;
   const r = syncedRepo(tauriSidecarFiles({
-    "right-release.standard.json": JSON.stringify({
-      workspaces: {
-        "src-tauri": {
-          outputs: {
-            build: [{ path: "release/desk.exe", systems: ["windows"] }, { path: "release/desk", systems: ["macos", "linux"] }, "release/shared.txt"],
-            package: [{ path: "release/bundle/desk-setup.exe", systems: ["windows"] }],
-          },
-        },
-      },
-    }),
+    "src-tauri/Cargo.toml": targetToml,
+    "right-release.standard.json": JSON.stringify({ workspaces: { "src-tauri": { extraB: ["cargo check --workspace --locked --release"] } } }),
   }));
   try {
     const ws = r.gate.workspaces.find((w) => w.id === "src-tauri");
-    const build = "cargo build --workspace --locked --release";
-    assert.deepEqual(ws.build, [
-      { cmd: WIN(build), systems: ["windows"], outputs: ["release/desk.exe", "release/shared.txt"] },
-      { cmd: UNIX(build), systems: ["macos", "linux"], outputs: ["release/desk", "release/shared.txt"] },
-    ]);
-    const pkgRows = ws.package.map((s) => [s.cmd.replace(/^pnpm --dir \.\. exec right-release /, ""), s.systems, s.outputs]);
-    assert.deepEqual(pkgRows, [
-      ["stage-sidecar --config right-release.config.json --target x86_64-pc-windows-msvc", ["windows"], undefined],
-      ["stage-sidecar --config right-release.config.json --target aarch64-apple-darwin", ["macos"], undefined],
-      ["package --config right-release.config.json --platform win", ["windows"], ["release/bundle/desk-setup.exe"]],
-      ["package --config right-release.config.json --platform mac", ["macos"], undefined],
-    ]);
-    for (const stage of [ws.b, ws.tests]) for (const step of stage) assert.equal(step.outputs, undefined, "only build and package rows carry outputs");
-    assert.deepEqual(r.plan.blockers, []);
-    assert.deepEqual(planRepoSync(r.repo).actions, [], "a second sync writes nothing");
+    assert.deepEqual(ws.build, pair("cargo build --workspace --features tauri/custom-protocol --locked --release"));
+    assert.ok(ws.b.some((s) => s.cmd.endsWith("cargo check --workspace --locked --release")), "the app's own row is as it wrote it");
+    assert.ok(ws.b.filter((s) => /cargo (?:clippy|test)/.test(s.cmd)).every((s) => s.cmd.includes("--features tauri/custom-protocol ")), "every generated cargo row carries it");
   } finally { r.cleanup(); }
-
-  const plain = syncedRepo(onePassFiles({ "right-release.standard.json": JSON.stringify({ workspaces: { root: { outputs: { build: ["release/a-bin"] } } } }) }));
-  try {
-    assert.deepEqual(plain.gate.workspaces[0].build, [{ cmd: "cargo build --workspace --locked --release", outputs: ["release/a-bin"] }]);
-    assert.equal(plain.gate.workspaces[0].b.some((s) => typeof s === "object"), false);
-  } finally { plain.cleanup(); }
 });
 
-test("an output sync cannot place, or one that is not a path inside the target folder, is reported and never written", () => {
+// ---- Sidecars a release config stages, and example / bench tables ----
+const sidecarDestFiles = (cfgFile, cfgBody, extra = {}) => ({
+  "package.json": JSON.stringify({ name: "web", private: true, devDependencies: { vite: "8.0.0" } }),
+  "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+  "index.html": "<!doctype html>\n",
+  "src/main.ts": "export {};\n",
+  [cfgFile]: cfgBody,
+  "src-tauri/Cargo.toml": `[workspace]\n\n${pkg("desk", '\n[build-dependencies]\ntauri-build = "2"\n')}`,
+  "src-tauri/Cargo.lock": lock("desk"),
+  "src-tauri/src/lib.rs": "pub fn f() {}\n",
+  // The bundled folder is committed; the sidecar the release config stages into it is not.
+  "src-tauri/binaries/README.md": "sidecars are staged here\n",
+  "src-tauri/tauri.conf.json": JSON.stringify({ build: { frontendDist: "../dist" }, bundle: { resources: ["binaries/*"] } }),
+  ...extra,
+});
+
+test("a sidecar dest the release config stages into a bundled folder the commit lacks gets stage-sidecar rows in package, from a JSON config and from a legacy module", () => {
+  const staged = (cfg) => [
+    [`stage-sidecar --config ${cfg} --target x86_64-pc-windows-msvc`, ["windows"]],
+    [`stage-sidecar --config ${cfg} --target aarch64-apple-darwin`, ["macos"]],
+    [`package --config ${cfg} --platform win`, ["windows"]],
+    [`package --config ${cfg} --platform mac`, ["macos"]],
+  ];
+  const rows = (r) => r.gate.workspaces.find((w) => w.id === "src-tauri").package.map((s) => [s.cmd.replace(/^pnpm --dir \.\. exec right-release /, ""), s.systems]);
+  const json = JSON.stringify({ sidecars: [{ kind: "cargo-bin", name: "engine", dest: "src-tauri/binaries/engine" }] });
+  const mjs = "export default {\n  sidecars: [\n    { kind: 'cargo-bin', name: 'engine', dest: 'src-tauri/binaries/engine', platforms: ['win'] },\n  ],\n};\n";
+  for (const [file, body] of [["right-release.config.json", json], ["right-release.config.mjs", mjs]]) {
+    const r = syncedRepo(sidecarDestFiles(file, body));
+    try {
+      assert.deepEqual(rows(r), staged(file), file);
+      assert.deepEqual(r.plan.blockers, [], file);
+    } finally { r.cleanup(); }
+  }
+  // A dest the commit has, and a dest outside every bundled folder, need no staging.
+  const has = syncedRepo(sidecarDestFiles("right-release.config.json", json, { "src-tauri/binaries/engine": "bin" }));
+  const outside = syncedRepo(sidecarDestFiles("right-release.config.json", JSON.stringify({ sidecars: [{ kind: "cargo-bin", name: "engine", dest: "dist/stage/engine" }] })));
+  try {
+    for (const r of [has, outside]) assert.deepEqual(rows(r).map(([c]) => c.split(" ")[0]), ["package", "package"]);
+  } finally { has.cleanup(); outside.cleanup(); }
+});
+
+test("[[example]] and [[bench]] tables count as extra targets with no examples/ or benches/ folder: onePass compiles --all-targets", () => {
+  for (const table of ['[[example]]\nname = "demo"\npath = "tools/demo.rs"\n', '[[bench]]\nname = "speed"\nharness = false\npath = "tools/speed.rs"\n']) {
+    const r = syncedRepo(onePassFiles({ "a/Cargo.toml": pkg("a", `\n${table}`), "a/tools/demo.rs": "fn main() {}\n", "a/tools/speed.rs": "fn main() {}\n" }));
+    try {
+      assert.deepEqual(r.gate.workspaces[0].b, [
+        "cargo test --workspace --locked --release --no-run --all-targets",
+        "cargo test --workspace --locked --release --doc",
+      ], table);
+    } finally { r.cleanup(); }
+  }
+});
+
+// ---- outputs: no consumer reads them, so the key is not part of the schema ----
+test("outputs is not a key sync reads: it is reported, and nothing of it reaches gate.json", () => {
   const r = syncedRepo(onePassFiles({
-    "right-release.standard.json": JSON.stringify({
-      workspaces: {
-        root: {
-          outputs: {
-            build: ["release/ok", "/abs/bin", "C:/x/bin", "../up/bin", "", { path: "release/m", systems: ["macos"] }, { path: "release/s", systems: ["solaris"] }, { path: "release/k", other: 1 }],
-            package: ["release/pack"],
-            publish: ["x"],
-          },
-        },
-      },
-    }),
+    "right-release.standard.json": JSON.stringify({ workspaces: { root: { outputs: { build: ["release/a-bin"] } } } }),
   }));
   try {
-    const said = r.plan.blockers.filter((b) => b.rule === "standard-overrides" || b.rule === "outputs-unplaced");
-    assert.deepEqual(said.map((b) => b.message).sort(), [
-      'workspaces.root.outputs.build has "", which is not a path inside the target folder or { path, systems }',
-      'workspaces.root.outputs.build has "../up/bin", which is not a path inside the target folder or { path, systems }',
-      'workspaces.root.outputs.build has "/abs/bin", which is not a path inside the target folder or { path, systems }',
-      'workspaces.root.outputs.build has "C:/x/bin", which is not a path inside the target folder or { path, systems }',
-      'workspaces.root.outputs.build has {"path":"release/k","other":1}, which is not a path inside the target folder or { path, systems }',
-      'workspaces.root.outputs.build has {"path":"release/s","systems":["solaris"]}, which is not a path inside the target folder or { path, systems }',
-      "workspaces.root.outputs.publish is not a stage sync reads (build, package)",
-      "workspace root: outputs.build names release/m for macos, and no build row takes it (a path with systems goes on a row that runs on those systems only)",
-      "workspace root: outputs.package names release/pack, and no package row takes it",
-    ].sort());
+    assert.deepEqual(r.plan.blockers.map((b) => [b.rule, b.message]), [["standard-overrides", "workspaces.root.outputs is not a key sync reads (features, extraB, systems, onePass)"]]);
     const written = JSON.stringify(r.gate);
-    for (const bad of ["/abs/bin", "C:/x/bin", "../up/bin", "release/s", "release/k", "release/m", "release/pack"]) assert.ok(!written.includes(bad), `${bad} reached gate.json`);
-    assert.deepEqual(r.gate.workspaces[0].build, [{ cmd: "cargo build --workspace --locked --release", outputs: ["release/ok"] }]);
+    assert.ok(!written.includes("release/a-bin") && !written.includes('"outputs":[') , "no output reached gate.json");
+    assert.deepEqual(r.gate.workspaces[0].build, ["cargo build --workspace --locked --release"]);
   } finally { r.cleanup(); }
 });
+
+// ---- A copy of each real app's gate.json ----
+// The gate.json each of the three apps commits (HeardRight 557d24cd, Pulse c4ef4633d, CodeRight be1eb237f), copied into
+// fixtures/app-gates. The app's source is not here, so a repository is built around each: the same workspaces in the same
+// folders, with the library, binary, doctest, TypeScript, sidecar and Tauri facts the gate.json's own rows show, and the
+// app's standard overrides read back from them (features, one_pass, systems, env). That repository is synced over the
+// copy, so what the generator writes is compared with what the app commits.
+// BEGIN appFromGate
+const APP_GATES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "app-gates");
+const rowCmd = (step) => (typeof step === "string" ? step : step.cmd);
+
+function appFromGate(gate) {
+  const files = { "gate.json": `${JSON.stringify(gate, null, 2)}\n` };
+  const workspaces = {};
+  for (const ws of gate.workspaces) {
+    const cmds = [...ws.b, ...ws.build, ...ws.tests].map(rowCmd);
+    const hasLib = cmds.some((c) => /--lib\b/.test(c));
+    const hasDoc = cmds.some((c) => /--doc\b/.test(c));
+    const hasTs = cmds.some((c) => /tsc --noEmit/.test(c));
+    const tauri = ws.setup !== undefined || ws.package !== undefined;
+    const staged = (ws.package ?? []).some((s) => /stage-sidecar/.test(rowCmd(s)));
+    const at = (dir, rel) => (dir === "." ? rel : `${dir}/${rel}`);
+    // A Tauri crate sits in src-tauri: the workspace folder itself, or one below it where the Cargo root is above.
+    const crate = !tauri ? ws.dir : ws.dir.endsWith("src-tauri") ? ws.dir : `${ws.dir}/src-tauri`;
+    const front = tauri ? path.posix.dirname(crate) : null;
+    const lib = `${hasLib ? "\n[lib]\n" : ""}${hasLib && !hasDoc ? "doctest = false\n" : ""}`;
+    const deps = tauri ? '\n[dependencies]\ntauri = "2"\n\n[build-dependencies]\ntauri-build = "2"\n' : "";
+    if (crate === ws.dir) {
+      files[at(crate, "Cargo.toml")] = `[workspace]\n\n${pkg(ws.id, `${lib}${deps}`)}`;
+    } else {
+      files[at(ws.dir, "Cargo.toml")] = '[workspace]\nmembers = ["src-tauri"]\nresolver = "2"\n';
+      files[at(crate, "Cargo.toml")] = pkg(ws.id, `${lib}${deps}`);
+    }
+    files[at(ws.dir, "Cargo.lock")] = lock(ws.id);
+    files[at(crate, hasLib ? "src/lib.rs" : "src/main.rs")] = hasLib ? "pub fn f() {}\n" : "fn main() {}\n";
+    if (tauri) {
+      files[at(crate, "tauri.conf.json")] = JSON.stringify({ build: { frontendDist: "../dist" }, bundle: staged ? { externalBin: ["binaries/side"] } : {} });
+      files[at(front, "package.json")] = JSON.stringify({ name: "web", private: true, devDependencies: { vite: "8.0.0", ...(hasTs ? { typescript: "6.0.0" } : {}) } });
+      files[at(front, "pnpm-lock.yaml")] = "lockfileVersion: '9.0'\n";
+      files[at(front, "index.html")] = "<!doctype html>\n";
+      files[at(front, "src/main.ts")] = "export {};\n";
+      if (hasTs) files[at(front, "tsconfig.json")] = "{}\n";
+      // The release config sits where the package rows' --dir and --config say it does.
+      const dir = /--dir (\S+) exec/.exec(rowCmd(ws.package[0]))?.[1] ?? ".";
+      const cfg = /--config (\S+)/.exec(rowCmd(ws.package[0]))[1];
+      files[path.posix.normalize(path.posix.join(ws.dir, dir, cfg))] = "export default {};\n";
+    }
+    const features = cmds.map((c) => /--features (\S+)/.exec(c)?.[1]).find(Boolean);
+    workspaces[ws.id] = {
+      ...(features ? { features: features.split(",") } : {}),
+      ...(ws.one_pass ? { onePass: true } : {}),
+      ...(ws.systems && !/(^|\/)(windows|winadmin)$/.test(ws.dir) ? { systems: ws.systems } : {}),
+    };
+  }
+  files["right-release.standard.json"] = JSON.stringify({ ...(gate.env ? { env: gate.env } : {}), workspaces });
+  return files;
+}
+// END appFromGate
+
+// The row the app committed, from what sync writes: sync adds the shipped feature to a Tauri desktop's cargo rows.
+const withoutShipped = (step) => {
+  const strip = (cmd) => cmd.replace(/ --features tauri\/custom-protocol(?:,(\S+))?/, (_, rest) => (rest ? ` --features ${rest}` : ""));
+  return typeof step === "string" ? strip(step) : { ...step, cmd: strip(step.cmd) };
+};
+
+for (const app of ["heardright", "pulse", "coderight"]) {
+  test(`a copy of ${app}'s committed gate.json: sync has no blocker, keeps every app check and env, and differs in the lock rows and the shipped feature only`, () => {
+    const old = JSON.parse(fs.readFileSync(path.join(APP_GATES, `${app}.gate.json`), "utf8"));
+    const r = syncedRepo(appFromGate(old));
+    try {
+      assert.deepEqual(r.plan.blockers, [], `${app}: no blocker`);
+      const gate = r.gate;
+      // Checks: the app's own, as committed; fmt rows for the same workspaces; the lock rows, which checked nothing, gone.
+      const isOwn = (c) => !/^(?:fmt|lock)-/.test(c.id);
+      assert.deepEqual(gate.checks.filter(isOwn), old.checks.filter(isOwn), `${app}: app checks`);
+      assert.deepEqual(gate.checks.filter((c) => /^fmt-/.test(c.id)).map((c) => c.id).sort(), old.checks.filter((c) => /^fmt-/.test(c.id)).map((c) => c.id).sort(), `${app}: fmt rows`);
+      assert.deepEqual(gate.checks.filter((c) => /^lock-/.test(c.id)), []);
+      assert.deepEqual(gate.env, old.env);
+      assert.deepEqual(gate.fingerprints, old.fingerprints);
+      assert.deepEqual(gate.workspaces.map((w) => w.id), old.workspaces.map((w) => w.id), `${app}: workspaces`);
+      for (const was of old.workspaces) {
+        const now = gate.workspaces.find((w) => w.id === was.id);
+        assert.equal(now.dir, was.dir);
+        assert.deepEqual(now.systems, was.systems, `${was.id}: systems`);
+        assert.equal(now.one_pass, was.one_pass, `${was.id}: one_pass`);
+        assert.deepEqual((now.setup ?? []).map((s) => [s.cmd, s.outputs]), (was.setup ?? []).map((s) => [s.cmd, s.outputs]), `${was.id}: setup`);
+        const tauri = was.setup !== undefined || was.package !== undefined;
+        for (const stage of ["b", "build", "tests", "package"]) {
+          assert.deepEqual((now[stage] ?? []).map(withoutShipped), was[stage] ?? [], `${was.id}.${stage}`);
+          // A Tauri desktop's own cargo rows build the embedded front end; no other workspace's row names the feature.
+          for (const step of now[stage] ?? []) {
+            const cmd = rowCmd(step);
+            assert.equal(/custom-protocol/.test(cmd), tauri && /\bcargo (?:build|test|clippy)\b/.test(cmd), `${was.id}.${stage}: ${cmd}`);
+          }
+        }
+      }
+      assert.ok(gate.workspaces.some((w) => /custom-protocol/.test(JSON.stringify(w.build))), `${app}: a desktop build row carries tauri/custom-protocol`);
+      assert.deepEqual(planRepoSync(r.repo).actions, [], `${app}: a second sync writes nothing`);
+    } finally { r.cleanup(); }
+  });
+}
 
 // ---- The standard marker survives a sync ----
 test("a gate.json that carries the standard check keeps it, first, on every sync; --include-standard-floor adds it and nothing else removes it", () => {

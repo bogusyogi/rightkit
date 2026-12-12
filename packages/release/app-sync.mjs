@@ -120,14 +120,6 @@ export function readAppManifestFacts(repo) {
   };
   const oneLine = (s) => typeof s === "string" && s.trim() !== "" && !/[\r\n\0]/.test(s);
   const isSystem = (s) => STANDARD_SYSTEMS.includes(s);
-  // A step's output is a path inside the gate's target folder (the gate's own rule: relative, no drive, no "..").
-  const isOutputPath = (p) => {
-    if (!oneLine(p)) return false;
-    const norm = p.replace(/\\/g, "/");
-    return !norm.startsWith("/") && !/^[A-Za-z]:/.test(norm) && !norm.split("/").includes("..");
-  };
-  const isOutput = (o) => isOutputPath(o) || (o && typeof o === "object" && !Array.isArray(o) && isOutputPath(o.path)
-    && Object.keys(o).every((k) => k === "path" || k === "systems") && (o.systems === undefined || (Array.isArray(o.systems) && o.systems.length > 0 && o.systems.every(isSystem))));
   const tc = table(std.toolchain, "toolchain");
   let profile = null;
   if (tc.profile !== undefined && tc.profile !== null) {
@@ -138,9 +130,7 @@ export function readAppManifestFacts(repo) {
   for (const [id, raw] of Object.entries(table(std.workspaces, "workspaces"))) {
     const at = `workspaces.${id}`;
     const ov = table(raw, at);
-    for (const key of Object.keys(ov)) if (!["features", "extraB", "systems", "onePass", "outputs"].includes(key)) problems.push(`${at}.${key} is not a key sync reads (features, extraB, systems, onePass, outputs)`);
-    const outs = table(ov.outputs, `${at}.outputs`);
-    for (const key of Object.keys(outs)) if (!["build", "package"].includes(key)) problems.push(`${at}.outputs.${key} is not a stage sync reads (build, package)`);
+    for (const key of Object.keys(ov)) if (!["features", "extraB", "systems", "onePass"].includes(key)) problems.push(`${at}.${key} is not a key sync reads (features, extraB, systems, onePass)`);
     let onePass = false;
     if (ov.onePass !== undefined && ov.onePass !== null) {
       if (typeof ov.onePass === "boolean") onePass = ov.onePass;
@@ -154,8 +144,6 @@ export function readAppManifestFacts(repo) {
       extraB: list(ov.extraB, `${at}.extraB`, (step) => oneLine(step) || (step && typeof step === "object" && !Array.isArray(step) && oneLine(step.cmd)
         && Object.keys(step).every((k) => k === "cmd" || k === "systems") && (step.systems === undefined || (Array.isArray(step.systems) && step.systems.length > 0 && step.systems.every(isSystem)))),
         "a one-line command or { cmd, systems }"),
-      // What a stage's step leaves, from the gate's target folder: a path, or { path, systems } for one system's file.
-      outputs: Object.fromEntries(["build", "package"].map((stage) => [stage, list(outs[stage], `${at}.outputs.${stage}`, isOutput, "a path inside the target folder or { path, systems }")])),
     };
   }
   return {
@@ -168,7 +156,7 @@ export function readAppManifestFacts(repo) {
     ciWorkflow: typeof std.ciWorkflow === "string" ? std.ciWorkflow : null,
     toolchain: { profile, targets: list(tc.targets, "toolchain.targets", (t) => typeof t === "string" && RUST_TARGET.test(t), "a Rust target name") },
     fingerprints: list(std.fingerprints, "fingerprints", oneLine, "a one-line command"),
-    // { [workspaceId]: { features: string[], extraB: (string|step)[], systems: string[], onePass: boolean, outputs: { build, package } } }, validated above.
+    // { [workspaceId]: { features: string[], extraB: (string|step)[], systems: string[], onePass: boolean } }, validated above.
     workspaceOverrides,
     standardProblems: problems.map((message) => ({ rule: "standard-overrides", file: source, message })),
   };
@@ -624,6 +612,23 @@ function sameToolchain(current, want) {
   } catch { return false; }
 }
 
+// The feature a Tauri desktop binary is built with where it ships (the apps' `tauri build` turns it on).
+export const TAURI_SHIPPED_FEATURE = "tauri/custom-protocol";
+
+// Whether a package this workspace selects (`--workspace`: its Cargo root and members) depends on `tauri`.
+function dependsOnTauri(info, closure) {
+  const isTauri = (name, spec) => name === "tauri" || (isTable(spec) && spec.package === "tauri");
+  const tables = (parsed) => [parsed.dependencies, ...Object.values(isTable(parsed.target) ? parsed.target : {}).map((t) => (isTable(t) ? t.dependencies : null))];
+  for (const crate of closure.crates) {
+    if (!closure.members.has(crate)) continue;
+    let parsed;
+    try { parsed = parseToml(info.readRepo(pjoin(crate, "Cargo.toml")) ?? ""); } catch { continue; }
+    if (!parsed.package) continue;
+    if (tables(parsed).some((t) => isTable(t) && Object.entries(t).some(([name, spec]) => isTauri(name, spec)))) return true;
+  }
+  return false;
+}
+
 // Render canonical `gate.json` for a discovered repository.
 export function renderGateJson(info, { includeStandardFloor = false } = {}) {
   const existing = readJson(path.join(info.repo, "gate.json"));
@@ -711,13 +716,8 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
       reads: collapseReads(fmtReads),
       cmd: "cargo fmt --all -- --check",
     });
-    // R1: one lock check per workspace.
-    checks.push({
-      id: `lock-${ws.id}`,
-      dir: ws.dir,
-      reads: [pjoin(ws.dir, "Cargo.toml"), pjoin(ws.dir, "Cargo.lock")].sort(),
-      cmd: "cargo metadata --locked --offline --no-deps",
-    });
+    // No `lock-<id>` row: `cargo metadata --locked --offline --no-deps` exits 0 with a stale lock and with none, so it checked
+    // nothing. The committed lock is held by R1 (a workspace is found by its Cargo.lock) and by the `--locked` build rows below.
     for (const r of cargoReads) wsReads.add(r);
 
     // The frontend (committed, or made by setup above) and the bundled files the commit has.
@@ -759,7 +759,7 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
       for (const m of missingBundle) problems.push({ rule: "I19-tauri-asset", file: m.file, message: `untracked Tauri ${m.kind} ${m.path} must be staged by a package step (needs a right-release config) before the desktop is packaged` });
     }
 
-    const ov = info.manifestFacts.workspaceOverrides[ws.id] ?? { features: [], extraB: [], systems: [], onePass: false, outputs: { build: [], package: [] } };
+    const ov = info.manifestFacts.workspaceOverrides[ws.id] ?? { features: [], extraB: [], systems: [], onePass: false };
     // M1: every command of a Tauri workspace clears the bundle, per system.
     const wsSystems = ov.systems.length ? ov.systems : ws.isWindowsOnly ? ["windows"] : null;
     const variants = [
@@ -779,7 +779,12 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
       return rows;
     };
 
-    const feat = ov.features.length ? ` --features ${ov.features.join(",")}` : "";
+    // A Tauri build without `tauri/custom-protocol` is cfg(dev): the binary loads its front end from the dev server, not the
+    // embedded one, so it is not the app that packaging ships. Every cargo row of a Tauri workspace carries it (one feature
+    // set, one set of artefacts), where a member of the workspace depends on `tauri`: Cargo refuses `tauri/<feature>` otherwise.
+    const shipped = tauriHere.length > 0 && dependsOnTauri(info, closure) ? [TAURI_SHIPPED_FEATURE] : [];
+    const features = [...new Set([...shipped, ...ov.features])];
+    const feat = features.length ? ` --features ${features.join(",")}` : "";
     const cargo = (sub, rest) => `cargo ${sub} --workspace${feat} ${rest}`;
     const feDir = matchingTauri ? (feRootRelForCmd === "." ? "" : `${feRootRelForCmd}/`) : null;
     const fePkg = feDir === null ? null : readJson(path.join(info.repo, `${feDir}package.json`));
@@ -813,34 +818,7 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
       pkgSteps.push({ cmd: `${pnpmPrefix} right-release package --config ${cfgName} --platform mac`, systems: ["macos"] });
     }
 
-    // The final outputs the app declares go on the rows that make them: the build rows, and the package row. A path with
-    // systems goes only on a row that runs on those systems and no others (a row's outputs exist wherever it runs).
-    const withOutputs = (stage, rows, takes) => {
-      const wanted = ov.outputs[stage];
-      if (!wanted.length) return rows;
-      const placed = new Set();
-      const result = rows.map((row) => {
-        if (!takes(stepCmd(row))) return row;
-        const step = typeof row === "string" ? { cmd: row } : row;
-        const paths = [];
-        for (const o of wanted) {
-          const systems = typeof o === "string" ? undefined : o.systems;
-          if (systems !== undefined && !(Array.isArray(step.systems) && step.systems.every((sys) => systems.includes(sys)))) continue;
-          paths.push(typeof o === "string" ? o : o.path);
-          placed.add(o);
-        }
-        return paths.length ? { ...step, outputs: paths } : row;
-      });
-      for (const o of wanted) {
-        if (placed.has(o)) continue;
-        const systems = typeof o === "string" ? undefined : o.systems;
-        problems.push({ rule: "outputs-unplaced", file: info.manifestFacts.sidecar ?? info.manifestFacts.configFile, message: `workspace ${ws.id}: outputs.${stage} names ${typeof o === "string" ? o : o.path}${systems ? ` for ${systems.join(", ")}` : ""}, and no ${stage} row takes it${systems ? " (a path with systems goes on a row that runs on those systems only)" : ""}` });
-      }
-      return result;
-    };
-
-    const buildRows = withOutputs("build", emit(cargo("build", "--locked --release")), () => true);
-    const pkgRows = withOutputs("package", pkgSteps, (cmd) => /\bright-release package\b/.test(cmd));
+    const buildRows = emit(cargo("build", "--locked --release"));
 
     workspaces.push({
       id: ws.id,
@@ -851,20 +829,21 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
       ...(setup.length ? { setup } : {}),
       b: bRaw.flatMap(emit),
       build: buildRows,
-      ...(pkgSteps.length ? { package: pkgRows } : {}),
+      ...(pkgSteps.length ? { package: pkgSteps } : {}),
       // S5: a QA harness is compiled here and run against the installed app elsewhere, so its tests row is explicitly empty.
       tests: ws.isQa ? [] : emit(cargo("test", `--locked --release --no-fail-fast${libFlag} --bins --tests`)),
     });
   }
 
-  // Preserve app-specific Class A checks (e.g. audit, deny, openapi, contract checks) while replacing fmt/lock checks.
+  // Keep every app check (audit, deny, lint, typecheck, tests, contract checks). Only what sync writes itself is dropped: a
+  // check whose id it generated, the `fmt-` rows it replaces, and the old `lock-` rows it no longer writes.
   if (Array.isArray(existing?.checks)) {
     const generatedIds = new Set(checks.map((c) => c.id));
     for (const c of existing.checks) {
       if (!c || c.standard || generatedIds.has(c.id)) continue;
-      if (/^fmt-|-format$|^lock-/.test(String(c.id ?? ""))) continue;
-      if (/\bpnpm\s+install\b/.test(String(c.cmd ?? ""))) continue; // heavy installs belong in setup, not Class A
-      if (c.id === "core-tests") continue; // 20-min test suite belongs outside Class A
+      const id = String(c.id ?? "");
+      // `fmt-` and `lock-` are sync's own ids; a `<name>-format` is an older sync's fmt row, told by its command (an app's prettier check keeps).
+      if (/^fmt-|^lock-/.test(id) || (/-format$/.test(id) && /\bcargo\s+fmt\b/.test(String(c.cmd ?? "")))) continue;
       checks.push(c);
     }
   }
