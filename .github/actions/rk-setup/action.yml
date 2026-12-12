@@ -152,5 +152,7 @@ runs:
         shared-key: ${{ inputs.cache-key }}
         add-job-id-key: false
         cache-workspace-crates: true
-        cache-on-failure: true
+        # A failed or stopped job saves nothing (orthic#36 item 137): rust-cache never saves again on an exact key hit, so a
+        # partial target saved once is what every later run with that key restores.
+        cache-on-failure: false
         save-if: ${{ inputs.save-cache == 'true' }}
