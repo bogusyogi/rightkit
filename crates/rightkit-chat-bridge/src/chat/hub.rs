@@ -30,6 +30,15 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 pub(super) const SESSION_SCAN_EVERY: Duration = Duration::from_secs(5);
+/// The longest rest after a sweep. The lane rests at least as long as the last sweep took, so a
+/// sweep slower than `SESSION_SCAN_EVERY` is not followed at once by the next: on the Dell a 31 s
+/// median sweep with a 5 s rest kept the lane sweeping 86% of the time (bogusyogi/pulse#856).
+const SWEEP_REST_MAX: Duration = Duration::from_secs(60);
+
+/// Whether a snapshot this old, from a sweep that took `sweep`, is due for the next sweep.
+fn scan_due(age: Duration, sweep: Duration) -> bool {
+    age >= SESSION_SCAN_EVERY.max(sweep.min(SWEEP_REST_MAX))
+}
 /// Whether the background pass asks the linked computers for their chat lists, which only the
 /// hub's page shows. The headless host has no page and turns it off, so it never starts the
 /// device-link broker every minute for a list nobody reads.
@@ -166,8 +175,8 @@ fn publish(store: &Store, sessions: Vec<LocalSession>, sweep: Duration) {
 
 /// This computer's chats from the scan lane's last snapshot. It never sweeps and never waits for
 /// a sweep (bogusyogi/pulse#849): before the first snapshot it answers none (`scanning`). A
-/// snapshot older than `SESSION_SCAN_EVERY`, or none, asks the lane for a sweep, which is a no-op
-/// while one runs. `pub(super)`: `chat.peers` (`mesh`) answers from it.
+/// snapshot that is due (`scan_due`), or none, asks the lane for a sweep, which is a no-op while one
+/// runs. `pub(super)`: `chat.peers` (`mesh`) answers from it.
 ///
 /// Before, every `chat.peers`, delivery, receive and reply that met an old scan swept the chat
 /// folders itself or waited for the sweep under way, and a sweep can take minutes on a busy disk.
@@ -175,7 +184,7 @@ pub(super) fn local_chats(store: &Store) -> LocalChats {
     let snapshot = current_snapshot().filter(|s| s.root.as_path() == store.root());
     if snapshot
         .as_ref()
-        .is_none_or(|s| s.at.elapsed() >= SESSION_SCAN_EVERY)
+        .is_none_or(|s| scan_due(s.at.elapsed(), s.sweep))
     {
         request_scan(store);
     }
@@ -943,11 +952,11 @@ fn request_scan(store: &Store) {
 }
 
 /// The background scan lane: the only caller of `roster::local_sessions` in the hub. It sweeps
-/// when the snapshot is `SESSION_SCAN_EVERY` old (or missing) and publishes a new one; every other
+/// when the snapshot is due (`scan_due`) or missing and publishes a new one; every other
 /// caller reads the snapshot (`local_chats`) or looks one chat up (`local_chat`).
 fn scan_pass(store: &Store) {
     if current_snapshot()
-        .is_some_and(|s| s.root.as_path() == store.root() && s.at.elapsed() < SESSION_SCAN_EVERY)
+        .is_some_and(|s| s.root.as_path() == store.root() && !scan_due(s.at.elapsed(), s.sweep))
     {
         return;
     }
@@ -1884,6 +1893,18 @@ mod snapshot_tests {
         assert!(!names(&after.sessions()[0], "local_abc", ChatId::Session));
         assert!(after.or_scanning().is_ok());
         assert!(began.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_slow_sweep_rests_as_long_as_it_took_and_never_more_than_a_minute() {
+        let s = Duration::from_secs;
+        assert!(!scan_due(s(4), Duration::from_millis(179)));
+        assert!(scan_due(s(5), Duration::from_millis(179)));
+        assert!(!scan_due(s(5), s(31)));
+        assert!(!scan_due(s(30), s(31)));
+        assert!(scan_due(s(31), s(31)));
+        assert!(!scan_due(s(59), s(123)));
+        assert!(scan_due(s(60), s(123)));
     }
 
     #[test]
