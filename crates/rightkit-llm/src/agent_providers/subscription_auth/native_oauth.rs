@@ -387,18 +387,22 @@ async fn command_code_callback(listener: CallbackListener, cancel: CancelToken) 
 
 pub struct OpenAICodexOAuth {
     poster: Arc<dyn FormPoster>,
-    originator: String,
+    originator: Option<String>,
 }
+
+const NO_CODEX_ORIGINATOR: &str = "ChatGPT sign-in needs the host's own originator: call set_codex_originator or with_originator first";
 
 impl OpenAICodexOAuth {
     pub fn new(poster: Arc<dyn FormPoster>) -> Self {
         Self {
             poster,
-            originator: crate::agent_providers::host::codex_originator().to_string(),
+            originator: crate::agent_providers::host::codex_originator().map(str::to_string),
         }
     }
     pub fn with_originator(mut self, originator: impl Into<String>) -> Self {
-        self.originator = originator.into();
+        let originator = originator.into();
+        let originator = originator.trim();
+        self.originator = (!originator.is_empty()).then(|| originator.to_string());
         self
     }
 }
@@ -429,7 +433,11 @@ impl SubscriptionLogin for OpenAICodexOAuth {
                 challenge,
             } = Pkce::generate().map_err(|error| AuthError::oauth(error.to_string()))?;
             let state = generate_state().map_err(|error| AuthError::oauth(error.to_string()))?;
-            let url = authorization_url(&state, &challenge, &self.originator);
+            let originator = self
+                .originator
+                .as_deref()
+                .ok_or_else(|| AuthError::oauth(NO_CODEX_ORIGINATOR))?;
+            let url = authorization_url(&state, &challenge, originator);
             interaction.notify(AuthEvent::AuthUrl {
                 url: url.clone(),
                 instructions: Some("Complete login in your browser; paste the final redirect URL if callback fails.".into()),
@@ -464,13 +472,17 @@ impl SubscriptionLogin for OpenAICodexOAuth {
         })
     }
     fn to_auth(&self, access_token: &str) -> Result<ModelAuth, AuthError> {
+        let originator = self
+            .originator
+            .clone()
+            .ok_or_else(|| AuthError::oauth(NO_CODEX_ORIGINATOR))?;
         let account_id = crate::agent_providers::client::openai_account_id_from_token(access_token)
             .ok_or_else(|| AuthError::oauth("OpenAI Codex credential has no account id"))?;
         Ok(ModelAuth {
             api_key: Some(access_token.to_string()),
             headers: Some(BTreeMap::from([
                 ("chatgpt-account-id".into(), account_id),
-                ("originator".into(), self.originator.clone()),
+                ("originator".into(), originator),
             ])),
             base_url: Some(OPENAI_CODEX_BASE_URL.into()),
         })
@@ -619,5 +631,51 @@ impl SubscriptionLogin for CommandCodeOAuth {
     }
     fn to_auth(&self, access_token: &str) -> Result<ModelAuth, AuthError> {
         Ok(ModelAuth::api_key(access_token.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod codex_originator_refusal_tests {
+    use super::*;
+
+    const TOKEN_WITH_ACCOUNT: &str = "e30.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9hY2NvdW50X2lkIjoiYWNjdC10ZXN0In19.sig";
+
+    fn login(originator: Option<&str>) -> OpenAICodexOAuth {
+        OpenAICodexOAuth {
+            poster: Arc::new(HttpFormPoster::default()),
+            originator: originator.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn a_codex_credential_is_refused_without_the_hosts_originator() {
+        match login(None).to_auth(TOKEN_WITH_ACCOUNT) {
+            Err(error) => assert_eq!(error.message, NO_CODEX_ORIGINATOR),
+            Ok(_) => panic!("a credential without an originator must be refused"),
+        }
+    }
+
+    #[test]
+    fn a_codex_credential_carries_the_hosts_own_originator() {
+        let auth = match login(Some("coderight")).to_auth(TOKEN_WITH_ACCOUNT) {
+            Ok(auth) => auth,
+            Err(error) => panic!("{error}"),
+        };
+        let headers = auth.headers.expect("headers");
+        assert_eq!(
+            headers.get("originator").map(String::as_str),
+            Some("coderight")
+        );
+        assert_eq!(
+            headers.get("chatgpt-account-id").map(String::as_str),
+            Some("acct-test")
+        );
+    }
+
+    #[test]
+    fn a_blank_originator_is_not_a_name() {
+        let named =
+            OpenAICodexOAuth::new(Arc::new(HttpFormPoster::default())).with_originator("  ");
+        assert_eq!(named.originator, None);
     }
 }
