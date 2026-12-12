@@ -27,9 +27,9 @@ ${GATE_DISPATCH_GUARD_STEP}${CHECK_JOB}${CI_SUPERSEDE_JOB}${CI_QUICK_JOB}  ci:
 ${CI_MATRIX_OS}
         node: ${NODE_MATRIX}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 38
+    timeout-minutes: ${CI_JOB_TIMEOUT_MINUTES}
 ${CI_JOB_CONCURRENCY}    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+${CI_SEED_EXPIRY_STEP}      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.expected_sha }}
           fetch-depth: 0
