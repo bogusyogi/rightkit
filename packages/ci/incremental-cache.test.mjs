@@ -4,7 +4,9 @@
 // wrote. The job restores the newest gate home of its OS, gate commit and toolchain and saves a new one only after a
 // green dispatch of the default branch's own tip that compiled something. ciIncremental adds the stop on a miss (D15).
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -131,6 +133,39 @@ test("the pinned toolchain is installed on every leg the cache key is read on, a
       assert.ok(at < ciJob.indexOf(`      - name: ${name}`), `${mode}: the install comes before "${name}"`);
     }
     assert.equal(condition(install), null, `${mode}: every leg installs the pinned toolchain`);
+  }
+});
+
+test("the toolchain id names a toolchain even when no declared workspace folder exists", { skip: process.platform === "win32" }, () => {
+  // With no `rustCache` the workspaces default to ["engine"]; a checkout without that folder gave the digest of nothing,
+  // a constant that ignored the toolchain (orthic#36, the reviewer's nit in 7639718331).
+  const block = step(renderCi(MODES.plain), "Name the Rust toolchain for the gate home's cache key");
+  const script = block.slice(block.indexOf("        run: |\n") + "        run: |\n".length).split("\n").map((line) => line.replace(/^ {10}/, "")).join("\n");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "rk-ci-toolchain-id-"));
+  try {
+    const bin = path.join(dir, "bin");
+    mkdirSync(bin);
+    // A stand-in rustc that answers with the folder it runs in, as a per-folder rust-toolchain.toml would change it.
+    writeFileSync(path.join(bin, "rustc"), "#!/bin/sh\necho \"rustc ${FAKE_RUSTC:-1.0.0}\"\necho \"dir: $(basename \"$PWD\")\"\n", { mode: 0o755 });
+    const idOf = (cwd, workspaces, version) => {
+      const out = path.join(dir, `out-${Math.random().toString(16).slice(2)}`);
+      const result = spawnSync("bash", ["-c", script], { cwd, encoding: "utf8", env: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, WORKSPACES: workspaces, GITHUB_OUTPUT: out, FAKE_RUSTC: version } });
+      assert.equal(result.status, 0, result.stderr);
+      return /^id=([0-9a-f]{16})$/m.exec(readFileSync(out, "utf8"))[1];
+    };
+    const digest = (text) => createHash("sha256").update(text).digest("hex").slice(0, 16);
+    const empty = path.join(dir, "empty");
+    const repo = path.join(dir, "repo");
+    mkdirSync(empty);
+    mkdirSync(path.join(repo, "engine"), { recursive: true });
+    mkdirSync(path.join(repo, "app"));
+    assert.equal(idOf(empty, "engine", "1.98.0"), digest("rustc 1.98.0\ndir: empty\n"), "no workspace folder: the checkout root's toolchain");
+    assert.notEqual(idOf(empty, "engine", "1.98.0"), idOf(empty, "engine", "1.100.0"), "and the id moves with the toolchain");
+    assert.notEqual(idOf(empty, "engine", "1.98.0"), digest(""), "never the digest of nothing");
+    assert.equal(idOf(repo, "engine", "1.98.0"), digest("rustc 1.98.0\ndir: engine\n"), "one workspace: its own rustc, the bytes the id had before");
+    assert.equal(idOf(repo, "engine app missing", "1.98.0"), digest("rustc 1.98.0\ndir: engine\nrustc 1.98.0\ndir: app\n"), "several: each present folder in order, a missing one skipped");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
