@@ -238,3 +238,63 @@ pub fn upload_diagnostics_archive(
         .map(str::to_owned)
         .ok_or_else(|| "diagnostics endpoint omitted report ID".to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn host_version() -> &'static str {
+        "9.4.1"
+    }
+
+    #[test]
+    fn the_configured_endpoint_and_app_version_reach_every_request() {
+        configure_feedback_endpoint(FeedbackEndpoint {
+            url: "https://feedback.example.invalid/v1",
+            header_prefix: "x-host-",
+        });
+        configure_feedback_app_version(host_version);
+        let payload = feedback_payload("It works", Some("me@example.invalid"), "sub-1");
+        assert_eq!(payload["app_version"], "9.4.1");
+        assert_eq!(payload["install_id"], "sub-1");
+        assert_eq!(payload["message"], "It works");
+        assert_eq!(payload["contact"], "me@example.invalid");
+        assert_eq!(payload["schema_version"], 1);
+        let headers = diagnostics_upload_headers("9.4.1", Some("report-7"), Some("sub-1"));
+        let names: Vec<&str> = headers.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "content-type",
+                "x-host-occurred-at",
+                "x-host-app-version",
+                "x-host-platform",
+                "x-host-install-id",
+                "x-host-feedback-id",
+            ]
+        );
+        assert_eq!(header_name("report-id"), "x-host-report-id");
+    }
+
+    #[test]
+    fn invalid_feedback_is_refused_before_any_request() {
+        assert_eq!(
+            submit_feedback("   ", None, "sub-2"),
+            Err("feedback message is empty".to_string())
+        );
+        let long = "a".repeat(MAX_FEEDBACK_MESSAGE_CHARS + 1);
+        assert_eq!(
+            submit_feedback(&long, None, "sub-2"),
+            Err(format!(
+                "feedback message exceeds {MAX_FEEDBACK_MESSAGE_CHARS} chars"
+            ))
+        );
+        let contact = "c".repeat(MAX_FEEDBACK_CONTACT_CHARS + 1);
+        assert_eq!(
+            submit_feedback("fine", Some(&contact), "sub-2"),
+            Err(format!(
+                "contact exceeds {MAX_FEEDBACK_CONTACT_CHARS} chars"
+            ))
+        );
+    }
+}
