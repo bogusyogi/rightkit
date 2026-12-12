@@ -32,6 +32,12 @@
   - **Not covered yet, and named in the test:** the rust-hybrid `release-candidate` lane (`admission` and `candidate` still have no limit; no measured run of that lane was available to set one from). G16 governs each dispatch of it until then.
   - An app whose job needs longer than its limit is stopped by the limit. That is the intent; the fix is a shorter job, not a higher number.
   - Not verified on a runner: no workflow was dispatched for this change. Tests: new `job-limits.test.mjs` renders every lane of both profiles and a `workflows` block of each kind, and holds that every job has a plain-number limit, that the guard's is 2, that the longest chain is 60 or less, that a `workflows` entry over 60 is refused with G16 named, and that the lane named as not covered is exactly the one that still breaks the rule.
+- **`ciSeed`: one recorded seeding run of the rust-hybrid `ci` job may run longer than 38 minutes (orthic#36 item 142; OWNER-DECISIONS G16).** With plain limits and a gate home saved only by a green run, an app whose cold build passes the limit could never save a home. `ciSeed: { timeoutMinutes, approvedBy, quote, issue, expires }` in `.rightgit.json` records Adrian's approval of one longer run and renders it into the workflow.
+  - The limit becomes an expression that gives `timeoutMinutes` only to a dispatch with `seed_rust_cache`, on its first attempt, of the default branch's own tip; every other run keeps 38. Without the entry the limit is the plain number, as before.
+  - The seeding job's first step stops it before the checkout once today (UTC) is past the rendered `expires` (`RK_SEED_EXPIRED`).
+  - `validateManifest` refuses an entry without "Adrian", a quote, an issue reference, a `timeoutMinutes` above 38 and at most 360, or a real `expires` that is not past and at most 7 days ahead. It takes an optional `{ now }` for tests.
+  - The code cannot check that the words exist. Each app's `ciSeed` commit is proposed on the board and the reviewer checks the quote against its source before it lands; the entry is removed in the first commit after the seeding run succeeds. The README states the route.
+  - Not verified on a runner: no workflow was dispatched, so GitHub's reading of the limit expression is unproven here. (RightKit's own `ci.yml` uses the same form of expression since #2267, and a pull-request run accepted it.) Tests: new `ci-seed.test.mjs`; the stop step is run with a stand-in `date`.
 
 ## Unreleased
 

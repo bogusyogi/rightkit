@@ -74,6 +74,7 @@ const TOP_LEVEL_KEYS = new Set([
   "qaEvidenceRetentionDays",
   "ciAllOs",
   "ciIncremental",
+  "ciSeed",
   "concurrency",
   // Removed (bogusyogi/rightkit#2053). Still listed so validateDevArtifact refuses it with the removal message
   // instead of the generic "unknown top-level field".
@@ -127,7 +128,7 @@ function candidateTargets(candidate) {
  * Validate a parsed manifest object against the right-git manifest contract.
  * Never throws. Returns { valid, errors }.
  */
-export function validateManifest(manifest) {
+export function validateManifest(manifest, { now = new Date() } = {}) {
   const errors = [];
 
   if (manifest === null || typeof manifest !== "object" || Array.isArray(manifest)) {
@@ -242,6 +243,7 @@ export function validateManifest(manifest) {
     }
   }
 
+  validateCiSeed(manifest, errors, now);
   if (manifest.concurrency !== undefined) validateConcurrency(manifest, lanes, errors);
   validateDevArtifact(manifest, errors);
   validateWorkflows(manifest, errors);
@@ -887,6 +889,91 @@ const GATE_HOME_CACHE_PATHS = Object.freeze([
   "            ~/.cargo/git/db/",
 ]);
 const GATE_HOME_CACHE_PIN = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0";
+// The rust-hybrid ci job's limit: 60 less the guard (2), the check job (15) and the prune job (5). job-limits.test.mjs
+// holds the sum.
+export const CI_JOB_LIMIT_MINUTES = 38;
+export const CI_SEED_MAX_DAYS = 7;
+const CI_SEED_KEYS = ["timeoutMinutes", "approvedBy", "quote", "issue", "expires"];
+const CI_SEED_ISSUE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,60}\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}#[1-9][0-9]{0,9}$/;
+const utcDay = (date) => date.toISOString().slice(0, 10);
+
+/**
+ * ciSeed (rust-hybrid ci only; orthic#36 item 142): the recorded approval of ONE seeding run longer than the ci job's
+ * limit. A cold build that passes the limit is stopped and saves nothing, so every later run is cold too; the one way
+ * out is a run with a higher limit, and a run over 60 minutes is Adrian's alone to approve (OWNER-DECISIONS G16). The
+ * entry is that approval written down: who, his words, where they stand, the minutes he approved and the last day.
+ * `approvedBy` is a string anyone can type, so the entry is valid only where his words exist at `issue`; the reviewer
+ * checks the quote against that source before the commit lands. The code holds the rest: the shape, the last day (at
+ * most 7 days ahead, refused once past), and that the raised limit reaches one run only (ciJobTimeoutMinutes).
+ */
+function validateCiSeed(manifest, errors, now) {
+  const seed = manifest.ciSeed;
+  if (seed === undefined) return;
+  const g16 = "a run over 60 minutes needs Adrian's own words (OWNER-DECISIONS G16)";
+  if (seed === null || typeof seed !== "object" || Array.isArray(seed)) {
+    errors.push(`ciSeed must be an object { ${CI_SEED_KEYS.join(", ")} }; ${g16}`);
+    return;
+  }
+  if (manifest.profile !== "rust-hybrid") errors.push("ciSeed is only valid for profile 'rust-hybrid'");
+  for (const key of Object.keys(seed)) if (!CI_SEED_KEYS.includes(key)) errors.push(`ciSeed has an unknown field: ${key}`);
+  if (!Number.isInteger(seed.timeoutMinutes) || seed.timeoutMinutes <= CI_JOB_LIMIT_MINUTES || seed.timeoutMinutes > 360) {
+    errors.push(`ciSeed.timeoutMinutes must be a whole number above ${CI_JOB_LIMIT_MINUTES} (the ci job's own limit) and at most 360: the measured estimate Adrian approved for this one run`);
+  }
+  if (seed.approvedBy !== "Adrian") errors.push(`ciSeed.approvedBy must be "Adrian": ${g16}`);
+  if (typeof seed.quote !== "string" || seed.quote.trim().length < 2 || seed.quote.length > 500 || /[\r\n]/.test(seed.quote)) {
+    errors.push(`ciSeed.quote must be Adrian's own words approving this run, on one line (at most 500 characters): ${g16}`);
+  }
+  if (typeof seed.issue !== "string" || !CI_SEED_ISSUE_RE.test(seed.issue)) {
+    errors.push("ciSeed.issue must name where Adrian's words stand, as <owner>/<repository>#<number>; the reviewer checks the quote there before the entry lands");
+  }
+  const day = typeof seed.expires === "string" && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(seed.expires) ? new Date(`${seed.expires}T00:00:00Z`) : null;
+  if (!day || Number.isNaN(day.getTime()) || utcDay(day) !== seed.expires) {
+    errors.push("ciSeed.expires must be a real date, YYYY-MM-DD (UTC): the last day the seeding run may start");
+    return;
+  }
+  const today = utcDay(now);
+  const last = utcDay(new Date(Date.parse(`${today}T00:00:00Z`) + CI_SEED_MAX_DAYS * 86400000));
+  if (seed.expires < today) errors.push(`ciSeed expired on ${seed.expires} (today is ${today}, UTC): remove the entry; a new seeding run needs Adrian's own words again (OWNER-DECISIONS G16)`);
+  else if (seed.expires > last) errors.push(`ciSeed.expires ${seed.expires} is more than ${CI_SEED_MAX_DAYS} days ahead (today is ${today}, UTC; the last day allowed is ${last}): an approval covers one run soon, not a standing higher limit (OWNER-DECISIONS G16)`);
+}
+
+const CI_SEED_INPUT = "github.event_name == 'workflow_dispatch' && inputs.seed_rust_cache";
+/**
+ * The ci job's `timeout-minutes`. Without ciSeed it is the plain limit. With it, the approved minutes reach exactly one
+ * run: a dispatch with seed_rust_cache, on its first attempt (a re-run reuses the inputs, and would be a second run over
+ * 60), of the default branch's own tip (the only run that saves the home, GATE_HOME_SAVES). Every other run keeps 38.
+ */
+function ciJobTimeoutMinutes(manifest) {
+  if (!manifest.ciSeed) return String(CI_JOB_LIMIT_MINUTES);
+  return `\${{ (${CI_SEED_INPUT} && github.run_attempt == 1 && ${GATE_HOME_SAVES}) && ${manifest.ciSeed.timeoutMinutes} || ${CI_JOB_LIMIT_MINUTES} }}`;
+}
+/**
+ * ciSeed: the first step of the ci job. The manifest check refuses an entry past its last day, but only when someone
+ * runs sync or drift; the rendered limit would stay live in the workflow. So the seeding run itself stops, before the
+ * checkout and long before a compile, once today (UTC) is past the rendered day. "" without ciSeed; ends with a newline.
+ */
+function ciSeedExpiryStep(manifest) {
+  if (!manifest.ciSeed) return "";
+  return [
+    "      - name: Stop a seeding run after the approval's last day (G16)",
+    `        if: \${{ ${CI_SEED_INPUT} }}`,
+    "        shell: bash",
+    "        env:",
+    `          EXPIRES: "${manifest.ciSeed.expires}"`,
+    "          ATTEMPT: \${{ github.run_attempt }}",
+    `          TIP: \${{ ${GATE_HOME_SAVES} }}`,
+    `          MINUTES: "${manifest.ciSeed.timeoutMinutes}"`,
+    "        run: |",
+    "          set -euo pipefail",
+    "          today=\"$(date -u +%F)\"",
+    "          if [[ \"$today\" > \"$EXPIRES\" ]]; then",
+    "            echo \"::error::RK_SEED_EXPIRED (G16): the seeding approval in .rightgit.json (ciSeed) ended on $EXPIRES and today is $today (UTC). Nothing was compiled. Remove the entry; a new seeding run needs Adrian's own words.\"",
+    "            exit 1",
+    "          fi",
+    `          if [ "$ATTEMPT" = "1" ] && [ "$TIP" = "true" ]; then echo "Seeding run: this job's limit is $MINUTES minutes, once (ciSeed, last day $EXPIRES)."; else echo "::warning::RK_SEED_NOT_RAISED: the approval covers the first attempt of one dispatch of the default branch's own tip. This is attempt $ATTEMPT (tip: $TIP), so the limit stays ${CI_JOB_LIMIT_MINUTES} minutes."; fi`,
+    "",
+  ].join("\n");
+}
 // Only a dispatch on the default branch ref that builds that ref's own tip saves (a gate dispatch of an older commit would
 // otherwise leave the newest entry behind the tip); a seeding dispatch on any other ref builds cold and saves nothing.
 const GATE_HOME_SAVES = "github.ref_name == github.event.repository.default_branch && inputs.expected_sha == github.sha";
@@ -1903,10 +1990,12 @@ export function gateDispatchTrigger(manifest, lane) {
       "        default: \"\"",
     );
   }
-  if (lane === "ci" && manifest.profile === "rust-hybrid" && manifest.ciIncremental === true) {
+  if (lane === "ci" && manifest.profile === "rust-hybrid" && (manifest.ciIncremental === true || manifest.ciSeed)) {
     lines.push(
       "      seed_rust_cache:",
-      "        description: \"Owner-approved seeding only (D15): build cold on this ref when no Rust build cache exists; only the default branch saves it\"",
+      manifest.ciIncremental === true
+        ? "        description: \"Owner-approved seeding only (D15): build cold on this ref when no Rust build cache exists; only the default branch saves it\""
+        : "        description: \"Owner-approved seeding only (G16, ciSeed): the one run of the default branch's tip that gets the approved limit and saves the gate's home\"",
       "        type: boolean",
       "        default: false",
     );
@@ -2199,6 +2288,8 @@ export function buildRenderContext(manifest, repoPath, lane = "ci") {
     ...gateShardContext(manifest, pm),
     RUST_CACHE_KEY: cacheKeyLine ? `${cacheKeyLine}\n` : "",
     CI_GATE_HOME_RESTORE: ciGateHomeRestore(manifest, artifactPrefix, rustWorkspaces),
+    CI_JOB_TIMEOUT_MINUTES: ciJobTimeoutMinutes(manifest),
+    CI_SEED_EXPIRY_STEP: ciSeedExpiryStep(manifest),
     CI_GATE_HOME_SAVE: ciGateHomeSave(artifactPrefix),
     CI_GATE_HOME_PRUNE_JOB: ciGateHomePruneJob(artifactPrefix),
     GATE_HOME_RESTORE_ONLY: gateHomeRestoreOnly(artifactPrefix),
