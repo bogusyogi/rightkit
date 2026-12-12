@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkApproval, checkHold, checkLocalClassA, checkMain, checkGateRun } from "./merge-batch.mjs";
+import { checkApproval, checkHold, checkLocalClassA, checkMain, checkMainGateRun, selectMainGateRun } from "./merge-batch.mjs";
 
 const HEAD = "c312fe437b6857450b04f2eee3c3e1a5ea196098";
 const MAIN = "9977f1cc8a83e2d048fae69f7f979ae72f4344ee";
@@ -65,32 +65,40 @@ test("(e) a qualifying or publishing run in progress refuses", () => {
   assert.equal(checkMain([ci(), { id: 22, name: "publish", event: "workflow_dispatch", head_branch: "main", status: "completed", conclusion: "success", path: ".github/workflows/publish.yml" }], MAIN).id, 10);
 });
 
-const gateRun = (over) => ({ id: 30, event: "workflow_dispatch", head_sha: HEAD, head_branch: "rk/change", status: "completed", conclusion: "success", path: ".github/workflows/ci.yml", ...over });
+const gateRun = (over) => ({ id: 30, event: "workflow_dispatch", head_sha: MAIN, head_branch: "main", status: "completed", conclusion: "success", created_at: "2026-12-10T13:50:00Z", path: ".github/workflows/ci.yml", ...over });
 const jobs = [{ name: "hygiene", conclusion: "success" }, { name: "windows ${{ matrix.id }}", conclusion: "success" }, { name: "mark-green-macos", conclusion: "skipped" }];
 const TOOLS = ["2026-12-10T13:37:51Z cargo-deny 0.20.2", "2026-12-10T13:37:52Z cargo-audit-audit 0.22.2", "2026-12-10T13:37:52Z   ACTIONLINT_VERSION: 1.7.12", "2026-12-10T13:37:52Z /home/runner/work/_temp/actionlint.tar.gz: OK", "2026-12-10T13:37:52Z version: 0.11.0"];
 const PASS = [...TOOLS, "2026-12-10T13:54:54Z rightkit-gate: --to check: pass (RustRight gate, check)"].join("\n");
-const ctx = { head: HEAD, mainSha: MAIN };
-const input = (over = {}) => ({ run: gateRun(), jobs, hygieneLog: PASS, containsMain: true, ...over });
+const ctx = { newMain: MAIN };
+const input = (over = {}) => ({ run: gateRun(), jobs, hygieneLog: PASS, ...over });
 
-test("(d) the gate-dispatched run must be on the head, green, on a head holding main's tip, with no failed job and the gate's pass", () => {
-  const ok = checkGateRun(input(), ctx);
+test("after the merge: the gate-dispatched ci run on main's new tip must be green with no failed job and the gate's pass; no run on the pull-request head is asked for", () => {
+  const ok = checkMainGateRun(input(), ctx);
   assert.equal(ok.run.id, 30);
   assert.equal(ok.quotes.length, 6);
-  refused(() => checkGateRun(input({ hygieneLog: PASS.replace("cargo-deny 0.20.2", "cargo-deny 0.19.0") }), ctx), "d");
-  refused(() => checkGateRun(input({ run: undefined }), ctx), "d");
-  refused(() => checkGateRun(input({ run: gateRun({ conclusion: "failure" }) }), ctx), "d");
-  refused(() => checkGateRun(input({ run: gateRun({ status: "in_progress", conclusion: null }) }), ctx), "d");
-  refused(() => checkGateRun(input({ containsMain: false }), ctx), "d");
-  refused(() => checkGateRun(input({ containsMain: undefined }), ctx), "d");
-  refused(() => checkGateRun(input({ jobs: [...jobs, { name: "windows shard-1", conclusion: "failure" }] }), ctx), "d");
-  refused(() => checkGateRun(input({ hygieneLog: "rightkit-gate: --to check: the code failed: actionlint" }), ctx), "d");
+  refused(() => checkMainGateRun(input({ hygieneLog: PASS.replace("cargo-deny 0.20.2", "cargo-deny 0.19.0") }), ctx), "after");
+  refused(() => checkMainGateRun(input({ run: undefined }), ctx), "after");
+  refused(() => checkMainGateRun(input({ run: gateRun({ conclusion: "failure" }) }), ctx), "after");
+  refused(() => checkMainGateRun(input({ run: gateRun({ status: "in_progress", conclusion: null }) }), ctx), "after");
+  refused(() => checkMainGateRun(input({ jobs: [...jobs, { name: "windows shard-1", conclusion: "failure" }] }), ctx), "after");
+  refused(() => checkMainGateRun(input({ hygieneLog: "rightkit-gate: --to check: the code failed: actionlint" }), ctx), "after");
 });
 
-test("(d) a pull_request-event run is not accepted, nor is a dispatch run for a different head", () => {
-  refused(() => checkGateRun(input({ run: gateRun({ event: "pull_request", pull_requests: [{ base: { sha: MAIN } }] }) }), ctx), "d");
-  refused(() => checkGateRun(input({ run: gateRun({ event: "push", head_branch: "main" }) }), ctx), "d");
-  refused(() => checkGateRun(input({ run: gateRun({ head_sha: MAIN }) }), ctx), "d");
-  refused(() => checkGateRun(input({ run: gateRun({ head_sha: undefined }) }), ctx), "d");
+test("after the merge: a push run never qualifies, nor does a dispatch run on another commit", () => {
+  refused(() => checkMainGateRun(input({ run: gateRun({ event: "push" }) }), ctx), "after");
+  refused(() => checkMainGateRun(input({ run: gateRun({ event: "pull_request" }) }), ctx), "after");
+  refused(() => checkMainGateRun(input({ run: gateRun({ head_sha: HEAD }) }), ctx), "after");
+  refused(() => checkMainGateRun(input({ run: gateRun({ head_sha: undefined }) }), ctx), "after");
+});
+
+test("after the merge: selecting the run reads only ci.yml runs on the new tip; a push-only tip refuses, a dispatch is accepted, none yet is null", () => {
+  const push = ci({ head_sha: MAIN });
+  assert.equal(selectMainGateRun([push, gateRun()], MAIN).id, 30);
+  assert.equal(selectMainGateRun([gateRun({ id: 31, created_at: "2026-12-10T14:00:00Z" }), gateRun()], MAIN).id, 31);
+  assert.equal(selectMainGateRun([gateRun({ head_sha: HEAD })], MAIN), null);
+  assert.equal(selectMainGateRun([], MAIN), null);
+  refused(() => selectMainGateRun([push], MAIN), "after");
+  refused(() => selectMainGateRun([push, ci({ id: 12, event: "pull_request" })], MAIN), "after");
 });
 
 const post = (id, at, body) => ({ id, created_at: at, body });

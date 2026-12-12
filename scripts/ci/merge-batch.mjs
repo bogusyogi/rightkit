@@ -13,22 +13,23 @@
 //       fail, each with its environment reason in its own log; any other failure, or one of the five failing on a
 //       finding, refuses. An environment failure is never counted as a pass: (d) must show those scans passing.
 //   (c) main's latest `ci` push run is completed and green, and no `ci` run is in progress on main.
-//   (d) the head's gate-dispatched ci run is green and its hygiene log shows the gate's Class A passing over the whole
-//       step list (so the scans the container cannot run ran there and passed on that tree). A pull request starts no
-//       CI (G17, GC-T25), so the qualifying run is the `workflow_dispatch` run of ci.yml whose head_sha is the head
-//       (ci.yml refuses a dispatch whose expected_sha is not the commit it runs on, and a gate start refuses one whose
-//       checkout tree is not expected_tree, so a green run on the head is a run on the head's own tree). A
-//       pull_request-event run is never accepted. The dispatch records no base, so freshness is read from git: the head
-//       must contain main's present tip (git merge-base --is-ancestor), which makes the tested tree main's tip plus the
-//       change. No job of the run may have failed; a compiling job that ran is shown by the run's own conclusion.
+//   (d) the head is current: it contains main's present tip (git merge-base --is-ancestor), so the merged tree is main's
+//       tip plus the change. No CI run on the head is asked for: a pull request starts no CI (G17, GC-T25) and the gate
+//       dispatches ci.yml with --ref main (gate.json ci.ref), whose guard refuses unless expected_sha is the commit it
+//       runs on, so a gate-started CI run can only prove main's tip and none can exist on a pull-request head before the
+//       merge. The head's evidence before the merge is the reviewer's approval (a) and its Class A (b).
 //   (e) no qualifying or publishing run is in progress on main (a merge must not move main under a publish), and no
 //       lane holds main: B07 part 3, case 1 (orthic#36 7589819526). A lane posts a line "Hold: start rightkit <why>"
 //       before it dispatches and "Hold: end rightkit" when its chain is done. The latest start without a later end
 //       holds main for 60 minutes from that start; a chain that runs longer posts a new start. A hold naming another
 //       repository does not hold RightKit. Publishing is never refused by a hold.
-// After the merge (part 2): main's new tree must equal the head's tree, both tree ids are printed for the board, and
-// the same local Class A runs on main's new tip; with --wait-main the script then waits for main's own `ci` push run on
-// the new tip and refuses unless it is green (without it, that run is read by hand before anything else merges).
+// After the merge (part 2): main's new tree must equal the head's tree and both tree ids are printed for the board, and
+// the same local Class A runs on main's new tip. The qualifying run is then the gate-dispatched `ci.yml` run
+// (workflow_dispatch, --ref main) whose head_sha is main's new tip: its jobs must all have succeeded and its hygiene log
+// must show the gate's Class A passing with the four tools at CI's pins (checkMainGateRun). A push run on that tip only
+// runs the cheap rows and compiles nothing, so it never qualifies. With --wait-main the script waits for that run and
+// refuses unless it is green; without it, that run is read by hand before anything else merges. Nothing publishes
+// until that run is green (exact-commit admission).
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
@@ -104,7 +105,7 @@ export function checkLocalClassA({ status, output }, readLog) {
 }
 
 export const HOLD_MINUTES = 60;
-export const WAIT_APPEAR_MINUTES = 5;
+export const WAIT_APPEAR_MINUTES = 30;
 export const WAIT_MAIN_MINUTES = 60;
 const HOLD_LINE = /^Hold:\s+(start|end)\s+(?:bogusyogi\/)?([\w.-]+)\b/i;
 
@@ -145,24 +146,32 @@ export function checkMain(runs, mainSha) {
   return latest;
 }
 
-// (d) The gate-dispatched ci run on the head. `containsMain` is git's answer that main's tip is an ancestor of the head
-// (the dispatch records no base, so this is the freshness check).
-export function checkGateRun({ run, jobs, hygieneLog, containsMain }, { head, mainSha }) {
-  if (!run) refuse("d", `no gate-dispatched ci run on head ${short(head)}`);
-  if (run.event !== "workflow_dispatch") refuse("d", `ci run ${run.id} is a ${run.event} run, not the gate's dispatch (a pull request starts no CI, G17)`);
-  if (run.head_sha !== head) refuse("d", `ci run ${run.id} is on ${short(run.head_sha ?? "unknown")}, not the head ${short(head)}`);
-  if (run.status !== "completed" || run.conclusion !== "success") refuse("d", `the gate-dispatched ci run ${run.id} is ${run.status} ${run.conclusion ?? ""}`.trim());
-  if (containsMain !== true) refuse("d", `head ${short(head)} does not contain main's tip ${short(mainSha)}, so run ${run.id} did not test the change on it: rebase and dispatch again`);
+// After the merge: the qualifying run on main's new tip. A push run is never it (the cheap rows compile nothing); only a
+// gate-dispatched ci.yml run whose head_sha is the new tip counts. Returns the newest such run, or refuses.
+export function selectMainGateRun(runs, newMain) {
+  const onTip = runs.filter((r) => isCi(r) && r.head_sha === newMain);
+  const dispatch = onTip.filter((r) => r.event === "workflow_dispatch")
+    .sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))[0];
+  if (dispatch) return dispatch;
+  if (onTip.length) refuse("after", `main ${short(newMain)} has only a ${onTip.map((r) => r.event).join(", ")} ci run: a push run compiles nothing and does not qualify; the gate's dispatch (--to ci on main's tip) is the qualifying run`);
+  return null;
+}
+
+export function checkMainGateRun({ run, jobs, hygieneLog }, { newMain }) {
+  if (!run) refuse("after", `no gate-dispatched ci run on main's tip ${short(newMain)}`);
+  if (run.event !== "workflow_dispatch") refuse("after", `ci run ${run.id} is a ${run.event} run, not the gate's dispatch (a push run compiles nothing)`);
+  if (run.head_sha !== newMain) refuse("after", `ci run ${run.id} is on ${short(run.head_sha ?? "unknown")}, not main's tip ${short(newMain)}`);
+  if (run.status !== "completed" || run.conclusion !== "success") refuse("after", `the gate-dispatched ci run ${run.id} is ${run.status} ${run.conclusion ?? ""}`.trim());
   const bad = jobs.filter((j) => j.conclusion !== "success" && j.conclusion !== "skipped");
-  if (bad.length) refuse("d", `ci run ${run.id} has jobs that did not succeed (${bad.map((j) => `${j.name}: ${j.conclusion}`).join(", ")})`);
+  if (bad.length) refuse("after", `ci run ${run.id} has jobs that did not succeed (${bad.map((j) => `${j.name}: ${j.conclusion}`).join(", ")})`);
   const text = String(hygieneLog);
   const pass = text.split("\n").find((l) => GATE_PASS.test(l));
-  if (!pass) refuse("d", "the hygiene log does not show the gate's Class A passing, so the exempt scans are not shown passing on this tree");
+  if (!pass) refuse("after", "the hygiene log does not show the gate's Class A passing, so the exempt scans are not shown passing on this tree");
   const quotes = [pass.trim()];
   for (const [tool, patterns] of Object.entries(TOOL_EVIDENCE)) {
     for (const p of patterns) {
       const line = text.split("\n").find((l) => p.test(l));
-      if (!line) refuse("d", `the hygiene log does not show ${tool} installed at CI's pin (45a, condition 5)`);
+      if (!line) refuse("after", `the hygiene log does not show ${tool} installed at CI's pin (45a, condition 5)`);
       quotes.push(line.trim());
     }
   }
@@ -197,7 +206,7 @@ function localClassA(sha) {
   return sh(process.execPath, ["packages/release/bin/rightkit-gate.mjs", "--to", "check", "--commit", sha], { env });
 }
 
-export async function mergeBatch({ pr, method = "merge", apply = false, waitMain = false, log = console.log }) {
+export async function mergeBatch({ pr, method = "squash", apply = false, waitMain = false, log = console.log }) {
   const prInfo = api(`repos/${REPO}/pulls/${pr}`);
   if (prInfo.state !== "open") refuse("d", `#${pr} is ${prInfo.state}`);
   const head = prInfo.head.sha;
@@ -220,36 +229,33 @@ export async function mergeBatch({ pr, method = "merge", apply = false, waitMain
   const mainRun = checkMain([...runs, ...active.filter((r) => !runs.some((x) => x.id === r.id))], mainSha);
   const hold = checkHold(board, Date.now());
   log(`(c) main ${short(mainSha)} green in ci run ${mainRun.id}; (e) no qualifying or publishing run in progress, no open hold${hold ? ` (the hold in ${hold.expired} expired after ${HOLD_MINUTES} minutes with no end)` : ""}`);
-  // The newest ci.yml dispatch run on the head decides; a pull_request-event run is never asked for.
-  const gateRun = api(`repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${head}&event=workflow_dispatch&per_page=20`).workflow_runs
-    .filter(isCi).sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))[0];
-  const jobs = gateRun ? api(`repos/${REPO}/actions/runs/${gateRun.id}/jobs?per_page=100`).jobs : [];
-  const hygiene = jobs.find((j) => j.name === "hygiene");
-  const hygieneLog = hygiene ? sh("gh", ["api", `repos/${REPO}/actions/jobs/${hygiene.id}/logs`]).stdout : "";
-  const { quotes } = checkGateRun({ run: gateRun, jobs, hygieneLog, containsMain }, { head, mainSha });
-  log(`(d) gate-dispatched ci run ${gateRun.id} green on head ${short(head)}, which contains main's tip; hygiene log:\n    ${quotes.join("\n    ")}`);
+  log(`(d) head ${short(head)} contains main's tip ${short(mainSha)}; no CI run on the head is asked for (a gate-started CI run can only prove main's tip, so the qualifying run is read after the merge)`);
   if (!apply) { log(`dry run: every check holds; --apply merges #${pr} at ${short(head)}`); return { head, mainSha }; }
   api(`repos/${REPO}/pulls/${pr}/merge`, { method: "PUT", fields: [["merge_method", method], ["sha", head]] });
   git("fetch", "-q", "origin", "main");
   const newMain = git("rev-parse", "origin/main");
   const [mainTree, headTree] = [git("rev-parse", `${newMain}^{tree}`), git("rev-parse", `${head}^{tree}`)];
   if (mainTree !== headTree) refuse("after", `main ${short(newMain)} tree ${mainTree} differs from the tested tree ${headTree}: merge nothing more and post it`);
-  log(`merged: main ${short(newMain)} tree ${mainTree} equals the tree run ${gateRun.id} checked (head ${short(head)}, tree ${headTree})`);
+  log(`merged: main ${short(newMain)} tree ${mainTree} equals the head's tree (head ${short(head)}, tree ${headTree})`);
   const after = checkLocalClassA(localClassA(newMain), (p) => fs.readFileSync(p, "utf8"));
-  log(`after: local Class A on main ${short(newMain)}: pass${after.failed.length ? ` except the environment checks ${after.failed.join(", ")}` : ""}; read main's ci run before anything else merges`);
+  log(`after: local Class A on main ${short(newMain)}: pass${after.failed.length ? ` except the environment checks ${after.failed.join(", ")}` : ""}; the qualifying run is the gate-dispatched ci run on ${short(newMain)} (gate --to ci); nothing publishes and nothing else merges until it is green`);
   if (!waitMain) return { head, mainSha, newMain, mainTree };
-  // Bounded: a run must appear within 5 minutes of the merge and complete within 60, or the script refuses.
+  // Bounded: the gate's dispatch must appear within WAIT_APPEAR_MINUTES of the merge and complete within 60, or the script refuses.
   const started = Date.now();
   for (;;) {
-    const run = api(`repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=${newMain}&per_page=5`).workflow_runs[0];
+    const runs = api(`repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&head_sha=${newMain}&per_page=20`).workflow_runs;
+    const run = selectMainGateRun(runs, newMain);
     if (run?.status === "completed") {
-      if (run.conclusion !== "success") refuse("after", `main's ci run ${run.id} on ${short(newMain)} is ${run.conclusion}: nothing else merges and nothing publishes`);
-      log(`after: main's ci run ${run.id} on ${short(newMain)} is green`);
+      const jobs = api(`repos/${REPO}/actions/runs/${run.id}/jobs?per_page=100`).jobs;
+      const hygiene = jobs.find((j) => j.name === "hygiene");
+      const hygieneLog = hygiene ? sh("gh", ["api", `repos/${REPO}/actions/jobs/${hygiene.id}/logs`]).stdout : "";
+      const { quotes } = checkMainGateRun({ run, jobs, hygieneLog }, { newMain });
+      log(`after: gate-dispatched ci run ${run.id} on main's tip ${short(newMain)} is green; hygiene log:\n    ${quotes.join("\n    ")}`);
       return { head, mainSha, newMain, mainTree, mainRun: run.id };
     }
     const waited = (Date.now() - started) / 60_000;
-    if (!run && waited > WAIT_APPEAR_MINUTES) refuse("after", `no ci push run appeared on main ${short(newMain)} within ${WAIT_APPEAR_MINUTES} minutes; read it by hand`);
-    if (waited > WAIT_MAIN_MINUTES) refuse("after", `main's ci run ${run.id} on ${short(newMain)} did not finish within ${WAIT_MAIN_MINUTES} minutes; read it by hand`);
+    if (!run && waited > WAIT_APPEAR_MINUTES) refuse("after", `no gate-dispatched ci run appeared on main ${short(newMain)} within ${WAIT_APPEAR_MINUTES} minutes; start the gate's --to ci on main's tip, or read it by hand`);
+    if (waited > WAIT_MAIN_MINUTES) refuse("after", `the gate-dispatched ci run ${run.id} on ${short(newMain)} did not finish within ${WAIT_MAIN_MINUTES} minutes; read it by hand`);
     await new Promise((r) => setTimeout(r, 30_000));
   }
 }
@@ -259,7 +265,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const value = (f) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : undefined; };
   const pr = Number(value("--pr"));
   if (!pr) { console.error("usage: merge-batch.mjs --pr N [--method merge|rebase|squash] [--apply [--wait-main]]"); process.exit(2); }
-  mergeBatch({ pr, method: value("--method") ?? "merge", apply: argv.includes("--apply"), waitMain: argv.includes("--wait-main") })
+  mergeBatch({ pr, method: value("--method") ?? "squash", apply: argv.includes("--apply"), waitMain: argv.includes("--wait-main") })
     .then(() => process.exit(0))
     .catch((e) => { console.error(`merge-batch: refused ${e instanceof Refusal ? e.message : `(error) ${e.message}`}`); process.exit(1); });
 }
