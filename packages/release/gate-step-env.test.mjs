@@ -13,8 +13,10 @@ import { brokerManagedHost } from "./cargo-contract.mjs";
 import { cargoCacheEnvironment, runCargoGuard } from "./cargo-guard.mjs";
 import { resolveCommand } from "./command-resolve.mjs";
 import { GATE_STEP_KEPT_NAMES, GATE_STEP_NAMES, gateStepEnvironment, sccacheRequired, settleBuildEnvironment, underGateStep } from "./gate-step-env.mjs";
+import { resolveSharedCacheRoot } from "./cache-policy.mjs";
 import { planIosNativeBuild } from "./ios-build-context.mjs";
 import { directHost, gateNoBroker, runCargoSync } from "./managed-cargo.mjs";
+import { ensureLegacyTargetLink, resolveReleaseCacheMode } from "./release-cache-mode.mjs";
 import { releaseEnvironment } from "./release-state.mjs";
 import { planSwiftBuild } from "./swift-build-context.mjs";
 
@@ -330,10 +332,12 @@ test("the admission row for the cache mode asks a gate step for no sccache, and 
     assert.match(cacheRow.run(rowContext(outside(), where))[0], /shared cache mode requires sccache >= 0\.15\.0/, platform);
     assert.match(cacheRow.run(rowContext(outside(), { ...where, sccache: "sccache 0.14.0" }))[0], /requires sccache >= 0\.15\.0 \(found 0\.14\.0\)/, platform);
     assert.equal(cacheRow.run(rowContext(outside(), { ...where, sccache: "sccache 0.15.1" })), undefined, platform);
-    // Under a gate step the same host, with no sccache at all, is not refused, and the row says why.
-    const step = cacheRow.run(rowContext(gateGiven(), where));
-    assert.deepEqual(Object.keys(step), ["na"], platform);
-    assert.match(step.na, /RustRight gate.*needs no sccache/, platform);
+    // Under a gate step the same host, with no sccache at all, is not refused: its cache mode is legacy.
+    for (const env of [gateGiven(), gateGiven({ RIGHT_RELEASE_CACHE_MODE: "shared" })]) {
+      const step = cacheRow.run(rowContext(env, where));
+      assert.deepEqual(Object.keys(step), ["na"], platform);
+      assert.match(step.na, /cache mode legacy needs no sccache/, platform);
+    }
     assert.match(cacheRow.run(rowContext({ ...outside(), GATE_COMMIT: "a".repeat(40) }, where))[0], /requires sccache/, platform + ": one name is not a gate step");
   }
   // A mode that is not a mode is still refused under a gate step.
@@ -348,8 +352,10 @@ test("every place that refuses a build for want of sccache asks the one question
   const text = Object.fromEntries(sources);
   assert.match(text["release.mjs"], /function assertSharedSccachePrerequisite\(\) \{\n  if \(!sccacheRequired\(process\.env\.RIGHT_RELEASE_CACHE_MODE, process\.env\)\) return null;/);
   assert.match(text["build-release.mjs"], /if \(sccacheRequired\(cacheMode, process\.env\)\) assertSccacheVersion\(toolVersions\.sccache\);/);
-  assert.match(text["admission-host.mjs"], /if \(!sccacheRequired\(mode, ctx\.env\)\) return \{ na: /);
-  for (const name of callers) assert.match(text[name], /import \{[^}]*\bsccacheRequired\b[^}]*\} from "\.\/gate-step-env\.mjs";/, name);
+  // The admission row reads its mode from resolveReleaseCacheMode with the row's own environment, and that is never
+  // shared under a gate step.
+  assert.match(text["admission-host.mjs"], /try \{ mode = resolveReleaseCacheMode\(\{ requested: ctx\.env\.RIGHT_RELEASE_CACHE_MODE, platform: ctx\.platform, env: ctx\.env \}\); \} catch \(error\) \{ return \[error\.message\]; \}\n[^\n]*\n      if \(mode !== "shared"\) return \{ na: /);
+  for (const name of ["build-release.mjs", "release.mjs"]) assert.match(text[name], /import \{[^}]*\bsccacheRequired\b[^}]*\} from "\.\/gate-step-env\.mjs";/, name);
 });
 
 // A gate step takes no part in the machine's old broker, at every place that routes a command.
@@ -422,4 +428,86 @@ test("runCargoSync and `rustright` as a command: direct under a gate step, the c
     assert.deepEqual([resolved.command, ...resolved.args], ["cargo", "build"], platform);
     assert.throws(() => resolveCommand("rustright", ["status"], { env: gateGiven(brokerSocket), platform }), /has no direct form/, platform);
   }
+});
+
+// The reviewer's condition on the routes change (orthic#36, 7640979510): with a gate step no longer broker-managed, a Mac
+// or Windows host would build in shared mode. What shared mode requires and does, item by item, under a gate step.
+test("a gate step never builds in shared mode: the machine's default and the caller's request both give legacy", () => {
+  for (const platform of ["mac", "win", "linux"]) {
+    for (const requested of [undefined, "shared", "legacy"]) {
+      assert.equal(resolveReleaseCacheMode({ requested, platform, env: gateGiven() }), "legacy", platform + " " + requested);
+      assert.equal(resolveReleaseCacheMode({ requested, platform, env: gateGiven({ GITHUB_ACTIONS: "true" }) }), "legacy", platform + " " + requested + " on a runner");
+    }
+    // A mode that is not a mode is refused under a gate step as it is outside one.
+    assert.throws(() => resolveReleaseCacheMode({ requested: "fast", platform, env: gateGiven() }), /RIGHT_RELEASE_CACHE_MODE must be legacy or shared/, platform);
+  }
+  // Outside a gate step every answer is the one it was. One of the two names is not a gate step.
+  for (const env of [outside(), { ...outside(), GATE_COMMIT: "a".repeat(40) }, { ...outside(), GATE_WORKSPACE: "engine" }]) {
+    assert.equal(resolveReleaseCacheMode({ platform: "mac", env }), "shared");
+    assert.equal(resolveReleaseCacheMode({ platform: "win", env }), "shared");
+    assert.equal(resolveReleaseCacheMode({ platform: "linux", env }), "legacy");
+    assert.equal(resolveReleaseCacheMode({ platform: "mac", env: { ...env, GITHUB_ACTIONS: "true" } }), "legacy");
+    assert.equal(resolveReleaseCacheMode({ requested: "shared", platform: "linux", env }), "shared");
+    assert.equal(resolveReleaseCacheMode({ requested: "legacy", platform: "mac", env }), "legacy");
+  }
+});
+
+test("why: the gate gives a step no shared-cache root on a Mac, and what a gate step builds never enters a shared-cache entry", () => {
+  // Item 1 of the condition. The gate passes a step the machine's own names and those gate.json declares (run.go);
+  // RIGHT_RELEASE_CACHE_ROOT is neither, so shared mode on a Mac would throw before the build starts.
+  assert.throws(() => resolveSharedCacheRoot({ platform: "mac", env: gateGiven() }), /RIGHT_RELEASE_CACHE_ROOT is required on macOS/);
+  // Item 2. Windows would find a root (LOCALAPPDATA is one of the machine's names), and then lease, prune and floor a
+  // cache entry the build never writes: its target, wrapper and Cargo home are the gate's in every mode.
+  assert.ok(resolveSharedCacheRoot({ platform: "win", env: gateGiven({ LOCALAPPDATA: "C:\\Users\\dev\\AppData\\Local" }), home: "C:\\Users\\dev" }).includes("RightSuite"));
+  const host = gateGiven({ CARGO_HOME: "/Users/dev/.cargo" });
+  for (const mode of ["shared", "legacy"]) {
+    const env = childEnvironment(mode, host);
+    assert.equal(env.CARGO_TARGET_DIR, host.CARGO_TARGET_DIR, mode);
+    assert.ok(!env.CARGO_TARGET_DIR.startsWith(path.join(tmp, "shared")), mode + ": not inside the shared cache");
+  }
+});
+
+test("switched off under a gate step: build-release reaches the shared cache only in shared mode (root, slot, lease, prune, volume floors, success mark)", () => {
+  const source = readFileSync(path.join(here, "build-release.mjs"), "utf8");
+  // The mode build-release acts on is the resolved one, and the resolver is given the build's own environment.
+  assert.match(source, /const cacheModeRequested = swiftPlan \? swiftPlan\.cacheMode : resolveReleaseCacheMode\(\{ requested: process\.env\.RIGHT_RELEASE_CACHE_MODE, platform, env: process\.env \}\);\n  const cacheMode = brokerTarget \? "broker" : cacheModeRequested;/);
+  const calls = (name) => source.split(name + "(").length - 1;
+  // Every call of a shared-cache function, and the guard it stands behind. A new call must be added here with its guard.
+  assert.deepEqual(
+    Object.fromEntries(["resolveSharedCacheRoot", "resolveCacheLayout", "acquireSuiteBuildSlot", "acquireCacheLease", "planCachePrune", "applyCachePrune", "inspectWriteVolumes", "assertWriteVolumeFloors", "markCacheEntrySuccessful"].map((name) => [name, calls(name)])),
+    { resolveSharedCacheRoot: 1, resolveCacheLayout: 1, acquireSuiteBuildSlot: 1, acquireCacheLease: 1, planCachePrune: 2, applyCachePrune: 2, inspectWriteVolumes: 1, assertWriteVolumeFloors: 1, markCacheEntrySuccessful: 1 },
+  );
+  assert.match(source, /const sharedCacheRoot = cacheMode === "shared" \? resolveSharedCacheRoot\(\{ platform, env: process\.env \}\) : undefined;/, "items 1 and 2: the root");
+  assert.match(source, /const sharedLayout = cacheMode === "shared"\n    \? resolveCacheLayout\(/);
+  assert.match(source, /if \(cacheMode === "shared"\) \{\n    suiteSlot = acquireSuiteBuildSlot\([^\n]*\n    cacheLease = acquireCacheLease\([^\n]*\n  \}/, "items 3 and 4: the suite build slot and the lease");
+  assert.match(source, /if \(cacheMode === "shared"\) \{\n          const policy = readCachePolicy\(process\.env\);\n          const snapshot = inspectCache\([^\n]*\n          const plan = planCachePrune\([^\n]*\n          applyCachePrune\([^\n]*\n          const volumes = inspectWriteVolumes\([^\n]*\n          assertWriteVolumeFloors\([^\n]*\n        \} else assertDiskSpace\(repoRoot, target\.preflight\?\.minFreeGb \?\? 20\);/, "items 5 and 6: the prune and the 25 GiB floors; legacy keeps its own floor");
+  assert.match(source, /if \(cacheMode === "shared"\) markCacheEntrySuccessful\(\{ layout: sharedLayout \}\);/);
+  assert.match(source, /if \(cacheMode === "shared"\) \{\n    const snapshot = inspectCache\([^\n]*\n    const plan = planCachePrune\([^\n]*\n    applyCachePrune\(/, "item 5: the prune after the build");
+});
+
+test("kept under a gate step: the checkout's `target` is linked to the gate's target folder, and a real folder there is refused", () => {
+  // The free-space floor that is kept is legacy mode's own, pinned in the test above: 20 GiB, or the target's
+  // preflight.minFreeGb, on the checkout's volume. A build needs room wherever its target is.
+  const host = gateGiven();
+  const cacheTarget = childEnvironment(resolveReleaseCacheMode({ platform: "mac", env: host }), host).CARGO_TARGET_DIR;
+  assert.equal(cacheTarget, host.CARGO_TARGET_DIR);
+  const targetLink = path.join(tmp, "checkout", "src-tauri", "target");
+  const made = [];
+  const absent = { existsSync: () => false, symlinkSync: (to, from, type) => made.push({ to, from, type }) };
+  assert.deepEqual(ensureLegacyTargetLink({ targetLink, cacheTarget, platform: "darwin", env: host, fs: absent }), { action: "linked" });
+  assert.deepEqual(made, [{ to: host.CARGO_TARGET_DIR, from: targetLink, type: "dir" }]);
+  // Packaging tools read `target/...` under the checkout, so the link is what lets them find what the gate's Cargo
+  // built. A real `target` folder in the checkout is build output from outside the gate: refused, not moved.
+  const real = { existsSync: () => true, realpathSync: (file) => file, renameSync: () => { throw new Error("moved"); }, symlinkSync: () => { throw new Error("linked"); } };
+  const refused = ensureLegacyTargetLink({ targetLink, cacheTarget, platform: "darwin", env: host, fs: real });
+  assert.equal(refused.action, "refused");
+  assert.match(refused.reason, /primary checkout target exists and is not the release cache link/);
+  // Already the link: nothing to do.
+  assert.deepEqual(ensureLegacyTargetLink({ targetLink, cacheTarget, platform: "darwin", env: host, fs: { existsSync: () => true, realpathSync: () => host.CARGO_TARGET_DIR } }), { action: "current" });
+});
+
+test("release does not sweep the gate's target folder", () => {
+  const source = readFileSync(path.join(here, "release.mjs"), "utf8");
+  assert.match(source, /if \(underGateStep\(process\.env\)\) \{\n(?:  \/\/[^\n]*\n)+  console\.log\("right-release: no stale-artifact sweep under a gate step: the target folder is the gate's"\);\n\} else if \(process\.env\.RIGHT_RELEASE_CACHE_MODE === "shared" && process\.env\.RIGHT_RELEASE_CACHE_OWNER === "rightkit-v2"\) \{\n[^\n]*\n\} else \{\n  sweepStaleRustArtifacts\(\);\n\}/);
+  assert.equal(source.split("sweepStaleRustArtifacts(").length - 1, 2, "one call and the definition");
 });
