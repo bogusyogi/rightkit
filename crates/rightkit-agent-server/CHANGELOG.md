@@ -1,14 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- `PausedBotSchedule` in the contract requires only `id` and `kind`; `expression`, `atUnixMs` and `paused` have serde defaults, so a package without them is valid input (#2232). Export still sends all five.
-- `CreateExecutionWorkspaceResponse` lists the `workspaceRoot` and `storePath` that `POST /execution/workspaces` sends (#2238).
-- Unit tests check both schemas against the type and the real handler.
-- The contract (`GET /api/contract`, `/api/openapi.json`) lists the 101 routes the router mounted without listing them: accounts, clients, file-system watches, the execution terminal lease, session tasks and plugins, runtime metrics and the workflow API among them (#2201). The workflow run event stream is declared as `text/event-stream`.
-- A unit test reads the router's own `.route(...)` calls and fails for any served route the contract leaves out, except those `data/option-gated-routes.json` marks `contract: false`.
-- The same check counts the routes of the merged attention router, from `rightkit_agent_engine_attention::ATTENTION_ROUTES` (that crate's own test keeps the list equal to its router). Requires `rightkit-agent-engine-attention` 0.2.5.
-
 ## 0.3.5
 
 Harness calibration, first part (bogusyogi/orthic#42 HRN-5). Additive; with the new options off the prompts are byte for byte those of 0.3.4. Requires `rightkit-agent-engine-core` 0.2.3 and `rightkit-agent-coding-tools` 0.2.3.
@@ -16,6 +7,14 @@ Harness calibration, first part (bogusyogi/orthic#42 HRN-5). Additive; with the 
 - `host_options::set_fable_directive_plain`: fable mode keeps effort `high` but appends a short directive (depth, evidence, a finishing criterion) instead of the longer one with self-review rituals and emphasis words.
 - `host_options::set_posture_states_limits`: the session posture states how the iteration budget is charged (a read-only round counts as a quarter) and, for a scheduled run, its wall-clock limit (`max_seconds`, the figure the scheduler interrupts at); the reminder on each user turn says how long the session has run, computed from stored times so a rebuilt turn reads the same.
 - `SessionRuntimeOptions::wall_clock_limit_s` carries a scheduled run's limit into the session; the scheduler computes it once (`scheduled_timeout_seconds`) for the posture and for its interrupt.
+- `PausedBotSchedule` in the contract requires only `id` and `kind`; `expression`, `atUnixMs` and `paused` have serde defaults, so a package without them is valid input (#2232). Export still sends all five.
+- `CreateExecutionWorkspaceResponse` lists the `workspaceRoot` and `storePath` that `POST /execution/workspaces` sends (#2238).
+- Unit tests check both schemas against the type and the real handler.
+- The contract (`GET /api/contract`, `/api/openapi.json`) lists the 101 routes the router mounted without listing them: accounts, clients, file-system watches, the execution terminal lease, session tasks and plugins, runtime metrics and the workflow API among them (#2201). The workflow run event stream is declared as `text/event-stream`.
+- A unit test reads the router's own `.route(...)` calls and fails for any served route the contract leaves out, except those `data/option-gated-routes.json` marks `contract: false`.
+- The same check counts the routes of the merged attention router, from `rightkit_agent_engine_attention::ATTENTION_ROUTES` (that crate's own test keeps the list equal to its router). Requires `rightkit-agent-engine-attention` 0.2.6.
+- The attention requirement is 0.2.6 (was 0.2.5): the 0.2.5 on crates.io has no `ATTENTION_ROUTES`, so the crate's own tests did not build against the registry.
+- Requires `rightkit-daemon` 0.9.6 (was 0.9.4): `PresenceClient::attach_as` and `Presence::hosting_count` first exist in 0.9.6; `membrane_binding/resident_host.rs` calls `hosting_count`, and `cli_presence.rs` and `api_clients.rs` call `attach_as`.
 
 ## 0.3.4
 

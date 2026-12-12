@@ -3115,7 +3115,7 @@
       "pkId": "PK66",
       "id": "ci/consumers/rightkit-agent-engine-attention/src/main.rs",
       "files": {
-        "Cargo.toml": "fdd358243a21aababf9b77332da289d1ed6abd1c0bf0e6c7cab32eef99cc861e",
+        "Cargo.toml": "c7bd9eff4c847ee378b89621176a1d5977536d52979c071e5c3df5fea417a470",
         "README.md": "ce8350b8b9a5f0166502984aa93172d5989e9a6223cdd0e94ff037da8d22876f",
         "src/main.rs": "6b15cf421749a4ec98bdd32362fd7068f375f2871026a8bea8dbf2be8b206511"
       }
