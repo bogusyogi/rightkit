@@ -835,7 +835,7 @@ enum RunState {
 /// that only grew is read from where the last read stopped (a rollout is append-only), not
 /// from its tail again: a busy chat's rollout changes on every ask, and a whole tail read and
 /// parse per chat per pass was the weight of the chat list.
-fn rollout_run_state(path: &Path) -> RunState {
+fn rollout_run_state(path: &Path) -> (RunState, Option<u64>) {
     let stamp: Option<RolloutStamp> = std::fs::metadata(path)
         .ok()
         .map(|m| (m.len(), m.modified().ok()));
@@ -847,17 +847,18 @@ fn rollout_run_state(path: &Path) -> RunState {
         if let Some(entry) = known.iter().find(|e| e.path == path) {
             // Unchanged size and (known) modified time: the answer cannot have changed.
             if entry.stamp == stamp && stamp.1.is_some() {
-                return entry.state;
+                return (entry.state, entry.at);
             }
             earlier = Some(Earlier {
                 length: entry.stamp.0,
                 state: entry.state,
+                at: entry.at,
                 resume: entry.resume,
             });
         }
     }
     // Stamped before the read: a file that grows meanwhile is read again next time.
-    let (state, resume) = read_rollout_run_state(path, earlier);
+    let (state, at, resume) = read_rollout_run_state(path, earlier);
     if let Some(stamp) = stamp {
         let mut known = ROLLOUT_STATES
             .lock()
@@ -870,10 +871,11 @@ fn rollout_run_state(path: &Path) -> RunState {
             path: path.to_path_buf(),
             stamp,
             state,
+            at,
             resume,
         });
     }
-    state
+    (state, at)
 }
 
 type RolloutStamp = (u64, Option<SystemTime>);
@@ -882,6 +884,8 @@ struct RolloutEntry {
     path: PathBuf,
     stamp: RolloutStamp,
     state: RunState,
+    /// When the rollout recorded that state (unix seconds), when it said.
+    at: Option<u64>,
     /// Where the last read stopped: just after the last complete line it saw.
     resume: u64,
 }
@@ -911,12 +915,13 @@ struct Earlier {
     /// The file's length when it was read.
     length: u64,
     state: RunState,
+    at: Option<u64>,
     /// Offset just after the last complete line that read saw.
     resume: u64,
 }
 
-/// The last lifecycle event among the lines of `text`.
-fn last_run_event(text: &str) -> Option<RunState> {
+/// The last lifecycle event among the lines of `text`, and its `timestamp` in unix seconds.
+fn last_run_event(text: &str) -> Option<(RunState, Option<u64>)> {
     let mut state = None;
     // Lines end in LF or CRLF; `str::lines` takes both.
     for line in text.lines() {
@@ -929,12 +934,17 @@ fn last_run_event(text: &str) -> Option<RunState> {
         if entry["type"] != "event_msg" {
             continue;
         }
-        state = match entry["payload"]["type"].as_str() {
-            Some("task_started") => Some(RunState::Running),
-            Some("task_complete") => Some(RunState::Finished),
-            Some("turn_aborted") => Some(RunState::Stopped),
+        let run = match entry["payload"]["type"].as_str() {
+            Some("task_started") => RunState::Running,
+            Some("task_complete") => RunState::Finished,
+            Some("turn_aborted") => RunState::Stopped,
             _ => continue,
         };
+        let at = entry["timestamp"]
+            .as_str()
+            .and_then(rightkit_time::DateTime::parse_rfc3339)
+            .and_then(|at| u64::try_from(at.unix_seconds()).ok());
+        state = Some((run, at));
     }
     state
 }
@@ -949,13 +959,13 @@ fn after_last_newline(bytes: &[u8]) -> u64 {
 
 /// The run state of a rollout and where the read stopped (see `Earlier::resume`). With an
 /// `earlier` read of a file that has only grown since, only the new lines are read.
-fn read_rollout_run_state(path: &Path, earlier: Option<Earlier>) -> (RunState, u64) {
+fn read_rollout_run_state(path: &Path, earlier: Option<Earlier>) -> (RunState, Option<u64>, u64) {
     use std::io::{Seek, SeekFrom};
     if super::tail::is_zstd(path) {
         return zstd_rollout_run_state(path);
     }
     let Ok(mut file) = std::fs::File::open(path) else {
-        return (RunState::Unknown, 0);
+        return (RunState::Unknown, None, 0);
     };
     let length = file.metadata().map(|m| m.len()).unwrap_or(0);
     if let Some(earlier) = earlier
@@ -965,7 +975,7 @@ fn read_rollout_run_state(path: &Path, earlier: Option<Earlier>) -> (RunState, u
         && length - earlier.resume <= ROLLOUT_TAIL_BYTES
     {
         if file.seek(SeekFrom::Start(earlier.resume)).is_err() {
-            return (RunState::Unknown, 0);
+            return (RunState::Unknown, None, 0);
         }
         let mut bytes = Vec::new();
         if (&mut file)
@@ -973,45 +983,46 @@ fn read_rollout_run_state(path: &Path, earlier: Option<Earlier>) -> (RunState, u
             .read_to_end(&mut bytes)
             .is_err()
         {
-            return (RunState::Unknown, 0);
+            return (RunState::Unknown, None, 0);
         }
-        let state = last_run_event(&String::from_utf8_lossy(&bytes)).unwrap_or(earlier.state);
-        return (state, earlier.resume + after_last_newline(&bytes));
+        let (state, at) =
+            last_run_event(&String::from_utf8_lossy(&bytes)).unwrap_or((earlier.state, earlier.at));
+        return (state, at, earlier.resume + after_last_newline(&bytes));
     }
     let start = length.saturating_sub(ROLLOUT_TAIL_BYTES);
     if start > 0 && file.seek(SeekFrom::Start(start)).is_err() {
-        return (RunState::Unknown, 0);
+        return (RunState::Unknown, None, 0);
     }
     let mut bytes = Vec::new();
     let read = (&mut file).take(ROLLOUT_TAIL_BYTES).read_to_end(&mut bytes);
     if read.is_err() {
-        return (RunState::Unknown, 0);
+        return (RunState::Unknown, None, 0);
     }
     let resume = start + after_last_newline(&bytes);
-    let state = match last_run_event(&String::from_utf8_lossy(&bytes)) {
-        Some(state) => state,
+    let (state, at) = match last_run_event(&String::from_utf8_lossy(&bytes)) {
+        Some(event) => event,
         // A cut tail may hide an earlier run start; only a whole file proves "no events".
-        None if start > 0 => RunState::Unknown,
-        None => RunState::Idle,
+        None if start > 0 => (RunState::Unknown, None),
+        None => (RunState::Idle, None),
     };
-    (state, resume)
+    (state, at, resume)
 }
 
 /// The run state of a `.jsonl.zst` rollout: decompressed in memory, the last
 /// `ROLLOUT_TAIL_BYTES` read like the tail of a `.jsonl`. It is never resumed (`resume` is 0).
-fn zstd_rollout_run_state(path: &Path) -> (RunState, u64) {
+fn zstd_rollout_run_state(path: &Path) -> (RunState, Option<u64>, u64) {
     let Ok(bytes) = super::tail::read_zstd(path) else {
-        return (RunState::Unknown, 0);
+        return (RunState::Unknown, None, 0);
     };
     let start = bytes
         .len()
         .saturating_sub(usize::try_from(ROLLOUT_TAIL_BYTES).unwrap_or(usize::MAX));
-    let state = match last_run_event(&String::from_utf8_lossy(&bytes[start..])) {
-        Some(state) => state,
-        None if start > 0 => RunState::Unknown,
-        None => RunState::Idle,
+    let (state, at) = match last_run_event(&String::from_utf8_lossy(&bytes[start..])) {
+        Some(event) => event,
+        None if start > 0 => (RunState::Unknown, None),
+        None => (RunState::Idle, None),
     };
-    (state, 0)
+    (state, at, 0)
 }
 
 /// The run state of a thread, found through its rollout path in the state database.
@@ -1019,21 +1030,12 @@ fn thread_run_state(id: &str) -> RunState {
     thread_run(id).0
 }
 
-/// The thread's run state and when its rollout was last written (unix seconds).
+/// The thread's run state and when its rollout recorded it (unix seconds).
 fn thread_run(id: &str) -> (RunState, Option<u64>) {
     match rollout_path_of(id) {
-        Some(path) => (rollout_run_state(&path), rollout_written_secs(&path)),
+        Some(path) => rollout_run_state(&path),
         None => (RunState::Unknown, None),
     }
-}
-
-fn rollout_written_secs(path: &Path) -> Option<u64> {
-    std::fs::metadata(path)
-        .and_then(|meta| meta.modified())
-        .ok()?
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .map(|d| d.as_secs())
 }
 
 /// How long a found rollout path is kept.
@@ -1241,14 +1243,14 @@ pub(super) enum ChatState {
 
 fn chat_state(
     run: RunState,
-    written: Option<u64>,
+    run_at: Option<u64>,
     hook: Option<codex_hook::HookActivity>,
 ) -> ChatState {
     let ended_since = |h: codex_hook::HookActivity| {
         matches!(
             run,
             RunState::Finished | RunState::Idle | RunState::Stopped
-        ) && written.is_some_and(|at| at > h.seen_secs)
+        ) && run_at.is_some_and(|at| at > h.seen_secs)
     };
     let recent = hook.is_some_and(|h| {
         !h.ended && h.age_secs <= HOOK_ACTIVE_WITHIN.as_secs() && !ended_since(h)
@@ -1271,12 +1273,12 @@ fn chat_state(
 
 /// The state of one thread from its hook heartbeat and, when `read_rollout`, its rollout.
 pub(super) fn chat_state_of(thread: &str, read_rollout: bool) -> ChatState {
-    let (run, written) = if read_rollout {
+    let (run, run_at) = if read_rollout {
         thread_run(thread)
     } else {
         (RunState::Unknown, None)
     };
-    chat_state(run, written, codex_hook::hook_activity(thread))
+    chat_state(run, run_at, codex_hook::hook_activity(thread))
 }
 
 /// The hook route (busy chats), the hold routes and the wake route (idle chats); `None`
@@ -1289,8 +1291,8 @@ fn deliver_by_hook(session: &LocalSession, env: &Envelope) -> Option<Receipt> {
     }
     let hook =
         codex_hook::hook_activity(thread).filter(|h| h.age_secs <= HOOK_SEEN_WITHIN.as_secs())?;
-    let (run, written) = thread_run(thread);
-    let state = chat_state(run, written, Some(hook));
+    let (run, run_at) = thread_run(thread);
+    let state = chat_state(run, run_at, Some(hook));
     let id = shim::env_id(env);
     let text = thread_text(env);
     match state {
@@ -2075,9 +2077,9 @@ fn deliver_by_app(session: &LocalSession, env: &Envelope) -> Option<Receipt> {
         // only when the rollout proves the last turn ended (`task_complete`, or no turn ever
         // started) and the hook shows no run in progress. Running, stopped, or any state that
         // cannot be proven idle takes the hook / queue routes, which never interrupt a turn.
-        let (run, written) = thread_run(thread);
+        let (run, run_at) = thread_run(thread);
         if !matches!(run, RunState::Finished | RunState::Idle)
-            || chat_state(run, written, codex_hook::hook_activity(thread)) != ChatState::Idle
+            || chat_state(run, run_at, codex_hook::hook_activity(thread)) != ChatState::Idle
         {
             return None;
         }
@@ -2558,6 +2560,72 @@ mod chat_state_tests {
     fn a_stop_recorded_after_a_lost_stop_hook_is_stopped() {
         let state = chat_state(RunState::Stopped, Some(1_010), Some(hook(1_000, 30, false)));
         assert_eq!(state, ChatState::Stopped);
+    }
+
+    fn secs(at: &str) -> u64 {
+        let at = rightkit_time::DateTime::parse_rfc3339(at).expect("a time");
+        u64::try_from(at.unix_seconds()).expect("after 1970")
+    }
+
+    fn rollout(name: &str, lines: &[&str]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("chat-state-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a test folder");
+        let path = dir.join("rollout.jsonl");
+        std::fs::write(&path, lines.iter().map(|l| format!("{l}\n")).collect::<String>())
+            .expect("a rollout");
+        path
+    }
+
+    const COMPLETE: &str = r#"{"timestamp":"2026-12-12T16:03:02.343Z","type":"event_msg","payload":{"type":"task_complete"}}"#;
+    const LATER_ROW: &str = r#"{"timestamp":"2026-12-12T16:20:00.000Z","type":"response_item","payload":{"type":"message"}}"#;
+
+    #[test]
+    fn a_turn_end_is_read_with_its_own_time() {
+        let path = rollout("own-time", &[COMPLETE]);
+        let (state, at, _) = read_rollout_run_state(&path, None);
+        assert_eq!(state, RunState::Finished);
+        assert_eq!(at, Some(secs("2026-12-12T16:03:02Z")));
+    }
+
+    #[test]
+    fn a_later_row_that_is_no_turn_event_keeps_the_turn_end_time() {
+        let path = rollout("later-row", &[COMPLETE]);
+        let (state, at, resume) = read_rollout_run_state(&path, None);
+        let length = std::fs::metadata(&path).expect("a length").len();
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .expect("the rollout");
+        std::io::Write::write_all(&mut file, format!("{LATER_ROW}\n").as_bytes()).expect("a row");
+        drop(file);
+        let earlier = Earlier {
+            length,
+            state,
+            at,
+            resume,
+        };
+        let (again, again_at, _) = read_rollout_run_state(&path, Some(earlier));
+        assert_eq!(again, RunState::Finished);
+        assert_eq!(again_at, Some(secs("2026-12-12T16:03:02Z")));
+        let (whole, whole_at, _) = read_rollout_run_state(&path, None);
+        assert_eq!(whole, RunState::Finished);
+        assert_eq!(whole_at, Some(secs("2026-12-12T16:03:02Z")));
+    }
+
+    #[test]
+    fn an_older_turn_end_a_newer_hook_run_and_a_later_row_is_busy() {
+        let path = rollout("older-end", &[COMPLETE, LATER_ROW]);
+        let (state, at, _) = read_rollout_run_state(&path, None);
+        let seen = secs("2026-12-12T16:10:00Z");
+        assert_eq!(chat_state(state, at, Some(hook(seen, 60, false))), ChatState::Busy);
+    }
+
+    #[test]
+    fn the_lost_stop_hook_of_pulse_861_is_idle() {
+        let path = rollout("pulse-861", &[COMPLETE]);
+        let (state, at, _) = read_rollout_run_state(&path, None);
+        let seen = secs("2026-12-12T16:02:52Z");
+        assert_eq!(chat_state(state, at, Some(hook(seen, 298, false))), ChatState::Idle);
     }
 
     #[test]
