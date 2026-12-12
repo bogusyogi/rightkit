@@ -18,10 +18,6 @@ const ALLOWLIST = [
     reason: "Patches node:child_process to record launches; it does not start a process window itself.",
   },
   {
-    file: "probe-memo.mjs",
-    reason: "Patches node:child_process to memoize or refuse probe launches; it does not start a process window itself.",
-  },
-  {
     file: "class-a-launch-guard.mjs",
     reason: "Patches node:child_process to refuse Class A launches; it does not start a process window itself.",
   },

@@ -7,7 +7,6 @@ import test from "node:test";
 import { batchKeyParts, fileScanCache, runScans } from "./deterministic-scans.mjs";
 import { workspaceManifestDigest } from "./cargo-selection.mjs";
 const TARGET_SPLIT_NOTE = "class B targets: ";
-import { openClassBHistory } from "./class-a-cache-history.mjs";
 
 const HOST = "x86_64-pc-windows-msvc"; const LINUX = "x86_64-unknown-linux-gnu"; const MAC = "aarch64-apple-darwin";
 const TARGETS = [HOST, LINUX, MAC];
