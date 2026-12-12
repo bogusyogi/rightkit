@@ -126,19 +126,19 @@ impl LocalChats {
         self.0.as_ref()
     }
 
-    /// These chats, or [`SCANNING`] before the first snapshot: a caller that answers a person or
+    /// These chats, or [`SCANNING_ANSWER`] before the first snapshot: a caller that answers a person or
     /// proves a sender refuses then, rather than treat "none listed yet" as "no chats".
     pub(super) fn or_scanning(self) -> Result<Self, &'static str> {
         if self.0.is_some() {
             Ok(self)
         } else {
-            Err(SCANNING)
+            Err(SCANNING_ANSWER)
         }
     }
 }
 
 /// The answer while the hub's first sweep since it started is still running.
-pub(super) const SCANNING: &str =
+pub(super) const SCANNING_ANSWER: &str =
     "scanning: this computer is still listing its chats; try again in a few seconds";
 
 /// The last snapshot. Locked only to take or replace the pointer, never across a sweep.
@@ -1861,7 +1861,10 @@ mod snapshot_tests {
         let before = local_chats(&store);
         assert!(before.snapshot().is_none(), "no snapshot yet: scanning");
         assert!(before.sessions().is_empty());
-        assert_eq!(local_chats(&store).or_scanning().err(), Some(SCANNING));
+        assert_eq!(
+            local_chats(&store).or_scanning().err(),
+            Some(SCANNING_ANSWER)
+        );
         publish(&store, vec![chat("abc")], Duration::from_secs(90));
         let after = local_chats(&store);
         assert_eq!(after.sessions().len(), 1);

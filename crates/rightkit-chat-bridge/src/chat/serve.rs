@@ -310,14 +310,14 @@ pub fn chat_unlink(host: &dyn ServeHost, device: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::hub::{SCANNING, test_lane};
+    use super::super::hub::{SCANNING_ANSWER, test_lane};
     use super::listed;
 
     #[test]
     fn peers_inbox_and_send_refuse_with_scanning_before_the_first_snapshot() {
         let store = test_lane::store("serve");
         let _lane = test_lane::hold();
-        assert_eq!(listed(&store).err().as_deref(), Some(SCANNING));
+        assert_eq!(listed(&store).err().as_deref(), Some(SCANNING_ANSWER));
         test_lane::publish_for(&store, vec![test_lane::chat("s-serve")]);
         let chats = listed(&store).map(|c| c.sessions().len());
         assert_eq!(chats, Ok(1));
