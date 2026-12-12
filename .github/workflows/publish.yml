@@ -106,7 +106,7 @@ jobs:
   scans:
     needs: [guard]
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -691,7 +691,7 @@ jobs:
     # refuses any byte that differs from the qualified archive, and the scarce macOS slots stay free for verify. Broker-admitted
     # crates are packed on macOS as before.
     runs-on: ${{ needs.plan.outputs.registry == 'crates' && inputs.admission != 'direct' && 'xcode-27' || 'ubuntu-24.04' }}
-    timeout-minutes: 120
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -782,7 +782,7 @@ jobs:
         os: ["xcode-27", "windows-2025"]
         node: ["26.15.0"]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -1068,7 +1068,7 @@ jobs:
     needs: [guard, scans, plan, pack]
     if: ${{ !cancelled() && needs.guard.result == 'success' && needs.plan.result == 'success' && needs.pack.result == 'success' && needs.plan.outputs.count != '0' && needs.plan.outputs.linux_count != '0' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
