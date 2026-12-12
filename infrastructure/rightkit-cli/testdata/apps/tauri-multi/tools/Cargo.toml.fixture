@@ -1,0 +1,15 @@
+# A second workspace of the same repository, with a lock file of its own: developer tools that are not shipped.
+# It builds beside the app's workspace, and uses one of the app's crates by path.
+[workspace]
+
+[package]
+name = "rightapp-tools"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+rightapp-protocol = { path = "../crates/protocol" }
+
+[profile.release]
+strip = "symbols"

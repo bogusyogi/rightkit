@@ -1,0 +1,60 @@
+{
+  "checks": [
+    {
+      "id": "standard",
+      "standard": true
+    },
+    {
+      "id": "fmt-lib",
+      "cmd": "cargo fmt --all -- --check",
+      "dir": ".",
+      "reads": [
+        "Cargo.lock",
+        "Cargo.toml",
+        "benches",
+        "src",
+        "tests"
+      ]
+    },
+    {
+      "id": "lock-lib",
+      "cmd": "cargo metadata --locked --offline --format-version 1 --no-deps",
+      "dir": ".",
+      "reads": [
+        "Cargo.lock",
+        "Cargo.toml",
+        "benches",
+        "src",
+        "tests"
+      ]
+    }
+  ],
+  "workspaces": [
+    {
+      "id": "lib",
+      "dir": ".",
+      "reads": [
+        "Cargo.lock",
+        "Cargo.toml",
+        "benches",
+        "src",
+        "tests"
+      ],
+      "one_pass": true,
+      "b": [
+        "cargo test --workspace --locked --release --no-run",
+        "cargo test --workspace --locked --release --doc"
+      ],
+      "build": [
+        "cargo build --workspace --locked --release"
+      ],
+      "tests": [
+        "cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests"
+      ]
+    }
+  ],
+  "ci": {
+    "workflow": "gate.yml",
+    "ref": "main"
+  }
+}

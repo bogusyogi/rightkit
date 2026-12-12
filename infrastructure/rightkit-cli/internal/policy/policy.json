@@ -1,0 +1,37 @@
+{
+  "policy": 1,
+  "rust": {
+    "toolchain": "1.100.1",
+    "components": ["rustfmt", "clippy"]
+  },
+  "gate": {
+    "repository": "bogusyogi/rustright",
+    "commit": "35e390f0e61b996615373b2d4beb01823acfa96a",
+    "source": "qualification-gate/src"
+  },
+  "rightkit": {
+    "repository": "bogusyogi/rightkit",
+    "source": "infrastructure/rightkit-cli"
+  },
+  "go": "1.24.4",
+  "actions": {
+    "checkout": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
+    "setup_go": "actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.4.0",
+    "cache": "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0"
+  },
+  "ci": {
+    "workflow": "gate.yml",
+    "ref": "main",
+    "systems": ["windows", "macos"],
+    "runners": {
+      "windows": "windows-latest",
+      "macos": "macos-latest",
+      "linux": "ubuntu-latest"
+    },
+    "timeout_minutes": 60
+  },
+  "signer": {
+    "windows": {"program": "C:\\Program Files\\RustRight\\rightkit-sign.exe", "sha256": ""},
+    "macos": {"program": "/usr/local/libexec/rustright/rightkit-sign", "sha256": ""}
+  }
+}

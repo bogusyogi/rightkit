@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "rightkit": "1.0.0",
+  "app": "rightmobile",
+  "visibility": "private",
+  "workspaces": [
+    {
+      "id": "core",
+      "kind": "rust",
+      "dir": "core",
+      "reads": ["core"]
+    },
+    {
+      "id": "ios",
+      "kind": "custom",
+      "dir": "ios",
+      "systems": ["macos"],
+      "reads": ["ios", "core"],
+      "b": ["xcodebuild -project App.xcodeproj -scheme App -configuration Release -destination generic/platform=iOS build CODE_SIGNING_ALLOWED=NO"],
+      "test_steps": []
+    },
+    {
+      "id": "android",
+      "kind": "custom",
+      "dir": "android",
+      "reads": ["android", "core"],
+      "b": ["gradle --offline lintRelease"],
+      "build": ["gradle --offline assembleRelease"],
+      "test_steps": ["gradle --offline testReleaseUnitTest"]
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "rightkit": "1.0.0",
+  "app": "minimal",
+  "visibility": "private",
+  "workspaces": [
+    {
+      "id": "main",
+      "kind": "rust",
+      "reads": ["Cargo.toml", "Cargo.lock", "crates"],
+      "package": {
+        "artifacts": {
+          "linux": ["release/minimal"],
+          "macos": ["release/minimal"],
+          "windows": ["release/minimal.exe"]
+        }
+      }
+    }
+  ],
+  "release": {
+    "version": {"cargo": "Cargo.toml"},
+    "publish": {"kind": "dir", "root_env": "RIGHTKIT_PUBLISH_ROOT"}
+  }
+}

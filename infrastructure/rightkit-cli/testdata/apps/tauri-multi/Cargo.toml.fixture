@@ -1,0 +1,12 @@
+# One Cargo workspace for the app: the shell, the engine it ships as a sidecar, and what they share.
+[workspace]
+resolver = "2"
+members = ["src-tauri", "crates/protocol", "crates/engine"]
+
+[workspace.package]
+edition = "2021"
+publish = false
+
+# The one release profile every workspace of every app has (RustRight STANDARD.md, P1).
+[profile.release]
+strip = "symbols"
