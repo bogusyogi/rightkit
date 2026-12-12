@@ -689,7 +689,7 @@
     "rightkit-dictation-tauri": "0.4.2",
     "rightkit-dictation-telemetry": "0.2.4",
     "rightkit-dictation-text-pipeline": "0.2.8",
-    "rightkit-disk-cleanup": "0.2.5",
+    "rightkit-disk-cleanup": "0.2.6",
     "rightkit-docs": "0.1.7",
     "rightkit-doctor": "0.2.0",
     "rightkit-document-workspace": "0.2.1",

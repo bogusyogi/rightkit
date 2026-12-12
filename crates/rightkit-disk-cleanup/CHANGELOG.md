@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.6
+
+- Manifest only, no code change. The Windows `windows` 0.62.2 dependency gains `Win32_Storage_IndexServer`, `Win32_System_Search` and `Win32_System_Services`, so a host that also builds `rightkit-fsindex` on Windows (Pulse engine) and one that does not (Pulse root) resolve the same `windows` feature set and Cargo compiles that crate once (bogusyogi/orthic#36, RR-01 (b)). Not compiled.
+
 ## 0.2.5
 
 - `scan::NameIndex::add_subtree(&mut self, sub: &NameIndex) -> bool` (additive; Pulse issue #684): adds a folder the index does not hold, from `sub`, a scan of that folder (`scan_with_names`; its row 0 is the folder, named by its full path). The folder becomes a new child of the live folder at its parent's path, its size and modified time are added to every ancestor, and its rows follow, so a name search finds what is below a folder a live refresh added without waiting for the next scan. `false`, changing nothing, when `sub` is empty, the parent is not a live folder row, or the folder is already a live row (`replace_subtree` is for that). Before, `NameIndex` could only replace the rows below a folder it held, so a host that added a folder to its sizes had to leave the name rows behind. Written, not compiled.

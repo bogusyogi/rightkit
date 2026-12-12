@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-disk-cleanup"
-version = "0.2.5"
+version = "0.2.6"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Disk usage scanning and safe cleanup: symlink-safe bounded scan, cleanup rules with evidence, duplicates, folder growth, crash-safe snapshot store and an undoable cleanup journal."
@@ -32,4 +32,8 @@ sysinfo = { version = "0.40" }
 rightkit-fsindex = { version = "0.6.0", default-features = false, path = "../rightkit-fsindex" }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl"] }
+# Win32_Storage_IndexServer, Win32_System_Search and Win32_System_Services are not called from this crate. They are the part of
+# Pulse's engine `windows` 0.62.2 feature set (from rightkit-fsindex) that Pulse's root graph lacked, so both Pulse graphs
+# resolve one `windows` unit and Cargo builds it once (bogusyogi/orthic#36, RR-01 (b)). Drop them if Pulse stops building
+# rightkit-fsindex on Windows.
+windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_Storage_IndexServer", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_Search", "Win32_System_Services"] }
