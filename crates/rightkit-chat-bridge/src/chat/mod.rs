@@ -865,11 +865,11 @@ fn forged_sender_detail(store: &Store, env: &Envelope) -> Option<String> {
 }
 
 /// `forged_sender_detail`'s verdict for a computer's `link` (the device link when it has one)
-/// and its ssh `twin`. When either pins a chat key, a post signed by none of those keys is
-/// refused. When neither does: a computer linked by device link alone posts only over that link
-/// (meshed), so an unmeshed post naming it is refused; one with an ssh link whose key is not
-/// pinned yet (the trust-on-first-use window right after `chat link`) is let through, marked
-/// unverified.
+/// and its ssh `twin`. Only an ssh link pins a chat key (a device link carries none). When one is
+/// pinned, a post signed by none of the pinned keys is refused. When none is, the post is let
+/// through marked unverified: a computer this one knows by device link alone may still reach it
+/// over its own ssh link when the device link fails (links are one-way), and an ssh link whose
+/// key is not pinned yet is in its trust-on-first-use window right after `chat link`.
 fn forged_by(
     link: &links::Link,
     twin: Option<&links::Link>,
@@ -879,12 +879,7 @@ fn forged_by(
         .chain(twin)
         .filter(|l| l.chat_key.is_some())
         .collect();
-    let device_link_only = mesh::mesh_id(link).is_some() && twin.is_none();
-    let refused = if pinned.is_empty() {
-        device_link_only
-    } else {
-        !pinned.into_iter().any(signed)
-    };
+    let refused = !pinned.is_empty() && !pinned.into_iter().any(signed);
     refused.then(|| {
         brand::branded(&format!(
             "this message claims to be from \"{}\", a linked computer, but is not signed by its \
@@ -4354,8 +4349,134 @@ mod forged_tests {
     }
 
     #[test]
-    fn an_unmeshed_post_naming_a_device_link_only_computer_is_refused() {
-        assert!(forged_by(&link("Mac", "mesh:dev-1", None), None, |_| false).is_some());
+    fn an_unmeshed_post_naming_a_device_link_only_computer_is_let_through() {
+        // B may post here over its own ssh link when the device link fails, signed with a key
+        // this computer never pinned: delivered marked unverified, not refused.
+        assert!(forged_by(&link("Mac", "mesh:dev-1", None), None, |_| false).is_none());
+    }
+
+    /// Paired computers for the test thread that set them; other tests' threads see none, so the
+    /// one process-wide provider does not change their links. `chat.deliver` answers delivered.
+    struct TestMesh;
+
+    thread_local! {
+        static TEST_PEERS: std::cell::RefCell<Vec<mesh::MeshPeer>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    impl mesh::MeshChat for TestMesh {
+        fn peers(&self) -> Vec<mesh::MeshPeer> {
+            TEST_PEERS.with(|p| p.borrow().clone())
+        }
+        fn call(
+            &self,
+            _device_id: &str,
+            method: &str,
+            _params: serde_json::Value,
+        ) -> Result<serde_json::Value, mesh::MeshFailure> {
+            if method == mesh::DELIVER {
+                return Ok(json!({"status": "delivered", "detail": "Delivered."}));
+            }
+            Err(mesh::MeshFailure {
+                code: "test_unanswered".to_string(),
+                message: "not answered in this test".to_string(),
+                may_have_arrived: false,
+            })
+        }
+    }
+
+    fn paired(peers: &[(&str, &str)]) {
+        static INSTALLED: std::sync::Once = std::sync::Once::new();
+        INSTALLED.call_once(|| mesh::set_provider(std::sync::Arc::new(TestMesh)));
+        TEST_PEERS.with(|p| {
+            *p.borrow_mut() = peers
+                .iter()
+                .map(|(id, name)| mesh::MeshPeer {
+                    device_id: (*id).to_string(),
+                    name: (*name).to_string(),
+                })
+                .collect();
+        });
+    }
+
+    #[test]
+    fn the_twin_s_key_refuses_an_unsigned_post_through_the_store() {
+        let (receiver, env) = linked_pair("twin-store", false);
+        let mut links = receiver.links();
+        links[0].device = "TwinBox".to_string();
+        receiver.save_links(&links).expect("links");
+        paired(&[("mesh-twin-store", "TwinBox")]);
+        // The sender is named by its device link; only its ssh twin pins the key.
+        let named = sender_link(&receiver, &env).expect("the sender's link");
+        assert_eq!(mesh::mesh_id(&named), Some("mesh-twin-store"));
+        assert!(forged_sender_detail(&receiver, &env).is_some());
+        assert_eq!(receive(&receiver, &env).state, ReceiptState::Refused);
+        paired(&[]);
+    }
+
+    #[test]
+    fn two_paired_computers_of_one_name_do_not_share_a_twin() {
+        let (receiver, _) = linked_pair("same-name", false);
+        let mut links = receiver.links();
+        links[0].device = "SameBox".to_string();
+        receiver.save_links(&links).expect("links");
+        paired(&[("mesh-same-a", "SameBox"), ("mesh-same-b", "SameBox")]);
+        let a = links::twin_of(&receiver, &link("SameBox", "mesh:mesh-same-a", None));
+        let b = links::twin_of(&receiver, &link("SameBox", "mesh:mesh-same-b", None));
+        assert!(a.is_some() != b.is_some(), "one ssh link is the twin of one computer only");
+        paired(&[]);
+    }
+
+    #[test]
+    fn this_computer_s_own_id_in_another_case_names_no_link() {
+        let (receiver, mut env) = linked_pair("own-link", false);
+        // A link to this computer itself (ssh to localhost) pins this computer's own id.
+        let mut own = link("Loopback", "localhost", None);
+        own.device_id = Some(local_device_id(&receiver));
+        let mut links = receiver.links();
+        links.push(own);
+        receiver.save_links(&links).expect("links");
+        env.from.device_id = local_device_id(&receiver).to_uppercase();
+        assert!(sender_link(&receiver, &env).is_none());
+    }
+
+    #[test]
+    fn a_file_send_s_receipt_names_the_files_through_the_send() {
+        let store = fresh("file-send");
+        paired(&[("mesh-file-box", "FileBox")]);
+        let file = std::env::temp_dir().join(format!("chat-file-send-{}.txt", std::process::id()));
+        std::fs::write(&file, b"hello").expect("a file");
+        let me = Identity {
+            alias: "Dell".to_string(),
+        };
+        let from = Caller {
+            id: "s-1".to_string(),
+            name: "Claude chat".to_string(),
+            reply_socket: None,
+            detected: false,
+        };
+        let outcome = send_with_files_traced(
+            &store,
+            &me,
+            &from,
+            FileTarget::Reply {
+                device: "FileBox",
+                session: "s-9",
+            },
+            "see the file",
+            std::slice::from_ref(&file),
+            &|_| Ok(()),
+            "m-file-send",
+        )
+        .expect("a receipt");
+        paired(&[]);
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(outcome.status, "delivered", "{}", outcome.detail);
+        assert!(
+            outcome.detail.contains("1 file(s) (5 bytes) went to that computer"),
+            "{}",
+            outcome.detail
+        );
     }
 
     #[test]

@@ -505,11 +505,13 @@ pub(super) fn ssh_link_identity(store: &Store, device: &str) -> Option<(Link, St
 }
 
 /// The ssh link a device link falls back to, when the same computer is also linked over ssh.
+/// Found by the device link itself (its `mesh:<device id>`), never by name: two paired computers
+/// of the same name each have their own twin or none.
 pub(super) fn twin_of(store: &Store, link: &Link) -> Option<Link> {
     super::mesh::mesh_id(link)?;
     resolved(store)
         .into_iter()
-        .find(|(l, _)| l.device == link.device)
+        .find(|(l, _)| l.ssh == link.ssh)
         .and_then(|(_, twin)| twin)
 }
 
