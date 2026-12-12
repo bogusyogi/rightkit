@@ -37,7 +37,7 @@ function packArchive(dir, name, pkg) {
 // The stand-in prints what the plan file says and exits as it says; it logs every start with its arguments.
 const STAND_IN = `const fs = require("node:fs");
 // The pin check (gate version) is answered first and is not a start of gate stored.
-if (process.argv[1] === "version") { fs.writeSync(1, "simple-gate 0.5.0 " + process.env.RK_TEST_GATE_VERSION_COMMIT + "\\n"); process.exit(0); }
+if (require("node:path").basename(process.argv[1]) === "version") { fs.writeSync(1, "simple-gate 0.5.0 " + process.env.RK_TEST_GATE_VERSION_COMMIT + "\\n"); process.exit(0); }
 fs.appendFileSync(process.env.RK_TEST_GATE_LOG, JSON.stringify({ argv: process.argv.slice(1), cwd: process.cwd() }) + "\\n");
 const plan = JSON.parse(fs.readFileSync(process.env.RK_TEST_GATE_PLAN, "utf8"));
 fs.writeSync(1, plan.stdout);
