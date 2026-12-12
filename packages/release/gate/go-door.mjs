@@ -158,6 +158,8 @@ export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platfo
   const workspaces = parsed.workspaces;
   // The CI workflow takes the whole commit; a workspace asked for would be run wider than asked, so it is refused.
   if (stage === "ci" && workspaces.length) { err("rightkit-gate: --to ci: the CI workflow runs the whole commit; it cannot be limited to a workspace"); return 2; }
+  // The entry judges --rule-tier for `check` only; on any other stage it would be taken and acted on by nothing.
+  if (parsed["rule-tier"] && stage !== "check") { err(`rightkit-gate: --rule-tier is not supported by the door with --to ${stage}`); return 2; }
   if (parsed["rule-tier"]) out("rightkit-gate: --rule-tier is accepted and not passed on: the Go gate runs one Class A for the commit");
   const gate = locateGate({ env, platform, exists });
   if (!gate) { err("rightkit-gate: the RustRight gate is not installed on this host (set RK_GATE, or put gate on PATH: RustRight qualification-gate/INSTALL.md); nothing ran, and the old gate is not used in its place"); return 2; }

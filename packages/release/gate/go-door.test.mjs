@@ -152,6 +152,12 @@ test("RK-01: the door takes only the flags it acts on; every other token is 2 wi
   assert.match(retired.text, /^rightkit-gate: --unit is not supported by the door; pass --workspace <id> from gate\.json, or nothing for the whole commit$/);
   assert.match(scripted(["--to", "check", "--full-a"]).text, /^rightkit-gate: --full-a is not supported by the door$/);
   assert.match(scripted(["--to", "check", "stray"]).text, /^rightkit-gate: stray is not supported by the door$/);
+  for (const stage of ["compile", "ci"]) {
+    const tier = scripted(["--to", stage, "--rule-tier", "release"]);
+    assert.equal(tier.code, 2, stage);
+    assert.equal(tier.calls.length, 0, `${stage}: nothing is started`);
+    assert.match(tier.text, new RegExp(`^rightkit-gate: --rule-tier is not supported by the door with --to ${stage}$`));
+  }
   for (const flag of ["--no-broker", "--all-units-exception", "--worktree"]) {
     const refused = scripted(["--to", "check", flag]);
     assert.equal(refused.code, 2, flag);
