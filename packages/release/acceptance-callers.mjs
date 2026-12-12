@@ -57,11 +57,10 @@ export const APP_CALLERS = Object.freeze({
       id: "publish-admission",
       file: "scripts/ci/publish-admission.mjs",
       kind: "admission",
-      marker: "rightkit-gate check --commit ${sha} --full-a --rule-tier release",
+      marker: "rightkit-gate --to check --commit ${sha}",
       verdictExport: "gateVerdict",
-      args: ["check", "--repo", ".", "--commit", "{sha}", "--full-a", "--rule-tier", "release", "--scope", "packages/theme"],
-      refuseArgs: ["check", "--repo", ".", "--commit", "{sha}", "--rule-tier", "release", "--scope", "packages/theme"],
-      why: "admits an npm or crate publish: it must accept the full run and refuse a run that skipped the checks that execute code",
+      args: ["check", "--repo", ".", "--commit", "{sha}"],
+      why: "admits an npm or crate publish: it must accept the gate's run of the commit. The door has no content-only run (no --full-a, --scope or --rule-tier release), so there is no run to refuse",
       repo: "rightkit",
       scope: ["packages/theme"],
     }),
@@ -70,6 +69,7 @@ export const APP_CALLERS = Object.freeze({
     ".gitattributes": "attributes only",
     "INDEX.md": "the index names the package",
     "decisions.md": "a record",
+    "gate.json": "names the entry file in a `node --check` step; runs no gate",
     "ci/class-a-coverage.json": "the Class A coverage map (G36) names the r22 proof steps; calls nothing",
     "ci/consumer-recipes.json": "consumer recipe data",
     "ci/consumers/npm/ci/consumer.mjs": "asserts the rendered --to compile door text; the rendered check job is the consumer-check-job caller",
@@ -86,7 +86,7 @@ export const APP_CALLERS = Object.freeze({
     ".github/workflows/r22-qualification-proof.yml": "R2.2 qualification branch only: runs rightkit-gate --to check through the RustRight door as the step 3 parity proof; not an app check caller",
     "scripts/ci/ci-scans-contract.mjs": "the contract that ci.yml hygiene runs Class A through rightkit-gate --to check (names the step, never runs it)",
     ".github/workflows/publish.yml": "reads the gate's qualification receipt and the admission receipt; publish-admission is the caller",
-    ".github/workflows/qualify-direct.yml": "runs --to release --unit and keeps its exit with `|| true` (not a check caller; open review item: its exit is swallowed)",
+    ".github/workflows/qualify-direct.yml": "asks the door for a release stage the door no longer has and fails with a named reason (not a check caller; the publication route is right-release publish)",
     "scripts/ci/crate-scan-workspaces.mjs": "a comment",
     "scripts/ci/gate.mjs": "a coverage note",
     "scripts/ci/merge-batch.mjs": "the merge route (B07) runs `--to check --commit` on RightKit and needs its pass line (merge-batch.test.mjs); not an app check caller, and the ci caller proves the same call",
@@ -149,6 +149,7 @@ export async function judgeCallers(defs = APP_CALLERS, repo, { run, verdictOf = 
       if (typeof decide !== "function") { fails.push(`caller ${c.id}: ${c.file} exports no function ${c.verdictExport}`); continue; }
       const full = run(c, c.args);
       try { decide(full, full.sha, c.scope ?? []); seen.push(c.id); } catch (e) { const tail = `${full.stderr ?? ""}\n${full.stdout ?? ""}`.trim().split(/\r?\n/).slice(-3).join(" / ").slice(0, 600); fails.push(`caller ${c.id} (${c.file}) refused the full gate run of clean commit ${full.sha?.slice(0, 12)} (${c.repo}): ${e.message}${tail ? ` | gate tail: ${tail}` : ""}`); }
+      if (!c.refuseArgs) continue;
       const partial = run(c, c.refuseArgs);
       let admitted = false;
       try { decide(partial, partial.sha, c.scope ?? []); admitted = true; } catch {  }

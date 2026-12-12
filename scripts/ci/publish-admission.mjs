@@ -8,9 +8,8 @@
 //           the checks below and nothing more.
 //   hosted  no broker exists (a cloud session); request_id must be empty, and the scope is one @rightkit/* npm package.
 // The checks, on the dispatched commit (EXPECTED_SHA == GITHUB_SHA, main of this repository):
-//   1. the gate over what the requested units read: `rightkit-gate check --commit <sha> --scope <unit dir>` from this checkout (app
-//      rules, class A over the unit's dependency closure plus the repository-wide file-only scans, and RightKit's own rules; GC-A03).
-//      Workspaces outside the closure (sample apps, other crates) are whole-repo CI's (ci.yml), never a reason to refuse this unit, exit 0 with its pass lines; a partial view (exit 3) or a red check admits nothing;
+//   1. the gate over what the requested units read: `rightkit-gate --to check --commit <sha>` from this checkout (the door
+//      takes the commit alone: the gate runs one Class A over the whole commit, with no scope, full-run or tier flag), exit 0 with its pass line; a red check admits nothing;
 //   2. every unit is exactly one workspace package (npm) or crate (crates/<unit>) at that commit, with a publishable version;
 //   3. that version is not on the registry yet (a version is published once; an unreadable registry is no proof of absence);
 //   4. every allowset entry is granted by the committed exception policy (rk-preflight.mjs exceptionAllowsets, the broker's own).
@@ -108,9 +107,10 @@ function committedVersion(registry, unit, sha, git) {
 export function unitScopeDirs(registry, units) {
   return sorted(units.map((unit) => (registry === "npm" ? `packages/${String(unit).replace(/^@rightkit\//, "")}` : `crates/${unit}`)));
 }
-// --full-a: the class A checks that execute the unit's code (tsc, tests, lint) run too. A plain `check` skips them and says PARTIAL, which admits
-// nothing (rightkit#1695: since 0.6.76 that plain check exits 0 for CI and the apps' check jobs, so admission reads the full pass line, never the exit alone).
-const gateCommand = (sha, scope = []) => `rightkit-gate check --commit ${sha} --full-a --rule-tier release${scope.map((dir) => ` --scope ${dir}`).join("")}`;
+// The text recorded in the receipt is a command the door accepts today: `rightkit-gate --to check --commit <sha>`. The door has no
+// --full-a, --scope or --rule-tier release (each is exit 2 with nothing started): the gate runs one Class A over the whole commit.
+// `scope` is kept for the callers and is not part of the command.
+const gateCommand = (sha, scope = []) => { void scope; return `rightkit-gate --to check --commit ${sha}`; };
 /**
  * The arguments after `check --repo <root>`. The door takes the commit and no scan flag (RK-01): `--full-a` and `--scope`
  * are refused there with exit 2, so the call sends the commit alone and the gate runs its whole Class A on it.
@@ -135,7 +135,7 @@ export function gateVerdict(result, sha, scope = []) {
 /**
  * Admits the dispatched request inside publish.yml and returns the receipt. `env` is the Actions environment plus the dispatch
  * inputs (ADMISSION, REQUEST_ID, EXPECTED_SHA, REGISTRY, UNITS, ALLOW_*); `git(...args)` reads the dispatched commit; `runGate(sha)`
- * runs `rightkit-gate check --commit <sha> --rule-tier release --scope <unit dir>...` on this checkout (runGate(sha, scope)) and returns { status, stdout }.
+ * runs `rightkit-gate check --repo <root> --commit <sha>` (the door's `--to check`) on this checkout (runGate(sha, scope)) and returns { status, stdout }.
  */
 export async function admit({ env, git, runGate, fetchImpl = fetch, policy }) {
   requireThat(env.GITHUB_ACTIONS === "true" && env.GITHUB_REPOSITORY === REPOSITORY && env.GITHUB_REF === "refs/heads/main", "admission runs only in Actions on main of the repository");
@@ -144,10 +144,10 @@ export async function admit({ env, git, runGate, fetchImpl = fetch, policy }) {
   const sha = env.GITHUB_SHA, registry = env.REGISTRY, units = words(env.UNITS);
   requireThat(["npm", "crates"].includes(registry) && units.length > 0 && new Set(units).size === units.length, "admission needs a registry and distinct units");
   // One door, two origins (GATE-CONTRACT: "on dell and mac, via broker / on linux no broker"; Adrian, 2026-11-01, rightkit#1341).
-  // broker: rightkit-gate --to release on a broker-managed Mac or Dell, with the broker's signed receipts for compile and package.
+  // broker: right-release publish on a broker-managed Mac or Dell, with the broker's signed receipts for compile and package.
   // direct: a Linux origin (GB-29) running the gate direct; its qualification carries a direct-origin record re-derived below.
   // Hosted self-admission (no local compile or qualify at all) stays retired.
-  requireThat(env.ADMISSION === "broker" || env.ADMISSION === "direct", "admission must be broker or direct: hosted self-admission is retired; publish through rightkit-gate");
+  requireThat(env.ADMISSION === "broker" || env.ADMISSION === "direct", "admission must be broker or direct: hosted self-admission is retired; publish through right-release publish");
   if (env.ADMISSION === "direct") requireThat(!env.REQUEST_ID, "direct admission carries no broker request id");
   else requireThat(REQUEST_ID.test(env.REQUEST_ID ?? ""), "broker admission needs the broker's request id (correlation only; it grants nothing)");
   const qualification = readQualificationInput(env.QUALIFICATION, { sha, registry, units });
@@ -330,9 +330,9 @@ export async function verifyRunAdmission({ repository, sourceSha, runId, runAtte
  */
 export function dispatchHosted({ unit, root, run = spawnSync, out = (line) => process.stdout.write(`${line}\n`), policy }) {
   // Retired (Adrian, 2026-10-27: one door): a hosted self-admission dispatched from a shell skips the local compile and qualify
-  // stages. The only publication entry is rightkit-gate --to release on a broker-managed host.
+  // stages. The only publication entry is right-release publish on a broker-managed host.
   void unit; void root; void run; void out; void policy;
-  refuse("hosted dispatch is retired: publish through rightkit-gate --to release --unit <kind:name> on a broker-managed host");
+  refuse("hosted dispatch is retired: publish through right-release publish on a broker-managed host (the gate door has no release stage)");
   requireThat(HOSTED_UNIT.test(unit ?? ""), "--unit names exactly one @rightkit/* package");
   const sh = (cmd, args, options = {}) => run(cmd, args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, ...options });
   const text = (cmd, args) => { const r = sh(cmd, args); requireThat(r.status === 0, `${cmd} ${args.join(" ")} failed`); return r.stdout.trim(); };
