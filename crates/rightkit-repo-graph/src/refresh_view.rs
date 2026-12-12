@@ -217,6 +217,32 @@ impl RefreshView {
         Ok(referencing)
     }
 
+    /// Paths of the files that read any of `paths` as a file input (a stored CONFIGURES edge from
+    /// the named file to the reading file), so a deleted input's readers can be derived again.
+    pub(crate) fn input_readers(
+        &self,
+        paths: &[String],
+    ) -> Result<BTreeSet<String>, BlueprintError> {
+        let mut readers = BTreeSet::new();
+        let mut statement = db(self
+            .conn
+            .prepare("SELECT evidence FROM edges WHERE source = ?1 AND kind = 'CONFIGURES'"))?;
+        for path in paths {
+            let rows =
+                db(statement.query_map([format!("file:{path}")], |row| row.get::<_, String>(0)))?;
+            for row in rows {
+                let evidence: Vec<Value> = serde_json::from_str(&db(row)?)
+                    .map_err(|error| store_error(StoreError::Json(error)))?;
+                if let Some(reader) = first_path(&evidence) {
+                    if !reader.is_empty() && reader != path {
+                        readers.insert(reader.to_owned());
+                    }
+                }
+            }
+        }
+        Ok(readers)
+    }
+
     /// Stored rows a rebuild of `path` rewrites: its nodes and the edges leaving them.
     pub(crate) fn rows_for_path(&self, path: &str) -> Result<u64, BlueprintError> {
         let rows: i64 = db(self.conn.query_row(

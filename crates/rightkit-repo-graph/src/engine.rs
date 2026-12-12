@@ -520,6 +520,9 @@ enum Change {
     Discovered {
         paths: Vec<String>,
         files: Vec<graph::FileRecord>,
+        /// Paths whose facts are derived again whatever their content hash: the re-derive set of
+        /// a change that re-resolves unchanged files. The store never skips them as unchanged.
+        repair: HashSet<String>,
     },
 }
 
@@ -722,6 +725,7 @@ fn incremental_refresh_with_repair(
                 Change::Discovered {
                     paths: changed,
                     files,
+                    repair: HashSet::new(),
                 },
                 RefreshMode::Whole,
             );
@@ -759,6 +763,7 @@ fn incremental_refresh_with_repair(
             Change::Discovered {
                 paths: changed,
                 files: scan.files,
+                repair: HashSet::new(),
             },
             RefreshMode::Whole,
         );
@@ -986,6 +991,7 @@ fn incremental_batches(
     db_path: &Path,
     files: Vec<graph::FileRecord>,
     changed: Vec<String>,
+    repair: HashSet<String>,
 ) -> Result<Value, BlueprintError> {
     let after: HashSet<&str> = files.iter().map(|file| file.path.as_str()).collect();
     let mut changed = changed;
@@ -1022,7 +1028,9 @@ fn incremental_batches(
         crate::store_delta::write_staged_refresh(&connection, &staged_paths)
             .map_err(|error| store_error(StoreError::Sqlite(error)))?;
     }
-    let published = stage_batches(request, context, root, db_path, &files, batches, &log);
+    let published = stage_batches(
+        request, context, root, db_path, &files, batches, &repair, &log,
+    );
     let published = match published {
         Ok(done) => done,
         Err(error) => {
@@ -1049,6 +1057,7 @@ struct Published {
 }
 
 /// Stage every batch in one transaction and publish it with one commit.
+#[allow(clippy::too_many_arguments)] // the refresh request context and the carried repair set
 fn stage_batches(
     request: &BlueprintRequest,
     context: &RequestContext,
@@ -1056,6 +1065,7 @@ fn stage_batches(
     db_path: &Path,
     files: &[graph::FileRecord],
     batches: Vec<Vec<String>>,
+    repair: &HashSet<String>,
     log: &PhaseLog<'_>,
 ) -> Result<Published, BlueprintError> {
     let total = batches.len();
@@ -1074,6 +1084,7 @@ fn stage_batches(
             Change::Discovered {
                 paths: batch,
                 files: files.to_vec(),
+                repair: repair.clone(),
             },
             RefreshMode::Staged(&stage),
         )?;
@@ -1337,6 +1348,56 @@ fn repair_pending_dependents(
     }
 }
 
+/// The unchanged files a change set makes derive again: those whose Rust edges follow a changed
+/// `Cargo.toml`, crate root or file set, and those whose file-input edges follow which named files
+/// exist. `changed` and `noop` together are the whole event; the answer holds only files present
+/// before and after that the event does not change itself.
+#[allow(clippy::too_many_arguments)] // one change set seen from the stored graph and the scan
+fn rederive_scope_for(
+    view: &RefreshView,
+    root: &Path,
+    files: &std::collections::BTreeMap<String, &graph::FileRecord>,
+    rust_crates: &std::sync::OnceLock<std::sync::Arc<graph::rust_crates::RustCrates>>,
+    changed: &[String],
+    noop: &[String],
+    before_paths: &HashSet<String>,
+    after_paths: &HashSet<String>,
+) -> Result<HashSet<String>, BlueprintError> {
+    let structural: std::collections::BTreeSet<String> = changed
+        .iter()
+        .filter(|path| before_paths.contains(*path) != after_paths.contains(*path))
+        .cloned()
+        .collect();
+    // The scope follows the whole event, including the paths whose content did not change.
+    let event_paths: Vec<String> = changed.iter().chain(noop.iter()).cloned().collect();
+    let mut wanted = graph::rust_crates::RustCrates::rederive_scope(
+        files,
+        rust_crates,
+        &event_paths,
+        &structural,
+        &|paths| view.referencing_paths(paths).ok(),
+    );
+    if !structural.is_empty() {
+        wanted.extend(crate::providers::file_inputs::readers_of(
+            root,
+            files,
+            &structural,
+        ));
+        let deleted: Vec<String> = structural
+            .iter()
+            .filter(|path| !after_paths.contains(*path))
+            .cloned()
+            .collect();
+        wanted.extend(view.input_readers(&deleted)?);
+    }
+    Ok(wanted
+        .into_iter()
+        .filter(|path| {
+            before_paths.contains(path) && after_paths.contains(path) && !changed.contains(path)
+        })
+        .collect())
+}
+
 #[allow(clippy::too_many_arguments)] // the refresh request context, passed through as the caller holds it
 fn incremental_partial(
     request: &BlueprintRequest,
@@ -1360,8 +1421,20 @@ fn incremental_partial(
         error
     };
     let log = PhaseLog::new(request);
-    let Some(event_kind) = parse_event_kind(request) else {
+    let Some(requested_kind) = parse_event_kind(request) else {
         return Err(unsupported("event kind lacks incremental implementation"));
+    };
+    // A discovered change set is a difference against the stored hashes, whatever event named the
+    // refresh: a rename sent to batches arrives as its two ends, applied as ordinary changes.
+    let event_kind =
+        if requested_kind == EventKind::Rename && matches!(change, Change::Discovered { .. }) {
+            EventKind::Modify
+        } else {
+            requested_kind
+        };
+    let forced_repair: HashSet<String> = match &change {
+        Change::Discovered { repair, .. } => repair.clone(),
+        Change::Explicit(_) => HashSet::new(),
     };
     let (mut paths, discovered_files) = match change {
         Change::Explicit(pending) => (
@@ -1372,7 +1445,7 @@ fn incremental_partial(
                 .collect::<Vec<_>>(),
             None,
         ),
-        Change::Discovered { paths, files } => (paths, Some(files)),
+        Change::Discovered { paths, files, .. } => (paths, Some(files)),
     };
     if paths.iter().any(|path| {
         path.is_empty()
@@ -1475,7 +1548,11 @@ fn incremental_partial(
             let same_digest = previous
                 .zip(current_digest)
                 .is_some_and(|(before, after)| normalize_digest(before) == normalize_digest(after));
-            if event_kind != EventKind::Repair && event_kind != EventKind::Rename && same_digest {
+            if event_kind != EventKind::Repair
+                && event_kind != EventKind::Rename
+                && same_digest
+                && !forced_repair.contains(path)
+            {
                 noop_paths.push(path.clone());
             } else {
                 changed_paths.push(path.clone());
@@ -1510,8 +1587,42 @@ fn incremental_partial(
             // applied as ordinary discovered changes against the post-change file set.
             let mut rename_ends = vec![old.clone()];
             rename_ends.extend(rename_to.clone());
+            // The re-derive scope of both ends is computed here, once; the batches carry it.
+            let mut repair: HashSet<String> = {
+                let file_map: std::collections::BTreeMap<String, &graph::FileRecord> = source_files
+                    .iter()
+                    .map(|file| (file.path.clone(), file))
+                    .collect();
+                let crates = std::sync::OnceLock::new();
+                rederive_scope_for(
+                    &view,
+                    root,
+                    &file_map,
+                    &crates,
+                    &rename_ends,
+                    &[],
+                    &before_paths,
+                    &after_paths,
+                )?
+            };
+            repair.extend(
+                rename_ends
+                    .iter()
+                    .filter(|path| before_paths.contains(*path) && after_paths.contains(*path))
+                    .cloned(),
+            );
+            let ends: HashSet<String> = rename_ends.iter().cloned().collect();
+            rename_ends.extend(repair.iter().filter(|path| !ends.contains(*path)).cloned());
             drop(view);
-            return incremental_batches(request, context, root, db_path, source_files, rename_ends);
+            return incremental_batches(
+                request,
+                context,
+                root,
+                db_path,
+                source_files,
+                rename_ends,
+                repair,
+            );
         }
     }
 
@@ -1592,6 +1703,38 @@ fn incremental_partial(
         }
         referrers_of.insert(path.clone(), referrers);
     }
+    // Rust edges follow `Cargo.toml`, crate roots and which files exist, and file-input edges
+    // follow which named files exist: a refresh derives again every unchanged file such a change
+    // can re-resolve, so its graph equals a full build's. They are rebuilt as repairs, not as the
+    // event kind.
+    let rust_crates: std::sync::OnceLock<std::sync::Arc<graph::rust_crates::RustCrates>> =
+        std::sync::OnceLock::new();
+    // The scope is computed once, over the whole change set, by the call that starts a refresh. A
+    // batch of a staged refresh never computes it again: its members are the paths it was given,
+    // and the ones the scope chose arrive in `forced_repair`.
+    let rederived: HashSet<String> = if batched {
+        HashSet::new()
+    } else {
+        rederive_scope_for(
+            &view,
+            root,
+            &provider_file_map,
+            &rust_crates,
+            &changed_paths,
+            &noop_paths,
+            &before_paths,
+            &after_paths,
+        )?
+    };
+    // An unchanged path of the event that the scope re-derives is derived again, not skipped.
+    noop_paths.retain(|path| !rederived.contains(path));
+    for path in &rederived {
+        ordered.insert(path.clone());
+    }
+    changed_paths.extend(rederived.iter().cloned());
+    // The set every refresh path carries on to the store as repairs: this event's re-derive set
+    // and what an earlier call of a batched refresh was already told to re-derive.
+    let repair_set: HashSet<String> = rederived.union(&forced_repair).cloned().collect();
     let mut ordered = ordered.into_iter().collect::<Vec<_>>();
     let mut affected_rows = 0u64;
     for path in &ordered {
@@ -1638,7 +1781,15 @@ fn incremental_partial(
         // partial refresh is applied in bounded batches staged in one transaction and published
         // once (#635).
         drop(view);
-        return incremental_batches(request, context, root, db_path, source_files, changed_paths);
+        return incremental_batches(
+            request,
+            context,
+            root,
+            db_path,
+            source_files,
+            changed_paths,
+            repair_set,
+        );
     }
     if over_budget {
         drop(view);
@@ -1668,7 +1819,10 @@ fn incremental_partial(
             EventKind::Delete
         } else if !before_paths.contains(target) {
             EventKind::Create
-        } else if changed_set.contains(target.as_str()) {
+        } else if changed_set.contains(target.as_str())
+            && !rederived.contains(target)
+            && !forced_repair.contains(target)
+        {
             event_kind
         } else {
             EventKind::Repair
@@ -1685,12 +1839,15 @@ fn incremental_partial(
     let build_facts = |target: &String| -> Result<graph::FileFacts, BlueprintError> {
         if changed_set.contains(target.as_str()) {
             // Cross-file calls are resolved once below against the post-change symbol set.
-            graph::build_file_facts_from_scan(
+            // The crate roots are read once per refresh: `source_files` is the map they come from.
+            let crates = graph::rust_crates::RustCrates::shared(&rust_crates, &provider_file_map);
+            graph::build_file_facts_with_crates(
                 root,
                 target,
                 &source_files,
                 &[],
                 &context.cancellation,
+                Some(crates),
             )
             .map_err(|error| match error {
                 graph::GraphError::Cancelled if context.cancellation.deadline_expired() => {

@@ -868,6 +868,10 @@ pub struct NativeWatcher {
     snapshot_failures: u32,
     snapshot_retry_at: Option<Instant>,
     last_snapshot_failure: Option<String>,
+    /// Consecutive polls whose rebuild callback failed, and the last failure's text; both clear
+    /// when a batch of events is scheduled without a failure.
+    callback_failures: u32,
+    last_callback_failure: Option<String>,
     previous_git_head: Option<String>,
     /// When the previous poll ran and the usual gap between polls, so a sleep shows as a gap far
     /// beyond it (`reconcile_policy::Trigger::Resume`).
@@ -991,6 +995,8 @@ impl NativeWatcher {
             snapshot_failures: 0,
             snapshot_retry_at: None,
             last_snapshot_failure: None,
+            callback_failures: 0,
+            last_callback_failure: None,
             previous_git_head,
             last_poll_at: None,
             typical_poll_gap: Duration::ZERO,
@@ -1023,6 +1029,21 @@ impl NativeWatcher {
     /// Reason of the last failed snapshot while backing off (#435).
     pub fn last_snapshot_failure(&self) -> Option<&str> {
         self.last_snapshot_failure.as_deref()
+    }
+    /// Reason of the last failed rebuild callback, until a later batch is scheduled cleanly.
+    pub fn last_callback_failure(&self) -> Option<&str> {
+        self.last_callback_failure.as_deref()
+    }
+    /// Consecutive polls whose rebuild callback failed.
+    pub fn callback_failures(&self) -> u32 {
+        self.callback_failures
+    }
+    /// Record a rebuild failure the caller handled itself (the service keeps the refresh to
+    /// replay and returns `Ok` from the callback, so the poll never sees an `Err`). It clears on
+    /// the next batch that is scheduled without a failure, as one the poll saw does.
+    pub fn note_callback_failure(&mut self, error: String) {
+        self.callback_failures = self.callback_failures.saturating_add(1);
+        self.last_callback_failure = Some(error);
     }
     pub fn is_shutdown(&self) -> bool {
         self.closed
@@ -1250,10 +1271,16 @@ impl NativeWatcher {
                     reason: GapReason::CallbackFailed,
                     source_clock: self.source_clock,
                 });
+                self.callback_failures = self.callback_failures.saturating_add(1);
+                self.last_callback_failure = Some(error.clone());
                 self.emit("callback_failed", Some(error.clone()));
                 return Err(WatchError::Callback(error));
             }
             self.emit("rebuild_scheduled", Some(event.path.clone()));
+        }
+        if !events.is_empty() {
+            self.callback_failures = 0;
+            self.last_callback_failure = None;
         }
         for event in &events {
             self.apply_known_event(event);
@@ -1483,10 +1510,16 @@ impl NativeWatcher {
                     reason: GapReason::CallbackFailed,
                     source_clock: self.source_clock,
                 });
+                self.callback_failures = self.callback_failures.saturating_add(1);
+                self.last_callback_failure = Some(error.clone());
                 self.emit("callback_failed", Some(error.clone()));
                 return Err(WatchError::Callback(error));
             }
             self.emit("rebuild_scheduled", Some(event.path.clone()));
+        }
+        if !events.is_empty() {
+            self.callback_failures = 0;
+            self.last_callback_failure = None;
         }
         // Invariant: a watcher publish becomes queryable before it is
         // reported fresh. `self.previous`/`self.applied_clock` (the state a

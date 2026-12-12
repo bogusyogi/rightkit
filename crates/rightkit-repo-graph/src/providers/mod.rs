@@ -14,6 +14,7 @@
 //! collide on the same hunks.
 
 pub mod bridges;
+pub mod file_inputs;
 pub mod frameworks;
 pub mod iac_terraform;
 pub mod scip;
@@ -84,6 +85,7 @@ pub const PROVIDER_ORDER: &[&str] = &[
     "blueprint-terraform",
     "scip-python",
     "blueprint-bridges",
+    "blueprint-file-inputs",
     "structural-intelligence",
     "framework-intelligence",
     "portable-identity",
@@ -123,6 +125,10 @@ pub fn registry() -> Vec<ProviderDescriptor> {
         ProviderDescriptor {
             id: "blueprint-bridges",
             run: bridges::run,
+        },
+        ProviderDescriptor {
+            id: "blueprint-file-inputs",
+            run: file_inputs::run,
         },
     ];
 

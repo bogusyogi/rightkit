@@ -66,7 +66,7 @@ pub use model::{ImpactFrontierClass, Operation, RepositoryScope, RequestScope, P
 pub use service::{
     execute_one_shot, BlueprintService, EventCollector, LifecycleEvent, LifecycleEventKind,
     LifecycleEventSink, LifecycleState, NativeService, OneShotExecutor, Readiness, ServiceConfig,
-    ServiceError, ServiceStatus, Supervisor,
+    ServiceError, ServiceLastError, ServiceStatus, Supervisor,
 };
 pub use skeletonization::{
     expand_region, expand_region_with, skeletonize, skeletonize_for_task,

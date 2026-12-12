@@ -17,15 +17,17 @@ use std::sync::LazyLock;
 use tree_sitter::{Node, Parser};
 
 pub mod ast_walker;
+pub(crate) mod cargo_manifest;
 pub mod language_extractors;
 pub mod language_tables;
 pub mod path_order;
 pub mod precision_tiers;
 pub mod ranking_types;
+pub(crate) mod rust_crates;
 pub mod symbol_authority_order;
 
 pub const GRAPH_SCHEMA_VERSION: u32 = 1;
-pub const PROVIDER_VERSION: &str = "native-rust-1";
+pub const PROVIDER_VERSION: &str = "native-rust-2";
 pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_DIRS: usize = 50_000;
 pub const MAX_ENTRIES_PER_DIR: usize = 5_000;
@@ -812,6 +814,27 @@ pub fn build_file_facts_from_scan(
     resolution_nodes: &[GraphNode],
     cancellation: &CancellationToken,
 ) -> Result<Option<FileFacts>, GraphError> {
+    build_file_facts_with_crates(
+        root,
+        relative_path,
+        scan_files,
+        resolution_nodes,
+        cancellation,
+        None,
+    )
+}
+
+/// `build_file_facts_from_scan` with the Rust crate roots of `scan_files` built once by the
+/// caller (`rust_crates` must come from the same `scan_files`), so a refresh of many files
+/// reads each manifest once instead of once per file.
+pub(crate) fn build_file_facts_with_crates(
+    root: &Path,
+    relative_path: &str,
+    scan_files: &[FileRecord],
+    resolution_nodes: &[GraphNode],
+    cancellation: &CancellationToken,
+    rust_crates: Option<std::sync::Arc<rust_crates::RustCrates>>,
+) -> Result<Option<FileFacts>, GraphError> {
     let relative_path = normalize_path(relative_path);
     let root = fs::canonicalize(root).map_err(|e| GraphError::Root(e.to_string()))?;
     let absolute_path = root.join(&relative_path);
@@ -904,7 +927,10 @@ pub fn build_file_facts_from_scan(
     let mut ast_nodes = Vec::new();
     let mut ast_edges = Vec::new();
     let mut report = lexical_report;
-    let ast_context = ast_walker::AstContext::new(&file_map);
+    let ast_context = match rust_crates {
+        Some(crates) => ast_walker::AstContext::with_rust_crates(&file_map, crates),
+        None => ast_walker::AstContext::new(&file_map),
+    };
     if let Some(language) = parser_language(file.extension()) {
         let ast = ast_facts(&file, &text, language, &ast_context, &surface, cancellation)?;
         if ast.report.parse_status != "failed" && ast.report.parse_status != "partial" {
@@ -1197,6 +1223,90 @@ fn file_node(file: &FileRecord, module_surface: &Value) -> GraphNode {
     }
 }
 
+/// The module surface of a Rust file, read from its tree-sitter parse: the top-level `pub` items
+/// and `pub use` names as exports, every `use`, `mod name;` and `extern crate` as a request with
+/// its path, and an open entry for a glob `use` or an item macro, which can hide names. A file
+/// with a parse error is `failed`.
+fn rust_module_surface(file: &FileRecord) -> Value {
+    let text = file.text.as_deref().unwrap_or("");
+    let mut surface = json!({"path":file.path,"language":"rust","parseStatus":"ok","exports":[],"starReexports":[],"requests":[],"open":[]});
+    let mut parser = Parser::new();
+    let parsed = parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .ok()
+        .and_then(|()| parser.parse(text, None))
+        .filter(|tree| !tree.root_node().has_error());
+    let Some(tree) = parsed else {
+        surface["parseStatus"] = json!("failed");
+        surface["open"] = json!([{"reason":"parse_error","line":1}]);
+        return surface;
+    };
+    let mut exports = Vec::new();
+    let mut requests = Vec::new();
+    let mut open = Vec::new();
+    let root = tree.root_node();
+    let mut cursor = root.walk();
+    for item in root.named_children(&mut cursor) {
+        let line = item.start_position().row + 1;
+        let is_pub = {
+            let mut inner = item.walk();
+            let found = item
+                .named_children(&mut inner)
+                .any(|child| child.kind() == "visibility_modifier");
+            found
+        };
+        let field = |name: &str| {
+            item.child_by_field_name(name)
+                .and_then(|node| node.utf8_text(text.as_bytes()).ok())
+                .map(str::to_owned)
+        };
+        match item.kind() {
+            "function_item" | "struct_item" | "enum_item" | "union_item" | "trait_item"
+            | "const_item" | "static_item" | "type_item" | "macro_definition" => {
+                if let (true, Some(name)) = (is_pub, field("name")) {
+                    exports.push(json!({"name":name,"line":line}));
+                }
+            }
+            "mod_item" => {
+                if let Some(name) = field("name") {
+                    if item.child_by_field_name("body").is_none() {
+                        requests.push(json!({"kind":"mod","name":name,"localName":name,"specifier":name,"line":line}));
+                    }
+                    if is_pub {
+                        exports.push(json!({"name":name,"line":line}));
+                    }
+                }
+            }
+            "extern_crate_declaration" => {
+                if let Some(name) = field("name") {
+                    let local = field("alias").unwrap_or_else(|| name.clone());
+                    requests.push(json!({"kind":"extern_crate","name":name,"localName":local,"specifier":name,"line":line}));
+                }
+            }
+            "use_declaration" => {
+                let argument = field("argument").unwrap_or_default();
+                let collapsed = argument.split_whitespace().collect::<Vec<_>>().join(" ");
+                for used in rust_crates::expand_use_tree(&collapsed) {
+                    let name = used.segments.last().cloned().unwrap_or_default();
+                    let local = used.alias.clone().unwrap_or_else(|| name.clone());
+                    if used.glob {
+                        open.push(json!({"reason":"glob_use","line":line}));
+                    } else if is_pub {
+                        exports.push(json!({"name":local,"line":line}));
+                    }
+                    requests.push(json!({"kind":if is_pub {"reexport"} else {"use"},"name":if used.glob {"*".to_owned()} else {name},"localName":local,"specifier":used.segments.join("::"),"line":line}));
+                }
+            }
+            "macro_invocation" => open.push(json!({"reason":"item_macro","line":line})),
+            _ => {}
+        }
+    }
+    surface["exports"] = json!(exports);
+    surface["requests"] = json!(requests);
+    surface["open"] = json!(open);
+    surface
+}
+
 /// Persist the lossless JS/TS module surface alongside the existing file fact.
 /// The tree-sitter parse decides whether a surface may be closed; the small
 /// statement scanner only records names/lines after that decision.  This keeps
@@ -1204,6 +1314,9 @@ fn file_node(file: &FileRecord, module_surface: &Value) -> GraphNode {
 /// result for every construct that can hide exports.
 fn module_surface(file: &FileRecord) -> Value {
     let ext = file.extension().to_ascii_lowercase();
+    if ext == "rs" {
+        return rust_module_surface(file);
+    }
     let language = match ext.as_str() {
         "js" | "jsx" | "mjs" | "cjs" => "javascript",
         "ts" | "mts" | "cts" => "typescript",
@@ -1693,7 +1806,7 @@ fn lexical_facts(
             }
         }
     }
-    let generic_specifiers = if relative_specifiers.is_none() {
+    let generic_specifiers = if relative_specifiers.is_none() && ext != "rs" {
         import_specifiers(&ext, text)
     } else {
         Vec::new()
@@ -2488,7 +2601,13 @@ fn import_edge(
         Some(specifier),
     );
     if let Some(evidence) = edge.evidence.first_mut().and_then(Value::as_object_mut) {
-        evidence.insert("moduleSurface".into(), module_surface.clone());
+        let compact = module_surface.get("language").and_then(Value::as_str) == Some("rust");
+        let surface = if compact {
+            json!({"path":module_surface["path"],"language":"rust","parseStatus":module_surface["parseStatus"]})
+        } else {
+            module_surface.clone()
+        };
+        evidence.insert("moduleSurface".into(), surface);
     }
     edge
 }

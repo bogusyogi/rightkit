@@ -210,6 +210,19 @@ impl ServiceError {
     }
 }
 
+/// The last failure of a build, refresh or watcher, kept after the service recovers so a failing
+/// watcher explains itself. `code` is the error code (`deadline_exceeded`, `watcher_unavailable`,
+/// `rebuild_callback_failed`, ...), `message` the error text and `consecutive_failures` the run
+/// of failures it ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceLastError {
+    pub code: String,
+    pub message: String,
+    pub at_unix_ms: u64,
+    pub consecutive_failures: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Readiness {
@@ -218,6 +231,16 @@ pub struct Readiness {
     pub status: ServiceStatus,
     pub state: Option<LifecycleState>,
     pub detail: Option<String>,
+    /// The last failure, kept until the service is drained.
+    #[serde(default)]
+    pub last_error: Option<ServiceLastError>,
+    /// Failures since the last success; zero while the service runs.
+    #[serde(default)]
+    pub consecutive_failures: u32,
+    /// Starts after the first: a service that degraded, drained or was released and then
+    /// started again.
+    #[serde(default)]
+    pub restarts: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -257,9 +280,34 @@ struct ServiceInner {
     /// 30 s doubling to 30 min while the healthy 30 s backstop stays in force.
     deadline_failures: u32,
     replay_retry_at: Option<Instant>,
+    last_error: Option<ServiceLastError>,
+    consecutive_failures: u32,
+    start_attempts: u32,
+}
+
+fn watch_error_code(error: &WatchError) -> &'static str {
+    match error {
+        WatchError::Shutdown => "watcher_shutdown",
+        WatchError::Snapshot(_) => "snapshot_failed",
+        WatchError::Callback(_) => "rebuild_callback_failed",
+        WatchError::EventOverflow { .. } => "event_overflow",
+        WatchError::Native(_) => "native_watcher_unavailable",
+    }
 }
 
 impl ServiceInner {
+    fn note_failure(&mut self, code: &str, message: String) {
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        self.last_error = Some(ServiceLastError {
+            code: code.to_owned(),
+            message,
+            at_unix_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_millis() as u64),
+            consecutive_failures: self.consecutive_failures,
+        });
+    }
+
     fn note_deadline_failure(&mut self) {
         self.deadline_failures = self.deadline_failures.saturating_add(1);
         let delay_s = 30u64
@@ -608,6 +656,9 @@ impl NativeService {
                 holders: [0, 0],
                 deadline_failures: 0,
                 replay_retry_at: None,
+                last_error: None,
+                consecutive_failures: 0,
+                start_attempts: 0,
             }),
             watcher_operation: Mutex::new(()),
             dedup: Mutex::new(DedupState {
@@ -673,6 +724,9 @@ impl NativeService {
                 status: ServiceStatus::Unavailable,
                 state: Some(LifecycleState::TransportUnavailable),
                 detail: Some("service_state_unavailable".into()),
+                last_error: None,
+                consecutive_failures: 0,
+                restarts: 0,
             };
         };
         Readiness {
@@ -684,7 +738,18 @@ impl NativeService {
             status: inner.status,
             state: inner.state,
             detail: inner.detail.clone(),
+            last_error: inner.last_error.clone(),
+            consecutive_failures: inner.consecutive_failures,
+            restarts: inner.start_attempts.saturating_sub(1),
         }
+    }
+
+    /// The last build, refresh or watcher failure, kept after recovery.
+    pub fn last_error(&self) -> Option<ServiceLastError> {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|inner| inner.last_error.clone())
     }
 
     pub fn is_ready(&self) -> bool {
@@ -854,6 +919,7 @@ impl NativeService {
             inner.status = ServiceStatus::Starting;
             inner.state = None;
             inner.detail = None;
+            inner.start_attempts = inner.start_attempts.saturating_add(1);
             let cancellation = CancellationToken::new();
             inner.active_cancellation = Some(cancellation.clone());
             self.emit_locked(&mut inner, LifecycleEventKind::StartRequested, None);
@@ -889,6 +955,7 @@ impl NativeService {
                         if error.code == "deadline_exceeded" {
                             inner.note_deadline_failure();
                         }
+                        inner.note_failure(&error.code, error.to_string());
                         if inner.status == ServiceStatus::Draining {
                             return Err(ServiceError::Draining);
                         }
@@ -948,6 +1015,7 @@ impl NativeService {
                     if inner.status == ServiceStatus::Draining || cancellation.is_cancelled() {
                         return Err(ServiceError::Draining);
                     }
+                    inner.note_failure(watch_error_code(&error), detail.clone());
                     inner.status = ServiceStatus::Degraded;
                     inner.state = Some(LifecycleState::WatcherUnavailable);
                     inner.detail = Some(detail.clone());
@@ -971,6 +1039,7 @@ impl NativeService {
         }
         inner.active_cancellation = None;
         inner.watchers = watchers;
+        inner.consecutive_failures = 0;
         inner.status = ServiceStatus::Running;
         inner.state = Some(LifecycleState::Running);
         self.emit_locked(&mut inner, LifecycleEventKind::Started, None);
@@ -1014,7 +1083,8 @@ impl NativeService {
         let mut polled_events = 0usize;
         for watcher in &mut watchers {
             let root = watcher.root().to_string_lossy().into_owned();
-            match watcher.poll_debounced(
+            let failed_before = callback_failure.is_some();
+            let polled = watcher.poll_debounced(
                 |event: &WatchEvent| {
                     if callback_failure.is_some() {
                         pending_refreshes.push(event.clone());
@@ -1038,7 +1108,13 @@ impl NativeService {
                     }
                 },
                 &cancellation,
-            ) {
+            );
+            if !failed_before {
+                if let Some(error) = &callback_failure {
+                    watcher.note_callback_failure(error.to_string());
+                }
+            }
+            match polled {
                 Ok(events) => polled_events = polled_events.saturating_add(events.len()),
                 Err(error) => {
                     poll_error = Some(error);
@@ -1067,6 +1143,7 @@ impl NativeService {
                 WatchError::Snapshot(crate::watch::SnapshotError::Cancelled)
             ) {
                 let detail = error.to_string();
+                inner.note_failure(watch_error_code(&error), detail.clone());
                 inner.status = ServiceStatus::Degraded;
                 inner.state = Some(if detail.contains("deadline_exceeded:") {
                     LifecycleState::Stale
@@ -1083,6 +1160,7 @@ impl NativeService {
             if error.code == "deadline_exceeded" {
                 inner.note_deadline_failure();
             }
+            inner.note_failure(&error.code, detail.clone());
             inner.status = ServiceStatus::Degraded;
             inner.state = Some(if error.code == "deadline_exceeded" {
                 LifecycleState::Stale
@@ -1100,6 +1178,7 @@ impl NativeService {
                 Some(polled_events.to_string()),
             );
         }
+        inner.consecutive_failures = 0;
         inner.status = ServiceStatus::Running;
         inner.state = Some(LifecycleState::Running);
         inner.detail = None;

@@ -89,7 +89,7 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
         }
         let surface = evidence.and_then(|e| e.get("moduleSurface")).cloned().unwrap_or_else(|| json!({"path":path,"parseStatus":"unsupported","exports":[],"starReexports":[],"requests":[],"open":[]}));
         match surface.get("parseStatus").and_then(Value::as_str) {
-            Some("ok") => {
+            Some("ok") if surface.get("language").and_then(Value::as_str) != Some("rust") => {
                 surfaces.insert(path, surface);
             }
             Some("failed") => omissions.push(omission(&path, "parse_failed", None, None, None)),

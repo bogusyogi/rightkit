@@ -274,6 +274,17 @@ fn html_attribute(node: Node<'_>, source: &str) -> Option<String> {
     None
 }
 
+fn inside_inline_mod(node: Node<'_>) -> bool {
+    let mut parent = node.parent();
+    while let Some(ancestor) = parent {
+        if ancestor.kind() == "mod_item" {
+            return true;
+        }
+        parent = ancestor.parent();
+    }
+    false
+}
+
 fn import_specifiers(
     node: Node<'_>,
     name: ImportName,
@@ -359,7 +370,14 @@ fn import_specifiers(
                 .and_then(|argument| text(argument, source))
             {
                 let collapsed = value.split_whitespace().collect::<Vec<_>>().join(" ");
-                found.push((collapsed, Some("use")));
+                found.push((
+                    collapsed,
+                    Some(if inside_inline_mod(node) {
+                        "use_inline"
+                    } else {
+                        "use"
+                    }),
+                ));
             }
         }
         ImportName::RustMod => {
@@ -368,8 +386,23 @@ fn import_specifiers(
                     .child_by_field_name("name")
                     .and_then(|named| text(named, source))
                 {
-                    found.push((value.to_owned(), Some("mod")));
+                    found.push((
+                        value.to_owned(),
+                        Some(if inside_inline_mod(node) {
+                            "mod_inline"
+                        } else {
+                            "mod"
+                        }),
+                    ));
                 }
+            }
+        }
+        ImportName::RustExternCrate => {
+            if let Some(value) = node
+                .child_by_field_name("name")
+                .and_then(|named| text(named, source))
+            {
+                found.push((value.to_owned(), Some("extern_crate")));
             }
         }
         ImportName::HtmlAttribute => {
@@ -1145,6 +1178,7 @@ fn special_form(language: &str, callee: &str) -> bool {
 pub struct AstContext<'a, 'f> {
     files: &'a BTreeMap<String, &'f FileRecord>,
     suffix: OnceCell<HashMap<&'a str, Vec<&'a str>>>,
+    rust: OnceCell<std::sync::Arc<super::rust_crates::RustCrates>>,
 }
 
 impl<'a, 'f> AstContext<'a, 'f> {
@@ -1152,7 +1186,24 @@ impl<'a, 'f> AstContext<'a, 'f> {
         Self {
             files,
             suffix: OnceCell::new(),
+            rust: OnceCell::new(),
         }
+    }
+
+    /// A context whose Rust crate roots are already built for `files`, so a refresh that
+    /// derives many files reads each manifest once.
+    pub(crate) fn with_rust_crates(
+        files: &'a BTreeMap<String, &'f FileRecord>,
+        crates: std::sync::Arc<super::rust_crates::RustCrates>,
+    ) -> Self {
+        let context = Self::new(files);
+        let _ = context.rust.set(crates);
+        context
+    }
+
+    fn rust_crates(&self) -> &super::rust_crates::RustCrates {
+        self.rust
+            .get_or_init(|| std::sync::Arc::new(super::rust_crates::RustCrates::build(self.files)))
     }
 
     fn contains(&self, path: &str) -> bool {
@@ -1299,6 +1350,30 @@ fn rust_module_name(specifier: &str) -> Option<String> {
     (first.is_ascii_alphabetic() || first == '_').then_some(name)
 }
 
+/// The files a Rust `mod`, `use` or `extern crate` names. A source that belongs to a crate of
+/// the scan resolves through that crate's module tree; a source of no known crate falls back to
+/// the file-name match of earlier versions, marked heuristic.
+fn resolve_rust_all(
+    ctx: &AstContext<'_, '_>,
+    source: &str,
+    specifier: &str,
+    kind: Option<&str>,
+) -> Vec<Resolved> {
+    if matches!(kind, Some("use" | "use_inline" | "extern_crate")) {
+        let crates = ctx.rust_crates();
+        if !crates.is_empty() && crates.owns(source) {
+            return crates
+                .resolve_use(ctx.files, source, specifier, kind == Some("use_inline"))
+                .into_iter()
+                .map(|(path, heuristic)| Resolved { path, heuristic })
+                .collect();
+        }
+    }
+    resolve_rust(ctx, source, specifier, kind)
+        .into_iter()
+        .collect()
+}
+
 fn resolve_rust(
     ctx: &AstContext<'_, '_>,
     source: &str,
@@ -1306,6 +1381,9 @@ fn resolve_rust(
     kind: Option<&str>,
 ) -> Option<Resolved> {
     let directory = directory_of(source);
+    if kind == Some("mod_inline") {
+        return None;
+    }
     if kind == Some("mod") {
         let join = |name: &str| {
             if directory.is_empty() {
@@ -1405,10 +1483,31 @@ pub fn resolve_import(
         ImportMode::None => None,
         ImportMode::Js => resolve_js(ctx, source, &import.specifier),
         ImportMode::Python => resolve_python(ctx, source, &import.specifier),
-        ImportMode::Rust => resolve_rust(ctx, source, &import.specifier, import.kind),
+        ImportMode::Rust => resolve_rust_all(ctx, source, &import.specifier, import.kind)
+            .into_iter()
+            .next(),
         ImportMode::Path(resolver) => resolve_path(ctx, &resolver, source, import),
     };
     resolved.filter(|target| target.path != source)
+}
+
+/// Every file one import statement names: one per path of a Rust `use` group, at most one for
+/// any other language.
+pub fn resolve_imports(
+    ctx: &AstContext<'_, '_>,
+    mode: ImportMode,
+    source: &str,
+    import: &RawImport,
+) -> Vec<Resolved> {
+    match mode {
+        ImportMode::Rust => resolve_rust_all(ctx, source, &import.specifier, import.kind)
+            .into_iter()
+            .filter(|target| target.path != source)
+            .collect(),
+        _ => resolve_import(ctx, mode, source, import)
+            .into_iter()
+            .collect(),
+    }
 }
 
 fn node_labels(node: &GraphNode) -> Vec<&str> {
@@ -1533,38 +1632,46 @@ pub fn derive_edges<'t>(
         .map(|table| table.capabilities.imports)
         .unwrap_or(ImportMode::None);
     for import in &walk.imports {
-        let resolved = resolve_import(ctx, mode, &file.path, import);
-        let target_id = resolved
-            .as_ref()
-            .map(|target| format!("file:{}", target.path));
-        let mut edge = import_edge(
-            &file_id,
-            target_id.as_deref(),
-            &import.specifier,
-            file,
-            surface,
-        );
-        if let Some(evidence) = edge.evidence.first_mut().and_then(Value::as_object_mut) {
-            evidence.insert("startLine".into(), json!(import.start_line));
-            evidence.insert("endLine".into(), json!(import.end_line));
-            evidence.insert("provider".into(), json!("tree-sitter"));
-            evidence.insert("precisionTier".into(), json!("AST"));
-            evidence.insert("specifier".into(), json!(import.specifier));
-            if let Some(kind) = import.kind {
-                evidence.insert("importKind".into(), json!(kind));
-            }
-            if resolved.as_ref().is_some_and(|target| target.heuristic) {
-                evidence.insert(
-                    "confidenceTier".into(),
-                    json!(ConfidenceTier::CrossFileHeuristic.as_str()),
-                );
-                evidence.insert(
-                    "confidence".into(),
-                    json!(ConfidenceTier::CrossFileHeuristic.score()),
-                );
-            }
+        let mut targets: Vec<Option<Resolved>> = resolve_imports(ctx, mode, &file.path, import)
+            .into_iter()
+            .map(Some)
+            .collect();
+        if targets.is_empty() {
+            targets.push(None);
         }
-        push(edge, &mut edges);
+        for resolved in targets {
+            let target_id = resolved
+                .as_ref()
+                .map(|target| format!("file:{}", target.path));
+            let mut edge = import_edge(
+                &file_id,
+                target_id.as_deref(),
+                &import.specifier,
+                file,
+                surface,
+            );
+            if let Some(evidence) = edge.evidence.first_mut().and_then(Value::as_object_mut) {
+                evidence.insert("startLine".into(), json!(import.start_line));
+                evidence.insert("endLine".into(), json!(import.end_line));
+                evidence.insert("provider".into(), json!("tree-sitter"));
+                evidence.insert("precisionTier".into(), json!("AST"));
+                evidence.insert("specifier".into(), json!(import.specifier));
+                if let Some(kind) = import.kind {
+                    evidence.insert("importKind".into(), json!(kind));
+                }
+                if resolved.as_ref().is_some_and(|target| target.heuristic) {
+                    evidence.insert(
+                        "confidenceTier".into(),
+                        json!(ConfidenceTier::CrossFileHeuristic.as_str()),
+                    );
+                    evidence.insert(
+                        "confidence".into(),
+                        json!(ConfidenceTier::CrossFileHeuristic.score()),
+                    );
+                }
+            }
+            push(edge, &mut edges);
+        }
     }
 
     if let Some(table) = table {
