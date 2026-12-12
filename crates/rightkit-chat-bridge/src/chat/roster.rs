@@ -1582,6 +1582,11 @@ pub fn local_session_by_id_within(
     found
 }
 
+/// Whether a lookup slot is free now (`hub::is_known_local_session`).
+pub(super) fn lookup_room() -> bool {
+    LOOKUPS.load(std::sync::atomic::Ordering::Acquire) < LOOKUPS_AT_ONCE
+}
+
 /// `work` on a thread of its own, its answer waited for at most `wait` (`LOOKUPS_AT_ONCE` bounds
 /// the threads still running).
 fn run_within<T: Send + 'static>(
@@ -1994,8 +1999,145 @@ mod lock_tests {
     use super::*;
     use std::sync::mpsc;
 
+    /// The tests here that set the Desktop memo or the lookup count, one at a time.
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        SERIAL.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn record(cli: &str) -> DesktopRecord {
+        DesktopRecord {
+            host: format!("local_{cli}"),
+            cli: cli.to_string(),
+            cwd: String::new(),
+            title: "a chat".to_string(),
+            last_activity: Some(1),
+            account: String::new(),
+        }
+    }
+
+    /// Puts `memo` in place with the folder watch on, and puts back what was there on drop.
+    struct Memo {
+        watched: bool,
+        before: Option<DesktopMemo>,
+    }
+
+    impl Memo {
+        fn set(memo: DesktopMemo) -> Memo {
+            let before = lock_timed(&DESKTOP_MEMO).replace(memo);
+            let watched = DESKTOP_WATCHED.swap(true, std::sync::atomic::Ordering::SeqCst);
+            Memo { watched, before }
+        }
+    }
+
+    impl Drop for Memo {
+        fn drop(&mut self) {
+            *lock_timed(&DESKTOP_MEMO) = self.before.take();
+            DESKTOP_WATCHED.store(self.watched, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    fn memo(scan: DesktopRows, files: Vec<DesktopFile>, scanned_ago: Duration) -> DesktopMemo {
+        let now = Instant::now();
+        DesktopMemo {
+            others: false,
+            walked: now,
+            scanned: now.checked_sub(scanned_ago).unwrap_or(now),
+            files: std::sync::Arc::new(files),
+            scan: std::sync::Arc::new(scan),
+        }
+    }
+
+    #[test]
+    fn a_refresh_publishes_its_listing_for_the_next_caller() {
+        let _serial = serial();
+        let dir = std::env::temp_dir().join(format!("chat-refresh-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a temp folder");
+        let path = dir.join("local_refresh.json");
+        std::fs::write(&path, "{}").expect("a record file");
+        let file = DesktopFile {
+            path: path.clone(),
+            root: dir.clone(),
+            label: None,
+            main: true,
+        };
+        let ago = DESKTOP_DEBOUNCE + Duration::from_secs(1);
+        let _memo = Memo::set(memo(Vec::new(), vec![file], ago));
+        let old = lock_timed(&DESKTOP_MEMO)
+            .as_ref()
+            .map(|m| std::sync::Arc::clone(&m.scan));
+        DESKTOP_DIRTY.store(false, std::sync::atomic::Ordering::SeqCst);
+        desktop_touched().clear();
+        desktop_touched().insert(path.clone());
+        let refreshed = desktop_scan_with(false, |_| panic!("a refresh walks no folder"));
+        assert!(
+            !old.is_some_and(|old| std::sync::Arc::ptr_eq(&old, &refreshed)),
+            "refreshed"
+        );
+        let kept = lock_timed(&DESKTOP_MEMO)
+            .as_ref()
+            .map(|m| std::sync::Arc::clone(&m.scan));
+        assert!(
+            kept.is_some_and(|kept| std::sync::Arc::ptr_eq(&kept, &refreshed)),
+            "the memo holds the refreshed listing"
+        );
+        let next = desktop_scan_with(false, |_| panic!("an unchanged memo walks no folder"));
+        assert!(
+            std::sync::Arc::ptr_eq(&next, &refreshed),
+            "the next caller reads it"
+        );
+        desktop_cache().remove(&path);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_listed_idle_chat_is_found_by_either_of_its_ids_and_an_unlisted_one_is_not() {
+        let _serial = serial();
+        let row = (PathBuf::from("desktop"), None, true, record("cli-idle-1"));
+        let _memo = Memo::set(memo(vec![row], Vec::new(), Duration::ZERO));
+        DESKTOP_DIRTY.store(false, std::sync::atomic::Ordering::SeqCst);
+        desktop_touched().clear();
+        let mut sessions = Vec::new();
+        add_idle_desktop(&mut sessions, false);
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(
+            kept_idle_desktop("cli-idle-1").map(|s| s.id),
+            Some("cli-idle-1".to_string())
+        );
+        assert!(kept_idle_desktop("local_cli-idle-1").is_some());
+        assert!(kept_idle_desktop("cli-idle-2").is_none());
+    }
+
+    #[test]
+    fn with_every_lookup_slot_taken_a_lookup_is_refused_and_never_runs() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let _serial = serial();
+        /// Gives the slots back whatever the outcome.
+        struct Taken;
+        impl Drop for Taken {
+            fn drop(&mut self) {
+                LOOKUPS.fetch_sub(LOOKUPS_AT_ONCE, Ordering::AcqRel);
+            }
+        }
+        LOOKUPS.fetch_add(LOOKUPS_AT_ONCE, Ordering::AcqRel);
+        let taken = Taken;
+        assert!(!lookup_room());
+        static RAN: AtomicBool = AtomicBool::new(false);
+        let got = run_within(Duration::from_secs(5), || RAN.store(true, Ordering::SeqCst));
+        assert_eq!(got, Err(LookupTimedOut));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(
+            !RAN.load(Ordering::SeqCst),
+            "a refused lookup started its work"
+        );
+        drop(taken);
+        assert!(lookup_room());
+    }
+
     #[test]
     fn the_desktop_memo_is_free_while_the_folders_are_walked() {
+        let _serial = serial();
         let mut free_during_walk = false;
         let scan = desktop_scan_with(false, |_| {
             // Retried: another test's sweep may hold it for a moment; held by this caller, it
@@ -2015,6 +2157,7 @@ mod lock_tests {
 
     #[test]
     fn a_lookup_past_its_wait_answers_timed_out_at_once() {
+        let _serial = serial();
         let (release, released) = mpsc::channel::<()>();
         let began = Instant::now();
         let got = run_within(Duration::from_millis(100), move || {

@@ -8,7 +8,8 @@
 //!
 //! This computer's chats come from the hub's scan lane snapshot (`hub::local_chats`), never from
 //! a sweep on the caller's thread: the host app runs these in its own long-lived process, where a
-//! sweep could take minutes. While the first sweep runs the chats here are empty (`scanning`).
+//! sweep could take minutes. While the first sweep runs, listing, reading and sending refuse with
+//! the `scanning` answer (`listed`) rather than act on an empty list.
 
 use super::links::{self, Link};
 use super::store::Store;
@@ -140,11 +141,20 @@ impl From<Peer> for ChatPeer {
     }
 }
 
+/// This computer's chats from the scan lane's snapshot, or the `scanning` answer before the
+/// first one: no caller lists, reads or proves a sender against a list that is empty only
+/// because the first sweep has not finished.
+fn listed(store: &Store) -> Result<chat::hub::LocalChats, String> {
+    chat::hub::local_chats(store)
+        .or_scanning()
+        .map_err(str::to_string)
+}
+
 /// Every chat that can be messaged, here and on linked computers (asked over ssh in parallel).
 pub fn chat_peers(host: &dyn ServeHost) -> Result<Vec<ChatPeer>, String> {
     host.ready()?;
     let (store, me) = open()?;
-    let chats = chat::hub::local_chats(&store);
+    let chats = listed(&store)?;
     let peers = chat::all_peers_from(&store, &me, chats.sessions());
     host.note_folders(
         peers
@@ -182,7 +192,7 @@ pub fn chat_send(
     }
     let (store, me) = open()?;
     let env = |name: &str| std::env::var(name).ok();
-    let chats = chat::hub::local_chats(&store);
+    let chats = listed(&store)?;
     let sessions = chats.sessions();
     let from = identify(sessions, &env, None).map_err(|e| e.to_string())?;
     let outcome = chat::send_text_from_roster(&store, &me, &from, &target, &text, sessions)
@@ -220,7 +230,7 @@ pub fn chat_inbox(host: &dyn ServeHost) -> Result<ChatInbox, String> {
     host.ready()?;
     let store = Store::open_default().map_err(|e| e.to_string())?;
     let mut inbox = ChatInbox::default();
-    let chats = chat::hub::local_chats(&store);
+    let chats = listed(&store)?;
     for session in chats.sessions() {
         let refused = store.refused_inbox(&session.id);
         let entries = store
@@ -295,5 +305,21 @@ pub fn chat_unlink(host: &dyn ServeHost, device: String) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("no link named {device}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::hub::{SCANNING, test_lane};
+    use super::listed;
+
+    #[test]
+    fn peers_inbox_and_send_refuse_with_scanning_before_the_first_snapshot() {
+        let store = test_lane::store("serve");
+        let _lane = test_lane::hold();
+        assert_eq!(listed(&store).err().as_deref(), Some(SCANNING));
+        test_lane::publish_for(&store, vec![test_lane::chat("s-serve")]);
+        let chats = listed(&store).map(|c| c.sessions().len());
+        assert_eq!(chats, Ok(1));
     }
 }

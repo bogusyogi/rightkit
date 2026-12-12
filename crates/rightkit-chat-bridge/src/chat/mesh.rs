@@ -567,7 +567,35 @@ pub fn listing_json_from(
 
 #[cfg(test)]
 mod peers_tests {
-    use super::{UNREACHABLE_CODES, scanning_refusal};
+    use super::super::hub::test_lane::{chat, hold, publish_for, store};
+    use super::{Identity, UNREACHABLE_CODES, peers_listing, scanning_refusal};
+
+    #[test]
+    fn chat_peers_refuses_before_the_first_snapshot_and_lists_each_new_one() {
+        let store = store("peers");
+        let me = Identity {
+            alias: "Test Computer".to_string(),
+        };
+        let _lane = hold();
+        let refused = peers_listing(&store, &me).map(|_| ()).map_err(|r| r.code);
+        assert_eq!(refused, Err("scanning"));
+        publish_for(&store, vec![chat("s-first")]);
+        let first = peers_listing(&store, &me)
+            .map(|v| v.to_string())
+            .unwrap_or_default();
+        assert!(
+            first.contains("s-first") && !first.contains("s-second"),
+            "{first}"
+        );
+        publish_for(&store, vec![chat("s-first"), chat("s-second")]);
+        let second = peers_listing(&store, &me)
+            .map(|v| v.to_string())
+            .unwrap_or_default();
+        assert!(
+            second.contains("s-second"),
+            "the new snapshot is listed: {second}"
+        );
+    }
 
     #[test]
     fn with_no_snapshot_chat_peers_refuses_rather_than_list_no_chats() {

@@ -1144,36 +1144,68 @@ fn harness_pid(harness: &str, session: &str) -> Option<u32> {
         true,
         ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
     );
-    let own =
-        |process: &sysinfo::Process| is_harness_process(harness, &process.name().to_string_lossy());
+    let seen = |process: &sysinfo::Process| Seen {
+        pid: process.pid().as_u32(),
+        name: process.name().to_string_lossy().into_owned(),
+        cmd: process
+            .cmd()
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect(),
+    };
     let parent = system
         .process(Pid::from_u32(std::process::id()))?
         .parent()?;
+    let mut ancestry = Vec::new();
     let mut at = Some(parent);
     for _ in 0..8 {
         let Some(process) = at.and_then(|pid| system.process(pid)) else {
             break;
         };
-        if own(process) {
-            return Some(process.pid().as_u32());
-        }
+        ancestry.push(seen(process));
         at = process.parent();
     }
-    // The ancestry broke before reaching the harness: on Windows the plugin launcher starts the hook
-    // detached, so its parent has already exited and recording it made a running Muse chat look gone
-    // ("no chat matches", 2026-11-30). Take the live harness process that names this session on its
-    // command line (`muse resume <id>`), else the only live harness process, else none.
-    let live: Vec<&sysinfo::Process> = system.processes().values().filter(|p| own(p)).collect();
-    let naming = live.iter().find(|p| {
-        p.cmd()
-            .iter()
-            .any(|arg| arg.to_string_lossy().contains(session))
-    });
-    if let Some(process) = naming {
-        return Some(process.pid().as_u32());
+    let live: Vec<Seen> = system
+        .processes()
+        .values()
+        .filter(|p| is_harness_process(harness, &p.name().to_string_lossy()))
+        .map(seen)
+        .collect();
+    pick_harness(harness, session, &ancestry, &live)
+}
+
+/// A process as `harness_pid` saw it.
+struct Seen {
+    pid: u32,
+    name: String,
+    cmd: Vec<String>,
+}
+
+/// `harness_pid`'s choice from the hook's `ancestry` (parent first) and the `live` processes:
+/// the nearest ancestor that is the harness's own process; the ancestry can break before it (on
+/// Windows the plugin launcher starts the hook detached, so its parent has already exited and
+/// recording it made a running Muse chat look gone, "no chat matches", 2026-11-30), so then the
+/// live harness process naming this session on its command line (`muse resume <id>`), else the
+/// only live harness process, else none. Never the parent itself when it is not the harness.
+fn pick_harness(harness: &str, session: &str, ancestry: &[Seen], live: &[Seen]) -> Option<u32> {
+    if let Some(own) = ancestry
+        .iter()
+        .find(|p| is_harness_process(harness, &p.name))
+    {
+        return Some(own.pid);
+    }
+    let live: Vec<&Seen> = live
+        .iter()
+        .filter(|p| is_harness_process(harness, &p.name))
+        .collect();
+    if let Some(naming) = live
+        .iter()
+        .find(|p| p.cmd.iter().any(|arg| arg.contains(session)))
+    {
+        return Some(naming.pid);
     }
     if let [only] = live.as_slice() {
-        return Some(only.pid().as_u32());
+        return Some(only.pid);
     }
     None
 }
@@ -1239,3 +1271,51 @@ fn host_probe() {
 
 #[cfg(not(unix))]
 fn host_probe() {}
+
+#[cfg(test)]
+mod harness_tests {
+    use super::*;
+
+    fn seen(pid: u32, name: &str, cmd: &[&str]) -> Seen {
+        Seen {
+            pid,
+            name: name.to_string(),
+            cmd: cmd.iter().map(|arg| arg.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_parent_that_is_not_the_harness_is_never_registered() {
+        let ancestry = [seen(10, "claude.exe", &[]), seen(1, "explorer.exe", &[])];
+        assert_eq!(pick_harness("muse", "s-1", &ancestry, &[]), None);
+    }
+
+    #[test]
+    fn the_nearest_harness_ancestor_is_taken() {
+        let ancestry = [
+            seen(10, "node", &[]),
+            seen(20, "muse-bin-1.4.11", &[]),
+            seen(30, "muse", &[]),
+        ];
+        assert_eq!(pick_harness("muse", "s-1", &ancestry, &[]), Some(20));
+    }
+
+    #[test]
+    fn with_the_ancestry_broken_the_live_harness_naming_the_session_is_taken() {
+        let live = [
+            seen(40, "muse", &["muse", "resume", "s-2"]),
+            seen(41, "muse", &["muse", "resume", "s-1"]),
+        ];
+        assert_eq!(pick_harness("muse", "s-1", &[], &live), Some(41));
+    }
+
+    #[test]
+    fn the_only_live_harness_is_taken_and_two_that_do_not_name_the_session_are_not() {
+        let one = [seen(50, "muse.exe", &[])];
+        assert_eq!(pick_harness("muse", "s-1", &[], &one), Some(50));
+        let two = [seen(50, "muse.exe", &[]), seen(51, "muse", &[])];
+        assert_eq!(pick_harness("muse", "s-1", &[], &two), None);
+        let other = [seen(60, "museum", &[])];
+        assert_eq!(pick_harness("muse", "s-1", &[], &other), None);
+    }
+}

@@ -125,7 +125,21 @@ impl LocalChats {
     pub(super) fn snapshot(&self) -> Option<&Arc<Snapshot>> {
         self.0.as_ref()
     }
+
+    /// These chats, or [`SCANNING`] before the first snapshot: a caller that answers a person or
+    /// proves a sender refuses then, rather than treat "none listed yet" as "no chats".
+    pub(super) fn or_scanning(self) -> Result<Self, &'static str> {
+        if self.0.is_some() {
+            Ok(self)
+        } else {
+            Err(SCANNING)
+        }
+    }
 }
+
+/// The answer while the hub's first sweep since it started is still running.
+pub(super) const SCANNING: &str =
+    "scanning: this computer is still listing its chats; try again in a few seconds";
 
 /// The last snapshot. Locked only to take or replace the pointer, never across a sweep.
 static SNAPSHOT: Mutex<Option<Arc<Snapshot>>> = Mutex::new(None);
@@ -200,6 +214,18 @@ pub(super) fn local_chat(
             .into_iter()
             .find(|s| names(s, id, by)));
     }
+    hub_chat(store, id, by, |store, id| {
+        roster::local_session_by_id_within(store, id, wait)
+    })
+}
+
+/// `local_chat` in the hub: the snapshot, else `lookup` of that one chat.
+fn hub_chat(
+    store: &Store,
+    id: &str,
+    by: ChatId,
+    lookup: impl FnOnce(&Store, &str) -> Result<Option<LocalSession>, roster::LookupTimedOut>,
+) -> Result<Option<LocalSession>, roster::LookupTimedOut> {
     if let Some(found) = local_chats(store)
         .sessions()
         .iter()
@@ -207,27 +233,29 @@ pub(super) fn local_chat(
     {
         return Ok(Some(found.clone()));
     }
-    Ok(roster::local_session_by_id_within(store, id, wait)?.filter(|s| names(s, id, by)))
+    Ok(lookup(store, id)?.filter(|s| names(s, id, by)))
 }
 
-/// `local_chat` for a caller on a thread of its own that may wait (`on_local_reply`): the lookup
-/// of a chat the snapshot does not list runs on the caller's thread with no deadline and no
-/// lookup slot, so a slow disk or a burst of replies delays a reply but never drops it.
+/// `local_chat` for a reply's sender (`on_local_reply`, on a thread of its own): a chat the
+/// snapshot does not list is looked up within `REPLY_LOOKUP_WAIT`, in one of the roster's lookup
+/// slots. With every slot taken, or past the wait, the reply is refused (logged): a slow disk or a
+/// burst of frames from unlisted senders costs at most the slots, never a thread per frame.
 fn local_chat_waiting(store: &Store, id: &str, by: ChatId) -> Option<LocalSession> {
-    if !HUB_PROCESS.load(Ordering::Acquire) {
-        return roster::local_sessions(store)
-            .into_iter()
-            .find(|s| names(s, id, by));
+    match local_chat(store, id, REPLY_LOOKUP_WAIT, by) {
+        Ok(found) => found,
+        Err(roster::LookupTimedOut) => {
+            super::sendlog::event(
+                rightkit_logs::Level::Warn,
+                "chat.reply.lookup_refused",
+                json!({ "waitMs": u64::try_from(REPLY_LOOKUP_WAIT.as_millis()).unwrap_or(u64::MAX) }),
+            );
+            None
+        }
     }
-    if let Some(found) = local_chats(store)
-        .sessions()
-        .iter()
-        .find(|s| names(s, id, by))
-    {
-        return Some(found.clone());
-    }
-    roster::local_session_by_id(store, id).filter(|s| names(s, id, by))
 }
+
+/// How long a reply's thread waits for the lookup of a sender the snapshot does not list.
+const REPLY_LOOKUP_WAIT: Duration = Duration::from_secs(30);
 
 /// The working folders of this computer's chats as the hub's last scan saw them. Reads the
 /// scan already held in memory; it sweeps nothing itself, so a caller may ask every tick.
@@ -248,16 +276,25 @@ pub fn local_chat_folders() -> Vec<String> {
 const KNOWN_LOOKUP_WAIT: Duration = Duration::from_secs(1);
 
 /// Whether `id` is a chat on this computer (for `ReplyHub`). Answered from the snapshot, else a
-/// lookup of that one chat within `KNOWN_LOOKUP_WAIT`. A lookup that does not answer in time lets
-/// the reply through: `on_local_reply` runs on its own thread, looks the sender up again and
-/// relays nothing from a chat it cannot find, so a slow disk never drops a real chat's reply here.
+/// lookup of that one chat within `KNOWN_LOOKUP_WAIT`.
 pub fn is_known_local_session(id: &str) -> bool {
     let Some(store) = store() else {
         return false;
     };
-    match local_chat(store, id, KNOWN_LOOKUP_WAIT, ChatId::SessionOrHost) {
+    known(
+        local_chat(store, id, KNOWN_LOOKUP_WAIT, ChatId::SessionOrHost),
+        roster::lookup_room(),
+    )
+}
+
+/// `is_known_local_session`'s answer. A lookup that did not answer in time lets the reply through
+/// only while a lookup slot is free (`room`): `on_local_reply` looks the sender up again in one and
+/// relays nothing from a chat it cannot find, so a slow disk does not drop a real chat's reply,
+/// and with every slot taken the frame is refused here instead of waiting for one.
+fn known(found: Result<Option<LocalSession>, roster::LookupTimedOut>, room: bool) -> bool {
+    match found {
         Ok(found) => found.is_some(),
-        Err(roster::LookupTimedOut) => true,
+        Err(roster::LookupTimedOut) => room,
     }
 }
 
@@ -468,7 +505,7 @@ pub fn start(alias: &str) {
                 // A timing record, not a problem: `note` is the user-facing error slot, which an
                 // app shows as an error.
                 if pruned > 1_000 {
-                    super::sendlog::event(
+                    crate::chat::sendlog::event(
                         rightkit_logs::Level::Info,
                         "chat.hub.slow_start",
                         json!({
@@ -826,6 +863,39 @@ pub fn tick(alias: &str) {
     spawn_pass(&LINKING, "chat-links", move || links_pass(store));
 }
 
+/// Reply threads running (`start_chat`'s reply listener), at most `REPLY_THREADS_AT_ONCE`.
+static REPLY_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+const REPLY_THREADS_AT_ONCE: usize = 64;
+
+/// `work` on a thread of its own while fewer than `cap` such threads run (counted in `running`);
+/// `false`, with nothing started, at the cap or when no thread can be spawned.
+fn spawn_bounded(
+    running: &'static std::sync::atomic::AtomicUsize,
+    cap: usize,
+    name: &str,
+    work: impl FnOnce() + Send + 'static,
+) -> bool {
+    /// Frees its place when the thread ends (or never starts).
+    struct Place(&'static std::sync::atomic::AtomicUsize);
+    impl Drop for Place {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+    if running.fetch_add(1, Ordering::AcqRel) >= cap {
+        running.fetch_sub(1, Ordering::AcqRel);
+        return false;
+    }
+    let place = Place(running);
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            let _place = place;
+            work();
+        })
+        .is_ok()
+}
+
 fn spawn_pass(running: &'static AtomicBool, name: &str, pass: impl FnOnce() + Send + 'static) {
     if running
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -842,7 +912,7 @@ fn spawn_pass(running: &'static AtomicBool, name: &str, pass: impl FnOnce() + Se
     impl Drop for Running {
         fn drop(&mut self) {
             if std::thread::panicking() {
-                super::sendlog::event(
+                crate::chat::sendlog::event(
                     rightkit_logs::Level::Warn,
                     "chat.lane.panicked",
                     json!({ "lane": self.name }),
@@ -1056,6 +1126,24 @@ fn retry_outbound(store: &Store) {
                 }
             }
         }
+    }
+}
+
+/// `on_local_reply` on a thread of its own, for a reply listener (`ReplyHub`'s `on_reply`): at
+/// most `REPLY_THREADS_AT_ONCE` run at once, and a reply past that is refused (logged), so a burst
+/// of frames never starts a thread each.
+pub fn spawn_local_reply(reply: ReplyMessage) {
+    if !spawn_bounded(
+        &REPLY_THREADS,
+        REPLY_THREADS_AT_ONCE,
+        "chat-reply",
+        move || on_local_reply(reply),
+    ) {
+        super::sendlog::event(
+            rightkit_logs::Level::Warn,
+            "chat.reply.refused_busy",
+            json!({ "running": REPLY_THREADS_AT_ONCE }),
+        );
     }
 }
 
@@ -1542,9 +1630,7 @@ pub mod headless {
     /// `agent_chat::sync`'s start: register, then the reply listener.
     fn start_chat(alias: &str) {
         start(alias);
-        let on_reply = Arc::new(|reply: ReplyMessage| {
-            std::thread::spawn(move || on_local_reply(reply));
-        });
+        let on_reply = Arc::new(spawn_local_reply);
         let is_known = Arc::new(|id: &str| is_known_local_session(id));
         let reply_hub = match Store::open_default() {
             Ok(store) => ReplyHub::new_with_store(store, on_reply, is_known),
@@ -1697,15 +1783,54 @@ pub mod headless {
     }
 }
 
+/// The scan lane held for a test: no sweep runs or publishes while a test holds it, and tests
+/// that set the snapshot run one at a time.
 #[cfg(test)]
-mod snapshot_tests {
+pub(super) mod test_lane {
     use super::*;
 
-    fn chat(id: &str) -> LocalSession {
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    /// Clears the snapshot and frees the lane on drop, whatever the test's outcome.
+    pub(in crate::chat) struct Lane {
+        _serial: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Drop for Lane {
+        fn drop(&mut self) {
+            *roster::lock_timed(&SNAPSHOT) = None;
+            SCANNING.store(false, Ordering::Release);
+        }
+    }
+
+    /// Takes the lane (after any sweep under way ends) with no snapshot published.
+    pub(in crate::chat) fn hold() -> Lane {
+        let serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        let began = Instant::now();
+        while SCANNING
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            assert!(
+                began.elapsed() < Duration::from_secs(120),
+                "a sweep held the scan lane"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        *roster::lock_timed(&SNAPSHOT) = None;
+        Lane { _serial: serial }
+    }
+
+    /// Publishes `sessions` for `store` as the scan lane would.
+    pub(in crate::chat) fn publish_for(store: &Store, sessions: Vec<LocalSession>) {
+        publish(store, sessions, Duration::from_secs(1));
+    }
+
+    pub(in crate::chat) fn chat(id: &str) -> LocalSession {
         LocalSession {
             id: id.to_string(),
             kind: "claude".to_string(),
-            name: "test chat".to_string(),
+            name: format!("test chat {id}"),
             cwd: String::new(),
             status: "idle".to_string(),
             updated_ms: None,
@@ -1718,33 +1843,25 @@ mod snapshot_tests {
         }
     }
 
+    pub(in crate::chat) fn store(name: &str) -> Store {
+        Store::new(&std::env::temp_dir().join(format!("chat-{name}-{}", std::process::id())))
+    }
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::test_lane::{chat, hold, publish_for, store};
+    use super::*;
+
     #[test]
     fn callers_answer_from_the_snapshot_at_once_while_a_sweep_runs() {
-        let root = std::env::temp_dir().join(format!("chat-snapshot-{}", std::process::id()));
-        let store = Store::new(&root);
-        /// Frees the lane and clears the snapshot whatever the test's outcome, so no later test
-        /// finds the lane taken or this test's snapshot.
-        struct Lane;
-        impl Drop for Lane {
-            fn drop(&mut self) {
-                *roster::lock_timed(&SNAPSHOT) = None;
-                SCANNING.store(false, Ordering::Release);
-            }
-        }
-        // A sweep is under way and does not end in this test: the lane is taken, so no caller
-        // starts another (nor publishes over this test's snapshot), and none may wait for it.
-        if SCANNING
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            eprintln!("skipped: another test's sweep holds the scan lane");
-            return;
-        }
-        let _lane = Lane;
+        let store = store("snapshot");
+        let _lane = hold();
         let began = Instant::now();
         let before = local_chats(&store);
         assert!(before.snapshot().is_none(), "no snapshot yet: scanning");
         assert!(before.sessions().is_empty());
+        assert_eq!(local_chats(&store).or_scanning().err(), Some(SCANNING));
         publish(&store, vec![chat("abc")], Duration::from_secs(90));
         let after = local_chats(&store);
         assert_eq!(after.sessions().len(), 1);
@@ -1759,6 +1876,91 @@ mod snapshot_tests {
             ChatId::SessionOrHost
         ));
         assert!(!names(&after.sessions()[0], "local_abc", ChatId::Session));
+        assert!(after.or_scanning().is_ok());
         assert!(began.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_chat_the_snapshot_lists_is_answered_from_it_and_one_it_does_not_is_looked_up() {
+        let store = store("lookup");
+        let _lane = hold();
+        publish_for(&store, vec![chat("abc")]);
+        let listed = hub_chat(&store, "abc", ChatId::Session, |_, _| {
+            panic!("a listed chat is not looked up")
+        });
+        assert_eq!(listed.map(|c| c.map(|c| c.id)), Ok(Some("abc".to_string())));
+        let found = hub_chat(&store, "xyz", ChatId::Session, |_, id| Ok(Some(chat(id))));
+        assert_eq!(found.map(|c| c.map(|c| c.id)), Ok(Some("xyz".to_string())));
+        let host = hub_chat(&store, "local_xyz", ChatId::SessionOrHost, |_, _| {
+            Ok(Some(chat("xyz")))
+        });
+        assert_eq!(host.map(|c| c.map(|c| c.id)), Ok(Some("xyz".to_string())));
+        let wrong = hub_chat(&store, "local_xyz", ChatId::Session, |_, _| {
+            Ok(Some(chat("xyz")))
+        });
+        assert_eq!(wrong.map(|c| c.is_some()), Ok(false));
+        let slow = hub_chat(&store, "xyz", ChatId::Session, |_, _| {
+            Err(roster::LookupTimedOut)
+        });
+        assert!(slow.is_err());
+    }
+
+    #[test]
+    fn a_new_snapshot_reaches_the_next_caller_without_a_lookup() {
+        let store = store("next");
+        let _lane = hold();
+        publish_for(&store, vec![chat("abc")]);
+        let missing = hub_chat(&store, "def", ChatId::Session, |_, _| Ok(None));
+        assert_eq!(missing.map(|c| c.is_some()), Ok(false));
+        publish_for(&store, vec![chat("abc"), chat("def")]);
+        assert_eq!(local_chats(&store).sessions().len(), 2);
+        let listed = hub_chat(&store, "def", ChatId::Session, |_, _| {
+            panic!("the new snapshot lists it")
+        });
+        assert_eq!(listed.map(|c| c.map(|c| c.id)), Ok(Some("def".to_string())));
+    }
+
+    #[test]
+    fn a_timed_out_lookup_lets_a_reply_through_only_while_a_slot_is_free() {
+        assert!(known(Ok(Some(chat("abc"))), false));
+        assert!(!known(Ok(None), true));
+        assert!(known(Err(roster::LookupTimedOut), true));
+        assert!(!known(Err(roster::LookupTimedOut), false));
+    }
+
+    #[test]
+    fn past_the_cap_no_reply_thread_starts_and_a_freed_place_is_reused() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+        use std::sync::mpsc;
+        static RUNNING: AtomicUsize = AtomicUsize::new(0);
+        static RAN: AtomicBool = AtomicBool::new(false);
+        let (release, released) = mpsc::channel::<()>();
+        let released = Arc::new(Mutex::new(released));
+        for _ in 0..2 {
+            let released = Arc::clone(&released);
+            assert!(spawn_bounded(&RUNNING, 2, "test-reply", move || {
+                let _ = released
+                    .lock()
+                    .map(|r| r.recv_timeout(Duration::from_secs(30)));
+            }));
+        }
+        assert!(!spawn_bounded(&RUNNING, 2, "test-reply", || RAN
+            .store(true, Ordering::SeqCst)));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!RAN.load(Ordering::SeqCst), "a refused reply thread ran");
+        drop(release);
+        let began = Instant::now();
+        while RUNNING.load(Ordering::Acquire) > 0 {
+            assert!(
+                began.elapsed() < Duration::from_secs(10),
+                "the places were not freed"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (done, finished) = mpsc::channel();
+        assert!(spawn_bounded(&RUNNING, 2, "test-reply", move || {
+            let _ = done.send(());
+        }));
+        assert!(finished.recv_timeout(Duration::from_secs(10)).is_ok());
     }
 }
