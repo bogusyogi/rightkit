@@ -39,9 +39,13 @@ export function checkerFiles(dir = CHECKER_DIR) {
 }
 
 // One word for the checker's code as it is on disk. Line endings are read as they are: a key is a machine's own.
-export function checkerIdentity(dir = CHECKER_DIR) {
+// `without` names files of the checker's folder that the word leaves out (`checkerFeed`).
+export function checkerIdentity(dir = CHECKER_DIR, { without = [] } = {}) {
   const h = crypto.createHash("sha256");
-  for (const f of checkerFiles(dir)) { h.update(f); h.update("\0"); h.update(fs.readFileSync(path.join(dir, f))); h.update("\0"); }
+  for (const f of checkerFiles(dir)) {
+    if (without.includes(f)) continue;
+    h.update(f); h.update("\0"); h.update(fs.readFileSync(path.join(dir, f))); h.update("\0");
+  }
   return h.digest("hex").slice(0, 32);
 }
 
@@ -49,7 +53,42 @@ export function checkerIdentity(dir = CHECKER_DIR) {
 // The type checker and the formatter's toolchain are in files a check reads (the lockfile, rust-toolchain.toml);
 // these two are on the machine and in no file of the commit.
 export const TOOL_FINGERPRINTS = Object.freeze(["node --version", "pnpm --version"]);
-export const checkerFingerprint = (dir = CHECKER_DIR) => `echo right-release-checker-${checkerIdentity(dir)}`;
+export const checkerFingerprint = (dir = CHECKER_DIR, { without = [] } = {}) => `echo right-release-checker-${checkerIdentity(dir, { without })}`;
+
+// Where the checker's folder is in the repository `root`, from the root; null when it is not in it.
+function checkerPlace(root, dir) {
+  if (typeof root !== "string") return null;
+  // Where a folder really is, also when its last parts are not on disk.
+  const real = (p) => { const abs = path.resolve(p); try { return fs.realpathSync(abs); } catch { const up = path.dirname(abs); return up === abs ? abs : path.join(real(up), path.basename(abs)); } };
+  const rel = posix(path.relative(real(root), real(dir))) || ".";
+  return rel === ".." || rel.startsWith("../") || path.isAbsolute(rel) ? null : rel;
+}
+
+// ---- the version feed ----
+
+// rightkit-versions.json is data in the checker's folder, and every published version changes it. As part of the
+// checker's word it ran every check again on each such change (bogusyogi/orthic#36). Where the checker is in the
+// repository the feed is a file of the commit: a check that reads it names it, and the word leaves it out.
+export const VERSION_FEED = "rightkit-versions.json";
+
+// The feed as a file of the commit; null when the checker is not in the repository `root` or the commit does not
+// hold the feed. Then the feed is the install's, no check can name it, and it stays in the checker's word.
+export function checkerFeed(tracked, root, dir = CHECKER_DIR) {
+  const rel = checkerPlace(root, dir);
+  if (rel === null) return null;
+  const feed = rel === "." ? VERSION_FEED : `${rel}/${VERSION_FEED}`;
+  return tracked.includes(feed) ? feed : null;
+}
+
+// Rules that read less than the repository and do not open the feed. Each reads only the files its row lists
+// (changelog-version, ownership-catalog, signing-receipt-in-snapshot), or only the files it is given (the per-file
+// rules: the feed is one of json-parse's files and is keyed as that file), or starts a tool on its own read set
+// (tsc, cargo). Shown on this repository by running every such check with each file call traced. A rule that reads
+// less than the repository and is not named here has the feed added to what it reads.
+export const FEED_NOT_READ = Object.freeze(["cargo-package-list", "changelog-version", "json-parse", "node-check", "ownership-catalog", "rustfmt", "signing-receipt-in-snapshot", "toml-parse", "tsc", "yaml-parse"]);
+
+// A check's reads with the feed, where the checker's word no longer holds it and the reads do not already.
+export const feedReads = (rule, reads, feed) => (feed === null || FEED_NOT_READ.includes(rule) || reads.some((p) => under(feed, p)) ? reads : [...reads, feed].sort());
 
 // ---- the rules the gate runs per file ----
 
@@ -76,11 +115,8 @@ export const PER_FILE_INPUTS = Object.freeze({
 // folder. null when the checker is not in the repository `root`: its install is then the machine's, and no file of
 // the commit pins it.
 export function checkerLock(tracked, root, dir = CHECKER_DIR) {
-  if (typeof root !== "string") return null;
-  // Where a folder really is, also when its last parts are not on disk.
-  const real = (p) => { const abs = path.resolve(p); try { return fs.realpathSync(abs); } catch { const up = path.dirname(abs); return up === abs ? abs : path.join(real(up), path.basename(abs)); } };
-  const rel = posix(path.relative(real(root), real(dir)));
-  if (rel === ".." || rel.startsWith("../") || path.isAbsolute(rel)) return null;
+  const rel = checkerPlace(root, dir);
+  if (rel === null) return null;
   const known = new Set(tracked);
   for (let d = rel; ; d = path.posix.dirname(d)) {
     const lock = d === "." ? "pnpm-lock.yaml" : `${d}/pnpm-lock.yaml`;
@@ -287,6 +323,15 @@ export function cargoWorkspace(ws, tracked, { read, parse }) {
   try {
     const root = load(manifestAt(ws));
     if (!isTable(root.workspace)) return null; // cargo would look for the workspace in the folders above
+    // A .cargo/config in the workspace's folder or above it that names crates by path (`paths`, `[patch]`) changes
+    // the manifests cargo loads. Those are not followed here, so nothing is said about such a workspace.
+    for (let d = ws; ; d = path.posix.dirname(d)) {
+      for (const name of ["config.toml", "config"]) {
+        const file = d === "." ? `.cargo/${name}` : `${d}/.cargo/${name}`;
+        if (known.has(file) && ["paths", "patch"].some((key) => load(file)[key] !== undefined)) return null;
+      }
+      if (d === ".") break;
+    }
     const members = strings(root.workspace.members);
     if (members.some((m) => /[?[\]{}!]|\*\*/.test(m))) return null;
     const places = members.map((m) => placeFrom(ws, m));
