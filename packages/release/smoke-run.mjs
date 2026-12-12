@@ -49,8 +49,8 @@ export function buildSmoke({ runId, host, sealed, archive, versionPrinted, runti
 export async function main(argv = process.argv.slice(2), { out = console.log } = {}) {
   const opt = (name) => { const i = argv.indexOf(name); return i < 0 ? null : argv[i + 1]; };
   const sealed = opt("--sealed"); const managed = opt("--managed"); const repo = opt("--repo"); const outDir = opt("--out");
-  const host = opt("--host") ?? (process.platform === "darwin" ? "mac" : process.platform === "win32" ? "dell" : "linux"); const unit = opt("--unit") ?? "cargo:rightkit-time"; const wantCommit = opt("--commit");
-  if (!HEX64.test(String(sealed)) || !managed || !repo || !outDir) { out("usage: smoke-run.mjs --sealed <candidate sha256> --managed <root> --repo <primary RightKit checkout> --out <dir> [--host mac] [--unit cargo:rightkit-time]"); return 2; }
+  const host = opt("--host") ?? (process.platform === "darwin" ? "mac" : process.platform === "win32" ? "dell" : "linux"); const workspace = opt("--workspace") ?? "crate-rightkit-time"; const wantCommit = opt("--commit");
+  if (!HEX64.test(String(sealed)) || !managed || !repo || !outDir) { out("usage: smoke-run.mjs --sealed <candidate sha256> --managed <root> --repo <primary RightKit checkout> --out <dir> [--host mac] [--workspace crate-rightkit-time|none]"); return 2; }
   const candidate = path.join(managed, "trusted-gates", "candidates", sealed);
   const release = path.join(candidate, "node_modules", "@rightkit", "release");
   const gate = path.join(release, "bin", "rightkit-gate.mjs");
@@ -74,7 +74,7 @@ export async function main(argv = process.argv.slice(2), { out = console.log } =
   const runId = crypto.randomBytes(32).toString("hex");
   const jobsFile = path.join(path.resolve(outDir), "jobs.jsonl");
   const log = fs.openSync(path.join(outDir, "compile.log"), "w");
-  const compiled = spawnSync(process.execPath, [gate, "--to", "compile", ...(unit === "none" ? [] : ["--unit", unit]), "--commit", commit], {
+  const compiled = spawnSync(process.execPath, [gate, "--to", "compile", ...(workspace === "none" ? [] : ["--workspace", workspace]), "--commit", commit], {
     cwd: repo, windowsHide: true, stdio: ["ignore", log, log],
     env: { ...process.env, [CONTRACT_RUN_ID_ENV]: runId, [CONTRACT_SEALED_ENV]: sealed, [CONTRACT_STEP_ENV]: SMOKE_STEP, [CONTRACT_JOBS_ENV]: jobsFile },
   });

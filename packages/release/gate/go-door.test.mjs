@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { runGoDoor, wantsGoGate, locateManagedGate, SWITCHED_STAGES, DOOR_BUDGET_S, REQUEST_POLLS, CI_FIND_S, CI_POLL_S, CI_READ_FAILURES, runNameCarries, classASummary, CLASS_A_SLOWEST } from "./go-door.mjs";
+import { runGoDoor, wantsGoGate, locateManagedGate, SWITCHED_STAGES, DOOR_BUDGET_S, REQUEST_POLLS, MAX_ASKS, CI_FIND_S, CI_POLL_S, CI_READ_FAILURES, runNameCarries, classASummary, CLASS_A_SLOWEST } from "./go-door.mjs";
 import { GATE_COMMIT } from "./gate-pin.mjs";
 
 const REPO = path.resolve("/repo");
@@ -54,17 +54,18 @@ test("G17: check, compile and ci are the door's stages and all go to the Go gate
 });
 
 // What the gate says for each subcommand, in the shapes cli.go sends. run: [exit, reply, stderr]; wait: [exit, stderr];
-// statuses: per job or request id, the bodies `gate status <id> --json` gives in turn (the last is repeated; none is a
+// runSeq: the answers of `gate run` in turn instead of `run` (the last is repeated); statuses: per job or request id, the bodies `gate status <id> --json` gives in turn (the last is repeated; none is a
 // read that fails). `takes` is how long `gate run` takes on the fake clock, in ms.
-function scripted(argv, { run = [0, { status: "pass" }], wait = [0], statuses = {}, cancel = 0, takes = 0, env, noGate = false } = {}) {
+function scripted(argv, { run = [0, { status: "pass" }], runSeq = null, wait = [0], statuses = {}, cancel = 0, takes = 0, env, noGate = false } = {}) {
   const calls = [];
   const lines = [];
   const slept = [];
   const reads = {};
   let clock = 1000;
+  let asked = 0;
   const spawn = (cmd, args) => {
     calls.push([cmd, ...args]);
-    if (args[0] === "run" || args[0] === "ci") { clock += takes; return { status: run[0], stdout: run[1] === undefined ? "" : JSON.stringify(run[1]), stderr: run[2] ?? "" }; }
+    if (args[0] === "run" || args[0] === "ci") { clock += takes; const answer = runSeq ? runSeq[Math.min(asked, runSeq.length - 1)] : run; asked += 1; return { status: answer[0], stdout: answer[1] === undefined ? "" : JSON.stringify(answer[1]), stderr: answer[2] ?? "" }; }
     if (args[0] === "wait") return { status: wait[0], stdout: "", stderr: wait[1] ?? "" };
     if (args[0] === "cancel") return { status: cancel, stdout: "", stderr: "" };
     if (args[0] === "status") {
@@ -108,6 +109,19 @@ test("door: hosted compile reads the gate's final answer, not its pre-run queued
   assert.equal(runGoDoor(["--to", "compile"], io(fail.spawn, env)), 1);
 });
 
+test("door: hosted CI never reads or polls a request after the gate's exit 4: 2, nothing asked again", () => {
+  const env = { RK_GATE: "/g", GITHUB_ACTIONS: "true", GATE_HOME: "/tmp/h" };
+  for (const stage of ["check", "compile", "ci"]) {
+    const g = scripted(["--to", stage], { run: [4, undefined, THIS_REQUEST], statuses: { r1: [{ status: "queued", jobs: [{ job: "j1", new: true }] }] }, env });
+    assert.equal(g.code, 2, stage);
+    assert.equal(g.calls.length, 1, "only the one gate ci call: no status read, no cancel");
+    assert.equal(g.calls[0][1], "ci");
+    assert.equal(g.statusReads.length, 0);
+    assert.equal(g.cancels.length, 0);
+    assert.match(g.text, /gave no answer in time; not asked again/);
+  }
+});
+
 test("door: the gate's 3 (down), a refused list and a queued check are 2, never 0 or 3", () => {
   for (const [status, reply] of [[3, undefined], [2, { status: "bad-config", problems: ["x"] }], [0, { status: "queued", jobs: [{ job: "j" }] }], [0, undefined]]) {
     assert.equal(runGoDoor(["--to", "check"], io(fakeGate(status, reply).spawn)), 2, `gate exit ${status} ${JSON.stringify(reply)}`);
@@ -123,7 +137,14 @@ test("RK-01: a gate that gave no answer in time is read by its request id; the j
   assert.equal(checking.statusReads.length, REQUEST_POLLS);
   assert.deepEqual(checking.slept, Array(REQUEST_POLLS - 1).fill(1000), "one second apart");
   assert.equal(checking.cancels.length, 0);
-  assert.match(checking.text, /request r1: Class A is still running; the existing gate CLI cannot cancel a request/);
+  assert.match(checking.text, /request r1: no answer yet: when last read \(`gate status r1`\) the service was still checking Class A; nothing is cancelled, because the gate has no request-level cancel[^\n]*the service may still start local jobs or, for --to ci, a CI run for it later; not asked again/);
+  // --to ci: the CLI's ask timed out from the send, the service answers nothing yet and may start CI later; the door says so and claims no cancel.
+  const ciChecking = scripted(["--to", "ci"], { run: [4, undefined, THIS_REQUEST], statuses: { r1: [{ status: "checking" }] } });
+  assert.equal(ciChecking.code, 2);
+  assert.equal(ciChecking.cancels.length, 0);
+  assert.match(ciChecking.text, /no answer yet/);
+  assert.match(ciChecking.text, /may still start local jobs or, for --to ci, a CI run for it later/);
+  assert.doesNotMatch(ciChecking.text, /Class A is still running/);
   // The service finished just after the CLI gave up: its jobs that this request queued are cancelled, and only those.
   const late = scripted(["--to", "compile"], { run: [4, undefined, THIS_REQUEST], statuses: { r1: [{ status: "checking" }, { status: "queued", jobs: [{ job: "j1", new: true }, { job: "j2" }, { job: "j3", new: true }] }] } });
   assert.equal(late.code, 2);
@@ -302,7 +323,7 @@ test("RK-01: the door takes only the flags it acts on; every other token is 2 wi
     assert.match(g.text, /^rightkit-gate: \S+/, row.join(" "));
   }
   const retired = scripted(["--to", "compile", "--unit", "cargo:x"]);
-  assert.match(retired.text, /^rightkit-gate: --unit is not supported by the door; pass --workspace <id> from gate\.json, or nothing for the whole commit$/);
+  assert.match(retired.text, /^rightkit-gate: --unit is not supported by the door; pass --workspace <id> \(a root crate is `crate-<name>`, made by the owner step list: splitRootByCrate in packages\/release\/gate\/scan-steps\.mjs; any other id is a workspace of the repository's gate\.json\), or nothing for the whole commit$/);
   assert.match(scripted(["--to", "check", "--full-a"]).text, /^rightkit-gate: --full-a is not supported by the door$/);
   assert.match(scripted(["--to", "check", "stray"]).text, /^rightkit-gate: stray is not supported by the door$/);
   for (const stage of ["compile", "ci"]) {
@@ -439,9 +460,9 @@ test("RK-01: after gate wait exits 1, each job's status decides: fail is 1; canc
 
 test("RK-01: a request another holds is waited for, never asked again, and its jobs are never cancelled", () => {
   const busy = { status: "busy", busy: [{ workspace: "root", job: "j9", state: "running", commit: SHA_A }] };
-  const pass = scripted(["--to", "compile", "--commit", SHA_A], { run: [2, busy], wait: [0] });
+  const pass = scripted(["--to", "compile", "--commit", SHA_A], { runSeq: [[2, busy], [0, { status: "pass" }]], wait: [0] });
   assert.equal(pass.code, 0, pass.text);
-  assert.equal(pass.runs.length, 1, "no second run");
+  assert.equal(pass.runs.length, 2, "held job passed: the gate is asked again for the rest, which the stand-in passes");
   assert.deepEqual(pass.waits, [["/opt/gate/gate", "wait", "j9", "--timeout", String(DOOR_BUDGET_S)]]);
   assert.match(pass.text, /held by another request: job j9 \(workspace root, running, commit a{40}\)/);
   const timeout = scripted(["--to", "compile", "--commit", SHA_A], { run: [2, busy], wait: [4, "still waiting on: j9\n"] });
@@ -459,6 +480,35 @@ test("RK-01: a request another holds is waited for, never asked again, and its j
   const none = scripted(["--to", "compile"], { run: [2, { status: "busy", busy: [] }] });
   assert.equal(none.code, 2);
   assert.equal(none.waits.length, 0);
+});
+
+test("R3: after the held jobs pass the door asks the gate again, and only the gate's own pass is 0 (two workspaces, one held, one todo)", () => {
+  const busy = { status: "busy", busy: [{ workspace: "ws-held", job: "j9", state: "running", commit: SHA_A }] };
+  const argv = ["--to", "compile", "--commit", SHA_A];
+  // The stand-in gate: the first ask drops ws-todo (busy), the second ask for the same commit and stage passes it.
+  const pass = scripted(argv, { runSeq: [[2, busy], [0, { status: "pass" }]], wait: [0] });
+  assert.equal(pass.code, 0, pass.text);
+  assert.deepEqual(pass.calls.map((c) => c[1]), ["run", "wait", "run"], "ask, wait for the held job, ask again");
+  assert.deepEqual(pass.runs[1].slice(0, 7), pass.runs[0].slice(0, 7), "the same commit and stage");
+  // The second ask is not a pass: the door is not 0 however the held job ended.
+  const fail = scripted(argv, { runSeq: [[2, busy], [1, { status: "class-a-failed", class_a: { checks: [{ id: "x", status: "fail" }] } }]], wait: [0] });
+  assert.equal(fail.code, 1);
+  assert.equal(fail.runs.length, 2);
+  const refused = scripted(argv, { runSeq: [[2, busy], [2, { status: "bad-config", problems: ["x"] }]], wait: [0] });
+  assert.equal(refused.code, 2);
+  // The second ask queues the other workspace's job: it is waited for too.
+  const queued = scripted(argv, { runSeq: [[2, busy], [0, { status: "queued", jobs: [{ job: "j10", new: true }] }]], wait: [0] });
+  assert.equal(queued.code, 0, queued.text);
+  assert.deepEqual(queued.waits.map((w) => w[2]), ["j9", "j10"]);
+  // The held job fails: the second ask is never made.
+  const heldFailed = scripted(argv, { runSeq: [[2, busy], [0, { status: "pass" }]], wait: [1], statuses: { j9: [{ status: "fail" }] } });
+  assert.equal(heldFailed.code, 1);
+  assert.equal(heldFailed.runs.length, 1, "no second ask after a held job failed");
+  // A gate that keeps answering busy is asked a bounded number of times and is never 0.
+  const always = scripted(argv, { runSeq: [[2, busy]], wait: [0] });
+  assert.equal(always.code, 2);
+  assert.equal(always.runs.length, MAX_ASKS);
+  assert.match(always.text, /said busy 5 times; not a pass/);
 });
 
 test("RK-01: a compile with no gate installed is 2 with nothing run, and never falls back to the old gate", () => {
