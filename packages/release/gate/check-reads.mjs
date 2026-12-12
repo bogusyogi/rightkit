@@ -51,6 +51,74 @@ export function checkerIdentity(dir = CHECKER_DIR) {
 export const TOOL_FINGERPRINTS = Object.freeze(["node --version", "pnpm --version"]);
 export const checkerFingerprint = (dir = CHECKER_DIR) => `echo right-release-checker-${checkerIdentity(dir)}`;
 
+// ---- the rules the gate runs per file ----
+
+// The gate keeps a pass per file for these rules, in a slot keyed on every other file under the check's reads
+// (RustRight classa.go planChecks). With `.` that is every file of the repository that the rule does not check,
+// so a change to any of them ran the rule again on all of its files. Named here: the files, besides the ones it
+// checks, that decide what the rule checks or how. Nothing else a commit carries can change its answer for a file.
+const FIXTURES = ".rightkit/fixture-files.json"; // files declared malformed on purpose: the planner leaves them out
+const nameOf = (f) => f.slice(f.lastIndexOf("/") + 1);
+export const PER_FILE_INPUTS = Object.freeze({
+  // The edition is in the nearest Cargo.toml above a file (or its workspace's); rustfmt reads rustfmt.toml and
+  // .rustfmt.toml above it and runs from the toolchain rust-toolchain.toml names; vendor/upstream-files.json says
+  // which vendored files are another project's and are left as they are. Every .toml file covers the first three.
+  "rustfmt": (f) => f.endsWith(".toml") || nameOf(f) === "rust-toolchain" || f === "vendor/upstream-files.json" || f === FIXTURES,
+  // Whether a .js file is a module or a script is in the nearest package.json above it.
+  "node-check": (f) => nameOf(f) === "package.json" || f === FIXTURES,
+  "json-parse": (f) => f === FIXTURES,
+  // The TOML parser (smol-toml) is loaded from the checker's install, which no file of the checker's own holds.
+  "toml-parse": (f, { checkerLock: lock } = {}) => f === FIXTURES || f === lock,
+  "yaml-parse": () => false,
+});
+
+// The lockfile that pins what the checker loads from its install: the nearest pnpm-lock.yaml above the checker's
+// folder. null when the checker is not in the repository `root`: its install is then the machine's, and no file of
+// the commit pins it.
+export function checkerLock(tracked, root, dir = CHECKER_DIR) {
+  if (typeof root !== "string") return null;
+  // Where a folder really is, also when its last parts are not on disk.
+  const real = (p) => { const abs = path.resolve(p); try { return fs.realpathSync(abs); } catch { const up = path.dirname(abs); return up === abs ? abs : path.join(real(up), path.basename(abs)); } };
+  const rel = posix(path.relative(real(root), real(dir)));
+  if (rel === ".." || rel.startsWith("../") || path.isAbsolute(rel)) return null;
+  const known = new Set(tracked);
+  for (let d = rel; ; d = path.posix.dirname(d)) {
+    const lock = d === "." ? "pnpm-lock.yaml" : `${d}/pnpm-lock.yaml`;
+    if (known.has(lock)) return lock;
+    if (d === ".") return null;
+  }
+}
+const inputContext = (tracked, { root, checkerDir = CHECKER_DIR } = {}) => ({ checkerLock: checkerLock(tracked, root, checkerDir) });
+
+// What a per-file rule reads: every file in the commit that one of its patterns takes, and the rule's inputs above.
+// `["."]` for a rule with no inputs named here, for a pattern that is not `*.<extension>`, and when the commit has
+// no file for it. `root` is the repository's folder: without it the checker's lockfile is not known and not read.
+export function perFileReads(rule, patterns, tracked, { root, checkerDir } = {}) {
+  const inputs = Object.hasOwn(PER_FILE_INPUTS, rule) ? PER_FILE_INPUTS[rule] : null;
+  const extensions = (Array.isArray(patterns) ? patterns : []).map((p) => /^\*(\.[A-Za-z0-9]+)$/.exec(p)?.[1] ?? null);
+  if (!inputs || extensions.includes(null)) return ["."];
+  const checked = tracked.filter((f) => extensions.some((e) => nameOf(f).endsWith(e) && nameOf(f).length > e.length));
+  if (!checked.length) return ["."];
+  const context = inputContext(tracked, { root, checkerDir });
+  return [...new Set([...checked, ...tracked.filter((f) => inputs(f, context))])].sort();
+}
+
+// An input that the rule also checks cannot be in the slot's key as another file: the gate takes it as one of the
+// rule's own files, so a change to it ran the rule on that file alone. For json-parse that is the list of files
+// declared malformed: a file taken off the list kept the pass it got while it was on it. The command is in the key
+// too, so such an input's bytes go there, as a word the command does not read. `""` when the rule has none.
+export function perFileKeyWord(rule, patterns, tracked, { root, checkerDir, read = (f) => fs.readFileSync(path.join(root, f)) } = {}) {
+  const reads = perFileReads(rule, patterns, tracked, { root, checkerDir });
+  if (reads.includes(".")) return "";
+  const extensions = patterns.map((p) => p.slice(1));
+  const context = inputContext(tracked, { root, checkerDir });
+  const both = tracked.filter((f) => PER_FILE_INPUTS[rule](f, context) && extensions.some((e) => nameOf(f).endsWith(e))).sort();
+  if (!both.length) return "";
+  const h = crypto.createHash("sha256");
+  for (const f of both) h.update(read(f));
+  return `RK_CHECK_INPUTS=${h.digest("hex").slice(0, 32)} `;
+}
+
 // ---- tsconfig.json: where a project can reach ----
 
 // tsconfig.json is JSON with comments and trailing commas.
