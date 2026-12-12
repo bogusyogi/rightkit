@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.15
+
+- Fix (bogusyogi/pulse#191): a post claiming to be a linked computer, by its stable device id (matched in any case) or, with no device id that names a link, by the computer's name, is refused (reason `forged_sender`) unless it is signed by a chat key that computer's links pin, the device link or its ssh twin (`forged_sender_detail`, `forged_by`, `links::twin_of`, new). Before, it was delivered marked unverified, so a caller could choose the sender by writing another computer's device id, its ssh twin's id or no id at all into the envelope. A computer with no pinned key yet (the trust-on-first-use window right after `chat link`) and a meshed envelope (the device link's own authenticated stream) are unaffected. `links::find_by_device_id` matches ids in any case.
+- Fix (bogusyogi/pulse#140): `chat status` says the Codex idle wake is not used on Windows, and `status --machine` adds `chatCodexWakeIdleUsed` (false on Windows); `chatCodexWakeIdle` keeps showing the stored switch. On Windows no headless turn is started, because the Codex app's ownership check is not implemented there, so an idle chat only reads the message with its owner's next prompt.
+- Fix (bogusyogi/pulse#592): the sender's receipt for a `--file` send says the files reached that computer ahead of the message (`N file(s), M bytes`) on `delivered`, `queued` and `sent` outcomes, and for `held` that the message is held there and names where they were saved once delivered (`with_file_receipt`, `file_receipt_line`). Before, it showed only the message's state.
+- Docs: the reply thread's comment in `hub` states the bounded lookup (`REPLY_LOOKUP_WAIT`).
+- Tests: `forged_tests` covers the refusal, the twin's pinned key and the trust-on-first-use window, and the receipt line for every state. Not yet run: builds are paused; the reviewer's run verifies.
+
 ## 0.2.14
 
 - Fix (bogusyogi/pulse#849): no chat caller waits on a roster sweep any more. In the hub, the background scan lane (`chat-scan`, `hub::scan_pass`) is the only caller of `roster::local_sessions`; it publishes a shared snapshot (`hub::Snapshot`: the chats, when the sweep ended, how long it took). `hub::local_chats` returns that snapshot and never sweeps or waits; before the first one it returns no chats (no snapshot: scanning) and asks the lane for a sweep, which is a no-op while one runs. Before, a `chat.peers` answer, a delivery, a received post, a reply and the reply listener's check each swept the chat folders themselves or waited for the sweep under way (the Desktop record walk, the Codex state database, the process checks), for minutes on a busy disk.

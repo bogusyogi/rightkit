@@ -2367,6 +2367,7 @@ fn status(machine: bool) -> Result<(), String> {
                    "chatSocketFallback": store.socket_fallback(),
                    "chatClaudeProfiles": store.claude_profiles(),
                    "chatCodexWakeIdle": store.codex_wake_idle(),
+                   "chatCodexWakeIdleUsed": store.codex_wake_idle() && !cfg!(windows),
                    "chatClaudeWakeIdle": store.claude_wake_idle(),
                    "chatMuseWakeIdle": store.muse_wake_idle(),
                    "chatCodexAppDelivery": store.codex_app_delivery(),
@@ -2449,8 +2450,14 @@ fn status(machine: bool) -> Result<(), String> {
         }
     );
     println!(
-        "Start a turn in an idle Codex chat when a message arrives (chatCodexWakeIdle): {}",
-        if store.codex_wake_idle() { "on" } else { "off" }
+        "Start a turn in an idle Codex chat when a message arrives (chatCodexWakeIdle): {}{}",
+        if store.codex_wake_idle() { "on" } else { "off" },
+        if cfg!(windows) {
+            " (not used on Windows: the Codex app's ownership check is not implemented there, so \
+             an idle chat only reads the message with its owner's next prompt)"
+        } else {
+            ""
+        }
     );
     println!(
         "Start a turn in an idle Claude chat (Claude Desktop) when a message arrives (chatClaudeWakeIdle): {}",

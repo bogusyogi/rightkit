@@ -540,19 +540,30 @@ pub fn find(store: &Store, device: &str) -> Option<Link> {
 /// The link whose peer reported this stable device id (a device link's own id, or the chat
 /// device id its ssh twin pinned).
 pub fn find_by_device_id(store: &Store, device_id: &str) -> Option<Link> {
+    let same = |id: Option<&str>| id.is_some_and(|id| id.eq_ignore_ascii_case(device_id));
     resolved(store)
         .into_iter()
         .find(|(l, twin)| {
-            l.device_id.as_deref() == Some(device_id)
-                || identity_of(store, l)
-                    .and_then(|i| i.chat_device_id)
-                    .as_deref()
-                    == Some(device_id)
-                || twin
-                    .as_ref()
-                    .is_some_and(|t| t.device_id.as_deref() == Some(device_id))
+            same(l.device_id.as_deref())
+                || same(identity_of(store, l).and_then(|i| i.chat_device_id).as_deref())
+                || twin.as_ref().is_some_and(|t| same(t.device_id.as_deref()))
         })
         .map(|(link, _)| link)
+}
+
+/// The other half of `link`'s computer: the ssh link a device link falls back to, or the device
+/// link an ssh link is the twin of (`resolved`). `None` when the computer has one link.
+pub fn twin_of(store: &Store, link: &Link) -> Option<Link> {
+    let same = |a: &Link| a.device == link.device && a.ssh == link.ssh;
+    resolved(store).into_iter().find_map(|(l, twin)| {
+        if same(&l) {
+            twin
+        } else if twin.as_ref().is_some_and(same) {
+            Some(l)
+        } else {
+            None
+        }
+    })
 }
 
 /// Where `<cli>` lives when the link does not say: PATH, then the installed app on a Mac,

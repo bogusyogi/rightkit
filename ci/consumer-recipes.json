@@ -3949,7 +3949,7 @@
       "pkId": "PK165",
       "id": "ci/consumers/rightkit-chat-bridge/src/main.rs",
       "files": {
-        "Cargo.toml": "30d8ffacb8dee6501d49e1136b352563abbe297a1ff9e2307d3f4c6ddedba4b6",
+        "Cargo.toml": "164dc311b1d2f3141ac6050bf3075a72139ccf39e4aba6c50432910facf6eb12",
         "README.md": "55704f4024119e42fc28dad9e529ce3ef1cf30f95166889d902ba765087b996b",
         "src/main.rs": "72b5d81d5ee3555eaee6746feb93cbac8930deaabd875b7391786c6db9841925"
       }

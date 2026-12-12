@@ -848,6 +848,51 @@ fn sender_link(store: &Store, env: &Envelope) -> Option<links::Link> {
     links::find_by_device_id(store, id)
 }
 
+/// A post claiming to be a linked computer, by its device id (any case) or, with no device id
+/// that names a link, by the computer's name, that is signed by no key the computer's links pin
+/// (the link and its twin): a caller-chosen sender impersonating a known computer (#191),
+/// refused rather than delivered marked unverified. Before either link has pinned a key (the
+/// trust-on-first-use window right after `chat link`) its early messages still arrive marked
+/// unverified, so day-one delivery is not blocked; a meshed envelope is left to the device
+/// link's own authenticated stream.
+fn forged_sender_detail(store: &Store, env: &Envelope) -> Option<String> {
+    let meshed = !env.mesh.is_empty() && env.mesh == env.from.device_id;
+    if meshed {
+        return None;
+    }
+    let link = sender_link(store, env).or_else(|| {
+        let name = env.from.device.trim();
+        if name.is_empty() {
+            None
+        } else {
+            links::find(store, name)
+        }
+    })?;
+    let twin = links::twin_of(store, &link);
+    forged_by(&link, twin.as_ref(), |l| signed_by(store, l, env))
+}
+
+/// `forged_sender_detail`'s verdict for a computer's `link` and its `twin`: refused when either
+/// pins a chat key and `signed` holds for neither of those that do.
+fn forged_by(
+    link: &links::Link,
+    twin: Option<&links::Link>,
+    signed: impl Fn(&links::Link) -> bool,
+) -> Option<String> {
+    let pinned: Vec<&links::Link> = std::iter::once(link)
+        .chain(twin)
+        .filter(|l| l.chat_key.is_some())
+        .collect();
+    if pinned.is_empty() || pinned.into_iter().any(signed) {
+        return None;
+    }
+    Some(brand::branded(&format!(
+        "this message claims to be from \"{}\", a linked computer, but is not signed by its \
+         pinned chat key; it was refused, not delivered",
+        link.device
+    )))
+}
+
 /// Who sent `env`, as this computer states it. The machine is stamped here, with the name of
 /// the link the message came over (`sender_link`), not the name the sender gave itself, and
 /// only when the envelope is signed by the chat key that link pinned (`signed_by`); otherwise
@@ -2960,7 +3005,8 @@ pub fn send_with_files_traced(
             "chat.attach.sent",
             json!({ "files": paths.len(), "bytes": bytes }),
         );
-        send_to_peer(
+        let (file_count, file_bytes) = (attachment.count, attachment.bytes);
+        let outcome = send_to_peer(
             store,
             me,
             from,
@@ -2970,7 +3016,8 @@ pub fn send_with_files_traced(
             Some(attachment),
             id,
             Within::standard(),
-        )
+        )?;
+        Ok(with_file_receipt(outcome, file_count, file_bytes))
     })();
     sending.finish(match &result {
         Ok(outcome) => ReceiptState::parse(&outcome.status)
@@ -2979,6 +3026,40 @@ pub fn send_with_files_traced(
         Err(error) => trace_error_code(error),
     });
     result
+}
+
+/// The sender's receipt for a `--file` send: the files were transferred before the message, so a
+/// receipt that says only the message's state says nothing about them (#592). The saved path is
+/// known only on the receiving computer, so it is not repeated here: the message there names it.
+fn with_file_receipt(mut outcome: SendOutcome, files: u32, bytes: u64) -> SendOutcome {
+    let state = ReceiptState::parse(&outcome.status).unwrap_or(ReceiptState::Unknown);
+    if let Some(line) = file_receipt_line(state, files, bytes) {
+        outcome.detail = if outcome.detail.is_empty() {
+            line
+        } else {
+            format!("{} {line}", outcome.detail)
+        };
+    }
+    outcome
+}
+
+/// What a `--file` send's receipt adds for a message in `state`: the files are on that computer
+/// once the message is delivered, queued or sent there; a held message has not reached its chat
+/// yet, so it names where they were saved only once it is delivered. Nothing for a refused,
+/// failed or unknown outcome.
+fn file_receipt_line(state: ReceiptState, files: u32, bytes: u64) -> Option<String> {
+    let line = match state {
+        ReceiptState::Delivered | ReceiptState::Queued | ReceiptState::Sent => format!(
+            "The {files} file(s) ({bytes} bytes) went to that computer ahead of the message; the \
+             message there names where they were saved."
+        ),
+        ReceiptState::Held => format!(
+            "The {files} file(s) ({bytes} bytes) are on that computer; the message is held there \
+             and names where they were saved once it is delivered."
+        ),
+        _ => return None,
+    };
+    Some(brand::branded(&line))
 }
 
 /// The files of a `--file` send, checked before anything is sent: each an existing regular file
@@ -3611,6 +3692,10 @@ fn receive_inner(
              (use `@cli@ chat send` here)",
         ));
     }
+    if let Some(detail) = forged_sender_detail(store, env) {
+        *reason = "forged_sender";
+        return refuse(&detail);
+    }
     // In the hub the target comes from the scan lane's snapshot, and a lookup of that one chat
     // (at most `LOOKUP_WAIT`) only when the snapshot does not list it; never a sweep. Every
     // delivery used to sweep every chat folder itself (on the Dell ~7 GB), so under a disk stall a
@@ -4166,5 +4251,53 @@ mod from_chat_tests {
         let read = FromChat::read(&nowhere(), &me, &terminal, Some(&sessions[..]));
         assert_eq!(read.harness, "");
         assert!(read.stamp.is_none());
+    }
+}
+
+#[cfg(test)]
+mod forged_tests {
+    use super::*;
+
+    fn link(device: &str, key: Option<&str>) -> links::Link {
+        links::Link {
+            device: device.to_string(),
+            chat_key: key.map(str::to_string),
+            ..links::Link::default()
+        }
+    }
+
+    #[test]
+    fn a_post_signed_by_no_pinned_key_of_the_computer_is_refused() {
+        let dev = link("Mac", Some("aa"));
+        let detail = forged_by(&dev, None, |_| false).expect("refused");
+        assert!(detail.contains("\"Mac\""), "{detail}");
+        assert!(forged_by(&dev, None, |_| true).is_none());
+    }
+
+    #[test]
+    fn the_twin_s_pinned_key_counts_when_the_named_link_pins_none() {
+        let dev = link("Mac", None);
+        let ssh = link("mac-ssh", Some("bb"));
+        assert!(forged_by(&dev, Some(&ssh), |_| false).is_some());
+        assert!(forged_by(&dev, Some(&ssh), |l| l.device == "mac-ssh").is_none());
+        assert!(forged_by(&dev, Some(&ssh), |l| l.device == "Mac").is_some());
+    }
+
+    #[test]
+    fn before_any_key_is_pinned_a_post_is_not_refused() {
+        assert!(forged_by(&link("Mac", None), Some(&link("m", None)), |_| false).is_none());
+    }
+
+    #[test]
+    fn a_file_receipt_names_the_files_for_each_state() {
+        for state in [ReceiptState::Delivered, ReceiptState::Queued, ReceiptState::Sent] {
+            let line = file_receipt_line(state, 2, 10).expect("a line");
+            assert!(line.contains("2 file(s) (10 bytes) went to that computer"), "{line}");
+        }
+        let held = file_receipt_line(ReceiptState::Held, 1, 5).expect("a line");
+        assert!(held.contains("held there"), "{held}");
+        for state in [ReceiptState::Refused, ReceiptState::Unknown, ReceiptState::Unsupported] {
+            assert!(file_receipt_line(state, 1, 5).is_none());
+        }
     }
 }
