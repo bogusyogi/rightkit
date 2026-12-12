@@ -43,11 +43,15 @@ on:
         type: string
         required: false
         default: ""
+  # G17: a pull request never starts CI; only the gate's dispatch does. A push to main runs the cheap rows that mark main green and no compile leg.
+  push:
+    branches: [main]
 permissions:
   contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # Only the gate starts this workflow (workflow_dispatch, G17). A started run is never cancelled by a later one.
+  # Let main establish a green baseline; default single pending slot coalesces newer pushes (G17: a push to main is the only run a pull request's merge starts).
+  # A started run is never cancelled by a later one. Immutable qualification uses separate per-run groups.
   cancel-in-progress: false
 env:
   NODE_VERSION: "26.15.0"
@@ -219,9 +223,9 @@ jobs:
           rust: ${{ matrix.rust }}
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          # Only a gate dispatch starts this workflow (G17), so every run restores and saves the Rust cache.
+          # A gate dispatch restores and saves the Rust cache; a push to main restores nothing (61 pushes on 2026-10-23 exhausted the Actions storage egress).
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: true
+          restore-cache: ${{ github.event_name != 'push' }}
       # @rightkit/release's template-contract test runs a real class A check, which runs cargo-deny & cargo-audit only from an
       # enrolled executable; a shard that tests packages/release needs the pinned ones (hygiene pins the same versions).
       - name: Install the pinned Cargo scan tools for the release template contract
@@ -297,9 +301,9 @@ jobs:
           rust: ${{ matrix.rust }}
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          # Only a gate dispatch starts this workflow (G17), so every run restores and saves the Rust cache.
+          # A gate dispatch restores and saves the Rust cache; a push to main restores nothing (61 pushes on 2026-10-23 exhausted the Actions storage egress).
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: true
+          restore-cache: ${{ github.event_name != 'push' }}
           derived-data: ${{ matrix.swift && 'xcode-27' || '' }}
       - name: Install the pinned Cargo scan tools for the release template contract
         if: ${{ contains(format(' {0} ', matrix.tokens), ' npm:packages/release ') }}
@@ -375,9 +379,9 @@ jobs:
           rust: "true"
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          # Only a gate dispatch starts this workflow (G17), so every run restores and saves the Rust cache.
+          # A gate dispatch restores and saves the Rust cache; a push to main restores nothing (61 pushes on 2026-10-23 exhausted the Actions storage egress).
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: true
+          restore-cache: ${{ github.event_name != 'push' }}
       - name: Dependent closure check
         shell: bash
         env:
@@ -445,9 +449,9 @@ jobs:
           rust: "true"
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          # Only a gate dispatch starts this workflow (G17), so every run restores and saves the Rust cache.
+          # A gate dispatch restores and saves the Rust cache; a push to main restores nothing (61 pushes on 2026-10-23 exhausted the Actions storage egress).
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: true
+          restore-cache: ${{ github.event_name != 'push' }}
       - name: Dependent closure check
         shell: bash
         env:
@@ -512,9 +516,9 @@ jobs:
           ignore-install-scripts: "true"
           cache-key: rk-ubuntu-hygiene
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          # Only a gate dispatch starts this workflow (G17), so every run restores and saves the Rust cache.
+          # A gate dispatch restores and saves the Rust cache; a push to main restores nothing (61 pushes on 2026-10-23 exhausted the Actions storage egress).
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: true
+          restore-cache: ${{ github.event_name != 'push' }}
       - name: Install the pinned Cargo scan tools
         uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
         with:
@@ -617,8 +621,8 @@ jobs:
       - name: Size of the gate's Class A home
         if: ${{ always() }}
         run: du -sh "$GATE_HOME"/cache "$GATE_HOME"/artifacts "$GATE_HOME"/builds 2>/dev/null || true
-      - name: Keep the gate's Class A results for the next run
-        if: ${{ success() && github.event_name == 'workflow_dispatch' }}
+      - name: Keep the gate's Class A results for the next run (a dispatch or a push to main)
+        if: ${{ success() && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: |

@@ -141,11 +141,16 @@ test("ci.yml is startable by the gate: the trigger and the three inputs, in the 
   assert.equal(CI["run-name"], "rightkit-shared-ci ${{ inputs.request_id || github.event_name }}", "the door finds the run by the request id in its name");
 });
 
-test("G17: ci.yml's on: has exactly workflow_dispatch; no push or pull request starts it, and a started run is never cancelled", () => {
-  assert.deepEqual(Object.keys(CI.on), ["workflow_dispatch"]);
-  assert.ok(!/^\s{0,4}(push|pull_request|pull_request_target|schedule)\s*:/m.test(CI_TEXT.slice(0, CI_TEXT.indexOf("\njobs:"))), "no trigger-shaped key before the jobs");
+test("G17: a pull request never starts ci.yml; only the gate's dispatch and a push to main do, and a started run is never cancelled", () => {
+  assert.deepEqual(Object.keys(CI.on).sort(), ["push", "workflow_dispatch"]);
+  assert.deepEqual(CI.on.push, { branches: ["main"] });
+  for (const key of ["pull_request", "pull_request_target", "schedule"]) assert.ok(!(key in CI.on), `no ${key} trigger key`);
+  assert.ok(!/^\s{0,4}(pull_request|pull_request_target|schedule)\s*:/m.test(CI_TEXT.slice(0, CI_TEXT.indexOf("\njobs:"))), "no trigger-shaped key before the jobs");
   assert.equal(String(CI.concurrency["cancel-in-progress"]), "false");
-  assert.ok(!/github\.event_name\s*[!=]=\s*'(push|pull_request)'/.test(CI_TEXT), "no condition names a push or a pull request");
+  const conditions = [];
+  const collect = (node) => { if (node && typeof node === "object") for (const [k, v] of Object.entries(node)) { if (k === "if") conditions.push(String(v)); collect(v); } };
+  collect(CI.jobs);
+  assert.ok(conditions.length > 0 && conditions.every((c) => !/pull_request/.test(c)), "no step or job condition mentions pull_request");
 });
 
 test("ci.yml: the guard checks expected_tree, and plan stops on another commit or tree before preflight", () => {

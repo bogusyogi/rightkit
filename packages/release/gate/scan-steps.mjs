@@ -18,7 +18,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { planScans, runScans, scanFailures, scanDeferrals, scanToolPolicyFromPipeline, defaultSpawnAsync, writeTscProject, TSC_PROJECT } from "../deterministic-scans.mjs";
-import { TOOL_FINGERPRINTS, checkerFingerprint, outsideReads, perFileKeyWord, perFileReads, tscReads } from "./check-reads.mjs";
+import { TOOL_FINGERPRINTS, cargoLayoutWord, cargoPackageReads, cargoWorkspace, checkerFingerprint, outsideReads, perFileKeyWord, perFileReads, tscReads } from "./check-reads.mjs";
 import * as appCheck from "../app-check.mjs";
 import * as lockGraph from "../lock-graph.mjs";
 import * as crateWorkspaces from "../crate-workspaces.mjs";
@@ -389,6 +389,14 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   const repoName = repositoryName(root);
   const tracked = trackedFiles(root);
   const lockRoots = lockRootsOf(tracked);
+  // One reading of each Cargo workspace's manifests for all of its rows.
+  const cargoWorkspaces = new Map();
+  const tomlParse = loadTomlParse();
+  const cargoWorkspaceOf = (dir) => {
+    if (!cargoWorkspaces.has(dir)) cargoWorkspaces.set(dir, cargoWorkspace(dir, tracked, { read: (f) => fs.readFileSync(path.join(root, f), "utf8"), parse: tomlParse }));
+    return cargoWorkspaces.get(dir);
+  };
+  const isLink = (f) => { try { return fs.lstatSync(path.join(root, f)).isSymbolicLink(); } catch { return true; } };
   checks.push({ id: "app-rules", cmd: `${runner} scan ${repoName && SCAN_OPTION.repository.test(repoName) ? `--repository=${repoName} ` : ""}app-rules`, dir: ".", reads: ["."] });
   for (const [rule, rows] of [...byRule].sort(([a], [b]) => a.localeCompare(b))) {
     if (PER_FILE[rule]) {
@@ -400,9 +408,13 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     // A type check reads its package, the workspace packages it declares and its install (gate/check-reads.mjs);
     // `scan` holds it to that on every run. Every other rule without a list of its files reads the repository.
     const readsOf = (r) => (rule === "tsc" ? tscReads(r, { root, tracked, lockRoots })
+      : rule === "cargo-package-list" ? cargoPackageReads(r, { tracked, workspace: cargoWorkspaceOf, isLink })
       : READS_ARE_FILES.has(rule) && Array.isArray(r.files) && r.files.length ? [...new Set(r.files.map(posix))].sort() : ["."]);
-    if (perRow) for (const r of rows) checks.push({ id: r.id, cmd: `${runner} scan ${r.id}`, dir: ".", reads: readsOf(r) });
-    else checks.push({ id: rule, cmd: `${runner} scan ${rule}`, dir: ".", reads: rows.length === 1 ? readsOf(rows[0]) : ["."] });
+    // A cargo-package-list row also depends on the names of the files in every crate of its workspace: one word.
+    const wordOf = (r, reads) => (rule === "cargo-package-list" ? cargoLayoutWord(r, reads, cargoWorkspaceOf) : "");
+    const check = (id, r) => { const reads = r ? readsOf(r) : ["."]; return { id, cmd: `${runner} scan ${r ? wordOf(r, reads) : ""}${id}`, dir: ".", reads }; };
+    if (perRow) for (const r of rows) checks.push(check(r.id, r));
+    else checks.push(check(rule, rows.length === 1 ? rows[0] : null));
   }
   // Class B and tests: one Cargo workspace per folder the rows run in. A test row is built in `b` with
   // --no-run and run in `tests` with the same words, so the test step compiles nothing.

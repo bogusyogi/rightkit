@@ -3,9 +3,8 @@
 The pipeline this document implements (check → build → qualify → release) and its invariants are in
 [`PIPELINE-ARCHITECTURE.md`](PIPELINE-ARCHITECTURE.md); this file is the mechanics.
 
-No push, pull request or schedule starts CI ([GC-T25](GATE-CONTRACT.md)): the gate dispatches `ci.yml` for a commit
-after Class A and the local build passed for it. `ci.yml` has no push or pull-request trigger (G17): a push or a pull
-request starts nothing, so every route that waits on a green `ci.yml` run of `main` needs a gate-dispatched one. Native Windows & macOS qualification
+A pull request never starts CI ([GC-T25](GATE-CONTRACT.md), G17): the gate dispatches `ci.yml` for a commit
+after Class A and the local build passed for it, and that dispatch runs the full plan. `ci.yml` has exactly two triggers, `workflow_dispatch` and a push to `main`: a push to `main` runs only the cheap rows (the guard, the plan, hygiene with its Class A, ownership and the summary; no compile leg) that mark `main` green, until exact commit admission replaces `main-green`. A pull request starts nothing. Native Windows & macOS qualification
 starts through `workflow_dispatch` requests. `publish.yml` qualifies sealed archives;
 `publish-direct.yml` uploads every green qualification run's sealed bytes as soon as it completes;
 `publish-reviewed.yml` promotes committed, reviewed candidates (locally qualified bytes).
@@ -145,7 +144,7 @@ qualification.
 
 ## What runs
 
-A native dispatch of `ci.yml` (a push and a pull request start no run) is compared with the last commit the same runner passed on. With no such commit, everything runs.
+A native dispatch of `ci.yml` (a pull request starts no run; a push to `main` runs only the cheap rows that mark `main` green) is compared with the last commit the same runner passed on. With no such commit, everything runs.
 
 - **The hook in a Linux cloud container.** Plain `cargo check`, `test`, `clippy` and `build` pass the one-door agent hook when it runs on Linux with
   `CLAUDE_CODE_REMOTE=true` (Adrian, 9 December 2026, O3: "On Linux, the cloud agents can compile"; SSOT D12, Linux runs direct). Every other
@@ -295,7 +294,7 @@ gate report names it under "Now green" for removal in next commit.
 ## Two hosts, one owner
 
 - One integration owner owns HEAD, index, commits & pushes to `main`; workers edit disjoint paths in primary checkout.
-- Each dispatched native CI run qualifies its exact commit on both native runners (no push starts a run). Owner reports commit & observed result.
+- Each dispatched native CI run qualifies its exact commit on both native runners (a push to `main` starts only the cheap rows that mark `main` green). Owner reports commit & observed result.
 - Green CI proves hosted qualification. Installed-build verification separately names installed commit.
 
 ## Publishing
