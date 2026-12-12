@@ -428,9 +428,9 @@ pub fn all(store: &Store) -> Vec<Link> {
 /// The links with the ssh link each device link falls back to. A device link and an ssh link are
 /// the same computer when the chat device id the device link's computer reported (kept in
 /// `links-identity.json`, never expired) is the id the ssh link pinned, which is stable across
-/// renames and the 24 h listing cache. Until that id is known they are the same computer
-/// when they share a name (ignoring case) or the ssh link's computer reports the device link's
-/// name for itself. Sorted by name, as saved links are.
+/// renames and the 24 h listing cache. Until that id is known on both sides they are the same
+/// computer when they share a name (ignoring case) or the ssh link's computer reports the device
+/// link's name for itself; two known ids that differ are never one computer. Sorted by name, as saved links are.
 fn resolved(store: &Store) -> Vec<(Link, Option<Link>)> {
     let ssh = store.links();
     let meshed = super::mesh::links();
@@ -440,7 +440,8 @@ fn resolved(store: &Store) -> Vec<(Link, Option<Link>)> {
     // Each paired computer takes the ssh link that pins its chat device id first, all of them
     // before any name decides; a name decides only for a computer whose id matched none and
     // that no other paired computer shares the name with, and never an ssh link pinned to
-    // another id. So a namesake listed first cannot take the ssh key of a later computer.
+    // another id. So a namesake listed first cannot take the ssh key of a later computer. When
+    // both ids are known and differ they are two computers, so the name never decides then.
     let mut taken = vec![false; ssh.len()];
     let mut twins: Vec<Option<usize>> = vec![None; meshed.len()];
     let chat_ids: Vec<Option<String>> = meshed
@@ -467,10 +468,14 @@ fn resolved(store: &Store) -> Vec<(Link, Option<Link>)> {
             continue;
         }
         let found = ssh.iter().enumerate().position(|(i, saved)| {
-            let pinned_elsewhere = ssh_chat_id(store, saved)
-                .is_some_and(|id| chat_ids.iter().any(|c| c.as_deref() == Some(id.as_str())));
+            let ssh_id = ssh_chat_id(store, saved);
+            let pinned_elsewhere = ssh_id
+                .as_deref()
+                .is_some_and(|id| chat_ids.iter().any(|c| c.as_deref() == Some(id)));
+            let conflicting = ssh_id.is_some() && chat_ids[m].is_some();
             !taken[i]
                 && !pinned_elsewhere
+                && !conflicting
                 && (same_computer_key(&saved.device) == wanted
                     || reported_name(store, saved)
                         .is_some_and(|n| same_computer_key(&n) == wanted))

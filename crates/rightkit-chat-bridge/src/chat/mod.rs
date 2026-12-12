@@ -4442,6 +4442,21 @@ mod forged_tests {
     }
 
     #[test]
+    fn a_namesake_whose_known_id_conflicts_with_the_ssh_pin_takes_no_twin_or_key() {
+        let (receiver, mut env) = linked_pair("conflict", false);
+        let mut links = receiver.links();
+        links[0].device = "ConflictBox".to_string();
+        receiver.save_links(&links).expect("links");
+        let other = link("ConflictBox", "mesh:mesh-conflict", None);
+        links::remember_chat_id(&receiver, &other, "another-computer-chat-id");
+        paired(&[("mesh-conflict", "ConflictBox")]);
+        assert!(links::twin_of(&receiver, &other).is_none());
+        env.from.device_id = "mesh-conflict".to_string();
+        assert!(forged_sender_detail(&receiver, &env).is_none());
+        paired(&[]);
+    }
+
+    #[test]
     fn an_ambiguous_name_decides_no_twin() {
         let (receiver, _) = linked_pair("ambiguous", false);
         let mut links = receiver.links();
