@@ -14,7 +14,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { gateStartEstimate, gateStartProblem, gateStartWaveProblem, matrixMaxParallel, planHost, planHygiene, requiredShardCommands, resolveDispatchRequest, scanBase, selectionArgs, shardsConfig } from "./shards.mjs";
+import { gateStartEstimate, assertGateStartFits, gateStartProblem, matrixMaxParallel, planHost, planHygiene, requiredShardCommands, resolveDispatchRequest, scanBase, selectionArgs, shardsConfig } from "./shards.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 import { claimDigest, claimIdentity, claimKey } from "./rightkit-dispatch.mjs";
 
@@ -120,7 +120,8 @@ async function main() {
   const packages = universe.npm.map((dir) => ({ ...JSON.parse(fs.readFileSync(path.join(ROOT, dir, "package.json"), "utf8")), dir }));
   const swiftTests = ["swift/RightKitSwift"].filter((dir) => fs.existsSync(path.join(ROOT, dir, "Tests")));
 
-  const workflow = gateStart ? parseYaml(fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8")) : null;
+  // Read for every run: the plan is cut to each matrix's max-parallel (one wave) whatever started it, so a push and a gate start plan alike.
+  const workflow = parseYaml(fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8"));
   const output = {};
   const selections = [];
   const evidence = [];
@@ -134,15 +135,10 @@ async function main() {
     if (request && !gateStart && (selection.rust.test.length !== 1 || selection.rust.test[0] !== "rightkit-decimal" || selection.rust.check.length || selection.npm.test.length || selection.root.length || selection.swift.length)) throw new Error(`${runner.label}: planned scope differs from admitted fixture`);
     if ((selection.all || selection.rust?.all || selection.npm?.all) && request?.kind !== "all") throw new Error(`${runner.label}: the gate selected every unit (${how}); only an all-units exception may`);
     selections.push(selection);
-    const plan = planHost({ host: runner.host, label: runner.label, universe, selection, config, shards });
-    if (gateStart) {
-      // A gate start's job limits assume one wave (G16): each matrix is held to its own max-parallel in ci.yml.
-      const limits = matrixMaxParallel(workflow, runner.key);
-      for (const [kind, planned] of [["shards", plan.shards.length], ["closure", plan.closure.length]]) {
-        const problem = gateStartWaveProblem({ job: `${kind}-${runner.key}`, planned, maxParallel: limits[kind] });
-        if (problem) throw new Error(problem);
-      }
-    }
+    const limits = matrixMaxParallel(workflow, runner.key);
+    const plan = planHost({ host: runner.host, label: runner.label, universe, selection, config, shards, maxJobs: limits });
+    // A gate start's job limits assume one wave (G16): each matrix is held to its own max-parallel in ci.yml.
+    if (gateStart) assertGateStartFits({ workflow, key: runner.key, plan });
     for (const [step, jobs] of [["test", plan.shards], ["closure", plan.closure]]) {
       for (const job of jobs) evidence.push({ artifact: `qa-evidence-${runner.label}-${job.id}`, host: runner.host, tokens: job.tokens, steps: step, commands: requiredShardCommands(job.tokens, { config, packages, swiftTests }) });
     }
