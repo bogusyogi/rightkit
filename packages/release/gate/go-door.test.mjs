@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { runGoDoor, wantsGoGate, locateGate, SWITCHED_STAGES, UNIT_SWITCHED_STAGES, UNIT_WAIT_S, DOOR_BUDGET_S, CI_FIND_S, CI_POLL_S, CI_READ_FAILURES, runNameCarries, classASummary, CLASS_A_SLOWEST } from "./go-door.mjs";
+import { runGoDoor, wantsGoGate, locateGate, SWITCHED_STAGES, DOOR_BUDGET_S, REQUEST_POLLS, CI_FIND_S, CI_POLL_S, CI_READ_FAILURES, runNameCarries, classASummary, CLASS_A_SLOWEST } from "./go-door.mjs";
 
 const REPO = path.resolve("/repo");
 
@@ -27,10 +27,39 @@ test("G17: check, compile and ci are the door's stages and all go to the Go gate
   assert.equal(g.calls.length, 0, "a stage the door does not offer runs nothing, not the old gate");
 });
 
-test("door: a pass is 0, a failed check is 1, and a local host asks the running service", () => {
+// What the gate says for each subcommand, in the shapes cli.go sends. run: [exit, reply, stderr]; wait: [exit, stderr];
+// statuses: per job or request id, the bodies `gate status <id> --json` gives in turn (the last is repeated; none is a
+// read that fails). `takes` is how long `gate run` takes on the fake clock, in ms.
+function scripted(argv, { run = [0, { status: "pass" }], wait = [0], statuses = {}, cancel = 0, takes = 0, env, noGate = false } = {}) {
+  const calls = [];
+  const lines = [];
+  const slept = [];
+  const reads = {};
+  let clock = 1000;
+  const spawn = (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (args[0] === "run" || args[0] === "ci") { clock += takes; return { status: run[0], stdout: run[1] === undefined ? "" : JSON.stringify(run[1]), stderr: run[2] ?? "" }; }
+    if (args[0] === "wait") return { status: wait[0], stdout: "", stderr: wait[1] ?? "" };
+    if (args[0] === "cancel") return { status: cancel, stdout: "", stderr: "" };
+    if (args[0] === "status") {
+      const bodies = statuses[args[1]];
+      if (!bodies) return { status: 1, stdout: "", stderr: "unknown id" };
+      const n = reads[args[1]] ?? 0;
+      reads[args[1]] = n + 1;
+      return { status: 0, stdout: JSON.stringify(bodies[Math.min(n, bodies.length - 1)]), stderr: "" };
+    }
+    return { status: 1, stdout: "", stderr: "" };
+  };
+  const code = runGoDoor(argv, { ...io(spawn, env), exists: () => !noGate, now: () => clock, sleep: (ms) => { slept.push(ms); clock += ms; }, out: (l) => lines.push(l), err: (l) => lines.push(l) });
+  const subs = (name) => calls.filter((c) => c[1] === name);
+  return { code, calls, lines, slept, text: lines.join("\n"), runs: subs("run"), waits: subs("wait"), cancels: subs("cancel"), statusReads: subs("status") };
+}
+const THIS_REQUEST = "this request is r1, and `gate status r1` gives its answer\n";
+
+test("door: a pass is 0, a failed check is 1, and a local host asks the running service with the budget as its timeout", () => {
   const pass = fakeGate(0, { status: "pass", class_a: { checks: [] } });
-  assert.equal(runGoDoor(["--to", "check"], io(pass.spawn)), 0);
-  assert.deepEqual(pass.calls[0], ["/opt/gate/gate", "run", REPO, "--to", "check", "--commit", "HEAD", "--json"]);
+  assert.equal(runGoDoor(["--to", "check"], { ...io(pass.spawn), now: () => 5000 }), 0);
+  assert.deepEqual(pass.calls[0], ["/opt/gate/gate", "run", REPO, "--to", "check", "--commit", "HEAD", "--json", "--timeout", String(DOOR_BUDGET_S)]);
   const fail = fakeGate(1, { status: "class-a-failed", class_a: { checks: [{ id: "rustfmt", status: "fail", log: "/l" }] } });
   assert.equal(runGoDoor(["--to", "check"], io(fail.spawn)), 1);
 });
@@ -39,15 +68,61 @@ test("door: hosted CI runs gate ci, and needs its own GATE_HOME", () => {
   const ci = fakeGate(0, { status: "pass", final: "pass" });
   assert.equal(runGoDoor(["--to", "check", "--commit", "abc"], io(ci.spawn, { RK_GATE: "/g", GITHUB_ACTIONS: "true", GATE_HOME: "/tmp/h" })), 0);
   assert.equal(ci.calls[0][1], "ci");
+  assert.ok(!ci.calls[0].includes("--timeout"), "gate ci ends its own jobs at its timeout; the door gives it none");
   const none = fakeGate(0, { status: "pass" });
   assert.equal(runGoDoor(["--to", "check"], io(none.spawn, { RK_GATE: "/g", GITHUB_ACTIONS: "true" })), 2);
   assert.equal(none.calls.length, 0);
 });
 
-test("door: the gate's 3 (down) and 4 (timed out), a refused list and a queued check are 2, never 0 or 3", () => {
-  for (const [status, reply] of [[3, undefined], [4, { request: "r1" }], [2, { status: "bad-config", problems: ["x"] }], [0, { status: "queued", jobs: [{ job: "j" }] }], [0, undefined]]) {
+test("door: the gate's 3 (down), a refused list and a queued check are 2, never 0 or 3", () => {
+  for (const [status, reply] of [[3, undefined], [2, { status: "bad-config", problems: ["x"] }], [0, { status: "queued", jobs: [{ job: "j" }] }], [0, undefined]]) {
     assert.equal(runGoDoor(["--to", "check"], io(fakeGate(status, reply).spawn)), 2, `gate exit ${status} ${JSON.stringify(reply)}`);
   }
+});
+
+// The gate's exit 4 prints only a sentence on stderr and no JSON (cli.go): the door reads the request id from it.
+test("RK-01: a gate that gave no answer in time is read by its request id; the jobs it queued are cancelled and nothing is asked again", () => {
+  // Class A still running: nothing can be cancelled, and the door says so.
+  const checking = scripted(["--to", "compile"], { run: [4, undefined, THIS_REQUEST], statuses: { r1: [{ status: "checking" }] } });
+  assert.equal(checking.code, 2);
+  assert.equal(checking.runs.length, 1, "one request, never asked again");
+  assert.equal(checking.statusReads.length, REQUEST_POLLS);
+  assert.deepEqual(checking.slept, Array(REQUEST_POLLS - 1).fill(1000), "one second apart");
+  assert.equal(checking.cancels.length, 0);
+  assert.match(checking.text, /request r1: Class A is still running; the existing gate CLI cannot cancel a request/);
+  // The service finished just after the CLI gave up: its jobs that this request queued are cancelled, and only those.
+  const late = scripted(["--to", "compile"], { run: [4, undefined, THIS_REQUEST], statuses: { r1: [{ status: "checking" }, { status: "queued", jobs: [{ job: "j1", new: true }, { job: "j2" }, { job: "j3", new: true }] }] } });
+  assert.equal(late.code, 2);
+  assert.equal(late.runs.length, 1);
+  assert.equal(late.statusReads.length, 2, "it stops reading once there is an answer");
+  assert.deepEqual(late.cancels, [["/opt/gate/gate", "cancel", "j1"], ["/opt/gate/gate", "cancel", "j3"]]);
+  assert.match(late.text, /gate cancel j1: cancelled/);
+  // No id on stderr: the door cannot read or cancel anything, and says so.
+  const unknown = scripted(["--to", "check"], { run: [4, undefined, "something else\n"] });
+  assert.equal(unknown.code, 2);
+  assert.match(unknown.text, /request id unknown/);
+  assert.equal(unknown.statusReads.length + unknown.cancels.length, 0);
+  // A request that never answers does not outlast the budget: no read after the time is gone.
+  const spent = scripted(["--to", "check"], { run: [4, undefined, THIS_REQUEST], takes: DOOR_BUDGET_S * 1000, statuses: { r1: [{ status: "checking" }] } });
+  assert.equal(spent.code, 2);
+  assert.equal(spent.statusReads.length, 1);
+});
+
+test("RK-01: a service reply of timeout cancels its own new jobs on a local --to ci, and asks no second run", () => {
+  const timeout = { status: "timeout", to: "ci", repo: REPO, commit: SHA_A, jobs: [{ job: "j1", new: true }, { job: "j2", new: true }, { job: "j3" }] };
+  const direct = scripted(["--to", "ci", "--commit", SHA_A], { run: [4, timeout] });
+  assert.equal(direct.code, 2);
+  assert.deepEqual(direct.cancels, [["/opt/gate/gate", "cancel", "j1"], ["/opt/gate/gate", "cancel", "j2"]], "j3 belongs to another request");
+  assert.equal(direct.runs.length, 1);
+  // The CLI gave up first and the service's reply, with status timeout, was written after.
+  const viaStatus = scripted(["--to", "ci", "--commit", SHA_A], { run: [4, undefined, THIS_REQUEST], statuses: { r1: [{ status: "checking" }, timeout] } });
+  assert.equal(viaStatus.code, 2);
+  assert.deepEqual(viaStatus.cancels, direct.cancels);
+  assert.equal(viaStatus.runs.length, 1);
+  assert.deepEqual(viaStatus.calls.map((c) => c[1]).filter((c) => c === "run" || c === "ci" || c === "wait"), ["run"]);
+  // A cancel that is answered "finished first" or not at all is reported, and is still 2.
+  assert.match(scripted(["--to", "ci", "--commit", SHA_A], { run: [4, timeout], cancel: 1 }).text, /gate cancel j1: not cancelled: it had finished/);
+  assert.match(scripted(["--to", "ci", "--commit", SHA_A], { run: [4, timeout], cancel: 4 }).text, /gate cancel j1: no answer in time/);
 });
 
 test("door: no gate on the host is 2 with nothing run, and refused flags are refused", () => {
@@ -59,6 +134,40 @@ test("door: no gate on the host is 2 with nothing run, and refused flags are ref
   assert.equal(locateGate({ env: { PATH: [path.resolve("/a"), b].join(path.delimiter) }, platform: process.platform, exists: (p) => p === path.join(b, process.platform === "win32" ? "gate.exe" : "gate") }), path.join(b, process.platform === "win32" ? "gate.exe" : "gate"));
 });
 
+test("RK-01: the door takes only the flags it acts on; every other token is 2 with the gate never asked", () => {
+  const rows = [
+    ...["--unit", "--units-file", "--changed", "--base", "--receipt-dir", "--receipt-out", "--platform", "--nonce"].flatMap((f) => [[f, "x"], [`${f}=x`]]),
+    ["--unit", "cargo:x"], ["--bogus"], ["--bogus", "x"], ["--full-a"], ["--scope", "x"], ["--only", "eol-policy"], ["--class-a"], ["--snapshot", "s"], ["--json"], ["--timeout", "5"], ["--all"],
+    ["--receipt-out", "f"], ["x"], ["-x"], ["--"],
+    ["--commit"], ["--commit", ""], ["--commit="], ["--commit", "--json"], ["--repo"], ["--workspace"], ["--workspace", "--commit", "abc"],
+    ["--commit", "a", "--commit", "b"], ["--commit=a", "--commit", "b"], ["--repo", "/a", "--repo=/b"], ["--to", "check"], ["--rule-tier", "release", "--rule-tier", "release"],
+  ];
+  for (const row of rows) {
+    const g = scripted(["--to", "check", ...row]);
+    assert.equal(g.code, 2, row.join(" "));
+    assert.equal(g.calls.length, 0, `${row.join(" ")}: nothing is started`);
+    assert.match(g.text, /^rightkit-gate: \S+/, row.join(" "));
+  }
+  const retired = scripted(["--to", "compile", "--unit", "cargo:x"]);
+  assert.match(retired.text, /^rightkit-gate: --unit is not supported by the door; pass --workspace <id> from gate\.json, or nothing for the whole commit$/);
+  assert.match(scripted(["--to", "check", "--full-a"]).text, /^rightkit-gate: --full-a is not supported by the door$/);
+  assert.match(scripted(["--to", "check", "stray"]).text, /^rightkit-gate: stray is not supported by the door$/);
+  for (const flag of ["--no-broker", "--all-units-exception", "--worktree"]) {
+    const refused = scripted(["--to", "check", flag]);
+    assert.equal(refused.code, 2, flag);
+    assert.match(refused.text, new RegExp(`^rightkit-gate: ${flag} is refused: `));
+    assert.equal(refused.calls.length, 0);
+  }
+  // An unsupported stage is still named as that, whatever else was typed.
+  const stage = scripted(["--to", "package", "--platform", "win", "--app-dir", "x"]);
+  assert.equal(stage.code, 2);
+  assert.match(stage.text, /unsupported stage --to package/);
+  // What the door does take, in both spellings: the gate is given the same request.
+  const spelled = scripted(["--to=check", "--repo=/other", "--commit=abc", "--rule-tier", "release"]);
+  assert.equal(spelled.code, 0, spelled.text);
+  assert.deepEqual(spelled.calls[0], ["/opt/gate/gate", "run", path.resolve("/other"), "--to", "check", "--commit", "abc", "--json", "--timeout", String(DOOR_BUDGET_S)]);
+});
+
 test("T75: names others import still resolve after the door changed", async () => {
   const gateFile = await import("../bin/rightkit-gate.mjs");
   assert.equal(typeof gateFile.main, "function", "scripts/sim/door-lifecycle.mjs imports main");
@@ -67,50 +176,123 @@ test("T75: names others import still resolve after the door changed", async () =
   assert.equal(typeof door.requireDoor, "function", "ScrapeRight imports requireDoor");
 });
 
-// orthic#36 proposal 77: a compile that names one crate goes to that crate's workspace in the RustRight gate.
-test("77: --to compile --unit cargo:<name> names that crate's workspace; nothing else is mapped, and a unit-less compile goes to the Go gate whole", () => {
-  assert.deepEqual([...UNIT_SWITCHED_STAGES], ["compile"]);
-  const sent = (argv) => { const g = fakeGate(0, { status: "pass" }); assert.equal(runGoDoor(argv, io(g.spawn)), 0, argv.join(" ")); return g.calls[0].slice(8); };
-  assert.deepEqual(sent(["--to", "compile", "--unit", "cargo:rightkit-repo-graph"]), ["--workspace", "crate-rightkit-repo-graph"]);
-  assert.deepEqual(sent(["--to=compile", "--unit=cargo:x"]), ["--workspace", "crate-x"]);
-  assert.deepEqual(sent(["--to", "compile"]), [], "a compile that names no crate is the whole repository, in the Go gate");
-  assert.deepEqual(sent(["--to", "compile", "--unit", "npm:@rightkit/ci"]), [], "only a cargo unit has a workspace");
-  assert.deepEqual(sent(["--to", "check", "--unit", "cargo:x"]), [], "Class A is the whole commit");
-  assert.deepEqual(sent(["--to", "compile", "--unit", "cargo:x", "--workspace", "app"]), ["--workspace", "app"], "a workspace that is named wins");
-  assert.equal(wantsGoGate(["--to", "package", "--unit", "cargo:x"]), null);
+test("RK-01: every --workspace is forwarded as given and in order, to the gate that validates it; the old crate mapping is gone", () => {
+  const compile = scripted(["--to", "compile", "--workspace", "crate-x", "--workspace=app", "--commit", "abc"]);
+  assert.equal(compile.code, 0, compile.text);
+  assert.deepEqual(compile.calls[0], ["/opt/gate/gate", "run", REPO, "--to", "build", "--commit", "abc", "--json", "--workspace", "crate-x", "--workspace", "app", "--timeout", String(DOOR_BUDGET_S)]);
+  const check = scripted(["--to", "check", "--workspace", "w1"]);
+  assert.deepEqual(check.calls[0].slice(8), ["--workspace", "w1", "--timeout", String(DOOR_BUDGET_S)]);
+  assert.deepEqual(scripted(["--to", "compile"]).calls[0].slice(8), ["--timeout", String(DOOR_BUDGET_S)], "no workspace is the whole commit");
 });
 
-test("77: the door maps --unit cargo:x to gate run --to build --workspace crate-x, then waits for the queued jobs", () => {
-  const calls = [];
-  const spawn = (cmd, args) => {
-    calls.push([cmd, ...args]);
-    if (args[0] === "run") return { status: 0, stdout: JSON.stringify({ status: "queued", jobs: [{ job: "j1", workspace: "crate-x", new: true }] }), stderr: "" };
-    return { status: 0, stdout: "pass: job j1\n", stderr: "" };
-  };
-  assert.equal(runGoDoor(["--to", "compile", "--unit", "cargo:x", "--commit", "abc"], io(spawn)), 0);
-  assert.deepEqual(calls[0], ["/opt/gate/gate", "run", REPO, "--to", "build", "--commit", "abc", "--json", "--workspace", "crate-x"]);
-  assert.deepEqual(calls[1], ["/opt/gate/gate", "wait", "j1", "--timeout", String(UNIT_WAIT_S)]);
-  assert.ok(UNIT_WAIT_S <= 50 * 60, "the wait stops inside G16's hour");
+test("RK-01: --to ci with a --workspace is refused, so a request for a workspace is never widened to the whole CI workflow", () => {
+  for (const env of [undefined, { RK_GATE: "/g", GITHUB_ACTIONS: "true", GATE_HOME: "/tmp/h" }]) {
+    const ci = scripted(["--to", "ci", "--workspace", "crate-x"], { env });
+    assert.equal(ci.code, 2);
+    assert.equal(ci.calls.length, 0);
+    assert.match(ci.text, /--to ci: the CI workflow runs the whole commit; it cannot be limited to a workspace/);
+  }
 });
 
-test("77: a failed job is 1, a wait that runs out is 2 and cancels nothing, a queued answer with no job is 2", () => {
-  const door = (waitStatus, runReply = { status: "queued", jobs: [{ job: "j1" }] }) => {
-    const calls = [];
-    const spawn = (cmd, args) => { calls.push(args[0]); return args[0] === "run" ? { status: 0, stdout: JSON.stringify(runReply), stderr: "" } : { status: waitStatus, stdout: "", stderr: "" }; };
-    return { code: runGoDoor(["--to", "compile", "--unit", "cargo:x"], io(spawn)), calls };
-  };
-  assert.equal(door(1).code, 1);
-  const late = door(4);
-  assert.equal(late.code, 2);
-  assert.ok(!late.calls.includes("cancel"));
-  const empty = door(0, { status: "queued", jobs: [] });
+test("RK-01: the gate's own error reaches the person: an unknown workspace is said, not only 'error'", () => {
+  const unknown = scripted(["--to", "compile", "--workspace", "crate-x"], { run: [2, { status: "error", error: "unknown workspace: crate-x" }] });
+  assert.equal(unknown.code, 2);
+  assert.match(unknown.text, /^rightkit-gate: --to compile: error: unknown workspace: crate-x$/m);
+  const both = scripted(["--to", "check"], { run: [2, { status: "bad-config", error: "no such commit", problems: ["p1", "p2"] }] });
+  assert.match(both.text, /--to check: bad-config: no such commit; p1; p2/);
+  const reason = scripted(["--to", "check"], { run: [2, { status: "refused", reason: "the programs the steps need are not on this machine" }] });
+  assert.match(reason.text, /refused: the programs the steps need are not on this machine/);
+});
+
+test("RK-01: queued jobs are waited for with exactly the time that is left, and one budget covers run and wait", () => {
+  const queued = { status: "queued", jobs: [{ job: "j1", workspace: "root", new: true }] };
+  const w = scripted(["--to", "compile", "--commit", "abc"], { run: [0, queued], takes: 100 * 1000 });
+  assert.equal(w.code, 0, w.text);
+  assert.deepEqual(w.calls[0].slice(-2), ["--timeout", String(DOOR_BUDGET_S)]);
+  assert.deepEqual(w.waits, [["/opt/gate/gate", "wait", "j1", "--timeout", String(DOOR_BUDGET_S - 100)]], "the wait gets what the run left, not a clock of its own");
+  // Whatever the stage, `gate run` is given the budget less what has already passed.
+  for (const stage of ["check", "compile", "ci"]) {
+    let tick = 0;
+    const g = fakeGate(0, { status: stage === "ci" ? "queued" : "pass" });
+    runGoDoor(["--to", stage, "--commit", SHA_A], { ...io(g.spawn), now: () => (tick++ === 0 ? 0 : 5000), sleep: () => {} });
+    assert.deepEqual(g.calls[0].slice(-2), ["--timeout", String(DOOR_BUDGET_S - 5)], stage);
+  }
+  // A run that took the whole budget leaves no wait: nothing is waited for or asked again, and its own job is cancelled.
+  const spent = scripted(["--to", "compile"], { run: [0, queued], takes: DOOR_BUDGET_S * 1000 });
+  assert.equal(spent.code, 2);
+  assert.equal(spent.waits.length, 0);
+  assert.equal(spent.runs.length, 1);
+  assert.deepEqual(spent.cancels, [["/opt/gate/gate", "cancel", "j1"]]);
+  assert.match(spent.text, /budget was used before the wait began/);
+  // A job the gate gave this request, a wait with no job, and an empty list.
+  const empty = scripted(["--to", "compile"], { run: [0, { status: "queued", jobs: [] }] });
   assert.equal(empty.code, 2);
-  assert.deepEqual(empty.calls, ["run"]);
+  assert.deepEqual(empty.calls.map((c) => c[1]), ["run"], "an empty list is 2 with no wait");
 });
 
-test("77: a unit compile with no gate installed is 2 with nothing run, and never falls back to the old gate", () => {
+test("RK-01: a wait that runs out cancels this request's pending new jobs, and only those", () => {
+  const queued = { status: "queued", jobs: [{ job: "j1", new: true }, { job: "j2", new: true }, { job: "j3" }] };
+  const late = scripted(["--to", "compile"], { run: [0, queued], wait: [4, "still waiting on: j1 j3\n"] });
+  assert.equal(late.code, 2);
+  assert.deepEqual(late.cancels, [["/opt/gate/gate", "cancel", "j1"]], "j2 finished; j3 is another request's");
+  assert.match(late.text, /gate cancel j1: cancelled/);
+  assert.equal(late.runs.length, 1);
+  // The gate named none: every job this request queued is cancelled, and a finished one answers that it was.
+  const unnamed = scripted(["--to", "compile"], { run: [0, queued], wait: [4], cancel: 1 });
+  assert.equal(unnamed.code, 2);
+  assert.deepEqual(unnamed.cancels.map((c) => c[2]), ["j1", "j2"]);
+  // A job that failed is not a timeout: nothing is cancelled.
+  const failed = scripted(["--to", "compile"], { run: [0, queued], wait: [1], statuses: { j1: [{ status: "fail" }], j2: [{ status: "pass" }], j3: [{ status: "pass" }] } });
+  assert.equal(failed.code, 1);
+  assert.equal(failed.cancels.length, 0);
+});
+
+test("RK-01: after gate wait exits 1, each job's status decides: fail is 1; cancelled, refused, unknown and unreadable are 2; wait's 0 is the only pass", () => {
+  const queued = { status: "queued", jobs: [{ job: "j1", new: true }, { job: "j2", new: true }] };
+  const after = (statuses) => scripted(["--to", "compile"], { run: [0, queued], wait: [1], statuses });
+  assert.equal(after({ j1: [{ status: "pass" }], j2: [{ status: "fail" }] }).code, 1);
+  assert.equal(after({ j1: [{ status: "fail" }], j2: [{ status: "cancelled" }] }).code, 1, "a failed job is the code failing, whatever else happened");
+  for (const state of ["cancelled", "refused", "unknown"]) {
+    const g = after({ j1: [{ status: "pass" }], j2: [{ status: state }] });
+    assert.equal(g.code, 2, state);
+    assert.match(g.text, new RegExp(`not a pass: gate wait exited 1; j1 pass, j2 ${state}`));
+  }
+  assert.equal(after({ j1: [{ state: "fail" }], j2: [{ status: "pass" }] }).code, 1, "a job answered by state is read too");
+  const unreadable = after({ j1: [{ status: "pass" }] });
+  assert.equal(unreadable.code, 2);
+  assert.match(unreadable.text, /j2 unreadable/);
+  assert.equal(after({ j1: [{ status: "pass" }], j2: [{ status: "pass" }] }).code, 2, "wait said 1: not a pass, whatever the statuses say");
+  assert.equal(after({}).statusReads.length, 2);
+  assert.equal(scripted(["--to", "compile"], { run: [0, queued], wait: [0] }).code, 0);
+});
+
+test("RK-01: a request another holds is waited for, never asked again, and its jobs are never cancelled", () => {
+  const busy = { status: "busy", busy: [{ workspace: "root", job: "j9", state: "running", commit: SHA_A }] };
+  const pass = scripted(["--to", "compile", "--commit", SHA_A], { run: [2, busy], wait: [0] });
+  assert.equal(pass.code, 0, pass.text);
+  assert.equal(pass.runs.length, 1, "no second run");
+  assert.deepEqual(pass.waits, [["/opt/gate/gate", "wait", "j9", "--timeout", String(DOOR_BUDGET_S)]]);
+  assert.match(pass.text, /held by another request: job j9 \(workspace root, running, commit a{40}\)/);
+  const timeout = scripted(["--to", "compile", "--commit", SHA_A], { run: [2, busy], wait: [4, "still waiting on: j9\n"] });
+  assert.equal(timeout.code, 2);
+  assert.equal(timeout.cancels.length, 0, "the job is the other request's");
+  assert.match(timeout.text, /belong to another request and are not cancelled/);
+  const failed = scripted(["--to", "compile", "--commit", SHA_A], { run: [2, busy], wait: [1], statuses: { j9: [{ status: "fail" }] } });
+  assert.equal(failed.code, 1);
+  // For --to ci the held job's pass starts no CI run for this request, so it is not a pass.
+  const ci = scripted(["--to", "ci", "--commit", SHA_A], { run: [2, busy], wait: [0] });
+  assert.equal(ci.code, 2);
+  assert.equal(ci.waits.length, 1);
+  assert.match(ci.text, /started no CI run, so this is not a pass/);
+  // busy with no job to wait on is plain 2.
+  const none = scripted(["--to", "compile"], { run: [2, { status: "busy", busy: [] }] });
+  assert.equal(none.code, 2);
+  assert.equal(none.waits.length, 0);
+});
+
+test("RK-01: a compile with no gate installed is 2 with nothing run, and never falls back to the old gate", () => {
   const g = fakeGate(0, { status: "pass" });
-  assert.equal(runGoDoor(["--to", "compile", "--unit", "cargo:x"], { ...io(g.spawn, { PATH: "" }), exists: () => false }), 2);
+  assert.equal(runGoDoor(["--to", "compile", "--workspace", "crate-x"], { ...io(g.spawn, { PATH: "" }), exists: () => false }), 2);
   assert.equal(g.calls.length, 0);
 });
 

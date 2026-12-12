@@ -111,8 +111,13 @@ export function unitScopeDirs(registry, units) {
 // --full-a: the class A checks that execute the unit's code (tsc, tests, lint) run too. A plain `check` skips them and says PARTIAL, which admits
 // nothing (rightkit#1695: since 0.6.76 that plain check exits 0 for CI and the apps' check jobs, so admission reads the full pass line, never the exit alone).
 const gateCommand = (sha, scope = []) => `rightkit-gate check --commit ${sha} --full-a --rule-tier release${scope.map((dir) => ` --scope ${dir}`).join("")}`;
-/** The arguments after `check --repo <root>`, the same ones gateCommand names. */
-export const gateArgs = (sha, scope = []) => ["--commit", sha, "--full-a", "--rule-tier", "release", ...scope.flatMap((dir) => ["--scope", dir])];
+/**
+ * The arguments after `check --repo <root>`. The door takes the commit and no scan flag (RK-01): `--full-a` and `--scope`
+ * are refused there with exit 2, so the call sends the commit alone and the gate runs its whole Class A on it.
+ * `scope` is kept for the callers and not sent. gateCommand (the receipt's recorded text) and gateVerdict (the legacy pass lines the
+ * door never prints, so this path is not yet a pass) are unchanged: RK-03 owns the admission verdict.
+ */
+export const gateArgs = (sha, scope = []) => ["--commit", sha];
 
 /** The gate's own verdict on the commit: exit 0, the app-check pass line for this commit and the class A pass line for this commit. */
 export function gateVerdict(result, sha, scope = []) {

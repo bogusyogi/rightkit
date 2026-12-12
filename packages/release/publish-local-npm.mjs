@@ -89,8 +89,8 @@ export function publishLocalNpm(argv, { run = (cmd, args, opts) => spawnSync(cmd
   if (already.status === 200 && already.body?.version === version) fail(`${o.pkg}@${version} is already on npm; bump the version`);
   if (already.status !== 404) fail(`cannot tell whether ${o.pkg}@${version} is on npm (${already.error ?? `HTTP ${already.status}`}); nothing published`);
 
-  log(`publish-local: Class A for npm:${o.pkg} on ${commit.slice(0, 12)}`);
-  const classA = run(process.execPath, [GATE, "--to", "check", "--unit", `npm:${o.pkg}`, "--commit", commit], { cwd: o.repo, stdio: ["ignore", "inherit", "inherit"] });
+  log(`publish-local: Class A (the whole commit) for npm:${o.pkg} on ${commit.slice(0, 12)}`);
+  const classA = run(process.execPath, [GATE, "--to", "check", "--commit", commit], { cwd: o.repo, stdio: ["ignore", "inherit", "inherit"] });
   if (classA.status !== 0) fail(`Class A failed for npm:${o.pkg} on ${commit} (exit ${classA.status}); nothing published`);
 
   const scratchRoot = ["/Volumes/D/scratch", "D:\\scratch"].find((d) => fs.existsSync(d)) ?? os.tmpdir();
