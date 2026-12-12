@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.9
+
+- `authorization::default_registry_path` takes the home through `rightkit_fs` profile-aware home instead of raw `APPDATA`/`HOME`, so a process started from a `ClaudeProfiles/<name>` shell reads the account's `Cortex/project-registry.json`, not a per-profile copy (pulse#364). No API change. Written, not compiled.
+
 ## 0.1.8
 
 - `build.rs` takes the engine root only from `RIGHTKIT_CONTEXT_ENGINE_ROOT`. It no longer guesses an engine checkout from a `crates/` parent: in RightKit's own checkout that guess named RightKit's root, stamped RightKit's commit into the binary and watched git's `HEAD`, so every commit rebuilt this crate and everything above it (bogusyogi/rightkit#2118). Without the variable the build identifies itself from its own sources, as a registry build already did, so a registry build is unchanged. No API change.

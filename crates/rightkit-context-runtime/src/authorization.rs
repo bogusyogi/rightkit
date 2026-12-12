@@ -221,14 +221,19 @@ fn paths_equal_loose(left: &str, right: &str) -> bool {
     }
 }
 
+const PROFILES_DIR: &str = "ClaudeProfiles";
+
 /// Registry path resolution mirroring `mcp/project-registry.mjs
 /// defaultRegistryPath`: `RIGHTKIT_CONTEXT_PROJECT_REGISTRY` overrides, else
-/// `APPDATA` (Windows) or `HOME` + `Cortex/project-registry.json`.
+/// `APPDATA` (Windows) or `HOME` + `Cortex/project-registry.json`, both read
+/// profile-aware so a process started from a `ClaudeProfiles/<name>` shell
+/// still uses the account's own folders (pulse#364).
 pub fn default_registry_path() -> Option<PathBuf> {
     if let Some(path) = crate::qa_env::project_registry() {
         return Some(PathBuf::from(path));
     }
-    let base = std::env::var_os("APPDATA").or_else(|| std::env::var_os("HOME"))?;
+    let base = rightkit_fs::profile_home::profile_aware_env_var("APPDATA", PROFILES_DIR)
+        .or_else(|| rightkit_fs::profile_home::profile_aware_env_var("HOME", PROFILES_DIR))?;
     Some(
         PathBuf::from(base)
             .join("Cortex")
