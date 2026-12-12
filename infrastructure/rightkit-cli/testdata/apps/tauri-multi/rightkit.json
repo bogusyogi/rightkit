@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "rightkit": "0.1.0",
+  "app": "rightapp",
+  "visibility": "public",
+  "env": ["RIGHTAPP_UPDATE_CHANNEL"],
+  "node": {
+    "reads": ["src", "tsconfig.json", "vite.config.ts", "package.json", "pnpm-lock.yaml"]
+  },
+  "workspaces": [
+    {
+      "id": "app",
+      "kind": "tauri",
+      "reads": ["Cargo.toml", "Cargo.lock", "crates", "src-tauri"],
+      "features": ["rightapp/custom-protocol"],
+      "frontend": {
+        "reads": ["src", "index.html", "tsconfig.json", "vite.config.ts"]
+      },
+      "sidecars": ["rightapp-engine"],
+      "package": {
+        "artifacts": {
+          "windows": ["release/bundle/nsis/*-setup.exe"],
+          "macos": ["release/bundle/dmg/*.dmg"]
+        }
+      }
+    },
+    {
+      "id": "tools",
+      "kind": "rust",
+      "dir": "tools",
+      "reads": ["tools", "crates/protocol"],
+      "lib": false
+    }
+  ],
+  "release": {
+    "version": {"file": "src-tauri/tauri.conf.json", "pointer": "/version"},
+    "publish": {"kind": "gh-release"}
+  }
+}

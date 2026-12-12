@@ -1,0 +1,63 @@
+{
+  "checks": [
+    {
+      "id": "standard",
+      "standard": true
+    },
+    {
+      "id": "fmt-main",
+      "cmd": "cargo fmt --all -- --check",
+      "dir": ".",
+      "reads": [
+        "Cargo.lock",
+        "Cargo.toml",
+        "crates"
+      ]
+    },
+    {
+      "id": "lock-main",
+      "cmd": "cargo metadata --locked --offline --format-version 1 --no-deps",
+      "dir": ".",
+      "reads": [
+        "Cargo.lock",
+        "Cargo.toml",
+        "crates"
+      ]
+    }
+  ],
+  "workspaces": [
+    {
+      "id": "main",
+      "dir": ".",
+      "reads": [
+        "Cargo.lock",
+        "Cargo.toml",
+        "crates"
+      ],
+      "one_pass": true,
+      "b": [
+        "cargo test --workspace --locked --release --no-run"
+      ],
+      "build": [
+        "cargo build --workspace --locked --release"
+      ],
+      "package": [
+        {
+          "cmd": "rightkit step collect",
+          "reads": [
+            "Cargo.lock",
+            "Cargo.toml",
+            "crates",
+            "rightkit.json"
+          ],
+          "outputs": [
+            "dist"
+          ]
+        }
+      ],
+      "tests": [
+        "cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests"
+      ]
+    }
+  ]
+}

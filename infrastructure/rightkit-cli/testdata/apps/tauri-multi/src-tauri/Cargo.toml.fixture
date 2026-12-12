@@ -1,0 +1,26 @@
+[package]
+name = "rightapp"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "rightapp"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "rightapp"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+rightapp-protocol = { path = "../crates/protocol" }
+tauri = { version = "2", features = [] }
+
+[features]
+default = []
+# Tauri's embedded-frontend mode. Every compile of this workspace names it (rightkit.json, "features"), so the
+# test compile, the build and the bundler all compile one set of units and share it.
+custom-protocol = ["tauri/custom-protocol"]

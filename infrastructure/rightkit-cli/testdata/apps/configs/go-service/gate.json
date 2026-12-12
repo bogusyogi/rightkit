@@ -1,0 +1,38 @@
+{
+  "checks": [
+    {
+      "id": "standard",
+      "standard": true
+    },
+    {
+      "id": "gofmt",
+      "cmd": "gofmt -l -d .",
+      "reads": [
+        "cmd",
+        "go.mod",
+        "internal"
+      ]
+    }
+  ],
+  "workspaces": [
+    {
+      "id": "service",
+      "dir": ".",
+      "reads": [
+        "cmd",
+        "go.mod",
+        "go.sum",
+        "internal"
+      ],
+      "b": [
+        "go vet ./..."
+      ],
+      "build": [
+        "go build -buildvcs=false ./..."
+      ],
+      "tests": [
+        "go test -count=1 ./..."
+      ]
+    }
+  ]
+}

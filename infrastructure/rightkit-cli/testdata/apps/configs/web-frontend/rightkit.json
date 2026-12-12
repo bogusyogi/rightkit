@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "rightkit": "1.0.0",
+  "app": "rightweb",
+  "visibility": "private",
+  "env": ["VITE_API_BASE"],
+  "node": {"reads": ["src", "tsconfig.json", "package.json", "pnpm-lock.yaml"]},
+  "workspaces": [
+    {
+      "id": "web",
+      "kind": "custom",
+      "reads": ["package.json", "pnpm-lock.yaml", "index.html", "tsconfig.json", "vite.config.ts", "src", "public"],
+      "setup": [
+        {"cmd": "pnpm install --frozen-lockfile", "reads": ["package.json", "pnpm-lock.yaml"], "outputs": ["node_modules"]}
+      ],
+      "b": ["pnpm exec eslint --max-warnings 0 src"],
+      "build": ["pnpm exec vite build"],
+      "test_steps": ["pnpm exec vitest run"]
+    }
+  ]
+}
