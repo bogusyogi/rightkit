@@ -18,7 +18,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { planScans, runScans, scanFailures, scanDeferrals, scanToolPolicyFromPipeline, defaultSpawnAsync, writeTscProject, TSC_PROJECT } from "../deterministic-scans.mjs";
-import { TOOL_FINGERPRINTS, checkerFingerprint, outsideReads, tscReads } from "./check-reads.mjs";
+import { TOOL_FINGERPRINTS, checkerFingerprint, outsideReads, perFileKeyWord, perFileReads, tscReads } from "./check-reads.mjs";
 import * as legacyMain from "./legacy-main.mjs";
 import * as appCheck from "../app-check.mjs";
 import * as lockGraph from "../lock-graph.mjs";
@@ -41,7 +41,7 @@ export const CLASS_A_RULES = Object.freeze([
 ]);
 
 // Rules the gate runs per file: the gate hands the command the files that changed, and keeps a pass per file.
-const PER_FILE = Object.freeze({
+export const PER_FILE = Object.freeze({
   "rustfmt": ["*.rs"],
   "node-check": ["*.mjs", "*.js", "*.cjs"],
   "json-parse": ["*.json"],
@@ -358,7 +358,8 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   checks.push({ id: "app-rules", cmd: `${repoName ? `RK_REPOSITORY_NAME=${repoName} ` : ""}${runner} scan app-rules`, dir: ".", reads: ["."] });
   for (const [rule, rows] of [...byRule].sort(([a], [b]) => a.localeCompare(b))) {
     if (PER_FILE[rule]) {
-      checks.push({ id: rule, cmd: `${runner} scan ${rule}`, dir: ".", reads: ["."], files: PER_FILE[rule] });
+      // The files the rule checks and the files that decide how (gate/check-reads.mjs), not the repository.
+      checks.push({ id: rule, cmd: `${perFileKeyWord(rule, PER_FILE[rule], tracked, { root })}${runner} scan ${rule}`, dir: ".", reads: perFileReads(rule, PER_FILE[rule], tracked, { root }), files: PER_FILE[rule] });
       continue;
     }
     const perRow = rows.length > 1 && rows.every((r) => r.id.includes(":"));
