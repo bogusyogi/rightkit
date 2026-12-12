@@ -18,7 +18,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { planScans, runScans, scanFailures, scanDeferrals, scanToolPolicyFromPipeline, defaultSpawnAsync, writeTscProject, TSC_PROJECT } from "../deterministic-scans.mjs";
-import { TOOL_FINGERPRINTS, cargoLayoutWord, cargoPackageReads, cargoWorkspace, checkerFingerprint, outsideReads, perFileKeyWord, perFileReads, tscReads } from "./check-reads.mjs";
+import { CHECKER_DIR, TOOL_FINGERPRINTS, VERSION_FEED, cargoLayoutWord, cargoPackageReads, cargoWorkspace, checkerFeed, checkerFingerprint, feedReads, outsideReads, perFileKeyWord, perFileReads, tscReads } from "./check-reads.mjs";
 import * as appCheck from "../app-check.mjs";
 import * as lockGraph from "../lock-graph.mjs";
 import * as crateWorkspaces from "../crate-workspaces.mjs";
@@ -371,7 +371,7 @@ export function windowsEnvWords(cmd) {
 
 // The step list for one host, in the shape of RustRight's qualification gate (qualification-gate/src/config.go):
 // `checks` (Class A, one per rule or per row) and `workspaces` with `b`, `build`, `package` and `tests`.
-export function generateSteps(root, { host, runner = "right-release", fingerprints = [] } = {}) {
+export function generateSteps(root, { host, runner = "right-release", fingerprints = [], checkerDir = CHECKER_DIR } = {}) {
   const platform = HOSTS[host];
   if (!platform) throw new Error(`right-release steps: --host must be linux, darwin or win32 (got ${JSON.stringify(host)})`);
   const planned = plan(root, { platform, includeTests: true });
@@ -397,11 +397,14 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     return cargoWorkspaces.get(dir);
   };
   const isLink = (f) => { try { return fs.lstatSync(path.join(root, f)).isSymbolicLink(); } catch { return true; } };
+  // The version feed, where it is a file of this commit: the checks that read it name it, and the checker's word
+  // leaves it out, so recording a published version does not run every check again (gate/check-reads.mjs).
+  const feed = checkerFeed(tracked, root, checkerDir);
   checks.push({ id: "app-rules", cmd: `${runner} scan ${repoName && SCAN_OPTION.repository.test(repoName) ? `--repository=${repoName} ` : ""}app-rules`, dir: ".", reads: ["."] });
   for (const [rule, rows] of [...byRule].sort(([a], [b]) => a.localeCompare(b))) {
     if (PER_FILE[rule]) {
       // The files the rule checks and the files that decide how (gate/check-reads.mjs), not the repository.
-      checks.push({ id: rule, cmd: `${runner} scan ${perFileKeyWord(rule, PER_FILE[rule], tracked, { root })}${rule}`, dir: ".", reads: perFileReads(rule, PER_FILE[rule], tracked, { root }), files: PER_FILE[rule] });
+      checks.push({ id: rule, cmd: `${runner} scan ${perFileKeyWord(rule, PER_FILE[rule], tracked, { root, checkerDir })}${rule}`, dir: ".", reads: perFileReads(rule, PER_FILE[rule], tracked, { root, checkerDir }), files: PER_FILE[rule] });
       continue;
     }
     const perRow = rows.length > 1 && rows.every((r) => r.id.includes(":"));
@@ -416,6 +419,8 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     if (perRow) for (const r of rows) checks.push(check(r.id, r));
     else checks.push(check(rule, rows.length === 1 ? rows[0] : null));
   }
+  // A check that reads less than the repository names the feed too, unless its rule is shown not to open it.
+  for (const c of checks) c.reads = feedReads(c.id.split(":")[0], c.reads, feed);
   // Class B and tests: one Cargo workspace per folder the rows run in. A test row is built in `b` with
   // --no-run and run in `tests` with the same words, so the test step compiles nothing.
   const workspaces = new Map();
@@ -499,7 +504,7 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     setup,
     // In every check's key: the tools on the machine, and the checker's own code. A check that reads less than the
     // repository would otherwise keep its pass when the code that judges it changes (bogusyogi/orthic#36).
-    fingerprints: [...new Set([...TOOL_FINGERPRINTS, checkerFingerprint(), ...fingerprints])],
+    fingerprints: [...new Set([...TOOL_FINGERPRINTS, checkerFingerprint(checkerDir, { without: feed === null ? [] : [VERSION_FEED] }), ...fingerprints])],
     checks,
     workspaces: [...workspaces.values()].filter((w) => w.b.length).map((w) => ({ ...w, build: w.build, tests: w.tests })),
   };
