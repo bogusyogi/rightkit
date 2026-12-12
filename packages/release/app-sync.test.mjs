@@ -193,7 +193,7 @@ test("an override that is not what its place takes is reported and never written
       'workspaces.hub.features has "a b", which is not a Cargo feature name',
       'workspaces.hub.features has "x;rm", which is not a Cargo feature name',
       'workspaces.hub.systems has "solaris", which is not one of windows, macos, linux',
-      "workspaces.hub.typo is not a key sync reads (features, extraB, systems, onePass)",
+      "workspaces.hub.typo is not a key sync reads (features, extraB, systems, onePass, outputs)",
       "workspaces.root.onePass must be true or false",
       "workspaces.nope names no workspace of this repository (it has hub, hub-qa-e2e, root)",
       'workspaces.root.extraB has "", which is not a one-line command or { cmd, systems }',
@@ -475,6 +475,79 @@ test("onePass with an extraB clippy row is a blocker: the same crates would be l
   const r = syncedRepo(onePassFiles({}, { root: { onePass: true, extraB: ["cargo clippy --workspace --all-targets --locked --release -- -D warnings"] } }));
   try {
     assert.deepEqual(r.plan.blockers.map((b) => [b.rule, b.file]), [["S7-one-pass", "right-release.standard.json"]]);
+  } finally { r.cleanup(); }
+});
+
+// ---- outputs: the final outputs an app declares, put on the rows that make them ----
+test("outputs go on the build rows and on the package row, a path with systems only where the row runs on those systems", () => {
+  const r = syncedRepo(tauriSidecarFiles({
+    "right-release.standard.json": JSON.stringify({
+      workspaces: {
+        "src-tauri": {
+          outputs: {
+            build: [{ path: "release/desk.exe", systems: ["windows"] }, { path: "release/desk", systems: ["macos", "linux"] }, "release/shared.txt"],
+            package: [{ path: "release/bundle/desk-setup.exe", systems: ["windows"] }],
+          },
+        },
+      },
+    }),
+  }));
+  try {
+    const ws = r.gate.workspaces.find((w) => w.id === "src-tauri");
+    const build = "cargo build --workspace --locked --release";
+    assert.deepEqual(ws.build, [
+      { cmd: WIN(build), systems: ["windows"], outputs: ["release/desk.exe", "release/shared.txt"] },
+      { cmd: UNIX(build), systems: ["macos", "linux"], outputs: ["release/desk", "release/shared.txt"] },
+    ]);
+    const pkgRows = ws.package.map((s) => [s.cmd.replace(/^pnpm --dir \.\. exec right-release /, ""), s.systems, s.outputs]);
+    assert.deepEqual(pkgRows, [
+      ["stage-sidecar --config right-release.config.json --target x86_64-pc-windows-msvc", ["windows"], undefined],
+      ["stage-sidecar --config right-release.config.json --target aarch64-apple-darwin", ["macos"], undefined],
+      ["package --config right-release.config.json --platform win", ["windows"], ["release/bundle/desk-setup.exe"]],
+      ["package --config right-release.config.json --platform mac", ["macos"], undefined],
+    ]);
+    for (const stage of [ws.b, ws.tests]) for (const step of stage) assert.equal(step.outputs, undefined, "only build and package rows carry outputs");
+    assert.deepEqual(r.plan.blockers, []);
+    assert.deepEqual(planRepoSync(r.repo).actions, [], "a second sync writes nothing");
+  } finally { r.cleanup(); }
+
+  const plain = syncedRepo(onePassFiles({ "right-release.standard.json": JSON.stringify({ workspaces: { root: { outputs: { build: ["release/a-bin"] } } } }) }));
+  try {
+    assert.deepEqual(plain.gate.workspaces[0].build, [{ cmd: "cargo build --workspace --locked --release", outputs: ["release/a-bin"] }]);
+    assert.equal(plain.gate.workspaces[0].b.some((s) => typeof s === "object"), false);
+  } finally { plain.cleanup(); }
+});
+
+test("an output sync cannot place, or one that is not a path inside the target folder, is reported and never written", () => {
+  const r = syncedRepo(onePassFiles({
+    "right-release.standard.json": JSON.stringify({
+      workspaces: {
+        root: {
+          outputs: {
+            build: ["release/ok", "/abs/bin", "C:/x/bin", "../up/bin", "", { path: "release/m", systems: ["macos"] }, { path: "release/s", systems: ["solaris"] }, { path: "release/k", other: 1 }],
+            package: ["release/pack"],
+            publish: ["x"],
+          },
+        },
+      },
+    }),
+  }));
+  try {
+    const said = r.plan.blockers.filter((b) => b.rule === "standard-overrides" || b.rule === "outputs-unplaced");
+    assert.deepEqual(said.map((b) => b.message).sort(), [
+      'workspaces.root.outputs.build has "", which is not a path inside the target folder or { path, systems }',
+      'workspaces.root.outputs.build has "../up/bin", which is not a path inside the target folder or { path, systems }',
+      'workspaces.root.outputs.build has "/abs/bin", which is not a path inside the target folder or { path, systems }',
+      'workspaces.root.outputs.build has "C:/x/bin", which is not a path inside the target folder or { path, systems }',
+      'workspaces.root.outputs.build has {"path":"release/k","other":1}, which is not a path inside the target folder or { path, systems }',
+      'workspaces.root.outputs.build has {"path":"release/s","systems":["solaris"]}, which is not a path inside the target folder or { path, systems }',
+      "workspaces.root.outputs.publish is not a stage sync reads (build, package)",
+      "workspace root: outputs.build names release/m for macos, and no build row takes it (a path with systems goes on a row that runs on those systems only)",
+      "workspace root: outputs.package names release/pack, and no package row takes it",
+    ].sort());
+    const written = JSON.stringify(r.gate);
+    for (const bad of ["/abs/bin", "C:/x/bin", "../up/bin", "release/s", "release/k", "release/m", "release/pack"]) assert.ok(!written.includes(bad), `${bad} reached gate.json`);
+    assert.deepEqual(r.gate.workspaces[0].build, [{ cmd: "cargo build --workspace --locked --release", outputs: ["release/ok"] }]);
   } finally { r.cleanup(); }
 });
 

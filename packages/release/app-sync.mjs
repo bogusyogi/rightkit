@@ -120,6 +120,14 @@ export function readAppManifestFacts(repo) {
   };
   const oneLine = (s) => typeof s === "string" && s.trim() !== "" && !/[\r\n\0]/.test(s);
   const isSystem = (s) => STANDARD_SYSTEMS.includes(s);
+  // A step's output is a path inside the gate's target folder (the gate's own rule: relative, no drive, no "..").
+  const isOutputPath = (p) => {
+    if (!oneLine(p)) return false;
+    const norm = p.replace(/\\/g, "/");
+    return !norm.startsWith("/") && !/^[A-Za-z]:/.test(norm) && !norm.split("/").includes("..");
+  };
+  const isOutput = (o) => isOutputPath(o) || (o && typeof o === "object" && !Array.isArray(o) && isOutputPath(o.path)
+    && Object.keys(o).every((k) => k === "path" || k === "systems") && (o.systems === undefined || (Array.isArray(o.systems) && o.systems.length > 0 && o.systems.every(isSystem))));
   const tc = table(std.toolchain, "toolchain");
   let profile = null;
   if (tc.profile !== undefined && tc.profile !== null) {
@@ -130,7 +138,9 @@ export function readAppManifestFacts(repo) {
   for (const [id, raw] of Object.entries(table(std.workspaces, "workspaces"))) {
     const at = `workspaces.${id}`;
     const ov = table(raw, at);
-    for (const key of Object.keys(ov)) if (!["features", "extraB", "systems", "onePass"].includes(key)) problems.push(`${at}.${key} is not a key sync reads (features, extraB, systems, onePass)`);
+    for (const key of Object.keys(ov)) if (!["features", "extraB", "systems", "onePass", "outputs"].includes(key)) problems.push(`${at}.${key} is not a key sync reads (features, extraB, systems, onePass, outputs)`);
+    const outs = table(ov.outputs, `${at}.outputs`);
+    for (const key of Object.keys(outs)) if (!["build", "package"].includes(key)) problems.push(`${at}.outputs.${key} is not a stage sync reads (build, package)`);
     let onePass = false;
     if (ov.onePass !== undefined && ov.onePass !== null) {
       if (typeof ov.onePass === "boolean") onePass = ov.onePass;
@@ -144,6 +154,8 @@ export function readAppManifestFacts(repo) {
       extraB: list(ov.extraB, `${at}.extraB`, (step) => oneLine(step) || (step && typeof step === "object" && !Array.isArray(step) && oneLine(step.cmd)
         && Object.keys(step).every((k) => k === "cmd" || k === "systems") && (step.systems === undefined || (Array.isArray(step.systems) && step.systems.length > 0 && step.systems.every(isSystem)))),
         "a one-line command or { cmd, systems }"),
+      // What a stage's step leaves, from the gate's target folder: a path, or { path, systems } for one system's file.
+      outputs: Object.fromEntries(["build", "package"].map((stage) => [stage, list(outs[stage], `${at}.outputs.${stage}`, isOutput, "a path inside the target folder or { path, systems }")])),
     };
   }
   return {
@@ -156,7 +168,7 @@ export function readAppManifestFacts(repo) {
     ciWorkflow: typeof std.ciWorkflow === "string" ? std.ciWorkflow : null,
     toolchain: { profile, targets: list(tc.targets, "toolchain.targets", (t) => typeof t === "string" && RUST_TARGET.test(t), "a Rust target name") },
     fingerprints: list(std.fingerprints, "fingerprints", oneLine, "a one-line command"),
-    // { [workspaceId]: { features: string[], extraB: (string|step)[], systems: string[], onePass: boolean } }, validated above.
+    // { [workspaceId]: { features: string[], extraB: (string|step)[], systems: string[], onePass: boolean, outputs: { build, package } } }, validated above.
     workspaceOverrides,
     standardProblems: problems.map((message) => ({ rule: "standard-overrides", file: source, message })),
   };
@@ -747,7 +759,7 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
       for (const m of missingBundle) problems.push({ rule: "I19-tauri-asset", file: m.file, message: `untracked Tauri ${m.kind} ${m.path} must be staged by a package step (needs a right-release config) before the desktop is packaged` });
     }
 
-    const ov = info.manifestFacts.workspaceOverrides[ws.id] ?? { features: [], extraB: [], systems: [], onePass: false };
+    const ov = info.manifestFacts.workspaceOverrides[ws.id] ?? { features: [], extraB: [], systems: [], onePass: false, outputs: { build: [], package: [] } };
     // M1: every command of a Tauri workspace clears the bundle, per system.
     const wsSystems = ov.systems.length ? ov.systems : ws.isWindowsOnly ? ["windows"] : null;
     const variants = [
@@ -801,6 +813,35 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
       pkgSteps.push({ cmd: `${pnpmPrefix} right-release package --config ${cfgName} --platform mac`, systems: ["macos"] });
     }
 
+    // The final outputs the app declares go on the rows that make them: the build rows, and the package row. A path with
+    // systems goes only on a row that runs on those systems and no others (a row's outputs exist wherever it runs).
+    const withOutputs = (stage, rows, takes) => {
+      const wanted = ov.outputs[stage];
+      if (!wanted.length) return rows;
+      const placed = new Set();
+      const result = rows.map((row) => {
+        if (!takes(stepCmd(row))) return row;
+        const step = typeof row === "string" ? { cmd: row } : row;
+        const paths = [];
+        for (const o of wanted) {
+          const systems = typeof o === "string" ? undefined : o.systems;
+          if (systems !== undefined && !(Array.isArray(step.systems) && step.systems.every((sys) => systems.includes(sys)))) continue;
+          paths.push(typeof o === "string" ? o : o.path);
+          placed.add(o);
+        }
+        return paths.length ? { ...step, outputs: paths } : row;
+      });
+      for (const o of wanted) {
+        if (placed.has(o)) continue;
+        const systems = typeof o === "string" ? undefined : o.systems;
+        problems.push({ rule: "outputs-unplaced", file: info.manifestFacts.sidecar ?? info.manifestFacts.configFile, message: `workspace ${ws.id}: outputs.${stage} names ${typeof o === "string" ? o : o.path}${systems ? ` for ${systems.join(", ")}` : ""}, and no ${stage} row takes it${systems ? " (a path with systems goes on a row that runs on those systems only)" : ""}` });
+      }
+      return result;
+    };
+
+    const buildRows = withOutputs("build", emit(cargo("build", "--locked --release")), () => true);
+    const pkgRows = withOutputs("package", pkgSteps, (cmd) => /\bright-release package\b/.test(cmd));
+
     workspaces.push({
       id: ws.id,
       dir: ws.dir,
@@ -809,8 +850,8 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
       ...(onePass ? { one_pass: true } : {}),
       ...(setup.length ? { setup } : {}),
       b: bRaw.flatMap(emit),
-      build: emit(cargo("build", "--locked --release")),
-      ...(pkgSteps.length ? { package: pkgSteps } : {}),
+      build: buildRows,
+      ...(pkgSteps.length ? { package: pkgRows } : {}),
       // S5: a QA harness is compiled here and run against the installed app elsewhere, so its tests row is explicitly empty.
       tests: ws.isQa ? [] : emit(cargo("test", `--locked --release --no-fail-fast${libFlag} --bins --tests`)),
     });
