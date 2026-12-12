@@ -28,6 +28,17 @@
       "build": [
         {"cmd": "cargo build --workspace --locked --release"}
       ]
+    },
+    {
+      "id": "release-package",
+      "dir": "packages/release",
+      "reads": ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "packages/release"],
+      "b": [
+        {"cmd": "node --check bin/rightkit-gate.mjs"}
+      ],
+      "package": [
+        {"cmd": "pnpm pack --pack-destination .gate-pack", "outputs": [".gate-pack"]}
+      ]
     }
   ]
 }
