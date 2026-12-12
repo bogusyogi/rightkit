@@ -359,7 +359,7 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   for (const [rule, rows] of [...byRule].sort(([a], [b]) => a.localeCompare(b))) {
     if (PER_FILE[rule]) {
       // The files the rule checks and the files that decide how (gate/check-reads.mjs), not the repository.
-      checks.push({ id: rule, cmd: `${perFileKeyWord(rule, PER_FILE[rule], tracked, { root })}${runner} scan ${rule}`, dir: ".", reads: perFileReads(rule, PER_FILE[rule], tracked), files: PER_FILE[rule] });
+      checks.push({ id: rule, cmd: `${perFileKeyWord(rule, PER_FILE[rule], tracked, { root })}${runner} scan ${rule}`, dir: ".", reads: perFileReads(rule, PER_FILE[rule], tracked, { root }), files: PER_FILE[rule] });
       continue;
     }
     const perRow = rows.length > 1 && rows.every((r) => r.id.includes(":"));

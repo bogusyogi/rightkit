@@ -67,31 +67,52 @@ export const PER_FILE_INPUTS = Object.freeze({
   // Whether a .js file is a module or a script is in the nearest package.json above it.
   "node-check": (f) => nameOf(f) === "package.json" || f === FIXTURES,
   "json-parse": (f) => f === FIXTURES,
-  "toml-parse": (f) => f === FIXTURES,
+  // The TOML parser (smol-toml) is loaded from the checker's install, which no file of the checker's own holds.
+  "toml-parse": (f, { checkerLock: lock } = {}) => f === FIXTURES || f === lock,
   "yaml-parse": () => false,
 });
 
+// The lockfile that pins what the checker loads from its install: the nearest pnpm-lock.yaml above the checker's
+// folder. null when the checker is not in the repository `root`: its install is then the machine's, and no file of
+// the commit pins it.
+export function checkerLock(tracked, root, dir = CHECKER_DIR) {
+  if (typeof root !== "string") return null;
+  // Where a folder really is, also when its last parts are not on disk.
+  const real = (p) => { const abs = path.resolve(p); try { return fs.realpathSync(abs); } catch { const up = path.dirname(abs); return up === abs ? abs : path.join(real(up), path.basename(abs)); } };
+  const rel = posix(path.relative(real(root), real(dir)));
+  if (rel === ".." || rel.startsWith("../") || path.isAbsolute(rel)) return null;
+  const known = new Set(tracked);
+  for (let d = rel; ; d = path.posix.dirname(d)) {
+    const lock = d === "." ? "pnpm-lock.yaml" : `${d}/pnpm-lock.yaml`;
+    if (known.has(lock)) return lock;
+    if (d === ".") return null;
+  }
+}
+const inputContext = (tracked, { root, checkerDir = CHECKER_DIR } = {}) => ({ checkerLock: checkerLock(tracked, root, checkerDir) });
+
 // What a per-file rule reads: every file in the commit that one of its patterns takes, and the rule's inputs above.
 // `["."]` for a rule with no inputs named here, for a pattern that is not `*.<extension>`, and when the commit has
-// no file for it.
-export function perFileReads(rule, patterns, tracked) {
+// no file for it. `root` is the repository's folder: without it the checker's lockfile is not known and not read.
+export function perFileReads(rule, patterns, tracked, { root, checkerDir } = {}) {
   const inputs = Object.hasOwn(PER_FILE_INPUTS, rule) ? PER_FILE_INPUTS[rule] : null;
   const extensions = (Array.isArray(patterns) ? patterns : []).map((p) => /^\*(\.[A-Za-z0-9]+)$/.exec(p)?.[1] ?? null);
   if (!inputs || extensions.includes(null)) return ["."];
   const checked = tracked.filter((f) => extensions.some((e) => nameOf(f).endsWith(e) && nameOf(f).length > e.length));
   if (!checked.length) return ["."];
-  return [...new Set([...checked, ...tracked.filter(inputs)])].sort();
+  const context = inputContext(tracked, { root, checkerDir });
+  return [...new Set([...checked, ...tracked.filter((f) => inputs(f, context))])].sort();
 }
 
 // An input that the rule also checks cannot be in the slot's key as another file: the gate takes it as one of the
 // rule's own files, so a change to it ran the rule on that file alone. For json-parse that is the list of files
 // declared malformed: a file taken off the list kept the pass it got while it was on it. The command is in the key
 // too, so such an input's bytes go there, as a word the command does not read. `""` when the rule has none.
-export function perFileKeyWord(rule, patterns, tracked, { root, read = (f) => fs.readFileSync(path.join(root, f)) } = {}) {
-  const reads = perFileReads(rule, patterns, tracked);
+export function perFileKeyWord(rule, patterns, tracked, { root, checkerDir, read = (f) => fs.readFileSync(path.join(root, f)) } = {}) {
+  const reads = perFileReads(rule, patterns, tracked, { root, checkerDir });
   if (reads.includes(".")) return "";
   const extensions = patterns.map((p) => p.slice(1));
-  const both = tracked.filter((f) => PER_FILE_INPUTS[rule](f) && extensions.some((e) => nameOf(f).endsWith(e))).sort();
+  const context = inputContext(tracked, { root, checkerDir });
+  const both = tracked.filter((f) => PER_FILE_INPUTS[rule](f, context) && extensions.some((e) => nameOf(f).endsWith(e))).sort();
   if (!both.length) return "";
   const h = crypto.createHash("sha256");
   for (const f of both) h.update(read(f));

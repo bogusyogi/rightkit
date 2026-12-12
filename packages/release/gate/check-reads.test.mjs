@@ -6,7 +6,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { CHECKER_DIR, PER_FILE_INPUTS, TOOL_FINGERPRINTS, checkerFiles, checkerFingerprint, checkerIdentity, outsideReads, parseJsonc, perFileKeyWord, perFileReads, tsconfigReach, tscReads } from "./check-reads.mjs";
+import { CHECKER_DIR, PER_FILE_INPUTS, TOOL_FINGERPRINTS, checkerFiles, checkerLock, checkerFingerprint, checkerIdentity, outsideReads, parseJsonc, perFileKeyWord, perFileReads, tsconfigReach, tscReads } from "./check-reads.mjs";
 import { PER_FILE, generateSteps, holdToReads, lockRootsOf, plan, scanCommand, trackedFiles, tscOpens } from "./scan-steps.mjs";
 import { TSC_PROJECT } from "../deterministic-scans.mjs";
 import { codeClosure } from "../code-closure.mjs";
@@ -525,6 +525,61 @@ test("a per-file rule runs again on a file that changed, on every file when one 
   assert.deepEqual(json.reads, perFileReads("json-parse", PER_FILE["json-parse"], tracked));
 });
 
+test("checkerLock: the nearest pnpm-lock.yaml above the checker's folder, and none when the checker is not in the repository", { skip: process.platform === "win32" ? "makes a link" : false }, (t) => {
+  const root = temp(t, "rk-reads-lock-");
+  const tracked = ["pnpm-lock.yaml", "apps/x/pnpm-lock.yaml", "apps/x/package.json", "packages/release/package.json", "a.toml"];
+  const at = (...parts) => path.join(root, ...parts);
+  assert.equal(checkerLock(tracked, root, at("packages", "release")), "pnpm-lock.yaml");
+  assert.equal(checkerLock(tracked, root, at("apps", "x", "node_modules", ".pnpm", "r", "node_modules", "@rightkit", "release")), "apps/x/pnpm-lock.yaml", "the install the checker is in");
+  assert.equal(checkerLock(tracked, root, at("apps", "x")), "apps/x/pnpm-lock.yaml", "a lockfile in the checker's own folder");
+  assert.equal(checkerLock(tracked, root, at("apps", "xy", "release")), "pnpm-lock.yaml", "apps/xy is not apps/x");
+  assert.equal(checkerLock(tracked, root, root), "pnpm-lock.yaml", "the checker is the repository itself");
+  assert.equal(checkerLock(tracked, root, at("..tools", "release")), "pnpm-lock.yaml", "a folder whose name starts with two dots is in the repository");
+  assert.equal(checkerLock(tracked.slice(1), root, at("packages", "release")), null, "no lockfile above it");
+  assert.equal(checkerLock(tracked, root, path.dirname(root)), null, "the checker is above the repository");
+  assert.equal(checkerLock(tracked, root, path.join(path.dirname(root), "elsewhere", "release")), null, "the checker is beside the repository");
+  assert.equal(checkerLock(tracked, undefined, at("packages", "release")), null, "no repository given");
+  // A repository reached through a link is the same repository, for a folder that exists and for one that does not.
+  const other = temp(t, "rk-reads-lock-link-");
+  fs.symlinkSync(root, path.join(other, "repo"));
+  fs.mkdirSync(at("packages", "release"), { recursive: true });
+  assert.equal(checkerLock(tracked, path.join(other, "repo"), at("packages", "release")), "pnpm-lock.yaml");
+  assert.equal(checkerLock(tracked, root, path.join(other, "repo", "packages", "release")), "pnpm-lock.yaml");
+  assert.equal(checkerLock(tracked, path.join(other, "repo"), at("apps", "x", "not", "there")), "apps/x/pnpm-lock.yaml");
+  assert.equal(checkerLock(tracked, root, path.join(other, "repo", "apps", "x", "not", "there")), "apps/x/pnpm-lock.yaml");
+  // This repository: the checker is packages/release, and the root lockfile pins its install.
+  assert.equal(checkerLock(trackedFiles(ROOT), ROOT), "pnpm-lock.yaml");
+});
+
+test("toml-parse reads the lockfile that pins its parser, and a change to that lockfile runs it on every file again", (t) => {
+  const { dir, write, git, commit } = rustRepo(t);
+  write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
+  write("tools/pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
+  const tracked = ["pnpm-lock.yaml", "tools/pnpm-lock.yaml", "Cargo.toml", "crates/a/Cargo.toml", "crates/a/src/lib.rs", "package.json", "tools/x.mjs", "data/a.json"];
+  const inRepo = { root: dir, checkerDir: path.join(dir, "packages", "release") };
+  assert.deepEqual(perFileReads("toml-parse", PER_FILE["toml-parse"], tracked, inRepo), ["Cargo.toml", "crates/a/Cargo.toml", "pnpm-lock.yaml"]);
+  assert.deepEqual(perFileReads("toml-parse", PER_FILE["toml-parse"], tracked, { root: dir, checkerDir: path.join(dir, "tools", "node_modules", "@rightkit", "release") }), ["Cargo.toml", "crates/a/Cargo.toml", "tools/pnpm-lock.yaml"], "the lockfile of the install the checker is in, and not the other");
+  assert.deepEqual(perFileReads("toml-parse", PER_FILE["toml-parse"], tracked, { root: dir, checkerDir: path.join(path.dirname(dir), "release") }), ["Cargo.toml", "crates/a/Cargo.toml"], "a checker outside the repository: no file of the commit pins its install");
+  assert.deepEqual(perFileReads("toml-parse", PER_FILE["toml-parse"], tracked), ["Cargo.toml", "crates/a/Cargo.toml"], "without the repository's folder the lockfile is not known");
+  for (const rule of ["rustfmt", "node-check", "json-parse"]) assert.deepEqual(perFileReads(rule, PER_FILE[rule], tracked, inRepo).filter((f) => f.endsWith("pnpm-lock.yaml")), [], `${rule} loads nothing from the install`);
+  assert.equal(perFileKeyWord("toml-parse", PER_FILE["toml-parse"], tracked, { ...inRepo, read: () => { throw new Error("no input of toml-parse is a file it checks"); } }), "");
+  // Through the gate's plan: the checker in the repository, then outside it.
+  const toml = ["Cargo.toml", "crates/a/Cargo.toml", "crates/b/Cargo.toml", "rust-toolchain.toml"];
+  const pinned = (rule, patterns, files) => perFileReads(rule, patterns, files, inRepo);
+  const gate = fileGate(git, dir);
+  assert.deepEqual(gate(commit("one"), pinned)["toml-parse"], toml);
+  write("README.md", "mini, changed\n");
+  assert.deepEqual(gate(commit("prose"), pinned), NONE);
+  write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n# another parser\n");
+  assert.deepEqual(gate(commit("the install"), pinned), { ...NONE, "toml-parse": toml, "yaml-parse": ["pnpm-lock.yaml"] }, "every TOML file again; yaml-parse checks the lockfile as one of its own files");
+  write("tools/pnpm-lock.yaml", "lockfileVersion: '9.0'\n# not the checker's\n");
+  assert.deepEqual(gate(commit("another install"), pinned), { ...NONE, "yaml-parse": ["tools/pnpm-lock.yaml"] });
+  const outside = fileGate(git, dir);
+  outside(git("rev-parse", "HEAD"), perFileReads);
+  write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
+  assert.deepEqual(outside(commit("the install, for a checker that is not in it"), perFileReads), { ...NONE, "yaml-parse": ["pnpm-lock.yaml"] });
+});
+
 test("with `.` as its reads a per-file rule ran on every file after any change that was not its own", (t) => {
   const { dir, write, git, commit } = rustRepo(t);
   const gate = fileGate(git, dir);
@@ -547,12 +602,12 @@ test("on this repository each per-file rule reads its files and its inputs, and 
     const check = list.checks.find((c) => c.id === rule);
     if (!check) continue; // a rule whose tool is not on this machine is not in the list (generateSteps notes it)
     assert.deepEqual(check.files, patterns);
-    assert.deepEqual(check.reads, perFileReads(rule, patterns, tracked), rule);
+    assert.deepEqual(check.reads, perFileReads(rule, patterns, tracked, { root: ROOT }), rule);
     assert.equal(check.cmd, `${perFileKeyWord(rule, patterns, tracked, { root: ROOT })}${RUNNER} scan ${rule}`);
     assert.equal(check.reads.includes("."), false, `${rule} does not read the repository`);
     for (const f of check.reads) assert.ok(known.has(f), `${rule} reads ${f}, a file of the commit`);
   }
-  const reads = (rule) => new Set(perFileReads(rule, PER_FILE[rule], tracked));
+  const reads = (rule) => new Set(perFileReads(rule, PER_FILE[rule], tracked, { root: ROOT }));
   // Counted here from the tracked files, not from the code under test.
   const rustfmt = reads("rustfmt");
   const rs = tracked.filter((f) => f.endsWith(".rs"));
@@ -568,5 +623,9 @@ test("on this repository each per-file rule reads its files and its inputs, and 
     for (const rule of ["rustfmt", "node-check", "json-parse", "toml-parse"]) assert.equal(reads(rule).has(f), false, `a change to ${f} does not run ${rule} again`);
   }
   assert.equal(node.has("crates/rightkit-agent/src/lib.rs") || node.has("Cargo.toml"), false);
+  // The TOML parser comes from the checker's install, which the root lockfile pins; no other rule loads from it.
+  assert.ok(reads("toml-parse").has("pnpm-lock.yaml"));
+  assert.deepEqual([...reads("toml-parse")].filter((f) => !f.endsWith(".toml")), ["pnpm-lock.yaml"]);
+  for (const rule of ["rustfmt", "node-check", "json-parse"]) assert.equal(reads(rule).has("pnpm-lock.yaml"), false, rule);
   assert.equal(rustfmt.has("package.json") || rustfmt.has("packages/release/gate/scan-steps.mjs"), false);
 });
