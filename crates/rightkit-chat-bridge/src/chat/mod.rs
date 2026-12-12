@@ -3729,21 +3729,16 @@ fn receive_inner(
     };
     let session = &session;
     let repeat_until = std::time::Instant::now() + REPEAT_WAIT;
-    match store.journal_seen(store::origin_key(env), &env.id, &store::payload_hash(env)) {
-        store::Seen::New => {}
-        store::Seen::Duplicate => {
-            *repeat = true;
-            match settled_delivery(store, &session.id, env, repeat_until) {
-                // The id is in the journal but the chat has no record of it: the first attempt
-                // was never kept (it was refused or failed before the chat or its inbox had it),
-                // or is queued in the hub and has not begun. Refusing it as a "duplicate" told the
-                // sender nothing was wrong while nothing was delivered. `deliver_once` is the
-                // at-most-once gate (it marks the id in progress under one lock), so delivering
-                // here cannot reach the chat twice.
-                store::Delivery::New => {}
-                seen => return repeat_receipt(env, &session.id, seen),
-            }
-        }
+    let seen_before = match store.journal_seen(
+        store::origin_key(env),
+        &env.id,
+        &store::payload_hash(env),
+    ) {
+        // The journal keys by origin, and a sender's ssh retry carries another origin than its
+        // device-link attempt with the same id (pulse#852): the chat's own delivery record,
+        // keyed by id and payload, says whether this is a repeat of a delivery in flight or done.
+        store::Seen::New => !matches!(store.peek_delivery(&session.id, env), store::Delivery::New),
+        store::Seen::Duplicate => true,
         store::Seen::Conflict => {
             *reason = "id_conflict";
             return refuse("message id reused with different content");
@@ -3754,6 +3749,18 @@ fn receive_inner(
             return Receipt::unknown(brand::branded(
                 "@product@ could not record the message on this computer, so it was not delivered; send it again.",
             ));
+        }
+    };
+    if seen_before {
+        *repeat = true;
+        match settled_delivery(store, &session.id, env, repeat_until) {
+            // The id was seen but the chat has no record of it: the first attempt was never kept
+            // (it was refused or failed before the chat or its inbox had it), or is queued in the
+            // hub and has not begun. Refusing it as a "duplicate" told the sender nothing was
+            // wrong while nothing was delivered. `deliver_once` is the at-most-once gate (it marks
+            // the id in progress under one lock), so delivering here cannot reach the chat twice.
+            store::Delivery::New => {}
+            seen => return repeat_receipt(env, &session.id, seen),
         }
     }
     let delivery = trace::start(store, &env.id, "receiver.delivery");
