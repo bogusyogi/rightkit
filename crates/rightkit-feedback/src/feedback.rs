@@ -143,16 +143,27 @@ pub fn submit_feedback(
         .header("content-type", "application/json")
         .body(body);
     let response = crate::http_client::send_head(&client, &request, true, "feedback send failed")?;
-    if response.status != 202 {
+    accepted_report_id(
+        response.status,
+        response.header(&header_name("report-id")),
+        "feedback",
+    )
+}
+
+fn accepted_report_id(
+    status: u16,
+    report_id: Option<&str>,
+    endpoint: &str,
+) -> Result<String, String> {
+    if status != 202 {
         return Err(format!(
-            "feedback endpoint returned {}",
-            crate::http_client::status_display(response.status)
+            "{endpoint} endpoint returned {}",
+            crate::http_client::status_display(status)
         ));
     }
-    response
-        .header(&header_name("report-id"))
+    report_id
         .map(str::to_owned)
-        .ok_or_else(|| "feedback endpoint omitted report ID".to_string())
+        .ok_or_else(|| format!("{endpoint} endpoint omitted report ID"))
 }
 
 /// Send one feedback note and then its diagnostics, paired by one fresh submission id.
@@ -227,16 +238,11 @@ pub fn upload_diagnostics_archive(
     let request = request.body(bytes);
     let response =
         crate::http_client::send_head(&client, &request, true, "diagnostics send failed")?;
-    if response.status != 202 {
-        return Err(format!(
-            "diagnostics endpoint returned {}",
-            crate::http_client::status_display(response.status)
-        ));
-    }
-    response
-        .header(&header_name("report-id"))
-        .map(str::to_owned)
-        .ok_or_else(|| "diagnostics endpoint omitted report ID".to_string())
+    accepted_report_id(
+        response.status,
+        response.header(&header_name("report-id")),
+        "diagnostics",
+    )
 }
 
 #[cfg(test)]
@@ -296,5 +302,86 @@ mod tests {
                 "contact exceeds {MAX_FEEDBACK_CONTACT_CHARS} chars"
             ))
         );
+    }
+
+    #[test]
+    fn only_a_202_with_a_report_id_is_accepted() {
+        assert_eq!(
+            accepted_report_id(202, Some("r-1"), "feedback"),
+            Ok("r-1".to_string())
+        );
+        assert_eq!(
+            accepted_report_id(202, None, "feedback"),
+            Err("feedback endpoint omitted report ID".to_string())
+        );
+        assert_eq!(
+            accepted_report_id(200, Some("r-1"), "feedback"),
+            Err("feedback endpoint returned 200 OK".to_string())
+        );
+        assert_eq!(
+            accepted_report_id(500, Some("r-1"), "diagnostics"),
+            Err("diagnostics endpoint returned 500 Internal Server Error".to_string())
+        );
+    }
+
+    #[test]
+    fn the_note_and_its_diagnostics_share_one_submission_id() {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let result = attach_diagnostics(
+            "sub-9",
+            |id| {
+                seen.borrow_mut().push(format!("note {id}"));
+                Ok("report-9".to_string())
+            },
+            |report, id| {
+                seen.borrow_mut().push(format!("diagnostics {report} {id}"));
+                Ok("diag-1".to_string())
+            },
+            |_, _| seen.borrow_mut().push("failure".to_string()),
+        );
+        assert_eq!(result, Ok("report-9".to_string()));
+        assert_eq!(*seen.borrow(), ["note sub-9", "diagnostics report-9 sub-9"]);
+    }
+
+    #[test]
+    fn a_diagnostics_failure_is_reported_and_never_fails_the_note() {
+        let failures = std::cell::RefCell::new(Vec::new());
+        let result = attach_diagnostics(
+            "sub-10",
+            |_| Ok("report-10".to_string()),
+            |_, _| Err("diagnostics endpoint returned 413 Payload Too Large".to_string()),
+            |report, error| {
+                failures
+                    .borrow_mut()
+                    .push((report.to_string(), error.to_string()))
+            },
+        );
+        assert_eq!(result, Ok("report-10".to_string()));
+        assert_eq!(
+            *failures.borrow(),
+            [(
+                "report-10".to_string(),
+                "diagnostics endpoint returned 413 Payload Too Large".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn a_refused_note_sends_no_diagnostics() {
+        let calls = std::cell::Cell::new(0);
+        let result = attach_diagnostics(
+            "sub-11",
+            |_| Err("feedback endpoint returned 503 Service Unavailable".to_string()),
+            |_, _| {
+                calls.set(calls.get() + 1);
+                Ok(String::new())
+            },
+            |_, _| calls.set(calls.get() + 1),
+        );
+        assert_eq!(
+            result,
+            Err("feedback endpoint returned 503 Service Unavailable".to_string())
+        );
+        assert_eq!(calls.get(), 0);
     }
 }
