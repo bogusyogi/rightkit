@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- `SessionRow` carries `permissionMode`: the live session's mode in the spelling `POST /sessions/{id}/permission-mode` accepts (`plan`, `ask`, `accept-edits`, `auto-safe`, `bypass`), or null when the session has no live mode channel. A client reads the mode from the row instead of remembering the last value it set (coderight#708). The engine takes up a new mode at the start of its next turn, so during a turn the row can show a mode the engine has not used yet. Unit tests check that the row carries every mode in a spelling the route parses, and that the contract lists them.
-- Dormant rows in `GET /sessions` and stored rows from the session binding also carry `permissionMode`. For a session that is not live, it is the mode the session resumes in (sessions rule 35): a stored Ask or Plan, and Ask for every other stored mode or none. A test lists stored sessions and reads their binding rows.
+- `SessionRow` carries `permissionMode`: the live session's mode in the spelling `POST /sessions/{id}/permission-mode` accepts (`plan`, `ask`, `accept-edits`, `auto-safe`, `bypass`). Every live session has a mode channel, so a live row is never null. A client reads the mode from the row instead of remembering the last value it set (coderight#708). The engine takes up a new mode at the start of its next turn, so during a turn the row can show a mode the engine has not used yet. Unit tests check that the row carries every mode in a spelling the route parses, and that the contract lists them.
+- Dormant rows in `GET /sessions` and stored rows from the session binding also carry `permissionMode`. For a session that is not live, it is the mode the session resumes in (sessions rule 35): a stored Ask or Plan, and Ask for every other stored mode or none. A test lists stored sessions and reads their binding rows. The `session` in the fork response carries it too, with `driverKind`, and the contract states which mode a row that is not live shows.
 
 ## 0.3.5
 

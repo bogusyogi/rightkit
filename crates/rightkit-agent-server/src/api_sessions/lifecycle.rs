@@ -1553,6 +1553,8 @@ async fn fork_session_once(
             "role": row.role,
             "toolset": cfg.get("toolset").cloned().unwrap_or(serde_json::Value::Null),
             "activeSkills": cfg.get("activeSkills").cloned().unwrap_or_else(|| serde_json::json!([])),
+            "driverKind": cfg.get("driverKind").cloned().unwrap_or_else(|| serde_json::json!("native")),
+            "permissionMode": crate::api::stored_session_permission_mode(&row.config_json),
             "createdAt": row.created_at,
             "updatedAt": row.updated_at,
             "parentSessionId": serde_json::Value::Null,
