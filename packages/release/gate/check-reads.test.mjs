@@ -6,8 +6,8 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { CHECKER_DIR, TOOL_FINGERPRINTS, checkerFiles, checkerFingerprint, checkerIdentity, outsideReads, parseJsonc, tsconfigReach, tscReads } from "./check-reads.mjs";
-import { generateSteps, holdToReads, lockRootsOf, plan, scanCommand, trackedFiles, tscOpens } from "./scan-steps.mjs";
+import { CHECKER_DIR, PER_FILE_INPUTS, TOOL_FINGERPRINTS, checkerFiles, checkerLock, checkerFingerprint, checkerIdentity, outsideReads, parseJsonc, perFileKeyWord, perFileReads, tsconfigReach, tscReads } from "./check-reads.mjs";
+import { PER_FILE, generateSteps, holdToReads, lockRootsOf, plan, scanCommand, trackedFiles, tscOpens } from "./scan-steps.mjs";
 import { TSC_PROJECT } from "../deterministic-scans.mjs";
 import { codeClosure } from "../code-closure.mjs";
 
@@ -390,4 +390,242 @@ test("on this repository a type check opens only files inside what it reads, and
   assert.ok(caught.length > 0 && caught.every((f) => f.startsWith("packages/react-shell/")), "the files of the package left out are named");
   assert.equal(await holdToReads(ROOT, [row], { err: () => {}, tracked }), 0);
   assert.equal(await holdToReads(ROOT, [{ ...row, tscWorkspace: row.tscWorkspace.filter((d) => d !== "packages/react-shell") }], { err: () => {}, tracked, opens: async () => opened }), 1);
+});
+
+// ---- the rules the gate runs per file (condition e) ----
+
+test("perFileReads: the files a rule checks and the files that decide how; `.` when that is not known", () => {
+  const tracked = ["Cargo.toml", "README.md", "crates/a/Cargo.toml", "crates/a/src/lib.rs", "crates/a/rustfmt.toml", "crates/a/tests/.rs", "docs/a.rs.md", "package.json", "rust-toolchain", "tools/package.json", "tools/x.mjs", "tools/y.js", "vendor/upstream-files.json", ".rightkit/fixture-files.json", "data/a.json", "x/rs"];
+  assert.deepEqual(perFileReads("rustfmt", ["*.rs"], tracked), [".rightkit/fixture-files.json", "Cargo.toml", "crates/a/Cargo.toml", "crates/a/rustfmt.toml", "crates/a/src/lib.rs", "rust-toolchain", "vendor/upstream-files.json"]);
+  assert.deepEqual(perFileReads("node-check", ["*.mjs", "*.js", "*.cjs"], tracked), [".rightkit/fixture-files.json", "package.json", "tools/package.json", "tools/x.mjs", "tools/y.js"]);
+  assert.deepEqual(perFileReads("json-parse", ["*.json"], tracked), [".rightkit/fixture-files.json", "data/a.json", "package.json", "tools/package.json", "vendor/upstream-files.json"]);
+  assert.deepEqual(perFileReads("toml-parse", ["*.toml"], tracked), [".rightkit/fixture-files.json", "Cargo.toml", "crates/a/Cargo.toml", "crates/a/rustfmt.toml"]);
+  assert.deepEqual(perFileReads("yaml-parse", ["*.yml", "*.yaml"], [...tracked, ".github/workflows/ci.yml", "a.yaml"]), [".github/workflows/ci.yml", "a.yaml"]);
+  // Not known: a rule with no inputs named, a pattern that is not an extension, no pattern, no file to check.
+  assert.deepEqual(perFileReads("eslint", ["*.ts"], [...tracked, "a.ts"]), ["."]);
+  assert.deepEqual(perFileReads("constructor", ["*.rs"], tracked), ["."]);
+  assert.deepEqual(perFileReads("rustfmt", ["src/**/*.rs"], tracked), ["."]);
+  assert.deepEqual(perFileReads("rustfmt", ["*.rs", "build*"], tracked), ["."]);
+  assert.deepEqual(perFileReads("rustfmt", ["*.rs.in"], tracked), ["."]);
+  assert.deepEqual(perFileReads("rustfmt", [], tracked), ["."]);
+  assert.deepEqual(perFileReads("rustfmt", undefined, tracked), ["."]);
+  assert.deepEqual(perFileReads("rustfmt", ["*.rs"], ["Cargo.toml", "README.md"]), ["."]);
+  assert.deepEqual(Object.keys(PER_FILE_INPUTS).sort(), Object.keys(PER_FILE).sort(), "every per-file rule has its inputs named");
+});
+
+test("perFileKeyWord: an input the rule also checks is in the command, by its bytes", () => {
+  const tracked = ["Cargo.toml", "crates/a/src/lib.rs", "data/a.json", "package.json", "tools/x.mjs"];
+  const withList = [...tracked, ".rightkit/fixture-files.json"];
+  const read = (bytes) => (f) => { assert.equal(f, ".rightkit/fixture-files.json"); return bytes; };
+  const word = perFileKeyWord("json-parse", ["*.json"], withList, { read: read("one") });
+  assert.match(word, /^RK_CHECK_INPUTS=[0-9a-f]{32} $/);
+  assert.equal(perFileKeyWord("json-parse", ["*.json"], withList, { read: read("one") }), word);
+  assert.notEqual(perFileKeyWord("json-parse", ["*.json"], withList, { read: read("two") }), word);
+  const none = { read: () => { throw new Error("no file to read"); } };
+  assert.equal(perFileKeyWord("json-parse", ["*.json"], tracked, none), "", "no such list in the commit");
+  // For the other rules the list is another file, so it is in the slot's key already.
+  for (const [rule, patterns] of Object.entries(PER_FILE)) if (rule !== "json-parse") assert.equal(perFileKeyWord(rule, patterns, [...withList, ".github/a.yml"], none), "", rule);
+  assert.equal(perFileKeyWord("eslint", ["*.json"], withList, none), "", "a rule that reads the repository");
+  assert.equal(perFileKeyWord("json-parse", ["*.json"], [".rightkit/fixture-files.json"], { read: read("one") }), word, "the list alone is still a file to check");
+});
+
+// The gate's plan for a per-file check (RustRight classa.go planChecks): of the files under its reads, the ones a
+// pattern takes are checked and every other one is in the key of the slot the passes are kept in.
+function fileGate(git, root) {
+  const slots = new Map();
+  const files = (sha) => git("ls-tree", "-r", sha).split("\n").filter(Boolean).map((l) => { const [meta, name] = l.split("\t"); return [name, meta.split(" ")[2]]; });
+  const takes = (name, patterns) => patterns.some((p) => name.slice(name.lastIndexOf("/") + 1).endsWith(p.slice(1)));
+  return (sha, reads) => {
+    const all = files(sha);
+    const out = {};
+    for (const [rule, patterns] of Object.entries(PER_FILE)) {
+      const tracked = all.map(([f]) => f);
+      const check = { id: rule, cmd: `${reads === perFileReads ? perFileKeyWord(rule, patterns, tracked, { root }) : ""}right-release scan ${rule}`, reads: reads(rule, patterns, tracked), files: patterns };
+      const inReads = all.filter(([f]) => check.reads.some((r) => under(f, r)));
+      const listed = inReads.filter(([f]) => takes(f, check.files));
+      const slot = crypto.createHash("sha256").update(JSON.stringify([check.id, check.cmd, inReads.filter(([f]) => !takes(f, check.files))])).digest("hex");
+      const done = slots.get(slot) ?? new Set();
+      out[rule] = listed.filter(([f, blob]) => !done.has(`${f}\0${blob}`)).map(([f]) => f);
+      slots.set(slot, new Set([...done, ...listed.map(([f, blob]) => `${f}\0${blob}`)])); // the run passes
+    }
+    return out;
+  };
+}
+
+function rustRepo(t) {
+  const dir = temp(t, "rk-reads-files-");
+  const write = writer(dir);
+  write("Cargo.toml", '[workspace]\nmembers = ["crates/a", "crates/b"]\n');
+  write("rust-toolchain.toml", '[toolchain]\nchannel = "1.90.0"\n');
+  for (const name of ["a", "b"]) {
+    write(`crates/${name}/Cargo.toml`, `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n`);
+    write(`crates/${name}/src/lib.rs`, "pub mod m;\n");
+    write(`crates/${name}/src/m.rs`, "pub fn m() {}\n");
+  }
+  write("package.json", { name: "mini", private: true });
+  write("tools/package.json", { name: "tools", type: "module" });
+  write("tools/x.mjs", "export {};\n");
+  write("tools/y.js", "export {};\n");
+  write("data/a.json", { a: 1 });
+  write("vendor/upstream-files.json", { files: {} });
+  write(".github/workflows/ci.yml", "on: push\n");
+  write("README.md", "mini\n");
+  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main");
+  const commit = (message) => { git("add", "-A"); git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", message); return git("rev-parse", "HEAD"); };
+  return { dir, write, git, commit };
+}
+const RUST = ["crates/a/src/lib.rs", "crates/a/src/m.rs", "crates/b/src/lib.rs", "crates/b/src/m.rs"];
+const NONE = { "rustfmt": [], "node-check": [], "json-parse": [], "toml-parse": [], "yaml-parse": [] };
+
+test("a per-file rule runs again on a file that changed, on every file when one of its inputs changed, and not at all for another change", (t) => {
+  const { dir, write, git, commit } = rustRepo(t);
+  const gate = fileGate(git, dir);
+  const run = (file, text, message = file) => { if (file) write(file, text); return gate(commit(message), perFileReads); };
+  assert.deepEqual(run(null, null, "one"), {
+    "rustfmt": RUST,
+    "node-check": ["tools/x.mjs", "tools/y.js"],
+    "json-parse": ["data/a.json", "package.json", "tools/package.json", "vendor/upstream-files.json"],
+    "toml-parse": ["Cargo.toml", "crates/a/Cargo.toml", "crates/b/Cargo.toml", "rust-toolchain.toml"],
+    "yaml-parse": [".github/workflows/ci.yml"],
+  }, "the first run checks every file");
+  assert.deepEqual(run("README.md", "mini, changed\n"), NONE, "prose is no rule's file and no rule's input");
+  assert.deepEqual(run("docs/new/notes.md", "notes\n"), NONE);
+  assert.deepEqual(run("crates/a/src/m.rs", "pub fn m() -> u8 { 1 }\n"), { ...NONE, "rustfmt": ["crates/a/src/m.rs"] }, "one Rust file");
+  assert.deepEqual(run("crates/b/src/new.rs", "pub fn n() {}\n"), { ...NONE, "rustfmt": ["crates/b/src/new.rs"] }, "a new Rust file");
+  const rust = [...RUST, "crates/b/src/new.rs"].sort();
+  assert.deepEqual(run("crates/a/Cargo.toml", '[package]\nname = "a"\nversion = "0.1.0"\nedition = "2024"\n'), { ...NONE, "rustfmt": rust, "toml-parse": ["crates/a/Cargo.toml"] }, "a manifest holds the edition");
+  assert.deepEqual(run("crates/b/rustfmt.toml", "max_width = 120\n"), { ...NONE, "rustfmt": rust, "toml-parse": ["crates/b/rustfmt.toml"] }, "a formatter configuration that is new");
+  assert.deepEqual(run("crates/b/.rustfmt.toml", "max_width = 100\n"), { ...NONE, "rustfmt": rust, "toml-parse": ["crates/b/.rustfmt.toml"] });
+  assert.deepEqual(run("rust-toolchain.toml", '[toolchain]\nchannel = "1.91.0"\n'), { ...NONE, "rustfmt": rust, "toml-parse": ["rust-toolchain.toml"] }, "the toolchain the formatter comes from");
+  assert.deepEqual(run("crates/a/rust-toolchain", "1.91.0\n"), { ...NONE, "rustfmt": rust }, "the toolchain file without an extension");
+  assert.deepEqual(run("vendor/upstream-files.json", '{ "files": { "vendor/x.rs": "00" } }\n'), { ...NONE, "rustfmt": rust, "json-parse": ["vendor/upstream-files.json"] }, "which vendored files are left as they are");
+  assert.deepEqual(run("tools/x.mjs", "export const x = 1;\n"), { ...NONE, "node-check": ["tools/x.mjs"] }, "one script");
+  assert.deepEqual(run("tools/package.json", '{ "name": "tools", "type": "commonjs" }\n'), { ...NONE, "node-check": ["tools/x.mjs", "tools/y.js"], "json-parse": ["tools/package.json"] }, "a package.json says whether a .js file is a module");
+  assert.deepEqual(run("data/a.json", '{ "a": 2 }\n'), { ...NONE, "json-parse": ["data/a.json"] });
+  assert.deepEqual(run(".github/workflows/ci.yml", "on: pull_request\n"), { ...NONE, "yaml-parse": [".github/workflows/ci.yml"] });
+  // The files declared malformed on purpose decide what three of the rules leave out.
+  const all = run(".rightkit/fixture-files.json", '{ "schema": 1, "files": {} }\n');
+  assert.deepEqual([all["rustfmt"], all["node-check"], all["toml-parse"].length, all["yaml-parse"]], [rust, ["tools/x.mjs", "tools/y.js"], 6, []]);
+  // json-parse checks that file itself, so the gate cannot key on it as another file: its bytes are in the command.
+  assert.deepEqual(all["json-parse"], [".rightkit/fixture-files.json", "data/a.json", "package.json", "tools/package.json", "vendor/upstream-files.json"]);
+  const taken = run(".rightkit/fixture-files.json", '{ "schema": 1, "files": { } }\n', "a file taken off the list");
+  assert.equal(taken["json-parse"].length, 5, "a file taken off the list is checked again");
+  assert.deepEqual([taken["rustfmt"], taken["node-check"]], [rust, ["tools/x.mjs", "tools/y.js"]]);
+  // Back to a state already checked: nothing runs.
+  assert.deepEqual(run("README.md", "mini\n"), NONE);
+  // The step list carries the same reads and the same word.
+  const tracked = trackedFiles(dir);
+  const { list } = generateSteps(dir, { host: "linux", runner: "right-release" });
+  const json = list.checks.find((c) => c.id === "json-parse");
+  assert.match(json.cmd, /^RK_CHECK_INPUTS=[0-9a-f]{32} right-release scan json-parse$/);
+  assert.equal(json.cmd, `${perFileKeyWord("json-parse", PER_FILE["json-parse"], tracked, { root: dir })}right-release scan json-parse`);
+  const node = list.checks.find((c) => c.id === "node-check");
+  assert.deepEqual([node.cmd, node.reads, node.files], ["right-release scan node-check", perFileReads("node-check", PER_FILE["node-check"], tracked), PER_FILE["node-check"]]);
+  assert.deepEqual(json.reads, perFileReads("json-parse", PER_FILE["json-parse"], tracked));
+});
+
+test("checkerLock: the nearest pnpm-lock.yaml above the checker's folder, and none when the checker is not in the repository", { skip: process.platform === "win32" ? "makes a link" : false }, (t) => {
+  const root = temp(t, "rk-reads-lock-");
+  const tracked = ["pnpm-lock.yaml", "apps/x/pnpm-lock.yaml", "apps/x/package.json", "packages/release/package.json", "a.toml"];
+  const at = (...parts) => path.join(root, ...parts);
+  assert.equal(checkerLock(tracked, root, at("packages", "release")), "pnpm-lock.yaml");
+  assert.equal(checkerLock(tracked, root, at("apps", "x", "node_modules", ".pnpm", "r", "node_modules", "@rightkit", "release")), "apps/x/pnpm-lock.yaml", "the install the checker is in");
+  assert.equal(checkerLock(tracked, root, at("apps", "x")), "apps/x/pnpm-lock.yaml", "a lockfile in the checker's own folder");
+  assert.equal(checkerLock(tracked, root, at("apps", "xy", "release")), "pnpm-lock.yaml", "apps/xy is not apps/x");
+  assert.equal(checkerLock(tracked, root, root), "pnpm-lock.yaml", "the checker is the repository itself");
+  assert.equal(checkerLock(tracked, root, at("..tools", "release")), "pnpm-lock.yaml", "a folder whose name starts with two dots is in the repository");
+  assert.equal(checkerLock(tracked.slice(1), root, at("packages", "release")), null, "no lockfile above it");
+  assert.equal(checkerLock(tracked, root, path.dirname(root)), null, "the checker is above the repository");
+  assert.equal(checkerLock(tracked, root, path.join(path.dirname(root), "elsewhere", "release")), null, "the checker is beside the repository");
+  assert.equal(checkerLock(tracked, undefined, at("packages", "release")), null, "no repository given");
+  // A repository reached through a link is the same repository, for a folder that exists and for one that does not.
+  const other = temp(t, "rk-reads-lock-link-");
+  fs.symlinkSync(root, path.join(other, "repo"));
+  fs.mkdirSync(at("packages", "release"), { recursive: true });
+  assert.equal(checkerLock(tracked, path.join(other, "repo"), at("packages", "release")), "pnpm-lock.yaml");
+  assert.equal(checkerLock(tracked, root, path.join(other, "repo", "packages", "release")), "pnpm-lock.yaml");
+  assert.equal(checkerLock(tracked, path.join(other, "repo"), at("apps", "x", "not", "there")), "apps/x/pnpm-lock.yaml");
+  assert.equal(checkerLock(tracked, root, path.join(other, "repo", "apps", "x", "not", "there")), "apps/x/pnpm-lock.yaml");
+  // This repository: the checker is packages/release, and the root lockfile pins its install.
+  assert.equal(checkerLock(trackedFiles(ROOT), ROOT), "pnpm-lock.yaml");
+});
+
+test("toml-parse reads the lockfile that pins its parser, and a change to that lockfile runs it on every file again", (t) => {
+  const { dir, write, git, commit } = rustRepo(t);
+  write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
+  write("tools/pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
+  const tracked = ["pnpm-lock.yaml", "tools/pnpm-lock.yaml", "Cargo.toml", "crates/a/Cargo.toml", "crates/a/src/lib.rs", "package.json", "tools/x.mjs", "data/a.json"];
+  const inRepo = { root: dir, checkerDir: path.join(dir, "packages", "release") };
+  assert.deepEqual(perFileReads("toml-parse", PER_FILE["toml-parse"], tracked, inRepo), ["Cargo.toml", "crates/a/Cargo.toml", "pnpm-lock.yaml"]);
+  assert.deepEqual(perFileReads("toml-parse", PER_FILE["toml-parse"], tracked, { root: dir, checkerDir: path.join(dir, "tools", "node_modules", "@rightkit", "release") }), ["Cargo.toml", "crates/a/Cargo.toml", "tools/pnpm-lock.yaml"], "the lockfile of the install the checker is in, and not the other");
+  assert.deepEqual(perFileReads("toml-parse", PER_FILE["toml-parse"], tracked, { root: dir, checkerDir: path.join(path.dirname(dir), "release") }), ["Cargo.toml", "crates/a/Cargo.toml"], "a checker outside the repository: no file of the commit pins its install");
+  assert.deepEqual(perFileReads("toml-parse", PER_FILE["toml-parse"], tracked), ["Cargo.toml", "crates/a/Cargo.toml"], "without the repository's folder the lockfile is not known");
+  for (const rule of ["rustfmt", "node-check", "json-parse"]) assert.deepEqual(perFileReads(rule, PER_FILE[rule], tracked, inRepo).filter((f) => f.endsWith("pnpm-lock.yaml")), [], `${rule} loads nothing from the install`);
+  assert.equal(perFileKeyWord("toml-parse", PER_FILE["toml-parse"], tracked, { ...inRepo, read: () => { throw new Error("no input of toml-parse is a file it checks"); } }), "");
+  // Through the gate's plan: the checker in the repository, then outside it.
+  const toml = ["Cargo.toml", "crates/a/Cargo.toml", "crates/b/Cargo.toml", "rust-toolchain.toml"];
+  const pinned = (rule, patterns, files) => perFileReads(rule, patterns, files, inRepo);
+  const gate = fileGate(git, dir);
+  assert.deepEqual(gate(commit("one"), pinned)["toml-parse"], toml);
+  write("README.md", "mini, changed\n");
+  assert.deepEqual(gate(commit("prose"), pinned), NONE);
+  write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n# another parser\n");
+  assert.deepEqual(gate(commit("the install"), pinned), { ...NONE, "toml-parse": toml, "yaml-parse": ["pnpm-lock.yaml"] }, "every TOML file again; yaml-parse checks the lockfile as one of its own files");
+  write("tools/pnpm-lock.yaml", "lockfileVersion: '9.0'\n# not the checker's\n");
+  assert.deepEqual(gate(commit("another install"), pinned), { ...NONE, "yaml-parse": ["tools/pnpm-lock.yaml"] });
+  const outside = fileGate(git, dir);
+  outside(git("rev-parse", "HEAD"), perFileReads);
+  write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
+  assert.deepEqual(outside(commit("the install, for a checker that is not in it"), perFileReads), { ...NONE, "yaml-parse": ["pnpm-lock.yaml"] });
+});
+
+test("with `.` as its reads a per-file rule ran on every file after any change that was not its own", (t) => {
+  const { dir, write, git, commit } = rustRepo(t);
+  const gate = fileGate(git, dir);
+  const whole = () => ["."];
+  gate(commit("one"), whole);
+  write("README.md", "mini, changed\n");
+  const after = gate(commit("prose"), whole);
+  assert.deepEqual(after["rustfmt"], RUST);
+  assert.deepEqual(after["node-check"], ["tools/x.mjs", "tools/y.js"]);
+  assert.equal(after["json-parse"].length, 4);
+});
+
+test("on this repository each per-file rule reads its files and its inputs, and no other file", () => {
+  const { list } = generateSteps(ROOT, { host: "linux", runner: RUNNER });
+  const tracked = trackedFiles(ROOT);
+  const name = (f) => f.slice(f.lastIndexOf("/") + 1);
+  const nearest = (f, file) => { for (let d = path.posix.dirname(f); ; d = path.posix.dirname(d)) { const at = d === "." ? file : `${d}/${file}`; if (tracked.includes(at)) return at; if (d === ".") return null; } };
+  const known = new Set(tracked);
+  for (const [rule, patterns] of Object.entries(PER_FILE)) {
+    const check = list.checks.find((c) => c.id === rule);
+    if (!check) continue; // a rule whose tool is not on this machine is not in the list (generateSteps notes it)
+    assert.deepEqual(check.files, patterns);
+    assert.deepEqual(check.reads, perFileReads(rule, patterns, tracked, { root: ROOT }), rule);
+    assert.equal(check.cmd, `${perFileKeyWord(rule, patterns, tracked, { root: ROOT })}${RUNNER} scan ${rule}`);
+    assert.equal(check.reads.includes("."), false, `${rule} does not read the repository`);
+    for (const f of check.reads) assert.ok(known.has(f), `${rule} reads ${f}, a file of the commit`);
+  }
+  const reads = (rule) => new Set(perFileReads(rule, PER_FILE[rule], tracked, { root: ROOT }));
+  // Counted here from the tracked files, not from the code under test.
+  const rustfmt = reads("rustfmt");
+  const rs = tracked.filter((f) => f.endsWith(".rs"));
+  assert.ok(rs.length > 1000, `${rs.length} Rust files`);
+  const manifests = new Set(rs.map((f) => nearest(f, "Cargo.toml")).filter(Boolean));
+  assert.ok(manifests.size > 100, `${manifests.size} manifests above Rust files`);
+  for (const f of [...rs, ...manifests, ...tracked.filter((f) => /^\.?rustfmt\.toml$|^rust-toolchain(\.toml)?$/.test(name(f)))]) assert.ok(rustfmt.has(f), `rustfmt reads ${f}`);
+  assert.ok(rustfmt.has("rust-toolchain.toml") && rustfmt.has("crates/rightkit-asr/rustfmt.toml") && rustfmt.has("Cargo.toml") && rustfmt.has("vendor/upstream-files.json"));
+  const node = reads("node-check");
+  const scripts = tracked.filter((f) => /\.(mjs|js|cjs)$/.test(f));
+  for (const f of [...scripts, ...new Set(scripts.map((s) => nearest(s, "package.json")).filter(Boolean))]) assert.ok(node.has(f), `node-check reads ${f}`);
+  for (const f of ["README.md", "packages/release/CHANGELOG.md", "docs/CI.md", "packages/onboarding/src/index.ts", ".github/workflows/ci.yml"]) {
+    for (const rule of ["rustfmt", "node-check", "json-parse", "toml-parse"]) assert.equal(reads(rule).has(f), false, `a change to ${f} does not run ${rule} again`);
+  }
+  assert.equal(node.has("crates/rightkit-agent/src/lib.rs") || node.has("Cargo.toml"), false);
+  // The TOML parser comes from the checker's install, which the root lockfile pins; no other rule loads from it.
+  assert.ok(reads("toml-parse").has("pnpm-lock.yaml"));
+  assert.deepEqual([...reads("toml-parse")].filter((f) => !f.endsWith(".toml")), ["pnpm-lock.yaml"]);
+  for (const rule of ["rustfmt", "node-check", "json-parse"]) assert.equal(reads(rule).has("pnpm-lock.yaml"), false, rule);
+  assert.equal(rustfmt.has("package.json") || rustfmt.has("packages/release/gate/scan-steps.mjs"), false);
 });
