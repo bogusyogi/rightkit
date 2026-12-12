@@ -116,7 +116,7 @@ export function perFileKeyWord(rule, patterns, tracked, { root, checkerDir, read
   if (!both.length) return "";
   const h = crypto.createHash("sha256");
   for (const f of both) h.update(read(f));
-  return `RK_CHECK_INPUTS=${h.digest("hex").slice(0, 32)} `;
+  return `--inputs=${h.digest("hex").slice(0, 32)} `;
 }
 
 // ---- tsconfig.json: where a project can reach ----

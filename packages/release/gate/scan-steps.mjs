@@ -188,10 +188,23 @@ function toolPolicy(root, platform) {
 }
 let awaitedEnrolment = null; let awaitedRoots = null;
 
-export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => console.log(l), err = (l) => console.error(l), hold = holdToReads } = {}) {
+const SCAN_OPTION = Object.freeze({ repository: /^[A-Za-z0-9_.-]+$/, inputs: /^[0-9a-f]{32}$/ });
+
+export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => console.log(l), err = (l) => console.error(l), hold = holdToReads, runAppCheck = appCheck.runAppCheck } = {}) {
   if (argv[0] === "--list") { for (const id of CLASS_A_RULES) out(id); return 0; }
-  const [id, ...files] = argv;
-  if (!id || id.startsWith("-")) { err("usage: right-release scan --list | right-release scan <id> [files...]"); return 2; }
+  const usage = "usage: right-release scan --list | right-release scan [--repository=<name>] [--inputs=<digest>] <id> [files...]";
+  // Words the step list puts before the rule. They are arguments, and not `NAME=value` words before the command,
+  // because only a POSIX shell takes those and the gate runs a check through cmd.exe on Windows.
+  //   --repository=<name>  the repository's name, for app-rules: the gate's copy of the commit has no remote.
+  //   --inputs=<digest>    in the command so that it is in the check's key (gate/check-reads.mjs); not read here.
+  const options = {};
+  let rest = argv;
+  for (let m; (m = /^--(repository|inputs)=(.*)$/.exec(rest[0])); rest = rest.slice(1)) {
+    if (Object.hasOwn(options, m[1]) || !SCAN_OPTION[m[1]].test(m[2])) { err(usage); return 2; }
+    options[m[1]] = m[2];
+  }
+  const [id, ...files] = rest;
+  if (!id || id.startsWith("-")) { err(usage); return 2; }
   if (!CLASS_A_RULES.includes(ruleOf(id))) { err(`right-release scan: ${id} is not a Class A rule (right-release scan --list)`); return 2; }
   if (id === "app-rules") {
     const tier = process.env.RK_RULE_TIER ?? "release";
@@ -204,7 +217,12 @@ export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => cons
       rules = appCheck.RULES.filter((rule) => !HISTORY_RULES.includes(rule.id));
       out(`scan app-rules: no trunk history in this copy; ${HISTORY_RULES.join(", ")} run where the history is (preflight, right-release check)`);
     }
-    const r = appCheck.runAppCheck({ repo, mode: "commit", commit: "HEAD", tier, rules });
+    // The rules read the repository's name from RK_REPOSITORY_NAME when the copy has no remote (repositoryName).
+    const named = process.env.RK_REPOSITORY_NAME;
+    if (options.repository !== undefined) process.env.RK_REPOSITORY_NAME = options.repository;
+    let r;
+    try { r = runAppCheck({ repo, mode: "commit", commit: "HEAD", tier, rules }); }
+    finally { if (named === undefined) delete process.env.RK_REPOSITORY_NAME; else process.env.RK_REPOSITORY_NAME = named; }
     for (const l of r.lines ?? []) out(l);
     for (const l of r.errLines ?? []) err(l);
     return r.exitCode === 0 ? 0 : r.exitCode === 1 ? 1 : 2;
@@ -355,11 +373,11 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   const repoName = repositoryName(root);
   const tracked = trackedFiles(root);
   const lockRoots = lockRootsOf(tracked);
-  checks.push({ id: "app-rules", cmd: `${repoName ? `RK_REPOSITORY_NAME=${repoName} ` : ""}${runner} scan app-rules`, dir: ".", reads: ["."] });
+  checks.push({ id: "app-rules", cmd: `${runner} scan ${repoName && SCAN_OPTION.repository.test(repoName) ? `--repository=${repoName} ` : ""}app-rules`, dir: ".", reads: ["."] });
   for (const [rule, rows] of [...byRule].sort(([a], [b]) => a.localeCompare(b))) {
     if (PER_FILE[rule]) {
       // The files the rule checks and the files that decide how (gate/check-reads.mjs), not the repository.
-      checks.push({ id: rule, cmd: `${perFileKeyWord(rule, PER_FILE[rule], tracked, { root })}${runner} scan ${rule}`, dir: ".", reads: perFileReads(rule, PER_FILE[rule], tracked, { root }), files: PER_FILE[rule] });
+      checks.push({ id: rule, cmd: `${runner} scan ${perFileKeyWord(rule, PER_FILE[rule], tracked, { root })}${rule}`, dir: ".", reads: perFileReads(rule, PER_FILE[rule], tracked, { root }), files: PER_FILE[rule] });
       continue;
     }
     const perRow = rows.length > 1 && rows.every((r) => r.id.includes(":"));

@@ -418,7 +418,7 @@ test("perFileKeyWord: an input the rule also checks is in the command, by its by
   const withList = [...tracked, ".rightkit/fixture-files.json"];
   const read = (bytes) => (f) => { assert.equal(f, ".rightkit/fixture-files.json"); return bytes; };
   const word = perFileKeyWord("json-parse", ["*.json"], withList, { read: read("one") });
-  assert.match(word, /^RK_CHECK_INPUTS=[0-9a-f]{32} $/);
+  assert.match(word, /^--inputs=[0-9a-f]{32} $/);
   assert.equal(perFileKeyWord("json-parse", ["*.json"], withList, { read: read("one") }), word);
   assert.notEqual(perFileKeyWord("json-parse", ["*.json"], withList, { read: read("two") }), word);
   const none = { read: () => { throw new Error("no file to read"); } };
@@ -440,7 +440,7 @@ function fileGate(git, root) {
     const out = {};
     for (const [rule, patterns] of Object.entries(PER_FILE)) {
       const tracked = all.map(([f]) => f);
-      const check = { id: rule, cmd: `${reads === perFileReads ? perFileKeyWord(rule, patterns, tracked, { root }) : ""}right-release scan ${rule}`, reads: reads(rule, patterns, tracked), files: patterns };
+      const check = { id: rule, cmd: `right-release scan ${reads === perFileReads ? perFileKeyWord(rule, patterns, tracked, { root }) : ""}${rule}`, reads: reads(rule, patterns, tracked), files: patterns };
       const inReads = all.filter(([f]) => check.reads.some((r) => under(f, r)));
       const listed = inReads.filter(([f]) => takes(f, check.files));
       const slot = crypto.createHash("sha256").update(JSON.stringify([check.id, check.cmd, inReads.filter(([f]) => !takes(f, check.files))])).digest("hex");
@@ -452,11 +452,16 @@ function fileGate(git, root) {
   };
 }
 
+// The temporary repositories name the toolchain this repository names. cargo runs in them when the step list is
+// made, and where rustup is installed another channel would have it fetched.
+const TOOLCHAIN = fs.readFileSync(path.join(ROOT, "rust-toolchain.toml"), "utf8");
+const CHANNEL = /^channel\s*=\s*"([^"]+)"/m.exec(TOOLCHAIN)[1];
+
 function rustRepo(t) {
   const dir = temp(t, "rk-reads-files-");
   const write = writer(dir);
   write("Cargo.toml", '[workspace]\nmembers = ["crates/a", "crates/b"]\n');
-  write("rust-toolchain.toml", '[toolchain]\nchannel = "1.90.0"\n');
+  write("rust-toolchain.toml", TOOLCHAIN);
   for (const name of ["a", "b"]) {
     write(`crates/${name}/Cargo.toml`, `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n`);
     write(`crates/${name}/src/lib.rs`, "pub mod m;\n");
@@ -497,8 +502,8 @@ test("a per-file rule runs again on a file that changed, on every file when one 
   assert.deepEqual(run("crates/a/Cargo.toml", '[package]\nname = "a"\nversion = "0.1.0"\nedition = "2024"\n'), { ...NONE, "rustfmt": rust, "toml-parse": ["crates/a/Cargo.toml"] }, "a manifest holds the edition");
   assert.deepEqual(run("crates/b/rustfmt.toml", "max_width = 120\n"), { ...NONE, "rustfmt": rust, "toml-parse": ["crates/b/rustfmt.toml"] }, "a formatter configuration that is new");
   assert.deepEqual(run("crates/b/.rustfmt.toml", "max_width = 100\n"), { ...NONE, "rustfmt": rust, "toml-parse": ["crates/b/.rustfmt.toml"] });
-  assert.deepEqual(run("rust-toolchain.toml", '[toolchain]\nchannel = "1.91.0"\n'), { ...NONE, "rustfmt": rust, "toml-parse": ["rust-toolchain.toml"] }, "the toolchain the formatter comes from");
-  assert.deepEqual(run("crates/a/rust-toolchain", "1.91.0\n"), { ...NONE, "rustfmt": rust }, "the toolchain file without an extension");
+  assert.deepEqual(run("rust-toolchain.toml", `${TOOLCHAIN}# changed\n`), { ...NONE, "rustfmt": rust, "toml-parse": ["rust-toolchain.toml"] }, "the toolchain the formatter comes from");
+  assert.deepEqual(run("crates/a/rust-toolchain", `${CHANNEL}\n`), { ...NONE, "rustfmt": rust }, "the toolchain file without an extension");
   assert.deepEqual(run("vendor/upstream-files.json", '{ "files": { "vendor/x.rs": "00" } }\n'), { ...NONE, "rustfmt": rust, "json-parse": ["vendor/upstream-files.json"] }, "which vendored files are left as they are");
   assert.deepEqual(run("tools/x.mjs", "export const x = 1;\n"), { ...NONE, "node-check": ["tools/x.mjs"] }, "one script");
   assert.deepEqual(run("tools/package.json", '{ "name": "tools", "type": "commonjs" }\n'), { ...NONE, "node-check": ["tools/x.mjs", "tools/y.js"], "json-parse": ["tools/package.json"] }, "a package.json says whether a .js file is a module");
@@ -518,8 +523,8 @@ test("a per-file rule runs again on a file that changed, on every file when one 
   const tracked = trackedFiles(dir);
   const { list } = generateSteps(dir, { host: "linux", runner: "right-release" });
   const json = list.checks.find((c) => c.id === "json-parse");
-  assert.match(json.cmd, /^RK_CHECK_INPUTS=[0-9a-f]{32} right-release scan json-parse$/);
-  assert.equal(json.cmd, `${perFileKeyWord("json-parse", PER_FILE["json-parse"], tracked, { root: dir })}right-release scan json-parse`);
+  assert.match(json.cmd, /^right-release scan --inputs=[0-9a-f]{32} json-parse$/);
+  assert.equal(json.cmd, `right-release scan ${perFileKeyWord("json-parse", PER_FILE["json-parse"], tracked, { root: dir })}json-parse`);
   const node = list.checks.find((c) => c.id === "node-check");
   assert.deepEqual([node.cmd, node.reads, node.files], ["right-release scan node-check", perFileReads("node-check", PER_FILE["node-check"], tracked), PER_FILE["node-check"]]);
   assert.deepEqual(json.reads, perFileReads("json-parse", PER_FILE["json-parse"], tracked));
@@ -603,7 +608,7 @@ test("on this repository each per-file rule reads its files and its inputs, and 
     if (!check) continue; // a rule whose tool is not on this machine is not in the list (generateSteps notes it)
     assert.deepEqual(check.files, patterns);
     assert.deepEqual(check.reads, perFileReads(rule, patterns, tracked, { root: ROOT }), rule);
-    assert.equal(check.cmd, `${perFileKeyWord(rule, patterns, tracked, { root: ROOT })}${RUNNER} scan ${rule}`);
+    assert.equal(check.cmd, `${RUNNER} scan ${perFileKeyWord(rule, patterns, tracked, { root: ROOT })}${rule}`);
     assert.equal(check.reads.includes("."), false, `${rule} does not read the repository`);
     for (const f of check.reads) assert.ok(known.has(f), `${rule} reads ${f}, a file of the commit`);
   }
