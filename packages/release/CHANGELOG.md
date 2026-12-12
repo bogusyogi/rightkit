@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Test wiring (bogusyogi/orthic#36): the old gate globbed every `*.test.mjs` and went with the old controller, so five changed test files ran nowhere. `census-skip`, `sidecar-warmup`, `stage-as-landed`, `gate-extraction` and `gate/check-reads` are now in the package's `test` list. `gate.json` gains two Class A checks for the `scripts/ci` contract tests that no dispatch ran: `ci-workflow-contracts` (main-green, merge-batch, publish-direct-no-receipts, publish-npm-owner-contract, workflow-job-limits) and `ci-gate-start`.
 - Recording a published version no longer runs every Class A check again (orthic#36). `rightkit-versions.json` is in the checker's folder, so it was part of the checker's word that is in every check's key, and each change to it ran all 566 checks in this repository (main `7f2fa6bff`).
   - Where the checker is in the repository and the commit holds the feed (`checkerFeed` in `gate/check-reads.mjs`), the checker's word leaves the feed out, and the checks that read the feed are keyed on it as a file. In any other repository the feed is the install's, no check can name it, and it stays in the word.
   - A check that reads less than the repository has the feed added to its reads (`feedReads`) unless its rule is in `FEED_NOT_READ`: `cargo-package-list`, `changelog-version`, `json-parse`, `node-check`, `ownership-catalog`, `rustfmt`, `signing-receipt-in-snapshot`, `toml-parse`, `tsc`, `yaml-parse`. A new rule that reads less than the repository names the feed until it is shown not to open it.
