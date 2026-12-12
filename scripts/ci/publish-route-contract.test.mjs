@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { publishRouteContract } from "../preflight.mjs";
+import { PUBLISH_ROUTE_SUITES } from "./publish-preflight.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -57,4 +58,16 @@ test("no push range (nothing to compare) runs nothing", () => {
   let ran = 0;
   assert.deepEqual(publishRouteContract({ root: "/nonexistent", range: null, spawn: () => { ran += 1; return { status: 1 }; } }), []);
   assert.equal(ran, 0);
+});
+
+// rightkit#2228 and rightkit#2261: a package that publishes through this route has its own suite run by it, because
+// no other pull-request or push job runs it.
+test("the publish route runs the suites of @rightkit/release and @rightkit/ci, every test file of each", () => {
+  const globs = PUBLISH_ROUTE_SUITES.filter(([command, args]) => command === "node" && args[0] === "--test").flatMap(([, args]) => args.slice(1));
+  for (const glob of ["packages/release/*.test.mjs", "packages/release/gate/*.test.mjs", "packages/ci/*.test.mjs", "scripts/ci/*.test.mjs"]) assert.ok(globs.includes(glob), `${glob} is run`);
+  // @rightkit/ci's package.json lists its test files by name; the route's glob must not run fewer.
+  const listed = JSON.parse(fs.readFileSync(path.join(REPO, "packages/ci/package.json"), "utf8")).scripts.test.split(/\s+/).filter((word) => word.endsWith(".test.mjs"));
+  const present = fs.readdirSync(path.join(REPO, "packages/ci")).filter((name) => name.endsWith(".test.mjs"));
+  assert.ok(listed.length > 0);
+  for (const name of listed) assert.ok(present.includes(name), `${name}, listed in packages/ci/package.json, is a file the glob runs`);
 });

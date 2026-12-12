@@ -221,11 +221,21 @@ export function scanBase(selections, gitRun) {
  *   all_units_exception   the id of an unexpired entry of ci/all-units-exceptions.json (every unit; strict exception)
  * `read(path)` returns file text, `isTracked(path)` says whether the file is committed. Throws on anything else.
  * Returns { kind: "select", tokens, source } or { kind: "all", exception }.
+ *
+ * A gate start (orthic#36 item 138, GC-T25) carries none of the three: the RustRight gate sends only `request_id`,
+ * `expected_sha` and `expected_tree` (`gh workflow run ci.yml --ref <ref> -f ...`, rustright dispatch.go). A dispatch with
+ * `expected_tree` and no selector returns { kind: "gate", tree }: its units are the commit's own diff (`selectionArgs`),
+ * never every unit. With a selector the answer is the selector's, whatever `expected_tree` holds.
  */
 export const UNITS_FILE_PATTERN = /^ci\/units\/[A-Za-z0-9][A-Za-z0-9._-]*\.json$/;
 export const EXCEPTIONS_FILE = "ci/all-units-exceptions.json";
-export function resolveDispatchRequest({ units = "", unitsFile = "", exceptionId = "", read, isTracked = () => true, now = new Date() }) {
+export function resolveDispatchRequest({ units = "", unitsFile = "", exceptionId = "", expectedTree = "", read, isTracked = () => true, now = new Date() }) {
   const given = [["units", String(units ?? "").trim()], ["units_file", String(unitsFile ?? "").trim()], ["all_units_exception", String(exceptionId ?? "").trim()]].filter(([, value]) => value);
+  const tree = String(expectedTree ?? "").trim();
+  if (given.length === 0 && tree) {
+    if (!/^[0-9a-f]{40}$/.test(tree)) throw new Error("expected_tree must be the commit's 40 lowercase hex tree id");
+    return { kind: "gate", tree };
+  }
   if (given.length !== 1) {
     throw new Error(`a dispatch must set exactly one of units, units_file or all_units_exception (got ${given.length ? given.map(([name]) => name).join(" and ") : "none"}); CI never defaults to every unit`);
   }
@@ -255,13 +265,32 @@ export function resolveDispatchRequest({ units = "", unitsFile = "", exceptionId
 }
 
 /**
+ * Why a gate start may not go on, or null. The gate names the commit and the tree it passed; the run must be building
+ * exactly those: the checkout, the commit GitHub started the run on, and the two inputs all agree.
+ */
+export function gateStartProblem({ head, headTree, githubSha, expectedSha, expectedTree }) {
+  const hex = (value) => /^[0-9a-f]{40}$/.test(value ?? "");
+  if (!hex(expectedSha) || !hex(expectedTree)) return "a gate start needs expected_sha and expected_tree, each 40 lowercase hex";
+  if (!hex(head) || !hex(headTree)) return "the checkout's commit or tree cannot be read";
+  if (githubSha !== expectedSha) return `the run was started on ${githubSha || "an unknown commit"}, not on expected_sha ${expectedSha}`;
+  if (head !== expectedSha) return `the checkout is ${head}, not expected_sha ${expectedSha}`;
+  if (headTree !== expectedTree) return `the commit's tree is ${headTree}, not expected_tree ${expectedTree}`;
+  return null;
+}
+
+/**
  * The `gate.mjs --plan` arguments of one runner, and how they were chosen. Never `--all` unless the request is an all-units
- * exception. `request` is a dispatch request (above); a push uses its last-green `base`, else its own diff from `parent`;
+ * exception. `request` is a dispatch request (above); a gate start takes the commit's own diff from `parent` (the first
+ * gate start, item 138 (1); advancing the last-green marker is its own item); a push uses its last-green `base`, else its own diff from `parent`;
  * a pull request leaves the base to the gate's merge base.
  */
 export function selectionArgs({ event, request = null, base = null, parent = null }) {
   if (event === "workflow_dispatch") {
     if (!request) throw new Error("a dispatch has no unit request");
+    if (request.kind === "gate") {
+      if (!/^[0-9a-f]{40}$/i.test(parent ?? "")) throw new Error("a gate start has no parent commit to diff against; refusing to run every unit");
+      return { args: ["--base", parent], how: "gate start (diff from the parent commit)" };
+    }
     return request.kind === "all" ? { args: ["--all", "--all-units-exception", request.exception], how: `all units (exception ${request.exception})` } : { args: ["--select", request.tokens], how: `units from ${request.source}` };
   }
   if (event === "pull_request") return { args: [], how: "merge base" };

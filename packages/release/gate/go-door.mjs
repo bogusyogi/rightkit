@@ -171,6 +171,22 @@ const SHA = /^[0-9a-f]{40}$/;
 const GITHUB_SLUG = /github\.com[:/]+([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/;
 const WORKFLOW_FILE = /^[A-Za-z0-9._-]+\.ya?ml$/;
 const RUN_ID = /^[A-Za-z0-9._-]+$/;
+const RUN_ID_CHAR = /[A-Za-z0-9._-]/;
+
+// True when a run name carries the gate's run id as a whole token: no character an id can contain touches it
+// on either side. RightKit's ci.yml names its runs `... <id>` and the app templates `... (request <id>)`
+// (bogusyogi/rightkit#2259); an id that only starts or ends with this one is another request's.
+export function runNameCarries(title, runId) {
+  const id = String(runId ?? "");
+  if (!RUN_ID.test(id)) return false;
+  const text = String(title ?? "");
+  for (let at = text.indexOf(id); at >= 0; at = text.indexOf(id, at + 1)) {
+    const before = text[at - 1];
+    const after = text[at + id.length];
+    if (!(before !== undefined && RUN_ID_CHAR.test(before)) && !(after !== undefined && RUN_ID_CHAR.test(after))) return true;
+  }
+  return false;
+}
 
 // `--to ci` after the gate's pass: find the run the gate started and wait for its conclusion.
 // 0: the run concluded success. 1: it concluded failure. 2: anything else, with the reason. Nothing is cancelled.
@@ -205,9 +221,9 @@ function waitForCiRun(reply, { commit, repo, env, spawn, out, err, now, sleep, d
       if (failures >= CI_READ_FAILURES) return refuse(`the ${label} could not be read ${failures} times in a row (${g?.error?.code ?? `gh exited ${g?.status}`}${g?.stderr ? `: ${String(g.stderr).trim().split(/\r?\n/).pop()}` : ""}); it was not cancelled`);
     } else {
       failures = 0;
-      // The run name carries the gate's run id as one word (`run-name: ... ${{ inputs.request_id }}`); the API
-      // gives the run name as display_title.
-      const mine = runs.filter((run) => String(run?.display_title ?? "").split(/\s+/).includes(runId));
+      // The run name carries the gate's run id as a whole token (`run-name: ... ${{ inputs.request_id }}`); the
+      // API gives the run name as display_title.
+      const mine = runs.filter((run) => runNameCarries(run?.display_title, runId));
       if (mine.length > 1) return refuse(`${mine.length} runs carry the request id ${runId} (${mine.map((run) => run.id).join(", ")}), so the gate's run cannot be told apart`);
       if (mine.length === 1) {
         const run = mine[0];

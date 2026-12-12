@@ -14,6 +14,7 @@ ${CI_CONCURRENCY_COMMENT}concurrency:
 jobs:
   private-repo-guard:
     runs-on: ubuntu-24.04
+    timeout-minutes: 2
     steps:
       - name: Refuse private repository
         if: ${{ github.event.repository.private }}
@@ -26,8 +27,9 @@ ${GATE_DISPATCH_GUARD_STEP}${CHECK_JOB}${CI_SUPERSEDE_JOB}${CI_QUICK_JOB}  ci:
 ${CI_MATRIX_OS}
         node: ${NODE_MATRIX}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: ${CI_JOB_TIMEOUT_MINUTES}
 ${CI_JOB_CONCURRENCY}    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+${CI_SEED_EXPIRY_STEP}      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.expected_sha }}
           fetch-depth: 0
@@ -90,16 +92,14 @@ ${PACKAGE_MANAGER_SETUP}
       - run: ${INSTALL_COMMAND}${PNPM_LOCK_PATCH_STEP}
 ${OWNERSHIP_STEP}${CI_DERIVED_DATA_STEP}
       - uses: dtolnay/rust-toolchain@f8be11a05b1d4f3fcebe6410cc16743212b999b0
-        if: steps.rust-changes.outputs.required == 'true'
         with:
           components: rustfmt, clippy
-${CI_RUST_CACHE_RESTORE}${CLASS_A_TOOLS_STEP}${SWIFT_PRIVATE_CONFIGURE_STEP}
+${CI_GATE_HOME_RESTORE}${CLASS_A_TOOLS_STEP}${SWIFT_PRIVATE_CONFIGURE_STEP}
       - run: ${GATE_DOOR}
         env:
           RIGHT_GIT_RUST_CHANGED: ${{ steps.rust-changes.outputs.changed }}
           RIGHT_GIT_RUST_REQUIRED: ${{ steps.rust-changes.outputs.required }}
-          CARGO_INCREMENTAL: "${CI_CARGO_INCREMENTAL}"
-${SWIFT_PRIVATE_CLEANUP_STEP}${CI_RUST_CACHE_SAVE}
+${SWIFT_PRIVATE_CLEANUP_STEP}${CI_GATE_HOME_SAVE}
       - name: Record last green commit marker
         shell: bash
         env:
@@ -113,4 +113,4 @@ ${SWIFT_PRIVATE_CLEANUP_STEP}${CI_RUST_CACHE_SAVE}
         with:
           path: ~/.right-git-last-green
           key: ${ARTIFACT_PREFIX}-last-green-${{ matrix.os }}-${{ matrix.node }}${CI_SHARD_KEY}-${{ github.ref_name }}-${{ inputs.expected_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-${QA_EVIDENCE_STEP}${CI_SUMMARY_JOB}${CI_RUST_CACHE_PRUNE_JOB}
+${QA_EVIDENCE_STEP}${CI_SUMMARY_JOB}${CI_GATE_HOME_PRUNE_JOB}

@@ -4,8 +4,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { normalizeCargoProfilesText, planRepoSync } from "./app-sync.mjs";
+import { COMPILER_WRAPPER_NAMES, normalizeCargoProfilesText, planRepoSync } from "./app-sync.mjs";
 import { runSyncCli } from "./app-sync-command.mjs";
+import { validateManifest } from "../ci/manifest.mjs";
+import { renderLanes } from "../ci/sync.mjs";
 
 const git = (cwd, ...args) => {
   const r = spawnSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
@@ -204,4 +206,71 @@ test("a frontend whose install or build would write outside the repository gets 
     assert.equal(hub.setup, undefined, "neither the install nor the build step is written without its output");
     assert.ok(!JSON.stringify(gate).includes("../../.."), "no path in gate.json leaves the repository");
   } finally { fs.rmSync(repo, { recursive: true, force: true }); }
+});
+
+// RustRight STANDARD.md W1 and C1, held from both sides: what @rightkit/ci renders for a rust-hybrid app is what sync accepts.
+function renderedRustHybrid(extra = {}) {
+  const manifest = {
+    schemaVersion: 1, compile: "github-actions-only", profile: "rust-hybrid", lanes: ["ci", "release-candidate"],
+    matrix: { os: ["macos-15", "windows-2025"], node: ["24"] }, packageManager: "pnpm@12.29.0", templateVersion: "1.0.0",
+    gate: { path: "tools/gate" }, rustCache: { workspaces: ["hub/src-tauri", "."] },
+    candidate: { os: ["macos-15"], buildScript: "b", checkScript: "c", artifactRoot: "t", admissionScript: "a", stageSummaryScript: "s" },
+    ...extra,
+  };
+  assert.deepEqual(validateManifest(manifest).errors, []);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-app-sync-render-"));
+  try {
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "fixture", devDependencies: { "@rightkit/release": "0.6.52" } }));
+    return Object.fromEntries(renderLanes(manifest, dir).map((file) => [`.github/workflows/${file.filename}`, file.content]));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+for (const [label, extra] of [["", {}], [" with ciIncremental", { ciIncremental: true }]]) {
+  test(`W1/C1: right-release sync passes on an app carrying the rendered rust-hybrid ci and release-candidate${label}`, () => {
+    const workflows = renderedRustHybrid(extra);
+    assert.deepEqual(Object.keys(workflows).sort(), [".github/workflows/ci.yml", ".github/workflows/release-candidate.yml"]);
+    const repo = pulseShapedRepo(workflows);
+    try {
+      const lines = [];
+      assert.equal(runSyncCli(["--repo", repo], { out: (l) => lines.push(l), err: (l) => lines.push(l) }), 0, lines.join("\n"));
+      const plan = planRepoSync(repo);
+      assert.deepEqual(plan.info.workflowFindings, []);
+      assert.deepEqual(plan.blockers, []);
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  });
+}
+
+test("W1: sync refuses a workflow that names sccache or any compiler wrapper, an empty RUSTC_WRAPPER and a comment too", () => {
+  const lines = [
+    '          RUSTC_WRAPPER: ""', "          RUSTC_WRAPPER: sccache", "      - uses: Mozilla-Actions/sccache-action@v0",
+    // The other two names RustRight's own checker reads, and a comment: it matches the file's whole text, and so does sync.
+    "          RUSTC_WORKSPACE_WRAPPER: clippy-driver", '      - run: cargo build --config build.rustc-wrapper="x"', "      # no sccache here",
+  ];
+  for (const line of lines) {
+    const repo = pulseShapedRepo({ ".github/workflows/ci.yml": `on:\n  workflow_dispatch:\njobs:\n  ci:\n    runs-on: ubuntu-24.04\n    steps:\n${line}\n` });
+    try {
+      assert.equal(runSyncCli(["--repo", repo], quiet), 1, line);
+      assert.deepEqual(planRepoSync(repo).blockers.map((b) => [b.rule, b.file]), [["W1-sccache", ".github/workflows/ci.yml"]], line);
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  }
+});
+
+test("W1: sync reads the same four names as RustRight's own checker, in workflows and in Cargo's config", () => {
+  // rustright qualification-gate/src/standard/main.go: (?i)sccache|RUSTC_WRAPPER|rustc-wrapper|RUSTC_WORKSPACE_WRAPPER
+  assert.equal(COMPILER_WRAPPER_NAMES.source, "sccache|RUSTC_WRAPPER|rustc-wrapper|RUSTC_WORKSPACE_WRAPPER");
+  assert.equal(COMPILER_WRAPPER_NAMES.flags, "i");
+  for (const body of ['[build]\nrustc-wrapper = "x"\n', '[env]\nRUSTC_WRAPPER = "x"\n', '[env]\nRUSTC_WORKSPACE_WRAPPER = "x"\n', "# sccache\n"]) {
+    const repo = pulseShapedRepo({ ".cargo/config.toml": body });
+    try {
+      assert.deepEqual(planRepoSync(repo).blockers.filter((b) => b.rule === "W1").map((b) => b.file), [".cargo/config.toml"], body);
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  }
 });

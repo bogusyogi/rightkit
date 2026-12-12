@@ -16,6 +16,7 @@ permissions:
 jobs:
   private-repo-guard:
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     steps:
       - name: Refuse private repository
         if: ${{ github.event.repository.private }}
@@ -29,6 +30,7 @@ ${GATE_DISPATCH_GUARD_STEP}${CHECK_JOB}  candidate:
       matrix:
         os: ${OS_MATRIX}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 43
     steps:
       # The candidate is built from the commit the gate dispatched.
       - uses: actions/checkout@v5

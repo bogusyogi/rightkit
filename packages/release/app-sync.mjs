@@ -63,6 +63,10 @@ export function classifyBuildEnv(name) {
 // App-owned overrides live in `right-release.standard.json` (strict JSON, never executed); a JSON release
 // config's `standard` block is read when the sidecar is absent.
 export const STANDARD_SIDECAR = "right-release.standard.json";
+// RustRight STANDARD.md W1: the gate's stand-in is the only compiler wrapper. The four names its own checker reads
+// (qualification-gate/src/standard/main.go, `wrapper`), matched as it matches them: on the file's whole text, so a comment
+// that names one is refused as well.
+export const COMPILER_WRAPPER_NAMES = /sccache|RUSTC_WRAPPER|rustc-wrapper|RUSTC_WORKSPACE_WRAPPER/i;
 const STANDARD_TOOLCHAIN_PROFILES = Object.freeze(["minimal", "default", "complete"]);
 const STANDARD_SYSTEMS = Object.freeze(["windows", "macos", "linux"]);
 const RUST_TARGET = /^[a-z0-9][a-z0-9_.]*(?:-[a-z0-9_.]+)+$/;
@@ -357,7 +361,7 @@ export function discoverRepo(repo) {
   for (const f of files.filter((p) => (p.endsWith(".cargo/config.toml") || p.endsWith(".cargo/config")) && !isFixture(p))) {
     const raw = readText(path.join(absRepo, f)) ?? "";
     if (/rustflags\s*=/m.test(raw)) cargoConfigFindings.push({ file: f, rule: "cargo-rustflags", message: "sets rustflags in .cargo/config.toml (breaks cross-app crate seeding; move link args to build.rs)" });
-    if (/rustc-wrapper|sccache/i.test(raw)) cargoConfigFindings.push({ file: f, rule: "W1", message: "sets rustc-wrapper or sccache (gate owns compiler wrapper)" });
+    if (COMPILER_WRAPPER_NAMES.test(raw)) cargoConfigFindings.push({ file: f, rule: "W1", message: "sets rustc-wrapper or sccache (gate owns compiler wrapper)" });
     if (/target-dir\s*=/m.test(raw)) cargoConfigFindings.push({ file: f, rule: "cargo-target-dir", message: "overrides target-dir (gate owns CARGO_TARGET_DIR)" });
   }
 
@@ -433,8 +437,8 @@ export function discoverRepo(repo) {
     if (/^\s*(?:push|pull_request(?:_target)?)\s*:/m.test(raw)) {
       workflowFindings.push({ file: wf, rule: "C1-trigger", message: "triggers on push or pull_request (must be workflow_dispatch only)" });
     }
-    if (/sccache|RUSTC_WRAPPER/i.test(raw)) {
-      workflowFindings.push({ file: wf, rule: "W1-sccache", message: "uses sccache or RUSTC_WRAPPER (gate owns compiler wrapper)" });
+    if (COMPILER_WRAPPER_NAMES.test(raw)) {
+      workflowFindings.push({ file: wf, rule: "W1-sccache", message: "names sccache or a compiler wrapper (RUSTC_WRAPPER, rustc-wrapper, RUSTC_WORKSPACE_WRAPPER), in a step or in a comment (gate owns compiler wrapper)" });
     }
   }
 

@@ -16,6 +16,7 @@ permissions:
 jobs:
   private-repo-guard:
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     steps:
       - name: Refuse private repository
         if: ${{ github.event.repository.private }}
@@ -25,6 +26,7 @@ jobs:
 ${CHECK_JOB}  publish-npm:
     needs: [private-repo-guard, check]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     environment: release
     permissions:
       contents: read

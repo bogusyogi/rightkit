@@ -17,6 +17,13 @@ export const PUBLISH_ROUTE_CHECKS = Object.freeze([
 export const PUBLISH_ROUTE_SUITES = Object.freeze([
   ["rustup", ["toolchain", "install"]],
   ["node", ["--test", "packages/release/*.test.mjs", "packages/release/gate/*.test.mjs"]],
+  // @rightkit/ci publishes through this route too and renders every app's CI workflows. No job ran its suite on
+  // a pull request or a push either (rightkit#2261: two failures stood on main unseen). It needs node and pnpm
+  // only (pack-smoke packs the package), and takes about a second.
+  ["node", ["--test", "packages/ci/*.test.mjs"]],
+  // The route's own scripts: plan, shards, dispatch, main-green, merge-batch. No job ran these tests either; they
+  // need node and git only and take about two seconds.
+  ["node", ["--test", "scripts/ci/*.test.mjs"]],
 ]);
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {

@@ -22,6 +22,7 @@ ${CI_CONCURRENCY_COMMENT}concurrency:
 jobs:
   private-repo-guard:
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     steps:
       - name: Refuse private repository
         if: ${{ github.event.repository.private }}
@@ -36,6 +37,7 @@ ${GATE_DISPATCH_GUARD_STEP}${CHECK_JOB}${CI_SUPERSEDE_JOB}  test:
         os: ${OS_MATRIX}
         node: ${NODE_MATRIX}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 43
 ${CI_JOB_CONCURRENCY}    steps:
       - uses: actions/checkout@v5
         with:

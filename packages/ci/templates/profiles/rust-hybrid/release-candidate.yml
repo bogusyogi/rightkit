@@ -36,6 +36,7 @@ permissions:
 jobs:
   private-repo-guard:
     runs-on: ubuntu-24.04
+    timeout-minutes: 2
     steps:
       - name: Refuse private repository
         if: ${{ github.event.repository.private }}
@@ -123,7 +124,7 @@ ${RUST_CACHE_WORKSPACES}
           shared-key: ${ARTIFACT_PREFIX}-rust
           add-job-id-key: false
 ${RUST_CACHE_KEY}          cache-workspace-crates: false
-          cache-on-failure: true
+          cache-on-failure: false
           save-if: true
       - run: ${INSTALL_COMMAND}
       - name: Initialize candidate stage summary
