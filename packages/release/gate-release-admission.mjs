@@ -214,13 +214,13 @@ export function gateReleaseGuard({ name, archiveFile, commit, repo = process.cwd
 export function main(argv = process.argv.slice(2), { out = console.log, env = process.env, admit = admitStoredGateRelease } = {}) {
   const opt = (name) => { const i = argv.indexOf(name); return i < 0 ? undefined : argv[i + 1]; };
   const known = new Set(["--archive", "--commit", "--repo", "--workspace", "--version", "--record"]);
+  const record = opt("--record");
+  // A record from an earlier admission must not outlive a refusal: the uploader reads whatever file this names.
+  if (record) fs.rmSync(record, { force: true });
   for (const a of argv) if (a.startsWith("--") && !known.has(a)) { out(`gate-release-admission REFUSED: unknown option ${a}`); return 64; }
   const problems = [];
   if (!opt("--archive")) problems.push("--archive <package archive in question> is required");
   if (!opt("--commit") || !/^[0-9a-f]{40}$/.test(opt("--commit"))) problems.push("--commit <40-hex release commit> is required");
-  const record = opt("--record");
-  // A record from an earlier admission must not outlive a refusal: the uploader reads whatever file this names.
-  if (record) fs.rmSync(record, { force: true });
   let result = null;
   if (!problems.length) { result = admit({ archiveFile: opt("--archive"), commit: opt("--commit"), repo: opt("--repo") ?? process.cwd(), workspace: opt("--workspace") ?? null, version: opt("--version") ?? null, env }); problems.push(...result.problems); }
   if (problems.length) { out(`gate-release-admission REFUSED (${problems.length} problem(s))`); for (const p of problems) out(`  ${p}`); return 1; }

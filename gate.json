@@ -14,7 +14,7 @@
       "id": "gate-admission-stored",
       "cmd": "node --test packages/release/gate-admission-stored.test.mjs",
       "dir": ".",
-      "reads": ["packages/release"]
+      "reads": ["packages/release", "scripts/ci"]
     }
   ],
   "workspaces": [
