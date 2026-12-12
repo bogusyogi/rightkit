@@ -547,6 +547,7 @@ pub fn history(words: &[String]) -> DispatchOutcome {
                 limit,
                 provider: None,
                 role: None,
+                kind: None,
                 since_ms: None,
                 until_ms: None,
                 current_path_only: true,

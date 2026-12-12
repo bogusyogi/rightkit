@@ -173,23 +173,10 @@ pub(crate) fn batches(
     facts_by_path: &mut HashMap<String, FileFacts>,
     scope: &[String],
     files: &[FileRecord],
-    after_paths: &HashSet<String>,
     read: &dyn Fn(&str) -> Option<FileRecord>,
 ) -> Result<HashMap<String, FactBatch>, BlueprintError> {
     let in_scope: HashSet<&str> = scope.iter().map(String::as_str).collect();
     let mut nodes = stored_nodes(connection, &in_scope)?;
-    for path in after_paths {
-        if !in_scope.contains(path.as_str()) {
-            nodes.push(GraphNode {
-                id: format!("file:{path}"),
-                kind: "file".into(),
-                path: Some(path.clone()),
-                name: None,
-                generation_id: String::new(),
-                evidence: Vec::new(),
-            });
-        }
-    }
     let mut edges = stored_imports(connection, &in_scope)?;
     for path in scope {
         if let Some(facts) = facts_by_path.get(path) {

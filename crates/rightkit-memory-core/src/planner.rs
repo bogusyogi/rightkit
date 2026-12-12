@@ -374,6 +374,8 @@ pub struct BlockV1 {
     pub protected: bool,
     pub recoverable: bool,
     pub resolver: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_handle: Option<String>,
     pub text: String,
 }
 
@@ -935,6 +937,7 @@ pub fn plan(input: &PlannerInput) -> Result<PlannerOutput, PlannerError> {
             protected: cand.protected,
             recoverable: cand.recoverable,
             resolver: cand.resolver.clone(),
+            recovery_handle: None,
             text: cand.text.clone(),
         });
     }

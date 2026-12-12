@@ -44,7 +44,6 @@ use serde::de::{Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::Deserialize;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::ops::Bound;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -925,9 +924,9 @@ pub fn import_specifiers_in_files(ext: &str, text: &str) -> Vec<String> {
 pub fn resolve_import_in_files(
     source: &str,
     specifier: &str,
-    files: &BTreeMap<String, &FileRecord>,
+    files: &dyn crate::graph::FileLookup,
 ) -> Option<String> {
-    resolve_import_with(source, specifier, |path| files.contains_key(path))
+    resolve_import_with(source, specifier, |path| files.contains(path))
 }
 
 /// Resolve an import using a caller-owned path predicate. This keeps
@@ -1067,53 +1066,28 @@ impl JsFs for DiskFs {
     }
 }
 
-/// The build pass's view: scanned files by repository-relative path. A file with no text in
-/// the scan (a digest-only record) is read from its absolute path.
+/// The build pass's view: the files by repository-relative path, asked through a lookup. A file
+/// with no text in the scan (a digest-only record) is read from its absolute path.
 struct MemFs<'m, 'f> {
-    files: &'m BTreeMap<String, &'f FileRecord>,
+    files: &'m dyn crate::graph::FileLookup,
+    marker: std::marker::PhantomData<&'f ()>,
 }
 
 impl JsFs for MemFs<'_, '_> {
     fn is_file(&self, path: &str) -> bool {
-        self.files.contains_key(path)
+        self.files.contains(path)
     }
     fn is_dir(&self, path: &str) -> bool {
         if path.is_empty() {
             return true;
         }
-        let prefix = format!("{path}/");
-        self.files
-            .range::<str, _>((Bound::Included(prefix.as_str()), Bound::Unbounded))
-            .next()
-            .is_some_and(|(key, _)| key.starts_with(&prefix))
+        self.files.has_under(&format!("{path}/"))
     }
     fn read(&self, path: &str) -> Option<String> {
-        let file = self.files.get(path)?;
-        file.text
-            .clone()
-            .or_else(|| std::fs::read_to_string(&file.absolute_path).ok())
+        self.files.text(path)
     }
     fn child_dirs(&self, path: &str) -> Vec<String> {
-        let prefix = if path.is_empty() {
-            String::new()
-        } else {
-            format!("{path}/")
-        };
-        let mut names: Vec<String> = Vec::new();
-        for (key, _) in self
-            .files
-            .range::<str, _>((Bound::Included(prefix.as_str()), Bound::Unbounded))
-        {
-            let Some(rest) = key.strip_prefix(prefix.as_str()) else {
-                break;
-            };
-            if let Some((dir, _)) = rest.split_once('/') {
-                if names.last().map(String::as_str) != Some(dir) {
-                    names.push(dir.to_owned());
-                }
-            }
-        }
-        names
+        self.files.child_dirs(path)
     }
 }
 
@@ -2020,8 +1994,16 @@ pub struct JsModuleIndex<'m, 'f> {
 
 impl<'m, 'f> JsModuleIndex<'m, 'f> {
     pub fn for_files(files: &'m BTreeMap<String, &'f FileRecord>) -> Self {
+        Self::over(files)
+    }
+
+    /// The index over any file lookup: the full build's scan or a refresh's stored paths.
+    pub fn over(files: &'m dyn crate::graph::FileLookup) -> Self {
         Self {
-            project: JsProject::new(MemFs { files }),
+            project: JsProject::new(MemFs {
+                files,
+                marker: std::marker::PhantomData,
+            }),
         }
     }
 
@@ -2042,7 +2024,7 @@ impl<'m, 'f> JsModuleIndex<'m, 'f> {
 /// `tsconfig.json`, `package.json` and workspace manifests read from the checkout.
 struct PathFs<'p> {
     root: PathBuf,
-    paths: &'p HashSet<String>,
+    paths: &'p dyn crate::graph::FileLookup,
 }
 
 impl JsFs for PathFs<'_> {
@@ -2053,8 +2035,7 @@ impl JsFs for PathFs<'_> {
         if path.is_empty() {
             return true;
         }
-        let prefix = format!("{path}/");
-        self.paths.iter().any(|known| known.starts_with(&prefix))
+        self.paths.has_under(&format!("{path}/"))
     }
     fn read(&self, path: &str) -> Option<String> {
         if !self.paths.contains(path) {
@@ -2063,21 +2044,7 @@ impl JsFs for PathFs<'_> {
         std::fs::read_to_string(self.root.join(path)).ok()
     }
     fn child_dirs(&self, path: &str) -> Vec<String> {
-        let prefix = if path.is_empty() {
-            String::new()
-        } else {
-            format!("{path}/")
-        };
-        let mut names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-        for known in self.paths.iter() {
-            let Some(rest) = known.strip_prefix(prefix.as_str()) else {
-                continue;
-            };
-            if let Some((dir, _)) = rest.split_once('/') {
-                names.insert(dir.to_owned());
-            }
-        }
-        names.into_iter().collect()
+        self.paths.child_dirs(path)
     }
 }
 
@@ -2090,7 +2057,7 @@ pub struct JsPathIndex<'p> {
 }
 
 impl<'p> JsPathIndex<'p> {
-    pub fn new(root: &Path, paths: &'p HashSet<String>) -> Self {
+    pub fn new(root: &Path, paths: &'p dyn crate::graph::FileLookup) -> Self {
         Self {
             project: JsProject::new(PathFs {
                 root: root.to_path_buf(),

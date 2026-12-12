@@ -432,6 +432,8 @@ pub struct BlockV1 {
     pub protected: bool,
     pub recoverable: bool,
     pub resolver: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_handle: Option<String>,
     /// MBR-608: how the content reached the agent (native / inline / reference).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_mode: Option<DeliveryMode>,

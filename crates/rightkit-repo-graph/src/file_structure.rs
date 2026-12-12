@@ -103,16 +103,17 @@ fn stored_imports(connection: &Connection, path: &str) -> Result<Vec<GraphEdge>,
 }
 
 /// The edges `file` owns after a refresh: hierarchy, overrides and tests, from the file's resolved
-/// facts (`own_nodes`, `own_edges`) and the stored definitions its type names can bind to. Reads
-/// the store; never writes.
+/// facts (`own_nodes`, `own_edges`) and the stored definitions its type names can bind to, with the
+/// file's own nodes as the pass enriched them (declaring type, parent symbol, raw declared type), so
+/// a rebuilt row carries what a full build's carries (rightkit#2298). Reads the store; never writes.
 pub fn structural_edges_for_file(
     connection: &Connection,
     file: &FileRecord,
     own_nodes: &[GraphNode],
     own_edges: &[GraphEdge],
-) -> Result<Vec<GraphEdge>, BlueprintError> {
+) -> Result<(Vec<GraphEdge>, Vec<GraphNode>), BlueprintError> {
     let Some(text) = file.text.as_deref() else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
     let own_ids: HashSet<&str> = own_nodes.iter().map(|node| node.id.as_str()).collect();
     let names: BTreeSet<&str> = TYPE_NAME
@@ -173,13 +174,20 @@ pub fn structural_edges_for_file(
         scope_skips: Default::default(),
     };
     augment_graph_generation(&mut generation, std::slice::from_ref(file));
-    Ok(generation
+    let enriched = generation
+        .nodes
+        .iter()
+        .filter(|node| own_ids.contains(node.id.as_str()))
+        .cloned()
+        .collect();
+    let edges = generation
         .edges
         .into_iter()
         .filter(|edge| !before.contains(&edge.id))
         .filter(|edge| OWNED_KINDS.contains(&edge.kind.as_str()))
         .filter(|edge| own_ids.contains(edge.source.as_str()))
-        .collect())
+        .collect();
+    Ok((edges, enriched))
 }
 
 /// Wrap the file's structural edges as one fact batch under the structural provider, so the

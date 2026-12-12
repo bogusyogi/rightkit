@@ -18,7 +18,7 @@ use super::{
 use crate::api::CancellationToken;
 use crate::model::{GraphEdge, GraphNode};
 use serde_json::{json, Value};
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 use tree_sitter::Node;
@@ -1174,62 +1174,76 @@ fn special_form(language: &str, callee: &str) -> bool {
     language == "elixir" && ELIXIR_FORMS.contains(&callee)
 }
 
-/// Name → file index over the files of one build, shared by every file's import resolution.
-pub struct AstContext<'a, 'f> {
-    files: &'a BTreeMap<String, &'f FileRecord>,
-    suffix: OnceCell<HashMap<&'a str, Vec<&'a str>>>,
-    rust: OnceCell<std::sync::Arc<super::rust_crates::RustCrates>>,
+/// The files an `AstContext` asks: a scan's map with its base-name index, or any lookup.
+enum ContextFiles<'a, 'f> {
+    Map(super::MapFiles<'a, 'f>),
+    Lookup(&'a dyn super::FileLookup),
 }
 
+/// Name → file index over the files of one build, shared by every file's import resolution.
+pub struct AstContext<'a, 'f> {
+    files: ContextFiles<'a, 'f>,
+    suffix: RefCell<HashMap<String, Vec<String>>>,
+    rust: OnceCell<std::sync::Arc<super::rust_crates::RustCrates>>,
+}
 impl<'a, 'f> AstContext<'a, 'f> {
     pub fn new(files: &'a BTreeMap<String, &'f FileRecord>) -> Self {
+        Self::with(ContextFiles::Map(super::MapFiles::new(files)))
+    }
+
+    /// A context over any file lookup, so a refresh asks the stored paths and not a scan.
+    pub(crate) fn over(files: &'a dyn super::FileLookup) -> Self {
+        Self::with(ContextFiles::Lookup(files))
+    }
+
+    fn with(files: ContextFiles<'a, 'f>) -> Self {
         Self {
             files,
-            suffix: OnceCell::new(),
+            suffix: RefCell::new(HashMap::new()),
             rust: OnceCell::new(),
         }
     }
 
     /// A context whose Rust crate roots are already built for `files`, so a refresh that
     /// derives many files reads each manifest once.
-    pub(crate) fn with_rust_crates(
-        files: &'a BTreeMap<String, &'f FileRecord>,
+    pub(crate) fn over_with_rust_crates(
+        files: &'a dyn super::FileLookup,
         crates: std::sync::Arc<super::rust_crates::RustCrates>,
     ) -> Self {
-        let context = Self::new(files);
+        let context = Self::over(files);
         let _ = context.rust.set(crates);
         context
     }
 
+    fn lookup(&self) -> &dyn super::FileLookup {
+        match &self.files {
+            ContextFiles::Map(files) => files,
+            ContextFiles::Lookup(files) => *files,
+        }
+    }
+
     fn rust_crates(&self) -> &super::rust_crates::RustCrates {
-        self.rust
-            .get_or_init(|| std::sync::Arc::new(super::rust_crates::RustCrates::build(self.files)))
+        self.rust.get_or_init(|| {
+            std::sync::Arc::new(super::rust_crates::RustCrates::build(self.lookup()))
+        })
     }
 
     fn contains(&self, path: &str) -> bool {
-        self.files.contains_key(path)
+        self.lookup().contains(path)
     }
 
-    fn find_suffix(&self, suffix: &str) -> Option<&'a str> {
+    fn find_suffix(&self, suffix: &str) -> Option<String> {
         let suffix = suffix.trim_start_matches('/');
         let last = suffix.rsplit('/').next()?;
-        let index = self.suffix.get_or_init(|| {
-            let mut index: HashMap<&'a str, Vec<&'a str>> = HashMap::new();
-            for path in self.files.keys() {
-                let path = path.as_str();
-                index
-                    .entry(path.rsplit('/').next().unwrap_or(path))
-                    .or_default()
-                    .push(path);
-            }
-            index
-        });
         let tail = format!("/{suffix}");
-        index
-            .get(last)?
+        let mut cache = self.suffix.borrow_mut();
+        let paths = cache
+            .entry(last.to_owned())
+            .or_insert_with(|| self.lookup().named(last));
+        paths
             .iter()
-            .copied()
-            .find(|path| *path == suffix || path.ends_with(tail.as_str()))
+            .find(|path| path.as_str() == suffix || path.ends_with(tail.as_str()))
+            .cloned()
     }
 }
 
@@ -1328,7 +1342,7 @@ fn resolve_python(ctx: &AstContext<'_, '_>, source: &str, specifier: &str) -> Op
     }
     candidates.iter().find_map(|candidate| {
         ctx.find_suffix(candidate).map(|path| Resolved {
-            path: path.to_owned(),
+            path,
             heuristic: true,
         })
     })
@@ -1363,7 +1377,7 @@ fn resolve_rust_all(
         let crates = ctx.rust_crates();
         if !crates.is_empty() && crates.owns(source) {
             return crates
-                .resolve_use(ctx.files, source, specifier, kind == Some("use_inline"))
+                .resolve_use(ctx.lookup(), source, specifier, kind == Some("use_inline"))
                 .into_iter()
                 .map(|(path, heuristic)| Resolved { path, heuristic })
                 .collect();
@@ -1418,9 +1432,9 @@ fn resolve_rust(
         .iter()
         .find_map(|candidate| {
             ctx.find_suffix(candidate)
-                .filter(|path| *path != source)
+                .filter(|path| path.as_str() != source)
                 .map(|path| Resolved {
-                    path: path.to_owned(),
+                    path,
                     heuristic: true,
                 })
         })
@@ -1464,9 +1478,9 @@ fn resolve_path(
     }
     resolver.suffix.iter().find_map(|extension| {
         ctx.find_suffix(&format!("{normalized}{extension}"))
-            .filter(|path| *path != source)
+            .filter(|path| path.as_str() != source)
             .map(|path| Resolved {
-                path: path.to_owned(),
+                path,
                 heuristic: true,
             })
     })
@@ -1765,7 +1779,7 @@ pub fn derive_edges<'t>(
         let target = if ctx.contains(&literal) {
             Some(literal.clone())
         } else {
-            ctx.find_suffix(&literal).map(str::to_owned)
+            ctx.find_suffix(&literal)
         };
         let Some(target) = target.filter(|path| *path != file.path) else {
             continue;

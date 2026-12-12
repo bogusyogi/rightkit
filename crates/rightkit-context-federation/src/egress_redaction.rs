@@ -19,7 +19,7 @@ static SECRET_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     ]
 });
 
-pub(crate) fn redact_for_egress(text: &str) -> String {
+pub fn redact_for_egress(text: &str) -> String {
     SECRET_PATTERNS
         .iter()
         .fold(text.to_owned(), |value, pattern| {

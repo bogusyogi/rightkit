@@ -11,13 +11,12 @@
 //! one library name shared by several crates the source cannot tell apart; neither makes an edge.
 
 use super::cargo_manifest::{join_repo_path, parse_manifest};
-use super::FileRecord;
+use super::FileLookup;
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ops::Bound;
 use std::sync::{Arc, OnceLock};
 
-type Files<'a, 'f> = &'a BTreeMap<String, &'f FileRecord>;
+type Files<'a> = &'a dyn FileLookup;
 
 #[derive(Debug, Clone)]
 struct CrateRoot {
@@ -76,25 +75,13 @@ fn join(directory: &str, name: &str) -> String {
     }
 }
 
-fn manifest_text(file: &FileRecord) -> Option<String> {
-    if let Some(text) = &file.text {
-        return Some(text.clone());
-    }
-    if !file.bytes.is_empty() {
-        return Some(String::from_utf8_lossy(&file.bytes).into_owned());
-    }
-    std::fs::read_to_string(&file.absolute_path).ok()
-}
-
 impl RustCrates {
-    pub(crate) fn build(files: Files<'_, '_>) -> Self {
+    pub(crate) fn build(files: Files<'_>) -> Self {
         let mut crates = RustCrates::default();
         let mut aliases: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        for (path, record) in files {
-            if path.rsplit('/').next() != Some("Cargo.toml") {
-                continue;
-            }
-            let Some(text) = manifest_text(record) else {
+        for path in files.named("Cargo.toml") {
+            let path = path.as_str();
+            let Some(text) = files.text(path) else {
                 continue;
             };
             let manifest = parse_manifest(&text);
@@ -171,17 +158,16 @@ impl RustCrates {
             } else {
                 format!("{directory}/")
             };
-            for other in files
-                .range::<str, _>((Bound::Included(prefix.as_str()), Bound::Unbounded))
-                .map(|(key, _)| key)
-                .take_while(|key| key.starts_with(&prefix))
-            {
-                if auto_target(&other[prefix.len()..]) {
-                    declared.push((None, other.clone(), true));
+            // Only these directories hold automatic targets, in the order their paths sort.
+            for directory in ["benches/", "examples/", "src/bin/", "tests/"] {
+                for other in files.under(&format!("{prefix}{directory}")) {
+                    if auto_target(&other[prefix.len()..]) {
+                        declared.push((None, other, true));
+                    }
                 }
             }
             for (library, file, claims) in declared {
-                if !files.contains_key(&file) {
+                if !files.contains(&file) {
                     continue;
                 }
                 let index = match crates.by_file.get(&file) {
@@ -221,7 +207,7 @@ impl RustCrates {
     }
 
     /// The files each root reaches through `mod name;`, for the roots that share a directory.
-    fn collect_declared(&mut self, files: Files<'_, '_>) {
+    fn collect_declared(&mut self, files: Files<'_>) {
         let shared: Vec<usize> = (0..self.roots.len())
             .filter(|&index| {
                 self.roots[index].claims
@@ -236,10 +222,7 @@ impl RustCrates {
             let mut reached = BTreeSet::new();
             let mut queue = vec![(self.roots[root].file.clone(), Vec::<String>::new())];
             while let Some((file, module)) = queue.pop() {
-                let Some(record) = files.get(&file) else {
-                    continue;
-                };
-                let Some(text) = manifest_text(record) else {
+                let Some(text) = files.text(&file) else {
                     continue;
                 };
                 for line in text.lines() {
@@ -281,7 +264,7 @@ impl RustCrates {
     /// `crates` is the `RustCrates` of `files`, built on first use and kept by the caller so a
     /// refresh reads each manifest once.
     pub(crate) fn rederive_scope(
-        files: Files<'_, '_>,
+        files: Files<'_>,
         crates: &OnceLock<Arc<RustCrates>>,
         changed: &[String],
         structural: &BTreeSet<String>,
@@ -296,9 +279,9 @@ impl RustCrates {
         }
         let every_rust_file = || -> BTreeSet<String> {
             files
-                .keys()
+                .paths()
+                .into_iter()
                 .filter(|path| path.ends_with(".rs"))
-                .cloned()
                 .collect()
         };
         if changed.iter().any(|path| is_manifest(path))
@@ -309,20 +292,7 @@ impl RustCrates {
         let crates = Self::shared(crates, files);
         // The manifest directories a file belongs to: its package and the packages of the crate
         // roots that own it.
-        let packages_of = |path: &str| -> BTreeSet<String> {
-            let mut found: BTreeSet<String> = crates
-                .package_of(path)
-                .map(str::to_owned)
-                .into_iter()
-                .collect();
-            found.extend(
-                crates
-                    .owners(path)
-                    .iter()
-                    .map(|(index, _)| crates.roots[*index].manifest_dir.clone()),
-            );
-            found
-        };
+        let packages_of = |path: &str| -> BTreeSet<String> { crates.packages_of(path) };
         let modified: Vec<&String> = changed
             .iter()
             .filter(|path| path.ends_with(".rs"))
@@ -354,15 +324,7 @@ impl RustCrates {
         }
         // Packages whose stored edges point into the modified files or their packages.
         let mut targets: Vec<String> = lone.iter().cloned().collect();
-        targets.extend(
-            files
-                .keys()
-                .filter(|path| {
-                    path.ends_with(".rs")
-                        && packages_of(path).iter().any(|dir| manifests.contains(dir))
-                })
-                .cloned(),
-        );
+        targets.extend(crates.rust_files_of(files, &manifests));
         let Some(referrers) = importers(&targets) else {
             return every_rust_file();
         };
@@ -376,22 +338,65 @@ impl RustCrates {
             }
             manifests.extend(packages);
         }
-        files
-            .keys()
-            .filter(|path| {
-                path.ends_with(".rs")
-                    && (lone.contains(*path)
-                        || packages_of(path).iter().any(|dir| manifests.contains(dir)))
-            })
-            .cloned()
-            .collect()
+        let mut scope = crates.rust_files_of(files, &manifests);
+        scope.extend(
+            lone.into_iter()
+                .filter(|path| path.ends_with(".rs") && files.contains(path)),
+        );
+        scope
+    }
+
+    /// The manifest directories a file belongs to: its package and the packages of the crate
+    /// roots that own it.
+    fn packages_of(&self, path: &str) -> BTreeSet<String> {
+        let mut found: BTreeSet<String> = self
+            .package_of(path)
+            .map(str::to_owned)
+            .into_iter()
+            .collect();
+        found.extend(
+            self.owners(path)
+                .iter()
+                .map(|(index, _)| self.roots[*index].manifest_dir.clone()),
+        );
+        found
+    }
+
+    /// The `.rs` files of the scan that belong to one of the manifest directories `manifests`.
+    /// A file belongs to a manifest when it sits below the package directory or below the
+    /// directory of a crate root the manifest declares, so only those directories are listed.
+    fn rust_files_of(&self, files: Files<'_>, manifests: &BTreeSet<String>) -> BTreeSet<String> {
+        let mut directories: BTreeSet<&str> = manifests.iter().map(String::as_str).collect();
+        directories.extend(
+            self.roots
+                .iter()
+                .filter(|root| manifests.contains(&root.manifest_dir))
+                .map(|root| root.directory.as_str()),
+        );
+        let mut found = BTreeSet::new();
+        for directory in directories {
+            let prefix = if directory.is_empty() {
+                String::new()
+            } else {
+                format!("{directory}/")
+            };
+            for path in files.under(&prefix) {
+                if path.ends_with(".rs")
+                    && !found.contains(&path)
+                    && self
+                        .packages_of(&path)
+                        .iter()
+                        .any(|dir| manifests.contains(dir))
+                {
+                    found.insert(path);
+                }
+            }
+        }
+        found
     }
 
     /// The `RustCrates` of `files`, built once into `cell`.
-    pub(crate) fn shared(
-        cell: &OnceLock<Arc<RustCrates>>,
-        files: Files<'_, '_>,
-    ) -> Arc<RustCrates> {
+    pub(crate) fn shared(cell: &OnceLock<Arc<RustCrates>>, files: Files<'_>) -> Arc<RustCrates> {
         Arc::clone(cell.get_or_init(|| Arc::new(Self::build(files))))
     }
 
@@ -486,24 +491,19 @@ impl RustCrates {
         }
     }
 
-    fn module_file(
-        &self,
-        files: Files<'_, '_>,
-        root: usize,
-        segments: &[String],
-    ) -> Option<String> {
+    fn module_file(&self, files: Files<'_>, root: usize, segments: &[String]) -> Option<String> {
         if segments.is_empty() {
             return Some(self.roots[root].file.clone());
         }
         let base = join(&self.roots[root].directory, &segments.join("/"));
         [format!("{base}.rs"), format!("{base}/mod.rs")]
             .into_iter()
-            .find(|candidate| files.contains_key(candidate))
+            .find(|candidate| files.contains(candidate))
     }
 
     fn descend(
         &self,
-        files: Files<'_, '_>,
+        files: Files<'_>,
         root: usize,
         start: &[String],
         rest: &[String],
@@ -526,7 +526,7 @@ impl RustCrates {
     /// inline `mod` body, where `self::` and `super::` do not name the file's own module.
     pub(crate) fn resolve_use(
         &self,
-        files: Files<'_, '_>,
+        files: Files<'_>,
         source: &str,
         specifier: &str,
         inline: bool,
@@ -570,7 +570,7 @@ impl RustCrates {
     /// the match is heuristic.
     fn resolve_path(
         &self,
-        files: Files<'_, '_>,
+        files: Files<'_>,
         root: usize,
         module: &[String],
         path: &[String],

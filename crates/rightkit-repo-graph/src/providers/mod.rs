@@ -22,7 +22,6 @@ pub mod sql;
 
 use crate::graph::FileRecord;
 use crate::model::{GraphEdge, GraphNode};
-use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 static UNSAFE_ID_RUN: LazyLock<regex::Regex> =
@@ -48,7 +47,7 @@ pub struct ProviderContext<'a> {
     pub files: &'a [FileRecord],
     /// path -> file, for O(log n) lookup during resolution (mirrors the
     /// `file_map` already threaded through `graph.rs`'s lexical pass).
-    pub file_map: &'a BTreeMap<String, &'a FileRecord>,
+    pub file_map: &'a dyn crate::graph::FileLookup,
 }
 
 /// What a single provider run contributes to a generation. Nodes/edges are

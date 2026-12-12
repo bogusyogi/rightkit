@@ -1675,13 +1675,39 @@ fn search_cursor(generation_id: &str, query: &str, position: usize) -> String {
     )
 }
 
+/// Cursor for the next ranked search page: an offset into the query's ranked match list, bound to
+/// the generation id and the normalized query.
+fn rank_cursor(generation_id: &str, query: &str, offset: usize) -> String {
+    let payload = json!({
+        "view": "search",
+        "generationId": generation_id,
+        "query": query,
+        "rank": offset,
+    });
+    crate::architecture_views::base64url_encode(
+        serde_json::to_string(&payload)
+            .unwrap_or_default()
+            .as_bytes(),
+    )
+}
+
+/// Where a search resumes: a scan position in node order (a deadline-limited scan) or an offset
+/// into the ranked match list.
+#[derive(Clone, Copy)]
+enum SearchResume {
+    Scan(usize),
+    Rank(usize),
+}
+
 fn decode_search_cursor(
     cursor: Option<&str>,
     generation_id: &str,
     query: &str,
     total: usize,
-) -> Result<usize, BlueprintError> {
-    let Some(cursor) = cursor else { return Ok(0) };
+) -> Result<SearchResume, BlueprintError> {
+    let Some(cursor) = cursor else {
+        return Ok(SearchResume::Scan(0));
+    };
     let invalid = || {
         BlueprintError::new(
             "cursor_invalid",
@@ -1690,19 +1716,242 @@ fn decode_search_cursor(
     };
     let bytes = crate::architecture_views::base64url_decode(cursor).ok_or_else(invalid)?;
     let value: Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-    let position = value
-        .get("position")
-        .and_then(Value::as_u64)
-        .ok_or_else(invalid)? as usize;
+    let ranked = value.get("rank").and_then(Value::as_u64);
+    let position = match ranked {
+        Some(rank) => rank,
+        None => value
+            .get("position")
+            .and_then(Value::as_u64)
+            .ok_or_else(invalid)?,
+    } as usize;
     let valid = value.get("view").and_then(Value::as_str) == Some("search")
         && value.get("generationId").and_then(Value::as_str) == Some(generation_id)
         && value.get("query").and_then(Value::as_str) == Some(query)
         && position <= total;
-    if valid {
-        Ok(position)
-    } else {
-        Err(invalid())
+    if !valid {
+        return Err(invalid());
     }
+    Ok(if ranked.is_some() {
+        SearchResume::Rank(position)
+    } else {
+        SearchResume::Scan(position)
+    })
+}
+
+/// Aider's personalized PageRank (`repomap.py`), applied to a search's matches (rightkit#2170
+/// ranking row of the OSS gap table). Edges run referencer to definer; the walk restarts at the
+/// matched nodes, so a node that many matches point at outranks a leaf that only matches by name.
+const PPR_DAMPING: f64 = 0.85;
+const PPR_ITERATIONS: usize = 50;
+const PPR_TOLERANCE: f64 = 1e-6;
+/// Weight of the self edge Aider gives a definition nothing references.
+const PPR_SELF_EDGE: f64 = 0.1;
+/// Aider multipliers: a mentioned identifier, a long snake, kebab or camel identifier, a private
+/// `_` name, a name defined in more than `PPR_COMMON_DEFINITIONS` places, and a referencer that is
+/// itself a seed (Aider's chat files).
+const PPR_MENTIONED: f64 = 10.0;
+const PPR_DISTINCTIVE: f64 = 10.0;
+const PPR_PRIVATE: f64 = 0.1;
+const PPR_COMMON: f64 = 0.1;
+const PPR_SEED_REFERENCER: f64 = 50.0;
+const PPR_COMMON_DEFINITIONS: usize = 5;
+const PPR_DISTINCTIVE_LENGTH: usize = 8;
+/// Share of the time left after the scan that ranking may spend.
+const SEARCH_RANK_SHARE: f64 = 0.4;
+
+fn distinctive_name(name: &str) -> bool {
+    if name.chars().count() < PPR_DISTINCTIVE_LENGTH {
+        return false;
+    }
+    let letters = name.chars().any(char::is_alphabetic);
+    let snake = name.contains('_') && letters;
+    let kebab = name.contains('-') && letters;
+    let camel = !name.contains('_')
+        && name.chars().any(char::is_uppercase)
+        && name.chars().any(char::is_lowercase);
+    snake || kebab || camel
+}
+
+/// Outcome of ranking a search's matches.
+enum Ranked {
+    Order(Vec<usize>),
+    /// The generation holds no edge between two nodes, so a walk has nothing to rank by and the
+    /// matches keep graph order.
+    NoEdges,
+    TimedOut,
+}
+
+/// Order of `matches` by exact-name tier, then personalized PageRank score (damping 0.85, restart
+/// at every match, dangling mass returned to the matches), then node id. `TimedOut` when `until`
+/// passes first, so a page is never ranked from a half-finished walk. The order is a pure function
+/// of the generation and the query: edges are read in stored order and ties end on the id.
+fn rank_matches(
+    generation: &GraphGeneration,
+    matches: &[(usize, &GraphNode)],
+    terms: &[String],
+    until: Instant,
+) -> Ranked {
+    let count = generation.nodes.len();
+    let mut position: HashMap<&str, usize> = HashMap::with_capacity(count);
+    let mut definitions: HashMap<&str, usize> = HashMap::new();
+    for (index, node) in generation.nodes.iter().enumerate() {
+        position.entry(node.id.as_str()).or_insert(index);
+        if let Some(name) = node.name.as_deref() {
+            *definitions.entry(name).or_insert(0) += 1;
+        }
+    }
+    if Instant::now() >= until {
+        return Ranked::TimedOut;
+    }
+    let mut seeds = vec![false; count];
+    let mut seed_nodes = 0usize;
+    for (_, node) in matches {
+        if let Some(&index) = position.get(node.id.as_str()) {
+            if !seeds[index] {
+                seeds[index] = true;
+                seed_nodes += 1;
+            }
+        }
+    }
+    let exact = |node: &GraphNode| {
+        node.name
+            .as_deref()
+            .is_some_and(|name| terms.iter().any(|term| norm(name) == *term))
+    };
+    let multiplier = |index: usize| {
+        let node = &generation.nodes[index];
+        let Some(name) = node.name.as_deref() else {
+            return 1.0;
+        };
+        let mut mul = 1.0;
+        if exact(node) {
+            mul *= PPR_MENTIONED;
+        }
+        if distinctive_name(name) {
+            mul *= PPR_DISTINCTIVE;
+        }
+        if name.starts_with('_') {
+            mul *= PPR_PRIVATE;
+        }
+        if definitions.get(name).copied().unwrap_or(0) > PPR_COMMON_DEFINITIONS {
+            mul *= PPR_COMMON;
+        }
+        mul
+    };
+
+    let mut slot: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut pairs: Vec<(usize, usize, u32)> = Vec::new();
+    let mut referenced = vec![false; count];
+    for edge in &generation.edges {
+        let Some(target) = edge.target.as_deref() else {
+            continue;
+        };
+        let (Some(&from), Some(&to)) = (position.get(edge.source.as_str()), position.get(target))
+        else {
+            continue;
+        };
+        if from == to {
+            continue;
+        }
+        referenced[to] = true;
+        match slot.get(&(from, to)) {
+            Some(&at) => pairs[at].2 += 1,
+            None => {
+                slot.insert((from, to), pairs.len());
+                pairs.push((from, to, 1));
+            }
+        }
+    }
+    if pairs.is_empty() {
+        return Ranked::NoEdges;
+    }
+    let mut weighted: Vec<(usize, usize, f64)> = Vec::with_capacity(pairs.len() + count / 4);
+    for (from, to, refs) in pairs {
+        let mut mul = multiplier(to);
+        if seeds[from] {
+            mul *= PPR_SEED_REFERENCER;
+        }
+        weighted.push((from, to, mul * f64::from(refs).sqrt()));
+    }
+    for (index, flag) in referenced.iter().enumerate() {
+        if !flag {
+            weighted.push((index, index, PPR_SELF_EDGE));
+        }
+    }
+    if Instant::now() >= until {
+        return Ranked::TimedOut;
+    }
+
+    let mut offsets = vec![0usize; count + 1];
+    for (from, _, _) in &weighted {
+        offsets[from + 1] += 1;
+    }
+    for index in 0..count {
+        offsets[index + 1] += offsets[index];
+    }
+    let mut cursor = offsets.clone();
+    let mut targets = vec![0usize; weighted.len()];
+    let mut weights = vec![0f64; weighted.len()];
+    let mut out_sum = vec![0f64; count];
+    for (from, to, weight) in &weighted {
+        let at = cursor[*from];
+        cursor[*from] += 1;
+        targets[at] = *to;
+        weights[at] = *weight;
+        out_sum[*from] += *weight;
+    }
+
+    let restart = 1.0 / seed_nodes.max(1) as f64;
+    let personal: Vec<f64> = seeds
+        .iter()
+        .map(|&seed| if seed { restart } else { 0.0 })
+        .collect();
+    let mut rank = personal.clone();
+    for _ in 0..PPR_ITERATIONS {
+        if Instant::now() >= until {
+            return Ranked::TimedOut;
+        }
+        let mut next = vec![0f64; count];
+        let mut dangling = 0.0;
+        for from in 0..count {
+            if rank[from] == 0.0 {
+                continue;
+            }
+            if out_sum[from] <= 0.0 {
+                dangling += rank[from];
+                continue;
+            }
+            let share = rank[from] / out_sum[from];
+            for at in offsets[from]..offsets[from + 1] {
+                next[targets[at]] += share * weights[at];
+            }
+        }
+        let mut change = 0.0;
+        for index in 0..count {
+            let value = PPR_DAMPING * next[index]
+                + (PPR_DAMPING * dangling + (1.0 - PPR_DAMPING)) * personal[index];
+            change += (value - rank[index]).abs();
+            next[index] = value;
+        }
+        rank = next;
+        if change < PPR_TOLERANCE {
+            break;
+        }
+    }
+
+    let mut order: Vec<usize> = (0..matches.len()).collect();
+    let score = |entry: usize| {
+        position
+            .get(matches[entry].1.id.as_str())
+            .map_or(0.0, |&index| rank[index])
+    };
+    order.sort_by(|&a, &b| {
+        exact(matches[b].1)
+            .cmp(&exact(matches[a].1))
+            .then_with(|| score(b).total_cmp(&score(a)))
+            .then_with(|| matches[a].1.id.cmp(&matches[b].1.id))
+    });
+    Ranked::Order(order)
 }
 
 fn search(
@@ -1729,12 +1978,17 @@ fn search(
     let normalized = norm(query);
     let terms: Vec<String> = normalized.split_whitespace().map(str::to_owned).collect();
     let total = generation.nodes.len();
-    let start = decode_search_cursor(
+    let resume_at = decode_search_cursor(
         request.input.get("cursor").and_then(Value::as_str),
         &generation.generation_id,
         &normalized,
         total,
     )?;
+    let (start, rank_offset) = match resume_at {
+        SearchResume::Scan(position) => (position, 0),
+        SearchResume::Rank(offset) => (0, offset),
+    };
+    let rank_eligible = start == 0;
     let scan_until = Instant::now() + context.deadline.remaining().mul_f64(SEARCH_SCAN_SHARE);
     let page_size = limits.candidates.max(1);
     let mut term_counts = vec![0usize; terms.len()];
@@ -1760,17 +2014,88 @@ fn search(
         position += 1;
         if all {
             matches.push((position - 1, node));
-            if matches.len() >= page_size {
+            if !rank_eligible && matches.len() >= page_size {
                 break;
             }
         }
     }
-    let scanned_to = position;
+    let mut scanned_to = position;
+    let scanned_nodes = position - start;
+    let scan_complete = position >= total && !deadline_stop;
+
+    // A scan that read the whole graph ranks its matches by personalized PageRank and pages by
+    // rank offset; a scan the deadline cut short keeps node order and pages by scan position, since
+    // a ranking of part of the matches would not be the order a later page resumes.
+    let mut omissions: Vec<Value> = Vec::new();
+    let mut ranking = "scan_order";
+    let mut rank_mode = false;
+    let mut ranked_items: Option<Vec<(usize, &GraphNode)>> = None;
+    let mut ranked_after = 0usize;
+    let mut end = total;
+    if rank_eligible && (rank_offset > 0 || matches.len() > 1) {
+        let outcome = if scan_complete {
+            let share = if rank_offset > 0 {
+                1.0
+            } else {
+                SEARCH_RANK_SHARE
+            };
+            let until = Instant::now() + context.deadline.remaining().mul_f64(share);
+            rank_matches(generation, &matches, &terms, until)
+        } else {
+            Ranked::TimedOut
+        };
+        match outcome {
+            Ranked::Order(order) => {
+                let from = rank_offset.min(order.len());
+                let items: Vec<(usize, &GraphNode)> = order[from..]
+                    .iter()
+                    .take(page_size)
+                    .enumerate()
+                    .map(|(at, &entry)| (from + at, matches[entry].1))
+                    .collect();
+                ranked_after = from + items.len();
+                end = order.len();
+                ranking = "personalized_pagerank";
+                rank_mode = true;
+                ranked_items = Some(items);
+            }
+            outcome => {
+                if rank_offset > 0 {
+                    return Err(BlueprintError::new(
+                        "cursor_invalid",
+                        "Search cursor resumes a ranked order that could not be recomputed in time; restart the search without a cursor.",
+                    ));
+                }
+                if matches!(outcome, Ranked::TimedOut) {
+                    omissions.push(json!({
+                        "reason": "ranking_unavailable",
+                        "detail": "the scan or the ranking did not finish inside its share of the deadline, so matches are in graph order"
+                    }));
+                } else {
+                    ranking = "scan_order_no_edges";
+                }
+            }
+        }
+    }
+    let after;
+    let matches: Vec<(usize, &GraphNode)> = match ranked_items {
+        Some(items) => {
+            after = ranked_after;
+            items
+        }
+        None => {
+            if matches.len() > page_size {
+                matches.truncate(page_size);
+                scanned_to = matches[page_size - 1].0 + 1;
+            }
+            after = scanned_to;
+            matches
+        }
+    };
 
     // Fit the page to the byte bound one whole candidate at a time, so the page keeps as many
     // matches as fit and the cursor resumes at the first one left out. A single match larger than
     // the whole bound is skipped and named in an omission, so the scan still moves past it.
-    let mut omissions: Vec<Value> = Vec::new();
     let overhead = serde_json::to_vec(&envelope(
         request,
         &generation.generation_id,
@@ -1790,7 +2115,7 @@ fn search(
         .saturating_sub(overhead);
     let mut used = 0usize;
     let mut kept: Vec<Value> = Vec::new();
-    let mut resume = scanned_to;
+    let mut resume = after;
     for (match_position, node) in &matches {
         let value = node_value(node);
         let size = serde_json::to_vec(&value).map_or(usize::MAX, |b| b.len() + 1);
@@ -1809,11 +2134,11 @@ fn search(
         used += size;
         kept.push(value);
     }
-    let has_more = resume < total;
+    let has_more = resume < end;
     if deadline_stop {
         omissions.push(json!({
             "reason": "deadline_partial",
-            "scannedNodes": scanned_to - start,
+            "scannedNodes": scanned_nodes,
             "nodeCount": total,
         }));
     }
@@ -1829,8 +2154,13 @@ fn search(
         }));
     }
     let partial = has_more || !omissions.is_empty();
-    let next_cursor =
-        has_more.then(|| search_cursor(&generation.generation_id, &normalized, resume));
+    let next_cursor = has_more.then(|| {
+        if rank_mode {
+            rank_cursor(&generation.generation_id, &normalized, resume)
+        } else {
+            search_cursor(&generation.generation_id, &normalized, resume)
+        }
+    });
     let candidate_count = kept.len();
     let mut result = envelope(
         request,
@@ -1840,6 +2170,7 @@ fn search(
             ("query".into(), json!(query)),
             ("requestedQuery".into(), json!(query)),
             ("matchMode".into(), json!("all_terms")),
+            ("ranking".into(), json!(ranking)),
             (
                 "termCandidateCounts".into(),
                 term_counts_value(&terms, &term_counts),

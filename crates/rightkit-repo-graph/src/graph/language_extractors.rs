@@ -6,9 +6,9 @@
 //! of those languages uses. These run in the lexical layer, so a file whose AST parse failed still
 //! has symbols.
 
-use super::{block_end, FileRecord};
+use super::block_end;
 use regex::Regex;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 /// One symbol read from a line: its short name, qualified name, kind, labels and line range.
@@ -619,7 +619,7 @@ pub fn import_specifiers(extension: &str, lines: &[&str]) -> Option<Vec<String>>
 pub fn resolve_relative_file(
     source_path: &str,
     specifier: &str,
-    files: &BTreeMap<String, &FileRecord>,
+    files: &dyn crate::graph::FileLookup,
 ) -> Option<String> {
     let directory = source_path
         .rsplit_once('/')
@@ -640,7 +640,7 @@ pub fn resolve_relative_file(
         }
     }
     let candidate = parts.join("/");
-    (candidate != source_path && files.contains_key(&candidate)).then_some(candidate)
+    (candidate != source_path && files.contains(&candidate)).then_some(candidate)
 }
 
 fn command_position_words(body: &str) -> Vec<String> {

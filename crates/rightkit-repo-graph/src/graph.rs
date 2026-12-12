@@ -26,6 +26,219 @@ pub mod ranking_types;
 pub(crate) mod rust_crates;
 pub mod symbol_authority_order;
 
+/// What the derivation reads of the repository's file set: whether a path is a file, a file's
+/// text, the files beneath a directory and the files of one base name. A full build answers from
+/// its scan; a refresh answers from the stored path key and its indexed base name, so the cost of
+/// a lookup follows what is asked and never the size of the repository.
+pub trait FileLookup {
+    /// Whether `path` is a file of the set.
+    fn contains(&self, path: &str) -> bool;
+    /// The text of the file at `path`: the scanned text or bytes, else the checkout's file.
+    fn text(&self, path: &str) -> Option<String>;
+    /// The files whose path starts with `prefix`, in path order.
+    fn under(&self, prefix: &str) -> Vec<String>;
+    /// The files whose last path segment is `base_name`, in path order.
+    fn named(&self, base_name: &str) -> Vec<String>;
+    /// Whether any file's path starts with `prefix`.
+    fn has_under(&self, prefix: &str) -> bool {
+        !self.under(prefix).is_empty()
+    }
+    /// The names of the directories directly beneath `directory` that hold a file, in order.
+    fn child_dirs(&self, directory: &str) -> Vec<String> {
+        let prefix = if directory.is_empty() {
+            String::new()
+        } else {
+            format!("{directory}/")
+        };
+        let mut names: Vec<String> = Vec::new();
+        for path in self.under(&prefix) {
+            let Some(rest) = path.strip_prefix(prefix.as_str()) else {
+                continue;
+            };
+            if let Some((dir, _)) = rest.split_once('/') {
+                if names.last().map(String::as_str) != Some(dir) {
+                    names.push(dir.to_owned());
+                }
+            }
+        }
+        names
+    }
+    /// Every path of the set, in path order. Only a change that creates or deletes a file asks
+    /// for it.
+    fn paths(&self) -> Vec<String> {
+        self.under("")
+    }
+}
+
+fn record_text(file: &FileRecord) -> Option<String> {
+    if let Some(text) = &file.text {
+        return Some(text.clone());
+    }
+    if !file.bytes.is_empty() {
+        return Some(String::from_utf8_lossy(&file.bytes).into_owned());
+    }
+    fs::read_to_string(&file.absolute_path).ok()
+}
+
+impl<'f> FileLookup for BTreeMap<String, &'f FileRecord> {
+    fn contains(&self, path: &str) -> bool {
+        self.contains_key(path)
+    }
+    fn text(&self, path: &str) -> Option<String> {
+        self.get(path).and_then(|file| record_text(file))
+    }
+    fn under(&self, prefix: &str) -> Vec<String> {
+        self.range::<str, _>((
+            std::ops::Bound::Included(prefix),
+            std::ops::Bound::Unbounded,
+        ))
+        .map(|(key, _)| key)
+        .take_while(|key| key.starts_with(prefix))
+        .cloned()
+        .collect()
+    }
+    fn named(&self, base_name: &str) -> Vec<String> {
+        self.keys()
+            .filter(|key| key.rsplit('/').next() == Some(base_name))
+            .cloned()
+            .collect()
+    }
+    fn has_under(&self, prefix: &str) -> bool {
+        self.range::<str, _>((
+            std::ops::Bound::Included(prefix),
+            std::ops::Bound::Unbounded,
+        ))
+        .next()
+        .is_some_and(|(key, _)| key.starts_with(prefix))
+    }
+}
+
+/// A path set with no file bytes: the post-change paths of a discovered change set. Text is read
+/// from the checkout by the caller that holds the root, so it answers none here.
+impl FileLookup for HashSet<String> {
+    fn contains(&self, path: &str) -> bool {
+        HashSet::contains(self, path)
+    }
+    fn text(&self, _path: &str) -> Option<String> {
+        None
+    }
+    fn under(&self, prefix: &str) -> Vec<String> {
+        let mut found: Vec<String> = self
+            .iter()
+            .filter(|path| path.starts_with(prefix))
+            .cloned()
+            .collect();
+        found.sort();
+        found
+    }
+    fn named(&self, base_name: &str) -> Vec<String> {
+        let mut found: Vec<String> = self
+            .iter()
+            .filter(|path| path.rsplit('/').next() == Some(base_name))
+            .cloned()
+            .collect();
+        found.sort();
+        found
+    }
+    fn has_under(&self, prefix: &str) -> bool {
+        self.iter().any(|path| path.starts_with(prefix))
+    }
+}
+
+/// A scanned file map with its base-name index, built on first use, for the build pass: many
+/// files ask for names and a map scan per name would cost the whole map each time.
+pub struct MapFiles<'a, 'f> {
+    files: &'a BTreeMap<String, &'f FileRecord>,
+    names: std::cell::OnceCell<HashMap<&'a str, Vec<&'a str>>>,
+}
+
+impl<'a, 'f> MapFiles<'a, 'f> {
+    pub fn new(files: &'a BTreeMap<String, &'f FileRecord>) -> Self {
+        Self {
+            files,
+            names: std::cell::OnceCell::new(),
+        }
+    }
+}
+
+impl FileLookup for MapFiles<'_, '_> {
+    fn contains(&self, path: &str) -> bool {
+        self.files.contains_key(path)
+    }
+    fn text(&self, path: &str) -> Option<String> {
+        FileLookup::text(self.files, path)
+    }
+    fn under(&self, prefix: &str) -> Vec<String> {
+        FileLookup::under(self.files, prefix)
+    }
+    fn named(&self, base_name: &str) -> Vec<String> {
+        let index = self.names.get_or_init(|| {
+            let mut index: HashMap<&str, Vec<&str>> = HashMap::new();
+            for path in self.files.keys() {
+                let path = path.as_str();
+                index
+                    .entry(path.rsplit('/').next().unwrap_or(path))
+                    .or_default()
+                    .push(path);
+            }
+            index
+        });
+        index
+            .get(base_name)
+            .map(|paths| paths.iter().map(|path| (*path).to_owned()).collect())
+            .unwrap_or_default()
+    }
+    fn has_under(&self, prefix: &str) -> bool {
+        FileLookup::has_under(self.files, prefix)
+    }
+}
+
+/// A lookup over `base` in which `file` is also present, as the freshly read file of a refresh is.
+pub struct WithFile<'a> {
+    base: &'a dyn FileLookup,
+    file: &'a FileRecord,
+}
+
+impl<'a> WithFile<'a> {
+    pub fn new(base: &'a dyn FileLookup, file: &'a FileRecord) -> Self {
+        Self { base, file }
+    }
+}
+
+impl FileLookup for WithFile<'_> {
+    fn contains(&self, path: &str) -> bool {
+        path == self.file.path || self.base.contains(path)
+    }
+    fn text(&self, path: &str) -> Option<String> {
+        if path == self.file.path {
+            record_text(self.file)
+        } else {
+            self.base.text(path)
+        }
+    }
+    fn under(&self, prefix: &str) -> Vec<String> {
+        let mut found = self.base.under(prefix);
+        if self.file.path.starts_with(prefix) {
+            if let Err(position) = found.binary_search(&self.file.path) {
+                found.insert(position, self.file.path.clone());
+            }
+        }
+        found
+    }
+    fn named(&self, base_name: &str) -> Vec<String> {
+        let mut found = self.base.named(base_name);
+        if self.file.path.rsplit('/').next() == Some(base_name) {
+            if let Err(position) = found.binary_search(&self.file.path) {
+                found.insert(position, self.file.path.clone());
+            }
+        }
+        found
+    }
+    fn has_under(&self, prefix: &str) -> bool {
+        self.file.path.starts_with(prefix) || self.base.has_under(prefix)
+    }
+}
+
 pub const GRAPH_SCHEMA_VERSION: u32 = 1;
 pub const PROVIDER_VERSION: &str = "native-rust-2";
 pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -77,8 +290,56 @@ pub fn is_canonical_ignored_dir(name: &str) -> bool {
     IGNORED_DIRS.contains(&name) || name.starts_with(".agent-") || name.starts_with(".tmp-")
 }
 
+/// Editor and atomic-write scratch files (chokidar's `DOT_RE` shapes `.swp`/`.swx`, trailing `~`
+/// and `.subl*.tmp`, plus JetBrains `___jb_tmp___`/`___jb_old___`, Emacs `#name#` and the `sed -i`, Rust `tempfile`
+/// and atomic-writer shapes seen in Blueprint's own refresh log). They are renamed over the real
+/// file or deleted within milliseconds and are never source.
+pub fn is_editor_transient_file(name: &str) -> bool {
+    if name == "4913" || name.ends_with('~') || name.starts_with(".#") {
+        return true;
+    }
+    if name.len() > 2 && name.starts_with('#') && name.ends_with('#') {
+        return true;
+    }
+    if name.ends_with("___jb_tmp___") || name.ends_with("___jb_old___") {
+        return true;
+    }
+    if let Some(index) = name.find(".subl") {
+        if name[index..].ends_with(".tmp") {
+            return true;
+        }
+    }
+    if name.ends_with(".swp") || name.ends_with(".swx") || name.ends_with(".swpx") {
+        return true;
+    }
+    if let Some(rest) = name.strip_prefix("sed") {
+        if rest.len() == 6
+            && rest.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            && rest.bytes().any(|byte| !byte.is_ascii_lowercase())
+        {
+            return true;
+        }
+    }
+    if let Some(rest) = name.strip_prefix(".tmp") {
+        if rest.len() == 6 && rest.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+            return true;
+        }
+    }
+    if let Some(index) = name.rfind(".tmp.") {
+        let mut parts = name[index + 5..].split('.');
+        if let (Some(pid), Some(suffix), None) = (parts.next(), parts.next(), parts.next()) {
+            return !pid.is_empty()
+                && pid.bytes().all(|byte| byte.is_ascii_digit())
+                && !suffix.is_empty()
+                && suffix.bytes().all(|byte| byte.is_ascii_hexdigit());
+        }
+    }
+    false
+}
+
 pub fn is_canonical_ignored_file(relative: &str, name: &str) -> bool {
     IGNORED_FILES.contains(&name)
+        || is_editor_transient_file(name)
         || crate::analysis_scope::is_secret_file(name)
         || (relative.starts_with("docs/") && matches!(name, "product.md" | "architecture.md"))
         || matches!(
@@ -835,6 +1096,35 @@ pub(crate) fn build_file_facts_with_crates(
     cancellation: &CancellationToken,
     rust_crates: Option<std::sync::Arc<rust_crates::RustCrates>>,
 ) -> Result<Option<FileFacts>, GraphError> {
+    let normalized = normalize_path(relative_path);
+    let scanned = scan_files.iter().find(|file| file.path == normalized);
+    let file_map: BTreeMap<String, &FileRecord> = scan_files
+        .iter()
+        .map(|value| (value.path.clone(), value))
+        .collect();
+    build_file_facts_over(
+        root,
+        relative_path,
+        scanned,
+        &file_map,
+        resolution_nodes,
+        cancellation,
+        rust_crates,
+    )
+}
+
+/// The facts of one file over a file set asked through `files`: the cost of the derivation
+/// follows the lookups the file makes, never the size of the repository. `scanned` is the
+/// caller's record of the file, when it has one, whose bytes and semantic hash are reused.
+pub(crate) fn build_file_facts_over(
+    root: &Path,
+    relative_path: &str,
+    scanned: Option<&FileRecord>,
+    files: &dyn FileLookup,
+    resolution_nodes: &[GraphNode],
+    cancellation: &CancellationToken,
+    rust_crates: Option<std::sync::Arc<rust_crates::RustCrates>>,
+) -> Result<Option<FileFacts>, GraphError> {
     let relative_path = normalize_path(relative_path);
     let root = fs::canonicalize(root).map_err(|e| GraphError::Root(e.to_string()))?;
     let absolute_path = root.join(&relative_path);
@@ -860,7 +1150,6 @@ pub(crate) fn build_file_facts_with_crates(
     if metadata.len() > MAX_FILE_BYTES {
         return Ok(None);
     }
-    let scanned = scan_files.iter().find(|file| file.path == relative_path);
     let bytes = match scanned {
         // A digest-only scan record carries no bytes: read the file itself.
         Some(file) if !file.bytes.is_empty() => file.bytes.clone(),
@@ -915,21 +1204,16 @@ pub(crate) fn build_file_facts_with_crates(
     // Path-identity context must not clone every scanned file (bytes included)
     // for each affected path: build the map over references and overlay the
     // freshly-read record for this file.
-    let mut file_map = scan_files
-        .iter()
-        .map(|value| (value.path.clone(), value))
-        .collect::<BTreeMap<String, &FileRecord>>();
-    file_map.insert(file.path.clone(), &file);
-    let file_map = file_map;
-    let js_modules = crate::module_resolution::JsModuleIndex::for_files(&file_map);
+    let file_map = WithFile::new(files, &file);
+    let js_modules = crate::module_resolution::JsModuleIndex::over(&file_map);
     let (lexical_nodes, lexical_edges, lexical_report) =
         lexical_facts(&file, &text, &file_map, &js_modules, &surface);
     let mut ast_nodes = Vec::new();
     let mut ast_edges = Vec::new();
     let mut report = lexical_report;
     let ast_context = match rust_crates {
-        Some(crates) => ast_walker::AstContext::with_rust_crates(&file_map, crates),
-        None => ast_walker::AstContext::new(&file_map),
+        Some(crates) => ast_walker::AstContext::over_with_rust_crates(&file_map, crates),
+        None => ast_walker::AstContext::over(&file_map),
     };
     if let Some(language) = parser_language(file.extension()) {
         let ast = ast_facts(&file, &text, language, &ast_context, &surface, cancellation)?;
@@ -1000,6 +1284,30 @@ pub fn resolve_file_facts_edges_with_modules(
     functions: &HashMap<String, Vec<&GraphNode>>,
     modules: Option<&crate::module_resolution::JsPathIndex<'_>>,
 ) {
+    resolve_file_facts_edges_known(facts, functions, modules, &|path: &str| {
+        functions.contains_key(&format!("{FILE_INDEX_PREFIX}{path}"))
+    });
+}
+
+/// [`resolve_file_facts_edges_with_modules`] with the post-change file set asked directly, so the
+/// resolution index carries no file identity stub for the files nothing here names.
+pub fn resolve_file_facts_edges_in(
+    facts: &mut FileFacts,
+    functions: &HashMap<String, Vec<&GraphNode>>,
+    modules: Option<&crate::module_resolution::JsPathIndex<'_>>,
+    files: &dyn FileLookup,
+) {
+    resolve_file_facts_edges_known(facts, functions, modules, &|path: &str| {
+        files.contains(path)
+    });
+}
+
+fn resolve_file_facts_edges_known(
+    facts: &mut FileFacts,
+    functions: &HashMap<String, Vec<&GraphNode>>,
+    modules: Option<&crate::module_resolution::JsPathIndex<'_>>,
+    in_index: &dyn Fn(&str) -> bool,
+) {
     // The incremental resolver index also carries file identity. Stored
     // unresolved IMPORTS facts have no source bytes left to rebuild, so use
     // their original specifier/path evidence against that post-change file
@@ -1030,7 +1338,6 @@ pub fn resolve_file_facts_edges_with_modules(
         else {
             continue;
         };
-        let in_index = |path: &str| functions.contains_key(&format!("{FILE_INDEX_PREFIX}{path}"));
         let mut target =
             crate::module_resolution::resolve_import_with(&source, &specifier, in_index);
         let mut claim = None;
@@ -1551,7 +1858,7 @@ fn module_surface_statements(text: &str) -> Vec<(usize, String)> {
 fn lexical_facts(
     file: &FileRecord,
     text: &str,
-    files: &BTreeMap<String, &FileRecord>,
+    files: &dyn FileLookup,
     js_modules: &crate::module_resolution::JsModuleIndex<'_, '_>,
     module_surface: &Value,
 ) -> (Vec<GraphNode>, Vec<GraphEdge>, FileReport) {
@@ -1821,7 +2128,7 @@ fn lexical_facts(
             let bare = js_modules.resolve_bare(&file.path, &import);
             if bare.status == crate::module_resolution::JsStatus::Resolved {
                 let found = bare.resolved.clone().unwrap_or_default();
-                if files.contains_key(found.as_str()) {
+                if files.contains(found.as_str()) {
                     target = Some(found);
                 }
             }

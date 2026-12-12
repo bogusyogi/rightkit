@@ -18,7 +18,6 @@
 use regex::Regex;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use std::ops::Bound;
 use std::sync::OnceLock;
 
 use super::{ProviderContext, ProviderOutput};
@@ -87,7 +86,7 @@ fn member_directories(
     };
     if !joined.contains('*') {
         let manifest = child(&joined, manifest_name);
-        return if ctx.file_map.contains_key(&manifest) {
+        return if ctx.file_map.contains(&manifest) {
             vec![joined]
         } else {
             Vec::new()
@@ -106,16 +105,11 @@ fn member_directories(
         format!("{literal}/")
     };
     let mut found = BTreeSet::new();
-    for path in ctx
-        .file_map
-        .range::<str, _>((Bound::Included(prefix.as_str()), Bound::Unbounded))
-        .map(|(key, _)| key)
-        .take_while(|key| key.starts_with(&prefix))
-    {
+    for path in ctx.file_map.under(&prefix) {
         if path.rsplit('/').next() != Some(manifest_name) {
             continue;
         }
-        let member = directory_of(path);
+        let member = directory_of(&path);
         let segments: Vec<&str> = member.split('/').collect();
         if segments.len() == wanted.len()
             && wanted
@@ -148,7 +142,7 @@ impl Edges<'_, '_> {
     fn push(&mut self, target: &str, relation: &'static str, line: usize, written: &str) {
         self.named.insert(target.to_owned());
         if target == self.file.path
-            || !self.ctx.file_map.contains_key(target)
+            || !self.ctx.file_map.contains(target)
             || !self.seen.insert((target.to_owned(), relation))
         {
             return;
@@ -195,7 +189,7 @@ impl Edges<'_, '_> {
 fn package_directory(ctx: &ProviderContext<'_>, path: &str) -> String {
     let mut directory = directory_of(path);
     loop {
-        if ctx.file_map.contains_key(&child(directory, "Cargo.toml")) {
+        if ctx.file_map.contains(&child(directory, "Cargo.toml")) {
             return directory.to_owned();
         }
         if directory.is_empty() {
@@ -280,7 +274,7 @@ fn package_json_inputs(edges: &mut Edges<'_, '_>, text: &str) {
             };
             let line = line_of(text, value);
             let manifest_path = child(&found, "package.json");
-            if edges.ctx.file_map.contains_key(&manifest_path) {
+            if edges.ctx.file_map.contains(&manifest_path) {
                 edges.push(&manifest_path, "package_file_dependency", line, value);
             } else {
                 edges.push(&found, "package_file_dependency", line, value);
@@ -342,7 +336,7 @@ pub fn run(ctx: &ProviderContext<'_>) -> ProviderOutput {
 /// build derives them. Text is read from the record or, for a digest-only record, from disk.
 pub(crate) fn readers_of(
     repo_root: &std::path::Path,
-    file_map: &std::collections::BTreeMap<String, &FileRecord>,
+    file_map: &dyn crate::graph::FileLookup,
     touched: &BTreeSet<String>,
 ) -> BTreeSet<String> {
     let mut readers = BTreeSet::new();
@@ -353,7 +347,7 @@ pub(crate) fn readers_of(
         .iter()
         .map(|path| path.rsplit('/').next().unwrap_or(path))
         .collect();
-    for (path, file) in file_map {
+    for path in file_map.paths() {
         let name = path.rsplit('/').next().unwrap_or("");
         let manifest = name == "Cargo.toml" || name == "package.json";
         let kind: fn(&mut Edges<'_, '_>, &str) = if name == "Cargo.toml" {
@@ -365,34 +359,37 @@ pub(crate) fn readers_of(
         } else {
             continue;
         };
-        let text = match (&file.text, file.bytes.is_empty()) {
-            (Some(text), _) => text.clone(),
-            (None, false) => String::from_utf8_lossy(&file.bytes).into_owned(),
-            (None, true) => match std::fs::read_to_string(&file.absolute_path) {
-                Ok(text) => text,
-                Err(_) => continue,
-            },
+        let Some(text) = file_map.text(&path) else {
+            continue;
         };
         // A manifest may name members by a glob, so only a source file is filtered by name.
         if !manifest && !basenames.iter().any(|base| text.contains(base)) {
             continue;
         }
-        let one_file = [(*file).clone()];
+        let file = FileRecord {
+            path: path.clone(),
+            absolute_path: repo_root.join(&path),
+            bytes: Vec::new(),
+            text: None,
+            content_hash: String::new(),
+            semantic_content_hash: String::new(),
+            size: 0,
+        };
         let ctx = ProviderContext {
             repo_root,
-            files: &one_file,
+            files: std::slice::from_ref(&file),
             file_map,
         };
         let mut edges = Edges {
             ctx: &ctx,
-            file,
+            file: &file,
             seen: BTreeSet::new(),
             named: BTreeSet::new(),
             out: Vec::new(),
         };
         kind(&mut edges, &text);
         if edges.named.iter().any(|named| touched.contains(named)) {
-            readers.insert(path.clone());
+            readers.insert(path);
         }
     }
     readers

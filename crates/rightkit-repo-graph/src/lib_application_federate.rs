@@ -109,23 +109,44 @@ fn contract_edge_from_json(edge: &Value) -> ContractEdge {
     }
 }
 
+/// Why one repository contributed no contracts to the stitched projection.
+enum ContractSource {
+    NoGeneration,
+    TooLarge { rows: u64, limit: u64 },
+    Busy { held: usize },
+    Unreadable(String),
+}
+
 /// Load one repo's own persisted generation, read-only, and convert it into
-/// a `contract_registry::ContractRegistry`. Returns `None` (rather than an
-/// error) when that repo has no persisted generation yet -- a repo simply
-/// contributes no contracts to the stitched projection, matching legacy's
-/// `slice.contracts` being empty/absent for a repo that returned no result.
+/// a `contract_registry::ContractRegistry`. Every reason a repository gives no
+/// registry is returned, so the caller names what it left out instead of
+/// dropping it silently.
 fn contract_registry_for_repo(
     repo_root: &str,
     repo_id: &str,
-) -> Option<contract_registry::ContractRegistry> {
+) -> Result<contract_registry::ContractRegistry, ContractSource> {
     let db_path = crate::security::canonical_root(Path::new(repo_root))
         .ok()
-        .map(|root| crate::graph_dir::graph_db_path(&root))?;
+        .map(|root| crate::graph_dir::graph_db_path(&root))
+        .ok_or(ContractSource::NoGeneration)?;
     if !db_path.exists() {
-        return None;
+        return Err(ContractSource::NoGeneration);
     }
-    let connection = crate::store::open_store_read_only(&db_path).ok()?;
-    let generation = crate::store::load_generation(&connection).ok()??;
+    let connection = crate::store::open_store_read_only(&db_path)
+        .map_err(|error| ContractSource::Unreadable(error.to_string()))?;
+    let generation = crate::memory::load_held(
+        crate::memory::OVER_BUDGET_COPY_WAIT,
+        |held| ContractSource::Busy { held },
+        || {
+            crate::store::load_generation(&connection).map_err(|error| match error {
+                crate::store::StoreError::GenerationTooLarge { rows, limit } => {
+                    ContractSource::TooLarge { rows, limit }
+                }
+                other => ContractSource::Unreadable(other.to_string()),
+            })
+        },
+    )?
+    .ok_or(ContractSource::NoGeneration)?;
     let contract_generation = contract_registry::Generation {
         generation_id: generation.generation_id().map(str::to_owned),
         nodes: generation
@@ -139,7 +160,7 @@ fn contract_registry_for_repo(
             .map(contract_edge_from_json)
             .collect(),
     };
-    Some(contract_registry::build_contract_registry(
+    Ok(contract_registry::build_contract_registry(
         &contract_generation,
         Some(repo_id),
     ))
@@ -456,11 +477,29 @@ pub fn execute_federate_within(
             continue;
         }
         match contract_registry_for_repo(&repo.repo_root, &repo.repo_id) {
-            Some(registry) => registries.push(registry),
-            None => federation_omissions.push(json!({
+            Ok(registry) => registries.push(registry),
+            Err(ContractSource::NoGeneration) => federation_omissions.push(json!({
                 "reason": "repository_generation_unavailable",
                 "repoId": repo.repo_id,
                 "detail": "no persisted Blueprint generation to source contracts from",
+            })),
+            Err(ContractSource::TooLarge { rows, limit }) => federation_omissions.push(json!({
+                "reason": "repository_generation_too_large",
+                "repoId": repo.repo_id,
+                "rows": rows,
+                "limitRows": limit,
+                "detail": "the repository's contracts are left out of the stitched projection: its stored generation is above the whole-graph read limit",
+            })),
+            Err(ContractSource::Busy { held }) => federation_omissions.push(json!({
+                "reason": "repository_generation_busy",
+                "repoId": repo.repo_id,
+                "heldGenerations": held,
+                "detail": "the repository's contracts are left out of the stitched projection: another over-budget generation was still in use",
+            })),
+            Err(ContractSource::Unreadable(detail)) => federation_omissions.push(json!({
+                "reason": "repository_generation_unreadable",
+                "repoId": repo.repo_id,
+                "detail": detail,
             })),
         }
     }

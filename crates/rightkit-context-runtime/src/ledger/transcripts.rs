@@ -17,7 +17,7 @@
 //!   message) and revised by text digest, so replay writes nothing, an edit is a new revision and
 //!   the same message seen on a second device only adds a `seen` row. Equal text never merges
 //!   distinct messages; branches stay distinct nodes.
-//! * **Absence is not deletion.** A missing or unreadable source marks its files `missing` and
+//! * **Absence is not deletion.** A missing or unreadable source marks its files `source_gone` and
 //!   keeps the history (invariant 23). Only an explicit erase deletes, and its tombstone lives in
 //!   the durable catalog (like `erasure.rs`), so a rebuild of the index cannot bring it back.
 //! * **Privacy.** Secret shapes are redacted and private reasoning, system instructions, account
@@ -117,7 +117,7 @@ pub struct Source {
     pub id: String,
     /// The computer the history belongs to (`mac`, `dell`, ...); `account` for a provider export.
     pub device: String,
-    /// `codex` or `chatgpt`.
+    /// `codex`, `claude` or `chatgpt`.
     pub provider: String,
     /// Absolute folder: a Codex sessions folder (or a local mirror of another computer's), or an
     /// extracted ChatGPT export.
@@ -174,7 +174,7 @@ pub fn load_manifest(path: &Path) -> Result<Option<Manifest>, String> {
             || !label_ok(&source.device)
             || !label_ok(&source.scope)
             || !ids.insert(source.id.as_str())
-            || !matches!(source.provider.as_str(), "codex" | "chatgpt")
+            || !matches!(source.provider.as_str(), "codex" | "claude" | "chatgpt")
             || !Path::new(&source.root).is_absolute()
         {
             return Err("ledger_transcript_manifest_invalid".into());
@@ -434,7 +434,7 @@ pub struct SyncReport {
     pub files_ingested: usize,
     pub files_failed: usize,
     pub files_unsupported: usize,
-    pub files_missing: usize,
+    pub files_source_gone: usize,
     pub conversations_touched: usize,
     pub conversations_tombstoned: usize,
     pub messages_new: usize,
@@ -1339,7 +1339,7 @@ fn sync_source(
         for (rel, row) in &prior {
             if row.state == "present" && !present.contains(rel.as_str()) {
                 conn.execute(
-                    "UPDATE ledger_tx_files SET state='missing',updated_ms=?3 WHERE source_id=?1 AND rel_path=?2",
+                    "UPDATE ledger_tx_files SET state='source_gone',updated_ms=?3 WHERE source_id=?1 AND rel_path=?2",
                     params![source.id, rel, now],
                 )
                 .map_err(|e| e.to_string())?;
@@ -1347,7 +1347,7 @@ fn sync_source(
             }
         }
     }
-    report.files_missing += missing;
+    report.files_source_gone += missing;
     record_source(
         conn,
         source,
@@ -1491,6 +1491,8 @@ pub struct TxQuery {
     pub limit: usize,
     pub provider: Option<String>,
     pub role: Option<String>,
+    /// `text`, `tool_call` or `tool_result`.
+    pub kind: Option<String>,
     pub since_ms: Option<i64>,
     pub until_ms: Option<i64>,
     /// Only messages on the branch the conversation ended on (ChatGPT edits and regenerations
@@ -1508,6 +1510,8 @@ pub struct Citation {
     pub byte_end: i64,
     pub locator: String,
     pub raw_sha256: String,
+    /// The source file this citation points at is no longer on disk; the stored message stays.
+    pub source_gone: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1530,6 +1534,8 @@ pub struct TxHit {
     pub score: f64,
     /// Every device and source the same message revision was read from.
     pub citations: Vec<Citation>,
+    /// Every source file the message was read from is gone; the archive keeps the message.
+    pub source_gone: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1608,7 +1614,7 @@ fn run_search(
     budget: &WorkBudget,
 ) -> Result<Vec<TxHit>, String> {
     let placeholders = (0..q.scopes.len())
-        .map(|i| format!("?{}", i + 5))
+        .map(|i| format!("?{}", i + 6))
         .collect::<Vec<_>>()
         .join(",");
     let sql = format!(
@@ -1619,7 +1625,7 @@ fn run_search(
          JOIN ledger_tx_conversations v ON v.conv_key=m.conv_key
          WHERE ledger_tx_fts MATCH ?1 AND m.state='current' AND v.state='active'
            AND (?2 IS NULL OR v.provider=?2) AND (?3 IS NULL OR m.role=?3)
-           AND (?4=0 OR m.on_current_path=1)
+           AND (?4=0 OR m.on_current_path=1) AND (?5 IS NULL OR m.kind=?5)
            AND v.scope IN ({placeholders})
          ORDER BY bm25(ledger_tx_fts) LIMIT {}",
         limit * 6
@@ -1629,6 +1635,7 @@ fn run_search(
         q.provider.clone().into(),
         q.role.clone().into(),
         (q.current_path_only as i64).into(),
+        q.kind.clone().into(),
     ];
     values.extend(q.scopes.iter().cloned().map(Into::into));
     let mut statement = conn.prepare(&sql).map_err(|e| e.to_string())?;
@@ -1677,6 +1684,7 @@ fn run_search(
                         snippet: snippet.clone(),
                         score: -score,
                         citations: Vec::new(),
+                        source_gone: false,
                     })
                 },
             )
@@ -1684,6 +1692,7 @@ fn run_search(
             .map_err(|e| e.to_string())?;
         let Some(mut hit) = hit else { continue };
         hit.citations = citations(conn, &key, &revision)?;
+        hit.source_gone = !hit.citations.is_empty() && hit.citations.iter().all(|c| c.source_gone);
         hits.push(hit);
         if hits.len() >= limit {
             break;
@@ -1695,8 +1704,11 @@ fn run_search(
 fn citations(conn: &Connection, key: &str, revision: &str) -> Result<Vec<Citation>, String> {
     let mut statement = conn
         .prepare(
-            "SELECT device,source_id,rel_path,byte_start,byte_end,locator,raw_sha256 FROM ledger_tx_seen
-             WHERE msg_key=?1 AND revision=?2 ORDER BY device,source_id LIMIT 16",
+            "SELECT s.device,s.source_id,s.rel_path,s.byte_start,s.byte_end,s.locator,s.raw_sha256,
+               EXISTS(SELECT 1 FROM ledger_tx_files f WHERE f.source_id=s.source_id
+                 AND f.rel_path=s.rel_path AND f.state='source_gone')
+             FROM ledger_tx_seen s
+             WHERE s.msg_key=?1 AND s.revision=?2 ORDER BY s.device,s.source_id LIMIT 16",
         )
         .map_err(|e| e.to_string())?;
     let rows = statement
@@ -1709,6 +1721,7 @@ fn citations(conn: &Connection, key: &str, revision: &str) -> Result<Vec<Citatio
                 byte_end: r.get(4)?,
                 locator: r.get(5)?,
                 raw_sha256: r.get(6)?,
+                source_gone: r.get::<_, i64>(7)? != 0,
             })
         })
         .map_err(|e| e.to_string())?
@@ -1838,7 +1851,7 @@ pub fn status(db: &LedgerDb, manifest: &Path) -> Result<serde_json::Value, Strin
     let mut statement = conn
         .prepare(
             "SELECT source_id,device,provider,scope,status,detail,files_seen,files_failed,last_scan_ms,
-               (SELECT COUNT(*) FROM ledger_tx_files f WHERE f.source_id=s.source_id AND f.state='missing'),
+               (SELECT COUNT(*) FROM ledger_tx_files f WHERE f.source_id=s.source_id AND f.state='source_gone'),
                (SELECT COUNT(*) FROM ledger_tx_files f WHERE f.source_id=s.source_id AND f.state='unsupported')
              FROM ledger_tx_sources s ORDER BY source_id",
         )
@@ -1849,7 +1862,7 @@ pub fn status(db: &LedgerDb, manifest: &Path) -> Result<serde_json::Value, Strin
                 "provider":r.get::<_, String>(2)?,"scope":r.get::<_, String>(3)?,
                 "status":r.get::<_, String>(4)?,"detail":r.get::<_, String>(5)?,
                 "filesSeen":r.get::<_, i64>(6)?,"filesFailed":r.get::<_, i64>(7)?,
-                "lastScanMs":r.get::<_, i64>(8)?,"filesMissing":r.get::<_, i64>(9)?,
+                "lastScanMs":r.get::<_, i64>(8)?,"filesSourceGone":r.get::<_, i64>(9)?,
                 "filesUnsupported":r.get::<_, i64>(10)?}))
         })
         .map_err(|e| e.to_string())?
@@ -1867,7 +1880,7 @@ pub fn status(db: &LedgerDb, manifest: &Path) -> Result<serde_json::Value, Strin
 // ---- exact-source verification ----
 
 /// Re-read the cited source and confirm the message is still exactly what the index says:
-/// a Codex citation re-hashes its byte range, a ChatGPT one re-reads the cited node. A changed,
+/// a Codex or Claude citation re-hashes its byte range, a ChatGPT one re-reads the cited node. A changed,
 /// moved or missing source returns `Ok(false)`; the caller must not present such text as a quote.
 pub fn verify_citation(manifest: &Manifest, source_id: &str, c: &Citation) -> Result<bool, String> {
     let source = manifest
@@ -1891,7 +1904,7 @@ pub fn verify_citation(manifest: &Manifest, source_id: &str, c: &Citation) -> Re
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         return Err("ledger_transcript_path_denied".into());
     }
-    if source.provider == "codex" {
+    if matches!(source.provider.as_str(), "codex" | "claude") {
         if c.byte_end <= c.byte_start || c.byte_end - c.byte_start > 64 * 1024 * 1024 {
             return Ok(false);
         }

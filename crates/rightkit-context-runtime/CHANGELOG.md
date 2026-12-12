@@ -2,6 +2,7 @@
 
 ## 0.1.9
 
+- Transcript lane (pulse#431, MDP-062): provider `claude` is accepted in the manifest and its citations verify by byte range like Codex ones; `MAX_TOOL_BYTES` equals `MAX_TEXT_BYTES` (256 KB) and `PARSER_VERSION` is v2; `TxQuery.kind` filters by message kind; files whose source is deleted are marked `source_gone` (was `missing`) and reported as `files_source_gone` / `filesSourceGone`, with `source_gone` on `Citation` and `TxHit`. Written, not compiled.
 - `authorization::default_registry_path` takes the home through `rightkit_fs` profile-aware home instead of raw `APPDATA`/`HOME`, so a process started from a `ClaudeProfiles/<name>` shell reads the account's `Cortex/project-registry.json`, not a per-profile copy (pulse#364). No API change. Written, not compiled.
 
 ## 0.1.8

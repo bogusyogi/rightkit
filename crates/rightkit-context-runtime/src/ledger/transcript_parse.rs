@@ -21,11 +21,12 @@ use rightkit_fs::digest::sha256_bytes;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const PARSER_VERSION: &str = "ledger.transcript-parse.v1";
+pub const PARSER_VERSION: &str = "ledger.transcript-parse.v2";
 /// Longest stored text of a user or assistant message; the rest is cut and flagged.
 pub const MAX_TEXT_BYTES: usize = 256 * 1024;
-/// Longest stored text of a tool call or result.
-pub const MAX_TOOL_BYTES: usize = 16 * 1024;
+/// Longest stored text of a tool call or result: the same bound as a message, so a large tool
+/// result is kept whole and found by search.
+pub const MAX_TOOL_BYTES: usize = MAX_TEXT_BYTES;
 
 #[derive(Clone, Debug)]
 pub struct ParsedMessage {

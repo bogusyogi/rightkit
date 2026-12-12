@@ -90,6 +90,7 @@
         "protected": { "type": "boolean" },
         "recoverable": { "type": "boolean" },
         "resolver": { "type": "string" },
+        "recoveryHandle": { "type": "string" },
         "deliveryMode": { "$ref": "#/$defs/deliveryMode" },
         "lane": { "$ref": "#/$defs/budgetLaneKind" },
         "text": { "type": "string" }

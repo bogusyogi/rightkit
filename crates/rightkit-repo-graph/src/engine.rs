@@ -134,18 +134,7 @@ impl NativeBlueprintOperation {
                 // generation used by query operations. Keep this dispatch in
                 // the native owner so installed CLI callers cannot fall back
                 // to a second JS detector or an unpinned live scan.
-                let connection = store::open_store_read_only(&db_path).map_err(store_error)?;
-                let (stored_nodes, stored_edges) =
-                    store::stored_graph_rows(&connection).map_err(store_error)?;
-                refuse_oversized_query_load(stored_nodes.saturating_add(stored_edges))?;
-                let generation = store::load_generation(&connection)
-                    .map_err(store_error)?
-                    .ok_or_else(|| {
-                        BlueprintError::new(
-                            "blueprint_store_missing",
-                            "no persisted Blueprint generation exists",
-                        )
-                    })?;
+                let generation = load_stored_generation_bounded(&db_path)?;
                 let state_dir = crate::graph_dir::findings_baselines_dir(&root);
                 crate::findings::execute_findings(&generation, request, context, &state_dir)
             }
@@ -155,18 +144,7 @@ impl NativeBlueprintOperation {
                 // relational store rows the GraphGeneration query path does
                 // not carry, so this reads store::Generation directly, the
                 // same pattern FindingsGet uses above.
-                let connection = store::open_store_read_only(&db_path).map_err(store_error)?;
-                let (stored_nodes, stored_edges) =
-                    store::stored_graph_rows(&connection).map_err(store_error)?;
-                refuse_oversized_query_load(stored_nodes.saturating_add(stored_edges))?;
-                let generation = store::load_generation(&connection)
-                    .map_err(store_error)?
-                    .ok_or_else(|| {
-                        BlueprintError::new(
-                            "blueprint_store_missing",
-                            "no persisted Blueprint generation exists",
-                        )
-                    })?;
+                let generation = load_stored_generation_bounded(&db_path)?;
                 crate::lib_application_document_truth::execute_document_truth(&generation, request)
             }
             Operation::SnapshotGet => {
@@ -432,6 +410,7 @@ pub(crate) fn refresh_publish(
     // A rebuilt or refreshed store leaves any cached copy of the old generation
     // unreachable; drop it on every exit so it is never held until the next query.
     let _evict = EvictCachedGeneration(db_path);
+    record_abandoned_constructions(root);
     if request.generation.is_some()
         || request
             .input
@@ -444,9 +423,9 @@ pub(crate) fn refresh_publish(
         ensure_generation_id(request, &stored.generation_id)?;
     }
     let outcome = match verified_construction_reason(db_path)? {
-        Some(verified) => {
+        Some(_) => {
             defer_oversized_rebuild(db_path)?;
-            build_and_publish(request, context, root, db_path, verified)
+            build_and_publish(request, context, root, db_path)
         }
         None => match unchanged_generation_response(request, root, db_path)? {
             Some(unchanged) => Ok(unchanged),
@@ -1244,9 +1223,7 @@ fn repair_pending_dependents(
         if pending.is_empty() {
             return Ok(0);
         }
-        let stored_hashes = view.file_hashes()?;
-        let after_paths: HashSet<String> =
-            stored_hashes.iter().map(|(path, _)| path.clone()).collect();
+        let after_paths: HashSet<String> = view.file_paths()?.into_iter().collect();
         let mut batch: Vec<String> = Vec::new();
         let mut done: Vec<String> = Vec::new();
         let mut rows = 0u64;
@@ -1336,14 +1313,26 @@ fn repair_pending_dependents(
                 Some(&module_index),
             );
         }
+        // A repair rewrites derived rows of files whose content did not change, so the sealed
+        // identity stays as stored; only the repaired files need their hash, for their deltas.
+        let source_hash = view.envelope()?.source_hash;
+        let config_files = view.config_files()?;
+        let mut source_files: Vec<graph::FileRecord> = Vec::with_capacity(facts_by_path.len());
+        for path in facts_by_path.keys() {
+            if let Some(hash) = view.file_hash(path)? {
+                source_files.push(identity_file_record(root, path, &hash));
+            }
+        }
         drop(view);
-
-        let source_files: Vec<graph::FileRecord> = stored_hashes
-            .iter()
-            .map(|(path, hash)| identity_file_record(root, path, hash))
-            .collect();
-        let source_hash = graph::source_hash_for_files(&source_files);
-        let config_digest = crate::static_provider::build_config_digest_for_files(&source_files);
+        let config_digest = crate::static_provider::build_config_digest(
+            &config_files
+                .iter()
+                .map(|(path, hash)| crate::static_provider::ConfigDigestInput {
+                    path,
+                    content_hash: Some(hash),
+                })
+                .collect::<Vec<_>>(),
+        );
         let observation =
             crate::git_source_observation::git_source_observation(&root.to_string_lossy());
         let source_clock = match stamp {
@@ -1404,12 +1393,12 @@ fn repair_pending_dependents(
 fn rederive_scope_for(
     view: &RefreshView,
     root: &Path,
-    files: &std::collections::BTreeMap<String, &graph::FileRecord>,
+    files: &dyn graph::FileLookup,
     rust_crates: &std::sync::OnceLock<std::sync::Arc<graph::rust_crates::RustCrates>>,
     changed: &[String],
     noop: &[String],
-    before_paths: &HashSet<String>,
-    after_paths: &HashSet<String>,
+    before_paths: &dyn graph::FileLookup,
+    after_paths: &dyn graph::FileLookup,
 ) -> Result<HashSet<String>, BlueprintError> {
     let structural: std::collections::BTreeSet<String> = changed
         .iter()
@@ -1444,6 +1433,117 @@ fn rederive_scope_for(
             before_paths.contains(path) && after_paths.contains(path) && !changed.contains(path)
         })
         .collect())
+}
+
+/// Gives the identity records of `paths` that carry no hash the stored one, for a refresh that
+/// hands its whole file list to the batches. Only the named paths read a stored hash.
+fn hydrate_paths(
+    view: &RefreshView,
+    files: &mut [graph::FileRecord],
+    paths: &[String],
+) -> Result<(), BlueprintError> {
+    let wanted: HashSet<&str> = paths.iter().map(String::as_str).collect();
+    for file in files
+        .iter_mut()
+        .filter(|file| file.content_hash.is_empty() && wanted.contains(file.path.as_str()))
+    {
+        if let Some(hash) = view.file_hash(&file.path)? {
+            file.content_hash = hash.clone();
+            file.semantic_content_hash = hash;
+        }
+    }
+    Ok(())
+}
+
+/// The paths an explicit event creates and the paths it removes from the stored file set.
+fn event_file_changes(
+    event_kind: EventKind,
+    paths: &[String],
+    rename_to: Option<&str>,
+) -> (Vec<String>, Vec<String>) {
+    match event_kind {
+        EventKind::Delete => (Vec::new(), paths.to_vec()),
+        EventKind::Rename => (
+            rename_to.map(str::to_owned).into_iter().collect(),
+            paths.first().cloned().into_iter().collect(),
+        ),
+        _ => (paths.to_vec(), Vec::new()),
+    }
+}
+
+/// The stored and post-event path sets of an explicit event and the identity records of the
+/// post-event files: observed records for the event's paths, path-only records for the rest (a
+/// build-config file also carries its hash, which the config digest reads). A record with no hash
+/// gets its stored one when a batch rewrites its file. Built only where an event is handed to
+/// the batches whole (a rename that cannot be one delta, a delta too large for one refresh); a
+/// refresh that applies one delta asks the stored file set through `StoredFiles` instead.
+fn explicit_identity(
+    view: &RefreshView,
+    root: &Path,
+    event_kind: EventKind,
+    paths: &[String],
+    rename_to: Option<&str>,
+    observed: &HashMap<String, graph::FileRecord>,
+) -> Result<(HashSet<String>, HashSet<String>, Vec<graph::FileRecord>), BlueprintError> {
+    let before_paths: HashSet<String> = view.file_paths()?.into_iter().collect();
+    let mut after_paths = before_paths.clone();
+    match event_kind {
+        EventKind::Delete => {
+            for path in paths {
+                after_paths.remove(path);
+            }
+        }
+        EventKind::Rename => {
+            after_paths.remove(&paths[0]);
+            if let Some(destination) = rename_to {
+                after_paths.insert(destination.to_owned());
+            }
+        }
+        _ => {
+            for path in paths {
+                after_paths.insert(path.clone());
+            }
+        }
+    }
+    let event_paths: HashSet<&str> = paths.iter().map(String::as_str).collect();
+    let config_hashes: HashMap<String, String> = view.config_files()?.into_iter().collect();
+    let mut files: Vec<graph::FileRecord> = before_paths
+        .iter()
+        .filter(|path| !event_paths.contains(path.as_str()))
+        .map(|path| {
+            identity_file_record(
+                root,
+                path,
+                config_hashes.get(path).map_or("", String::as_str),
+            )
+        })
+        .collect();
+    files.extend(observed.values().cloned());
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok((before_paths, after_paths, files))
+}
+
+/// The source aggregate of the files on disk, from one digest-only scan: the base a refresh
+/// uses when the store carries no aggregate that matches its manifest.
+fn full_source_aggregate(
+    root: &Path,
+    context: &RequestContext,
+) -> Result<crate::refresh_view::SourceAggregate, BlueprintError> {
+    let scan = graph::scan_repository_digests_with_cancellation(
+        root,
+        &graph::ScanOptions::default(),
+        &context.cancellation,
+    )
+    .map_err(|error| match error {
+        graph::GraphError::Cancelled if context.cancellation.deadline_expired() => {
+            BlueprintError::deadline()
+        }
+        graph::GraphError::Cancelled => BlueprintError::cancelled(),
+        error => BlueprintError::new("blueprint_refresh_scan_failed", error.to_string()),
+    })?;
+    Ok(crate::refresh_view::SourceAggregate::from_files(
+        &scan.files,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)] // the refresh request context, passed through as the caller holds it
@@ -1532,68 +1632,77 @@ fn incremental_partial(
     }
     context.check()?;
 
-    let stored_hashes = view.file_hashes()?;
-    let before_paths = stored_hashes
-        .iter()
-        .map(|(path, _)| path.clone())
-        .collect::<HashSet<_>>();
-    let stored_hash_by_path: HashMap<&str, &str> = stored_hashes
-        .iter()
-        .map(|(path, hash)| (path.as_str(), hash.as_str()))
-        .collect();
+    // Paths only: no stored hash or evidence is read for a file the event does not name.
     let mut observed = HashMap::<String, graph::FileRecord>::new();
     let mut changed_paths = Vec::new();
     let mut noop_paths = Vec::new();
-    let after_paths: HashSet<String>;
-    let mut source_files: Vec<graph::FileRecord>;
+    let mut discovered_identity: Option<(HashSet<String>, Vec<graph::FileRecord>)> = None;
     if let Some(files) = discovered_files {
         // A discovered change set is already a difference against the stored hashes, and the
         // digest-only scan is the post-change identity of every file.
-        after_paths = files.iter().map(|file| file.path.clone()).collect();
-        source_files = files;
+        let after: HashSet<String> = files.iter().map(|file| file.path.clone()).collect();
+        let mut files = files;
+        // The batch's own paths are sealed against their stored hashes, so they carry them.
+        hydrate_paths(&view, &mut files, &paths)?;
+        discovered_identity = Some((after, files));
         changed_paths = paths.clone();
     } else {
+        // A path the stored graph never held and the disk no longer has is an editor or atomic-save
+        // temp file that came and went: nothing to apply, so it is dropped from the event rather
+        // than failing the refresh (chokidar folds such unlink+add pairs; Watchman settles them).
+        let mut vanished = HashSet::<String>::new();
+        if event_kind == EventKind::Delete {
+            // A delete of a folder (a move to the Recycle Bin or out of the repository arrives as
+            // one event for the folder) is a delete of every stored file beneath it; a delete of a
+            // path with no stored file and no stored child never held anything.
+            let mut expanded = Vec::with_capacity(paths.len());
+            for path in &paths {
+                if view.file_hash(path)?.is_some() {
+                    expanded.push(path.clone());
+                    continue;
+                }
+                let children = view.paths_under(path)?;
+                if children.is_empty() {
+                    vanished.insert(path.clone());
+                } else {
+                    expanded.extend(children);
+                }
+            }
+            expanded.sort();
+            expanded.dedup();
+            paths = expanded;
+            paths.extend(vanished.iter().cloned());
+        }
         for path in &paths {
+            if vanished.contains(path) {
+                continue;
+            }
             let is_deleted = event_kind == EventKind::Delete
                 || (event_kind == EventKind::Rename && Some(path.as_str()) != rename_to.as_deref());
             if is_deleted {
                 continue;
             }
             context.check()?;
+            let was_stored = view.file_hash(path)?.is_some();
             match stable_explicit_file(root, path) {
                 Ok(Some(file)) => {
                     observed.insert(path.clone(), file);
+                }
+                Ok(None) if event_kind != EventKind::Rename && !was_stored => {
+                    vanished.insert(path.clone());
                 }
                 Ok(None) => return Err(unsupported(&format!("source path is absent: {path}"))),
                 Err(error) => return Err(error),
             }
         }
-        // The event set is explicit, so derive membership from the stored graph
-        // and supplied observations only; no untouched path is probed.
-        after_paths = {
-            let mut result = before_paths.clone();
-            match event_kind {
-                EventKind::Delete => {
-                    for path in &paths {
-                        result.remove(path);
-                    }
-                }
-                EventKind::Rename => {
-                    result.remove(&paths[0]);
-                    result.insert(rename_to.clone().unwrap());
-                }
-                _ => {
-                    for path in &paths {
-                        result.insert(path.clone());
-                    }
-                }
-            }
-            result
-        };
+        if !vanished.is_empty() {
+            paths.retain(|path| !vanished.contains(path));
+        }
         for path in &paths {
-            let previous = stored_hash_by_path.get(path.as_str()).copied();
+            let previous = view.file_hash(path)?;
             let current_digest = observed.get(path).map(|file| file.content_hash.as_str());
             let same_digest = previous
+                .as_deref()
                 .zip(current_digest)
                 .is_some_and(|(before, after)| normalize_digest(before) == normalize_digest(after));
             if event_kind != EventKind::Repair
@@ -1606,21 +1715,10 @@ fn incremental_partial(
                 changed_paths.push(path.clone());
             }
         }
-        if event_kind == EventKind::Delete && paths.iter().any(|path| !before_paths.contains(path))
-        {
-            return Err(unsupported("delete path is absent from stored graph"));
-        }
         if event_kind == EventKind::Modify && paths.iter().any(|path| !observed.contains_key(path))
         {
             return Err(unsupported("modify path is absent from repository"));
         }
-        source_files = stored_hashes
-            .iter()
-            .filter(|(path, _)| !paths.contains(path))
-            .map(|(path, hash)| identity_file_record(root, path, hash))
-            .collect();
-        source_files.extend(observed.values().cloned());
-        source_files.sort_by(|a, b| a.path.cmp(&b.path));
     }
     log.mark("observe", observed.len() as u64);
 
@@ -1630,7 +1728,16 @@ fn incremental_partial(
     // rebuild the root, rather than applying part of it and failing as unsupported.
     if event_kind == EventKind::Rename {
         let old = &paths[0];
-        if after_paths.contains(old) || !before_paths.contains(old) {
+        let old_survives = rename_to.as_deref() == Some(old.as_str());
+        if old_survives || view.file_hash(old)?.is_none() {
+            let (before_paths, after_paths, source_files) = explicit_identity(
+                &view,
+                root,
+                event_kind,
+                &paths,
+                rename_to.as_deref(),
+                &observed,
+            )?;
             // No full-build fallback for a valid graph (02.3): both ends of the rename are
             // applied as ordinary discovered changes against the post-change file set.
             let mut rename_ends = vec![old.clone()];
@@ -1674,17 +1781,46 @@ fn incremental_partial(
         }
     }
 
-    let source_hash = graph::source_hash_for_files(&source_files);
-    let config_digest = crate::static_provider::build_config_digest_for_files(&source_files);
+    // The sealed identity is the stored aggregate with the event's files replaced: only the
+    // event's paths are read, so the cost follows the change and not the repository.
+    let sealed = {
+        let event_set: HashSet<&str> = paths.iter().map(String::as_str).collect();
+        let discovered_index: HashMap<&str, &graph::FileRecord> = match &discovered_identity {
+            Some((_, files)) => files
+                .iter()
+                .filter(|file| event_set.contains(file.path.as_str()))
+                .map(|file| (file.path.as_str(), file))
+                .collect(),
+            None => HashMap::new(),
+        };
+        let current: Vec<Option<&graph::FileRecord>> = paths
+            .iter()
+            .map(|path| {
+                if discovered {
+                    discovered_index.get(path.as_str()).copied()
+                } else {
+                    observed.get(path)
+                }
+            })
+            .collect();
+        view.sealed_identity(&stored.source_hash, &paths, &current)?
+    };
+    let config_digest = sealed.config_digest;
+    let (source_hash, source_aggregate) = match sealed.aggregate {
+        Some(aggregate) => (aggregate.hash(), Some(aggregate)),
+        None if changed_paths.is_empty() => (stored.source_hash.clone(), None),
+        None => {
+            // No aggregate matches the manifest (a store sealed before aggregates, or a refresh
+            // cut off between its manifest and its record): rebuild it once from the disk.
+            let aggregate = full_source_aggregate(root, context)?;
+            (aggregate.hash(), Some(aggregate))
+        }
+    };
     let observation =
         crate::git_source_observation::git_source_observation(&root.to_string_lossy());
     let source_clock = request_source_clock(request);
-    let provider_file_map: std::collections::BTreeMap<String, &graph::FileRecord> = source_files
-        .iter()
-        .map(|file| (file.path.clone(), file))
-        .collect();
     if changed_paths.is_empty() {
-        let (stored_nodes, stored_edges, _) = view.counts()?;
+        let (stored_nodes, stored_edges, stored_files) = view.counts()?;
         drop(view);
         let mut deltas = Vec::new();
         for path in &noop_paths {
@@ -1719,8 +1855,8 @@ fn incremental_partial(
                 "schemaVersion": 1, "operation": request.method.as_str(), "state": "fresh", "refreshMode": "incremental_noop",
                 "generationId": stored.generation_id, "repoRoot": root.to_string_lossy(), "storePath": db_path.to_string_lossy(),
                 "sourceHash": stored.source_hash, "complete": stored.complete, "truncationReasons": stored.truncation_reasons,
-                "counts": {"nodes": stored_nodes, "edges": stored_edges, "files": before_paths.len()},
-                "invalidatedPaths": [], "reusedFiles": source_files.len(),
+                "counts": {"nodes": stored_nodes, "edges": stored_edges, "files": stored_files},
+                "invalidatedPaths": [], "reusedFiles": stored_files,
                 "sourceObservation": {"sourceClock": request.input.get("sourceClock"), "eventKind": request.input.get("eventKind"),
                     "paths": request.input.get("paths"), "head": observation.as_ref().map(|value| value.head.clone()),
                     "dirty": observation.as_ref().map(|value| value.dirty), "statusDigest": observation.as_ref().map(|value| value.status_digest.clone()),
@@ -1730,11 +1866,48 @@ fn incremental_partial(
     }
 
     log.mark("detect", changed_paths.len() as u64);
+    // A rewrite needs the path set the resolvers read; it is built here, from the path column
+    // alone, and never for an event that changes nothing.
+    let discovered_files: Vec<graph::FileRecord> = discovered_identity
+        .map(|(_, files)| files)
+        .unwrap_or_default();
+    let provider_file_map: std::collections::BTreeMap<String, &graph::FileRecord> =
+        discovered_files
+            .iter()
+            .map(|file| (file.path.clone(), file))
+            .collect();
+    let (event_added, event_removed) = event_file_changes(event_kind, &paths, rename_to.as_deref());
+    let before_files = crate::refresh_view::StoredFiles::new(&view, root, Vec::new(), Vec::new());
+    let after_files = crate::refresh_view::StoredFiles::new(
+        &view,
+        root,
+        event_added.clone(),
+        event_removed.clone(),
+    );
+    let before_paths: &dyn graph::FileLookup = &before_files;
+    let after_paths: &dyn graph::FileLookup = if discovered {
+        &provider_file_map
+    } else {
+        &after_files
+    };
     // Rebuild set: the changed files plus the files whose edges point at their nodes. A caller
     // whose edge targets a symbol that moved or vanished is the only file a change can leave
     // inconsistent; files that merely sit near it in the graph are untouched.
-    let (stored_nodes, stored_edges, _) = view.counts()?;
+    let (stored_nodes, stored_edges, stored_files) = view.counts()?;
     let stored_rows = stored_nodes.saturating_add(stored_edges);
+    let after_total: u64 = if discovered {
+        provider_file_map.len() as u64
+    } else {
+        let created = event_added
+            .iter()
+            .filter(|path| !before_paths.contains(path))
+            .count() as u64;
+        let deleted = event_removed
+            .iter()
+            .filter(|path| before_paths.contains(path) && !event_added.contains(path))
+            .count() as u64;
+        stored_files.saturating_add(created).saturating_sub(deleted)
+    };
     let mut ordered = changed_paths
         .iter()
         .cloned()
@@ -1766,12 +1939,12 @@ fn incremental_partial(
         rederive_scope_for(
             &view,
             root,
-            &provider_file_map,
+            after_paths,
             &rust_crates,
             &changed_paths,
             &noop_paths,
-            &before_paths,
-            &after_paths,
+            before_paths,
+            after_paths,
         )?
     };
     // An unchanged path of the event that the scope re-derives is derived again, not skipped.
@@ -1794,8 +1967,7 @@ fn incremental_partial(
     // quarter of the files costs more than one build.
     let share_exceeded = ordered.len() >= crate::memory::PARTIAL_REFRESH_PERCENT_MIN_FILES
         && (ordered.len() as u64).saturating_mul(100)
-            > (after_paths.len() as u64)
-                .saturating_mul(crate::memory::PARTIAL_REFRESH_MAX_FILE_PERCENT);
+            > after_total.saturating_mul(crate::memory::PARTIAL_REFRESH_MAX_FILE_PERCENT);
     let mut over_budget = if batched {
         // A batch has no share rule; only its own row budget bounds it.
         !refresh_fits(affected_rows)
@@ -1828,6 +2000,21 @@ fn incremental_partial(
         // No full-build fallback for a valid graph (02.3, ruled 4 Dec): a delta too large for one
         // partial refresh is applied in bounded batches staged in one transaction and published
         // once (#635).
+        // A record with no hash is given its stored one when a batch rewrites its file, so the
+        // batches compare and seal every file with its real hash.
+        let source_files = if discovered {
+            discovered_files
+        } else {
+            explicit_identity(
+                &view,
+                root,
+                event_kind,
+                &paths,
+                rename_to.as_deref(),
+                &observed,
+            )?
+            .2
+        };
         drop(view);
         return incremental_batches(
             request,
@@ -1847,21 +2034,41 @@ fn incremental_partial(
         );
         error.details = Some(json!({
             "preservedGeneration": true, "trigger": "delta too large for a partial refresh",
-            "detail": {"affectedFiles": ordered.len(), "affectedRows": affected_rows, "totalFiles": after_paths.len()},
+            "detail": {"affectedFiles": ordered.len(), "affectedRows": affected_rows, "totalFiles": after_total},
             "generationId": stored.generation_id, "complete": stored.complete, "storedRows": stored_rows,
         }));
         return Err(error);
     }
 
-    let source_files_by_path: HashMap<&str, &graph::FileRecord> = source_files
-        .iter()
-        .map(|file| (file.path.as_str(), file))
-        .collect();
+    // A target the refresh rewrites without observing it (a referrer or a re-derived file) is an
+    // identity record with no hash; its delta carries its stored one, read for these paths only.
+    // A discovered record that already carries a hash is the scan's and is left as it is.
+    let mut hashed_targets: HashMap<String, graph::FileRecord> = HashMap::new();
+    for target in &ordered {
+        if observed.contains_key(target) || !after_paths.contains(target) {
+            continue;
+        }
+        if provider_file_map
+            .get(target.as_str())
+            .is_some_and(|file| !file.content_hash.is_empty())
+        {
+            continue;
+        }
+        if let Some(hash) = view.file_hash(target)? {
+            hashed_targets.insert(target.clone(), identity_file_record(root, target, &hash));
+        }
+    }
+    let file_record_of = |target: &String| -> Option<&graph::FileRecord> {
+        hashed_targets
+            .get(target)
+            .or_else(|| observed.get(target))
+            .or_else(|| provider_file_map.get(target.as_str()).copied())
+    };
     let changed_set: HashSet<&str> = changed_paths.iter().map(String::as_str).collect();
     let mut target_events = HashMap::new();
     for target in &ordered {
         context.check()?;
-        let target_file = source_files_by_path.get(target.as_str()).copied();
+        let target_file = file_record_of(target);
         let is_old_rename = event_kind == EventKind::Rename && target == &paths[0];
         let target_event = if is_old_rename || !after_paths.contains(target) {
             EventKind::Delete
@@ -1887,15 +2094,20 @@ fn incremental_partial(
     let build_facts = |target: &String| -> Result<graph::FileFacts, BlueprintError> {
         if changed_set.contains(target.as_str()) {
             // Cross-file calls are resolved once below against the post-change symbol set.
-            // The crate roots are read once per refresh: `source_files` is the map they come from.
-            let crates = graph::rust_crates::RustCrates::shared(&rust_crates, &provider_file_map);
-            graph::build_file_facts_with_crates(
+            // The crate roots are read once per refresh, and only for a Rust file.
+            let crates = target
+                .ends_with(".rs")
+                .then(|| graph::rust_crates::RustCrates::shared(&rust_crates, after_paths));
+            graph::build_file_facts_over(
                 root,
                 target,
-                &source_files,
+                observed
+                    .get(target)
+                    .or_else(|| provider_file_map.get(target.as_str()).copied()),
+                after_paths,
                 &[],
                 &context.cancellation,
-                Some(crates),
+                crates,
             )
             .map_err(|error| match error {
                 graph::GraphError::Cancelled if context.cancellation.deadline_expired() => {
@@ -2059,12 +2271,12 @@ fn incremental_partial(
         .map(|(path, _)| path.clone())
         .collect();
     let mut late_dependents = Vec::new();
-    let module_index = crate::module_resolution::JsPathIndex::new(root, &after_paths);
+    let module_index = crate::module_resolution::JsPathIndex::new(root, after_paths);
     let already_deferred: HashSet<String> = deferred_dependents.iter().cloned().collect();
     for dependent in view.reference_dependents(
         &transition_names,
         &created,
-        &after_paths,
+        after_paths,
         Some(&module_index),
     )? {
         if target_events.contains_key(&dependent)
@@ -2092,6 +2304,19 @@ fn incremental_partial(
             unsupported(&format!("stored source facts unavailable for {dependent}"))
         })?;
         facts_by_path.insert(dependent.clone(), facts);
+        // A dependent is rewritten without being observed: its delta carries its stored hash.
+        if !observed.contains_key(&dependent)
+            && provider_file_map
+                .get(dependent.as_str())
+                .map_or(true, |file| file.content_hash.is_empty())
+        {
+            if let Some(hash) = view.file_hash(&dependent)? {
+                hashed_targets.insert(
+                    dependent.clone(),
+                    identity_file_record(root, &dependent, &hash),
+                );
+            }
+        }
         ordered.push(dependent);
     }
     ordered.sort();
@@ -2138,9 +2363,6 @@ fn incremental_partial(
                 ));
             }
         }
-    }
-    for path in &after_paths {
-        stand_ins.push(identity_file_stub(path));
     }
     // Stored facts of an unchanged referrer still name nodes the delta deletes, renames or
     // replaces away. A source rebuild would leave those edges unresolved, so reset them here;
@@ -2198,12 +2420,18 @@ fn incremental_partial(
     });
     let resolution_index = graph::symbol_index(stand_ins.iter());
     for facts in facts_by_path.values_mut() {
-        graph::resolve_file_facts_edges_with_modules(facts, &resolution_index, Some(&module_index));
+        graph::resolve_file_facts_edges_in(
+            facts,
+            &resolution_index,
+            Some(&module_index),
+            after_paths,
+        );
     }
     log.mark("resolve", facts_by_path.len() as u64);
     // Hierarchy, overrides and tests edges are owned by the file that declares them and are
     // maintained by the same delta (02.2); they no longer wait for a full build.
     let mut structural: HashMap<String, FactBatch> = HashMap::new();
+    let mut enriched: HashMap<String, Vec<crate::model::GraphNode>> = HashMap::new();
     {
         let connection = view.connection();
         for (path, facts) in &facts_by_path {
@@ -2215,14 +2443,30 @@ fn incremental_partial(
             let Some(file) = observed.get(path).or_else(|| hydrated.get(path)) else {
                 continue;
             };
-            let edges = crate::file_structure::structural_edges_for_file(
+            let (edges, nodes) = crate::file_structure::structural_edges_for_file(
                 connection,
                 file,
                 &facts.nodes,
                 &facts.edges,
             )?;
+            if !nodes.is_empty() {
+                enriched.insert(path.clone(), nodes);
+            }
             if !edges.is_empty() {
                 structural.insert(path.clone(), crate::file_structure::structural_batch(edges));
+            }
+        }
+    }
+    // The pass's enrichment of the file's own symbols replaces the rebuilt rows' evidence, so a
+    // refreshed row equals a full build's (rightkit#2298).
+    for (path, nodes) in enriched {
+        if let Some(facts) = facts_by_path.get_mut(&path) {
+            let by_id: HashMap<&str, &crate::model::GraphNode> =
+                nodes.iter().map(|node| (node.id.as_str(), node)).collect();
+            for node in facts.nodes.iter_mut() {
+                if let Some(replacement) = by_id.get(node.id.as_str()) {
+                    node.evidence = replacement.evidence.clone();
+                }
             }
         }
     }
@@ -2257,37 +2501,50 @@ fn incremental_partial(
                 &mut facts_by_path,
                 &scope,
                 &files,
-                &after_paths,
                 &read,
             )?;
         }
     }
     log.mark("framework", framework.len() as u64);
+    // The providers ask the file set while the view is open; their batches are made here.
+    let mut provider_by_target: HashMap<String, Vec<FactBatch>> = HashMap::new();
+    for target in &ordered {
+        context.check()?;
+        if target_events[target] == EventKind::Delete || !changed_set.contains(target.as_str()) {
+            continue;
+        }
+        // Providers read the file itself; a digest-only scan record carries no bytes.
+        let reread;
+        let provider_file: &graph::FileRecord =
+            match observed.get(target).or_else(|| hydrated.get(target)) {
+                Some(file) => file,
+                None => {
+                    reread = stable_explicit_file(root, target)?.ok_or_else(|| {
+                        unsupported(&format!("source facts unavailable for {target}"))
+                    })?;
+                    &reread
+                }
+            };
+        provider_by_target.insert(
+            target.clone(),
+            provider_batches_for_path(root, provider_file, after_paths)?,
+        );
+    }
+    before_files.check()?;
+    after_files.check()?;
     drop(view);
 
+    let file_record_of = |target: &String| -> Option<&graph::FileRecord> {
+        hashed_targets
+            .get(target)
+            .or_else(|| observed.get(target))
+            .or_else(|| provider_file_map.get(target.as_str()).copied())
+    };
     let mut deltas = Vec::with_capacity(ordered.len() + noop_paths.len());
     for target in &ordered {
         context.check()?;
-        let target_file = source_files_by_path.get(target.as_str()).copied();
-        let mut provider_batches = if target_events[target] == EventKind::Delete
-            || !changed_set.contains(target.as_str())
-        {
-            Vec::new()
-        } else {
-            // Providers read the file itself; a digest-only scan record carries no bytes.
-            let reread;
-            let provider_file: &graph::FileRecord =
-                match observed.get(target).or_else(|| hydrated.get(target)) {
-                    Some(file) => file,
-                    None => {
-                        reread = stable_explicit_file(root, target)?.ok_or_else(|| {
-                            unsupported(&format!("source facts unavailable for {target}"))
-                        })?;
-                        &reread
-                    }
-                };
-            provider_batches_for_path(root, provider_file, &provider_file_map)?
-        };
+        let target_file = file_record_of(target);
+        let mut provider_batches = provider_by_target.remove(target).unwrap_or_default();
         if let Some(batch) = structural.remove(target) {
             provider_batches.push(batch);
         }
@@ -2372,16 +2629,22 @@ fn incremental_partial(
             let mut connection = open_store(db_path)?;
             delta_store::apply_file_deltas(&mut connection, &deltas, apply_options)
                 .map_err(|error| delta_error(context, error))?;
+            if let (Some(aggregate), false) = (&source_aggregate, deltas.is_empty()) {
+                crate::refresh_view::write_source_aggregate(&connection, aggregate)?;
+            }
         }
         RefreshMode::Staged(stage) => {
             delta_store::apply_file_deltas_on(&stage.conn, &deltas, &apply_options)
                 .map_err(|error| delta_error(context, error))?;
+            if let (Some(aggregate), false) = (&source_aggregate, deltas.is_empty()) {
+                crate::refresh_view::write_source_aggregate(&stage.conn, aggregate)?;
+            }
         }
     }
     log.mark("apply", 0);
     let published = Published {
         deferred: deferred_dependents.len(),
-        reused: source_files.len().saturating_sub(ordered.len()),
+        reused: (after_total as usize).saturating_sub(ordered.len()),
         invalidated: ordered,
     };
     if let RefreshMode::Staged(stage) = mode {
@@ -2442,7 +2705,7 @@ fn stable_explicit_file(
 fn provider_batches_for_path(
     root: &Path,
     file: &graph::FileRecord,
-    file_map: &std::collections::BTreeMap<String, &graph::FileRecord>,
+    file_map: &dyn graph::FileLookup,
 ) -> Result<Vec<FactBatch>, BlueprintError> {
     let path = file.path.as_str();
     let one_file = [file.clone()];
@@ -2810,6 +3073,7 @@ fn batched_full_build(
     root: &Path,
     db_path: &Path,
     verified_reason: VerifiedConstructionReason,
+    trace: &ConstructionTrace,
 ) -> Result<Option<Value>, BlueprintError> {
     let scan = graph::scan_repository_digests_with_cancellation(
         root,
@@ -2840,7 +3104,10 @@ fn batched_full_build(
     } else {
         Vec::new()
     };
+    trace.stage("quarantine");
     let quarantined_to = quarantine_unusable_store(db_path, verified_reason)?;
+    trace.quarantined(quarantined_to.as_deref());
+    trace.stage("batched-apply");
     let graph::ScanReport {
         files, scope_skips, ..
     } = scan;
@@ -2848,18 +3115,10 @@ fn batched_full_build(
         Ok(state) => state,
         Err(error) => {
             remove_unfinished_store(db_path);
-            let _ = record_construction_event(
-                root,
-                request,
-                verified_reason,
-                "failed",
-                None,
-                db_path,
-                quarantined_to.as_deref(),
-            );
             return Err(error);
         }
     };
+    trace.stage("publish");
     let status = post_apply_status(db_path)?;
     let _ = store::write_scope_skips(db_path, &status.generation_id, &scope_skips);
     {
@@ -2887,6 +3146,7 @@ fn batched_full_build(
         &status.generation_id,
         quarantined_to.as_deref(),
         summary,
+        trace,
     )
     .map(|mut value| {
         if let Some(object) = value.as_object_mut() {
@@ -2910,7 +3170,7 @@ fn apply_seeded_build(
         provider: "native-rust".into(),
         provider_version: graph::PROVIDER_VERSION.into(),
         generation_id: format!("xxh128:batched-build-seed-{}", now_unix_ms()),
-        source_hash: String::new(),
+        source_hash: crate::refresh_view::SourceAggregate::empty().hash(),
         repo_root: root.to_string_lossy().into_owned(),
         complete: true,
         nodes: Vec::new(),
@@ -2928,7 +3188,11 @@ fn apply_seeded_build(
         });
         store::save_generation_with(
             &mut connection,
-            &to_store_generation(&seed, observation),
+            &to_store_generation(
+                &seed,
+                observation,
+                &crate::refresh_view::SourceAggregate::empty(),
+            ),
             |_| Ok(()),
         )
         .map_err(store_error)?;
@@ -2970,9 +3234,20 @@ fn build_and_publish(
     context: &RequestContext,
     root: &Path,
     db_path: &Path,
-    verified_reason: VerifiedConstructionReason,
 ) -> Result<Value, BlueprintError> {
     context.check()?;
+    let trace = ConstructionTrace::begin();
+    trace.hold_build_lease(root, request)?;
+    context.check()?;
+    let verified_reason = match verified_construction_reason(db_path)? {
+        Some(verified) => verified,
+        None => {
+            return match unchanged_generation_response(request, root, db_path)? {
+                Some(unchanged) => Ok(unchanged),
+                None => incremental_refresh_with_repair(request, context, root, db_path),
+            };
+        }
+    };
     record_construction_event(
         root,
         request,
@@ -2981,41 +3256,80 @@ fn build_and_publish(
         None,
         db_path,
         None,
+        &trace,
+        None,
     )?;
-    if let Some(built) = batched_full_build(request, context, root, db_path, verified_reason)? {
+    let outcome = construct_and_publish(request, context, root, db_path, verified_reason, &trace);
+    if let Err(error) = &outcome {
+        let _ = record_construction_event(
+            root,
+            request,
+            verified_reason,
+            "failed",
+            None,
+            db_path,
+            trace.quarantined_to.borrow().as_deref(),
+            &trace,
+            Some(error),
+        );
+    }
+    outcome
+}
+
+fn construct_and_publish(
+    request: &BlueprintRequest,
+    context: &RequestContext,
+    root: &Path,
+    db_path: &Path,
+    verified_reason: VerifiedConstructionReason,
+    trace: &ConstructionTrace,
+) -> Result<Value, BlueprintError> {
+    if let Some(built) =
+        batched_full_build(request, context, root, db_path, verified_reason, trace)?
+    {
         return Ok(built);
     }
+    trace.stage("graph");
     // One whole-graph materialisation at a time (#635). Taken after any refresh guard, never
     // before one.
-    let _full_graph = crate::memory::full_graph_guard();
+    let _full_graph = crate::memory::try_full_graph_guard(crate::memory::OVER_BUDGET_COPY_WAIT)
+        .map_err(generation_busy_error)?;
     // Keep graph construction synchronous so no detached worker can outlive
     // this call; its checkpoints observe request cancellation & deadline.
-    let graph = match graph::build_generation_with_cancellation(
-        root,
-        &GraphOptions::default(),
-        &context.cancellation,
-    ) {
-        Ok(graph) => graph,
+    // The scan is taken here (as `build_generation_with_cancellation` does) so the sealed source
+    // identity is the aggregate a refresh updates by delta, from the files this build read.
+    let options = GraphOptions::default();
+    let built = fs::canonicalize(root)
+        .map_err(|error| graph::GraphError::Root(error.to_string()))
+        .and_then(|canonical| {
+            let scan = graph::scan_repository_with_cancellation(
+                &canonical,
+                &options.scan,
+                &context.cancellation,
+            )?;
+            let aggregate = crate::refresh_view::SourceAggregate::from_files(&scan.files);
+            graph::build_generation_from_files_with_cancellation(
+                &canonical,
+                scan,
+                &options,
+                &context.cancellation,
+            )
+            .map(|graph| (graph, aggregate))
+        });
+    let (mut graph, source_aggregate) = match built {
+        Ok(built) => built,
         Err(error) => {
-            let mapped = match error {
+            return Err(match error {
                 graph::GraphError::Cancelled if context.cancellation.deadline_expired() => {
                     BlueprintError::deadline()
                 }
                 graph::GraphError::Cancelled => BlueprintError::cancelled(),
                 error => BlueprintError::new("blueprint_build_failed", error.to_string()),
-            };
-            let _ = record_construction_event(
-                root,
-                request,
-                verified_reason,
-                "failed",
-                None,
-                db_path,
-                None,
-            );
-            return Err(mapped);
+            });
         }
     };
+    graph.source_hash = source_aggregate.hash();
+    trace.stage("store");
     context.check()?;
     let generation_id = graph.generation_id.clone();
     // Named snapshots are records, not derived rows: they are read before the old store is set
@@ -3031,6 +3345,7 @@ fn build_and_publish(
         Vec::new()
     };
     let quarantined_to = quarantine_unusable_store(db_path, verified_reason)?;
+    trace.quarantined(quarantined_to.as_deref());
     let mut connection = open_store(db_path)?;
     context.check()?;
     // Gap 3 (lane STORE2): persist head/dirty with the generation at build
@@ -3064,7 +3379,7 @@ fn build_and_publish(
     });
     store::save_generation_with(
         &mut connection,
-        &to_store_generation(&graph, observation.clone()),
+        &to_store_generation(&graph, observation.clone(), &source_aggregate),
         |transaction| write_surface_and_refs(transaction, root, &graph, context),
     )
     .map_err(store_error)?;
@@ -3091,6 +3406,7 @@ fn build_and_publish(
         observation,
     };
     drop(connection);
+    trace.stage("publish");
     finish_build(
         request,
         context,
@@ -3100,6 +3416,7 @@ fn build_and_publish(
         &generation_id,
         quarantined_to.as_deref(),
         summary,
+        trace,
     )
 }
 
@@ -3127,6 +3444,7 @@ fn finish_build(
     generation_id: &str,
     quarantined_to: Option<&Path>,
     summary: BuildSummary,
+    trace: &ConstructionTrace,
 ) -> Result<Value, BlueprintError> {
     record_construction_event(
         root,
@@ -3136,6 +3454,8 @@ fn finish_build(
         Some(generation_id),
         db_path,
         quarantined_to,
+        trace,
+        None,
     )?;
     context.check()?;
     // Generated human docs (`docs/` + README pointer) mutate the user's working
@@ -3360,6 +3680,209 @@ fn quarantine_unusable_store(
         })
 }
 
+/// One construction's identity in `full-constructions.jsonl`: its rows share the id, and the stage
+/// and elapsed time are what a failed row reports. It also holds the repository's build lease for
+/// as long as the construction runs, so a CLI and a resident process never build one repository at
+/// once; the lease is released when the trace drops, and taken over when its holder died.
+struct ConstructionTrace {
+    id: String,
+    started: Instant,
+    stage: Cell<&'static str>,
+    quarantined_to: RefCell<Option<PathBuf>>,
+    receipts: RefCell<Option<PathBuf>>,
+    lease: RefCell<Option<rightkit_fs::Lease>>,
+}
+/// A build lease is judged stale when its holder is confirmed dead, so the TTL only bounds a holder
+/// that stays alive but never finishes.
+const BUILD_LEASE_TTL: Duration = Duration::from_secs(12 * 60 * 60);
+const BUILD_LEASE_POLL: Duration = Duration::from_millis(100);
+impl ConstructionTrace {
+    fn begin() -> Self {
+        static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self {
+            id: format!("{}-{}-{sequence}", std::process::id(), now_unix_ms()),
+            started: Instant::now(),
+            stage: Cell::new("scan"),
+            quarantined_to: RefCell::new(None),
+            receipts: RefCell::new(None),
+            lease: RefCell::new(None),
+        }
+    }
+    /// Takes the repository's build lease, waiting for a live holder until the request's own
+    /// deadline. Taking it twice in one construction is a no-op.
+    fn hold_build_lease(
+        &self,
+        root: &Path,
+        request: &BlueprintRequest,
+    ) -> Result<(), BlueprintError> {
+        if self.lease.borrow().is_some() {
+            return Ok(());
+        }
+        let dir = crate::graph_dir::graph_dir(root);
+        fs::create_dir_all(&dir).map_err(|error| {
+            BlueprintError::new("blueprint_construction_lease_failed", error.to_string())
+        })?;
+        let path = dir.join("construction.lease");
+        let options =
+            rightkit_fs::LeaseOptions::new(BUILD_LEASE_TTL).label("repo-graph construction");
+        let give_up = self.started + Duration::from_millis(request.deadline_ms);
+        loop {
+            match rightkit_fs::Lease::try_acquire(&path, &options) {
+                Ok(rightkit_fs::Acquire::Acquired(lease)) => {
+                    *self.lease.borrow_mut() = Some(lease);
+                    return Ok(());
+                }
+                Ok(rightkit_fs::Acquire::Held(holder)) => {
+                    if Instant::now() >= give_up {
+                        let mut error = BlueprintError::new(
+                            "blueprint_construction_in_progress",
+                            format!(
+                                "process {} is already building this repository's graph",
+                                holder.pid
+                            ),
+                        );
+                        error.details = Some(json!({"holderPid": holder.pid}));
+                        return Err(error);
+                    }
+                }
+                Err(error) if error.kind() == Some(std::io::ErrorKind::WouldBlock) => {}
+                Err(error) => {
+                    return Err(BlueprintError::new(
+                        "blueprint_construction_lease_failed",
+                        error.to_string(),
+                    ))
+                }
+            }
+            std::thread::sleep(BUILD_LEASE_POLL);
+        }
+    }
+    /// Records the stage this construction has reached. The row is durable, so a process that dies
+    /// mid-stage leaves its last stage and the time it was last seen alive on disk, and the lease
+    /// heartbeat is refreshed.
+    fn stage(&self, stage: &'static str) {
+        self.stage.set(stage);
+        if let Some(lease) = self.lease.borrow_mut().as_mut() {
+            let _ = lease.renew();
+        }
+        let receipts = self.receipts.borrow();
+        if let Some(path) = receipts.as_ref() {
+            let _ = append_construction_row(
+                path,
+                &json!({
+                    "schemaVersion":1,"phase":"progress","constructionId":self.id,
+                    "pid":std::process::id(),"stage":stage,"atUnixMs":now_unix_ms(),
+                }),
+            );
+        }
+    }
+    fn quarantined(&self, path: Option<&Path>) {
+        *self.quarantined_to.borrow_mut() = path.map(Path::to_path_buf);
+    }
+}
+fn construction_receipts_path(root: &Path) -> PathBuf {
+    crate::graph_dir::graph_dir(root).join("full-constructions.jsonl")
+}
+
+fn append_construction_row(path: &Path, record: &Value) -> Result<(), BlueprintError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| {
+            BlueprintError::new("blueprint_construction_receipt_failed", error.to_string())
+        })?;
+    }
+    let mut line = record.to_string().into_bytes();
+    line.push(b'\n');
+    rightkit_fs::append_record(
+        path,
+        &line,
+        rightkit_fs::AppendOptions::default().durable(false),
+    )
+    .map(|_| ())
+    .map_err(|error| {
+        BlueprintError::new("blueprint_construction_receipt_failed", error.to_string())
+    })
+}
+
+/// Marks every construction that began in a process that is gone and never wrote a terminal row as
+/// `abandoned`, so a killed build leaves a reason on disk. Its stage and elapsed time are the last
+/// `progress` row the dead process wrote and the span up to it, not the time of this sweep. A row from this process or from a live
+/// one is left alone: its build may still be running. It runs once per repository for each
+/// process, on that process's first request for it.
+fn record_abandoned_constructions(root: &Path) {
+    static SWEPT: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    let first = SWEPT
+        .get_or_init(Mutex::default)
+        .lock()
+        .map(|mut swept| swept.insert(root.to_path_buf()))
+        .unwrap_or(false);
+    if !first {
+        return;
+    }
+    let path = construction_receipts_path(root);
+    let Ok(text) = fs::read_to_string(&path) else {
+        return;
+    };
+    let rows: Vec<Value> = text
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let finished: HashSet<&str> = rows
+        .iter()
+        .filter(|row| {
+            matches!(
+                row.get("phase").and_then(Value::as_str),
+                Some("succeeded" | "failed" | "abandoned")
+            )
+        })
+        .filter_map(|row| row.get("constructionId").and_then(Value::as_str))
+        .collect();
+    let own = std::process::id();
+    for row in &rows {
+        if row.get("phase").and_then(Value::as_str) != Some("started") {
+            continue;
+        }
+        let Some(id) = row.get("constructionId").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(pid) = row
+            .get("pid")
+            .and_then(Value::as_u64)
+            .and_then(|pid| u32::try_from(pid).ok())
+        else {
+            continue;
+        };
+        if finished.contains(id) || pid == own || rightkit_fs::process_alive(pid) {
+            continue;
+        }
+        let began = row.get("startedAtUnixMs").and_then(Value::as_u64);
+        let last_seen = rows.iter().rfind(|seen| {
+            seen.get("phase").and_then(Value::as_str) == Some("progress")
+                && seen.get("constructionId").and_then(Value::as_str) == Some(id)
+        });
+        let stage = last_seen
+            .and_then(|seen| seen.get("stage").cloned())
+            .unwrap_or_else(|| json!("scan"));
+        let last_seen_ms = last_seen
+            .and_then(|seen| seen.get("atUnixMs").and_then(Value::as_u64))
+            .or(began);
+        let record = json!({
+            "schemaVersion":1,"phase":"abandoned","constructionId":id,"pid":pid,
+            "caller":row.get("caller").cloned().unwrap_or(Value::Null),
+            "verifiedReason":row.get("verifiedReason").cloned().unwrap_or(Value::Null),
+            "evidence":row.get("evidence").cloned().unwrap_or(Value::Null),
+            "resultingGeneration":Value::Null,
+            "stage":stage,
+            "error":{"code":"construction_abandoned","message":"the process that began this construction ended before it wrote a result"},
+            "elapsedMs":began.zip(last_seen_ms).map(|(began, seen)| seen.saturating_sub(began)),
+            "lastSeenUnixMs":last_seen_ms,
+            "observedAtUnixMs":now_unix_ms(),
+            "startedAtUnixMs":began,
+        });
+        let _ = append_construction_row(&path, &record);
+    }
+}
+
+#[allow(clippy::too_many_arguments)] // one receipt row: caller, reason, outcome and trace
 fn record_construction_event(
     root: &Path,
     request: &BlueprintRequest,
@@ -3368,13 +3891,9 @@ fn record_construction_event(
     generation: Option<&str>,
     db_path: &Path,
     quarantined_to: Option<&Path>,
+    trace: &ConstructionTrace,
+    error: Option<&BlueprintError>,
 ) -> Result<(), BlueprintError> {
-    let path = crate::graph_dir::graph_dir(root).join("full-constructions.jsonl");
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| {
-            BlueprintError::new("blueprint_construction_receipt_failed", error.to_string())
-        })?;
-    }
     let evidence = match reason {
         VerifiedConstructionReason::GraphMissing => {
             json!({"storePath":db_path,"storeExisted":false})
@@ -3389,18 +3908,21 @@ fn record_construction_event(
             json!({"storePath":db_path,"storeExisted":true,"newerSchema":true,"supportedSchema":crate::migrations::SCHEMA_VERSION,"quarantinedTo":quarantined_to})
         }
     };
-    let record = json!({"schemaVersion":1,"phase":phase,"caller":{"requestId":request.request_id,"operation":request.method.as_str()},"verifiedReason":reason.code(),"evidence":evidence,"resultingGeneration":generation});
-    let mut line = record.to_string().into_bytes();
-    line.push(b'\n');
-    rightkit_fs::append_record(
-        &path,
-        &line,
-        rightkit_fs::AppendOptions::default().durable(false),
-    )
-    .map(|_| ())
-    .map_err(|error| {
-        BlueprintError::new("blueprint_construction_receipt_failed", error.to_string())
-    })
+    let receipts = construction_receipts_path(root);
+    if phase == "started" {
+        trace.hold_build_lease(root, request)?;
+        *trace.receipts.borrow_mut() = Some(receipts.clone());
+    }
+    let elapsed_ms = u64::try_from(trace.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let record = json!({
+        "schemaVersion":1,"phase":phase,"constructionId":trace.id,"pid":std::process::id(),
+        "caller":{"requestId":request.request_id,"operation":request.method.as_str()},
+        "verifiedReason":reason.code(),"evidence":evidence,"resultingGeneration":generation,
+        "stage":trace.stage.get(),"elapsedMs":elapsed_ms,
+        "error":error.map(|error| json!({"code":error.code,"message":error.to_string()})),
+        "startedAtUnixMs":now_unix_ms().saturating_sub(elapsed_ms),
+    });
+    append_construction_row(&receipts, &record)
 }
 
 // Detailed omissions remain in the durable generation. Project only as many
@@ -4364,11 +4886,50 @@ fn post_apply_status(db_path: &Path) -> Result<PostApplyStatus, BlueprintError> 
     })
 }
 
-/// Most stored rows a read-only query (search, impact, findings, document truth) may load into
-/// memory. Queries load once under `full_graph_guard` and the cache keeps one generation, so the
-/// ceiling is above `FULL_GRAPH_BYTE_BUDGET` (rightkit, ~1.5M rows, must stay searchable); a
-/// refresh and a full build keep the byte budget (#635).
-const MAX_QUERY_LOAD_ROWS: u64 = 2_500_000;
+/// Most stored rows a whole-graph read may materialise: half the membrane footprint cap at
+/// `ESTIMATED_BYTES_PER_ROW` (`crate::memory::MAX_WHOLE_GRAPH_READ_ROWS`), so an admitted read
+/// cannot by itself pass the cap. The routine verbs (search, resolve, recall, expand, impact, path,
+/// architecture, neighborhood, traverse) never reach it: they read only their own rows through
+/// `indexed_read`, so a large repository stays searchable. What does reach it needs every row
+/// (embed, the map export, the freshness overlay, graph views, findings, document truth, the rules
+/// baseline); above the budget each answers a typed refusal instead of passing the resident memory
+/// ceiling (#635). A full build keeps its own, larger `FULL_GRAPH_BYTE_BUDGET`.
+const MAX_QUERY_LOAD_ROWS: u64 = crate::memory::MAX_WHOLE_GRAPH_READ_ROWS;
+
+/// The whole stored generation for findings and document truth, which read store rows directly. It
+/// takes the same refusal and the same one-over-budget-copy discipline as `load_current_shared`: a
+/// typed refusal above the row limit, one such load at a time, and none beside a held
+/// over-budget copy. The copy is reserved before the load and registered before the reservation
+/// ends, so a build or another over-budget load never sees a gap in which it could run beside it.
+fn load_stored_generation_bounded(
+    db_path: &Path,
+) -> Result<Arc<store::Generation>, BlueprintError> {
+    let connection = store::open_store_read_only(db_path).map_err(store_error)?;
+    let (stored_nodes, stored_edges) = store::stored_graph_rows(&connection).map_err(store_error)?;
+    refuse_oversized_query_load(stored_nodes.saturating_add(stored_edges))?;
+    crate::memory::load_held(
+        TRANSIENT_RELEASE_WAIT,
+        generation_busy_error,
+        || {
+            store::load_generation(&connection).map_err(store_error)
+        },
+    )?
+    .ok_or_else(|| {
+        BlueprintError::new(
+            "blueprint_store_missing",
+            "no persisted Blueprint generation exists",
+        )
+    })
+}
+
+fn generation_busy_error(held: usize) -> BlueprintError {
+    let mut error = BlueprintError::new(
+        "blueprint_generation_busy",
+        "another over-budget Blueprint generation is still in use; retry when it finishes",
+    );
+    error.details = Some(json!({"heldGenerations": held}));
+    error
+}
 
 fn refuse_oversized_query_load(rows: u64) -> Result<(), BlueprintError> {
     if rows <= MAX_QUERY_LOAD_ROWS {
@@ -4384,24 +4945,16 @@ fn refuse_oversized_query_load(rows: u64) -> Result<(), BlueprintError> {
     Err(error)
 }
 
-/// The whole stored generation, materialised. Only the read-only query cache and the
-/// full-build fallback reach it; a refresh reads through `refresh_view` instead (#635).
+/// The whole stored generation, materialised, for a reader that needs every row. `rows` is the
+/// stored row count the caller already read. A refresh reads through `refresh_view` instead and a
+/// routine query through `indexed_read` (#635).
 fn load_current_with_observation(
     path: &Path,
+    rows: u64,
 ) -> Result<(GraphGeneration, Option<Value>), BlueprintError> {
-    if !path.exists() {
-        return Err(BlueprintError::new(
-            "blueprint_store_missing",
-            "no persisted Blueprint generation exists",
-        ));
-    }
+    refuse_oversized_query_load(rows)?;
     let connection = store::open_store_read_only(path).map_err(store_error)?;
-    // A whole-generation load costs the same bytes per row as a full build; above the same budget
-    // it answers a typed refusal instead of passing the resident memory ceiling (#635).
-    let (stored_nodes, stored_edges) =
-        store::stored_graph_rows(&connection).map_err(store_error)?;
-    refuse_oversized_query_load(stored_nodes.saturating_add(stored_edges))?;
-    let generation = store::load_generation(&connection)
+    let generation = crate::memory::without_copy_wait(|| store::load_generation(&connection))
         .map_err(store_error)?
         .ok_or_else(|| {
             BlueprintError::new(
@@ -4422,13 +4975,62 @@ type CachedGeneration = (
     store::GenerationEnvelope,
     Arc<GraphGeneration>,
     Option<Value>,
+    Instant,
 );
-const GENERATION_CACHE_REPOSITORIES: usize = 4;
-/// Total graph rows (nodes + edges) the cache may hold across repositories (#635). A generation
-/// larger than this is answered from one transient load and never retained: the resident engine
-/// sat at 3.4 GB steady with a 1.5M-row rightkit generation eligible to live here. The small
-/// repositories that make up most queries stay cached.
-const GENERATION_CACHE_MAX_ROWS: usize = 300_000;
+const GENERATION_CACHE_SWEEP: Duration = Duration::from_secs(15);
+
+fn cached_bytes(entry: &(PathBuf, CachedGeneration)) -> u64 {
+    crate::memory::cache_slot_bytes(entry.1 .1.nodes.len() + entry.1 .1.edges.len())
+}
+
+/// Drops what the cache policy names (idle past `GENERATION_CACHE_IDLE`, then least recently used
+/// over `GENERATION_CACHE_BYTE_BUDGET`) and returns the freed pages to the OS. Returns whether
+/// anything was dropped.
+fn evict_cached_generations(cache: &mut Vec<(PathBuf, CachedGeneration)>) -> bool {
+    let now = Instant::now();
+    let slots: Vec<crate::memory::CacheSlot> = cache
+        .iter()
+        .map(|entry| crate::memory::CacheSlot {
+            bytes: cached_bytes(entry),
+            idle: now.saturating_duration_since(entry.1 .3),
+        })
+        .collect();
+    let evict = crate::memory::cache_evictions(
+        &slots,
+        crate::memory::GENERATION_CACHE_BYTE_BUDGET,
+        crate::memory::GENERATION_CACHE_IDLE,
+    );
+    if evict.is_empty() {
+        return false;
+    }
+    let mut index = 0;
+    cache.retain(|_| {
+        let keep = !evict.contains(&index);
+        index += 1;
+        keep
+    });
+    true
+}
+
+/// The resident process has no request to evict on once queries stop, so one sweeper thread
+/// (started with the first cached generation) applies the idle rule while it sleeps.
+fn start_generation_cache_sweeper() {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    STARTED.get_or_init(|| {
+        let _ = std::thread::Builder::new()
+            .name("blueprint-generation-cache-sweep".to_string())
+            .spawn(|| loop {
+                std::thread::sleep(GENERATION_CACHE_SWEEP);
+                let evicted = match generation_cache().lock() {
+                    Ok(mut cache) => evict_cached_generations(&mut cache),
+                    Err(_) => false,
+                };
+                if evicted {
+                    crate::memory::release_unused_memory();
+                }
+            });
+    });
+}
 
 /// Drops the cached generation of one store when a build or refresh exits, however it exits, and
 /// returns the freed pages to the OS.
@@ -4455,6 +5057,105 @@ fn generation_cache() -> &'static Mutex<Vec<(PathBuf, CachedGeneration)>> {
     CACHE.get_or_init(|| Mutex::new(Vec::new()))
 }
 
+type TransientGeneration = (
+    PathBuf,
+    store::GenerationEnvelope,
+    std::sync::Weak<GraphGeneration>,
+    Option<Value>,
+);
+
+fn transient_generations() -> &'static Mutex<Vec<TransientGeneration>> {
+    static TRANSIENT: OnceLock<Mutex<Vec<TransientGeneration>>> = OnceLock::new();
+    TRANSIENT.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Taken by a whole-graph read of a generation that fits the cache and missed it, so two
+/// concurrent readers never each materialise the same generation: the second waits, then reuses the
+/// first's copy. Always taken before `full_graph_guard`, never inside it.
+fn query_load_guard() -> std::sync::MutexGuard<'static, ()> {
+    static GATE: OnceLock<Mutex<()>> = OnceLock::new();
+    GATE.get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Taken instead of `query_load_guard` by a whole-graph read of a generation above the cache
+/// budget. It is a separate gate so the bounded wait for a held over-budget copy never stalls a
+/// reader of a small repository. Never taken while `query_load_guard` is held, nor the reverse.
+fn over_budget_load_guard() -> std::sync::MutexGuard<'static, ()> {
+    crate::memory::over_budget_load_guard()
+}
+
+/// A generation too large to retain is still shared while any caller holds it. The registry keeps
+/// only a weak handle, so it never extends the life of the copy.
+fn remember_transient_generation(
+    path: &Path,
+    envelope: &store::GenerationEnvelope,
+    generation: &Arc<GraphGeneration>,
+    observation: &Option<Value>,
+) {
+    if let Ok(mut transient) = transient_generations().lock() {
+        transient
+            .retain(|(cached_path, _, weak, _)| cached_path != path && weak.strong_count() > 0);
+        transient.push((
+            path.to_path_buf(),
+            envelope.clone(),
+            Arc::downgrade(generation),
+            observation.clone(),
+        ));
+    }
+}
+
+const TRANSIENT_RELEASE_WAIT: Duration = Duration::from_secs(20);
+
+/// An over-budget generation is held by its callers, not by the cache, so the load gate alone
+/// cannot stop a second one from being materialised beside it. Before loading another, wait
+/// (bounded) until no earlier one is still held; a held copy past the wait is a typed refusal
+/// rather than a second multi-GB copy.
+fn wait_for_idle_transient() -> Result<(), BlueprintError> {
+    let held = crate::memory::wait_over_budget_copies_released(TRANSIENT_RELEASE_WAIT);
+    if held == 0 {
+        return Ok(());
+    }
+    Err(generation_busy_error(held))
+}
+
+fn reuse_loaded_generation(
+    path: &Path,
+    envelope: &store::GenerationEnvelope,
+) -> Option<(Arc<GraphGeneration>, Option<Value>)> {
+    if let Ok(mut cache) = generation_cache().lock() {
+        let evicted = evict_cached_generations(&mut cache);
+        let hit = cache
+            .iter_mut()
+            .find(|(cached_path, _)| cached_path == path)
+            .and_then(|(_, entry)| {
+                if entry.0 == *envelope {
+                    entry.3 = Instant::now();
+                    Some((Arc::clone(&entry.1), entry.2.clone()))
+                } else {
+                    None
+                }
+            });
+        drop(cache);
+        if evicted {
+            crate::memory::release_unused_memory();
+        }
+        if hit.is_some() {
+            return hit;
+        }
+    }
+    let mut transient = transient_generations().lock().ok()?;
+    transient.retain(|(_, _, weak, _)| weak.strong_count() > 0);
+    transient
+        .iter()
+        .find(|(cached_path, held, _, _)| cached_path == path && held == envelope)
+        .and_then(|(_, _, weak, observation)| {
+            weak.upgrade()
+                .map(|generation| (generation, observation.clone()))
+        })
+}
+
 pub(crate) fn load_current_shared(
     path: &Path,
 ) -> Result<(Arc<GraphGeneration>, Option<Value>), BlueprintError> {
@@ -4474,40 +5175,70 @@ pub(crate) fn load_current_shared(
             )
         })?;
     drop(connection);
-    if let Ok(cache) = generation_cache().lock() {
-        if let Some((_, (cached, generation, observation))) =
-            cache.iter().find(|(cached_path, _)| cached_path == path)
-        {
-            if *cached == envelope {
-                return Ok((Arc::clone(generation), observation.clone()));
-            }
-        }
+    if let Some(hit) = reuse_loaded_generation(path, &envelope) {
+        return Ok(hit);
     }
-    let (generation, observation) = load_current_with_observation(path)?;
+    let rows = {
+        let connection = store::open_store_read_only(path).map_err(store_error)?;
+        let (stored_nodes, stored_edges) =
+            store::stored_graph_rows(&connection).map_err(store_error)?;
+        stored_nodes.saturating_add(stored_edges)
+    };
+    refuse_oversized_query_load(rows)?;
+    let over_budget = !crate::memory::cache_admits(
+        crate::memory::cache_slot_bytes(rows as usize),
+        crate::memory::GENERATION_CACHE_BYTE_BUDGET,
+    );
+    let _one_load = if over_budget {
+        None
+    } else {
+        Some(query_load_guard())
+    };
+    let _one_over_budget_load = if over_budget {
+        Some(over_budget_load_guard())
+    } else {
+        None
+    };
+    if let Some(hit) = reuse_loaded_generation(path, &envelope) {
+        return Ok(hit);
+    }
+    let reservation = if over_budget {
+        wait_for_idle_transient()?;
+        Some(crate::memory::reserve_over_budget_copy())
+    } else {
+        None
+    };
+    let (generation, observation) = load_current_with_observation(path, rows)?;
     let generation = Arc::new(generation);
-    if generation.nodes.len() + generation.edges.len() > GENERATION_CACHE_MAX_ROWS {
-        // Too large to retain: the caller's Arc is the only owner and frees it with the request.
+    let bytes = crate::memory::cache_slot_bytes(generation.nodes.len() + generation.edges.len());
+    if !crate::memory::cache_admits(bytes, crate::memory::GENERATION_CACHE_BYTE_BUDGET) {
         if let Ok(mut cache) = generation_cache().lock() {
             cache.retain(|(cached_path, _)| cached_path != path);
+        }
+        crate::memory::release_unused_memory();
+        remember_transient_generation(path, &envelope, &generation, &observation);
+        let held: Arc<dyn std::any::Any + Send + Sync> = generation.clone();
+        match reservation {
+            Some(reservation) => reservation.register(&held),
+            None => crate::memory::register_over_budget_copy(&held),
         }
         return Ok((generation, observation));
     }
     if let Ok(mut cache) = generation_cache().lock() {
         cache.retain(|(cached_path, _)| cached_path != path);
-        if cache.len() >= GENERATION_CACHE_REPOSITORIES {
-            cache.remove(0);
-        }
         cache.push((
             path.to_path_buf(),
-            (envelope, Arc::clone(&generation), observation.clone()),
+            (
+                envelope,
+                Arc::clone(&generation),
+                observation.clone(),
+                Instant::now(),
+            ),
         ));
-        let rows =
-            |entry: &(PathBuf, CachedGeneration)| entry.1 .1.nodes.len() + entry.1 .1.edges.len();
-        while cache.len() > 1 && cache.iter().map(rows).sum::<usize>() > GENERATION_CACHE_MAX_ROWS {
-            cache.remove(0);
-        }
+        evict_cached_generations(&mut cache);
         drop(cache);
         crate::memory::release_unused_memory();
+        start_generation_cache_sweeper();
     }
     Ok((generation, observation))
 }
@@ -4688,7 +5419,11 @@ fn refresh_document_projection(
     Ok(summary)
 }
 
-fn to_store_generation(graph: &GraphGeneration, source_observation: Value) -> Generation {
+fn to_store_generation(
+    graph: &GraphGeneration,
+    source_observation: Value,
+    source_aggregate: &crate::refresh_view::SourceAggregate,
+) -> Generation {
     Generation {
         schema_version: Some(graph.schema_version),
         provider: Some(json!({"id": graph.provider, "version": graph.provider_version})),
@@ -4717,7 +5452,10 @@ fn to_store_generation(graph: &GraphGeneration, source_observation: Value) -> Ge
         claims: None,
         claim_code_edges: None,
         document_supersession: None,
-        extra: Default::default(),
+        extra: std::collections::BTreeMap::from([(
+            crate::refresh_view::SOURCE_AGGREGATE_KEY.to_owned(),
+            source_aggregate.to_value(),
+        )]),
     }
 }
 
@@ -4845,11 +5583,16 @@ pub(crate) fn store_error(error: StoreError) -> BlueprintError {
         StoreError::GenerationNotFound | StoreError::GenerationMismatch { .. } => {
             "blueprint_store_missing"
         }
+        StoreError::GenerationTooLarge { .. } => "blueprint_generation_too_large",
         StoreError::Sqlite(_)
         | StoreError::Migration(_)
         | StoreError::Json(_)
         | StoreError::InvalidGeneration(_)
         | StoreError::Path(_) => "blueprint_store_corrupt",
     };
-    BlueprintError::new(code, error.to_string())
+    let mut failure = BlueprintError::new(code, error.to_string());
+    if let StoreError::GenerationTooLarge { rows, limit } = &error {
+        failure.details = Some(json!({"rows": rows, "limitRows": limit}));
+    }
+    failure
 }

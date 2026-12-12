@@ -24,7 +24,7 @@ const NODE_CAP: usize = 40_000;
 const EDGE_CAP: usize = 120_000;
 const PER_NODE_EDGE_CAP: i64 = 5_000;
 const TIER_MATCH_CAP: usize = 200;
-const SEARCH_AND_CAP: usize = 2_000;
+const SEARCH_AND_CAP: usize = NODE_CAP;
 const SEARCH_TERM_CAP: usize = 200;
 const OVERVIEW_FILE_CAP: usize = 5_000;
 const PATH_CACHE_CAP: usize = 512;
@@ -369,8 +369,16 @@ impl<'a> Slice<'a> {
         patterns: &[String],
         limit: usize,
     ) -> Result<Vec<(i64, String)>, BlueprintError> {
+        Ok(self.search_ids_bounded(patterns, limit)?.0)
+    }
+
+    fn search_ids_bounded(
+        &self,
+        patterns: &[String],
+        limit: usize,
+    ) -> Result<(Vec<(i64, String)>, bool), BlueprintError> {
         if patterns.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
         }
         let symbol_clause = (1..=patterns.len())
             .map(|index| {
@@ -385,6 +393,7 @@ impl<'a> Slice<'a> {
             .collect::<Vec<_>>()
             .join(" AND ");
         let mut out = Vec::new();
+        let mut hit_limit = false;
         for statement in [
             format!("SELECT id, COALESCE(node_ordinal, rowid) FROM symbols WHERE {symbol_clause} ORDER BY COALESCE(node_ordinal, rowid) LIMIT {limit}"),
             format!("SELECT COALESCE(node_id, 'file:' || path), COALESCE(node_ordinal, rowid) FROM files WHERE {file_clause} ORDER BY COALESCE(node_ordinal, rowid) LIMIT {limit}"),
@@ -393,25 +402,34 @@ impl<'a> Slice<'a> {
             let rows = sql(prepared.query_map(rusqlite::params_from_iter(patterns.iter()), |row| {
                 Ok((row.get::<_, i64>(1)?, row.get::<_, String>(0)?))
             }))?;
+            let before = out.len();
             for row in rows {
                 out.push(sql(row)?);
+            }
+            if out.len() - before >= limit {
+                hit_limit = true;
             }
         }
         out.sort();
         out.dedup();
-        Ok(out)
+        Ok((out, hit_limit))
     }
 
-    fn search_slice(&mut self, query: &str) -> Result<(), BlueprintError> {
+    fn search_slice(
+        &mut self,
+        query: &str,
+        context: &RequestContext,
+    ) -> Result<(), BlueprintError> {
         let patterns: Vec<String> = norm(query)
             .split_whitespace()
             .map(|term| format!("%{}%", escape_like(term)))
             .collect();
-        let mut ids: Vec<String> = self
-            .search_ids(&patterns, SEARCH_AND_CAP)?
-            .into_iter()
-            .map(|(_, id)| id)
-            .collect();
+        let (found, hit_limit) = self.search_ids_bounded(&patterns, SEARCH_AND_CAP)?;
+        let mut ids: Vec<String> = found.into_iter().map(|(_, id)| id).collect();
+        if hit_limit {
+            self.capped = true;
+        }
+        let matched = ids.clone();
         if patterns.len() > 1 {
             for pattern in &patterns {
                 let single = std::slice::from_ref(pattern);
@@ -422,10 +440,27 @@ impl<'a> Slice<'a> {
                 );
             }
         }
-        if ids.len() >= SEARCH_AND_CAP {
-            self.capped = true;
+        self.ensure_all(&ids)?;
+        let mut neighbours: Vec<String> = Vec::new();
+        for (index, id) in matched.iter().enumerate() {
+            if index % 256 == 0 {
+                if let Err(error) = context.check() {
+                    if error.code != BlueprintError::deadline().code {
+                        return Err(error);
+                    }
+                    self.capped = true;
+                    break;
+                }
+            }
+            if self.edges.len() >= EDGE_CAP {
+                self.capped = true;
+                break;
+            }
+            neighbours.extend(self.expand(id)?);
         }
-        self.ensure_all(&ids)
+        neighbours.sort();
+        neighbours.dedup();
+        self.ensure_all(&neighbours)
     }
 
     fn overview(&mut self) -> Result<(), BlueprintError> {
@@ -545,7 +580,7 @@ pub(crate) fn load(
             .or_else(|| request.input.get("task"))
             .and_then(Value::as_str)
             .unwrap_or("");
-        slice.search_slice(query)?;
+        slice.search_slice(query, context)?;
     } else {
         for term in &terms {
             context.check()?;
