@@ -208,11 +208,12 @@ pub(crate) use api_session_config::{
     normalize_thinking_budget, parse_workspace_trust_label, require_license_feature,
     resumed_permission_mode, run_dispatched_session_entry, session_row,
     session_runtime_options_from_config, session_title_prompt, should_auto_title_for_workspace,
-    spawn_auto_title_task, touch_session, validate_execution_backend,
-    web_search_config_from_config, workspace_trust_key, workspace_trust_label, AfterQuery,
-    AnswerQuestion, Attachment, AutoTitleSession, AwaySummaryQuery, BindSessionSpecRequest,
-    CreateSession, LlmDispatchClassifier, OrchestrateBody, PatchSession, PostMessage,
-    ResolveApproval, ResolvePlan, SessionQuery, SetGoal, WorkspaceQuery,
+    spawn_auto_title_task, stored_session_permission_mode, touch_session,
+    validate_execution_backend, web_search_config_from_config, workspace_trust_key,
+    workspace_trust_label, AfterQuery, AnswerQuestion, Attachment, AutoTitleSession,
+    AwaySummaryQuery, BindSessionSpecRequest, CreateSession, LlmDispatchClassifier,
+    OrchestrateBody, PatchSession, PostMessage, ResolveApproval, ResolvePlan, SessionQuery,
+    SetGoal, WorkspaceQuery,
 };
 #[cfg(feature = "benchmarks")]
 pub(crate) use api_session_context::shipping_prompt_digest;
