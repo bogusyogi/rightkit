@@ -8,7 +8,7 @@ Owners come from `packages/release/rightkit-ownership.json`, which the ownership
 - Detection: `fingerprinted` when the owner declares dependency or source fingerprints; `declaration-only` when it declares ownership without a precise fingerprint. A declared dependency alone does not prove integration.
 - Published availability: `published` means a registry version is recorded. `staged` means a version is prepared and unverified on the registry.
 
-Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 309 (58 with fingerprints, 251 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -158,6 +158,7 @@ Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners 
 | evidence-governance | `rightkit-evidence-governance` | none | declaration-only | 0 | rightkit-evidence-governance: published 0.1.1 (crates.io) |
 | evidence-report | `rightkit-evidence-report` | none | declaration-only | 0 | rightkit-evidence-report: published 0.1.1 (crates.io) |
 | feed-parse | `rightkit-feed` | none | declaration-only | 0 | rightkit-feed: published 0.1.0 (crates.io) |
+| feedback-transport | `rightkit-feedback` | none | declaration-only | 0 | rightkit-feedback: none recorded |
 | file-index | `rightkit-fsindex` | advise | fingerprinted | 4 (0 block, 4 advise) | rightkit-fsindex: published 0.6.5 (crates.io) |
 | file-watching | `rightkit-file-watch` | advise | fingerprinted | 3 (0 block, 3 advise) | rightkit-file-watch: published 0.4.4 (crates.io) |
 | finance-ledger | `rightkit-ledger` | none | declaration-only | 0 | rightkit-ledger: none recorded |
