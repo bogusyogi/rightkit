@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { applyRepoSync, COMPILER_WRAPPER_NAMES, normalizeCargoProfilesText, planRepoSync } from "./app-sync.mjs";
+import { applyRepoSync, COMPILER_WRAPPER_NAMES, normalizeCargoProfilesText, planRepoSync, SCAN_CHECK_IDS } from "./app-sync.mjs";
 import { runSyncCli } from "./app-sync-command.mjs";
 import { validateManifest } from "../ci/manifest.mjs";
 import { renderLanes } from "../ci/sync.mjs";
@@ -650,7 +650,8 @@ function appFromGate(gate) {
     files[at(crate, hasLib ? "src/lib.rs" : "src/main.rs")] = hasLib ? "pub fn f() {}\n" : "fn main() {}\n";
     if (tauri) {
       files[at(crate, "tauri.conf.json")] = JSON.stringify({ build: { frontendDist: "../dist" }, bundle: staged ? { externalBin: ["binaries/side"] } : {} });
-      files[at(front, "package.json")] = JSON.stringify({ name: "web", private: true, devDependencies: { vite: "8.0.0", ...(hasTs ? { typescript: "6.0.0" } : {}) } });
+      // The apps pin @rightkit/release in their frontend folder: the RightKit scan checks name its scanner there.
+      files[at(front, "package.json")] = JSON.stringify({ name: "web", private: true, devDependencies: { "@rightkit/release": "0.0.0", vite: "8.0.0", ...(hasTs ? { typescript: "6.0.0" } : {}) } });
       files[at(front, "pnpm-lock.yaml")] = "lockfileVersion: '9.0'\n";
       files[at(front, "index.html")] = "<!doctype html>\n";
       files[at(front, "src/main.ts")] = "export {};\n";
@@ -668,6 +669,8 @@ function appFromGate(gate) {
     };
   }
   files["right-release.standard.json"] = JSON.stringify({ ...(gate.env ? { env: gate.env } : {}), workspaces });
+  // A tracked lint configuration is what makes the planner write the rightkit-version-feed row.
+  files["rightkit-lint.json"] = "{}\n";
   return files;
 }
 // END appFromGate
@@ -686,7 +689,7 @@ for (const app of ["heardright", "pulse", "coderight"]) {
       assert.deepEqual(r.plan.blockers, [], `${app}: no blocker`);
       const gate = r.gate;
       // Checks: the app's own, as committed; fmt rows for the same workspaces; the lock rows, which checked nothing, gone.
-      const isOwn = (c) => !/^(?:fmt|lock)-/.test(c.id) && !c.standard;
+      const isOwn = (c) => !/^(?:fmt|lock)-/.test(c.id) && !c.standard && !SCAN_CHECK_IDS.includes(c.id);
       assert.deepEqual(gate.checks.filter(isOwn), old.checks.filter(isOwn), `${app}: app checks`);
       // RK-04: the committed copy predates the floor; the sync adds exactly the one marker RustRight reads, first.
       assert.equal(old.checks.some((c) => c.standard), false, `${app}: the fixture predates the marker`);
@@ -721,6 +724,73 @@ for (const app of ["heardright", "pulse", "coderight"]) {
     } finally { r.cleanup(); }
   });
 }
+
+// ---- The RightKit scan rules are written into every standardised app's gate.json (orthic#36) ----
+const SCAN_CMD = {
+  "version-already-sealed": "app-rules:version-already-sealed",
+  "rightkit-version-feed": "rightkit-version-feed",
+  "rightkit-lint-table": "app-rules:lint-table-not-adopted",
+  "qa-runner-version": "qa-runner-version",
+  "rightkit-registry-pins": "app-rules:rightkit-pin-behind-feed",
+};
+for (const app of ["heardright", "pulse", "coderight"]) {
+  test(`${app}: the five RightKit scan checks follow the standard marker; a missing, altered or stale one is drift sync restores`, () => {
+    const old = JSON.parse(fs.readFileSync(path.join(APP_GATES, `${app}.gate.json`), "utf8"));
+    const r = syncedRepo(appFromGate(old));
+    try {
+      assert.deepEqual(r.gate.checks.slice(1, 1 + SCAN_CHECK_IDS.length).map((c) => c.id), SCAN_CHECK_IDS, `${app}: right after the marker, in order`);
+      const tracked = new Set(git(r.repo, "ls-files").split("\n"));
+      for (const c of r.gate.checks.slice(1, 1 + SCAN_CHECK_IDS.length)) {
+        const m = /^node ((?:[^ ]+\/)?node_modules\/@rightkit\/release\/cli\/right-release\.mjs) scan (\S+)$/.exec(c.cmd);
+        assert.ok(m, `${c.id}: ${c.cmd}`);
+        assert.equal(m[2], SCAN_CMD[c.id], `${c.id}: the rule`);
+        assert.equal(c.dir, ".", `${c.id}: runs from the root, where scan takes the repository to be`);
+        assert.ok(c.reads.length > 0 && c.reads.every((f) => tracked.has(f)), `${c.id}: every read is a tracked file (${c.reads})`);
+        assert.deepEqual(c.reads, [...new Set(c.reads)].sort(), `${c.id}: reads sorted, no repeat`);
+        // The scanner is the one of the package.json that declares the pin.
+        const pkgDir = m[1].replace(/\/?node_modules\/.*$/, "") || ".";
+        assert.ok(JSON.parse(fs.readFileSync(path.join(r.repo, pkgDir, "package.json"), "utf8")).devDependencies["@rightkit/release"], `${c.id}: ${pkgDir}/package.json declares @rightkit/release`);
+      }
+      const by = Object.fromEntries(r.gate.checks.map((c) => [c.id, c]));
+      assert.ok(by["version-already-sealed"].reads.every((f) => /right-release\.config\.(?:mjs|json)$/.test(f)), "19 reads the release configs");
+      assert.deepEqual(by["rightkit-version-feed"].reads, ["rightkit-lint.json"], "23 reads the feed and lint files the commit has");
+      assert.ok(by["qa-runner-version"].reads.some((f) => /Cargo\.toml$/.test(f)) && by["qa-runner-version"].reads.some((f) => /right-release\.config/.test(f)), "39 reads the configs and the manifests");
+      assert.ok(by["rightkit-registry-pins"].reads.some((f) => /package\.json$/.test(f)) && by["rightkit-registry-pins"].reads.some((f) => /Cargo\.toml$/.test(f)), "40 reads package.json and Cargo.toml");
+      // Retired, not written: 21 (probe never wired, no platform field) and 22 (no snapshot lock, receipts retired).
+      assert.equal(r.gate.checks.some((c) => /signing-notary-readiness|signing-receipt-in-snapshot/.test(c.cmd ?? "")), false);
+      assert.deepEqual(planRepoSync(r.repo).actions, [], `${app}: a second sync writes nothing`);
+
+      const gatePath = path.join(r.repo, "gate.json");
+      const good = r.gate;
+      const tampered = {
+        "one missing": { ...good, checks: good.checks.filter((c) => c.id !== "qa-runner-version") },
+        "all missing": { ...good, checks: good.checks.filter((c) => !SCAN_CHECK_IDS.includes(c.id)) },
+        "command altered": { ...good, checks: good.checks.map((c) => (c.id === "rightkit-registry-pins" ? { ...c, cmd: "node -e 0" } : c)) },
+        "reads narrowed": { ...good, checks: good.checks.map((c) => (c.id === "version-already-sealed" ? { ...c, reads: [c.reads[0]] } : c)) },
+        "dir moved": { ...good, checks: good.checks.map((c) => (c.id === "rightkit-lint-table" ? { ...c, dir: "src" } : c)) },
+      };
+      for (const [what, gate] of Object.entries(tampered)) {
+        if (what === "reads narrowed" && by["version-already-sealed"].reads.length < 2) continue;
+        fs.writeFileSync(gatePath, `${JSON.stringify(gate, null, 2)}\n`);
+        const plan = planRepoSync(r.repo);
+        assert.equal(plan.clean, false, `${app} ${what}: a check run refuses`);
+        assert.deepEqual(JSON.parse(plan.actions.find((a) => a.file === "gate.json").content), good, `${app} ${what}: sync writes the generated gate.json back`);
+      }
+      // Put back as generated, the file is clean again.
+      fs.writeFileSync(gatePath, `${JSON.stringify(good, null, 2)}\n`);
+      assert.equal(planRepoSync(r.repo).clean, true, `${app}: the generated gate.json is clean`);
+    } finally { r.cleanup(); }
+  });
+}
+
+test("an app that does not pin @rightkit/release gets no scan check, says so, and an old scan check is not kept", () => {
+  const stale = { id: "qa-runner-version", cmd: "node x scan qa-runner-version", dir: ".", reads: ["Cargo.toml"] };
+  const r = syncedRepo(onePassFiles({ "gate.json": JSON.stringify({ checks: [stale] }) }));
+  try {
+    assert.equal(r.gate.checks.some((c) => SCAN_CHECK_IDS.includes(c.id)), false, "nothing written, nothing kept");
+    assert.ok(r.plan.notes.some((n) => /@rightkit\/release/.test(n)), "the plan says no scan check was written and why");
+  } finally { r.cleanup(); }
+});
 
 // ---- The standard marker is mandatory (RK-04) ----
 test("every sync writes the standard check first; a missing, altered or duplicated marker is drift, never kept; --include-standard-floor changes nothing", () => {

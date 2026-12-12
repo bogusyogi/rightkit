@@ -636,6 +636,54 @@ function dependsOnTauri(info, closure) {
 // command and the SHA-256 pins of the standard program from the machine's floor.json (config.go:782-824), never from this file.
 export const STANDARD_CHECK = Object.freeze({ id: "standard", standard: true });
 
+// The RightKit scan rules every standardised app runs as Class A checks (orthic#36, SSOT sweep items 19, 23, 24, 39, 40).
+// Each is one existing scanner of the app's own pinned @rightkit/release (`right-release scan`, gate/scan-steps.mjs), nothing
+// re-implemented here. NOT written: signing-notary-readiness (21: the scan's signing-agent probe is never wired, so on a Mac
+// with a mac target it always fails MAC_SIGNING_AGENT_UNCONFIGURED, and the check schema has no platform filter) and
+// signing-receipt-in-snapshot (22: the rebuilt gate has no snapshot lock and signed receipts are retired).
+export const SCAN_CHECK_IDS = Object.freeze(["version-already-sealed", "rightkit-version-feed", "rightkit-lint-table", "qa-runner-version", "rightkit-registry-pins"]);
+// The same trees the rules themselves skip (f7-class-a-checks.mjs, early-checks.mjs).
+const SCAN_SKIPPED_TREE = /(^|\/)(node_modules|vendor|target)\//;
+const SCAN_FIXTURE_TREE = /(^|\/)(?:fixtures?|ci\/consumers|__fixtures__|test-fixtures)\//;
+const RELEASE_DEP_KEYS = ["dependencies", "devDependencies", "optionalDependencies"];
+
+// `right-release scan` takes the folder it is started in as the repository, so a check runs from the root and names the
+// scanner of the package.json that declares @rightkit/release (the shallowest one: a Tauri app's frontend folder).
+export function scanChecksFor(info) {
+  const notes = [];
+  const declarers = info.files
+    .filter((f) => path.posix.basename(f) === "package.json" && !SCAN_SKIPPED_TREE.test(f) && !SCAN_FIXTURE_TREE.test(f) && f.split("/").length <= 4)
+    .filter((f) => { const pkg = readJson(path.join(info.repo, f)); return RELEASE_DEP_KEYS.some((k) => isTable(pkg?.[k]) && "@rightkit/release" in pkg[k]); })
+    .sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b));
+  if (declarers.length === 0) {
+    notes.push("no package.json declares @rightkit/release, so no RightKit scan check is written (add the pin, then sync again)");
+    return { checks: [], notes };
+  }
+  const pkgDir = path.posix.dirname(declarers[0]);
+  const runner = `node ${pkgDir === "." ? "" : `${pkgDir}/`}node_modules/@rightkit/release/cli/right-release.mjs scan`;
+  const tracked = info.files.filter((f) => !SCAN_SKIPPED_TREE.test(f));
+  const sources = tracked.filter((f) => !SCAN_FIXTURE_TREE.test(f));
+  const configs = sources.filter((f) => /(^|\/)right-release\.config\.(?:json|mjs)$/.test(f));
+  const cargo = sources.filter((f) => /(^|\/)Cargo\.toml$/.test(f));
+  const manifests = sources.filter((f) => path.posix.basename(f) === "package.json");
+  const sorted = (list) => [...new Set(list)].sort();
+  const checks = [];
+  const add = (id, rule, reads) => { if (reads.length) checks.push({ id, cmd: `${runner} ${rule}`, dir: ".", reads: sorted(reads) }); };
+  // 19: the rule reads each release config's app and version, and the sealed store of the checkout it runs in.
+  add("version-already-sealed", "app-rules:version-already-sealed", configs);
+  // 23: the planner writes this row only where a feed file or a `[workspace.lints]` manifest is tracked (deterministic-scans.mjs).
+  const feedFiles = ["packages/release/rightkit-versions.json", "packages/build-control-policy/src/ownership-session-versions.json", "packages/lint/package.json", "packages/lint/rules/rust.toml", "rightkit-lint.json"].filter((f) => info.fileSet.has(f));
+  const wsLints = info.files.filter((f) => /(^|\/)Cargo\.toml$/.test(f) && /^\s*\[workspace\.lints\b/m.test(info.readRepo(f) ?? ""));
+  if (feedFiles.length || wsLints.length) add("rightkit-version-feed", "rightkit-version-feed", [...feedFiles, ...wsLints, ...(info.fileSet.has("package.json") ? ["package.json"] : [])]);
+  // 24: an app with Rust adopts the @rightkit/lint table (needs the lint package installed where Class A runs; its table is not a committed file).
+  if (configs.length && cargo.length) add("rightkit-lint-table", "app-rules:lint-table-not-adopted", [...configs, ...cargo, ...manifests, ...sources.filter((f) => /(^|\/)(?:\.?clippy\.toml|rightkit-lint\.json|pnpm-lock\.yaml)$/.test(f))]);
+  // 39: the QA runner version in each release config against the rightkit-qa pin of the crates under it.
+  if (configs.length && cargo.length) add("qa-runner-version", "qa-runner-version", [...configs, ...cargo]);
+  // 40: `@rightkit/*` and `rightkit-*` pins against the feed bundled with the pinned @rightkit/release.
+  add("rightkit-registry-pins", "app-rules:rightkit-pin-behind-feed", [...manifests, ...cargo]);
+  return { checks, notes };
+}
+
 export function renderGateJson(info, { includeStandardFloor: _legacyFlag = false } = {}) {
   const existing = readJson(path.join(info.repo, "gate.json"));
   const excludeSet = new Set(info.manifestFacts.excludeWorkspaces);
@@ -645,6 +693,9 @@ export function renderGateJson(info, { includeStandardFloor: _legacyFlag = false
   // The standard check is the app's floor and always the first check. Whatever an existing gate.json held under `standard`
   // (missing, altered, a second copy, extra keys) is replaced by the canonical marker, so a check run shows it as drift.
   checks.push({ ...STANDARD_CHECK });
+  // Then the RightKit scans: generated, so one missing or altered in gate.json is drift and sync writes it back.
+  const scan = scanChecksFor(info);
+  checks.push(...scan.checks);
   const onePassCandidates = [];
 
   const workspaces = [];
@@ -854,6 +905,8 @@ export function renderGateJson(info, { includeStandardFloor: _legacyFlag = false
       if (!c || c.standard || generatedIds.has(c.id)) continue;
       const id = String(c.id ?? "");
       // `fmt-` and `lock-` are sync's own ids; a `<name>-format` is an older sync's fmt row, told by its command (an app's prettier check keeps).
+      // A scan id that is not generated now (the pin or the rule's files are gone) is stale, not an app check.
+      if (SCAN_CHECK_IDS.includes(id)) continue;
       if (/^fmt-|^lock-/.test(id) || (/-format$/.test(id) && /\bcargo\s+fmt\b/.test(String(c.cmd ?? "")))) continue;
       checks.push(c);
     }
@@ -880,7 +933,7 @@ export function renderGateJson(info, { includeStandardFloor: _legacyFlag = false
     if (!known.has(id)) problems.push({ rule: "standard-overrides", file: info.manifestFacts.sidecar ?? info.manifestFacts.configFile, message: `workspaces.${id} names no workspace of this repository (it has ${[...known].sort().join(", ") || "none"})` });
   }
   onePassCandidates.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return { gateJson: out, text: `${JSON.stringify(out, null, 2)}\n`, closureWarnings, problems, onePassCandidates };
+  return { gateJson: out, text: `${JSON.stringify(out, null, 2)}\n`, closureWarnings, problems, onePassCandidates, scanNotes: scan.notes };
 }
 
 // Compute full sync plan without touching disk.
@@ -889,6 +942,7 @@ export function planRepoSync(repo, { includeStandardFloor = false, syncGate = tr
   const actions = [];
   const blockers = [...info.manifestFacts.standardProblems];
   let onePassCandidates = [];
+  const notes = [];
 
   // 1. rust-toolchain.toml
   if (info.workspaceRoots.length > 0) {
@@ -915,8 +969,9 @@ export function planRepoSync(repo, { includeStandardFloor = false, syncGate = tr
 
   // 3. gate.json
   if (syncGate && info.workspaceRoots.length > 0) {
-    const { text, closureWarnings, problems, onePassCandidates: candidates } = renderGateJson(info, { includeStandardFloor });
+    const { text, closureWarnings, problems, onePassCandidates: candidates, scanNotes } = renderGateJson(info, { includeStandardFloor });
     onePassCandidates = candidates;
+    notes.push(...scanNotes);
     for (const w of closureWarnings) blockers.push({ rule: "G1-closure", message: w });
     blockers.push(...problems);
     const current = readText(path.join(info.repo, "gate.json"));
@@ -978,7 +1033,7 @@ export function planRepoSync(repo, { includeStandardFloor = false, syncGate = tr
     }
   }
 
-  return { info, actions, blockers, onePassCandidates, clean: actions.length === 0 && blockers.length === 0 };
+  return { info, actions, blockers, notes, onePassCandidates, clean: actions.length === 0 && blockers.length === 0 };
 }
 
 export function applyRepoSync(plan) {

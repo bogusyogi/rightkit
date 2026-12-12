@@ -212,7 +212,14 @@ export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => cons
   const [id, ...files] = rest;
   if (!id || id.startsWith("-")) { err(usage); return 2; }
   if (!CLASS_A_RULES.includes(ruleOf(id))) { err(`right-release scan: ${id} is not a Class A rule (right-release scan --list)`); return 2; }
-  if (id === "app-rules") {
+  // `app-rules:<rule>[,<rule>...]` runs only those app rules (app-check.mjs RULES). A name that is not a rule, or a list that
+  // is empty, is refused (2): it must never fall through to the planner, which finds no row and would pass "nothing to check".
+  const only = id.startsWith("app-rules:") ? id.slice("app-rules:".length).split(",") : null;
+  if (only && only.some((name) => !/^[a-z0-9][a-z0-9-]*$/.test(name) || !appCheck.RULES.some((rule) => rule.id === name))) {
+    err(`right-release scan: ${id}: every name after app-rules: must be an app rule id (right-release check --list)`);
+    return 2;
+  }
+  if (id === "app-rules" || only) {
     const tier = process.env.RK_RULE_TIER ?? "release";
     const repo = path.resolve(cwd);
     // The gate's copy of the commit has no history. The rules that compare with the trunk (which commits are new,
@@ -227,7 +234,7 @@ export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => cons
     const named = process.env.RK_REPOSITORY_NAME;
     if (options.repository !== undefined) process.env.RK_REPOSITORY_NAME = options.repository;
     let r;
-    try { r = runAppCheck({ repo, mode: "commit", commit: "HEAD", tier, rules }); }
+    try { r = runAppCheck({ repo, mode: "commit", commit: "HEAD", tier, rules, ...(only ? { only } : {}) }); }
     finally { if (named === undefined) delete process.env.RK_REPOSITORY_NAME; else process.env.RK_REPOSITORY_NAME = named; }
     for (const l of r.lines ?? []) out(l);
     for (const l of r.errLines ?? []) err(l);

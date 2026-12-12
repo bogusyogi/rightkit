@@ -56,6 +56,8 @@ test("a Rust test is built in b with --no-run and run in tests with the same wor
 
 test("scan: an unknown rule cannot run (2), a broken file is a finding (1), a good one passes (0)", async () => {
   assert.equal(await scanCommand(["no-such-rule"], quiet), 2);
+  // app-rules:<rule>: an empty list, a name that is not an app rule, or a malformed name cannot run; none falls through to a pass.
+  for (const id of ["app-rules:", "app-rules:no-such-app-rule", "app-rules:version-already-sealed,", "app-rules:../x"]) assert.equal(await scanCommand([id], quiet), 2, id);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-scan-"));
   try {
     fs.writeFileSync(path.join(dir, "good.json"), "{\"a\": 1}\n");
