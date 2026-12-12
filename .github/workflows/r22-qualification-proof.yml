@@ -204,7 +204,7 @@ jobs:
   # cold on a hosted runner, then the same request again must compile nothing.
   rightkit-build-through-gate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 350
+    timeout-minutes: 60
     env:
       NODE_VERSION: '26.15.0'
     steps:
