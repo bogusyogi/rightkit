@@ -194,6 +194,9 @@ dispatch with `expected_tree` and none of `units`, `units_file`, `all_units_exce
   is refused, not run in waves of 20; `ci/shards.json` still allows up to 4). Each matrix is held to its own
   `max-parallel` only. A gate start's plan prints one line that restates the limits (`G16 estimate (job limits; queue
   time not counted)`); it adds up job limits and is no measure of the whole run.
+- Across every workflow, `scripts/ci/workflow-job-limits.test.mjs` holds that each job has a `timeout-minutes` and that no
+  arm is above 60, except a named list of publication jobs that may only shrink (its rows are lowered once their runs are
+  measured; `publish-relay` waits for crates.io and compiles nothing).
 
 With one of the three selectors a dispatch is the older fixture admission, unchanged. With neither a selector nor a tree
 it is refused. The workflow cannot tell a gate start from a hand-run `gh workflow run` with the same three inputs: they
