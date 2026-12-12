@@ -43,7 +43,7 @@ on:
         type: string
         required: false
         default: ""
-  pull_request:
+  # G17: a pull request never starts CI; only the gate's dispatch does. A push to main runs the cheap rows that mark main green and no compile leg.
   push:
     branches: [main]
 permissions:
@@ -51,8 +51,8 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   # Let main establish a green baseline; default single pending slot coalesces newer pushes.
-  # Superseded PR runs may cancel. Immutable qualification uses separate per-run groups.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Immutable qualification uses separate per-run groups.
+  cancel-in-progress: false
 env:
   NODE_VERSION: "26.15.0"
 jobs:

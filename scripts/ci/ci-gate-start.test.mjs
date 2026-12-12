@@ -196,3 +196,11 @@ test("the summary job checks out every file its verdict imports (run 48827660232
   assert.deepEqual(outside, []);
   assert.ok(seen.size > 3, "the walk followed shards.mjs into packages/release");
 });
+
+test("G17: a pull request never starts ci.yml; only the gate's dispatch and a push to main do", () => {
+  const text = fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci.yml"), "utf8");
+  const on = parseYaml(text).on;
+  assert.deepEqual(Object.keys(on).sort(), ["push", "workflow_dispatch"]);
+  assert.deepEqual(on.push, { branches: ["main"] });
+  assert.ok(!/^\s{2}pull_request(_target)?:/m.test(text), "no pull_request trigger key");
+});
