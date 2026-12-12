@@ -13,9 +13,14 @@
 //       fail, each with its environment reason in its own log; any other failure, or one of the five failing on a
 //       finding, refuses. An environment failure is never counted as a pass: (d) must show those scans passing.
 //   (c) main's latest `ci` push run is completed and green, and no `ci` run is in progress on main.
-//   (d) the head's pull-request run is green, was made with the head on main's present tip, compiled nothing (every
-//       shard, closure and mark-green job skipped), and its hygiene log shows the gate's Class A passing over the
-//       whole step list (so the scans the container cannot run ran there and passed on that tree).
+//   (d) the head's gate-dispatched ci run is green and its hygiene log shows the gate's Class A passing over the whole
+//       step list (so the scans the container cannot run ran there and passed on that tree). A pull request starts no
+//       CI (G17, GC-T25), so the qualifying run is the `workflow_dispatch` run of ci.yml whose head_sha is the head
+//       (ci.yml refuses a dispatch whose expected_sha is not the commit it runs on, and a gate start refuses one whose
+//       checkout tree is not expected_tree, so a green run on the head is a run on the head's own tree). A
+//       pull_request-event run is never accepted. The dispatch records no base, so freshness is read from git: the head
+//       must contain main's present tip (git merge-base --is-ancestor), which makes the tested tree main's tip plus the
+//       change. No job of the run may have failed; a compiling job that ran is shown by the run's own conclusion.
 //   (e) no qualifying or publishing run is in progress on main (a merge must not move main under a publish), and no
 //       lane holds main: B07 part 3, case 1 (orthic#36 7589819526). A lane posts a line "Hold: start rightkit <why>"
 //       before it dispatches and "Hold: end rightkit" when its chain is done. The latest start without a later end
@@ -37,7 +42,6 @@ export const ENV_EXEMPT = Object.freeze({
   "cargo-deny": /cargo needs cargo-deny .*cannot be resolved \(ENOENT\)/,
   "ghsa-audit": /advisory database \(OSV\) could not be asked: fetch failed/,
 });
-const COMPILING_JOB = /^(windows|macos) |^mark-green-|shards|closure/;
 const PUBLISH_WORKFLOWS = /^(qualify-direct|publish|publish-direct|publish-relay|publish-owner|publish-npm-owner|publish-reviewed|publish-swift|publish-app|registry-admin)$/;
 const GATE_PASS = /rightkit-gate: --to check: pass \(RustRight gate, check\)/;
 // 45(a) condition 5 as read at 19:40 IST: the gate's single pass line stands for the five scans only when the same job
@@ -139,14 +143,16 @@ export function checkMain(runs, mainSha) {
   return latest;
 }
 
-// (d) The pull-request run on the head.
-export function checkPullRun({ run, jobs, hygieneLog }, { head, mainSha }) {
-  if (!run) refuse("d", `no pull-request run on head ${short(head)}`);
-  if (run.status !== "completed" || run.conclusion !== "success") refuse("d", `the pull-request run ${run.id} is ${run.status} ${run.conclusion ?? ""}`.trim());
-  const base = (run.pull_requests ?? [])[0]?.base?.sha;
-  if (base !== mainSha) refuse("d", `the pull-request run ${run.id} was made on base ${short(base ?? "unknown")}, not main's tip ${short(mainSha)}: rebase and run again`);
-  const ran = jobs.filter((j) => COMPILING_JOB.test(j.name) && j.conclusion !== "skipped");
-  if (ran.length) refuse("d", `the pull-request run selected a compiling job (${ran.map((j) => j.name).join(", ")}); stop and post it (28, condition 1)`);
+// (d) The gate-dispatched ci run on the head. `containsMain` is git's answer that main's tip is an ancestor of the head
+// (the dispatch records no base, so this is the freshness check).
+export function checkGateRun({ run, jobs, hygieneLog, containsMain }, { head, mainSha }) {
+  if (!run) refuse("d", `no gate-dispatched ci run on head ${short(head)}`);
+  if (run.event !== "workflow_dispatch") refuse("d", `ci run ${run.id} is a ${run.event} run, not the gate's dispatch (a pull request starts no CI, G17)`);
+  if (run.head_sha !== head) refuse("d", `ci run ${run.id} is on ${short(run.head_sha ?? "unknown")}, not the head ${short(head)}`);
+  if (run.status !== "completed" || run.conclusion !== "success") refuse("d", `the gate-dispatched ci run ${run.id} is ${run.status} ${run.conclusion ?? ""}`.trim());
+  if (containsMain !== true) refuse("d", `head ${short(head)} does not contain main's tip ${short(mainSha)}, so run ${run.id} did not test the change on it: rebase and dispatch again`);
+  const bad = jobs.filter((j) => j.conclusion !== "success" && j.conclusion !== "skipped");
+  if (bad.length) refuse("d", `ci run ${run.id} has jobs that did not succeed (${bad.map((j) => `${j.name}: ${j.conclusion}`).join(", ")})`);
   const text = String(hygieneLog);
   const pass = text.split("\n").find((l) => GATE_PASS.test(l));
   if (!pass) refuse("d", "the hygiene log does not show the gate's Class A passing, so the exempt scans are not shown passing on this tree");
@@ -197,7 +203,8 @@ export async function mergeBatch({ pr, method = "merge", apply = false, waitMain
   if (git("rev-parse", "FETCH_HEAD") !== head) refuse("d", "the fetched head is not the pull request's head");
   git("fetch", "-q", "origin", "main");
   const mainSha = git("rev-parse", "origin/main");
-  if (sh("git", ["merge-base", "--is-ancestor", mainSha, head]).status !== 0) refuse("d", `head ${short(head)} does not contain main's tip ${short(mainSha)}: rebase first`);
+  const containsMain = sh("git", ["merge-base", "--is-ancestor", mainSha, head]).status === 0;
+  if (!containsMain) refuse("d", `head ${short(head)} does not contain main's tip ${short(mainSha)}: rebase first`);
   const board = boardComments();
   const verdict = checkApproval(board, head, pr);
   log(`(a) approved in comment ${verdict.id}; limit: one GitHub account posts for every lane, so the author is not proven`);
@@ -211,20 +218,21 @@ export async function mergeBatch({ pr, method = "merge", apply = false, waitMain
   const mainRun = checkMain([...runs, ...active.filter((r) => !runs.some((x) => x.id === r.id))], mainSha);
   const hold = checkHold(board, Date.now());
   log(`(c) main ${short(mainSha)} green in ci run ${mainRun.id}; (e) no qualifying or publishing run in progress, no open hold${hold ? ` (the hold in ${hold.expired} expired after ${HOLD_MINUTES} minutes with no end)` : ""}`);
-  const prRun = api(`repos/${REPO}/actions/runs?head_sha=${head}&event=pull_request&per_page=5`).workflow_runs
+  // The newest ci.yml dispatch run on the head decides; a pull_request-event run is never asked for.
+  const gateRun = api(`repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${head}&event=workflow_dispatch&per_page=20`).workflow_runs
     .filter(isCi).sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))[0];
-  const jobs = prRun ? api(`repos/${REPO}/actions/runs/${prRun.id}/jobs?per_page=100`).jobs : [];
+  const jobs = gateRun ? api(`repos/${REPO}/actions/runs/${gateRun.id}/jobs?per_page=100`).jobs : [];
   const hygiene = jobs.find((j) => j.name === "hygiene");
   const hygieneLog = hygiene ? sh("gh", ["api", `repos/${REPO}/actions/jobs/${hygiene.id}/logs`]).stdout : "";
-  const { quotes } = checkPullRun({ run: prRun, jobs, hygieneLog }, { head, mainSha });
-  log(`(d) pull-request run ${prRun.id} green on main's tip, nothing compiled; hygiene log:\n    ${quotes.join("\n    ")}`);
+  const { quotes } = checkGateRun({ run: gateRun, jobs, hygieneLog, containsMain }, { head, mainSha });
+  log(`(d) gate-dispatched ci run ${gateRun.id} green on head ${short(head)}, which contains main's tip; hygiene log:\n    ${quotes.join("\n    ")}`);
   if (!apply) { log(`dry run: every check holds; --apply merges #${pr} at ${short(head)}`); return { head, mainSha }; }
   api(`repos/${REPO}/pulls/${pr}/merge`, { method: "PUT", fields: [["merge_method", method], ["sha", head]] });
   git("fetch", "-q", "origin", "main");
   const newMain = git("rev-parse", "origin/main");
   const [mainTree, headTree] = [git("rev-parse", `${newMain}^{tree}`), git("rev-parse", `${head}^{tree}`)];
   if (mainTree !== headTree) refuse("after", `main ${short(newMain)} tree ${mainTree} differs from the tested tree ${headTree}: merge nothing more and post it`);
-  log(`merged: main ${short(newMain)} tree ${mainTree} equals the tree run ${prRun.id} checked (head ${short(head)}, tree ${headTree})`);
+  log(`merged: main ${short(newMain)} tree ${mainTree} equals the tree run ${gateRun.id} checked (head ${short(head)}, tree ${headTree})`);
   const after = checkLocalClassA(localClassA(newMain), (p) => fs.readFileSync(p, "utf8"));
   log(`after: local Class A on main ${short(newMain)}: pass${after.failed.length ? ` except the environment checks ${after.failed.join(", ")}` : ""}; read main's ci run before anything else merges`);
   if (!waitMain) return { head, mainSha, newMain, mainTree };
