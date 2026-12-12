@@ -137,6 +137,22 @@ fn permission_mode_label(mode: rightkit_agent_policy::PermissionMode) -> &'stati
     }
 }
 
+pub(crate) fn permission_mode_wire(mode: rightkit_agent_policy::PermissionMode) -> &'static str {
+    match mode {
+        rightkit_agent_policy::PermissionMode::Plan => "plan",
+        rightkit_agent_policy::PermissionMode::Ask => "ask",
+        rightkit_agent_policy::PermissionMode::AcceptEdits => "accept-edits",
+        rightkit_agent_policy::PermissionMode::AutoSafe => "auto-safe",
+        rightkit_agent_policy::PermissionMode::Bypass => "bypass",
+    }
+}
+
+pub(crate) fn live_session_permission_mode_wire(live: &LiveSession) -> Option<&'static str> {
+    live.permission_mode_tx
+        .as_ref()
+        .map(|tx| permission_mode_wire(*tx.borrow()))
+}
+
 pub(crate) fn live_session_permission_mode(live: &LiveSession) -> String {
     live.permission_mode_tx
         .as_ref()

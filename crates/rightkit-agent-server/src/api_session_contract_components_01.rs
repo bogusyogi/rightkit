@@ -53,7 +53,8 @@ pub(crate) fn insert_session_components_01(schemas: &mut Map<String, Value>) {
                 "effort": {"type": ["string", "null"]},
                 "thinkingBudgetTokens": {"type": ["integer", "null"]},
                 "disableThinking": {"type": "boolean"},
-                "safeMode": {"type": "boolean"}
+                "safeMode": {"type": "boolean"},
+                "permissionMode": {"type": ["string", "null"], "enum": ["plan", "ask", "accept-edits", "auto-safe", "bypass", null]}
             },
             "additionalProperties": true
         }),

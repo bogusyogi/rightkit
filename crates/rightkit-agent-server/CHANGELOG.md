@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `SessionRow` carries `permissionMode`: the live session's mode in the spelling `POST /sessions/{id}/permission-mode` accepts (`plan`, `ask`, `accept-edits`, `auto-safe`, `bypass`), or null when the session has no live mode channel. A client reads the mode from the row instead of remembering the last value it set (coderight#708).
+
 ## 0.3.5
 
 Harness calibration, first part (bogusyogi/orthic#42 HRN-5). Additive; with the new options off the prompts are byte for byte those of 0.3.4. Requires `rightkit-agent-engine-core` 0.2.3 and `rightkit-agent-coding-tools` 0.2.3.
