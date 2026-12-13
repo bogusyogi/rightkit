@@ -794,6 +794,17 @@ export function publishRouteContract({ root, repo = REPO, commit = "HEAD", range
   // The contract scripts are RightKit's own; an app repository's workflow change has no publish route here (legion's GC-T26 bump, #2239).
   if (!fs.existsSync(path.join(root, RIGHTKIT_TREE))) return [];
   const out = [];
+  // Mirror the C1 digest in RustRight's standard/rightkit.go before a push can
+  // invalidate GC-T25 and strand main at the plan step (RightKit #2340).
+  const workflow = ".github/workflows/ci.yml";
+  if (changed.includes(workflow)) {
+    const file = path.join(root, workflow);
+    const digest = fs.existsSync(file) && crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+    if (digest !== "c87db4bfe7ecc2d78ab375b433cc3ffdf69325b8eb0127066a2d3a5d6f6d7dd6") {
+      out.push({ problem: workflow + " differs from RustRight's reviewed GC-T25 workflow (C1)",
+        fix: "restore the reviewed file or qualify its replacement with RustRight and update CI plan coverage together" });
+    }
+  }
   const selected = validateRoute ? [...checks] : [];
   // Reuse the release suite's own requirement-index and contract digest assertions before dispatch.
   if (validateContract) selected.push(["node", ["--test", "packages/release/gate-contract-links.test.mjs", "packages/release/app-acceptance-admission.test.mjs"]]);

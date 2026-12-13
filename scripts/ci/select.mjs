@@ -18,6 +18,14 @@ const SCAN_UPGRADE = new Map([
   ["scripts/ci/gate.mjs", ["87529667a21d986af774f56e17d32e477362380a", "891e489583141ac92ca84fa9ae1b746d2466f086"]],
 ]);
 export function reviewedScanUpgrade(paths, blobs) {
+  // #2340 added a second install and an unzip shim after #2336 had fixed both.
+  // Restore exactly the workflow already qualified with this planner. A changed
+  // gate.mjs must still go through the paired review below.
+  const workflow = ".github/workflows/ci.yml";
+  if (paths.includes(workflow) && !paths.includes("scripts/ci/gate.mjs")) {
+    const [before, after] = blobs(workflow);
+    return before === "59e0a5de4b05937b96d9903db30d2aafdd5cbc97" && after === SCAN_UPGRADE.get(workflow)[1];
+  }
   for (const [file, [before, after]] of SCAN_UPGRADE) {
     if (!paths.includes(file)) return false;
     const [base, head] = blobs(file);

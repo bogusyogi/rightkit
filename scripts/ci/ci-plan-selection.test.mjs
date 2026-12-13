@@ -45,6 +45,23 @@ test("a push without a baseline and gate dispatch both select the parent diff", 
   assert.deepEqual(selectionArgs({ event: "workflow_dispatch", request: { kind: "gate" }, parent }).args, ["--base", parent]);
 });
 
+test("only the exact #2340 rollback can restore the reviewed scanner without changing gate.mjs", () => {
+  const file = ".github/workflows/ci.yml";
+  const pair = ["59e0a5de4b05937b96d9903db30d2aafdd5cbc97", "fda8520c8664de055902c095b85478be7758ba23"];
+  const changedPaths = [file, "scripts/ci/select.mjs"];
+  const scanUpgrade = reviewedScanUpgrade(changedPaths, () => pair);
+  assert.equal(scanUpgrade, true);
+  assert.deepEqual(selectRust({ changedPaths, members, dependents, scanUpgrade }).test, [bridge]);
+  const release = { name: "@rightkit/release", dir: "packages/release", deps: [] };
+  assert.deepEqual(selectNpm({ changedPaths, packages: [...packages, release], scanUpgrade }).test,
+    ["packages/ci", "packages/consumer", "packages/release"]);
+  for (const ids of [[pair[1], pair[0]], [null, pair[1]], [pair[0], null]]) {
+    assert.equal(reviewedScanUpgrade(changedPaths, () => ids), false);
+  }
+  assert.equal(reviewedScanUpgrade([...changedPaths, "scripts/ci/gate.mjs"], () => pair), false);
+  assert.throws(() => selectRust({ changedPaths: [...changedPaths, "scripts/ci/shards.mjs"], members, scanUpgrade }), /global input/);
+});
+
 test("only the reviewed Windows scanner upgrade selects release and preserves other coverage", () => {
   const beforeAfter = {
     ".github/workflows/ci.yml": ["fef06e48bf7f89ab9e2a8bb339706718db307bf6", "fda8520c8664de055902c095b85478be7758ba23"],

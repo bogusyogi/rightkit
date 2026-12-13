@@ -336,7 +336,7 @@ export function reserveClaim({ gh, env, repo, identity, requestId, discover, ver
 // Broker pins this adapter. Pin its admission implementation too: importing mutable helpers would defeat that pin.
 const PREFLIGHT_SHA256 = "8b739b96ae89fdc474689ce4bfdbe02f2e4301464d9ab1090a56f4ac7d352d23";
 const NPM_PREFLIGHT_SHA256 = "9107430ee98fe4fdbce202991afcb73c59f80a216499f4ca1cfc52feb7cc9ecb";
-const NPM_SELECT_SHA256 = "ae25136f9d1617a550b1910145a5496e01b00df6429fe31bdda0ec555fe25408";
+const NPM_SELECT_SHA256 = "a352e87871cbacf16372200f797132786010af046463e3d4acb102d6fd0fc6fb";
 // rk-npm-preflight.mjs imports this module (its version-pin plan-check); a pinned importer that trusts an unpinned module is not pinned.
 const NPM_VERSION_PINS_SHA256 = "5f490eb13c11dab32bb57a0d4b95eea94564e75ec1d853af5dbc1093a215b7a8";
 // Filled from reviewed bytes; validate the complete static admission import tree before import.
