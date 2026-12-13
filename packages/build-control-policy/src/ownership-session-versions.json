@@ -766,7 +766,7 @@
     "rightkit-vault-native-host": "0.1.1",
     "rightkit-vault-ssh": "0.1.0",
     "rightkit-vault-sync": "0.1.2",
-    "rightkit-vault-wasm": "0.1.1",
+    "rightkit-vault-wasm": "0.1.2",
     "rightkit-passkeys": "0.2.0",
     "rightkit-pdf": "0.3.6",
     "rightkit-pipeline": "0.2.0",
@@ -2130,7 +2130,8 @@
       "0.1.1"
     ],
     "rightkit-vault-wasm": [
-      "0.1.0"
+      "0.1.0",
+      "0.1.1"
     ],
     "rightkit-video-project": [
       "0.1.3"

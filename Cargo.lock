@@ -13593,7 +13593,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-wasm"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chacha20poly1305",
  "data-encoding",
