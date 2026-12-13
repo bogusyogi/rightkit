@@ -178,6 +178,31 @@ Check the result against the old app in light and dark. Each value that differs 
 
 - `AppShell`'s built-in titlebar does not take `captionGlyphs` or `maximized`. Use the `titlebar` prop with a `Titlebar` for those.
 
+### Fused title bar
+
+The suite's signature layout: the sidebar header is the app's identity, the page is a sheet that grows out of the body into the title bar, and the selected sidebar row flows into the same surface. The accent is the app's own (`--rk-brand`); the connected silhouette is shared. Pass it through `AppShell`'s `titlebar` prop, or put it above `rk-body` in a custom layout. The selected row needs nothing extra: `NavList` already fuses `.rk-item.is-active` into `--rk-plane`.
+
+```tsx
+import { AppShell, FusedTitlebar, PageTab, FusedTabs } from "@rightkit/react-shell/react";
+
+// Single page (Pulse): the title is a heading, fused, not closable, not draggable like a tab.
+<AppShell
+  titlebar={
+    <FusedTitlebar header={<Brand />} actions={<><IconButton label="Search">…</IconButton></>} windowControls={adapter}>
+      <PageTab icon={<StatusDot />}>Prana</PageTab>
+    </FusedTitlebar>
+  }
+  …
+/>
+
+// Several pages (ViewRight): same bar, the selected tab is the sheet.
+<FusedTitlebar header={<Brand />} windowControls={adapter}>
+  <FusedTabs label="Open documents" tabs={tabs} activeId={active} onSelect={open} onClose={requestClose} onReorder={move} leading={<OverviewButton />} trailing={<NewTab />} />
+</FusedTitlebar>
+```
+
+`FusedTitlebar`: `header`, `headerWidth` (`"auto"` with a collapsed sidebar), `actions`, `actionsPlacement` (`"bar"` or `"sheet"`), `flush`, `windowControls` and its caption options, `platform`, `slots`. `PageTab`: `icon`, `trailing`, `level`, `id`. `FusedTabs`: `tabs` (`TabItem`), `activeId`, `onSelect`, `onClose`, `onReorder(id, toIndex)`, `label`, `activation`, `leading`, `trailing`, `onTabContextMenu`, `tabId`, `tabButtonData`, `renderTabContent`. Tokens: `--rk-fused-top-gap` (8px, air above the sheet), `--rk-fused-tab-width`, `--rk-fused-tab-min-width`, `--rk-fused-sheet-pad`, plus the titlebar tokens above. With the sidebar collapsed, pass `headerWidth="auto"` and `flush={false}`.
+
 ### Windows that cannot be minimised or maximised
 
 `CaptionControls` takes `buttons={{ minimize?: boolean, maximize?: boolean }}`; `Titlebar` and `AppShell` take the same object as `captionButtons`. `false` leaves that button out of the markup, so no CSS is needed to hide it. Close is always drawn; the default is all three.

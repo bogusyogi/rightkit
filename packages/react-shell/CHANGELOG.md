@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0
+Additive; no existing export, signature or behaviour changes. Typechecked and `check:css` clean in a Linux container; not run in a browser.
+
+- `FusedTitlebar`, `PageTab`, `FusedTabs`, `FusedCurves` (`react/fused-titlebar.tsx`, `./react`; styles in `shell.structure.css` / `shell.visual.css` / `shell.css`, classes `rk-fused*`): the fused title bar, the signature layout of the Right suite (design decision: Adrian and the designer, for Pulse/Prana, CodeRight, HeardRight, ViewRight). The sidebar header carries the app's identity; the page title is a sheet in the body's colour that grows out of the body into the title bar through two concave corners; the selected sidebar row (`.rk-item.is-active`, unchanged) flows into the same surface; contextual actions sit on the right. Each app keeps its own accent, icons and personality through `--rk-brand` / `--rk-accent`; only the silhouette is shared. Semibold, sentence-case type; reduced motion honoured; `data-rk-motion="full"` opts back in.
+  - `PageTab` is one page title: an `h1` (`level`), not a tab: no tab role, no close button, no focus stop, no reorder. `FusedTabs` is the multi-tab form lifted from ViewRight's `TabStrip` / `TabFuseCurves` (rightkit#1060): `tablist` / `tab` roles, roving tabindex with arrow keys, Home/End, Delete, Alt+Shift+Arrow, pointer-event drag reorder (not HTML5 drag and drop, which a Tauri window with file drop enabled disables on Windows), middle-click close, unsaved marker, overflow arrows and edge fades. It takes the existing `TabItem` and is controlled and document-agnostic: ViewRight's document logic, icons and menus come in through props.
+  - Platform: every non-interactive element carries `data-tauri-drag-region`, so the window drags from the header, the title and the free space. macOS reserves `--rk-lights-width` for the traffic lights; Windows/Linux draw the caption buttons from `windowControls`, or reserve room for three when none are given.
+  - `flush` (default true) squares the body's top-left corner and drops the first sheet's left curve where the sheet meets the sidebar edge; `actionsPlacement="sheet"` puts the actions inside the page sheet. Both are open to the designer's review.
+
 ## 0.7.10
 Additive; no existing export, signature or behaviour changes. New module imports only `react` (in `./headless`).
 
