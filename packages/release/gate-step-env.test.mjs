@@ -250,7 +250,7 @@ test("(a) outside a gate step the broker host's rule is unchanged: shim, then cl
 });
 
 test("(a) off a broker host nothing looks for the broker, in a gate step or out of one", async () => {
-  const dev = { ...outside(), RIGHTKIT_SHARED_CACHE_ROOT: path.join(tmp, "shared") };
+  const dev = { ...outside(), RIGHT_RELEASE_CACHE_ROOT: path.join(tmp, "shared") };
   const plain = await guardRun(["build"], dev, { isBrokerHost: () => false });
   assert.deepEqual(plain.calls.map((call) => call.via), ["heavy"]);
   assert.equal(plain.calls[0].env.RUSTC_WRAPPER, "sccache");

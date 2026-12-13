@@ -169,6 +169,14 @@ Not covered yet: `swift/ios-app-template`, `spikes`. `desktop-app-template` is n
 
 ## Sharded CI
 
+Changes to the CI planner, selector or dependent evidence logic select `rightkit-chat-bridge`
+and its Rust dependents plus an `@rightkit/ci` package smoke test. These exercise native tests,
+dependent checks and package evidence on both hosts. Mixed changes retain every other affected
+unit. A push to `main` only plans these jobs and runs static checks. Gate dispatch runs them.
+Neither path promotes this selection to a full baseline. The Windows scanner installer upgrade in #2336 also selects the release package
+and dependents of both tooling packages. This requires the exact before and after Git blobs of both the workflow
+and its selection wiring. Any different edit to either file or another global input still stops planning.
+
 `ci.yml` runs on dispatch and on a push to `main` (G17; a push runs the cheap rows only): static validation and the native shard & closure jobs are one gate-dispatched run.
 Both `ci.yml` & `publish.yml` require `request_id` & full `expected_sha`; first guard checks ID syntax
 & SHA equality before planning or native work. Run names carry request correlation. These inputs

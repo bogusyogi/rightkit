@@ -212,7 +212,8 @@ test("wiring: the upload gate checks the manifest's gateAdmission, the CLI has a
   const pkg = JSON.parse(fs.readFileSync(path.join(here, "package.json"), "utf8"));
   assert.ok(pkg.scripts.test.split(/\s+/).includes("gate-admission-fill.test.mjs"));
   const gate = JSON.parse(fs.readFileSync(path.join(here, "..", "..", "gate.json"), "utf8"));
-  const check = gate.checks.find((c) => c.cmd.includes("packages/release/gate-admission-fill.test.mjs"));
+  assert.ok(gate.checks.some((c) => c.id === "standard" && c.standard === true && !("cmd" in c)), "the floor supplies its own command");
+  const check = gate.checks.find((c) => c.cmd?.includes("packages/release/gate-admission-fill.test.mjs"));
   assert.ok(check, "a Class A check runs this file");
   assert.ok(check.reads.includes("packages/release"));
 });

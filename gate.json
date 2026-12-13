@@ -3,7 +3,31 @@
     "workflow": "ci.yml",
     "ref": "main"
   },
+  "env": [
+    "BLA_VENDOR",
+    "CMAKE",
+    "CMAKE_GENERATOR",
+    "GGML_BLAS_VENDOR",
+    "GGML_SRC",
+    "LIBCLANG_PATH",
+    "RIGHTAPP_UPDATE_CHANNEL",
+    "RIGHTKIT_BUILD_PROFILE",
+    "RIGHTKIT_BUILD_UTC",
+    "RIGHTKIT_CHANNEL",
+    "RIGHTKIT_CONTEXT_ENGINE_ROOT",
+    "RIGHTKIT_CONTEXT_SOURCE_COMMIT",
+    "RIGHTKIT_CONTEXT_SOURCE_TREE_SHA256",
+    "RIGHTKIT_EMBED_MODEL_URL",
+    "RIGHTKIT_GIT_DIRTY",
+    "RIGHTKIT_GIT_REV",
+    "RIGHTKIT_MODEL_WORKER_BASE",
+    "VULKAN_SDK"
+  ],
   "checks": [
+    {
+      "id": "standard",
+      "standard": true
+    },
     {
       "id": "manifests-and-gate-syntax",
       "cmd": "node -e \"JSON.parse(require('fs').readFileSync('package.json','utf8'))\" && node --check packages/release/gate/go-door.mjs && node --check packages/build-control-policy/src/host-gate.mjs",
@@ -14,13 +38,13 @@
       "id": "ci-workflow-contracts",
       "cmd": "node --test scripts/ci/main-green.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-admission-verdict.test.mjs scripts/ci/publish-admission-ci-evidence.test.mjs scripts/ci/publish-direct-no-receipts.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/workflow-job-limits.test.mjs",
       "dir": ".",
-      "reads": ["scripts/ci", ".github/workflows", "packages/release/workflow-yaml.mjs"]
+      "reads": ["scripts/ci", ".github/workflows", "packages/release"]
     },
     {
       "id": "ci-gate-start",
       "cmd": "node --test scripts/ci/ci-gate-start.test.mjs",
       "dir": ".",
-      "reads": ["."]
+      "reads": ["scripts/ci", ".github/workflows", "packages"]
     },
     {
       "id": "gate-admission-stored",
@@ -33,12 +57,17 @@
     {
       "id": "root",
       "dir": ".",
-      "reads": ["Cargo.toml", "Cargo.lock", "crates", "rust-toolchain.toml"],
+      "reads": ["Cargo.toml", "Cargo.lock", "crates", "vendor/citationberg", "rust-toolchain.toml", ".cargo"],
       "b": [
-        {"cmd": "cargo check --workspace --locked --release"}
+        {"cmd": "cargo clippy --workspace --locked --release --all-targets --no-deps -- -D warnings"},
+        {"cmd": "cargo test --workspace --locked --release --no-run --lib --bins --tests"},
+        {"cmd": "cargo test --workspace --locked --release --doc"}
       ],
       "build": [
         {"cmd": "cargo build --workspace --locked --release"}
+      ],
+      "tests": [
+        {"cmd": "cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests"}
       ]
     },
     {
@@ -49,7 +78,16 @@
         {"cmd": "node --check bin/rightkit-gate.mjs"}
       ],
       "package": [
-        {"cmd": "pnpm pack --pack-destination .gate-pack", "outputs": [".gate-pack"]}
+        {
+          "systems": ["windows"],
+          "cmd": "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-release.tgz\"",
+          "outputs": ["rightkit-release.tgz"]
+        },
+        {
+          "systems": ["macos", "linux"],
+          "cmd": "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-release.tgz\"",
+          "outputs": ["rightkit-release.tgz"]
+        }
       ]
     }
   ]

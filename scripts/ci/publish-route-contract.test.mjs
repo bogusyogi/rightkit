@@ -38,7 +38,22 @@ test("the committed publish route passes when a CI script changes", (t) => {
   assert.deepEqual(publishRouteContract({ root: tree(t), range: range(["scripts/ci/gate.mjs"]) }), []);
 });
 
-test("a push that touches neither the workflows nor the CI scripts runs nothing", () => {
+test("either side of the gate contract pin must pass the release checks before dispatch", (t) => {
+  const root = tree(t);
+  const file = "docs/GATE-CONTRACT.md";
+  const pin = "packages/release/contract-nn.json";
+  fs.mkdirSync(path.join(root, "docs"), { recursive: true });
+  fs.copyFileSync(path.join(REPO, file), path.join(root, file));
+  assert.deepEqual(publishRouteContract({ root, range: range([file]) }), []);
+  fs.appendFileSync(path.join(root, file), "\nchanged\n");
+  for (const changed of [[file], [pin], [file, pin, "scripts/ci/select.mjs"]]) {
+    const problems = publishRouteContract({ root, range: range(changed) });
+    assert.equal(problems.length, 1);
+    assert.match(problems[0].problem, /gate-contract-links.*app-acceptance-admission/);
+  }
+});
+
+test("a push outside workflows, CI scripts and the pinned contract runs nothing", () => {
   let ran = 0;
   const spawn = () => { ran += 1; return { status: 1 }; };
   assert.deepEqual(publishRouteContract({ root: "/nonexistent", range: range(["docs/CI.md", "crates/x/src/lib.rs"]), spawn }), []);
