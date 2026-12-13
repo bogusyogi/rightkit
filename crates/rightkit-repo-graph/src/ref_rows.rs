@@ -23,7 +23,7 @@ pub const LIVE_GENERATION: &str = "live";
 
 /// What one file's delta writes to `refs`: its raw rows, and the names of the calls and paths the
 /// resolver bound to a target (those rows are stored `resolved = 1`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RefUpdate {
     pub rows: Vec<RefRow>,
     pub resolved_names: BTreeSet<String>,
@@ -38,6 +38,62 @@ pub struct RefRow {
     pub kind: &'static str,
     pub start_byte: usize,
     pub line: usize,
+}
+
+/// `RefRow` as stored in a refresh's saved progress: `kind` is one of the four names it takes.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredRefRow {
+    file_path: String,
+    name: String,
+    qualifier: Option<String>,
+    kind: String,
+    start_byte: usize,
+    line: usize,
+}
+
+impl serde::Serialize for RefRow {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        StoredRefRow::from(self.clone()).serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for RefRow {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let stored = StoredRefRow::deserialize(deserializer)?;
+        RefRow::try_from(stored).map_err(serde::de::Error::custom)
+    }
+}
+
+impl TryFrom<StoredRefRow> for RefRow {
+    type Error = String;
+
+    fn try_from(row: StoredRefRow) -> Result<Self, String> {
+        let kind = ["call", "path", "type", "import"]
+            .into_iter()
+            .find(|kind| *kind == row.kind)
+            .ok_or_else(|| format!("unknown reference kind {}", row.kind))?;
+        Ok(RefRow {
+            file_path: row.file_path,
+            name: row.name,
+            qualifier: row.qualifier,
+            kind,
+            start_byte: row.start_byte,
+            line: row.line,
+        })
+    }
+}
+
+impl From<RefRow> for StoredRefRow {
+    fn from(row: RefRow) -> Self {
+        StoredRefRow {
+            file_path: row.file_path,
+            name: row.name,
+            qualifier: row.qualifier,
+            kind: row.kind.to_owned(),
+            start_byte: row.start_byte,
+            line: row.line,
+        }
+    }
 }
 
 static CALL: LazyLock<Regex> = LazyLock::new(|| {

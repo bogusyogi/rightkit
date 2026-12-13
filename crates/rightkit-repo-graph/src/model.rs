@@ -10,6 +10,9 @@ use std::path::PathBuf;
 
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const DEFAULT_DEADLINE_MS: u64 = 2_000;
+/// Default deadline of an `impact` read. Its reverse traversal over a repository of about 1.5M rows
+/// does not finish in the 2 s that point verbs get (#601); a caller may still pass its own.
+pub const IMPACT_DEADLINE_MS: u64 = 10_000;
 pub const MIN_DEADLINE_MS: u64 = 10;
 pub const MAX_DEADLINE_MS: u64 = 30_000;
 pub const MAX_BUILD_DEADLINE_MS: u64 = 300_000;
@@ -70,6 +73,16 @@ pub enum Operation {
     Neighborhood,
     Traverse,
     FreshnessOverlay,
+}
+
+impl Operation {
+    /// The deadline a request for this operation carries when its caller names none.
+    pub const fn default_deadline_ms(self) -> u64 {
+        match self {
+            Self::Impact => IMPACT_DEADLINE_MS,
+            _ => DEFAULT_DEADLINE_MS,
+        }
+    }
 }
 
 impl Serialize for Operation {

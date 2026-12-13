@@ -48,7 +48,7 @@ pub fn collect_store_diagnostics(db_path: &Path) -> DoctorDiagnostics {
     }
     match crate::store::open_store_read_only(db_path) {
         Ok(connection) => match crate::store::load_generation(&connection) {
-            Ok(Some(_generation)) => DoctorDiagnostics {
+            Ok(Some(_)) | Err(crate::store::StoreError::GenerationTooLarge { .. }) => DoctorDiagnostics {
                 schema_version: 1,
                 state: "ready".to_string(),
                 errors: vec![],

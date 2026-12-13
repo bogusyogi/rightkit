@@ -33,7 +33,7 @@ use std::sync::LazyLock;
 
 /// Bumped whenever the extraction rules change, so stores projected by an older rule set are
 /// projected again on their next build or refresh.
-pub const PROJECTION_VERSION: u32 = 1;
+pub const PROJECTION_VERSION: u32 = 2;
 
 const MAX_DOCUMENTS: usize = 20_000;
 const MAX_DOCUMENT_BYTES: u64 = 1_048_576;
@@ -83,6 +83,12 @@ static STALE_RE: LazyLock<Regex> = LazyLock::new(|| {
         r"(?i)\b(?:stale|contradict|drift|missing|not implemented|not built|not shipped|deprecated)\b",
     )
     .expect("stale pattern")
+});
+static MODAL_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(?:do not|don't|never|must not|must|should not|shall not|always|forbidden|prohibited|required)\b",
+    )
+    .expect("modal pattern")
 });
 static SUPERSEDES_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(?:supersedes|superseded by|replaced by)\b").expect("supersedes pattern")
@@ -205,6 +211,12 @@ fn strip_inline_code(text: &str) -> String {
     INLINE_CODE_RE.replace_all(text, "").into_owned()
 }
 
+fn has_nonblank_code_span(text: &str) -> bool {
+    INLINE_CODE_RE
+        .find_iter(text)
+        .any(|span| !span.as_str().trim_matches('`').trim().is_empty())
+}
+
 fn clean_claim_text(line: &str) -> String {
     let trimmed = line.trim();
     let unbulleted = LEADING_BULLET_RE.replace(trimmed, "");
@@ -253,7 +265,8 @@ fn looks_like_claim(line: &str) -> bool {
         return false;
     }
     let plain = strip_inline_code(trimmed);
-    if plain.chars().count() < 12 || !STATUS_RE.is_match(&plain) {
+    let modal_with_code = has_nonblank_code_span(trimmed) && MODAL_RE.is_match(&plain);
+    if plain.chars().count() < 12 || !(STATUS_RE.is_match(&plain) || modal_with_code) {
         return false;
     }
     !CLAIM_PREFIX_RE.is_match(trimmed)
@@ -1180,4 +1193,36 @@ pub fn project(
     }
     projection.document_supersession = supersession_rows(&documents, &claim_rows);
     Ok(projection)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::looks_like_claim;
+
+    #[test]
+    fn a_modal_line_with_a_symbol_in_code_is_a_claim() {
+        assert!(looks_like_claim(
+            "The `orient_target` function in `src/lib.rs` must never allocate."
+        ));
+        assert!(looks_like_claim(
+            "The `orient_target` function is required to stay pure."
+        ));
+        assert!(looks_like_claim(
+            "Clients must never use ` ` or `storage_key` for storage."
+        ));
+    }
+
+    #[test]
+    fn a_modal_line_without_a_paired_nonblank_code_span_is_not_a_claim() {
+        for line in [
+            "The `orient_target function must never allocate.",
+            "The `` function must never allocate on any path.",
+            "The ` ` function must never allocate on any path.",
+            "The `   ` function must never allocate on any path.",
+            "Callers must never allocate on any path.",
+            "Clients must never use ` ` or ` ` for storage.",
+        ] {
+            assert!(!looks_like_claim(line), "{line}");
+        }
+    }
 }

@@ -18,13 +18,15 @@ use crate::contracts::BarrierResult;
 use crate::freshness::{
     content_digest, stable_read_with_limit, StableReadError, MAX_SOURCE_FILE_BYTES,
 };
-use crate::graph::{is_canonical_ignored_dir, is_canonical_ignored_file, RepoIgnore};
+use crate::graph::{
+    is_canonical_ignored_dir, is_canonical_ignored_file, is_editor_transient_file, RepoIgnore,
+};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
 pub const DEFAULT_MAX_FILES: usize = 100_000;
 pub const DEFAULT_MAX_SNAPSHOT_BYTES: u64 = 256 * 1024 * 1024;
-/// Retained for wire/config compatibility. Native events are drained as soon
-/// as supervision runs; known paths never wait for this interval.
+/// Per-path settle window. A native event path is held until it has been quiet
+/// for this long (capped at `MAX_DEBOUNCE_MS` since its first touch).
 pub const DEFAULT_DEBOUNCE_MS: u64 = 1_000;
 pub const DEBOUNCE_MS: u64 = DEFAULT_DEBOUNCE_MS;
 pub const MAX_DEBOUNCE_MS: u64 = 5_000;
@@ -620,10 +622,19 @@ struct NativeEventQueue {
     next_source_clock: u64,
     overflow: bool,
     overflow_count: usize,
+    /// First and latest time each queued path was touched, for the settle window.
+    touched: BTreeMap<String, (Instant, Instant)>,
 }
 
 impl NativeEventQueue {
     fn enqueue(&mut self, mut event: WatchEvent, max_events: usize) {
+        let now = Instant::now();
+        for path in std::iter::once(&event.path).chain(event.rename_to.as_ref()) {
+            self.touched
+                .entry(path.clone())
+                .and_modify(|seen| seen.1 = now)
+                .or_insert((now, now));
+        }
         if event.rename_to.is_none() {
             if let Some(existing) = self
                 .events
@@ -668,6 +679,49 @@ fn normalize_watch_path(root: &Path, path: &Path) -> Option<String> {
     normalized_relative(relative)
 }
 
+fn path_is_transient(path: &str) -> bool {
+    Path::new(path)
+        .file_name()
+        .and_then(|value| value.to_str())
+        .is_some_and(is_editor_transient_file)
+}
+
+/// Chokidar's atomic fold: a rename out of a transient name is the save of its target, so it
+/// becomes a change to a file already known, or a creation of one that is new. A creation of a
+/// file already known (delete then create within the settle window) is likewise a change.
+fn fold_atomic_saves(snapshot: &Snapshot, events: Vec<WatchEvent>) -> Vec<WatchEvent> {
+    let known = |path: &str| {
+        snapshot
+            .entries
+            .iter()
+            .any(|entry| entry.path == path && entry.kind == EntryKind::File)
+    };
+    let mut folded: Vec<WatchEvent> = Vec::with_capacity(events.len());
+    for mut event in events {
+        if let (EventKind::Rename, Some(to)) = (event.kind, event.rename_to.clone()) {
+            if path_is_transient(&event.path) {
+                event.kind = if known(&to) {
+                    EventKind::Modify
+                } else {
+                    EventKind::Create
+                };
+                event.path = to;
+                event.rename_to = None;
+            }
+        } else if event.kind == EventKind::Create && known(&event.path) {
+            event.kind = EventKind::Modify;
+        }
+        let duplicate = event.rename_to.is_none()
+            && folded.iter().any(|seen| {
+                seen.rename_to.is_none() && seen.path == event.path && seen.kind == event.kind
+            });
+        if !duplicate {
+            folded.push(event);
+        }
+    }
+    folded
+}
+
 fn enqueue_backend_event(
     queue: &mut NativeEventQueue,
     root: &Path,
@@ -686,6 +740,9 @@ fn enqueue_backend_event(
     };
     let mut enqueue = |kind: EventKind, path: &Path, rename_to: Option<String>| {
         if let Some(path) = normalize_watch_path(root, path) {
+            if rename_to.is_none() && path_is_transient(&path) {
+                return;
+            }
             queue.enqueue(
                 WatchEvent {
                     kind,
@@ -702,7 +759,17 @@ fn enqueue_backend_event(
         BackendWatchEvent::Delete(path) => enqueue(EventKind::Delete, &path, None),
         BackendWatchEvent::Modify(path) => enqueue(EventKind::Modify, &path, None),
         BackendWatchEvent::Rename { from, to } => {
-            enqueue(EventKind::Rename, &from, normalize_watch_path(root, &to));
+            let to_relative = normalize_watch_path(root, &to);
+            let from_relative = normalize_watch_path(root, &from);
+            let from_transient = from_relative.as_deref().is_some_and(path_is_transient);
+            let to_transient = to_relative.as_deref().is_some_and(path_is_transient);
+            if to_transient {
+                if !from_transient {
+                    enqueue(EventKind::Delete, &from, None);
+                }
+            } else {
+                enqueue(EventKind::Rename, &from, to_relative);
+            }
         }
         BackendWatchEvent::Error(_) | BackendWatchEvent::Overflow => {}
     }
@@ -868,6 +935,10 @@ pub struct NativeWatcher {
     snapshot_failures: u32,
     snapshot_retry_at: Option<Instant>,
     last_snapshot_failure: Option<String>,
+    /// Consecutive polls whose rebuild callback failed, and the last failure's text; both clear
+    /// when a batch of events is scheduled without a failure.
+    callback_failures: u32,
+    last_callback_failure: Option<String>,
     previous_git_head: Option<String>,
     /// When the previous poll ran and the usual gap between polls, so a sleep shows as a gap far
     /// beyond it (`reconcile_policy::Trigger::Resume`).
@@ -991,6 +1062,8 @@ impl NativeWatcher {
             snapshot_failures: 0,
             snapshot_retry_at: None,
             last_snapshot_failure: None,
+            callback_failures: 0,
+            last_callback_failure: None,
             previous_git_head,
             last_poll_at: None,
             typical_poll_gap: Duration::ZERO,
@@ -1024,6 +1097,21 @@ impl NativeWatcher {
     pub fn last_snapshot_failure(&self) -> Option<&str> {
         self.last_snapshot_failure.as_deref()
     }
+    /// Reason of the last failed rebuild callback, until a later batch is scheduled cleanly.
+    pub fn last_callback_failure(&self) -> Option<&str> {
+        self.last_callback_failure.as_deref()
+    }
+    /// Consecutive polls whose rebuild callback failed.
+    pub fn callback_failures(&self) -> u32 {
+        self.callback_failures
+    }
+    /// Record a rebuild failure the caller handled itself (the service keeps the refresh to
+    /// replay and returns `Ok` from the callback, so the poll never sees an `Err`). It clears on
+    /// the next batch that is scheduled without a failure, as one the poll saw does.
+    pub fn note_callback_failure(&mut self, error: String) {
+        self.callback_failures = self.callback_failures.saturating_add(1);
+        self.last_callback_failure = Some(error);
+    }
     pub fn is_shutdown(&self) -> bool {
         self.closed
     }
@@ -1034,8 +1122,9 @@ impl NativeWatcher {
         Duration::from_millis(self.config.debounce_ms)
     }
 
-    /// Drain native events immediately. The debounce setting remains part of
-    /// config compatibility, but native known-path events do not sleep.
+    /// Drain the native events whose paths have been quiet for the debounce window (the
+    /// per-path settle of the Cortex plan, capped at `MAX_DEBOUNCE_MS`). It never sleeps: a path
+    /// still changing stays queued and is returned by a later poll.
     pub fn poll_debounced<F>(
         &mut self,
         schedule_rebuild: F,
@@ -1120,6 +1209,7 @@ impl NativeWatcher {
                 .max(self.config.max_events.saturating_add(1));
             queue.events.clear();
             queue.keys.clear();
+            queue.touched.clear();
             queue.overflow = false;
             queue.overflow_count = 0;
             drop(queue);
@@ -1135,9 +1225,40 @@ impl NativeWatcher {
             // reconcile, which clears this gap when it succeeds.
             return Ok((true, Vec::new(), true));
         }
-        let events = std::mem::take(&mut queue.events);
+        let settle = Duration::from_millis(self.config.debounce_ms);
+        let cap = Duration::from_millis(MAX_DEBOUNCE_MS);
+        let now = Instant::now();
+        let mut events = Vec::new();
+        let mut held = Vec::new();
+        for event in std::mem::take(&mut queue.events) {
+            let settled = std::iter::once(&event.path)
+                .chain(event.rename_to.as_ref())
+                .all(|path| {
+                    queue.touched.get(path).is_none_or(|(first, last)| {
+                        now.duration_since(*last) >= settle || now.duration_since(*first) >= cap
+                    })
+                });
+            if settled {
+                events.push(event);
+            } else {
+                held.push(event);
+            }
+        }
         queue.keys.clear();
+        for event in &held {
+            queue
+                .keys
+                .insert((event.kind, event.path.clone(), event.rename_to.clone()));
+        }
+        let held_paths = held
+            .iter()
+            .flat_map(|event| std::iter::once(&event.path).chain(event.rename_to.as_ref()))
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        queue.touched.retain(|path, _| held_paths.contains(path));
+        queue.events = held;
         drop(queue);
+        let events = fold_atomic_saves(&self.previous, events);
         let observed = !events.is_empty();
         if events.iter().any(|event| {
             is_ignore_rules_path(&event.path)
@@ -1250,10 +1371,16 @@ impl NativeWatcher {
                     reason: GapReason::CallbackFailed,
                     source_clock: self.source_clock,
                 });
+                self.callback_failures = self.callback_failures.saturating_add(1);
+                self.last_callback_failure = Some(error.clone());
                 self.emit("callback_failed", Some(error.clone()));
                 return Err(WatchError::Callback(error));
             }
             self.emit("rebuild_scheduled", Some(event.path.clone()));
+        }
+        if !events.is_empty() {
+            self.callback_failures = 0;
+            self.last_callback_failure = None;
         }
         for event in &events {
             self.apply_known_event(event);
@@ -1483,10 +1610,16 @@ impl NativeWatcher {
                     reason: GapReason::CallbackFailed,
                     source_clock: self.source_clock,
                 });
+                self.callback_failures = self.callback_failures.saturating_add(1);
+                self.last_callback_failure = Some(error.clone());
                 self.emit("callback_failed", Some(error.clone()));
                 return Err(WatchError::Callback(error));
             }
             self.emit("rebuild_scheduled", Some(event.path.clone()));
+        }
+        if !events.is_empty() {
+            self.callback_failures = 0;
+            self.last_callback_failure = None;
         }
         // Invariant: a watcher publish becomes queryable before it is
         // reported fresh. `self.previous`/`self.applied_clock` (the state a

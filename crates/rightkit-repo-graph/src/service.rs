@@ -10,7 +10,10 @@ use crate::api::{
     CancellationToken,
 };
 use crate::model::Operation;
-use crate::watch::{Barrier, BarrierPoll, NativeWatcher, SnapshotConfig, WatchError, WatchEvent};
+use crate::sensor_scheduler::Coalescer;
+use crate::watch::{
+    Barrier, BarrierPoll, EventKind, NativeWatcher, SnapshotConfig, WatchError, WatchEvent,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -210,6 +213,19 @@ impl ServiceError {
     }
 }
 
+/// The last failure of a build, refresh or watcher, kept after the service recovers so a failing
+/// watcher explains itself. `code` is the error code (`deadline_exceeded`, `watcher_unavailable`,
+/// `rebuild_callback_failed`, ...), `message` the error text and `consecutive_failures` the run
+/// of failures it ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceLastError {
+    pub code: String,
+    pub message: String,
+    pub at_unix_ms: u64,
+    pub consecutive_failures: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Readiness {
@@ -218,6 +234,16 @@ pub struct Readiness {
     pub status: ServiceStatus,
     pub state: Option<LifecycleState>,
     pub detail: Option<String>,
+    /// The last failure, kept until the service is drained.
+    #[serde(default)]
+    pub last_error: Option<ServiceLastError>,
+    /// Failures since the last success; zero while the service runs.
+    #[serde(default)]
+    pub consecutive_failures: u32,
+    /// Starts after the first: a service that degraded, drained or was released and then
+    /// started again.
+    #[serde(default)]
+    pub restarts: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -247,6 +273,10 @@ struct ServiceInner {
     events: Vec<LifecycleEvent>,
     watchers: Vec<NativeWatcher>,
     pending_refreshes: Vec<WatchEvent>,
+    settling: SettleQueue,
+    /// Per watched root, the highest source clock a refresh has published. A watcher's applied
+    /// clock only says an event was queued; a barrier is caught up once this clock reaches it.
+    published_clocks: BTreeMap<String, u64>,
     generation_id: Option<String>,
     generation_complete: Option<bool>,
     active_cancellation: Option<CancellationToken>,
@@ -257,9 +287,156 @@ struct ServiceInner {
     /// 30 s doubling to 30 min while the healthy 30 s backstop stays in force.
     deadline_failures: u32,
     replay_retry_at: Option<Instant>,
+    last_error: Option<ServiceLastError>,
+    consecutive_failures: u32,
+    start_attempts: u32,
+}
+
+/// Watcher events held until a path stops changing. A save burst, an atomic write's create and
+/// rename, or a build that outlasts many saves leaves one entry per path: the newest kind wins, and
+/// the entry is released once the path has been quiet for `COALESCE_WINDOW_MS` or has been held for
+/// `COALESCE_MAX_HOLD_MS` (the Watchman `settle` and chokidar `atomic` shapes). Nothing in the queue
+/// is dropped by a restart or a failed refresh.
+struct SettleQueue {
+    epoch: Instant,
+    coalescer: Coalescer,
+    held: BTreeMap<String, (String, WatchEvent)>,
+}
+
+impl Default for SettleQueue {
+    fn default() -> Self {
+        Self {
+            epoch: Instant::now(),
+            coalescer: Coalescer::default(),
+            held: BTreeMap::new(),
+        }
+    }
+}
+
+impl SettleQueue {
+    fn push(&mut self, root: &str, event: &WatchEvent) {
+        let now = u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let key = match &event.rename_to {
+            Some(to) => format!("{root}\0{}\0{to}", event.path),
+            None => format!("{root}\0{}", event.path),
+        };
+        self.coalescer.push(key.clone(), now);
+        match self.held.get_mut(&key) {
+            Some((_, held)) if event.rename_to.is_none() => {
+                held.kind = match (held.kind, event.kind) {
+                    (_, EventKind::Create) => EventKind::Create,
+                    (_, EventKind::Delete) => EventKind::Delete,
+                    _ => EventKind::Modify,
+                };
+                held.source_clock = held.source_clock.max(event.source_clock);
+            }
+            Some((_, held)) => held.source_clock = held.source_clock.max(event.source_clock),
+            None => {
+                self.held.insert(key, (root.to_owned(), event.clone()));
+            }
+        }
+    }
+
+    fn drain_ready(&mut self) -> Vec<(String, WatchEvent)> {
+        let now = u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.coalescer
+            .drain_ready(now)
+            .into_iter()
+            .filter_map(|key| self.held.remove(&key))
+            .collect()
+    }
+
+    fn len(&self) -> usize {
+        self.held.len()
+    }
+
+    fn holds_root(&self, root: &str) -> bool {
+        self.held.values().any(|(held_root, _)| held_root == root)
+    }
+}
+
+/// A refresh is validated against the request path cap, so a group never holds more paths than one
+/// request accepts; a larger burst becomes several refreshes of one kind.
+const REFRESH_GROUP_PATH_CAP: usize = crate::model::DEFAULT_PATH_CAP;
+
+/// The events of one repository root that one refresh applies together: every path with the same
+/// event kind, or one rename.
+struct RefreshGroup {
+    root: String,
+    kind: EventKind,
+    events: Vec<WatchEvent>,
+}
+
+/// Folds settled events into the fewest refreshes: one per root and event kind, and one per rename,
+/// ordered by the first event each holds so a delete and the create that follows it keep their order.
+fn refresh_groups(events: Vec<(String, WatchEvent)>) -> Vec<RefreshGroup> {
+    let mut groups: Vec<RefreshGroup> = Vec::new();
+    for (root, event) in events {
+        if event.rename_to.is_none() {
+            if let Some(group) = groups.iter_mut().find(|group| {
+                group.root == root && group.kind == event.kind && group.kind != EventKind::Rename
+            }) {
+                group.events.push(event);
+                continue;
+            }
+        }
+        groups.push(RefreshGroup {
+            root,
+            kind: event.kind,
+            events: vec![event],
+        });
+    }
+    let mut groups: Vec<RefreshGroup> = groups
+        .into_iter()
+        .flat_map(|group| {
+            if group.events.len() <= REFRESH_GROUP_PATH_CAP {
+                return vec![group];
+            }
+            let RefreshGroup { root, kind, events } = group;
+            events
+                .chunks(REFRESH_GROUP_PATH_CAP)
+                .map(|chunk| RefreshGroup {
+                    root: root.clone(),
+                    kind,
+                    events: chunk.to_vec(),
+                })
+                .collect()
+        })
+        .collect();
+    groups.sort_by_key(|group| {
+        group
+            .events
+            .iter()
+            .map(|event| event.source_clock)
+            .min()
+            .unwrap_or(0)
+    });
+    groups
+}
+
+fn watch_error_code(error: &WatchError) -> &'static str {
+    match error {
+        WatchError::Shutdown => "watcher_shutdown",
+        WatchError::Snapshot(_) => "snapshot_failed",
+        WatchError::Callback(_) => "rebuild_callback_failed",
+        WatchError::EventOverflow { .. } => "event_overflow",
+        WatchError::Native(_) => "native_watcher_unavailable",
+    }
 }
 
 impl ServiceInner {
+    fn note_failure(&mut self, code: &str, message: String) {
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        self.last_error = Some(ServiceLastError {
+            code: code.to_owned(),
+            message,
+            at_unix_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_millis() as u64),
+            consecutive_failures: self.consecutive_failures,
+        });
+    }
+
     fn note_deadline_failure(&mut self) {
         self.deadline_failures = self.deadline_failures.saturating_add(1);
         let delay_s = 30u64
@@ -602,12 +779,17 @@ impl NativeService {
                 events: Vec::new(),
                 watchers: Vec::new(),
                 pending_refreshes: Vec::new(),
+                settling: SettleQueue::default(),
+                published_clocks: BTreeMap::new(),
                 generation_id: None,
                 generation_complete: None,
                 active_cancellation: None,
                 holders: [0, 0],
                 deadline_failures: 0,
                 replay_retry_at: None,
+                last_error: None,
+                consecutive_failures: 0,
+                start_attempts: 0,
             }),
             watcher_operation: Mutex::new(()),
             dedup: Mutex::new(DedupState {
@@ -673,6 +855,9 @@ impl NativeService {
                 status: ServiceStatus::Unavailable,
                 state: Some(LifecycleState::TransportUnavailable),
                 detail: Some("service_state_unavailable".into()),
+                last_error: None,
+                consecutive_failures: 0,
+                restarts: 0,
             };
         };
         Readiness {
@@ -684,7 +869,18 @@ impl NativeService {
             status: inner.status,
             state: inner.state,
             detail: inner.detail.clone(),
+            last_error: inner.last_error.clone(),
+            consecutive_failures: inner.consecutive_failures,
+            restarts: inner.start_attempts.saturating_sub(1),
         }
+    }
+
+    /// The last build, refresh or watcher failure, kept after recovery.
+    pub fn last_error(&self) -> Option<ServiceLastError> {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|inner| inner.last_error.clone())
     }
 
     pub fn is_ready(&self) -> bool {
@@ -803,6 +999,22 @@ impl NativeService {
                             BarrierPoll::Waiting => crate::contracts::BarrierResult::Timeout,
                             BarrierPoll::Complete(result) => result,
                         };
+                        let key = watcher.root().to_string_lossy();
+                        let published = inner.published_clocks.get(&*key).copied();
+                        let barrier_result = match barrier_result {
+                            crate::contracts::BarrierResult::CaughtUp
+                                if !inner.pending_refreshes.is_empty() =>
+                            {
+                                crate::contracts::BarrierResult::GapBlocked
+                            }
+                            crate::contracts::BarrierResult::CaughtUp
+                                if inner.settling.holds_root(&key)
+                                    || published.unwrap_or(0) < source_clock =>
+                            {
+                                crate::contracts::BarrierResult::Timeout
+                            }
+                            other => other,
+                        };
                         (source_clock, applied_clock, event_gap, barrier_result)
                     }
                     // Enrollment without an admitted watcher is explicitly stale;
@@ -854,6 +1066,7 @@ impl NativeService {
             inner.status = ServiceStatus::Starting;
             inner.state = None;
             inner.detail = None;
+            inner.start_attempts = inner.start_attempts.saturating_add(1);
             let cancellation = CancellationToken::new();
             inner.active_cancellation = Some(cancellation.clone());
             self.emit_locked(&mut inner, LifecycleEventKind::StartRequested, None);
@@ -870,11 +1083,17 @@ impl NativeService {
         // restart and replay them before taking a new snapshot; otherwise a
         // fresh watcher would incorrectly acknowledge the failed work.
         if !pending.is_empty() {
-            for (index, event) in pending.iter().enumerate() {
-                match execute_refresh_event(
+            let groups = refresh_groups(
+                pending
+                    .into_iter()
+                    .map(|event| (workspace_root.clone(), event))
+                    .collect(),
+            );
+            for (index, group) in groups.iter().enumerate() {
+                match execute_refresh_group(
                     &operation,
-                    &workspace_root,
-                    event,
+                    &group.root,
+                    &group.events,
                     cancellation.clone(),
                 ) {
                     Ok(value) => self.record_generation(&value),
@@ -882,13 +1101,16 @@ impl NativeService {
                         let mut inner = self.inner.lock().map_err(|_| {
                             ServiceError::Watcher("service_state_unavailable".into())
                         })?;
-                        inner
-                            .pending_refreshes
-                            .extend(pending[index..].iter().cloned());
+                        inner.pending_refreshes.extend(
+                            groups[index..]
+                                .iter()
+                                .flat_map(|group| group.events.iter().cloned()),
+                        );
                         inner.active_cancellation = None;
                         if error.code == "deadline_exceeded" {
                             inner.note_deadline_failure();
                         }
+                        inner.note_failure(&error.code, error.to_string());
                         if inner.status == ServiceStatus::Draining {
                             return Err(ServiceError::Draining);
                         }
@@ -948,6 +1170,7 @@ impl NativeService {
                     if inner.status == ServiceStatus::Draining || cancellation.is_cancelled() {
                         return Err(ServiceError::Draining);
                     }
+                    inner.note_failure(watch_error_code(&error), detail.clone());
                     inner.status = ServiceStatus::Degraded;
                     inner.state = Some(LifecycleState::WatcherUnavailable);
                     inner.detail = Some(detail.clone());
@@ -971,6 +1194,8 @@ impl NativeService {
         }
         inner.active_cancellation = None;
         inner.watchers = watchers;
+        inner.published_clocks.clear();
+        inner.consecutive_failures = 0;
         inner.status = ServiceStatus::Running;
         inner.state = Some(LifecycleState::Running);
         self.emit_locked(&mut inner, LifecycleEventKind::Started, None);
@@ -990,7 +1215,7 @@ impl NativeService {
             return ServiceStatus::Unavailable;
         };
         emit_lock_wait("supervise", wait_started.elapsed());
-        let (mut watchers, operation, mut pending_refreshes) = {
+        let (mut watchers, operation, mut pending_refreshes, mut settling) = {
             let Ok(mut inner) = self.inner.lock() else {
                 return ServiceStatus::Unavailable;
             };
@@ -1006,42 +1231,61 @@ impl NativeService {
                 std::mem::take(&mut inner.watchers),
                 self.operation.clone(),
                 std::mem::take(&mut inner.pending_refreshes),
+                std::mem::take(&mut inner.settling),
             )
         };
         let mut callback_failure = None;
         let mut latest_generation = None;
+        let mut published = Vec::new();
         let mut poll_error = None;
         let mut polled_events = 0usize;
         for watcher in &mut watchers {
             let root = watcher.root().to_string_lossy().into_owned();
-            match watcher.poll_debounced(
+            let polled = watcher.poll_debounced(
                 |event: &WatchEvent| {
-                    if callback_failure.is_some() {
-                        pending_refreshes.push(event.clone());
-                        return Ok(());
-                    }
-                    match execute_refresh_event(&operation, &root, event, cancellation.clone()) {
-                        Ok(value) => {
-                            if let (Some(id), Some(complete)) = (
-                                value.get("generationId").and_then(Value::as_str),
-                                value.get("complete").and_then(Value::as_bool),
-                            ) {
-                                latest_generation = Some((id.to_owned(), complete));
-                            }
-                            Ok(())
-                        }
-                        Err(error) => {
-                            pending_refreshes.push(event.clone());
-                            callback_failure = Some(error);
-                            Ok(())
-                        }
-                    }
+                    settling.push(&root, event);
+                    Ok(())
                 },
                 &cancellation,
-            ) {
+            );
+            match polled {
                 Ok(events) => polled_events = polled_events.saturating_add(events.len()),
                 Err(error) => {
                     poll_error = Some(error);
+                    break;
+                }
+            }
+        }
+        let mut groups = refresh_groups(settling.drain_ready()).into_iter();
+        while let Some(group) = groups.next() {
+            match execute_refresh_group(
+                &operation,
+                &group.root,
+                &group.events,
+                cancellation.clone(),
+            ) {
+                Ok(value) => {
+                    let clock = group.events.iter().map(|event| event.source_clock).max();
+                    published.push((group.root.clone(), clock.unwrap_or(0)));
+                    if let (Some(id), Some(complete)) = (
+                        value.get("generationId").and_then(Value::as_str),
+                        value.get("complete").and_then(Value::as_bool),
+                    ) {
+                        latest_generation = Some((id.to_owned(), complete));
+                    }
+                }
+                Err(error) => {
+                    if let Some(watcher) = watchers
+                        .iter_mut()
+                        .find(|watcher| watcher.root().to_string_lossy() == group.root.as_str())
+                    {
+                        watcher.note_callback_failure(error.to_string());
+                    }
+                    pending_refreshes.extend(group.events);
+                    for rest in groups.by_ref() {
+                        pending_refreshes.extend(rest.events);
+                    }
+                    callback_failure = Some(error);
                     break;
                 }
             }
@@ -1050,6 +1294,11 @@ impl NativeService {
             return ServiceStatus::Unavailable;
         };
         inner.active_cancellation = None;
+        inner.settling = settling;
+        for (root, clock) in published {
+            let entry = inner.published_clocks.entry(root).or_insert(0);
+            *entry = (*entry).max(clock);
+        }
         if inner.status == ServiceStatus::Draining {
             inner.pending_refreshes = pending_refreshes;
             inner.watchers = watchers;
@@ -1067,6 +1316,7 @@ impl NativeService {
                 WatchError::Snapshot(crate::watch::SnapshotError::Cancelled)
             ) {
                 let detail = error.to_string();
+                inner.note_failure(watch_error_code(&error), detail.clone());
                 inner.status = ServiceStatus::Degraded;
                 inner.state = Some(if detail.contains("deadline_exceeded:") {
                     LifecycleState::Stale
@@ -1083,6 +1333,7 @@ impl NativeService {
             if error.code == "deadline_exceeded" {
                 inner.note_deadline_failure();
             }
+            inner.note_failure(&error.code, detail.clone());
             inner.status = ServiceStatus::Degraded;
             inner.state = Some(if error.code == "deadline_exceeded" {
                 LifecycleState::Stale
@@ -1100,6 +1351,7 @@ impl NativeService {
                 Some(polled_events.to_string()),
             );
         }
+        inner.consecutive_failures = 0;
         inner.status = ServiceStatus::Running;
         inner.state = Some(LifecycleState::Running);
         inner.detail = None;
@@ -1160,6 +1412,7 @@ impl NativeService {
         cancellation: CancellationToken,
     ) -> BlueprintResponse {
         let status_read = matches!(request.method, Operation::Status | Operation::DbStatus);
+        let status_bounds = Bounds::default().for_request(&request);
         if status_read {
             // `status` is a read of the store's envelope and receipts. It never waits for the
             // service to be ready, for a start that is backing off, or for a build in flight
@@ -1173,6 +1426,7 @@ impl NativeService {
                     object.insert("activity".into(), activity);
                 }
             }
+            response.fit_status_to_bounds(status_bounds);
             return response;
         }
         if self.status() != ServiceStatus::Running {
@@ -1300,7 +1554,7 @@ impl NativeService {
         let mut pending = Value::Null;
         if let Ok(inner) = self.inner.try_lock() {
             service_state = Value::from(inner.status.as_str());
-            pending = Value::from(inner.pending_refreshes.len() as u64);
+            pending = Value::from((inner.pending_refreshes.len() + inner.settling.len()) as u64);
             if let Some(at) = inner.replay_retry_at {
                 let remaining = at.saturating_duration_since(Instant::now());
                 if !remaining.is_zero() {
@@ -1415,23 +1669,35 @@ fn response_for_request(mut response: BlueprintResponse, request_id: &str) -> Bl
     response
 }
 
-fn execute_refresh_event(
+fn execute_refresh_group(
     operation: &Arc<dyn BlueprintOperation>,
     workspace_root: &str,
-    event: &WatchEvent,
+    events: &[WatchEvent],
     cancellation: CancellationToken,
 ) -> Result<Value, BlueprintError> {
+    let Some(first) = events.first() else {
+        return Err(BlueprintError::new(
+            "blueprint_incremental_unsupported",
+            "explicit event set is empty",
+        ));
+    };
+    let source_clock = events
+        .iter()
+        .map(|event| event.source_clock)
+        .max()
+        .unwrap_or(first.source_clock);
+    let paths: Vec<&str> = events.iter().map(|event| event.path.as_str()).collect();
     let mut input = json!({
         "repoRoot": workspace_root,
-        "paths": [event.path],
-        "sourceClock": event.source_clock,
-        "eventKind": format!("{:?}", event.kind).to_ascii_lowercase(),
+        "paths": paths,
+        "sourceClock": source_clock,
+        "eventKind": format!("{:?}", first.kind).to_ascii_lowercase(),
     });
-    if let Some(rename_to) = &event.rename_to {
+    if let Some(rename_to) = &first.rename_to {
         input["renameTo"] = json!(rename_to);
     }
     let mut request = BlueprintRequest::new(
-        format!("watch-refresh-{}-{}", event.source_clock, event.path),
+        format!("watch-refresh-{source_clock}-{}", first.path),
         Operation::Refresh,
         workspace_root,
     );
@@ -1519,6 +1785,8 @@ impl OneShotExecutor {
             }
             Err(error) => BlueprintResponse::failure(Some(request_id), error),
         };
+        let mut response = response;
+        response.fit_status_to_bounds(self.bounds.for_request(&request));
         if let Err(error) = response.validate(self.bounds.for_request(&request)) {
             return BlueprintResponse::failure(response.request_id.clone(), error);
         }
