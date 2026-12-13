@@ -176,7 +176,7 @@ html.os-windows { font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, 
 .rk-fused__main { display: flex; align-items: flex-end; flex: 1; min-width: 0; height: 100%; }
 .rk-fused__drag { flex: 1 1 0; align-self: stretch; min-width: 0; }
 .rk-fused__actions { display: flex; align-items: center; flex: none; align-self: stretch; }
-.rk-fused--reserve-caption { padding-right: calc(3 * var(--rk-caption-width)); }
+.rk-fused.rk-fused--reserve-caption { padding-right: calc(3 * var(--rk-caption-width)); }
 .rk-fused__sheet { position: relative; display: flex; align-items: center; flex: 0 1 auto; min-width: 0; height: calc(100% - var(--rk-fused-top-gap, 8px)); }
 .rk-fused__sheet--wide { flex: 1 1 auto; }
 .rk-fused__sheet > .rk-fused__actions { margin-left: auto; height: 100%; }
