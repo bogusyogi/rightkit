@@ -11634,7 +11634,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-telemetry"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "dirs",
  "libc 0.2.191",

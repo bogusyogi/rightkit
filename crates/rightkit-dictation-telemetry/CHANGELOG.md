@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5
+
+- `feedback` and `http_client` are re-exports of the new `rightkit-feedback` crate (rightkit#2316); the public API is unchanged. The manifest requires `rightkit-feedback` 0.1.0 and no longer requires `rightkit-http`. `rightkit-feedback` 0.1.0 publishes first.
+
 ## 0.2.4
 
 - Add `feedback::submit_feedback_with_diagnostics`: sends the note first, then the diagnostics archive the host builds, under one submission id. A diagnostics failure goes to the host's callback and the report id is still returned.
