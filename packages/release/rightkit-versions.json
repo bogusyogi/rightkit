@@ -918,7 +918,7 @@
       "rightkit-context": "0.2.2",
       "rightkit-context-client": "0.2.0",
       "rightkit-context-core": "0.2.0",
-      "rightkit-context-federation": "0.2.2",
+      "rightkit-context-federation": "0.2.3",
       "rightkit-context-protocol": "0.2.1",
       "rightkit-context-provider-sdk": "0.2.0",
       "rightkit-context-runtime": "0.1.9",
