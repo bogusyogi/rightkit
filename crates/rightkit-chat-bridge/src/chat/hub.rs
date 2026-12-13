@@ -1595,7 +1595,7 @@ pub fn status() -> Status {
 #[cfg(target_os = "linux")]
 pub mod headless {
     use super::*;
-    use crate::chat::deliver_claude::{self, ReplyHub, ReplyMessage};
+    use crate::chat::deliver_claude::{self, ReplyHub};
     use std::io::Read;
     use std::os::fd::FromRawFd;
     use std::sync::atomic::AtomicI32;

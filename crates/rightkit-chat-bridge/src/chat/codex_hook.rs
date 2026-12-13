@@ -39,7 +39,7 @@ use rightkit_hooks::STDIN_CAP;
 use rightkit_hooks::{HookEvent, Reply, Wire};
 #[cfg(unix)]
 use serde_json::{Value, json};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -1253,7 +1253,7 @@ fn parked_in(root: &Path, waited: Duration) -> Vec<Parked> {
             ));
         }
     }
-    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.sort_by_key(|entry| entry.0);
     out.into_iter().map(|(_, p)| p).collect()
 }
 
