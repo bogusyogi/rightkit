@@ -221,6 +221,21 @@ jobs:
           restore-cache: ${{ github.event_name != 'push' }}
       # @rightkit/release's template-contract test runs a real class A check, which runs cargo-deny & cargo-audit only from an
       # enrolled executable; a shard that tests packages/release needs the pinned ones (hygiene pins the same versions).
+      # taiki-e/install-action unpacks the Windows cargo-audit zip with `unzip`, which some windows-2025 images lack (rightkit#2340, run
+      # 49128432823: "unzip: command not found"); put a shim over the system bsdtar, which reads zip, only when unzip is absent.
+      - name: Provide unzip for the Cargo scan tool install
+        if: ${{ contains(format(' {0} ', matrix.tokens), ' npm:packages/release ') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if type -P unzip >/dev/null; then exit 0; fi
+          shim_dir="$RUNNER_TEMP/unzip-shim"
+          mkdir -p "$shim_dir"
+          printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'archive=""' \
+            'for a in "$@"; do case "$a" in -*) ;; *) archive="$a"; break ;; esac; done' \
+            'exec "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$archive"' > "$shim_dir/unzip"
+          chmod +x "$shim_dir/unzip"
+          echo "$shim_dir" >> "$GITHUB_PATH"
       - name: Install the pinned Cargo scan tools for the release template contract
         if: ${{ contains(format(' {0} ', matrix.tokens), ' npm:packages/release ') }}
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1, 7-Zip when Windows has no unzip
