@@ -68,7 +68,7 @@ test("a gate start's matrix ends inside one wave: more planned jobs than max-par
 });
 
 test("ci.yml: all four matrices carry an integer max-parallel, and ci-plan reads those values through matrixMaxParallel", () => {
-  const values = { windows: { shards: 12, closure: 4 }, macos: { shards: 5, closure: 2 } };
+  const values = { windows: { shards: 12, closure: 4 }, macos: { shards: 5, closure: 3 } };
   for (const key of ["windows", "macos"]) {
     const read = matrixMaxParallel(CI, key);
     for (const kind of ["shards", "closure"]) {
@@ -462,11 +462,11 @@ test("GC-T25: no workflow starts on a push or pull request and every gate build 
 test("ci-plan's gate-start path: assertGateStartFits refuses a plan that is over one wave, names the job, and passes the plan the planner cuts", () => {
   const planned = (n, kind = "npm") => Array.from({ length: n }, (_, i) => ({ id: `${kind}-${i}`, kind, tokens: `${kind}:${i}`, units: 1 }));
   const fits = (key, shards, closure) => assertGateStartFits({ workflow: CI, key, plan: { shards: planned(shards), closure: planned(closure, "closure") } });
-  assert.doesNotThrow(() => fits("macos", 5, 2));
+  assert.doesNotThrow(() => fits("macos", 5, 3));
   assert.doesNotThrow(() => fits("windows", 12, 4));
   assert.doesNotThrow(() => fits("macos", 0, 0));
   assert.throws(() => fits("macos", 6, 0), /^Error: shards-macos is planned with 6 jobs but max-parallel is 5/);
-  assert.throws(() => fits("macos", 5, 3), /^Error: closure-macos is planned with 3 jobs but max-parallel is 2/);
+  assert.throws(() => fits("macos", 5, 4), /^Error: closure-macos is planned with 4 jobs but max-parallel is 3/);
   assert.throws(() => fits("windows", 13, 0), /^Error: shards-windows is planned with 13 jobs but max-parallel is 12/);
   // A matrix with no max-parallel cannot be held to one wave, even with nothing planned.
   const none = structuredClone(CI); delete none.jobs["shards-macos"].strategy["max-parallel"];
@@ -481,4 +481,21 @@ test("ci-plan's gate-start path: assertGateStartFits refuses a plan that is over
   // ci-plan calls it for a gate start, once per runner, after planning with the matrices' limits, and nowhere else wraps it.
   const source = fs.readFileSync(path.join(ROOT, "scripts/ci/ci-plan.mjs"), "utf8");
   assert.match(source, /planHost\(\{[^}]*maxJobs: limits \}\);\s*\/\/[^\n]*\n\s*if \(gateStart\) assertGateStartFits\(\{ workflow, key: runner\.key, plan \}\);/);
+});
+
+test("#2341 isolates the measured Mac server checks without evicting the successful group", () => {
+  const config = JSON.parse(fs.readFileSync(path.join(ROOT, "ci/gate.config.json"), "utf8"));
+  const check = ["agent-server", "code-audit-commands", "context-client", "context-federation",
+    "context-runtime", "evidence-commands", "memory", "memory-store", "agent-engine-mobile-runtime",
+    "agent-orchestration", "context", "context-core", "context-provider-sdk", "evidence-application",
+    "github", "memory-client", "repo-graph"].map((n) => "rightkit-" + n);
+  const plan = (closure) => planHost({ host: "macos", label: "xcode-27", universe: { rust: check },
+    selection: { rust: { test: [], check } }, config, maxJobs: { closure } });
+  const old = plan(2);
+  const current = plan(matrixMaxParallel(CI, "macos").closure);
+  assert.equal(current.closure.length, 3);
+  assert.deepEqual(current.closure[1], old.closure[1]);
+  assert.equal(current.closure[2].tokens, "rust-check:rightkit-agent-server");
+  assert.deepEqual(tokensOf(current.closure), check.map((name) => "rust-check:" + name).sort());
+  assertGateStartFits({ workflow: CI, key: "macos", plan: current });
 });

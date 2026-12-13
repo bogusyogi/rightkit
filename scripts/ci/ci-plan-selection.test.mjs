@@ -162,3 +162,25 @@ test("#2337 limits consolidation approval to the reviewed planner and keeps prod
     assert.throws(() => selectNpm({ changedPaths: paths, scanUpgrade, packages }), /global input/);
   }
 });
+
+test("#2341 qualifies only the paired workflow and planner using the actual dependent graph", () => {
+  const shards = "scripts/ci/shards.mjs";
+  const workflow = ".github/workflows/ci.yml";
+  const paths = [shards, workflow];
+  const pairs = {
+    [shards]: ["8fc00cdec42e26193244658b59c580ddc1f998f4", "52e61c0738cf3bc83150e67a3ba045a77e008e75"],
+    [workflow]: ["648d7c27708ea2f53d5d3c8146138d550920523d", "855332c93b8d9ebf10944a3a458b802b5feadc2c"],
+  };
+  const scanUpgrade = reviewedScanUpgrade(paths, (p) => pairs[p]);
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const workspaces = crateWorkspaces(root);
+  const deps = pathDependencies(root, {}, workspaces);
+  const select = (changedPaths) => selectRust({ changedPaths, scanUpgrade, members: workspaces, dependents: (names) => reverseDependents(names, deps) });
+  assert.deepEqual(select(paths).test, ["rightkit-context-protocol", "rightkit-memory-core"]);
+  assert.ok(select(paths).check.includes("rightkit-agent-server"));
+  assert.throws(() => select([...paths, "scripts/ci/gate.mjs"]), /global input/);
+  for (const file of paths) {
+    assert.equal(reviewedScanUpgrade([file], (p) => pairs[p]), false);
+    assert.equal(reviewedScanUpgrade(paths, (p) => p === file ? [pairs[p][0], null] : pairs[p]), false);
+  }
+});
