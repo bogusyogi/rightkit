@@ -102,7 +102,7 @@ Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners 
 | context-budget | `rightkit-context-core` | none | declaration-only | 0 | rightkit-context-core: published 0.2.0 (crates.io) |
 | context-client | `rightkit-context-client` | none | declaration-only | 0 | rightkit-context-client: published 0.2.0 (crates.io) |
 | context-federation | `rightkit-context-federation` | none | declaration-only | 0 | rightkit-context-federation: published 0.2.3 (crates.io) |
-| context-protocol | `rightkit-context-protocol` | none | declaration-only | 0 | rightkit-context-protocol: published 0.2.1 (crates.io) |
+| context-protocol | `rightkit-context-protocol` | none | declaration-only | 0 | rightkit-context-protocol: published 0.2.2 (crates.io) |
 | context-provider-sdk | `rightkit-context-provider-sdk` | none | declaration-only | 0 | rightkit-context-provider-sdk: published 0.2.0 (crates.io) |
 | context-runtime | `rightkit-context-runtime` | none | declaration-only | 0 | rightkit-context-runtime: published 0.1.9 (crates.io) |
 | control | `rightkit-control` | none | declaration-only | 0 | rightkit-control: published 0.6.4 (crates.io) |
@@ -146,7 +146,7 @@ Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners 
 | docx | `rightkit-docs` | none | declaration-only | 0 | rightkit-docs: published 0.1.7 (crates.io) |
 | docx-editor | `@rightkit/docx-editor` | none | declaration-only | 0 | @rightkit/docx-editor: published 0.1.2 (npm) |
 | durable-memory | `rightkit-memory-store` | none | declaration-only | 0 | rightkit-memory-store: published 0.2.4 (crates.io) |
-| durable-memory-core | `rightkit-memory-core` | none | declaration-only | 0 | rightkit-memory-core: published 0.2.1 (crates.io) |
+| durable-memory-core | `rightkit-memory-core` | none | declaration-only | 0 | rightkit-memory-core: published 0.2.2 (crates.io) |
 | embeddings | `rightkit-embed` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-embed: published 0.7.2 (crates.io) |
 | engine-host | `rightkit-engine-host` | none | declaration-only | 0 | rightkit-engine-host: published 0.2.1 (crates.io) |
 | evidence | `rightkit-evidence` | none | declaration-only | 0 | rightkit-evidence: published 0.1.1 (crates.io) |
