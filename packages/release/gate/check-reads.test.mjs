@@ -18,7 +18,7 @@ import { loadTomlParse } from "../toml-parser.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const RUNNER = "node packages/release/cli/right-release.mjs";
 const under = (file, dir) => dir === "." || file === dir || file.startsWith(`${dir}/`);
-const temp = (t, prefix = "rk-reads-") => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
+const temp = (t, prefix = "rk-reads-") => { const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), prefix)); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
 const writer = (dir) => (f, text) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), typeof text === "string" ? text : `${JSON.stringify(text, null, 2)}\n`); };
 
 // ---- the checker's own code and the tools (conditions a and b) ----
