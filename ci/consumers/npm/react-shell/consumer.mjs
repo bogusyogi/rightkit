@@ -91,7 +91,7 @@ try {
     for (const name of ['FusedCurves', 'FusedTabs', 'FusedTitlebar', 'PageTab']) assert.equal(typeof ui[name], 'function', `${name} is exported from ./react`);
     assert.equal(ui.useFocusTrap, platformHeadless.useFocusTrap);
     assert.throws(() => import.meta.resolve('@tauri-apps/plugin-os'), error => error.code === 'ERR_MODULE_NOT_FOUND', 'the optional OS plugin is not part of this installation');
-    return { rootExports: rootSurface.length, reactExports: reactSurface.length, headlessExports: 20, stylesheets: stylesheets.length };
+    return { rootExports: rootSurface.length, reactExports: reactSurface.length, headlessExports: Object.keys(headless).length, stylesheets: stylesheets.length };
   });
 
   await run('navigation-and-palette-selection-helpers', async () => {
