@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2
+
+- Additive patch (O30): every `^0.2` requirement accepts it. A block's `recoveryHandle` is not added to context packet v1: the v1 schema `context-packet.v1.schema.json` is byte-identical to 0.2.1 (its `$defs.block` keeps `additionalProperties: false`), `BlockV1` and `ContextPacketV1` are unchanged and keep `deny_unknown_fields`, so a v1 writer never emits `recoveryHandle` and a v1 reader refuses a block that carries it.
+- Context packet v2: `ContextPacketV2` and `BlockV2` (v1 plus an optional `recoveryHandle`, the retained-original handle of a reduced block), schema `context-packet.v2.schema.json` (`schemaVersion` const 2), golden fixture `context-packet.v2.golden.json`, and a `ContextPacketV2` entry appended to `SHAPES`.
+- Explicit negotiation: `ContextPacketVersion` (default `V1`); `ContextPacketVersion::negotiate(accepted)` chooses V2 only when the caller lists 2 and keeps V1 for an empty list; `from_schema_version` reads a packet's version; `ContextPacketVersionError` names an unsupported version (`Unsupported`, `NoneAccepted`). `ContextPacketV2::from(v1)` lifts a packet with no handles; `ContextPacketV1::try_from(v2)` refuses a block with a handle (`RecoveryHandleRequiresV2`). Constants `CONTEXT_PACKET_V1_SCHEMA_VERSION`, `CONTEXT_PACKET_V2_SCHEMA_VERSION`, `CONTEXT_PACKET_SCHEMA_VERSIONS`.
+
 ## 0.2.1
 
 - Released with the `rightkit-fs` 0.5 dependency already on main (the published previous version still required `rightkit-fs` ^0.4, so consumers carried two `rightkit-fs` versions; bogusyogi/pulse#643).

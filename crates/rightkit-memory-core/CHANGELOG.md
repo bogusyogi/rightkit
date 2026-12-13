@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2
+
+- Additive patch (O30): every `^0.2` requirement accepts it. The planner's `BlockV1` does not gain `recovery_handle`: `BlockV1`, `ContextPacketV1`, `PlannerInput`, `PlannerOutput` and `PlannerError` are unchanged, and the packet `plan` emits stays v1 and serializes exactly as in 0.2.1.
+- Context packet v2, mirroring `rightkit-context-protocol` 0.2.2: `ContextPacketV2` and `BlockV2` (v1 plus an optional `recovery_handle`, serialized as `recoveryHandle`). The planner emits it only on the v2 path, `PlannerOutput::packet_v2()`, which sets `schemaVersion` 2 and leaves every handle empty for the reducer to fill.
+- Explicit negotiation: `ContextPacketVersion` (default `V1`) with `negotiate(accepted)` (V2 only when the caller lists 2; an empty list keeps V1) and `from_schema_version`, and `ContextPacketVersionError` for an unsupported version. `ContextPacketV2::from(v1)` lifts; `ContextPacketV1::try_from(v2)` refuses a block with a handle (`RecoveryHandleRequiresV2`). Constants `CONTEXT_PACKET_V1_SCHEMA_VERSION`, `CONTEXT_PACKET_V2_SCHEMA_VERSION`, `CONTEXT_PACKET_SCHEMA_VERSIONS`.
+
 ## 0.2.1
 
 - Released with the `rightkit-fs` 0.5 dependency already on main (the published previous version still required `rightkit-fs` ^0.4, so consumers carried two `rightkit-fs` versions; bogusyogi/pulse#643).

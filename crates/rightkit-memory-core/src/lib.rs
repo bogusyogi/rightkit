@@ -53,9 +53,11 @@ pub use graph::{
     RelationProvenance, CANONICAL_RELATIONS,
 };
 pub use planner::{
-    plan, BlockV1, BudgetV1, CandidateV1, ContextCandidateSetV1, ContextPacketV1, ContextReceiptV2,
+    plan, BlockV1, BlockV2, BudgetV1, CandidateV1, ContextCandidateSetV1, ContextPacketV1,
+    ContextPacketV2, ContextPacketVersion, ContextPacketVersionError, ContextReceiptV2,
     DegradationReason, FallbackMode, OmissionV1, PlannerError, PlannerInput, PlannerOutput,
-    ProviderCeilingV1, ProviderStatus, StructuredFallbackEvent,
+    ProviderCeilingV1, ProviderStatus, StructuredFallbackEvent, CONTEXT_PACKET_SCHEMA_VERSIONS,
+    CONTEXT_PACKET_V1_SCHEMA_VERSION, CONTEXT_PACKET_V2_SCHEMA_VERSION,
 };
 pub use quant::{quantized_cosine, QuantizedVector};
 pub use registry::{MemoryRegistry, RegistryError};
