@@ -4391,9 +4391,9 @@
       "pkId": "PK220",
       "id": "ci/consumers/rightkit-memory-client/src/main.rs",
       "files": {
-        "Cargo.toml": "1a801ac4cc33f442f19465098791f405d2ee21a3ea3398946e8c5dca1e308d56",
+        "Cargo.toml": "69246dc5a52472a39d9419dd88c94eacfc2d195c541723958b461518923aa698",
         "README.md": "a4009abfca40ff9c69ecfca26304776856dc980112b4442271c7fb0236a9c48b",
-        "src/main.rs": "48df64f9a0a4fb691d327b75f951e30d0409278e620a788cd1e8915c4be53e10"
+        "src/main.rs": "1cd272c647ee7a8bdbb72812bc1f7bcc7b691112b7fd99cfd28a1aec236bc634"
       }
     },
     "rightkit-launcher-win": {

@@ -1,4 +1,12 @@
 # Changelog
+## 0.2.1
+- The process-wide `MembraneHandle::shared()` is no longer found once and kept (rightkit#1985, coderight#267). While no payload is on the machine it looks again on each call, so a Membrane installed after the process started binds without a restart.
+  - New `MembraneHandle::refresh()` looks again and rebinds when the payload or its refusal changed; `MembraneHandle::epoch()` and `shared_with_epoch()` give the binding's epoch, which rises on each rebind.
+  - New `BindingState` (`Unbound`, `Bound`, `Refused`) and `MembraneHandle::binding_state()`.
+  - Concurrent `refresh()` calls cannot put back an older handle or lower the epoch, nor install a result found under roots that `use_locator_roots()` has since replaced: a rebind commits only if the binding and the roots are still the ones it started from, and otherwise looks again (a few attempts, then it returns the current binding).
+  - `blueprint_search` goes through the shared handle (refreshed on each call) instead of `MembraneCli::backend()`.
+- New `MembraneHandle::use_locator_roots()` lets an embedding host set where the payload is looked for; `locate` and `locate_verified` follow it. A payload replaced at the same path is verified again on `refresh()` when its size or modification time changed; a replacement with the same size and the same modification time is not detected.
+  - The check also covers the runtime manifests stored beside the binary (`manifest.json`, `runtime-artifact.json`): a manifest-only change rebinds and verifies again. A refusal is identified by the payload paths it was found at as well as its text, so two different roots that fail with the same words replace the handle and raise the epoch.
 
 ## 0.2.0
 
