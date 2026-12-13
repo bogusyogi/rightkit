@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.4 (unpublished)
+- Windows: `sweep_stale_temps_report` and `sweep_stale_temps` take at most one process snapshot per call and reuse it for every temp name, and none when no name's `OpenProcess` fails with ERROR_INVALID_PARAMETER. The snapshot was taken once per such name, about 10 ms each with ~530 processes. A single-PID liveness check is unchanged: it opens the process with `PROCESS_QUERY_LIMITED_INFORMATION` and reads `GetExitCodeProcess`, and a dead PID is still reported only after a complete bounded snapshot omits it. Non-Windows behavior is unchanged. (bogusyogi/rightkit#1531, bogusyogi/pulse#449)
+
 ## 0.5.3
 - Add `profile_home::profile_folders`, `claude_config_dirs` and `claude_sessions_dirs` (feature `app-dirs`): the one list of Claude Code config and `sessions` folders of an account (`CLAUDE_CONFIG_DIR`, `~/.claude`, and `claude-config` or `.claude` in each folder under the profiles folder). Additive. (bogusyogi/pulse#704)
 

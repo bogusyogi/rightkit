@@ -2052,7 +2052,7 @@
       "pkId": "PK01",
       "id": "ci/consumers/rightkit-fs/src/main.rs",
       "files": {
-        "Cargo.toml": "da499e14dcd0c841e32f0393f6030ac91fb09dcf66da7b7ddf9b336933c09532",
+        "Cargo.toml": "f6ee01f10f54ba007632d6e80c6cc88e60f5e40eb67af18a44979405965bd5ca",
         "README.md": "f650550be439700dda9838bf353828c5b81364dd25e5ba4cc9a4fd1158097ea8",
         "src/main.rs": "4de0c0379119ad9c76ded3186f53c0edec88b68134e5944a8caeab0d3694a036"
       }
