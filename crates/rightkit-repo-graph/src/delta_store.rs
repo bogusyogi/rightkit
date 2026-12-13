@@ -443,7 +443,7 @@ use rightkit_db::rusqlite::{self, params, Connection, OptionalExtension};
 use serde_json::{Map, Value};
 
 /// Mirrors `delta.eventKind`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum EventKind {
     Create,
     Modify,
@@ -456,7 +456,7 @@ pub enum EventKind {
 /// for this file. Mirrors `{ provider, parsed: { nodes, edges,
 /// dependencies }, fileReport }` (this port does not use `fileReport`; see
 /// module docs on `provider_ranks`/search-projection scope).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct FactBatch {
     pub provider_id: String,
     pub provider_version: String,
@@ -468,7 +468,7 @@ pub struct FactBatch {
 }
 
 /// Mirrors the subset of the legacy `delta` object this port acts on.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FileDelta {
     pub path: String,
     pub event_kind: EventKind,

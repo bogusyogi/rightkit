@@ -25,6 +25,8 @@ pub enum StoreError {
     GenerationNotFound,
     #[error("generation mismatch: expected {expected}, observed {observed}")]
     GenerationMismatch { expected: String, observed: String },
+    #[error("stored generation of {rows} rows is above the {limit}-row whole-graph read limit")]
+    GenerationTooLarge { rows: u64, limit: u64 },
 }
 
 /// The persisted generation envelope.  Envelope values remain JSON because
@@ -395,6 +397,14 @@ pub fn load_path_file_report(conn: &Connection, path: &str) -> Result<Option<Val
 
 /// Read the full persisted generation, or `None` when no envelope is sealed.
 pub fn load_generation(conn: &Connection) -> Result<Option<Generation>, StoreError> {
+    let (stored_nodes, stored_edges) = stored_graph_rows(conn)?;
+    let rows = stored_nodes.saturating_add(stored_edges);
+    if rows > crate::memory::MAX_WHOLE_GRAPH_READ_ROWS {
+        return Err(StoreError::GenerationTooLarge {
+            rows,
+            limit: crate::memory::MAX_WHOLE_GRAPH_READ_ROWS,
+        });
+    }
     // One whole-graph materialisation at a time (#635).
     let _gate = crate::memory::full_graph_guard();
     let envelope = read_generation_envelope(conn)?;

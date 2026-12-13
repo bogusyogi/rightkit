@@ -441,14 +441,31 @@ fn identity_from_store(
     repo_root: &Path,
     require_clean: bool,
 ) -> Result<Identity, BlueprintError> {
-    let generation = crate::store::load_generation(conn)
-        .map_err(|error| fail("snapshot_missing", error.to_string()))?
-        .ok_or_else(|| {
-            fail(
-                "snapshot_missing",
-                "no persisted Blueprint generation exists",
-            )
-        })?;
+    let generation = crate::memory::load_held(
+        crate::memory::OVER_BUDGET_COPY_WAIT,
+        |held| {
+            let mut error = fail(
+                "blueprint_generation_busy",
+                "another over-budget Blueprint generation is still in use; retry when it finishes",
+            );
+            error.details = Some(json!({"heldGenerations": held}));
+            error
+        },
+        || {
+            crate::store::load_generation(conn).map_err(|error| match error {
+                crate::store::StoreError::GenerationTooLarge { .. } => {
+                    crate::engine::store_error(error)
+                }
+                other => fail("snapshot_missing", other.to_string()),
+            })
+        },
+    )?
+    .ok_or_else(|| {
+        fail(
+            "snapshot_missing",
+            "no persisted Blueprint generation exists",
+        )
+    })?;
     let manifest = generation
         .manifest
         .clone()

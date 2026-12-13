@@ -245,7 +245,7 @@ impl DependentRepairs {
 
 /// A change to the pending dependent repairs, written in the same transaction as the deltas it
 /// belongs to: `add` is merged in, then every path in `done` is removed.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DependentRepairsUpdate {
     pub add: DependentRepairs,
     pub done: Vec<String>,

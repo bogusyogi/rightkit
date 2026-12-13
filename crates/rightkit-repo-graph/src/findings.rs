@@ -89,7 +89,7 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
         }
         let surface = evidence.and_then(|e| e.get("moduleSurface")).cloned().unwrap_or_else(|| json!({"path":path,"parseStatus":"unsupported","exports":[],"starReexports":[],"requests":[],"open":[]}));
         match surface.get("parseStatus").and_then(Value::as_str) {
-            Some("ok") => {
+            Some("ok") if surface.get("language").and_then(Value::as_str) != Some("rust") => {
                 surfaces.insert(path, surface);
             }
             Some("failed") => omissions.push(omission(&path, "parse_failed", None, None, None)),
@@ -737,12 +737,15 @@ fn digest_value(value: &Value) -> Result<String, BlueprintError> {
     Ok(rightkit_fs::digest::sha256_bytes(&bytes))
 }
 fn bound_response(v: &Value, c: &RequestContext) -> Result<(), BlueprintError> {
-    if serde_json::to_vec(v)
+    let measured = serde_json::to_vec(v)
         .map_err(|e| BlueprintError::malformed(e.to_string()))?
-        .len()
-        > c.bounds.max_response_bytes
-    {
-        Err(BlueprintError::oversized("response_bytes"))
+        .len();
+    if measured > c.bounds.max_response_bytes {
+        Err(BlueprintError::oversized_by(
+            "response_bytes",
+            measured,
+            c.bounds.max_response_bytes,
+        ))
     } else {
         Ok(())
     }

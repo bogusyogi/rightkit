@@ -242,7 +242,33 @@ fn component_section(sources: &OrientationSources<'_>, path: &str) -> Orientatio
     let manifests: HashSet<&str> = file_nodes(sources.generation)
         .filter(|file| MANIFESTS.iter().any(|(name, _)| *name == basename(file)))
         .collect();
+    let indexed_manifest = |candidate: &str| -> bool {
+        manifests.contains(candidate)
+            || sources.connection.is_some_and(|connection| {
+                connection
+                    .query_row(
+                        "SELECT 1 FROM files WHERE path = ?1",
+                        rightkit_db::rusqlite::params![candidate],
+                        |_| Ok(()),
+                    )
+                    .is_ok()
+            })
+    };
     let count_files = |dir: &str| -> usize {
+        if let Some(connection) = sources.connection {
+            let counted: Result<i64, _> = if dir.is_empty() {
+                connection.query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0))
+            } else {
+                connection.query_row(
+                    "SELECT COUNT(*) FROM files WHERE substr(path, 1, length(?1)) = ?1",
+                    rightkit_db::rusqlite::params![format!("{dir}/")],
+                    |row| row.get(0),
+                )
+            };
+            if let Ok(counted) = counted {
+                return usize::try_from(counted).unwrap_or(0);
+            }
+        }
         if dir.is_empty() {
             return file_nodes(sources.generation).count();
         }
@@ -259,7 +285,7 @@ fn component_section(sources: &OrientationSources<'_>, path: &str) -> Orientatio
         let found = MANIFESTS
             .iter()
             .map(|(name, kind)| (join_dir(&dir, name), *kind))
-            .find(|(candidate, _)| manifests.contains(candidate.as_str()));
+            .find(|(candidate, _)| indexed_manifest(candidate));
         let Some((manifest, kind)) = found else {
             continue;
         };
@@ -370,7 +396,17 @@ fn config_section(
     for dir in ancestor_dirs(path) {
         for name in &names {
             let candidate = join_dir(&dir, name);
-            if !present.contains(candidate.as_str()) {
+            let indexed = present.contains(candidate.as_str())
+                || sources.connection.is_some_and(|connection| {
+                    connection
+                        .query_row(
+                            "SELECT 1 FROM files WHERE path = ?1",
+                            rightkit_db::rusqlite::params![candidate.as_str()],
+                            |_| Ok(()),
+                        )
+                        .is_ok()
+                });
+            if !indexed {
                 continue;
             }
             total += 1;

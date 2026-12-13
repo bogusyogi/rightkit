@@ -10,10 +10,37 @@
 //! roots and therefore different keys.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Once, OnceLock};
+use std::time::{Duration, SystemTime};
 use xxhash_rust::xxh3::xxh3_128;
 
 static STATE_ROOT: OnceLock<PathBuf> = OnceLock::new();
+static SWEEP: Once = Once::new();
+
+/// A graph whose repository is gone is kept this long after its last write before it is removed.
+const ORPHAN_MIN_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// The graph of a workflow checkout (a checkout holding [`WORKFLOW_CHECKOUT_MARKER`]) has its
+/// `graph` directory (the derived store) removed once nothing in the state directory was written
+/// for this long, so the next request rebuilds it. The findings baselines beside it are kept, and a
+/// store holding a user-named snapshot is kept whole: neither can be rebuilt from source.
+const WORKFLOW_IDLE_AGE: Duration = Duration::from_secs(3 * 24 * 60 * 60);
+
+/// The file a tool that creates disposable workflow checkouts writes at the checkout's root. Only a
+/// checkout holding it is subject to the workflow idle prune; the folder name is never consulted.
+pub const WORKFLOW_CHECKOUT_MARKER: &str = ".rightkit-workflow-checkout";
+
+/// The construction lease a build holds, in the `graph` directory (see the engine's build lease).
+const CONSTRUCTION_LEASE: &str = "construction.lease";
+
+const PRUNE_LEASE_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// What one prune removed.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct PruneReport {
+    pub removed: Vec<PathBuf>,
+    pub bytes_freed: u64,
+}
 
 /// Install the state root. Set once; a later call with a different root is ignored and reports
 /// `false`.
@@ -98,9 +125,18 @@ pub fn graph_db_display(root: &Path) -> String {
 /// generation first, and any failure leaves the legacy files in place. Runs before each request,
 /// costs one `stat` when no legacy store exists, and does nothing without a state root.
 pub fn retire_legacy_graph(root: &Path) {
-    if state_root().is_none() {
+    let Some(state) = state_root() else {
         return;
-    }
+    };
+    SWEEP.call_once(|| {
+        let keep = repo_state_dir(root);
+        let state = state.to_path_buf();
+        let _ = std::thread::Builder::new()
+            .name("blueprint-graph-prune".into())
+            .spawn(move || {
+                prune_orphaned_graphs(&state, ORPHAN_MIN_AGE, WORKFLOW_IDLE_AGE, &keep);
+            });
+    });
     let legacy_dir = root.join(".agent").join("graph");
     let legacy_db = legacy_dir.join("graph.db");
     if !legacy_db.exists() {
@@ -132,4 +168,230 @@ pub fn retire_legacy_graph(root: &Path) {
     }
     // Removes the directory only when nothing else remains in it.
     let _ = std::fs::remove_dir(&legacy_dir);
+}
+
+/// Remove the derived graphs nobody needs, so the state root does not keep a multi-gigabyte store
+/// per deleted or idle checkout. Only a state directory's `graph` subdirectory is ever removed:
+/// findings baselines stay, and a graph stays whole while its `graph.db` or any
+/// `graph.db.replaced-*` beside it holds a user-named snapshot or cannot be read. A graph is
+/// removed when it is not `keep`, its `graph.db` names a `repoRoot`, nothing in the state directory
+/// was written within the age that applies, and either the root is confirmed absent while its
+/// parent is confirmed present (`min_age`; an unmounted volume or an unreadable path is never taken
+/// for a deleted checkout), or the root holds [`WORKFLOW_CHECKOUT_MARKER`] (`workflow_idle`). The
+/// graph is taken only under the construction lease without waiting (a graph being built stays),
+/// re-checked under it, and renamed to a `.pruning-<ms>` sibling before it is deleted, so no
+/// half-deleted store is ever visible at the live path; the lease record goes with the renamed
+/// directory. A state directory left empty by an orphan's prune is removed too, and a `.pruning-*`
+/// left by an interrupted prune is finished once it is older than the prune's lease time (a
+/// younger one may still be another prune's delete in progress). The report lists what was
+/// removed.
+pub fn prune_orphaned_graphs(
+    state: &Path,
+    min_age: Duration,
+    workflow_idle: Duration,
+    keep: &Path,
+) -> PruneReport {
+    let mut report = PruneReport::default();
+    let Ok(entries) = std::fs::read_dir(state.join("blueprint")) else {
+        return report;
+    };
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        if dir == keep || !dir.is_dir() {
+            continue;
+        }
+        finish_interrupted_prunes(&dir, &mut report);
+        let orphaned = is_orphaned(&dir, min_age);
+        if !orphaned && !is_idle_workflow(&dir, workflow_idle) {
+            continue;
+        }
+        let graph = dir.join("graph");
+        let options = rightkit_fs::LeaseOptions::new(PRUNE_LEASE_TTL).label("repo-graph prune");
+        let Ok(rightkit_fs::Acquire::Acquired(lease)) =
+            rightkit_fs::Lease::try_acquire(&graph.join(CONSTRUCTION_LEASE), &options)
+        else {
+            continue;
+        };
+        let still_prunable = if orphaned {
+            is_orphaned(&dir, min_age)
+        } else {
+            is_idle_workflow(&dir, workflow_idle)
+        };
+        if !still_prunable {
+            continue;
+        }
+        let doomed = dir.join(format!(".pruning-{}", unix_ms()));
+        if std::fs::rename(&graph, &doomed).is_err() {
+            continue;
+        }
+        std::mem::forget(lease);
+        let bytes = directory_bytes(&doomed);
+        if std::fs::remove_dir_all(&doomed).is_err() {
+            continue;
+        }
+        report.bytes_freed += bytes;
+        let removed = if orphaned && std::fs::remove_dir(&dir).is_ok() {
+            dir
+        } else {
+            graph
+        };
+        report.removed.push(removed);
+    }
+    report
+}
+
+fn finish_interrupted_prunes(dir: &Path, report: &mut PruneReport) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(started_ms) = entry
+            .file_name()
+            .to_string_lossy()
+            .strip_prefix(".pruning-")
+            .and_then(|stamp| stamp.parse::<u128>().ok())
+        else {
+            continue;
+        };
+        if !path.is_dir() || unix_ms().saturating_sub(started_ms) < PRUNE_LEASE_TTL.as_millis() {
+            continue;
+        }
+        let bytes = directory_bytes(&path);
+        if std::fs::remove_dir_all(&path).is_ok() {
+            report.bytes_freed += bytes;
+            report.removed.push(path);
+        }
+    }
+}
+
+fn unix_ms() -> u128 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis())
+        .unwrap_or_default()
+}
+
+fn is_orphaned(dir: &Path, min_age: Duration) -> bool {
+    let graph = dir.join("graph");
+    let db = graph.join("graph.db");
+    if !db.is_file() {
+        return false;
+    }
+    let Some(root) = stored_repo_root(&db) else {
+        return false;
+    };
+    let Some(parent) = root.parent() else {
+        return false;
+    };
+    if !matches!(root.try_exists(), Ok(false)) || !matches!(parent.try_exists(), Ok(true)) {
+        return false;
+    }
+    holds_named_snapshots(&graph) == Some(false) && idle_for(dir, min_age)
+}
+
+fn is_idle_workflow(dir: &Path, workflow_idle: Duration) -> bool {
+    let graph = dir.join("graph");
+    let db = graph.join("graph.db");
+    if !db.is_file() {
+        return false;
+    }
+    let Some(root) = stored_repo_root(&db) else {
+        return false;
+    };
+    if !matches!(root.join(WORKFLOW_CHECKOUT_MARKER).try_exists(), Ok(true)) {
+        return false;
+    }
+    holds_named_snapshots(&graph) == Some(false) && idle_for(dir, workflow_idle)
+}
+
+fn idle_for(dir: &Path, age: Duration) -> bool {
+    match newest_write(dir).and_then(|at| SystemTime::now().duration_since(at).ok()) {
+        Some(idle) => idle >= age,
+        None => false,
+    }
+}
+
+/// Whether `graph.db` or any store set aside beside it as `graph.db.replaced-<ms>` (or
+/// `graph.db.replaced-<ms>-<n>` when that name was taken) holds a user-named snapshot. `None` when
+/// any of them cannot be read, which callers treat as doubt.
+fn holds_named_snapshots(graph: &Path) -> Option<bool> {
+    let mut stores = vec![graph.join("graph.db")];
+    for entry in std::fs::read_dir(graph).ok()? {
+        let entry = entry.ok()?;
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .strip_prefix("graph.db.replaced-")
+            .is_some_and(|stamp| {
+                stamp.split('-').count() <= 2
+                    && stamp
+                        .split('-')
+                        .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+            })
+        {
+            stores.push(entry.path());
+        }
+    }
+    let mut holds = false;
+    for store in stores {
+        let connection = crate::store::open_store_read_only(&store).ok()?;
+        let count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM named_snapshot", [], |row| row.get(0))
+            .ok()?;
+        holds |= count > 0;
+    }
+    Some(holds)
+}
+
+fn stored_repo_root(db: &Path) -> Option<PathBuf> {
+    let connection = crate::store::open_store_read_only(db).ok()?;
+    let envelope = crate::store::read_generation_envelope(&connection)
+        .ok()
+        .flatten()?;
+    let root = envelope.repo_root?;
+    let text = root.as_str()?;
+    (!text.is_empty()).then(|| PathBuf::from(text))
+}
+
+fn newest_write(dir: &Path) -> Option<SystemTime> {
+    let mut newest = None;
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(current) = pending.pop() {
+        for entry in std::fs::read_dir(&current).ok()?.flatten() {
+            let metadata = entry.metadata().ok()?;
+            if metadata.is_dir() {
+                pending.push(entry.path());
+                continue;
+            }
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.ends_with("-shm") || name.starts_with(CONSTRUCTION_LEASE) {
+                continue;
+            }
+            let modified = metadata.modified().ok()?;
+            if newest.is_none_or(|seen| modified > seen) {
+                newest = Some(modified);
+            }
+        }
+    }
+    newest
+}
+
+fn directory_bytes(dir: &Path) -> u64 {
+    let mut total = 0;
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(current) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            match entry.metadata() {
+                Ok(metadata) if metadata.is_dir() => pending.push(entry.path()),
+                Ok(metadata) => total += metadata.len(),
+                Err(_) => {}
+            }
+        }
+    }
+    total
 }

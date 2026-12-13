@@ -100,6 +100,8 @@ pub enum ImportName {
     RustUse,
     /// The name of a Rust `mod name;` declaration without a body.
     RustMod,
+    /// The crate named by a Rust `extern crate name;` declaration.
+    RustExternCrate,
     /// The `src` or `href` of a script or link element.
     HtmlAttribute,
 }
@@ -419,6 +421,10 @@ const RS_IMPORTS: &[ImportRule] = &[
     ImportRule {
         node_types: &["mod_item"],
         name: ImportName::RustMod,
+    },
+    ImportRule {
+        node_types: &["extern_crate_declaration"],
+        name: ImportName::RustExternCrate,
     },
 ];
 

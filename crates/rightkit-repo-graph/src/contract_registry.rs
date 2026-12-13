@@ -197,6 +197,12 @@ fn contract_from_node(
             .domain_identity_address
             .clone()
             .or_else(|| node.name.clone());
+    } else if labels.contains("PackagePin") {
+        kind = Some("package_pin");
+        address = node
+            .domain_identity_address
+            .clone()
+            .or_else(|| node.name.clone());
     }
 
     let (kind, address) = match (kind, address) {
