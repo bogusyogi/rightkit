@@ -11,7 +11,7 @@
 //       prove the reviewer wrote that line.
 //   (b) a local Class A through the installed gate passed whole on the head; any failed check refuses (no hosted job
 //       runs Class A, so nothing is left to a later run).
-//   (c) main's latest `ci` push run is completed and green, and no `ci` run is in progress on main.
+//   (c) main's latest `ci` dispatch is completed and green on its tip, and no `ci` run is in progress on main.
 //   (d) the head is current: it contains main's present tip (git merge-base --is-ancestor), so the merged tree is main's
 //       tip plus the change. No CI run on the head is asked for: a pull request starts no CI (G17, GC-T25) and the gate
 //       dispatches ci.yml with --ref main (gate.json ci.ref), whose guard refuses unless expected_sha is the commit it
@@ -25,8 +25,8 @@
 // After the merge (part 2): main's new tree must equal the head's tree and both tree ids are printed for the board, and
 // the same local Class A runs on main's new tip. The qualifying run is then the gate-dispatched `ci.yml` run
 // (workflow_dispatch, --ref main) whose head_sha is main's new tip: its jobs must all have succeeded and every job
-// must be success or skipped (checkMainGateRun); Class A ran in the gate's local run before the dispatch. A push run on that tip only
-// runs the cheap rows and compiles nothing, so it never qualifies. With --wait-main the script waits for that run and
+// must be success or skipped (checkMainGateRun). Class A ran in the gate's local run before the dispatch.
+// The merge starts no CI. With --wait-main the script waits for the gate's dispatch and
 // refuses unless it is green; without it, that run is read by hand before anything else merges. Nothing publishes
 // until that run is green (exact-commit admission).
 import { spawnSync } from "node:child_process";
@@ -39,7 +39,7 @@ const PUBLISH_WORKFLOWS = /^(qualify-direct|publish|publish-direct|publish-relay
 const GATE_PASS = /rightkit-gate: --to check: pass \(RustRight gate, check\)/;
 
 class Refusal extends Error {}
-// The run name carries the event ("rightkit-shared-ci push"), so a run is matched by its workflow file.
+// The run name carries a request ID, so a run is matched by its workflow file.
 const isCi = (r) => String(r.path ?? "").replace(/@.*$/, "") === ".github/workflows/ci.yml";
 const refuse = (check, why) => { throw new Refusal(`(${check}) ${why}`); };
 const short = (sha) => String(sha).slice(0, 9);
@@ -106,12 +106,12 @@ export function checkHold(comments, now) {
 // (c) and (e) from the runs on main.
 export function checkMain(runs, mainSha) {
   const onMain = runs.filter((r) => isCi(r) && r.head_branch === "main");
-  // Any ci run in progress on main blocks, a gate dispatch included; only push runs decide whether main is green.
+  // Any ci run in progress on main blocks. Only a dispatch can establish that main is green.
   const busy = onMain.filter((r) => r.status !== "completed");
-  const ci = onMain.filter((r) => r.event === "push");
+  const ci = onMain.filter((r) => r.event === "workflow_dispatch");
   if (busy.length) refuse("c", `a ci run is in progress on main (${busy.map((r) => r.id).join(", ")})`);
   const latest = ci.sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))[0];
-  if (!latest) refuse("c", "main has no ci push run to read");
+  if (!latest) refuse("c", "main has no gate-dispatched ci run to read");
   if (latest.head_sha !== mainSha) refuse("c", `main's latest ci run is on ${short(latest.head_sha)}, not main's tip ${short(mainSha)}`);
   if (latest.conclusion !== "success") refuse("c", `main's latest ci run ${latest.id} is ${latest.conclusion}`);
   const pub = runs.filter((r) => PUBLISH_WORKFLOWS.test(String(r.path ?? "").replace(/^\.github\/workflows\//, "").replace(/\.ya?ml$/, "")) && r.status !== "completed");
@@ -119,12 +119,9 @@ export function checkMain(runs, mainSha) {
   return latest;
 }
 
-// After the merge: the qualifying run on main's new tip. A push run is never it (the cheap rows compile nothing); only a
-// gate-dispatched ci.yml run whose head_sha is the new tip counts. Returns the newest such run, or null while there is none:
-// the merge itself starts a push run on the tip, so a push-only tip means the dispatch has not come yet, and the caller keeps
-// waiting (see pushOnlyEvents for the timeout message).
+// The merge starts no CI. Wait for a dispatch of ci.yml on main at the exact merged commit.
 export function selectMainGateRun(runs, newMain) {
-  const onTip = runs.filter((r) => isCi(r) && r.head_sha === newMain);
+  const onTip = runs.filter((r) => isCi(r) && r.head_branch === "main" && r.head_sha === newMain);
   return onTip.filter((r) => r.event === "workflow_dispatch")
     .sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))[0] ?? null;
 }
@@ -138,6 +135,7 @@ export function pushOnlyEvents(runs, newMain) {
 // run on exactly `newMain`, completed and successful, every job success or skipped. The hygiene log is not read here.
 export function checkGateRunJobs({ run, jobs }, { newMain }) {
   if (!run) refuse("after", `no gate-dispatched ci run on main's tip ${short(newMain)}`);
+  if (!isCi(run) || run.head_branch !== "main") refuse("after", `run ${run.id} is not a ci.yml run on main`);
   if (run.event !== "workflow_dispatch") refuse("after", `ci run ${run.id} is a ${run.event} run, not the gate's dispatch (a push run compiles nothing)`);
   if (run.head_sha !== newMain) refuse("after", `ci run ${run.id} is on ${short(run.head_sha ?? "unknown")}, not main's tip ${short(newMain)}`);
   if (run.status !== "completed" || run.conclusion !== "success") refuse("after", `the gate-dispatched ci run ${run.id} is ${run.status} ${run.conclusion ?? ""}`.trim());
@@ -195,7 +193,7 @@ export async function mergeBatch({ pr, method = "squash", apply = false, waitMai
   log(`(a) approved in comment ${verdict.id}; limit: one GitHub account posts for every lane, so the author is not proven`);
   checkLocalClassA(localClassA(head));
   log(`(b) local Class A on ${short(head)}: pass`);
-  const runs = api(`repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=10`).workflow_runs;
+  const runs = api(`repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&event=workflow_dispatch&per_page=10`).workflow_runs;
   // Waiting states first and in_progress last: a run that moves from queued to in progress between two queries is
   // then seen by the later one, and a run that completes in between no longer matters.
   const active = ["requested", "waiting", "pending", "queued", "in_progress"].flatMap((s) => api(`repos/${REPO}/actions/runs?status=${s}&per_page=100`).workflow_runs);

@@ -179,6 +179,8 @@ test("ci-plan: a gate start on another tree, commit or repository stops before a
   const admitted = plan(good, "--verify-admission");
   assert.equal(admitted.status, 0, admitted.stderr);
   for (const [why, env, message] of [
+    ["push", { ...good, GITHUB_EVENT_NAME: "push" }, /CI admission requires a workflow dispatch/],
+    ["pull request", { ...good, GITHUB_EVENT_NAME: "pull_request" }, /CI admission requires a workflow dispatch/],
     ["another tree", { ...good, RK_EXPECTED_TREE: tree }, /gate start refused: the commit's tree is/],
     ["another commit", { ...good, RK_EXPECTED_SHA: sha }, /gate start refused: the run was started on/],
     ["a run on another commit", { ...good, GITHUB_SHA: sha }, /gate start refused: the run was started on/],
@@ -218,11 +220,12 @@ test("ci.yml is startable by the gate: the trigger and the three inputs, in the 
   assert.equal(CI["run-name"], "rightkit-shared-ci ${{ inputs.request_id || github.event_name }}", "the door finds the run by the request id in its name");
 });
 
-test("G17: a pull request never starts ci.yml; only the gate's dispatch and a push to main do, and a started run is never cancelled", () => {
-  assert.deepEqual(Object.keys(CI.on).sort(), ["push", "workflow_dispatch"]);
-  assert.deepEqual(CI.on.push, { branches: ["main"] });
+test("GC-T25: only dispatch starts ci.yml, and a started run is never cancelled", () => {
+  assert.deepEqual(Object.keys(CI.on), ["workflow_dispatch"]);
+  assert.ok(!CI.jobs.plan.steps.some((step) => /last-green\.mjs resolve/.test(step.run ?? "")), "a dispatch never uses a push baseline");
+  assert.ok(!CI.jobs.summary.steps.some((step) => step.name === "Static validation verdict"));
   for (const key of ["pull_request", "pull_request_target", "schedule"]) assert.ok(!(key in CI.on), `no ${key} trigger key`);
-  assert.ok(!/^\s{0,4}(pull_request|pull_request_target|schedule)\s*:/m.test(CI_TEXT.slice(0, CI_TEXT.indexOf("\njobs:"))), "no trigger-shaped key before the jobs");
+  assert.ok(!/^\s{0,4}(push|pull_request|pull_request_target|schedule)\s*:/m.test(CI_TEXT.slice(0, CI_TEXT.indexOf("\njobs:"))), "no trigger-shaped key before the jobs");
   assert.equal(String(CI.concurrency["cancel-in-progress"]), "false");
   const conditions = [];
   const collect = (node) => { if (node && typeof node === "object") for (const [k, v] of Object.entries(node)) { if (k === "if") conditions.push(String(v)); collect(v); } };
@@ -242,7 +245,9 @@ test("ci.yml: the guard checks expected_tree, and plan stops on another commit o
   assert.ok(steps[at].run.includes('test "$(git rev-parse HEAD)" = "$RK_EXPECTED_SHA"'));
   assert.ok(steps[at].run.includes(`test "$(git rev-parse 'HEAD^{tree}')" = "$RK_EXPECTED_TREE"`));
   assert.ok(!/\$\{\{/.test(steps[at].run));
-  assert.ok(at < steps.findIndex((step) => /preflight\.mjs/.test(step.run ?? "")));
+  const preflight = steps.findIndex((step) => /preflight\.mjs/.test(step.run ?? ""));
+  assert.ok(at < preflight);
+  assert.ok(steps[preflight].run.includes('RK_PUSH_BEFORE="$(git rev-parse HEAD^)"'));
   const planStep = steps.find((step) => step.id === "plan");
   assert.equal(planStep.env.RK_EXPECTED_TREE, "${{ inputs.expected_tree }}");
   assert.equal(planStep.env.RK_EXPECTED_SHA, "${{ inputs.expected_sha }}");
@@ -259,11 +264,11 @@ test("ci.yml: a gate start runs Cargo.lock and rustfmt and the secret scan, and 
   const gated = steps.filter((step) => /--steps lock,fmt|secret-scan\.mjs/.test(step.run ?? ""));
   assert.equal(gated.length, 2);
   for (const step of gated) {
-    assert.ok(step.if.includes("(github.event_name != 'workflow_dispatch' || steps.ci_admission.outcome == 'success')"), step.name);
+    assert.ok(step.if.includes("steps.ci_admission.outcome == 'success'") && !step.if.includes("github.event_name !="), step.name);
     assert.ok(!/gate_start|expected_tree/.test(step.if), `${step.name}: no way around it for a gate start`);
     assert.ok(steps.indexOf(step) > steps.indexOf(admission));
   }
-  // Class A runs in the gate's own local run before dispatch, never in a hosted job, on any trigger (push included).
+  // Class A runs in the gate's own local run before dispatch, never in a hosted job.
   for (const [name, job] of Object.entries(CI.jobs)) {
     for (const step of job.steps ?? []) {
       assert.ok(!/rightkit-gate/.test(step.run ?? ""), `${name}: ${step.name ?? step.run} must not run the gate's check door`);
@@ -342,16 +347,14 @@ test("candidate admission builds from the exact RustRight revision reported by t
   assert.ok(build.run.includes(`-ldflags "-X main.commit=${pin}" -o "$RUNNER_TEMP/gate" .`));
 });
 
-test("GC-T25: only ci.yml and chrome-pins.yml start on a push (to main); no workflow starts on a pull request; every gate build in a workflow carries main.commit", () => {
+test("GC-T25: no workflow starts on a push or pull request and every gate build carries main.commit", () => {
   const dir = path.join(ROOT, ".github/workflows");
-  for (const name of fs.readdirSync(dir).filter((f) => f.endsWith(".yml"))) {
+  for (const name of fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f))) {
     const text = fs.readFileSync(path.join(dir, name), "utf8");
     const on = parseYaml(text).on ?? {};
-    for (const key of ["pull_request", "pull_request_target"]) assert.ok(!(key in on), `${name}: no ${key} trigger`);
-    if ("push" in on) {
-      assert.ok(["ci.yml", "chrome-pins.yml"].includes(name), `${name}: a push trigger outside ci.yml and chrome-pins.yml`);
-      assert.deepEqual(on.push.branches, ["main"], `${name}: a push starts it only on main`);
-    }
+    const triggers = typeof on === "string" ? [on] : Array.isArray(on) ? on : Object.keys(on);
+    for (const key of ["push", "pull_request", "pull_request_target"]) assert.ok(!triggers.includes(key), `${name}: no ${key} trigger`);
+    if (name === "chrome-pins.yml") assert.deepEqual(triggers, ["workflow_dispatch"]);
     for (const line of text.split("\n")) {
       if (/\bgo build\b/.test(line) && /gate/.test(line)) assert.match(line, /-ldflags "-X main\.commit=[0-9a-f]{40}"/, `${name}: a gate build tells the gate its own commit: ${line.trim()}`);
     }

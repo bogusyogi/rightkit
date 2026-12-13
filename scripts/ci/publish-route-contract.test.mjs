@@ -45,6 +45,16 @@ test("preflight catches a workflow change that would break RustRight C1 before m
   assert.match(check()[0].problem, /GC-T25.*C1/);
 });
 
+test("GC-T25 forbids automatic push and PR triggers even on another workflow or extension", (t) => {
+  const root = tree(t);
+  const file = ".github/workflows/extra.yaml";
+  for (const on of ["push", "[workflow_dispatch, push]", "pull_request", "pull_request_target", "\n  push:\n    branches: [main]"]) {
+    fs.writeFileSync(path.join(root, file), `on: ${on}\n`);
+    const problems = publishRouteContract({ root, range: range([file]), checks: [] });
+    assert.match(problems[0]?.problem ?? "", /GC-T25/, on);
+  }
+});
+
 test("the committed publish route passes when a CI script changes", (t) => {
   assert.deepEqual(publishRouteContract({ root: tree(t), range: range(["scripts/ci/gate.mjs"]) }), []);
 });

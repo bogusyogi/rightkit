@@ -88,10 +88,10 @@ RightKit holds the shared packages, crates, QA, licensing, logging, & release to
 - Read signing, distribution, & licensing runbooks before publication.
 
 ## Commands
-- Compile & test locally through the gate (Mac & Dell via the broker, Linux direct); CI qualifies every push; see `docs/CI.md`.
+- Compile & test locally through the gate (Mac & Dell via the broker, Linux direct). Only explicit dispatch starts CI under GC-T25, including on main. See `docs/CI.md`.
 - Run preflight on the exact commit before every push (`node scripts/preflight.mjs`: seconds, files only); CI's plan job runs it again and is never the first check.
-- Run `node scripts/ci/gate.mjs --plan --base <sha>` to preview what a push will verify.
-- Push to `main` in batches & read the `ci` run; apply its `fmt.patch` or `Cargo.lock.patch`, never hand-format.
+- Run `node scripts/ci/gate.mjs --plan --base <sha>` to preview the units a gate dispatch will verify.
+- Batch merges to `main`, then qualify the exact commit through gate dispatch and read the `ci` run. Apply its `fmt.patch` or `Cargo.lock.patch`, never hand-format.
 - Record a red unit in `ci/known-red.json` with its reason; never publish a unit listed there.
 - RightKit publishes automatically from git through CI after CI qualification; never from the Mac or Dell; see `docs/CI.md` "Publishing".
 

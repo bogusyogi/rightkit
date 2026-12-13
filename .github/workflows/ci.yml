@@ -38,15 +38,10 @@ on:
         type: string
         required: false
         default: ""
-  # G17: a pull request never starts CI; only the gate's dispatch does. A push to main runs the cheap rows that mark main green and no compile leg.
-  push:
-    branches: [main]
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' && inputs.request_id) || github.ref }}
-  # Let main establish a green baseline; default single pending slot coalesces newer pushes (G17: a push to main is the only run a pull request's merge starts).
-  # A gate dispatch has its own group (its request_id), so a push to main never replaces it while pending; a push keeps the ref group.
+  group: ${{ github.workflow }}-${{ inputs.request_id }}
   cancel-in-progress: false
 env:
   NODE_VERSION: "26.15.0"
@@ -79,7 +74,6 @@ jobs:
     needs: [private-repo-guard]
     permissions:
       contents: read
-      actions: read
     runs-on: ubuntu-24.04
     # G16 (orthic#36 item 138 (2)): a gate start's critical path is the guard, then plan, then hygiene, then the longer of
     # shards and closure, then summary. Their limits on a gate start are 1 + 4 + 30 + 20 + 5 = 60 minutes; ownership (45)
@@ -132,18 +126,9 @@ jobs:
       # The release closure only: preflight's early checks parse TOML through @rightkit/release's smol-toml dependency.
       - name: Install the RightKit release closure without lifecycle scripts
         run: pnpm install --filter rightkit-shared --filter @rightkit/release... --frozen-lockfile --ignore-scripts
-      # Seconds, committed files only (scripts/preflight.mjs). Every other job needs plan, so a push whose tree the
-      # preflight refuses stops here, before any shard or hosted runner starts. No local git hook runs it.
-      # RK_PUSH_BEFORE names the push's previous tip: the commit-citations rule (GC-T19, rightkit#1268) judges exactly the commits this
-      # push adds (empty on a pull request or a dispatch, where it falls back to the merge-base with origin/main).
+      # Gate starts verify HEAD^..HEAD. On main, the default merge base would be HEAD itself.
       - name: Preflight (committed files only)
-        env:
-          RK_PUSH_BEFORE: ${{ github.event.before }}
-        run: node scripts/preflight.mjs
-      - name: Resolve authenticated per-OS baseline
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/ci/last-green.mjs resolve --out last-green.json
+        run: RK_PUSH_BEFORE="$(git rev-parse HEAD^)" node scripts/preflight.mjs
       - name: Plan shards
         id: plan
         shell: bash
@@ -154,7 +139,7 @@ jobs:
           RK_EXPECTED_SHA: ${{ inputs.expected_sha }}
           RK_EXPECTED_TREE: ${{ inputs.expected_tree }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/ci/ci-plan.mjs --last-green "$RUNNER_TEMP/last-green.json" --evidence-out "$RUNNER_TEMP/ci-plan/evidence.json"
+        run: node scripts/ci/ci-plan.mjs --evidence-out "$RUNNER_TEMP/ci-plan/evidence.json"
       # The evidence plan reaches the summary as a file: as a job output it exceeds the 128 KiB one environment string holds
       # once a run touches most units (run 40034020934, "Argument list too long").
       - name: Upload evidence plan
@@ -216,9 +201,8 @@ jobs:
           rust: ${{ matrix.rust }}
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          # A gate dispatch restores and saves the Rust cache; a push to main restores nothing (61 pushes on 2026-10-23 exhausted the Actions storage egress).
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: ${{ github.event_name != 'push' }}
+          restore-cache: ${{ github.event_name == 'workflow_dispatch' }}
       # @rightkit/release's template-contract test runs a real class A check, which runs cargo-deny & cargo-audit only from an
       # enrolled executable; a shard that tests packages/release needs the pinned ones (hygiene pins the same versions).
       - name: Install the pinned Cargo scan tools for the release template contract
@@ -294,9 +278,8 @@ jobs:
           rust: ${{ matrix.rust }}
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          # A gate dispatch restores and saves the Rust cache; a push to main restores nothing (61 pushes on 2026-10-23 exhausted the Actions storage egress).
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: ${{ github.event_name != 'push' }}
+          restore-cache: ${{ github.event_name == 'workflow_dispatch' }}
           derived-data: ${{ matrix.swift && 'xcode-27' || '' }}
       - name: Install the pinned Cargo scan tools for the release template contract
         if: ${{ contains(format(' {0} ', matrix.tokens), ' npm:packages/release ') }}
@@ -372,9 +355,8 @@ jobs:
           rust: "true"
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          # A gate dispatch restores and saves the Rust cache; a push to main restores nothing (61 pushes on 2026-10-23 exhausted the Actions storage egress).
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: ${{ github.event_name != 'push' }}
+          restore-cache: ${{ github.event_name == 'workflow_dispatch' }}
       - name: Dependent closure check
         shell: bash
         env:
@@ -442,9 +424,8 @@ jobs:
           rust: "true"
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          # A gate dispatch restores and saves the Rust cache; a push to main restores nothing (61 pushes on 2026-10-23 exhausted the Actions storage egress).
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: ${{ github.event_name != 'push' }}
+          restore-cache: ${{ github.event_name == 'workflow_dispatch' }}
       - name: Dependent closure check
         shell: bash
         env:
@@ -509,9 +490,8 @@ jobs:
           ignore-install-scripts: "true"
           cache-key: rk-ubuntu-hygiene
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          # A gate dispatch restores and saves the Rust cache; a push to main restores nothing (61 pushes on 2026-10-23 exhausted the Actions storage egress).
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: ${{ github.event_name != 'push' }}
+          restore-cache: ${{ github.event_name == 'workflow_dispatch' }}
       - name: Install the pinned Cargo scan tools
         uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
         with:
@@ -573,13 +553,13 @@ jobs:
       # and CI is reached only after it. This job keeps the source identity checks above, Cargo.lock and rustfmt, the secret
       # scan and the import check below.
       - name: Cargo.lock and rustfmt (selected crates)
-        if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || steps.ci_admission.outcome == 'success') && needs.plan.outputs.hygiene_tokens != '' }}
+        if: ${{ !cancelled() && steps.ci_admission.outcome == 'success' && needs.plan.outputs.hygiene_tokens != '' }}
         shell: bash
         env:
           HYGIENE_TOKENS: ${{ needs.plan.outputs.hygiene_tokens }}
         run: node scripts/ci/gate.mjs --select "$HYGIENE_TOKENS" --steps lock,fmt
       - name: Secret scan (selected crates & packages)
-        if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || steps.ci_admission.outcome == 'success') && (needs.plan.outputs.scan_crates != '' || needs.plan.outputs.scan_packages != '') }}
+        if: ${{ !cancelled() && steps.ci_admission.outcome == 'success' && (needs.plan.outputs.scan_crates != '' || needs.plan.outputs.scan_packages != '') }}
         shell: bash
         env:
           SCAN_CRATES: ${{ needs.plan.outputs.scan_crates }}
@@ -715,10 +695,3 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           EVIDENCE_PLAN: ci-plan/evidence.json
         run: node scripts/ci/ci-summary.mjs
-      - name: Static validation verdict
-        if: ${{ github.event_name != 'workflow_dispatch' }}
-        shell: bash
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: |
-          node --input-type=module -e 'const needs = JSON.parse(process.env.NEEDS); for (const name of ["private-repo-guard", "plan", "hygiene", "ownership"]) { if (needs[name]?.result !== "success") throw new Error(name + " did not pass"); } for (const name of ["shards-windows", "closure-windows", "shards-macos", "closure-macos"]) { if (needs[name]?.result !== "skipped") throw new Error(name + " unexpectedly ran"); } console.log("Static validation passed; native qualification requires broker dispatch.");'

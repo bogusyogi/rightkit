@@ -3,13 +3,8 @@
 // `gate.mjs --plan` what each runner OS has to verify, then cuts that into the shard jobs of
 // scripts/ci/shards.mjs and writes them as GitHub Actions job outputs (JSON matrices).
 //
-//   node scripts/ci/ci-plan.mjs [--last-green <authenticated-results.json>] [--out <file>]
-//
-// A dispatch names its units (RK_UNITS or RK_UNITS_FILE) or an all-units exception (RK_ALL_UNITS_EXCEPTION): exactly one,
-// else the plan fails. A gate start (RK_EXPECTED_TREE and none of the three; orthic#36 item 138) takes the commit's own
-// diff from its parent, after the checkout is shown to be the commit and tree the gate named. A push uses last-green.mjs's authenticated per-OS base (Actions API); with none recorded it selects
-// the push's own diff (parent..sha). Nothing expands to every unit because evidence is missing. Pull requests use their
-// merge base (gate.mjs resolves it); caches never prove green.
+// A gate dispatch admits the exact checkout, then verifies the commit's own diff from
+// its parent. There is no automatic event or previous push baseline to resolve.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -23,22 +18,7 @@ const RUNNERS = [
   { key: "macos", host: "macos", label: "xcode-27", native: { platform: "darwin", arch: "arm64" } },
 ];
 const argOf = (flag) => { const i = process.argv.indexOf(flag); return i > 0 ? process.argv[i + 1] : undefined; };
-const isSha = (value) => /^[0-9a-f]{40}$/i.test(value ?? "");
 const git = (...args) => spawnSync("git", args, { cwd: ROOT, encoding: "utf8" });
-
-/** Consume only current-checkout results from required authenticated resolver step. */
-function markerBase(file, runner) {
-  try {
-    const resolved = JSON.parse(fs.readFileSync(file, "utf8"));
-    const head = git("rev-parse", "HEAD").stdout.trim();
-    const result = resolved.results?.[runner.key];
-    const proof = result?.provenance;
-    if (!isSha(head) || resolved.currentHead !== head || !isSha(result?.base) || !proof) return null;
-    if (proof.commit !== result.base || proof.repository !== process.env.GITHUB_REPOSITORY || proof.runner !== runner.label || proof.workflow !== ".github/workflows/ci.yml" || proof.markGreenJob !== `mark-green-${runner.key}` || proof.evidenceContract !== "rightkit-shared-ci-last-green/v1") return null;
-    if (git("cat-file", "-e", `${result.base}^{commit}`).status !== 0) return null;
-    return git("merge-base", "--is-ancestor", result.base, head).status === 0 ? result.base : null;
-  } catch { return null; }
-}
 
 /** One `gate.mjs --plan` for a host. The gate must echo the host back: an old gate silently ignoring --host would plan the wrong OS. */
 function gatePlan(host, extra) {
@@ -65,22 +45,18 @@ function refuseOtherDispatch() {
 }
 
 async function main() {
-  const event = process.env.GITHUB_EVENT_NAME ?? "push";
-  const request = event === "workflow_dispatch" ? resolveDispatchRequest({
+  const event = process.env.GITHUB_EVENT_NAME;
+  if (event !== "workflow_dispatch") throw new Error("CI admission requires a workflow dispatch");
+  const request = resolveDispatchRequest({
     units: process.env.RK_UNITS, unitsFile: process.env.RK_UNITS_FILE, exceptionId: process.env.RK_ALL_UNITS_EXCEPTION, expectedTree: process.env.RK_EXPECTED_TREE,
     read: (file) => fs.readFileSync(path.join(ROOT, file), "utf8"),
     isTracked: (file) => git("ls-files", "--error-unmatch", "--", file).status === 0,
-  }) : null;
-  if (process.argv.includes("--verify-admission")) {
-    if (!request) throw new Error("CI admission requires a workflow dispatch");
-    if (request.kind === "gate") verifyGateStart(request); else refuseOtherDispatch();
-    return;
-  }
-  const gateStart = request?.kind === "gate";
-  if (gateStart) verifyGateStart(request);
-  if (request && !gateStart) refuseOtherDispatch();
-  const parent = event === "push" || gateStart ? git("rev-parse", "--verify", "HEAD^").stdout.trim() : null;
-  const markers = argOf("--last-green");
+  });
+  const gateStart = request.kind === "gate";
+  if (!gateStart) refuseOtherDispatch();
+  verifyGateStart(request);
+  if (process.argv.includes("--verify-admission")) return;
+  const parent = git("rev-parse", "--verify", "HEAD^").stdout.trim();
   const config = JSON.parse(fs.readFileSync(path.join(ROOT, "ci/gate.config.json"), "utf8"));
   const shards = shardsConfig(JSON.parse(fs.readFileSync(path.join(ROOT, "ci/shards.json"), "utf8")));
 
@@ -89,17 +65,14 @@ async function main() {
   const packages = universe.npm.map((dir) => ({ ...JSON.parse(fs.readFileSync(path.join(ROOT, dir, "package.json"), "utf8")), dir }));
   const swiftTests = ["swift/RightKitSwift"].filter((dir) => fs.existsSync(path.join(ROOT, dir, "Tests")));
 
-  // Read for every run: the plan is cut to each matrix's max-parallel (one wave) whatever started it, so a push and a gate start plan alike.
+  // Keep each matrix within one wave of its max-parallel limit.
   const workflow = parseYaml(fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8"));
   const output = {};
   const selections = [];
   const evidence = [];
   const summary = ["## RightKit CI plan", "", "| Runner | Base | Rust crates | Dependents | npm | Root | Swift | Shard jobs | Closure jobs |", "|---|---|---|---|---|---|---|---|---|"];
   for (const runner of RUNNERS) {
-    // A dispatch never reads the baseline: it names its units. A pull request leaves --base off (the gate compares it with its merge base).
-    const base = event === "push" ? markerBase(markers, runner) : null;
-    const { args: extra, how } = selectionArgs({ event, request, base, parent });
-    if (event === "push" && !base) console.log(`ci-plan: ${runner.label} has no last-green baseline; selecting the push diff ${parent.slice(0, 10)}..HEAD, not every unit`);
+    const { args: extra, how } = selectionArgs({ event, request, parent });
     const selection = gatePlan(runner.host, extra);
     if ((selection.all || selection.rust?.all || selection.npm?.all) && request?.kind !== "all") throw new Error(`${runner.label}: the gate selected every unit (${how}); only an all-units exception may`);
     selections.push(selection);

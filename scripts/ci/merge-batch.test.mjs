@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkApproval, checkHold, checkLocalClassA, checkMain, checkMainGateRun, pushOnlyEvents, selectMainGateRun } from "./merge-batch.mjs";
+import { checkApproval, checkHold, checkLocalClassA, checkMain, checkMainGateRun, mergeBatch, pushOnlyEvents, selectMainGateRun } from "./merge-batch.mjs";
 
 const HEAD = "c312fe437b6857450b04f2eee3c3e1a5ea196098";
 const MAIN = "9977f1cc8a83e2d048fae69f7f979ae72f4344ee";
@@ -38,15 +38,25 @@ test("(b) the local Class A must pass whole: no scan is exempt now that no hoste
   refused(() => checkLocalClassA({ status: 0, output: "" }), "b");
 });
 
-const ci = (over) => ({ id: 10, name: "rightkit-shared-ci push", event: "push", head_branch: "main", head_sha: MAIN, status: "completed", conclusion: "success", created_at: "2026-12-10T13:00:00Z", path: ".github/workflows/ci.yml", ...over });
+const ci = (over) => ({ id: 10, name: "rightkit-shared-ci batch", event: "workflow_dispatch", head_branch: "main", head_sha: MAIN, status: "completed", conclusion: "success", created_at: "2026-12-10T13:00:00Z", path: ".github/workflows/ci.yml", ...over });
 
-test("(c) main's latest ci push run must be on main's tip, completed and green", () => {
+test("(c) the latest main dispatch must be on main's tip, completed and green", () => {
   assert.equal(checkMain([ci()], MAIN).id, 10);
   refused(() => checkMain([ci({ conclusion: "failure" })], MAIN), "c");
   refused(() => checkMain([ci(), ci({ id: 11, status: "in_progress", conclusion: null, created_at: "2026-12-10T13:30:00Z" })], MAIN), "c");
-  refused(() => checkMain([ci(), ci({ id: 12, event: "workflow_dispatch", status: "in_progress", conclusion: null, created_at: "2026-12-10T13:40:00Z" })], MAIN), "c");
+  refused(() => checkMain([ci(), ci({ id: 12, event: "push", status: "in_progress", conclusion: null, created_at: "2026-12-10T13:40:00Z" })], MAIN), "c");
   refused(() => checkMain([ci({ head_sha: HEAD })], MAIN), "c");
   refused(() => checkMain([], MAIN), "c");
+});
+
+test("(c) a legacy push cannot qualify main or mask a failed dispatch", () => {
+  const push = ci({ event: "push", id: 14, created_at: "2026-12-10T14:00:00Z" });
+  refused(() => checkMain([push], MAIN), "c");
+  refused(() => checkMain([push, ci({ conclusion: "failure" })], MAIN), "c");
+  refused(() => checkMain([ci(), ci({ id: 15, created_at: "2026-12-10T14:01:00Z", conclusion: "failure" })], MAIN), "c");
+  refused(() => checkMain([ci({ head_branch: "feature" })], MAIN), "c");
+  assert.equal(checkMain([push, ci()], MAIN).id, 10);
+  assert.match(mergeBatch.toString(), /ci\.yml\/runs\?branch=main&event=workflow_dispatch&/);
 });
 
 test("(e) a qualifying or publishing run in progress refuses", () => {
@@ -74,14 +84,16 @@ test("after the merge: a push run never qualifies, nor does a dispatch run on an
   refused(() => checkMainGateRun(input({ run: gateRun({ event: "push" }) }), ctx), "after");
   refused(() => checkMainGateRun(input({ run: gateRun({ event: "pull_request" }) }), ctx), "after");
   refused(() => checkMainGateRun(input({ run: gateRun({ head_sha: HEAD }) }), ctx), "after");
+  refused(() => checkMainGateRun(input({ run: gateRun({ head_branch: "feature" }) }), ctx), "after");
   refused(() => checkMainGateRun(input({ run: gateRun({ head_sha: undefined }) }), ctx), "after");
 });
 
 test("after the merge: selecting the run reads only ci.yml runs on the new tip; a push-only tip is null (keep waiting), a dispatch is accepted, none yet is null", () => {
-  const push = ci({ head_sha: MAIN });
+  const push = ci({ event: "push" });
   assert.equal(selectMainGateRun([push, gateRun()], MAIN).id, 30);
   assert.equal(selectMainGateRun([gateRun({ id: 31, created_at: "2026-12-10T14:00:00Z" }), gateRun()], MAIN).id, 31);
   assert.equal(selectMainGateRun([gateRun({ head_sha: HEAD })], MAIN), null);
+  assert.equal(selectMainGateRun([gateRun({ head_branch: "feature" })], MAIN), null);
   assert.equal(selectMainGateRun([], MAIN), null);
   assert.equal(selectMainGateRun([push], MAIN), null);
   assert.equal(selectMainGateRun([push, ci({ id: 12, event: "pull_request" })], MAIN), null);

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Preflight: the cheap checks. Reads committed files only: no network, no cargo, no pnpm, no compile, no broker, no test run,
 // no candidate generator. Seconds on any host, in any checkout, with or without node_modules. ci.yml runs it as the plan job's
-// first step on every push, so a red tree stops within a minute instead of after native shards; running it locally is optional and
+// first check on each gate dispatch, so a red tree stops within a minute instead of after native shards; running it locally is optional and
 // never a push precondition (no git hook runs it: docs/GATE-CONTRACT.md).
 //
 // Why (scan-gaps report, 2026-10-23): 555 of 1,455 hosted runs failed, and 144 of those failed on a rule that only reads
@@ -80,6 +80,7 @@ import { frozenManifestProblems, packageIdentity } from "./ci/published-manifest
 import { releaseSwitchReadProblems } from "./ci/release-switch-reads.mjs";
 import { buildScriptScopeProblems } from "./ci/build-script-scope.mjs";
 import { classACoverageProblems } from "./ci/class-a-coverage.mjs";
+import { parseYaml } from "./ci/workflow-yaml.mjs";
 import { PUBLISH_ROUTE_CHECKS } from "./ci/publish-preflight.mjs";
 import { syncConsumerCopies } from "../packages/release/rightkit-sync.mjs";
 
@@ -794,15 +795,26 @@ export function publishRouteContract({ root, repo = REPO, commit = "HEAD", range
   // The contract scripts are RightKit's own; an app repository's workflow change has no publish route here (legion's GC-T26 bump, #2239).
   if (!fs.existsSync(path.join(root, RIGHTKIT_TREE))) return [];
   const out = [];
-  // Mirror the C1 digest in RustRight's standard/rightkit.go before a push can
-  // invalidate GC-T25 and strand main at the plan step (RightKit #2340).
+  // GC-T25 applies even to new workflows. A change to the shared CI workflow
+  // also needs exact planner coverage because it is a global input (#2351).
   const workflow = ".github/workflows/ci.yml";
-  if (changed.includes(workflow)) {
-    const file = path.join(root, workflow);
-    const digest = fs.existsSync(file) && crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
-    if (digest !== "c87db4bfe7ecc2d78ab375b433cc3ffdf69325b8eb0127066a2d3a5d6f6d7dd6") {
-      out.push({ problem: workflow + " differs from RustRight's reviewed GC-T25 workflow (C1)",
-        fix: "restore the reviewed file or qualify its replacement with RustRight and update CI plan coverage together" });
+  for (const name of changed.filter((f) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(f))) {
+    const file = path.join(root, name);
+    const required = name === workflow || name === ".github/workflows/chrome-pins.yml";
+    if (!required && !fs.existsSync(file)) continue;
+    try {
+      const bytes = fs.readFileSync(file);
+      const on = parseYaml(bytes.toString("utf8")).on ?? {};
+      const triggers = typeof on === "string" ? [on] : Array.isArray(on) ? on : Object.keys(on);
+      if (required && (triggers.length !== 1 || triggers[0] !== "workflow_dispatch")) throw new Error("expected workflow_dispatch alone");
+      const automatic = triggers.find((key) => ["push", "pull_request", "pull_request_target"].includes(key));
+      if (automatic) throw new Error(`automatic ${automatic} trigger`);
+      if (name === workflow && crypto.createHash("sha256").update(bytes).digest("hex") !== "c027b66fd55c82749156c7d419d1ffba70775d18f9b962e15f54639440917ab2") {
+        throw new Error("workflow differs from the reviewed dispatch plan");
+      }
+    } catch (error) {
+      out.push({ problem: `${name} violates GC-T25 (C1): ${error.message}`,
+        fix: "keep CI dispatch-only and qualify any replacement workflow with its plan coverage" });
     }
   }
   const selected = validateRoute ? [...checks] : [];

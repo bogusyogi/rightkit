@@ -45,9 +45,11 @@ test("a push without a baseline and gate dispatch both select the parent diff", 
   assert.deepEqual(selectionArgs({ event: "workflow_dispatch", request: { kind: "gate" }, parent }).args, ["--base", parent]);
 });
 
-test("only the exact #2340 rollback can restore the reviewed scanner without changing gate.mjs", () => {
+for (const [change, pair] of [
+  ["#2340 rollback", ["59e0a5de4b05937b96d9903db30d2aafdd5cbc97", "fda8520c8664de055902c095b85478be7758ba23"]],
+  ["#2351 dispatch-only", ["fda8520c8664de055902c095b85478be7758ba23", "c4cad4990991a115b0c4fd3d31bfbf2946abee13"]],
+]) test(`exact ${change} workflow transition preserves native coverage without changing gate.mjs`, () => {
   const file = ".github/workflows/ci.yml";
-  const pair = ["59e0a5de4b05937b96d9903db30d2aafdd5cbc97", "fda8520c8664de055902c095b85478be7758ba23"];
   const changedPaths = [file, "scripts/ci/select.mjs"];
   const scanUpgrade = reviewedScanUpgrade(changedPaths, () => pair);
   assert.equal(scanUpgrade, true);
