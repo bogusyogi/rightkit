@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { crateWorkspaces, pathDependencies, reverseDependents } from "../../packages/release/crate-workspaces.mjs";
 import { reviewedScanUpgrade, selectRust, selectNpm } from "./select.mjs";
 import { selectionArgs } from "./shards.mjs";
 
@@ -39,6 +41,58 @@ test("the #2332 planner fix and a simultaneous contract pin still cover the rele
   assert.deepEqual(selectNpm({ changedPaths, packages: [...packages, release] }), { all: false, test: ["packages/ci", "packages/release"] });
 });
 
+const closurePair = ["7b153186dcdbbedee5bf1929383283193b1b00ce", "284285cef181cd8bbfa626f23ba3abb394662ab6"];
+test("#2350 selects the three real engine dependents and preserves mixed source changes", () => {
+  const changedPaths = ["scripts/ci/shards.mjs", "scripts/ci/select.mjs", "packages/other/index.js"];
+  const scanUpgrade = reviewedScanUpgrade(changedPaths, () => closurePair);
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const workspaces = crateWorkspaces(root);
+  const deps = pathDependencies(root, {}, workspaces);
+  const select = (paths) => selectRust({ changedPaths: paths, scanUpgrade, members: workspaces, dependents: (names) => reverseDependents(names, deps) });
+  const selection = select(changedPaths);
+  assert.deepEqual(selection.test, ["rightkit-agent-engine-core"]);
+  assert.deepEqual(selection.check, ["rightkit-agent-engine", "rightkit-agent-engine-mobile-runtime", "rightkit-agent-server"]);
+  assert.deepEqual(select([...changedPaths, "crates/rightkit-chat-bridge/src/lib.rs"]).test, ["rightkit-agent-engine-core", bridge]);
+  assert.deepEqual(selectNpm({ changedPaths, scanUpgrade, packages }).test, ["packages/ci", "packages/other"]);
+  assert.throws(() => selectRust({ changedPaths, scanUpgrade, members }), /requires rightkit-agent-engine-core/);
+  for (const extra of ["scripts/ci/gate.mjs", ".github/workflows/ci.yml", "ci/shards.json"]) {
+    const mixed = [...changedPaths, extra];
+    assert.throws(() => select(mixed), /global input/);
+    assert.throws(() => selectNpm({ changedPaths: mixed, scanUpgrade, packages }), /global input/);
+  }
+});
+
+test("#2366 and #2350 qualify together only for both reviewed transitions", () => {
+  const workflow = ".github/workflows/ci.yml";
+  const shards = "scripts/ci/shards.mjs";
+  const paths = [workflow, shards];
+  const limitPair = ["c4cad4990991a115b0c4fd3d31bfbf2946abee13", "648d7c27708ea2f53d5d3c8146138d550920523d"];
+  const scanUpgrade = reviewedScanUpgrade(paths, (file) => file === workflow ? limitPair : closurePair);
+  const engine = "rightkit-agent-engine-core";
+  const rustUnits = [...members, { name: engine, dir: "crates/" + engine }];
+  const npmUnits = [...packages, { name: "@rightkit/release", dir: "packages/release", deps: [] }];
+  assert.deepEqual(selectRust({ changedPaths: paths, members: rustUnits, dependents, scanUpgrade }).test, [engine]);
+  assert.deepEqual(selectNpm({ changedPaths: paths, packages: npmUnits, scanUpgrade }).test,
+    ["packages/ci", "packages/consumer", "packages/release"]);
+  for (const wrong of paths) {
+    assert.equal(reviewedScanUpgrade(paths, (file) => file === wrong ? [null, null] : file === workflow ? limitPair : closurePair), false);
+  }
+  const changedPaths = [...paths, "scripts/ci/gate.mjs"];
+  assert.throws(() => selectRust({ changedPaths, members: rustUnits, dependents, scanUpgrade }), /global input/);
+  assert.throws(() => selectNpm({ changedPaths, packages: npmUnits, scanUpgrade }), /global input/);
+});
+
+test("#2350 requires the exact old and new shards blobs in both registries", () => {
+  const changedPaths = ["scripts/ci/shards.mjs"];
+  const [base, head] = closurePair;
+  for (const pair of [[head, base], [null, head], [base, null], [base, base], [head, head]]) {
+    const scanUpgrade = reviewedScanUpgrade(changedPaths, () => pair);
+    assert.equal(scanUpgrade, false);
+    assert.throws(() => selectRust({ changedPaths, scanUpgrade, members }), /global input/);
+    assert.throws(() => selectNpm({ changedPaths, scanUpgrade, packages }), /global input/);
+  }
+});
+
 test("a push without a baseline and gate dispatch both select the parent diff", () => {
   const parent = "a".repeat(40);
   assert.deepEqual(selectionArgs({ event: "push", parent }).args, ["--base", parent]);
@@ -47,6 +101,7 @@ test("a push without a baseline and gate dispatch both select the parent diff", 
 
 for (const [change, pair] of [
   ["#2340 rollback", ["59e0a5de4b05937b96d9903db30d2aafdd5cbc97", "fda8520c8664de055902c095b85478be7758ba23"]],
+  ["#2366 native cache budget", ["c4cad4990991a115b0c4fd3d31bfbf2946abee13", "648d7c27708ea2f53d5d3c8146138d550920523d"]],
   ["#2351 dispatch-only", ["fda8520c8664de055902c095b85478be7758ba23", "c4cad4990991a115b0c4fd3d31bfbf2946abee13"]],
 ]) test(`exact ${change} workflow transition preserves native coverage without changing gate.mjs`, () => {
   const file = ".github/workflows/ci.yml";

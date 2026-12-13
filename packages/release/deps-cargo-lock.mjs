@@ -20,7 +20,7 @@ export class CargoLockUpdateError extends Error {
   constructor(code, message) { super(message); this.name = "CargoLockUpdateError"; this.code = code; }
 }
 
-const USAGE = "usage: right-release deps --cargo-lock --manifest <Cargo.toml> --pin <crate>=<version> [--pin <crate>=<version>]...";
+const USAGE = "usage: right-release deps --cargo-lock --manifest <Cargo.toml> (--refresh-workspace | --pin <crate>=<version> [--pin <crate>=<version>]...)";
 const CRATE = /^[A-Za-z][A-Za-z0-9_-]*$/;
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
@@ -114,10 +114,11 @@ function restoreLock(lock, bytes) {
   else writeFileSync(lock, bytes);
 }
 
-export function updateCargoLock({ manifest, pins, cwd = process.cwd(), env = process.env, run = runCargoSync, git = gitRun, log = () => {} } = {}) {
+export function updateCargoLock({ manifest, pins, refreshWorkspace = false, cwd = process.cwd(), env = process.env, run = runCargoSync, git = gitRun, log = () => {} } = {}) {
   const refusal = snapshotRefusal(env);
   if (refusal) throw new CargoLockUpdateError(LOCK_UPDATE_CODES.SNAPSHOT, `refused: ${refusal}`);
-  const parsed = parsePins(pins);
+  if (refreshWorkspace && pins?.length) throw new CargoLockUpdateError(LOCK_UPDATE_CODES.ARGS, "--refresh-workspace cannot be combined with --pin");
+  const parsed = refreshWorkspace ? [] : parsePins(pins);
   if (typeof manifest !== "string" || !manifest) throw new CargoLockUpdateError(LOCK_UPDATE_CODES.ARGS, "--manifest <Cargo.toml> is required");
   const manifestPath = path.resolve(cwd, manifest);
   if (!existsSync(manifestPath) || !statSync(manifestPath).isFile()) throw new CargoLockUpdateError(LOCK_UPDATE_CODES.ARGS, `manifest not found: ${manifestPath}`);
@@ -127,15 +128,25 @@ export function updateCargoLock({ manifest, pins, cwd = process.cwd(), env = pro
   const problem = primaryCheckoutProblem(ws, git);
   if (problem) throw new CargoLockUpdateError(LOCK_UPDATE_CODES.CHECKOUT, `refused: ${problem}`);
   const top = canonical(path.resolve(ws, git(["rev-parse", "--show-toplevel"], ws).stdout.trim()));
+  // A member may have a stray lock next to its manifest. Cargo would update its
+  // parent workspace instead, outside the lock we can verify and restore.
+  if (refreshWorkspace) {
+    const root = run(["locate-project", "--workspace", "--message-format", "plain", "--manifest-path", manifestPath], { cwd: ws, env, encoding: "utf8" });
+    if (root?.status !== 0 || !root.stdout?.trim() || real(root.stdout.trim()) !== real(manifestPath)) {
+      throw new CargoLockUpdateError(LOCK_UPDATE_CODES.CHECKOUT, `--refresh-workspace requires the Cargo workspace root manifest: ${root?.error?.message ?? root?.stderr?.trim() ?? manifestPath}`);
+    }
+  }
   const before = workspaceState(ws, top, git);
   const lockBytes = readFileSync(lock);
   try {
-    for (const { crate, version } of parsed) {
-      const argv = cargoUpdateArgv({ manifest: manifestPath, crate, version });
+    const commands = refreshWorkspace
+      ? [["update", "--workspace", "--manifest-path", manifestPath]]
+      : parsed.map((pin) => cargoUpdateArgv({ manifest: manifestPath, ...pin }));
+    for (const argv of commands) {
       log(`right-deps: cargo ${argv.join(" ")}  (${ws})`);
       const result = run(argv, { cwd: ws, env, stdio: "inherit" });
-      if (result?.error) throw new CargoLockUpdateError(result.error.code ?? LOCK_UPDATE_CODES.FAILED, `cargo update -p ${crate} --precise ${version} could not run (${result.error.message})`);
-      if (result?.status !== 0) throw new CargoLockUpdateError(LOCK_UPDATE_CODES.FAILED, `cargo update -p ${crate} --precise ${version} exited ${result?.status ?? "without status"}`);
+      if (result?.error) throw new CargoLockUpdateError(result.error.code ?? LOCK_UPDATE_CODES.FAILED, `cargo ${argv.join(" ")} could not run (${result.error.message})`);
+      if (result?.status !== 0) throw new CargoLockUpdateError(LOCK_UPDATE_CODES.FAILED, `cargo ${argv.join(" ")} exited ${result?.status ?? "without status"}`);
       const outside = outsideChanges(before, workspaceState(ws, top, git), ws, lock);
       if (outside.length > 0) {
         throw new CargoLockUpdateError(LOCK_UPDATE_CODES.OUTSIDE_LOCK, `cargo update changed files other than ${lock}: ${outside.join(", ")}; the lock was restored (other files are left for review)`);
@@ -150,10 +161,17 @@ export function updateCargoLock({ manifest, pins, cwd = process.cwd(), env = pro
 
 export function runCargoLockCommand(argv, { cwd = process.cwd(), env = process.env, run, git, log = (line) => console.log(line), fail = (line) => console.error(line) } = {}) {
   let manifest;
+  let refreshWorkspace = false;
   const pins = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--") continue;
+    if (arg === "--help" || arg === "-h") { log(USAGE); return 0; }
+    if (arg === "--refresh-workspace") {
+      if (refreshWorkspace) { fail(USAGE); return 2; }
+      refreshWorkspace = true;
+      continue;
+    }
     if (arg === "--manifest" || arg === "--pin") {
       const value = argv[i + 1];
       if (value === undefined || value.startsWith("--")) { fail(`right-deps: ${arg} needs a value\n${USAGE}`); return 2; }
@@ -166,10 +184,10 @@ export function runCargoLockCommand(argv, { cwd = process.cwd(), env = process.e
       return 2;
     }
   }
-  if (manifest === undefined || pins.length === 0) { fail(USAGE); return 2; }
+  if (manifest === undefined || refreshWorkspace === (pins.length > 0)) { fail(USAGE); return 2; }
   try {
-    const { lock, pins: applied } = updateCargoLock({ manifest, pins, cwd, env, run, git, log });
-    log(`right-deps: ${lock} updated (${applied.map((pin) => `${pin.crate} ${pin.version}`).join(", ")}); no other file changed`);
+    const { lock, pins: applied } = updateCargoLock({ manifest, pins, refreshWorkspace, cwd, env, run, git, log });
+    log(`right-deps: ${lock} updated (${refreshWorkspace ? "workspace" : applied.map((pin) => `${pin.crate} ${pin.version}`).join(", ")}); no other file changed`);
     return 0;
   } catch (error) {
     if (error instanceof CargoLockUpdateError) { fail(`right-deps: ${error.code}: ${error.message}`); return 1; }

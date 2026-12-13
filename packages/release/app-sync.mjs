@@ -47,8 +47,8 @@ const FIXTURE_DIR_PATTERN = /(^|\/)(?:fixtures?|testdata|examples?|vendor|archiv
 const RE_INCLUDED = /\binclude_(?:str|bytes)!\s*\(\s*"([^"]+)"/g;
 const RE_RERUN = /cargo::?rerun-if-changed=([^"{}\s)]+|\{[A-Za-z_][A-Za-z0-9_]*\})/g;
 const RE_STR_CONST = /\bconst\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*&(?:'static\s+)?str\s*=\s*"([^"]+)"/g;
-const RE_PATH_VALUE = /\bpath\s*=\s*"([^"]+)"/g;
-const RE_MEMBERS = /\bmembers\s*=\s*\[([\s\S]*?)\]/;
+const RE_PATH_VALUE = /\bpath\s*=\s*["']([^"']+)["']/g;
+
 
 const toPosix = (p) => String(p).replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "") || ".";
 const clean = (p) => path.posix.normalize(String(p).replace(/\\/g, "/")).replace(/\/+$/, "") || ".";
@@ -189,6 +189,7 @@ function crateClosure(info, ws) {
   const dir = clean(`/${ws.dir}`).replace(/^\/+|\/+$/g, "") || ".";
   const crates = [];
   const members = new Set();
+  const memberPatterns = new Map();
   const needs = new Set();
   const warnings = [];
   const seen = new Set();
@@ -221,12 +222,38 @@ function crateClosure(info, ws) {
         for (const extra of ["build.rs", "tests", "benches", "examples"]) if (info.treePaths.has(pjoin(crate, extra))) needs.add(pjoin(crate, extra));
       }
     }
-    const list = RE_MEMBERS.exec(manifest);
-    if (list) {
-      for (const pattern of list[1].matchAll(/"([^"]+)"/g)) {
-        const re = globRe(pjoin(crate, pattern[1], "Cargo.toml"));
+    try {
+      const parsed = parseToml(manifest);
+      const patterns = parsed.workspace?.members ?? [];
+      memberPatterns.set(crate, patterns);
+      for (const pattern of patterns) {
+        const re = globRe(pjoin(crate, pattern, "Cargo.toml"));
         for (const f of [...files].sort()) if (re.test(f)) visit(path.posix.dirname(f), true);
       }
+      // An external path crate can inherit both package fields and path dependencies
+      // from a different Cargo workspace. Resolve those paths at their defining root.
+      if (crate !== dir && /\bworkspace\s*=\s*(?:true|["'])/.test(manifest)) {
+        const explicit = parsed.package?.workspace;
+        for (let d = explicit ? pjoin(crate, explicit) : path.posix.dirname(crate); !d.startsWith("../") && d !== ".." && d !== "/"; d = path.posix.dirname(d)) {
+          const parent = pjoin(d, "Cargo.toml");
+          const workspace = files.has(parent) && parseToml(text(d)).workspace;
+          if (workspace) {
+            if (!seen.has(d)) needs.add(parent);
+            for (const table of [parsed, ...Object.values(parsed.target ?? {})]) {
+              for (const kind of ["dependencies", "dev-dependencies", "build-dependencies"]) {
+                for (const [name, spec] of Object.entries(table[kind] ?? {})) {
+                  const dep = workspace.dependencies?.[name];
+                  if (spec?.workspace && dep?.path) visit(pjoin(d, dep.path));
+                }
+              }
+            }
+            break;
+          }
+          if (d === "." || explicit) break;
+        }
+      }
+    } catch (error) {
+      warnings.push(`workspace ${ws.id}: cannot determine members of ${crate}/Cargo.toml (${error.message})`);
     }
     for (const m of manifest.matchAll(RE_PATH_VALUE)) {
       if (m[1].endsWith(".rs")) { // a target's source, inside the crate: a root package reads it by path
@@ -238,18 +265,7 @@ function crateClosure(info, ws) {
       visit(target);
     }
   }
-  // A crate reached by `path` that inherits (`workspace = true`) reads the Cargo root of the workspace it sits in: that manifest keys the build too.
-  for (const crate of crates) {
-    if (crate === dir || !/\bworkspace\s*=\s*true\b/.test(text(crate))) continue;
-    for (let d = path.posix.dirname(crate); d !== "." && d !== "/"; d = path.posix.dirname(d)) {
-      const manifest = pjoin(d, "Cargo.toml");
-      if (files.has(manifest) && (info.readRepo(manifest) ?? "").includes("[workspace]")) {
-        if (!seen.has(d)) needs.add(manifest);
-        break;
-      }
-    }
-  }
-  return { crates, members, needs: [...needs], warnings };
+  return { crates, members, memberPatterns, needs: [...needs], warnings };
 }
 
 // Libraries and doctests of the workspace's own packages, from the manifests (never from running Cargo).
@@ -723,8 +739,31 @@ export function renderGateJson(info, { includeStandardFloor: _legacyFlag = false
       reads: collapseReads(fmtReads),
       cmd: "cargo fmt --all -- --check",
     });
-    // No `lock-<id>` row: `cargo metadata --locked --offline --no-deps` exits 0 with a stale lock and with none, so it checked
-    // nothing. The committed lock is held by R1 (a workspace is found by its Cargo.lock) and by the `--locked` build rows below.
+    // Discovery with --no-deps never resolves Cargo.lock. Key validation on manifests, including
+    // path dependencies and inherited workspace manifests, even when only a member changes.
+    const lockReads = new Set([ws.lockRel, "rust-toolchain.toml"]);
+    for (const crate of closure.crates) {
+      const manifest = pjoin(crate, "Cargo.toml");
+      lockReads.add(manifest);
+      for (const pattern of closure.memberPatterns.get(crate) ?? []) {
+        // A new member can match a glob without changing any known manifest.
+        const prefix = pattern.split("/").findIndex((part) => /[*?[]/.test(part));
+        if (prefix < 0) continue;
+        const parent = pjoin(crate, ...pattern.split("/").slice(0, prefix));
+        if (parent === "." || parent === ".." || parent.startsWith("../")) {
+          problems.push({ rule: "R1-lock-inputs", file: manifest, message: `scope member glob ${pattern} to a tracked subdirectory` });
+        } else lockReads.add(parent);
+      }
+    }
+    for (const f of closure.needs) if (path.posix.basename(f) === "Cargo.toml") lockReads.add(f);
+    for (let d = ws.dir; ; d = path.posix.dirname(d)) {
+      for (const name of [".cargo/config", ".cargo/config.toml", "rust-toolchain", "rust-toolchain.toml"]) {
+        const file = pjoin(d, name);
+        if (info.fileSet.has(file)) lockReads.add(file);
+      }
+      if (d === ".") break;
+    }
+    checks.push({ id: `lock-${ws.id}`, dir: ws.dir, reads: collapseReads(lockReads), cmd: "cargo metadata --locked --offline --format-version 1" });
     for (const r of cargoReads) wsReads.add(r);
 
     // The frontend (committed, or made by setup above) and the bundled files the commit has.
@@ -847,14 +886,14 @@ export function renderGateJson(info, { includeStandardFloor: _legacyFlag = false
   }
 
   // Keep every app check (audit, deny, lint, typecheck, tests, contract checks). Only what sync writes itself is dropped: a
-  // check whose id it generated, the `fmt-` rows it replaces, and the old `lock-` rows it no longer writes.
+  // check whose id it generated, the old `fmt-` rows and legacy Cargo lock checks.
   if (Array.isArray(existing?.checks)) {
     const generatedIds = new Set(checks.map((c) => c.id));
     for (const c of existing.checks) {
       if (!c || c.standard || generatedIds.has(c.id)) continue;
       const id = String(c.id ?? "");
       // `fmt-` and `lock-` are sync's own ids; a `<name>-format` is an older sync's fmt row, told by its command (an app's prettier check keeps).
-      if (/^fmt-|^lock-/.test(id) || (/-format$/.test(id) && /\bcargo\s+fmt\b/.test(String(c.cmd ?? "")))) continue;
+      if (/^fmt-/.test(id) || (/^lock-/.test(id) && /^cargo metadata\b/.test(c.cmd ?? "")) || (/-format$/.test(id) && /\bcargo\s+fmt\b/.test(String(c.cmd ?? "")))) continue;
       checks.push(c);
     }
   }
@@ -914,7 +953,21 @@ export function planRepoSync(repo, { includeStandardFloor = false, syncGate = tr
   }
 
   // 3. gate.json
-  if (syncGate && info.workspaceRoots.length > 0) {
+  // A deleted lock must not silently remove a workspace and its validation on the next sync.
+  const existingGate = readJson(path.join(info.repo, "gate.json"));
+  const missingLocks = [];
+  if (syncGate) {
+    const previous = new Set((existingGate?.workspaces ?? []).map((w) => w.dir ?? "."));
+    for (const file of info.files) {
+      if (path.posix.basename(file) !== "Cargo.toml" || isFixture(file)) continue;
+      const dir = path.posix.dirname(file);
+      if (info.fileSet.has(pjoin(dir, "Cargo.lock")) || info.manifestFacts.excludeWorkspaces.includes(dir)) continue;
+      if (!previous.has(dir) && !/^\s*\[workspace\]/m.test(info.readRepo(file) ?? "")) continue;
+      missingLocks.push({ rule: "R1-lock-missing", file, message: `commit ${pjoin(dir, "Cargo.lock")} before regenerating gate.json` });
+    }
+    blockers.push(...missingLocks);
+  }
+  if (syncGate && !missingLocks.length && info.workspaceRoots.length > 0) {
     const { text, closureWarnings, problems, onePassCandidates: candidates } = renderGateJson(info, { includeStandardFloor });
     onePassCandidates = candidates;
     for (const w of closureWarnings) blockers.push({ rule: "G1-closure", message: w });
@@ -949,7 +1002,6 @@ export function planRepoSync(repo, { includeStandardFloor = false, syncGate = tr
   }
 
   // P4: detect mixed --all-features across sibling workspaces in existing gate.json (Pulse issue #16).
-  const existingGate = readJson(path.join(info.repo, "gate.json"));
   if (Array.isArray(existingGate?.workspaces) && existingGate.workspaces.length > 1) {
     const wsFlags = existingGate.workspaces.map((w) => {
       // Clippy rows seed no build artifact, so an --all-features lint row does not split crate seeding.

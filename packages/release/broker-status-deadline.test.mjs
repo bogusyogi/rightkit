@@ -27,8 +27,8 @@ test("wireStatus: an answer that arrived while the event loop was held wins over
   const asked = new Promise((resolve) => broker.once("message", resolve));
   const pending = wireStatus({ endpoint, protocol: "p", runtime: {}, id: "runtime-health-probe", timeoutMs: 150 });
   await asked;
-  const until = Date.now() + 400;
-  while (Date.now() < until) { /* the held loop: the answer lands on the pipe, the deadline passes */ }
+  const until = performance.now() + 400;
+  while (performance.now() < until) { /* the held loop: the answer lands on the pipe, the deadline passes */ }
   const frame = await pending;
   assert.equal(frame?.state, "READY");
 });
@@ -38,7 +38,11 @@ test("wireStatus: a broker that never answers still times out", async (t) => {
   const server = net.createServer(() => {});
   await new Promise((resolve) => server.listen(endpoint, resolve));
   t.after(() => server.close());
-  const started = Date.now();
-  assert.equal(await wireStatus({ endpoint, protocol: "p", runtime: {}, id: "runtime-health-probe", timeoutMs: 100 }), null);
-  assert.ok(Date.now() - started >= 100);
+  // Use the same monotonic timer queue as wireStatus. This marker must fire before the timeout result.
+  const timeoutMs = 100;
+  let deadlineReached = false;
+  const deadline = setTimeout(() => { deadlineReached = true; }, timeoutMs);
+  t.after(() => clearTimeout(deadline));
+  assert.equal(await wireStatus({ endpoint, protocol: "p", runtime: {}, id: "runtime-health-probe", timeoutMs }), null);
+  assert.ok(deadlineReached, "the probe returned before the 100 ms deadline");
 });

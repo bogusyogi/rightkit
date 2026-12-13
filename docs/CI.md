@@ -172,7 +172,13 @@ Not covered yet: `swift/ios-app-template`, `spikes`. `desktop-app-template` is n
 Changes to the CI planner, selector or dependent evidence logic select `rightkit-chat-bridge`
 and its Rust dependents plus an `@rightkit/ci` package smoke test. These exercise native tests,
 dependent checks and package evidence on both hosts. Mixed changes retain every other affected
-unit. The reviewed scanner upgrade (#2336), restoration (#2349) and dispatch-only migration (#2351) require exact before and after Git blobs. They also select the release package and dependents of both tooling packages. Other global inputs still stop planning.
+unit. The reviewed scanner upgrade (#2336), restoration (#2349) dispatch-only migration (#2351) and native cleanup budget (#2366) require exact before and after Git blobs. They also select the release package and dependents of both tooling packages.
+
+For the exact reviewed change to `shards.mjs` in #2350, the Rust test crate is
+`rightkit-agent-engine-core`. Its three dependents reproduce the eight checks from #2337
+and exercise the split on both hosts. When #2366 accompanies this change, both pairs
+of Git blobs must match. The CI and release packages and their dependents also run.
+All units selected by other changes still run. Other global inputs still stop planning.
 
 Static validation and native shard and closure jobs run together in one dispatch.
 Both `ci.yml` & `publish.yml` require `request_id` & full `expected_sha`; first guard checks ID syntax
@@ -190,15 +196,20 @@ dispatch with `expected_tree` and none of `units`, `units_file`, `all_units_exce
   unit; it proves no baseline, so the `mark-green` jobs stay skipped;
 - hygiene runs Cargo.lock, rustfmt and the secret scan, before any native job (Class A ran in the gate's local run before the dispatch); it needs no compile proof
   and no claim, and trusts nothing it was sent beyond the commit and the tree;
-- its jobs' limits add up to 60 minutes along its critical path (G16): the guard 1, `plan` 4, hygiene 30, shards and
-  closure 20, `summary` 5 (`scripts/ci/ci-gate-start.test.mjs` holds the sum, and that every job has a limit of its
+- its jobs' limits add up to 60 minutes along its critical path (G16): the guard 1, `plan` 4, hygiene 24, shards and
+  closure 26, `summary` 5 (`scripts/ci/ci-gate-start.test.mjs` holds the sum, and that every job has a limit of its
   own). No `ci.yml` job carries a limit above 60 either way. These limits bound what runs along that chain; they do not
-  bound the whole run. Time waiting for a runner is outside every limit, and the 20 is per job of a matrix, so a matrix
+  bound the whole run. Time waiting for a runner is outside every limit, and the 26 is per job of a matrix, so a matrix
   must end inside one wave: `ci-plan.mjs` refuses a gate start at `plan` when a matrix is planned with more jobs than its
   own `max-parallel` in `ci.yml` (`closure-macos` allows 2 at once, so a macOS gate start with more than 2 closure jobs
-  is refused, not run in waves of 20; `ci/shards.json` still allows up to 4). Each matrix is held to its own
+  is refused, not run in waves of 26; `ci/shards.json` still allows up to 4). Each matrix is held to its own
   `max-parallel` only. A gate start's plan prints one line that restates the limits (`G16 estimate (job limits; queue
   time not counted)`); it adds up job limits and is no measure of the whole run.
+- [#2366](https://github.com/bogusyogi/rightkit/issues/2366) moves six minutes from hygiene to native jobs.
+  Across 24 completed runs sampled on 13 December, hygiene took at most 157 seconds. The longest measured overhead across 201 successful
+  [native jobs](https://github.com/bogusyogi/rightkit/actions/runs/49143581209/job/151174747846) was 312 seconds,
+  including 191 seconds of cache cleanup. Rounding up gives six minutes for setup and cleanup around the unchanged
+  20-minute work budget. A cancelled job still fails qualification.
 - Across every workflow, `scripts/ci/workflow-job-limits.test.mjs` holds that each job has a `timeout-minutes` and that no
   arm is above 60, except a named list that may only shrink: `publish-app` and `reviewed-registry-readback` (90 each, no
   run measured yet, so not lowered) and `publish-relay` (180; it waits for crates.io and compiles nothing).
@@ -212,7 +223,7 @@ A selector requests the retired fixture route and is refused. The three gate inp
 | `private-repo-guard` | Linux | Refuses a private repository |
 | `plan` | Linux | `scripts/ci/ci-plan.mjs`: asks `gate.mjs --plan --host <os>` what Windows and macOS each have to verify (each OS against its own last-green marker), then cuts that into the jobs below |
 | `shards-windows`, `shards-macos` | one job per shard | `gate.mjs --select "<tokens>" --steps test`: clippy, feature checks & rustdoc before selected crate tests; failed preflight skips that unit’s tests & consumers while independent units continue; npm package tests; root suites; each Swift package. `fail-fast: false`, so one red shard never hides another |
-| `closure-windows`, `closure-macos` | up to 4 jobs per OS | `--steps closure`: every dependent of a changed crate is compiled with default features and with its `checkFeatureSets` rows (all features unless the config says otherwise) |
+| `closure-windows`, `closure-macos` | up to 4 Windows jobs and 2 macOS jobs | `--steps closure` compiles each dependent with default features and its configured feature sets. The planner balances jobs by Cargo check count (`closureTargetWeight` defaults to 4). The check step has 20 minutes. The 26-minute job limit includes setup and cache cleanup. |
 | `hygiene` | Linux | Required `--steps lock,fmt` for selected crates & shared secret scan of selected crate/package sources; installs frozen release dependency closure with lifecycle scripts disabled |
 | `ownership` | Linux | Independent required ownership validation; advisory dependency graphs follow without delaying native qualification |
 | `mark-green-windows`, `mark-green-macos` | Linux | Dispatch only: advance that OS's compilation baseline when guard, plan, hygiene & exact host command proof pass; overall ownership remains required independently |
@@ -227,7 +238,7 @@ Swift root-manifest check share the `root` job. `ci/shards.json` can change the 
 `closureChunkSize`, `closureMaxJobs`) or pin units to their own job (`solo`).
 
 Rust cache paths follow Cargo workspace roots: root members share `. -> target`; a standalone crate with its own workspace uses
-`crates/<name> -> target`. Each workspace is named once per job. Cache restoration does not establish compile evidence.
+`crates/<name> -> target`. Each workspace is named once per job. Closure cache keys include the sorted crate names, check feature sets and consumer rows. Changing the contents of a job invalidates its previous exact hit. Cache restoration does not establish compile evidence.
 
 `rk-setup` saves no Rust cache from a job that failed or was stopped (`cache-on-failure: false`, orthic#36 item 137):
 `rust-cache` never saves again on an exact key hit, so a partial `target` saved once is what every later run with that

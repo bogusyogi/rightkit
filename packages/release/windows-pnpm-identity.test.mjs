@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { windowsPnpmIdentity } from "./snapshot-dependency-reuse.mjs";
+import { explainWindowsPnpm, windowsPnpmIdentity } from "./snapshot-dependency-reuse.mjs";
 
 const files = (map) => ({ exists: (f) => Object.hasOwn(map, f), readFile: (f) => { if (!Object.hasOwn(map, f)) throw new Error(`ENOENT ${f}`); return Buffer.from(map[f], "latin1"); }, execPath: "C:\\node\\node.exe" });
 
@@ -21,6 +21,35 @@ test("NN12: Windows pnpm is named by the shim and the program it starts", () => 
   assert.equal(windowsPnpmIdentity(env, files({ [`${bin}\\pnpm.cmd`]: '@"%~dp0\\a" %*\r\n@"%~dp0\\b" %*' })), null);
   assert.equal(windowsPnpmIdentity(env, files({ [`${bin}\\pnpm.cmd`]: shim, [exe]: "#!/bin/sh" })), null);
   assert.equal(windowsPnpmIdentity({ Path: "relative" }, files({ "relative\\pnpm.cmd": shim })), null);
+});
+
+test("rightkit#2361: pnpm 12.29.0 restores the title before handing off to the native program", () => {
+  const env = { Path: "C:\\pnpm\\bin" };
+  const cmd = "C:\\pnpm\\bin\\pnpm.cmd";
+  const exe = "C:\\pnpm\\global\\v11\\x\\node_modules\\pnpm\\pnpm.exe";
+  const restore = '@GOTO #_undefined_# 2>NUL || (IF "%_PNPM_RESTORE_TITLE%"=="1" TITLE %COMSPEC%) & ';
+  const target = '"%~dp0\\..\\global\\v11\\x\\node_modules\\pnpm\\pnpm.exe"  %*';
+  const run = restore + target;
+  const inspect = (line, bytes = "MZ pnpm", pathsOnly = false) => explainWindowsPnpm(env, {
+    ...files({ [cmd]: "@SETLOCAL\r\n" + line + "\r\n", [exe]: bytes }), pathsOnly,
+  });
+  const bound = inspect(run).components;
+  assert.deepEqual(bound?.map(([file]) => file), [cmd, exe]);
+  assert.notEqual(inspect(target).components[0][1], bound[0][1], "shim bytes affect identity");
+  assert.notEqual(inspect(run, "MZ changed").components[1][1], bound[1][1], "program bytes affect identity");
+  assert.deepEqual(inspect(run, "MZ", true).components, [[cmd, ""], [exe, ""]]);
+  assert.equal(inspect(run, "#!").components, null);
+  assert.equal(windowsPnpmIdentity(env, files({ [cmd]: run })), null);
+  for (const line of [
+    "echo other & " + target, "echo other & " + run, restore + "echo other & " + target,
+    run.replace("TITLE %COMSPEC%", "TITLE %OTHER%"), run.replace("%~dp0", "%dp0%"),
+    run.replace("global", "%GLOBAL%"), run.replace("global", "!GLOBAL!"),
+    restore + '"' + exe + '"  %*', run.replace("..\\global", "C:\\pnpm\\global"),
+    run.replace("..\\global", "\\global"), restore + 'node "%~dp0bin\\pnpm.mjs" %*',
+    run.replace("pnpm.exe", "foo.js"), run.replace("pnpm.exe", "other.exe"),
+    run + " & echo tail", run + " --extra",
+  ]) assert.match(inspect(line).why ?? "", /names no program/, line);
+  assert.equal(inspect(run + "\r\n" + target).components, null);
 });
 
 test("pathsOnly names the same program from a two-byte prefix read (pnpmConfigDependencies reads nothing big)", () => {
@@ -44,8 +73,7 @@ test("NN12: with no HOME and pnpm's userconfig undefined, Windows takes ~/.npmrc
   assert.throws(() => pnpmConfigIdentity({ dir: ".", env: {}, spawn }), /config-path-unknown/);
 });
 
-test("bogusyogi/rightkit#1873: npm's %dp0% shim, an absolute target and a target with its .exe are bound to the program they start", async () => {
-  const { explainWindowsPnpm } = await import("./snapshot-dependency-reuse.mjs");
+test("bogusyogi/rightkit#1873: npm's %dp0% shim, an absolute target and a target with its .exe are bound to the program they start", () => {
   const bin = "C:\\Users\\runneradmin\\setup-pnpm\\node_modules\\.bin";
   const env = { Path: bin, PATHEXT: ".COM;.EXE;.BAT;.CMD" };
   const exe = "C:\\Users\\runneradmin\\setup-pnpm\\node_modules\\pnpm\\pnpm.exe";
