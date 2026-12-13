@@ -54,7 +54,7 @@ pub(crate) fn insert_session_components_01(schemas: &mut Map<String, Value>) {
                 "thinkingBudgetTokens": {"type": ["integer", "null"]},
                 "disableThinking": {"type": "boolean"},
                 "safeMode": {"type": "boolean"},
-                "permissionMode": {"type": ["string", "null"], "enum": ["plan", "ask", "accept-edits", "auto-safe", "bypass", null]}
+                "permissionMode": {"type": ["string", "null"], "enum": ["plan", "ask", "accept-edits", "auto-safe", "bypass", null], "description": "A live session's current mode. A session that is not live shows the mode it resumes in (sessions rule 35): a stored plan or ask, and ask for any other stored mode or none, so a stored bypass shows as ask. Null only for a live session without a mode channel, which no session constructor produces."}
             },
             "additionalProperties": true
         }),

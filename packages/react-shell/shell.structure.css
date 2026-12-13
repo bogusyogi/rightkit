@@ -167,3 +167,38 @@ html.os-windows { font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, 
 :where(html.os-windows, .rk-shell[data-platform="windows"]) { font-size-adjust: 0.53; }
 /* Zero specificity (:where) so a product's own font rules and --rk-font-body (applyBodyFont) always win. */
 :where(html.os-windows, .rk-shell[data-platform="windows"]) :where(code, pre, kbd, samp) { font-family: "Cascadia Mono", Consolas, ui-monospace, monospace; }
+/* ---- Fused title bar (FusedTitlebar, PageTab, FusedTabs) ----------------------------------- */
+/* The sheet (the page, or the selected tab) sits on the bar's bottom edge, which is the body's top edge. */
+.rk-fused { position: relative; display: flex; align-items: stretch; height: var(--rk-titlebar-height); flex: none; }
+.rk-fused__head { display: flex; align-items: center; flex: none; min-width: 0; height: 100%; width: min(var(--rk-sidebar-width), var(--rk-sidebar-max-viewport, 100vw)); }
+.rk-fused__lights { width: var(--rk-lights-width); height: 100%; flex: none; }
+.rk-fused__identity { display: flex; align-items: center; flex: 1; min-width: 0; height: 100%; }
+.rk-fused__main { display: flex; align-items: flex-end; flex: 1; min-width: 0; height: 100%; }
+.rk-fused__drag { flex: 1 1 0; align-self: stretch; min-width: 0; }
+.rk-fused__actions { display: flex; align-items: center; flex: none; align-self: stretch; }
+.rk-fused.rk-fused--reserve-caption { padding-right: calc(3 * var(--rk-caption-width)); }
+.rk-fused__sheet { position: relative; display: flex; align-items: center; flex: 0 1 auto; min-width: 0; height: calc(100% - var(--rk-fused-top-gap, 8px)); }
+.rk-fused__sheet--wide { flex: 1 1 auto; }
+.rk-fused__sheet > .rk-fused__actions { margin-left: auto; height: 100%; }
+.rk-fused__icon { display: inline-flex; align-items: center; flex: none; }
+.rk-fused__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A sheet flush with the sidebar edge has no left curve (the body's corner is square there). */
+.rk-fused[data-rk-flush] .rk-fused__main > .rk-fused__sheet:first-child > .rk-fused__curve--left { display: none; }
+.rk-fused__tabs { display: flex; align-items: flex-end; flex: 0 1 auto; min-width: 0; height: 100%; }
+.rk-fused__leading, .rk-fused__trailing { display: flex; align-items: center; flex: none; height: calc(100% - var(--rk-fused-top-gap, 8px)); }
+/* 12px each side holds the selected tab's curves, so they never count as overflow. */
+.rk-fused__scroller { display: flex; align-items: flex-end; flex: 0 1 auto; min-width: 0; height: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; padding: 0 12px; }
+.rk-fused__scroller::-webkit-scrollbar { display: none; }
+.rk-fused__list { display: flex; align-items: flex-end; flex: 1 1 auto; min-width: min-content; height: 100%; }
+.rk-fused__tab { position: relative; display: flex; align-items: center; flex: 0 1 auto; width: var(--rk-fused-tab-width, 200px); min-width: var(--rk-fused-tab-min-width, 96px); height: calc(100% - var(--rk-fused-top-gap, 8px)); }
+.rk-fused__tab.is-active { z-index: 2; min-width: max(var(--rk-fused-tab-min-width, 96px), min(160px, 30%)); }
+.rk-fused__tab-button { display: flex; align-items: center; flex: 1; min-width: 0; height: 100%; }
+.rk-fused__label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.rk-fused__close, .rk-fused__arrow { display: grid; place-items: center; flex: none; }
+.rk-fused__tab.is-drop-before::after, .rk-fused__tab.is-drop-after::after { content: ""; position: absolute; top: 4px; bottom: 4px; width: 2px; pointer-events: none; }
+.rk-fused__tab.is-drop-before::after { left: -1px; }
+.rk-fused__tab.is-drop-after::after { right: -1px; }
+@media (max-width: 719px) {
+  .rk-shell.rk-shell--fused .rk-fused__head { width: auto; }
+}
+.rk-shell.is-collapsed .rk-fused__head { width: auto; }
