@@ -4146,9 +4146,10 @@ fn receive_inner(
     // Two attempts at the same id that did not take turns (they ran in two processes, or the turn
     // wait ran out) can both look before either claimed the chat's delivery record (pulse#852):
     // the one that lost the claim in `deliver_once` pushed nothing and got the first's record.
-    // It is a repeat like any other: it waits for the first delivery's receipt below and is not
-    // counted.
-    let lost = !*repeat && lost_the_claim(&receipt);
+    // That holds for an attempt already counted a repeat too (the journal had the id, the
+    // delivery record did not yet): what decides is this attempt's own claim. It waits for the
+    // first delivery's receipt below and is not counted.
+    let lost = lost_the_claim(&receipt);
     if lost {
         *repeat = true;
     }
