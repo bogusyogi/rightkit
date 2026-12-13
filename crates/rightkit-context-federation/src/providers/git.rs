@@ -267,7 +267,7 @@ fn metadata_candidate(
         exact: true,
         recoverable: true,
         resolver,
-        text,
+        text: crate::egress_redaction::redact_for_egress(&text),
     }
 }
 

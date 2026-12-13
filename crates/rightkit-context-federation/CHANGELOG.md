@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.3
+
+- `egress_redaction` is now a public module; `egress_redaction::redact_for_egress(&str) -> String` is public API.
+- Candidate text from the anchors (file anchors), git (branch and HEAD metadata) and skills (catalog title) providers now goes through `redact_for_egress`, as rules text already did. `source_hash` still digests the unredacted source.
+- `redact_for_egress` now also catches secret assignments whose key is an underscore-joined identifier (`DB_PASSWORD=`, `OPENAI_API_KEY=`, `AWS_SECRET_ACCESS_KEY=`, `client_secret:`) or a quoted key (`"password": "..."`); before, only a bare key at a word boundary matched.
+- `redact_for_egress` now also redacts private-key blocks whose label continues after `PRIVATE KEY` (`-----BEGIN PGP PRIVATE KEY BLOCK-----`) and blocks with no END line, up to the end of the text.
+- `redact_for_egress` now redacts a quoted secret value through its closing quote, spaces included (`password: "correct horse"`, `DB_PASSWORD='a b c'`, `"password": "x y"`); a backslash-escaped quote does not close it, and an unterminated quote redacts to the end of the line.
+
 ## 0.2.2
 
 - Requires `rightkit-repo-graph` 0.4.0 (dependency requirement raised; no API change here).

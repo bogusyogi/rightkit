@@ -481,7 +481,7 @@ fn file_candidate(anchor: &str, relative: &str, bytes: &[u8]) -> CandidateV1 {
         exact: true,
         recoverable: true,
         resolver: format!("anchor resolve {anchor}"),
-        text,
+        text: crate::egress_redaction::redact_for_egress(&text),
     }
 }
 
