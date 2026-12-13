@@ -1247,14 +1247,11 @@ fn chat_state(
     hook: Option<codex_hook::HookActivity>,
 ) -> ChatState {
     let ended_since = |h: codex_hook::HookActivity| {
-        matches!(
-            run,
-            RunState::Finished | RunState::Idle | RunState::Stopped
-        ) && run_at.is_some_and(|at| at > h.seen_secs)
+        matches!(run, RunState::Finished | RunState::Idle | RunState::Stopped)
+            && run_at.is_some_and(|at| at > h.seen_secs)
     };
-    let recent = hook.is_some_and(|h| {
-        !h.ended && h.age_secs <= HOOK_ACTIVE_WITHIN.as_secs() && !ended_since(h)
-    });
+    let recent = hook
+        .is_some_and(|h| !h.ended && h.age_secs <= HOOK_ACTIVE_WITHIN.as_secs() && !ended_since(h));
     if run == RunState::Running || recent {
         return ChatState::Busy;
     }
@@ -2401,7 +2398,10 @@ pub(super) fn wake_parked() {
         hooks_running() && Store::open_default().is_ok_and(|store| store.codex_hidden_delivery());
     let binary = codex_binary().filter(|b| !is_batch_file(b));
     for item in parked {
-        let step = parked_step(chat_state_of(&item.thread, true), hidden && binary.is_some());
+        let step = parked_step(
+            chat_state_of(&item.thread, true),
+            hidden && binary.is_some(),
+        );
         let outcome = match step {
             ParkedStep::Wait => continue,
             ParkedStep::Leave => {
@@ -2623,19 +2623,31 @@ mod chat_state_tests {
 
     #[test]
     fn a_turn_that_ended_after_a_hook_that_lost_its_stop_record_is_idle() {
-        let state = chat_state(RunState::Finished, Some(1_010), Some(hook(1_000, 300, false)));
+        let state = chat_state(
+            RunState::Finished,
+            Some(1_010),
+            Some(hook(1_000, 300, false)),
+        );
         assert_eq!(state, ChatState::Idle);
     }
 
     #[test]
     fn a_hook_run_newer_than_the_last_turn_end_is_still_busy() {
-        let state = chat_state(RunState::Finished, Some(1_000), Some(hook(1_005, 30, false)));
+        let state = chat_state(
+            RunState::Finished,
+            Some(1_000),
+            Some(hook(1_005, 30, false)),
+        );
         assert_eq!(state, ChatState::Busy);
     }
 
     #[test]
     fn a_hook_run_in_the_same_second_as_the_turn_end_is_still_busy() {
-        let state = chat_state(RunState::Finished, Some(1_000), Some(hook(1_000, 30, false)));
+        let state = chat_state(
+            RunState::Finished,
+            Some(1_000),
+            Some(hook(1_000, 30, false)),
+        );
         assert_eq!(state, ChatState::Busy);
     }
 
@@ -2666,8 +2678,11 @@ mod chat_state_tests {
         let dir = std::env::temp_dir().join(format!("chat-state-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a test folder");
         let path = dir.join("rollout.jsonl");
-        std::fs::write(&path, lines.iter().map(|l| format!("{l}\n")).collect::<String>())
-            .expect("a rollout");
+        std::fs::write(
+            &path,
+            lines.iter().map(|l| format!("{l}\n")).collect::<String>(),
+        )
+        .expect("a rollout");
         path
     }
 
@@ -2712,7 +2727,10 @@ mod chat_state_tests {
         let path = rollout("older-end", &[COMPLETE, LATER_ROW]);
         let (state, at, _) = read_rollout_run_state(&path, None);
         let seen = secs("2026-12-12T16:10:00Z");
-        assert_eq!(chat_state(state, at, Some(hook(seen, 60, false))), ChatState::Busy);
+        assert_eq!(
+            chat_state(state, at, Some(hook(seen, 60, false))),
+            ChatState::Busy
+        );
     }
 
     #[test]
@@ -2720,7 +2738,10 @@ mod chat_state_tests {
         let path = rollout("pulse-861", &[COMPLETE]);
         let (state, at, _) = read_rollout_run_state(&path, None);
         let seen = secs("2026-12-12T16:02:52Z");
-        assert_eq!(chat_state(state, at, Some(hook(seen, 298, false))), ChatState::Idle);
+        assert_eq!(
+            chat_state(state, at, Some(hook(seen, 298, false))),
+            ChatState::Idle
+        );
     }
 
     #[test]

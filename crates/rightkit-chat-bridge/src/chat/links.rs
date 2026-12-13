@@ -477,8 +477,7 @@ fn resolved(store: &Store) -> Vec<(Link, Option<Link>)> {
                 && !pinned_elsewhere
                 && !conflicting
                 && (same_computer_key(&saved.device) == wanted
-                    || reported_name(store, saved)
-                        .is_some_and(|n| same_computer_key(&n) == wanted))
+                    || reported_name(store, saved).is_some_and(|n| same_computer_key(&n) == wanted))
         });
         if let Some(i) = found {
             taken[i] = true;
@@ -576,7 +575,11 @@ pub fn find_by_device_id(store: &Store, device_id: &str) -> Option<Link> {
         .into_iter()
         .find(|(l, twin)| {
             same(l.device_id.as_deref())
-                || same(identity_of(store, l).and_then(|i| i.chat_device_id).as_deref())
+                || same(
+                    identity_of(store, l)
+                        .and_then(|i| i.chat_device_id)
+                        .as_deref(),
+                )
                 || twin.as_ref().is_some_and(|t| same(t.device_id.as_deref()))
         })
         .map(|(link, _)| link)
@@ -947,9 +950,12 @@ fn identity_of(store: &Store, link: &Link) -> Option<PeerIdentity> {
 pub(super) fn remember_chat_id(store: &Store, link: &Link, chat_id: &str) {
     let key = identity_key(link);
     let id = chat_id.to_string();
-    let _ = store.update_state(IDENTITY_FILE, move |all: &mut BTreeMap<String, PeerIdentity>| {
-        all.entry(key).or_default().chat_device_id = Some(id);
-    });
+    let _ = store.update_state(
+        IDENTITY_FILE,
+        move |all: &mut BTreeMap<String, PeerIdentity>| {
+            all.entry(key).or_default().chat_device_id = Some(id);
+        },
+    );
 }
 
 /// Keep what `link`'s computer reported in `listing` (and `chat_id`), when it reported anything.

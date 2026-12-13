@@ -1061,7 +1061,13 @@ fn hook_output(
         for c in &claims.held {
             super::trace::mark(&store, &c.id, "hook_claim", "late_released");
         }
-        give_back_late(&dir, beating.then_some(seen.as_path()), session, event, &claims.held);
+        give_back_late(
+            &dir,
+            beating.then_some(seen.as_path()),
+            session,
+            event,
+            &claims.held,
+        );
         return None;
     }
     // `seen` is reported by `run` once the output below has been written, not at the claim.
@@ -1217,7 +1223,10 @@ fn parked_in(root: &Path, waited: Duration) -> Vec<Parked> {
             continue;
         }
         let dir = thread.path();
-        let records = std::fs::read_dir(dir.join("parked")).into_iter().flatten().flatten();
+        let records = std::fs::read_dir(dir.join("parked"))
+            .into_iter()
+            .flatten()
+            .flatten();
         for record in records.take(PRUNE_EXAMINE) {
             let Some(id) = record.file_name().to_str().map(str::to_string) else {
                 continue;
@@ -1506,7 +1515,9 @@ mod harness_tests {
         let (dir, seen) = (root.join("inbox"), root.join("seen"));
         std::fs::create_dir_all(dir.join("claimed")).expect("an inbox");
         std::fs::create_dir_all(&seen).expect("a heartbeat folder");
-        let path = dir.join("claimed").join(format!("m-late.{}.claimed", now_secs()));
+        let path = dir
+            .join("claimed")
+            .join(format!("m-late.{}.claimed", now_secs()));
         std::fs::write(&path, b"the body").expect("a claimed message");
         write_heartbeat(&seen, "s-late", "StopContinued");
         let emission = Emission {
@@ -1526,12 +1537,16 @@ mod harness_tests {
 
     fn tag(seen: &Path) -> String {
         let beat = std::fs::read_to_string(seen.join("s-late")).expect("a heartbeat");
-        parse_heartbeat(&beat).map(|(_, t)| t.to_string()).unwrap_or_default()
+        parse_heartbeat(&beat)
+            .map(|(_, t)| t.to_string())
+            .unwrap_or_default()
     }
 
     /// A run whose clock started `ago`, as if the claim was on time and the run then stalled.
     fn started_ago(ago: Duration) -> std::time::Instant {
-        std::time::Instant::now().checked_sub(ago).expect("a past instant")
+        std::time::Instant::now()
+            .checked_sub(ago)
+            .expect("a past instant")
     }
 
     #[test]
@@ -1550,7 +1565,10 @@ mod harness_tests {
         assert_eq!(late, Some(vec!["m-late".to_string()]));
         assert!(out.is_empty(), "nothing is printed");
         assert!(!marked.get(), "nothing is marked seen");
-        assert_eq!(std::fs::read(dir.join("m-late.txt")).expect("back"), b"the body");
+        assert_eq!(
+            std::fs::read(dir.join("m-late.txt")).expect("back"),
+            b"the body"
+        );
         assert!(!handed_to_chat(&dir.join("claimed"), "m-late", true));
         assert_eq!(tag(&seen), "StopEnded");
         // The next run claims it again.
