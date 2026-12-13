@@ -3751,7 +3751,7 @@
       "pkId": "PK146",
       "id": "ci/consumers/rightkit-dictation-telemetry/src/main.rs",
       "files": {
-        "Cargo.toml": "8bcb6da4e701279e091f2df662fcce2904909c048d0a0b4458bda6aaa6374600",
+        "Cargo.toml": "136f657f45d9947059877b52a2c77a727255a63217eb3d5bf84b37580c667e1a",
         "README.md": "a5b5087164f70739458685cec61c5e018d871ddfc4aaf852f870763181ac79e5",
         "src/main.rs": "14c75b6c4fa711ce954c315ae91eed48ddc6a084e373f5ce59f748978b45faeb"
       }
@@ -4205,6 +4205,15 @@
         "Cargo.toml": "d0be2591f247d2b5dfa7a0b3a410682adbb4a86b284798bbb78a423987cf5519",
         "README.md": "8104732c4c6bb592eaa9c6c1f7cbef6a7af2f047c8b895762cedb82283dd1ae3",
         "src/main.rs": "3a01d4a34eda8c2b4affbce808b2352a8863c553200002c5fe5e7a691d603d44"
+      }
+    },
+    "rightkit-feedback": {
+      "pkId": "PK273",
+      "id": "ci/consumers/rightkit-feedback/src/main.rs",
+      "files": {
+        "Cargo.toml": "7cf7bf9ef7df85fdf961e8e7976cc17f7bb862389451d270e607406b866e21ee",
+        "README.md": "4a7a9832187b61e758c13f85b06ccc956e88eca91498784b229a27596e2803b6",
+        "src/main.rs": "3767da0317490136c71b7640bd6d3503d3bb9b14bded02e798474619407eaf82"
       }
     },
     "rightkit-contrast": {

@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-feedback",
+  "capabilities": [
+    {
+      "capability": "feedback-transport",
+      "summary": "Shared feedback transport: endpoint configuration, validated message and optional contact, a per-submission id, the diagnostics archive, and the 202 report id, with diagnostic-upload failures reported separately",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: apps call this crate instead of hand-rolling feedback submission, diagnostics upload headers or report-id handling.",
+        "Consent stays with the host: nothing is queued or stored, and diagnostics leave only when the user sends them."
+      ]
+    }
+  ]
+}

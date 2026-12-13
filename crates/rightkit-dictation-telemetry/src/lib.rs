@@ -26,6 +26,7 @@ pub fn install_settings_provider(provider: fn() -> TelemetrySettings) -> bool {
     let installed = SETTINGS_PROVIDER.set(provider).is_ok();
     if installed {
         spawn_legacy_telemetry_cleanup();
+        feedback::configure_feedback_app_version(host_app_version);
     }
     // A fresh provider may report a different consent state — drop the
     // cached diagnostics-enabled flag so the next event consults it.

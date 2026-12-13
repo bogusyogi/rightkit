@@ -11634,16 +11634,14 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-telemetry"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
- "chrono",
  "dirs",
- "http",
  "libc 0.2.191",
  "objc2-foundation",
  "rightkit-crash",
  "rightkit-dictation-core",
- "rightkit-http",
+ "rightkit-feedback",
  "rightkit-logs",
  "rightkit-transcript-library",
  "serde",
@@ -11882,6 +11880,18 @@ name = "rightkit-feed"
 version = "0.1.0"
 dependencies = [
  "rightkit-time",
+]
+
+[[package]]
+name = "rightkit-feedback"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "http",
+ "rightkit-crash",
+ "rightkit-http",
+ "rightkit-logs",
+ "serde_json",
 ]
 
 [[package]]
