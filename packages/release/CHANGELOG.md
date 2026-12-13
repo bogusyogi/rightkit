@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.6.100
+
+- Pin RustRight cfef79771. Resolve workspace locks when generating gate checks. Accept explicit Go-only release inputs and reject conflicting Cargo declarations.
 
 - Signed build receipts are retired from hosted publish admission (orthic#36 review of 2026-12-12 point 6; RK-03; GC-A27). A hosted publish of commit S is admitted by exact-commit CI evidence: a completed, successful `ci.yml` run, event `workflow_dispatch` on main, `head_sha` S, started by the gate (run name `rightkit-shared-ci <request_id>`; its `plan` job passed the gate-start step that holds the checkout to `expected_sha` and `expected_tree`), every job success or skipped. The gate dispatches that run only after its local Class A and compile pass (G17), so the run is the proof.
   - `scripts/ci/publish-admission.mjs` replaces `verifyQualificationReceipts` with `verifyCiEvidence` and `fetchCiEvidence` (GitHub API with the run's read-only `GITHUB_TOKEN`; an unreadable API refuses). The receipt's qualification carries `ciEvidence` (run id, name, request id, commit, tree) instead of `provenance`; `verifyAdmissionReceipt` requires it for a broker admission and no longer asks for compile and package provenance. `unattested` now lists all four stages. Direct (Linux) admission is unchanged. The run and job checks are `checkGateRunJobs`, split out of `merge-batch.mjs` `checkMainGateRun` (same messages; the hygiene-log part stays there) and shared.

@@ -629,6 +629,12 @@ pnpm exec right-release deps --cargo-lock --manifest Cargo.toml --refresh-worksp
 
 This calls `cargo update --workspace` through the same managed route as a pin update. Cargo may resolve new transitive dependencies. A missing lock, a member manifest or a simultaneous `--pin` is refused. The gate only validates the lock.
 
+## Go desktop apps
+
+For a Go-only product, remove obsolete Cargo declarations and Cargo commands from the release config. A root `go.mod` identifies a Go app when no Cargo or Swift manifest is present. You can also set `targets.win.projectType` or `targets.mac.projectType` to `"go"`.
+
+Commit `go.mod`, `go.sum`, `package.json` and `pnpm-lock.yaml`. The release includes `cmd/**` and `internal/**` along with your declared `buildInputs.include` paths. Declare the package command under the target, for example `"package": { "cmd": "pnpm", "args": ["run", "rightkit:package:win"] }`. The script must pass the same pipeline and signing checks as other desktop packages.
+
 ## MSIX target and Swift app type
 
 Swift (SwiftPM) apps are a first-class project type. `projectType: "swiftpm"` (config or target; auto-detected from a `Package.swift` with no Cargo manifest) replaces the cargo/rustc requirement with `swift`, and skips the Rust target-bridge, sccache and Perl checks. Tauri/Rust targets are unchanged. `makeappx` and `signtool` are required only when `targets.win.msix` is configured.

@@ -14,7 +14,7 @@
     },
     {
       "id": "lock-core",
-      "cmd": "cargo metadata --locked --offline --format-version 1 --no-deps",
+      "cmd": "cargo metadata --locked --offline --format-version 1",
       "dir": "core",
       "reads": [
         "core"

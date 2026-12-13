@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- Pin RustRight cfef79771, provision the matching standard checker and floor, and cache shared Cargo intermediates with their source identities and workspace outputs.
+
 ## 0.5.0
 
 - The gate built on a runner is told its own commit with `-ldflags "-X main.commit=<pin>"` on the Go build line (`cli.go` of the pinned gate reads `main.commit`; a build in a checkout with no `.git` says `unknown (...)`, which the door refuses). RightKit's own `ci.yml` and `r22-qualification-proof.yml` build the pinned `fbd696b0` instead of `9aeb601f` (an ancestor of it), because the door needs `gate version` to say the pin. Not verified: no workflow was run.

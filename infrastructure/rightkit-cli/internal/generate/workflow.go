@@ -78,18 +78,21 @@ func Workflow(s *spec.Spec, pol policy.Policy, systems []string) []byte {
 	w("          if [ \"${RUNNER_OS:-}\" = \"Windows\" ] && command -v cygpath >/dev/null 2>&1; then gate_home=\"$(cygpath -w \"$gate_home\")\"; fi")
 	w("          echo \"GATE_HOME=$gate_home\" >> \"$GITHUB_ENV\"")
 	if pol.Actions.Cache != "" {
+		// RR-02: the source index, workspace outputs, shared units and their local identities move together.
+		prefix := "gate-home-${{ matrix.system }}-" + pol.Gate.Commit + "-${{ hashFiles('gate.json', '**/rust-toolchain.toml', '**/Cargo.lock') }}-"
 		w("      - uses: %s", pol.Actions.Cache)
 		w("        with:")
 		w("          path: |")
 		w("            ${{ runner.temp }}/gate-home/cache")
 		w("            ${{ runner.temp }}/gate-home/builds")
+		w("            ${{ runner.temp }}/gate-home/cargo-build")
+		w("            ${{ runner.temp }}/gate-home/state/local-identities.json")
 		w("            ${{ runner.temp }}/gate-home/artifacts")
 		w("            ~/.cargo/registry")
 		w("            ~/.cargo/git")
-		w("          key: gate-home-${{ matrix.system }}-${{ hashFiles('gate.json', 'rust-toolchain.toml', '**/Cargo.lock') }}-${{ inputs.expected_sha }}")
+		w("          key: %s${{ inputs.expected_sha }}", prefix)
 		w("          restore-keys: |")
-		w("            gate-home-${{ matrix.system }}-${{ hashFiles('gate.json', 'rust-toolchain.toml', '**/Cargo.lock') }}-")
-		w("            gate-home-${{ matrix.system }}-")
+		w("            %s", prefix)
 	}
 	w("      - uses: %s", pol.Actions.SetupGo)
 	w("        with:")

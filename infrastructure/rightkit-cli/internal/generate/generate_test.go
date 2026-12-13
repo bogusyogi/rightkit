@@ -115,6 +115,9 @@ func TestEveryGeneratedStepListHoldsToTheGatesShape(t *testing.T) {
 			t.Errorf("%s: the first check is the machine's standard check, named and nothing more", name)
 		}
 		for _, c := range list.Checks[1:] {
+			if strings.HasPrefix(c.ID, "lock-") && (!strings.HasPrefix(c.Cmd, "cargo metadata --locked --offline --format-version 1") || strings.Contains(c.Cmd, "--no-deps")) {
+				t.Errorf("%s: %s must resolve the locked graph, got %s", name, c.ID, c.Cmd)
+			}
 			if c.Standard || c.Cmd == "" || len(c.Reads) == 0 {
 				t.Errorf("%s: check %s needs a command and reads", name, c.ID)
 			}
@@ -228,8 +231,14 @@ func TestACacheActionIsUsedOnlyWhenThePolicyPinsOne(t *testing.T) {
 	pol.Actions.Cache = "actions/cache@0000000000000000000000000000000000000000 # a test's pin"
 	_, files = generated(t, load(t, "tauri-multi"), pol)
 	text := string(files[".github/workflows/"+pol.CI.Workflow])
-	if !strings.Contains(text, "gate-home-${{ matrix.system }}-") || !strings.Contains(text, "${{ runner.temp }}/gate-home/cache") {
-		t.Fatalf("with a pinned cache action the gate's home is kept between runs:\n%s", text)
+	for _, path := range []string{"cache", "artifacts", "builds", "cargo-build", "state/local-identities.json"} {
+		if !strings.Contains(text, "${{ runner.temp }}/gate-home/"+path+"\n") {
+			t.Errorf("the hosted cache omits %s", path)
+		}
+	}
+	prefix := "gate-home-${{ matrix.system }}-" + pol.Gate.Commit + "-${{ hashFiles('gate.json', '**/rust-toolchain.toml', '**/Cargo.lock') }}-"
+	if !strings.Contains(text, "key: "+prefix+"${{ inputs.expected_sha }}\n          restore-keys: |\n            "+prefix+"\n      - uses:") {
+		t.Errorf("the gate home must restore only the same system, gate and inputs:\n%s", text)
 	}
 }
 

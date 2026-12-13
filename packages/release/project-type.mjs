@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 
-export const PROJECT_TYPES = Object.freeze(["tauri", "cargo", "swiftpm"]);
+export const PROJECT_TYPES = Object.freeze(["tauri", "cargo", "swiftpm", "go"]);
 
 export function resolveProjectType({ appRoot, config = {}, target = {}, exists = existsSync } = {}) {
   const explicit = target.projectType ?? config.projectType;
@@ -14,6 +14,9 @@ export function resolveProjectType({ appRoot, config = {}, target = {}, exists =
     const hasSwift = roots.some((r) => exists(path.join(r, "Package.swift")));
     const hasCargo = roots.some((r) => exists(path.join(r, "Cargo.toml")) || exists(path.join(r, "src-tauri", "Cargo.toml")));
     if (hasSwift && !hasCargo) return "swiftpm";
+    // A stale explicit Cargo declaration must still be diagnosed, even beside a Go module.
+    if (!hasCargo && !config.nativeAssembly?.cargoManifest && !config.nativeAssembly?.manifest && !target.cargoManifest &&
+        !target.iosPackage && target.recipe?.kind !== "iosPackage" && exists(path.join(appRoot, "go.mod"))) return "go";
   }
   return "tauri";
 }
@@ -21,6 +24,7 @@ export function resolveProjectType({ appRoot, config = {}, target = {}, exists =
 export const isSwiftProject = (projectType) => projectType === "swiftpm";
 
 export function requiredBuildExecutables({ projectType, packageManager = "pnpm", usesPackageManager = true, usesCargo = true } = {}) {
+  if (projectType === "go") return ["git", "go", packageManager];
   if (!usesCargo && !isSwiftProject(projectType)) return ["git", ...(usesPackageManager && packageManager ? [packageManager] : [])];
   if (isSwiftProject(projectType)) return ["git", "swift", ...(usesPackageManager && packageManager ? [packageManager] : [])];
   return ["git", packageManager, "cargo", "rustc"];
