@@ -18,7 +18,7 @@ import { loadTomlParse } from "../toml-parser.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const RUNNER = "node packages/release/cli/right-release.mjs";
 const under = (file, dir) => dir === "." || file === dir || file.startsWith(`${dir}/`);
-const temp = (t, prefix = "rk-reads-") => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
+const temp = (t, prefix = "rk-reads-") => { const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), prefix)); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
 const writer = (dir) => (f, text) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), typeof text === "string" ? text : `${JSON.stringify(text, null, 2)}\n`); };
 
 // ---- the checker's own code and the tools (conditions a and b) ----
@@ -478,7 +478,7 @@ test("on this repository a type check opens only files inside what it reads, and
   if (!fs.existsSync(path.join(ROOT, row.cwd, "node_modules", "typescript")) && !fs.existsSync(path.join(ROOT, "node_modules", ".bin", "tsc"))) { t.skip("the workspace is not installed here (pnpm install), so the compiler cannot list files"); return; }
   const tracked = trackedFiles(ROOT);
   const reads = tscReads(row, { root: ROOT, tracked, lockRoots: lockRootsOf(tracked) });
-  const opened = await tscOpens(ROOT, row);
+  const opened = await tscOpens(ROOT, row, { tmpdir: fs.realpathSync.native(os.tmpdir()) });
   assert.equal(opened.error, undefined, opened.error);
   const real = fs.realpathSync(ROOT);
   const own = opened.files.map((f) => path.relative(real, fs.realpathSync(f)).split(path.sep).join("/")).filter((f) => !f.startsWith("..") && !f.split("/").includes("node_modules"));
@@ -487,7 +487,7 @@ test("on this repository a type check opens only files inside what it reads, and
   const without = reads.filter((r) => r !== "packages/react-shell");
   const caught = outsideReads(opened.files, without, ROOT);
   assert.ok(caught.length > 0 && caught.every((f) => f.startsWith("packages/react-shell/")), "the files of the package left out are named");
-  assert.equal(await holdToReads(ROOT, [row], { err: () => {}, tracked }), 0);
+  assert.equal(await holdToReads(ROOT, [row], { err: () => {}, tracked, opens: (root, s) => tscOpens(root, s, { tmpdir: fs.realpathSync.native(os.tmpdir()) }) }), 0);
   assert.equal(await holdToReads(ROOT, [{ ...row, tscWorkspace: row.tscWorkspace.filter((d) => d !== "packages/react-shell") }], { err: () => {}, tracked, opens: async () => opened }), 1);
 });
 

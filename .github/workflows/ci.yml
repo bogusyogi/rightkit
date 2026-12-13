@@ -221,6 +221,30 @@ jobs:
           restore-cache: ${{ github.event_name != 'push' }}
       # @rightkit/release's template-contract test runs a real class A check, which runs cargo-deny & cargo-audit only from an
       # enrolled executable; a shard that tests packages/release needs the pinned ones (hygiene pins the same versions).
+      # Parallel `cargo metadata` calls in the release tests each auto-install the rust-toolchain.toml channel and race on ~/.rustup (rightkit#2340,
+      # run 49130506796: "could not rename component ... Directory not empty"); install it once, here, before any of them runs.
+      - name: Install the pinned Rust toolchain once for the release tests
+        if: ${{ contains(format(' {0} ', matrix.tokens), ' npm:packages/release ') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          cargo --version
+      # taiki-e/install-action unpacks the Windows cargo-audit zip with `unzip`, which some windows-2025 images lack (rightkit#2340, run
+      # 49128432823: "unzip: command not found"); put a shim over the system bsdtar, which reads zip, only when unzip is absent.
+      - name: Provide unzip for the Cargo scan tool install
+        if: ${{ contains(format(' {0} ', matrix.tokens), ' npm:packages/release ') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if type -P unzip >/dev/null; then exit 0; fi
+          shim_dir="$RUNNER_TEMP/unzip-shim"
+          mkdir -p "$shim_dir"
+          printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'archive=""' \
+            'for a in "$@"; do case "$a" in -*) ;; *) archive="$a"; break ;; esac; done' \
+            'exec "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$archive"' > "$shim_dir/unzip"
+          chmod +x "$shim_dir/unzip"
+          echo "$shim_dir" >> "$GITHUB_PATH"
       - name: Install the pinned Cargo scan tools for the release template contract
         if: ${{ contains(format(' {0} ', matrix.tokens), ' npm:packages/release ') }}
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1, 7-Zip when Windows has no unzip
@@ -298,6 +322,15 @@ jobs:
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
           restore-cache: ${{ github.event_name != 'push' }}
           derived-data: ${{ matrix.swift && 'xcode-27' || '' }}
+      # Parallel `cargo metadata` calls in the release tests each auto-install the rust-toolchain.toml channel and race on ~/.rustup (rightkit#2340,
+      # run 49130506796: "could not rename component ... Directory not empty"); install it once, here, before any of them runs.
+      - name: Install the pinned Rust toolchain once for the release tests
+        if: ${{ contains(format(' {0} ', matrix.tokens), ' npm:packages/release ') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          cargo --version
       - name: Install the pinned Cargo scan tools for the release template contract
         if: ${{ contains(format(' {0} ', matrix.tokens), ' npm:packages/release ') }}
         uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
