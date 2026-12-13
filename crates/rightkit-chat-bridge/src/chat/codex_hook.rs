@@ -1271,6 +1271,21 @@ fn take_parked_in(root: &Path, thread: &str, id: &str) -> bool {
     std::fs::remove_file(dir.join("parked").join(id)).is_ok() && still_waiting(&dir, id)
 }
 
+/// The message id of a prompt that is exactly a wake line
+/// (`envelope::wake_line`: `<product> Chat: message from <who>; id <id>`).
+fn stale_wake_id(prompt: &str) -> Option<&str> {
+    let line = prompt.trim();
+    if !line.starts_with(&format!(
+        "{}: message from ",
+        super::brand::brand().chat_label()
+    )) || line.contains('\n')
+    {
+        return None;
+    }
+    let id = line.rsplit_once("; id ")?.1.trim();
+    safe_component(id).then_some(id)
+}
+
 /// Whether the switch for this hook harness's chats is on (on when it cannot be read).
 fn harness_enabled(harness: &str) -> bool {
     let Some(root) = chat_root() else {
