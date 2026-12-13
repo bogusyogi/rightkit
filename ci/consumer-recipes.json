@@ -2717,7 +2717,7 @@
       "pkId": "PK272",
       "id": "ci/consumers/rightkit-vault-wasm/src/main.rs",
       "files": {
-        "Cargo.toml": "91c5908493bbc4229b4be9db76475e8e3988f440bf135cd1cdf4c465fea29811",
+        "Cargo.toml": "8bbdd88c53b49868c44d32a0ec234525b3d01ad33698bfb51c943f8a6a77e52c",
         "README.md": "aaa010fafde861493368d9018dfd73fbfebcc8f8872d22274616d7efcb0d7e11",
         "src/main.rs": "60d45a94987df58ca3dea4f924760bd2450ce19276e50ceb222046d5b38345bf"
       }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Fix-forward for 0.1.2 (Reviewer BLOCK 7677763704, patch 7677786309): `RecoveryKeys` keeps its redacted `Debug` impl, and `recovery.rs` rejects ids that `valid_id` rejects (such as `a@b`) before delegating to `rightkit_vault_sync::recovery`, as `session.rs` and `pairing.rs` do. Regression test added.
+
 ## 0.1.2
 
 - Deduplicated `recovery.rs` and `totp.rs` into thin adapters over `rightkit_vault_sync::recovery` (0.1.2) and `rightkit_password_vault::totp` (0.2.4) (RightPass RP-C07, RP-C21).
