@@ -1,0 +1,57 @@
+// The plan freezes the commands a shard must prove; the shard runs them through gate.mjs run(), which rewrites every cargo compile with
+// oneOutput (release profile, the host's own target). evidenceVerdict compares the two lists exactly, so the plan must freeze the rewritten
+// argv for each runner's own platform. Before this, every CI run with a Rust unit on a host failed summary: "command coverage differs from plan".
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { evidenceVerdict, requiredShardCommands } from "./shards.mjs";
+import { TEST_COMMAND } from "./test-results.mjs";
+import { hostTarget, oneOutput } from "../../packages/release/cross-targets.mjs";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const SHA = "a".repeat(40);
+const NATIVE = { windows: { platform: "win32", arch: "x64" }, macos: { platform: "darwin", arch: "arm64" } };
+const TOKENS = "rust:rightkit-chat-bridge rust-check:rightkit-hooks";
+
+/** What gate.mjs run() executes and reports for a planned (bare) cargo command on this host: the label is `cargo <oneOutput args>`. */
+const asRun = (host, { unit, command }) => {
+  const [executable, ...args] = command.split(" ");
+  const ran = executable === "cargo" ? oneOutput(args, NATIVE[host]) : args;
+  return { unit, command: `${executable} ${ran.join(" ")}` };
+};
+const reportFor = (host, job, results) => ({
+  sha: SHA, host, selection: job.tokens, steps: job.steps,
+  results: results.map(({ unit, command }) => ({ unit, command, ok: true, code: 0, timedOut: false, seconds: 1, isTest: TEST_COMMAND.test(command), executed: 1, failed: 0, ignored: 0, skipped: 0, binaries: 1 })),
+  rows: [...new Set(results.map((r) => r.unit))].map((id) => ({ id, ok: true, known: false, failed: [], seconds: results.filter((r) => r.unit === id).length, skipped: 0 })),
+});
+
+for (const host of Object.keys(NATIVE)) {
+  test(`${host}: the planned commands are the ones the shard runs, so evidenceVerdict is ok`, () => {
+    const bare = requiredShardCommands(TOKENS, {});
+    const planned = requiredShardCommands(TOKENS, { nativePublication: NATIVE[host] });
+    const target = hostTarget(NATIVE[host].platform, NATIVE[host].arch);
+    assert.ok(planned.every(({ command }) => !command.startsWith("cargo ") || command.includes(`--profile release --target ${target}`)), "every planned cargo compile names the release profile and this host's target");
+    const job = { artifact: `qa-evidence-${host}-x`, host, tokens: TOKENS, steps: "test", commands: planned };
+    const report = reportFor(host, job, bare.map((row) => asRun(host, row)));
+    assert.deepEqual(evidenceVerdict([job], { [job.artifact]: report }, SHA), { ok: true, failures: [] });
+  });
+
+  test(`${host}: a plan frozen without the runner's profile and target is still refused (the check is not loosened)`, () => {
+    const bare = requiredShardCommands(TOKENS, {});
+    const job = { artifact: `qa-evidence-${host}-x`, host, tokens: TOKENS, steps: "test", commands: bare };
+    const report = reportFor(host, job, bare.map((row) => asRun(host, row)));
+    const verdict = evidenceVerdict([job], { [job.artifact]: report }, SHA);
+    assert.equal(verdict.ok, false);
+    assert.match(verdict.failures.join("\n"), /command coverage differs from plan/);
+  });
+}
+
+test("ci-plan freezes each runner's commands for that runner's own platform; so does the dependent-closure check", () => {
+  const plan = fs.readFileSync(path.join(ROOT, "scripts/ci/ci-plan.mjs"), "utf8");
+  assert.match(plan, /\{ key: "windows", host: "windows", label: "windows-2025", native: \{ platform: "win32", arch: "x64" \} \}/);
+  assert.match(plan, /\{ key: "macos", host: "macos", label: "xcode-27", native: \{ platform: "darwin", arch: "arm64" \} \}/);
+  assert.match(plan, /requiredShardCommands\(job\.tokens, \{ config, packages, swiftTests, nativePublication: runner\.native \}\)/);
+  assert.match(fs.readFileSync(path.join(ROOT, "scripts/ci/gate-evidence.mjs"), "utf8"), /nativePublication: \{ platform: process\.platform, arch: process\.arch \}/);
+});

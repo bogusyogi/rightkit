@@ -19,8 +19,8 @@ import { parseYaml } from "./workflow-yaml.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const RUNNERS = [
-  { key: "windows", host: "windows", label: "windows-2025" },
-  { key: "macos", host: "macos", label: "xcode-27" },
+  { key: "windows", host: "windows", label: "windows-2025", native: { platform: "win32", arch: "x64" } },
+  { key: "macos", host: "macos", label: "xcode-27", native: { platform: "darwin", arch: "arm64" } },
 ];
 const argOf = (flag) => { const i = process.argv.indexOf(flag); return i > 0 ? process.argv[i + 1] : undefined; };
 const isSha = (value) => /^[0-9a-f]{40}$/i.test(value ?? "");
@@ -108,7 +108,7 @@ async function main() {
     // A gate start's job limits assume one wave (G16): each matrix is held to its own max-parallel in ci.yml.
     if (gateStart) assertGateStartFits({ workflow, key: runner.key, plan });
     for (const [step, jobs] of [["test", plan.shards], ["closure", plan.closure]]) {
-      for (const job of jobs) evidence.push({ artifact: `qa-evidence-${runner.label}-${job.id}`, host: runner.host, tokens: job.tokens, steps: step, commands: requiredShardCommands(job.tokens, { config, packages, swiftTests }) });
+      for (const job of jobs) evidence.push({ artifact: `qa-evidence-${runner.label}-${job.id}`, host: runner.host, tokens: job.tokens, steps: step, commands: requiredShardCommands(job.tokens, { config, packages, swiftTests, nativePublication: runner.native }) });
     }
     output[`${runner.key}_shards`] = JSON.stringify({ include: plan.shards });
     output[`${runner.key}_shard_count`] = String(plan.shards.length);
