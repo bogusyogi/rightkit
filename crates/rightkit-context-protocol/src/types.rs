@@ -464,6 +464,248 @@ pub struct ContextPacketV1 {
 }
 
 // ============================================================================
+// ContextPacket v2
+// ============================================================================
+
+pub const CONTEXT_PACKET_V1_SCHEMA_VERSION: u32 = 1;
+pub const CONTEXT_PACKET_V2_SCHEMA_VERSION: u32 = 2;
+pub const CONTEXT_PACKET_SCHEMA_VERSIONS: &[u32] = &[
+    CONTEXT_PACKET_V1_SCHEMA_VERSION,
+    CONTEXT_PACKET_V2_SCHEMA_VERSION,
+];
+
+/// Context packet wire version. V1 is the default; V2 only when the caller negotiated it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ContextPacketVersion {
+    #[default]
+    V1,
+    V2,
+}
+
+impl ContextPacketVersion {
+    pub const fn schema_version(self) -> u32 {
+        match self {
+            Self::V1 => CONTEXT_PACKET_V1_SCHEMA_VERSION,
+            Self::V2 => CONTEXT_PACKET_V2_SCHEMA_VERSION,
+        }
+    }
+
+    pub fn from_schema_version(found: u32) -> Result<Self, ContextPacketVersionError> {
+        match found {
+            CONTEXT_PACKET_V1_SCHEMA_VERSION => Ok(Self::V1),
+            CONTEXT_PACKET_V2_SCHEMA_VERSION => Ok(Self::V2),
+            _ => Err(ContextPacketVersionError::Unsupported { found }),
+        }
+    }
+
+    /// An empty list keeps V1. V2 is chosen only when the caller lists 2.
+    pub fn negotiate(accepted: &[u32]) -> Result<Self, ContextPacketVersionError> {
+        if accepted.is_empty() {
+            Ok(Self::V1)
+        } else if accepted.contains(&CONTEXT_PACKET_V2_SCHEMA_VERSION) {
+            Ok(Self::V2)
+        } else if accepted.contains(&CONTEXT_PACKET_V1_SCHEMA_VERSION) {
+            Ok(Self::V1)
+        } else {
+            Err(ContextPacketVersionError::NoneAccepted {
+                accepted: accepted.to_vec(),
+            })
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ContextPacketVersionError {
+    #[error("context packet schemaVersion {found} is not supported; supported: {supported:?}", supported = CONTEXT_PACKET_SCHEMA_VERSIONS)]
+    Unsupported { found: u32 },
+    #[error("caller accepted context packet versions {accepted:?}; supported: {supported:?}", supported = CONTEXT_PACKET_SCHEMA_VERSIONS)]
+    NoneAccepted { accepted: Vec<u32> },
+    #[error("block {block} carries recoveryHandle, which context packet v1 cannot carry; negotiate packet version 2")]
+    RecoveryHandleRequiresV2 { block: String },
+}
+
+/// [`BlockV1`] plus the optional `recoveryHandle` of a reduced block.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BlockV2 {
+    pub id: String,
+    pub layer: u8,
+    pub provider: String,
+    pub source_kind: String,
+    pub source_ref: String,
+    pub source_hash: String,
+    pub trust_class: String,
+    pub instruction_policy: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub freshness_class: Option<FreshnessClass>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_id: Option<String>,
+    pub priority: u8,
+    pub estimated_tokens: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_stage: Option<DeliveryStage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_class: Option<DeliveryClass>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allotted_tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rendered_tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivered_chars: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drop_reason: Option<DropReason>,
+    pub protected: bool,
+    pub recoverable: bool,
+    pub resolver: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_handle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_mode: Option<DeliveryMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane: Option<BudgetLaneKind>,
+    pub text: String,
+}
+
+/// ContextPacketV2: [`ContextPacketV1`] whose blocks may carry `recoveryHandle`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ContextPacketV2 {
+    pub schema_version: u32,
+    pub trace_id: String,
+    pub task: String,
+    pub mode: String,
+    pub budget: BudgetV1,
+    pub allocations: BTreeMap<String, u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub provider_accounting: BTreeMap<String, ProviderAccountingV1>,
+    pub blocks: Vec<BlockV2>,
+    pub omissions: Vec<OmissionV1>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconciliation: Option<BudgetReconciliationV1>,
+}
+
+impl From<BlockV1> for BlockV2 {
+    fn from(block: BlockV1) -> Self {
+        Self {
+            id: block.id,
+            layer: block.layer,
+            provider: block.provider,
+            source_kind: block.source_kind,
+            source_ref: block.source_ref,
+            source_hash: block.source_hash,
+            trust_class: block.trust_class,
+            instruction_policy: block.instruction_policy,
+            base_commit: block.base_commit,
+            overlay_digest: block.overlay_digest,
+            freshness_class: block.freshness_class,
+            snapshot_id: block.snapshot_id,
+            priority: block.priority,
+            estimated_tokens: block.estimated_tokens,
+            delivery_stage: block.delivery_stage,
+            delivery_class: block.delivery_class,
+            selected_tokens: block.selected_tokens,
+            allotted_tokens: block.allotted_tokens,
+            rendered_tokens: block.rendered_tokens,
+            delivered_chars: block.delivered_chars,
+            drop_reason: block.drop_reason,
+            protected: block.protected,
+            recoverable: block.recoverable,
+            resolver: block.resolver,
+            recovery_handle: None,
+            delivery_mode: block.delivery_mode,
+            lane: block.lane,
+            text: block.text,
+        }
+    }
+}
+
+impl TryFrom<BlockV2> for BlockV1 {
+    type Error = ContextPacketVersionError;
+
+    fn try_from(block: BlockV2) -> Result<Self, Self::Error> {
+        if block.recovery_handle.is_some() {
+            return Err(ContextPacketVersionError::RecoveryHandleRequiresV2 { block: block.id });
+        }
+        Ok(Self {
+            id: block.id,
+            layer: block.layer,
+            provider: block.provider,
+            source_kind: block.source_kind,
+            source_ref: block.source_ref,
+            source_hash: block.source_hash,
+            trust_class: block.trust_class,
+            instruction_policy: block.instruction_policy,
+            base_commit: block.base_commit,
+            overlay_digest: block.overlay_digest,
+            freshness_class: block.freshness_class,
+            snapshot_id: block.snapshot_id,
+            priority: block.priority,
+            estimated_tokens: block.estimated_tokens,
+            delivery_stage: block.delivery_stage,
+            delivery_class: block.delivery_class,
+            selected_tokens: block.selected_tokens,
+            allotted_tokens: block.allotted_tokens,
+            rendered_tokens: block.rendered_tokens,
+            delivered_chars: block.delivered_chars,
+            drop_reason: block.drop_reason,
+            protected: block.protected,
+            recoverable: block.recoverable,
+            resolver: block.resolver,
+            delivery_mode: block.delivery_mode,
+            lane: block.lane,
+            text: block.text,
+        })
+    }
+}
+
+impl From<ContextPacketV1> for ContextPacketV2 {
+    fn from(packet: ContextPacketV1) -> Self {
+        Self {
+            schema_version: CONTEXT_PACKET_V2_SCHEMA_VERSION,
+            trace_id: packet.trace_id,
+            task: packet.task,
+            mode: packet.mode,
+            budget: packet.budget,
+            allocations: packet.allocations,
+            provider_accounting: packet.provider_accounting,
+            blocks: packet.blocks.into_iter().map(BlockV2::from).collect(),
+            omissions: packet.omissions,
+            reconciliation: packet.reconciliation,
+        }
+    }
+}
+
+impl TryFrom<ContextPacketV2> for ContextPacketV1 {
+    type Error = ContextPacketVersionError;
+
+    fn try_from(packet: ContextPacketV2) -> Result<Self, Self::Error> {
+        let blocks = packet
+            .blocks
+            .into_iter()
+            .map(BlockV1::try_from)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            schema_version: CONTEXT_PACKET_V1_SCHEMA_VERSION,
+            trace_id: packet.trace_id,
+            task: packet.task,
+            mode: packet.mode,
+            budget: packet.budget,
+            allocations: packet.allocations,
+            provider_accounting: packet.provider_accounting,
+            blocks,
+            omissions: packet.omissions,
+            reconciliation: packet.reconciliation,
+        })
+    }
+}
+
+// ============================================================================
 // ContextReceipt (content-free per-candidate receipt)
 // ============================================================================
 

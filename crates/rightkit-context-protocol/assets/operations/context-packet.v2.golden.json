@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 2,
+  "traceId": "44444444-4444-4444-8444-444444444444",
+  "task": "Implement the membrane-protocol contract crate",
+  "mode": "repo",
+  "budget": {
+    "maxTokens": 4096,
+    "admittedTokens": 416,
+    "packetCharBudgetDefault": 30000,
+    "packetCharBudgetModel": "claude",
+    "configuredPacketCharBudget": 30000,
+    "effectivePacketCharBudget": 30000
+  },
+  "allocations": { "code": 320, "memory": 96 },
+  "providerAccounting": {
+    "blueprint-treesitter": {
+      "deliveryStage": "planned",
+      "selectedTokens": 320,
+      "renderedTokens": 0,
+      "deliveredChars": 0,
+      "dropReason": "none"
+    }
+  },
+  "blocks": [
+    {
+      "id": "cand-blueprint-types",
+      "layer": 1,
+      "provider": "blueprint-treesitter",
+      "sourceKind": "code",
+      "sourceRef": "engine/crates/membrane-protocol/src/types.rs:1-60",
+      "sourceHash": "sha256:0000000000000000000000000000000000000000000000000000000000000011",
+      "trustClass": "local_trusted",
+      "instructionPolicy": "none",
+      "baseCommit": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4",
+      "freshnessClass": "current",
+      "snapshotId": "snap-2026-08-04-101",
+      "priority": 1,
+      "estimatedTokens": 320,
+      "deliveryStage": "planned",
+      "deliveryClass": "resolver_backed",
+      "selectedTokens": 320,
+      "allottedTokens": 320,
+      "renderedTokens": 0,
+      "deliveredChars": 0,
+      "dropReason": "none",
+      "protected": true,
+      "recoverable": true,
+      "resolver": "source_read",
+      "text": "pub struct ScopeGrantV1 { pub schema_version: u32, pub id: String, /* ... */ }"
+    },
+    {
+      "id": "cand-memory-lesson",
+      "layer": 2,
+      "provider": "memory",
+      "sourceKind": "memory",
+      "sourceRef": "memory:WS/Claude-design-101",
+      "sourceHash": "sha256:0000000000000000000000000000000000000000000000000000000000000012",
+      "trustClass": "local_trusted",
+      "instructionPolicy": "advisory",
+      "priority": 2,
+      "estimatedTokens": 96,
+      "deliveryStage": "planned",
+      "deliveryClass": "resolver_backed",
+      "selectedTokens": 96,
+      "allottedTokens": 96,
+      "protected": false,
+      "recoverable": true,
+      "resolver": "mr://anchor/9f3a7c1e5b2d80644ac1f7e93b6d0a25c8e41f7b30d96a52e8c17b4f06d3a9e1",
+      "recoveryHandle": "mr://anchor/9f3a7c1e5b2d80644ac1f7e93b6d0a25c8e41f7b30d96a52e8c17b4f06d3a9e1",
+      "text": "Contract types are the single source of truth; bindings must round-trip byte-for-byte."
+    }
+  ],
+  "omissions": [
+    { "id": "cand-stale-doc", "layer": 3, "reason": "stale_snapshot" }
+  ]
+}

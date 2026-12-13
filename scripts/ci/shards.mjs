@@ -231,7 +231,19 @@ export function planHost({ host, label, universe, selection, config = {}, shards
     dependents.length,
     Math.max(Math.ceil(dependents.length / settings.closureChunkSize), Math.ceil(totalWeight / settings.closureTargetWeight)),
   );
-  balance(weighted, jobs).forEach((bucket, index) => {
+  // #2341: four macOS agent-server checks took 989 s. Reserve a slot for them
+  // while keeping the membership and cache key of the other balanced jobs.
+  const server = "rightkit-agent-server";
+  const isolate = host === "macos" && jobs >= 3 && dependents.includes(server);
+  const buckets = balance(weighted, isolate ? jobs - 1 : jobs);
+  if (isolate) {
+    const group = buckets.find((b) => b.members.includes(server));
+    if (group.members.length > 1) {
+      group.members.splice(group.members.indexOf(server), 1);
+      buckets.push({ members: [server] });
+    }
+  }
+  buckets.forEach((bucket, index) => {
     const members = bucket.members.sort();
     const id = `closure-${index + 1}`;
     const tokens = members.map((n) => `rust-check:${n}`).join(" ");

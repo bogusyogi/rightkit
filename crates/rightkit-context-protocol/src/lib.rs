@@ -8,6 +8,7 @@
 //!   | ScopeGrant             | [`ScopeGrantV1`]         | `schemas/scope-grant.v1.schema.json` |
 //!   | ContextCandidateSet    | [`ContextCandidateSetV1`]| `schemas/context-candidate-set.v1.schema.json` |
 //!   | ContextPacket          | [`ContextPacketV1`]      | `schemas/context-packet.v1.schema.json` |
+//!   | ContextPacket (v2)     | [`ContextPacketV2`]      | `schemas/context-packet.v2.schema.json` |
 //!   | ContextReceipt         | [`ContextReceiptV1`]     | `schemas/context-receipt.v1.schema.json` |
 //!   | KnowledgeEmission      | [`KnowledgeEmissionV1`]  | `schemas/knowledge-emission.v1.schema.json` |
 //!
@@ -269,6 +270,13 @@ pub const SHAPES: &[ContractShape] = &[
         fixture_path: "schemas/operations/coverage-obligation.v1.golden.json",
         schema: include_str!("../assets/schemas/coverage-obligation.v1.schema.json"),
         fixture: include_str!("../assets/operations/coverage-obligation.v1.golden.json"),
+    },
+    ContractShape {
+        name: "ContextPacketV2",
+        schema_path: "schemas/context-packet.v2.schema.json",
+        fixture_path: "schemas/operations/context-packet.v2.golden.json",
+        schema: include_str!("../assets/schemas/context-packet.v2.schema.json"),
+        fixture: include_str!("../assets/operations/context-packet.v2.golden.json"),
     },
 ];
 
