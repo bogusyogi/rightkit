@@ -101,7 +101,7 @@ Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners 
 | context | `rightkit-context` | none | declaration-only | 0 | rightkit-context: published 0.2.2 (crates.io) |
 | context-budget | `rightkit-context-core` | none | declaration-only | 0 | rightkit-context-core: published 0.2.0 (crates.io) |
 | context-client | `rightkit-context-client` | none | declaration-only | 0 | rightkit-context-client: published 0.2.0 (crates.io) |
-| context-federation | `rightkit-context-federation` | none | declaration-only | 0 | rightkit-context-federation: published 0.2.2 (crates.io) |
+| context-federation | `rightkit-context-federation` | none | declaration-only | 0 | rightkit-context-federation: published 0.2.3 (crates.io) |
 | context-protocol | `rightkit-context-protocol` | none | declaration-only | 0 | rightkit-context-protocol: published 0.2.1 (crates.io) |
 | context-provider-sdk | `rightkit-context-provider-sdk` | none | declaration-only | 0 | rightkit-context-provider-sdk: published 0.2.0 (crates.io) |
 | context-runtime | `rightkit-context-runtime` | none | declaration-only | 0 | rightkit-context-runtime: published 0.1.9 (crates.io) |
