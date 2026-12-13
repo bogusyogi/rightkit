@@ -1,10 +1,16 @@
 name: R2.2 migration baseline proof
 on:
   workflow_dispatch:
+    inputs:
+      admission_commit:
+        description: Run only the candidate gate admission proof for this exact RightKit commit
+        type: string
+        required: false
 permissions:
   contents: read
 jobs:
   proof:
+    if: inputs.admission_commit == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -38,6 +44,7 @@ jobs:
           cargo clippy --version
           sh proof/assert.sh "$GITHUB_WORKSPACE/rustright/qualification-gate/src" "$RUNNER_TEMP/r22-proof" || { cat "$RUNNER_TEMP/r22-proof/assert-transcript.txt"; exit 1; }
   release-parity:
+    if: inputs.admission_commit == ''
     strategy:
       fail-fast: false
       matrix:
@@ -69,6 +76,7 @@ jobs:
       - run: node --test packages/release/gate-extraction.test.mjs
       - run: node scripts/ci/exports-import-effects.mjs --root . --no-export packages/release
   signed-consumer:
+    if: inputs.admission_commit == ''
     strategy:
       fail-fast: false
       matrix:
@@ -109,6 +117,7 @@ jobs:
   # RustRight gate (`gate ci` on hosted CI). Class A must pass as the old gate's hygiene does on the same tree, and
   # a second request for the same commit must run nothing.
   rightkit-through-gate:
+    if: inputs.admission_commit == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -202,6 +211,7 @@ jobs:
   # R2.2 step 4 measurement: RightKit's Class B, build and tests through the RustRight gate (gate ci --to build),
   # cold on a hosted runner, then the same request again must compile nothing.
   rightkit-build-through-gate:
+    if: inputs.admission_commit == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -309,3 +319,65 @@ jobs:
           jq -r '.results[]? | .steps[]? | select(.status == "fail") | .log // empty' "$RUNNER_TEMP/build.json" | while read -r f; do
             echo "== $f"; grep -v -E '^ +(Running|Compiling|Checking|Fresh) ' "$f" | tail -80
           done
+
+  # Exercise the candidate against this repository's committed gate.json before changing any installed pin.
+  candidate-admission:
+    if: inputs.admission_commit != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      REQUESTED: ${{ inputs.admission_commit }}
+      RUSTRIGHT: 5aff53fdfe75dfe092d32f1d910ef4ecdabe85fc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: rightkit
+      - name: Verify the requested RightKit revision
+        run: |
+          test "$GITHUB_SHA" = "$REQUESTED"
+          test "$(git -C rightkit rev-parse HEAD)" = "$REQUESTED"
+          git -C rightkit rev-parse 'HEAD^{tree}'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: bogusyogi/rustright
+          ref: ${{ env.RUSTRIGHT }}
+          persist-credentials: false
+          path: rustright
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '26.15.0'
+          package-manager-cache: false
+      - name: Build the matching gate and standard in a private home
+        working-directory: rustright/qualification-gate/src
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUSTRIGHT"
+          go build -trimpath -ldflags "-X main.commit=5aff53fdfe75dfe092d32f1d910ef4ecdabe85fc" -o "$RUNNER_TEMP/gate" .
+          go build -trimpath -o "$RUNNER_TEMP/standard" ./standard
+          mkdir "$RUNNER_TEMP/gate-home"
+          jq -n --arg check "$RUNNER_TEMP/standard" --arg digest "$(sha256sum "$RUNNER_TEMP/standard" | cut -d' ' -f1)" \
+            '{cmd: [$check], sha256: [$digest]}' > "$RUNNER_TEMP/gate-home/floor.json"
+      - name: Require Class A to pass and the repeat to reuse every check
+        working-directory: rightkit
+        run: |
+          set -euo pipefail
+          export GATE_HOME="$RUNNER_TEMP/gate-home"
+          for pass in first repeat; do
+            "$RUNNER_TEMP/gate" ci . --to check --commit "$GITHUB_SHA" --json | tee "$RUNNER_TEMP/$pass.json"
+            jq -e --arg commit "$GITHUB_SHA" --argjson total "$(jq '.checks | length' gate.json)" '
+              .commit == $commit and .final == "pass" and .class_a.status == "pass" and
+              .class_a.counts.total == $total and .class_a.counts.skipped == 0 and
+              any(.class_a.checks[]; .id == "standard")' "$RUNNER_TEMP/$pass.json"
+          done
+          jq -e '.class_a.counts | .ran == 0 and .cached == .total' "$RUNNER_TEMP/repeat.json"
+      - name: Report failing checks
+        if: failure()
+        run: |
+          if test -d "$RUNNER_TEMP/gate-home/logs"; then
+            find "$RUNNER_TEMP/gate-home/logs" -name '*.log' -exec tail -n 35 {} +
+          fi

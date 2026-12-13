@@ -891,7 +891,7 @@ Every operative requirement id of this contract, its subject, status (`operative
 | GC-A33 | No waiting: the next broker job of a run is submitted within 2 s of the previous job's tree being gone; receipts are read by id before the stage closes (2026-12-02) | operative | - |
 | GC-A34 | Two-Tier Promotion: Tier 1 (Pulse alone, twice at once then repeated, AA01, AA02, AA06, AA08, AA09, AA11, AA12, AA13) promotes and replaces the older gate; Tier 2 (the full GC-A27 run) qualifies the promoted gate; owner presence-signed override defined, not built (2026-12-02) | operative | rightkit#1514 |
 | GC-A35 | No local gate work while the broker is idle: the compile stage submits the sidecar cargo-bin builds (`stage-sidecar --prebuild-only`) before web-build and windows-identity and runs them beside those steps; only a build that reads their output waits (2026-12-03; run 6 JOB_GAP 19.5 s against the 2.0 s limit) | operative | rightkit-fe (Dell) |
-| GC-A36 | Gate and broker cross-approval retired by Adrian on 13 December 2026. No HeardRight signoff file required. | retired | - |
+| GC-A36 | Gate and broker cross-approval retired by Adrian on 13 December 2026. No HeardRight signoff file required. | history | - |
 | GC-T01 | Origin host | operative | B3 |
 | GC-T02 | Native build target | operative | - |
 | GC-T03 | Qualification runner | operative | - |

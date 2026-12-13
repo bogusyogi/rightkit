@@ -32,6 +32,13 @@ test("planning changes add coverage without dropping units or overriding global 
   assert.throws(() => selectNpm({ changedPaths: paths, packages: [] }), /requires @rightkit\/ci/);
 });
 
+test("the #2332 planner fix and a simultaneous contract pin still cover the release package", () => {
+  const changedPaths = ["scripts/ci/ci-plan.mjs", "scripts/ci/ci-plan-command-coverage.test.mjs", "packages/release/contract-nn.json"];
+  assert.deepEqual(rust(changedPaths), { all: false, test: [bridge], check: ["dependent"] });
+  const release = { name: "@rightkit/release", dir: "packages/release", deps: [] };
+  assert.deepEqual(selectNpm({ changedPaths, packages: [...packages, release] }), { all: false, test: ["packages/ci", "packages/release"] });
+});
+
 test("a push without a baseline and gate dispatch both select the parent diff", () => {
   const parent = "a".repeat(40);
   assert.deepEqual(selectionArgs({ event: "push", parent }).args, ["--base", parent]);

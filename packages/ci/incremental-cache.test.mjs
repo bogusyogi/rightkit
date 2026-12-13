@@ -143,13 +143,12 @@ test("the toolchain id names a toolchain even when no declared workspace folder 
   const script = block.slice(block.indexOf("        run: |\n") + "        run: |\n".length).split("\n").map((line) => line.replace(/^ {10}/, "")).join("\n");
   const dir = mkdtempSync(path.join(os.tmpdir(), "rk-ci-toolchain-id-"));
   try {
-    const bin = path.join(dir, "bin");
-    mkdirSync(bin);
-    // A stand-in rustc that answers with the folder it runs in, as a per-folder rust-toolchain.toml would change it.
-    writeFileSync(path.join(bin, "rustc"), "#!/bin/sh\necho \"rustc ${FAKE_RUSTC:-1.0.0}\"\necho \"dir: $(basename \"$PWD\")\"\n", { mode: 0o755 });
+    // Keep the toolchain fixture in this shell. A PATH lookup can select the runner's
+    // compiler instead, so the expected id then depends on the runner image.
+    const fixture = 'rustc() { [[ "$1" == "-Vv" ]] || return 1; printf "rustc %s\\ndir: %s\\n" "$FIXTURE_VERSION" "${PWD##*/}"; }';
     const idOf = (cwd, workspaces, version) => {
       const out = path.join(dir, `out-${Math.random().toString(16).slice(2)}`);
-      const result = spawnSync("bash", ["-c", script], { cwd, encoding: "utf8", env: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, WORKSPACES: workspaces, GITHUB_OUTPUT: out, FAKE_RUSTC: version } });
+      const result = spawnSync("bash", ["--noprofile", "--norc", "-c", `${fixture}\n${script}`], { cwd, encoding: "utf8", env: { PATH: process.env.PATH, WORKSPACES: workspaces, GITHUB_OUTPUT: out, FIXTURE_VERSION: version } });
       assert.equal(result.status, 0, result.stderr);
       return /^id=([0-9a-f]{16})$/m.exec(readFileSync(out, "utf8"))[1];
     };
