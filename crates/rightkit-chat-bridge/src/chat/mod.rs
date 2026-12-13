@@ -766,8 +766,9 @@ fn deliver_once(
     env: &Envelope,
     push: impl FnOnce() -> (Receipt, bool),
 ) -> Receipt {
+    qa_pause("before_claim");
     match store.begin_delivery(session, env) {
-        Ok(store::Delivery::New) => {}
+        Ok(store::Delivery::New) => qa_pause("after_claim"),
         Ok(seen) => return repeat_receipt(env, session, seen),
         // Never dropped: the message is kept in the chat's inbox (unrecorded, so it is read
         // once from there), and the sender is told `unknown`.
@@ -795,6 +796,46 @@ fn deliver_once(
     }
     receipt
 }
+
+/// Test builds only (`test-overrides`): `RIGHTKIT_CHAT_PAUSE` lists `point=gate` entries, joined
+/// like a search path (`std::env::join_paths`). The first arrival at `point` in this process
+/// writes `<gate>.arrived.<pid>` and waits until `<gate>.release` exists, at most ten minutes,
+/// so a test can stop two attempts at the journal or the delivery claim in a chosen order
+/// (pulse#852). Later arrivals pass. Not compiled into a release build.
+#[cfg(feature = "test-overrides")]
+fn qa_pause(point: &str) {
+    static PARKED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::LazyLock::new(Default::default);
+    let Some(list) = std::env::var_os("RIGHTKIT_CHAT_PAUSE") else {
+        return;
+    };
+    let Some(gate) = std::env::split_paths(&list).find_map(|entry| {
+        let entry = entry.to_string_lossy().into_owned();
+        let (name, gate) = entry.split_once('=')?;
+        (name == point).then(|| gate.to_string())
+    }) else {
+        return;
+    };
+    let first = PARKED
+        .lock()
+        .map(|mut parked| parked.insert(point.to_string()))
+        .unwrap_or(false);
+    if !first {
+        return;
+    }
+    let arrived = format!("{gate}.arrived.{}", std::process::id());
+    if std::fs::write(&arrived, point).is_err() {
+        return;
+    }
+    let release = std::path::PathBuf::from(format!("{gate}.release"));
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    while !release.exists() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[cfg(not(feature = "test-overrides"))]
+fn qa_pause(_point: &str) {}
 
 /// A control request for a delivery that the hub never answered and that has expired (the hub
 /// stopped while it waited): its message is kept in the chat's inbox, once, so a sender told
@@ -4106,11 +4147,9 @@ fn receive_inner(
     let turn_wait = trace::start(store, &env.id, "receiver.turn_wait");
     let turn = receiving_turn(&session.id, env, repeat_until);
     turn_wait.finish(if turn.is_some() { "taken" } else { "timed_out" });
-    let seen_before = match store.journal_seen(
-        store::origin_key(env),
-        &env.id,
-        &store::payload_hash(env),
-    ) {
+    let journal = store.journal_seen(store::origin_key(env), &env.id, &store::payload_hash(env));
+    qa_pause("after_journal");
+    let seen_before = match journal {
         // The journal keys by origin, and a sender's ssh retry carries another origin than its
         // device-link attempt with the same id (pulse#852): the chat's own delivery record,
         // keyed by id and payload, says whether this is a repeat of a delivery in flight or done.
