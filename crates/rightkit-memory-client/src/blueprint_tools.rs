@@ -144,11 +144,9 @@ impl Tool for CanonicalReadTool {
         // The adapter enforces its own process timeout; run it off the async
         // threads so a slow Membrane never stalls the runtime.
         let result = tokio::task::spawn_blocking(move || {
-            crate::membrane::MembraneCli::backend().blueprint_search(
-                &query,
-                limit,
-                Some(repo.as_path()),
-            )
+            crate::backend::MembraneHandle::refresh()
+                .backend_arc()
+                .blueprint_search(&query, limit, Some(repo.as_path()))
         })
         .await;
         match result {

@@ -28,12 +28,12 @@ use crate::backend::types::{
 use crate::membrane::{
     candidates, verify_candidates, ContextPull, LocatorRoots, MembraneBackend, MembraneCli,
     MembraneError, MembraneOutcome, MemoryItem, Off, PayloadCandidate, PayloadRefusal, Unavailable,
-    VerifiedPayload, OFF_REASON,
+    VerifiedPayload, OFF_REASON, SIGNED_MANIFEST_FILE,
 };
 use async_trait::async_trait;
 use serde_json::Value;
-use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Error text for operations Pulse's CLI does not expose yet.
@@ -58,22 +58,26 @@ enum Inner {
     /// on first use.
     Located {
         candidates: Vec<PayloadCandidate>,
-        resolved: OnceLock<Result<Resolved, PayloadRefusal>>,
+        stamps: Vec<Vec<Option<FileStamp>>>,
+        resolved: OnceLock<Result<Box<Resolved>, PayloadRefusal>>,
     },
     /// No payload is on the machine.
     Off,
 }
 
 impl Inner {
-    fn resolved(&self) -> Option<&Result<Resolved, PayloadRefusal>> {
+    fn resolved(&self) -> Option<&Result<Box<Resolved>, PayloadRefusal>> {
         match self {
             Inner::Located {
                 candidates,
                 resolved,
+                ..
             } => Some(resolved.get_or_init(|| {
-                verify_candidates(candidates).map(|payload| Resolved {
-                    cli: MembraneCli::new(payload.binary.clone()),
-                    payload,
+                verify_candidates(candidates).map(|payload| {
+                    Box::new(Resolved {
+                        cli: MembraneCli::new(payload.binary.clone()),
+                        payload,
+                    })
                 })
             })),
             _ => None,
@@ -114,6 +118,80 @@ impl Inner {
     }
 }
 
+/// Where a handle stands: no payload on the machine, bound to a verified one, or a payload that
+/// was found and refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindingState {
+    Unbound,
+    Bound,
+    Refused,
+}
+
+#[derive(Clone)]
+struct Shared {
+    handle: MembraneHandle,
+    epoch: u64,
+}
+
+static SHARED: RwLock<Option<Shared>> = RwLock::new(None);
+static ROOTS: RwLock<(u64, Option<LocatorRoots>)> = RwLock::new((0, None));
+
+const REBIND_ATTEMPTS: usize = 8;
+
+fn locator_snapshot() -> (u64, LocatorRoots) {
+    let held = ROOTS.read().unwrap_or_else(|e| e.into_inner());
+    (
+        held.0,
+        held.1.clone().unwrap_or_else(LocatorRoots::installed),
+    )
+}
+
+fn locator_generation() -> u64 {
+    ROOTS.read().unwrap_or_else(|e| e.into_inner()).0
+}
+
+pub(crate) fn locator_roots() -> LocatorRoots {
+    locator_snapshot().1
+}
+
+fn epoch_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(1, |since| (since.as_millis() as u64).max(1))
+}
+
+/// Length and modification time of one file; `None` when it cannot be read.
+type FileStamp = (u64, Option<SystemTime>);
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()))
+}
+
+/// What a candidate's verification reads: the binary and the runtime manifests stored beside it
+/// (`manifest.json` for the shared runtime's SHA-256, [`SIGNED_MANIFEST_FILE`] for the signed
+/// record). A change to any of them can change the verdict, so the fast path compares all.
+fn payload_stamps(binary: &Path) -> Vec<Option<FileStamp>> {
+    let beside = |name: &str| binary.parent().and_then(|dir| file_stamp(&dir.join(name)));
+    vec![
+        file_stamp(binary),
+        beside("manifest.json"),
+        beside(SIGNED_MANIFEST_FILE),
+    ]
+}
+
+fn shared_slot() -> (MembraneHandle, u64) {
+    if let Some(held) = SHARED.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        return (held.handle.clone(), held.epoch);
+    }
+    let mut slot = SHARED.write().unwrap_or_else(|e| e.into_inner());
+    let held = slot.get_or_insert_with(|| Shared {
+        handle: MembraneHandle::connect(),
+        epoch: epoch_now(),
+    });
+    (held.handle.clone(), held.epoch)
+}
+
 /// Shared, cheaply cloneable access to the located `membrane` binary.
 #[derive(Clone)]
 pub struct MembraneHandle {
@@ -125,12 +203,21 @@ impl MembraneHandle {
     /// then the shared runtime. Touches the filesystem only; the payload is verified (owner,
     /// artifact, protocol) lazily on first call, and nothing unverified is run.
     pub fn connect() -> Self {
-        let candidates = candidates(&LocatorRoots::installed());
+        Self::connect_in(&locator_roots())
+    }
+
+    fn connect_in(roots: &LocatorRoots) -> Self {
+        let candidates = candidates(roots);
         let inner = if candidates.is_empty() {
             Inner::Off
         } else {
+            let stamps = candidates
+                .iter()
+                .map(|candidate| payload_stamps(&candidate.binary))
+                .collect();
             Inner::Located {
                 candidates,
+                stamps,
                 resolved: OnceLock::new(),
             }
         };
@@ -139,11 +226,153 @@ impl MembraneHandle {
         }
     }
 
-    /// The one process-wide handle: a single discovery and a single `membrane where` check,
-    /// shared by the memory backend, `DaemonState.membrane` and the transcript exporter.
+    /// For an embedding host that keeps its payloads in folders of its own: discovery for
+    /// [`Self::connect`] and the process-wide handle reads `roots` instead of the machine's
+    /// installed locations. Every payload found there is still verified (owner, artifact,
+    /// protocol) before it runs. Takes effect at the next [`Self::refresh`].
+    pub fn use_locator_roots(roots: LocatorRoots) {
+        let mut held = ROOTS.write().unwrap_or_else(|e| e.into_inner());
+        held.0 += 1;
+        held.1 = Some(roots);
+    }
+
+    /// The one process-wide handle, shared by the memory backend, `DaemonState.membrane` and the
+    /// transcript exporter. While no payload is on the machine each call looks again (the
+    /// filesystem only), so a Membrane that installs after this process started is picked up
+    /// without a restart. A payload that was found, verified or refused is kept until
+    /// [`Self::refresh`] rebinds it.
     pub fn shared() -> Self {
-        static SHARED: OnceLock<MembraneHandle> = OnceLock::new();
-        SHARED.get_or_init(Self::connect).clone()
+        Self::shared_with_epoch().0
+    }
+
+    /// The process-wide handle and the epoch it is bound under, read together.
+    pub fn shared_with_epoch() -> (Self, u64) {
+        let (handle, epoch) = shared_slot();
+        if handle.is_off() {
+            return Self::rebind();
+        }
+        (handle, epoch)
+    }
+
+    /// The epoch of the process-wide binding: a Unix-millisecond stamp, never 0, that rises on
+    /// every rebind and does not change while the binding holds.
+    pub fn epoch() -> u64 {
+        Self::shared_with_epoch().1
+    }
+
+    /// Look for the payload again and return the process-wide handle. A binding that has not
+    /// changed (still absent, the same payload still in use, or the same refusal) is kept as it
+    /// is and its epoch stays. Any other change swaps the handle and raises the epoch.
+    pub fn refresh() -> Self {
+        Self::rebind().0
+    }
+
+    fn rebind() -> (Self, u64) {
+        for _ in 0..REBIND_ATTEMPTS {
+            let (current, epoch) = shared_slot();
+            let (generation, roots) = locator_snapshot();
+            let fresh = Self::connect_in(&roots);
+            if current.same_binding_as(&fresh) {
+                let slot = SHARED.read().unwrap_or_else(|e| e.into_inner());
+                let settled = locator_generation() == generation
+                    && slot.as_ref().is_none_or(|held| {
+                        held.epoch == epoch && Arc::ptr_eq(&held.handle.inner, &current.inner)
+                    });
+                if settled {
+                    return (current, epoch);
+                }
+                continue;
+            }
+            let fresh_identity = fresh.identity();
+            let unchanged = current.identity() == fresh_identity;
+            let mut slot = SHARED.write().unwrap_or_else(|e| e.into_inner());
+            let superseded = locator_generation() != generation
+                || slot.as_ref().is_some_and(|held| {
+                    held.epoch != epoch || !Arc::ptr_eq(&held.handle.inner, &current.inner)
+                });
+            if superseded {
+                continue;
+            }
+            if unchanged {
+                *slot = Some(Shared {
+                    handle: fresh.clone(),
+                    epoch,
+                });
+                return (fresh, epoch);
+            }
+            let next = slot
+                .as_ref()
+                .map_or_else(epoch_now, |held| epoch_now().max(held.epoch + 1));
+            *slot = Some(Shared {
+                handle: fresh.clone(),
+                epoch: next,
+            });
+            return (fresh, next);
+        }
+        shared_slot()
+    }
+
+    fn same_binding_as(&self, other: &Self) -> bool {
+        match (&*self.inner, &*other.inner) {
+            (Inner::Off, Inner::Off) => true,
+            (
+                Inner::Located {
+                    candidates: held,
+                    stamps: held_stamps,
+                    resolved,
+                },
+                Inner::Located {
+                    candidates, stamps, ..
+                },
+            ) => {
+                held == candidates
+                    && held_stamps == stamps
+                    && !matches!(resolved.get(), Some(Err(_)))
+            }
+            _ => false,
+        }
+    }
+
+    /// What a binding is: its state, the payload (or refusal text), and the roots it was found in.
+    /// Only a refusal is keyed on the candidate paths as well as its text, so two different roots
+    /// that fail with the same words are two bindings.
+    fn identity(&self) -> (BindingState, Option<String>, Vec<PathBuf>) {
+        let roots: Vec<PathBuf> = match &*self.inner {
+            Inner::Located { candidates, .. } => candidates
+                .iter()
+                .map(|candidate| candidate.binary.clone())
+                .collect(),
+            _ => Vec::new(),
+        };
+        match self.binding_state() {
+            BindingState::Unbound => (BindingState::Unbound, None, Vec::new()),
+            BindingState::Bound => (
+                BindingState::Bound,
+                self.verified_payload().map(|payload| {
+                    payload
+                        .artifact_digest
+                        .unwrap_or_else(|| payload.binary.display().to_string())
+                }),
+                Vec::new(),
+            ),
+            BindingState::Refused => (BindingState::Refused, self.off_reason(), roots),
+        }
+    }
+
+    /// Whether this handle is bound to a verified payload, found none, or was refused. May run
+    /// the verification (bounded).
+    pub fn binding_state(&self) -> BindingState {
+        match &*self.inner {
+            Inner::Off => BindingState::Unbound,
+            Inner::Cli { .. } => match self.inner.backend() {
+                Ok(_) => BindingState::Bound,
+                Err(_) => BindingState::Refused,
+            },
+            Inner::Located { .. } => match self.inner.resolved() {
+                Some(Ok(_)) => BindingState::Bound,
+                _ => BindingState::Refused,
+            },
+        }
     }
 
     /// The verified adapter, or `None` when no payload is present or it failed verification.
@@ -831,5 +1060,77 @@ impl AdaptClient {
         let (query, scope) = (query.into(), scope.into());
         self.handle
             .call_blocking(|m| m.adapt_recall(&query, k, &scope, &dimensions))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod stamp_tests {
+    use super::*;
+    use crate::membrane::LocatorRoots;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn helpers_with_payload(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("rk-native-stamps-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create folder");
+        let binary = dir.join("membrane");
+        std::fs::write(&binary, "#!/bin/sh\nexit 1\n").expect("write payload");
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        dir
+    }
+
+    fn connect(dir: &Path) -> MembraneHandle {
+        MembraneHandle::connect_in(&LocatorRoots {
+            membrane_state: None,
+            pulse_helpers: vec![dir.to_path_buf()],
+            shared_runtime: None,
+        })
+    }
+
+    #[test]
+    fn a_manifest_only_change_is_not_the_same_binding() {
+        let dir = helpers_with_payload("manifest");
+        let held = connect(&dir);
+        assert!(
+            held.same_binding_as(&connect(&dir)),
+            "nothing changed, the binding is kept"
+        );
+
+        std::fs::write(dir.join("manifest.json"), "{\"files\":[]}").expect("write manifest");
+        assert!(
+            !held.same_binding_as(&connect(&dir)),
+            "a new runtime manifest beside an unchanged binary is a change"
+        );
+
+        let held = connect(&dir);
+        std::fs::write(dir.join("manifest.json"), "{\"files\":[1]}").expect("rewrite manifest");
+        assert!(
+            !held.same_binding_as(&connect(&dir)),
+            "a rewritten runtime manifest is a change"
+        );
+
+        let held = connect(&dir);
+        std::fs::write(dir.join(SIGNED_MANIFEST_FILE), "{}").expect("write signed manifest");
+        assert!(
+            !held.same_binding_as(&connect(&dir)),
+            "a signed runtime-artifact manifest is a change"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_refusal_is_identified_by_its_root_as_well_as_its_text() {
+        let (first_dir, second_dir) = (helpers_with_payload("a"), helpers_with_payload("b"));
+        let (first, second) = (connect(&first_dir), connect(&second_dir));
+        let (first_id, second_id) = (first.identity(), second.identity());
+        assert_eq!(first_id.0, BindingState::Refused);
+        assert_eq!(first_id.1, second_id.1, "identical refusal text");
+        assert_ne!(
+            first_id, second_id,
+            "different roots are different identities"
+        );
+        let _ = std::fs::remove_dir_all(&first_dir);
+        let _ = std::fs::remove_dir_all(&second_dir);
     }
 }
