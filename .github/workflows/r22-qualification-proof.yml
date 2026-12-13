@@ -170,7 +170,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: bogusyogi/rustright
-          ref: fbd696b0269d4a2ec849937981da767ee2ea1697
+          ref: 834f1bb666356b89d94980a2bf5444c9947ca34a
           persist-credentials: false
           path: .rustright-gate
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
@@ -181,7 +181,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=fbd696b0269d4a2ec849937981da767ee2ea1697" -o "$RUNNER_TEMP/gate-bin/gate" .)
+          test "$(git -C .rustright-gate rev-parse HEAD)" = "834f1bb666356b89d94980a2bf5444c9947ca34a"
+          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=834f1bb666356b89d94980a2bf5444c9947ca34a" -o "$RUNNER_TEMP/gate-bin/gate" .)
+          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=834f1bb666356b89d94980a2bf5444c9947ca34a" -o "$RUNNER_TEMP/gate-bin/gate-standard" ./standard)
+          node --input-type=module -e 'import { GATE_FLOOR_SCRIPT } from "./packages/ci/manifest.mjs"; console.log(GATE_FLOOR_SCRIPT)' | node --input-type=commonjs
           rm -rf .rustright-gate
           echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"
           echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate" >> "$GITHUB_ENV"
@@ -264,7 +267,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: bogusyogi/rustright
-          ref: fbd696b0269d4a2ec849937981da767ee2ea1697
+          ref: 834f1bb666356b89d94980a2bf5444c9947ca34a
           persist-credentials: false
           path: .rustright-gate
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
@@ -279,7 +282,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=fbd696b0269d4a2ec849937981da767ee2ea1697" -o "$RUNNER_TEMP/gate-bin/gate" .)
+          test "$(git -C .rustright-gate rev-parse HEAD)" = "834f1bb666356b89d94980a2bf5444c9947ca34a"
+          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=834f1bb666356b89d94980a2bf5444c9947ca34a" -o "$RUNNER_TEMP/gate-bin/gate" .)
+          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=834f1bb666356b89d94980a2bf5444c9947ca34a" -o "$RUNNER_TEMP/gate-bin/gate-standard" ./standard)
+          node --input-type=module -e 'import { GATE_FLOOR_SCRIPT } from "./packages/ci/manifest.mjs"; console.log(GATE_FLOOR_SCRIPT)' | node --input-type=commonjs
           rm -rf .rustright-gate
           echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"
           echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate" >> "$GITHUB_ENV"
@@ -327,7 +333,7 @@ jobs:
     timeout-minutes: 15
     env:
       REQUESTED: ${{ inputs.admission_commit }}
-      RUSTRIGHT: e954700592dc70f5bd6402d79c2a24b4b9a49b59
+      RUSTRIGHT: 834f1bb666356b89d94980a2bf5444c9947ca34a
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -357,8 +363,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$RUSTRIGHT"
-          go build -trimpath -ldflags "-X main.commit=e954700592dc70f5bd6402d79c2a24b4b9a49b59" -o "$RUNNER_TEMP/gate" .
-          go build -trimpath -ldflags "-X main.commit=e954700592dc70f5bd6402d79c2a24b4b9a49b59" -o "$RUNNER_TEMP/gate-bin/gate-standard" ./standard
+          go build -trimpath -ldflags "-X main.commit=834f1bb666356b89d94980a2bf5444c9947ca34a" -o "$RUNNER_TEMP/gate" .
+          go build -trimpath -ldflags "-X main.commit=834f1bb666356b89d94980a2bf5444c9947ca34a" -o "$RUNNER_TEMP/gate-bin/gate-standard" ./standard
       - name: Pin the standard with the script shipped to hosted app jobs
         working-directory: rightkit
         run: |

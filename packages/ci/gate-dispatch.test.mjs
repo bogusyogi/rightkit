@@ -293,6 +293,9 @@ const callsDoor = (step) => /^ {6}(?:- | {2})run: [^\n]*rightkit-gate\b/m.test(s
 test("the gate the door runs and the gate the runners build are one commit (bogusyogi/orthic#36 RK-01)", () => {
   assert.match(GATE_COMMIT, /^[0-9a-f]{40}$/);
   assert.equal(GATE_COMMIT, RUSTRIGHT_GATE.commit, "packages/release/gate/gate-pin.mjs and RUSTRIGHT_GATE.commit move together");
+  const { gate } = JSON.parse(readFileSync(path.resolve(here, "../../infrastructure/rightkit-cli/internal/policy/policy.json"), "utf8"));
+  assert.equal(gate.repository, RUSTRIGHT_GATE.repository);
+  assert.equal(gate.commit, GATE_COMMIT, "the CLI workflow generator must pin the same gate as the door");
 });
 
 test("every job that calls the door carries the pinned gate, RK_GATE and GATE_HOME before the call (rightkit#2264, item 139)", () => {

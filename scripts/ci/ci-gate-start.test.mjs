@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { assertGateStartFits, fitNpmJobsToWave, gateStartEstimate, gateStartProblem, gateStartWaveProblem, matrixMaxParallel, planHost, resolveDispatchRequest, selectionArgs } from "./shards.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
+import { GATE_COMMIT } from "../../packages/release/gate/gate-pin.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CI_TEXT = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
@@ -368,6 +369,20 @@ test("the summary job checks out every file its verdict imports (run 48827660232
   const outside = [...seen].map((file) => path.relative(ROOT, file).split(path.sep).join("/")).filter((file) => !held.some((dir) => file.startsWith(`${dir}/`)));
   assert.deepEqual(outside, []);
   assert.ok(seen.size > 3, "the walk followed shards.mjs into packages/release");
+});
+
+test("both hosted door proofs check out the launcher's gate and pin its matching standard", () => {
+  const workflow = parseYaml(fs.readFileSync(path.join(ROOT, ".github/workflows/r22-qualification-proof.yml"), "utf8"));
+  for (const name of ["rightkit-through-gate", "rightkit-build-through-gate"]) {
+    const steps = workflow.jobs[name].steps;
+    const source = steps.find((step) => step.with?.repository === "bogusyogi/rustright");
+    assert.equal(source.with.ref, GATE_COMMIT, name);
+    const build = steps.find((step) => step.run?.includes("go build")).run;
+    for (const output of ["gate", "gate-standard"]) {
+      assert.ok(build.includes(`-ldflags "-X main.commit=${GATE_COMMIT}" -o "$RUNNER_TEMP/gate-bin/${output}"`), name);
+    }
+    assert.ok(build.includes("GATE_FLOOR_SCRIPT"), name);
+  }
 });
 
 test("candidate admission builds from the exact RustRight revision reported by the gate", () => {

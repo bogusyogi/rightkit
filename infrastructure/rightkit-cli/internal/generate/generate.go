@@ -196,7 +196,7 @@ func workspaceSteps(s *spec.Spec, w *spec.Workspace, pol policy.Policy) (workspa
 		}
 		checks = append(checks,
 			check{ID: "fmt-" + w.ID, Cmd: "cargo fmt --all" + at + " -- --check", Dir: dir, Reads: out.Reads, Systems: w.Systems},
-			check{ID: "lock-" + w.ID, Cmd: "cargo metadata --locked --offline --format-version 1 --no-deps" + at, Dir: dir, Reads: out.Reads, Systems: w.Systems})
+			check{ID: "lock-" + w.ID, Cmd: "cargo metadata --locked --offline --format-version 1" + at, Dir: dir, Reads: out.Reads, Systems: w.Systems})
 		var b []string
 		if w.OnePassOn() {
 			out.OnePass = true

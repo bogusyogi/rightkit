@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -44,8 +44,8 @@ const step = (content, name) => {
   const next = content.indexOf("\n      - ", at + 1);
   return content.slice(at, next < 0 ? undefined : next);
 };
-const GATE = RUSTRIGHT_GATE.commit.slice(0, 12);
-const HOME = ["${{ runner.temp }}/gate-home/cache", "${{ runner.temp }}/gate-home/artifacts", "${{ runner.temp }}/gate-home/builds"];
+const GATE = RUSTRIGHT_GATE.commit;
+const HOME = ["cache", "artifacts", "builds", "cargo-build", "state/local-identities.json"].map((name) => "${{ runner.temp }}/gate-home/" + name);
 const TIP = "github.ref_name == github.event.repository.default_branch && inputs.expected_sha == github.sha";
 
 for (const [mode, manifest] of Object.entries(MODES)) {
@@ -56,6 +56,7 @@ for (const [mode, manifest] of Object.entries(MODES)) {
     const save = step(content, "Save the gate's home for the next run");
     for (const s of [restore, save]) {
       for (const p of [...HOME, "~/.cargo/registry/index/", "~/.cargo/registry/cache/", "~/.cargo/git/db/"]) assert.ok(s.includes(`\n            ${p}\n`), `caches ${p}`);
+      assert.doesNotMatch(s, /gate-home\/(?:state\/?|floor\.json)$/m, "only local identities travel with the build, never the floor or other machine state");
       assert.ok(!/\n {12}(?:\S+\/)?target\n/.test(s), "no target folder of the checkout");
     }
     const key = /\n          key: (.+)/.exec(save)?.[1];
@@ -79,7 +80,8 @@ for (const [mode, manifest] of Object.entries(MODES)) {
     const changed = step(content, "Did the gate compile anything this run");
     assert.ok(changed.includes(`\n        if: \${{ success() && ${TIP} }}\n`), "success(), the default branch, its own tip");
     assert.ok(!/always\(\)|failure\(\)|cancelled\(\)|github\.event_name == 'push'|pull_request/.test(changed), "no route from a failed or stopped job, a push or a pull request");
-    assert.ok(changed.includes('cd "$GATE_HOME"') && changed.includes('find builds/*/target -newer "$RUNNER_TEMP/gate-home-restored" -type f ! -name .gate-last-built.json'), "compares the gate's target folders with the restore time; the gate's own use marker does not count");
+    assert.ok(changed.includes('cd "$GATE_HOME"') && changed.includes("cargo-build") && changed.includes("builds/*/out"));
+    assert.ok(!changed.includes("builds/*/target"));
     const save = step(content, "Save the gate's home for the next run");
     assert.ok(save.includes("\n        if: ${{ success() && steps.gate-home-changed.outputs.changed == 'true' }}\n"), "an unchanged home is not saved again, and never from a failed job");
     assert.ok(!/always\(\)|failure\(\)|cancelled\(\)/.test(save));
@@ -96,6 +98,42 @@ for (const [mode, manifest] of Object.entries(MODES)) {
     assert.ok(!content.includes("rust-cache-prune") && !content.includes("fixture-rust-"), "the entries of the checkout's target are gone");
   });
 }
+
+test("RR-02: the rendered save decision sees shared units and per-workspace outputs, ignoring a repeat", { skip: process.platform === "win32" }, (t) => {
+  const block = step(renderCi(MODES.incremental), "Did the gate compile anything this run");
+  const script = block.split("        run: |\n")[1].replace(/^ {10}/gm, "");
+  const temp = mkdtempSync(path.join(os.tmpdir(), "rk-gate-home-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const home = path.join(temp, "gate-home");
+  const output = path.join(temp, "github-output");
+  const mark = (file, time) => {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, "data");
+    utimesSync(file, time, time);
+  };
+  const changed = () => {
+    writeFileSync(output, "");
+    const run = spawnSync("bash", ["--noprofile", "--norc", "-c", script], {
+      encoding: "utf8", env: { PATH: process.env.PATH, RUNNER_TEMP: temp, GATE_HOME: home, GITHUB_OUTPUT: output },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    return readFileSync(output, "utf8").trim();
+  };
+  const marker = path.join(temp, "gate-home-restored");
+  mark(marker, 100);
+  mark(path.join(home, "builds/repo/src/lib.rs"), 110);
+  mark(path.join(home, "builds/repo/target/old"), 110);
+  mark(path.join(home, "builds/repo/out/app/.gate-last-built.json"), 110);
+  assert.equal(changed(), "changed=false", "a copied source, obsolete target and gate use marker are not builds");
+  mark(path.join(home, "builds/repo/out/other/release/tool"), 120);
+  assert.equal(changed(), "changed=true", "another workspace produced output without a shared build folder");
+  mark(marker, 130);
+  mark(path.join(home, "cargo-build/release/build/crate/unit"), 140);
+  assert.equal(changed(), "changed=true", "a shared intermediate changed without a new executable");
+  mark(marker, 150);
+  mark(path.join(home, "cargo-build/.rustc_info.json"), 160);
+  assert.equal(changed(), "changed=false", "a warm repeat with only tool metadata changed");
+});
 
 test("ciIncremental stops on a miss unless an approved seeding dispatch (D15)", () => {
   const content = renderCi(MODES.incremental);

@@ -45,7 +45,7 @@ import { ensureLegacyTargetLink, resolveReleaseCacheMode } from "./release-cache
 import { resolveTargetRoot } from "./cargo-target.mjs";
 import { assertNsisInPlaceUpgradeContract } from "./nsis-upgrade-contract.mjs";
 import { collectSwiftToolVersions, planSwiftBuild } from "./swift-build-context.mjs";
-import { planIosNativeBuild, resolveIosBuildContext } from "./ios-build-context.mjs";
+import { planIosNativeBuild, planNativeBuild, resolveIosBuildContext } from "./ios-build-context.mjs";
 import { packageCommandOptional, requiredBuildExecutables, resolveProjectType, targetUsesMsix } from "./project-type.mjs";
 import { buildPathPrefix, collectPreflight, formatPreflight, preflightFailures } from "./preflight.mjs";
 import { acquireRunHeavySlot, heavyCommandEnvironment, summarizePreBrokerWaits, terminateProcessTree, withLocalHeavySlot } from "./heavy-command.mjs";
@@ -206,12 +206,14 @@ try {
   if (platform === "android") {
     try { androidTarget = validateAndroidTarget(target, { root: appRoot }); } catch (error) { fail(`${config.app} android ${error.message}`); }
   }
-  const isSwiftBuild = resolveProjectType({ appRoot, config, target }) === "swiftpm";
+  const projectType = resolveProjectType({ appRoot, config, target });
+  const isSwiftBuild = projectType === "swiftpm";
+  const isGoBuild = projectType === "go";
   const iosContext = iosSpec !== null
     ? resolveIosBuildContext({ appRoot, config, target, iosSpec, exec: (cmd, runArgs) => commandOutputAt(cmd, runArgs, appRoot), assertExecutables })
     : null;
   const nativeIos = iosContext?.nativeIos ?? false;
-  const nativeLayout = iosContext ? iosContext.nativeLayout : resolveNativeCargoLayout({ appRoot, config });
+  const nativeLayout = isGoBuild ? null : iosContext ? iosContext.nativeLayout : resolveNativeCargoLayout({ appRoot, config });
   let artifactPaths = null;
   // A split's Cargo target is the one the gate's compile stage proved (the carrier map's output directories); a build the
   // gate started early resolves it once the barrier opens, and its preflight meanwhile skips the bound-target check.
@@ -236,7 +238,7 @@ try {
   const hasPackageJson = existsSync(path.join(appRoot, "package.json"));
   const toolVersions = isSwiftBuild ? collectSwiftToolVersions({ packageManager: config.packageManager, exec: commandOutput })
     : iosContext ? iosContext.toolVersions
-    : collectToolVersions(config.packageManager ?? "pnpm", appRoot);
+    : collectToolVersions(config.packageManager ?? "pnpm", appRoot, projectType);
   const inputHashes = hashInputs(requiredInputs);
   const releaseId = `${config.app}-${config.version}-${shortCommit}`;
   const platformDir = platformDirOf(platform);
@@ -268,7 +270,12 @@ try {
   if (signingIdentity) inputHashes[".right-release/signing-identity.json"] = hashFileText(JSON.stringify(signingIdentity));
   const cargoLock = nativeLayout?.lockPath;
   const cargoToml = nativeLayout?.manifestPath;
-  const swiftPlan = isSwiftBuild ? planSwiftBuild({ appRoot, vaultRoot, platform, target, toolVersions }) : nativeIos ? planIosNativeBuild({ appRoot, vaultRoot, platform, toolVersions }) : null;
+  const swiftPlan = isSwiftBuild ? planSwiftBuild({ appRoot, vaultRoot, platform, target, toolVersions })
+    : nativeIos ? planIosNativeBuild({ appRoot, vaultRoot, platform, toolVersions })
+    : isGoBuild ? planNativeBuild({ appRoot, vaultRoot, platform, payload: {
+      projectType, go: toolVersions.go, architecture: target.architecture ?? process.arch, profile: target.profile ?? "release",
+      module: inputHashes[path.join(path.basename(appRoot), "go.mod")], sums: inputHashes[path.join(path.basename(appRoot), "go.sum")],
+    } }) : null;
   // A build the gate started early learns the broker's Cargo target only when its barrier opens: the carrier map then
   // names the output directory the compile stage proved. Until then nothing is resolved or created for it.
   const targetDeferred = splitDeferred && !swiftPlan && brokerManagedHost(process.env);
@@ -427,7 +434,7 @@ try {
           const volumes = inspectWriteVolumes({ repoRoot, vaultRoot, cacheRoot: sharedCacheRoot });
           assertWriteVolumeFloors({ volumes, policy, configuredRepoMinimumBytes: Math.max(Number(target.preflight?.minFreeGb ?? 25), 25) * 1024 ** 3 });
         } else assertDiskSpace(repoRoot, target.preflight?.minFreeGb ?? 20);
-        assertExecutables([...requiredBuildExecutables({ projectType: resolveProjectType({ appRoot, config, target }), packageManager: config.packageManager ?? "pnpm", usesPackageManager: nativeIos ? hasPackageJson : Boolean(config.packageManager) || hasPackageJson, usesCargo: !nativeIos }), ...(iosContext?.prepareExecutables ?? []), ...(target.preflight?.executables ?? [])]);
+        assertExecutables([...requiredBuildExecutables({ projectType, packageManager: config.packageManager ?? "pnpm", usesPackageManager: nativeIos ? hasPackageJson : Boolean(config.packageManager) || hasPackageJson, usesCargo: !nativeIos && !isGoBuild }), ...(iosContext?.prepareExecutables ?? []), ...(target.preflight?.executables ?? [])]);
         for (const name of target.preflight?.env ?? []) if (!process.env[name]) fail(`missing required environment variable: ${name}`);
         for (const command of target.preflight?.commands ?? []) runChecked(command.cmd, command.args ?? [], path.resolve(appRoot, command.cwd ?? "."), env);
         if (buildRoot) mkdirSync(buildRoot, { recursive: true });
@@ -863,7 +870,12 @@ function hardeningScanTargets(target) {
   return target?.hardening ?? target?.artifacts ?? [];
 }
 
-function collectToolVersions(packageManager, probeDir = process.cwd()) {
+function collectToolVersions(packageManager, probeDir = process.cwd(), projectType) {
+  if (projectType === "go") return {
+    node: process.version, packageManager: `${packageManager} ${commandOutput(packageManager, ["--version"])}`,
+    go: commandOutputAt("go", ["version"], probeDir),
+    cargo: null, rustc: null, rustHost: null, sccache: null,
+  };
   const rustcVerbose = commandOutputAt("rustc", ["-vV"], probeDir);
   return {
     node: process.version,

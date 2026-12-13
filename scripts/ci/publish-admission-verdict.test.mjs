@@ -2,10 +2,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { gateArgs, gateVerdict } from "./publish-admission.mjs";
+import { GATE_COMMIT } from "../../packages/release/gate/gate-pin.mjs";
 
 const SHA = "a".repeat(40);
 const PASS = [
-  "rightkit-gate: the RustRight gate: commit fbd696b0269d4a2ec849937981da767ee2ea1697, /g sha256 00",
+  `rightkit-gate: the RustRight gate: commit ${GATE_COMMIT}, /g sha256 00`,
   "rightkit-gate: Class A: 12 checks: 3 ran, 9 from the gate's cache, 4.2 s",
   "rightkit-gate: --to check: pass (RustRight gate, Class A on the commit)",
   "",

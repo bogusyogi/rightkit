@@ -2,12 +2,15 @@
 // guard leave RUSTC_WRAPPER, CARGO_TARGET_DIR and CARGO_HOME exactly as the gate gave them and set no SCCACHE_* name, in
 // every cache mode and for the Swift and iOS plans. Outside a gate step the old rule is unchanged.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { HOST_ROWS } from "./admission-host.mjs";
+import { ADMISSION_ROWS, runAdmission } from "./admission.mjs";
+import { loadReleaseConfigSync } from "./release-config.mjs";
+import { resolveReleaseBuildInputs } from "./release-invocation.mjs";
 import { BUILD_LAUNCH_REFUSED, buildLaunch } from "./build-launch.mjs";
 import { runCacheCommand } from "./cache-command.mjs";
 import { brokerManagedHost } from "./cargo-contract.mjs";
@@ -16,7 +19,7 @@ import { resolveCommand } from "./command-resolve.mjs";
 import { GATE_STEP_KEPT_NAMES, GATE_STEP_NAMES, gateStepEnvironment, sccacheRequired, settleBuildEnvironment, underGateStep } from "./gate-step-env.mjs";
 import { resolveSharedCacheRoot } from "./cache-policy.mjs";
 import { GATE_STEP_SLOT_SKIP, acquireRunHeavySlot, heavyCommandEnvironment, heavySlotDecision, runHeavyCommand, withLocalHeavySlot } from "./heavy-command.mjs";
-import { planIosNativeBuild } from "./ios-build-context.mjs";
+import { planIosNativeBuild, planNativeBuild } from "./ios-build-context.mjs";
 import { directHost, gateNoBroker, runCargoSync } from "./managed-cargo.mjs";
 import { ensureLegacyTargetLink, resolveReleaseCacheMode } from "./release-cache-mode.mjs";
 import { releaseEnvironment } from "./release-state.mjs";
@@ -312,6 +315,36 @@ test("(c) by design the guard's shared-cache checks do not apply to a gate step:
 
 // Item 140 said "require no sccache, in every cache mode". Two places still asked for it under a gate step.
 const cacheRow = HOST_ROWS.find((row) => row.id === "host-cache-mode");
+test("Go-only release admission pins the module and checks the declared package hook's tools without Cargo", async (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "rk-go-admission-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const configPath = path.join(root, "right-release.config.json");
+  const target = { package: { cmd: "pnpm", args: ["run", "rightkit:package:win"] } };
+  writeFileSync(configPath, JSON.stringify({ schema: 1, app: "app", version: "1.0.0", buildInputs: { include: ["assets/**"] }, targets: { win: target } }));
+  writeFileSync(path.join(root, "package.json"), JSON.stringify({ scripts: { "rightkit:package:win": "right-release recipe-build --platform win" } }));
+  writeFileSync(path.join(root, "pnpm-lock.yaml"), "");
+  writeFileSync(path.join(root, "go.mod"), "module example.org/product\n");
+  writeFileSync(path.join(root, "go.sum"), "");
+  const { config } = loadReleaseConfigSync(configPath);
+  const rows = ADMISSION_ROWS.filter(({ id }) => ["package-command", "build-inputs", "host-tools", "host-cache-mode"].includes(id));
+  const result = await runAdmission({ configPath, root, config, platform: "win", rows, env: { PATH: "" } });
+  assert.deepEqual(result.findings.map(({ detail }) => detail).sort(), ["required executable not found: go", "required executable not found: pnpm"]);
+  const resolve = () => resolveReleaseBuildInputs({ appRoot: root, repoRoot: root, configPath, config, target });
+  const { nativeLayout, buildInputs } = resolve();
+  assert.equal(nativeLayout, null);
+  assert.deepEqual(buildInputs.include, ["assets/**", "cmd/**", "internal/**"]);
+  for (const file of ["package.json", "pnpm-lock.yaml", "go.mod", "go.sum"]) assert.ok(buildInputs.required.includes(file), file);
+  const plan = planNativeBuild({ vaultRoot: root, appRoot: root, platform: "win", payload: { projectType: "go", architecture: "x64", go: "go1.27.5" } });
+  assert.equal(plan.managedCargoTarget, null);
+  assert.equal(plan.cacheMode, "legacy");
+  assert.equal(plan.sanitizeEnv({ GOCACHE: root, CARGO_TARGET_DIR: root }).GOCACHE, root);
+  rmSync(path.join(root, "go.sum"));
+  assert.throws(resolve, /missing required release input: .*go\.sum/);
+  config.nativeAssembly = { cargoManifest: "engine/Cargo.toml" };
+  assert.throws(resolve, /native Cargo manifest missing/);
+  target.projectType = "go";
+  assert.throws(resolve, /Go-only release cannot declare a Cargo manifest/);
+});
 const rowContext = (env, { sccache = null, platform = "mac", hostPlatform = "darwin" } = {}) => ({
   env: { ...env, PATH: "/usr/local/bin" }, platform, hostPlatform, root: tmp,
   projectType: () => "tauri", nativeIos: () => false,

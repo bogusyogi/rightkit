@@ -140,7 +140,8 @@ export const HOST_ROWS = Object.freeze([
       const packageManager = config.packageManager ?? "pnpm";
       const hasPackageJson = ctx.exists(path.join(root, "package.json"));
       const nativeIos = ctx.nativeIos();
-      const required = requiredBuildExecutables({ projectType: ctx.projectType(), packageManager, usesPackageManager: nativeIos ? hasPackageJson : Boolean(config.packageManager) || hasPackageJson, usesCargo: !nativeIos });
+      const projectType = ctx.projectType();
+      const required = requiredBuildExecutables({ projectType, packageManager, usesPackageManager: nativeIos ? hasPackageJson : Boolean(config.packageManager) || hasPackageJson, usesCargo: !nativeIos && projectType !== "go" });
       const present = new Set();
       for (const name of required) {
         if (name === "git") continue;
@@ -160,6 +161,10 @@ export const HOST_ROWS = Object.freeze([
         else if (expected && result.stdout.trim() !== expected) found.push(`pnpm ${result.stdout.trim()} is installed but ${source} pins pnpm@${expected}; install the pinned version (corepack prepare pnpm@${expected} --activate)`);
       }
       const toolCwd = ctx.releaseSource?.mode === "snapshot" && typeof ctx.releaseSource.checkoutAppRoot === "string" && ctx.exists(ctx.releaseSource.checkoutAppRoot) ? ctx.releaseSource.checkoutAppRoot : ctx.root;
+      if (present.has("go")) {
+        const result = probe(ctx, "go", ["version"]);
+        if (failed(result)) found.push(`required command failed: go version failed: ${why(result)}`);
+      }
       if (present.has("cargo")) {
         const result = probe(ctx, "cargo", ["--version"], { cwd: toolCwd });
         if (failed(result)) found.push(`required command failed: cargo --version failed: ${why(result)}`);
@@ -337,6 +342,7 @@ export const HOST_ROWS = Object.freeze([
     id: "host-cache-mode",
     tier: "host",
     run(ctx) {
+      if (ctx.projectType() === "go") return { na: "Go builds use the Go toolchain cache" };
       if (ctx.projectType() === "swiftpm" || ctx.nativeIos()) return { na: "SwiftPM and native iOS builds plan their own cache" };
       let mode;
       try { mode = resolveReleaseCacheMode({ requested: ctx.env.RIGHT_RELEASE_CACHE_MODE, platform: ctx.platform, env: ctx.env }); } catch (error) { return [error.message]; }

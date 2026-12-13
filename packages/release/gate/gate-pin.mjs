@@ -1,4 +1,3 @@
 // The one RustRight gate the door runs: the commit `gate version` must report (bogusyogi/orthic#36 RK-01).
-// packages/ci/manifest.mjs builds the same commit on hosted runners (RUSTRIGHT_GATE.commit); a test holds the two equal.
-// Move it in one place with that test when the gate moves.
-export const GATE_COMMIT = "fbd696b0269d4a2ec849937981da767ee2ea1697";
+// Both hosted workflow generators must pin this exact commit (packages/ci/manifest.mjs and the Go CLI policy).
+export const GATE_COMMIT = "834f1bb666356b89d94980a2bf5444c9947ca34a";

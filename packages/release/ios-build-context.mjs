@@ -72,8 +72,14 @@ export function planIosNativeBuild({ vaultRoot, appRoot, platform = "ios", toolV
   if (!toolVersions?.xcodebuild) throw new Error("iOS build identity requires the xcodebuild version");
   const architecture = iosArchitecture({ hostArch });
   const payload = { projectType: "ios-native", xcodebuild: toolVersions.xcodebuild, xcodegen: toolVersions.xcodegen ?? null, architecture, profile };
+  return planNativeBuild({ vaultRoot, appRoot, platform, payload, hostEnv });
+}
+
+// Native packaging without a Cargo target. The toolchain owns its compiler cache.
+export function planNativeBuild({ vaultRoot, appRoot, platform, payload, hostEnv = process.env }) {
+  const { architecture } = payload;
   const identity = { ...payload, target: architecture, features: [], fingerprint: createHash("sha256").update(JSON.stringify(payload)).digest("hex").slice(0, 16) };
-  const buildDir = path.resolve(vaultRoot, "cache", "ios-native", platform, identity.fingerprint);
+  const buildDir = path.resolve(vaultRoot, "cache", payload.projectType, platform, identity.fingerprint);
   return {
     identity, architecture, buildDir,
     cacheMode: "legacy",

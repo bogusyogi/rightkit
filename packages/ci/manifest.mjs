@@ -867,8 +867,9 @@ function rustCacheKeyLine(manifest, lane) {
 /**
  * The ci job's build cache is the gate's own home (bogusyogi/rightkit#2264, orthic#36 item 139).
  *
- * The door hands every compile to the RustRight gate, which builds in `<GATE_HOME>/builds/<repository>/target/<workspace>`
- * from its own copy of the commit, never in the checkout's `target` folder, and keeps what it has already proved in
+ * RR-02 keeps shared Cargo units in cargo-build, their source owners in state/local-identities.json and each workspace's
+ * output in builds/<repository>/out/<workspace>. Keep the source copy and index under builds too, to preserve mtimes.
+ * The gate never builds in the checkout's `target` folder, and keeps what it has already proved in
  * `<GATE_HOME>/cache` and `artifacts`. A cache of the checkout's `target` (Swatinem/rust-cache, and the `ciIncremental`
  * entries before this) held folders no gate step writes. So the job carries the gate's home across runs instead:
  * - restore the newest entry of the same OS, gate commit and toolchain;
@@ -884,6 +885,8 @@ const GATE_HOME_CACHE_PATHS = Object.freeze([
   "            \${{ runner.temp }}/gate-home/cache",
   "            \${{ runner.temp }}/gate-home/artifacts",
   "            \${{ runner.temp }}/gate-home/builds",
+  "            \${{ runner.temp }}/gate-home/cargo-build",
+  "            \${{ runner.temp }}/gate-home/state/local-identities.json",
   "            ~/.cargo/registry/index/",
   "            ~/.cargo/registry/cache/",
   "            ~/.cargo/git/db/",
@@ -987,7 +990,7 @@ function ciSeedExpiryStep(manifest) {
 // otherwise leave the newest entry behind the tip); a seeding dispatch on any other ref builds cold and saves nothing.
 const GATE_HOME_SAVES = "github.ref_name == github.event.repository.default_branch && inputs.expected_sha == github.sha";
 /** `<prefix>-gate-<OS>-<gate commit>`: every entry of one OS built by one gate. A gate that moved reads no older home. */
-const gateHomeCachePrefix = (artifactPrefix) => `${artifactPrefix}-gate-\${{ runner.os }}-${RUSTRIGHT_GATE.commit.slice(0, 12)}`;
+const gateHomeCachePrefix = (artifactPrefix) => `${artifactPrefix}-gate-\${{ runner.os }}-${RUSTRIGHT_GATE.commit}`;
 function gateHomeCacheKeys(artifactPrefix) {
   const toolchain = `${gateHomeCachePrefix(artifactPrefix)}-\${{ steps.rust-toolchain-id.outputs.id }}`;
   return { toolchain, key: `${toolchain}-\${{ github.run_id }}-\${{ github.run_attempt }}` };
@@ -1058,10 +1061,17 @@ function ciGateHomeSave(artifactPrefix) {
     "          set -euo pipefail",
     "          changed=false",
     "          cd \"$GATE_HOME\"",
-    "          if [ -f \"$RUNNER_TEMP/gate-home-restored\" ] && find builds/*/target -newer \"$RUNNER_TEMP/gate-home-restored\" -type f ! -name .gate-last-built.json -print -quit 2>/dev/null | grep -q .; then changed=true; fi",
+    '          marker="$RUNNER_TEMP/gate-home-restored"',
+    '          if [ -f "$marker" ]; then',
+    '            for dir in cargo-build builds/*/out; do',
+    '              [ -d "$dir" ] || continue',
+    '              hit="$(find "$dir" -type f -newer "$marker" ! -name .gate-last-built.json ! -name .rustc_info.json ! -name .cargo-lock ! -name .cargo-build-lock -print -quit)"',
+    '              if [ -n "$hit" ]; then changed=true; break; fi',
+    '            done',
+    '          fi',
     "          echo \"changed=$changed\" >> \"$GITHUB_OUTPUT\"",
     "          echo \"The gate's home: compiled since the restore: $changed (an unchanged home is not saved again)\"",
-    "          du -sh cache artifacts builds 2>/dev/null || true",
+    "          du -sh cache artifacts builds cargo-build state/local-identities.json 2>/dev/null || true",
     "      - name: Save the gate's home for the next run",
     "        id: gate-home-save",
     "        if: \${{ success() && steps.gate-home-changed.outputs.changed == 'true' }}",
@@ -1929,13 +1939,13 @@ const CLASS_A_TOOL_STEPS = Object.freeze([
 // dispatch the door reads; move it in one place, with the tests, when the gate moves.
 export const RUSTRIGHT_GATE = Object.freeze({
   repository: "bogusyogi/rustright",
-  commit: "fbd696b0269d4a2ec849937981da767ee2ea1697",
+  commit: "834f1bb666356b89d94980a2bf5444c9947ca34a",
   setupGo: "actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff",
   goVersion: "1.24.4",
 });
 export const GATE_ON_RUNNER_STEP_NAME = "Build the pinned RustRight gate and name its home";
 // Run with native Node so floor.json has an absolute Windows path even in Git Bash.
-// Only cache, artifacts and builds come from the restored home. Always pin a fresh checker.
+// The build cache excludes floor.json. Always pin a fresh checker.
 export const GATE_FLOOR_SCRIPT = [
   'const fs = require("node:fs");',
   'const path = require("node:path");',

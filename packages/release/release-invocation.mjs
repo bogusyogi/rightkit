@@ -186,13 +186,18 @@ function swiftPackageManifestInputs({ appRoot, config, target }) {
 }
 
 export function resolveReleaseBuildInputs({ repoRoot, appRoot, configPath, config, target, env = process.env }) {
-  const swift = resolveProjectType({ appRoot, config, target }) === "swiftpm";
+  const projectType = resolveProjectType({ appRoot, config, target });
+  const swift = projectType === "swiftpm";
+  const go = projectType === "go";
+  if (go && (declaredCargoManifest(config) || target?.cargoManifest || hasDefaultTauriManifest({ appRoot }) || existsSync(path.join(appRoot, "Cargo.toml")))) {
+    throw new Error("a Go-only release cannot declare a Cargo manifest");
+  }
   const iosSpec = iosPackageSpecOf(target);
   const nativeIos = !swift && isNativeIosTarget({ appRoot, target });
   if (nativeIos) assertNativeIosPrepareHasManifest(iosSpec, config, appRoot);
   const declaredManifest = nativeIos ? declaredCargoManifest(config) : undefined;
   if (declaredManifest && outside(repoRoot, path.resolve(appRoot, declaredManifest))) throw new Error(`declared Cargo manifest ${declaredManifest} is outside the repository ${repoRoot}; a release pins only sources it can seal`);
-  const pinnedLayout = nativeIos
+  const pinnedLayout = go ? null : nativeIos
     ? (declaredManifest ? resolveNativeCargoLayout({ appRoot, config, requireManifest: true, requireLock: true, repoRoot }) : null)
     : resolveNativeCargoLayout({
       appRoot,
@@ -209,7 +214,9 @@ export function resolveReleaseBuildInputs({ repoRoot, appRoot, configPath, confi
   const iosPackageResolved = packageResolvedInput ? [path.resolve(appRoot, packageResolvedInput)] : [];
   const requiredInputs = [
     configPath,
-    ...(swift
+    ...(go
+      ? ["package.json", "pnpm-lock.yaml", "go.mod", "go.sum"].map((file) => path.join(appRoot, file))
+      : swift
       ? [...swiftPackageManifestInputs({ appRoot, config, target }), ...optionalIfPresent(["Package.resolved", "package.json", "pnpm-lock.yaml"])]
       : nativeIos
       ? [...optionalIfPresent(["package.json", "pnpm-lock.yaml"]), ...(pinnedLayout ? [pinnedLayout.manifestPath, pinnedLayout.lockPath] : [])]
@@ -237,7 +244,7 @@ export function resolveReleaseBuildInputs({ repoRoot, appRoot, configPath, confi
     nativeLayout,
     cargoLockPaths: nativeIos && pinnedLayout ? [pinnedLayout.lockPath] : [],
     buildInputs: {
-      include: configured.include.map(qualify),
+      include: go ? [...new Set([...configured.include, "cmd/**", "internal/**"].map(qualify))] : configured.include.map(qualify),
       exclude: (configured.exclude ?? []).map(qualify),
       required,
       json: Object.fromEntries(Object.entries(configured.json ?? {}).map(([file, fields]) => [qualify(file), fields])),
