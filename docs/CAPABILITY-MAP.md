@@ -248,7 +248,7 @@ Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners 
 | release-tooling | `@rightkit/release` | advise | fingerprinted | 10 (0 block, 10 advise) | @rightkit/release: published 0.6.99 (npm) |
 | remote-agent-gateway | `rightkit-remote-gateway` | none | declaration-only | 0 | rightkit-remote-gateway: published 0.1.11 (crates.io) |
 | remote-compute | `rightkit-remote-compute` | none | declaration-only | 0 | rightkit-remote-compute: published 0.2.2 (crates.io) |
-| repo-graph | `rightkit-repo-graph` | none | declaration-only | 0 | rightkit-repo-graph: published 0.4.1 (crates.io) |
+| repo-graph | `rightkit-repo-graph` | none | declaration-only | 0 | rightkit-repo-graph: published 0.4.2 (crates.io) |
 | repo-graph-grammars | `rightkit-repo-graph-grammars` | none | declaration-only | 0 | rightkit-repo-graph-grammars: published 0.1.1 (crates.io) |
 | research | `rightkit-research` | none | declaration-only | 0 | rightkit-research: published 0.1.2 (crates.io) |
 | right-suite-api | `rightkit-license` | none | declaration-only | 0 | rightkit-license: published 0.3.6 (crates.io) |
