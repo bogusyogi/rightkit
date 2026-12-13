@@ -391,8 +391,9 @@ export function FusedTabs({ tabs, activeId, onSelect, onClose, onReorder, label,
     if (el) el.scrollBy({ left: dir * Math.max(120, el.clientWidth * 0.7), behavior: reducedMotion() ? "auto" : "smooth" });
   };
 
-  const beginDrag = (id: string, event: ReactPointerEvent<HTMLElement>) => {
-    if (!onReorder || event.button !== 0 || (event.target as HTMLElement).closest("[data-rk-fused-close]")) return;
+  const beginDrag = (tab: TabItem, event: ReactPointerEvent<HTMLElement>) => {
+    if (!onReorder || tab.disabled || event.button !== 0 || (event.target as HTMLElement).closest("[data-rk-fused-close]")) return;
+    const id = tab.id;
     // No pointer capture: it would retarget the click away from the tab button. Window listeners follow the drag.
     dragRef.current = { id, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, moved: false };
   };
@@ -437,7 +438,7 @@ export function FusedTabs({ tabs, activeId, onSelect, onClose, onReorder, label,
                 role="presentation"
                 data-rk-fused-tab={tab.id}
                 className={cx("rk-fused__tab", active && "is-active", tab.dirty && "is-dirty", tab.disabled && "is-disabled", dragId === tab.id && "is-dragging", dropping && (drop?.after ? "is-drop-after" : "is-drop-before"), tab.className)}
-                onPointerDown={(e) => beginDrag(tab.id, e)}
+                onPointerDown={(e) => beginDrag(tab, e)}
                 onClickCapture={(e) => {
                   if (suppressClick.current === tab.id) {
                     e.preventDefault();

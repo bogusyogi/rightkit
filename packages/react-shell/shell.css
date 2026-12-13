@@ -192,7 +192,7 @@ html.os-windows { font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, 
 .rk-fused__scroller::-webkit-scrollbar { display: none; }
 .rk-fused__list { display: flex; align-items: flex-end; flex: 1 1 auto; min-width: min-content; height: 100%; }
 .rk-fused__tab { position: relative; display: flex; align-items: center; flex: 0 1 auto; width: var(--rk-fused-tab-width, 200px); min-width: var(--rk-fused-tab-min-width, 96px); height: calc(100% - var(--rk-fused-top-gap, 8px)); }
-.rk-fused__tab.is-active { z-index: 2; min-width: min(160px, 30%); }
+.rk-fused__tab.is-active { z-index: 2; min-width: max(var(--rk-fused-tab-min-width, 96px), min(160px, 30%)); }
 .rk-fused__tab-button { display: flex; align-items: center; flex: 1; min-width: 0; height: 100%; }
 .rk-fused__label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .rk-fused__close, .rk-fused__arrow { display: grid; place-items: center; flex: none; }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1
+Fixes to 0.8.0's `FusedTabs`; no export or signature changes.
+
+- A disabled tab never starts a reorder. Before, a pointer down on its own `trailing` slot (or any part of it outside the disabled button) began a drag and could move it.
+- The active tab keeps the configured `--rk-fused-tab-min-width` as its floor. `min(160px, 30%)` replaced it, so a narrow strip could shrink the active tab below the minimum every other tab keeps.
+
 ## 0.8.0
 Additive; no existing export, signature or behaviour changes. Typechecked and `check:css` clean in a Linux container; not run in a browser.
 
