@@ -26,6 +26,8 @@ On Windows, `launchChromeForTesting` throws `ChromeSandboxAccessError` before st
 
 On Linux as root (containers, cloud hosts), Chrome refuses to start with its sandbox, so `launchChromeForTesting` adds `--no-sandbox` there (`rootSandboxArgs`). That browser then runs unsandboxed with root privileges: load only local or trusted QA pages in it.
 
+`launchChromeForTesting` options `windowsHide` (default true; pass `false` with `headless: false` to show the window on Windows) and `userDataDir` (use that profile directory instead of a temp one; `close()` stops the browser but never removes a directory the caller owns) let a harness choose its window and profile.
+
 Peer dependencies: none.
 
 ## Example

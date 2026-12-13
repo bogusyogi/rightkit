@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0 (unpublished staging)
+
+- (bogusyogi/rightkit#1046) `launchChromeForTesting` takes `windowsHide?: boolean` (default true, as before; `false` with `headless: false` shows the window on Windows) and `userDataDir?: string` (launch with the caller's profile directory instead of a temp one). A caller-owned profile is never removed: `close()` still scans it for leftover processes, reports `profileRemoval: 'not-attempted'` and `profileRemoved: true`. `closeChromeGracefully` adds `keepProfile?: boolean` for the same. Defaults unchanged; a caller passing an installed Edge or Chrome as `executablePath` is still off-label.
+
 ## 0.1.12 (unpublished staging)
 
 - `launchChromeForTesting` adds `--no-sandbox` when it runs as root on Linux (containers, cloud hosts), where Chrome refuses to start with its sandbox; a caller that passes the flag keeps it once. New export: `rootSandboxArgs`.
