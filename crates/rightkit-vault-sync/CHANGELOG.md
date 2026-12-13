@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- Added canonical shared `recovery` module (`generate_code`, `canonicalize`, `RecoveryKeys`) so desktop engines and WASM share one `RPR1` recovery derivation and Ed25519 proof implementation (RightPass RP-C07).
+- Added optional authenticated encrypted collection-name metadata (`CollectionMetaEnvelope`, `seal_collection_name`, `open_collection_name`, `KeyWrap::issue_with_name`, `KeyWrap::open_with_name`, `SyncClient::set_collection_name` / `collection_name`) bound into the `KeyWrap` signature (RightPass RP-C83).
+
 ## 0.1.1
 
 - New public module `enroll` (RightPass W3-07): the sealed enrollment bundle the web vault and the RightPass desktop engine share. `EnrollTranscript` (named fields, `hash()`), `seal_bundle(recipient_enc_pub, &transcript, &BundleContents)` for the approver, `open_bundle(&DeviceKeys, &transcript, bytes)` for the joining device, and `BundleContents { root, generation, header_json }` (root zeroed on drop, `Debug` redacted). The layout is the one `rightkit-vault-wasm` already used, byte for byte: transcript = SHA-256(`Enc("rightpass-web/enroll-transcript/1", ...)`), sealed = ephemeral X25519 key | XChaCha20-Poly1305 nonce | ciphertext under HKDF-SHA256(salt = transcript, info = `rightpass-web/enroll-bundle/1 key`) with the transcript as associated data. A bundle opens only for its recipient and its transcript; a low-order key is refused.
