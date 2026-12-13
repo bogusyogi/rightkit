@@ -170,7 +170,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: bogusyogi/rustright
-          ref: 834f1bb666356b89d94980a2bf5444c9947ca34a
+          ref: cfef79771893c9b753fea46e5e0807969671aa1f
           persist-credentials: false
           path: .rustright-gate
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
@@ -181,9 +181,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C .rustright-gate rev-parse HEAD)" = "834f1bb666356b89d94980a2bf5444c9947ca34a"
-          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=834f1bb666356b89d94980a2bf5444c9947ca34a" -o "$RUNNER_TEMP/gate-bin/gate" .)
-          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=834f1bb666356b89d94980a2bf5444c9947ca34a" -o "$RUNNER_TEMP/gate-bin/gate-standard" ./standard)
+          test "$(git -C .rustright-gate rev-parse HEAD)" = "cfef79771893c9b753fea46e5e0807969671aa1f"
+          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=cfef79771893c9b753fea46e5e0807969671aa1f" -o "$RUNNER_TEMP/gate-bin/gate" .)
+          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=cfef79771893c9b753fea46e5e0807969671aa1f" -o "$RUNNER_TEMP/gate-bin/gate-standard" ./standard)
           node --input-type=module -e 'import { GATE_FLOOR_SCRIPT } from "./packages/ci/manifest.mjs"; console.log(GATE_FLOOR_SCRIPT)' | node --input-type=commonjs
           rm -rf .rustright-gate
           echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"
@@ -267,7 +267,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: bogusyogi/rustright
-          ref: 834f1bb666356b89d94980a2bf5444c9947ca34a
+          ref: cfef79771893c9b753fea46e5e0807969671aa1f
           persist-credentials: false
           path: .rustright-gate
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
@@ -282,9 +282,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C .rustright-gate rev-parse HEAD)" = "834f1bb666356b89d94980a2bf5444c9947ca34a"
-          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=834f1bb666356b89d94980a2bf5444c9947ca34a" -o "$RUNNER_TEMP/gate-bin/gate" .)
-          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=834f1bb666356b89d94980a2bf5444c9947ca34a" -o "$RUNNER_TEMP/gate-bin/gate-standard" ./standard)
+          test "$(git -C .rustright-gate rev-parse HEAD)" = "cfef79771893c9b753fea46e5e0807969671aa1f"
+          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=cfef79771893c9b753fea46e5e0807969671aa1f" -o "$RUNNER_TEMP/gate-bin/gate" .)
+          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=cfef79771893c9b753fea46e5e0807969671aa1f" -o "$RUNNER_TEMP/gate-bin/gate-standard" ./standard)
           node --input-type=module -e 'import { GATE_FLOOR_SCRIPT } from "./packages/ci/manifest.mjs"; console.log(GATE_FLOOR_SCRIPT)' | node --input-type=commonjs
           rm -rf .rustright-gate
           echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"
@@ -333,7 +333,7 @@ jobs:
     timeout-minutes: 15
     env:
       REQUESTED: ${{ inputs.admission_commit }}
-      RUSTRIGHT: 834f1bb666356b89d94980a2bf5444c9947ca34a
+      RUSTRIGHT: cfef79771893c9b753fea46e5e0807969671aa1f
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -363,8 +363,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$RUSTRIGHT"
-          go build -trimpath -ldflags "-X main.commit=834f1bb666356b89d94980a2bf5444c9947ca34a" -o "$RUNNER_TEMP/gate" .
-          go build -trimpath -ldflags "-X main.commit=834f1bb666356b89d94980a2bf5444c9947ca34a" -o "$RUNNER_TEMP/gate-bin/gate-standard" ./standard
+          go build -trimpath -ldflags "-X main.commit=cfef79771893c9b753fea46e5e0807969671aa1f" -o "$RUNNER_TEMP/gate" .
+          go build -trimpath -ldflags "-X main.commit=cfef79771893c9b753fea46e5e0807969671aa1f" -o "$RUNNER_TEMP/gate-bin/gate-standard" ./standard
       - name: Pin the standard with the script shipped to hosted app jobs
         working-directory: rightkit
         run: |
