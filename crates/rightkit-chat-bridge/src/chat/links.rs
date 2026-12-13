@@ -1159,10 +1159,14 @@ pub fn list_all(store: &Store) -> Vec<RemoteChats> {
 }
 
 /// [`list_all`] for `status` and `peers`: with `Some(wait)` every link's poll, ssh twin included,
-/// ends within `wait` (C-D4). Bare local titles use the same bound for discovery.
+/// ends within `wait` of the links being known (C-D4). Bare local titles use the same bound for
+/// discovery. Knowing the links asks the engine for the device-link peers (`resolved`), which is
+/// bounded on its own; the polls' wait starts after it, so a slow engine no longer leaves them
+/// only the 500 ms floor of `listing_wait`.
 pub fn list_all_within(store: &Store, wait: Option<Duration>) -> Vec<RemoteChats> {
+    let links = resolved(store);
     let deadline = wait.map(|w| Instant::now() + w);
-    let handles: Vec<_> = resolved(store)
+    let handles: Vec<_> = links
         .into_iter()
         .map(|(link, twin)| {
             let store = store.clone();
