@@ -62,6 +62,26 @@ test("#2350 selects the three real engine dependents and preserves mixed source 
   }
 });
 
+test("#2366 and #2350 qualify together only for both reviewed transitions", () => {
+  const workflow = ".github/workflows/ci.yml";
+  const shards = "scripts/ci/shards.mjs";
+  const paths = [workflow, shards];
+  const limitPair = ["c4cad4990991a115b0c4fd3d31bfbf2946abee13", "648d7c27708ea2f53d5d3c8146138d550920523d"];
+  const scanUpgrade = reviewedScanUpgrade(paths, (file) => file === workflow ? limitPair : closurePair);
+  const engine = "rightkit-agent-engine-core";
+  const rustUnits = [...members, { name: engine, dir: "crates/" + engine }];
+  const npmUnits = [...packages, { name: "@rightkit/release", dir: "packages/release", deps: [] }];
+  assert.deepEqual(selectRust({ changedPaths: paths, members: rustUnits, dependents, scanUpgrade }).test, [engine]);
+  assert.deepEqual(selectNpm({ changedPaths: paths, packages: npmUnits, scanUpgrade }).test,
+    ["packages/ci", "packages/consumer", "packages/release"]);
+  for (const wrong of paths) {
+    assert.equal(reviewedScanUpgrade(paths, (file) => file === wrong ? [null, null] : file === workflow ? limitPair : closurePair), false);
+  }
+  const changedPaths = [...paths, "scripts/ci/gate.mjs"];
+  assert.throws(() => selectRust({ changedPaths, members: rustUnits, dependents, scanUpgrade }), /global input/);
+  assert.throws(() => selectNpm({ changedPaths, packages: npmUnits, scanUpgrade }), /global input/);
+});
+
 test("#2350 requires the exact old and new shards blobs in both registries", () => {
   const changedPaths = ["scripts/ci/shards.mjs"];
   const [base, head] = closurePair;

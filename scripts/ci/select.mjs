@@ -21,16 +21,21 @@ const SCAN_UPGRADE = new Map([
 // planner review distinct from scanner approval, even on a mixed diff.
 const SHARDS = "scripts/ci/shards.mjs";
 const CLOSURE_SPLIT = Symbol("reviewed closure split #2350");
+const SPLIT_WITH_BUDGET = Symbol("reviewed closure split with native cleanup budget");
+const workflow = ".github/workflows/ci.yml";
+const reviewedBudget = ([before, after]) =>
+  before === "c4cad4990991a115b0c4fd3d31bfbf2946abee13" && after === "648d7c27708ea2f53d5d3c8146138d550920523d";
+
 export function reviewedScanUpgrade(paths, blobs) {
   if (paths.includes(SHARDS)) {
     const [before, after] = blobs(SHARDS);
-    return before === "7b153186dcdbbedee5bf1929383283193b1b00ce" && after === "284285cef181cd8bbfa626f23ba3abb394662ab6"
-      ? CLOSURE_SPLIT : false;
+    if (before !== "7b153186dcdbbedee5bf1929383283193b1b00ce" || after !== "284285cef181cd8bbfa626f23ba3abb394662ab6") return false;
+    if (!paths.includes(workflow)) return CLOSURE_SPLIT;
+    return reviewedBudget(blobs(workflow)) ? SPLIT_WITH_BUDGET : false;
   }
   // #2340 added a second install and an unzip shim after #2336 had fixed both.
   // Restore exactly the workflow already qualified with this planner. A changed
   // gate.mjs must still go through the paired review below.
-  const workflow = ".github/workflows/ci.yml";
   if (paths.includes(workflow) && !paths.includes("scripts/ci/gate.mjs")) {
     const [before, after] = blobs(workflow);
     const reviewed = SCAN_UPGRADE.get(workflow)[1];
@@ -39,7 +44,7 @@ export function reviewedScanUpgrade(paths, blobs) {
     return (before === "59e0a5de4b05937b96d9903db30d2aafdd5cbc97" && after === reviewed) ||
       (before === reviewed && after === "c4cad4990991a115b0c4fd3d31bfbf2946abee13") ||
       // #2366 reallocates six minutes to native setup and cleanup inside the same G16 budget.
-      (before === "c4cad4990991a115b0c4fd3d31bfbf2946abee13" && after === "648d7c27708ea2f53d5d3c8146138d550920523d");
+      reviewedBudget([before, after]);
   }
   for (const [file, [before, after]] of SCAN_UPGRADE) {
     if (!paths.includes(file)) return false;
@@ -78,7 +83,11 @@ const under = (p, dir) => p === dir || p.startsWith(`${dir}/`);
 // A global input invalidates every unit, but is never authority to schedule every unit.
 // Named selection bypasses diff selection; only the gate's validated all-units route passes all=true.
 function refuseGlobalExpansion(changedPaths, patterns, registry, scanUpgrade) {
-  const reviewed = (p) => scanUpgrade === CLOSURE_SPLIT ? p === SHARDS : scanUpgrade === true && SCAN_UPGRADE.has(p);
+  const reviewed = (p) => {
+    if (scanUpgrade === SPLIT_WITH_BUDGET) return p === SHARDS || p === workflow;
+    if (scanUpgrade === CLOSURE_SPLIT) return p === SHARDS;
+    return scanUpgrade === true && SCAN_UPGRADE.has(p);
+  };
   const global = changedPaths.filter((p) => !reviewed(p) && patterns.some((re) => re.test(p)));
   if (global.length) throw new Error(`${registry} global input(s) changed: ${global.join(", ")}; define reviewed coverage for the shared input before dispatch. CI cannot expand a diff to every unit`);
 }
@@ -149,7 +158,7 @@ export function selectRust({ changedPaths, scanUpgrade = false, members, depende
   const test = new Set();
   if (scanUpgrade || changesPlanner(changedPaths)) {
     // The three actual dependents of engine-core reproduce #2337's eight checks.
-    const fixture = scanUpgrade === CLOSURE_SPLIT ? "rightkit-agent-engine-core" : "rightkit-chat-bridge";
+    const fixture = scanUpgrade === CLOSURE_SPLIT || scanUpgrade === SPLIT_WITH_BUDGET ? "rightkit-agent-engine-core" : "rightkit-chat-bridge";
     if (!memberNames.has(fixture)) throw new Error(`CI planner coverage requires ${fixture}`);
     test.add(fixture);
   }
@@ -175,7 +184,7 @@ export function selectNpm({ changedPaths, scanUpgrade = false, packages, all = f
   refuseGlobalExpansion(changedPaths, NPM_GLOBAL, "npm", scanUpgrade);
   const selected = new Set(packages.filter((pkg) => changedPaths.some((p) => !inert(p) && under(p, pkg.dir))).map((p) => p.name));
   // The Windows installer runs only in the release package shard.
-  if (scanUpgrade === true) {
+  if (scanUpgrade === true || scanUpgrade === SPLIT_WITH_BUDGET) {
     if (!packages.some((p) => p.name === "@rightkit/release")) throw new Error("scan tool upgrade requires @rightkit/release");
     selected.add("@rightkit/release");
     selected.add("@rightkit/ci"); // Exercise both tool packages and their consumers for the installer upgrade.

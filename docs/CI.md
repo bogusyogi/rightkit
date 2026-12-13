@@ -176,8 +176,9 @@ unit. The reviewed scanner upgrade (#2336), restoration (#2349) dispatch-only mi
 
 For the exact reviewed change to `shards.mjs` in #2350, the Rust test crate is
 `rightkit-agent-engine-core`. Its three dependents reproduce the eight checks from #2337
-and exercise the split on both hosts. The npm smoke test and all units selected by
-other changes still run. Other global inputs still stop planning.
+and exercise the split on both hosts. When #2366 accompanies this change, both pairs
+of Git blobs must match. The CI and release packages and their dependents also run.
+All units selected by other changes still run. Other global inputs still stop planning.
 
 Static validation and native shard and closure jobs run together in one dispatch.
 Both `ci.yml` & `publish.yml` require `request_id` & full `expected_sha`; first guard checks ID syntax
