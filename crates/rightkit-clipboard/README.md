@@ -8,4 +8,6 @@ Rich clipboard without Tauri (rightkit#956): text, HTML, PNG image, file lists a
 
 `rightkit-tauri-shell` keeps the typed `take_item` contract (it grants files through its path broker) over this crate and re-exports it as `rightkit_tauri_shell::clipboard`.
 
-Not published (0.1.0, unreleased).
+Concealed copies (`write_concealed`, `ConcealedGuard`) are advisory: clipboard histories and cloud sync that honour the markers skip the value, but same-user processes can still read it while it is present. `clear_if_matches` is a bounded conditional clear (RP-C87). Windows reads and clears under one clipboard open. macOS best-effort: it re-checks the pasteboard `changeCount` immediately before clearing, but `NSPasteboard` has no atomic compare-and-clear, so another application can still write between that check and the clear and have its content cleared. Do not rely on a strict never-overwrite guarantee on macOS.
+
+Not published before 0.1.1 (0.1.0 was unreleased).
