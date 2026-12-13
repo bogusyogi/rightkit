@@ -132,15 +132,12 @@ pub fn write_concealed(board: &Board, text: &str) -> Result<(), String> {
 }
 
 /// Clear `board` only if its current plain-text content still equals `expected_text`. Returns
-/// `Ok(true)` if cleared, `Ok(false)` if the clipboard changed since (never overwrites newer user data).
+/// `Ok(true)` if cleared, `Ok(false)` if the clipboard changed since.
+///
+/// The read and the clear run as one platform step (Windows: one clipboard open; macOS: the
+/// pasteboard change count is re-checked immediately before the clear, a best-effort gap remains).
 pub fn clear_if_matches(board: &Board, expected_text: &str) -> Result<bool, String> {
-    let current = read(board)?;
-    if current.text.as_deref() == Some(expected_text) {
-        write(board, &ClipboardContent::default())?;
-        Ok(true)
-    } else {
-        Ok(false)
-    }
+    imp::clear_if(board, |current| current == Some(expected_text))
 }
 
 /// Process-local guard for concealed secret copies (`RP-C87`).
@@ -151,6 +148,8 @@ pub fn clear_if_matches(board: &Board, expected_text: &str) -> Result<bool, Stri
 pub struct ConcealedGuard {
     hasher: RandomState,
     last_hash: Mutex<Option<u64>>,
+    /// Serializes [`Self::copy`] against [`Self::clear_if_unchanged`]; never held across a caller callback.
+    serial: Mutex<()>,
 }
 
 impl Default for ConcealedGuard {
@@ -164,6 +163,7 @@ impl ConcealedGuard {
         Self {
             hasher: RandomState::new(),
             last_hash: Mutex::new(None),
+            serial: Mutex::new(()),
         }
     }
 
@@ -171,36 +171,56 @@ impl ConcealedGuard {
         self.hasher.hash_one(text)
     }
 
+    /// Take the stored hash, leaving the guard disarmed. No guard lock is held once this returns.
+    fn disarm(&self) -> Result<Option<u64>, String> {
+        match self.last_hash.lock() {
+            Ok(mut slot) => Ok(slot.take()),
+            Err(_) => Err("clipboard guard lock poisoned".into()),
+        }
+    }
+
     /// Write `text` to `board` with concealed/transient markers and remember its keyed hash.
+    /// Serialized against [`Self::clear_if_unchanged`], so a clear never sees a half-finished copy.
     pub fn copy(&self, board: &Board, text: &str) -> Result<(), String> {
+        let _serial = self
+            .serial
+            .lock()
+            .map_err(|_| "clipboard guard lock poisoned".to_owned())?;
         write_concealed(board, text)?;
         let digest = self.digest(text);
-        if let Ok(mut slot) = self.last_hash.lock() {
-            *slot = Some(digest);
-        }
+        let mut slot = self
+            .last_hash
+            .lock()
+            .map_err(|_| "clipboard guard lock poisoned".to_owned())?;
+        *slot = Some(digest);
         Ok(())
     }
 
     /// Clear `board` only if its current text still matches the hash of the last copied secret.
     /// Always disarms the stored hash so a subsequent call is a no-op.
+    /// Serialized against [`Self::copy`]. The read and the clear are one platform step with no
+    /// caller callbacks, so holding the serial lock across it cannot deadlock.
     pub fn clear_if_unchanged(&self, board: &Board) -> Result<bool, String> {
-        self.clear_with(
-            || read(board).map(|c| c.text),
-            || write(board, &ClipboardContent::default()),
-        )
+        let _serial = self
+            .serial
+            .lock()
+            .map_err(|_| "clipboard guard lock poisoned".to_owned())?;
+        let Some(expected) = self.disarm()? else {
+            return Ok(false);
+        };
+        imp::clear_if(board, |text| text.map(|t| self.digest(t)) == Some(expected))
     }
 
     /// Testable core for [`Self::clear_if_unchanged`]: disarms the stored keyed hash, reads current
     /// clipboard text via `read_text`, and calls `clear_board` only if its hash matches.
+    ///
+    /// No guard lock is held while `read_text` or `clear_board` run, so a callback may use the guard.
     pub fn clear_with<R, W>(&self, read_text: R, clear_board: W) -> Result<bool, String>
     where
         R: FnOnce() -> Result<Option<String>, String>,
         W: FnOnce() -> Result<(), String>,
     {
-        let expected = match self.last_hash.lock() {
-            Ok(mut slot) => slot.take(),
-            Err(_) => return Err("clipboard guard lock poisoned".into()),
-        };
+        let expected = self.disarm()?;
         let Some(expected) = expected else {
             return Ok(false);
         };
@@ -567,23 +587,34 @@ mod imp {
 
     pub fn write(b: &Board, c: &ClipboardContent) -> Result<(), String> {
         let pb = board(b)?;
-        pb.clearContents();
+        // Build and validate every item before `clearContents`, so a refused setter or a bad file
+        // URL leaves the current pasteboard untouched instead of half-written.
         let mut items: Vec<Retained<ProtocolObject<dyn NSPasteboardWriting>>> = Vec::new();
         let has_primary =
             c.text.is_some() || c.html.is_some() || c.png.is_some() || !c.custom.is_empty();
         if has_primary {
             let item = NSPasteboardItem::new();
+            // Markers and app-defined formats first, then the visible representations, so a
+            // refused marker fails the write before any text is staged.
+            for (k, v) in &c.custom {
+                if !item.setData_forType(&NSData::with_bytes(v), &NSString::from_str(k)) {
+                    return Err(format!("NSPasteboard refused the {k} representation"));
+                }
+            }
             if let Some(t) = &c.text {
-                item.setString_forType(&NSString::from_str(t), &NSString::from_str(T_TEXT));
+                if !item.setString_forType(&NSString::from_str(t), &NSString::from_str(T_TEXT)) {
+                    return Err("NSPasteboard refused the text representation".into());
+                }
             }
             if let Some(h) = &c.html {
-                item.setString_forType(&NSString::from_str(h), &NSString::from_str(T_HTML));
+                if !item.setString_forType(&NSString::from_str(h), &NSString::from_str(T_HTML)) {
+                    return Err("NSPasteboard refused the HTML representation".into());
+                }
             }
             if let Some(p) = &c.png {
-                item.setData_forType(&NSData::with_bytes(p), &NSString::from_str(T_PNG));
-            }
-            for (k, v) in &c.custom {
-                item.setData_forType(&NSData::with_bytes(v), &NSString::from_str(k));
+                if !item.setData_forType(&NSData::with_bytes(p), &NSString::from_str(T_PNG)) {
+                    return Err("NSPasteboard refused the PNG representation".into());
+                }
             }
             items.push(ProtocolObject::from_retained(item));
         }
@@ -593,9 +624,12 @@ mod imp {
                 .absoluteString()
                 .ok_or_else(|| format!("no file URL for {f}"))?;
             let item = NSPasteboardItem::new();
-            item.setString_forType(&abs, &NSString::from_str(T_FILE));
+            if !item.setString_forType(&abs, &NSString::from_str(T_FILE)) {
+                return Err(format!("NSPasteboard refused the file URL for {f}"));
+            }
             items.push(ProtocolObject::from_retained(item));
         }
+        pb.clearContents();
         if items.is_empty() {
             return Ok(());
         }
@@ -605,6 +639,24 @@ mod imp {
         } else {
             Err("NSPasteboard rejected the content".into())
         }
+    }
+
+    /// Clear the board only if `accept` approves its current text. AppKit has no atomic
+    /// compare-and-clear: the change count is read before the text and compared again immediately
+    /// before `clearContents`, so only a write landing in that last gap can still be cleared. That
+    /// gap is a documented best-effort limit, not closed here.
+    pub fn clear_if(b: &Board, accept: impl FnOnce(Option<&str>) -> bool) -> Result<bool, String> {
+        let pb = board(b)?;
+        let count = pb.changeCount();
+        let text = read(b, &ClipboardOptions::default())?.text;
+        if !accept(text.as_deref()) {
+            return Ok(false);
+        }
+        if pb.changeCount() != count {
+            return Ok(false);
+        }
+        pb.clearContents();
+        Ok(true)
     }
 
     pub fn read(b: &Board, options: &ClipboardOptions) -> Result<ClipboardContent, String> {
@@ -765,6 +817,40 @@ mod imp {
         let w = wide(name);
         unsafe { RegisterClipboardFormatW(PCWSTR(w.as_ptr())) }
     }
+    /// Register (or look up) a clipboard format by name. Windows reports failure as id 0, which
+    /// must never reach `SetClipboardData`.
+    fn register(name: &str) -> Result<u32, String> {
+        match format(name) {
+            0 => Err(format!("could not register the clipboard format {name}")),
+            id => Ok(id),
+        }
+    }
+    /// Set every representation of a write. App-defined formats (the concealed/transient markers)
+    /// go first, the visible text next, and HTML and the other formats after it, so a refused marker fails the write before any text is
+    /// on the clipboard.
+    fn set_all(
+        c: &ClipboardContent,
+        html_fmt: Option<u32>,
+        png_fmt: Option<u32>,
+        custom: &[(u32, &[u8])],
+    ) -> Result<(), String> {
+        for (fmt, bytes) in custom {
+            set(*fmt, bytes)?;
+        }
+        if let Some(t) = &c.text {
+            set(CF_UNICODETEXT, &utf16_bytes(t))?;
+        }
+        if let (Some(fmt), Some(h)) = (html_fmt, &c.html) {
+            set(fmt, &cf_html(h))?;
+        }
+        if let (Some(fmt), Some(p)) = (png_fmt, &c.png) {
+            set(fmt, p)?;
+        }
+        if !c.files.is_empty() {
+            set(CF_HDROP, &hdrop(&c.files))?;
+        }
+        Ok(())
+    }
     fn set(fmt: u32, bytes: &[u8]) -> Result<(), String> {
         unsafe {
             let h: HGLOBAL =
@@ -834,28 +920,59 @@ mod imp {
         if matches!(b, Board::Named(_)) {
             return Err("named boards are macOS-only".into());
         }
+        // Resolve every format id before touching the clipboard: a registration failure (id 0)
+        // must not destroy what the user copied, and must not reach `SetClipboardData`.
+        let html_fmt = c
+            .html
+            .as_ref()
+            .map(|_| register("HTML Format"))
+            .transpose()?;
+        let png_fmt = c.png.as_ref().map(|_| register("PNG")).transpose()?;
+        let mut custom: Vec<(u32, &[u8])> = Vec::with_capacity(c.custom.len());
+        for (k, v) in &c.custom {
+            custom.push((register(k)?, v.as_slice()));
+        }
         // Declared before `_open`, so it is dropped (destroyed) after the clipboard is closed. A
         // write needs an owner window: with a NULL owner `EmptyClipboard` leaves the clipboard
         // ownerless and every `SetClipboardData` after it fails.
         let owner = Owner::create().ok_or("could not create the clipboard owner window")?;
         let _open = Open::new(Some(owner.0))?;
         unsafe { EmptyClipboard() }.map_err(|e| e.to_string())?;
-        if let Some(t) = &c.text {
-            set(CF_UNICODETEXT, &utf16_bytes(t))?;
+        let result = set_all(c, html_fmt, png_fmt, &custom);
+        if result.is_err() {
+            // Roll back to an empty clipboard rather than leave a partial transaction (for
+            // example text without its concealed markers) for other processes to read.
+            let _ = unsafe { EmptyClipboard() };
         }
-        if let Some(h) = &c.html {
-            set(format("HTML Format"), &cf_html(h))?;
+        result
+    }
+
+    /// The `CF_UNICODETEXT` payload of the open clipboard, up to its first NUL.
+    fn unicode_text() -> Option<String> {
+        let raw = get(CF_UNICODETEXT)?;
+        let u: Vec<u16> = raw
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|p| u16::from_le_bytes([p[0], p[1]]))
+            .take_while(|u| *u != 0)
+            .collect();
+        Some(String::from_utf16_lossy(&u))
+    }
+
+    /// Clear the clipboard only if `accept` approves its current text. The read and the clear
+    /// share one `OpenClipboard`, so no other process can write between them.
+    pub fn clear_if(b: &Board, accept: impl FnOnce(Option<&str>) -> bool) -> Result<bool, String> {
+        if matches!(b, Board::Named(_)) {
+            return Err("named boards are macOS-only".into());
         }
-        if let Some(p) = &c.png {
-            set(format("PNG"), p)?;
+        let _open = Open::new(None)?;
+        let text = unicode_text();
+        if !accept(text.as_deref()) {
+            return Ok(false);
         }
-        if !c.files.is_empty() {
-            set(CF_HDROP, &hdrop(&c.files))?;
-        }
-        for (k, v) in &c.custom {
-            set(format(k), v)?;
-        }
-        Ok(())
+        unsafe { EmptyClipboard() }.map_err(|e| e.to_string())?;
+        Ok(true)
     }
 
     pub fn read(b: &Board, _options: &ClipboardOptions) -> Result<ClipboardContent, String> {
@@ -863,17 +980,10 @@ mod imp {
             return Err("named boards are macOS-only".into());
         }
         let _open = Open::new(None)?;
-        let mut out = ClipboardContent::default();
-        if let Some(raw) = get(CF_UNICODETEXT) {
-            let u: Vec<u16> = raw
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|p| u16::from_le_bytes([p[0], p[1]]))
-                .take_while(|u| *u != 0)
-                .collect();
-            out.text = Some(String::from_utf16_lossy(&u));
-        }
+        let mut out = ClipboardContent {
+            text: unicode_text(),
+            ..ClipboardContent::default()
+        };
         if let Some(raw) = get(format("HTML Format")) {
             let s = String::from_utf8_lossy(&raw).into_owned();
             let field = |k: &str| {
@@ -939,6 +1049,9 @@ mod imp {
         Err("rich clipboard is not implemented on this platform".into())
     }
     pub fn read(_: &Board, _: &ClipboardOptions) -> Result<ClipboardContent, String> {
+        Err("rich clipboard is not implemented on this platform".into())
+    }
+    pub fn clear_if(_: &Board, _: impl FnOnce(Option<&str>) -> bool) -> Result<bool, String> {
         Err("rich clipboard is not implemented on this platform".into())
     }
     pub fn formats(_: &Board) -> Result<Vec<String>, String> {
@@ -1021,5 +1134,39 @@ mod concealed_tests {
         );
         assert_eq!(cleared, Ok(false));
         assert!(!wiped);
+    }
+
+    #[test]
+    fn clear_with_holds_no_guard_lock_during_callbacks() {
+        let guard = ConcealedGuard::new();
+        let digest = guard.digest("secret-B");
+        if let Ok(mut slot) = guard.last_hash.lock() {
+            *slot = Some(digest);
+        }
+        let cleared = guard.clear_with(
+            || {
+                assert!(guard.last_hash.try_lock().is_ok());
+                assert!(guard.serial.try_lock().is_ok());
+                Ok(Some("secret-B".to_owned()))
+            },
+            || {
+                assert!(guard.last_hash.try_lock().is_ok());
+                assert!(guard.serial.try_lock().is_ok());
+                Ok(())
+            },
+        );
+        assert_eq!(cleared, Ok(true));
+    }
+
+    #[test]
+    fn clear_with_disarms_even_when_the_read_fails() {
+        let guard = ConcealedGuard::new();
+        let digest = guard.digest("secret-C");
+        if let Ok(mut slot) = guard.last_hash.lock() {
+            *slot = Some(digest);
+        }
+        let failed = guard.clear_with(|| Err("read failed".to_owned()), || Ok(()));
+        assert_eq!(failed, Err("read failed".to_owned()));
+        assert_eq!(guard.disarm(), Ok(None));
     }
 }
