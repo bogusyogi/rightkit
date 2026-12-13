@@ -1,23 +1,25 @@
-//! Ledger transcript lane: authorized ChatGPT and Codex history, searchable by exact words.
+//! Ledger transcript lane: authorized ChatGPT, Codex and Claude Code history, searchable by exact
+//! words.
 //!
 //! Scope of this lane (upstream #431; plan: docs/architecture/2026-10-21-transcript-search-ledger-embeddings.md):
 //!
-//! * **Off by default.** Nothing is read, indexed or kept unless the source manifest
+//! * **Off by default.** Nothing is read or indexed unless the source manifest
 //!   (`ledger-transcript-sources.json` in the Membrane state root, written by the host app when the user
 //!   turns the setting on) exists, says `enabled: true`, and names the source. Absent or disabled,
-//!   maintenance purges whatever this lane stored: the copy is a rebuildable projection, the
-//!   provider files stay authoritative.
+//!   maintenance pauses: it reads nothing and keeps what this lane already stored (MDP-062). Only
+//!   an explicit erase deletes.
 //! * **Authorized sources only.** Each manifest entry names one root, one provider (`codex`:
-//!   rollout `.jsonl` files; `chatgpt`: an extracted data export folder with
-//!   `conversations*.json`), one device and one scope. No scraping, no cloud capture, no
-//!   discovery beyond the named roots; symlinks are never followed.
+//!   rollout `.jsonl` files; `claude`: a Claude Code projects folder of session `.jsonl` files;
+//!   `chatgpt`: an extracted data export folder with `conversations*.json`), one device and one
+//!   scope. Any other provider is refused. No scraping, no cloud capture, no discovery beyond the
+//!   named roots; symlinks are never followed.
 //! * **Incremental and idempotent.** Per-file cursors (consumed bytes plus prefix digest for
 //!   append-only rollouts; whole-file digest for exports) make a rescan of unchanged files free and
 //!   a rescan of changed ones resume. Messages are keyed by (scope, provider, conversation,
 //!   message) and revised by text digest, so replay writes nothing, an edit is a new revision and
 //!   the same message seen on a second device only adds a `seen` row. Equal text never merges
 //!   distinct messages; branches stay distinct nodes.
-//! * **Absence is not deletion.** A missing or unreadable source marks its files `missing` and
+//! * **Absence is not deletion.** A missing or unreadable source marks its files `source_gone` and
 //!   keeps the history (invariant 23). Only an explicit erase deletes, and its tombstone lives in
 //!   the durable catalog (like `erasure.rs`), so a rebuild of the index cannot bring it back.
 //! * **Privacy.** Secret shapes are redacted and private reasoning, system instructions, account
@@ -27,13 +29,13 @@
 //! * **Read-time authorization.** Every search, expand and status re-reads the manifest at query
 //!   time: the lane must be `enabled` and every scope asked for must be named by a manifest
 //!   source, an explicit scope included. Switching the setting off therefore refuses reads at
-//!   once; the stored copy is purged later by maintenance, never relied on to stop a read. A
-//!   manifest that cannot be read refuses too.
+//!   once; the stored copy is kept, never relied on to stop a read. A manifest that cannot be
+//!   read refuses too.
 //! * **This computer only.** Reads answer from this computer's own index, for a caller on this
 //!   computer. No remote or cross-device search path exists and none may be added until an
 //!   authenticated per-device history-read grant exists (a paired device's link does not grant
 //!   history: snippets are transcript data leaving the device). Scopes name this computer's own
-//!   sources (`codex-<device>`, `chatgpt`), never another computer's.
+//!   sources (`codex-<device>`, `claude-<device>`, `chatgpt`), never another computer's.
 //! * **Lexical only.** Ledger-local FTS5 over message chunks; no vectors (#432 is separate).
 use super::{index, limits::WorkBudget, transcript_parse as parse, LedgerDb};
 use crate::catalog::ContextCatalog;
@@ -47,7 +49,7 @@ use std::path::{Path, PathBuf};
 
 pub const MANIFEST_SCHEMA: &str = "ledger.transcript-sources.v1";
 pub const MANIFEST_FILE: &str = "ledger-transcript-sources.json";
-const STORE_SCHEMA: &str = "ledger.transcripts.v1";
+pub const STORE_SCHEMA: &str = "ledger.transcripts.v3";
 /// Most bytes of one rollout file read in one pass; the cursor resumes the rest next cycle.
 const MAX_TAIL_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_EXPORT_BYTES: u64 = 8 * 1024 * 1024 * 1024;
@@ -94,14 +96,6 @@ CREATE TABLE IF NOT EXISTS ledger_tx_chunks(
 CREATE INDEX IF NOT EXISTS idx_ledger_tx_chunks_msg ON ledger_tx_chunks(msg_key, revision);
 CREATE VIRTUAL TABLE IF NOT EXISTS ledger_tx_fts USING fts5(body, tokenize='unicode61 remove_diacritics 2');
 "#;
-const TX_TABLES: &[&str] = &[
-    "ledger_tx_seen",
-    "ledger_tx_chunks",
-    "ledger_tx_messages",
-    "ledger_tx_conversations",
-    "ledger_tx_files",
-    "ledger_tx_sources",
-];
 /// Durable deny records, kept in the catalog beside the document exclusions.
 const CATALOG_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS ledger_tx_tombstones(
@@ -117,10 +111,10 @@ pub struct Source {
     pub id: String,
     /// The computer the history belongs to (`mac`, `dell`, ...); `account` for a provider export.
     pub device: String,
-    /// `codex` or `chatgpt`.
+    /// `codex`, `claude` or `chatgpt`.
     pub provider: String,
-    /// Absolute folder: a Codex sessions folder (or a local mirror of another computer's), or an
-    /// extracted ChatGPT export.
+    /// Absolute folder: a Codex sessions folder (or a local mirror of another computer's), a
+    /// Claude Code projects folder, or an extracted ChatGPT export.
     pub root: String,
     /// Isolation label. Reads name the scopes they may see; the same conversation id in two scopes
     /// is two conversations.
@@ -174,7 +168,7 @@ pub fn load_manifest(path: &Path) -> Result<Option<Manifest>, String> {
             || !label_ok(&source.device)
             || !label_ok(&source.scope)
             || !ids.insert(source.id.as_str())
-            || !matches!(source.provider.as_str(), "codex" | "chatgpt")
+            || !matches!(source.provider.as_str(), "codex" | "claude" | "chatgpt")
             || !Path::new(&source.root).is_absolute()
         {
             return Err("ledger_transcript_manifest_invalid".into());
@@ -198,12 +192,19 @@ fn is_hex64(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-// ---- schema, purge ----
+// ---- schema ----
 
+/// Create the lane's tables and bring an older store to [`STORE_SCHEMA`]: v1 labelled a file
+/// that left its folder `missing`, v3 labels it `source_gone`. Idempotent.
 pub fn ensure_schema(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(TX_SCHEMA).map_err(|e| e.to_string())?;
     conn.execute(
-        "INSERT OR IGNORE INTO ledger_tx_meta VALUES ('schema', ?1)",
+        "UPDATE ledger_tx_files SET state='source_gone' WHERE state='missing'",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT OR REPLACE INTO ledger_tx_meta VALUES ('schema', ?1)",
         [STORE_SCHEMA],
     )
     .map_err(|e| e.to_string())?;
@@ -225,36 +226,6 @@ fn schema_present(conn: &Connection) -> bool {
 /// Remove deleted pages as well as rows: erased history must not linger in the file or its WAL.
 fn scrub(conn: &Connection) {
     let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
-}
-
-fn purge_all(conn: &Connection) -> Result<usize, String> {
-    if !schema_present(conn) {
-        return Ok(0);
-    }
-    let held: i64 = conn
-        .query_row(
-            "SELECT (SELECT COUNT(*) FROM ledger_tx_conversations)+(SELECT COUNT(*) FROM ledger_tx_sources)
-                    +(SELECT COUNT(*) FROM ledger_tx_files)+(SELECT COUNT(*) FROM ledger_tx_messages)",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(|e| e.to_string())?;
-    if held == 0 {
-        return Ok(0);
-    }
-    let _ = conn.execute_batch("PRAGMA secure_delete=ON;");
-    let tx = Tx::begin(conn)?;
-    let mut rows = 0usize;
-    for table in TX_TABLES {
-        rows += conn
-            .execute(&format!("DELETE FROM {table}"), [])
-            .map_err(|e| e.to_string())?;
-    }
-    conn.execute("DELETE FROM ledger_tx_fts", [])
-        .map_err(|e| e.to_string())?;
-    tx.commit()?;
-    scrub(conn);
-    Ok(rows)
 }
 
 /// Manual transaction guard so helpers can take a plain `&Connection` and a batch can span
@@ -343,6 +314,7 @@ fn classify(provider: &str, name: &str) -> Option<FileKind> {
         "codex" if name.starts_with("rollout-") && name.ends_with(".jsonl.zst") => {
             Some(FileKind::Unsupported)
         }
+        "claude" if name.ends_with(".jsonl") => Some(FileKind::Ingest),
         "chatgpt" if name.starts_with("conversations") && name.ends_with(".json") => {
             Some(FileKind::Ingest)
         }
@@ -434,7 +406,7 @@ pub struct SyncReport {
     pub files_ingested: usize,
     pub files_failed: usize,
     pub files_unsupported: usize,
-    pub files_missing: usize,
+    pub files_source_gone: usize,
     pub conversations_touched: usize,
     pub conversations_tombstoned: usize,
     pub messages_new: usize,
@@ -530,7 +502,12 @@ fn upsert_conversation(conn: &Connection, c: &ConvWrite<'_>) -> Result<i64, Stri
 }
 
 fn searchable(m: &parse::ParsedMessage) -> bool {
-    m.kind == "text" && matches!(m.role, "user" | "assistant")
+    match m.kind {
+        "text" => matches!(m.role, "user" | "assistant"),
+        "tool_call" => m.role == "assistant",
+        "tool_result" => m.role == "tool",
+        _ => false,
+    }
 }
 
 fn drop_chunks(conn: &Connection, key: &str, keep_revision: &str) -> Result<(), String> {
@@ -804,7 +781,7 @@ fn first_words(text: &str) -> String {
         .to_string()
 }
 
-// ---- Codex ----
+// ---- Codex and Claude Code (one JSON object per line) ----
 
 #[allow(clippy::too_many_arguments)]
 fn ingest_codex(
@@ -879,7 +856,21 @@ fn ingest_codex(
             line = &line[..line.len() - 1];
         }
         line_no += 1;
-        if !line.is_empty() {
+        if !line.is_empty() && source.provider == "claude" {
+            let (found, parsed) = parse::claude_line(
+                line,
+                start as i64 + offset as i64,
+                line_no,
+                &mut tally.skipped,
+            );
+            if let Some(m) = found {
+                if conv_id.is_none() {
+                    conv_id = Some(m.id.clone());
+                }
+                meta = Some(m);
+            }
+            messages.extend(parsed);
+        } else if !line.is_empty() {
             match parse::codex_line(
                 line,
                 start as i64 + offset as i64,
@@ -1145,7 +1136,6 @@ pub fn maintain(
         ..Default::default()
     };
     let Some(manifest) = manifest.filter(|m| m.enabled) else {
-        report.purged_rows = purge_all(&conn)?;
         return Ok(report);
     };
     report.enabled = true;
@@ -1241,7 +1231,12 @@ fn record_source(
             source.id,
             source.device,
             source.provider,
-            if source.provider == "codex" { "codex_rollouts" } else { "chatgpt_export" },
+            match source.provider.as_str() {
+                "codex" => "codex_rollouts",
+                "claude" => "claude_projects",
+                "chatgpt" => "chatgpt_export",
+                _ => "unsupported",
+            },
             source.scope,
             sha256_bytes(source.root.as_bytes()),
             now_ms(),
@@ -1263,6 +1258,9 @@ fn sync_source(
     tally: &mut Tally,
     report: &mut SyncReport,
 ) -> Result<(), String> {
+    if !matches!(source.provider.as_str(), "codex" | "claude" | "chatgpt") {
+        return Err("ledger_transcript_provider_unsupported".into());
+    }
     let root = std::fs::canonicalize(&source.root)
         .ok()
         .filter(|p| p.is_dir())
@@ -1296,10 +1294,12 @@ fn sync_source(
             continue;
         }
         let before = prior.get(&file.rel);
-        let result = if source.provider == "codex" {
-            ingest_codex(conn, source, file, before, denials, now, budget, tally)
-        } else {
-            ingest_chatgpt(conn, source, file, before, denials, now, budget, tally)
+        let result = match source.provider.as_str() {
+            "codex" | "claude" => {
+                ingest_codex(conn, source, file, before, denials, now, budget, tally)
+            }
+            "chatgpt" => ingest_chatgpt(conn, source, file, before, denials, now, budget, tally),
+            _ => Err("ledger_transcript_provider_unsupported".into()),
         };
         match result {
             Ok(true) => report.files_ingested += 1,
@@ -1339,7 +1339,7 @@ fn sync_source(
         for (rel, row) in &prior {
             if row.state == "present" && !present.contains(rel.as_str()) {
                 conn.execute(
-                    "UPDATE ledger_tx_files SET state='missing',updated_ms=?3 WHERE source_id=?1 AND rel_path=?2",
+                    "UPDATE ledger_tx_files SET state='source_gone',updated_ms=?3 WHERE source_id=?1 AND rel_path=?2",
                     params![source.id, rel, now],
                 )
                 .map_err(|e| e.to_string())?;
@@ -1347,7 +1347,7 @@ fn sync_source(
             }
         }
     }
-    report.files_missing += missing;
+    report.files_source_gone += missing;
     record_source(
         conn,
         source,
@@ -1491,6 +1491,8 @@ pub struct TxQuery {
     pub limit: usize,
     pub provider: Option<String>,
     pub role: Option<String>,
+    /// `text`, `tool_call` or `tool_result`.
+    pub kind: Option<String>,
     pub since_ms: Option<i64>,
     pub until_ms: Option<i64>,
     /// Only messages on the branch the conversation ended on (ChatGPT edits and regenerations
@@ -1508,6 +1510,8 @@ pub struct Citation {
     pub byte_end: i64,
     pub locator: String,
     pub raw_sha256: String,
+    /// The source file this citation points at is no longer on disk; the stored message stays.
+    pub source_gone: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1530,6 +1534,8 @@ pub struct TxHit {
     pub score: f64,
     /// Every device and source the same message revision was read from.
     pub citations: Vec<Citation>,
+    /// Every source file the message was read from is gone; the archive keeps the message.
+    pub source_gone: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1608,7 +1614,7 @@ fn run_search(
     budget: &WorkBudget,
 ) -> Result<Vec<TxHit>, String> {
     let placeholders = (0..q.scopes.len())
-        .map(|i| format!("?{}", i + 5))
+        .map(|i| format!("?{}", i + 6))
         .collect::<Vec<_>>()
         .join(",");
     let sql = format!(
@@ -1619,7 +1625,7 @@ fn run_search(
          JOIN ledger_tx_conversations v ON v.conv_key=m.conv_key
          WHERE ledger_tx_fts MATCH ?1 AND m.state='current' AND v.state='active'
            AND (?2 IS NULL OR v.provider=?2) AND (?3 IS NULL OR m.role=?3)
-           AND (?4=0 OR m.on_current_path=1)
+           AND (?4=0 OR m.on_current_path=1) AND (?5 IS NULL OR m.kind=?5)
            AND v.scope IN ({placeholders})
          ORDER BY bm25(ledger_tx_fts) LIMIT {}",
         limit * 6
@@ -1629,6 +1635,7 @@ fn run_search(
         q.provider.clone().into(),
         q.role.clone().into(),
         (q.current_path_only as i64).into(),
+        q.kind.clone().into(),
     ];
     values.extend(q.scopes.iter().cloned().map(Into::into));
     let mut statement = conn.prepare(&sql).map_err(|e| e.to_string())?;
@@ -1677,6 +1684,7 @@ fn run_search(
                         snippet: snippet.clone(),
                         score: -score,
                         citations: Vec::new(),
+                        source_gone: false,
                     })
                 },
             )
@@ -1684,6 +1692,7 @@ fn run_search(
             .map_err(|e| e.to_string())?;
         let Some(mut hit) = hit else { continue };
         hit.citations = citations(conn, &key, &revision)?;
+        hit.source_gone = !hit.citations.is_empty() && hit.citations.iter().all(|c| c.source_gone);
         hits.push(hit);
         if hits.len() >= limit {
             break;
@@ -1695,8 +1704,11 @@ fn run_search(
 fn citations(conn: &Connection, key: &str, revision: &str) -> Result<Vec<Citation>, String> {
     let mut statement = conn
         .prepare(
-            "SELECT device,source_id,rel_path,byte_start,byte_end,locator,raw_sha256 FROM ledger_tx_seen
-             WHERE msg_key=?1 AND revision=?2 ORDER BY device,source_id LIMIT 16",
+            "SELECT s.device,s.source_id,s.rel_path,s.byte_start,s.byte_end,s.locator,s.raw_sha256,
+               EXISTS(SELECT 1 FROM ledger_tx_files f WHERE f.source_id=s.source_id
+                 AND f.rel_path=s.rel_path AND f.state='source_gone')
+             FROM ledger_tx_seen s
+             WHERE s.msg_key=?1 AND s.revision=?2 ORDER BY s.device,s.source_id LIMIT 16",
         )
         .map_err(|e| e.to_string())?;
     let rows = statement
@@ -1709,6 +1721,7 @@ fn citations(conn: &Connection, key: &str, revision: &str) -> Result<Vec<Citatio
                 byte_end: r.get(4)?,
                 locator: r.get(5)?,
                 raw_sha256: r.get(6)?,
+                source_gone: r.get::<_, i64>(7)? != 0,
             })
         })
         .map_err(|e| e.to_string())?
@@ -1817,7 +1830,7 @@ pub fn status(db: &LedgerDb, manifest: &Path) -> Result<serde_json::Value, Strin
         Err(e) => (false, Some(e.clone())),
     };
     // Off, or a manifest that cannot be read: nothing stored is described (counts and sources are
-    // history metadata too); the stored copy waits for maintenance to purge it.
+    // history metadata too); the stored copy is kept until an explicit erase.
     if !enabled {
         return Ok(
             serde_json::json!({"enabled":false,"manifestError":manifest_error,
@@ -1838,7 +1851,7 @@ pub fn status(db: &LedgerDb, manifest: &Path) -> Result<serde_json::Value, Strin
     let mut statement = conn
         .prepare(
             "SELECT source_id,device,provider,scope,status,detail,files_seen,files_failed,last_scan_ms,
-               (SELECT COUNT(*) FROM ledger_tx_files f WHERE f.source_id=s.source_id AND f.state='missing'),
+               (SELECT COUNT(*) FROM ledger_tx_files f WHERE f.source_id=s.source_id AND f.state='source_gone'),
                (SELECT COUNT(*) FROM ledger_tx_files f WHERE f.source_id=s.source_id AND f.state='unsupported')
              FROM ledger_tx_sources s ORDER BY source_id",
         )
@@ -1849,7 +1862,7 @@ pub fn status(db: &LedgerDb, manifest: &Path) -> Result<serde_json::Value, Strin
                 "provider":r.get::<_, String>(2)?,"scope":r.get::<_, String>(3)?,
                 "status":r.get::<_, String>(4)?,"detail":r.get::<_, String>(5)?,
                 "filesSeen":r.get::<_, i64>(6)?,"filesFailed":r.get::<_, i64>(7)?,
-                "lastScanMs":r.get::<_, i64>(8)?,"filesMissing":r.get::<_, i64>(9)?,
+                "lastScanMs":r.get::<_, i64>(8)?,"filesSourceGone":r.get::<_, i64>(9)?,
                 "filesUnsupported":r.get::<_, i64>(10)?}))
         })
         .map_err(|e| e.to_string())?
@@ -1867,7 +1880,7 @@ pub fn status(db: &LedgerDb, manifest: &Path) -> Result<serde_json::Value, Strin
 // ---- exact-source verification ----
 
 /// Re-read the cited source and confirm the message is still exactly what the index says:
-/// a Codex citation re-hashes its byte range, a ChatGPT one re-reads the cited node. A changed,
+/// a Codex or Claude citation re-hashes its byte range, a ChatGPT one re-reads the cited node. A changed,
 /// moved or missing source returns `Ok(false)`; the caller must not present such text as a quote.
 pub fn verify_citation(manifest: &Manifest, source_id: &str, c: &Citation) -> Result<bool, String> {
     let source = manifest
@@ -1891,7 +1904,7 @@ pub fn verify_citation(manifest: &Manifest, source_id: &str, c: &Citation) -> Re
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         return Err("ledger_transcript_path_denied".into());
     }
-    if source.provider == "codex" {
+    if matches!(source.provider.as_str(), "codex" | "claude") {
         if c.byte_end <= c.byte_start || c.byte_end - c.byte_start > 64 * 1024 * 1024 {
             return Ok(false);
         }
@@ -1903,6 +1916,9 @@ pub fn verify_citation(manifest: &Manifest, source_id: &str, c: &Citation) -> Re
             return Ok(false);
         }
         return Ok(sha256_bytes(&bytes) == c.raw_sha256);
+    }
+    if source.provider != "chatgpt" {
+        return Err("ledger_transcript_provider_unsupported".into());
     }
     let Some((conversation, node)) = c.locator.split_once('/') else {
         return Ok(false);

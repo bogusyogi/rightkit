@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-context"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Context, memory and repository-graph commands for coding agents: the membrane CLI, hook entry points and the resident a host app supervises."
@@ -18,7 +18,7 @@ name = "membrane"
 path = "src/main.rs"
 
 [dependencies]
-rightkit-context-runtime = { version = "0.1.0", path = "../rightkit-context-runtime" }
+rightkit-context-runtime = { version = "0.1.9", path = "../rightkit-context-runtime" }
 rightkit-context-protocol = { version = "0.2.0", path = "../rightkit-context-protocol" }
 rightkit-context-client = { version = "0.2.0", path = "../rightkit-context-client" }
 rightkit-fs = { version = "0.5.0", features = ["lock"], path = "../rightkit-fs" }

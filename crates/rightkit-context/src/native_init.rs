@@ -149,6 +149,7 @@ fn rebind_at(options: &InitOptions, path: &Path) -> Result<Value, String> {
     }
     bindings.insert(new_root.to_string_lossy().into_owned(), binding);
     let receipt = json!({"action":"rebind","source_root":source_key,"root":new_root,"registry":path,"dry_run":options.dry_run});
+    refuse_orphaning_write(path, &registry)?;
     if !options.dry_run {
         write_atomic(path, &registry)?;
     }
@@ -266,10 +267,19 @@ fn init_at(
     if let Some(binding) = receipt_installation_binding {
         receipt["installation_binding"] = binding.clone();
     }
+    refuse_orphaning_write(path, &registry)?;
     if !options.dry_run {
         write_atomic(path, &registry)?;
     }
     Ok(receipt)
+}
+
+/// The runtime refuses to read an account registry while a profile registry holds bindings it
+/// lacks (`profile_registry_orphaned`). The proposed registry is checked with that same rule
+/// while the registry lock is held, so a write never produces a registry the runtime then denies.
+fn refuse_orphaning_write(path: &Path, proposed: &Value) -> Result<(), String> {
+    rightkit_context_runtime::authorization::refuse_orphaning_registry_write(path, proposed)
+        .map_err(|denial| denial.detail().to_string())
 }
 
 fn validate_descriptor(value: &Value) -> Result<(), String> {

@@ -221,13 +221,29 @@ fn paths_equal_loose(left: &str, right: &str) -> bool {
     }
 }
 
+const PROFILES_DIR: &str = "ClaudeProfiles";
+
 /// Registry path resolution mirroring `mcp/project-registry.mjs
 /// defaultRegistryPath`: `RIGHTKIT_CONTEXT_PROJECT_REGISTRY` overrides, else
-/// `APPDATA` (Windows) or `HOME` + `Cortex/project-registry.json`.
+/// `APPDATA` (Windows) or `HOME` + `Cortex/project-registry.json`, both read
+/// profile-aware so a process started from a `ClaudeProfiles/<name>` shell
+/// still uses the account's own folders (pulse#364).
 pub fn default_registry_path() -> Option<PathBuf> {
     if let Some(path) = crate::qa_env::project_registry() {
         return Some(PathBuf::from(path));
     }
+    let base = rightkit_fs::profile_home::profile_aware_env_var("APPDATA", PROFILES_DIR)
+        .or_else(|| rightkit_fs::profile_home::profile_aware_env_var("HOME", PROFILES_DIR))?;
+    Some(
+        PathBuf::from(base)
+            .join("Cortex")
+            .join("project-registry.json"),
+    )
+}
+
+/// The registry path read from the raw `APPDATA`/`HOME`, as before pulse#364:
+/// inside a `ClaudeProfiles/<name>` shell it is the profile's own copy.
+fn profile_registry_path() -> Option<PathBuf> {
     let base = std::env::var_os("APPDATA").or_else(|| std::env::var_os("HOME"))?;
     Some(
         PathBuf::from(base)
@@ -241,7 +257,9 @@ pub fn default_registry_path() -> Option<PathBuf> {
 /// immediately (mcp/server.mjs `authorize` reads `bindingFor` per request).
 ///
 /// A missing registry file is the JS `ENOENT → empty bindings` case; a
-/// malformed one fails closed as an installation-grant denial.
+/// malformed one fails closed as an installation-grant denial. A profile copy
+/// holding bindings the account registry lacks also fails closed
+/// (`profile_registry_orphaned`), naming both files.
 pub fn load_installation_registry() -> Result<InstallationRegistryV1, AuthorizationDenial> {
     let Some(path) = default_registry_path() else {
         return Err(AuthorizationDenial::new(
@@ -249,10 +267,66 @@ pub fn load_installation_registry() -> Result<InstallationRegistryV1, Authorizat
             "installation registry path is unresolvable: no APPDATA/HOME base",
         ));
     };
-    let raw = match std::fs::read(&path) {
+    let registry = read_registry_file(&path)?.unwrap_or_default();
+    refuse_orphaned_profile_registry(&path, &registry)?;
+    Ok(registry)
+}
+
+/// The reader's orphan rule applied to a registry value a writer is about to store at
+/// `account_path`: the same `profile_registry_orphaned` denial, and the same skip under the QA
+/// registry override.
+pub fn refuse_orphaning_registry_write(
+    account_path: &Path,
+    proposed: &Value,
+) -> Result<(), AuthorizationDenial> {
+    let registry = parse_registry(proposed, account_path)?;
+    refuse_orphaned_profile_registry(account_path, &registry)
+}
+
+fn refuse_orphaned_profile_registry(
+    account_path: &Path,
+    account: &InstallationRegistryV1,
+) -> Result<(), AuthorizationDenial> {
+    if crate::qa_env::project_registry().is_some() {
+        return Ok(());
+    }
+    let Some(profile_path) = profile_registry_path().filter(|path| path != account_path) else {
+        return Ok(());
+    };
+    let Some(profile) = read_registry_file(&profile_path)? else {
+        return Ok(());
+    };
+    let orphaned: Vec<&str> = profile
+        .bindings
+        .iter()
+        .filter(|binding| {
+            !account.bindings.iter().any(|held| {
+                held.repository_id == binding.repository_id
+                    && (held.root == binding.root || paths_equal_loose(&held.root, &binding.root))
+            })
+        })
+        .map(|binding| binding.root.as_str())
+        .collect();
+    if orphaned.is_empty() {
+        return Ok(());
+    }
+    Err(AuthorizationDenial::new(
+        AuthorizationGate::InstallationGrant,
+        format!(
+            "profile_registry_orphaned: profile registry {} holds {} binding(s) missing from account registry {} ({}); move them into the account registry, then remove the profile registry",
+            profile_path.display(),
+            orphaned.len(),
+            account_path.display(),
+            orphaned.join(", ")
+        ),
+    ))
+}
+
+fn read_registry_file(path: &Path) -> Result<Option<InstallationRegistryV1>, AuthorizationDenial> {
+    let raw = match std::fs::read(path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(InstallationRegistryV1::default());
+            return Ok(None);
         }
         Err(error) => {
             return Err(AuthorizationDenial::new(
@@ -267,7 +341,7 @@ pub fn load_installation_registry() -> Result<InstallationRegistryV1, Authorizat
             format!("registry unavailable {}: {error}", path.display()),
         )
     })?;
-    parse_registry(&value, &path)
+    parse_registry(&value, path).map(Some)
 }
 
 fn parse_registry(
