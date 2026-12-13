@@ -1,0 +1,72 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { reviewedScanUpgrade, selectRust, selectNpm } from "./select.mjs";
+import { selectionArgs } from "./shards.mjs";
+
+const bridge = "rightkit-chat-bridge";
+const members = [bridge, "dependent", "other", "unrelated"].map((name) => ({ name, dir: `crates/${name}` }));
+const packages = ["ci", "consumer", "other", "unrelated"].map((name) => ({
+  name: `@rightkit/${name}`, dir: `packages/${name}`, deps: name === "consumer" ? ["@rightkit/ci"] : [],
+}));
+const dependents = (names) => new Set(names.includes(bridge) ? ["dependent"] : []);
+const rust = (changedPaths) => selectRust({ changedPaths, members, dependents });
+const npm = (changedPaths) => selectNpm({ changedPaths, packages });
+
+for (const file of ["ci-plan", "select", "gate-evidence", "ci-plan-command-coverage.test", "ci-plan-selection.test"]) {
+  test(`planner change ${file} has bounded coverage in both registries`, () => {
+    const paths = [`scripts/ci/${file}.mjs`];
+    assert.deepEqual(rust(paths), { all: false, test: [bridge], check: ["dependent"] });
+    assert.deepEqual(npm(paths), { all: false, test: ["packages/ci"] });
+  });
+}
+
+test("planning changes add coverage without dropping units or overriding global refusals", () => {
+  const paths = ["scripts/ci/ci-plan.mjs", "scripts/ci/select.mjs", "crates/other/src/lib.rs", "packages/other/index.js"];
+  assert.deepEqual(rust(paths), { all: false, test: ["other", bridge], check: ["dependent"] });
+  assert.deepEqual(npm(paths), { all: false, test: ["packages/ci", "packages/other"] });
+  assert.deepEqual(npm([...paths, "packages/ci/manifest.mjs"]).test, ["packages/ci", "packages/consumer", "packages/other"]);
+  for (const global of ["scripts/ci/gate.mjs", ".github/workflows/ci.yml", "scripts/ci/shards.mjs"]) {
+    for (const select of [rust, npm]) assert.throws(() => select([...paths, global]), /global input/);
+  }
+  assert.throws(() => selectRust({ changedPaths: paths, members: [] }), /requires rightkit-chat-bridge/);
+  assert.throws(() => selectNpm({ changedPaths: paths, packages: [] }), /requires @rightkit\/ci/);
+});
+
+test("the #2332 planner fix and a simultaneous contract pin still cover the release package", () => {
+  const changedPaths = ["scripts/ci/ci-plan.mjs", "scripts/ci/ci-plan-command-coverage.test.mjs", "packages/release/contract-nn.json"];
+  assert.deepEqual(rust(changedPaths), { all: false, test: [bridge], check: ["dependent"] });
+  const release = { name: "@rightkit/release", dir: "packages/release", deps: [] };
+  assert.deepEqual(selectNpm({ changedPaths, packages: [...packages, release] }), { all: false, test: ["packages/ci", "packages/release"] });
+});
+
+test("a push without a baseline and gate dispatch both select the parent diff", () => {
+  const parent = "a".repeat(40);
+  assert.deepEqual(selectionArgs({ event: "push", parent }).args, ["--base", parent]);
+  assert.deepEqual(selectionArgs({ event: "workflow_dispatch", request: { kind: "gate" }, parent }).args, ["--base", parent]);
+});
+
+test("only the reviewed Windows scanner upgrade selects release and preserves other coverage", () => {
+  const beforeAfter = {
+    ".github/workflows/ci.yml": ["fef06e48bf7f89ab9e2a8bb339706718db307bf6", "fda8520c8664de055902c095b85478be7758ba23"],
+    "scripts/ci/gate.mjs": ["87529667a21d986af774f56e17d32e477362380a", "891e489583141ac92ca84fa9ae1b746d2466f086"],
+  };
+  const paths = Object.keys(beforeAfter);
+  const scanUpgrade = reviewedScanUpgrade(paths, (file) => beforeAfter[file]);
+  assert.equal(scanUpgrade, true);
+  const changedPaths = [...paths, "crates/other/src/lib.rs", "packages/other/index.js"];
+  assert.deepEqual(selectRust({ changedPaths, scanUpgrade, members, dependents }), { all: false, test: ["other", bridge], check: ["dependent"] });
+  const withRelease = [...packages, { name: "@rightkit/release", dir: "packages/release", deps: [] },
+    { name: "@rightkit/client", dir: "packages/client", deps: ["@rightkit/release"] }];
+  assert.deepEqual(selectNpm({ changedPaths, scanUpgrade, packages: withRelease }).test, ["packages/ci", "packages/client", "packages/consumer", "packages/other", "packages/release"]);
+  assert.throws(() => selectNpm({ changedPaths, scanUpgrade, packages }), /requires @rightkit\/release/);
+  const mixed = [...changedPaths, "scripts/ci/shards.mjs"];
+  assert.throws(() => selectRust({ changedPaths: mixed, scanUpgrade, members }), /global input/);
+  assert.throws(() => selectNpm({ changedPaths: mixed, scanUpgrade, packages: withRelease }), /global input/);
+  for (const path of paths) {
+    assert.equal(reviewedScanUpgrade([path], (f) => beforeAfter[f]), false);
+    for (const side of [0, 1]) {
+      const changed = (file) => beforeAfter[file].map((id, i) => file === path && side === i ? "a".repeat(40) : id);
+      assert.equal(reviewedScanUpgrade(paths, changed), false);
+    }
+  }
+});

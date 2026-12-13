@@ -788,12 +788,19 @@ export const PUBLISH_ROUTE_PATHS = Object.freeze([".github/workflows/", "scripts
 export function publishRouteContract({ root, repo = REPO, commit = "HEAD", range = pushRange({ repo, commit }), checks = PUBLISH_ROUTE_CHECKS, spawn = spawnSync }) {
   if (!range) return [];
   const changed = (range.one(["diff", "--name-only", range.base, range.head]) ?? "").split("\n").filter(Boolean);
-  if (!changed.some((f) => PUBLISH_ROUTE_PATHS.some((p) => f.startsWith(p)))) return [];
+  const validateContract = changed.some((f) => f === "docs/GATE-CONTRACT.md" || f === "packages/release/contract-nn.json");
+  const validateRoute = changed.some((f) => PUBLISH_ROUTE_PATHS.some((p) => f.startsWith(p)));
+  if (!validateRoute && !validateContract) return [];
   // The contract scripts are RightKit's own; an app repository's workflow change has no publish route here (legion's GC-T26 bump, #2239).
   if (!fs.existsSync(path.join(root, RIGHTKIT_TREE))) return [];
   const out = [];
-  for (const [command, args] of checks) {
-    const r = spawn(command === "node" ? process.execPath : command, args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const selected = validateRoute ? [...checks] : [];
+  // Reuse the release suite's own requirement-index and contract digest assertions before dispatch.
+  if (validateContract) selected.push(["node", ["--test", "packages/release/gate-contract-links.test.mjs", "packages/release/app-acceptance-admission.test.mjs"]]);
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT; // Node silently skips a nested --test invocation.
+  for (const [command, args] of selected) {
+    const r = spawn(command === "node" ? process.execPath : command, args, { cwd: root, env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     if (r.status === 0) continue;
     const text = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim().split("\n").slice(-12).join("\n");
     out.push({ problem: `the publish route's contract fails: ${command} ${args.join(" ")} (exit ${r.status ?? r.error?.code}): ${text}`, fix: "fix the workflow or script so `node scripts/ci/publish-preflight.mjs` passes, then commit" });

@@ -267,6 +267,15 @@ test("outsideReads: a file is judged by the folder it really is in; installed fi
   assert.deepEqual(outsideReads([at("packages/z/src/index.ts")], ["."], dir), []);
 });
 
+test("a missing file under an alias of the repository still counts as a read", (t) => {
+  const dir = temp(t);
+  const root = path.join(dir, "actual");
+  const alias = path.join(dir, "alias");
+  fs.mkdirSync(root);
+  fs.symlinkSync(root, alias, "junction");
+  assert.deepEqual(outsideReads([path.join(alias, "missing", "index.ts")], ["src"], alias), ["missing/index.ts"]);
+});
+
 // ---- the step list, in a repository of its own: what makes a type check run again ----
 
 function workspace(t) {
@@ -395,6 +404,7 @@ test("tscOpens asks the compiler for the files of the same project, and an answe
   assert.equal(calls[0].args.includes(TSC_PROJECT), false);
   assert.equal(calls[0].cwd, path.join(dir, "packages/a"));
   assert.equal(calls[0].projectThere, true);
+  assert.equal(path.dirname(path.dirname(calls[0].project)), fs.realpathSync.native(tmpdir));
   assert.deepEqual(calls[0].mapped, ["@mini/b", "@mini/c"], "the project maps the declared packages and no other");
   assert.deepEqual(fs.readdirSync(tmpdir), [], "nothing is left behind");
   assert.deepEqual(await tscOpens(dir, c, { spawn: compiler({ status: 0, stdout: "", stderr: "" }, "/x/c.ts\n"), tmpdir }), { files: ["/x/c.ts"] });

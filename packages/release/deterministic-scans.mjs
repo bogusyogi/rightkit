@@ -563,7 +563,9 @@ export function writeTscProject({ contentRoot, packageDir, workspace, tmpdir = o
     if (fs.existsSync(at)) typeRoots.push(at);
     if (path.dirname(d) === d) break;
   }
-  const out = fs.mkdtempSync(path.join(tmpdir, "rk-tsc-"));
+  // Windows TEMP can contain a short name such as RUNNER~1. Pass the
+  // physical path to pnpm without relaxing the shell shim argument policy.
+  const out = fs.mkdtempSync(path.join(fs.realpathSync.native(tmpdir), "rk-tsc-"));
   const file = path.join(out, "tsconfig.json");
   fs.writeFileSync(file, `${JSON.stringify({ extends: path.join(packageDir, "tsconfig.json"), compilerOptions: { noEmit: true, rootDir: path.resolve(contentRoot), typeRoots, paths } }, null, 2)}\n`);
   return { dir: out, file };
