@@ -3277,9 +3277,9 @@
       "pkId": "PK86",
       "id": "ci/consumers/rightkit-context-federation/src/main.rs",
       "files": {
-        "Cargo.toml": "1861290a67e90979ccb0c18682d67ac650da351535fd028c3da9b9e300d1b183",
+        "Cargo.toml": "298314c4a3f76bde88747d03ae4c1ca8e9c01b7c3a42f0a210805d0880bc97f5",
         "README.md": "ddb6f12fa549ce34f79ccff12dfb2075cb5511e6bc900690c2831681f1dafea8",
-        "src/main.rs": "1c19ebed95ec5bf2c861ac144289b2e1eb3cfe970f07d717045a36df2b1dd732"
+        "src/main.rs": "33efd2ba612e29a4dc999a0af07a76e1f1852910df036a23d057d9b29ce7853c"
       }
     },
     "rightkit-context-protocol": {

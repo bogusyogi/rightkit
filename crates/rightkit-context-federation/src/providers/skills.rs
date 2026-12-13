@@ -244,7 +244,9 @@ fn candidate(entry: SkillCatalogEntry, score: f64) -> rightkit_context_protocol:
         exact: false,
         recoverable: true,
         resolver: format!("cortex skill-read {}", entry.id),
-        text: entry.title.chars().take(200).collect(),
+        text: crate::egress_redaction::redact_for_egress(
+            &entry.title.chars().take(200).collect::<String>(),
+        ),
     }
 }
 

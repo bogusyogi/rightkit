@@ -12,14 +12,18 @@ static SECRET_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         Regex::new(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{16,}").expect("valid secret regex"),
         Regex::new(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\b")
             .expect("valid secret regex"),
-        Regex::new(r"(?i)\b(password|passphrase|api[_-]?key|secret|token)\s*[:=]\s*\S{6,}")
-            .expect("valid secret regex"),
-        Regex::new(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----")
-            .expect("valid secret regex"),
+        Regex::new(
+            r#"(?im)\b(?:[a-z0-9]+_)*(?:password|passphrase|api[_-]?key|secret|token)(?:_[a-z0-9]+)*["']?[ \t]*[:=][ \t]*(?:"(?:[^"\\\n]|\\.)+\\?(?:"|$)|'(?:[^'\\\n]|\\.)+\\?(?:'|$)|\S{6,})"#,
+        )
+        .expect("valid secret regex"),
+        Regex::new(
+            r"-----BEGIN [A-Z ]*PRIVATE KEY[A-Z ]*-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY[A-Z ]*-----|\z)",
+        )
+        .expect("valid secret regex"),
     ]
 });
 
-pub(crate) fn redact_for_egress(text: &str) -> String {
+pub fn redact_for_egress(text: &str) -> String {
     SECRET_PATTERNS
         .iter()
         .fold(text.to_owned(), |value, pattern| {
