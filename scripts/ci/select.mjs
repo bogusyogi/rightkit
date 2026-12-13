@@ -2,13 +2,22 @@
 // of changed paths touches. No process, no filesystem: everything arrives as arguments, so the
 // same functions back the gate, its `--plan` mode and the unit test.
 
+// CI planning code needs real test and dependent reports on each runner.
+// It changes the plan, not the compiler inputs of every unit. Keep the usual
+// closures and all product selections when a commit also changes source.
+const PLANNER_INPUTS = new Set([
+  "scripts/ci/ci-plan.mjs", "scripts/ci/select.mjs", "scripts/ci/gate-evidence.mjs",
+  "scripts/ci/ci-plan-command-coverage.test.mjs", "scripts/ci/ci-plan-selection.test.mjs",
+]);
+const changesPlanner = (paths) => paths.some((p) => PLANNER_INPUTS.has(p));
+
 /**
  * Paths that change what every Rust unit means. There is no root Cargo.toml or Cargo.lock: every crates/<x> is its own Cargo
  * workspace with its own lock (rightkit#1285), so a manifest or lock change is a change under that crate's directory.
  */
 export const RUST_GLOBAL = [
   /^rust-toolchain(\.toml)?$/, /^\.cargo\//, /^\.rightgit\.json$/,
-  /^\.github\/workflows\/ci\.yml$/, /^\.github\/actions\/rk-setup\//, /^scripts\/gate\.sh$/, /^scripts\/ci\/(gate|select|ci-plan|ci-summary|shards|secret-scan|test-results|provision-chrome|provision-ort)\.mjs$/, /^ci\/(shards\.json|chrome-for-testing\.json)$/, /^crates\/rightkit-ffmpeg\/catalog\/native-libraries\.json$/,
+  /^\.github\/workflows\/ci\.yml$/, /^\.github\/actions\/rk-setup\//, /^scripts\/gate\.sh$/, /^scripts\/ci\/(gate|ci-summary|shards|secret-scan|test-results|provision-chrome|provision-ort)\.mjs$/, /^ci\/(shards\.json|chrome-for-testing\.json)$/, /^crates\/rightkit-ffmpeg\/catalog\/native-libraries\.json$/,
 ];
 /**
  * Inputs outside crates/<x>/ that one crate (and so its dependents) compiles. Everything else a crate reads is under its own directory
@@ -20,7 +29,7 @@ export const RUST_SHARED_INPUTS = [
 /** Paths that change what every npm unit means. */
 export const NPM_GLOBAL = [
   /^package\.json$/, /^pnpm-lock\.yaml$/, /^pnpm-workspace\.yaml$/, /^\.rightgit\.json$/,
-  /^\.github\/workflows\/ci\.yml$/, /^\.github\/actions\/rk-setup\//, /^scripts\/gate\.sh$/, /^scripts\/ci\/(gate|select|ci-plan|ci-summary|shards|secret-scan|test-results|provision-chrome|provision-ort)\.mjs$/, /^ci\/(shards\.json|chrome-for-testing\.json)$/, /^crates\/rightkit-ffmpeg\/catalog\/native-libraries\.json$/,
+  /^\.github\/workflows\/ci\.yml$/, /^\.github\/actions\/rk-setup\//, /^scripts\/gate\.sh$/, /^scripts\/ci\/(gate|ci-summary|shards|secret-scan|test-results|provision-chrome|provision-ort)\.mjs$/, /^ci\/(shards\.json|chrome-for-testing\.json)$/, /^crates\/rightkit-ffmpeg\/catalog\/native-libraries\.json$/,
 ];
 /** Files inside a unit that cannot change its behaviour. */
 const INERT = [/(^|\/)CHANGELOG\.md$/, /(^|\/)runtime-budget\.evidence\//];
@@ -32,7 +41,7 @@ const under = (p, dir) => p === dir || p.startsWith(`${dir}/`);
 // Named selection bypasses diff selection; only the gate's validated all-units route passes all=true.
 function refuseGlobalExpansion(changedPaths, patterns, registry) {
   const global = changedPaths.filter((p) => patterns.some((re) => re.test(p)));
-  if (global.length) throw new Error(`${registry} global input(s) changed: ${global.join(", ")}; name bounded units with --select/--units, or use --all --all-units-exception <id> naming a committed exception`);
+  if (global.length) throw new Error(`${registry} global input(s) changed: ${global.join(", ")}; define reviewed coverage for the shared input before dispatch. CI cannot expand a diff to every unit`);
 }
 
 /**
@@ -99,6 +108,11 @@ export function selectRust({ changedPaths, members, dependents = () => new Set()
   refuseGlobalExpansion(changedPaths, RUST_GLOBAL, "Rust");
   const memberNames = new Set(names);
   const test = new Set();
+  if (changesPlanner(changedPaths)) {
+    const fixture = "rightkit-chat-bridge";
+    if (!memberNames.has(fixture)) throw new Error(`CI planner coverage requires ${fixture}`);
+    test.add(fixture);
+  }
   for (const member of members) {
     const dirs = [member.dir, ...(member.extraPaths ?? []).map((p) => p.replace(/\/$/, ""))];
     const touched = changedPaths.some((p) => !inert(p) && dirs.some((dir) => under(p, dir)));
@@ -125,6 +139,13 @@ export function selectNpm({ changedPaths, packages, all = false }) {
     for (const pkg of packages) {
       if (!selected.has(pkg.name) && pkg.deps.some((dep) => selected.has(dep))) { selected.add(pkg.name); grew = true; }
     }
+  }
+  // The npm smoke test exercises a package job. Only actual package edits
+  // propagate through reverse dependencies (including devDependencies).
+  if (changesPlanner(changedPaths)) {
+    const fixture = "@rightkit/ci";
+    if (!packages.some((p) => p.name === fixture)) throw new Error(`CI planner coverage requires ${fixture}`);
+    selected.add(fixture);
   }
   return { all: false, test: packages.filter((p) => selected.has(p.name)).map((p) => p.dir).sort() };
 }
