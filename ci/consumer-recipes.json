@@ -3286,9 +3286,9 @@
       "pkId": "PK87",
       "id": "ci/consumers/rightkit-context-protocol/src/main.rs",
       "files": {
-        "Cargo.toml": "9c6980c422739b8a74c2b77e91b1c9103d837fbe96427bcc43c0af4f5906e90e",
-        "README.md": "e0b6bce100d7f1d2abec83875edc7bd081a740f27880783bd822b9aede1455c1",
-        "src/main.rs": "0ba8de4bff50ea6c409af38f741a297a68d7434719012795b753d7c2d0ebc2c1"
+        "Cargo.toml": "eb53332da31bc0f12ad9a9fa49cc6266aac6db9fce7dd97ea0baf21daf562d3f",
+        "README.md": "db48982480c967a6d3d6218f68ba73636bd88724fe2849832cea792327327182",
+        "src/main.rs": "72561726ef4003ff657c5c9d43ad2bd461f196e706aced95a7507cd39d283b04"
       }
     },
     "rightkit-context-provider-sdk": {
@@ -3459,9 +3459,9 @@
       "pkId": "PK108",
       "id": "ci/consumers/rightkit-memory-core/src/main.rs",
       "files": {
-        "Cargo.toml": "b09a3578ff6c44fed772583b0179d0d409f9a5d3bf1643f1769ced684c47ddd6",
-        "README.md": "dc626871423e93d7cd0138ae95f7e3b86fae8a56feaf551ce0c9b6cb26155cc2",
-        "src/main.rs": "2d9c30f2b549e76b93215f0aaf7d9cb251099761b87d7a8cf2b7eb38b5160082"
+        "Cargo.toml": "cb980b6977e07d52117e981cac1611d06801acd50f1083a51d7c41feadb11613",
+        "README.md": "ba485f1c305f5383a0cba262d4209945143b5ef1fbb09437eddc5c457b4003a1",
+        "src/main.rs": "2b8d1204db09e00cc08bafa8bdf5aba2a08c471a811c89e8664e19b369e8f214"
       }
     },
     "rightkit-memory-store": {

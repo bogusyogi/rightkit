@@ -12,8 +12,11 @@ The **contract source of truth** for the Membrane protocol's five typed shapes.
 | ScopeGrant          | `ScopeGrantV1`            | `schemas/scope-grant.v1.schema.json`              | `schemas/registry/scope-grant.v1.golden.json`         |
 | ContextCandidateSet | `ContextCandidateSetV1`   | `schemas/context-candidate-set.v1.schema.json`    | `schemas/registry/context-candidate-set.v1.golden.json` |
 | ContextPacket       | `ContextPacketV1`         | `schemas/context-packet.v1.schema.json`           | `schemas/registry/context-packet.v1.golden.json`      |
+| ContextPacket (v2)  | `ContextPacketV2`         | `schemas/context-packet.v2.schema.json`           | `schemas/registry/context-packet.v2.golden.json`      |
 | ContextReceipt      | `ContextReceiptV1`        | `schemas/context-receipt.v1.schema.json`          | `schemas/registry/context-receipt.v1.golden.json`     |
 | KnowledgeEmission   | `KnowledgeEmissionV1`     | `schemas/knowledge-emission.v1.schema.json`       | `schemas/registry/knowledge-emission.v1.golden.json`  |
+
+Packet v1 is the default and stays frozen. Packet v2 adds an optional per-block `recoveryHandle` and is written only after the caller negotiates it: `ContextPacketVersion::negotiate(&[1, 2])` picks v2, an empty list keeps v1, and a list without 1 or 2 is refused. `BlockV1` keeps `deny_unknown_fields`, so a v1 reader refuses a block that carries `recoveryHandle`; `ContextPacketV1::try_from(v2)` refuses the same way, and `ContextPacketV2::from(v1)` lifts a v1 packet with no handles.
 
 The Rust types in `src/types.rs` are authoritative. Everything else — the JSON
 Schemas, the golden fixtures, the TypeScript binding — is derived from and

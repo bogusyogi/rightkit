@@ -11140,7 +11140,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-protocol"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "rightkit-fs",
  "rightkit-logs",
@@ -12451,7 +12451,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-memory-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "rayon",
  "rightkit-embed",
