@@ -743,7 +743,7 @@
     "rightkit-media-gen-models": "0.1.1",
     "rightkit-media-pipeline": "0.2.2",
     "rightkit-memory": "0.3.1",
-    "rightkit-memory-client": "0.2.0",
+    "rightkit-memory-client": "0.2.1",
     "rightkit-memory-core": "0.2.2",
     "rightkit-memory-store": "0.2.4",
     "rightkit-mesh": "0.2.5",
@@ -2384,7 +2384,8 @@
       "0.3.4"
     ],
     "rightkit-memory-client": [
-      "0.1.2"
+      "0.1.2",
+      "0.2.0"
     ],
     "rightkit-agent-coding-tools": [
       "0.2.1",

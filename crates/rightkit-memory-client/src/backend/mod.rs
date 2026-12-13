@@ -17,7 +17,7 @@ pub use conformance::{
 };
 pub use contract::{CallContext, MemoryBackend};
 pub use error::{MemoryBackendError, MemoryBackendErrorKind};
-pub use native::{AdaptClient, MembraneHandle, MembraneMemoryBackend};
+pub use native::{AdaptClient, BindingState, MembraneHandle, MembraneMemoryBackend};
 pub use types::{
     normalize_scope, path_to_scope, scope_chain, BackendBinding, BackendIdentity, BackendKind,
     FullMemoryRecord, JsonValue, MemoryEntry, MemoryId, MemoryListRow, MemoryTier, Score,
