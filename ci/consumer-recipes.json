@@ -4207,6 +4207,15 @@
         "src/main.rs": "3a01d4a34eda8c2b4affbce808b2352a8863c553200002c5fe5e7a691d603d44"
       }
     },
+    "rightkit-feedback": {
+      "pkId": "PK273",
+      "id": "ci/consumers/rightkit-feedback/src/main.rs",
+      "files": {
+        "Cargo.toml": "7cf7bf9ef7df85fdf961e8e7976cc17f7bb862389451d270e607406b866e21ee",
+        "README.md": "4a7a9832187b61e758c13f85b06ccc956e88eca91498784b229a27596e2803b6",
+        "src/main.rs": "3767da0317490136c71b7640bd6d3503d3bb9b14bded02e798474619407eaf82"
+      }
+    },
     "rightkit-contrast": {
       "pkId": "PK194",
       "id": "ci/consumers/rightkit-contrast/src/main.rs",
