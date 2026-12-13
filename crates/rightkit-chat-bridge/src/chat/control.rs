@@ -12,10 +12,13 @@
 //! A caller that stops waiting while the hub holds the claim is told the request was accepted
 //! (`ACCEPTED`), not that its outcome is unknown. Same on macOS and Windows; no sockets or pipes.
 //!
-//! The only operation today is `deliver` (args `{session, envelope,
+//! The operations are `deliver` (args `{session, envelope,
 //! reply_socket?}`): on macOS a Claude chat accepts posts only from a
-//! registered peer, which the hub is (see `hub`). `peers`, `send` to other
-//! computers, `status` and `inbox` need no hub.
+//! registered peer, which the hub is (see `hub`); and `receive` (args
+//! `{envelope, verdict_ms?}`): a linked computer's post the CLI took, received
+//! in the hub, whose chat lookup needs no sweep, or handed back (`local`) when the
+//! hub cannot find the chat (`chat::receive_posted`). `peers`,
+//! `send` to other computers, `status` and `inbox` need no hub.
 
 use super::envelope::now_ms;
 use super::store::Store;
@@ -26,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 /// A request nobody answered in this long is dropped.
-const REQUEST_TTL_MS: u64 = 300_000;
+pub(super) const REQUEST_TTL_MS: u64 = 300_000;
 /// The hub must claim a request within this long, else it is not listening.
 const CLAIM_WITHIN: Duration = Duration::from_secs(10);
 /// A claimed request with no reply after this long is given back to the queue.
@@ -102,6 +105,16 @@ pub const UNKNOWN_OUTCOME: &str = "Unknown outcome";
 /// Whether a `call` error means the request's outcome is not known.
 pub fn is_unknown_outcome(error: &str) -> bool {
     error.starts_with(UNKNOWN_OUTCOME)
+}
+
+/// Every `call` error for a request the CLI withdrew before the hub claimed it says this. The
+/// claim is a rename and the withdrawal a delete, so one of them wins: the hub never ran it.
+const WITHDRAWN: &str = "the request was withdrawn, so nothing was done";
+
+/// Whether a `call` error means the hub never took the request (`WITHDRAWN`), so the caller may
+/// do the work itself (`chat::receive_posted`).
+pub fn is_withdrawn(error: &str) -> bool {
+    is_unknown_outcome(error) && error.contains(WITHDRAWN)
 }
 
 /// Errors from `call` that say the hub took the request and is still carrying it out start
@@ -289,8 +302,8 @@ pub fn call_settling(
             // Never claimed: withdraw it. Claimed: the hub has it and is still working on it.
             if fs::remove_file(&request).is_ok() {
                 return Err(super::brand::branded(&format!(
-                    "{UNKNOWN_OUTCOME}: @product@ did not answer within {} s; the request was \
-                     withdrawn before the hub took it.",
+                    "{UNKNOWN_OUTCOME}: @product@ did not answer within {} s and had not taken \
+                     the request; {WITHDRAWN}.",
                     waited.as_secs()
                 )));
             }
@@ -352,7 +365,7 @@ pub fn call_settling(
                      not answered for {} s, so it is not picking up requests ({}).",
                     silent / 1000,
                     if withdrawn {
-                        "the request was withdrawn, so nothing was done"
+                        WITHDRAWN
                     } else {
                         "the hub took it at the last moment and may still carry it out"
                     }
@@ -362,7 +375,7 @@ pub fn call_settling(
                 "{UNKNOWN_OUTCOME}: the @product@ hub did not pick the request up within {} s ({}).",
                 CLAIM_WITHIN.as_secs(),
                 if withdrawn {
-                    "it was withdrawn, so nothing was done"
+                    WITHDRAWN
                 } else {
                     "the hub took it at the last moment and may still carry it out"
                 }

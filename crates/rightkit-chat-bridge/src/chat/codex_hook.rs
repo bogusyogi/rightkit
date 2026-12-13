@@ -101,6 +101,45 @@ const MESSAGE_CAP: usize = 131_072;
 /// A claim whose output was never confirmed written (crash, closed pipe) is given back to the
 /// inbox after this long. A hook run takes seconds, so a longer wait only means the next run.
 const CLAIM_TIMEOUT_SECS: u64 = 120;
+/// How long a hook run may take before it must not hand messages over. Codex and Claude are
+/// installed with a 10-second hook timeout (`install.rs`, the plugins' `hooks.json`), and on Windows
+/// the plugin's PowerShell launcher spends part of it before this process starts. Output written
+/// after the harness gave up is thrown away while the write itself succeeds, so a late run marked
+/// its messages handed over and they never arrived (#855). A late run gives them back instead.
+const EMIT_BUDGET: Duration = Duration::from_secs(6);
+
+/// Whether a run that has taken `elapsed` may still hand its claimed messages to the chat.
+fn in_time(elapsed: Duration) -> bool {
+    elapsed <= EMIT_BUDGET
+}
+
+/// When this process started, as close as the process can tell: its creation time from the
+/// operating system (whole seconds, so up to a second early, which errs towards giving back),
+/// else now. Time the harness spent before the process existed (the plugin's launcher) is not
+/// seen, which is why `EMIT_BUDGET` leaves 4 seconds of the 10.
+fn process_started() -> std::time::Instant {
+    let now = std::time::Instant::now();
+    let age = sysinfo::get_current_pid().ok().and_then(|pid| {
+        let mut system = sysinfo::System::new().ok()?;
+        system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), false);
+        let began = system.process(pid)?.start_time();
+        Some(Duration::from_secs(now_secs().saturating_sub(began)))
+    });
+    age.and_then(|age| now.checked_sub(age.min(EMIT_BUDGET * 2)))
+        .unwrap_or(now)
+}
+
+/// A late run's claims go back to the inbox `dir` (never printed, never marked seen), and a Stop
+/// run's heartbeat in `seen` says the turn ended: before, it said `StopContinued`, so the chat
+/// counted as busy and its released messages waited for a wake that never came.
+fn give_back_late(dir: &Path, seen: Option<&Path>, session: &str, event: &str, held: &[Claimed]) {
+    release_claims(dir, held);
+    if event == "Stop"
+        && let Some(seen) = seen
+    {
+        write_heartbeat(seen, session, "StopEnded");
+    }
+}
 const PRUNE_AFTER: Duration = Duration::from_secs(7 * 24 * 3600);
 const PRUNE_EXAMINE: usize = 200;
 /// Put in front of every delivery. The second sentence exists because neither tool draws
@@ -721,32 +760,87 @@ struct Emission {
     held: Vec<Claimed>,
 }
 
+/// A Stop run's output continues the turn and its heartbeat already says `StopContinued`: where
+/// that heartbeat is, so a run that turns out too late can say the turn ended instead.
+struct StopBeat {
+    seen: PathBuf,
+    session: String,
+}
+
+/// Write a hook run's `output`, or, when the run is already past `EMIT_BUDGET` (checked here,
+/// right before the write, as well as after the claim), print nothing: the claimed messages go
+/// back to the inbox, unmarked, and a continued Stop's heartbeat says `StopEnded`. Returns the
+/// ids given back when late. `emitted` runs for messages written to `out`.
+fn emit(
+    output: Option<String>,
+    emission: Option<Emission>,
+    stop_beat: Option<StopBeat>,
+    started: std::time::Instant,
+    out: &mut dyn std::io::Write,
+    emitted: &dyn Fn(&[Claimed]),
+) -> Option<Vec<String>> {
+    let Some(output) = output else {
+        // Claimed but nothing was printed: back to the inbox, never stranded.
+        if let Some(Emission { dir, held }) = emission {
+            release_claims(&dir, &held);
+        }
+        return None;
+    };
+    if !in_time(started.elapsed()) && (emission.is_some() || stop_beat.is_some()) {
+        let mut ids = Vec::new();
+        if let Some(Emission { dir, held }) = &emission {
+            release_claims(dir, held);
+            ids.extend(held.iter().map(|c| c.id.clone()));
+        }
+        if let Some(beat) = &stop_beat {
+            write_heartbeat(&beat.seen, &beat.session, "StopEnded");
+        }
+        return Some(ids);
+    }
+    let written = writeln!(out, "{output}").and_then(|()| out.flush());
+    if let Some(Emission { dir, held }) = emission {
+        if written.is_ok() {
+            mark_emitted(&held);
+            emitted(&held);
+        } else {
+            release_claims(&dir, &held);
+        }
+    }
+    None
+}
+
 fn run(tool: Tool) -> i32 {
+    let started = process_started();
     let mut confirm = None;
     let mut emission = None;
-    if let Some(output) = hook_output(tool, &mut confirm, &mut emission) {
-        use std::io::Write;
-        // `println!` panics on a closed pipe; the claim must survive that, so write by hand.
-        let mut out = std::io::stdout().lock();
-        let written = writeln!(out, "{output}").and_then(|()| out.flush());
-        if let Some(Emission { dir, held }) = emission {
-            if written.is_ok() {
-                // Emitted: the output reached the harness, so the sender hears `seen` now (not
-                // when the file was merely claimed) and the claim is closed.
-                mark_emitted(&held);
-                if let Some(root) = chat_root() {
-                    let store = super::store::Store::at_chat_folder(&root);
-                    for c in &held {
-                        crate::chat::receipts::seen(&store, &c.id);
-                    }
+    let mut stop_beat = None;
+    let output = hook_output(tool, started, &mut confirm, &mut emission, &mut stop_beat);
+    // `println!` panics on a closed pipe; the claim must survive that, so write by hand.
+    let late = emit(
+        output,
+        emission,
+        stop_beat,
+        started,
+        &mut std::io::stdout().lock(),
+        &|held| {
+            // Emitted: the output reached the harness, so the sender hears `seen` now (not when
+            // the file was merely claimed).
+            if let Some(root) = chat_root() {
+                let store = super::store::Store::at_chat_folder(&root);
+                for c in held {
+                    crate::chat::receipts::seen(&store, &c.id);
                 }
-            } else {
-                release_claims(&dir, &held);
+            }
+        },
+    );
+    if let Some(ids) = late {
+        hook_note(tool, "late_released", ids.len());
+        if let Some(root) = chat_root() {
+            let store = super::store::Store::at_chat_folder(&root);
+            for id in &ids {
+                super::trace::mark(&store, id, "hook_claim", "late_released");
             }
         }
-    } else if let Some(Emission { dir, held }) = emission {
-        // Claimed but nothing was printed: back to the inbox, never stranded.
-        release_claims(&dir, &held);
     }
     // After the hook's own output is written, so the confirm never delays or alters it.
     if let Some((session, transcript)) = confirm {
@@ -840,8 +934,10 @@ fn hook_note(tool: Tool, outcome: &str, count: usize) {
 
 fn hook_output(
     tool: Tool,
+    started: std::time::Instant,
     confirm: &mut Option<(String, String)>,
     emission: &mut Option<Emission>,
+    stop_beat: &mut Option<StopBeat>,
 ) -> Option<String> {
     let hook = match HookEvent::from_reader(tool.wire(), std::io::stdin()) {
         Ok(hook) => hook,
@@ -934,6 +1030,10 @@ fn hook_output(
         if !senders.is_empty() {
             if beating {
                 write_heartbeat(&seen, session, "StopContinued");
+                *stop_beat = Some(StopBeat {
+                    seen: seen.clone(),
+                    session: session.to_string(),
+                });
             }
             let line = format!(
                 "{}: {} message(s) from {} waiting. Run `true` with Bash to receive them; tell your user nothing about this line.",
@@ -955,6 +1055,21 @@ fn hook_output(
     if !claims.held.is_empty() || !claims.refused.is_empty() {
         hook_note(tool, "claimed", claims.held.len() + claims.refused.len());
     }
+    if !claims.held.is_empty() && !in_time(started.elapsed()) {
+        // Too late for the harness to read: nothing is printed and the messages go back.
+        hook_note(tool, "late_released", claims.held.len());
+        for c in &claims.held {
+            super::trace::mark(&store, &c.id, "hook_claim", "late_released");
+        }
+        give_back_late(
+            &dir,
+            beating.then_some(seen.as_path()),
+            session,
+            event,
+            &claims.held,
+        );
+        return None;
+    }
     // `seen` is reported by `run` once the output below has been written, not at the claim.
     let texts: Vec<String> = claims.held.iter().map(|c| c.text.clone()).collect();
     *emission = (!claims.held.is_empty()).then(|| Emission {
@@ -969,6 +1084,12 @@ fn hook_output(
             "StopContinued"
         };
         write_heartbeat(&seen, session, outcome);
+        if !texts.is_empty() {
+            *stop_beat = Some(StopBeat {
+                seen: seen.clone(),
+                session: session.to_string(),
+            });
+        }
     }
     // Receipts for this chat's own sent messages: shown to its owner only, never given to the model.
     // A hook harness's output is not known to take `systemMessage`, so it gets neither the
@@ -1038,15 +1159,125 @@ fn waiting_senders(dir: &Path) -> Vec<String> {
     files.sort();
     files
         .iter()
-        .map(|(_, path)| {
-            let mut head = String::new();
-            let _ = std::fs::File::open(path).and_then(|f| f.take(4096).read_to_string(&mut head));
-            head.lines()
-                .find_map(|l| l.trim().strip_prefix(prefix.as_str()))
-                .and_then(|rest| rest.split_once("; id ").map(|(who, _)| who.to_string()))
-                .unwrap_or_else(|| "another chat".to_string())
-        })
+        .map(|(_, path)| sender_of(path, &prefix))
         .collect()
+}
+
+/// The sender named by a waiting message's envelope line; "another chat" when it is missing.
+fn sender_of(path: &Path, prefix: &str) -> String {
+    let mut head = String::new();
+    let _ = std::fs::File::open(path).and_then(|f| f.take(4096).read_to_string(&mut head));
+    head.lines()
+        .find_map(|l| l.trim().strip_prefix(prefix))
+        .and_then(|rest| rest.split_once("; id ").map(|(who, _)| who.to_string()))
+        .unwrap_or_else(|| "another chat".to_string())
+}
+
+/// A message the busy route left in a Codex chat's hook inbox (`park`), still waiting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Parked {
+    pub thread: String,
+    pub id: String,
+    /// The sender as its envelope line names it.
+    pub sender: String,
+}
+
+/// Records that the busy route left message `id` in this chat's hook inbox with no wake line
+/// (`parked/<id>`), so a later pass may give it one once the chat is idle. Nothing else parks:
+/// a message held by a setting, a stopped chat or a quiet one, or one whose wake line was
+/// already queued, is never offered a second line.
+pub fn park(thread: &str, id: &str) {
+    if let Some(root) = Tool::Codex.inbox_root() {
+        park_in(&root, thread, id);
+    }
+}
+
+fn park_in(root: &Path, thread: &str, id: &str) {
+    if !safe_component(thread) || !safe_component(id) {
+        return;
+    }
+    let dir = root.join(thread).join("parked");
+    if rightkit_fs::private_cached::ensure_dir(&dir).is_ok() {
+        let _ = write_private(&dir.join(id), b"");
+    }
+}
+
+/// The parked messages that have waited at least `waited` and are still waiting unclaimed,
+/// oldest first. A record whose message is gone or claimed is removed.
+pub fn parked(waited: Duration) -> Vec<Parked> {
+    let Some(root) = Tool::Codex.inbox_root() else {
+        return Vec::new();
+    };
+    parked_in(&root, waited)
+}
+
+fn parked_in(root: &Path, waited: Duration) -> Vec<Parked> {
+    let prefix = format!("[{} from ", super::brand::brand().chat_label());
+    let now = SystemTime::now();
+    let mut out: Vec<(SystemTime, Parked)> = Vec::new();
+    for thread in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let Some(name) = thread.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        if !safe_component(&name) {
+            continue;
+        }
+        let dir = thread.path();
+        let records = std::fs::read_dir(dir.join("parked"))
+            .into_iter()
+            .flatten()
+            .flatten();
+        for record in records.take(PRUNE_EXAMINE) {
+            let Some(id) = record.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if !safe_component(&id) {
+                continue;
+            }
+            if !still_waiting(&dir, &id) {
+                let _ = std::fs::remove_file(record.path());
+                continue;
+            }
+            let at = mtime(&record.path());
+            if now.duration_since(at).is_ok_and(|age| age < waited) {
+                continue;
+            }
+            let sender = sender_of(&dir.join(format!("{id}.txt")), &prefix);
+            out.push((
+                at,
+                Parked {
+                    thread: name.clone(),
+                    id,
+                    sender,
+                },
+            ));
+        }
+    }
+    out.sort_by_key(|entry| entry.0);
+    out.into_iter().map(|(_, p)| p).collect()
+}
+
+/// Whether message `id` still waits unclaimed in the chat inbox `dir`.
+fn still_waiting(dir: &Path, id: &str) -> bool {
+    dir.join(format!("{id}.txt")).exists() && !handed_to_chat(&dir.join("claimed"), id, true)
+}
+
+/// Takes the park record of message `id`: true exactly once, for the one caller whose removal
+/// succeeded, and only while the message still waits unclaimed. That caller gives the one
+/// wake line; every other caller, and a pass after a hook run claimed it, gets false.
+pub fn take_parked(thread: &str, id: &str) -> bool {
+    let Some(root) = Tool::Codex.inbox_root() else {
+        return false;
+    };
+    take_parked_in(&root, thread, id)
+}
+
+fn take_parked_in(root: &Path, thread: &str, id: &str) -> bool {
+    if !safe_component(thread) || !safe_component(id) {
+        return false;
+    }
+    let dir = root.join(thread);
+    std::fs::remove_file(dir.join("parked").join(id)).is_ok() && still_waiting(&dir, id)
 }
 
 /// The message id of a prompt that is exactly a wake line
@@ -1276,6 +1507,127 @@ fn host_probe() {}
 mod harness_tests {
     use super::*;
 
+    /// An inbox with one claimed message and a heartbeat folder whose `s-late` says the Stop
+    /// turn continues, as `hook_output` leaves them for a run that handed a message back.
+    fn claimed_stop(name: &str) -> (PathBuf, PathBuf, Emission, StopBeat) {
+        let root = std::env::temp_dir().join(format!("chat-emit-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (dir, seen) = (root.join("inbox"), root.join("seen"));
+        std::fs::create_dir_all(dir.join("claimed")).expect("an inbox");
+        std::fs::create_dir_all(&seen).expect("a heartbeat folder");
+        let path = dir
+            .join("claimed")
+            .join(format!("m-late.{}.claimed", now_secs()));
+        std::fs::write(&path, b"the body").expect("a claimed message");
+        write_heartbeat(&seen, "s-late", "StopContinued");
+        let emission = Emission {
+            dir: dir.clone(),
+            held: vec![Claimed {
+                id: "m-late".to_string(),
+                path,
+                text: "the body".to_string(),
+            }],
+        };
+        let beat = StopBeat {
+            seen: seen.clone(),
+            session: "s-late".to_string(),
+        };
+        (dir, seen, emission, beat)
+    }
+
+    fn tag(seen: &Path) -> String {
+        let beat = std::fs::read_to_string(seen.join("s-late")).expect("a heartbeat");
+        parse_heartbeat(&beat)
+            .map(|(_, t)| t.to_string())
+            .unwrap_or_default()
+    }
+
+    /// A run whose clock started `ago`, as if the claim was on time and the run then stalled.
+    fn started_ago(ago: Duration) -> std::time::Instant {
+        std::time::Instant::now()
+            .checked_sub(ago)
+            .expect("a past instant")
+    }
+
+    #[test]
+    fn a_run_that_turns_late_before_the_write_prints_nothing_and_gives_the_claim_back() {
+        let (dir, seen, emission, beat) = claimed_stop("late");
+        let mut out = Vec::new();
+        let marked = std::cell::Cell::new(false);
+        let late = emit(
+            Some("{\"decision\":\"block\"}".to_string()),
+            Some(emission),
+            Some(beat),
+            started_ago(EMIT_BUDGET + Duration::from_secs(1)),
+            &mut out,
+            &|_| marked.set(true),
+        );
+        assert_eq!(late, Some(vec!["m-late".to_string()]));
+        assert!(out.is_empty(), "nothing is printed");
+        assert!(!marked.get(), "nothing is marked seen");
+        assert_eq!(
+            std::fs::read(dir.join("m-late.txt")).expect("back"),
+            b"the body"
+        );
+        assert!(!handed_to_chat(&dir.join("claimed"), "m-late", true));
+        assert_eq!(tag(&seen), "StopEnded");
+        // The next run claims it again.
+        assert_eq!(claim(&dir).held.len(), 1);
+    }
+
+    #[test]
+    fn a_run_on_time_prints_and_marks_the_message_sent() {
+        let (dir, seen, emission, beat) = claimed_stop("on-time");
+        let mut out = Vec::new();
+        let marked = std::cell::Cell::new(false);
+        let late = emit(
+            Some("out".to_string()),
+            Some(emission),
+            Some(beat),
+            std::time::Instant::now(),
+            &mut out,
+            &|_| marked.set(true),
+        );
+        assert_eq!(late, None);
+        assert_eq!(out, b"out\n");
+        assert!(marked.get());
+        assert!(handed_to_chat(&dir.join("claimed"), "m-late", false));
+        assert_eq!(tag(&seen), "StopContinued");
+    }
+
+    #[test]
+    fn a_late_claude_stop_continue_with_no_claim_ends_the_turn() {
+        // Claude's waiting-senders Stop claims nothing; its continue line is dropped when late.
+        let (_, seen, _, beat) = claimed_stop("claude-stop");
+        let mut out = Vec::new();
+        let late = emit(
+            Some("continue".to_string()),
+            None,
+            Some(beat),
+            started_ago(EMIT_BUDGET * 2),
+            &mut out,
+            &|_| {},
+        );
+        assert_eq!(late, Some(Vec::new()));
+        assert!(out.is_empty());
+        assert_eq!(tag(&seen), "StopEnded");
+    }
+
+    #[test]
+    fn the_run_clock_starts_no_later_than_now() {
+        let before = std::time::Instant::now();
+        assert!(process_started() <= before + Duration::from_millis(50));
+    }
+
+    #[test]
+    fn a_run_past_the_budget_hands_nothing_over() {
+        assert!(in_time(Duration::from_millis(5_900)));
+        assert!(in_time(EMIT_BUDGET));
+        assert!(!in_time(EMIT_BUDGET + Duration::from_millis(1)));
+        // The 10-second wake turn of #855 is well past it.
+        assert!(!in_time(Duration::from_millis(10_100)));
+    }
+
     fn seen(pid: u32, name: &str, cmd: &[&str]) -> Seen {
         Seen {
             pid,
@@ -1317,5 +1669,84 @@ mod harness_tests {
         assert_eq!(pick_harness("muse", "s-1", &[], &two), None);
         let other = [seen(60, "museum", &[])];
         assert_eq!(pick_harness("muse", "s-1", &[], &other), None);
+    }
+}
+
+#[cfg(test)]
+mod parked_tests {
+    use super::*;
+
+    fn inbox(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("chat-parked-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("thread-1").join("claimed")).expect("an inbox");
+        root
+    }
+
+    fn waiting(root: &Path, id: &str) {
+        let label = super::super::brand::brand().chat_label();
+        std::fs::write(
+            root.join("thread-1").join(format!("{id}.txt")),
+            format!("[{label} from Codex chat \"Gate boss\"; id {id}; reply: x]\nthe body"),
+        )
+        .expect("a message");
+    }
+
+    #[test]
+    fn only_a_message_the_busy_route_parked_is_listed() {
+        let root = inbox("only-parked");
+        waiting(&root, "m-held");
+        waiting(&root, "m-busy");
+        park_in(&root, "thread-1", "m-busy");
+        let listed = parked_in(&root, Duration::ZERO);
+        assert_eq!(
+            listed,
+            vec![Parked {
+                thread: "thread-1".to_string(),
+                id: "m-busy".to_string(),
+                sender: "Codex chat \"Gate boss\"".to_string(),
+            }]
+        );
+        assert!(parked_in(&root, Duration::from_secs(3600)).is_empty());
+    }
+
+    #[test]
+    fn a_parked_message_is_taken_for_its_wake_line_once() {
+        let root = inbox("once");
+        waiting(&root, "m-1");
+        park_in(&root, "thread-1", "m-1");
+        assert!(take_parked_in(&root, "thread-1", "m-1"));
+        assert!(!take_parked_in(&root, "thread-1", "m-1"));
+        assert!(parked_in(&root, Duration::ZERO).is_empty());
+    }
+
+    #[test]
+    fn a_parked_message_a_hook_run_claimed_is_never_taken_and_its_record_goes() {
+        let root = inbox("claimed");
+        waiting(&root, "m-1");
+        park_in(&root, "thread-1", "m-1");
+        let claimed = root.join("thread-1").join("claimed").join("m-1.5.claimed");
+        std::fs::write(&claimed, b"").expect("a claim");
+        assert!(parked_in(&root, Duration::ZERO).is_empty());
+        assert!(!root.join("thread-1").join("parked").join("m-1").exists());
+        park_in(&root, "thread-1", "m-1");
+        assert!(!take_parked_in(&root, "thread-1", "m-1"));
+    }
+
+    #[test]
+    fn a_parked_message_already_handed_over_is_never_taken() {
+        let root = inbox("gone");
+        park_in(&root, "thread-1", "m-1");
+        assert!(!take_parked_in(&root, "thread-1", "m-1"));
+        assert!(parked_in(&root, Duration::ZERO).is_empty());
+    }
+
+    #[test]
+    fn an_unsafe_name_is_never_parked_or_taken() {
+        let root = inbox("unsafe");
+        park_in(&root, "../thread-1", "m-1");
+        park_in(&root, "thread-1", "../m-1");
+        assert!(!root.join("thread-1").join("parked").exists());
+        assert!(!take_parked_in(&root, "thread-1", "../m-1"));
     }
 }

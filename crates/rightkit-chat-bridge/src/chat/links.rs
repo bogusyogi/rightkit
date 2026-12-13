@@ -428,39 +428,67 @@ pub fn all(store: &Store) -> Vec<Link> {
 /// The links with the ssh link each device link falls back to. A device link and an ssh link are
 /// the same computer when the chat device id the device link's computer reported (kept in
 /// `links-identity.json`, never expired) is the id the ssh link pinned, which is stable across
-/// renames and the 24 h listing cache. Until that id is known they are the same computer
-/// when they share a name (ignoring case) or the ssh link's computer reports the device link's
-/// name for itself. Sorted by name, as saved links are.
+/// renames and the 24 h listing cache. Until that id is known on both sides they are the same
+/// computer when they share a name (ignoring case) or the ssh link's computer reports the device
+/// link's name for itself; two known ids that differ are never one computer. Sorted by name, as saved links are.
 fn resolved(store: &Store) -> Vec<(Link, Option<Link>)> {
     let ssh = store.links();
     let meshed = super::mesh::links();
     if meshed.is_empty() {
         return ssh.into_iter().map(|link| (link, None)).collect();
     }
+    // Each paired computer takes the ssh link that pins its chat device id first, all of them
+    // before any name decides; a name decides only for a computer whose id matched none and
+    // that no other paired computer shares the name with, and never an ssh link pinned to
+    // another id. So a namesake listed first cannot take the ssh key of a later computer. When
+    // both ids are known and differ they are two computers, so the name never decides then.
     let mut taken = vec![false; ssh.len()];
-    let mut out: Vec<(Link, Option<Link>)> = Vec::new();
-    for link in meshed {
-        let wanted = same_computer_key(&link.device);
-        let chat_id = identity_of(store, &link).and_then(|i| i.chat_device_id);
-        let by_id = chat_id.as_deref().and_then(|id| {
-            ssh.iter().enumerate().position(|(i, saved)| {
-                !taken[i] && ssh_chat_id(store, saved).as_deref() == Some(id)
-            })
+    let mut twins: Vec<Option<usize>> = vec![None; meshed.len()];
+    let chat_ids: Vec<Option<String>> = meshed
+        .iter()
+        .map(|link| identity_of(store, link).and_then(|i| i.chat_device_id))
+        .collect();
+    for (m, id) in chat_ids.iter().enumerate() {
+        let Some(id) = id else { continue };
+        let found = ssh.iter().enumerate().position(|(i, saved)| {
+            !taken[i] && ssh_chat_id(store, saved).as_deref() == Some(id.as_str())
         });
-        let twin = by_id.or_else(|| {
-            ssh.iter().enumerate().position(|(i, saved)| {
-                !taken[i]
-                    && (same_computer_key(&saved.device) == wanted
-                        || reported_name(store, saved)
-                            .is_some_and(|n| same_computer_key(&n) == wanted))
-            })
-        });
-        let twin = twin.map(|i| {
+        if let Some(i) = found {
             taken[i] = true;
-            ssh[i].clone()
-        });
-        out.push((link, twin));
+            twins[m] = Some(i);
+        }
     }
+    for (m, link) in meshed.iter().enumerate() {
+        let wanted = same_computer_key(&link.device);
+        let namesakes = meshed
+            .iter()
+            .filter(|l| same_computer_key(&l.device) == wanted)
+            .count();
+        if twins[m].is_some() || namesakes != 1 {
+            continue;
+        }
+        let found = ssh.iter().enumerate().position(|(i, saved)| {
+            let ssh_id = ssh_chat_id(store, saved);
+            let pinned_elsewhere = ssh_id
+                .as_deref()
+                .is_some_and(|id| chat_ids.iter().any(|c| c.as_deref() == Some(id)));
+            let conflicting = ssh_id.is_some() && chat_ids[m].is_some();
+            !taken[i]
+                && !pinned_elsewhere
+                && !conflicting
+                && (same_computer_key(&saved.device) == wanted
+                    || reported_name(store, saved).is_some_and(|n| same_computer_key(&n) == wanted))
+        });
+        if let Some(i) = found {
+            taken[i] = true;
+            twins[m] = Some(i);
+        }
+    }
+    let mut out: Vec<(Link, Option<Link>)> = meshed
+        .into_iter()
+        .zip(twins)
+        .map(|(link, twin)| (link, twin.map(|i| ssh[i].clone())))
+        .collect();
     for (i, link) in ssh.into_iter().enumerate() {
         if !taken[i] {
             out.push((link, None));
@@ -505,11 +533,13 @@ pub(super) fn ssh_link_identity(store: &Store, device: &str) -> Option<(Link, St
 }
 
 /// The ssh link a device link falls back to, when the same computer is also linked over ssh.
-fn twin_of(store: &Store, link: &Link) -> Option<Link> {
+/// Found by the device link itself (its `mesh:<device id>`), never by name: two paired computers
+/// of the same name each have their own twin or none.
+pub(super) fn twin_of(store: &Store, link: &Link) -> Option<Link> {
     super::mesh::mesh_id(link)?;
     resolved(store)
         .into_iter()
-        .find(|(l, _)| l.device == link.device)
+        .find(|(l, _)| l.ssh == link.ssh)
         .and_then(|(_, twin)| twin)
 }
 
@@ -540,17 +570,17 @@ pub fn find(store: &Store, device: &str) -> Option<Link> {
 /// The link whose peer reported this stable device id (a device link's own id, or the chat
 /// device id its ssh twin pinned).
 pub fn find_by_device_id(store: &Store, device_id: &str) -> Option<Link> {
+    let same = |id: Option<&str>| id.is_some_and(|id| id.eq_ignore_ascii_case(device_id));
     resolved(store)
         .into_iter()
         .find(|(l, twin)| {
-            l.device_id.as_deref() == Some(device_id)
-                || identity_of(store, l)
-                    .and_then(|i| i.chat_device_id)
-                    .as_deref()
-                    == Some(device_id)
-                || twin
-                    .as_ref()
-                    .is_some_and(|t| t.device_id.as_deref() == Some(device_id))
+            same(l.device_id.as_deref())
+                || same(
+                    identity_of(store, l)
+                        .and_then(|i| i.chat_device_id)
+                        .as_deref(),
+                )
+                || twin.as_ref().is_some_and(|t| same(t.device_id.as_deref()))
         })
         .map(|(link, _)| link)
 }
@@ -915,6 +945,19 @@ fn identity_of(store: &Store, link: &Link) -> Option<PeerIdentity> {
     all.get(&identity_key(link)).cloned()
 }
 
+/// Record `chat_id` as the chat device id `link`'s computer reported, for tests.
+#[cfg(test)]
+pub(super) fn remember_chat_id(store: &Store, link: &Link, chat_id: &str) {
+    let key = identity_key(link);
+    let id = chat_id.to_string();
+    let _ = store.update_state(
+        IDENTITY_FILE,
+        move |all: &mut BTreeMap<String, PeerIdentity>| {
+            all.entry(key).or_default().chat_device_id = Some(id);
+        },
+    );
+}
+
 /// Keep what `link`'s computer reported in `listing` (and `chat_id`), when it reported anything.
 fn remember_identity(store: &Store, link: &Link, listing: &RemoteListing, chat_id: Option<String>) {
     let name = listing.device.trim().to_string();
@@ -1121,11 +1164,31 @@ pub fn list_all(store: &Store) -> Vec<RemoteChats> {
     list_all_within(store, None)
 }
 
-/// [`list_all`] for `status` and `peers`: with `Some(wait)` every link's poll, ssh twin included,
-/// ends within `wait` (C-D4). Bare local titles use the same bound for discovery.
+/// [`list_all`] bounded by `wait`: with `Some(wait)` finding the links and every link's poll, ssh
+/// twin included, end within `wait` (C-D4). A group send's selection (`Listings::all`) and a bare
+/// local title's discovery hold to that one budget before any delivery starts.
 pub fn list_all_within(store: &Store, wait: Option<Duration>) -> Vec<RemoteChats> {
     let deadline = wait.map(|w| Instant::now() + w);
-    let handles: Vec<_> = resolved(store)
+    poll_all(store, resolved(store), deadline)
+}
+
+/// [`list_all`] for `status` and the `peers` listing, which deliver nothing: every link's poll
+/// gets `wait` from when the links are known (`resolved`, whose engine lookup of the device-link
+/// peers is bounded by its own `mesh::PEERS_WAIT`). A slow engine no longer leaves the polls less
+/// than `listing_wait`'s 500 ms minimum, which reported a link that was never asked in time as not
+/// answering; the listing then takes at most about twice `wait`.
+pub fn list_all_listing(store: &Store, wait: Duration) -> Vec<RemoteChats> {
+    let links = resolved(store);
+    poll_all(store, links, Some(Instant::now() + wait))
+}
+
+/// Every link in `links` polled in parallel, each ending by `deadline` when there is one.
+fn poll_all(
+    store: &Store,
+    links: Vec<(Link, Option<Link>)>,
+    deadline: Option<Instant>,
+) -> Vec<RemoteChats> {
+    let handles: Vec<_> = links
         .into_iter()
         .map(|(link, twin)| {
             let store = store.clone();

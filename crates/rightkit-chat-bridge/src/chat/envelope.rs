@@ -458,10 +458,14 @@ fn said_block(origin: &Origin) -> String {
 /// The one visible line that wakes an idle Codex chat for a hidden delivery: who sent
 /// it and the id. The message itself reaches the model as hook-added context on this prompt.
 pub fn wake_line(origin: &Origin, id: &str) -> String {
+    wake_line_from(&who(origin), id)
+}
+
+/// `wake_line` for a sender already named (`who`'s words), as a parked message records it.
+pub fn wake_line_from(who: &str, id: &str) -> String {
     format!(
-        "{}: message from {}; id {id}",
-        super::brand::brand().chat_label(),
-        who(origin)
+        "{}: message from {who}; id {id}",
+        super::brand::brand().chat_label()
     )
 }
 

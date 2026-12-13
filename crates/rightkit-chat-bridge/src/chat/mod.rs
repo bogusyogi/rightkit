@@ -408,13 +408,25 @@ pub fn all_peers(store: &Store, me: &Identity) -> Vec<Peer> {
     all_peers_within(store, me, None)
 }
 
-/// [`all_peers`] for the `peers` listing: `Some(wait)` bounds every link's poll (C-D4). A send
-/// resolving a bare local title uses this same link budget for duplicate-name discovery.
+/// [`all_peers`] with finding the links and every link's poll within one `wait`
+/// (`links::list_all_within`, C-D4).
 pub fn all_peers_within(store: &Store, me: &Identity, wait: Option<Duration>) -> Vec<Peer> {
     roster::merge_with(
         &roster::local_sessions(store),
         &me.alias,
         &links::list_all_within(store, wait),
+        &links::live_sessions_elsewhere(store),
+    )
+}
+
+/// [`all_peers`] for the `peers` listing: every link's poll gets `wait` once the links are known
+/// (`links::list_all_listing`, C-D4). A send resolving a bare local title holds to one budget
+/// instead (`links::list_all_within`).
+pub fn listed_peers(store: &Store, me: &Identity, wait: Duration) -> Vec<Peer> {
+    roster::merge_with(
+        &roster::local_sessions(store),
+        &me.alias,
+        &links::list_all_listing(store, wait),
         &links::live_sessions_elsewhere(store),
     )
 }
@@ -510,18 +522,15 @@ fn repeat_receipt(env: &Envelope, session: &str, seen: store::Delivery) -> Recei
             detail,
         } => receipt(
             ReceiptState::parse(&state).unwrap_or(ReceiptState::Unknown),
-            format!(
-                "{} already reached this chat and was not delivered again. {detail}",
-                which(&msg_id)
-            )
-            .trim()
-            .to_string(),
+            format!("{} {DONE_REPEAT}. {detail}", which(&msg_id))
+                .trim()
+                .to_string(),
         ),
         // Not yet in the chat or its inbox, so not `sent`: the caller checks `inbox`/`status`.
         store::Delivery::InProgress { msg_id } => receipt(
             ReceiptState::Unknown,
             brand::branded(&format!(
-                "{} is still being delivered to this chat (or its delivery stopped midway); it \
+                "{} {IN_PROGRESS_REPEAT} (or its delivery stopped midway); it \
                  is not delivered twice. When it finishes, the receipt arrives as an update: \
                  `@cli@ chat receipt {}` shows it; do not resend.",
                 which(&msg_id),
@@ -533,6 +542,219 @@ fn repeat_receipt(env: &Envelope, session: &str, seen: store::Delivery) -> Recei
             "message id reused with different content".to_string(),
         ),
     }
+}
+
+/// What `repeat_receipt` says of a message another delivery holds in progress.
+const IN_PROGRESS_REPEAT: &str = "is still being delivered to this chat";
+/// What `repeat_receipt` says of a message another delivery already finished.
+const DONE_REPEAT: &str = "already reached this chat and was not delivered again";
+
+/// Whether `receipt` is `repeat_receipt`'s answer: the message's delivery record was claimed by
+/// another delivery of the same id first (`deliver_once`), so this attempt pushed nothing. Only
+/// `repeat_receipt` writes these texts, and they are the same in every version that has the
+/// record, so an older hub's answer to `deliver` is read the same way.
+fn lost_the_claim(receipt: &Receipt) -> bool {
+    (receipt.state == ReceiptState::Unknown && receipt.detail.contains(IN_PROGRESS_REPEAT))
+        || receipt.detail.contains(DONE_REPEAT)
+}
+
+type HoldKey = (String, String);
+
+/// Holds on one message for one chat in this process, by chat and message id: receives running
+/// (`receiving_turn`), hub deliveries running (`delivering`) and deliveries this hub posted to
+/// itself that its worker has not adopted yet (`pending`, `PendingHold`, counted in `count` too).
+#[derive(Default)]
+struct Holders {
+    count: std::collections::HashMap<HoldKey, usize>,
+    /// By the token the request carries (`HANDED_HOLD`): the key and when the hold lapses.
+    pending: std::collections::HashMap<String, (HoldKey, std::time::Instant)>,
+}
+
+impl Holders {
+    fn add(&mut self, key: &HoldKey) {
+        *self.count.entry(key.clone()).or_insert(0) += 1;
+    }
+
+    fn hold(&mut self, key: HoldKey) -> ReceivingTurn {
+        self.add(&key);
+        ReceivingTurn { key }
+    }
+
+    fn let_go(&mut self, key: &HoldKey) {
+        if let Some(count) = self.count.get_mut(key) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.count.remove(key);
+            }
+        }
+    }
+
+    /// Drop the pending holds no worker adopted in time (`PENDING_TTL`); true when any lapsed.
+    fn lapse(&mut self, now: std::time::Instant) -> bool {
+        let lapsed: Vec<String> = self
+            .pending
+            .iter()
+            .filter(|(_, (_, until))| *until <= now)
+            .map(|(token, _)| token.clone())
+            .collect();
+        for token in &lapsed {
+            if let Some((key, _)) = self.pending.remove(token) {
+                self.let_go(&key);
+            }
+        }
+        !lapsed.is_empty()
+    }
+}
+
+static RECEIVING: std::sync::LazyLock<(std::sync::Mutex<Holders>, std::sync::Condvar)> =
+    std::sync::LazyLock::new(Default::default);
+
+fn holders() -> std::sync::MutexGuard<'static, Holders> {
+    RECEIVING
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A hold on a message for one chat; the next receive of it may go once every hold drops.
+pub(super) struct ReceivingTurn {
+    key: HoldKey,
+}
+
+impl Drop for ReceivingTurn {
+    fn drop(&mut self) {
+        holders().let_go(&self.key);
+        RECEIVING.1.notify_all();
+    }
+}
+
+/// The request arg naming the hold a delivery this hub posted to itself took (`PendingHold`).
+const HANDED_HOLD: &str = "hold";
+
+/// A pending hold lapses this long after it was taken: the control reader claims no request older
+/// than this (`control::REQUEST_TTL_MS`). A worker that starts later takes a hold of its own.
+const PENDING_TTL: Duration = Duration::from_millis(control::REQUEST_TTL_MS);
+
+/// A hold this hub takes on a message before it posts its `deliver` to itself, so the message is
+/// held from before the request can be claimed until the worker that claims it adopts the hold
+/// (`delivering`). Dropped, it lets go unless a worker adopted it; `hand_off` leaves it for the
+/// worker. One no worker adopts lapses at `PENDING_TTL`.
+struct PendingHold {
+    token: String,
+    handed: bool,
+}
+
+impl PendingHold {
+    fn take(session: &str, msg_id: &str) -> Self {
+        let token = random_hex(8);
+        let key = (session.to_string(), msg_id.to_string());
+        let now = std::time::Instant::now();
+        let mut holders = holders();
+        if holders.lapse(now) {
+            RECEIVING.1.notify_all();
+        }
+        holders.add(&key);
+        holders
+            .pending
+            .insert(token.clone(), (key, now + PENDING_TTL));
+        Self {
+            token,
+            handed: false,
+        }
+    }
+
+    /// The hub may have claimed the request: its worker adopts the hold.
+    fn hand_off(mut self) {
+        self.handed = true;
+    }
+}
+
+impl Drop for PendingHold {
+    fn drop(&mut self) {
+        if self.handed {
+            return;
+        }
+        let mut holders = holders();
+        if let Some((key, _)) = holders.pending.remove(&self.token) {
+            holders.let_go(&key);
+            drop(holders);
+            RECEIVING.1.notify_all();
+        }
+    }
+}
+
+/// Wait, until `until`, for every other receive of `env` to chat `session` in this process, and
+/// every hub delivery of it (`delivering`), to end, then take the turn. Two transports carry the
+/// same id (pulse#852: a device-link attempt and the sender's ssh retry, which the hub receives
+/// too, `receive_posted`); taking turns makes the second look at the journal and the chat's
+/// delivery record only after the first, and the delivery it handed the hub, are done with them,
+/// so it is a repeat and gets the first's receipt. A first attempt answers at its verdict while
+/// the hub's `deliver` may still wait behind another message to the chat (`session_lock`); that
+/// delivery holds the message from before its request could be claimed (`PendingHold`), so the
+/// second waits for it. `None` when the wait ran out: the caller goes on, and the delivery record
+/// still keeps the chat to one delivery.
+fn receiving_turn(
+    session: &str,
+    env: &Envelope,
+    until: std::time::Instant,
+) -> Option<ReceivingTurn> {
+    let key = (session.to_string(), env.id.clone());
+    let mut running = holders();
+    let mut queued = false;
+    loop {
+        let now = std::time::Instant::now();
+        if running.lapse(now) {
+            RECEIVING.1.notify_all();
+        }
+        if !running.count.contains_key(&key) {
+            return Some(running.hold(key));
+        }
+        if !queued {
+            queued = true;
+            qa_mark("turn_queued");
+        }
+        let left = until.saturating_duration_since(now);
+        if left.is_zero() {
+            return None;
+        }
+        let lapses = running
+            .pending
+            .values()
+            .filter(|(held, _)| *held == key)
+            .map(|(_, at)| at.saturating_duration_since(now))
+            .min()
+            .unwrap_or(left);
+        running = RECEIVING
+            .1
+            .wait_timeout(running, left.min(lapses))
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .0;
+    }
+}
+
+/// The hub's `deliver` request holds its message for its chat, without waiting, until
+/// `hub::handle_control` has done all its work, keeping the message in the chat's inbox
+/// included, so a receive of the same id waits for it (`receiving_turn`). A request this hub
+/// posted to itself adopts the hold taken before it was published (`PendingHold`); any other
+/// (a CLI process's) takes one here. `None` for a request without a chat or a readable envelope.
+pub(super) fn delivering(request: &control::Request) -> Option<ReceivingTurn> {
+    let session = request.args["session"].as_str()?;
+    let envelope = request.args["envelope"].as_str()?;
+    let key = (
+        session.to_string(),
+        links::decode_envelope_local(envelope).ok()?.id,
+    );
+    let mut holders = holders();
+    if let Some(token) = request.args[HANDED_HOLD].as_str()
+        && holders
+            .pending
+            .get(token)
+            .is_some_and(|(held, _)| *held == key)
+    {
+        holders.pending.remove(token);
+        return Some(ReceivingTurn { key });
+    }
+    Some(holders.hold(key))
 }
 
 /// Deliver `env` to the chat `session` at most once. The chat's delivery record is checked and
@@ -549,8 +771,9 @@ fn deliver_once(
     env: &Envelope,
     push: impl FnOnce() -> (Receipt, bool),
 ) -> Receipt {
+    qa_pause("before_claim");
     match store.begin_delivery(session, env) {
-        Ok(store::Delivery::New) => {}
+        Ok(store::Delivery::New) => qa_pause("after_claim"),
         Ok(seen) => return repeat_receipt(env, session, seen),
         // Never dropped: the message is kept in the chat's inbox (unrecorded, so it is read
         // once from there), and the sender is told `unknown`.
@@ -578,6 +801,60 @@ fn deliver_once(
     }
     receipt
 }
+
+/// Test builds only (`test-overrides`): `RIGHTKIT_CHAT_PAUSE` lists `point=gate` entries, joined
+/// like a search path (`std::env::join_paths`). The first arrival at `point` in this process
+/// writes `<gate>.arrived.<pid>` and waits until `<gate>.release` exists, at most ten minutes,
+/// so a test can stop two attempts at the journal or the delivery claim in a chosen order
+/// (pulse#852). Later arrivals pass. Not compiled into a release build.
+#[cfg(feature = "test-overrides")]
+fn qa_pause(point: &str) {
+    let Some(gate) = qa_arrive(point) else {
+        return;
+    };
+    let release = std::path::PathBuf::from(format!("{gate}.release"));
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    while !release.exists() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Test builds only (`test-overrides`): the first arrival at `point` in this process, when
+/// `RIGHTKIT_CHAT_PAUSE` names it, writes `<gate>.arrived.<pid>` and returns the gate.
+#[cfg(feature = "test-overrides")]
+fn qa_arrive(point: &str) -> Option<String> {
+    static ARRIVED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::LazyLock::new(Default::default);
+    let list = std::env::var_os("RIGHTKIT_CHAT_PAUSE")?;
+    let gate = std::env::split_paths(&list).find_map(|entry| {
+        let entry = entry.to_string_lossy().into_owned();
+        let (name, gate) = entry.split_once('=')?;
+        (name == point).then(|| gate.to_string())
+    })?;
+    let first = ARRIVED
+        .lock()
+        .map(|mut arrived| arrived.insert(point.to_string()))
+        .unwrap_or(false);
+    if !first {
+        return None;
+    }
+    std::fs::write(format!("{gate}.arrived.{}", std::process::id()), point).ok()?;
+    Some(gate)
+}
+
+/// Test builds only (`test-overrides`): marks the first arrival at `point` like `qa_pause` and
+/// never waits, so it may run under a lock. `turn_queued` marks an attempt that found another
+/// attempt at the same id holding the receiving turn: the proof a retry overlapped the first.
+#[cfg(feature = "test-overrides")]
+fn qa_mark(point: &str) {
+    let _ = qa_arrive(point);
+}
+
+#[cfg(not(feature = "test-overrides"))]
+fn qa_pause(_point: &str) {}
+
+#[cfg(not(feature = "test-overrides"))]
+fn qa_mark(_point: &str) {}
 
 /// A control request for a delivery that the hub never answered and that has expired (the hub
 /// stopped while it waited): its message is kept in the chat's inbox, once, so a sender told
@@ -842,10 +1119,51 @@ impl FromChat {
 /// can be determined.
 fn sender_link(store: &Store, env: &Envelope) -> Option<links::Link> {
     let id = env.from.device_id.trim();
-    if id.is_empty() || id == local_device_id(store) {
+    if id.is_empty() || id.eq_ignore_ascii_case(&local_device_id(store)) {
         return None;
     }
     links::find_by_device_id(store, id)
+}
+
+/// A post claiming to be a linked computer by its stable device id (in any case) that the
+/// computer did not sign: a caller-chosen sender impersonating a known computer (#191), refused
+/// rather than delivered marked unverified. `forged_by` decides from the computer's links.
+/// A meshed envelope is left to the device link's own authenticated stream. A post with no device
+/// id naming a link is not judged here: it names no linked computer and shows UNVERIFIED under
+/// the name it gave (`origin_of`).
+fn forged_sender_detail(store: &Store, env: &Envelope) -> Option<String> {
+    let meshed = !env.mesh.is_empty() && env.mesh == env.from.device_id;
+    if meshed {
+        return None;
+    }
+    let link = sender_link(store, env)?;
+    let twin = links::twin_of(store, &link);
+    forged_by(&link, twin.as_ref(), |l| signed_by(store, l, env))
+}
+
+/// `forged_sender_detail`'s verdict for a computer's `link` (the device link when it has one)
+/// and its ssh `twin`. Only an ssh link pins a chat key (a device link carries none). When one is
+/// pinned, a post signed by none of the pinned keys is refused. When none is, the post is let
+/// through marked unverified: a computer this one knows by device link alone may still reach it
+/// over its own ssh link when the device link fails (links are one-way), and an ssh link whose
+/// key is not pinned yet is in its trust-on-first-use window right after `chat link`.
+fn forged_by(
+    link: &links::Link,
+    twin: Option<&links::Link>,
+    signed: impl Fn(&links::Link) -> bool,
+) -> Option<String> {
+    let pinned: Vec<&links::Link> = std::iter::once(link)
+        .chain(twin)
+        .filter(|l| l.chat_key.is_some())
+        .collect();
+    let refused = !pinned.is_empty() && !pinned.into_iter().any(signed);
+    refused.then(|| {
+        brand::branded(&format!(
+            "this message claims to be from \"{}\", a linked computer, but is not signed by its \
+             pinned chat key; it was refused, not delivered",
+            link.device
+        ))
+    })
 }
 
 /// Who sent `env`, as this computer states it. The machine is stamped here, with the name of
@@ -916,7 +1234,7 @@ pub fn origin_of(env: &Envelope) -> envelope::Origin {
 fn claims_this_computer(store: &Store, env: &Envelope) -> bool {
     let id = env.from.device_id.trim();
     if !id.is_empty() {
-        return id == local_device_id(store);
+        return id.eq_ignore_ascii_case(&local_device_id(store));
     }
     let me = local_identity(store).map(|me| me.alias).unwrap_or_default();
     env.from.device.trim().eq_ignore_ascii_case(&me) && sender_link(store, env).is_none()
@@ -1855,7 +2173,28 @@ fn deliver_here_by_route(
             state,
             detail,
         };
-        return match control::call_settling(store, "deliver", args, HUB_VERDICT_WAIT, verdict) {
+        // The hub posting to itself holds the message before the request can be claimed, so a
+        // receive of the same id waits for the worker that claims it, which adopts the hold
+        // (pulse#852: the first attempt returns at its verdict, before that worker starts).
+        let pending = hub::is_hub_process().then(|| {
+            let pending = PendingHold::take(&session.id, &env.id);
+            args[HANDED_HOLD] = json!(pending.token);
+            pending
+        });
+        let answer = control::call_settling(store, "deliver", args, HUB_VERDICT_WAIT, verdict);
+        // Claimed, or perhaps claimed at the last moment: the worker adopts it. Withdrawn, never
+        // published or answered (the worker is done): let go.
+        let maybe_claimed = answer.as_ref().is_err_and(|e| {
+            control::is_accepted(e) || (control::is_unknown_outcome(e) && !control::is_withdrawn(e))
+        });
+        if let Some(pending) = pending {
+            if maybe_claimed {
+                pending.hand_off();
+            } else {
+                drop(pending);
+            }
+        }
+        return match answer {
             Ok(reply) if reply["ok"].as_bool() == Some(true) => result(
                 reply["status"]
                     .as_str()
@@ -2960,7 +3299,8 @@ pub fn send_with_files_traced(
             "chat.attach.sent",
             json!({ "files": paths.len(), "bytes": bytes }),
         );
-        send_to_peer(
+        let (file_count, file_bytes) = (attachment.count, attachment.bytes);
+        let outcome = send_to_peer(
             store,
             me,
             from,
@@ -2970,7 +3310,8 @@ pub fn send_with_files_traced(
             Some(attachment),
             id,
             Within::standard(),
-        )
+        )?;
+        Ok(with_file_receipt(outcome, file_count, file_bytes))
     })();
     sending.finish(match &result {
         Ok(outcome) => ReceiptState::parse(&outcome.status)
@@ -2979,6 +3320,40 @@ pub fn send_with_files_traced(
         Err(error) => trace_error_code(error),
     });
     result
+}
+
+/// The sender's receipt for a `--file` send: the files were transferred before the message, so a
+/// receipt that says only the message's state says nothing about them (#592). The saved path is
+/// known only on the receiving computer, so it is not repeated here: the message there names it.
+fn with_file_receipt(mut outcome: SendOutcome, files: u32, bytes: u64) -> SendOutcome {
+    let state = ReceiptState::parse(&outcome.status).unwrap_or(ReceiptState::Unknown);
+    if let Some(line) = file_receipt_line(state, files, bytes) {
+        outcome.detail = if outcome.detail.is_empty() {
+            line
+        } else {
+            format!("{} {line}", outcome.detail)
+        };
+    }
+    outcome
+}
+
+/// What a `--file` send's receipt adds for a message in `state`: the files are on that computer
+/// once the message is delivered, queued or sent there; a held message has not reached its chat
+/// yet, so it names where they were saved only once it is delivered. Nothing for a refused,
+/// failed or unknown outcome.
+fn file_receipt_line(state: ReceiptState, files: u32, bytes: u64) -> Option<String> {
+    let line = match state {
+        ReceiptState::Delivered | ReceiptState::Queued | ReceiptState::Sent => format!(
+            "The {files} file(s) ({bytes} bytes) went to that computer ahead of the message; the \
+             message there names where they were saved."
+        ),
+        ReceiptState::Held => format!(
+            "The {files} file(s) ({bytes} bytes) are on that computer; the message is held there \
+             and names where they were saved once it is delivered."
+        ),
+        _ => return None,
+    };
+    Some(brand::branded(&line))
 }
 
 /// The files of a `--file` send, checked before anything is sent: each an existing regular file
@@ -3480,10 +3855,135 @@ pub fn receive(store: &Store, env: &Envelope) -> Receipt {
     receive_within(store, env, None)
 }
 
+/// How long a post a CLI process took waits for the hub to receive it (`receive_posted`): the
+/// longest receive there, a repeat's `REPEAT_WAIT` after its one-chat lookup (`LOOKUP_WAIT`),
+/// which also covers a first delivery's longest push (an Antigravity turn, 50 s). The post runs
+/// inside the sender's ssh command, which gives up at `links::REMOTE_TIMEOUT`, so it ends with
+/// room for ssh to start and answer.
+const HUB_RECEIVE_WAIT: Duration = REPEAT_WAIT.saturating_add(roster::LOOKUP_WAIT);
+const _: () = assert!(HUB_RECEIVE_WAIT.as_millis() + 5_000 <= links::REMOTE_TIMEOUT.as_millis());
+
+/// `receive` for a post a CLI process took (`<cli> chat post`, which a sender's ssh retry runs).
+/// With the hub running here the whole receive is handed to it (control op `hub::RECEIVE`), where
+/// the chat comes from the scan lane's snapshot or a bounded lookup of that one chat. Here, with
+/// no scan lane, `hub::local_chat` sweeps every chat with no bound, and on a large chat folder that
+/// outlasted the sender's `links::REMOTE_TIMEOUT` (pulse#852). Every check runs once, in the hub;
+/// nothing is checked or journaled here. A hub that claimed the post and does not answer within
+/// `HUB_RECEIVE_WAIT` is `unknown` (send it again): the receive still runs to the end there, and
+/// a repeat of the id is answered from its journal and the chat's delivery record, so the chat
+/// gets it once. The receive runs here as before, sweeping, whenever the hub ran none of it: no
+/// hub, Chat off, a hub that cannot find the chat (`hub::RECEIVE_LOCALLY`: an idle Desktop chat
+/// its last sweep did not list, or none yet), a hub that does not know the op, a request that was
+/// never written, or one withdrawn unclaimed (`control::is_withdrawn`: a dead hub or a stalled
+/// reader). A request the hub took at the last moment is `unknown`, as it may run there.
+pub fn receive_posted(store: &Store, env: &Envelope) -> Receipt {
+    if hub::is_hub_process() || !store.chat_enabled() || !control::hub_running(store) {
+        return receive(store, env);
+    }
+    let started = std::time::Instant::now();
+    let handoff = trace::start(store, &env.id, "receiver.hub_handoff");
+    let args = json!({"envelope": links::encode_envelope(env)});
+    let answer = control::call(store, hub::RECEIVE, args, HUB_RECEIVE_WAIT);
+    let unknown = |detail: String| Receipt {
+        msg_id: env.id.clone(),
+        session: env.to.session.clone(),
+        ..Receipt::unknown(detail)
+    };
+    // `None`: the hub ran none of the receive, so it runs here.
+    let (receipt, outcome) = match answer {
+        Ok(reply) if reply["ok"].as_bool() == Some(true) && reply[hub::RECEIVE_LOCALLY] == true => {
+            (None, "not_found_in_hub")
+        }
+        Ok(reply) if reply["ok"].as_bool() == Some(true) => (
+            Some(Receipt {
+                msg_id: reply["msg_id"].as_str().unwrap_or(&env.id).to_string(),
+                session: env.to.session.clone(),
+                state: reply["status"]
+                    .as_str()
+                    .and_then(ReceiptState::parse)
+                    .unwrap_or(ReceiptState::Unknown),
+                detail: reply["detail"].as_str().unwrap_or("").to_string(),
+            }),
+            // A hub from before `receive` answers Chat off and busy before it reads the op.
+            if reply["receipt"].as_bool() == Some(true) {
+                "received"
+            } else {
+                "answered_before_op"
+            },
+        ),
+        Ok(reply)
+            if reply["error"]
+                .as_str()
+                .is_some_and(|e| e.starts_with(hub::UNKNOWN_REQUEST)) =>
+        {
+            (None, "old_hub")
+        }
+        Ok(reply) => (
+            Some(unknown(reply["error"].as_str().map_or_else(
+                || brand::branded("@product@ refused"),
+                str::to_string,
+            ))),
+            "hub_error",
+        ),
+        // The hub claimed the post and is still receiving it: its outcome is not known here. It
+        // runs to the end in the hub, whose late `delivered` update is a device-link receive's
+        // (`receive_found`: a repeat sends none unless it waited out `REPEAT_WAIT`).
+        Err(e) if control::is_accepted(&e) => (
+            Some(unknown(brand::branded(&format!(
+                "@product@ here has the message and did not finish receiving it within {} s; it \
+                 reaches the chat at most once, so sending it again is safe.",
+                HUB_RECEIVE_WAIT.as_secs()
+            )))),
+            "no_answer",
+        ),
+        // Never claimed and withdrawn: the hub did nothing with it.
+        Err(e) if control::is_withdrawn(&e) => (None, "unclaimed"),
+        // Taken at the last moment: it may still run in the hub.
+        Err(e) if control::is_unknown_outcome(&e) => (
+            Some(unknown(format!("{e} Send the message again."))),
+            "claimed_late",
+        ),
+        // The request was never written (the hub stopped meanwhile, or its folder failed).
+        Err(_) => (None, "not_handed"),
+    };
+    handoff.finish(receipt.as_ref().map_or(outcome, |r| r.state.as_str()));
+    // The receive itself is logged where it ran (`chat.receive`, `process` `hub` or `cli`); this
+    // line ties the CLI process's answer to it. Fixed words and numbers only.
+    sendlog::event(
+        if receipt
+            .as_ref()
+            .is_some_and(|r| matches!(r.state, ReceiptState::Unknown))
+        {
+            rightkit_logs::Level::Warn
+        } else {
+            rightkit_logs::Level::Info
+        },
+        "chat.receive.handoff",
+        json!({
+            "state": receipt.as_ref().map_or("local", |r| r.state.as_str()),
+            "outcome": outcome,
+            "durationMs": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            "pid": std::process::id(),
+        }),
+    );
+    receipt.unwrap_or_else(|| receive(store, env))
+}
+
 /// `receive`, with the verdict wait a group send's device-link post asked for (`verdict_ms`,
 /// `receiver_verdict`): the chat here is then reported `queued` past that wait, so one slow
 /// chat on this computer does not hold the sender.
 pub fn receive_within(store: &Store, env: &Envelope, verdict_ms: Option<u64>) -> Receipt {
+    receive_found(store, env, verdict_ms, None)
+}
+
+/// `receive_within` for a chat the caller already found (`hub::receive_request`, which looks it
+/// up before it takes the post); `None` looks it up here.
+pub(super) fn receive_found(
+    store: &Store,
+    env: &Envelope,
+    verdict_ms: Option<u64>,
+    found: Option<LocalSession>,
+) -> Receipt {
     let verdict = receiver_verdict(verdict_ms);
     let started = std::time::Instant::now();
     let mut repeat = false;
@@ -3495,7 +3995,7 @@ pub fn receive_within(store: &Store, env: &Envelope, verdict_ms: Option<u64>) ->
     }
     let acceptance = trace::start(store, &env.id, "receiver.accept");
     let mut reason = "";
-    let receipt = receive_inner(store, env, &mut repeat, &mut reason, verdict);
+    let receipt = receive_inner(store, env, found, &mut repeat, &mut reason, verdict);
     acceptance.finish(receipt.state.as_str());
     let took_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     // The sender stops waiting 15 s after its first attempt and, after a redial, 45 s in all, and
@@ -3531,6 +4031,9 @@ pub fn receive_within(store: &Store, env: &Envelope, verdict_ms: Option<u64>) ->
                     ReceiptState::Delivered | ReceiptState::Queued | ReceiptState::Held
                 ),
             "pid": std::process::id(),
+            // `hub` when the hub received it (the device link, or a post a CLI process handed
+            // over, `receive_posted`), `cli` when a CLI process did, with no hub to hand it to.
+            "process": if hub::is_hub_process() { "hub" } else { "cli" },
         }),
     );
     receipt
@@ -3586,6 +4089,7 @@ fn receiver_verdict(verdict_ms: Option<u64>) -> Duration {
 fn receive_inner(
     store: &Store,
     env: &Envelope,
+    found: Option<LocalSession>,
     repeat: &mut bool,
     reason: &mut &'static str,
     verdict: Duration,
@@ -3611,23 +4115,34 @@ fn receive_inner(
              (use `@cli@ chat send` here)",
         ));
     }
+    if let Some(detail) = forged_sender_detail(store, env) {
+        *reason = "forged_sender";
+        return refuse(&detail);
+    }
     // In the hub the target comes from the scan lane's snapshot, and a lookup of that one chat
     // (at most `LOOKUP_WAIT`) only when the snapshot does not list it; never a sweep. Every
     // delivery used to sweep every chat folder itself (on the Dell ~7 GB), so under a disk stall a
-    // burst of deliveries queued behind sweeps that took minutes. A `receive` in a CLI process (no
-    // hub there) sweeps for itself, as before.
-    let lookup = trace::start(store, &env.id, "receiver.lookup");
-    let found = hub::local_chat(
-        store,
-        &env.to.session,
-        roster::LOOKUP_WAIT,
-        hub::ChatId::Session,
-    );
-    lookup.finish(match &found {
-        Ok(Some(_)) => "ok",
-        Ok(None) => "not_found",
-        Err(roster::LookupTimedOut) => "timed_out",
-    });
+    // burst of deliveries queued behind sweeps that took minutes. A post a CLI process took is
+    // received in the hub when one runs (`receive_posted`), which found the chat before it took
+    // the post (`found`); with none, it sweeps for itself.
+    let found = match found {
+        Some(session) => Ok(Some(session)),
+        None => {
+            let lookup = trace::start(store, &env.id, "receiver.lookup");
+            let found = hub::local_chat(
+                store,
+                &env.to.session,
+                roster::LOOKUP_WAIT,
+                hub::ChatId::Session,
+            );
+            lookup.finish(match &found {
+                Ok(Some(_)) => "ok",
+                Ok(None) => "not_found",
+                Err(roster::LookupTimedOut) => "timed_out",
+            });
+            found
+        }
+    };
     let session = match found {
         Ok(Some(session)) => session,
         Ok(None) => {
@@ -3648,21 +4163,17 @@ fn receive_inner(
     };
     let session = &session;
     let repeat_until = std::time::Instant::now() + REPEAT_WAIT;
-    match store.journal_seen(store::origin_key(env), &env.id, &store::payload_hash(env)) {
-        store::Seen::New => {}
-        store::Seen::Duplicate => {
-            *repeat = true;
-            match settled_delivery(store, &session.id, env, repeat_until) {
-                // The id is in the journal but the chat has no record of it: the first attempt
-                // was never kept (it was refused or failed before the chat or its inbox had it),
-                // or is queued in the hub and has not begun. Refusing it as a "duplicate" told the
-                // sender nothing was wrong while nothing was delivered. `deliver_once` is the
-                // at-most-once gate (it marks the id in progress under one lock), so delivering
-                // here cannot reach the chat twice.
-                store::Delivery::New => {}
-                seen => return repeat_receipt(env, &session.id, seen),
-            }
-        }
+    let turn_wait = trace::start(store, &env.id, "receiver.turn_wait");
+    let turn = receiving_turn(&session.id, env, repeat_until);
+    turn_wait.finish(if turn.is_some() { "taken" } else { "timed_out" });
+    let journal = store.journal_seen(store::origin_key(env), &env.id, &store::payload_hash(env));
+    qa_pause("after_journal");
+    let seen_before = match journal {
+        // The journal keys by origin, and a sender's ssh retry carries another origin than its
+        // device-link attempt with the same id (pulse#852): the chat's own delivery record,
+        // keyed by id and payload, says whether this is a repeat of a delivery in flight or done.
+        store::Seen::New => !matches!(store.peek_delivery(&session.id, env), store::Delivery::New),
+        store::Seen::Duplicate => true,
         store::Seen::Conflict => {
             *reason = "id_conflict";
             return refuse("message id reused with different content");
@@ -3674,16 +4185,38 @@ fn receive_inner(
                 "@product@ could not record the message on this computer, so it was not delivered; send it again.",
             ));
         }
+    };
+    if seen_before {
+        *repeat = true;
+        match settled_delivery(store, &session.id, env, repeat_until) {
+            // The id was seen but the chat has no record of it: the first attempt was never kept
+            // (it was refused or failed before the chat or its inbox had it), or is queued in the
+            // hub and has not begun. Refusing it as a "duplicate" told the sender nothing was
+            // wrong while nothing was delivered. `deliver_once` is the at-most-once gate (it marks
+            // the id in progress under one lock), so delivering here cannot reach the chat twice.
+            store::Delivery::New => {}
+            seen => return repeat_receipt(env, &session.id, seen),
+        }
     }
     let delivery = trace::start(store, &env.id, "receiver.delivery");
     let mut receipt = deliver_here_within(store, session, env, None, verdict);
     delivery.finish(receipt.state.as_str());
+    // Two attempts at the same id that did not take turns (they ran in two processes, or the turn
+    // wait ran out) can both look before either claimed the chat's delivery record (pulse#852):
+    // the one that lost the claim in `deliver_once` pushed nothing and got the first's record.
+    // That holds for an attempt already counted a repeat too (the journal had the id, the
+    // delivery record did not yet): what decides is this attempt's own claim. It waits for the
+    // first delivery's receipt below and is not counted.
+    let lost = lost_the_claim(&receipt);
+    if lost {
+        *repeat = true;
+    }
     // A repeat that raced the first delivery (it had not marked the id in progress when this one
     // looked) is told "being delivered right now"; wait for the first to finish and give its receipt.
     // It waits only when the first delivery is still running (an `Unknown` for any other reason
     // is final: waiting would only spend the sender's redial wait), and only for what is left of
     // the one `REPEAT_WAIT` budget the first wait started.
-    let mut taken_from_first = false;
+    let mut taken_from_first = lost;
     if *repeat && receipt.state == ReceiptState::Unknown {
         let mut seen = store.peek_delivery(&session.id, env);
         if matches!(seen, store::Delivery::InProgress { .. }) {
@@ -4166,5 +4699,344 @@ mod from_chat_tests {
         let read = FromChat::read(&nowhere(), &me, &terminal, Some(&sessions[..]));
         assert_eq!(read.harness, "");
         assert!(read.stamp.is_none());
+    }
+}
+
+#[cfg(test)]
+mod forged_tests {
+    use super::*;
+
+    fn link(device: &str, ssh: &str, key: Option<&str>) -> links::Link {
+        links::Link {
+            device: device.to_string(),
+            ssh: ssh.to_string(),
+            chat_key: key.map(str::to_string),
+            ..links::Link::default()
+        }
+    }
+
+    fn fresh(name: &str) -> Store {
+        let dir = std::env::temp_dir().join(format!("chat-forged-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp store");
+        Store::new(&dir)
+    }
+
+    /// A receiver whose ssh link to the sender pins the sender's device id and chat key, and a
+    /// post from that sender, signed for the receiver when `signed`.
+    fn linked_pair(name: &str, signed: bool) -> (Store, Envelope) {
+        let sender = fresh(&format!("{name}-from"));
+        let receiver = fresh(&format!("{name}-to"));
+        let mut to_sender = link("Mac", "mac.local", chat_public_key(&sender).as_deref());
+        to_sender.device_id = Some(local_device_id(&sender));
+        receiver.save_links(&[to_sender]).expect("links");
+        let env = Envelope::new(
+            Sender {
+                device: "Mac".to_string(),
+                session: "s-1".to_string(),
+                name: "Claude chat on Mac".to_string(),
+                harness: "claude".to_string(),
+                device_id: local_device_id(&sender),
+            },
+            Target {
+                device: "Dell".to_string(),
+                session: "s-2".to_string(),
+            },
+            "hello",
+        )
+        .expect("envelope");
+        let mut to_receiver = link("Dell", "dell", None);
+        to_receiver.device_id = Some(local_device_id(&receiver));
+        let env = if signed {
+            seal(&sender, &to_receiver, env)
+        } else {
+            env
+        };
+        (receiver, env)
+    }
+
+    #[test]
+    fn a_post_signed_by_the_pinned_key_is_not_refused() {
+        let (receiver, env) = linked_pair("signed", true);
+        assert!(!env.sig.is_empty(), "the sender has a chat key");
+        assert_eq!(forged_sender_detail(&receiver, &env), None);
+    }
+
+    #[test]
+    fn an_unsigned_post_naming_a_keyed_computer_is_refused_through_receive() {
+        let (receiver, env) = linked_pair("unsigned", false);
+        assert!(forged_sender_detail(&receiver, &env).is_some());
+        let receipt = receive(&receiver, &env);
+        assert_eq!(receipt.state, ReceiptState::Refused);
+        assert!(
+            receipt.detail.contains("claims to be from \"Mac\""),
+            "{}",
+            receipt.detail
+        );
+    }
+
+    #[test]
+    fn the_device_id_in_another_case_still_names_the_computer() {
+        let (receiver, mut env) = linked_pair("case", false);
+        env.from.device_id = env.from.device_id.to_uppercase();
+        assert!(forged_sender_detail(&receiver, &env).is_some());
+    }
+
+    #[test]
+    fn this_computer_s_own_id_in_another_case_is_its_own() {
+        let (receiver, mut env) = linked_pair("own", false);
+        env.from.device_id = local_device_id(&receiver).to_uppercase();
+        assert!(claims_this_computer(&receiver, &env));
+        assert_eq!(receive(&receiver, &env).state, ReceiptState::Refused);
+    }
+
+    #[test]
+    fn a_post_with_no_linked_device_id_is_not_judged_by_its_name() {
+        let (receiver, mut env) = linked_pair("noid", false);
+        env.from.device_id = String::new();
+        assert_eq!(forged_sender_detail(&receiver, &env), None);
+        env.from.device_id = "an-unlinked-computer".to_string();
+        assert_eq!(forged_sender_detail(&receiver, &env), None);
+    }
+
+    #[test]
+    fn the_twin_s_pinned_key_counts_when_the_device_link_pins_none() {
+        let dev = link("Mac", "mesh:dev-1", None);
+        let ssh = link("Mac", "mac.local", Some("bb"));
+        assert!(forged_by(&dev, Some(&ssh), |_| false).is_some());
+        assert!(forged_by(&dev, Some(&ssh), |l| l.ssh == "mac.local").is_none());
+        assert!(forged_by(&dev, Some(&ssh), |l| l.ssh == "mesh:dev-1").is_some());
+    }
+
+    #[test]
+    fn an_unmeshed_post_naming_a_device_link_only_computer_is_let_through() {
+        // B may post here over its own ssh link when the device link fails, signed with a key
+        // this computer never pinned: delivered marked unverified, not refused.
+        assert!(forged_by(&link("Mac", "mesh:dev-1", None), None, |_| false).is_none());
+    }
+
+    /// Paired computers for the test thread that set them; other tests' threads see none, so the
+    /// one process-wide provider does not change their links. `chat.deliver` answers delivered.
+    struct TestMesh;
+
+    thread_local! {
+        static TEST_PEERS: std::cell::RefCell<Vec<mesh::MeshPeer>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    impl mesh::MeshChat for TestMesh {
+        fn peers(&self) -> Vec<mesh::MeshPeer> {
+            TEST_PEERS.with(|p| p.borrow().clone())
+        }
+        fn call(
+            &self,
+            _device_id: &str,
+            method: &str,
+            _params: serde_json::Value,
+        ) -> Result<serde_json::Value, mesh::MeshFailure> {
+            if method == mesh::DELIVER {
+                return Ok(json!({"status": "delivered", "detail": "Delivered."}));
+            }
+            Err(mesh::MeshFailure {
+                code: "test_unanswered".to_string(),
+                message: "not answered in this test".to_string(),
+                may_have_arrived: false,
+            })
+        }
+    }
+
+    fn paired(peers: &[(&str, &str)]) {
+        static INSTALLED: std::sync::Once = std::sync::Once::new();
+        INSTALLED.call_once(|| mesh::set_provider(std::sync::Arc::new(TestMesh)));
+        TEST_PEERS.with(|p| {
+            *p.borrow_mut() = peers
+                .iter()
+                .map(|(id, name)| mesh::MeshPeer {
+                    device_id: (*id).to_string(),
+                    name: (*name).to_string(),
+                })
+                .collect();
+        });
+    }
+
+    #[test]
+    fn the_twin_s_key_refuses_an_unsigned_post_through_the_store() {
+        let (receiver, env) = linked_pair("twin-store", false);
+        let mut links = receiver.links();
+        links[0].device = "TwinBox".to_string();
+        receiver.save_links(&links).expect("links");
+        paired(&[("mesh-twin-store", "TwinBox")]);
+        // The sender is named by its device link; only its ssh twin pins the key.
+        let named = sender_link(&receiver, &env).expect("the sender's link");
+        assert_eq!(mesh::mesh_id(&named), Some("mesh-twin-store"));
+        assert!(forged_sender_detail(&receiver, &env).is_some());
+        assert_eq!(receive(&receiver, &env).state, ReceiptState::Refused);
+        paired(&[]);
+    }
+
+    #[test]
+    fn a_namesake_listed_first_never_takes_the_twin_of_the_computer_its_id_names() {
+        let (receiver, _) = linked_pair("same-name", false);
+        let mut links = receiver.links();
+        links[0].device = "SameBox".to_string();
+        receiver.save_links(&links).expect("links");
+        let pinned = links[0]
+            .device_id
+            .clone()
+            .expect("the ssh link pins the sender's id");
+        let (a, b) = (
+            link("SameBox", "mesh:mesh-same-a", None),
+            link("SameBox", "mesh:mesh-same-b", None),
+        );
+        links::remember_chat_id(&receiver, &b, &pinned);
+        for order in [
+            [("mesh-same-a", "SameBox"), ("mesh-same-b", "SameBox")],
+            [("mesh-same-b", "SameBox"), ("mesh-same-a", "SameBox")],
+        ] {
+            paired(&order);
+            assert!(links::twin_of(&receiver, &a).is_none(), "{order:?}");
+            assert_eq!(
+                links::twin_of(&receiver, &b).map(|t| t.ssh),
+                Some("mac.local".to_string()),
+                "{order:?}"
+            );
+        }
+        paired(&[]);
+    }
+
+    #[test]
+    fn a_namesake_whose_known_id_conflicts_with_the_ssh_pin_takes_no_twin_or_key() {
+        let (receiver, mut env) = linked_pair("conflict", false);
+        let mut links = receiver.links();
+        links[0].device = "ConflictBox".to_string();
+        receiver.save_links(&links).expect("links");
+        let other = link("ConflictBox", "mesh:mesh-conflict", None);
+        links::remember_chat_id(&receiver, &other, "another-computer-chat-id");
+        paired(&[("mesh-conflict", "ConflictBox")]);
+        assert!(links::twin_of(&receiver, &other).is_none());
+        env.from.device_id = "mesh-conflict".to_string();
+        assert!(forged_sender_detail(&receiver, &env).is_none());
+        paired(&[]);
+    }
+
+    #[test]
+    fn an_ambiguous_name_decides_no_twin() {
+        let (receiver, _) = linked_pair("ambiguous", false);
+        let mut links = receiver.links();
+        links[0].device = "TwoBox".to_string();
+        links[0].device_id = None;
+        receiver.save_links(&links).expect("links");
+        paired(&[("mesh-two-a", "TwoBox"), ("mesh-two-b", "TwoBox")]);
+        assert!(links::twin_of(&receiver, &link("TwoBox", "mesh:mesh-two-a", None)).is_none());
+        assert!(links::twin_of(&receiver, &link("TwoBox", "mesh:mesh-two-b", None)).is_none());
+        paired(&[]);
+    }
+
+    #[test]
+    fn this_computer_s_own_id_in_another_case_names_no_link() {
+        let (receiver, mut env) = linked_pair("own-link", false);
+        // A link to this computer itself (ssh to localhost) pins this computer's own id.
+        let mut own = link("Loopback", "localhost", None);
+        own.device_id = Some(local_device_id(&receiver));
+        let mut links = receiver.links();
+        links.push(own);
+        receiver.save_links(&links).expect("links");
+        env.from.device_id = local_device_id(&receiver).to_uppercase();
+        assert!(sender_link(&receiver, &env).is_none());
+    }
+
+    #[test]
+    fn a_file_send_s_receipt_names_the_files_through_the_send() {
+        let store = fresh("file-send");
+        paired(&[("mesh-file-box", "FileBox")]);
+        let file = std::env::temp_dir().join(format!("chat-file-send-{}.txt", std::process::id()));
+        std::fs::write(&file, b"hello").expect("a file");
+        let me = Identity {
+            alias: "Dell".to_string(),
+        };
+        let from = Caller {
+            id: "s-1".to_string(),
+            name: "Claude chat".to_string(),
+            reply_socket: None,
+            detected: false,
+        };
+        let outcome = send_with_files_traced(
+            &store,
+            &me,
+            &from,
+            FileTarget::Reply {
+                device: "FileBox",
+                session: "s-9",
+            },
+            "see the file",
+            std::slice::from_ref(&file),
+            &|_| Ok(()),
+            "m-file-send",
+        )
+        .expect("a receipt");
+        paired(&[]);
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(outcome.status, "delivered", "{}", outcome.detail);
+        assert!(
+            outcome
+                .detail
+                .contains("1 file(s) (5 bytes) went to that computer"),
+            "{}",
+            outcome.detail
+        );
+    }
+
+    #[test]
+    fn an_ssh_link_before_its_key_is_pinned_lets_the_post_through() {
+        assert!(forged_by(&link("Mac", "mac.local", None), None, |_| false).is_none());
+        let dev = link("Mac", "mesh:dev-1", None);
+        assert!(forged_by(&dev, Some(&link("Mac", "mac.local", None)), |_| false).is_none());
+    }
+
+    fn outcome(status: &str) -> SendOutcome {
+        SendOutcome {
+            msg_id: "m-1".to_string(),
+            to: placeholder("Claude chat", "Mac"),
+            status: status.to_string(),
+            detail: "Delivered.".to_string(),
+        }
+    }
+
+    #[test]
+    fn a_file_send_s_receipt_names_the_files_after_its_detail() {
+        let done = with_file_receipt(outcome("delivered"), 2, 10);
+        assert!(done.detail.starts_with("Delivered. "), "{}", done.detail);
+        assert!(
+            done.detail
+                .contains("2 file(s) (10 bytes) went to that computer")
+        );
+        let held = with_file_receipt(outcome("held"), 1, 5);
+        assert!(held.detail.contains("held there"), "{}", held.detail);
+        assert_eq!(
+            with_file_receipt(outcome("refused"), 1, 5).detail,
+            "Delivered."
+        );
+    }
+
+    #[test]
+    fn a_file_receipt_line_for_each_state() {
+        for state in [
+            ReceiptState::Delivered,
+            ReceiptState::Queued,
+            ReceiptState::Sent,
+        ] {
+            let line = file_receipt_line(state, 2, 10).expect("a line");
+            assert!(
+                line.contains("2 file(s) (10 bytes) went to that computer"),
+                "{line}"
+            );
+        }
+        for state in [
+            ReceiptState::Refused,
+            ReceiptState::Unknown,
+            ReceiptState::Unsupported,
+        ] {
+            assert!(file_receipt_line(state, 1, 5).is_none());
+        }
     }
 }
