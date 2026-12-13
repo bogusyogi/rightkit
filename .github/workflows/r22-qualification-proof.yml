@@ -327,7 +327,7 @@ jobs:
     timeout-minutes: 15
     env:
       REQUESTED: ${{ inputs.admission_commit }}
-      RUSTRIGHT: 52203ef9768144662f1ab560d8392b1203d11784
+      RUSTRIGHT: e954700592dc70f5bd6402d79c2a24b4b9a49b59
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -357,11 +357,13 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$RUSTRIGHT"
-          go build -trimpath -ldflags "-X main.commit=52203ef9768144662f1ab560d8392b1203d11784" -o "$RUNNER_TEMP/gate" .
-          go build -trimpath -o "$RUNNER_TEMP/standard" ./standard
-          mkdir "$RUNNER_TEMP/gate-home"
-          jq -n --arg check "$RUNNER_TEMP/standard" --arg digest "$(sha256sum "$RUNNER_TEMP/standard" | cut -d' ' -f1)" \
-            '{cmd: [$check], sha256: [$digest]}' > "$RUNNER_TEMP/gate-home/floor.json"
+          go build -trimpath -ldflags "-X main.commit=e954700592dc70f5bd6402d79c2a24b4b9a49b59" -o "$RUNNER_TEMP/gate" .
+          go build -trimpath -ldflags "-X main.commit=e954700592dc70f5bd6402d79c2a24b4b9a49b59" -o "$RUNNER_TEMP/gate-bin/gate-standard" ./standard
+      - name: Pin the standard with the script shipped to hosted app jobs
+        working-directory: rightkit
+        run: |
+          set -euo pipefail
+          node --input-type=module -e 'import { GATE_FLOOR_SCRIPT } from "./packages/ci/manifest.mjs"; console.log(GATE_FLOOR_SCRIPT)' | node --input-type=commonjs
       - name: Require Class A to pass and the repeat to reuse every check
         working-directory: rightkit
         run: |
@@ -375,6 +377,16 @@ jobs:
               any(.class_a.checks[]; .id == "standard")' "$RUNNER_TEMP/$pass.json"
           done
           jq -e '.class_a.counts | .ran == 0 and .cached == .total' "$RUNNER_TEMP/repeat.json"
+      - name: A cached pass cannot admit a changed checker
+        working-directory: rightkit
+        run: |
+          set -euo pipefail
+          export GATE_HOME="$RUNNER_TEMP/gate-home"
+          echo changed >> "$RUNNER_TEMP/gate-bin/gate-standard"
+          result=0
+          "$RUNNER_TEMP/gate" ci . --to check --commit "$GITHUB_SHA" --json > "$RUNNER_TEMP/refusal.json" || result=$?
+          test "$result" -eq 2
+          jq -e '.status == "refused" and (.error | contains("is not the program the floor pins"))' "$RUNNER_TEMP/refusal.json"
       - name: Report failing checks
         if: failure()
         run: |

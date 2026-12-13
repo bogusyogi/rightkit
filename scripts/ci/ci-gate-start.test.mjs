@@ -332,6 +332,16 @@ test("the summary job checks out every file its verdict imports (run 48827660232
   assert.ok(seen.size > 3, "the walk followed shards.mjs into packages/release");
 });
 
+test("candidate admission builds from the exact RustRight revision reported by the gate", () => {
+  const workflow = parseYaml(fs.readFileSync(path.join(ROOT, ".github/workflows/r22-qualification-proof.yml"), "utf8"));
+  const admission = workflow.jobs["candidate-admission"];
+  const pin = admission.env.RUSTRIGHT;
+  assert.match(pin, /^[a-f0-9]{40}$/);
+  const build = admission.steps.find((s) => s.run?.includes("go build"));
+  assert.ok(build.run.includes('test "$(git rev-parse HEAD)" = "$RUSTRIGHT"'));
+  assert.ok(build.run.includes(`-ldflags "-X main.commit=${pin}" -o "$RUNNER_TEMP/gate" .`));
+});
+
 test("GC-T25: only ci.yml and chrome-pins.yml start on a push (to main); no workflow starts on a pull request; every gate build in a workflow carries main.commit", () => {
   const dir = path.join(ROOT, ".github/workflows");
   for (const name of fs.readdirSync(dir).filter((f) => f.endsWith(".yml"))) {

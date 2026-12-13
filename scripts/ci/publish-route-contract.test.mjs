@@ -34,6 +34,17 @@ test("a workflow change whose publish.yml drops the contract step fails prefligh
   assert.match(problems[0].problem, /publish-preflight/);
 });
 
+test("preflight catches a workflow change that would break RustRight C1 before main is pushed", (t) => {
+  const root = tree(t);
+  const file = ".github/workflows/ci.yml";
+  const check = () => publishRouteContract({ root, range: range([file]), checks: [] });
+  assert.deepEqual(check(), []);
+  fs.appendFileSync(path.join(root, file), "\n# another toolchain install\n");
+  assert.match(check()[0].problem, /GC-T25.*C1/);
+  fs.unlinkSync(path.join(root, file));
+  assert.match(check()[0].problem, /GC-T25.*C1/);
+});
+
 test("the committed publish route passes when a CI script changes", (t) => {
   assert.deepEqual(publishRouteContract({ root: tree(t), range: range(["scripts/ci/gate.mjs"]) }), []);
 });
