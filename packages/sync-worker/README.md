@@ -86,7 +86,7 @@ The worker cannot know who the account's root device is: the first roster entry 
 
 ### Signature checks (Ed25519)
 
-Signatures are verified with WebCrypto `Ed25519` (falling back to `NODE-ED25519`) wherever workerd provides it. `GET /v2/sync/health` reports `signature_verify`. If a runtime has neither, signatures are only **recorded**: every other check above still runs, nothing is verified for authenticity, and clients (which verify every op, entry and checkpoint themselves) remain the enforcement point. A signature that is checked and fails is always refused.
+Signatures are verified with WebCrypto `Ed25519` (falling back to `NODE-ED25519`) wherever workerd provides it. `GET /v2/sync/health` reports `signature_verify`. `REQUIRE_ED25519` defaults to on (it is off only when set to `false`, case-insensitive). With it on, a runtime that has neither algorithm refuses every write (`POST /v2/sync/roster`, `POST /v2/sync/log/push` and `POST /v2/sync/checkpoints`) with `503 ed25519_unavailable` before the body is read, while reads and health still work. Only when an operator sets `REQUIRE_ED25519=false` do signatures fall back to being **recorded**: every other check above still runs, nothing is verified for authenticity, and clients (which verify every op, entry and checkpoint themselves) remain the enforcement point. A signature that is checked and fails is always refused.
 
 ### Checkpoint floor (rollback guard)
 
