@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { agentDoorViolation } from "../build-control-policy/src/index.mjs";
+import { agentDoorViolation, claudeHookDecision } from "../build-control-policy/src/index.mjs";
 import { claudeDoorDecision, doorDenial } from "./door-policy.mjs";
 
 const GATE = "D:/.rightkit-managed/trusted-gates/abc/node_modules/@rightkit/release/bin/rightkit-gate.mjs";
@@ -44,6 +44,51 @@ test("a sealed staged candidate is a door too; an unsealed one, or another path 
   assert.equal(agentDoorViolation(`node ${CAND.replace(SHA, "d".repeat(64))} --to package`, options), "untrusted-gate");
   assert.equal(agentDoorViolation(`node D:/elsewhere/candidates/${SHA}/node_modules/@rightkit/release/bin/rightkit-gate.mjs --to package`, options), "untrusted-gate");
 });
+
+for (const platform of ["win32", "darwin"]) {
+  const inspect = (command) => claudeHookDecision({ platform, cwd: import.meta.dirname, tool_input: { command } });
+
+  test(`${platform}: the door admits only the script-free pnpm lock operations`, () => {
+    const options = { ...host(() => GATE), platform };
+    for (const command of [
+      "pnpm install --ignore-scripts --frozen-lockfile",
+      "pnpm install --lockfile-only --ignore-scripts",
+      "pnpm install --lockfile-only --ignore-scripts --offline",
+      "pnpm --dir apps/client install --offline --ignore-scripts --lockfile-only",
+      "pnpm install --ignore-workspace --lockfile-only --ignore-scripts",
+      "pnpm install --frozen-lockfile --lockfile-only --ignore-pnpmfile --ignore-scripts",
+    ]) assert.equal(agentDoorViolation(command, options), null, command);
+    const base = "pnpm install --lockfile-only --ignore-scripts --offline";
+    for (const command of [
+      "pnpm install", "pnpm install --ignore-scripts", "pnpm install --frozen-lockfile --ignore-scripts --offline",
+      "pnpm --ignore-scripts=false install --lockfile-only --ignore-scripts",
+      "pnpm --unknown install --lockfile-only --ignore-scripts",
+      "pnpm install --lockfile-only --ignore-scripts --unknown",
+      "pnpm install --lockfile-only --ignore-scripts --ignore-pnpmfile",
+      "pnpm install --lockfile-only --ignore-scripts --ignore-scripts",
+      `${base} --ignore-scripts=false`, `${base} --config.ignore-scripts=false`, `${base} --no-ignore-scripts`,
+      `${base} package-name`, `${base} && pnpm run build`, "pnpm build",
+    ]) assert.ok(agentDoorViolation(command, options), command);
+    const reason = inspect("pnpm install --lockfile-only --offline").hookSpecificOutput?.permissionDecisionReason;
+    assert.match(reason, /--lockfile-only.*--ignore-scripts/);
+    assert.doesNotMatch(reason, /--to compile|--to package/);
+    assert.match(inspect("cargo generate-lockfile --offline").hookSpecificOutput?.permissionDecisionReason, /rustright-managed-build:block/);
+  });
+
+  test(`${platform}: the hook refuses shim help and points to the trusted launcher`, () => {
+    const inspection = String.raw`cd /d/Claude/pulse && grep -n -i "cargo\|gate\|lock" docs/agent-rules/workspace.md | cut -c1-240 | head -20; ls /c/Users/dev/AppData/Local/RustRight/bin | head`;
+    const shim = "/c/Users/dev/AppData/Local/pnpm/bin/rightkit-gate --help";
+    assert.equal(inspect(inspection).decision, "allow");
+    for (const command of [shim, `${inspection}; ${shim} 2>&1 | head -30`]) {
+      const result = inspect(command).hookSpecificOutput;
+      assert.equal(result?.permissionDecision, "deny");
+      assert.match(result.permissionDecisionReason, /untrusted-gate/);
+      assert.match(result.permissionDecisionReason, /rightkit-host-gate --help/);
+      assert.doesNotMatch(result.permissionDecisionReason, /--to compile|--to package/);
+    }
+    assert.equal(inspect("rightkit-host-gate --help").decision, "allow");
+  });
+}
 
 test("the door denial names only stages that exist: compile and package", () => {
   for (const violation of ["cargo build", "right-release dev", "right-release test", "tauri dev", "right-release qa", "right-release upload", "right-release publish", "right-release build", "tauri build", "xcodebuild archive", "gradle assembleRelease"]) {

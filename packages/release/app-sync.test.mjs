@@ -141,7 +141,7 @@ test("right-release sync renders a Pulse-shaped app from its standard sidecar, a
     assert.deepEqual(ws["hub-qa-e2e"].systems, ["macos"]);
     for (const w of gate.workspaces) assert.ok(w.reads.includes("right-release.standard.json"), `${w.id} re-keys when the overrides change`);
     assert.deepEqual(gate.fingerprints, ["rustc --version", "node --version"]);
-    assert.deepEqual(gate.checks.filter((c) => /^lock-/.test(c.id)), [], "no lock row: `cargo metadata --locked --offline --no-deps` checks nothing");
+    assert.deepEqual(gate.checks.filter((c) => /^lock-/.test(c.id)).map((c) => c.id), gate.workspaces.map((w) => `lock-${w.id}`));
 
     const toolchain = fs.readFileSync(path.join(repo, "rust-toolchain.toml"), "utf8");
     assert.match(toolchain, /^profile = "minimal"$/m);
@@ -494,18 +494,70 @@ test("an app's own checks survive a sync (a pnpm install command and a core-test
   ];
   const r = syncedRepo(onePassFiles({ "gate.json": JSON.stringify({ checks: [...syncOwn, ...own] }) }));
   try {
-    assert.deepEqual(r.gate.checks.map((c) => c.id), ["standard", "fmt-root", ...own.map((c) => c.id)], "the standard check, sync's fmt row, then every app check, in order");
-    assert.deepEqual(r.gate.checks.slice(2), own, "an app check is kept as the app wrote it");
+    assert.deepEqual(r.gate.checks.map((c) => c.id), ["standard", "fmt-root", "lock-root", ...own.map((c) => c.id)], "the standard check, sync's fmt and lock rows, then every app check, in order");
+    assert.deepEqual(r.gate.checks.slice(3), own, "an app check is kept as the app wrote it");
     assert.deepEqual(planRepoSync(r.repo).actions, [], "a second sync writes nothing");
   } finally { r.cleanup(); }
 });
 
-test("sync writes no lock-<id> row: cargo metadata --locked --offline --no-deps passes with a stale or missing lock, so it checks nothing", () => {
+test("lock inputs include non-default members and a path crate's inherited root manifest", () => {
+  const r = syncedRepo(onePassFiles({
+    "Cargo.toml": "[workspace]\ndefault-members = ['a']\nmembers = ['a', 'b']\n[workspace.dependencies]\nb = { path = 'b' }\n[workspace.package]\nversion = '0.1.0'\n",
+    "a/Cargo.toml": "[package]\nname = 'a'\nversion.workspace = true\n[dependencies]\nb.workspace = true\n",
+    "b/Cargo.toml": pkg("b"),
+    "b/src/lib.rs": "",
+    "app/Cargo.toml": pkg("app", "[workspace]\n[dependencies]\na = { path = '../a' }\n"),
+    "app/src/lib.rs": "",
+    "app/Cargo.lock": lock("app", "a"),
+  }));
+  try {
+    const reads = (id) => r.gate.checks.find((c) => c.id === id).reads;
+    assert.ok(reads("lock-root").includes("b/Cargo.toml"));
+    assert.ok(reads("lock-app").includes("Cargo.toml"));
+    assert.ok(reads("lock-app").includes("a/Cargo.toml"));
+    assert.ok(reads("lock-app").includes("b/Cargo.toml"));
+  } finally { r.cleanup(); }
+});
+
+test("lock inputs cover glob additions, transitive path dependencies and Cargo configuration", () => {
+  const r = syncedRepo(onePassFiles({
+    "Cargo.toml": "[workspace]\nmembers = ['a', 'members/*']\nresolver = '2'\n",
+    "a/Cargo.toml": pkg("a", "[dependencies]\nb = {path = '../b'}\n"),
+    "b/Cargo.toml": pkg("b"),
+    "b/src/lib.rs": "",
+    "members/c/Cargo.toml": pkg("c"),
+    "members/c/src/lib.rs": "",
+    ".cargo/config.toml": "[net]\noffline = true\n",
+  }));
+  try {
+    assert.deepEqual(r.gate.checks.find((c) => c.id === "lock-root").reads,
+      [".cargo/config.toml", "Cargo.lock", "Cargo.toml", "a/Cargo.toml", "b/Cargo.toml", "members", "rust-toolchain.toml"]);
+  } finally { r.cleanup(); }
+});
+
+test("a lock check resolves member and path dependencies and rejects stale or missing locks without writing", () => {
   const r = syncedRepo(onePassFiles());
   try {
-    assert.deepEqual(r.gate.checks.filter((c) => /^lock-/.test(c.id) || /cargo\s+metadata/.test(c.cmd ?? "")), []);
-    assert.deepEqual(r.gate.checks.map((c) => c.id), ["standard", "fmt-root"]);
-    // The lock is still held: the `--locked` build rows refuse a stale one, and a workspace is found by its Cargo.lock.
+    const check = r.gate.checks.find((c) => c.id === "lock-root");
+    assert.deepEqual(check.reads, ["Cargo.lock", "Cargo.toml", "a/Cargo.toml", "rust-toolchain.toml"]);
+    const [cmd, ...args] = check.cmd.split(" ");
+    const run = () => spawnSync(cmd, args, { cwd: path.join(r.repo, check.dir), encoding: "utf8" });
+    const valid = run();
+    assert.equal(valid.status, 0, valid.error?.message ?? valid.stderr);
+    const file = path.join(r.repo, "Cargo.lock");
+    const original = fs.readFileSync(file, "utf8");
+    fs.writeFileSync(path.join(r.repo, "a/Cargo.toml"), pkg("a").replace("0.1.0", "0.2.0"));
+    const stale = run();
+    assert.equal(stale.status, 101, stale.stderr);
+    assert.match(stale.stderr, /--locked/);
+    assert.equal(fs.readFileSync(file, "utf8"), original);
+    fs.unlinkSync(file);
+    assert.equal(run().status, 101);
+    assert.equal(fs.existsSync(file), false);
+    git(r.repo, "add", "-A");
+    const plan = planRepoSync(r.repo);
+    assert.ok(plan.blockers.some((b) => b.rule === "R1-lock-missing"));
+    assert.ok(!plan.actions.some((a) => a.file === "gate.json"));
     const ws = r.gate.workspaces[0];
     for (const row of [...ws.b, ...ws.build, ...ws.tests]) if (/\bcargo (?:build|test|clippy)\b/.test(row)) assert.match(row, / --locked /, row);
   } finally { r.cleanup(); }
@@ -696,7 +748,7 @@ for (const app of ["heardright", "pulse", "coderight"]) {
       assert.deepEqual(r.plan.onePassCandidates.map((c) => c.id), old.workspaces.filter((w) => !w.one_pass).map((w) => w.id).sort(), `${app}: one_pass candidates`);
       assert.deepEqual(r.plan.onePassCandidates.map((c) => c.id), gate.workspaces.filter((w) => !w.one_pass).map((w) => w.id).sort(), `${app}: candidates are the generated separate-clippy workspaces`);
       assert.deepEqual(gate.checks.filter((c) => /^fmt-/.test(c.id)).map((c) => c.id).sort(), old.checks.filter((c) => /^fmt-/.test(c.id)).map((c) => c.id).sort(), `${app}: fmt rows`);
-      assert.deepEqual(gate.checks.filter((c) => /^lock-/.test(c.id)), []);
+      assert.deepEqual(gate.checks.filter((c) => /^lock-/.test(c.id)).map((c) => c.id), gate.workspaces.map((w) => `lock-${w.id}`));
       assert.deepEqual(gate.env, old.env);
       assert.deepEqual(gate.fingerprints, old.fingerprints);
       assert.deepEqual(gate.workspaces.map((w) => w.id), old.workspaces.map((w) => w.id), `${app}: workspaces`);

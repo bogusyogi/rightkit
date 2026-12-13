@@ -172,7 +172,12 @@ Not covered yet: `swift/ios-app-template`, `spikes`. `desktop-app-template` is n
 Changes to the CI planner, selector or dependent evidence logic select `rightkit-chat-bridge`
 and its Rust dependents plus an `@rightkit/ci` package smoke test. These exercise native tests,
 dependent checks and package evidence on both hosts. Mixed changes retain every other affected
-unit. The reviewed scanner upgrade (#2336), restoration (#2349) and dispatch-only migration (#2351) require exact before and after Git blobs. They also select the release package and dependents of both tooling packages. Other global inputs still stop planning.
+unit. The reviewed scanner upgrade (#2336), restoration (#2349) and dispatch-only migration (#2351) require exact before and after Git blobs. They also select the release package and dependents of both tooling packages.
+
+For the exact reviewed change to `shards.mjs` in #2350, the Rust test crate is
+`rightkit-agent-engine-core`. Its three dependents reproduce the eight checks from #2337
+and exercise the split on both hosts. The npm smoke test and all units selected by
+other changes still run. Other global inputs still stop planning.
 
 Static validation and native shard and closure jobs run together in one dispatch.
 Both `ci.yml` & `publish.yml` require `request_id` & full `expected_sha`; first guard checks ID syntax
@@ -212,7 +217,7 @@ A selector requests the retired fixture route and is refused. The three gate inp
 | `private-repo-guard` | Linux | Refuses a private repository |
 | `plan` | Linux | `scripts/ci/ci-plan.mjs`: asks `gate.mjs --plan --host <os>` what Windows and macOS each have to verify (each OS against its own last-green marker), then cuts that into the jobs below |
 | `shards-windows`, `shards-macos` | one job per shard | `gate.mjs --select "<tokens>" --steps test`: clippy, feature checks & rustdoc before selected crate tests; failed preflight skips that unit’s tests & consumers while independent units continue; npm package tests; root suites; each Swift package. `fail-fast: false`, so one red shard never hides another |
-| `closure-windows`, `closure-macos` | up to 4 jobs per OS | `--steps closure`: every dependent of a changed crate is compiled with default features and with its `checkFeatureSets` rows (all features unless the config says otherwise) |
+| `closure-windows`, `closure-macos` | up to 4 Windows jobs and 2 macOS jobs | `--steps closure` compiles each dependent with default features and its configured feature sets. The planner balances jobs by Cargo check count (`closureTargetWeight` defaults to 4). The 20-minute job limit still applies. |
 | `hygiene` | Linux | Required `--steps lock,fmt` for selected crates & shared secret scan of selected crate/package sources; installs frozen release dependency closure with lifecycle scripts disabled |
 | `ownership` | Linux | Independent required ownership validation; advisory dependency graphs follow without delaying native qualification |
 | `mark-green-windows`, `mark-green-macos` | Linux | Dispatch only: advance that OS's compilation baseline when guard, plan, hygiene & exact host command proof pass; overall ownership remains required independently |
@@ -227,7 +232,7 @@ Swift root-manifest check share the `root` job. `ci/shards.json` can change the 
 `closureChunkSize`, `closureMaxJobs`) or pin units to their own job (`solo`).
 
 Rust cache paths follow Cargo workspace roots: root members share `. -> target`; a standalone crate with its own workspace uses
-`crates/<name> -> target`. Each workspace is named once per job. Cache restoration does not establish compile evidence.
+`crates/<name> -> target`. Each workspace is named once per job. Closure cache keys include the sorted crate names, check feature sets and consumer rows. Changing the contents of a job invalidates its previous exact hit. Cache restoration does not establish compile evidence.
 
 `rk-setup` saves no Rust cache from a job that failed or was stopped (`cache-on-failure: false`, orthic#36 item 137):
 `rust-cache` never saves again on an exact key hit, so a partial `target` saved once is what every later run with that

@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { crateWorkspaces, pathDependencies, reverseDependents } from "../../packages/release/crate-workspaces.mjs";
 import { reviewedScanUpgrade, selectRust, selectNpm } from "./select.mjs";
 import { selectionArgs } from "./shards.mjs";
 
@@ -37,6 +39,38 @@ test("the #2332 planner fix and a simultaneous contract pin still cover the rele
   assert.deepEqual(rust(changedPaths), { all: false, test: [bridge], check: ["dependent"] });
   const release = { name: "@rightkit/release", dir: "packages/release", deps: [] };
   assert.deepEqual(selectNpm({ changedPaths, packages: [...packages, release] }), { all: false, test: ["packages/ci", "packages/release"] });
+});
+
+const closurePair = ["7b153186dcdbbedee5bf1929383283193b1b00ce", "284285cef181cd8bbfa626f23ba3abb394662ab6"];
+test("#2350 selects the three real engine dependents and preserves mixed source changes", () => {
+  const changedPaths = ["scripts/ci/shards.mjs", "scripts/ci/select.mjs", "packages/other/index.js"];
+  const scanUpgrade = reviewedScanUpgrade(changedPaths, () => closurePair);
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const workspaces = crateWorkspaces(root);
+  const deps = pathDependencies(root, {}, workspaces);
+  const select = (paths) => selectRust({ changedPaths: paths, scanUpgrade, members: workspaces, dependents: (names) => reverseDependents(names, deps) });
+  const selection = select(changedPaths);
+  assert.deepEqual(selection.test, ["rightkit-agent-engine-core"]);
+  assert.deepEqual(selection.check, ["rightkit-agent-engine", "rightkit-agent-engine-mobile-runtime", "rightkit-agent-server"]);
+  assert.deepEqual(select([...changedPaths, "crates/rightkit-chat-bridge/src/lib.rs"]).test, ["rightkit-agent-engine-core", bridge]);
+  assert.deepEqual(selectNpm({ changedPaths, scanUpgrade, packages }).test, ["packages/ci", "packages/other"]);
+  assert.throws(() => selectRust({ changedPaths, scanUpgrade, members }), /requires rightkit-agent-engine-core/);
+  for (const extra of ["scripts/ci/gate.mjs", ".github/workflows/ci.yml", "ci/shards.json"]) {
+    const mixed = [...changedPaths, extra];
+    assert.throws(() => select(mixed), /global input/);
+    assert.throws(() => selectNpm({ changedPaths: mixed, scanUpgrade, packages }), /global input/);
+  }
+});
+
+test("#2350 requires the exact old and new shards blobs in both registries", () => {
+  const changedPaths = ["scripts/ci/shards.mjs"];
+  const [base, head] = closurePair;
+  for (const pair of [[head, base], [null, head], [base, null], [base, base], [head, head]]) {
+    const scanUpgrade = reviewedScanUpgrade(changedPaths, () => pair);
+    assert.equal(scanUpgrade, false);
+    assert.throws(() => selectRust({ changedPaths, scanUpgrade, members }), /global input/);
+    assert.throws(() => selectNpm({ changedPaths, scanUpgrade, packages }), /global input/);
+  }
 });
 
 test("a push without a baseline and gate dispatch both select the parent diff", () => {

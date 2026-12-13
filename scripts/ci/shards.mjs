@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,6 +35,8 @@ export const DEFAULT_SHARDS = Object.freeze({
   npmTargetWeight: 6,
   /** Dependents compiled by one closure job (until closureMaxJobs is reached). */
   closureChunkSize: 10,
+  /** Target weight of one closure job: about one cargo check command per point (see closureWeight). Keeps a job inside the 20-minute gate-start limit (G16). */
+  closureTargetWeight: 4,
   /** At most this many closure jobs per runner OS: a big dependent set shares jobs rather than paying setup in many. */
   closureMaxJobs: 4,
   /** Units that always get a job of their own: crate names and npm directories. */
@@ -91,6 +94,16 @@ export function rustWeight(entry = {}, platform = process.platform) {
 }
 
 /**
+ * How many cargo check commands the closure step runs for a dependent (mirrors the closure loop in gate.mjs): the plain check,
+ * one per non-empty check feature set, and each consumer row's targets. A dependent with several feature rows costs several builds.
+ */
+export function closureWeight(entry = {}, platform = process.platform) {
+  const checkSets = hostFeatureSets(entry, platform, "checkFeatureSets") ?? defaultCheckFeatureSets(entry);
+  const consumers = (entry.consumerRows ?? []).reduce((count, row) => count + (row.targets?.length || 1), 0);
+  return 1 + checkSets.filter((features) => features.length).length + consumers;
+}
+
+/**
  * Deterministic first-fit-decreasing packing. units: [{ name, weight }]. A unit that is `solo`, or whose weight
  * reaches `target`, gets its own group. Returns groups in creation order: [{ anchor, members, weight }], where
  * `anchor` (the heaviest member, ties by name) names the group, and `members` are sorted by name.
@@ -116,7 +129,7 @@ export const appliesOn = (config, host, name) => { const os = config?.rust?.[nam
 /** Shard config: defaults, then ci/shards.json, validated. */
 export function shardsConfig(overrides = {}) {
   const merged = { ...DEFAULT_SHARDS, ...overrides };
-  for (const key of ["rustTargetWeight", "npmTargetWeight", "closureChunkSize", "closureMaxJobs"]) {
+  for (const key of ["rustTargetWeight", "npmTargetWeight", "closureChunkSize", "closureTargetWeight", "closureMaxJobs"]) {
     if (!Number.isInteger(merged[key]) || merged[key] < 1) throw new Error(`ci/shards.json: ${key} must be a positive integer`);
   }
   if (!Array.isArray(merged.solo) || merged.solo.some((s) => typeof s !== "string")) throw new Error("ci/shards.json: solo must be a list of crate names and npm directories");
@@ -167,15 +180,35 @@ export function planHost({ host, label, universe, selection, config = {}, shards
     out.push({ id, kind: "rust", tokens: members.map((n) => `rust:${n}`).join(" "), units: members.length, rust: true, swift: false, cacheKey: `rk-${label}-${id}` });
   }
 
-  // Dependents that must still compile: the sorted list is dealt round-robin into ceil(n / chunk size) jobs, at most
-  // closureMaxJobs. Their artifacts are mostly shared third-party crates, so a cache keyed by job number is reused.
+  // Closure membership changes with the selected dependents. A bucket number alone
+  // can restore an unrelated exact hit that rust-cache then never updates.
   const dependents = [...new Set((selection.rust?.check ?? []).filter(applies))].sort();
-  const jobs = Math.min(settings.closureMaxJobs, Number.isInteger(maxJobs.closure) && maxJobs.closure >= 1 ? maxJobs.closure : Infinity, Math.ceil(dependents.length / settings.closureChunkSize));
-  for (let index = 0; index < jobs; index += 1) {
-    const members = dependents.filter((_, i) => i % jobs === index);
-    const id = `closure-${index + 1}`;
-    closure.push({ id, kind: "closure", tokens: members.map((n) => `rust-check:${n}`).join(" "), units: members.length, rust: true, swift: false, cacheKey: `rk-${label}-${id}` });
+  const platform = host === "macos" ? "darwin" : host === "windows" ? "win32" : process.platform;
+  const weighted = dependents.map((name) => ({ name, weight: closureWeight(config.rust?.[name], platform) }));
+  const totalWeight = weighted.reduce((sum, unit) => sum + unit.weight, 0);
+  // Jobs by count (closureChunkSize) and by cargo commands (closureTargetWeight): a few dependents with many feature rows,
+  // such as rightkit-agent-server, must not share one job (orthic#88: closure-1 hit the 20-minute limit on both hosts).
+  const jobs = Math.min(
+    settings.closureMaxJobs,
+    Number.isInteger(maxJobs.closure) && maxJobs.closure >= 1 ? maxJobs.closure : Infinity,
+    dependents.length,
+    Math.max(Math.ceil(dependents.length / settings.closureChunkSize), Math.ceil(totalWeight / settings.closureTargetWeight)),
+  );
+  // Heaviest first into the lightest job (ties by job index), so the jobs carry near-equal numbers of cargo commands.
+  const buckets = Array.from({ length: jobs }, () => ({ members: [], weight: 0 }));
+  for (const unit of [...weighted].sort((a, b) => b.weight - a.weight || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    const bucket = buckets.reduce((best, candidate) => (candidate.weight < best.weight ? candidate : best));
+    bucket.members.push(unit.name);
+    bucket.weight += unit.weight;
   }
+  buckets.forEach((bucket, index) => {
+    const members = bucket.members.sort();
+    const id = `closure-${index + 1}`;
+    const tokens = members.map((n) => `rust-check:${n}`).join(" ");
+    const inputs = members.map((name) => [name, config.rust?.[name]]);
+    const key = createHash("sha256").update(JSON.stringify(inputs)).digest("hex").slice(0, 24);
+    closure.push({ id, kind: "closure", tokens, units: members.length, rust: true, swift: false, cacheKey: `rk-${label}-closure-${key}` });
+  });
 
   // npm: static groups of packages; each job builds only its packages' workspace dependency closure.
   const npmGroups = groupUnits((universe.npm ?? []).map((dir) => ({ name: dir, weight: 1 })), settings.npmTargetWeight, settings.solo);
