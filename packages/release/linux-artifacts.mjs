@@ -63,7 +63,7 @@ export function packLinuxArtifacts({ root, archive, app, version, commit, split,
   const arch = linuxArch(run);
   for (const item of archive.include) if (!fs.existsSync(path.join(root, item))) throw new Error(`linux artifacts: ${item} does not exist; build it before packing`);
   const shipped = archive.include.flatMap((item) => listFiles(fs, root, item));
-  requireLinuxOwnerKey(shipped.map((file) => ({ name: path.relative(root, file), bytes: fs.readFileSync(file) })), ownerKeys);
+  requireLinuxOwnerKey(shipped.map((file) => ({ name: path.relative(root, file).split(path.sep).join("/"), bytes: fs.readFileSync(file) })), ownerKeys);
   const glibc = glibcFloor(shipped, { run, fs });
   fs.mkdirSync(outDir, { recursive: true });
   const file = `${archive.name}-${version}-linux-${arch}.tar.gz`;

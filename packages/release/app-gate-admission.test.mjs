@@ -109,7 +109,8 @@ test("the wiring: the upload gate asks after the commit check and before the con
 });
 
 test("a resumed build keeps its first lease's createdAt, so the artifact its earlier process wrote is not stale; a fresh build starts a new one", () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lease-"));
+  // macOS exposes /var via a link. A managed storage root must be physical.
+  const root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "lease-"));
   try {
     const base = { app: "app", version: "1.0.0", managedRoot: root, log: () => {}, processIdentity: () => ({}) };
     const first = beginArtifactLease({ ...base, now: 1_000_000 });

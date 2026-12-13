@@ -313,7 +313,20 @@ export function tscReads(row, { root, tracked, lockRoots, read, exists } = {}) {
 // installed, and are not under what the check says it reads. Links are followed first: a workspace package reached
 // through node_modules is the folder it links to.
 export function outsideReads(listed, reads, root, { realpath = (f) => fs.realpathSync(f) } = {}) {
-  const real = (f) => { try { return realpath(f); } catch { return path.resolve(f); } };
+  // A listed file may have disappeared. Resolve its nearest existing parent so
+  // an alias of the repository (including /var on macOS) cannot hide that read.
+  const real = (f) => {
+    let dir = path.resolve(f);
+    const tail = [];
+    for (;;) {
+      try { return path.join(realpath(dir), ...tail); } catch {
+        const parent = path.dirname(dir);
+        if (parent === dir) return path.resolve(f);
+        tail.unshift(path.basename(dir));
+        dir = parent;
+      }
+    }
+  };
   const base = real(root);
   const out = new Set();
   for (const file of listed) {
