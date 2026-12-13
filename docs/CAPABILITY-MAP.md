@@ -83,7 +83,7 @@ Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners 
 | browser-qa | `@rightkit/qa-chrome` | advise | fingerprinted | 5 (0 block, 5 advise) | @rightkit/qa-chrome: published 0.1.12 (npm) |
 | build-control-policy | `@rightkit/build-control-policy` | none | declaration-only | 0 | @rightkit/build-control-policy: none recorded |
 | channel-memory | `rightkit-channel-memory` | none | declaration-only | 0 | rightkit-channel-memory: published 0.2.3 (crates.io) |
-| chat-bridge | `rightkit-chat-bridge` | none | declaration-only | 0 | rightkit-chat-bridge: published 0.2.13 (crates.io) |
+| chat-bridge | `rightkit-chat-bridge` | none | declaration-only | 0 | rightkit-chat-bridge: published 0.2.15 (crates.io) |
 | clipboard | `rightkit-clipboard` | none | declaration-only | 0 | rightkit-clipboard: published 0.1.0 (crates.io) |
 | clipboard-history | `rightkit-clipboard-history` | none | declaration-only | 0 | rightkit-clipboard-history: published 0.4.1 (crates.io) |
 | cloud-sync | `rightkit-sync` | none | declaration-only | 0 | rightkit-sync: published 0.4.5 (crates.io) |
