@@ -391,6 +391,7 @@ struct Raw {
 /// # include_cache = true               # also the cache folder (re-creatable, off by default)
 /// # extra_paths = ["/abs/other/folder"]
 /// process_names = ["ViewRight"]        # the app's image names: the run refuses while one is running
+/// # process_names = ["~/AppData/Local/Programs/Pulse/Pulse.exe"]   # a path entry names one executable
 /// # credential_owner_required = true  # require an explicit installed credential-owner binding
 ///
 /// [[snapshot.credentials]]             # real OS store items, by the app's namespace
@@ -420,7 +421,10 @@ pub struct SnapshotConfig {
     #[serde(default)]
     pub exclude: Vec<String>,
     /// Image names of the app and its helpers (`ViewRight`, `viewright.exe`): the run refuses
-    /// to start while any is running. Required, because a snapshot of a running app is not one.
+    /// to start while any is running. An entry with a path separator is an executable path
+    /// (absolute or `~/...`) and matches only the process running that file, so a helper with the
+    /// app's image name in another folder is not the app; a process whose path cannot be read
+    /// matches it by image name. Required, because a snapshot of a running app is not one.
     #[serde(default)]
     pub process_names: Vec<String>,
     #[serde(default)]

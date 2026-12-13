@@ -140,6 +140,7 @@ Adrian, 2026-11-03: "dev mode, is mine. im the fucking owner, my data. no dummy 
 [snapshot]
 app_name = "ViewRight"          # data, config and local folders, from rightkit-fs AppDirs (account home, no environment)
 process_names = ["ViewRight"]   # required: the run refuses to start while one of these is running
+# process_names = ["~/AppData/Local/Programs/Pulse/Pulse.exe"]   # an entry with a path separator names one executable, not every process of that image name
 # flat = true, include_cache = true, extra_paths = ["/abs/folder"]
 # suite_shared = true           # also the suite shared folder, Orthic Labs/shared (shared models, service records)
 
@@ -151,6 +152,8 @@ accounts = ["license-device-id"]
 package = "app.orthic.viewright.dev"   # a debuggable test package (last segment dev, qa, test or debug)
 serial = "emulator-5554"               # required; the snapshot never picks "the only attached device"
 ```
+
+`process_names` entries are image names (`ViewRight`, `viewright.exe`, matched without case or `.exe`) or, when the entry has a `/` or `\`, executable paths. Name a path when the app shares its image name with a helper that runs on its own: Pulse's app is `~/AppData/Local/Programs/Pulse/Pulse.exe` and its hook-run CLI is `.../Pulse/Helpers/pulse.exe`, so `process_names = ["~/AppData/Local/Programs/Pulse/Pulse.exe"]` refuses while the app runs and lets the helper pass, where the bare name `pulse` refuses on both. A path is absolute or `~/...` under the account home, `/` and `\` are alike, and on Windows case and a trailing `.exe` do not count; there are no wildcards, so list each installed binary. A process whose path the runner cannot read (another user's or a protected one) matches a path entry by its image name, so an unreadable process that might be the app still refuses. Bare names and paths can be mixed. A helper that does not share the app's name is still named, as before.
 
 `suite_shared = true` adds the suite shared folder (`Orthic Labs/shared`, resolved for the account like the suite's own root, never from the environment): declare it when the app reads or writes the shared model store or service records, and list every suite app that can touch it in `process_names`. `[snapshot.android]` copies the package's private data dir with `adb exec-out run-as <package> tar` into the snapshot folder, records a path and sha256 listing of the dir on the device (taken before and after the copy, so a dir that changed while copied refuses the start), and the restore force-stops the package, empties the dir, unpacks the tar with `adb shell run-as <package> tar -xf -` and lists it again: a listing that differs fails the run. It refuses a package that is running, a release build (`run-as` refuses it) and a package whose last segment is not a test one; it never uninstalls (an uninstall deletes the data); and it leaves out the top-level `lib` entry, which can be a symlink into the installed APK. The manifest hash covers the Android copy, and the receipt records `snapshot.android`.
 

@@ -69,7 +69,7 @@ An app that has journeys declares what the run snapshots and restores. `rightkit
 ```toml
 [snapshot]
 app_name = "ViewRight"           # data, config and local folders, from rightkit-fs AppDirs (the account home, no environment)
-process_names = ["ViewRight"]    # required: the run refuses to start while one of these is running
+process_names = ["ViewRight"]    # required: the run refuses to start while one of these is running (an image name, or an executable path when a same-named helper exists)
 # suite_shared = true            # also the suite shared folder, "Orthic Labs/shared" (the account's per-user suite root)
 # flat = true, include_cache = true, extra_paths = ["/abs/folder"]
 
