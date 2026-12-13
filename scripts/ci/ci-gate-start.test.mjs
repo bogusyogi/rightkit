@@ -7,8 +7,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { assertGateStartFits, fitNpmJobsToWave, gateStartEstimate, gateStartProblem, gateStartWaveProblem, matrixMaxParallel, planHost, resolveDispatchRequest, selectionArgs } from "./shards.mjs";
+import { assertGateStartFits, fitNpmJobsToWave, gateStartEstimate, gateStartProblem, gateStartWaveProblem, matrixMaxParallel, planHost, requiredShardCommands, resolveDispatchRequest, selectionArgs } from "./shards.mjs";
+import { crateWorkspaces, pathDependencies, reverseDependents } from "../../packages/release/crate-workspaces.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
+import { GATE_COMMIT } from "../../packages/release/gate/gate-pin.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CI_TEXT = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
@@ -141,7 +143,53 @@ test("closure cache keys follow sorted members and their check rows, independent
   assert.notEqual(key(["a"]), key(["a"], { a: { checkFeatureSets: [["--features", "extra"]] } }));
 });
 
-test("planHost cuts npm jobs to the matrix's max-parallel, covers every unit once, and never merges rust jobs", () => {
+test("#2337 fits both native matrices with identical Rust commands and no repeated crate", () => {
+  const config = JSON.parse(fs.readFileSync(path.join(ROOT, "ci/gate.config.json"), "utf8"));
+  const crates = crateWorkspaces(ROOT);
+  const deps = pathDependencies(ROOT, {}, crates);
+  const rust = ["agent-coding-tools", "agent-engine-core", "agent-engine-mobile-runtime", "agent-engine-protocol",
+    "agent-orchestration", "agent-server", "dictation-text-pipeline", "hooks", "llm", "mcp", "shorts", "terminal-ui"].map((n) => `rightkit-${n}`);
+  const npm = ["agent-ui-approvals", "agent-ui-components", "agent-ui-core", "agent-ui-hooks", "agent-ui-settings",
+    "agent-ui-workbench", "build-control-policy", "document-workspace", "legal", "mail-ui", "release", "terminal-ui", "video-ui"].map((n) => `packages/${n}`);
+  const universe = { rust: crates.map((c) => c.name), npm };
+  const selection = { rust: { test: rust, check: [...reverseDependents(rust, deps)] }, npm: { test: npm } };
+  for (const [host, label, platform, arch] of [["macos", "xcode-27", "darwin", "arm64"], ["windows", "windows-2025", "win32", "x64"]]) {
+    const maxJobs = matrixMaxParallel(CI, host);
+    const plan = (limits) => planHost({ host, label, config, universe, selection, maxJobs: limits });
+    const raw = plan({ closure: maxJobs.closure });
+    const fit = plan(maxJobs);
+    assert.throws(() => assertGateStartFits({ workflow: CI, key: host, plan: raw }), /max-parallel/);
+    assertGateStartFits({ workflow: CI, key: host, plan: fit });
+    assert.deepEqual(fit.closure, raw.closure);
+    assert.deepEqual(tokensOf(fit.shards), tokensOf(raw.shards));
+    const commands = (jobs) => jobs.filter((j) => j.rust).flatMap((j) =>
+      requiredShardCommands(j.tokens, { config, nativePublication: { platform, arch } }).map((c) => JSON.stringify(c))).sort();
+    assert.deepEqual(commands(fit.shards), commands(raw.shards));
+    for (const j of fit.shards.filter((j) => j.rust && !raw.shards.some((original) => original.tokens === j.tokens))) {
+      assert.ok(!raw.shards.some((original) => original.cacheKey === j.cacheKey));
+    }
+    assert.deepEqual(plan(maxJobs), fit);
+  }
+});
+
+test("combined Rust jobs isolate cache entries and never duplicate work in closure", () => {
+  const names = ["a", "b", "c", "d", "e", "f"];
+  const plan = (test, rust = {}, check = []) => planHost({
+    host: "macos", label: "xcode-27", universe: { rust: names }, selection: { rust: { test, check } },
+    config: { rust }, maxJobs: { shards: 1 },
+  }).shards;
+  const [job] = plan(names);
+  assert.equal(job.units, names.length);
+  assert.deepEqual(plan([...names].reverse()), [job]);
+  assert.notEqual(plan(names.slice(1))[0].cacheKey, job.cacheKey);
+  assert.notEqual(plan(names, { a: { alsoSerial: true } })[0].cacheKey, job.cacheKey);
+  assert.throws(() => plan(names, {}, ["a"]), /tested crate cannot also run in closure/);
+  const heavy = { a: { featureSets: [["--all-features"]], consumerRows: Array(10).fill({}) } };
+  const tooMany = plan(names, heavy);
+  assert.ok(tooMany.length > 1 && tooMany.some((j) => j.tokens === "rust:a"));
+});
+
+test("planHost cuts npm jobs to the matrix's max-parallel, covers every unit once, and respects solo jobs", () => {
   const dirs = manyNpm(40);
   const selection = { rust: { test: [], check: [] }, npm: { test: dirs }, root: ["suite"], swift: [] };
   const uncapped = planHost({ host: "macos", label: "xcode-27", universe: { rust: [], npm: dirs }, selection });
@@ -156,7 +204,7 @@ test("planHost cuts npm jobs to the matrix's max-parallel, covers every unit onc
   }
   // The merge stops at the cap: a cap of 5 leaves exactly five jobs when more were planned.
   assert.equal(planHost({ host: "macos", label: "xcode-27", universe: { rust: [], npm: dirs }, selection, maxJobs: { shards: 5 } }).shards.length, 5);
-  // Rust jobs are not merged: a plan that cannot fit is left over the cap, for gateStartWaveProblem to refuse by name.
+  // Pinned solo jobs cannot merge even when that leaves the plan over the cap.
   const crates = Array.from({ length: 8 }, (_, i) => `crate-${i}`);
   const rust = planHost({ host: "macos", label: "xcode-27", universe: { rust: crates, npm: [] }, selection: { rust: { test: crates, check: [] }, npm: { test: [] }, root: [], swift: [] }, shards: { solo: crates }, maxJobs: { shards: 5, closure: 2 } });
   assert.equal(rust.shards.length, 8);
@@ -368,6 +416,20 @@ test("the summary job checks out every file its verdict imports (run 48827660232
   const outside = [...seen].map((file) => path.relative(ROOT, file).split(path.sep).join("/")).filter((file) => !held.some((dir) => file.startsWith(`${dir}/`)));
   assert.deepEqual(outside, []);
   assert.ok(seen.size > 3, "the walk followed shards.mjs into packages/release");
+});
+
+test("both hosted door proofs check out the launcher's gate and pin its matching standard", () => {
+  const workflow = parseYaml(fs.readFileSync(path.join(ROOT, ".github/workflows/r22-qualification-proof.yml"), "utf8"));
+  for (const name of ["rightkit-through-gate", "rightkit-build-through-gate"]) {
+    const steps = workflow.jobs[name].steps;
+    const source = steps.find((step) => step.with?.repository === "bogusyogi/rustright");
+    assert.equal(source.with.ref, GATE_COMMIT, name);
+    const build = steps.find((step) => step.run?.includes("go build")).run;
+    for (const output of ["gate", "gate-standard"]) {
+      assert.ok(build.includes(`-ldflags "-X main.commit=${GATE_COMMIT}" -o "$RUNNER_TEMP/gate-bin/${output}"`), name);
+    }
+    assert.ok(build.includes("GATE_FLOOR_SCRIPT"), name);
+  }
 });
 
 test("candidate admission builds from the exact RustRight revision reported by the gate", () => {

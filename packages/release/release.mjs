@@ -251,7 +251,8 @@ const SUPERSEDE_JOB_HEAD = /^\n  supersede:\n    needs: \[private-repo-guard\]\n
 const root = path.dirname(configPath);
 const workdir = path.resolve(root, config.workdir ?? ".");
 const nativeIos = opts.platform === "ios" && !hasDefaultTauriManifest({ appRoot: root });
-const nativeLayout = nativeIos ? null : resolveNativeCargoLayout({ appRoot: root, config });
+const goBuild = resolveProjectType({ appRoot: root, config, target: config.targets?.[opts.platform] }) === "go";
+const nativeLayout = nativeIos || goBuild ? null : resolveNativeCargoLayout({ appRoot: root, config });
 const nativeAssembly = config.nativeAssembly;
 const nativeFinalizer = resolveNativeFinalizerConfig(nativeAssembly);
 const rightKitSnapshotFile = process.env[SNAPSHOT_ENV] || null;

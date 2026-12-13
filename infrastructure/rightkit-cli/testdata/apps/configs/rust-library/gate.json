@@ -18,7 +18,7 @@
     },
     {
       "id": "lock-lib",
-      "cmd": "cargo metadata --locked --offline --format-version 1 --no-deps",
+      "cmd": "cargo metadata --locked --offline --format-version 1",
       "dir": ".",
       "reads": [
         "Cargo.lock",

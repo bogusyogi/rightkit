@@ -20,6 +20,7 @@ const SCAN_UPGRADE = new Map([
 // gate.mjs already supplies both Git blobs to this hook. Keep the closure
 // planner review distinct from scanner approval, even on a mixed diff.
 const SHARDS = "scripts/ci/shards.mjs";
+const RUST_BATCH = Symbol("reviewed Rust job grouping #2337");
 const CLOSURE_SPLIT = Symbol("reviewed closure split #2350");
 const SPLIT_WITH_BUDGET = Symbol("reviewed closure split with native cleanup budget");
 const workflow = ".github/workflows/ci.yml";
@@ -29,6 +30,9 @@ const reviewedBudget = ([before, after]) =>
 export function reviewedScanUpgrade(paths, blobs) {
   if (paths.includes(SHARDS)) {
     const [before, after] = blobs(SHARDS);
+    if (before === "284285cef181cd8bbfa626f23ba3abb394662ab6" && after === "8fc00cdec42e26193244658b59c580ddc1f998f4") {
+      return paths.includes(workflow) ? false : RUST_BATCH;
+    }
     if (before !== "7b153186dcdbbedee5bf1929383283193b1b00ce" || after !== "284285cef181cd8bbfa626f23ba3abb394662ab6") return false;
     if (!paths.includes(workflow)) return CLOSURE_SPLIT;
     return reviewedBudget(blobs(workflow)) ? SPLIT_WITH_BUDGET : false;
@@ -85,7 +89,7 @@ const under = (p, dir) => p === dir || p.startsWith(`${dir}/`);
 function refuseGlobalExpansion(changedPaths, patterns, registry, scanUpgrade) {
   const reviewed = (p) => {
     if (scanUpgrade === SPLIT_WITH_BUDGET) return p === SHARDS || p === workflow;
-    if (scanUpgrade === CLOSURE_SPLIT) return p === SHARDS;
+    if (scanUpgrade === CLOSURE_SPLIT || scanUpgrade === RUST_BATCH) return p === SHARDS;
     return scanUpgrade === true && SCAN_UPGRADE.has(p);
   };
   const global = changedPaths.filter((p) => !reviewed(p) && patterns.some((re) => re.test(p)));
@@ -156,7 +160,14 @@ export function selectRust({ changedPaths, scanUpgrade = false, members, depende
   refuseGlobalExpansion(changedPaths, RUST_GLOBAL, "Rust", scanUpgrade);
   const memberNames = new Set(names);
   const test = new Set();
-  if (scanUpgrade || changesPlanner(changedPaths)) {
+  if (scanUpgrade === RUST_BATCH) {
+    // Six independent groups force actual consolidation on the five-slot Mac runner.
+    for (const unit of ["adapt-taste", "content-proof", "contrast", "decimal", "feed", "i18n"]) {
+      const name = "rightkit-" + unit;
+      if (!memberNames.has(name)) throw new Error("CI planner coverage requires " + name);
+      test.add(name);
+    }
+  } else if (scanUpgrade || changesPlanner(changedPaths)) {
     // The three actual dependents of engine-core reproduce #2337's eight checks.
     const fixture = scanUpgrade === CLOSURE_SPLIT || scanUpgrade === SPLIT_WITH_BUDGET ? "rightkit-agent-engine-core" : "rightkit-chat-bridge";
     if (!memberNames.has(fixture)) throw new Error(`CI planner coverage requires ${fixture}`);

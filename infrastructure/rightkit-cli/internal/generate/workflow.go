@@ -1,6 +1,7 @@
 package generate
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -78,18 +79,21 @@ func Workflow(s *spec.Spec, pol policy.Policy, systems []string) []byte {
 	w("          if [ \"${RUNNER_OS:-}\" = \"Windows\" ] && command -v cygpath >/dev/null 2>&1; then gate_home=\"$(cygpath -w \"$gate_home\")\"; fi")
 	w("          echo \"GATE_HOME=$gate_home\" >> \"$GITHUB_ENV\"")
 	if pol.Actions.Cache != "" {
+		// RR-02: the source index, workspace outputs, shared units and their local identities move together.
+		prefix := "gate-home-${{ matrix.system }}-" + pol.Gate.Commit + "-${{ hashFiles('gate.json', '**/rust-toolchain.toml', '**/Cargo.lock') }}-"
 		w("      - uses: %s", pol.Actions.Cache)
 		w("        with:")
 		w("          path: |")
 		w("            ${{ runner.temp }}/gate-home/cache")
 		w("            ${{ runner.temp }}/gate-home/builds")
+		w("            ${{ runner.temp }}/gate-home/cargo-build")
+		w("            ${{ runner.temp }}/gate-home/state/local-identities.json")
 		w("            ${{ runner.temp }}/gate-home/artifacts")
 		w("            ~/.cargo/registry")
 		w("            ~/.cargo/git")
-		w("          key: gate-home-${{ matrix.system }}-${{ hashFiles('gate.json', 'rust-toolchain.toml', '**/Cargo.lock') }}-${{ inputs.expected_sha }}")
+		w("          key: %s${{ inputs.expected_sha }}", prefix)
 		w("          restore-keys: |")
-		w("            gate-home-${{ matrix.system }}-${{ hashFiles('gate.json', 'rust-toolchain.toml', '**/Cargo.lock') }}-")
-		w("            gate-home-${{ matrix.system }}-")
+		w("            %s", prefix)
 	}
 	w("      - uses: %s", pol.Actions.SetupGo)
 	w("        with:")
@@ -112,6 +116,32 @@ func Workflow(s *spec.Spec, pol policy.Policy, systems []string) []byte {
 	if usesPnpm(s) {
 		w("      - name: pnpm, as package.json pins it")
 		w("        run: corepack enable")
+	}
+	// A new runner has no registry cache. Keep the check offline and fetch only
+	// the locked dependencies for the workspaces this system actually checks.
+	for _, ws := range s.Workspaces {
+		if ws.Kind != "rust" && ws.Kind != "tauri" {
+			continue
+		}
+		manifest := ws.Manifest
+		if manifest == "" {
+			manifest = "Cargo.toml"
+		}
+		quote := func(value string) string {
+			data, _ := json.Marshal(value)
+			return strings.ReplaceAll(string(data), "$", `\u0024`)
+		}
+		w("      - name: Fetch locked dependencies before offline validation")
+		if len(ws.Systems) > 0 {
+			systems, _ := json.Marshal(ws.Systems)
+			w("        if: contains(fromJSON('%s'), matrix.system)", systems)
+		}
+		w("        env:")
+		w("          WORKSPACE_DIR: %s", quote(ws.Folder()))
+		w("          CARGO_MANIFEST: %s", quote(manifest))
+		w("        run: |")
+		w("          cd -- \"$WORKSPACE_DIR\"")
+		w("          cargo fetch --locked --manifest-path \"$CARGO_MANIFEST\"")
 	}
 	w("      - name: Class A, then compile, then tests, in one gate run")
 	w("        env:")
