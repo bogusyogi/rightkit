@@ -168,6 +168,41 @@ html.os-windows { font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, 
 :where(html.os-windows, .rk-shell[data-platform="windows"]) { font-size-adjust: 0.53; }
 /* Zero specificity (:where) so a product's own font rules and --rk-font-body (applyBodyFont) always win. */
 :where(html.os-windows, .rk-shell[data-platform="windows"]) :where(code, pre, kbd, samp) { font-family: "Cascadia Mono", Consolas, ui-monospace, monospace; }
+/* ---- Fused title bar (FusedTitlebar, PageTab, FusedTabs) ----------------------------------- */
+/* The sheet (the page, or the selected tab) sits on the bar's bottom edge, which is the body's top edge. */
+.rk-fused { position: relative; display: flex; align-items: stretch; height: var(--rk-titlebar-height); flex: none; }
+.rk-fused__head { display: flex; align-items: center; flex: none; min-width: 0; height: 100%; width: min(var(--rk-sidebar-width), var(--rk-sidebar-max-viewport, 100vw)); }
+.rk-fused__lights { width: var(--rk-lights-width); height: 100%; flex: none; }
+.rk-fused__identity { display: flex; align-items: center; flex: 1; min-width: 0; height: 100%; }
+.rk-fused__main { display: flex; align-items: flex-end; flex: 1; min-width: 0; height: 100%; }
+.rk-fused__drag { flex: 1 1 0; align-self: stretch; min-width: 0; }
+.rk-fused__actions { display: flex; align-items: center; flex: none; align-self: stretch; }
+.rk-fused.rk-fused--reserve-caption { padding-right: calc(3 * var(--rk-caption-width)); }
+.rk-fused__sheet { position: relative; display: flex; align-items: center; flex: 0 1 auto; min-width: 0; height: calc(100% - var(--rk-fused-top-gap, 8px)); }
+.rk-fused__sheet--wide { flex: 1 1 auto; }
+.rk-fused__sheet > .rk-fused__actions { margin-left: auto; height: 100%; }
+.rk-fused__icon { display: inline-flex; align-items: center; flex: none; }
+.rk-fused__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A sheet flush with the sidebar edge has no left curve (the body's corner is square there). */
+.rk-fused[data-rk-flush] .rk-fused__main > .rk-fused__sheet:first-child > .rk-fused__curve--left { display: none; }
+.rk-fused__tabs { display: flex; align-items: flex-end; flex: 0 1 auto; min-width: 0; height: 100%; }
+.rk-fused__leading, .rk-fused__trailing { display: flex; align-items: center; flex: none; height: calc(100% - var(--rk-fused-top-gap, 8px)); }
+/* 12px each side holds the selected tab's curves, so they never count as overflow. */
+.rk-fused__scroller { display: flex; align-items: flex-end; flex: 0 1 auto; min-width: 0; height: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; padding: 0 12px; }
+.rk-fused__scroller::-webkit-scrollbar { display: none; }
+.rk-fused__list { display: flex; align-items: flex-end; flex: 1 1 auto; min-width: min-content; height: 100%; }
+.rk-fused__tab { position: relative; display: flex; align-items: center; flex: 0 1 auto; width: var(--rk-fused-tab-width, 200px); min-width: var(--rk-fused-tab-min-width, 96px); height: calc(100% - var(--rk-fused-top-gap, 8px)); }
+.rk-fused__tab.is-active { z-index: 2; min-width: min(160px, 30%); }
+.rk-fused__tab-button { display: flex; align-items: center; flex: 1; min-width: 0; height: 100%; }
+.rk-fused__label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.rk-fused__close, .rk-fused__arrow { display: grid; place-items: center; flex: none; }
+.rk-fused__tab.is-drop-before::after, .rk-fused__tab.is-drop-after::after { content: ""; position: absolute; top: 4px; bottom: 4px; width: 2px; pointer-events: none; }
+.rk-fused__tab.is-drop-before::after { left: -1px; }
+.rk-fused__tab.is-drop-after::after { right: -1px; }
+@media (max-width: 719px) {
+  .rk-shell.rk-shell--fused .rk-fused__head { width: auto; }
+}
+.rk-shell.is-collapsed .rk-fused__head { width: auto; }
 
 /* @rightkit/react-shell — visual: colour, radius, type, spacing, sizes, shadows and motion.
    Pair with shell.structure.css. shell.css is both files in one; shell.layered.css imports both
@@ -590,4 +625,47 @@ button.rk-card__header:focus-visible { outline: 2px solid var(--rk-focus); outli
   .rk-tooltip { border: 1px solid CanvasText; box-shadow: none; }
   .rk-media-tile__frame { border: 1px solid CanvasText; }
   .rk-spinner__ring { border-color: CanvasText; border-top-color: Highlight; }
+}
+/* ---- Fused title bar --------------------------------------------------------------------- */
+/* Chrome band, the sidebar header on the left, and a sheet in the body's colour that grows out of the body. Restrained type:
+   semibold, sentence case (no text-transform). The accent comes from the app's brand (--rk-accent, via --rk-brand). */
+.rk-fused { padding-right: var(--rk-titlebar-pad-end); background: var(--rk-top-bg, var(--rk-chrome)); border-bottom: var(--rk-top-border, none); color: var(--rk-ink); }
+.rk-fused__head { gap: var(--rk-titlebar-gap); padding: 0 var(--rk-titlebar-side-pad-end) 0 var(--rk-titlebar-start-pad); font-size: 14px; font-weight: 600; letter-spacing: -.01em; text-transform: none; }
+.rk-fused__identity { gap: 8px; }
+.rk-fused__main { gap: var(--rk-titlebar-gap); }
+.rk-fused__actions { gap: var(--rk-top-end-gap, 4px); padding-left: 4px; }
+.rk-fused[data-rk-flush] ~ .rk-body .rk-plane { border-top-left-radius: 0; }
+.rk-fused__sheet { gap: 9px; padding: 0 var(--rk-fused-sheet-pad, 18px); border-radius: 12px 12px 0 0; background: var(--rk-plane); color: var(--rk-ink); }
+.rk-fused__sheet > .rk-fused__actions { padding-left: 12px; margin-right: -6px; }
+.rk-fused__curve { fill: var(--rk-fuse-fill, var(--rk-plane)); color: initial; }
+.rk-fused__icon { color: var(--rk-accent); }
+.rk-fused__icon svg { width: 16px; height: 16px; }
+.rk-fused__title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.2; letter-spacing: -.01em; text-transform: none; color: var(--rk-ink); }
+.rk-fused__tab { border-radius: 10px 10px 0 0; color: var(--rk-ink-2); font-size: 13px; font-weight: 500; text-transform: none; transition: var(--rk-item-transition, background-color .12s, color .12s); }
+:root:not([data-rk-pointer="off"]) .rk-fused__tab:not(.is-active):hover { background: var(--rk-fill-2); color: var(--rk-ink); }
+.rk-fused__tab.is-active { background: var(--rk-plane); color: var(--rk-ink); font-weight: 600; }
+.rk-fused__tab.is-dragging { opacity: .55; }
+.rk-fused__tab.is-disabled { opacity: .5; }
+.rk-fused__tab-button { gap: 7px; padding: 0 4px 0 12px; border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; text-align: left; cursor: default; }
+.rk-fused__tab-button:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: -2px; }
+.rk-fused__dirty { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--rk-accent); }
+/* The close button shows on the selected and the hovered tab only, so names keep their width. */
+.rk-fused__close { width: 22px; height: 22px; margin-right: 6px; padding: 0; border: 0; border-radius: 99px; background: none; color: inherit; opacity: 0; cursor: default; transition: opacity .12s; }
+.rk-fused__tab.is-active .rk-fused__close, .rk-fused__tab:hover .rk-fused__close, .rk-fused__close:focus-visible { opacity: 1; }
+.rk-fused__close:hover { background: var(--rk-fill-3); }
+.rk-fused__close:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: -2px; }
+.rk-fused__arrow { width: 22px; height: 22px; align-self: center; border: 0; border-radius: 6px; background: none; color: var(--rk-ink-2); cursor: default; }
+.rk-fused__arrow:hover { background: var(--rk-fill-2); color: var(--rk-ink); }
+.rk-fused__scroller { --rk-fused-fade-start: #000; --rk-fused-fade-end: #000; -webkit-mask-image: linear-gradient(90deg, var(--rk-fused-fade-start) 0, #000 28px, #000 calc(100% - 28px), var(--rk-fused-fade-end) 100%); mask-image: linear-gradient(90deg, var(--rk-fused-fade-start) 0, #000 28px, #000 calc(100% - 28px), var(--rk-fused-fade-end) 100%); }
+.rk-fused__scroller[data-rk-scrolled] { --rk-fused-fade-start: transparent; }
+.rk-fused__scroller[data-rk-more] { --rk-fused-fade-end: transparent; }
+.rk-fused__tab.is-drop-before::after, .rk-fused__tab.is-drop-after::after { border-radius: 2px; background: var(--rk-accent); }
+.rk-fused__leading, .rk-fused__trailing { padding: 0 4px; }
+/* Honoured by default; data-rk-motion="full" opts back in (same switch as the overlays). */
+@media (prefers-reduced-motion: reduce) {
+  .rk-fused__tab:where(:not([data-rk-motion="full"], [data-rk-motion="full"] *)), .rk-fused__close:where(:not([data-rk-motion="full"], [data-rk-motion="full"] *)) { transition: none; }
+}
+@media (forced-colors: active) {
+  .rk-fused__tab.is-active, .rk-fused__sheet { outline: 1px solid CanvasText; }
+  .rk-fused__tab-button:focus-visible, .rk-fused__close:focus-visible { outline-color: Highlight; }
 }
