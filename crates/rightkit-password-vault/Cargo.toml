@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-password-vault"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Local encrypted credential vault for Right Suite apps: password plus device Secret Key unlock (Argon2id, HKDF), a key per collection and per item revision (XChaCha20-Poly1305), exact-origin matching, a pure agent policy decision and a password generator."
@@ -40,6 +40,7 @@ rightkit-daemon = { version = "0.9.5", path = "../rightkit-daemon", optional = t
 thiserror = "2"
 getrandom = "0.4"
 zeroize = "1.9"
+sha1 = "0.11"
 sha2 = "0.11"
 hkdf = "0.13"
 argon2 = { version = "0.6", default-features = false, features = ["alloc"] }

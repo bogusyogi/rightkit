@@ -780,14 +780,26 @@ impl SyncClient {
                 let Some(key) = self.st.keybook.key(&collection, epoch).copied() else {
                     continue;
                 };
-                made.push(KeyWrap::issue(
-                    &self.keys,
-                    &self.st.roster,
-                    &collection,
-                    epoch,
-                    &key,
-                    recipient,
-                )?);
+                let wrap = match self.st.keybook.collection_name(&collection) {
+                    Some(name) => KeyWrap::issue_with_name(
+                        &self.keys,
+                        &self.st.roster,
+                        &collection,
+                        epoch,
+                        &key,
+                        recipient,
+                        name,
+                    )?,
+                    None => KeyWrap::issue(
+                        &self.keys,
+                        &self.st.roster,
+                        &collection,
+                        epoch,
+                        &key,
+                        recipient,
+                    )?,
+                };
+                made.push(wrap);
             }
         }
         let count = made.len();
@@ -805,6 +817,16 @@ impl SyncClient {
         self.st.keybook.load(collection, epoch, key)
     }
 
+    /// Record the plaintext name of a collection so outgoing key wraps carry sealed metadata (RP-C83).
+    pub fn set_collection_name(&mut self, collection: &str, name: &str) {
+        self.st.keybook.set_collection_name(collection, name);
+    }
+
+    /// Return the authenticated collection name received in a key wrap or recorded locally (RP-C83).
+    pub fn collection_name(&self, collection: &str) -> Option<&str> {
+        self.st.keybook.collection_name(collection)
+    }
+
     fn issue_to_others(
         &mut self,
         collection: &str,
@@ -812,18 +834,28 @@ impl SyncClient {
         key: &[u8; 32],
     ) -> Result<Vec<KeyWrap>> {
         let mut made = Vec::new();
+        let name = self
+            .st
+            .keybook
+            .collection_name(collection)
+            .map(str::to_owned);
         for id in self.st.roster.active_ids() {
             if id == *self.keys.id() {
                 continue;
             }
-            made.push(KeyWrap::issue(
-                &self.keys,
-                &self.st.roster,
-                collection,
-                epoch,
-                key,
-                &id,
-            )?);
+            let wrap = match name.as_deref() {
+                Some(name) => KeyWrap::issue_with_name(
+                    &self.keys,
+                    &self.st.roster,
+                    collection,
+                    epoch,
+                    key,
+                    &id,
+                    name,
+                )?,
+                None => KeyWrap::issue(&self.keys, &self.st.roster, collection, epoch, key, &id)?,
+            };
+            made.push(wrap);
         }
         self.st.pending_wraps.extend(made.iter().cloned());
         Ok(made)
