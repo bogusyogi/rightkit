@@ -20,9 +20,8 @@ import { crossFeatureSets, defaultCheckFeatureSets, hostFeatureSets } from "../.
 //  - A crate or package is never split: all of its feature rows (ci/gate.config.json featureSets, the serial
 //    rerun, clippy, the checkFeatureSets rows) run in ONE job, so one target directory and one cache entry
 //    serve all of them.
-//  - Groups are computed from the FULL list of units on the OS (not from the selection), so a unit lands in
-//    the same job, with the same cache key, on every push. A push only chooses WHICH groups run and which
-//    members of a group run inside it.
+//  - Static groups use the full OS catalogue. When a single wave needs several groups per job,
+//    the combined Rust job gets a separate cache keyed by its exact members and configuration.
 //  - Dependents that only have to keep compiling (`check` in select.mjs) are separate "closure" jobs.
 //  - Root suites (node --test suites, the Swift root manifest describe) are one job; each Swift package is one
 //    job on the macOS runner.
@@ -150,6 +149,43 @@ export function fitNpmJobsToWave(jobs, cap) {
   return jobs;
 }
 
+// Assign whole units heaviest first to the lightest bucket. Break ties by name, then bucket index.
+function balance(weights, count) {
+  const buckets = Array.from({ length: count }, () => ({ members: [], weight: 0 }));
+  for (const unit of [...weights].sort((a, b) => b.weight - a.weight || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    const bucket = buckets.reduce((best, candidate) => (candidate.weight < best.weight ? candidate : best));
+    bucket.members.push(unit.name);
+    bucket.weight += unit.weight;
+  }
+  return buckets;
+}
+
+// Only after npm consolidation. Preserve solo and heavyweight crates, and never move a crate
+// between test and closure. Unchanged jobs keep their original cache identity.
+function fitRustJobsToWave(jobs, cap, { label, platform, config, settings }) {
+  if (!Number.isInteger(cap) || cap < 1 || jobs.length <= cap) return;
+  const candidates = new Map();
+  for (const job of jobs.filter((j) => j.kind === "rust")) {
+    const names = job.tokens.split(" ").map((token) => token.slice("rust:".length));
+    const weights = names.map((name) => rustWeight(config.rust?.[name], platform));
+    if (names.some((name) => settings.solo.includes(name)) || weights.some((w) => w >= settings.rustTargetWeight)) continue;
+    candidates.set(job.id, { job, weight: weights.reduce((a, b) => a + b, 0) });
+  }
+  const slots = cap - (jobs.length - candidates.size);
+  if (slots < 1) return; // assertGateStartFits refuses the plan.
+  const units = [...candidates].map(([name, { weight }]) => ({ name, weight }));
+  for (const { members } of balance(units, slots)) {
+    if (members.length < 2) continue;
+    const combined = members.map((id) => candidates.get(id).job);
+    const tokens = combined.flatMap((job) => job.tokens.split(" ")).sort();
+    const inputs = tokens.map((token) => [token, config.rust?.[token.slice("rust:".length)]]);
+    const key = createHash("sha256").update(JSON.stringify(inputs)).digest("hex").slice(0, 24);
+    for (const job of combined) jobs.splice(jobs.indexOf(job), 1);
+    jobs.push({ id: `rust-batch-${key}`, kind: "rust", tokens: tokens.join(" "), units: tokens.length,
+      rust: true, swift: false, cacheKey: `rk-${label}-rust-batch-${key}` });
+  }
+}
+
 /**
  * The jobs one runner OS needs.
  *   host:      "windows" | "macos"
@@ -159,7 +195,7 @@ export function fitNpmJobsToWave(jobs, cap) {
  *   config:    ci/gate.config.json
  *   maxJobs:   { shards, closure } the matrix's `max-parallel` in ci.yml (matrixMaxParallel), or absent for no cap. The plan is cut to fit one wave of it:
  *              closure jobs are dealt into at most that many; npm jobs (they have no cache key, so merging two moves no cache) are merged, the two
- *              smallest first, until the shard matrix fits. Rust and Swift jobs are never merged (their cache keys would change): a plan that still
+ *              smallest first, then eligible Rust groups share jobs if necessary. A plan that still
  *              does not fit is left over the cap for gateStartWaveProblem to refuse by name (orthic#36 RK-06; G16).
  * Returns { shards, closure }: arrays of { id, kind, tokens, units, rust, swift, cacheKey } sorted by id.
  */
@@ -183,6 +219,7 @@ export function planHost({ host, label, universe, selection, config = {}, shards
   // Closure membership changes with the selected dependents. A bucket number alone
   // can restore an unrelated exact hit that rust-cache then never updates.
   const dependents = [...new Set((selection.rust?.check ?? []).filter(applies))].sort();
+  if (dependents.some((name) => tested.has(name))) throw new Error(`${host}: a tested crate cannot also run in closure`);
   const platform = host === "macos" ? "darwin" : host === "windows" ? "win32" : process.platform;
   const weighted = dependents.map((name) => ({ name, weight: closureWeight(config.rust?.[name], platform) }));
   const totalWeight = weighted.reduce((sum, unit) => sum + unit.weight, 0);
@@ -194,14 +231,7 @@ export function planHost({ host, label, universe, selection, config = {}, shards
     dependents.length,
     Math.max(Math.ceil(dependents.length / settings.closureChunkSize), Math.ceil(totalWeight / settings.closureTargetWeight)),
   );
-  // Heaviest first into the lightest job (ties by job index), so the jobs carry near-equal numbers of cargo commands.
-  const buckets = Array.from({ length: jobs }, () => ({ members: [], weight: 0 }));
-  for (const unit of [...weighted].sort((a, b) => b.weight - a.weight || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
-    const bucket = buckets.reduce((best, candidate) => (candidate.weight < best.weight ? candidate : best));
-    bucket.members.push(unit.name);
-    bucket.weight += unit.weight;
-  }
-  buckets.forEach((bucket, index) => {
+  balance(weighted, jobs).forEach((bucket, index) => {
     const members = bucket.members.sort();
     const id = `closure-${index + 1}`;
     const tokens = members.map((n) => `rust-check:${n}`).join(" ");
@@ -230,6 +260,7 @@ export function planHost({ host, label, universe, selection, config = {}, shards
   }
 
   fitNpmJobsToWave(out, maxJobs.shards);
+  fitRustJobsToWave(out, maxJobs.shards, { label, platform, config, settings });
 
   const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   // Never silently drop a selected unit because its universe entry or group is missing.

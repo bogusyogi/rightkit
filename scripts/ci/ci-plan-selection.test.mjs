@@ -144,3 +144,21 @@ test("only the reviewed Windows scanner upgrade selects release and preserves ot
     }
   }
 });
+
+test("#2337 limits consolidation approval to the reviewed planner and keeps product selection", () => {
+  const changedPaths = ["scripts/ci/shards.mjs", "scripts/ci/select.mjs", "crates/rightkit-chat-bridge/src/lib.rs", "packages/other/index.js"];
+  const pair = [closurePair[1], "8fc00cdec42e26193244658b59c580ddc1f998f4"];
+  const scanUpgrade = reviewedScanUpgrade(changedPaths, () => pair);
+  const workspaces = crateWorkspaces(fileURLToPath(new URL("../../", import.meta.url)));
+  const select = (paths) => selectRust({ changedPaths: paths, members: workspaces, scanUpgrade });
+  assert.deepEqual(select(changedPaths).test, ["adapt-taste", "chat-bridge", "content-proof", "contrast", "decimal", "feed", "i18n"].map((n) => "rightkit-" + n));
+  assert.deepEqual(selectNpm({ changedPaths, scanUpgrade, packages }).test, ["packages/ci", "packages/other"]);
+  for (const other of [[null, pair[1]], [pair[0], null], [...pair].reverse()]) {
+    assert.equal(reviewedScanUpgrade(changedPaths, () => other), false);
+  }
+  for (const file of ["scripts/ci/gate.mjs", ".github/workflows/ci.yml", "ci/shards.json"]) {
+    const paths = [...changedPaths, file];
+    assert.throws(() => select(paths), /global input/);
+    assert.throws(() => selectNpm({ changedPaths: paths, scanUpgrade, packages }), /global input/);
+  }
+});

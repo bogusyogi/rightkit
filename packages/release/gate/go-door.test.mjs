@@ -273,7 +273,8 @@ test("RK-01: through the door a local RK_GATE, a gate on PATH only and a linux h
 
 test("RK-01: a gate that is not the pinned commit, or does not say, is 2 with gate version the only call", () => {
   const rows = [
-    [versionOf("a".repeat(40)), /^rightkit-gate: the installed gate is a{40}, the door needs fbd696b0269d4a2ec849937981da767ee2ea1697; nothing ran$/],
+    [versionOf("a".repeat(40)), new RegExp(`^rightkit-gate: the installed gate is a{40}, the door needs ${GATE_COMMIT}; nothing ran$`)],
+    [versionOf("fbd696b0269d4a2ec849937981da767ee2ea1697"), /the installed gate is fbd696b0.*; nothing ran$/],
     [{ status: 0, stdout: `simple-gate 0.5.0 ${GATE_COMMIT} with changes not committed\n`, stderr: "" }, /the installed gate is ".*with changes not committed", the door needs /],
     [{ status: 0, stdout: "simple-gate 0.5.0 unknown (built without its commit: go build in the repository, or -ldflags -X main.commit=<sha>)\n", stderr: "" }, /the installed gate is ".*unknown \(built without its commit/],
     [{ status: 0, stdout: `simple-gate 0.5.0 ${GATE_COMMIT.slice(0, 39)}\n`, stderr: "" }, /the installed gate is ".*", the door needs/],

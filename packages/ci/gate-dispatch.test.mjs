@@ -293,6 +293,9 @@ const callsDoor = (step) => /^ {6}(?:- | {2})run: [^\n]*rightkit-gate\b/m.test(s
 test("the gate the door runs and the gate the runners build are one commit (bogusyogi/orthic#36 RK-01)", () => {
   assert.match(GATE_COMMIT, /^[0-9a-f]{40}$/);
   assert.equal(GATE_COMMIT, RUSTRIGHT_GATE.commit, "packages/release/gate/gate-pin.mjs and RUSTRIGHT_GATE.commit move together");
+  const { gate } = JSON.parse(readFileSync(path.resolve(here, "../../infrastructure/rightkit-cli/internal/policy/policy.json"), "utf8"));
+  assert.equal(gate.repository, RUSTRIGHT_GATE.repository);
+  assert.equal(gate.commit, GATE_COMMIT, "the CLI workflow generator must pin the same gate as the door");
 });
 
 test("every job that calls the door carries the pinned gate, RK_GATE and GATE_HOME before the call (rightkit#2264, item 139)", () => {
@@ -321,6 +324,7 @@ test("every job that calls the door carries the pinned gate, RK_GATE and GATE_HO
       const standard = run.indexOf('go build -trimpath -o "$RUNNER_TEMP/gate-bin/gate-standard$exe" ./standard');
       const floor = run.indexOf("node --input-type=commonjs <<'FLOOR'");
       assert.ok(standard > 0 && floor > standard && floor < run.indexOf("rm -rf .rustright-gate"), where);
+      assert.ok(run.includes('execFileSync("cargo", ["fetch", "--locked", "--manifest-path", manifest]'), where);
       assert.ok(run.includes(GATE_FLOOR_SCRIPT.split("\n").map((line) => "          " + line).join("\n") + "\n          FLOOR\n"), where);
       assert.ok(!/if:/.test(run) && !/if:/.test(steps[checkout]) && !/if:/.test(steps[setupGo]), `${where}: the gate steps have no condition`);
       assert.ok(run.includes(`go build -trimpath -ldflags "-X main.commit=${RUSTRIGHT_GATE.commit}" -o "$RUNNER_TEMP/gate-bin/gate$exe" .`), `${where}: built from the pinned source and told its own commit (gate version must report the pin)`);
