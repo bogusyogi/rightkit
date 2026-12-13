@@ -822,9 +822,19 @@ fn g01_identity_enrolment_push_pull_fault_and_recovery() {
         Some(commit),
         "where and status disagree"
     );
-    if !is_lower_hex(commit, 40) {
+    let identity_source = status_doc["release_identity_source"]
+        .as_str()
+        .unwrap_or("<absent>");
+    if identity_source == "content" {
+        assert_eq!(commit, "unknown");
+        if is_lower_hex(commit, 40) {
+            deficits.push(format!(
+                "a content identity reported a git commit {commit:?}"
+            ));
+        }
+    } else if !is_lower_hex(commit, 40) {
         deficits.push(format!(
-            "membrane_source_commit {commit:?} is not 40 lowercase hex"
+            "membrane_source_commit {commit:?} is not 40 lowercase hex (release_identity_source {identity_source:?})"
         ));
     }
     if !is_lower_hex(tree, 64) {
