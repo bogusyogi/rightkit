@@ -63,7 +63,7 @@ export async function routeV2(req: Request, env: Env, path: string, url: URL, no
       max_push_ops: config(env).maxSaveRecords,
       max_op_ciphertext_bytes: MAX_OP_CIPHERTEXT_BYTES,
       max_push_ciphertext_bytes: MAX_PUSH_CIPHERTEXT_BYTES,
-      // False: this runtime has no Ed25519, so signatures are recorded, not checked; clients check them all.
+      // A runtime without Ed25519 refuses writes with `503 ed25519_unavailable` by default, and signatures are only recorded when `REQUIRE_ED25519=false`.
       signature_verify: await ed25519Available(),
     });
   }

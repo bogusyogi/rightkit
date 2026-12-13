@@ -3,7 +3,8 @@ import { toArrayBuffer } from '../base64.js';
 /**
  * Ed25519 verification through WebCrypto. Workers has shipped `Ed25519` (and the older `NODE-ED25519`
  * name) in workerd; a runtime without either reports `null` from `verifyEd25519` and the v2 routes then
- * only RECORD what clients sign (the clients verify everything again; see README, "Signature checks").
+ * reject authenticated writes when the runtime lacks Ed25519 (REQUIRE_ED25519 defaults true; only a trimmed, lowercased "false" turns it off).
+ * Clients still verify everything again; see README, "Signature checks".
  */
 type Variant = 'Ed25519' | 'NODE-ED25519';
 

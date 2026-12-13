@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Docs: corrected the `sync-worker` README signature paragraph (RP-C10/C11, #2357). A runtime without Ed25519 refuses writes with `503 ed25519_unavailable` by default, and signatures are only recorded when `REQUIRE_ED25519=false`.
+
 ## 0.2.0
 
 - `/v2/sync` (`rightkit-sync-v2/1`) for `rightkit-vault-sync` (RightPass): a per-account, hash-chained, gap-free operation log (`POST /v2/sync/log/push`, `GET /v2/sync/log`), a signed device roster stored as opaque entries plus device id, public signing key and revoked flag (`GET`/`POST /v2/sync/roster`), and signed checkpoints with a per-device rollback floor (`GET`/`POST /v2/sync/checkpoints`). `GET /v2/sync/health` reports limits and whether signatures are verified.
