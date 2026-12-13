@@ -77,7 +77,7 @@ test("pack refuses before writing anything when an included file carries the dev
   const run = () => assert.fail("pack ran a tool before the key check");
   assert.throws(
     () => packLinuxArtifacts({ root, archive: { name: "app", include: ["dist/app"] }, app: "app", version: "1.0.0", commit: "a".repeat(40), split: null, outDir: path.join(root, "out"), run: (cmd) => (cmd === "uname" ? { status: 0, stdout: "x86_64\n" } : run()), log: () => {}, ownerKeys: withOwner }),
-    /dist\/app carries a Linux development key \(CodeRight cloud\)/,
+    /dist[\\/]app carries a Linux development key \(CodeRight cloud\)/,
   );
 });
 

@@ -478,7 +478,7 @@ test("on this repository a type check opens only files inside what it reads, and
   if (!fs.existsSync(path.join(ROOT, row.cwd, "node_modules", "typescript")) && !fs.existsSync(path.join(ROOT, "node_modules", ".bin", "tsc"))) { t.skip("the workspace is not installed here (pnpm install), so the compiler cannot list files"); return; }
   const tracked = trackedFiles(ROOT);
   const reads = tscReads(row, { root: ROOT, tracked, lockRoots: lockRootsOf(tracked) });
-  const opened = await tscOpens(ROOT, row);
+  const opened = await tscOpens(ROOT, row, { tmpdir: fs.realpathSync.native(os.tmpdir()) });
   assert.equal(opened.error, undefined, opened.error);
   const real = fs.realpathSync(ROOT);
   const own = opened.files.map((f) => path.relative(real, fs.realpathSync(f)).split(path.sep).join("/")).filter((f) => !f.startsWith("..") && !f.split("/").includes("node_modules"));
