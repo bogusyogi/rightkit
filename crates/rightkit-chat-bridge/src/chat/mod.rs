@@ -4747,7 +4747,11 @@ mod forged_tests {
         .expect("envelope");
         let mut to_receiver = link("Dell", "dell", None);
         to_receiver.device_id = Some(local_device_id(&receiver));
-        let env = if signed { seal(&sender, &to_receiver, env) } else { env };
+        let env = if signed {
+            seal(&sender, &to_receiver, env)
+        } else {
+            env
+        };
         (receiver, env)
     }
 
@@ -4764,7 +4768,11 @@ mod forged_tests {
         assert!(forged_sender_detail(&receiver, &env).is_some());
         let receipt = receive(&receiver, &env);
         assert_eq!(receipt.state, ReceiptState::Refused);
-        assert!(receipt.detail.contains("claims to be from \"Mac\""), "{}", receipt.detail);
+        assert!(
+            receipt.detail.contains("claims to be from \"Mac\""),
+            "{}",
+            receipt.detail
+        );
     }
 
     #[test]
@@ -4872,7 +4880,10 @@ mod forged_tests {
         let mut links = receiver.links();
         links[0].device = "SameBox".to_string();
         receiver.save_links(&links).expect("links");
-        let pinned = links[0].device_id.clone().expect("the ssh link pins the sender's id");
+        let pinned = links[0]
+            .device_id
+            .clone()
+            .expect("the ssh link pins the sender's id");
         let (a, b) = (
             link("SameBox", "mesh:mesh-same-a", None),
             link("SameBox", "mesh:mesh-same-b", None),
@@ -4967,7 +4978,9 @@ mod forged_tests {
         let _ = std::fs::remove_file(&file);
         assert_eq!(outcome.status, "delivered", "{}", outcome.detail);
         assert!(
-            outcome.detail.contains("1 file(s) (5 bytes) went to that computer"),
+            outcome
+                .detail
+                .contains("1 file(s) (5 bytes) went to that computer"),
             "{}",
             outcome.detail
         );
@@ -4993,19 +5006,36 @@ mod forged_tests {
     fn a_file_send_s_receipt_names_the_files_after_its_detail() {
         let done = with_file_receipt(outcome("delivered"), 2, 10);
         assert!(done.detail.starts_with("Delivered. "), "{}", done.detail);
-        assert!(done.detail.contains("2 file(s) (10 bytes) went to that computer"));
+        assert!(
+            done.detail
+                .contains("2 file(s) (10 bytes) went to that computer")
+        );
         let held = with_file_receipt(outcome("held"), 1, 5);
         assert!(held.detail.contains("held there"), "{}", held.detail);
-        assert_eq!(with_file_receipt(outcome("refused"), 1, 5).detail, "Delivered.");
+        assert_eq!(
+            with_file_receipt(outcome("refused"), 1, 5).detail,
+            "Delivered."
+        );
     }
 
     #[test]
     fn a_file_receipt_line_for_each_state() {
-        for state in [ReceiptState::Delivered, ReceiptState::Queued, ReceiptState::Sent] {
+        for state in [
+            ReceiptState::Delivered,
+            ReceiptState::Queued,
+            ReceiptState::Sent,
+        ] {
             let line = file_receipt_line(state, 2, 10).expect("a line");
-            assert!(line.contains("2 file(s) (10 bytes) went to that computer"), "{line}");
+            assert!(
+                line.contains("2 file(s) (10 bytes) went to that computer"),
+                "{line}"
+            );
         }
-        for state in [ReceiptState::Refused, ReceiptState::Unknown, ReceiptState::Unsupported] {
+        for state in [
+            ReceiptState::Refused,
+            ReceiptState::Unknown,
+            ReceiptState::Unsupported,
+        ] {
             assert!(file_receipt_line(state, 1, 5).is_none());
         }
     }
