@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The publish route's own contract (publish.yml's plan job), as one command. publish.yml runs it before every publication and
-// ci.yml runs it on every push and pull request, so no merge can leave publishing red without CI showing it first.
+// ci.yml checks it on each gate dispatch before qualification can pass.
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";

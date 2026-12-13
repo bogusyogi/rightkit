@@ -7,7 +7,7 @@
 // between qualify-direct and publish-direct, which both run this, and its contract fixes its job list. registry-admin
 // (yank, deprecate) is left out on purpose: it recalls a bad release and must work most when main is red. It reads main's present tip
 // and the latest `ci` run on main started by the gate (`workflow_dispatch`; ci.yml refuses a dispatch whose expected_sha is
-// not the commit it runs on) or, until the push trigger is removed, by a push. It refuses (exit 1, its own message, nothing
+// not the commit it runs on). It refuses (exit 1, its own message, nothing
 // published) unless that run is on the tip, completed and green. No run, a run on another commit, or an API error refuses.
 // publish-npm-owner publishes one chosen commit, not the tip, so it also passes --commit <sha> (or env COMMIT): then the same
 // kind of run must be green on that exact commit too (commitGreenProblem), and both rules must hold. The tip rule is unchanged.
