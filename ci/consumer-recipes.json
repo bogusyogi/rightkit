@@ -690,8 +690,8 @@
         ]
       },
       "files": {
-        "ci/consumers/npm/react-shell/README.md": "f3f2c936ccdb11d97794c94b96369a3874ee82794ae6cc7fdbc7e7fd6b74fd18",
-        "ci/consumers/npm/react-shell/consumer.mjs": "9d0e9bef43fa3c8f839408447f6ba80855c79317ad642ec5fb6344431c80a2fa",
+        "ci/consumers/npm/react-shell/README.md": "d51b10ec9fcfceb2f58ad6ec3a9f3f3e902781d00650a5c2f6e66e99c14b0302",
+        "ci/consumers/npm/react-shell/consumer.mjs": "2d33b5bca8219be6caa51cb5a1b0193daa8795487b720b1b6f5b336e7f442813",
         "ci/consumers/npm/react-shell/package.json": "3df82294f58676d0ef720c8cd3cbfb488a0f6f88b282b277922b2d14d7eb4a14",
         "ci/consumers/npm/react-shell/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
