@@ -656,13 +656,13 @@
     "rightkit-connector-gen": "0.1.0",
     "rightkit-content-plan": "0.2.2",
     "rightkit-content-proof": "0.1.1",
-    "rightkit-context": "0.2.1",
+    "rightkit-context": "0.2.2",
     "rightkit-context-client": "0.2.0",
     "rightkit-context-core": "0.2.0",
     "rightkit-context-federation": "0.2.2",
     "rightkit-context-protocol": "0.2.1",
     "rightkit-context-provider-sdk": "0.2.0",
-    "rightkit-context-runtime": "0.1.8",
+    "rightkit-context-runtime": "0.1.9",
     "rightkit-contracts": "0.1.11",
     "rightkit-contrast": "0.1.0",
     "rightkit-control": "0.6.4",
@@ -2278,7 +2278,8 @@
       "0.2.1"
     ],
     "rightkit-context": [
-      "0.2.0"
+      "0.2.0",
+      "0.2.1"
     ],
     "rightkit-document-workspace": [
       "0.2.0"
