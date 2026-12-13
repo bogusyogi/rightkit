@@ -11,6 +11,21 @@ const PLANNER_INPUTS = new Set([
 ]);
 const changesPlanner = (paths) => paths.some((p) => PLANNER_INPUTS.has(p));
 
+// Only the reviewed installer upgrade and its planner wiring (#2336). Check the old
+// and new committed blobs together. Any other change still needs its own review.
+const SCAN_UPGRADE = new Map([
+  [".github/workflows/ci.yml", ["fef06e48bf7f89ab9e2a8bb339706718db307bf6", "fda8520c8664de055902c095b85478be7758ba23"]],
+  ["scripts/ci/gate.mjs", ["87529667a21d986af774f56e17d32e477362380a", "891e489583141ac92ca84fa9ae1b746d2466f086"]],
+]);
+export function reviewedScanUpgrade(paths, blobs) {
+  for (const [file, [before, after]] of SCAN_UPGRADE) {
+    if (!paths.includes(file)) return false;
+    const [base, head] = blobs(file);
+    if (base !== before || head !== after) return false;
+  }
+  return true;
+}
+
 /**
  * Paths that change what every Rust unit means. There is no root Cargo.toml or Cargo.lock: every crates/<x> is its own Cargo
  * workspace with its own lock (rightkit#1285), so a manifest or lock change is a change under that crate's directory.
@@ -39,8 +54,8 @@ const under = (p, dir) => p === dir || p.startsWith(`${dir}/`);
 
 // A global input invalidates every unit, but is never authority to schedule every unit.
 // Named selection bypasses diff selection; only the gate's validated all-units route passes all=true.
-function refuseGlobalExpansion(changedPaths, patterns, registry) {
-  const global = changedPaths.filter((p) => patterns.some((re) => re.test(p)));
+function refuseGlobalExpansion(changedPaths, patterns, registry, scanUpgrade) {
+  const global = changedPaths.filter((p) => !(scanUpgrade && SCAN_UPGRADE.has(p)) && patterns.some((re) => re.test(p)));
   if (global.length) throw new Error(`${registry} global input(s) changed: ${global.join(", ")}; define reviewed coverage for the shared input before dispatch. CI cannot expand a diff to every unit`);
 }
 
@@ -100,15 +115,15 @@ export function reach(lock, name, memo = new Map()) {
  * `check`: `dependents(test)` names it: it path-depends on a `test` crate, transitively, and must still compile. `dependents` comes from
  * packages/release/crate-workspaces.mjs reverseDependents over the manifests' path dependencies (injected: this file reads nothing).
  */
-export function selectRust({ changedPaths, members, dependents = () => new Set(), configChanged = new Set(), all = false }) {
+export function selectRust({ changedPaths, scanUpgrade = false, members, dependents = () => new Set(), configChanged = new Set(), all = false }) {
   const names = members.map((m) => m.name).sort();
   if (all) {
     return { all: true, test: names, check: [] };
   }
-  refuseGlobalExpansion(changedPaths, RUST_GLOBAL, "Rust");
+  refuseGlobalExpansion(changedPaths, RUST_GLOBAL, "Rust", scanUpgrade);
   const memberNames = new Set(names);
   const test = new Set();
-  if (changesPlanner(changedPaths)) {
+  if (scanUpgrade || changesPlanner(changedPaths)) {
     const fixture = "rightkit-chat-bridge";
     if (!memberNames.has(fixture)) throw new Error(`CI planner coverage requires ${fixture}`);
     test.add(fixture);
@@ -129,20 +144,25 @@ export function selectRust({ changedPaths, members, dependents = () => new Set()
  * packages: [{ name, dir, deps: string[] }] (deps: workspace package names of any kind).
  * A changed package selects itself and everything that depends on it, transitively.
  */
-export function selectNpm({ changedPaths, packages, all = false }) {
+export function selectNpm({ changedPaths, scanUpgrade = false, packages, all = false }) {
   const dirs = packages.map((p) => p.dir).sort();
   if (all) return { all: true, test: dirs };
-  refuseGlobalExpansion(changedPaths, NPM_GLOBAL, "npm");
+  refuseGlobalExpansion(changedPaths, NPM_GLOBAL, "npm", scanUpgrade);
   const selected = new Set(packages.filter((pkg) => changedPaths.some((p) => !inert(p) && under(p, pkg.dir))).map((p) => p.name));
+  // The Windows installer runs only in the release package shard.
+  if (scanUpgrade) {
+    if (!packages.some((p) => p.name === "@rightkit/release")) throw new Error("scan tool upgrade requires @rightkit/release");
+    selected.add("@rightkit/release");
+    selected.add("@rightkit/ci"); // Exercise both tool packages and their consumers for the installer upgrade.
+  }
   for (let grew = true; grew;) {
     grew = false;
     for (const pkg of packages) {
       if (!selected.has(pkg.name) && pkg.deps.some((dep) => selected.has(dep))) { selected.add(pkg.name); grew = true; }
     }
   }
-  // The npm smoke test exercises a package job. Only actual package edits
-  // propagate through reverse dependencies (including devDependencies).
-  if (changesPlanner(changedPaths)) {
+  // For planner changes alone, use a smoke test without selecting the whole consumer graph.
+  if (scanUpgrade || changesPlanner(changedPaths)) {
     const fixture = "@rightkit/ci";
     if (!packages.some((p) => p.name === fixture)) throw new Error(`CI planner coverage requires ${fixture}`);
     selected.add(fixture);

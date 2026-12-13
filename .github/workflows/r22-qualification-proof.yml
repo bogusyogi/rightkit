@@ -327,7 +327,7 @@ jobs:
     timeout-minutes: 15
     env:
       REQUESTED: ${{ inputs.admission_commit }}
-      RUSTRIGHT: 5aff53fdfe75dfe092d32f1d910ef4ecdabe85fc
+      RUSTRIGHT: 52203ef9768144662f1ab560d8392b1203d11784
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -357,7 +357,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$RUSTRIGHT"
-          go build -trimpath -ldflags "-X main.commit=5aff53fdfe75dfe092d32f1d910ef4ecdabe85fc" -o "$RUNNER_TEMP/gate" .
+          go build -trimpath -ldflags "-X main.commit=52203ef9768144662f1ab560d8392b1203d11784" -o "$RUNNER_TEMP/gate" .
           go build -trimpath -o "$RUNNER_TEMP/standard" ./standard
           mkdir "$RUNNER_TEMP/gate-home"
           jq -n --arg check "$RUNNER_TEMP/standard" --arg digest "$(sha256sum "$RUNNER_TEMP/standard" | cut -d' ' -f1)" \

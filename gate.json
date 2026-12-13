@@ -57,9 +57,9 @@
     {
       "id": "root",
       "dir": ".",
-      "reads": ["Cargo.toml", "Cargo.lock", "crates", "vendor/citationberg", "rust-toolchain.toml"],
+      "reads": ["Cargo.toml", "Cargo.lock", "crates", "vendor/citationberg", "rust-toolchain.toml", ".cargo"],
       "b": [
-        {"cmd": "cargo clippy --workspace --all-targets --locked --release -- -D warnings"},
+        {"cmd": "cargo clippy --workspace --locked --release --all-targets --no-deps -- -D warnings"},
         {"cmd": "cargo test --workspace --locked --release --no-run --lib --bins --tests"},
         {"cmd": "cargo test --workspace --locked --release --doc"}
       ],
