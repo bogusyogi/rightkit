@@ -12,7 +12,7 @@ export function dependentClosureEvidence({ selected, requested = [], config = {}
 
   let expected = [];
   try {
-    expected = names.length ? requiredShardCommands(names.map((name) => `rust-check:${name}`).join(" "), { config }) : [];
+    expected = names.length ? requiredShardCommands(names.map((name) => `rust-check:${name}`).join(" "), { config, nativePublication: { platform: process.platform, arch: process.arch } }) : [];
   } catch (error) {
     problems.push(`invalid dependent-check plan: ${error.message}`);
   }
