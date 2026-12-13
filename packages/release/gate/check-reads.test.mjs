@@ -487,7 +487,7 @@ test("on this repository a type check opens only files inside what it reads, and
   const without = reads.filter((r) => r !== "packages/react-shell");
   const caught = outsideReads(opened.files, without, ROOT);
   assert.ok(caught.length > 0 && caught.every((f) => f.startsWith("packages/react-shell/")), "the files of the package left out are named");
-  assert.equal(await holdToReads(ROOT, [row], { err: () => {}, tracked }), 0);
+  assert.equal(await holdToReads(ROOT, [row], { err: () => {}, tracked, opens: (root, s) => tscOpens(root, s, { tmpdir: fs.realpathSync.native(os.tmpdir()) }) }), 0);
   assert.equal(await holdToReads(ROOT, [{ ...row, tscWorkspace: row.tscWorkspace.filter((d) => d !== "packages/react-shell") }], { err: () => {}, tracked, opens: async () => opened }), 1);
 });
 
