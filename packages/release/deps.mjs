@@ -72,7 +72,7 @@ if (failures.length > 0) {
 function usage(code, message) {
   if (message) console.error(`right-deps: ${message}\n`);
   console.error("usage: node deps.mjs [--config right-release.config.json] [--check|--audit|--update] [--latest]");
-  console.error("       node deps.mjs --cargo-lock --manifest <Cargo.toml> --pin <crate>=<version> [--pin <crate>=<version>]...");
+  console.error("       node deps.mjs --cargo-lock --manifest <Cargo.toml> (--refresh-workspace | --pin <crate>=<version> [--pin <crate>=<version>]...)");
   process.exit(code);
 }
 

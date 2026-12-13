@@ -535,6 +535,45 @@ test("lock inputs cover glob additions, transitive path dependencies and Cargo c
   } finally { r.cleanup(); }
 });
 
+test("right-release refreshes an existing workspace lock after adding members without requiring a package pin", () => {
+  const r = syncedRepo(onePassFiles({
+    "Cargo.toml": "[workspace]\nmembers = ['a', 'b']\nresolver = '2'\n",
+    "b/Cargo.toml": pkg("b"),
+    "b/src/lib.rs": "",
+  }));
+  try {
+    const file = path.join(r.repo, "Cargo.lock");
+    const deps = fileURLToPath(new URL("./deps.mjs", import.meta.url));
+    const run = (...args) => spawnSync(process.execPath, [deps, "--cargo-lock", ...args], {
+      cwd: r.repo, encoding: "utf8", env: { ...process.env, CARGO_NET_OFFLINE: "true" },
+    });
+    const refresh = ["--manifest", "Cargo.toml", "--refresh-workspace"];
+    const original = fs.readFileSync(file, "utf8");
+    assert.equal(run(...refresh, "--pin", "a=0.1.0").status, 2);
+    assert.equal(run(...refresh, "--refresh-workspace").status, 2);
+    const stray = path.join(r.repo, "a/Cargo.lock");
+    fs.writeFileSync(stray, "stray member lock");
+    const member = run("--manifest", "a/Cargo.toml", "--refresh-workspace");
+    assert.equal(member.status, 1);
+    assert.match(member.stderr, /RK_LOCK_UPDATE_CHECKOUT/);
+    assert.equal(fs.readFileSync(stray, "utf8"), "stray member lock");
+    fs.unlinkSync(stray);
+    assert.equal(fs.readFileSync(file, "utf8"), original);
+    const result = run(...refresh);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(fs.readFileSync(file, "utf8"), /name = "b"/);
+    assert.equal(git(r.repo, "diff", "--name-only"), "Cargo.lock");
+    const check = r.gate.checks.find((c) => c.id === "lock-root");
+    const [cmd, ...args] = check.cmd.split(" ");
+    const verified = spawnSync(cmd, args, { cwd: r.repo, encoding: "utf8" });
+    assert.equal(verified.status, 0, verified.stderr);
+    assert.equal(fs.existsSync(path.join(r.repo, "target")), false);
+    fs.unlinkSync(file);
+    assert.equal(run(...refresh).status, 1);
+    assert.equal(fs.existsSync(file), false);
+  } finally { r.cleanup(); }
+});
+
 test("a lock check resolves member and path dependencies and rejects stale or missing locks without writing", () => {
   const r = syncedRepo(onePassFiles());
   try {

@@ -100,6 +100,8 @@ export function windowsPnpmIdentity(env, options = {}) {
 }
 
 const CMD_SHIM_RUN = [
+  // pnpm 12.29 restores the console title. Bind only its exact preamble and a literal relative target (#2361).
+  /^@GOTO #_undefined_# 2>NUL \|\| \(IF "%_PNPM_RESTORE_TITLE%"=="1" TITLE %COMSPEC%\) & "%~dp0\\(?![\\/])((?:[^"%!:\r\n\\/]+\\)*pnpm\.exe)"[ \t]+%\*[ \t]*$/,
   /^\s*@?"%~dp0\\?([^"%]+)"\s+%\*\s*$/,
   /^\s*@?"%dp0%\\?([^"%]+)"\s+%\*\s*$/,
   /^\s*@?"([A-Za-z]:\\[^"%]+)"\s+%\*\s*$/,

@@ -621,6 +621,14 @@ Refresh one Cargo.lock after adopting a newly published RightKit crate (rightkit
 pnpm exec right-release deps --cargo-lock --manifest src-tauri/Cargo.toml --pin rightkit-qa=0.10.0 --pin rightkit-asr=0.4.0
 ```
 
+After adding or removing workspace members, refresh the existing lock from the workspace root in the primary checkout. Review the lock diff and rerun Class A.
+
+```sh
+pnpm exec right-release deps --cargo-lock --manifest Cargo.toml --refresh-workspace
+```
+
+This calls `cargo update --workspace` through the same managed route as a pin update. Cargo may resolve new transitive dependencies. A missing lock, a member manifest or a simultaneous `--pin` is refused. The gate only validates the lock.
+
 ## MSIX target and Swift app type
 
 Swift (SwiftPM) apps are a first-class project type. `projectType: "swiftpm"` (config or target; auto-detected from a `Package.swift` with no Cargo manifest) replaces the cargo/rustc requirement with `swift`, and skips the Rust target-bridge, sccache and Perl checks. Tauri/Rust targets are unchanged. `makeappx` and `signtool` are required only when `targets.win.msix` is configured.

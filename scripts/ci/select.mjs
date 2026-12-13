@@ -37,7 +37,9 @@ export function reviewedScanUpgrade(paths, blobs) {
     // #2351 removes push admission and its baseline lookup. Keep native
     // scanner, release and dependent coverage for this exact transition.
     return (before === "59e0a5de4b05937b96d9903db30d2aafdd5cbc97" && after === reviewed) ||
-      (before === reviewed && after === "c4cad4990991a115b0c4fd3d31bfbf2946abee13");
+      (before === reviewed && after === "c4cad4990991a115b0c4fd3d31bfbf2946abee13") ||
+      // #2366 reallocates six minutes to native setup and cleanup inside the same G16 budget.
+      (before === "c4cad4990991a115b0c4fd3d31bfbf2946abee13" && after === "648d7c27708ea2f53d5d3c8146138d550920523d");
   }
   for (const [file, [before, after]] of SCAN_UPGRADE) {
     if (!paths.includes(file)) return false;

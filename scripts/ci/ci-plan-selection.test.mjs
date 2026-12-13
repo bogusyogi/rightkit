@@ -81,6 +81,7 @@ test("a push without a baseline and gate dispatch both select the parent diff", 
 
 for (const [change, pair] of [
   ["#2340 rollback", ["59e0a5de4b05937b96d9903db30d2aafdd5cbc97", "fda8520c8664de055902c095b85478be7758ba23"]],
+  ["#2366 native cache budget", ["c4cad4990991a115b0c4fd3d31bfbf2946abee13", "648d7c27708ea2f53d5d3c8146138d550920523d"]],
   ["#2351 dispatch-only", ["fda8520c8664de055902c095b85478be7758ba23", "c4cad4990991a115b0c4fd3d31bfbf2946abee13"]],
 ]) test(`exact ${change} workflow transition preserves native coverage without changing gate.mjs`, () => {
   const file = ".github/workflows/ci.yml";
