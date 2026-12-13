@@ -118,6 +118,19 @@ test("G16 estimate: the longest chain beside hygiene + native counts, and the li
 const manyNpm = (count) => Array.from({ length: count }, (_, i) => `packages/pkg-${String(i).padStart(2, "0")}`);
 const tokensOf = (jobs) => jobs.flatMap((job) => job.tokens.split(" ")).sort();
 
+test("planHost deals closure jobs by cargo commands, so a heavy dependent does not share a 20-minute job (orthic#88, G16)", () => {
+  const config = JSON.parse(fs.readFileSync(path.join(ROOT, "ci/gate.config.json"), "utf8"));
+  const check = ["rightkit-agent-engine", "rightkit-agent-engine-mobile-runtime", "rightkit-agent-server"];
+  for (const [host, label, closure] of [["windows", "windows-2025", 4], ["macos", "xcode-27", 2]]) {
+    const plan = planHost({ host, label, universe: { rust: [], npm: [] }, selection: { rust: { test: [], check } }, config, maxJobs: { closure } });
+    assert.equal(plan.closure.length, 2, `${host}: three dependents with eight check commands are two jobs, not one`);
+    assert.deepEqual(plan.closure.flatMap((job) => job.tokens.split(" ")).sort(), check.map((name) => `rust-check:${name}`).sort(), `${host}: every dependent exactly once`);
+    assert.ok(plan.closure.some((job) => job.tokens === "rust-check:rightkit-agent-server"), `${host}: the dependent with the most feature rows has a job of its own`);
+  }
+  const one = planHost({ host: "macos", label: "xcode-27", universe: { rust: [], npm: [] }, selection: { rust: { test: [], check: ["rightkit-agent-engine"] } }, config, maxJobs: { closure: 2 } });
+  assert.equal(one.closure.length, 1);
+});
+
 test("planHost cuts npm jobs to the matrix's max-parallel, covers every unit once, and never merges rust jobs", () => {
   const dirs = manyNpm(40);
   const selection = { rust: { test: [], check: [] }, npm: { test: dirs }, root: ["suite"], swift: [] };
