@@ -700,6 +700,7 @@ fn receiving_turn(
 ) -> Option<ReceivingTurn> {
     let key = (session.to_string(), env.id.clone());
     let mut running = holders();
+    let mut queued = false;
     loop {
         let now = std::time::Instant::now();
         if running.lapse(now) {
@@ -707,6 +708,10 @@ fn receiving_turn(
         }
         if !running.count.contains_key(&key) {
             return Some(running.hold(key));
+        }
+        if !queued {
+            queued = true;
+            qa_mark("turn_queued");
         }
         let left = until.saturating_duration_since(now);
         if left.is_zero() {
@@ -804,29 +809,9 @@ fn deliver_once(
 /// (pulse#852). Later arrivals pass. Not compiled into a release build.
 #[cfg(feature = "test-overrides")]
 fn qa_pause(point: &str) {
-    static PARKED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
-        std::sync::LazyLock::new(Default::default);
-    let Some(list) = std::env::var_os("RIGHTKIT_CHAT_PAUSE") else {
+    let Some(gate) = qa_arrive(point) else {
         return;
     };
-    let Some(gate) = std::env::split_paths(&list).find_map(|entry| {
-        let entry = entry.to_string_lossy().into_owned();
-        let (name, gate) = entry.split_once('=')?;
-        (name == point).then(|| gate.to_string())
-    }) else {
-        return;
-    };
-    let first = PARKED
-        .lock()
-        .map(|mut parked| parked.insert(point.to_string()))
-        .unwrap_or(false);
-    if !first {
-        return;
-    }
-    let arrived = format!("{gate}.arrived.{}", std::process::id());
-    if std::fs::write(&arrived, point).is_err() {
-        return;
-    }
     let release = std::path::PathBuf::from(format!("{gate}.release"));
     let until = std::time::Instant::now() + std::time::Duration::from_secs(600);
     while !release.exists() && std::time::Instant::now() < until {
@@ -834,8 +819,42 @@ fn qa_pause(point: &str) {
     }
 }
 
+/// Test builds only (`test-overrides`): the first arrival at `point` in this process, when
+/// `RIGHTKIT_CHAT_PAUSE` names it, writes `<gate>.arrived.<pid>` and returns the gate.
+#[cfg(feature = "test-overrides")]
+fn qa_arrive(point: &str) -> Option<String> {
+    static ARRIVED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::LazyLock::new(Default::default);
+    let list = std::env::var_os("RIGHTKIT_CHAT_PAUSE")?;
+    let gate = std::env::split_paths(&list).find_map(|entry| {
+        let entry = entry.to_string_lossy().into_owned();
+        let (name, gate) = entry.split_once('=')?;
+        (name == point).then(|| gate.to_string())
+    })?;
+    let first = ARRIVED
+        .lock()
+        .map(|mut arrived| arrived.insert(point.to_string()))
+        .unwrap_or(false);
+    if !first {
+        return None;
+    }
+    std::fs::write(format!("{gate}.arrived.{}", std::process::id()), point).ok()?;
+    Some(gate)
+}
+
+/// Test builds only (`test-overrides`): marks the first arrival at `point` like `qa_pause` and
+/// never waits, so it may run under a lock. `turn_queued` marks an attempt that found another
+/// attempt at the same id holding the receiving turn: the proof a retry overlapped the first.
+#[cfg(feature = "test-overrides")]
+fn qa_mark(point: &str) {
+    let _ = qa_arrive(point);
+}
+
 #[cfg(not(feature = "test-overrides"))]
 fn qa_pause(_point: &str) {}
+
+#[cfg(not(feature = "test-overrides"))]
+fn qa_mark(_point: &str) {}
 
 /// A control request for a delivery that the hub never answered and that has expired (the hub
 /// stopped while it waited): its message is kept in the chat's inbox, once, so a sender told
