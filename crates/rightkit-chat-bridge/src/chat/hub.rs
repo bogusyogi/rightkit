@@ -159,6 +159,11 @@ static SCANNING: AtomicBool = AtomicBool::new(false);
 /// still reads the snapshot rather than sweep on its own thread.
 static HUB_PROCESS: AtomicBool = AtomicBool::new(false);
 
+/// Whether this process is the hub (`HUB_PROCESS`): its lookups use the scan lane's snapshot.
+pub(super) fn is_hub_process() -> bool {
+    HUB_PROCESS.load(Ordering::Acquire)
+}
+
 fn current_snapshot() -> Option<Arc<Snapshot>> {
     roster::lock_timed(&SNAPSHOT).clone()
 }
@@ -211,7 +216,8 @@ fn names(chat: &LocalSession, id: &str, by: ChatId) -> bool {
 /// (`roster::local_session_by_id_within`) waited for at most `wait`, never a sweep. A chat started
 /// since the last snapshot costs a few small reads; a stalled read costs `wait`, and the caller
 /// answers "unknown" for `LookupTimedOut`. In a process that is not the hub (a CLI process, which
-/// has no scan lane) the caller sweeps for itself, as before.
+/// has no scan lane) the caller sweeps for itself, as before; a post a CLI process took is handed
+/// to the running hub instead, which hands back one it cannot find (`chat::receive_posted`).
 pub(super) fn local_chat(
     store: &Store,
     id: &str,
@@ -1331,8 +1337,16 @@ fn session_lock(session: &str) -> Arc<Mutex<()>> {
 /// Answer a request from the CLI. `deliver` `{session, envelope, reply_socket?}`
 /// pushes an envelope into a chat here and returns `{ok, status, detail}`. Refused
 /// while Chat is off; at most `MAX_CONTROL_WORKERS` requests run at once (more answer
-/// "unknown: hub busy"), and requests for one chat run one at a time.
+/// "unknown: hub busy"), and requests for one chat run one at a time. `receive`
+/// `{envelope, verdict_ms?}` runs a linked computer's post here (`receive_request`).
 pub fn handle_control(request: &Request) -> Value {
+    // A delivery holds its message for its chat until all of this is done, keeping it in the
+    // chat's inbox below included, so a receive of the same id waits for it (`chat::delivering`).
+    let _held = if request.op == "deliver" {
+        super::delivering(request)
+    } else {
+        None
+    };
     let value = handle_control_inner(request);
     // A delivery that kept the message nowhere: when the CLI already told its sender the hub
     // had it, keep it in the chat's inbox (once) rather than lose it under that claim.
@@ -1355,6 +1369,10 @@ fn handle_control_inner(request: &Request) -> Value {
     let Some(store) = store() else {
         return json!({"ok": false, "error": "The chat store is not available."});
     };
+    // A post runs every check itself, Chat off included, as it does in a CLI process.
+    if request.op == RECEIVE {
+        return receive_request(store, request);
+    }
     if let Some(detail) = super::chat_off_detail(store) {
         return json!({"ok": true, "status": "refused", "detail": detail});
     }
@@ -1397,8 +1415,57 @@ fn handle_control_inner(request: &Request) -> Value {
             span.finish(receipt.state.as_str());
             json!({"ok": true, "status": receipt.state.as_str(), "detail": receipt.detail})
         }
-        other => json!({"ok": false, "error": format!("Unknown request: {other}")}),
+        other => json!({"ok": false, "error": format!("{UNKNOWN_REQUEST}: {other}")}),
     }
+}
+
+/// The control op a CLI process hands a linked computer's post to (`chat::receive_posted`).
+pub(super) const RECEIVE: &str = "receive";
+/// How every hub answers an op it does not know, this version and the ones before `receive`.
+pub(super) const UNKNOWN_REQUEST: &str = "Unknown request";
+
+/// Answered for a `receive` whose chat this hub cannot find (`receive_request`): the CLI then
+/// receives the post itself, sweeping as before. A hub from before `receive` never sends it.
+pub(super) const RECEIVE_LOCALLY: &str = "local";
+
+/// `receive`: a linked computer's post that a CLI process here took (`<cli> chat post`, which a
+/// sender's ssh retry runs) is received in this process (`chat::receive_found`), so its chat
+/// comes from the scan lane's snapshot or a bounded lookup of that one chat (`local_chat`), never a
+/// sweep. The chat is found first, and every check then runs here once; the CLI ran none. A chat
+/// neither of them finds in time is handed back (`RECEIVE_LOCALLY`) before any check or journal
+/// line, and the CLI receives it, sweeping as before: an idle Claude Desktop chat is found only by
+/// a sweep (`roster::kept_idle_desktop` answers from the last one), and before the scan lane's
+/// first snapshot, or for one listed since its last sweep, this process has none, so refusing it
+/// here would lose a message the CLI's own sweep delivers.
+/// The envelope is read as one from outside (`links::decode_envelope`): only `mesh::serve` may say
+/// it came over the device link. The answer is the receipt with `receipt: true`. It takes no
+/// `WorkerSlot`, as the device link's receive takes none: a Claude chat's delivery asks this hub
+/// for one (`deliver`), so holding one here as well took two per post. It runs to the end when the
+/// CLI has stopped waiting: the CLI then said `unknown`, so nothing is kept for it, and a repeat of
+/// the id is answered from the journal and the chat's delivery record.
+fn receive_request(store: &Store, request: &Request) -> Value {
+    let env = match request.args["envelope"]
+        .as_str()
+        .ok_or_else(|| "missing envelope".to_string())
+        .and_then(links::decode_envelope)
+    {
+        Ok(env) => env,
+        Err(e) => return json!({"ok": false, "error": format!("Bad request: {e}")}),
+    };
+    let lookup = super::trace::start(store, &env.id, "receiver.lookup");
+    let found = local_chat(store, &env.to.session, roster::LOOKUP_WAIT, ChatId::Session);
+    lookup.finish(match &found {
+        Ok(Some(_)) => "ok",
+        Ok(None) => "not_found",
+        Err(roster::LookupTimedOut) => "timed_out",
+    });
+    let Ok(Some(session)) = found else {
+        return json!({"ok": true, RECEIVE_LOCALLY: true});
+    };
+    let verdict = request.args["verdict_ms"].as_u64();
+    let receipt = super::receive_found(store, &env, verdict, Some(session));
+    json!({"ok": true, "receipt": true, "msg_id": receipt.msg_id,
+           "status": receipt.state.as_str(), "detail": receipt.detail})
 }
 
 // ---- status ---------------------------------------------------------------------------

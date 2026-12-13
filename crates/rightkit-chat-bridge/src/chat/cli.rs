@@ -898,7 +898,7 @@ fn peers(local: bool, machine: bool) -> Result<(), String> {
     let list = if local {
         chat::local_peers_from(&store, &me, &sessions)
     } else {
-        chat::all_peers_within(&store, &me, Some(mesh::PEERS_WAIT))
+        chat::listed_peers(&store, &me, mesh::PEERS_WAIT)
     };
     let liveness = |id: &str| {
         sessions
@@ -2331,7 +2331,7 @@ fn status(machine: bool) -> Result<(), String> {
     let claude_folders = chat::deliver_claude::sessions_dirs();
     let scan = chat::deliver_claude::running_claude_scan();
     let hub = control::hub_running(&store);
-    let remotes = links::list_all_within(&store, Some(mesh::PEERS_WAIT));
+    let remotes = links::list_all_listing(&store, mesh::PEERS_WAIT);
     let lookup = mesh::peers_state();
     if machine {
         let rows: Vec<Value> = remotes
@@ -2778,13 +2778,14 @@ fn receipt_post(encoded: &str) -> Result<(), String> {
 }
 
 /// A linked computer's `send`, arriving over ssh: deliver here and print the
-/// receipt as one JSON line.
+/// receipt as one JSON line. The running hub receives it when there is one
+/// (`chat::receive_posted`).
 fn post(encoded: &str) -> Result<(), String> {
     let store = Store::open_default().map_err(|e| e.to_string())?;
     let mut env = links::decode_envelope(encoded)?;
     // Only the device link's engine may say an envelope came over the mesh (`mesh::serve`).
     env.mesh.clear();
-    let receipt = chat::receive(&store, &env);
+    let receipt = chat::receive_posted(&store, &env);
     println!(
         "{}",
         json!({"msg_id": receipt.msg_id, "status": receipt.state.as_str(),

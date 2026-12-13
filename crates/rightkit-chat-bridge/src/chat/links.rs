@@ -1158,14 +1158,30 @@ pub fn list_all(store: &Store) -> Vec<RemoteChats> {
     list_all_within(store, None)
 }
 
-/// [`list_all`] for `status` and `peers`: with `Some(wait)` every link's poll, ssh twin included,
-/// ends within `wait` of the links being known (C-D4). Bare local titles use the same bound for
-/// discovery. Knowing the links asks the engine for the device-link peers (`resolved`), which is
-/// bounded on its own; the polls' wait starts after it, so a slow engine no longer leaves them
-/// only the 500 ms floor of `listing_wait`.
+/// [`list_all`] bounded by `wait`: with `Some(wait)` finding the links and every link's poll, ssh
+/// twin included, end within `wait` (C-D4). A group send's selection (`Listings::all`) and a bare
+/// local title's discovery hold to that one budget before any delivery starts.
 pub fn list_all_within(store: &Store, wait: Option<Duration>) -> Vec<RemoteChats> {
-    let links = resolved(store);
     let deadline = wait.map(|w| Instant::now() + w);
+    poll_all(store, resolved(store), deadline)
+}
+
+/// [`list_all`] for `status` and the `peers` listing, which deliver nothing: every link's poll
+/// gets `wait` from when the links are known (`resolved`, whose engine lookup of the device-link
+/// peers is bounded by its own `mesh::PEERS_WAIT`). A slow engine no longer leaves the polls less
+/// than `listing_wait`'s 500 ms minimum, which reported a link that was never asked in time as not
+/// answering; the listing then takes at most about twice `wait`.
+pub fn list_all_listing(store: &Store, wait: Duration) -> Vec<RemoteChats> {
+    let links = resolved(store);
+    poll_all(store, links, Some(Instant::now() + wait))
+}
+
+/// Every link in `links` polled in parallel, each ending by `deadline` when there is one.
+fn poll_all(
+    store: &Store,
+    links: Vec<(Link, Option<Link>)>,
+    deadline: Option<Instant>,
+) -> Vec<RemoteChats> {
     let handles: Vec<_> = links
         .into_iter()
         .map(|(link, twin)| {
