@@ -1187,11 +1187,15 @@ mod adversarial_tests {
 
     struct MemKeyStore(Mutex<Option<[u8; 32]>>);
     impl SecretKeyStore for MemKeyStore {
-        fn load(&self) -> core::result::Result<Option<[u8; 32]>, String> {
-            Ok(*self.0.lock().unwrap_or_else(|e| e.into_inner()))
+        fn load(&self) -> core::result::Result<Option<Zeroizing<Vec<u8>>>, String> {
+            Ok((*self.0.lock().unwrap_or_else(|e| e.into_inner()))
+                .map(|key| Zeroizing::new(key.to_vec())))
         }
-        fn save(&self, key: &[u8; 32]) -> core::result::Result<(), String> {
-            *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(*key);
+        fn save(&self, key: &[u8]) -> core::result::Result<(), String> {
+            let key: [u8; 32] = key
+                .try_into()
+                .map_err(|_| "key is not 32 bytes".to_string())?;
+            *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(key);
             Ok(())
         }
     }
