@@ -221,12 +221,31 @@ function* resolvedInvocations(commands, inheritedPathRedirect) {
   }
 }
 
+// Match complete flag sets so an extra config override cannot re-enable lifecycle scripts.
+const scriptFreePnpmInstalls = [
+  ['--frozen-lockfile', '--ignore-scripts'],
+  ['--lockfile-only', '--ignore-scripts'],
+  ['--lockfile-only', '--ignore-scripts', '--offline'],
+  ['--lockfile-only', '--ignore-scripts', '--ignore-workspace'],
+  ['--lockfile-only', '--ignore-scripts', '--frozen-lockfile', '--ignore-pnpmfile'],
+];
+
+function pnpmInstallOperation(prefix, flags) {
+  // skipOptions locates the action but does not validate the options before it.
+  for (let i = 0; i < prefix.length; i++) {
+    if (['-w', '--workspace-root'].includes(prefix[i])) continue;
+    if (!['--dir', '-C', '--filter', '-F'].includes(prefix[i]) || !prefix[i + 1] || prefix[i + 1].startsWith('-')) return 'install';
+    i++;
+  }
+  if (flags.includes('--lockfile-only') && !flags.includes('--ignore-scripts')) return 'pnpm-lockfile-scripts';
+  return scriptFreePnpmInstalls.some((allowed) => allowed.length === flags.length && allowed.every((flag) => flags.includes(flag))) ? null : 'install';
+}
+
 function packageOperation(argv) {
   const options = basename(argv[0]) === 'pnpm' ? new Set([...packageOptions].filter((option) => option !== '-w')) : packageOptions;
   const args = skipOptions(argv.slice(1), options);
   const action = args[0]?.toLowerCase();
-  if (basename(argv[0]) === 'pnpm' && action === 'install' && args.length === 3
-    && args.includes('--ignore-scripts') && args.some((arg) => ['--frozen-lockfile', '--lockfile-only'].includes(arg))) return null;
+  if (basename(argv[0]) === 'pnpm' && action === 'install') return pnpmInstallOperation(argv.slice(1, -args.length), args.slice(1));
   if (['install', 'ci', 'add', 'update', 'upgrade'].includes(action)) return 'install';
   if (['exec', 'dlx'].includes(action) || basename(argv[0]) === 'npx') {
     const child = ['exec', 'dlx'].includes(action) ? skipOptions(args.slice(1), new Set(['--package', '-p', '-c', '--call'])) : args;
@@ -460,6 +479,12 @@ function denialMessage(blocked) {
   }
   if (blocked.startsWith('github-actions-only:')) {
     return `[HOOK:rustright-managed-build:block]\nWhy: Local public-repository execution forbidden: ${blocked.slice('github-actions-only:'.length)}\nRequired: Push changes & use managed GitHub Actions (RustRight does not run public-repository builds locally).`;
+  }
+  if (blocked === 'agent-door:untrusted-gate') {
+    return '[HOOK:rightkit-door:block]\nWhy: untrusted-gate. This entry point could not be verified against the installed gate or a sealed candidate.\nRequired: use the trusted launcher. Run rightkit-host-gate --help for usage.';
+  }
+  if (blocked === 'agent-door:pnpm-lockfile-scripts') {
+    return '[HOOK:rightkit-door:block]\nWhy: pnpm install --lockfile-only requires --ignore-scripts to disable lifecycle scripts.\nRequired: add --ignore-scripts to the lockfile command.';
   }
   if (blocked.startsWith('agent-door:')) {
     return `[HOOK:rightkit-door:block]\nWhy: direct build or test entry is outside the managed door: ${blocked.slice('agent-door:'.length)}\nRequired: run rightkit-host-gate --to compile or --to package (the gate ends at package).`;
