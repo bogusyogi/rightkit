@@ -437,9 +437,21 @@ test("candidate admission builds from the exact RustRight revision reported by t
   const admission = workflow.jobs["candidate-admission"];
   const pin = admission.env.RUSTRIGHT;
   assert.match(pin, /^[a-f0-9]{40}$/);
+  assert.equal(pin, GATE_COMMIT);
   const build = admission.steps.find((s) => s.run?.includes("go build"));
   assert.ok(build.run.includes('test "$(git rev-parse HEAD)" = "$RUSTRIGHT"'));
-  assert.ok(build.run.includes(`-ldflags "-X main.commit=${pin}" -o "$RUNNER_TEMP/gate" .`));
+  assert.ok(build.run.includes(`-ldflags "-X main.commit=${pin}" -o "$RUNNER_TEMP/gate-bin/gate" .`));
+  const consumer = workflow.jobs["packaged-launcher"];
+  assert.equal(consumer.env.RUSTRIGHT, pin);
+  assert.equal(consumer.needs, "candidate-admission");
+  assert.equal(consumer.env.EXPECTED_DIGEST, "${{ needs.candidate-admission.outputs.digest }}");
+  assert.deepEqual(consumer.strategy.matrix.host, ["windows-2025", "macos-latest"]);
+  assert.ok(admission.steps.some((s) => s.id === "package" && s.run.includes("qualify-gate-package.mjs produce")));
+  assert.ok(consumer.steps.some((s) => s.run?.includes("qualify-gate-package.mjs consume")));
+  const upload = admission.steps.find((s) => s.uses?.startsWith("actions/upload-artifact@"));
+  const download = consumer.steps.find((s) => s.uses?.startsWith("actions/download-artifact@"));
+  assert.equal(download.with.name, upload.with.name);
+  assert.equal(download.with.path, upload.with.path);
 });
 
 test("GC-T25: no workflow starts on a push or pull request and every gate build carries main.commit", () => {

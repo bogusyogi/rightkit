@@ -9,6 +9,15 @@ export const FAIL = "fail";
 export const APP_CALLERS = Object.freeze({
   callers: Object.freeze([
     Object.freeze({
+      id: "packaged-launcher-check",
+      file: "scripts/ci/qualify-gate-package.mjs",
+      kind: "exit0",
+      marker: 'run(["--to", "check"], 0, /--to check: pass/)',
+      args: ["--to", "check", "--repo", ".", "--commit", "{sha}"],
+      why: "both native consumers require a passing check from the gate-produced archive",
+      repo: "rightkit",
+    }),
+    Object.freeze({
       id: "publish-app",
       file: ".github/workflows/publish-app.yml",
       kind: "exit0",

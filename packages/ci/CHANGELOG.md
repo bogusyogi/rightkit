@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2
+
+- Pin RustRight 2b4e86a26 so an invalid stored workspace cannot return success after Class A passes.
+
 ## 0.5.1
 
 - Pin RustRight cfef79771, provision the matching standard checker and floor, and cache shared Cargo intermediates with their source identities and workspace outputs.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.101
+
+- Pin RustRight 2b4e86a26 so an invalid stored workspace cannot return success after Class A passes.
+
 ## 0.6.100
 
 - Pin RustRight cfef79771. Resolve workspace locks when generating gate checks. Accept explicit Go-only release inputs and reject conflicting Cargo declarations.

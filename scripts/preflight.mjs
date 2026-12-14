@@ -818,6 +818,9 @@ export function publishRouteContract({ root, repo = REPO, commit = "HEAD", range
     }
   }
   const selected = validateRoute ? [...checks] : [];
+  // Check AA20 in the same exported tree as the publish contract. The CI
+  // suite covers it again as part of the full release package tests.
+  if (validateRoute && checks.length) selected.push(["node", ["--test", "packages/release/acceptance-callers.test.mjs"]]);
   // Reuse the release suite's own requirement-index and contract digest assertions before dispatch.
   if (validateContract) selected.push(["node", ["--test", "packages/release/gate-contract-links.test.mjs", "packages/release/app-acceptance-admission.test.mjs"]]);
   const env = { ...process.env };

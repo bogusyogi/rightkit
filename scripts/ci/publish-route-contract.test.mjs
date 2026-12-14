@@ -16,7 +16,7 @@ function tree(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-publish-route-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const skip = (src) => !src.split(path.sep).includes("node_modules");
-  for (const sub of [".github", "scripts", "packages/release"]) fs.cpSync(path.join(REPO, sub), path.join(dir, sub), { recursive: true, filter: skip });
+  for (const sub of [".github", "scripts", "packages/release", "packages/ci/manifest.mjs", "desktop-app-template/package.json", "e2e-app/package.json"]) fs.cpSync(path.join(REPO, sub), path.join(dir, sub), { recursive: true, filter: skip });
   return dir;
 }
 const range = (changed) => ({ base: "b", head: "h", one: () => changed.join("\n") });
@@ -116,4 +116,13 @@ test("the publish route runs the suites of @rightkit/release and @rightkit/ci, e
   const present = fs.readdirSync(path.join(REPO, "packages/ci")).filter((name) => name.endsWith(".test.mjs"));
   assert.ok(listed.length > 0);
   for (const name of listed) assert.ok(present.includes(name), `${name}, listed in packages/ci/package.json, is a file the glob runs`);
+});
+
+test("G37 refuses a CI caller missing from AA20 before dispatch (#2345)", (t) => {
+  const root = tree(t);
+  const file = "scripts/ci/qualify-gate-package.mjs";
+  const renamed = "scripts/ci/unregistered-gate.mjs";
+  fs.renameSync(path.join(root, file), path.join(root, renamed));
+  const problems = publishRouteContract({ root, range: range([file, renamed]) });
+  assert.ok(problems.some((p) => p.problem.includes("acceptance-callers.test.mjs")));
 });
