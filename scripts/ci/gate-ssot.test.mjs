@@ -80,9 +80,9 @@ function validate(text) {
 }
 
 test("SSOT retains every observation and names existing local checks", () => {
-  assert.equal(baseline, "8559a5ab1eec08e5b3de41394d53e71db0f580ba7817dea4ff5dbe49ede3ca6d",
+  assert.equal(baseline, "a6676f53f5aadf7bee6268391499b8dbf521f74cd3af195c01ee66fb1f6bd267",
     "SSOT decisions or named controls changed. Review the row diff before changing the baseline.");
-  assert.equal(rightkitCases().length, 54);
+  assert.equal(rightkitCases().length, 56);
   assert.equal(engineCases("win32").length, 93);
   assert.equal(engineCases("darwin").length, 95);
   const rows = validate(ledger);
@@ -99,6 +99,29 @@ test("SSOT retains every observation and names existing local checks", () => {
   for (const id of ["L34", "L45", "L46", "L47", "L87", "L93", "L101", "L171"]) {
     assert.ok(rows.get(id).matches.some(m => m[2].endsWith("/gate-ssot-cases.test.mjs")), id + " lost its executable case");
   }
+});
+
+test("each non-gap SSOT reference group retains a runnable control or an explicit hosted journey", () => {
+  const local = new Set(rightkitCases());
+  const native = new Set([...engineCases("win32"), ...engineCases("darwin")]);
+  const gaps = [];
+  for (const [id, { matches, level }] of validate(ledger)) {
+    if (level === "Excluded") continue;
+    if (level === "Gap") { gaps.push(id); continue; }
+    const selected = matches.some(([, kind, url, name]) => {
+      if (kind === "RR") {
+        const file = url.split("/qualification-gate/src/")[1];
+        return file && native.has(["gate", ...file.split("/").slice(0, -1)].join("/") + ":" + name);
+      }
+      if (kind !== "RK") return false;
+      const file = url.slice(6);
+      if (file === "scripts/ci/gate-native-journey.mjs" || file === "scripts/ci/hosted/gate-harness-cleanup.test.mjs") return true;
+      return ["windows", "macos"].every(host => local.has(file + ":" + name.replace("${host}", host)));
+    });
+    assert.ok(selected, id + " has references but no selected regression control");
+  }
+  // Selection proves no behavior. Keep the historical gaps visible even on a green run.
+  assert.deepEqual(gaps, ["L28", "L55", "L80", "L81", "L131", "L156", "L197", "L212"]);
 });
 
 test("preflight covers the matrix and every local test file the matrix reads", () => {
