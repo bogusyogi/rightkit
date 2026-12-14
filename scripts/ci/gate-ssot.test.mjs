@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { baseline, engineCases, rightkitCases } from "./gate-regressions.mjs";
+import { baseline, engineCases, linuxJourneys, rightkitCases } from "./gate-regressions.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const ledger = readFileSync(resolve(root, "docs/gate-acceptance/README.md"), "utf8");
@@ -82,7 +82,8 @@ function validate(text) {
 test("SSOT retains every observation and names existing local checks", () => {
   assert.equal(baseline, "a6676f53f5aadf7bee6268391499b8dbf521f74cd3af195c01ee66fb1f6bd267",
     "SSOT decisions or named controls changed. Review the row diff before changing the baseline.");
-  assert.equal(rightkitCases().length, 56);
+  assert.equal(rightkitCases().length, 54);
+  assert.equal(linuxJourneys().length, 5);
   assert.equal(engineCases("win32").length, 93);
   assert.equal(engineCases("darwin").length, 95);
   const rows = validate(ledger);

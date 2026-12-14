@@ -14,11 +14,19 @@ const rows = ledger.split(/\r?\n/).filter(line => line.startsWith("| L"));
 // or replacing an experiment requires an explicit change to this baseline.
 export const baseline = createHash("sha256").update(rows.join("\n")).digest("hex");
 
-export function rightkitCases() {
-  const cases = new Set([
+// Keep process-level journeys separate from the ledger's source and unit checks.
+export function linuxJourneys() {
+  return [
     "scripts/ci/hosted/gate-release-journey.test.mjs:generate a real test command, break only the test and prove repair",
     "scripts/ci/hosted/gate-release-journey.test.mjs:desktop upload refuses the wrong tier and direct host publishing stays closed",
-  ]);
+    "scripts/ci/hosted/gate-planner-e2e.test.mjs:L28 L25 L196 a wider edit and CPU contention do not multiply Git requests",
+    "scripts/ci/hosted/gate-host-e2e.test.mjs:L55 only a helper write inside the selected snapshot breaks the release suite",
+    "scripts/ci/hosted/gate-host-e2e.test.mjs:L80 host and runner distinguish readable, denied and missing required app input",
+  ].sort();
+}
+
+export function rightkitCases() {
+  const cases = new Set();
   for (const row of rows) {
     for (const [, file, name] of row.matchAll(/\[RK\]\(\.\.\/\.\.\/(\S+) "([^"]+)"\)/g)) {
       // These have separate compulsory hosted steps and need their real inputs.
