@@ -11,8 +11,11 @@ const archive = { unit: "@rightkit/release", version: "1.2.3", workspace: "relea
 const record = { ...archive, schema: "rightkit.gate-release-admission/1", ok: true };
 const request = { ...archive, record, engine: "d".repeat(40), run: "123", attempt: "2" };
 const identity = candidateIdentity(request);
+const phase = (digit, features) => ({ owner: "example/rk_archive_probe/b:1", job: "job-" + digit, features,
+  key: digit.repeat(64), library: digit.repeat(64), commit: digit.repeat(40) });
+const cargo = { producer: "c".repeat(40), archive: "d".repeat(64), cold: phase("1", []), changed: phase("2", ["alternate"]) };
 const reports = ["win32", "darwin"].map((platform) => ({ schema: "rightkit.gate-native/1", platform, ok: true, identity,
-  regressions: engineCases(platform), gate: "5".repeat(64), checker: "6".repeat(64), journey: { substituted: "8".repeat(64), initial: "1".repeat(40), stale: "2".repeat(40),
+  cargo, regressions: engineCases(platform), gate: "5".repeat(64), checker: "6".repeat(64), journey: { substituted: "8".repeat(64), initial: "1".repeat(40), stale: "2".repeat(40),
     valid: "3".repeat(40), failed: "4".repeat(40), executable: "7".repeat(64) } }));
 
 test("archive admission requires the checked-out revision, package and downloaded digest", () => {
@@ -29,6 +32,10 @@ test("qualification binds both native legs to the same attempt, revision, engine
   for (const change of [
     { ok: false }, { gate: "" }, { checker: "" }, { schema: null }, { platform: "linux" },
     { regressions: undefined }, { regressions: [] },
+    { cargo: undefined }, { cargo: { ...cargo, archive: null } },
+    ...Object.keys(cargo.changed).map(key => ({ cargo: { ...cargo, changed: {
+      ...cargo.changed, [key]: key === "owner" ? "foreign/rk_archive_probe/b:1" : cargo.cold[key],
+    } } })),
     { journey: { ...reports[0].journey, substituted: reports[0].journey.executable } },
     ...Object.keys(identity).map((key) => ({ identity: { ...identity, [key]: "different" } })),
     ...Object.keys(reports[0].journey).map((key) => ({ journey: { ...reports[0].journey, [key]: null } })),
