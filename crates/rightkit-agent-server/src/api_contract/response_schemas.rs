@@ -368,6 +368,122 @@ fn openapi_response_schema(method: &str, path: &str) -> Option<Value> {
         ("post", "/skills/provenance-review") => {
             Some(crate::api_skills::skill_provenance_review_response_schema())
         }
+        // Routes the router serves that the contract listed without a response schema
+        // (`endpoints/group_17_served.rs`); the shapes are in `served_schemas.rs`.
+        ("get", "/accounts") => Some(sv_accounts_list_response()),
+        ("post", "/accounts/api-key") => Some(sv_add_api_key_account_response()),
+        ("delete", "/accounts/api-key/{provider}/{slug}")
+        | ("put", "/accounts/session/{session_id}")
+        | ("put", "/accounts/project-default") => Some(sv_ok_response()),
+        ("get", "/accounts/selection") => Some(sv_account_selection_response()),
+        ("get", "/clients") => Some(sv_clients_list_response()),
+        ("post", "/clients") => Some(sv_attach_client_response()),
+        ("post", "/clients/{id}/heartbeat") | ("delete", "/clients/{id}") => {
+            Some(sv_no_content_response())
+        }
+        ("post", "/fs/watch/{client_id}") => Some(sv_fs_watch_response()),
+        ("delete", "/fs/watch/{client_id}/{watch_id}") => Some(sv_fs_unwatch_response()),
+        ("get", "/fs/watch/{client_id}/{watch_id}/poll") => Some(sv_fs_watch_poll_response()),
+        ("get", "/health/machine/status") => {
+            Some(crate::api_health::machine_status_response_schema())
+        }
+        ("get", "/health/machine/info") => Some(crate::api_health::machine_info_response_schema()),
+        ("get", "/openapi.json") => Some(openapi_document_response_schema()),
+        ("get", "/diagnostics/denials") => Some(sv_denials_response()),
+        ("post", "/internal/takeover") => Some(sv_no_content_response()),
+        ("get", "/context/discovery") => Some(sv_capability_discovery_response()),
+        ("get", "/memory/consolidation-status") => {
+            crate::api_memory::memory_openapi_response_schema(method, path)
+        }
+        ("post", "/provider-keys/{provider}/test") => {
+            crate::api_settings::settings_openapi_response_schema(method, path)
+        }
+        ("post", "/adapt/proposals/apply") => Some(sv_adapt_application_receipt_response()),
+        ("post", "/delegations/coding") => Some(sv_delegation_receipt_response()),
+        ("post", "/qualification/matrix/run") => Some(sv_qualification_matrix_response()),
+        ("get", "/notifications/push-events/{id}") => Some(sv_push_event_response()),
+        ("get", "/provider-extensions") => Some(sv_provider_extensions_response()),
+        ("post", "/execution/processes/{id}/attach") => {
+            Some(sv_attach_execution_process_response())
+        }
+        ("post", "/execution/processes/{id}/detach")
+        | ("post", "/execution/processes/{id}/ack") => Some(sv_execution_lease_response()),
+        // The workflow control plane (`api_workflows/routes.rs`).
+        ("get", "/workflows") => Some(sv_paged_items_response(
+            sv_wf_definition(),
+            json!({"type": "null"}),
+        )),
+        ("post", "/workflows") => Some(sv_wf_create_response()),
+        ("get", "/workflows/{id}") => Some(sv_wf_definition()),
+        ("get", "/workflows/{id}/versions") => {
+            Some(json!({"type": "array", "items": sv_wf_version()}))
+        }
+        ("post", "/workflows/{id}/versions/{version_id}/validate") => {
+            Some(sv_wf_validate_version_response())
+        }
+        ("post", "/workflows/{id}/versions/{version_id}/publish") => {
+            Some(sv_wf_publish_version_response())
+        }
+        ("post", "/workflows/{id}/runs") => Some(sv_wf_start_run_response()),
+        ("get", "/workflows/{id}/triggers") => Some(sv_items_response(sv_wf_trigger_row())),
+        ("post", "/workflows/{id}/triggers") | ("get", "/workflow-triggers/{id}") => {
+            Some(sv_wf_trigger_row())
+        }
+        ("patch", "/workflow-triggers/{id}") => Some(sv_wf_trigger_patch_response()),
+        ("delete", "/workflow-triggers/{id}") => Some(sv_no_content_response()),
+        ("get", "/workflow-triggers/{id}/occurrences") => {
+            Some(sv_items_response(sv_wf_occurrence_row()))
+        }
+        ("post", "/workflow-triggers/{id}/occurrences") => {
+            Some(sv_wf_occurrence_admission_response())
+        }
+        ("get", "/occurrences/{id}") => Some(sv_wf_occurrence_row()),
+        ("get", "/approvals/{id}") => Some(sv_wf_approval_row()),
+        ("get", "/effects/{id}") => Some(sv_wf_effect_row()),
+        ("get", "/attempts/{id}") => Some(sv_wf_attempt_row()),
+        ("get", "/runs") => Some(sv_paged_items_response(
+            sv_wf_run_summary(),
+            json!({"type": "null"}),
+        )),
+        ("get", "/runs/{id}") => Some(sv_wf_run()),
+        ("get", "/runs/{id}/journal") => Some(sv_paged_items_response(
+            sv_wf_journal_item(),
+            sv_int_or_null(),
+        )),
+        ("get", "/runs/{id}/node-states") => Some(sv_items_response(sv_wf_node_state_row())),
+        ("get", "/runs/{id}/attempts") => Some(sv_items_response(sv_wf_attempt_row())),
+        ("get", "/runs/{id}/evidence") => Some(sv_items_response(sv_wf_evidence_row())),
+        ("get", "/runs/{id}/effects") => Some(sv_items_response(sv_wf_effect_row())),
+        ("get", "/runs/{id}/events") => Some(json!({"type": "string"})),
+        ("post", "/runs/{id}/cancel")
+        | ("post", "/runs/{id}/pause")
+        | ("post", "/runs/{id}/resume")
+        | ("post", "/runs/{id}/approve") => Some(sv_wf_run_command_response()),
+        ("get", "/workflow-inbox") => Some(sv_paged_items_response(
+            sv_wf_inbox_item(),
+            json!({"type": "null"}),
+        )),
+        ("post", "/workflow-inbox/{id}/decision") => Some(sv_wf_inbox_decision_response()),
+        ("get", "/workflow-imports") => Some(sv_items_response(sv_wf_import_row())),
+        ("post", "/workflow-imports") => Some(sv_wf_import_response()),
+        ("post", "/workflow-imports/{id}/review") => Some(sv_wf_import_review_response()),
+        ("get", "/workflow-optimizations") => {
+            Some(sv_items_response(sv_wf_promotion_receipt_row()))
+        }
+        ("post", "/workflow-optimizations") => Some(sv_wf_optimization_response()),
+        ("post", "/workflow-optimizations/{id}/promote")
+        | ("post", "/workflow-optimizations/{id}/monitor")
+        | ("post", "/workflow-optimizations/{id}/rollback") => {
+            Some(sv_wf_optimization_state_response())
+        }
+        ("get", "/workflow-interop/mcp/tasks") => Some(sv_paged_items_response(
+            sv_wf_mcp_task(),
+            json!({"type": "null"}),
+        )),
+        ("post", "/workflow-interop/mcp/tasks") => Some(sv_wf_start_run_response()),
+        ("get", "/workflow-interop/mcp/tasks/{id}") => Some(sv_wf_mcp_task()),
+        ("patch", "/workflow-interop/mcp/tasks/{id}")
+        | ("delete", "/workflow-interop/mcp/tasks/{id}") => Some(sv_wf_run_command_response()),
         _ => crate::api_triggers::trigger_openapi_response_schema(method, path)
             .or_else(|| crate::api_runtime::runtime_openapi_response_schema(method, path))
             .or_else(|| crate::api_benchmarks::benchmark_openapi_response_schema(method, path))
