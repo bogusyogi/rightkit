@@ -55,11 +55,44 @@ async fn run_startup_guard(db_path: &str) -> Result<(), String> {
 /// Remove `<state root>/daemon.port` on graceful shutdown, but only while it still holds the record
 /// this process published: a successor's record is never deleted by a daemon late to exit.
 fn remove_daemon_port_file() {
-    if let (Some(state_dir), Some(record)) =
-        (rightkit_agent_config::state_root(), DAEMON_RECORD.get())
-    {
+    let Some(record) = DAEMON_RECORD.get() else {
+        return;
+    };
+    if let Some(path) = AUXILIARY_DISCOVERY.get() {
+        record.remove_if_ours(path);
+    } else if let Some(state_dir) = rightkit_agent_config::state_root() {
         record.remove_if_ours(&state_dir.join("daemon.port"));
     }
+}
+
+/// Where an auxiliary daemon (one started with `--db` on another database) publishes its record:
+/// beside that database, as `<database file>.daemon.port`. It never touches the primary's
+/// `<state root>/daemon.port`, even when the database sits in the state root.
+pub(crate) fn auxiliary_discovery_path(db_path: &std::path::Path) -> std::path::PathBuf {
+    let name = db_path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "daemon".to_string());
+    db_path.with_file_name(format!("{name}.daemon.port"))
+}
+
+/// The auxiliary record this process published, if it is an auxiliary daemon.
+static AUXILIARY_DISCOVERY: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Publish an auxiliary daemon's record beside its database (atomic, owner-only, like the primary
+/// file), so `stop --db <path>` can find it. A failed write is reported and the daemon keeps
+/// serving: nothing else depends on this record.
+fn write_auxiliary_port_file(info: &LoopbackRecord, db_path: &std::path::Path) {
+    let path = auxiliary_discovery_path(db_path);
+    if let Err(e) = info.publish(&path) {
+        eprintln!(
+            "[daemon.port] failed to write auxiliary port file {}: {e}",
+            path.display()
+        );
+        return;
+    }
+    let _ = AUXILIARY_DISCOVERY.set(path);
+    let _ = DAEMON_RECORD.set(info.clone());
 }
 
 /// Background sweep for the client-presence lifecycle (U-F). Every
@@ -175,4 +208,21 @@ fn any_background_shell_running(state: &DaemonState) -> bool {
                 .values()
                 .any(|shell| matches!(shell.status(), BgStatus::Running))
         })
+}
+
+#[cfg(test)]
+mod auxiliary_discovery_tests {
+    use super::auxiliary_discovery_path;
+    use std::path::Path;
+
+    #[test]
+    fn an_auxiliary_record_sits_beside_its_database_and_never_on_the_primary_file() {
+        assert_eq!(
+            auxiliary_discovery_path(Path::new("/tmp/qa/run1/coderight.db")),
+            Path::new("/tmp/qa/run1/coderight.db.daemon.port")
+        );
+        let in_state_root = auxiliary_discovery_path(Path::new("/home/u/.coderight/other.db"));
+        assert_ne!(in_state_root, Path::new("/home/u/.coderight/daemon.port"));
+        assert_eq!(in_state_root, Path::new("/home/u/.coderight/other.db.daemon.port"));
+    }
 }

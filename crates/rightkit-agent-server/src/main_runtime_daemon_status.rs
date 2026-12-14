@@ -104,9 +104,27 @@ async fn daemon_status() -> i32 {
 
 /// DL-014: `{app} stop`. Routes directly through the shared `authority()`
 /// singleton's `Stop` command; no independent stop path is implemented here.
-async fn daemon_stop(force: bool) -> i32 {
+async fn daemon_stop(force: bool, db: Option<String>) -> i32 {
     use rightkit_agent_daemon::lifecycle::LifecycleCommand;
 
+    if let Some(db) = db.filter(|db| {
+        !crate::daemon::ownership::same_db_path(
+            std::path::Path::new(db),
+            std::path::Path::new(&default_db_path_required()),
+        )
+    }) {
+        let record = auxiliary_discovery_path(std::path::Path::new(&db));
+        return match crate::daemon::lifecycle_backend::stop_daemon_at(&record, force).await {
+            Ok(detail) => {
+                println!("{detail}");
+                0
+            }
+            Err(error) => {
+                eprintln!("Failed to stop daemon: {error}");
+                1
+            }
+        };
+    }
     match crate::daemon::lifecycle_backend::authority()
         .execute_cli(LifecycleCommand::Stop { force })
         .await

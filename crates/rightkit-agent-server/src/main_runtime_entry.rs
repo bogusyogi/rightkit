@@ -1309,8 +1309,8 @@ async fn async_main(mut cli: Cli) {
             let code = daemon_status().await;
             cli_exit(code);
         }
-        Command::Stop { force } => {
-            let code = daemon_stop(force).await;
+        Command::Stop { force, db } => {
+            let code = daemon_stop(force, db).await;
             cli_exit(code);
         }
         Command::Migrate { command } => {

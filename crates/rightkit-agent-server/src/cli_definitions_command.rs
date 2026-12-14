@@ -194,6 +194,9 @@ pub enum Command {
         /// Skip the cooperative shutdown request and terminate immediately.
         #[arg(long, short = 'f')]
         force: bool,
+        /// Stop the auxiliary daemon serving this database (one started with `serve --db`).
+        #[arg(long)]
+        db: Option<String>,
     },
     /// Inspect or apply versioned daemon-state migrations for one database.
     Migrate {
