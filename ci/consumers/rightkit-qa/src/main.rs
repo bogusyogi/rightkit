@@ -17,10 +17,15 @@
 // files, and print one PASS or FAIL line per scenario (src/report.rs); any FAIL exits non-zero.
 // - 26a, Linux: the owner door's `storage` order against a real Tauri window this executable hosts with
 //   rightkit-control (src/door.rs): a key the app names with `Control::readable_storage_keys` is read, any
-//   other key and every key of an app that names none is refused with `not_allowed`, no refusal carries a value.
+//   other key and every key of an app that names none is refused with `not_allowed`, no refusal carries a value,
+//   and the refusal of the denied key auth.token names it, in the door's exact words, without its value. An order
+//   with no key and one with a numeric key are refused with `bad_request` and the door's exact words; they are
+//   sent on a raw owner-door connection (rightkit-daemon's Client), because OwnerApp::storage always sends a string.
 // - 26b, Linux: a real XDND drop (src/xdrop.rs) onto a child process that is its own X11 client
 //   (src/xtarget.rs): the crate's report and the child's own log must agree on which window and pid received
-//   the drop; a window that is not XDND-aware refuses it. On Windows and macOS `os_drop::drop_on` must refuse.
+//   the drop; a file name with a `#` arrives as %23 in the bytes the child received; a window that is not
+//   XDND-aware refuses it; an XDND-aware window that withholds XdndStatus gets no drop, no completion and no
+//   data. On Windows and macOS `os_drop::drop_on` must refuse.
 use rightkit_qa::check::{check, Expect};
 use rightkit_qa::config::{validate_tier_list, QaConfig, TIERS};
 use rightkit_qa::credential_owner::{DeclaredSet, ExpectedRunner, OwnerHost, SnapshotStore};
