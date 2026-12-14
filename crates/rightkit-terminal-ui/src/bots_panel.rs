@@ -261,7 +261,11 @@ impl Component for LiveSubagentsPanel {
                         } else {
                             "Running · ↑↓ select · Enter open · a attach · k stop · Esc close"
                         },
-                        Style::default().fg(theme.color(role)),
+                        Style::default().fg(theme.color(if self.focused {
+                            Role::Running
+                        } else {
+                            Role::Dim
+                        })),
                     ))
                     .border_style(Style::default().fg(theme.color(role))),
             ),
@@ -405,7 +409,14 @@ impl Component for BotsPanel {
             List::new(items).block(
                 Block::default()
                     .borders(Borders::ALL)
-                    .title(Span::styled("bots", Style::default().fg(theme.color(role))))
+                    .title(Span::styled(
+                        "bots",
+                        Style::default().fg(theme.color(if self.focused {
+                            Role::Running
+                        } else {
+                            Role::Dim
+                        })),
+                    ))
                     .border_style(Style::default().fg(theme.color(role))),
             ),
             area,

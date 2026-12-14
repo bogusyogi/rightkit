@@ -184,3 +184,24 @@ test("#2341 qualifies only the paired workflow and planner using the actual depe
     assert.equal(reviewedScanUpgrade(paths, (p) => p === file ? [pairs[p][0], null] : pairs[p]), false);
   }
 });
+
+test("#2337 requires the exact workflow, runner and weighted planner together", () => {
+  const pairs = {
+    "scripts/ci/gate.mjs": ["891e489583141ac92ca84fa9ae1b746d2466f086", "742488884e8828e6449b3fe5992a01682137765a"],
+    "scripts/ci/shards.mjs": ["52e61c0738cf3bc83150e67a3ba045a77e008e75", "d0b43261f68ecd757b12d808a5e1c911344bf3d8"],
+    ".github/workflows/ci.yml": ["855332c93b8d9ebf10944a3a458b802b5feadc2c", "8c8bbd52e2f34f0bbe5e0e3bcc56be588d17c813"],
+  };
+  const paths = Object.keys(pairs);
+  const scanUpgrade = reviewedScanUpgrade(paths, (p) => pairs[p]);
+  const workspaces = crateWorkspaces(fileURLToPath(new URL("../../", import.meta.url)));
+  const select = (changedPaths) => selectRust({ changedPaths, scanUpgrade, members: workspaces });
+  assert.deepEqual(select(paths).test, ["rightkit-agent-coding-tools", "rightkit-agent-engine-core", "rightkit-agent-engine-mobile-runtime", "rightkit-agent-server"]);
+  assert.deepEqual(selectNpm({ changedPaths: paths, scanUpgrade, packages }).test, ["packages/ci"]);
+  assert.throws(() => select([...paths, "ci/shards.json"]), /global input/);
+  for (const file of paths) {
+    assert.equal(reviewedScanUpgrade(paths.filter((f) => f !== file), (p) => pairs[p]), false);
+    for (const i of [0, 1]) {
+      assert.equal(reviewedScanUpgrade(paths, (p) => p === file ? pairs[p].with(i, null) : pairs[p]), false);
+    }
+  }
+});

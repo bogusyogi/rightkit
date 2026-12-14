@@ -541,11 +541,17 @@ impl NavView {
                         node.state.label()
                     )),
                 ]);
-                ListItem::new(line)
+                let item = ListItem::new(line);
+                if i == self.cursor {
+                    item.style(theme.selected_style())
+                } else {
+                    item
+                }
             })
             .collect();
         let block = Block::default()
-            .borders(Borders::ALL)
+            .borders(Borders::TOP | Borders::BOTTOM)
+            .border_style(Style::default().fg(theme.color(Role::Border)))
             .title(self.breadcrumb());
         frame.render_widget(List::new(items).block(block), area);
     }
@@ -588,15 +594,20 @@ impl NavView {
                 if let Some(snippet) = content.filter(|snippet| !snippet.is_empty()) {
                     lines.push(Line::from(Span::styled(
                         format!("    {snippet}"),
-                        Style::default().fg(theme.color(Role::Border)),
+                        Style::default().fg(theme.color(Role::Dim)),
                     )));
                 } else if let Some(d) = detail.filter(|d| !d.preview.is_empty()) {
                     lines.push(Line::from(Span::styled(
                         format!("    {}", d.preview),
-                        Style::default().fg(theme.color(Role::Border)),
+                        Style::default().fg(theme.color(Role::Dim)),
                     )));
                 }
-                ListItem::new(lines)
+                let item = ListItem::new(lines);
+                if i == self.cursor {
+                    item.style(theme.selected_style())
+                } else {
+                    item
+                }
             })
             .collect();
         let query = if self.session_searching {
@@ -607,7 +618,7 @@ impl NavView {
             String::new()
         };
         let block = Block::default()
-            .borders(Borders::ALL)
+            .borders(Borders::TOP | Borders::BOTTOM)
             .title(format!(
                 "sessions · {} · {} · type to filter · Enter resume · r rename · * pin · d delete · s sort · m actions",
                 if self.session_alpha_sort {

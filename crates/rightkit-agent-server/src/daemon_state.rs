@@ -808,6 +808,19 @@ fn record_parent_agent_tool(parent: &LiveSession, sub_session_id: &str, tool_nam
 fn set_parent_agent_status(parent: &LiveSession, sub_session_id: &str, status: &str) {
     lock_recover(&parent.agent_roster, "session.agent_roster").set_status(sub_session_id, status);
 }
+fn mirror_to_ancestor_rosters(
+    state: &DaemonState,
+    parent_id: &str,
+    apply: impl Fn(&mut crate::agent_roster::AgentRoster),
+) {
+    for ancestor in state.live_ancestors_of(parent_id) {
+        {
+            let mut roster = lock_recover(&ancestor.agent_roster, "session.agent_roster");
+            apply(&mut roster);
+        }
+        publish_agent_roster(&ancestor);
+    }
+}
 
 /// Paths a sub-agent's file-writing tool call names (`write_file`, `edit_file`, `multi_edit`
 /// by `path`; `apply_patch` by the `*** Update File:` / `*** Add File:` / `*** Delete File:`
@@ -1865,6 +1878,15 @@ impl DaemonState {
                     child_provider.as_deref(),
                 );
                 publish_agent_roster(&parent);
+                mirror_to_ancestor_rosters(&state, &parent_id, |roster| {
+                    roster.ensure_under(
+                        &sub_id,
+                        &parent_id,
+                        &role,
+                        &child_model,
+                        child_provider.as_deref(),
+                    );
+                });
             }
 
             // A delegated task is admitted input too: keep its original text
@@ -2132,6 +2154,16 @@ impl DaemonState {
                                             cost_known.then_some(*cost_usd),
                                         );
                                     }
+                                    let mirrored_cost = cost_known.then_some(*cost_usd);
+                                    mirror_to_ancestor_rosters(&state, &parent_id, |roster| {
+                                        roster.record_usage(
+                                            &sub_id,
+                                            (*prompt_tokens).max(0) as u64,
+                                            (*completion_tokens).max(0) as u64,
+                                            (*cache_read_tokens).max(0) as u64,
+                                            mirrored_cost,
+                                        );
+                                    });
                                     if *cost_known {
                                         child_cost_usd = Some(*cost_usd);
                                     }
@@ -2146,6 +2178,9 @@ impl DaemonState {
                                     if let Some(parent) = state.get_session(&parent_id) {
                                         record_parent_agent_tool(&parent, &sub_id, &call.name);
                                     }
+                                    mirror_to_ancestor_rosters(&state, &parent_id, |roster| {
+                                        roster.record_tool(&sub_id, &call.name);
+                                    });
                                     true
                                 }
                                 _ => false,
@@ -2253,6 +2288,10 @@ impl DaemonState {
                 );
                 publish_agent_roster(&parent);
             }
+            let finished_status = if result.is_ok() { "done" } else { "failed" };
+            mirror_to_ancestor_rosters(&state, &parent_id, |roster| {
+                roster.set_status(&sub_id, finished_status);
+            });
             // Lane C3 (task 2): the concurrent count drops and the cumulative
             // count holds, for Ok and Err outcomes alike. Release the slot exactly once per child, even if cancel and
             // completion both reach this point. The slot holds the parent it

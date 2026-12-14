@@ -6,8 +6,7 @@
 //      version-verified ShellCheck (the version class A accepts: PINNED_SCAN_TOOLS) before it scans;
 //   2. no hosted job runs Class A (orthic G17): Class A runs in the gate's own local run before dispatch, so no job of the
 //      workflow runs the gate's check door, builds the RustRight gate, or restores or saves a gate home's Class A cache;
-//   3. every job that runs class B (shards, closures) needs hygiene and receives its result as RK_SCANS_JOB_RESULT, so a job
-//      that did not run the scans can only proceed on the hygiene job's success.
+//   3. each class B job needs hygiene. The gate step receives its result as RK_SCANS_JOB_RESULT.
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseYaml } from "./workflow-yaml.mjs";
@@ -24,6 +23,7 @@ export const SCANS_RESULT_ENV = "${{ needs.hygiene.result }}";
 export const CLASS_B_JOBS = ["shards-windows", "shards-macos", "closure-windows", "closure-macos"];
 
 const stepsOf = (job) => (Array.isArray(job?.steps) ? job.steps : []);
+const gateSteps = (job) => stepsOf(job).filter((s) => /gate\.mjs/.test(s.run ?? ""));
 const needsOf = (job) => (Array.isArray(job?.needs) ? job.needs : job?.needs ? [job.needs] : []);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -54,9 +54,17 @@ export function assertCiScansDoc(doc, name = "ci.yml") {
     const job = jobs[jobName];
     check(job !== undefined && needsOf(job).includes("hygiene"), `${jobName} must need hygiene (success)`);
     check(!/(?:always|cancelled|failure)\(\)/.test(String(job?.if ?? "")), `${jobName} must not override the implicit success of its needs (no always(), cancelled() or failure())`);
-    const gates = stepsOf(job).filter((s) => /gate\.mjs/.test(s.run ?? ""));
-    check(gates.length === 1 && gates[0].env?.RK_SCANS_JOB_RESULT === SCANS_RESULT_ENV, `${jobName} must pass the hygiene result to its gate step as RK_SCANS_JOB_RESULT`);
-    check(gates.every((s) => !/--steps\s+[^\s]*scans/.test(s.run ?? "")), `${jobName} must not claim to run the scans step`);
+    const gates = gateSteps(job);
+    const shard = jobName.startsWith("shards-");
+    const command = 'node scripts/ci/gate.mjs --select "$SHARD_TOKENS" --steps ' + (shard ? "test" : "closure") + ' ${SHARD_BASE:+--base "$SHARD_BASE"}';
+    check(gates.length === 1, `${jobName} must have exactly one gate step`);
+    for (const [index, step] of gates.entries()) {
+      const label = `${jobName} gate step ${index + 1}`;
+      check(step.env?.RK_SCANS_JOB_RESULT === SCANS_RESULT_ENV, `${label} must receive the hygiene result as RK_SCANS_JOB_RESULT`);
+      check(step.run === command && step.env?.SHARD_TOKENS === "${{ matrix.tokens }}", `${label} must run the planned gate command`);
+      check(step.if === undefined, `${label} must always run after setup succeeds`);
+      check(step["continue-on-error"] === undefined, `${label} must fail the job on error`);
+    }
   }
   for (const [jobName, job] of Object.entries(jobs)) {
     if (CLASS_B_JOBS.includes(jobName) || jobName === "hygiene") continue;
@@ -91,8 +99,13 @@ export const MUTATIONS = [
   ...CLASS_B_JOBS.flatMap((name) => [
     [`${name} stops needing hygiene`, edit((j) => { j[name].needs = j[name].needs.filter((n) => n !== "hygiene"); })],
     [`${name} runs even when hygiene failed`, edit((j) => { j[name].if = `\${{ always() && ${String(j[name].if).replace(/^\$\{\{\s*|\s*\}\}$/g, "")} }}`; })],
-    [`${name} stops receiving the hygiene result`, edit((j) => { const g = j[name].steps.find((s) => /gate\.mjs/.test(s.run ?? "")); delete g.env.RK_SCANS_JOB_RESULT; })],
-    [`${name} receives another result`, edit((j) => { const g = j[name].steps.find((s) => /gate\.mjs/.test(s.run ?? "")); g.env.RK_SCANS_JOB_RESULT = "success"; })],
+    [`${name} repeats a gate step`, edit((j) => { j[name].steps.push(structuredClone(gateSteps(j[name])[0])); })],
+    [`${name} omits gate step`, edit((j) => { const step = gateSteps(j[name])[0]; j[name].steps = j[name].steps.filter((s) => s !== step); })],
+    [`${name} step loses hygiene`, edit((j) => { delete gateSteps(j[name])[0].env.RK_SCANS_JOB_RESULT; })],
+    [`${name} step hardcodes success`, edit((j) => { gateSteps(j[name])[0].env.RK_SCANS_JOB_RESULT = "success"; })],
+    [`${name} step can skip`, edit((j) => { gateSteps(j[name])[0].if = "false"; })],
+    [`${name} step ignores failure`, edit((j) => { gateSteps(j[name])[0]["continue-on-error"] = true; })],
+    [`${name} step only plans`, edit((j) => { gateSteps(j[name])[0].run += " --plan"; })],
   ]),
   ["a new job runs class B without hygiene", edit((j) => { j.extra = { needs: ["plan"], "runs-on": "ubuntu-24.04", steps: [{ run: 'node scripts/ci/gate.mjs --select "x" --steps test' }] }; })],
 ];

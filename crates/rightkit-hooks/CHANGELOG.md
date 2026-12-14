@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Requires `rightkit-llm` 0.8.0 (dependency requirement raised for the breaking `codex_originator` return; no API change here).
+
 ## 0.3.1
 
 Additive; no existing item changes. `agent_hooks` (feature `agent_hooks`) gains the process-wide bookkeeping the engine uses to keep a short-lived host alive until its fire-and-forget hooks have run, ported from CodeRight's hooks shim:

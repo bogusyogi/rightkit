@@ -182,6 +182,9 @@ function selectPlan() {
     console.error(`gate: ${error.message}. Usage: --select "rust:<crate> rust-check:<crate> npm:<dir> root:<id> swift:<id>"`);
     process.exit(2);
   }
+  if ((picked.rust.static || picked.rust.runtime) && (!["windows", "macos"].includes(HOST) || argOf("--steps") !== "test")) {
+    throw new Error("split Rust jobs require a native test matrix");
+  }
   return { host: HOST, base: argOf("--base") ?? null, all: false, changedPaths: 0, config, packages, ...picked };
 }
 
@@ -501,34 +504,37 @@ async function rustGate(selection, config, consumers = new Map()) {
     // The sets this host plans (a host-scoped set is absent elsewhere) and the unscoped ones that are also linted for the other OSes' targets (feature-sets.mjs).
     const featureSets = hostFeatureSets(entry, process.platform, "featureSets", name) ?? [[]];
     const crossSets = crossFeatureSets(entry, process.platform, "featureSets", name) ?? [[]];
-    const timeoutMinutes = entry.timeoutMinutes ?? 25;
+    const timeoutMinutes = entry.timeoutMinutes ?? (rust.runtime === name ? 40 : 25);
     let env = assetEnv(selection, name);
-    const preflightStart = results.length;
-    // Keep every tested feature set linted, matching local publication & the frozen shard command plan.
-    // The clippy and check command lines come from the one scan module (packages/release/deterministic-scans.mjs).
     const cwd = crateCwd(name);
-    for (const features of featureSets) await run(`rust:${name}`, "cargo", clippyArgs(name, { features }), { cwd, timeoutMinutes });
-    // The other two OS targets, every tested feature set (packages/release/cross-targets.mjs; Adrian 2026-11-02), with the zig C toolchain
-    // scripts/ci/provision-zig.mjs provisioned (RIGHTKIT_CROSS_CC_DIR).
-    for (const target of crossTargetsFor(entry, process.platform)) {
-      const crossEnv = crossCompileEnv(target);
-      // GC-A14: a host without the zig C toolchain fails the check, never skips it.
-      if (!crossEnv) { results.push({ unit: `rust:${name}`, command: `cargo clippy --target ${target} (RK_CROSS_CC_UNPROVISIONED: run node scripts/ci/provision-zig.mjs)`, ok: false, code: 1, seconds: 0 }); continue; }
-      for (const features of crossSets) await run(`rust:${name}`, "cargo", clippyArgs(name, { features, target }), { cwd, timeoutMinutes, env: { ...env, ...crossEnv } });
+    if (rust.runtime !== name) {
+      const preflightStart = results.length;
+      // Keep every tested feature set linted, matching local publication & the frozen shard command plan.
+      // The clippy and check command lines come from the one scan module (packages/release/deterministic-scans.mjs).
+      for (const features of featureSets) await run(`rust:${name}`, "cargo", clippyArgs(name, { features }), { cwd, timeoutMinutes });
+      // The other two OS targets, every tested feature set (packages/release/cross-targets.mjs; Adrian 2026-11-02), with the zig C toolchain
+      // scripts/ci/provision-zig.mjs provisioned (RIGHTKIT_CROSS_CC_DIR).
+      for (const target of crossTargetsFor(entry, process.platform)) {
+        const crossEnv = crossCompileEnv(target);
+        // GC-A14: a host without the zig C toolchain fails the check, never skips it.
+        if (!crossEnv) { results.push({ unit: `rust:${name}`, command: `cargo clippy --target ${target} (RK_CROSS_CC_UNPROVISIONED: run node scripts/ci/provision-zig.mjs)`, ok: false, code: 1, seconds: 0 }); continue; }
+        for (const features of crossSets) await run(`rust:${name}`, "cargo", clippyArgs(name, { features, target }), { cwd, timeoutMinutes, env: { ...env, ...crossEnv } });
+      }
+      // Features the tests do not enable must still compile; keep in step with packages/release/local-publish.mjs.
+      const checkSets = featureSets.some((features) => features.includes("--all-features")) ? [] : (hostFeatureSets(entry, process.platform, "checkFeatureSets", name) ?? defaultCheckFeatureSets(entry, name));
+      for (const features of checkSets) await run(`rust:${name}`, "cargo", checkArgs(name, { features }), { cwd, timeoutMinutes });
+      // Keep rustdoc qualification when only static checks ran. Use configured rows
+      // rather than blanket all-features: several crates have mutually exclusive feature families.
+      const docSets = [...new Map([...featureSets, ...checkSets].map((features) => [JSON.stringify(features), features])).values()];
+      // A crate that does not compile (clippy or check red) cannot run its tests; skip them and keep the red result.
+      // A rustdoc failure does not stop the tests: they run and report beside it, so one run shows every failure of
+      // the unit instead of hiding the test results behind the doc step until the next attempt.
+      const compiled = results.slice(preflightStart).every((result) => result.ok);
+      for (const features of docSets) await run(`rust:${name}`, "cargo", ["doc", "-p", name, "--no-deps", ...features], { cwd, timeoutMinutes, env: { ...env, RUSTDOCFLAGS: `${process.env.RUSTDOCFLAGS ?? ""} -D warnings`.trim() } });
+      // Failed preflight keeps its red result; unrelated units still run.
+      if (!compiled) continue;
     }
-    // Features the tests do not enable must still compile; keep in step with packages/release/local-publish.mjs.
-    const checkSets = featureSets.some((features) => features.includes("--all-features")) ? [] : (hostFeatureSets(entry, process.platform, "checkFeatureSets", name) ?? defaultCheckFeatureSets(entry, name));
-    for (const features of checkSets) await run(`rust:${name}`, "cargo", checkArgs(name, { features }), { cwd, timeoutMinutes });
-    // Keep rustdoc qualification when only static checks ran. Use configured rows
-    // rather than blanket all-features: several crates have mutually exclusive feature families.
-    const docSets = [...new Map([...featureSets, ...checkSets].map((features) => [JSON.stringify(features), features])).values()];
-    // A crate that does not compile (clippy or check red) cannot run its tests; skip them and keep the red result.
-    // A rustdoc failure does not stop the tests: they run and report beside it, so one run shows every failure of
-    // the unit instead of hiding the test results behind the doc step until the next attempt.
-    const compiled = results.slice(preflightStart).every((result) => result.ok);
-    for (const features of docSets) await run(`rust:${name}`, "cargo", ["doc", "-p", name, "--no-deps", ...features], { cwd, timeoutMinutes, env: { ...env, RUSTDOCFLAGS: `${process.env.RUSTDOCFLAGS ?? ""} -D warnings`.trim() } });
-    // Failed preflight keeps its red result; unrelated units still run.
-    if (!compiled) continue;
+    if (rust.static === name) continue;
     env = { ...env, ...(await ortEnvFor(name)) };
     for (const features of featureSets) {
       await run(`rust:${name}`, "cargo", ["test", "-p", name, ...features, "--no-fail-fast", "--", "--show-output"], { cwd, timeoutMinutes, env });

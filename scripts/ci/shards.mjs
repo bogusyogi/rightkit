@@ -160,16 +160,31 @@ function balance(weights, count) {
   return buckets;
 }
 
-// Only after npm consolidation. Preserve solo and heavyweight crates, and never move a crate
+// Relative costs for the large #2337 test wave. Seconds for the slower observed
+// phase in runs 49165369532 and 49162300338 are lower bounds, not deadlines.
+// Use only when all five compete on Mac. An explicit solo rule always wins.
+const SERVER = "rightkit-agent-server";
+const macPhaseSeconds = new Map([
+  ["rightkit-agent-server", 989], ["rightkit-agent-engine-mobile-runtime", 768],
+  ["rightkit-agent-coding-tools", 629], ["rightkit-agent-engine-core", 545],
+  ["rightkit-agent-orchestration", 358],
+]);
+
+// Only after npm consolidation. Preserve solo and unmeasured heavyweight crates, and never move a crate
 // between test and closure. Unchanged jobs keep their original cache identity.
 function fitRustJobsToWave(jobs, cap, { label, platform, config, settings }) {
   if (!Number.isInteger(cap) || cap < 1 || jobs.length <= cap) return;
+  const selected = new Set(jobs.flatMap((job) => job.tokens.split(" ")));
+  const timed = platform === "darwin" && [...macPhaseSeconds.keys()].every((n) => selected.has("rust:" + n));
   const candidates = new Map();
   for (const job of jobs.filter((j) => j.kind === "rust")) {
     const names = job.tokens.split(" ").map((token) => token.slice("rust:".length));
     const weights = names.map((name) => rustWeight(config.rust?.[name], platform));
-    if (names.some((name) => settings.solo.includes(name)) || weights.some((w) => w >= settings.rustTargetWeight)) continue;
-    candidates.set(job.id, { job, weight: weights.reduce((a, b) => a + b, 0) });
+    if (names.some((name) => settings.solo.includes(name)) || weights.some((w, i) => w >= settings.rustTargetWeight && !(timed && macPhaseSeconds.has(names[i])))) continue;
+    // Dictation's 5-command unit spent 143 s on tests. Keep unmeasured
+    // units comparable instead of treating one Cargo command as one second.
+    const weight = weights.reduce((sum, w, i) => sum + (timed ? macPhaseSeconds.get(names[i]) ?? w * 143 / 5 : w), 0);
+    candidates.set(job.id, { job, weight });
   }
   const slots = cap - (jobs.length - candidates.size);
   if (slots < 1) return; // assertGateStartFits refuses the plan.
@@ -271,12 +286,25 @@ export function planHost({ host, label, universe, selection, config = {}, shards
     out.push({ id: `swift-${sanitizeId(dir.replace(/^swift\//, ""))}`, kind: "swift", tokens: `swift:${dir}`, units: 1, rust: false, swift: true, cacheKey: "" });
   }
 
-  fitNpmJobsToWave(out, maxJobs.shards);
-  fitRustJobsToWave(out, maxJobs.shards, { label, platform, config, settings });
+  // Reserve the extra native slot for the server test binary. Keep existing
+  // groups and cache identities stable even when the server is absent.
+  const reserved = (host === "macos" && maxJobs.shards === 6) || (host === "windows" && maxJobs.shards === 13);
+  const splitServer = reserved && tested.has(SERVER);
+  const cap = reserved ? maxJobs.shards - 1 : maxJobs.shards;
+  fitNpmJobsToWave(out, cap);
+  fitRustJobsToWave(out, cap, { label, platform, config, settings });
 
+  if (splitServer) {
+    const group = out.find((j) => j.tokens.split(" ").includes("rust:" + SERVER));
+    if (!group) throw new Error("missing native agent-server shard");
+    group.tokens = group.tokens.split(" ").map((t) => t === "rust:" + SERVER ? "rust-static:" + SERVER : t).join(" ");
+    group.cacheKey += "-static";
+    out.push({ id: "rust-agent-server-runtime", kind: "rust", tokens: "rust-runtime:" + SERVER, units: 1,
+      rust: true, swift: false, cacheKey: "rk-" + label + "-rust-agent-server-runtime" });
+  }
   const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   // Never silently drop a selected unit because its universe entry or group is missing.
-  const expected = [...tested].map((name) => `rust:${name}`).concat(dependents.map((name) => `rust-check:${name}`), [...npmTested].map((dir) => `npm:${dir}`), rootTokens, (selection.swift ?? []).filter((dir) => dir !== SWIFT_ROOT_MANIFEST).map((dir) => `swift:${dir}`)).sort();
+  const expected = [...tested].flatMap((name) => splitServer && name === SERVER ? ["rust-static:" + name, "rust-runtime:" + name] : [`rust:${name}`]).concat(dependents.map((name) => `rust-check:${name}`), [...npmTested].map((dir) => `npm:${dir}`), rootTokens, (selection.swift ?? []).filter((dir) => dir !== SWIFT_ROOT_MANIFEST).map((dir) => `swift:${dir}`)).sort();
   const actual = [...out, ...closure].flatMap((job) => job.tokens.split(" ")).sort();
   if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`${host}: shard plan does not cover every selected unit exactly once`);
   if (new Set([...out, ...closure].map((job) => job.id)).size !== out.length + closure.length) throw new Error(`${host}: duplicate shard id`);
@@ -462,6 +490,12 @@ export function parseSelectTokens(text, known) {
     const colon = token.indexOf(":");
     const kind = colon > 0 ? token.slice(0, colon) : "";
     const value = colon > 0 ? token.slice(colon + 1) : "";
+    if (kind === "rust-static" || kind === "rust-runtime") {
+      if (value !== SERVER || !sets.rust.has(value)) throw new Error("unknown split Rust unit " + token);
+      selection.rust[kind.slice(5)] = value;
+      selection.rust.test.push(value);
+      continue;
+    }
     const family = kind === "rust-check" ? "rust" : kind;
     if (!["rust", "rust-check", "npm", "root", "swift"].includes(kind) || !value) throw new Error(`unknown selection token ${JSON.stringify(token)}`);
     if (!sets[family].has(value)) throw new Error(`${kind} selection names ${JSON.stringify(value)}, which is not a known ${family} unit`);
@@ -471,6 +505,7 @@ export function parseSelectTokens(text, known) {
     else if (kind === "root") selection.root.push(value);
     else selection.swift.push(value);
   }
+  if (new Set(selection.rust.test).size !== selection.rust.test.length) throw new Error("conflicting split and whole Rust selections");
   const clash = selection.rust.test.filter((n) => selection.rust.check.includes(n));
   if (clash.length) throw new Error(`${clash.join(", ")} selected both as rust: and rust-check:`);
   return selection;
@@ -527,6 +562,14 @@ export function requiredShardCommands(tokens, { config = {}, packages = [], swif
   });
   if (npm.length) add("npm:build", "pnpm", pnpmBuildClosureArgs(npm.map((pkg) => pkg.name)));
   for (const [kind, name] of parts) {
+    if (kind === "rust-static" || kind === "rust-runtime") {
+      if (name !== SERVER || !["darwin", "win32"].includes(platform)) throw new Error("split Rust job requires native agent-server");
+      const full = requiredShardCommands("rust:" + name, { config, nativePublication });
+      // The consumer checks run with tests, after the static job has its own frozen command list.
+      const runtime = (row) => row.command.startsWith("cargo test ") || row.command.includes(" --manifest-path ");
+      commands.push(...full.filter((row) => runtime(row) === (kind === "rust-runtime")));
+      continue;
+    }
     const unit = kind === "rust-check" ? `rust:${name}` : `${kind}:${name}`;
     const entry = config.rust?.[name] ?? {};
     if (kind === "rust") {

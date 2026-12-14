@@ -95,6 +95,8 @@ pub struct AgentRosterRow {
     /// yet or an unpriced model), never zero; a free local model reports 0.
     #[serde(default, skip_serializing_if = "crate::wire::omit_none")]
     pub cost_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_session_id: Option<String>,
 }
 
 /// The main agent's entry on the agent rail: the session itself, reported

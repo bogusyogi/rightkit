@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.4
+
+Donor citations in the compaction comments name the donors they were taken from (coderight#70). Comment and doc text only; no behaviour change.
+
 ## 0.2.3
 
 Harness calibration, first part (bogusyogi/orthic#42 HRN-5). Additive; with the new option off the engine behaves as 0.2.2.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Roster: `AgentRosterRow` gains `parent_session_id` (`parentSessionId` on the wire), the id of the agent that spawned the row. A row for a direct child leaves it `None` and the field is left out; a row for a grandchild or deeper, listed in an ancestor's roster, carries the id of its own parent (rightkit#2278). Read as `None` when absent.
+
 ## 0.4.1
 
 Fixes 0.4.0, whose changelog listed weak-name secret redaction that the code did not contain.

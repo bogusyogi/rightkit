@@ -1218,7 +1218,7 @@ fn humanize_generic_summary(call_name: &str, summary: &str) -> String {
 
 /// Build the typed preview the approval overlay renders for a canonical
 /// `toolApprovalRequested` call. A literal shell-command argument yields the
-/// donor `Exec` preview; a unified-diff or whole-file write yields the donor
+/// Codex `Exec` preview; a unified-diff or whole-file write yields the Codex
 /// `Patch` diff preview. Unknown tools, absent arguments, and malformed JSON
 /// degrade to the `Generic` description — no preview may fabricate an action
 /// the wire did not name. `ApprovalRequest::new` re-sanitizes every string,
@@ -2229,9 +2229,9 @@ impl SessionState {
 
     /// Display lines of all live cells at `width`, for the render path.
     /// The queue list: one pending row per message (last three) — a dashed
-    /// amber rail `┆`, dimmed text and a right-aligned amber `queued · N` tag
-    /// (N is the message's place in the queue) — then ONE hint row for the
-    /// whole block. The solid red `▌` is reserved for messages that were sent.
+    /// dim rail `┆`, the text in the terminal's own colour and a right-aligned
+    /// dim `queued · N` tag (N is the message's place in the queue) — then ONE
+    /// hint row for the whole block.
     fn queue_list_lines(
         &self,
         width: u16,
@@ -2245,7 +2245,6 @@ impl SessionState {
             return Vec::new();
         }
         let dim = Style::default().fg(theme.color(Role::Dim));
-        let warn = Style::default().fg(theme.color(Role::Attention));
         let total = self.queued_preview.len();
         let skip = total.saturating_sub(3);
         let w = usize::from(width);
@@ -2278,10 +2277,10 @@ impl SessionState {
                     body = cut;
                 }
                 let pad = w.saturating_sub(2 + display_width(&body) + tag_w);
-                let mut spans = vec![Span::styled("┆ ", warn), Span::styled(body, dim)];
+                let mut spans = vec![Span::styled("┆ ", dim), Span::raw(body)];
                 if show_tag {
                     spans.push(Span::raw(" ".repeat(pad + 2)));
-                    spans.push(Span::styled(tag, warn));
+                    spans.push(Span::styled(tag, dim));
                 }
                 Line::from(spans)
             })
@@ -2965,7 +2964,7 @@ impl SessionState {
                 policy_source,
             } => {
                 // Rich wire payload: the nested call's name/argumentsJson
-                // become the donor Exec/Patch preview instead of a flattened
+                // become the Codex Exec/Patch preview instead of a flattened
                 // Generic description. Identity, dedup, session binding and
                 // the input quarantine are identical to the free-text path.
                 let kind = approval_kind_for_call(
@@ -2995,7 +2994,7 @@ impl SessionState {
                     .retain(|(session, id)| session != &self.active_session || id != request_id);
                 self.approval_overlay
                     .resolve_external(&self.active_session, request_id);
-                // Settled approvals get the donor decision-cell record in
+                // Settled approvals get the Codex approval-decision cell in
                 // the transcript; the summary is read back off the timeline
                 // entry the request event already folded in.
                 let (timeline_summary, already_recorded) = self
@@ -4062,7 +4061,7 @@ pub async fn drive(host: impl TurnHost) -> i32 {
     });
     // Launch-at-cursor (Codex `tui.rs` init, donor commit
     // 3074be908ac7f270b1b4781f2f8c55662067b96a, Apache-2.0): read the cursor
-    // BEFORE `spawn_input_thread` below starts -- a running input reader
+    // BEFORE the input reader below starts -- a running input reader
     // would race the CPR reply. On Windows this is a console-API read that
     // never touches stdin; on Unix it is crossterm's own poll-bounded
     // query, so it cannot hang indefinitely. A failure or timeout falls
@@ -10452,14 +10451,13 @@ fn chrome_layout(
     }
 }
 
-/// A dim full-width horizontal rule framing the composer (Claude Code's
-/// input box).
+/// A hairline above the composer.
 fn composer_rule(width: u16, theme: &Theme) -> rightkit_terminal_ui::ratatui::text::Line<'static> {
     use rightkit_terminal_ui::ratatui::style::Style;
     rightkit_terminal_ui::ratatui::text::Line::from(
         rightkit_terminal_ui::ratatui::text::Span::styled(
             "\u{2500}".repeat(width as usize),
-            Style::default().fg(theme.color(rightkit_terminal_ui::component::Role::Dim)),
+            Style::default().fg(theme.color(rightkit_terminal_ui::component::Role::Border)),
         ),
     )
 }
@@ -10755,8 +10753,7 @@ fn footer_line(
     use rightkit_terminal_ui::ratatui::text::{Line, Span};
     use rightkit_terminal_ui::transcript::wrap::display_width;
     let dim = Style::default().fg(theme.color(Role::Dim));
-    let bright = Style::default().fg(theme.color(Role::Text));
-    // Startup progress is a static glyph in the brand accent and dim text,
+    // Startup progress is a static glyph and dim text,
     // never an animated or blue spinner; a clock joins it once the wait is
     // long enough to matter.
     let progress = |label: &str| {
@@ -10786,10 +10783,10 @@ fn footer_line(
     };
     let mode_label = permission_mode_footer_label(mode);
     let mode_style = match mode {
-        PermissionMode::Ask | PermissionMode::Plan => bright,
-        PermissionMode::AcceptEdits | PermissionMode::AutoSafe => {
-            Style::default().fg(theme.color(Role::Success))
-        }
+        PermissionMode::Ask
+        | PermissionMode::Plan
+        | PermissionMode::AcceptEdits
+        | PermissionMode::AutoSafe => dim,
         PermissionMode::Bypass => Style::default()
             .fg(theme.color(Role::Failure))
             .add_modifier(Modifier::BOLD),
@@ -10825,7 +10822,7 @@ fn footer_line(
         Some((m, e)) => (m.to_string(), Some(e.to_string())),
         None => (model.to_string(), None),
     };
-    let mut right = vec![Span::styled(model_name, bright)];
+    let mut right = vec![Span::styled(model_name, dim)];
     if let Some(effort) = effort {
         right.push(Span::styled(format!(" · {effort}"), dim));
     }
@@ -10930,14 +10927,11 @@ fn footer_line(
             Span::styled(mode_label.to_string(), mode_style),
         ];
         if let Some((text, role)) = extra {
-            // Startup progress leads with its glyph in the brand accent.
+            // Startup progress leads with its glyph in the dim tone.
             match text.strip_prefix(STARTUP_GLYPH) {
                 Some(rest) => {
                     left.push(Span::styled(" · ".to_string(), dim));
-                    left.push(Span::styled(
-                        STARTUP_GLYPH.to_string(),
-                        Style::default().fg(theme.accent()),
-                    ));
+                    left.push(Span::styled(STARTUP_GLYPH.to_string(), dim));
                     left.push(Span::styled(
                         rest.to_string(),
                         Style::default().fg(theme.color(role)),
@@ -11051,7 +11045,7 @@ fn render(
     // One place owns the transition, in this order:
     //   1. mode changes swap the real alternate screen;
     //   2. a viewport that grew past the terminal bottom scrolls the screen
-    //      so the rows it displaces land in real scrollback (donor
+    //      so the rows it displaces land in real scrollback (Codex
     //      `grow_viewport`) — this also covers the launch overflow, where
     //      the launch cursor left fewer free rows than the viewport needs;
     //   3. the released bands of the old footprint are erased, sparing the
@@ -11427,7 +11421,7 @@ fn render(
                                     for line_index in start_line..=end_line {
                                         if line_index < visible_start || line_index >= visible_start + transcript_area.height as usize { continue; }
                                         let row = transcript_area.y + (line_index - visible_start) as u16;
-                                        let line = &session.selection_lines[line_index];
+                                        let Some(line) = session.selection_lines.get(line_index) else { continue };
                                         let chars: Vec<char> = line.chars().collect();
                                         let from = if line_index == start_line { start_col } else { 0 };
                                         let to = if line_index == end_line { end_col } else { chars.len() };
@@ -11551,7 +11545,7 @@ fn render(
                         // Stage-3 overlays draw last, over the live region:
                         // the route picker fills the status band; the
                         // approval modal anchors its own box to the bottom
-                        // of the area it is given (donor bottom-pane style).
+                        // of the area it is given (Codex bottom-pane style).
                         if let Some(picker) = session.model_picker.as_mut() {
                             frame
                                 .render_widget(rightkit_terminal_ui::ratatui::widgets::Clear, status_area);

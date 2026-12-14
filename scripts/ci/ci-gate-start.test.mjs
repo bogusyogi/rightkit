@@ -68,7 +68,7 @@ test("a gate start's matrix ends inside one wave: more planned jobs than max-par
 });
 
 test("ci.yml: all four matrices carry an integer max-parallel, and ci-plan reads those values through matrixMaxParallel", () => {
-  const values = { windows: { shards: 12, closure: 4 }, macos: { shards: 5, closure: 3 } };
+  const values = { windows: { shards: 13, closure: 4 }, macos: { shards: 6, closure: 3 } };
   for (const key of ["windows", "macos"]) {
     const read = matrixMaxParallel(CI, key);
     for (const kind of ["shards", "closure"]) {
@@ -88,11 +88,11 @@ test("ci.yml: all four matrices carry an integer max-parallel, and ci-plan reads
 
 test("ci-plan's G16 estimate line is computed from ci.yml's gate-start limits, not written down", () => {
   const estimate = gateStartEstimate(CI);
-  assert.equal(estimate.text, "G16 estimate (job limits; queue time not counted): guard 1 + plan 4 + hygiene 24 + native 26 + summary 5 = 60 minutes");
+  assert.equal(estimate.text, "G16 estimate (job limits; queue time not counted): guard 1 + plan 4 + hygiene 4 + native 46 + summary 5 = 60 minutes");
   // Changing a limit in the workflow changes the line.
   const longer = structuredClone(CI);
-  longer.jobs["closure-macos"]["timeout-minutes"] = "${{ needs.plan.outputs.gate_start == 'true' && 27 || 60 }}";
-  assert.match(gateStartEstimate(longer).text, /native 27 \+ summary 5 = 61 minutes$/);
+  longer.jobs["closure-macos"]["timeout-minutes"] = "${{ needs.plan.outputs.gate_start == 'true' && 47 || 60 }}";
+  assert.match(gateStartEstimate(longer).text, /native 47 \+ summary 5 = 61 minutes$/);
   const source = fs.readFileSync(path.join(ROOT, "scripts/ci/ci-plan.mjs"), "utf8");
   assert.match(source, /if \(gateStart\) summary\.push\("", gateStartEstimate\(workflow\)\.text\)/);
 });
@@ -112,7 +112,7 @@ test("G16 estimate: the longest chain beside hygiene + native counts, and the li
   assert.match(b.text, /plan 4 \+ publish-route 55 \+ summary 5 = 65 minutes$/);
   // Hygiene and native still add: lengthening hygiene alone moves the total by the same amount.
   const slowHygiene = structuredClone(CI);
-  slowHygiene.jobs.hygiene["timeout-minutes"] = "${{ needs.plan.outputs.gate_start == 'true' && 29 || 45 }}";
+  slowHygiene.jobs.hygiene["timeout-minutes"] = "${{ needs.plan.outputs.gate_start == 'true' && 9 || 45 }}";
   assert.equal(gateStartEstimate(slowHygiene).total, base.total + 5);
 });
 
@@ -143,7 +143,7 @@ test("closure cache keys follow sorted members and their check rows, independent
   assert.notEqual(key(["a"]), key(["a"], { a: { checkFeatureSets: [["--features", "extra"]] } }));
 });
 
-test("#2337 fits both native matrices with identical Rust commands and no repeated crate", () => {
+test("#2337 fits both native matrices with each Rust command exactly once", () => {
   const config = JSON.parse(fs.readFileSync(path.join(ROOT, "ci/gate.config.json"), "utf8"));
   const crates = crateWorkspaces(ROOT);
   const deps = pathDependencies(ROOT, {}, crates);
@@ -158,10 +158,18 @@ test("#2337 fits both native matrices with identical Rust commands and no repeat
     const plan = (limits) => planHost({ host, label, config, universe, selection, maxJobs: limits });
     const raw = plan({ closure: maxJobs.closure });
     const fit = plan(maxJobs);
+    if (host === "macos") {
+      const expensive = ["agent-server", "agent-engine-mobile-runtime", "agent-coding-tools", "agent-engine-core"];
+      const jobs = expensive.map((n) => fit.shards.find((j) => j.tokens.split(" ").includes((n === "agent-server" ? "rust-static:rightkit-" : "rust:rightkit-") + n)));
+      assert.equal(new Set(jobs).size, 4);
+      assert.ok(!jobs[0].tokens.includes("rust:rightkit-agent-orchestration"));
+    }
     assert.throws(() => assertGateStartFits({ workflow: CI, key: host, plan: raw }), /max-parallel/);
     assertGateStartFits({ workflow: CI, key: host, plan: fit });
     assert.deepEqual(fit.closure, raw.closure);
-    assert.deepEqual(tokensOf(fit.shards), tokensOf(raw.shards));
+    const expected = tokensOf(raw.shards).flatMap((token) => token === "rust:rightkit-agent-server"
+      ? ["rust-static:rightkit-agent-server", "rust-runtime:rightkit-agent-server"] : [token]);
+    assert.deepEqual(tokensOf(fit.shards), expected.sort());
     const commands = (jobs) => jobs.filter((j) => j.rust).flatMap((j) =>
       requiredShardCommands(j.tokens, { config, nativePublication: { platform, arch } }).map((c) => JSON.stringify(c))).sort();
     assert.deepEqual(commands(fit.shards), commands(raw.shards));
@@ -363,10 +371,15 @@ test("G16: each native job has room for the observed 312 s setup and cleanup wit
   const overheadMinutes = Math.ceil(312 / 60);
   for (const job of ["shards-windows", "shards-macos", "closure-windows", "closure-macos"]) {
     const step = job.startsWith("closure") ? "Dependent closure check" : "Gate shard";
-    assert.equal(Number(CI.jobs[job].steps.find((s) => s.name === step)["timeout-minutes"]), 20, job);
-    assert.equal(gateStartLimit(job), 20 + overheadMinutes, job);
+    // Run 49170576121 passed seven static commands and hit minute 20 during the eighth.
+    // The final test must be able to use whatever remains of the same 40 minutes.
+    const gates = CI.jobs[job].steps.filter((s) => s.run?.includes("scripts/ci/gate.mjs"));
+    assert.equal(gates.length, 1, job);
+    assert.equal(gates[0].name, step);
+    assert.equal(gates[0]["timeout-minutes"], job.startsWith("closure") ? "40" : "${{ matrix.rust && 40 || 20 }}", job);
+    assert.equal(gateStartLimit(job), 40 + overheadMinutes, job);
   }
-  assert.equal(gateStartLimit("hygiene"), 30 - overheadMinutes);
+  assert.equal(gateStartLimit("hygiene"), 10 - overheadMinutes);
 });
 
 test("G16: a gate start's critical path ends inside 60 minutes of job limits (item 138 (2))", () => {
@@ -379,7 +392,7 @@ test("G16: a gate start's critical path ends inside 60 minutes of job limits (it
   for (const job of ["hygiene", "ownership", "publish-route"]) assert.deepEqual(CI.jobs[job].needs, ["plan"]);
   const beside = Math.max(limit.hygiene + native, limit.ownership, limit["publish-route"]);
   const total = limit["private-repo-guard"] + limit.plan + beside + limit.summary;
-  assert.deepEqual({ guard: limit["private-repo-guard"], plan: limit.plan, hygiene: limit.hygiene, native, summary: limit.summary, total }, { guard: 1, plan: 4, hygiene: 24, native: 26, summary: 5, total: 60 });
+  assert.deepEqual({ guard: limit["private-repo-guard"], plan: limit.plan, hygiene: limit.hygiene, native, summary: limit.summary, total }, { guard: 1, plan: 4, hygiene: 4, native: 46, summary: 5, total: 60 });
   assert.ok(total <= 60, `the limits along a gate start's critical path add up to ${total} minutes`);
   // The marker jobs do not run on a gate start: it proves no baseline.
   for (const job of ["mark-green-windows", "mark-green-macos"]) assert.ok(CI.jobs[job].if.includes("needs.plan.outputs.proves_baseline == 'true'"));
@@ -488,12 +501,12 @@ test("GC-T25: no workflow starts on a push or pull request and every gate build 
 test("ci-plan's gate-start path: assertGateStartFits refuses a plan that is over one wave, names the job, and passes the plan the planner cuts", () => {
   const planned = (n, kind = "npm") => Array.from({ length: n }, (_, i) => ({ id: `${kind}-${i}`, kind, tokens: `${kind}:${i}`, units: 1 }));
   const fits = (key, shards, closure) => assertGateStartFits({ workflow: CI, key, plan: { shards: planned(shards), closure: planned(closure, "closure") } });
-  assert.doesNotThrow(() => fits("macos", 5, 3));
+  assert.doesNotThrow(() => fits("macos", 6, 3));
   assert.doesNotThrow(() => fits("windows", 12, 4));
   assert.doesNotThrow(() => fits("macos", 0, 0));
-  assert.throws(() => fits("macos", 6, 0), /^Error: shards-macos is planned with 6 jobs but max-parallel is 5/);
+  assert.throws(() => fits("macos", 7, 0), /^Error: shards-macos is planned with 7 jobs but max-parallel is 6/);
   assert.throws(() => fits("macos", 5, 4), /^Error: closure-macos is planned with 4 jobs but max-parallel is 3/);
-  assert.throws(() => fits("windows", 13, 0), /^Error: shards-windows is planned with 13 jobs but max-parallel is 12/);
+  assert.throws(() => fits("windows", 14, 0), /^Error: shards-windows is planned with 14 jobs but max-parallel is 13/);
   // A matrix with no max-parallel cannot be held to one wave, even with nothing planned.
   const none = structuredClone(CI); delete none.jobs["shards-macos"].strategy["max-parallel"];
   assert.throws(() => assertGateStartFits({ workflow: none, key: "macos", plan: { shards: [], closure: [] } }), /shards-macos has no integer max-parallel to hold a gate start to \(G16\)/);
@@ -503,7 +516,7 @@ test("ci-plan's gate-start path: assertGateStartFits refuses a plan that is over
   const cut = planHost({ host: "macos", label: "xcode-27", universe: { rust: [], npm }, selection, maxJobs: matrixMaxParallel(CI, "macos") });
   assert.doesNotThrow(() => assertGateStartFits({ workflow: CI, key: "macos", plan: cut }));
   const uncut = planHost({ host: "macos", label: "xcode-27", universe: { rust: [], npm }, selection });
-  if (uncut.shards.length > 5) assert.throws(() => assertGateStartFits({ workflow: CI, key: "macos", plan: uncut }), /shards-macos is planned with \d+ jobs but max-parallel is 5/);
+  if (uncut.shards.length > 6) assert.throws(() => assertGateStartFits({ workflow: CI, key: "macos", plan: uncut }), /shards-macos is planned with \d+ jobs but max-parallel is 6/);
   // ci-plan calls it for a gate start, once per runner, after planning with the matrices' limits, and nowhere else wraps it.
   const source = fs.readFileSync(path.join(ROOT, "scripts/ci/ci-plan.mjs"), "utf8");
   assert.match(source, /planHost\(\{[^}]*maxJobs: limits \}\);\s*\/\/[^\n]*\n\s*if \(gateStart\) assertGateStartFits\(\{ workflow, key: runner\.key, plan \}\);/);

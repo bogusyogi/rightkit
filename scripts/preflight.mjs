@@ -810,7 +810,7 @@ export function publishRouteContract({ root, repo = REPO, commit = "HEAD", range
       if (required && (triggers.length !== 1 || triggers[0] !== "workflow_dispatch")) throw new Error("expected workflow_dispatch alone");
       const automatic = triggers.find((key) => ["push", "pull_request", "pull_request_target"].includes(key));
       if (automatic) throw new Error(`automatic ${automatic} trigger`);
-      if (name === workflow && crypto.createHash("sha256").update(bytes).digest("hex") !== "d3686c98f26b971bd146f09ae64657533a6a9e58660062da34a7e6e760d2a710") {
+      if (name === workflow && crypto.createHash("sha256").update(bytes).digest("hex") !== "0dd6b5c3184c317aa3609c190c8ddce5a6b05e17e133168fe5d2add134d26a2c") {
         throw new Error("workflow differs from the reviewed dispatch plan");
       }
     } catch (error) {

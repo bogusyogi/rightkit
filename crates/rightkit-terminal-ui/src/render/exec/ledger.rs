@@ -393,21 +393,15 @@ pub(super) fn ledger_lines(
     let entry = classify(name, args_json);
     let exit = call.output.as_ref().and_then(|o| o.exit_code);
     let failed = !call.active && exit.is_some_and(|code| code != 0);
-    let (glyph, role) = if call.active {
-        ("●", Role::Running)
-    } else if failed {
-        ("✗", Role::Failure)
-    } else {
-        ("✓", Role::Success)
-    };
-    let glyph_style = if call.active {
-        Style::default()
-            .fg(theme.accent())
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(theme.color(role))
-    };
     let dim = Style::default().fg(theme.color(Role::Dim));
+    let bold = Style::default().add_modifier(Modifier::BOLD);
+    let (glyph, glyph_style) = if call.active {
+        ("●", bold)
+    } else if failed {
+        ("✗", bold)
+    } else {
+        ("✓", dim)
+    };
 
     let output: Option<&CommandOutput> = call.output.as_ref();
     let (total, _) = output.map_or((0, 0), CommandOutput::line_counts);
@@ -423,10 +417,10 @@ pub(super) fn ledger_lines(
     let denied = call.permission.as_deref() == Some("denied");
     if failed && denied {
         // The `denied` field already says why; no second word for it.
-        result_style = Style::default().fg(theme.color(Role::Failure));
+        result_style = bold;
     } else if failed {
         result = "failed".to_string();
-        result_style = Style::default().fg(theme.color(Role::Failure));
+        result_style = bold;
     } else if !call.active {
         if let Some(p) = &preview {
             result = format!("+{} −{}", p.adds, p.dels);
@@ -444,6 +438,7 @@ pub(super) fn ledger_lines(
             result = format!("{total} lines");
         }
     }
+    let counts = preview.as_ref().map(|p| (p.adds, p.dels));
     let time = if call.active {
         call.started
             .map(|s| s.elapsed())
@@ -507,25 +502,32 @@ pub(super) fn ledger_lines(
     ];
     if right_w > 0 {
         spans.push(Span::raw(" ".repeat(gap)));
-        let perm_style = if denied {
-            Style::default().fg(theme.color(Role::Failure))
-        } else {
-            dim
-        };
-        let mut first = true;
-        let mut push = |text: &str, style: Style, spans: &mut Vec<Span<'static>>| {
-            if text.is_empty() {
-                return;
-            }
-            if !first {
+        let perm_style = if denied { bold } else { dim };
+        let mut parts: Vec<Vec<Span<'static>>> = Vec::new();
+        if !shown_perm.is_empty() {
+            parts.push(vec![Span::styled(shown_perm.clone(), perm_style)]);
+        }
+        if !shown_result.is_empty() {
+            let counted =
+                counts.filter(|(adds, dels)| shown_result == format!("+{adds} \u{2212}{dels}"));
+            parts.push(match counted {
+                Some((adds, dels)) => vec![
+                    Span::styled(format!("+{adds}"), theme.count_style(Role::Added)),
+                    Span::raw(" "),
+                    Span::styled(format!("\u{2212}{dels}"), theme.count_style(Role::Removed)),
+                ],
+                None => vec![Span::styled(shown_result.clone(), result_style)],
+            });
+        }
+        if !shown_time.is_empty() {
+            parts.push(vec![Span::styled(shown_time.clone(), dim)]);
+        }
+        for (index, part) in parts.into_iter().enumerate() {
+            if index > 0 {
                 spans.push(Span::styled("  ".to_string(), dim));
             }
-            first = false;
-            spans.push(Span::styled(text.to_string(), style));
-        };
-        push(&shown_perm, perm_style, &mut spans);
-        push(&shown_result, result_style, &mut spans);
-        push(&shown_time, dim, &mut spans);
+            spans.extend(part);
+        }
     }
     let mut lines = vec![Line::from(spans)];
 

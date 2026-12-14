@@ -1,9 +1,8 @@
 // Mechanism 8 (book §P2-3, 3-8): lenient summary parsing.
 //
 // Sibling include! module of compactor.rs -- shares its module scope, no
-// mod/use headers of its own. `repos/cli/goose/.../structured.rs` (the
-// book's cited prior art) does not exist in this workspace, so this is
-// implemented from the book's prose description, not read from source.
+// mod/use headers of its own. The cited prior art is goose
+// `crates/oi-kit-context-management/src/structured.rs`.
 
 /// A compaction summary as it may arrive from a model under prompt-schema
 /// drift. text and obligations coerce string/number/bool/array/null

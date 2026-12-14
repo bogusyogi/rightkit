@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.4
+
+- Requires `rightkit-llm` 0.8.0 (dependency requirement raised for the breaking `codex_originator` return; no API change here).
 
 Linux shell sandbox fix (rightkit#2220). With `shell::set_sandbox_policy_confinement` on, the local shell could not start `/bin/sh` (`EACCES`): read paths map to `SandboxPolicy::allow_read`, which carries no execute.
 

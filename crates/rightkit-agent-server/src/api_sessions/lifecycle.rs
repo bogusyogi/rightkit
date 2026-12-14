@@ -2513,4 +2513,39 @@ mod stored_row_permission_mode_tests {
             assert_eq!(bound["permissionMode"], *expected, "binding row {id}");
         }
     }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_fork_row_carries_the_mode_it_resumes_in_and_its_driver_kind() {
+        let _ = rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
+            rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
+        );
+        let storage =
+            rightkit_agent_engine_storage::Storage::open_in_memory().expect("in-memory storage");
+        storage
+            .create_session(&stored_row(
+                "fork-parent",
+                serde_json::json!({"permissionMode": "plan", "driverKind": "claude"}),
+            ))
+            .expect("store parent");
+        let state =
+            DaemonState::new("test-token").with_storage(crate::api::SharedStorage::new(storage));
+        let Json(response) = fork_session_once(
+            state,
+            "fork-parent".to_string(),
+            HeaderMap::new(),
+            ForkSessionRequest {
+                id: Some("fork-child".to_string()),
+                title: None,
+                before_seq: None,
+                turns_back: None,
+                nonce: None,
+                workspace_root: None,
+            },
+        )
+        .await
+        .expect("fork");
+        assert_eq!(response["session"]["id"], "fork-child");
+        assert_eq!(response["session"]["permissionMode"], "plan");
+        assert_eq!(response["session"]["driverKind"], "claude");
+    }
 }

@@ -53,8 +53,23 @@ impl AgentRoster {
                     last_tools: vec![],
                     provider: provider.map(str::to_string).filter(|p| !p.is_empty()),
                     cost_usd: None,
+                    parent_session_id: None,
                 },
             );
+        }
+    }
+
+    pub fn ensure_under(
+        &mut self,
+        sub_session_id: &str,
+        parent_session_id: &str,
+        role: &str,
+        model: &str,
+        provider: Option<&str>,
+    ) {
+        self.ensure(sub_session_id, role, model, provider);
+        if let Some(row) = self.rows.get_mut(sub_session_id) {
+            row.parent_session_id = Some(parent_session_id.to_string());
         }
     }
 

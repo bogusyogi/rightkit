@@ -20,6 +20,7 @@ const SCAN_UPGRADE = new Map([
 // gate.mjs already supplies both Git blobs to this hook. Keep the closure
 // planner review distinct from scanner approval, even on a mixed diff.
 const SHARDS = "scripts/ci/shards.mjs";
+const NATIVE_BUDGET = Symbol("shared native budget and Windows Vulkan provisioning #2337 #2371");
 const MAC_SERVER = Symbol("dedicated macOS agent-server checks #2341");
 const RUST_BATCH = Symbol("reviewed Rust job grouping #2337");
 const CLOSURE_SPLIT = Symbol("reviewed closure split #2350");
@@ -29,6 +30,14 @@ const reviewedBudget = ([before, after]) =>
   before === "c4cad4990991a115b0c4fd3d31bfbf2946abee13" && after === "648d7c27708ea2f53d5d3c8146138d550920523d";
 
 export function reviewedScanUpgrade(paths, blobs) {
+  if (paths.includes(SHARDS) && paths.includes(workflow) && paths.includes("scripts/ci/gate.mjs")) {
+    const [oldPlan, newPlan] = blobs(SHARDS);
+    const [oldCI, newCI] = blobs(workflow);
+    const [oldGate, newGate] = blobs("scripts/ci/gate.mjs");
+    if (oldGate === "891e489583141ac92ca84fa9ae1b746d2466f086" && newGate === "742488884e8828e6449b3fe5992a01682137765a" &&
+        oldPlan === "52e61c0738cf3bc83150e67a3ba045a77e008e75" && newPlan === "d0b43261f68ecd757b12d808a5e1c911344bf3d8" &&
+        oldCI === "855332c93b8d9ebf10944a3a458b802b5feadc2c" && newCI === "8c8bbd52e2f34f0bbe5e0e3bcc56be588d17c813") return NATIVE_BUDGET;
+  }
   if (paths.includes(SHARDS)) {
     const [before, after] = blobs(SHARDS);
     if (before === "8fc00cdec42e26193244658b59c580ddc1f998f4" && after === "52e61c0738cf3bc83150e67a3ba045a77e008e75" && paths.includes(workflow)) {
@@ -93,6 +102,7 @@ const under = (p, dir) => p === dir || p.startsWith(`${dir}/`);
 // Named selection bypasses diff selection; only the gate's validated all-units route passes all=true.
 function refuseGlobalExpansion(changedPaths, patterns, registry, scanUpgrade) {
   const reviewed = (p) => {
+    if (scanUpgrade === NATIVE_BUDGET) return p === SHARDS || p === workflow || p === "scripts/ci/gate.mjs";
     if (scanUpgrade === SPLIT_WITH_BUDGET || scanUpgrade === MAC_SERVER) return p === SHARDS || p === workflow;
     if (scanUpgrade === CLOSURE_SPLIT || scanUpgrade === RUST_BATCH) return p === SHARDS;
     return scanUpgrade === true && SCAN_UPGRADE.has(p);
@@ -165,7 +175,12 @@ export function selectRust({ changedPaths, scanUpgrade = false, members, depende
   refuseGlobalExpansion(changedPaths, RUST_GLOBAL, "Rust", scanUpgrade);
   const memberNames = new Set(names);
   const test = new Set();
-  if (scanUpgrade === MAC_SERVER) {
+  if (scanUpgrade === NATIVE_BUDGET) {
+    for (const name of ["rightkit-agent-server", "rightkit-agent-coding-tools", "rightkit-agent-engine-mobile-runtime", "rightkit-agent-engine-core"]) {
+      if (!memberNames.has(name)) throw new Error("CI planner coverage requires " + name);
+      test.add(name);
+    }
+  } else if (scanUpgrade === MAC_SERVER) {
     for (const name of ["rightkit-context-protocol", "rightkit-memory-core"]) {
       if (!memberNames.has(name)) throw new Error("CI planner coverage requires " + name);
       test.add(name);

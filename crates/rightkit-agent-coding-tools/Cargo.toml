@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-coding-tools"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The coding agent's host tools (files, edit and patch, shell and PTY, git, browser, MCP, LSP, tasks, checkpoints, sandboxing) behind an async `Tool` trait and a `ToolRegistry`."
@@ -49,7 +49,7 @@ rightkit-agent-host-traits = { version = "0.1.0", path = "../rightkit-agent-host
 rightkit-sandbox = { version = "0.7.0", path = "../rightkit-sandbox", default-features = false, features = ["execution"] }
 # The `search` tool's workspace grep (host option `search_workspace_grep`).
 rightkit-search = { version = "0.4.6", path = "../rightkit-search", default-features = false, features = ["workspace-grep"] }
-rightkit-llm = { version = "0.7.0", path = "../rightkit-llm", features = ["agent_providers"] }
+rightkit-llm = { version = "0.8.0", path = "../rightkit-llm", features = ["agent_providers"] }
 rightkit-agent-telemetry = { version = "0.1.0", path = "../rightkit-agent-telemetry" }
 thiserror = "2"
 tracing = "0.1"

@@ -76,7 +76,7 @@ jobs:
       contents: read
     runs-on: ubuntu-24.04
     # G16 (orthic#36 item 138 (2)): a gate start's critical path is the guard, then plan, then hygiene, then the longer of
-    # shards and closure, then summary. Their limits on a gate start are 1 + 4 + 24 + 26 + 5 = 60 minutes; ownership (45)
+    # shards and closure, then summary. Their limits on a gate start are 1 + 4 + 4 + 46 + 5 = 60 minutes; ownership (45)
     # and publish-route (20) run beside hygiene and the shards and end inside their 50. GitHub has no limit for a whole
     # run, and time spent waiting for a runner is not counted by any of these. plan took 30 to 47 seconds in the runs
     # measured, so 4 minutes is five times its longest.
@@ -159,10 +159,10 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.windows_shard_count != '0' }}
     name: windows ${{ matrix.id }}
     runs-on: windows-2025
-    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 26 || 60 }}
+    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 46 || 60 }}
     strategy:
       fail-fast: false
-      max-parallel: 12
+      max-parallel: 13
       matrix: ${{ fromJSON(needs.plan.outputs.windows_shards) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -181,7 +181,7 @@ jobs:
             root_workspace=false
             for token in $GATE_TOKENS; do
               case "$token" in
-                rust:*|rust-check:*)
+                rust:*|rust-check:*|rust-static:*|rust-runtime:*)
                   crate="${token#*:}"
                   test -f "crates/$crate/Cargo.toml"
                   if grep -Eq '^[[:space:]]*\[workspace([.][^]]*)?\]' "crates/$crate/Cargo.toml"; then
@@ -210,8 +210,23 @@ jobs:
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1, 7-Zip when Windows has no unzip
         with:
           tool: cargo-deny@0.20.2,cargo-audit@0.22.2
+      - name: Provision the pinned Vulkan SDK for Windows TTS tests
+        if: ${{ contains(format(' {0} ', matrix.tokens), ' rust:rightkit-tts ') || contains(format(' {0} ', matrix.tokens), ' rust:rightkit-tts-qwen ') || contains(format(' {0} ', matrix.tokens), ' rust:rightkit-tts-qwen-sys ') }}
+        shell: bash
+        env:
+          VULKAN_SDK_VERSION: "1.4.321.1"
+          VULKAN_SDK_SHA256: "baaa4f7ca11ed3d82aa1c102b21208915485bbaa473068c763daa425cca468bd"
+        run: |
+          set -euo pipefail
+          installer="$RUNNER_TEMP/vulkansdk-windows-X64-${VULKAN_SDK_VERSION}.exe"
+          curl --fail --silent --show-error --location --output "$installer" "https://sdk.lunarg.com/sdk/download/${VULKAN_SDK_VERSION}/windows/vulkansdk-windows-X64-${VULKAN_SDK_VERSION}.exe"
+          echo "${VULKAN_SDK_SHA256}  ${installer}" | sha256sum --check --strict
+          "$installer" install --accept-licenses --default-answer --confirm-command
+          test -f "/c/VulkanSDK/${VULKAN_SDK_VERSION}/Lib/vulkan-1.lib"
+          test -f "/c/VulkanSDK/${VULKAN_SDK_VERSION}/Bin/glslc.exe"
+          echo "VULKAN_SDK=C:/VulkanSDK/${VULKAN_SDK_VERSION}" >> "$GITHUB_ENV"
       - name: Gate shard
-        timeout-minutes: 20
+        timeout-minutes: ${{ matrix.rust && 40 || 20 }}
         shell: bash
         env:
           SHARD_TOKENS: ${{ matrix.tokens }}
@@ -237,10 +252,10 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.macos_shard_count != '0' }}
     name: macos ${{ matrix.id }}
     runs-on: xcode-27
-    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 26 || 60 }}
+    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 46 || 60 }}
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 6
       matrix: ${{ fromJSON(needs.plan.outputs.macos_shards) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -259,7 +274,7 @@ jobs:
             root_workspace=false
             for token in $GATE_TOKENS; do
               case "$token" in
-                rust:*|rust-check:*)
+                rust:*|rust-check:*|rust-static:*|rust-runtime:*)
                   crate="${token#*:}"
                   test -f "crates/$crate/Cargo.toml"
                   if grep -Eq '^[[:space:]]*\[workspace([.][^]]*)?\]' "crates/$crate/Cargo.toml"; then
@@ -288,7 +303,7 @@ jobs:
         with:
           tool: cargo-deny@0.20.2,cargo-audit@0.22.2
       - name: Gate shard
-        timeout-minutes: 20
+        timeout-minutes: ${{ matrix.rust && 40 || 20 }}
         shell: bash
         env:
           SHARD_TOKENS: ${{ matrix.tokens }}
@@ -315,7 +330,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.windows_closure_count != '0' }}
     name: windows ${{ matrix.id }}
     runs-on: windows-2025
-    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 26 || 60 }}
+    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 46 || 60 }}
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -359,8 +374,23 @@ jobs:
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
           restore-cache: ${{ github.event_name == 'workflow_dispatch' }}
+      - name: Provision the pinned Vulkan SDK for the Windows TTS dependent check
+        if: ${{ contains(format(' {0} ', matrix.tokens), ' rust-check:rightkit-tts ') }}
+        shell: bash
+        env:
+          VULKAN_SDK_VERSION: "1.4.321.1"
+          VULKAN_SDK_SHA256: "baaa4f7ca11ed3d82aa1c102b21208915485bbaa473068c763daa425cca468bd"
+        run: |
+          set -euo pipefail
+          installer="$RUNNER_TEMP/vulkansdk-windows-X64-${VULKAN_SDK_VERSION}.exe"
+          curl --fail --silent --show-error --location --output "$installer" "https://sdk.lunarg.com/sdk/download/${VULKAN_SDK_VERSION}/windows/vulkansdk-windows-X64-${VULKAN_SDK_VERSION}.exe"
+          echo "${VULKAN_SDK_SHA256}  ${installer}" | sha256sum --check --strict
+          "$installer" install --accept-licenses --default-answer --confirm-command
+          test -f "/c/VulkanSDK/${VULKAN_SDK_VERSION}/Lib/vulkan-1.lib"
+          test -f "/c/VulkanSDK/${VULKAN_SDK_VERSION}/Bin/glslc.exe"
+          echo "VULKAN_SDK=C:/VulkanSDK/${VULKAN_SDK_VERSION}" >> "$GITHUB_ENV"
       - name: Dependent closure check
-        timeout-minutes: 20
+        timeout-minutes: 40
         shell: bash
         env:
           SHARD_TOKENS: ${{ matrix.tokens }}
@@ -385,7 +415,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.macos_closure_count != '0' }}
     name: macos ${{ matrix.id }}
     runs-on: xcode-27
-    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 26 || 60 }}
+    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 46 || 60 }}
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -430,7 +460,7 @@ jobs:
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
           restore-cache: ${{ github.event_name == 'workflow_dispatch' }}
       - name: Dependent closure check
-        timeout-minutes: 20
+        timeout-minutes: 40
         shell: bash
         env:
           SHARD_TOKENS: ${{ matrix.tokens }}
@@ -454,7 +484,7 @@ jobs:
   hygiene:
     needs: [plan]
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 24 || 45 }}
+    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 4 || 45 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

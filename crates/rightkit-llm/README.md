@@ -169,7 +169,7 @@ Network defaults (no change in this version):
 
 `AnthropicCompatClient::with_thinking_block_binding(ThinkingBlockBinding::Error | ThinkingBlockBinding::DropBlock)` sends beta `thinking-binding-controls-2026-08-01` and `thinking.block_binding.prefix_mismatch_behavior`. It is off by default; a client that never calls it sends exactly what it sent before. With it on, the thinking blocks of another model or provider (by the message `origin` tag) are removed from the request only, never from stored history. `is_thinking_binding_mismatch` recognises the 400 that reports a mismatch, and `set_input_transformation_logger` receives the response `input_transformations`.
 
-`set_codex_originator` (module `agent_providers::host`) sets the `originator` header sent to chatgpt.com and in the ChatGPT sign-in URL; the default is `pi`.
+`set_codex_originator` (module `agent_providers::host`) sets the `originator` header sent to chatgpt.com and in the ChatGPT sign-in URL. There is no default: until a host names itself, ChatGPT sign-in refuses and chatgpt.com requests carry no `originator`. A supplied `originator` header, in any letter case, is replaced by the host's name or removed.
 
 ## Platform support
 

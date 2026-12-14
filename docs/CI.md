@@ -195,20 +195,31 @@ dispatch with `expected_tree` and none of `units`, `units_file`, `all_units_exce
   unit; it proves no baseline, so the `mark-green` jobs stay skipped;
 - hygiene runs Cargo.lock, rustfmt and the secret scan, before any native job (Class A ran in the gate's local run before the dispatch); it needs no compile proof
   and no claim, and trusts nothing it was sent beyond the commit and the tree;
-- its jobs' limits add up to 60 minutes along its critical path (G16): the guard 1, `plan` 4, hygiene 24, shards and
-  closure 26, `summary` 5 (`scripts/ci/ci-gate-start.test.mjs` holds the sum, and that every job has a limit of its
+- its jobs' limits add up to 60 minutes along its critical path (G16): the guard 1, `plan` 4, hygiene 4, shards and
+  closure 46, `summary` 5 (`scripts/ci/ci-gate-start.test.mjs` holds the sum, and that every job has a limit of its
   own). No `ci.yml` job carries a limit above 60 either way. These limits bound what runs along that chain; they do not
-  bound the whole run. Time waiting for a runner is outside every limit, and the 26 is per job of a matrix, so a matrix
+  bound the whole run. Time waiting for a runner is outside every limit, and the 46 is per job of a matrix, so a matrix
   must end inside one wave: `ci-plan.mjs` refuses a gate start at `plan` when a matrix is planned with more jobs than its
-  own `max-parallel` in `ci.yml` (`closure-macos` allows 2 at once, so a macOS gate start with more than 2 closure jobs
-  is refused, not run in waves of 26; `ci/shards.json` still allows up to 4). Each matrix is held to its own
+  own `max-parallel` in `ci.yml` (`closure-macos` allows 3 at once, so a macOS gate start with more than 3 closure jobs
+  is refused; `ci/shards.json` still allows up to 4). Each matrix is held to its own
   `max-parallel` only. A gate start's plan prints one line that restates the limits (`G16 estimate (job limits; queue
   time not counted)`); it adds up job limits and is no measure of the whole run.
-- [#2366](https://github.com/bogusyogi/rightkit/issues/2366) moves six minutes from hygiene to native jobs.
-  Across 24 completed runs sampled on 13 December, hygiene took at most 157 seconds. The longest measured overhead across 201 successful
-  [native jobs](https://github.com/bogusyogi/rightkit/actions/runs/49143581209/job/151174747846) was 312 seconds,
-  including 191 seconds of cache cleanup. Rounding up gives six minutes for setup and cleanup around the unchanged
-  20-minute work budget. A cancelled job still fails qualification.
+- In [#2337](https://github.com/bogusyogi/rightkit/actions/runs/49170576121/job/151261524199), macOS spent
+  1,157 seconds on lint and feature checks. A separate 20-minute timeout stopped the fourth documentation command.
+  Rust shards have one 40-minute step. Non-Rust shards
+  retain 20 minutes. The summary still requires the exact planned commands.
+- [Mac agent-server](https://github.com/bogusyogi/rightkit/actions/runs/49182141519/job/151298498410) used
+  18 minutes on lint, feature checks and documentation and timed out compiling tests after a further 22 minutes.
+  A sixth Mac matrix slot runs its tests separately. The other five slots retain their original grouping.
+  [Windows agent-server](https://github.com/bogusyogi/rightkit/actions/runs/49187913505/job/151317215216)
+  used 14m26s for static checks and reached the default 25-minute command timeout while compiling tests.
+  A thirteenth Windows slot runs the tests separately. On each host the isolated test command inherits
+  the existing 40-minute Rust step limit. The summary requires both reports. Their combined commands must match the unsplit plan exactly.
+- The 46-minute job limit reserves six minutes for setup and cleanup. The [measured maximum](https://github.com/bogusyogi/rightkit/actions/runs/49143581209/job/151174747846)
+  was 312 seconds across 201 jobs. Hygiene peaked at 157 seconds in 24 runs and took 156 seconds in the failing
+  #2337 run. It uses the same four-minute limit as planning. A cancellation or timeout fails qualification.
+- A Windows job that needs the TTS Vulkan backend verifies and installs the same pinned SDK as publication (#2371).
+  The Mac closure planner gives agent-server a separate job when a third slot is available (#2341).
 - Across every workflow, `scripts/ci/workflow-job-limits.test.mjs` holds that each job has a `timeout-minutes` and that no
   arm is above 60, except a named list that may only shrink: `publish-app` and `reviewed-registry-readback` (90 each, no
   run measured yet, so not lowered) and `publish-relay` (180; it waits for crates.io and compiles nothing).
@@ -222,7 +233,7 @@ A selector requests the retired fixture route and is refused. The three gate inp
 | `private-repo-guard` | Linux | Refuses a private repository |
 | `plan` | Linux | `scripts/ci/ci-plan.mjs`: asks `gate.mjs --plan --host <os>` what Windows and macOS each have to verify (each OS against its own last-green marker), then cuts that into the jobs below |
 | `shards-windows`, `shards-macos` | one job per shard | `gate.mjs --select "<tokens>" --steps test`: clippy, feature checks & rustdoc before selected crate tests; failed preflight skips that unit’s tests & consumers while independent units continue; npm package tests; root suites; each Swift package. `fail-fast: false`, so one red shard never hides another |
-| `closure-windows`, `closure-macos` | up to 4 Windows jobs and 2 macOS jobs | `--steps closure` compiles each dependent with default features and its configured feature sets. The planner balances jobs by Cargo check count (`closureTargetWeight` defaults to 4). The check step has 20 minutes. The 26-minute job limit includes setup and cache cleanup. |
+| `closure-windows`, `closure-macos` | up to 4 Windows jobs and 3 macOS jobs | `--steps closure` compiles each dependent with default features and its configured feature sets. The planner balances jobs by Cargo check count (`closureTargetWeight` defaults to 4). The check step has 40 minutes. The 46-minute job limit includes setup and cache cleanup. |
 | `hygiene` | Linux | Required `--steps lock,fmt` for selected crates & shared secret scan of selected crate/package sources; installs frozen release dependency closure with lifecycle scripts disabled |
 | `ownership` | Linux | Independent required ownership validation; advisory dependency graphs follow without delaying native qualification |
 | `mark-green-windows`, `mark-green-macos` | Linux | Dispatch only: advance that OS's compilation baseline when guard, plan, hygiene & exact host command proof pass; overall ownership remains required independently |

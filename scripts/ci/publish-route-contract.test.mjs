@@ -49,7 +49,11 @@ test("#2366 requires the reviewed limit split even when the total still fits G16
   const root = tree(t);
   const file = ".github/workflows/ci.yml";
   const pathToWorkflow = path.join(root, file);
-  const changed = fs.readFileSync(pathToWorkflow, "utf8").replaceAll("&& 26 || 60", "&& 25 || 60").replace("&& 24 || 45", "&& 25 || 45");
+  const original = fs.readFileSync(pathToWorkflow, "utf8");
+  const native = original.replaceAll("&& 46 || 60", "&& 45 || 60");
+  assert.notEqual(native, original, "fixture must reduce the native limit");
+  const changed = native.replace("&& 4 || 45", "&& 5 || 45");
+  assert.notEqual(changed, native, "fixture must move that minute to hygiene");
   fs.writeFileSync(pathToWorkflow, changed);
   const problems = publishRouteContract({ root, range: range([file]), checks: [] });
   assert.match(problems[0]?.problem ?? "", /workflow differs from the reviewed dispatch plan/);
