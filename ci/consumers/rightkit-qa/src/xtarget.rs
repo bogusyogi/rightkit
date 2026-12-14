@@ -215,7 +215,7 @@ impl Target {
                     .reply()?;
                 if let Some(list) = reply.value32() {
                     types = list.collect();
-                }
+                };
             }
             let names: Vec<String> = types.iter().map(|t| name_of(&self.conn, *t)).collect();
             self.types = types;

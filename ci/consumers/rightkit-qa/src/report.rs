@@ -1,7 +1,6 @@
 // The runner the 26a and 26b scenarios share: one PASS or FAIL line per scenario, a summary, and a
 // non-zero exit when any scenario failed. A scenario that cannot run says why and fails; it is never
 // skipped. TempDir is the scratch folder a scenario writes into, removed when it is dropped.
-#![allow(dead_code)]
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -32,6 +31,7 @@ impl Report {
     }
 
     /// A scenario this platform cannot host at all; said out loud, and not counted as a pass.
+    #[cfg(not(target_os = "linux"))]
     pub fn not_applicable(&mut self, name: &str, why: &str) {
         self.not_applicable += 1;
         println!("N/A  {name}: {why}");

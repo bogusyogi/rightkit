@@ -712,3 +712,40 @@ mod linux {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uri_list_percent_encodes_and_ends_lines_in_crlf() {
+        let body = uri_list(&[
+            PathBuf::from("/tmp/run 1/a#b.png"),
+            PathBuf::from("/tmp/x.png"),
+        ]);
+        assert_eq!(
+            String::from_utf8(body).unwrap(),
+            "file:///tmp/run%201/a%23b.png\r\nfile:///tmp/x.png\r\n"
+        );
+    }
+
+    #[test]
+    fn fixtures_outside_the_temp_directory_are_refused_by_name_only() {
+        let e = fixture_names(&[PathBuf::from("/etc/hostname")]).unwrap_err();
+        assert!(e.0.contains("`hostname`"), "{}", e.0);
+        assert!(!e.0.contains("/etc"), "{}", e.0);
+        assert!(fixture_names(&[]).is_err());
+    }
+
+    #[test]
+    fn a_report_without_a_system_status_is_not_a_drop() {
+        let r = DropReport {
+            dropped: true,
+            accepted: true,
+            finished_accepted: Some(true),
+            ..DropReport::default()
+        };
+        assert!(!r.system_answered());
+        assert!(!r.completed());
+    }
+}
