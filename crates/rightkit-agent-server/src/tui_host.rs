@@ -11424,10 +11424,9 @@ fn render(
                                 {
                                     let visible_start = session.selection_lines.len().saturating_sub(transcript_area.height as usize);
                                     let buffer = frame.buffer_mut();
-                                    for line_index in start_line..=end_line {
+                                    for (line_index, line) in session.selection_lines.iter().enumerate().take(end_line + 1).skip(start_line) {
                                         if line_index < visible_start || line_index >= visible_start + transcript_area.height as usize { continue; }
                                         let row = transcript_area.y + (line_index - visible_start) as u16;
-                                        let line = &session.selection_lines[line_index];
                                         let chars: Vec<char> = line.chars().collect();
                                         let from = if line_index == start_line { start_col } else { 0 };
                                         let to = if line_index == end_line { end_col } else { chars.len() };

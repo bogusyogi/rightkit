@@ -4,6 +4,7 @@
 
 - The contract gives a response schema to the 74 routes that listed none and a request schema to the 34 write routes that listed none (the accounts, clients, file-system watch, execution terminal lease and workflow control-plane routes, and `POST /adapt/proposals/apply`, `/delegations/coding`, `/qualification/matrix/run`, `/internal/takeover`, `GET /context/discovery`, `/diagnostics/denials`, `/notifications/push-events/{id}`, `/provider-extensions`). Each schema is written from the handler's own types. `GET /health/machine/status`, `/health/machine/info` and `GET /openapi.json` reuse the schemas of the routes they alias. A body-less route that answers 204 documents an empty object.
 - The arms are direct matches in `openapi_response_schema` and `openapi_request_schema`; the helpers they call are in `src/api_contract/served_schemas.rs`. No route, handler or behaviour changes.
+- Clippy on Rust 1.100 is clean: the secret-file check returns its last condition directly, and the fullscreen selection highlight walks the selection lines it indexes (a selection on a transcript shorter than the viewport no longer indexes past its end).
 
 ## 0.3.5
 
