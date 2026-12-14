@@ -111,7 +111,7 @@ impl DaemonState {
         let reminder = crate::api::user_turn_reminder_in_session(
             &user_created_at,
             &[],
-            crate::api::session_state_note(&live, id).as_deref(),
+            crate::api::session_state_note(&live, id, &user_created_at).as_deref(),
             Some(live.created_at.as_str()),
         );
         let engine_text = decorate_user_payload_with_system_reminder(
@@ -218,7 +218,7 @@ impl DaemonState {
         let reminder = crate::api::user_turn_reminder_in_session(
             &user_created_at,
             &[],
-            crate::api::session_state_note(&live, id).as_deref(),
+            crate::api::session_state_note(&live, id, &user_created_at).as_deref(),
             Some(live.created_at.as_str()),
         );
         let engine_text = remote_channel_engine_payload(text, &trust, &reminder);
@@ -589,6 +589,12 @@ impl DaemonState {
             }
             options.inference_fingerprint = Some(route.fingerprint.clone());
             options.resolved_inference_route = Some(route);
+        }
+        if let Some(r) = row.as_ref() {
+            crate::api::seed_told_session_state(
+                id,
+                crate::api::ToldSessionState::from_config_json(&r.config_json),
+            );
         }
         let (mut visible_messages, mut engine_messages) =
             crate::rehydrate::rehydrate_for_resume(events, id, Path::new(workspace_root), None);

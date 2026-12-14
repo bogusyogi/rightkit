@@ -93,10 +93,9 @@ fn sandbox_phrase(tier: rightkit_agent_policy::SandboxTier) -> &'static str {
     }
 }
 
-/// The `Session state` line for a user turn, or `None` when it is what the model was last told for this
-/// session. It names the permission mode and the shell sandbox now in force; both can change mid-session, so
-/// they ride in the turn's reminder (appended to the latest user message) and never in the cached prefix.
-/// The `Session state` line as it reads now, whatever the model was last told (it records nothing).
+/// The `Session state` line as it reads now, whatever the model was last told (it records nothing). It names
+/// the permission mode and the shell sandbox now in force; both can change mid-session, so they ride in the
+/// turn's reminder (appended to the latest user message) and never in the cached prefix.
 pub(crate) fn session_state_text(live: &crate::api::LiveSession) -> Option<String> {
     let mode = *live.permission_mode_tx.as_ref()?.borrow();
     let tier = crate::api_health::effective_sandbox_tier_for_session(&live.workspace_root, mode);
@@ -107,35 +106,120 @@ pub(crate) fn session_state_text(live: &crate::api::LiveSession) -> Option<Strin
     ))
 }
 
+/// The config key that holds what each user turn told the model as session state: `{"last": <the state
+/// line last told>, "turns": {<user event created_at>: <the text told with that turn>}}`, as a JSON string.
+pub(crate) const TOLD_SESSION_STATE_KEY: &str = "toldSessionState";
+
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ToldSessionState {
+    #[serde(default)]
+    pub(crate) last: Option<String>,
+    #[serde(default)]
+    pub(crate) turns: BTreeMap<String, String>,
+}
+
+impl ToldSessionState {
+    /// The record stored in a session's `config_json`, or an empty one.
+    pub(crate) fn from_config_json(config_json: &str) -> Self {
+        serde_json::from_str::<serde_json::Value>(config_json)
+            .ok()
+            .and_then(|config| {
+                config
+                    .get(TOLD_SESSION_STATE_KEY)
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|raw| serde_json::from_str(raw).ok())
+            })
+            .unwrap_or_default()
+    }
+}
+
+fn told_session_states(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, ToldSessionState>> {
+    static TOLD: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, ToldSessionState>>,
+    > = std::sync::OnceLock::new();
+    TOLD.get_or_init(Default::default)
+}
+
+/// Load what a resumed session told the model before, so this process re-tells the state only when it differs
+/// and rebuilds earlier turns with the line they carried.
+pub(crate) fn seed_told_session_state(session_id: &str, told: ToldSessionState) {
+    told_session_states()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .entry(session_id.to_string())
+        .or_insert(told);
+}
+
+/// The `Session state` text for the user turn sent at `created_at`, or `None` when it is what the model was last
+/// told for this session. The first time a session tells it, the start-of-session git snapshot rides along. What
+/// was told is kept with the session (`TOLD_SESSION_STATE_KEY`), so a resumed process rebuilds the turn byte for
+/// byte and does not tell an unchanged state again.
 pub(crate) fn session_state_note(
     live: &crate::api::LiveSession,
     session_id: &str,
+    created_at: &str,
 ) -> Option<String> {
-    static LAST: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
-        std::sync::OnceLock::new();
     let note = session_state_text(live)?;
-    let first_call;
+    let told_text;
     {
-        let mut last = LAST
-            .get_or_init(Default::default)
+        let mut all = told_session_states()
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        if last
-            .get(session_id)
-            .is_some_and(|previous| *previous == note)
-        {
+        let told = all.entry(session_id.to_string()).or_default();
+        if told.last.as_deref() == Some(note.as_str()) {
             return None;
         }
-        first_call = !last.contains_key(session_id);
-        last.insert(session_id.to_string(), note.clone());
+        told_text = if told.last.is_none() {
+            format!(
+                "{note}\n\n<session_start_git>\n{}\n</session_start_git>",
+                session_git_snapshot_text(std::path::Path::new(&live.workspace_root))
+            )
+        } else {
+            note.clone()
+        };
+        told.last = Some(note);
+        told.turns.insert(created_at.to_string(), told_text.clone());
     }
-    if first_call {
-        return Some(format!(
-            "{note}\n\n<session_start_git>\n{}\n</session_start_git>",
-            session_git_snapshot_text(std::path::Path::new(&live.workspace_root))
-        ));
-    }
-    Some(note)
+    persist_told_session_state(live.storage.clone(), session_id);
+    Some(told_text)
+}
+
+/// Write the session's told-state record. The write reads the record when it runs, under the storage lock, so the
+/// last write holds the latest record whatever order the writes run in.
+fn persist_told_session_state(storage: Option<crate::api::SharedStorage>, session_id: &str) {
+    let (Some(storage), Ok(runtime)) = (storage, tokio::runtime::Handle::try_current()) else {
+        return;
+    };
+    let session_id = session_id.to_string();
+    runtime.spawn_blocking(move || {
+        let store = storage.blocking_lock();
+        let Some(raw) = told_session_states()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&session_id)
+            .and_then(|told| serde_json::to_string(told).ok())
+        else {
+            return;
+        };
+        if let Err(error) = store.update_session_config_string(
+            &session_id,
+            TOLD_SESSION_STATE_KEY,
+            Some(&raw),
+            &now_iso(),
+        ) {
+            tracing::warn!(session_id = %session_id, error = ?error, "the told session state was not stored");
+        }
+    });
+}
+
+/// The state text a resumed session told with the user turn sent at `created_at`, if any.
+pub(crate) fn told_session_state_at(session_id: &str, created_at: &str) -> Option<String> {
+    told_session_states()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(session_id)
+        .and_then(|told| told.turns.get(created_at).cloned())
 }
 
 pub(crate) fn session_start_snapshot_block(workspace: &std::path::Path) -> Option<String> {
@@ -249,7 +333,9 @@ mod snapshot_cap_tests {
 #[cfg(test)]
 mod session_posture_tests {
     use super::{
-        duration_phrase, posture_block_text, reminder_text, sandbox_phrase, session_posture_block,
+        duration_phrase, posture_block_text, reminder_text, sandbox_phrase,
+        seed_told_session_state, session_posture_block, told_session_state_at, ToldSessionState,
+        TOLD_SESSION_STATE_KEY,
     };
     use rightkit_agent_policy::SandboxTier;
 
@@ -308,6 +394,52 @@ mod session_posture_tests {
         assert_eq!(duration_phrase(330), "5 min 30 s");
         assert_eq!(duration_phrase(3600), "1 h");
         assert_eq!(duration_phrase(3900), "1 h 5 min");
+    }
+
+    #[test]
+    fn a_resumed_session_rebuilds_each_turn_with_the_state_it_was_told() {
+        let told = ToldSessionState {
+            last: Some("Session state: permission mode plan; shell sandbox none.".into()),
+            turns: [
+                (
+                    "2026-12-09T10:00:00Z".to_string(),
+                    "Session state: A\n\n<session_start_git>\nx\n</session_start_git>".to_string(),
+                ),
+                (
+                    "2026-12-09T10:05:00Z".to_string(),
+                    "Session state: permission mode plan; shell sandbox none.".to_string(),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let config = serde_json::json!({
+            "model": "m",
+            TOLD_SESSION_STATE_KEY: serde_json::to_string(&told).expect("encode"),
+        })
+        .to_string();
+        let loaded = ToldSessionState::from_config_json(&config);
+        assert_eq!(loaded.last, told.last);
+        assert_eq!(loaded.turns, told.turns);
+        seed_told_session_state("s-told-1", loaded);
+        assert_eq!(
+            told_session_state_at("s-told-1", "2026-12-09T10:05:00Z").as_deref(),
+            Some("Session state: permission mode plan; shell sandbox none.")
+        );
+        assert_eq!(
+            told_session_state_at("s-told-1", "2026-12-09T10:02:00Z"),
+            None
+        );
+        let rebuilt = super::user_turn_reminder_with_state_at(
+            "2026-12-09T10:00:00Z",
+            &[],
+            told_session_state_at("s-told-1", "2026-12-09T10:00:00Z").as_deref(),
+        );
+        assert!(rebuilt.contains("<session_start_git>"), "{rebuilt}");
+        assert!(ToldSessionState::from_config_json("{}").last.is_none());
+        assert!(ToldSessionState::from_config_json("not json")
+            .turns
+            .is_empty());
     }
 
     #[test]
@@ -406,7 +538,6 @@ pub(crate) fn user_turn_reminder_at(created_at: &str, learned_lessons: &[String]
 }
 
 /// [`user_turn_reminder_at`] with the session-state line (`session_state_note`) when the model is to be told it.
-/// A resumed session rebuilds earlier turns without the line, which costs one cache miss on resume.
 pub(crate) fn user_turn_reminder_with_state_at(
     created_at: &str,
     learned_lessons: &[String],

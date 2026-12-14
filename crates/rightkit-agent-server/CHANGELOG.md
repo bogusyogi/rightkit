@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.7
+
+- A resumed session keeps the provider's cached prefix. The `Session state` text told with a user turn (the line, plus the start-of-session git snapshot the first time) is stored with the session, as `toldSessionState` in `config_json`. A resumed process rebuilds each earlier turn with the text it carried and tells the state again only when it differs from what the model was last told. Before, a resumed process rebuilt earlier turns without the line and re-told it with its first message, which cost one cache miss on every resume (bogusyogi/coderight#790, bogusyogi/rightkit#1983). A fork copies the record together with the parent's config, so a fork's copied turns rebuild the same way.
+
 ## 0.3.6
 
 - The contract gives a response schema to the 74 routes that listed none and a request schema to the 34 write routes that listed none (the accounts, clients, file-system watch, execution terminal lease and workflow control-plane routes, and `POST /adapt/proposals/apply`, `/delegations/coding`, `/qualification/matrix/run`, `/internal/takeover`, `GET /context/discovery`, `/diagnostics/denials`, `/notifications/push-events/{id}`, `/provider-extensions`). Each schema is written from the handler's own types. `GET /health/machine/status`, `/health/machine/info` and `GET /openapi.json` reuse the schemas of the routes they alias. A body-less route that answers 204 documents an empty object.
