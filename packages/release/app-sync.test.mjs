@@ -856,6 +856,28 @@ test("every sync writes the standard check first; a missing, altered or duplicat
 });
 
 // ---- The output does not depend on the machine ----
+test("sync keeps Go QA and offline setup when repairing preflight in Go-only and mixed apps", (t) => {
+  const setup = [{ cmd: "pnpm install --offline --frozen-lockfile --ignore-scripts", reads: ["package.json", "pnpm-lock.yaml"] }];
+  const go = { id: "go", dir: ".", kind: "go", toolchain: "go1.27.5", reads: ["go.mod", "cmd"], tests: ["go test ./cmd/..."] };
+  const lint = { id: "lint", cmd: "pnpm lint", reads: ["src"] };
+  const files = {
+    "gate.json": JSON.stringify({ setup, checks: [lint, { id: "standard", standard: true, cmd: "true" }], workspaces: [go] }),
+    "go.mod": "module sample\ngo 1.27\n", "cmd/main.go": "package main\nfunc main() {}\n",
+    "src/example.ts": "export {};\n", "package.json": "{}", "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+  };
+  for (const input of [files, { ...files, "api/Cargo.toml": pkg("api"), "api/Cargo.lock": lock("api"), "api/src/lib.rs": "pub fn f() {}\n" }]) {
+    const { repo, gate, cleanup } = syncedRepo(input);
+    t.after(cleanup);
+    assert.deepEqual(gate.checks[0], { id: "standard", standard: true });
+    assert.equal(gate.checks.filter((c) => c.standard).length, 1);
+    assert.deepEqual(gate.checks.find((c) => c.id === "lint"), lint);
+    assert.deepEqual(gate.setup, setup);
+    assert.deepEqual(gate.workspaces.find((w) => w.id === "go"), go);
+    assert.equal(gate.workspaces.some((w) => w.id === "api"), "api/Cargo.lock" in input);
+    assert.deepEqual(planRepoSync(repo).actions, []);
+  }
+});
+
 test("a gate.json checked out with CRLF line endings (core.autocrlf) is the same file: sync writes nothing", () => {
   const r = syncedRepo(tauriSidecarFiles());
   try {
@@ -950,5 +972,45 @@ test("W1: sync reads the same four names as RustRight's own checker, in workflow
     } finally {
       fs.rmSync(repo, { recursive: true, force: true });
     }
+  }
+});
+
+test("sync upgrades gate scripts without changing the requested scope or turning ci-only into ci", (t) => {
+  const scripts = {
+    check: "rightkit-gate check --commit HEAD",
+    lint: "pnpm exec rightkit-host-gate --to=check --workspace hub",
+    compile: "rightkit-host-gate --to compile --commit abc --workspace hub --workspace qa",
+    ci: "rightkit-host-gate --to ci",
+    remote: "rightkit-host-gate --to ci-only --commit HEAD",
+    rules: "rightkit-gate check --list",
+    local: "rightkit-gate --to compile",
+  };
+  const repo = pulseShapedRepo({ "package.json": JSON.stringify({ scripts }) });
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const plan = planRepoSync(repo, { syncGate: false, syncDoors: true });
+  applyRepoSync(plan);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(repo, "package.json"))).scripts, {
+    ...scripts, check: "rightkit-gate --to preflight --commit HEAD",
+    lint: "pnpm exec rightkit-gate --to preflight --workspace hub",
+    compile: "rightkit-gate --to compile --commit abc --workspace hub --workspace qa",
+    ci: "rightkit-gate --to ci", remote: "rightkit-gate --to ci-only --commit HEAD",
+  });
+  assert.deepEqual(planRepoSync(repo, { syncGate: false, syncDoors: true }).actions, []);
+});
+
+test("sync never widens a scoped CI request or loses a custom script when migrating gate commands", (t) => {
+  const scripts = {
+    custom: "rightkit-host-gate --to compile && node extra.mjs",
+    scoped: "rightkit-host-gate --to ci-only --workspace hub",
+    foreign: "rightkit-host-gate --to package",
+    unsupported: "rustright cargo test -p a",
+    invalid: "rightkit-host-gate --to ci-other",
+  };
+  const repo = pulseShapedRepo({ "package.json": JSON.stringify({ scripts }) });
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const plan = planRepoSync(repo, { syncGate: false, syncDoors: true });
+  assert.equal(plan.actions.some((a) => a.file === "package.json"), false);
+  for (const name of Object.keys(scripts)) {
+    assert.ok(plan.blockers.some((b) => b.file === "package.json" && b.message.includes(name)), name);
   }
 });

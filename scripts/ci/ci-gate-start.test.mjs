@@ -420,16 +420,30 @@ test("the summary job checks out every file its verdict imports (run 48827660232
 
 test("both hosted door proofs check out the launcher's gate and pin its matching standard", () => {
   const workflow = parseYaml(fs.readFileSync(path.join(ROOT, ".github/workflows/r22-qualification-proof.yml"), "utf8"));
-  for (const name of ["rightkit-through-gate", "rightkit-build-through-gate"]) {
-    const steps = workflow.jobs[name].steps;
-    const source = steps.find((step) => step.with?.repository === "bogusyogi/rustright");
-    assert.equal(source.with.ref, GATE_COMMIT, name);
+  assert.deepEqual(Object.keys(workflow.jobs).sort(), ["candidate-admission", "packaged-launcher", "qualified"]);
+  for (const name of ["candidate-admission", "packaged-launcher"]) {
+    const { steps, env } = workflow.jobs[name];
+    assert.equal(env.RUSTRIGHT, GATE_COMMIT, name);
+    const sources = steps.filter((step) => step.with?.repository === "bogusyogi/rustright");
+    assert.equal(sources.length, 1);
+    assert.equal(sources[0].with.ref, "${{ env.RUSTRIGHT }}", name);
+    const checkout = steps.find((step) => step.with?.path === "rightkit");
+    assert.ok(["0", "2"].includes(String(checkout.with["fetch-depth"])), "include the parent for repository preflight");
+    assert.ok(steps.some(step => step.run?.includes("pnpm install") && step.run.includes("--frozen-lockfile") && step.run.includes("--ignore-scripts")));
     const build = steps.find((step) => step.run?.includes("go build")).run;
     for (const output of ["gate", "gate-standard"]) {
-      assert.ok(build.includes(`-ldflags "-X main.commit=${GATE_COMMIT}" -o "$RUNNER_TEMP/gate-bin/${output}"`), name);
+      const exe = name === "packaged-launcher" ? "$exe" : "";
+      assert.ok(build.includes(`-ldflags "-X main.commit=${GATE_COMMIT}" -o "$RUNNER_TEMP/gate-bin/${output}${exe}"`), name);
     }
-    assert.ok(build.includes("GATE_FLOOR_SCRIPT"), name);
+    assert.ok(steps.some(step => step.run?.includes("GATE_FLOOR_SCRIPT")), name);
   }
+  const final = workflow.jobs.qualified;
+  assert.equal(final.if, "always()");
+  assert.deepEqual(final.needs, ["candidate-admission", "packaged-launcher"]);
+  assert.deepEqual(final.steps[0].env, { PRODUCER: "${{ needs.candidate-admission.result }}", NATIVE: "${{ needs.packaged-launcher.result }}" });
+  assert.ok(final.steps[0].run.includes('test "$PRODUCER" = success'));
+  assert.ok(final.steps[0].run.includes('test "$NATIVE" = success'));
+  assert.ok(final.steps.some(step => step.run?.includes("qualify-gate-package.mjs verify")));
 });
 
 test("candidate admission builds from the exact RustRight revision reported by the gate", () => {

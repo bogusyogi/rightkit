@@ -32,7 +32,9 @@ test("with no usable installed gate the door still enforces: no gate entry is tr
   for (const gateEntry of [() => null, () => { throw new Error("gate pointer install is missing"); }]) {
     const options = host(gateEntry);
     assert.equal(agentDoorViolation(`node ${GATE} --to compile`, options), "untrusted-gate");
-    assert.equal(agentDoorViolation("rightkit-host-gate --to compile", options), null, "the launcher itself stays the door");
+    for (const route of ["preflight", "compile", "ci", "ci-only"]) {
+      assert.equal(agentDoorViolation("rightkit-host-gate --to " + route, options), null, route);
+    }
   }
 });
 
@@ -90,16 +92,18 @@ for (const platform of ["win32", "darwin"]) {
   });
 }
 
-test("the door denial names only stages that exist: compile and package", () => {
-  for (const violation of ["cargo build", "right-release dev", "right-release test", "tauri dev", "right-release qa", "right-release upload", "right-release publish", "right-release build", "tauri build", "xcodebuild archive", "gradle assembleRelease"]) {
+test("the agent hook gives all four current routes and never recommends a retired command", () => {
+  for (const violation of ["cargo build", "cargo clippy", "right-release dev", "right-release test", "tauri dev", "right-release qa", "right-release upload", "right-release publish", "right-release build", "tauri build", "xcodebuild archive", "gradle assembleRelease"]) {
     const text = doorDenial(violation);
-    const stage = /rightkit-gate --to (\w+)/.exec(text)?.[1];
-    assert.ok(["compile", "package"].includes(stage), `${violation} -> ${stage}`);
-    assert.doesNotMatch(text, /--to (dev|test|qualify|release)\b/, violation);
+    for (const stage of ["preflight", "compile", "ci", "ci-only"]) {
+      const command = `rightkit-gate --to ${stage}`;
+      assert.ok(text.includes(command), violation);
+      assert.deepEqual(claudeDoorDecision({ tool_input: { command } }), {});
+      assert.equal(claudeDoorDecision({ tool_input: { command: command + " && cargo build" } }, { platform: "darwin" }).hookSpecificOutput.permissionDecision, "deny");
+    }
+    assert.doesNotMatch(text, /--to (dev|test|qualify|release|package|check)\b|--platform|rustright cargo/, violation);
+    assert.match(text, /public/i);
   }
-  assert.match(doorDenial("right-release dev"), /--to compile(?! --platform)/);
-  assert.match(doorDenial("right-release build"), /--to package --platform mac\|win/);
-  assert.match(doorDenial("xcodebuild archive"), /--to package --platform ios/);
 });
 
 test("plain cargo passes the hook in a Linux cloud container and nowhere else (O3, D12)", () => {

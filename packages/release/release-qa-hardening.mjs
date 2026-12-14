@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { parse as parseToml } from "smol-toml";
+import { loadTomlParse } from "./toml-parser.mjs";
 import { spawnSync } from "./background-process.mjs";
 import { approvedRunnerDigests } from "./release-qa-policy.mjs";
 import { QaAdmissionError, qaCommandFor } from "./release-qa-receipt.mjs";
@@ -18,7 +18,7 @@ const sha256Of = (bytes) => createHash("sha256").update(bytes).digest("hex");
 export function criticalJourneyIds(manifestText, platform) {
   const os = PLATFORM_OS[platform];
   if (!os) throw new Error(`unknown platform ${platform}`);
-  const journeys = parseToml(manifestText).journey;
+  const journeys = loadTomlParse()(manifestText).journey;
   if (!Array.isArray(journeys)) return [];
   return journeys.filter((journey) => journey?.release_critical === true && Array.isArray(journey.platforms) && journey.platforms.includes(os))
     .map((journey) => String(journey.id)).sort();
@@ -27,7 +27,7 @@ export function criticalJourneyIds(manifestText, platform) {
 export function criticalJourneySelectionProblems(manifestText, platform) {
   const os = PLATFORM_OS[platform];
   if (!os) throw new Error(`unknown platform ${platform}`);
-  const journeys = parseToml(manifestText).journey;
+  const journeys = loadTomlParse()(manifestText).journey;
   const critical = (Array.isArray(journeys) ? journeys : []).filter((journey) => journey?.release_critical === true && Array.isArray(journey.platforms) && journey.platforms.includes(os));
   if (!critical.length) return [`the journeys manifest declares no release-critical journey for ${os}; zero is never a pass`];
   const problems = [];

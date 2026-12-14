@@ -1,10 +1,11 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parse } from "smol-toml";
+import { loadTomlParse } from "./toml-parser.mjs";
 import { findCargoManifests, isExcludedScanDirectory } from "./cargo-contract.mjs";
 import { defaultReleaseConfigFile, isJsonReleaseConfig } from "./release-config.mjs";
 
+const parse = loadTomlParse();
 export const CARGO_PROFILE_TEMPLATE = fileURLToPath(new URL("./templates/cargo-profiles.toml", import.meta.url));
 export const RETIRED_PROFILE = "release-iterate";
 const ENV_ALLOW_MARKER = "rightkit-allow: debug-assertions-env";

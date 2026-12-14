@@ -153,7 +153,10 @@ test("a seal whose files no longer match their hashes is not given a record", ()
 });
 
 // The door: a stand-in gate answers `version`, `run` (the requested stage) and `stored`.
-const doorIo = (repo, { run = { status: 0, stdout: { status: "pass" } }, stored = reply(), storedStatus = 0 } = {}) => {
+const pass = (to) => ({ status: 0, stdout: { status: "pass", to, commit: COMMIT, class_a: {
+  status: "pass", counts: { total: 1, cached: 1, ran: 0, failed: 0, skipped: 0 }, checks: [{ id: "standard", status: "cached" }],
+} } });
+const doorIo = (repo, { run = pass("build"), stored = reply(), storedStatus = 0 } = {}) => {
   const calls = [];
   const lines = []; const errors = [];
   const spawn = (cmd, argv, opts) => {
@@ -171,12 +174,19 @@ test("the door: after the gate's run passes it asks `gate stored` once and write
   const s = sealedRepo();
   try {
     const failed = doorIo(s.repo, { run: { status: 1, stdout: { status: "class-a-failed", class_a: { checks: [{ id: "x", status: "fail" }] } } } });
-    assert.equal(runGoDoor(["--to", "check", "--commit", COMMIT], failed.options), 1);
+    assert.equal(runGoDoor(["--to", "compile", "--commit", COMMIT], failed.options), 1);
     assert.equal(failed.calls.filter((c) => c[1] === "stored").length, 0, "the gate was not asked what it stored");
     assert.equal(s.read().gateAdmission, undefined, "gate failure leaves no gateAdmission");
 
+    for (const name of ["preflight", "check"]) {
+      const light = doorIo(s.repo, { run: pass("check") });
+      assert.equal(runGoDoor(["--to", name, "--commit", COMMIT], light.options), 0);
+      assert.deepEqual(light.calls.map((c) => c[1]), ["run"]);
+      assert.equal(s.read().gateAdmission, undefined);
+    }
+
     const passed = doorIo(s.repo);
-    assert.equal(runGoDoor(["--to", "check", "--commit", COMMIT], passed.options), 0);
+    assert.equal(runGoDoor(["--to", "compile", "--commit", COMMIT], passed.options), 0);
     assert.equal(passed.calls.filter((c) => c[1] === "stored").length, 1, "asked once");
     assert.deepEqual(passed.calls.find((c) => c[1] === "stored").slice(2), [path.resolve(s.repo), "--commit", COMMIT, "--to", "package"]);
     assert.deepEqual(s.read().gateAdmission, EXPECTED);
@@ -185,7 +195,7 @@ test("the door: after the gate's run passes it asks `gate stored` once and write
 
     // Already filled: a later pass asks nothing more.
     const again = doorIo(s.repo);
-    assert.equal(runGoDoor(["--to", "check", "--commit", COMMIT], again.options), 0);
+    assert.equal(runGoDoor(["--to", "compile", "--commit", COMMIT], again.options), 0);
     assert.equal(again.calls.filter((c) => c[1] === "stored").length, 0);
   } finally { s.done(); }
 });
@@ -195,11 +205,11 @@ test("the door: a pass whose `gate stored` is not clean keeps its exit 0, writes
   const bare = fs.mkdtempSync(path.join(os.tmpdir(), "fill-bare-"));
   try {
     const d = doorIo(s.repo, { stored: reply({ workspaces: { app: { not_stored: ["package"], stored: [] } } }) });
-    assert.equal(runGoDoor(["--to", "check", "--commit", COMMIT], d.options), 0);
+    assert.equal(runGoDoor(["--to", "compile", "--commit", COMMIT], d.options), 0);
     assert.equal(s.read().gateAdmission, undefined);
     assert.match(d.errors.join(" | "), /gate admission not written: .*keeps no output for step\(s\) package/);
     const plain = doorIo(bare);
-    assert.equal(runGoDoor(["--to", "check", "--commit", COMMIT], plain.options), 0);
+    assert.equal(runGoDoor(["--to", "compile", "--commit", COMMIT], plain.options), 0);
     assert.deepEqual(plain.calls.map((c) => c[1]), ["run"], "only the gate's own run: no git, no stored");
   } finally { s.done(); fs.rmSync(bare, { recursive: true, force: true }); }
 });

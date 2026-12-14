@@ -14,10 +14,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { parse as parseToml } from "smol-toml";
+import { loadTomlParse } from "./toml-parser.mjs";
 import { CARGO_PROFILE_TEMPLATE, checkManifestProfiles, loadCargoProfileTemplate } from "./cargo-profile-contract.mjs";
 import { defaultReleaseConfigFile, isJsonReleaseConfig } from "./release-config.mjs";
 
+const parseToml = loadTomlParse();
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
 export const STANDARD_VERSION = "2026-12-11.1";
 export const CANONICAL_RUST_CHANNEL = "1.100.1";
@@ -482,13 +483,13 @@ export function discoverRepo(repo) {
     }
   }
 
-  // Dead package.json entry doors
+  // Retired package entry points and the old preflight spelling. Leave the informational check --list alone.
   const doorFindings = [];
-  for (const f of files.filter((p) => path.basename(p) === "package.json" && !isFixture(p) && p.split("/").length <= 3)) {
+  for (const f of files.filter((p) => path.basename(p) === "package.json" && !isFixture(p))) {
     const pkg = readJson(path.join(absRepo, f));
     for (const [k, v] of Object.entries(pkg?.scripts ?? {})) {
       if (typeof v !== "string") continue;
-      if (/\brightkit-host-gate\b|\brustright\s+cargo\b/.test(v)) {
+      if (/\brightkit-host-gate\b|\brustright\s+cargo\b|\brightkit-gate\s+(?:--to(?:=|\s+))?check(?=\s|$)(?!\s+--list\b)/.test(v)) {
         doorFindings.push({ file: f, script: k, cmd: v, rule: "I1-dead-door" });
       }
     }
@@ -666,6 +667,13 @@ export function renderGateJson(info, { includeStandardFloor: _legacyFlag = false
   const workspaces = [];
   const closureWarnings = [];
   const problems = [];
+  // Without Cargo there are no inferred rows. Keep the app's complete setup, checks and
+  // language-specific workspaces, repairing only the mandatory preflight marker.
+  if (info.workspaceRoots.length === 0 && Array.isArray(existing?.checks)) {
+    checks.push(...existing.checks.filter((c) => !c?.standard && c?.id !== STANDARD_CHECK.id));
+    const gateJson = { ...existing, checks };
+    return { gateJson, text: `${JSON.stringify(gateJson, null, 2)}\n`, closureWarnings, problems, onePassCandidates };
+  }
   for (const ws of activeWs) {
     const closure = crateClosure(info, ws);
     closureWarnings.push(...closure.warnings);
@@ -898,12 +906,18 @@ export function renderGateJson(info, { includeStandardFloor: _legacyFlag = false
     }
   }
 
+  // Cargo discovery cannot regenerate a Go workspace. Keep its declared QA in mixed apps.
+  for (const ws of existing?.workspaces ?? []) {
+    if (ws.kind === "go" && !excludeSet.has(ws.id) && !excludeSet.has(ws.dir)) workspaces.push(ws);
+  }
+
   // Safe build-time env vars (NEVER auto-include secret-classified vars!)
   const envAllowed = new Set(info.manifestFacts.envAllow);
   const safeEnv = [...envAllowed].filter((n) => classifyBuildEnv(n) !== "secret").sort();
 
   const fps = info.manifestFacts.fingerprints.length ? info.manifestFacts.fingerprints : (Array.isArray(existing?.fingerprints) ? existing.fingerprints : []);
   const out = {
+    ...(existing?.setup ? { setup: existing.setup } : {}),
     ...(fps.length ? { fingerprints: fps } : {}),
     ...(safeEnv.length ? { env: safeEnv } : {}),
     checks,
@@ -920,6 +934,19 @@ export function renderGateJson(info, { includeStandardFloor: _legacyFlag = false
   }
   onePassCandidates.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return { gateJson: out, text: `${JSON.stringify(out, null, 2)}\n`, closureWarnings, problems, onePassCandidates };
+}
+
+// A package script may contain other commands, shell expansion or a product-specific argument.
+// Convert only simple calls. Never widen the scope, drop a step or turn ci-only into ci.
+function migratedGateCommand(command) {
+  const cmd = command.trim();
+  if (cmd === "rustright cargo test") return "rightkit-gate --to compile";
+  const call = /^((?:pnpm\s+exec\s+)?)rightkit-(?:host-)?gate\s+(?:(?:--to(?:=|\s+))(check|preflight|compile|test|ci|ci-only)|(check))((?:\s+--(?:repo|commit|workspace)(?:=|\s+)[a-zA-Z0-9_./:@-]+)*)$/.exec(cmd);
+  if (!call) return null;
+  const [, prefix, target, alias, options] = call;
+  const stage = target ?? alias;
+  if ((stage === "ci" || stage === "ci-only") && options.includes("--workspace")) return null;
+  return `${prefix}rightkit-gate --to ${stage === "check" ? "preflight" : stage === "test" ? "compile" : stage}${options}`;
 }
 
 // Compute full sync plan without touching disk.
@@ -967,7 +994,7 @@ export function planRepoSync(repo, { includeStandardFloor = false, syncGate = tr
     }
     blockers.push(...missingLocks);
   }
-  if (syncGate && !missingLocks.length && info.workspaceRoots.length > 0) {
+  if (syncGate && !missingLocks.length && (info.workspaceRoots.length > 0 || Array.isArray(existingGate?.checks))) {
     const { text, closureWarnings, problems, onePassCandidates: candidates } = renderGateJson(info, { includeStandardFloor });
     onePassCandidates = candidates;
     for (const w of closureWarnings) blockers.push({ rule: "G1-closure", message: w });
@@ -991,12 +1018,16 @@ export function planRepoSync(repo, { includeStandardFloor = false, syncGate = tr
       if (!pkg?.scripts) continue;
       let changed = false;
       for (const item of items) {
-        if (/--to\s+check\b/.test(item.cmd)) { pkg.scripts[item.script] = "rightkit-gate --to check"; changed = true; }
-        else if (/--to\s+(?:compile|test)\b|rustright\s+cargo\s+test/.test(item.cmd)) { pkg.scripts[item.script] = "rightkit-gate --to compile"; changed = true; }
-        else if (/--to\s+ci\b/.test(item.cmd)) { pkg.scripts[item.script] = "rightkit-gate --to ci"; changed = true; }
+        const next = migratedGateCommand(item.cmd);
+        if (!next) {
+          blockers.push({ file: rel, rule: item.rule, message: `scripts.${item.script} cannot be safely converted to rightkit-gate. Keep its scope and required actions when migrating it.` });
+          continue;
+        }
+        pkg.scripts[item.script] = next;
+        changed = true;
       }
       if (changed) {
-        actions.push({ file: rel, kind: "update", reason: "migrate dead door scripts to rightkit-gate (--to check/compile/ci)", content: `${JSON.stringify(pkg, null, 2)}\n` });
+        actions.push({ file: rel, kind: "update", reason: "migrate gate scripts to rightkit-gate (--to preflight/compile/ci/ci-only)", content: `${JSON.stringify(pkg, null, 2)}\n` });
       }
     }
   }

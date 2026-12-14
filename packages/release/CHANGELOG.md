@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.102
+
+- Offer preflight, compile, ci and ci-only through one launcher. Require matching preflight evidence, stored outputs and a successful bound CI run when requested.
+
 ## 0.6.101
 
 - Pin RustRight 2b4e86a26 so an invalid stored workspace cannot return success after Class A passes.

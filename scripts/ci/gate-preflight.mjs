@@ -1,0 +1,116 @@
+// The same file-only checks run on every gate route, including ci-only.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { main } from "../preflight.mjs";
+import { repositoryName } from "../../packages/release/consumer-input-contracts.mjs";
+import { loadTomlParse } from "../../packages/release/toml-parser.mjs";
+import { parseYaml } from "./workflow-yaml.mjs";
+import { assertGateStartFits, matrixMaxParallel, planHost, planHygiene, requiredShardCommands, selectionArgs, shardsConfig } from "./shards.mjs";
+import { scanTargets } from "./secret-scan.mjs";
+import { scanCrateForSecrets } from "../../packages/release/secret-scan.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const read = (dir, file) => fs.readFileSync(path.join(dir, file), "utf8");
+const json = (dir, file) => JSON.parse(read(dir, file));
+
+export function selectedRange(dir, commit) {
+  const git = (rev) => execFileSync("git", ["rev-parse", "--verify", rev], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  if (!/^[0-9a-f]{40}$/.test(commit ?? "") || git("HEAD") !== commit) throw new Error("GATE_COMMIT must match the selected checkout HEAD");
+  try { return { commit, parent: git("HEAD^1^{commit}") }; }
+  catch { throw new Error("preflight requires the selected commit's first parent. Fetch checkout history before starting the gate"); }
+}
+
+// Reuse the production selector, shard planner and secret scanner without
+// asserting a GitHub identity, dispatching a run or executing shard commands.
+export function planCommitted(dir, parent) {
+  const planFor = (host, args) => {
+    const output = execFileSync(process.execPath, ["scripts/ci/gate.mjs", "--plan", "--host", host, ...args], {
+      cwd: dir, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
+    });
+    const plan = JSON.parse(output);
+    if (plan.host !== host) throw new Error(`expected plan for ${host}, got ${plan.host}`);
+    return plan;
+  };
+  const workflow = parseYaml(read(dir, ".github/workflows/ci.yml"));
+  const config = json(dir, "ci/gate.config.json");
+  const shards = shardsConfig(json(dir, "ci/shards.json"));
+  const all = planFor("linux", ["--universe"]);
+  const universe = { rust: all.rust.test, npm: all.npm.test };
+  const packages = universe.npm.map((name) => ({ ...json(dir, `${name}/package.json`), dir: name }));
+  const swiftTests = ["swift/RightKitSwift"].filter((name) => fs.existsSync(path.join(dir, name, "Tests")));
+  const { args } = selectionArgs({ event: "workflow_dispatch", request: { kind: "gate" }, parent });
+  const selections = [];
+  const counts = {};
+  for (const [host, label, platform, arch] of [["windows", "windows-2025", "win32", "x64"], ["macos", "xcode-27", "darwin", "arm64"]]) {
+    const selection = planFor(host, args);
+    if (selection.all || selection.rust.all || selection.npm.all) throw new Error(`${host} requests every unit without an exception`);
+    selections.push(selection);
+    const plan = planHost({ host, label, universe, selection, config, shards, maxJobs: matrixMaxParallel(workflow, host) });
+    assertGateStartFits({ workflow, key: host, plan });
+    counts[host] = [...plan.shards, ...plan.closure].reduce((n, job) => n + requiredShardCommands(job.tokens, {
+      config, packages, swiftTests, nativePublication: { platform, arch },
+    }).length, 0);
+  }
+  const { crates, packages: dirs } = planHygiene(selections);
+  const targets = scanTargets(crates, dirs);
+  const problems = targets.flatMap((target) => scanCrateForSecrets(path.join(dir, target)).map((file) => `${target}/${file}`));
+  if (problems.length) throw new Error(`secret scan refused ${problems.join(", ")}`);
+  return { ...counts, scanned: targets.length };
+}
+
+export function managedInputs(dir, env) {
+  if (env.GATE_LANE !== "check") throw new Error("run through the managed gate");
+  const { commit, parent } = selectedRange(dir, env.GATE_COMMIT);
+  // RustRight linkGit gives the isolated copy read-only access to the source
+  // Git objects. Resolve only the installed parser from that checkout.
+  const objects = read(dir, ".git/objects/info/alternates").trim();
+  if (/[\r\n]/.test(objects) || !path.isAbsolute(objects) || path.basename(objects) !== "objects" || path.basename(path.dirname(objects)) !== ".git") {
+    throw new Error("expected the gate copy's source Git object directory");
+  }
+  const release = path.resolve(objects, "../../packages/release");
+  const installed = json(release, "node_modules/smol-toml/package.json");
+  const expected = json(root, "packages/release/package.json").dependencies["smol-toml"];
+  if (installed.name !== "smol-toml" || installed.version !== expected) {
+    throw new Error(`preflight requires the locked smol-toml ${expected} dependency in the source checkout`);
+  }
+  return { commit, parent, release };
+}
+
+// The isolated repository deliberately has no remotes. Use only the Git
+// metadata of the source whose objects the gate has mounted, never its files.
+export function sourceRepositoryName(release) {
+  const previous = process.env.RK_REPOSITORY_NAME;
+  delete process.env.RK_REPOSITORY_NAME;
+  try {
+    const name = repositoryName(path.resolve(release, "../.."));
+    if (!name) throw new Error("preflight requires a GitHub source origin for Windows checkout path limits");
+    return name;
+  } finally {
+    if (previous !== undefined) process.env.RK_REPOSITORY_NAME = previous;
+  }
+}
+
+async function managed() {
+  const { commit, parent, release } = managedInputs(root, process.env);
+  process.env.RK_RELEASE_PACKAGE_ROOT = release;
+  process.env.RK_PUSH_BEFORE = parent;
+  delete process.env.RK_PREFLIGHT_COMPILE_TIER_PASSED;
+  loadTomlParse();
+  if (!json(root, "gate.json").checks?.some((check) => check.id === "repository-preflight" && check.reads_commit === true)) {
+    throw new Error("repository-preflight must be bound to the selected commit");
+  }
+  process.env.RK_REPOSITORY_NAME = sourceRepositoryName(release);
+  console.log(`preflight: repository rules on ${commit}, base ${parent}`);
+  const code = await main(["--commit", commit], { snapshot: root });
+  console.log("preflight: planning Windows and macOS commands and scanning their selected inputs");
+  const { windows, macos, scanned } = planCommitted(root, parent);
+  console.log(`preflight: ${windows} Windows and ${macos} macOS commands planned, ${scanned} directories scanned`);
+  return code;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try { process.exitCode = await managed(); }
+  catch (error) { console.error(`preflight: ${error.message}`); process.exitCode = 1; }
+}

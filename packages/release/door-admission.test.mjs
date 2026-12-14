@@ -16,7 +16,10 @@ const git = ({ head = HEAD, dirty = "", top = "/repo" } = {}) => (cmd, args) => 
   if (key.startsWith("status --porcelain")) return { status: 0, stdout: dirty };
   return { status: 1, stdout: "" };
 };
-const reply = (over = {}) => ({ class_a: "pass", commit: HEAD, to: "compile", workspaces: { app: { not_stored: [], stored: [] } }, ...over });
+const reply = (over = {}) => ({ class_a: "pass", commit: HEAD, to: "build", workspaces: { app: { not_stored: [], stored: [] } }, ...over });
+const built = (to = "build") => reply({ to, workspaces: { app: { not_stored: [], stored: [
+  { step: "build", folder: process.cwd(), sha256: { "app.bin": "d".repeat(64) } },
+] } } });
 const gateAnswering = (stdout, { status = 0, pinned = GATE_COMMIT, calls = [] } = {}) => ({
   managedGate: () => ({ gate: "gate" }), readFile: () => Buffer.from("gate"),
   spawn: (file, argv) => { if (argv[0] === "version") return { status: 0, stdout: `simple-gate 0.5.0 ${pinned}\n`, stderr: "" }; calls.push(argv); return { status, stdout: JSON.stringify(stdout) }; },
@@ -25,10 +28,23 @@ const ask = (over, gate, stage = "compile") => doorRefusal({ cwd: "/repo", comma
 
 test("a clean tree at the commit the gate stored at a sufficient stage is admitted, and the gate is asked for `stored` only", () => {
   const calls = [];
-  assert.equal(ask({}, gateAnswering(reply(), { calls })), null);
+  assert.equal(ask({}, gateAnswering(built(), { calls })), null);
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0].slice(0, 1).concat(calls[0].slice(2)), ["stored", "--commit", HEAD, "--to", "compile"]);
-  assert.equal(ask({}, gateAnswering(reply({ to: "package" }))), null, "a stronger stage is enough");
+  assert.deepEqual(calls[0].slice(0, 1).concat(calls[0].slice(2)), ["stored", "--commit", HEAD, "--to", "build"]);
+  assert.equal(ask({}, gateAnswering(built("package"))), null, "a stronger stage is enough");
+});
+
+test("stored stage comparisons use RustRight's check, build, package order", () => {
+  for (const stage of ["preflight", "check"]) {
+    const calls = [];
+    assert.equal(ask({}, gateAnswering(reply({ to: "check" }), { calls }), stage), null);
+    assert.deepEqual(calls[0].slice(-2), ["--to", "check"]);
+    assert.equal(ask({}, gateAnswering(reply()), stage), null);
+  }
+  for (const to of ["check", "ci", "ci-only", "unknown", null]) {
+    assert.match(ask({}, gateAnswering(built(to))), /not "compile" or a stronger one/);
+  }
+  assert.match(ask({}, gateAnswering(reply()), "package"), /not "package"/);
 });
 
 test("a dirty tracked tree, another commit, a weaker stage, a failed Class A, no stored record and a wrong pin each refuse with a sentence naming rightkit-gate --to", () => {
@@ -52,9 +68,9 @@ test("the stage a command needs is the one it asks for: web-build check, package
   const readStored = (o) => { seen.push(o.to); return { ok: true, problems: [], entries: [] }; };
   assert.equal(webBuildDoorRefusal({ appRoot: "/repo", env: { RK_GATE_RUN: "0".repeat(32) }, spawnSyncFn: git(), requireDoor: (o) => doorRefusal({ ...o, readStored }) }), null);
   const hex = (args) => (args[0] === "rev-parse" && args[1] === "HEAD" ? HEAD : "/repo/.git");
-  assert.deepEqual(seen, ["check"]);
+  assert.deepEqual(seen, ["preflight"]);
   assert.throws(() => requireEngineDoor({ workspaceRoot: "/repo" }, { git: hex, doorRefusal: (o) => { seen.push(o.stage); return "refused: have `right-release` run the gate's package stage"; } }), /right-release. run the gate's package stage/);
-  assert.deepEqual(seen, ["check", "package"]);
+  assert.deepEqual(seen, ["preflight", "package"]);
 });
 
 test("an env record alone no longer admits: with no gate answer the command refuses", () => {
@@ -67,4 +83,19 @@ test("readGateStored keeps asking for package by default and still demands a sto
   const got = readGateStored({ commit: HEAD, repo: "/repo", ...gateAnswering(reply({ to: "package" })) });
   assert.equal(got.ok, false);
   assert.match(got.problems.join(" "), /no stored output/);
+});
+
+test("a stage label with no stored output proves preflight alone", () => {
+  assert.equal(ask({}, gateAnswering(reply({ to: "check" })), "preflight"), null);
+  assert.match(ask({}, gateAnswering(reply())), /no stored output/);
+  assert.match(ask({}, gateAnswering(reply({ to: "package" })), "package"), /no stored output/);
+});
+
+test("an invalid workspace cannot silently widen admission to the whole commit", () => {
+  for (const workspace of ["", " ", [], false]) {
+    const calls = [];
+    const result = readGateStored({ commit: HEAD, workspace, ...gateAnswering(built("package"), { calls }) });
+    assert.equal(result.ok, false);
+    assert.deepEqual(calls, []);
+  }
 });

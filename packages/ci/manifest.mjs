@@ -1931,7 +1931,7 @@ const CLASS_A_TOOL_STEPS = Object.freeze([
   "          done",
 ]);
 
-// The door (`rightkit-gate check`, `rightkit-gate --to compile`) hands its work to the RustRight gate and, with none on the
+// The door (`rightkit-gate --to preflight`, `rightkit-gate --to compile`) hands its work to the RustRight gate and, with none on the
 // host, runs nothing and exits 2; on a hosted runner it also needs GATE_HOME (bogusyogi/rightkit#2264, orthic#36 item 139).
 // So every job that calls the door first builds the gate from one pinned commit, the way RightKit's own ci.yml does, and
 // names its home: a folder of this run's own, under the runner's temp folder. Pinned by full commit: a checkout of a
@@ -1940,7 +1940,7 @@ const CLASS_A_TOOL_STEPS = Object.freeze([
 // dispatch the door reads; move it in one place, with the tests, when the gate moves.
 export const RUSTRIGHT_GATE = Object.freeze({
   repository: "bogusyogi/rustright",
-  commit: "2b4e86a265c54dad2fd7fe819e507c246917efff",
+  commit: "edf0693461d94f27e284ed8ab6818b882c063ae3",
   setupGo: "actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff",
   goVersion: "1.24.4",
 });
@@ -2095,7 +2095,7 @@ export function gateTreeStep() {
  * The RightKit check job: the first job of every lane that compiles or tests, so nothing builds or qualifies a tree the
  * check refused. It needs only the private-repo guard; every other job of the workflow needs it (directly in `needs`, or
  * through a job that does). It installs the repository's own dependencies without running their scripts, then runs
- * `rightkit-gate check --commit HEAD` from the installed @rightkit/release (committed files only: no network, compile or
+ * `rightkit-gate --to preflight --commit HEAD` from the installed @rightkit/release (committed files only: no network, compile or
  * broker), so the repository must depend on a @rightkit/release that has the command. The install is not filtered to
  * @rightkit/release: `pnpm install --filter` selects workspace projects, and in a consumer @rightkit/release is a registry
  * dependency, so the filter matches nothing, installs nothing and exits 0. npm and yarn call the bin by its path because
@@ -2124,7 +2124,7 @@ export function checkJob(manifest, lane = "ci") {
   const lockfilePatch = lane === "ci" ? lockfilePatchStep(manifest) : "";
   return [
     "  check:",
-    "    # RightKit check: class A over committed files only, no compile; every finding in one run. Every other job needs it.",
+    "    name: preflight",
     "    needs: [private-repo-guard]",
     `    runs-on: ${runner}`,
     "    timeout-minutes: 15",
@@ -2166,7 +2166,7 @@ export function checkJob(manifest, lane = "ci") {
     ...(lockfilePatch ? lockfilePatch.slice(1).split("\n") : []),
     ...gateOnRunnerSteps(pins.checkout),
     ...CLASS_A_TOOL_STEPS,
-    `      - run: ${gate} check --commit HEAD`,
+    `      - run: ${gate} --to preflight --commit HEAD`,
     "",
   ].join("\n");
 }

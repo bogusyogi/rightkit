@@ -30,9 +30,9 @@ test("(a) an approval must name this pull request at the exact head; a cited bas
 });
 
 test("(b) the local Class A must pass whole: no scan is exempt now that no hosted job runs Class A", () => {
-  assert.deepEqual(checkLocalClassA({ status: 0, output: "rightkit-gate: --to check: pass (RustRight gate, check)" }).failed, []);
+  assert.deepEqual(checkLocalClassA({ status: 0, output: "rightkit-gate: --to preflight: pass (RustRight gate, preflight)" }).failed, []);
   for (const id of ["actionlint", "ghsa-audit", "cargo-deny", "shellcheck", "rustfmt"]) {
-    refused(() => checkLocalClassA({ status: 1, output: `rightkit-gate: --to check: the code failed: ${id} (log /logs/${id}.log)` }), "b");
+    refused(() => checkLocalClassA({ status: 1, output: `rightkit-gate: --to preflight: the code failed: ${id} (log /logs/${id}.log)` }), "b");
   }
   refused(() => checkLocalClassA({ status: 2, output: "rightkit-gate: the RustRight gate service is not running" }), "b");
   refused(() => checkLocalClassA({ status: 0, output: "" }), "b");
