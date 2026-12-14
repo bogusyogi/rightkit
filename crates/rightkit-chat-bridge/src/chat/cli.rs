@@ -615,13 +615,16 @@ example: @cli@ chat uninstall --dry-run"
 
 Show messages kept for a chat, and receipts for messages it sent. Unread ones only,
 without marking them read. Acknowledged messages are released: their senders get a
-receipt. Receipt lines are shown too (see `@cli@ chat receipts`).
+receipt. Receipt lines are shown too (see `@cli@ chat receipts`). A Codex chat's hook output
+the chat never showed in its transcript (the harness dropped it) is listed too, with its text;
+--ack stops it being handed over again.
   --from CHAT    the chat whose inbox to show
   --session ID   an exact session id (also for chats no longer listed)
   --self         this computer's QA inbox, where `@cli@ chat send --self` delivers; not with
                  --from or --session; the output has the same shape
   --all          include read messages
-  --ack          mark what was printed as read (and the receipts shown as read)
+  --ack          mark what was printed as read (and the receipts shown as read; a listed hook
+                 body is not handed over again)
   --refuse ID    refuse one held message: it is no longer shown, and its sender
                  gets a refused receipt (with --reason TEXT, else a default reason)
   --json         print JSON
@@ -633,7 +636,8 @@ example: @cli@ chat inbox --ack"
 
 What happened to messages this chat sent, after their send receipt: delivered (it arrived
 after a slow send that may have been reported unknown; do not send it again), seen (the chat's
-model got it), picked-up (Codex took it from its queue), released (its owner read it
+hook wrote it for the model; Codex may have dropped it), picked-up (the message is in the chat's
+transcript, or Codex took it from its queue), released (its owner read it
 from the inbox), refused (its owner refused it, or the chat did, with the reason) or
 expired (dropped unread, or not taken within 24 hours). Unread ones only, by default.
   --from CHAT    the sending chat
@@ -2586,6 +2590,13 @@ fn inbox(p: &Parsed, machine: bool) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     let evicted = store.inbox_evicted(&session);
+    // A Codex hook's output the harness may have dropped: the body is still here to read.
+    let dropped = chat::codex_hook::unconfirmed(&session);
+    if acked {
+        for body in &dropped {
+            chat::codex_hook::retrieved(&session, &body.id);
+        }
+    }
     if machine {
         let rows: Vec<Value> = shown
             .iter()
@@ -2595,18 +2606,28 @@ fn inbox(p: &Parsed, machine: bool) -> Result<(), String> {
             })
             .collect();
         let receipt_rows: Vec<Value> = updates.iter().map(receipt_row).collect();
+        let unconfirmed: Vec<Value> = dropped
+            .iter()
+            .map(|u| json!({"id": u.id, "emittedSecs": u.emitted_secs, "body": u.text}))
+            .collect();
         println!(
             "{}",
-            json!({"messages": rows, "receipts": receipt_rows, "evicted": evicted,
-                   "acknowledged": acked && newest.is_some()})
+            json!({"messages": rows, "receipts": receipt_rows, "unconfirmed": unconfirmed,
+                   "evicted": evicted, "acknowledged": acked && newest.is_some()})
         );
         return Ok(());
     }
-    if shown.is_empty() && updates.is_empty() {
+    if shown.is_empty() && updates.is_empty() && dropped.is_empty() {
         println!("No unread messages.");
     }
     for entry in &shown {
         println!("{}\n{}\n", entry.env.from.name, entry.env.body);
+    }
+    for body in &dropped {
+        println!(
+            "Handed over by this chat's hook, not seen in its transcript (message {}):\n{}\n",
+            body.id, body.text
+        );
     }
     for update in &updates {
         println!("{}", receipts::describe(update));
@@ -2614,7 +2635,7 @@ fn inbox(p: &Parsed, machine: bool) -> Result<(), String> {
     if evicted > 0 {
         println!("{evicted} older messages were dropped to keep the inbox small.");
     }
-    if (!shown.is_empty() || !updates.is_empty()) && !acked {
+    if (!shown.is_empty() || !updates.is_empty() || !dropped.is_empty()) && !acked {
         println!("Shown again next time; add --ack to mark these read.");
     }
     Ok(())
