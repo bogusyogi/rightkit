@@ -36,6 +36,7 @@ const OWNER_METHODS: &[&str] = &[
     "wait",
     "ax",
     "timing",
+    "storage",
     "screenshot",
     "native_input",
     "set_viewport",
@@ -64,6 +65,23 @@ struct OwnerDoor {
     viewport: ViewportCtx,
     allow: Allowlist,
     natives: Arc<Vec<NativeTarget>>,
+    storage_keys: &'static [&'static str],
+}
+
+/// The key of a `storage` order, when the app named it readable ([`super::Control::readable_storage_keys`]).
+fn readable_storage_key<'a>(readable: &[&str], params: &'a Value) -> Result<&'a str, ServiceError> {
+    let key = params
+        .get("key")
+        .and_then(Value::as_str)
+        .filter(|k| !k.is_empty())
+        .ok_or_else(|| ServiceError::new("bad_request", "storage needs a non-empty 'key'"))?;
+    if !readable.contains(&key) {
+        return Err(ServiceError::new(
+            "not_allowed",
+            format!("'{key}' is not a storage key this app names readable (Control::readable_storage_keys)"),
+        ));
+    }
+    Ok(key)
 }
 
 struct OwnerService<R: Runtime> {
@@ -369,6 +387,13 @@ impl<R: Runtime> OwnerService<R> {
                 let (png, masked) = native_window::screenshot(t, &scratch)?;
                 Out::Png(png, masked)
             }
+            (None, Some(win)) if method == "storage" => {
+                let key = readable_storage_key(owner.storage_keys, params)?;
+                Out::Json(super::probe::run(
+                    win,
+                    json!({"op": "storage", "key": key}),
+                )?)
+            }
             (None, Some(win)) => orders::route(method, params, win, label, &owner.viewport)?,
             (None, None) => {
                 return Err(ServiceError::retryable(
@@ -470,15 +495,27 @@ impl<R: Runtime> OwnerService<R> {
     }
 }
 
+/// What the owner door needs beyond the app and its session: native targets, the viewport
+/// placement gate and the storage keys the app names readable.
+pub struct OwnerParts {
+    pub natives: Arc<Vec<NativeTarget>>,
+    pub placement: Arc<PlacementGate>,
+    pub storage_keys: &'static [&'static str],
+}
+
 pub fn host_owner<R: Runtime>(
     handle: &AppHandle<R>,
     suite: &Suite,
     app: &'static str,
     version: &str,
     opened: &'static Opened,
-    natives: Arc<Vec<NativeTarget>>,
-    placement: Arc<PlacementGate>,
+    parts: OwnerParts,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let OwnerParts {
+        natives,
+        placement,
+        storage_keys,
+    } = parts;
     let service = format!("control-{app}-owner");
     let gate_events = placement.clone();
     handle.listen(PLACEMENT_EVENT, move |event| {
@@ -510,6 +547,7 @@ pub fn host_owner<R: Runtime>(
         },
         allow: allow.clone(),
         natives,
+        storage_keys,
     };
     let svc = OwnerService {
         app,

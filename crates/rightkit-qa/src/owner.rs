@@ -400,6 +400,12 @@ impl DomMatch {
     }
 
     pub fn center(&self) -> Option<(f64, f64)> {
+        let (x, y, w, h) = self.rect()?;
+        (w > 0.0 && h > 0.0).then_some((x + w / 2.0, y + h / 2.0))
+    }
+
+    /// The box as `(x, y, width, height)` in the page's CSS pixels.
+    pub fn rect(&self) -> Option<(f64, f64, f64, f64)> {
         let b = &self.bounds;
         let (x, y, w, h) = if let Some(a) = b.as_array() {
             let n: Vec<f64> = a.iter().filter_map(Value::as_f64).collect();
@@ -416,7 +422,7 @@ impl DomMatch {
                 f(&["height", "h"])?,
             )
         };
-        (w > 0.0 && h > 0.0).then_some((x + w / 2.0, y + h / 2.0))
+        Some((x, y, w, h))
     }
 }
 
@@ -814,7 +820,7 @@ impl OwnerApp {
         }
         let replayable = matches!(
             method,
-            "health" | "dom" | "timing" | "ax" | "screenshot" | "move" | "lease_status"
+            "health" | "dom" | "timing" | "storage" | "ax" | "screenshot" | "move" | "lease_status"
         );
         if is_input(method) {
             if let Some((epoch, sequence)) = *self.lease.lock().unwrap() {
@@ -954,6 +960,16 @@ impl OwnerApp {
         Ok(serde_json::from_value(v)?)
     }
 
+    /// The page `localStorage` value of `key`, or `None` when it is unset. The app must name the
+    /// key readable (`rightkit_control::Control::readable_storage_keys`); any other key is refused
+    /// with `not_allowed`.
+    pub fn storage(&self, key: &str, window: Option<&str>) -> Result<Option<String>> {
+        let mut p = base(window);
+        p["key"] = json!(key);
+        let v = self.json("storage", p)?;
+        Ok(v.get("value").and_then(Value::as_str).map(str::to_owned))
+    }
+
     pub fn timing(&self, window: Option<&str>) -> Result<Value> {
         self.json("timing", base(window))
     }
@@ -1025,6 +1041,70 @@ impl OwnerApp {
             json!({"x1": from.0, "y1": from.1, "x2": to.0, "y2": to.1, "steps": steps}),
         );
         self.json("drag", self.paced(p)).map(|_| ())
+    }
+
+    /// Drops fixture files on `target` with a real system drag started outside the app
+    /// ([`crate::os_drop`]): the pointer is pressed in a window of this process, moved onto the
+    /// target's centre and released. Returns what the system's drag protocol answered; whether the
+    /// app staged the files is the journey's to read from the page. Needs the app's pid
+    /// ([`OwnerApp::set_pid`]). Linux only; elsewhere it errors and drags nothing.
+    pub fn drop_files(
+        &self,
+        paths: &[std::path::PathBuf],
+        target: &Locator,
+        window: Option<&str>,
+    ) -> Result<crate::os_drop::DropReport> {
+        self.os_drop(
+            &crate::os_drop::DragPayload::Files(paths.to_vec()),
+            target,
+            window,
+        )
+    }
+
+    /// Drags plain text, and no files, onto `target` the same way as [`OwnerApp::drop_files`].
+    pub fn drop_text(
+        &self,
+        text: &str,
+        target: &Locator,
+        window: Option<&str>,
+    ) -> Result<crate::os_drop::DropReport> {
+        self.os_drop(
+            &crate::os_drop::DragPayload::Text(text.to_string()),
+            target,
+            window,
+        )
+    }
+
+    fn os_drop(
+        &self,
+        payload: &crate::os_drop::DragPayload,
+        target: &Locator,
+        window: Option<&str>,
+    ) -> Result<crate::os_drop::DropReport> {
+        let pid = self.pid.load(Ordering::SeqCst);
+        if pid == 0 {
+            return err("a system drop needs the app's pid; call set_pid first");
+        }
+        let (page_x, page_y) = self
+            .dom_one(target, window)?
+            .center()
+            .ok_or_else(|| Error(format!("{} has no box to drop on", target.describe())))?;
+        let page = self.dom_one(&Locator::css("html"), window)?;
+        let (_, _, viewport_w, viewport_h) = page
+            .rect()
+            .ok_or_else(|| Error("the page's root element has no box".into()))?;
+        let at = crate::os_drop::DropPoint {
+            page_x,
+            page_y,
+            viewport_w,
+            viewport_h,
+            app_pid: pid,
+        };
+        #[cfg(target_os = "linux")]
+        let display = crate::linux_session::Session::get()?.display().to_string();
+        #[cfg(not(target_os = "linux"))]
+        let display = String::new();
+        crate::os_drop::drop_on(&display, payload, at)
     }
 
     pub fn pointer(

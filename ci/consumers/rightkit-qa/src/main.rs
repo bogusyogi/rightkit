@@ -9,7 +9,18 @@
 // Does not prove: the `control`, `browser`, `android` or `wv2-*` features, `embedded`, `in_app`,
 // run and retention paths on disk, scenario execution (`Ctx`, `run_step`), the media and loudness
 // validators, or report writing.
-// State: in-memory values only. No file, network, process, browser, window or real user data.
+// State: the checks above hold in-memory values only; the scenarios added below are the exception.
+// No network and no real user data in either.
+//
+// Added with rightkit-control 0.6.5 and rightkit-qa 0.10.26 (bogusyogi/rightkit#2212; bogusyogi/orthic#36 26a,
+// 26b), after the checks above, which are unchanged. They start processes, open windows and write temporary
+// files, and print one PASS or FAIL line per scenario (src/report.rs); any FAIL exits non-zero.
+// - 26a, Linux: the owner door's `storage` order against a real Tauri window this executable hosts with
+//   rightkit-control (src/door.rs): a key the app names with `Control::readable_storage_keys` is read, any
+//   other key and every key of an app that names none is refused with `not_allowed`, no refusal carries a value.
+// - 26b, Linux: a real XDND drop (src/xdrop.rs) onto a child process that is its own X11 client
+//   (src/xtarget.rs): the crate's report and the child's own log must agree on which window and pid received
+//   the drop; a window that is not XDND-aware refuses it. On Windows and macOS `os_drop::drop_on` must refuse.
 use rightkit_qa::check::{check, Expect};
 use rightkit_qa::config::{validate_tier_list, QaConfig, TIERS};
 use rightkit_qa::credential_owner::{DeclaredSet, ExpectedRunner, OwnerHost, SnapshotStore};
@@ -24,6 +35,13 @@ use serde_json::json;
 use std::error::Error;
 use std::path::Path;
 use std::time::Duration;
+
+#[cfg(target_os = "linux")]
+mod door;
+mod report;
+mod xdrop;
+#[cfg(target_os = "linux")]
+mod xtarget;
 
 const PREVIEW: ShotWindowSpec = ShotWindowSpec {
     label: "preview",
@@ -54,6 +72,12 @@ mode = "background"
 "#;
 
 fn main() -> Result<(), Box<dyn Error>> {
+    // The 26a app and the 26b drop target are this executable started in another role; they never run the checks.
+    #[cfg(target_os = "linux")]
+    {
+        door::serve_if_asked();
+        xtarget::serve_if_asked();
+    }
     let shot = parse_args(&SHOT_HOST, ["--shot=fixture.png", "--shot-window=preview"])?
         .expect("an explicit screenshot request parses");
     assert_eq!(shot.path.as_path(), Path::new("fixture.png"));
@@ -174,6 +198,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         "a clean output has no leak"
     );
 
+    // 26a and 26b: processes, windows and temporary files; one PASS or FAIL line each.
+    let mut scenarios = report::Report::new();
+    #[cfg(target_os = "linux")]
+    door::run(&mut scenarios);
+    #[cfg(not(target_os = "linux"))]
+    scenarios.not_applicable(
+        "26a-storage-owner-door",
+        "the owner door is hosted on Linux by this patch; on Windows and macOS it opens only for an installed app under an armed snapshot, which a registry consumer cannot have",
+    );
+    xdrop::run(&mut scenarios);
+    scenarios.finish();
     println!("OK rightkit-qa 0.10.10 (registry consumer, pure public API)");
     Ok(())
 }

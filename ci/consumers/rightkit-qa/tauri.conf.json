@@ -1,0 +1,10 @@
+{
+  "productName": "RkQaRegistryConsumer",
+  "version": "0.0.0",
+  "identifier": "app.rightkit.qaregistryconsumer",
+  "build": { "frontendDist": "./ui" },
+  "app": {
+    "windows": [{ "label": "main", "title": "RkQaRegistryConsumer", "width": 640, "height": 480, "focus": false, "visible": false }]
+  },
+  "bundle": { "active": false, "icon": ["ui/icon.png"] }
+}
