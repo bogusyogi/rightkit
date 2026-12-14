@@ -3,6 +3,7 @@ import fs from "node:fs";
 import test from "node:test";
 import { parseYaml } from "./workflow-yaml.mjs";
 import { candidateIdentity, qualification } from "./gate-native-result.mjs";
+import { engineCases, goPasses } from "./gate-regressions.mjs";
 
 // Data integrity tests only. The gate and Cargo actually run in the native jobs.
 const archive = { unit: "@rightkit/release", version: "1.2.3", workspace: "release-package", rel: "rightkit-release.tgz",
@@ -11,7 +12,7 @@ const record = { ...archive, schema: "rightkit.gate-release-admission/1", ok: tr
 const request = { ...archive, record, engine: "d".repeat(40), run: "123", attempt: "2" };
 const identity = candidateIdentity(request);
 const reports = ["win32", "darwin"].map((platform) => ({ schema: "rightkit.gate-native/1", platform, ok: true, identity,
-  gate: "5".repeat(64), checker: "6".repeat(64), journey: { initial: "1".repeat(40), stale: "2".repeat(40),
+  regressions: engineCases(platform), gate: "5".repeat(64), checker: "6".repeat(64), journey: { substituted: "8".repeat(64), initial: "1".repeat(40), stale: "2".repeat(40),
     valid: "3".repeat(40), failed: "4".repeat(40), executable: "7".repeat(64) } }));
 
 test("archive admission requires the checked-out revision, package and downloaded digest", () => {
@@ -27,6 +28,8 @@ test("qualification binds both native legs to the same attempt, revision, engine
   }
   for (const change of [
     { ok: false }, { gate: "" }, { checker: "" }, { schema: null }, { platform: "linux" },
+    { regressions: undefined }, { regressions: [] },
+    { journey: { ...reports[0].journey, substituted: reports[0].journey.executable } },
     ...Object.keys(identity).map((key) => ({ identity: { ...identity, [key]: "different" } })),
     ...Object.keys(reports[0].journey).map((key) => ({ journey: { ...reports[0].journey, [key]: null } })),
     { journey: { ...reports[0].journey, failed: reports[0].journey.valid } },
@@ -36,6 +39,29 @@ test("qualification binds both native legs to the same attempt, revision, engine
       mutated[i] = { ...mutated[i], ...change };
       assert.throws(() => qualification(identity, mutated));
     }
+  }
+});
+
+test("a missing slot test cannot be replaced by another pass, even at equal count", () => {
+  for (const [i, report] of reports.entries()) {
+    const regressions = [...report.regressions];
+    const slot = regressions.indexOf("gate/e2e:TestOutsideAnotherRepositoryBuildsWhileTheTestsRun");
+    assert.ok(slot >= 0);
+    regressions[slot] = regressions[slot + 1];
+    const pair = reports.with(i, { ...report, regressions });
+    assert.throws(() => qualification(identity, pair), /substituted regression/);
+  }
+});
+
+test("a green Go package cannot hide an empty selection, skip, failure or partial run", () => {
+  const event = (Action, Test) => JSON.stringify({ Package: "gate", Action, Test });
+  const expected = ["gate:TestLane"];
+  const pass = event("pass", "TestLane");
+  assert.deepEqual(goPasses([pass, event("pass")], expected), expected);
+  for (const events of [[], [event("pass")], [event("run", "TestLane")], [pass, pass],
+    [event("skip", "TestLane"), pass], [pass, event("skip", "TestLane/owner")],
+    [pass, event("fail")], [event("pass", "TestOther")]]) {
+    assert.throws(() => goPasses(events, expected));
   }
 });
 
@@ -54,6 +80,11 @@ test("one manual candidate path requires both reports before emitting qualified 
     assert.ok(install > 0 && install < steps.findIndex((s) => s.run?.includes("go build")), name + " needs the locked parser before preflight");
   }
   assert.ok(jobs["candidate-admission"].steps.some(step => step.run === "node --test scripts/ci/hosted/gate-harness-cleanup.test.mjs"));
+  const replay = jobs["candidate-admission"].steps.filter(step =>
+    step.run === "node scripts/ci/hosted/gate-rightkit-regressions.mjs --candidate");
+  assert.equal(replay.length, 1);
+  assert.equal(replay[0].if, undefined);
+  assert.equal(replay[0]["continue-on-error"], undefined);
   const verdict = jobs.qualified;
   assert.deepEqual(verdict.needs, ["candidate-admission", "packaged-launcher"]);
   assert.equal(verdict.if, "always()");

@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { admitStoredGateRelease, main as admitArchive, readGateStored } from "../../packages/release/gate-release-admission.mjs";
 import { GATE_COMMIT } from "../../packages/release/gate/gate-pin.mjs";
 import { nativeJourney } from "./gate-native-journey.mjs";
+import { engineRegressions } from "./hosted/gate-engine-regressions.mjs";
 import { candidateIdentity, hosts, qualification } from "./gate-native-result.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
@@ -90,9 +91,12 @@ if (process.argv[2] === "produce") {
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /unknown workspace/);
   const journey = await nativeJourney({ pkg, env, run, engine });
+  const gate = hash(env.RK_GATE);
+  const regressions = engineRegressions({ engine, gate: env.RK_GATE, workspace: env.GITHUB_WORKSPACE });
+  assert.equal(hash(env.RK_GATE), gate);
   assert.deepEqual(readIdentity(), identity);
   const checker = hash(path.join(temp, "gate-bin", process.platform === "win32" ? "gate-standard.exe" : "gate-standard"));
   write(path.join(temp, "native.json"), { schema: "rightkit.gate-native/1", ok: true, platform: process.platform,
-    identity, gate: hash(env.RK_GATE), checker, journey });
+    identity, gate, checker, journey, regressions });
   console.log("Accepted", process.platform, commit, tree, hash(archiveFile));
 }

@@ -132,6 +132,28 @@ export async function nativeJourney({ pkg, env, run, engine }) {
     assert.match(r.stderr, /workspace/);
   }
 
+  // One wrong byte, same length, same path, same commit. Restore the exact
+  // original bytes before the independent output-free test failure below.
+  const original = fs.readFileSync(file);
+  const altered = Buffer.from(original);
+  altered[altered.length - 1] ^= 1;
+  const substituted = createHash("sha256").update(altered).digest("hex");
+  try {
+    fs.writeFileSync(file, altered);
+    assert.equal(hash(file), substituted);
+    const corrupt = stored(valid);
+    assert.equal(corrupt.ok, false, "stored admitted a replaced executable");
+    assert.equal(corrupt.reply.class_a, "pass");
+    assert.ok(corrupt.reply.workspaces[workspace].not_stored.includes("build:1"));
+    assert.match(admission(), /build:1/);
+  } finally {
+    fs.writeFileSync(file, original);
+  }
+  assert.equal(hash(file), entry.digest);
+  assert.equal(stored(valid).ok, true);
+  assert.equal(admission(), null);
+  assert.deepEqual(jobs(), warm, "read-only admission submitted work");
+
   write("mode.txt", "fail");
   const failed = commit("Break only the required outputless test");
   run(["--to", "compile"], 1, /test:1/, repo, failed);
@@ -147,5 +169,5 @@ export async function nativeJourney({ pkg, env, run, engine }) {
   assert.ok(denied.reply.workspaces[workspace].not_stored.includes("test:1"), "stored must name the failed required step");
   assert.ok(admission(), "intact bytes overrode a failed required test");
   console.log("Native controls passed", process.platform, valid, entry.digest);
-  return { initial, stale, valid, failed, executable: entry.digest };
+  return { initial, stale, valid, failed, executable: entry.digest, substituted };
 }

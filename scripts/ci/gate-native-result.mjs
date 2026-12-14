@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { engineCases, requirePasses } from "./gate-regressions.mjs";
 
 const sha = /^[0-9a-f]{40}$/;
 const digest = /^[0-9a-f]{64}$/;
@@ -26,6 +27,9 @@ export function qualification(identity, reports) {
     assert.equal(report.platform, host);
     assert.equal(report.ok, true);
     assert.deepEqual(report.identity, identity, "wrong candidate or run for " + host);
+    requirePasses(engineCases(host), report.regressions);
+    assert.match(report.journey.substituted, digest);
+    assert.notEqual(report.journey.substituted, report.journey.executable, "no substitution");
     for (const hash of [report.gate, report.checker, report.journey.executable]) assert.match(hash, digest);
     const revisions = ["initial", "stale", "valid", "failed"].map((key) => report.journey[key]);
     for (const rev of revisions) assert.match(rev, sha);
