@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.7
+
+- Additive. `PresenceClient::try_detach` detaches and returns whether the daemon took it: a refused token is `Unauthorized`, another status is `Status`, a failed request is `Transport`. A daemon that is gone (connection refused), a lease the daemon no longer knows (404) and a client never attached are `Ok`. `detach` and `Drop` are unchanged and still drop the result (bogusyogi/coderight#795, #631).
+
 ## 0.9.6
 
 - Additive. A loopback client's attach can say it is a hosting client (`"hostingClient": true` in the attach body; `Presence::attach_as`). The presence record keeps that, and SERVICE-HOSTING H-1 reads it. Existing attaches are unchanged; the field defaults to false (R20, R26, #2147).

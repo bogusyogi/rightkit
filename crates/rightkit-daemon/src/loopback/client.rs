@@ -508,24 +508,41 @@ impl PresenceClient {
             })
     }
 
-    /// Detach now (`DELETE /clients/{id}`), so the daemon can exit after the last client. Best
-    /// effort: a daemon that is already gone is not an error.
+    /// Detach now (`DELETE /clients/{id}`), so the daemon can exit after the last client. A
+    /// failure is dropped; [`PresenceClient::try_detach`] reports it. The daemon still expires an
+    /// undetached lease by heartbeat age.
     pub fn detach(&self) {
+        drop(self.try_detach());
+    }
+
+    /// Detach now and say whether the daemon took it. A daemon that is already gone (connection
+    /// refused) or that no longer knows the lease (404) is not an error, nor is a client that was
+    /// never attached. One request, bounded by the call timeout.
+    pub fn try_detach(&self) -> Result<(), PresenceError> {
         let id = self
             .state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take()
             .map(|a| a.client_id);
-        if let Some(id) = id {
-            let _ = request(
-                self.record.port,
-                "DELETE",
-                &format!("/clients/{id}"),
-                Some(&self.record.token),
-                None,
-                CALL_TIMEOUT,
-            );
+        let Some(id) = id else {
+            return Ok(());
+        };
+        match request(
+            self.record.port,
+            "DELETE",
+            &format!("/clients/{id}"),
+            Some(&self.record.token),
+            None,
+            CALL_TIMEOUT,
+        ) {
+            Ok(reply) => match reply.status {
+                200 | 204 | 404 => Ok(()),
+                401 | 403 => Err(PresenceError::Unauthorized),
+                other => Err(PresenceError::Status(other)),
+            },
+            Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => Ok(()),
+            Err(e) => Err(PresenceError::Transport(e)),
         }
     }
 }
@@ -533,5 +550,100 @@ impl PresenceClient {
 impl Drop for PresenceClient {
     fn drop(&mut self) {
         self.detach();
+    }
+}
+
+#[cfg(test)]
+mod try_detach_tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+
+    fn serve(delete_status: u16, requests: usize) -> (u16, std::thread::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let handle = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for _ in 0..requests {
+                let (stream, _) = listener.accept().expect("accept");
+                let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+                let mut first = String::new();
+                reader.read_line(&mut first).expect("request line");
+                let mut length = 0usize;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).expect("header");
+                    if line == "\r\n" || line.is_empty() {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = v.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).expect("body");
+                let (status, payload) = if first.starts_with("POST /clients ") {
+                    (
+                        200,
+                        r#"{"clientId":"c1","heartbeatSeconds":30}"#.to_string(),
+                    )
+                } else {
+                    (delete_status, String::new())
+                };
+                let mut out = stream;
+                write!(
+                    out,
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                    payload.len()
+                )
+                .expect("reply");
+                seen.push(first.trim_end().to_string());
+            }
+            seen
+        });
+        (port, handle)
+    }
+
+    fn record(port: u16) -> LoopbackRecord {
+        LoopbackRecord {
+            port,
+            token: "t".into(),
+            database_path: String::new(),
+            pid: 0,
+            boot_epoch_ms: 0,
+            protocol_version: 0,
+            schema_id: String::new(),
+            runtime: String::new(),
+            generation: 0,
+        }
+    }
+
+    #[test]
+    fn a_refused_detach_is_reported_and_a_second_detach_sends_nothing() {
+        let (port, server) = serve(500, 2);
+        let client = PresenceClient::attach(&record(port), "cli", None).expect("attach");
+        match client.try_detach() {
+            Err(PresenceError::Status(500)) => {}
+            other => panic!("expected Status(500), got {other:?}"),
+        }
+        assert!(client.try_detach().is_ok());
+        let seen = server.join().expect("server");
+        assert_eq!(seen[1], "DELETE /clients/c1 HTTP/1.1");
+    }
+
+    #[test]
+    fn a_lease_the_daemon_forgot_detaches_cleanly() {
+        let (port, server) = serve(404, 2);
+        let client = PresenceClient::attach(&record(port), "cli", None).expect("attach");
+        assert!(client.try_detach().is_ok());
+        server.join().expect("server");
+    }
+
+    #[test]
+    fn a_daemon_that_is_gone_is_not_an_error() {
+        let (port, server) = serve(204, 1);
+        let client = PresenceClient::attach(&record(port), "cli", None).expect("attach");
+        server.join().expect("server");
+        assert!(client.try_detach().is_ok());
     }
 }
