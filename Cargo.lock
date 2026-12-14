@@ -10422,7 +10422,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-skills"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "globset",
  "regex",

@@ -405,9 +405,16 @@ impl SkillManifest {
         Ok(manifest)
     }
 
-    /// Validate the manifest. A trigger expression, if present, must compile;
-    /// an empty trigger (Anthropic `SKILL.md`) is valid (model-invoked).
+    /// Validate the manifest. Every path-affinity pattern must compile as a
+    /// glob, and a trigger expression, if present, must compile; an empty
+    /// trigger (Anthropic `SKILL.md`) is valid (model-invoked).
     pub fn validate(&self) -> Result<(), SkillError> {
+        let mut router = crate::routing::PathAffinityRouter::new();
+        for pattern in &self.path_affinity {
+            router
+                .add_rule(pattern, &self.name)
+                .map_err(|e| SkillError::Frontmatter(format!("path_affinity: {e}")))?;
+        }
         if self.trigger.trim().is_empty() {
             return Ok(());
         }
