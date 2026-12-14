@@ -407,11 +407,15 @@ pub(crate) fn touch_session(s: &LiveSession) {
     *lock_recover(&s.updated_at, "session.updated_at") = now_iso();
 }
 
+/// Whether `title` is a placeholder the daemon replaces with a generated title: empty, or one of
+/// the names clients give a session before it has one (`run` and `exec` create theirs as
+/// "CLI session"; the terminal's picker and the web client treat the same three as unnamed).
 pub(crate) fn should_auto_title(title: &str) -> bool {
     let trimmed = title.trim();
     trimmed.is_empty()
         || trimmed.eq_ignore_ascii_case("new session")
         || trimmed.eq_ignore_ascii_case("default session")
+        || trimmed.eq_ignore_ascii_case("cli session")
 }
 
 pub(crate) fn should_auto_title_for_workspace(title: &str, workspace_root: &str) -> bool {
@@ -629,3 +633,31 @@ fn scrub_system_reminders(content: &str) -> String {
 }
 
 // ── Router ────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod placeholder_title_tests {
+    use super::{should_auto_title, should_auto_title_for_workspace};
+
+    #[test]
+    fn a_cli_session_is_titled_like_any_unnamed_session() {
+        for placeholder in [
+            "",
+            "  ",
+            "New session",
+            "default session",
+            "CLI session",
+            "cli Session",
+        ] {
+            assert!(should_auto_title(placeholder), "{placeholder:?}");
+        }
+        assert!(should_auto_title_for_workspace("CLI session", "/work/app"));
+        assert!(should_auto_title_for_workspace("app", "/work/app/"));
+        for named in ["Fix the parser", "CLI sessions", "my CLI session notes"] {
+            assert!(!should_auto_title(named), "{named:?}");
+            assert!(
+                !should_auto_title_for_workspace(named, "/work/app"),
+                "{named:?}"
+            );
+        }
+    }
+}

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.10
+
+- A session titled "CLI session" is given a generated title after its first answer, like an empty, "New session" or "Default session" title. `run` and `exec` create their sessions with that title, so before, a session started from the command line kept "CLI session" for good and published no `sessionTitleUpdated` (bogusyogi/coderight#692). The terminal's session picker and the browser client already treated the name as unnamed.
+
 ## 0.3.9
 
 - The told `Session state` record keys each turn by its user event's sequence number (`seq:<n>`), not its timestamp. Timestamps have second resolution, so two turns sent within one second shared a key. A resumed process then rebuilt the later turn with the earlier turn's state line, and the rebuilt history no longer matched what the model was sent (bogusyogi/coderight#790, the loop-warning resume in `w38`). A record written by 0.3.7 or 0.3.8 is still read by timestamp when a turn has no sequence key.
