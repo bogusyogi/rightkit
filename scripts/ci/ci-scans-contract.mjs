@@ -17,7 +17,7 @@ export const SCAN_TOOLS = "cargo-deny@0.20.2,cargo-audit@0.22.2";
 export const ACTIONLINT_ENV = { ACTIONLINT_VERSION: "1.7.12", ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8" };
 // The ShellCheck class A accepts (packages/release/deterministic-scans.mjs PINNED_SCAN_TOOLS; scan-receipt.test.mjs proves they agree).
 export const SHELLCHECK_ENV = { SHELLCHECK_VERSION: "0.11.0", SHELLCHECK_SHA256: "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198" };
-const isClassAStep = (s) => /rightkit-gate/.test(s.run ?? "") && /--to\s+check\b/.test(s.run ?? "");
+const isClassAStep = (s) => /rightkit-gate/.test(s.run ?? "") && /--to(?:\s+|=)(?:check|preflight|ci-only|ci)\b/.test(s.run ?? "");
 const gateHomeText = (s) => `${s.run ?? ""}\n${JSON.stringify(s.with ?? {})}`;
 const isGateHomeStep = (s) => /rk-gate-class-a-|gate-home\/|\bGATE_HOME\b|\.rustright-gate|gate-bin\/gate/.test(gateHomeText(s));
 export const SCANS_RESULT_ENV = "${{ needs.hygiene.result }}";
@@ -79,6 +79,8 @@ export const MUTATIONS = [
   ["ShellCheck is no longer installed (the runner image's ShellCheck would judge the scripts)", edit((j) => { j.hygiene.steps = hyg(j).filter((s) => !/SHELLCHECK_VERSION/.test(s.run ?? "")); })],
   ["ShellCheck loses its checksum", edit((j) => { const s = hyg(j).find((x) => /SHELLCHECK_VERSION/.test(x.run ?? "")); s.run = s.run.replace("sha256sum --check --strict", "true"); })],
   ["ShellCheck is pinned to another version", edit((j) => { hyg(j).find((x) => /SHELLCHECK_VERSION/.test(x.run ?? "")).env.SHELLCHECK_VERSION = "0.10.0"; })],
+  ["hosted preflight repeats the local check", edit((j) => { j.hygiene.steps.push({run: "rightkit-gate --to preflight"}); })],
+  ["hosted preflight tries to dispatch recursively", edit((j) => { j.hygiene.steps.push({run: "rightkit-gate --to=ci-only"}); })],
   ["hosted Class A comes back in hygiene", edit((j) => { j.hygiene.steps.push(structuredClone(classAStep)); })],
   ["hosted Class A comes back in another job", edit((j) => { j.summary.steps = [...stepsOf(j.summary), structuredClone(classAStep)]; })],
   ["hosted Class A comes back on a push only", edit((j) => { j.hygiene.steps.push({ ...structuredClone(classAStep), if: "${{ github.event_name == 'push' }}" }); })],

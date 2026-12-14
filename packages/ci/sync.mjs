@@ -31,8 +31,8 @@ function releaseChainDependencyError(repoPath, manifest) {
   return null;
 }
 
-// The first @rightkit/release that ships `rightkit-gate check`, the command the check job of every CHECK_JOB_LANES lane runs.
-const GATE_CHECK_FIRST_VERSION = "0.6.5";
+// The first @rightkit/release that ships `rightkit-gate --to preflight`, the command the check job of every CHECK_JOB_LANES lane runs.
+const GATE_CHECK_FIRST_VERSION = "0.6.102";
 const versionParts = (version) => version.split(".").map(Number);
 const versionBelow = (version, floor) => {
   const [a, b] = [versionParts(version), versionParts(floor)];
@@ -42,14 +42,14 @@ const versionBelow = (version, floor) => {
 
 /**
  * What the repository's @rightkit/release means for the check job the manifest's lanes render: `{ error, warnings }`. The job runs
- * `rightkit-gate check` from the installed package, so an exact pin below the version that ships it is refused (the rendered
+ * `rightkit-gate --to preflight` from the installed package, so an exact pin below the version that ships it is refused (the rendered
  * workflow would fail on its first job); a range, a non-registry spec or no dependency at all cannot be proved either way and only
  * warns, since the install may still resolve a new enough version. No lane that renders a check job: nothing to say.
  */
 function checkJobDependency(repoPath, manifest) {
   const lanes = (manifest.lanes ?? []).filter((lane) => CHECK_JOB_LANES.includes(lane));
   if (lanes.length === 0) return { error: null, warnings: [] };
-  const rendered = `${lanes.length === 1 ? "lane" : "lanes"} ${lanes.join(", ")} ${lanes.length === 1 ? "renders" : "render"} the RightKit check job, which runs rightkit-gate check from the repository's @rightkit/release (${GATE_CHECK_FIRST_VERSION} is the first version that ships it)`;
+  const rendered = `${lanes.length === 1 ? "lane" : "lanes"} ${lanes.join(", ")} ${lanes.length === 1 ? "renders" : "render"} the RightKit check job, which runs rightkit-gate --to preflight from the repository's @rightkit/release (${GATE_CHECK_FIRST_VERSION} is the first version that ships it)`;
   let pkg;
   try {
     pkg = JSON.parse(fs.readFileSync(path.join(repoPath, "package.json"), "utf8"));
@@ -64,7 +64,7 @@ function checkJobDependency(repoPath, manifest) {
     return { error: null, warnings: [`${rendered}; @rightkit/release is ${JSON.stringify(spec)}, not an exact version, so it cannot be checked to be ${GATE_CHECK_FIRST_VERSION} or later (pin an exact version)`] };
   }
   if (versionBelow(spec, GATE_CHECK_FIRST_VERSION)) {
-    return { error: `${rendered}; @rightkit/release is pinned to ${spec}, which has no rightkit-gate check (pin ${GATE_CHECK_FIRST_VERSION} or later)`, warnings: [] };
+    return { error: `${rendered}; @rightkit/release is pinned to ${spec}, which has no rightkit-gate --to preflight (pin ${GATE_CHECK_FIRST_VERSION} or later)`, warnings: [] };
   }
   return { error: null, warnings: [] };
 }

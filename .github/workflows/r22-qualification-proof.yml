@@ -1,339 +1,21 @@
-name: R2.2 migration baseline proof
+name: Qualify the gate package on Windows and macOS
 on:
   workflow_dispatch:
     inputs:
       admission_commit:
-        description: Run only the candidate gate admission proof for this exact RightKit commit
+        description: Full RightKit SHA at the selected ref
         type: string
-        required: false
+        required: true
 permissions:
   contents: read
 jobs:
-  proof:
-    if: inputs.admission_commit == ''
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-          path: rightkit
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: bogusyogi/rustright
-          ref: 3a2d0bb4b01343dbac2d5b9525caf9e22094d346
-          persist-credentials: false
-          path: rustright
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
-        with:
-          go-version: '1.24.4'
-          cache: false
-      - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
-        with:
-          components: rustfmt, clippy
-      - name: Verify the unchanged audit and run its real Cargo proof
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd rightkit/docs/audits/2026-12-06-release-gate-R2.2
-          sha256sum -c SHA256SUMS.txt
-          git -C "$GITHUB_WORKSPACE/rustright" rev-parse HEAD
-          go version
-          cargo --version
-          cargo fmt --version
-          cargo clippy --version
-          sh proof/assert.sh "$GITHUB_WORKSPACE/rustright/qualification-gate/src" "$RUNNER_TEMP/r22-proof" || { cat "$RUNNER_TEMP/r22-proof/assert-transcript.txt"; exit 1; }
-  release-parity:
-    if: inputs.admission_commit == ''
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: '26.15.0'
-          package-manager-cache: false
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
-        with:
-          version: 12.29.0
-          package_json_file: package.json
-          run_install: false
-      - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
-        with:
-          components: rustfmt, clippy
-      # Install the pinned toolchain once: the release tests start cargo in parallel, and each first call would
-      # auto-install it and race in rustup (run 47916275652: 'cargo' is not installed for the toolchain).
-      - run: rustup toolchain install && cargo --version
-        shell: bash
-      - run: pnpm install --filter rightkit-shared --filter @rightkit/release... --frozen-lockfile --ignore-scripts
-      - run: pnpm --filter @rightkit/release test
-      - run: node --test packages/release/gate-extraction.test.mjs
-      - run: node scripts/ci/exports-import-effects.mjs --root . --no-export packages/release
-  signed-consumer:
-    if: inputs.admission_commit == ''
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-          path: rightkit
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: bogusyogi/rustright
-          ref: 9aeb601ffa37dfe4ccb3991d0c08d42d1e7919e0
-          persist-credentials: false
-          path: rustright
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
-        with:
-          go-version: '1.24.4'
-          cache: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: '26.15.0'
-          package-manager-cache: false
-      - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
-        with:
-          components: rustfmt, clippy
-      - name: Compile actual producer and qualify shadow consumers
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd rustright/qualification-gate/src
-          go build -trimpath -ldflags "-X main.commit=9aeb601ffa37dfe4ccb3991d0c08d42d1e7919e0" -o "$GITHUB_WORKSPACE/gate.exe" .
-          cd "$GITHUB_WORKSPACE/rightkit"
-          node scripts/ci/r22-receipt-proof.mjs "$GITHUB_WORKSPACE/gate.exe"
-  # R2.2 step 3 parity: RightKit's own commit through `rightkit-gate --to check`, which the door sends to the
-  # RustRight gate (`gate ci` on hosted CI). Class A must pass as the old gate's hygiene does on the same tree, and
-  # a second request for the same commit must run nothing.
-  rightkit-through-gate:
-    if: inputs.admission_commit == ''
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      NODE_VERSION: '26.15.0'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/rk-setup
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          rust: "true"
-          install-filter: --filter @rightkit/release...
-          ignore-install-scripts: "true"
-          cache-key: rk-ubuntu-r22-gate
-          rust-workspaces: ". -> target"
-          save-cache: "false"
-          restore-cache: "false"
-      - name: Install the pinned Cargo scan tools
-        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283
-        with:
-          tool: cargo-deny@0.20.2,cargo-audit@0.22.2
-      - name: Install the pinned workflow linter
-        env:
-          ACTIONLINT_VERSION: "1.7.12"
-          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/actionlint.tar.gz"
-          curl --fail --silent --show-error --location --output "$archive" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum --check --strict
-          mkdir -p "$RUNNER_TEMP/actionlint-bin"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/actionlint-bin" actionlint
-          echo "$RUNNER_TEMP/actionlint-bin" >> "$GITHUB_PATH"
-      - name: Install the pinned ShellCheck analyzer
-        env:
-          SHELLCHECK_VERSION: "0.11.0"
-          SHELLCHECK_SHA256: "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198"
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/shellcheck.tar.xz"
-          curl --fail --silent --show-error --location --output "$archive" "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
-          echo "${SHELLCHECK_SHA256}  ${archive}" | sha256sum --check --strict
-          mkdir -p "$RUNNER_TEMP/shellcheck-bin"
-          tar -xJf "$archive" -C "$RUNNER_TEMP/shellcheck-bin" --strip-components=1 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
-          chmod +x "$RUNNER_TEMP/shellcheck-bin/shellcheck"
-          "$RUNNER_TEMP/shellcheck-bin/shellcheck" --version | grep -Fx "version: ${SHELLCHECK_VERSION}"
-          echo "$RUNNER_TEMP/shellcheck-bin" >> "$GITHUB_PATH"
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: bogusyogi/rustright
-          ref: 2b4e86a265c54dad2fd7fe819e507c246917efff
-          persist-credentials: false
-          path: .rustright-gate
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
-        with:
-          go-version: '1.24.4'
-          cache: false
-      - name: Build the RustRight gate and write RightKit's owner step list
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git -C .rustright-gate rev-parse HEAD)" = "2b4e86a265c54dad2fd7fe819e507c246917efff"
-          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=2b4e86a265c54dad2fd7fe819e507c246917efff" -o "$RUNNER_TEMP/gate-bin/gate" .)
-          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=2b4e86a265c54dad2fd7fe819e507c246917efff" -o "$RUNNER_TEMP/gate-bin/gate-standard" ./standard)
-          node --input-type=module -e 'import { GATE_FLOOR_SCRIPT } from "./packages/ci/manifest.mjs"; console.log(GATE_FLOOR_SCRIPT)' | node --input-type=commonjs
-          rm -rf .rustright-gate
-          echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"
-          echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/gate-home/owner"
-          node packages/release/cli/right-release.mjs steps --host linux --runner "node packages/release/cli/right-release.mjs" > "$RUNNER_TEMP/gate-home/owner/$(basename "$GITHUB_WORKSPACE").json"
-          jq '{checks: (.checks|length), workspaces: [.workspaces[] | {id, b: (.b|length), tests: (.tests|length)}]}' "$RUNNER_TEMP/gate-home/owner/$(basename "$GITHUB_WORKSPACE").json"
-      - name: Install the pinned toolchain once, before the gate's checks run cargo in parallel
-        shell: bash
-        run: |
-          set -euo pipefail
-          rustup toolchain install
-          cargo --version
-      - name: rightkit-gate --to check through the RustRight gate (cold)
-        run: node packages/release/bin/rightkit-gate.mjs --to check --commit "$GITHUB_SHA"
-      - name: The same request again runs nothing
-        shell: bash
-        run: |
-          set -euo pipefail
-          "$RK_GATE" ci . --to check --commit "$GITHUB_SHA" --json > "$RUNNER_TEMP/again.json"
-          jq '{status, counts: .class_a.counts}' "$RUNNER_TEMP/again.json"
-          jq -e '.status == "pass" and .class_a.counts.ran == 0 and .class_a.counts.cached == .class_a.counts.total' "$RUNNER_TEMP/again.json"
-      - name: Failing check logs
-        if: failure()
-        shell: bash
-        run: |
-          for f in "$GATE_HOME"/logs/checks/*/*/*.log; do grep -q "FAIL\|could not run\|Error" "$f" && { echo "== $f"; tail -20 "$f"; }; done | head -400
-  # R2.2 step 4 measurement: RightKit's Class B, build and tests through the RustRight gate (gate ci --to build),
-  # cold on a hosted runner, then the same request again must compile nothing.
-  rightkit-build-through-gate:
-    if: inputs.admission_commit == ''
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      NODE_VERSION: '26.15.0'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/rk-setup
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          rust: "true"
-          install-filter: --filter @rightkit/release...
-          ignore-install-scripts: "true"
-          cache-key: rk-ubuntu-r22-build
-          rust-workspaces: ". -> target"
-          save-cache: "false"
-          restore-cache: "false"
-      - name: Install the pinned Cargo scan tools
-        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283
-        with:
-          tool: cargo-deny@0.20.2,cargo-audit@0.22.2
-      - name: Install the pinned workflow linter
-        env:
-          ACTIONLINT_VERSION: "1.7.12"
-          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/actionlint.tar.gz"
-          curl --fail --silent --show-error --location --output "$archive" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum --check --strict
-          mkdir -p "$RUNNER_TEMP/actionlint-bin"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/actionlint-bin" actionlint
-          echo "$RUNNER_TEMP/actionlint-bin" >> "$GITHUB_PATH"
-      - name: Install the pinned ShellCheck analyzer
-        env:
-          SHELLCHECK_VERSION: "0.11.0"
-          SHELLCHECK_SHA256: "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198"
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/shellcheck.tar.xz"
-          curl --fail --silent --show-error --location --output "$archive" "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
-          echo "${SHELLCHECK_SHA256}  ${archive}" | sha256sum --check --strict
-          mkdir -p "$RUNNER_TEMP/shellcheck-bin"
-          tar -xJf "$archive" -C "$RUNNER_TEMP/shellcheck-bin" --strip-components=1 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
-          chmod +x "$RUNNER_TEMP/shellcheck-bin/shellcheck"
-          "$RUNNER_TEMP/shellcheck-bin/shellcheck" --version | grep -Fx "version: ${SHELLCHECK_VERSION}"
-          echo "$RUNNER_TEMP/shellcheck-bin" >> "$GITHUB_PATH"
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: bogusyogi/rustright
-          ref: 2b4e86a265c54dad2fd7fe819e507c246917efff
-          persist-credentials: false
-          path: .rustright-gate
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
-        with:
-          go-version: '1.24.4'
-          cache: false
-      - name: Linux system libraries the desktop crates link (as qualify-direct and publish install them)
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends pkg-config libglib2.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libdbus-1-dev libxdo-dev
-      - name: Build the RustRight gate and write RightKit's owner step list
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git -C .rustright-gate rev-parse HEAD)" = "2b4e86a265c54dad2fd7fe819e507c246917efff"
-          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=2b4e86a265c54dad2fd7fe819e507c246917efff" -o "$RUNNER_TEMP/gate-bin/gate" .)
-          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=2b4e86a265c54dad2fd7fe819e507c246917efff" -o "$RUNNER_TEMP/gate-bin/gate-standard" ./standard)
-          node --input-type=module -e 'import { GATE_FLOOR_SCRIPT } from "./packages/ci/manifest.mjs"; console.log(GATE_FLOOR_SCRIPT)' | node --input-type=commonjs
-          rm -rf .rustright-gate
-          echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"
-          echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/gate-home/owner"
-          node packages/release/cli/right-release.mjs steps --host linux --runner "node packages/release/cli/right-release.mjs" > "$RUNNER_TEMP/gate-home/owner/$(basename "$GITHUB_WORKSPACE").json"
-          jq '{checks: (.checks|length), workspaces: [.workspaces[] | {id, b: (.b|length), tests: (.tests|length)}]}' "$RUNNER_TEMP/gate-home/owner/$(basename "$GITHUB_WORKSPACE").json"
-      - name: Install the pinned toolchain once, before the gate's checks run cargo in parallel
-        shell: bash
-        run: |
-          set -euo pipefail
-          rustup toolchain install
-          cargo --version
-      - name: gate ci --to build (cold)
-        shell: bash
-        run: |
-          set -euo pipefail
-          start=$(date +%s)
-          set +e
-          "$RK_GATE" ci . --to build --commit "$GITHUB_SHA" --json > "$RUNNER_TEMP/build.json"
-          code=$?
-          set -e
-          echo "exit $code after $(( $(date +%s) - start )) s"
-          jq '{status, final, counts: .class_a.counts, results: [.results[]? | {job, workspace, status, outcome, steps: [.steps[]? | select(.status != "pass" and .status != "cached") | {name, status, log}]}]}' "$RUNNER_TEMP/build.json"
-          exit "$code"
-      - name: The same request again compiles nothing
-        shell: bash
-        run: |
-          set -euo pipefail
-          start=$(date +%s)
-          "$RK_GATE" ci . --to build --commit "$GITHUB_SHA" --json > "$RUNNER_TEMP/build-again.json"
-          echo "again: $(( $(date +%s) - start )) s"
-          jq '{status, final, counts: .class_a.counts, results: [.results[]? | {workspace, status, steps: [.steps[]? | {name, status}] | group_by(.status) | map({(.[0].status): length}) | add}]}' "$RUNNER_TEMP/build-again.json"
-      - name: Step logs of what failed
-        if: failure()
-        shell: bash
-        run: |
-          jq -r '.results[]? | .steps[]? | select(.status == "fail") | .log // empty' "$RUNNER_TEMP/build.json" | while read -r f; do
-            echo "== $f"; grep -v -E '^ +(Running|Compiling|Checking|Fresh) ' "$f" | tail -80
-          done
-
   # Exercise the candidate against this repository's committed gate.json before changing any installed pin.
   candidate-admission:
-    if: inputs.admission_commit != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       REQUESTED: ${{ inputs.admission_commit }}
-      RUSTRIGHT: 2b4e86a265c54dad2fd7fe819e507c246917efff
+      RUSTRIGHT: edf0693461d94f27e284ed8ab6818b882c063ae3
     outputs:
       digest: ${{ steps.package.outputs.digest }}
     steps:
@@ -341,6 +23,7 @@ jobs:
         with:
           persist-credentials: false
           path: rightkit
+          fetch-depth: 2
       - name: Verify the requested RightKit revision
         run: |
           test "$GITHUB_SHA" = "$REQUESTED"
@@ -360,45 +43,51 @@ jobs:
         with:
           node-version: '26.15.0'
           package-manager-cache: false
-      - name: Verify the generated app workflows and gate configurations
-        working-directory: rightkit/infrastructure/rightkit-cli
-        run: go test -count=1 ./internal/generate
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.29.0
+          run_install: false
+      - name: Install preflight dependencies from the selected lock
+        working-directory: rightkit
+        run: pnpm install --filter rightkit-shared --filter @rightkit/release... --frozen-lockfile --ignore-scripts
+      - name: Check the shipped workflow generator and evidence rules
+        working-directory: rightkit
+        run: node --test packages/ci/gate-dispatch.test.mjs scripts/ci/gate-native-result.test.mjs
       - name: Build the matching gate and standard in a private home
         working-directory: rustright/qualification-gate/src
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$RUSTRIGHT"
-          go build -trimpath -ldflags "-X main.commit=2b4e86a265c54dad2fd7fe819e507c246917efff" -o "$RUNNER_TEMP/gate-bin/gate" .
-          go build -trimpath -ldflags "-X main.commit=2b4e86a265c54dad2fd7fe819e507c246917efff" -o "$RUNNER_TEMP/gate-bin/gate-standard" ./standard
+          go build -trimpath -ldflags "-X main.commit=edf0693461d94f27e284ed8ab6818b882c063ae3" -o "$RUNNER_TEMP/gate-bin/gate" .
+          go build -trimpath -ldflags "-X main.commit=edf0693461d94f27e284ed8ab6818b882c063ae3" -o "$RUNNER_TEMP/gate-bin/gate-standard" ./standard
+      - name: Verify RustRight removes temporary programs on both harness exits
+        working-directory: rightkit
+        run: node --test scripts/ci/gate-harness-cleanup.test.mjs
       - name: Pin the standard with the script shipped to hosted app jobs
         working-directory: rightkit
         run: |
           set -euo pipefail
           node --input-type=module -e 'import { GATE_FLOOR_SCRIPT } from "./packages/ci/manifest.mjs"; console.log(GATE_FLOOR_SCRIPT)' | node --input-type=commonjs
-      - name: Require Class A to pass and the repeat to reuse every check
+      - name: Require preflight to pass and the repeat to reuse every check
         working-directory: rightkit
         run: |
           set -euo pipefail
           export GATE_HOME="$RUNNER_TEMP/gate-home"
           for pass in first repeat; do
-            "$RUNNER_TEMP/gate-bin/gate" ci . --to check --commit "$GITHUB_SHA" --json | tee "$RUNNER_TEMP/$pass.json"
+            "$RUNNER_TEMP/gate-bin/gate" ci . --to preflight --commit "$GITHUB_SHA" --json | tee "$RUNNER_TEMP/$pass.json"
             jq -e --arg commit "$GITHUB_SHA" --argjson total "$(jq '.checks | length' gate.json)" '
               .commit == $commit and .final == "pass" and .class_a.status == "pass" and
               .class_a.counts.total == $total and .class_a.counts.skipped == 0 and
               any(.class_a.checks[]; .id == "standard")' "$RUNNER_TEMP/$pass.json"
           done
           jq -e '.class_a.counts | .ran == 0 and .cached == .total' "$RUNNER_TEMP/repeat.json"
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
-        with:
-          version: 12.29.0
-          run_install: false
       - name: Produce and verify the stored release archive once
         id: package
         working-directory: rightkit
         run: node scripts/ci/qualify-gate-package.mjs produce
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: gate-package-${{ github.sha }}
+          name: gate-package-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/candidate
           if-no-files-found: error
       - name: A cached pass cannot admit a changed checker
@@ -408,7 +97,7 @@ jobs:
           export GATE_HOME="$RUNNER_TEMP/gate-home"
           echo changed >> "$RUNNER_TEMP/gate-bin/gate-standard"
           result=0
-          "$RUNNER_TEMP/gate-bin/gate" ci . --to check --commit "$GITHUB_SHA" --json > "$RUNNER_TEMP/refusal.json" || result=$?
+          "$RUNNER_TEMP/gate-bin/gate" ci . --to preflight --commit "$GITHUB_SHA" --json > "$RUNNER_TEMP/refusal.json" || result=$?
           test "$result" -eq 2
           jq -e '.status == "refused" and (.error | contains("is not the program the floor pins"))' "$RUNNER_TEMP/refusal.json"
       - name: Report failing checks
@@ -431,12 +120,13 @@ jobs:
     env:
       EXPECTED_DIGEST: ${{ needs.candidate-admission.outputs.digest }}
       REQUESTED: ${{ inputs.admission_commit }}
-      RUSTRIGHT: 2b4e86a265c54dad2fd7fe819e507c246917efff
+      RUSTRIGHT: edf0693461d94f27e284ed8ab6818b882c063ae3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           path: rightkit
+          fetch-depth: 2
       - name: Verify the requested RightKit revision
         run: |
           test "$GITHUB_SHA" = "$REQUESTED"
@@ -458,8 +148,15 @@ jobs:
           package-manager-cache: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: gate-package-${{ github.sha }}
+          name: gate-package-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/candidate
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.29.0
+          run_install: false
+      - name: Install preflight dependencies from the selected lock
+        working-directory: rightkit
+        run: pnpm install --filter rightkit-shared --filter @rightkit/release... --frozen-lockfile --ignore-scripts
       - name: Build the pinned gate and checker for the native runner
         working-directory: rustright/qualification-gate/src
         run: |
@@ -468,11 +165,70 @@ jobs:
           exe=""
           if [[ "$RUNNER_OS" == Windows ]]; then exe=.exe; fi
           mkdir -p "$RUNNER_TEMP/gate-bin"
-          go build -trimpath -ldflags "-X main.commit=2b4e86a265c54dad2fd7fe819e507c246917efff" -o "$RUNNER_TEMP/gate-bin/gate$exe" .
-          go build -trimpath -ldflags "-X main.commit=2b4e86a265c54dad2fd7fe819e507c246917efff" -o "$RUNNER_TEMP/gate-bin/gate-standard$exe" ./standard
+          go build -trimpath -ldflags "-X main.commit=edf0693461d94f27e284ed8ab6818b882c063ae3" -o "$RUNNER_TEMP/gate-bin/gate$exe" .
+          go build -trimpath -ldflags "-X main.commit=edf0693461d94f27e284ed8ab6818b882c063ae3" -o "$RUNNER_TEMP/gate-bin/gate-standard$exe" ./standard
+      - name: Prepare the pinned compiler and lint tools
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy --no-self-update
       - name: Exercise the packed entry point with the generated floor
         working-directory: rightkit
         run: |
           set -euo pipefail
           node --input-type=module -e 'import { GATE_FLOOR_SCRIPT } from "./packages/ci/manifest.mjs"; console.log(GATE_FLOOR_SCRIPT)' | node --input-type=commonjs
           node scripts/ci/qualify-gate-package.mjs consume
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-${{ runner.os }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native.json
+          if-no-files-found: error
+      - name: Report native check and step failures
+        if: failure()
+        run: |
+          for dir in logs jobs; do
+            if test -d "$RUNNER_TEMP/gate-home/$dir"; then
+              find "$RUNNER_TEMP/gate-home/$dir" -name '*.log' -print -exec tail -n 35 {} +
+            fi
+          done
+
+  qualified:
+    if: always()
+    needs: [candidate-admission, packaged-launcher]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      REQUESTED: ${{ inputs.admission_commit }}
+      EXPECTED_DIGEST: ${{ needs.candidate-admission.outputs.digest }}
+      RUSTRIGHT: edf0693461d94f27e284ed8ab6818b882c063ae3
+    steps:
+      - name: Refuse failed, cancelled or skipped prerequisites
+        env:
+          PRODUCER: ${{ needs.candidate-admission.result }}
+          NATIVE: ${{ needs.packaged-launcher.result }}
+        run: |
+          test "$PRODUCER" = success
+          test "$NATIVE" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '26.15.0'
+          package-manager-cache: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gate-package-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: native-Windows-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/win32
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: native-macOS-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/darwin
+      - name: Bind both native results to this attempt and the admitted bytes
+        run: node scripts/ci/qualify-gate-package.mjs verify
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qualified-gate-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate
+          if-no-files-found: error

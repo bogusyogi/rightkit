@@ -1,7 +1,6 @@
 # RightKit CI
 
-The pipeline this document implements (check → build → qualify → release) and its invariants are in
-[`PIPELINE-ARCHITECTURE.md`](PIPELINE-ARCHITECTURE.md); this file is the mechanics.
+Use [one gate entry](GATE-CONTRACT.md#public-gate-routes) for apps and agents. All four commands select a commit and run [preflight](GATE-PREFLIGHT.md). On a busy Dell or Mac, `rightkit-host-gate --to ci-only --commit HEAD` dispatches without taking the local compile lane. Use `--to ci` to require the local build first. Both wait for a successful matching run. See the [execution graph](PIPELINE-ARCHITECTURE.md#1-the-pipeline).
 
 **Dispatch only.** Under [GC-T25](GATE-CONTRACT.md) a push, merge or pull request starts no workflow, including on `main`. Chrome archive pin recording also requires an explicit dispatch. The interim G17 exception ended on 13 December 2026 ([#2351](https://github.com/bogusyogi/rightkit/issues/2351)).
 
@@ -188,7 +187,7 @@ Android compilation is dispatch-only with identical correlation checks; broker a
 for Android remains pending. Sources: `.github/workflows/ci.yml:4`, `publish.yml:4`, `android.yml:5`.
 
 **A gate start** (orthic#36 item 138; [GC-T25](GATE-CONTRACT.md)). The RustRight gate starts `ci.yml` with `request_id`,
-`expected_sha` and `expected_tree` and nothing else (`rightkit-gate --to ci`; `gate.json` names `ci.yml` on `main`). A
+`expected_sha` and `expected_tree` and nothing else (`rightkit-gate --to ci` or `--to ci-only`, `gate.json` names `ci.yml` on `main`). A
 dispatch with `expected_tree` and none of `units`, `units_file`, `all_units_exception` is a gate start:
 - the guard checks the three inputs' shape; `plan` stops, before preflight, unless the checkout is `expected_sha` and its
   tree is `expected_tree` (`ci-plan.mjs` checks the same again, and once more in hygiene's admission step);
@@ -346,7 +345,7 @@ exact-commit CI evidence for the dispatched commit (`verifyCiEvidence`, read wit
 successful `ci.yml` run, event `workflow_dispatch` on main, `head_sha` the commit, started by the gate, so its run name is
 `rightkit-shared-ci <request_id>` and its `plan` job passed the gate-start step that held the checkout to `expected_sha` and
 `expected_tree`; every job success or skipped; the run and job part is `checkGateRunJobs`, shared with `merge-batch.mjs`; the gate
-dispatches that run only after its local Class A and compile pass, G17). Signed broker receipts are no longer verified here (GC-A27;
+dispatches that run after preflight and, for `--to ci`, a local compile pass, GC-T25). Signed broker receipts are no longer verified here (GC-A27;
 RK-03); the qualification's archive digests are still bound to the sealed archive by `publish-admission.mjs bind`. Then it requires
 each unit's committed version, absent from its registry, and only allowsets the committed exception policy grants. A broker
 request ID is correlation only: this run cannot verify the broker, so an invented one grants nothing. The receipt is the

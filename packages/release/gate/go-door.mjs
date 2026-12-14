@@ -1,9 +1,5 @@
-// The door to the RustRight gate (CROSS-REPO.md R1-R3). `rightkit-gate --to <stage>` offers the three
-// canonical commands: `--to check` (Class A), `--to compile` (Class A + local compile + tests), and
-// `--to ci` (Class A + local compile + tests + workflow_dispatch CI). Packaging is reached through
-// `right-release` (E2), never a fourth door command. It never falls back to the legacy JS gate, never
-// retries, and never passes `--nonce` (R2).
-//
+// Public stages are preflight, compile, ci (local compile and tests before dispatch), and ci-only
+// (preflight directly to dispatch). Packaging stays with right-release. Only RustRight runs the gate.
 // One managed gate (bogusyogi/orthic#36 RK-01): the one installed in the RustRight folder, never one found on PATH, and
 // only after `gate version` reports the pinned commit (gate-pin.mjs). RK_GATE is honoured on hosted CI alone.
 //
@@ -32,11 +28,11 @@ import { GATE_COMMIT } from "./gate-pin.mjs";
 import { fillGateAdmission, unfilledSealedReleases } from "../gate-admission-fill.mjs";
 import { readGateStored } from "../gate-release-admission.mjs";
 
-// R1: the three canonical door stages mapped onto the Go gate's `--to` targets.
-export const GO_STAGES = Object.freeze({ check: "check", compile: "build", ci: "ci" });
+// R1: the four canonical door stages mapped onto the Go gate's `--to` targets.
+export const GO_STAGES = Object.freeze({ preflight: "check", compile: "build", ci: "ci", "ci-only": "ci-only" });
 
 // R3: every door stage goes to the RustRight Go gate; legacy-main.mjs is retired for door commands.
-export const SWITCHED_STAGES = Object.freeze(["check", "compile", "ci"]);
+export const SWITCHED_STAGES = Object.freeze(Object.keys(GO_STAGES));
 // One budget for the whole command (the gate's answer, the wait for its jobs, then for `--to ci` the CI run's
 // conclusion), under G16's cap. The gate is given what is left of it, never a clock of its own.
 export const DOOR_BUDGET_S = 55 * 60;
@@ -115,6 +111,7 @@ const requestedStage = (argv) => {
 
 export function wantsGoGate(argv) {
   const to = requestedStage(argv);
+  if (to === "check") return "preflight"; // Deprecated spelling used by older admission scripts.
   return SWITCHED_STAGES.includes(to) ? to : null;
 }
 
@@ -148,6 +145,18 @@ function parseJson(text) {
   try { return JSON.parse(body); } catch { /* fall through */ }
   const last = body.split(/\r?\n/).reverse().find((l) => l.trim().startsWith("{"));
   try { return last ? JSON.parse(last) : null; } catch { return null; }
+}
+
+// A successful process alone cannot prove any check ran. In particular, refuse an empty or
+// truncated report before printing a pass or waiting on jobs or a workflow.
+function completePreflight(report) {
+  const rows = report?.checks;
+  const counts = report?.counts;
+  return report?.status === "pass" && Array.isArray(rows) && rows.length > 0
+    && counts?.total === rows.length && counts.failed === 0 && (counts.skipped ?? 0) === 0
+    && counts.cached === rows.filter((row) => row?.status === "cached").length
+    && counts.ran === rows.length - counts.cached
+    && rows.every((row) => row?.id && (row.status === "pass" || row.status === "cached"));
 }
 
 function failingChecks(reply) {
@@ -196,7 +205,8 @@ export const CLASS_A_SLOWEST = 10;
  * log then showed that Class A took 16 minutes or 24 and not why (bogusyogi/orthic#36: `hygiene`, 13 runs, 950 to 1444 s
  * against a limit of 1800). Read-only: nothing here changes the answer, and a reply without the numbers prints nothing.
  */
-export function classASummary(reply, { top = CLASS_A_SLOWEST } = {}) {
+export function classASummary(reply, { top = CLASS_A_SLOWEST, legacy = false } = {}) {
+  const name = legacy ? "Class A" : "Preflight";
   const classA = reply?.class_a;
   const counts = classA?.counts;
   const whole = (n) => Number.isInteger(n) && n >= 0;
@@ -207,7 +217,7 @@ export function classASummary(reply, { top = CLASS_A_SLOWEST } = {}) {
     if (whole(counts[key]) && (counts[key] > 0 || key === "ran" || key === "cached")) parts.push(`${counts[key]} ${label}`);
   }
   const took = Number.isFinite(classA.seconds) && classA.seconds >= 0 ? `, ${seconds(classA.seconds)}` : "";
-  const lines = [`rightkit-gate: Class A: ${counts.total} checks: ${parts.join(", ")}${took}`];
+  const lines = [`rightkit-gate: ${name}: ${counts.total} checks: ${parts.join(", ")}${took}`];
   const timed = (Array.isArray(classA.checks) ? classA.checks : [])
     .filter((c) => c && typeof c.id === "string" && Number.isFinite(c.seconds) && c.seconds >= 0)
     .map((c) => ({ id: c.id.replace(/[^A-Za-z0-9._:@/+-]/g, "?").slice(0, 120), seconds: c.seconds }))
@@ -215,7 +225,7 @@ export function classASummary(reply, { top = CLASS_A_SLOWEST } = {}) {
   if (timed.length && top > 0) {
     const shown = timed.slice(0, top);
     const sum = timed.reduce((total, c) => total + c.seconds, 0);
-    lines.push(`rightkit-gate: Class A: slowest ${shown.length} of the ${timed.length} that ran (${seconds(sum)} of check time in all): ${shown.map((c) => `${c.id} ${seconds(c.seconds)}`).join(", ")}`);
+    lines.push(`rightkit-gate: ${name}: slowest ${shown.length} of the ${timed.length} that ran (${seconds(sum)} of check time in all): ${shown.map((c) => `${c.id} ${seconds(c.seconds)}`).join(", ")}`);
   }
   return lines;
 }
@@ -227,18 +237,22 @@ function runGate(argv, { cwd = process.cwd(), env = process.env, platform = proc
   const stage = wantsGoGate(argv);
   if (!stage) {
     const requested = requestedStage(argv);
-    err(`rightkit-gate: unsupported stage${requested ? ` --to ${requested}` : ""}; use --to check, --to compile, or --to ci (packaging runs via right-release)`);
+    err(`rightkit-gate: unsupported stage${requested ? ` --to ${requested}` : ""}; use --to preflight, --to compile, --to ci, or --to ci-only (packaging runs via right-release)`);
     return 2;
   }
   const parsed = parseDoorArgs(argv);
   if (parsed.problem) { err(`rightkit-gate: ${parsed.problem}`); return 2; }
   const workspaces = parsed.workspaces;
+  const dispatches = stage === "ci" || stage === "ci-only";
+  const light = stage === "preflight" || stage === "ci-only";
+  // Older publication scripts parse the exact "check" output. Keep it only for the deprecated alias.
+  const legacy = parsed.to === "check";
   // The CI workflow takes the whole commit; a workspace asked for would be run wider than asked, so it is refused.
-  if (stage === "ci" && workspaces.length) { err("rightkit-gate: --to ci: the CI workflow runs the whole commit; it cannot be limited to a workspace"); return 2; }
-  // The entry judges --rule-tier for `check` only; on any other stage it would be taken and acted on by nothing.
-  if (parsed["rule-tier"] && stage !== "check") { err(`rightkit-gate: --rule-tier is not supported by the door with --to ${stage}`); return 2; }
+  if (dispatches && workspaces.length) { err("rightkit-gate: --to " + stage + ": the CI workflow runs the whole commit; it cannot be limited to a workspace"); return 2; }
+  // The entry judges --rule-tier for preflight only; on any other stage it would be taken and acted on by nothing.
+  if (parsed["rule-tier"] && stage !== "preflight") { err(`rightkit-gate: --rule-tier is not supported by the door with --to ${stage}`); return 2; }
   // The Go gate runs one Class A for the commit, which is the compile tier; a tier it does not run is refused, never taken and dropped.
-  if (parsed["rule-tier"] === "release") { err("rightkit-gate: --rule-tier release is not supported by the door: the Go gate runs one Class A for the commit, the compile tier; nothing ran"); return 2; }
+  if (parsed["rule-tier"] === "release") { err("rightkit-gate: --rule-tier release is not supported by the door: the gate runs preflight at the compile tier; nothing ran"); return 2; }
   if (parsed["rule-tier"] && parsed["rule-tier"] !== "compile") { err(`rightkit-gate: --rule-tier must be compile or release, not ${JSON.stringify(parsed["rule-tier"])}`); return 2; }
   const located = managedGate({ env, platform, exists, homedir });
   if (!located.gate) { err(`rightkit-gate: ${located.problem}`); return 2; }
@@ -254,7 +268,7 @@ function runGate(argv, { cwd = process.cwd(), env = process.env, platform = proc
   // One deadline for the whole command; the gate is told the seconds that are left, and at least one.
   const deadline = startedAt + DOOR_BUDGET_S * 1000;
   const left = () => Math.max(0, Math.ceil((deadline - now()) / 1000));
-  const ctx = { gate, repo, env, spawn, out, err, sleep, left };
+  const ctx = { gate, repo, env, spawn, out, err, sleep, left, dispatches };
   // `ask` is one asking of the gate. A busy answer (another request holds a workspace's job) queues nothing of this request, so after the
   // held jobs pass the door asks again for the same commit and stage; a pass is only ever the gate's own answer to a request it took whole.
   const ask = (round) => {
@@ -273,38 +287,47 @@ function runGate(argv, { cwd = process.cwd(), env = process.env, platform = proc
       if (hosted) { err("rightkit-gate: the RustRight gate gave no answer in time; not asked again"); return 2; }
       return requestTimedOut(ctx, { reply, stderr: r.stderr });
     }
-    for (const line of classASummary(reply)) out(line);
+    for (const line of classASummary(reply, { legacy })) out(line);
     // `gate ci --to ci` (hosted) leaves `status` at "queued" when it ran jobs and gives its one answer in `final`.
-    const status = (stage === "ci" || hosted) ? (reply?.final ?? reply?.status) : (reply?.status ?? reply?.final);
+    const status = (dispatches || hosted) ? (reply?.final ?? reply?.status) : (reply?.status ?? reply?.final);
     const label = `--to ${stage}${workspaces.map((w) => ` --workspace ${w}`).join("")}`;
-    // The same request is already held by another: wait for its jobs under this budget, and submit nothing again.
+    if (light && (["busy", "queued"].includes(reply?.status) || ["jobs", "busy", "job_results", "results", "go_qa"].some((key) => reply?.[key]?.length))) {
+      err("rightkit-gate: --to " + stage + " returned unexpected local work");
+      return 2;
+    }
+    if (r.status === 0 && (status === "pass" || status === "dispatched" || (status === "queued" && stage === "compile"))) {
+      if (!completePreflight(reply.class_a)) { err("rightkit-gate: " + label + ": missing or inconsistent preflight results"); return 2; }
+      if (reply.to !== GO_STAGES[stage] || (!dispatches && reply.dispatch) || !SHA.test(reply.commit) || (SHA.test(commit) && commit !== reply.commit)) {
+        err("rightkit-gate: " + label + ": the gate answered for another stage or commit");
+        return 2;
+      }
+    }
+    // A busy compile must wait for the held jobs before asking for the rest.
     if (status === "busy" && !hosted) {
       const held = (Array.isArray(reply?.busy) ? reply.busy : []).filter((b) => b && typeof b.job === "string" && b.job);
       for (const b of held) out(`rightkit-gate: ${label}: held by another request: job ${b.job} (workspace ${b.workspace ?? "?"}, ${b.state ?? "state unknown"}, commit ${b.commit ?? "?"})`);
       if (held.length) {
-        const waited = waitForJobs(ctx, { label, jobs: held.map((b) => b.job), owned: [], heldCi: stage === "ci" });
+        const waited = waitForJobs(ctx, { label, jobs: held.map((b) => b.job), owned: [], heldCi: dispatches });
         // The held jobs passing is not this request's pass: the gate queued nothing else of it (other workspaces' todo is dropped).
         // Ask again; the answer to that is the pass, the failure, or another busy.
-        if (waited !== 0 || stage === "ci") return waited;
+        if (waited !== 0 || dispatches) return waited;
         if (round >= MAX_ASKS) { err(`rightkit-gate: ${label}: the gate said busy ${round} times; not a pass, and not asked again`); return 2; }
         if (left() === 0) { err(`rightkit-gate: ${label}: the held job(s) passed but the ${DOOR_BUDGET_S / 60} min budget is spent before the gate could be asked for the rest; not a pass`); return 2; }
         out(`rightkit-gate: ${label}: the held job(s) passed; asking the gate again for the rest of this request`);
         return ask(round + 1);
       }
     }
-    if (stage === "ci") {
-      // #2245: the gate's pass means Class A and the local jobs passed and CI was started. The run decides the rest.
-      const notPass = (why) => { err(`rightkit-gate: --to ci: ${why}; this is not a pass`); return 2; };
+    if (dispatches) {
+      // Dispatch is not a verdict. Wait for the run started for this request.
+      const notPass = (why) => { err(`rightkit-gate: --to ${stage}: ${why}; this is not a pass`); return 2; };
       const d = reply?.dispatch;
       if (d && typeof d === "object" && d.status !== "dispatched") return notPass(`CI was not started (${d.status ?? "no status"}${d.reason ? `: ${d.reason}` : ""})`);
       if (status === "refused") return notPass(`the gate refused${reply?.error ? `: ${reply.error}` : ""}`);
-      // A RustRight gate after rr-02-05 answers a started CI run with `dispatched` (Class A and the local jobs passed); the
-      // pinned fbd696b answers `pass`. Either is only a start: the run's own conclusion decides.
       if (status === "dispatched" && !(d && typeof d === "object")) return notPass("the gate said only that CI was started, with no start record");
       if (status === "queued") return notPass("the gate queued jobs and started no CI (a gate that waits for its jobs before CI is needed); the job(s) keep running");
-      if ((status === "pass" || status === "dispatched") && r.status === 0) return waitForCiRun(reply, { commit, repo, env, spawn, out, err, now, sleep, deadline });
+      if ((status === "pass" || status === "dispatched") && r.status === 0) return waitForCiRun(reply, { stage, commit, repo, env, spawn, out, err, now, sleep, deadline });
     } else if (status === "pass" && r.status === 0) {
-      out(`rightkit-gate: --to ${stage}: pass (RustRight gate, ${GO_STAGES[stage]})`);
+      out(`rightkit-gate: --to ${parsed.to}: pass (RustRight gate, ${stage === "preflight" ? parsed.to : GO_STAGES[stage]})`);
       return 0;
     }
     if (status === "class-a-failed" || status === "fail" || r.status === 1) {
@@ -314,13 +337,13 @@ function runGate(argv, { cwd = process.cwd(), env = process.env, platform = proc
       return 1;
     }
     // R3: wait on every queued job for whole-repository requests (compile or ci) on a service host.
-    if (status === "queued" && stage !== "check" && !hosted) {
+    if (status === "queued" && r.status === 0 && stage === "compile" && !hosted) {
       return waitForJobs(ctx, { label, jobs: jobIds(reply), owned: newJobs(reply) });
     }
-    if (status === "queued") { err(`rightkit-gate: --to ${stage} queued a job${stage === "check" ? "; a check queues nothing" : " the door cannot wait for here"}, so this is refused rather than read as a pass`); return 2; }
+    if (status === "queued") { err(`rightkit-gate: --to ${stage} queued a job the door cannot wait for here, so this is refused rather than read as a pass`); return 2; }
     const problems = Array.isArray(reply?.problems) ? reply.problems : [];
     const detail = [reply?.error, ...(problems.length ? problems : [reply?.reason])].filter((t) => typeof t === "string" && t);
-    err(`rightkit-gate: --to ${stage}: ${status ?? `the gate exited ${r.status}`}${detail.length ? `: ${detail.join("; ")}` : ""}`);
+    err(`rightkit-gate: --to ${parsed.to}: ${status ?? `the gate exited ${r.status}`}${detail.length ? `: ${detail.join("; ")}` : ""}`);
     return 2;
   };
   return ask(1);
@@ -334,7 +357,9 @@ function runGate(argv, { cwd = process.cwd(), env = process.env, platform = proc
  */
 export function runGoDoor(argv, options = {}) {
   const code = runGate(argv, options);
-  if (code !== 0) return code;
+  // A checks-only local run must not inspect or mutate any sealed package.
+  const stage = wantsGoGate(argv);
+  if (code !== 0 || stage === "preflight" || stage === "ci-only") return code;
   const { cwd = process.cwd(), env = process.env, platform = process.platform, spawn = spawnSync, err = (l) => console.error(l), out = (l) => console.log(l), exists = fs.existsSync, homedir = os.homedir, readFile = fs.readFileSync, managedGate = locateManagedGate } = options;
   const parsed = parseDoorArgs(argv);
   const repo = path.resolve(parsed.repo ?? cwd);
@@ -389,7 +414,7 @@ function requestTimedOut(ctx, { reply, stderr }) {
     if (body && typeof body === "object" && body.status !== "checking") late = body;
   }
   if (!late) {
-    err(`rightkit-gate: request ${id}: no answer yet: when last read (\`gate status ${id}\`) the service was still checking Class A; nothing is cancelled, because the gate has no request-level cancel and this request has queued no job the door knows of; the service may still start local jobs or, for --to ci, a CI run for it later; not asked again`);
+    err(`rightkit-gate: request ${id}: no answer yet: when last read (\`gate status ${id}\`) preflight was still running; nothing is cancelled, because the gate has no request-level cancel and this request has queued no job the door knows of; ${ctx.dispatches ? "CI may still start" : "the request may still finish"}; not asked again`);
     return 2;
   }
   err(`rightkit-gate: request ${id} was answered after the door stopped waiting (${late.status ?? "no status"}); not asked again`);
@@ -471,15 +496,16 @@ export function runNameCarries(title, runId) {
 
 // `--to ci` after the gate's pass: find the run the gate started and wait for its conclusion.
 // 0: the run concluded success. 1: it concluded failure. 2: anything else, with the reason. Nothing is cancelled.
-function waitForCiRun(reply, { commit, repo, env, spawn, out, err, now, sleep, deadline }) {
-  const refuse = (why) => { err(`rightkit-gate: --to ci: ${why}; this is not a pass`); return 2; };
+function waitForCiRun(reply, { stage, commit, repo, env, spawn, out, err, now, sleep, deadline }) {
+  const refuse = (why) => { err(`rightkit-gate: --to ${stage}: ${why}; this is not a pass`); return 2; };
   const d = reply?.dispatch;
   if (!d || typeof d !== "object") return refuse("the gate passed but named no CI run it started");
   const { run_id: runId, commit: sha, workflow } = d;
   if (typeof runId !== "string" || !RUN_ID.test(runId)) return refuse("the gate's start record names no run id");
   if (typeof sha !== "string" || !SHA.test(sha)) return refuse("the gate's start record names no commit");
   if (typeof workflow !== "string" || !WORKFLOW_FILE.test(workflow)) return refuse("the gate's start record names no workflow file");
-  if (typeof reply.commit === "string" && reply.commit !== sha) return refuse(`CI was started for ${sha}, but the gate passed ${reply.commit}`);
+  if (!Number.isSafeInteger(d.workflow_run_id) || d.workflow_run_id <= 0 || d.binding !== "refs/rightkit-gate-starts/" + runId) return refuse("the gate did not bind this request to a workflow run");
+  if (reply.commit !== sha) return refuse(`CI was started for ${sha}, but the gate passed ${reply.commit}`);
   if (SHA.test(commit) && commit !== sha) return refuse(`CI was started for ${sha}, not the commit asked for (${commit})`);
   const opts = { cwd: repo, env, encoding: "utf8", maxBuffer: 1 << 26, windowsHide: true };
   const origin = spawn("git", ["-C", repo, "remote", "get-url", "origin"], opts);
@@ -488,7 +514,7 @@ function waitForCiRun(reply, { commit, repo, env, spawn, out, err, now, sleep, d
   const label = `CI run for request ${runId} (${workflow} on ${slug})`;
   const left = () => Math.max(0, Math.round((deadline - now()) / 1000));
   if (left() === 0) return refuse(`no time is left of the ${DOOR_BUDGET_S / 60} min budget to wait for the ${label}; it was not cancelled, and asking again reads the same run`);
-  out(`rightkit-gate: --to ci: the gate passed and started CI${d.reused ? " earlier" : ""}; waiting for the ${label}, ${Math.ceil(left() / 60)} min at most`);
+  out(`rightkit-gate: --to ${stage}: the gate passed and started CI${d.reused ? " earlier" : ""}; waiting for the ${label}, ${Math.ceil(left() / 60)} min at most`);
   const findBy = now() + CI_FIND_S * 1000;
   const query = `repos/${slug}/actions/workflows/${workflow}/runs?event=workflow_dispatch&head_sha=${sha}&per_page=100`;
   let failures = 0;
@@ -508,14 +534,15 @@ function waitForCiRun(reply, { commit, repo, env, spawn, out, err, now, sleep, d
       if (mine.length > 1) return refuse(`${mine.length} runs carry the request id ${runId} (${mine.map((run) => run.id).join(", ")}), so the gate's run cannot be told apart`);
       if (mine.length === 1) {
         const run = mine[0];
+        if (run.id !== d.workflow_run_id || run.event !== "workflow_dispatch" || run.path !== ".github/workflows/" + workflow) return refuse("the run does not match the gate's dispatch record");
         if (run.head_sha !== sha) return refuse(`run ${run.id} carries the request id but is on ${run.head_sha}, not ${sha}`);
         // The gate starts a run once. A later attempt was started on GitHub, outside the gate (GC-T25).
         if (run.run_attempt !== 1) return refuse(`${run.html_url ?? `run ${run.id}`} is attempt ${run.run_attempt ?? "unknown"}: it was run again outside the gate, which started only the first attempt`);
         seen = run;
         if (run.status === "completed") {
           const where = run.html_url ?? `run ${run.id}`;
-          if (run.conclusion === "success") { out(`rightkit-gate: --to ci: pass (RustRight gate, then CI ${where} concluded success)`); return 0; }
-          if (run.conclusion === "failure") { err(`rightkit-gate: --to ci: CI failed: ${where}`); return 1; }
+          if (run.conclusion === "success") { out(`rightkit-gate: --to ${stage}: pass (RustRight gate, then CI ${where} concluded success)`); return 0; }
+          if (run.conclusion === "failure") { err(`rightkit-gate: --to ${stage}: CI failed: ${where}`); return 1; }
           return refuse(`CI ${where} concluded ${run.conclusion ?? "with no conclusion"}`);
         }
       } else if (!seen && now() >= findBy) {

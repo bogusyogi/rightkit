@@ -36,7 +36,7 @@ import { pathToFileURL } from "node:url";
 export const REPO = "bogusyogi/rightkit";
 export const BOARD = { repo: "bogusyogi/orthic", issue: 36 };
 const PUBLISH_WORKFLOWS = /^(qualify-direct|publish|publish-direct|publish-relay|publish-owner|publish-npm-owner|publish-reviewed|publish-swift|publish-app|registry-admin)$/;
-const GATE_PASS = /rightkit-gate: --to check: pass \(RustRight gate, check\)/;
+const GATE_PASS = /rightkit-gate: --to preflight: pass \(RustRight gate, preflight\)/;
 
 class Refusal extends Error {}
 // The run name carries a request ID, so a run is matched by its workflow file.
@@ -175,7 +175,7 @@ function boardComments() {
 function localClassA(sha) {
   const env = { ...process.env };
   delete env.RK_GATE;
-  return sh(process.execPath, ["packages/release/bin/rightkit-gate.mjs", "--to", "check", "--commit", sha], { env });
+  return sh(process.execPath, ["packages/release/bin/rightkit-gate.mjs", "--to", "preflight", "--commit", sha], { env });
 }
 
 export async function mergeBatch({ pr, method = "squash", apply = false, waitMain = false, log = console.log }) {

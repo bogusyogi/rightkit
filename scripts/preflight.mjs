@@ -80,6 +80,7 @@ import { frozenManifestProblems, packageIdentity } from "./ci/published-manifest
 import { releaseSwitchReadProblems } from "./ci/release-switch-reads.mjs";
 import { buildScriptScopeProblems } from "./ci/build-script-scope.mjs";
 import { classACoverageProblems } from "./ci/class-a-coverage.mjs";
+import { ciContract } from "./ci/gate-preflight-contract.mjs";
 import { parseYaml } from "./ci/workflow-yaml.mjs";
 import { PUBLISH_ROUTE_CHECKS } from "./ci/publish-preflight.mjs";
 import { syncConsumerCopies } from "../packages/release/rightkit-sync.mjs";
@@ -881,6 +882,7 @@ export const RULES = Object.freeze([
   { id: "class-a-coverage", gap: "G36", run: classACoverage },
   { id: "publish-route-contract", gap: "G37", run: (o) => publishRouteContract(o) },
   { id: "consumer-copies", gap: "G38", run: (o) => consumerCopies(o) },
+  { id: "gate-ci-contract", run: ciContract },
   appRule("retired-alias"),
   // G13-G22, the app defects, in app-check's order.
   ...APP_RULES.filter((rule) => !APP_RULES_FIRST.includes(rule.id)),

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3
+
+- Generate preflight workflows with the same engine as the launcher. Check the minimum launcher version on adoption.
+
 ## 0.5.2
 
 - Pin RustRight 2b4e86a26 so an invalid stored workspace cannot return success after Class A passes.

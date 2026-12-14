@@ -212,7 +212,8 @@ test("the check job verifies the tree right after its checkout, before every oth
     assert.ok(tree.includes("git rev-parse HEAD") && tree.includes("exit 1"), "compares the commit and stops the job");
     assert.ok(!tree.slice(tree.indexOf("run: |")).includes("${{"), "no input reaches the script text");
     assert.ok(check.indexOf("rightkit-gate") > check.indexOf("Verify the checked-out tree"), "the tree is verified before class A");
-    assert.ok(check.includes("check --commit HEAD"), `${file.label}: class A is still rightkit-gate check --commit HEAD`);
+    assert.ok(check.includes("rightkit-gate --to preflight --commit HEAD"), `${file.label}: invoke the preflight of the installed gate`);
+    assert.doesNotMatch(file.content, /rightkit-gate\s+--to(?:=|\s+)ci(?:-only)?\b/, "a hosted job must never dispatch CI again");
     // Every other job still needs the check job.
     const withNeeds = file.content.split(/\n {2}(?=[A-Za-z][A-Za-z0-9-]*:\n)/).slice(1);
     assert.ok(withNeeds.some((job) => /needs: .*\bcheck\b/.test(job)), `${file.label}: a job needs check`);

@@ -487,7 +487,7 @@ function denialMessage(blocked) {
     return '[HOOK:rightkit-door:block]\nWhy: pnpm install --lockfile-only requires --ignore-scripts to disable lifecycle scripts.\nRequired: add --ignore-scripts to the lockfile command.';
   }
   if (blocked.startsWith('agent-door:')) {
-    return `[HOOK:rightkit-door:block]\nWhy: direct build or test entry is outside the managed door: ${blocked.slice('agent-door:'.length)}\nRequired: run rightkit-host-gate --to compile or --to package (the gate ends at package).`;
+    return `[HOOK:rightkit-door:block]\nWhy: direct build or test entry is outside the managed door: ${blocked.slice('agent-door:'.length)}\nRequired: run rightkit-host-gate --to preflight, --to compile, --to ci or --to ci-only (preflight then hosted CI without local compilation).`;
   }
   return `[HOOK:rustright-managed-build:block]\nWhy: RustRight manages local cargo and rustup on this machine; direct local use is forbidden: ${blocked}\nRequired: Run it through RustRight ("rustright cargo ...", "rustright rustc ..." or "rustright rustdoc ..."). Cargo or rustup on another host over ssh is allowed.`;
 }
