@@ -23,8 +23,13 @@
 //! to the chat: as added context after a tool call or a prompt, or as the next prompt when
 //! a run ends. A message goes persisted (`<id>.txt`), claimed (`claimed/<id>.<secs>.claimed`),
 //! emitted (`claimed/<id>.<secs>.sent`, after the output was written; the sender's `seen` receipt
-//! is sent then) and confirmed (`confirm_receipts`). A claim never emitted (crash, closed pipe) is
-//! given back to the inbox after 120 s. A message is never cut: one over 131,072 bytes is set aside
+//! is sent then, and `claimed/<id>.pending` says the body is not confirmed yet) and confirmed
+//! (a later run finds the message header in the chat's transcript, `confirm_bodies`: the mark goes
+//! and the sender gets `picked-up`). A claim never emitted (crash, closed pipe) is
+//! given back to the inbox after 120 s, and so is a body still unconfirmed after 120 s when the
+//! transcript was read and did not show it (the harness threw the output away), once
+//! (`claimed/<id>.resent`); `unconfirmed` lists what still is, for `<cli> chat inbox`. A message
+//! is never cut: one over 131,072 bytes is set aside
 //! as `.refused` and its sender gets a `refused` receipt. Each run also writes `codex-hook-seen/<session-id>` so the sender knows the
 //! hook is installed and trusted, and what the chat was last doing: `<unix seconds> <tag>`,
 //! the tag being the hook event name (`PostToolUse`, `UserPromptSubmit`, `Stop`, ...). A Stop
@@ -550,7 +555,7 @@ fn mtime(path: &Path) -> SystemTime {
 
 /// A message a hook run holds: persisted -> claimed (`claimed/<id>.<secs>.claimed`, the claim time
 /// in the name so a crash leaves the age readable) -> emitted (`claimed/<id>.sent`, once the hook's
-/// output was written) -> confirmed (the transcript shows it, `confirm_receipts`).
+/// output was written) -> confirmed (the transcript shows its header, `confirm_bodies`).
 struct Claimed {
     id: String,
     path: PathBuf,
@@ -566,8 +571,10 @@ struct Claims {
 /// Give claims that were never emitted back to the inbox: a hook run that died after its rename,
 /// or whose output could not be written, must not strand the message. A message already back in
 /// the inbox is left alone. Delivery is at least once: a run that wrote its output and died
-/// before marking it sent hands the message over again after `CLAIM_TIMEOUT_SECS`.
-fn recover_abandoned(dir: &Path, claimed_dir: &Path) {
+/// before marking it sent hands the message over again after `CLAIM_TIMEOUT_SECS`. With `judged`
+/// (this run read the chat's transcript, `confirm_bodies`) a body emitted that long ago and still
+/// `pending` is given back too, once.
+fn recover_abandoned(dir: &Path, claimed_dir: &Path, judged: bool) {
     let Ok(entries) = std::fs::read_dir(claimed_dir) else {
         return;
     };
@@ -580,6 +587,10 @@ fn recover_abandoned(dir: &Path, claimed_dir: &Path) {
             break;
         }
         let path = entry.path();
+        if judged && path.extension().is_some_and(|x| x == "sent") {
+            resend_unconfirmed(dir, claimed_dir, &path, now);
+            continue;
+        }
         if path.extension().is_none_or(|x| x != "claimed") {
             continue;
         }
@@ -605,10 +616,173 @@ fn recover_abandoned(dir: &Path, claimed_dir: &Path) {
     }
 }
 
+/// The id and claim time of `claimed/<id>.<secs>.sent` (or `.claimed`); `None` for any other name.
+fn id_and_secs(path: &Path) -> Option<(String, u64)> {
+    let stem = path.file_stem()?.to_string_lossy().into_owned();
+    let (id, at) = stem.rsplit_once('.')?;
+    Some((id.to_string(), at.parse().ok()?)).filter(|(id, _)| safe_component(id))
+}
+
+/// A body emitted `CLAIM_TIMEOUT_SECS` ago that the chat's transcript never showed (`sent` is its
+/// `.sent` file; it is still `pending`): the harness did not take the hook's output. It goes back
+/// to the inbox, so the next claim hands it over again, and `claimed/<id>.resent` keeps that to
+/// once. The second emission that stays unconfirmed is listed by `unconfirmed`, not repeated.
+///
+/// One exclusive rename of `.pending` to `.resent` takes both marks at once: it fails when the
+/// body is not pending (another run confirmed it, `confirm_bodies`, or took it) and when it was
+/// resent before, so a body just confirmed is never handed over again, and a run that races this
+/// one cannot resend twice.
+fn resend_unconfirmed(dir: &Path, claimed_dir: &Path, sent: &Path, now: u64) {
+    let Some((id, at)) = id_and_secs(sent) else {
+        return;
+    };
+    if now.saturating_sub(at) < CLAIM_TIMEOUT_SECS
+        || rightkit_fs::rename_exclusive(
+            &claimed_dir.join(format!("{id}.pending")),
+            &claimed_dir.join(format!("{id}.resent")),
+        )
+        .is_err()
+    {
+        return;
+    }
+    if rightkit_fs::rename_exclusive(sent, &dir.join(format!("{id}.txt"))).is_ok()
+        && let Some(root) = chat_root()
+    {
+        let store = super::store::Store::at_chat_folder(&root);
+        super::trace::mark(&store, &id, "hook_claim", "unconfirmed_requeued");
+    }
+}
+
+/// Codex's harness throws a hook's output away when it is late or not read, and the write still
+/// succeeds (#855), so `.sent` only proves the output was written. Each body emitted for this
+/// chat stays `pending` (`claimed/<id>.pending`) until the end of its `transcript` shows the
+/// message header (`envelope::body_marker`; the wake line carries the id too, never the header):
+/// then the mark goes and the sender gets `picked-up`. True when the transcript was read, which
+/// lets `recover_abandoned` judge the bodies still pending; false when nothing waits or it could
+/// not be read. A body already handed over a second time (`.resent`) whose new `.sent` is also
+/// `CLAIM_TIMEOUT_SECS` old is not judged again: it stays pending for `unconfirmed`, and every
+/// hook run after it does not read the transcript for it.
+fn confirm_bodies(store: &super::store::Store, claimed_dir: &Path, transcript: &str) -> bool {
+    let mut pending: Vec<String> = Vec::new();
+    let mut resent: Vec<String> = Vec::new();
+    let mut sent: Vec<(String, u64)> = Vec::new();
+    for path in std::fs::read_dir(claimed_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+    {
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+        match path.extension().and_then(|x| x.to_str()) {
+            Some("pending") => pending.extend(stem.filter(|id| safe_component(id))),
+            Some("resent") => resent.extend(stem.filter(|id| safe_component(id))),
+            Some("sent") => sent.extend(id_and_secs(&path)),
+            _ => {}
+        }
+    }
+    let now = now_secs();
+    pending.retain(|id| {
+        !resent.contains(id)
+            || !sent
+                .iter()
+                .any(|(s, at)| s == id && now.saturating_sub(*at) >= CLAIM_TIMEOUT_SECS)
+    });
+    if pending.is_empty() {
+        return false;
+    }
+    let Ok(bytes) =
+        rightkit_logs::tail_bytes(Path::new(transcript), super::receipts::TRANSCRIPT_TAIL)
+    else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    for id in pending {
+        // Only the run that removes the mark reports: one that lost the race to a resend
+        // (`resend_unconfirmed`) or an `--ack` (`retrieved`) must not say `picked-up`.
+        if text.contains(&super::envelope::body_marker(&id))
+            && std::fs::remove_file(claimed_dir.join(format!("{id}.pending"))).is_ok()
+        {
+            super::receipts::body_confirmed(store, &id);
+        }
+    }
+    true
+}
+
+/// A body the Codex hook emitted that its chat's transcript did not show within
+/// `CLAIM_TIMEOUT_SECS` (see `confirm_bodies`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unconfirmed {
+    pub id: String,
+    /// When the hook claimed (and wrote) it, in unix seconds.
+    pub emitted_secs: u64,
+    /// The whole text the hook wrote, header first.
+    pub text: String,
+}
+
+/// The bodies emitted to Codex thread `thread` that are still unconfirmed, oldest first: what
+/// `<cli> chat inbox` shows so the chat can read what its hook's output may have lost.
+pub fn unconfirmed(thread: &str) -> Vec<Unconfirmed> {
+    if !safe_component(thread) {
+        return Vec::new();
+    }
+    let Some(claimed) = Tool::Codex
+        .inbox_root()
+        .map(|root| root.join(thread).join("claimed"))
+    else {
+        return Vec::new();
+    };
+    let now = now_secs();
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(&claimed).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|x| x != "sent") {
+            continue;
+        }
+        let Some((id, at)) = id_and_secs(&path) else {
+            continue;
+        };
+        if now.saturating_sub(at) < CLAIM_TIMEOUT_SECS
+            || !claimed.join(format!("{id}.pending")).exists()
+        {
+            continue;
+        }
+        if let Ok(bytes) = std::fs::read(&path) {
+            out.push(Unconfirmed {
+                id,
+                emitted_secs: at,
+                text: String::from_utf8_lossy(&bytes).into_owned(),
+            });
+        }
+    }
+    out.sort_by_key(|u| u.emitted_secs);
+    out
+}
+
+/// The chat read the body of message `id` from `unconfirmed` (`inbox --ack`): it is no longer
+/// pending, so it is not given back to the inbox, and its sender hears `picked-up`, as the chat
+/// has the body now (only when this call removed the mark, so a body just handed over again is
+/// not reported).
+pub fn retrieved(thread: &str, id: &str) {
+    if safe_component(thread)
+        && safe_component(id)
+        && let Some(root) = Tool::Codex.inbox_root()
+    {
+        let pending = root
+            .join(thread)
+            .join("claimed")
+            .join(format!("{id}.pending"));
+        if std::fs::remove_file(pending).is_ok()
+            && let Some(chat) = chat_root()
+        {
+            super::receipts::body_confirmed(&super::store::Store::at_chat_folder(&chat), id);
+        }
+    }
+}
+
 /// Claim waiting messages (oldest first), up to `TEXT_CAP` bytes in all but always at least one,
 /// into `claimed/`. Nothing is cut: a message over `MESSAGE_CAP` is moved aside as `.refused` and
 /// reported in `Claims::refused`.
-fn claim(dir: &Path) -> Claims {
+fn claim(dir: &Path, judged: bool) -> Claims {
     let mut out = Claims {
         held: Vec::new(),
         refused: Vec::new(),
@@ -618,7 +792,7 @@ fn claim(dir: &Path) -> Claims {
     }
     let claimed_dir = dir.join("claimed");
     let _ = rightkit_fs::private_cached::ensure_dir(&claimed_dir);
-    recover_abandoned(dir, &claimed_dir);
+    recover_abandoned(dir, &claimed_dir, judged);
     let mut files: Vec<(SystemTime, PathBuf, u64)> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -823,11 +997,19 @@ fn run(tool: Tool) -> i32 {
         started,
         &mut std::io::stdout().lock(),
         &|held| {
-            // Emitted: the output reached the harness, so the sender hears `seen` now (not when
-            // the file was merely claimed).
+            // Emitted: the output was written, so the sender hears `seen` now (not when the
+            // file was merely claimed). Codex may still throw the output away, so its body stays
+            // `pending` until the transcript shows it (`confirm_bodies`). Only a text that carries
+            // the header marker can be confirmed that way; one that does not is not marked, so it
+            // is never judged missing and handed over again.
             if let Some(root) = chat_root() {
                 let store = super::store::Store::at_chat_folder(&root);
                 for c in held {
+                    if tool == Tool::Codex && c.text.contains(&super::envelope::body_marker(&c.id))
+                    {
+                        let pending = c.path.with_file_name(format!("{}.pending", c.id));
+                        let _ = write_private(&pending, b"");
+                    }
                     crate::chat::receipts::seen(&store, &c.id);
                 }
             }
@@ -1046,7 +1228,20 @@ fn hook_output(
     }
     // The store of Chat folder the message files were claimed from.
     let store = super::store::Store::at_chat_folder(&chat_root()?);
-    let claims = claim(&dir);
+    // A Codex body is picked up only when its header is in the chat's transcript, not when the
+    // output was written (`confirm_bodies`); the bodies still missing from it go back (`claim`).
+    let judged = tool == Tool::Codex
+        && own_turn
+        && hook.transcript_path.as_deref().is_some_and(|path| {
+            // The chat's own rollout only (its file name holds the session id): `is_own_turn`
+            // checks that for `PostToolUse` alone, and another event's transcript, a subagent's
+            // for one, would judge the chat's bodies missing.
+            Path::new(path)
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().contains(session))
+                && confirm_bodies(&store, &dir.join("claimed"), path)
+        });
+    let claims = claim(&dir, judged);
     prune(&dir.join("claimed"));
     // A message too large to hand over whole is never cut: its sender is told it was refused.
     for id in &claims.refused {
@@ -1572,7 +1767,7 @@ mod harness_tests {
         assert!(!handed_to_chat(&dir.join("claimed"), "m-late", true));
         assert_eq!(tag(&seen), "StopEnded");
         // The next run claims it again.
-        assert_eq!(claim(&dir).held.len(), 1);
+        assert_eq!(claim(&dir, false).held.len(), 1);
     }
 
     #[test]

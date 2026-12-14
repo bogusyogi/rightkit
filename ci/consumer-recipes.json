@@ -3949,9 +3949,9 @@
       "pkId": "PK165",
       "id": "ci/consumers/rightkit-chat-bridge/src/main.rs",
       "files": {
-        "Cargo.toml": "164dc311b1d2f3141ac6050bf3075a72139ccf39e4aba6c50432910facf6eb12",
-        "README.md": "55704f4024119e42fc28dad9e529ce3ef1cf30f95166889d902ba765087b996b",
-        "src/main.rs": "72b5d81d5ee3555eaee6746feb93cbac8930deaabd875b7391786c6db9841925"
+        "Cargo.toml": "d9e9ef5e24319697ea79e271c40007b4b29c0ae8ef4b1f158a821bfe1d282240",
+        "README.md": "0ea70f7d604d1e06011841e85b0e55d3ef645e723c1a49360071ba29817c76d1",
+        "src/main.rs": "54fbde242047d619e19fd953e92384e44390012c4f2fbce45c8d35441731e959"
       }
     },
     "rightkit-device-link-types": {

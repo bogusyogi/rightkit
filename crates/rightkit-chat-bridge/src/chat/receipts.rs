@@ -5,10 +5,14 @@
 //!   only when its delivery ran past `LATE_AFTER_MS`;
 //! * `seen`: the chat's hook claimed the message and wrote it into its output for the chat's model
 //!   (persisted -> claimed -> emitted; a claim whose output was never written is recovered after
-//!   120 s and handed over again, so delivery is at least once);
-//! * `picked-up`: the message was in Codex's own queue and the thread took it from there, or a
-//!   Claude chat's hook found a socket-delivered message's id in the chat's own transcript
-//!   (`picked_up_in_transcript`);
+//!   120 s and handed over again, so delivery is at least once). The harness may still have
+//!   thrown that output away, so for a hidden Codex delivery (a one-line wake in Codex's queue,
+//!   the body in the hook inbox) this is also "woken, body pending";
+//! * `picked-up`: the message itself is in the chat: a Codex thread took a message queued whole
+//!   from its queue, or the chat's own transcript shows it (a Claude socket delivery's id,
+//!   `picked_up_in_transcript`; a hidden Codex delivery's header, `body_confirmed`). A wake line
+//!   leaving Codex's queue is not a pick-up, and a body whose header never shows goes back to the
+//!   inbox once (`codex_hook::confirm_bodies`);
 //! * `released`: a held message was read from the chat inbox (`inbox --ack`), or the chat that
 //!   held it said it let it through;
 //! * `refused`: the owner refused a held message (`inbox --refuse`), or the chat said it refused
@@ -132,6 +136,10 @@ pub struct Outbox {
 pub struct Watch {
     pub msg_id: String,
     pub queue_id: String,
+    /// The queue row is a wake line: the body waits in the hook inbox, so the row leaving the
+    /// queue is no pick-up.
+    #[serde(default)]
+    pub wake_only: bool,
     pub from_device: String,
     pub from_session: String,
     /// The receiving chat, `"<chat> on <computer>"`.
@@ -251,11 +259,28 @@ pub fn late_delivered(
 pub fn seen(store: &Store, msg_id: &str) {
     super::trace::resumed(store, msg_id, "hook_queue_wait", "emitted");
     super::trace::mark(store, msg_id, "hook_pickup", "emitted");
-    note_route(store, msg_id, SEEN, "handed to the chat as added context");
+    note_route(
+        store,
+        msg_id,
+        SEEN,
+        "handed to the chat as added context; not yet in its transcript",
+    );
+}
+
+/// A hidden Codex delivery's body header is in the chat's transcript: the harness took the hook's
+/// output, so the sender gets `picked-up` now, not when the wake line left Codex's queue.
+pub fn body_confirmed(store: &Store, msg_id: &str) {
+    super::trace::mark(store, msg_id, "harness_pickup", "transcript_observed");
+    note_route(
+        store,
+        msg_id,
+        PICKED_UP,
+        "the message is in the chat's transcript",
+    );
 }
 
 /// How much of the end of a chat's transcript `picked_up_in_transcript` reads.
-const TRANSCRIPT_TAIL: u64 = 4 * 1024 * 1024;
+pub(super) const TRANSCRIPT_TAIL: u64 = 4 * 1024 * 1024;
 /// Marks of messages already reported picked up from a transcript (one per message id).
 const PICKUP_DIR: &str = "receipt-pickup";
 
@@ -426,10 +451,21 @@ pub fn expired(store: &Store, session: &str, env: &Envelope) {
 /// A message went into Codex's own queue (`queue_id`, which the queue row carries): watch it
 /// until the thread takes it. `chat_name` is the receiving Codex chat.
 pub fn watch_codex_queue(store: &Store, env: &Envelope, queue_id: &str, chat_name: &str) {
+    watch_queue(store, env, queue_id, chat_name, false);
+}
+
+/// `watch_codex_queue` for a wake line (hidden delivery): the row leaving the queue is only
+/// noted in the trace, and the sender hears `picked-up` once the body shows in the transcript.
+pub fn watch_codex_wake_line(store: &Store, env: &Envelope, queue_id: &str, chat_name: &str) {
+    watch_queue(store, env, queue_id, chat_name, true);
+}
+
+fn watch_queue(store: &Store, env: &Envelope, queue_id: &str, chat_name: &str, wake_only: bool) {
     super::trace::waiting(store, &env.id, "codex_queue_wait");
     let watch = Watch {
         msg_id: env.id.clone(),
         queue_id: queue_id.to_string(),
+        wake_only,
         from_device: env.from.device.clone(),
         from_session: env.from.session.clone(),
         by: by_label(chat_name, &computer_of(store)),
@@ -462,7 +498,25 @@ pub fn background(store: &Store) {
 fn check_watches(store: &Store) {
     let now = now_ms();
     for (path, watch) in store.list_records::<Watch>(WATCH_DIR) {
-        let (state, detail) = if deliver_codex::queue_row_pending(&watch.queue_id) == Some(false) {
+        let taken = deliver_codex::queue_row_pending(&watch.queue_id) == Some(false);
+        // A wake line's row leaving the queue, or staying past the window, is no verdict on the
+        // message: its sender hears about the body (`seen`, `picked-up`), not about the wake.
+        if watch.wake_only {
+            if taken {
+                super::trace::resumed(store, &watch.msg_id, "codex_queue_wait", "wake_line_taken");
+                store.remove_record(&path);
+            } else if now.saturating_sub(watch.created_ms) > WINDOW_MS {
+                super::trace::resumed(
+                    store,
+                    &watch.msg_id,
+                    "codex_queue_wait",
+                    "wake_line_expired",
+                );
+                store.remove_record(&path);
+            }
+            continue;
+        }
+        let (state, detail) = if taken {
             (
                 PICKED_UP,
                 "the Codex thread took the message from its queue",
@@ -939,7 +993,7 @@ pub fn prune(store: &Store) {
 }
 
 /// One receipt update as a line for people and chats, for example
-/// `"receipt: <id> delivered to <chat> on <device> (seen)"`.
+/// `"receipt: <id> picked up by <chat> on <device> (picked-up)"`.
 pub fn describe(update: &Update) -> String {
     let by = if update.by.is_empty() {
         "a chat"
@@ -952,7 +1006,9 @@ pub fn describe(update: &Update) -> String {
         DELIVERED => format!(
             "receipt: {id} delivered to {by} after a slow send that may have been reported unknown ({detail})"
         ),
-        SEEN => format!("receipt: {id} delivered to {by} (seen)"),
+        SEEN => {
+            format!("receipt: {id} handed to {by} by its hook, not yet in its transcript (seen)")
+        }
         PICKED_UP => format!("receipt: {id} picked up by {by} (picked-up)"),
         RELEASED => format!("receipt: {id} released by {by} (released)"),
         REFUSED => format!("receipt: {id} refused by {by} (refused: {detail})"),
