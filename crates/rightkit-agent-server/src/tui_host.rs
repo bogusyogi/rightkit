@@ -7002,7 +7002,7 @@ async fn handle_event(
                         session.session_action_kinds.clear();
                         if let Some(id) = session.session_action_id.take() {
                             let target = if action == "gone-fork" {
-                                match host.session_action("fork", &id, None).await {
+                                match host.session_action("fork_here", &id, None).await {
                                     Ok(line) => {
                                         let forked = parse_forked_session_id(&line);
                                         if forked.is_none() {

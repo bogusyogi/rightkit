@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.8
+
+- An auxiliary daemon (`serve --db <path>` on a database other than the default) publishes its discovery record beside that database as `<database file>.daemon.port`, atomic and owner-only like the primary's file. It removes the record on exit only while the record is still its own. `stop --db <path>` reads that record and stops the daemon with the same cooperative-then-pinned-signal steps as `stop`. Before, an auxiliary daemon wrote no record, so nothing could stop it except a raw signal. The primary's `<state root>/daemon.port` is never written or removed by an auxiliary daemon, even one whose database sits in the state root (bogusyogi/rightkit#1979, bogusyogi/coderight#699).
+- The terminal's "Session folder is gone" card: Fork here now forks into the folder the terminal runs in (`POST /sessions/{id}/fork` with `workspaceRoot`), as the card says. Before, the fork kept the deleted folder (bogusyogi/coderight#691).
+
 ## 0.3.7
 
 - A resumed session keeps the provider's cached prefix. The `Session state` text told with a user turn (the line, plus the start-of-session git snapshot the first time) is stored with the session, as `toldSessionState` in `config_json`. A resumed process rebuilds each earlier turn with the text it carried and tells the state again only when it differs from what the model was last told. Before, a resumed process rebuilt earlier turns without the line and re-told it with its first message, which cost one cache miss on every resume (bogusyogi/coderight#790, bogusyogi/rightkit#1983). A fork copies the record together with the parent's config, so a fork's copied turns rebuild the same way.
