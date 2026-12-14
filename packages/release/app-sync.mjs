@@ -14,10 +14,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { parse as parseToml } from "smol-toml";
+import { loadTomlParse } from "./toml-parser.mjs";
 import { CARGO_PROFILE_TEMPLATE, checkManifestProfiles, loadCargoProfileTemplate } from "./cargo-profile-contract.mjs";
 import { defaultReleaseConfigFile, isJsonReleaseConfig } from "./release-config.mjs";
 
+const parseToml = loadTomlParse();
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
 export const STANDARD_VERSION = "2026-12-11.1";
 export const CANONICAL_RUST_CHANNEL = "1.100.1";

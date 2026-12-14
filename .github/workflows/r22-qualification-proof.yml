@@ -62,7 +62,7 @@ jobs:
           go build -trimpath -ldflags "-X main.commit=edf0693461d94f27e284ed8ab6818b882c063ae3" -o "$RUNNER_TEMP/gate-bin/gate-standard" ./standard
       - name: Verify RustRight removes temporary programs on both harness exits
         working-directory: rightkit
-        run: node --test scripts/ci/gate-harness-cleanup.test.mjs
+        run: node --test scripts/ci/hosted/gate-harness-cleanup.test.mjs
       - name: Pin the standard with the script shipped to hosted app jobs
         working-directory: rightkit
         run: |

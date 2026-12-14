@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { main } from "../preflight.mjs";
+import { repositoryName } from "../../packages/release/consumer-input-contracts.mjs";
 import { loadTomlParse } from "../../packages/release/toml-parser.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 import { assertGateStartFits, matrixMaxParallel, planHost, planHygiene, requiredShardCommands, selectionArgs, shardsConfig } from "./shards.mjs";
@@ -77,6 +78,20 @@ export function managedInputs(dir, env) {
   return { commit, parent, release };
 }
 
+// The isolated repository deliberately has no remotes. Use only the Git
+// metadata of the source whose objects the gate has mounted, never its files.
+export function sourceRepositoryName(release) {
+  const previous = process.env.RK_REPOSITORY_NAME;
+  delete process.env.RK_REPOSITORY_NAME;
+  try {
+    const name = repositoryName(path.resolve(release, "../.."));
+    if (!name) throw new Error("preflight requires a GitHub source origin for Windows checkout path limits");
+    return name;
+  } finally {
+    if (previous !== undefined) process.env.RK_REPOSITORY_NAME = previous;
+  }
+}
+
 async function managed() {
   const { commit, parent, release } = managedInputs(root, process.env);
   process.env.RK_RELEASE_PACKAGE_ROOT = release;
@@ -86,6 +101,7 @@ async function managed() {
   if (!json(root, "gate.json").checks?.some((check) => check.id === "repository-preflight" && check.reads_commit === true)) {
     throw new Error("repository-preflight must be bound to the selected commit");
   }
+  process.env.RK_REPOSITORY_NAME = sourceRepositoryName(release);
   console.log(`preflight: repository rules on ${commit}, base ${parent}`);
   const code = await main(["--commit", commit], { snapshot: root });
   console.log("preflight: planning Windows and macOS commands and scanning their selected inputs");

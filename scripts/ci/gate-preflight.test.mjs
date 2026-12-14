@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { checkPins, ciContract, compareJobs } from "./gate-preflight-contract.mjs";
-import { managedInputs, selectedRange } from "./gate-preflight.mjs";
+import { managedInputs, selectedRange, sourceRepositoryName } from "./gate-preflight.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 import { RULES } from "../preflight.mjs";
 
@@ -55,21 +55,35 @@ test("generated workflow, launcher, producer, compiled binaries and consumers sh
   assert.match(checkPins(launcher, generator, parseYaml(altered))[0], /embeds/);
 });
 
-test("a selected check compares its own first parent and refuses a foreign or missing head", () => {
-  const git = (arg) => execFileSync("git", ["rev-parse", arg], { cwd: root, encoding: "utf8" }).trim();
-  const commit = git("HEAD");
-  assert.deepEqual(selectedRange(root, commit), { commit, parent: git("HEAD^1") });
-  assert.throws(() => selectedRange(root, git("HEAD^1")), /GATE_COMMIT/);
-  assert.throws(() => selectedRange(root, ""), /GATE_COMMIT/);
+function history(t) {
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "rk-preflight-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  git("init", "-q");
+  for (const message of ["parent", "selected"]) {
+    git("-c", "user.name=Preflight", "-c", "user.email=preflight@example.invalid", "-c", "commit.gpgsign=false",
+      "commit", "--allow-empty", "-qm", message);
+  }
+  return { dir, git, commit: git("rev-parse", "HEAD"), parent: git("rev-parse", "HEAD^1") };
+}
+
+test("a selected check compares its own first parent and refuses a foreign or missing head", (t) => {
+  const { dir, commit, parent } = history(t);
+  assert.deepEqual(selectedRange(dir, commit), { commit, parent });
+  assert.throws(() => selectedRange(dir, parent), /GATE_COMMIT/);
+  assert.throws(() => selectedRange(dir, ""), /GATE_COMMIT/);
+});
+
+test("Windows path checks resolve the source origin when the managed copy has no remote", (t) => {
+  const { dir, git } = history(t);
+  const release = path.join(dir, "packages", "release");
+  assert.throws(() => sourceRepositoryName(release), /GitHub source origin/);
+  git("remote", "add", "origin", "https://github.com/bogusyogi/rightkit.git");
+  assert.equal(sourceRepositoryName(release), "rightkit");
 });
 
 test("the managed executable resolves the source parser and rejects a tree-only cache before running checks", (t) => {
-  // Reproduce linkGit's detached metadata and module layout. No checkout,
-  // package install, fabricated revision or second repository scan is needed.
-  const copy = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "rk-preflight-"));
-  t.after(() => fs.rmSync(copy, { recursive: true, force: true }));
-  const git = (name) => execFileSync("git", ["rev-parse", name], { cwd: root, encoding: "utf8" }).trim();
-  const commit = git("HEAD");
+  const { dir: copy, commit, parent } = history(t);
   const link = ".git/objects/info/alternates";
   const objects = fs.existsSync(path.join(root, link)) ? read(link).trim() : path.join(root, ".git", "objects");
   fs.mkdirSync(path.join(copy, ".git", "refs"), { recursive: true });
@@ -77,7 +91,6 @@ test("the managed executable resolves the source parser and rejects a tree-only 
   fs.writeFileSync(path.join(copy, ".git", "HEAD"), commit + "\n");
   fs.writeFileSync(path.join(copy, link), objects + "\n");
   const env = { ...process.env, GATE_COMMIT: commit, GATE_LANE: "check" };
-  const parent = git("HEAD^1");
   // A depth-one checkout cannot support a committed diff. At depth two
   // Git can answer the same HEAD^ and merge-base queries as pushRange.
   const boundary = path.join(copy, ".git", "shallow");
@@ -90,9 +103,19 @@ test("the managed executable resolves the source parser and rejects a tree-only 
     fs.cpSync(path.join(root, dir), path.join(copy, dir), {
       recursive: true,
       filter: (file) => !file.split(path.sep).includes("node_modules") && !file.endsWith(".test.mjs") &&
-        (fs.statSync(file).isDirectory() || /\.(mjs|json)$/.test(file)),
+        (fs.statSync(file).isDirectory() || /\.(mjs|json|toml)$/.test(file)),
     });
   }
+  fs.copyFileSync(path.join(root, "scripts/ci/gate-ssot-cases.test.mjs"), path.join(copy, "scripts/ci/gate-ssot-cases.test.mjs"));
+  fs.cpSync(path.join(root, "e2e-app"), path.join(copy, "e2e-app"), {
+    recursive: true, filter: (file) => !["node_modules", "target", ".git"].includes(path.basename(file)),
+  });
+  execFileSync("git", ["add", "--force", "e2e-app"], { cwd: copy, stdio: "pipe" });
+  delete env.NODE_TEST_CONTEXT; // A new test runner must execute its own tests, not defer to the parent.
+  const isolated = spawnSync(process.execPath, ["--test", "--test-name-pattern=L171", "scripts/ci/gate-ssot-cases.test.mjs"],
+    { cwd: copy, env, encoding: "utf8" });
+  assert.equal(isolated.status, 0, isolated.stdout + isolated.stderr);
+  assert.match(isolated.stdout, /L171 app sync/);
   const plan = JSON.parse(read("gate.json"));
   delete plan.checks.find((check) => check.id === "repository-preflight").reads_commit;
   fs.writeFileSync(path.join(copy, "gate.json"), JSON.stringify(plan));

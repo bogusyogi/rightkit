@@ -11,13 +11,17 @@ import { FILES_ROWS, WINDOWS_NSIS_SIGNING_CONTRACT } from "../../packages/releas
 import { COMPILE_STAGE_DEFER, HOST_ROWS } from "../../packages/release/admission-host.mjs";
 import { aa14 } from "../../packages/release/app-acceptance-lines.mjs";
 import { commitMessageProblems } from "../../packages/release/app-check.mjs";
-import { discoverRepo, renderGateJson } from "../../packages/release/app-sync.mjs";
+import { managedInputs } from "./gate-preflight.mjs";
 import { scanDist } from "../../packages/release/dist-scan.mjs";
 import { resolveGitHubDistribution } from "../../packages/release/github-upload-gate.mjs";
 import { uploadVerifiedR2File } from "../../packages/release/r2-verified-upload.mjs";
 import { assertInstalledQaAdmission, loadQaFloor, validateAppQaConfig } from "../../packages/release/release-qa-receipt.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
+if (process.env.GATE_LANE === "check") {
+  process.env.RK_RELEASE_PACKAGE_ROOT = managedInputs(root, process.env).release;
+}
+const { discoverRepo, renderGateJson } = await import("../../packages/release/app-sync.mjs");
 const app = join(root, "e2e-app");
 const config = JSON.parse(readFileSync(join(app, "right-release.config.json")));
 

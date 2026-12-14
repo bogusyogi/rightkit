@@ -53,6 +53,7 @@ test("one manual candidate path requires both reports before emitting qualified 
     const install = steps.findIndex((s) => s.run === "pnpm install --filter rightkit-shared --filter @rightkit/release... --frozen-lockfile --ignore-scripts");
     assert.ok(install > 0 && install < steps.findIndex((s) => s.run?.includes("go build")), name + " needs the locked parser before preflight");
   }
+  assert.ok(jobs["candidate-admission"].steps.some(step => step.run === "node --test scripts/ci/hosted/gate-harness-cleanup.test.mjs"));
   const verdict = jobs.qualified;
   assert.deepEqual(verdict.needs, ["candidate-admission", "packaged-launcher"]);
   assert.equal(verdict.if, "always()");
