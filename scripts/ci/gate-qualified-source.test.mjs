@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { prepareQualified, assertAuthenticatedContext } from "./reviewed-candidate.mjs";
 import { syntheticLiveCIOnly } from "./fixtures/synthetic-live-ci-only.mjs";
 import { syntheticNativeTransitions } from "./fixtures/synthetic-native-transitions.mjs";
+import { syntheticRegressionReplay } from "./fixtures/synthetic-regression-replay.mjs";
 
 const sourceSha = "1".repeat(40), engine = "2".repeat(40), tree = "3".repeat(40), repository = "bogusyogi/rightkit";
 const hash = (data) => createHash("sha256").update(data).digest("hex");
@@ -65,7 +66,9 @@ function fixture(t) {
       outcomes: { rust_build: "pass", rust_test: "pass", node_build: "pass", node_test: "pass", go_test: "pass" },
       counts: { jobs: 2, go_qa: 1, repair_go_qa: 1 }, products: { rust_sha256: "3".repeat(64), frontend_sha256: "4".repeat(64) },
       parser: { name: "smol-toml", version: "1.9.1", source_tree_sha256: "5".repeat(64), isolated_tree_sha256: "5".repeat(64), resolved_relative: "node_modules/smol-toml/dist/index.js" } };
-    files[`proofs/${host}/native.json`] = json({ schema: "rightkit.gate-native/1", ok: true, platform: host === "windows" ? "win32" : "darwin", identity, gate: hash(gate), checker: hash(standard), journey: { initial: "a".repeat(40), stale: "b".repeat(40), valid: "c".repeat(40), failed: "d".repeat(40), executable: "e".repeat(64), generated,
+    const platform = host === "windows" ? "win32" : "darwin", executable = "e".repeat(64);
+    const { substituted, ...replay } = syntheticRegressionReplay({ platform, executable });
+    files[`proofs/${host}/native.json`] = json({ schema: "rightkit.gate-native/1", ok: true, platform, identity, gate: hash(gate), checker: hash(standard), ...replay, journey: { initial: "a".repeat(40), stale: "b".repeat(40), valid: "c".repeat(40), failed: "d".repeat(40), executable, substituted, generated,
       ...syntheticNativeTransitions({ host, engine, generated, probeSha256: probeHash }) } });
     const live = syntheticLiveCIOnly({ host, repository, commit: sourceSha, tree, engine, engineSha256: hash(gate), archiveSha256: units[0].sha256, runId: "123", runAttempt: "1" });
     files[`proofs/${host}/dispatch-child.json`] = live.childBytes;

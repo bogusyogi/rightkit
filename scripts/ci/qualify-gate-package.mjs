@@ -11,6 +11,8 @@ import { candidateIdentity } from "./gate-native-result.mjs";
 import * as scannerOwner from "../../packages/release/secret-scan.mjs";
 import { readArchiveEntries, scanArchiveForSecrets } from "./archive-secret-scan.mjs";
 import { GATE_DISTRIBUTION_UNITS, GATE_QUALIFICATION_HOSTS, GATE_QUALIFICATION_SCHEMA, fileSha256, validateJourneySummary, validateLiveCIOnly, validateGateQualification } from "./gate-qualification.mjs";
+import { cargoJourney } from "./hosted/gate-cargo-e2e.mjs";
+import { engineRegressions } from "./hosted/gate-engine-regressions.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const { GITHUB_SHA: commit, RUNNER_TEMP: temp, RUSTRIGHT: engine } = process.env;
@@ -189,6 +191,18 @@ async function consume() {
   const probe = summary.artifacts.find((row) => row.name === "probe");
   assert.ok(probe && fileSha256(probe.path) === probe.sha256, "native observer changed after qualification");
   const journey = await nativeJourney({ pkg, env, run, engine, probe: probe.path });
+  // Replay the SSOT-linked cases against the exact gate the packaged entry just ran.
+  // A missing, skipped, duplicated or substituted result fails here and again at the join.
+  const cargo = await cargoJourney({ pkg, env, run, engine });
+  // RustRight's harness takes its programs by fixed names from one folder; the journey cache names the
+  // gate by its key. Give the harness the same bytes under the name it reads, and nothing else.
+  const replayBins = fs.mkdtempSync(path.join(temp, "regression-bins-"));
+  const replayGate = path.join(replayBins, process.platform === "win32" ? "gate.exe" : "gate");
+  fs.copyFileSync(actualGate.path, replayGate, fs.constants.COPYFILE_EXCL);
+  assert.equal(fileSha256(replayGate), actualGate.sha256, "the replay would run another gate");
+  const regressions = engineRegressions({ engine, gate: replayGate, workspace: path.dirname(engineRepo) });
+  assert.equal(fileSha256(replayGate), actualGate.sha256, "the regression replay changed its gate");
+  assert.equal(fileSha256(env.RK_GATE), actualGate.sha256, "the regression replay changed the qualified gate");
   assert.deepEqual(readCandidate(), manifest, "native consumption changed the admitted distribution");
   const manifestSha256 = fileSha256(path.join(packDir, "manifest.json"));
   const units = manifest.units.map((unit, i) => ({ ...exact(unit), archiveScan: scans.get(unit.name), bytesVerified: fileSha256(path.join(packDir, unit.file)) === unit.sha256, status: "pass", executed: i === 0 ? summary.subcase_counts.passed + attempt : generated.executed, ignored: 0, skipped: 0, consumer: { verified: true, qualification: i === 0 ? "real packaged launcher and native journeys" : "real packaged workflow generator", engine }, steps: i === 0 ? [{ command: "native packaged launcher journeys", executed: summary.subcase_counts.passed, failed: 0 }] : [{ command: "render node and hybrid workflows from packaged generator", executed: generated.executed, failed: 0 }] }));
@@ -197,7 +211,7 @@ async function consume() {
   const identity = candidateIdentity({ record: read(path.join(dir, "stored-admission.json")), commit, tree, version, engine,
     archiveSha256: manifest.units[0].sha256, run: runIdentity.runId, attempt: runIdentity.runAttempt });
   write(path.join(evidence, "native.json"), { schema: "rightkit.gate-native/1", ok: true, platform: process.platform,
-    identity, gate: binaryIdentity.gate_sha256, checker: binaryIdentity.standard_sha256, journey });
+    identity, gate: binaryIdentity.gate_sha256, checker: binaryIdentity.standard_sha256, journey, cargo, regressions });
   write(path.join(evidence, "receipt.json"), { schema: 1, kind: "verify", host, registry: "npm", commit, manifestSha256, manifestRunId: manifest.runId, manifestRunAttempt: manifest.runAttempt, repository: process.env.GITHUB_REPOSITORY, ...runIdentity, engine: binaryIdentity, allowHostExclusion: [], allowNoTest: [], allowIgnored: [], allowMissingAssets: [], units });
   // The downloadable engine is the same executable the native journeys and launcher just used.
   fs.copyFileSync(actualGate.path, path.join(evidence, process.platform === "win32" ? "gate.exe" : "gate"));

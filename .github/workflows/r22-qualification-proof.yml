@@ -68,6 +68,9 @@ jobs:
       - name: Check the shipped workflow generator and evidence rules
         working-directory: rightkit
         run: node --test packages/ci/gate-dispatch.test.mjs scripts/ci/gate-native-result.test.mjs scripts/ci/gate-qualification.test.mjs scripts/ci/gate-qualified-source.test.mjs
+      - name: Replay named RightKit regressions and generate steps for this repository
+        working-directory: rightkit
+        run: node scripts/ci/hosted/gate-rightkit-regressions.mjs --candidate
       - name: Build the matching gate and standard in a private home
         working-directory: rustright/qualification-gate/src
         run: |

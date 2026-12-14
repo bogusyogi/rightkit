@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { fileSha256, validateGateQualification } from "./gate-qualification.mjs";
 import { syntheticLiveCIOnly } from "./fixtures/synthetic-live-ci-only.mjs";
 import { syntheticNativeTransitions } from "./fixtures/synthetic-native-transitions.mjs";
+import { syntheticRegressionReplay } from "./fixtures/synthetic-regression-replay.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 
 const commit = "1".repeat(40), engine = "2".repeat(40), tree = "3".repeat(40);
@@ -56,6 +57,9 @@ function fixture(dir) {
           parser: { name: "smol-toml", version: "1.9.1", source_tree_sha256: "d".repeat(64), isolated_tree_sha256: "d".repeat(64), resolved_relative: "node_modules/smol-toml/dist/index.js" } } } });
     const nativeFile = path.join(dir, "proofs", host, "native.json"), native = read(nativeFile);
     Object.assign(native.journey, syntheticNativeTransitions({ host, engine, generated: native.journey.generated, probeSha256: probeHash }));
+    const { substituted, ...replay } = syntheticRegressionReplay({ platform: native.platform, executable: native.journey.executable });
+    Object.assign(native, replay);
+    native.journey.substituted = substituted;
     put(nativeFile, native);
     const live = syntheticLiveCIOnly({ host, repository, commit, tree, engine, engineSha256: gateHash, archiveSha256: units[0].sha256, ...run });
     put(path.join(dir, "proofs", host, "dispatch.json"), live.report);
@@ -109,6 +113,16 @@ test("matched distribution proof accepts a complete pair and refuses stale, part
     ["installed marker is in a private gate home", () => mutateNative((j) => { j.toolchain.installed_marker.file = path.win32.join(j.toolchain.homes[0], "f".repeat(32), ".installed"); }), /outside the shared request state/],
     ["installed marker hash missing", () => mutateNative((j) => { delete j.toolchain.installed_marker.sha256; }), /marker identity is missing/],
     ["installer ledger hash missing", () => mutateNative((j) => { delete j.toolchain.ledger_sha256; }), /ledger identity is missing/],
+    ["missing Cargo archive journey", () => mutateJson("proofs/windows/native.json", (q) => { delete q.cargo; }, true)],
+    ["Cargo feature change reused the cold job", () => mutateJson("proofs/windows/native.json", (q) => { q.cargo.changed.job = q.cargo.cold.job; }, true), /unchanged job/],
+    ["Cargo journey ran in another owner", () => mutateJson("proofs/windows/native.json", (q) => { q.cargo.changed.owner = "foreign/rk_archive_probe/b:1"; }, true)],
+    ["missing regression replay", () => mutateJson("proofs/windows/native.json", (q) => { delete q.regressions; }, true), /missing regression results/],
+    ["empty regression replay", () => mutateJson("proofs/windows/native.json", (q) => { q.regressions = []; }, true), /missing, duplicated or substituted regression result/],
+    ["one regression case dropped", () => mutateJson("proofs/windows/native.json", (q) => { q.regressions.pop(); }, true), /missing, duplicated or substituted regression result/],
+    ["one regression case replaced by a repeat of another", () => mutateJson("proofs/windows/native.json", (q) => { q.regressions[0] = q.regressions[1]; }, true), /missing, duplicated or substituted regression result/],
+    ["macOS regression list presented for Windows", () => mutateJson("proofs/windows/native.json", (q) => { q.regressions = read(path.join(dir, "proofs/macos/native.json")).regressions; }, true), /missing, duplicated or substituted regression result/],
+    ["substituted executable was never observed", () => mutateNative((j) => { delete j.substituted; })],
+    ["substitution control ran the qualified executable", () => mutateNative((j) => { j.substituted = j.executable; }), /no substitution/],
     ["missing actual live dispatch", () => fs.rmSync(path.join(dir, "proofs/windows/dispatch.json"))],
     ["different child report bytes", () => fs.appendFileSync(path.join(dir, "proofs/windows/dispatch-child.json"), "changed")],
     ["unexpected local Go compilation", () => mutateJson("proofs/windows/dispatch.json", (q) => { q.observations.go_compile_calls = 1; }, true)],
