@@ -6,6 +6,12 @@
 // XDND 5 runs between the two processes. What the scenarios compare is two independent records of the same
 // drop: the crate's DropReport (which window and pid the drop reached, what the target answered) and the
 // child's own events.log, plus the bytes the child wrote down when the data reached it.
+// A target that does not take the drop has three different outcomes, one scenario each: a window that is not
+// XDND-aware gets no report (drop_on returns an error and offers nothing); an aware target that answers with the
+// accept bit clear gets a report with status_received true and accepted false; an aware target that never
+// answers XdndStatus gets a report with status_received false and accepted false. A report with accepted true
+// and status_received false does not occur: os_drop sets both from the one XdndStatus (os_drop.rs:557-558 in
+// rightkit-qa 0.10.26), so no scenario builds one or asserts on one.
 // Windows and macOS: os_drop::drop_on must refuse in words and drag nothing.
 use crate::report::Report;
 
@@ -68,6 +74,9 @@ mod linux {
         report.scenario("26b-drop-not-aware", || drop_not_aware(&shown(&display)?));
         report.scenario("26b-drop-refused-by-target", || {
             drop_refused(&shown(&display)?)
+        });
+        report.scenario("26b-drop-status-withheld", || {
+            drop_status_withheld(&shown(&display)?)
         });
     }
 
@@ -354,10 +363,13 @@ mod linux {
         fs::create_dir_all(&fixtures).map_err(|e| format!("create the fixtures: {e}"))?;
         let first = fixtures.join("alpha.txt");
         let second = fixtures.join("second file.txt");
+        let third = fixtures.join("tag#3.txt");
         let first_bytes: &[u8] = b"alpha fixture bytes\n";
         let second_bytes: &[u8] = b"second fixture\r\nwith two lines\n";
+        let third_bytes: &[u8] = b"third fixture, a name with a number sign\n";
         fs::write(&first, first_bytes).map_err(|e| format!("write a fixture: {e}"))?;
         fs::write(&second, second_bytes).map_err(|e| format!("write a fixture: {e}"))?;
+        fs::write(&third, third_bytes).map_err(|e| format!("write a fixture: {e}"))?;
         let root = fixtures
             .to_str()
             .filter(|r| {
@@ -365,10 +377,12 @@ mod linux {
                     .all(|b| b.is_ascii_alphanumeric() || b"/-._~".contains(&b))
             })
             .ok_or_else(|| format!("the fixture folder {fixtures:?} needs URI escapes"))?;
-        let want = format!("file://{root}/alpha.txt\r\nfile://{root}/second%20file.txt\r\n");
-        let paths = vec![first, second];
+        let want = format!(
+            "file://{root}/alpha.txt\r\nfile://{root}/second%20file.txt\r\nfile://{root}/tag%233.txt\r\n"
+        );
+        let paths = vec![first, second, third];
         ensure(uri_list(&paths) == want.as_bytes(), || {
-            "os_drop::uri_list does not write file:// lines ended by CRLF with %20 for a space"
+            "os_drop::uri_list does not write file:// lines ended by CRLF with %20 for a space and %23 for a number sign"
                 .to_string()
         })?;
 
@@ -386,7 +400,11 @@ mod linux {
         expect_eq(
             "the files the report names",
             done.files.clone(),
-            vec!["alpha.txt".to_string(), "second file.txt".to_string()],
+            vec![
+                "alpha.txt".to_string(),
+                "second file.txt".to_string(),
+                "tag#3.txt".to_string(),
+            ],
         )?;
         expect_eq(
             "the types the target read",
@@ -396,6 +414,24 @@ mod linux {
         let received = target
             .file("received.bin")
             .ok_or("the target wrote nothing down")?;
+        // The bytes the child received, not the crate's own encoding: the number sign arrived as %23, and no
+        // raw one is anywhere in the list (the fixture folder holds none, checked above).
+        let escaped: &[u8] = b"/tag%233.txt\r\n";
+        ensure(
+            received.windows(escaped.len()).any(|part| part == escaped),
+            || {
+                format!(
+                    "the target did not receive tag%233.txt for the file tag#3.txt: {:?}",
+                    String::from_utf8_lossy(&received)
+                )
+            },
+        )?;
+        ensure(!received.contains(&b'#'), || {
+            format!(
+                "the target received a raw number sign: {:?}",
+                String::from_utf8_lossy(&received)
+            )
+        })?;
         ensure(received == want.as_bytes(), || {
             format!(
                 "the target received {:?}, the drop offered {want:?}",
@@ -411,6 +447,11 @@ mod linux {
             "the second dropped file as the target read it",
             target.file("dropped-1.bin"),
             Some(second_bytes.to_vec()),
+        )?;
+        expect_eq(
+            "the third dropped file, tag#3.txt, as the target read it from tag%233.txt",
+            target.file("dropped-2.bin"),
+            Some(third_bytes.to_vec()),
         )?;
         expect_eq("the target's own count", events.of("received").len(), 1)?;
         expect_eq(
@@ -544,6 +585,101 @@ mod linux {
             target.file("received.bin"),
             None,
         )
+    }
+
+    /// A target that is XDND-aware and withholds XdndStatus: it receives XdndEnter and every XdndPosition and
+    /// never answers. The source gets no system answer, so there is nothing to accept: it must not drop, the
+    /// target must not finish, and no data may move. This is a different outcome from the two above. The window
+    /// that is not XDND-aware is never offered the drop (drop_on returns an error). The target that refuses
+    /// answers (status_received true, accepted false). This one answers nothing (status_received false,
+    /// accepted false), and drop_on still returns its report.
+    fn drop_status_withheld(display: &str) -> Result<(), String> {
+        let tmp = TempDir::new("rk-qa-xdnd-withheld")?;
+        let target = Target::start("withhold", &tmp.path().join("target"))?;
+        let done = drop_on(
+            display,
+            &DragPayload::Text("offered to a target that never answers".to_string()),
+            target.point(),
+        )
+        .map_err(|e| format!("drop_on: {}", e.0))?;
+        let events = target.events_until(|e| !e.of("leave").is_empty());
+        // The crate's record: the drop reached the child's own window, and nothing came back.
+        expect_eq("the report's protocol", done.protocol.as_str(), "xdnd")?;
+        expect_eq("the XDND version", done.version, 5)?;
+        expect_eq("the report's target pid", done.target_pid, Some(target.pid))?;
+        expect_eq(
+            "the report's target window",
+            done.target_window,
+            target.window,
+        )?;
+        ensure(done.target_is_app, || {
+            "the report does not take the target for the app's own window".to_string()
+        })?;
+        ensure(done.positions_sent >= 1, || {
+            "the crate sent no XdndPosition, so the target was never offered the drop".to_string()
+        })?;
+        ensure(!done.status_received && !done.system_answered(), || {
+            format!("a target that sent no XdndStatus has a system answer in the report: {done:?}")
+        })?;
+        expect_eq("the report's accept bit", done.accepted, false)?;
+        expect_eq("the report's last action", done.action.clone(), None)?;
+        ensure(!done.dropped, || {
+            format!("the source dropped on a target that never answered: {done:?}")
+        })?;
+        ensure(
+            !done.finished && done.finished_accepted.is_none() && done.finished_action.is_none(),
+            || format!("a target that never answered finished a drop: {done:?}"),
+        )?;
+        ensure(done.data_requested.is_empty(), || {
+            format!("data moved to a target that never answered: {done:?}")
+        })?;
+        ensure(!done.completed(), || {
+            "a drop nobody answered counts as completed".to_string()
+        })?;
+        expect_eq(
+            "the offered types",
+            done.offered.clone(),
+            vec!["text/plain".to_string(), "UTF8_STRING".to_string()],
+        )?;
+        // The child's own record: it was reached, and it sent and received nothing more.
+        let enters = events.of("enter");
+        expect_eq("XdndEnter messages the target received", enters.len(), 1)?;
+        expect_eq(
+            "XDND version the target saw",
+            enters[0].number("version")?,
+            5,
+        )?;
+        expect_eq(
+            "XdndPosition messages the target received",
+            events.of("position").len(),
+            done.positions_sent as usize,
+        )?;
+        ensure(!events.of("leave").is_empty(), || {
+            "the source never left a target that never answered".to_string()
+        })?;
+        std::thread::sleep(Duration::from_millis(300));
+        let later = target.events();
+        for kind in ["status", "drop", "finished", "received"] {
+            expect_eq(
+                &format!("`{kind}` lines in the target's own log"),
+                later.of(kind).len(),
+                0,
+            )?;
+        }
+        expect_eq(
+            "what the silent target received",
+            target.file("received.bin"),
+            None,
+        )?;
+        expect_eq(
+            "the type the silent target asked for",
+            target.file("received.type"),
+            None,
+        )?;
+        println!(
+            "NOTE 26b-drop-status-withheld: an XDND-aware target that never sends XdndStatus is reported with status_received=false and accepted=false, and no drop, completion or data follows. The report accepted=true with status_received=false does not occur: os_drop sets both from the one XdndStatus (os_drop.rs:557-558 in rightkit-qa 0.10.26), so none was built here."
+        );
+        Ok(())
     }
 
     /// The rule that a drop offers only a run's fixture files, checked where it names a refusal.

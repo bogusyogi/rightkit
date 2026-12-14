@@ -6,6 +6,8 @@
 // the answer goes out, so the harness reads a record the target made itself.
 //   aware    accepts the drop (XdndStatus accept bit set, action copy)
 //   refuse   is XDND-aware but answers every XdndStatus with the accept bit clear
+//   withhold is XDND-aware and logs every XdndEnter, XdndPosition, XdndDrop and XdndLeave it receives, but
+//            sends no XdndStatus at all, never reads the selection, writes nothing and sends no XdndFinished
 //   unaware  has a window and a pid but no XdndAware property, so XDND never reaches it
 use std::error::Error;
 use std::fs::{self, File, OpenOptions};
@@ -40,7 +42,7 @@ pub fn serve_if_asked() {
         return;
     }
     let (Some(mode), Some(dir)) = (args.get(2), args.get(3)) else {
-        eprintln!("usage: {FLAG} <aware|refuse|unaware> <dir>");
+        eprintln!("usage: {FLAG} <aware|refuse|withhold|unaware> <dir>");
         std::process::exit(2);
     };
     match run(mode, Path::new(dir)) {
@@ -89,6 +91,7 @@ struct Target {
     conn: RustConnection,
     a: Atoms,
     win: Window,
+    answers: bool,
     accept: bool,
     dir: PathBuf,
     log: File,
@@ -96,10 +99,11 @@ struct Target {
 }
 
 fn run(mode: &str, dir: &Path) -> Fallible<()> {
-    let (aware, accept) = match mode {
-        "aware" => (true, true),
-        "refuse" => (true, false),
-        "unaware" => (false, false),
+    let (aware, answers, accept) = match mode {
+        "aware" => (true, true, true),
+        "refuse" => (true, true, false),
+        "withhold" => (true, false, false),
+        "unaware" => (false, false, false),
         other => return Err(format!("unknown mode {other}").into()),
     };
     fs::create_dir_all(dir)?;
@@ -166,6 +170,7 @@ fn run(mode: &str, dir: &Path) -> Fallible<()> {
         conn,
         a,
         win,
+        answers,
         accept,
         dir: dir.to_path_buf(),
         log,
@@ -231,6 +236,9 @@ impl Target {
                 d[2] >> 16,
                 d[2] & 0xffff
             ))?;
+            if !self.answers {
+                return Ok(());
+            }
             let flags = u32::from(self.accept);
             let action = if self.accept {
                 self.a.action_copy
@@ -255,6 +263,9 @@ impl Target {
     fn on_drop(&mut self, d: [u32; 5]) -> Fallible<()> {
         let (source, time) = (d[0], d[2]);
         self.log(format!("drop source={source}"))?;
+        if !self.answers {
+            return Ok(());
+        }
         let wanted = [self.a.uri_list, self.a.utf8, self.a.plain];
         let chosen = wanted.into_iter().find(|t| self.types.contains(t));
         let mut success = false;
@@ -314,6 +325,9 @@ impl Target {
             let Some(path) = line.strip_prefix("file://") else {
                 return Err(format!("not a file URI: {line}").into());
             };
+            // As a URI parser does: a raw `#` ends the path and starts a fragment, so a file name with a `#`
+            // in it reaches this target only as %23. A list that offered it raw names a file that is not there.
+            let path = path.split('#').next().unwrap_or(path);
             let path = PathBuf::from(std::ffi::OsString::from_vec(percent_decode(path)));
             fs::write(self.dir.join(format!("dropped-{i}.bin")), fs::read(path)?)?;
         }
