@@ -40,7 +40,7 @@ test("every workflow job has exactly one documented disposition", () => {
 test("generated workflow, launcher, producer, compiled binaries and consumers share one pin", () => {
   const launcher = read("packages/release/gate/gate-pin.mjs");
   const generator = read("packages/ci/manifest.mjs");
-  const proof = parseYaml(read(".github/workflows/r22-qualification-proof.yml"));
+  const yaml = read(".github/workflows/r22-qualification-proof.yml"), proof = parseYaml(yaml);
   const pin = proof.jobs["candidate-admission"].env.RUSTRIGHT;
   const other = pin === "a".repeat(40) ? "b".repeat(40) : "a".repeat(40);
   assert.deepEqual(checkPins(launcher, generator, proof), []);
@@ -51,8 +51,67 @@ test("generated workflow, launcher, producer, compiled binaries and consumers sh
     changed.jobs[id].env.RUSTRIGHT = other;
     assert.match(checkPins(launcher, generator, changed)[0], new RegExp(id));
   }
-  const altered = read(".github/workflows/r22-qualification-proof.yml").replace(`-X main.commit=${pin}`, `-X main.commit=${other}`);
+  // Mutate the actual workflow spelling. A stale mutation that changes no
+  // bytes must fail this test rather than silently exercising the good YAML.
+  const altered = yaml.replace("-X main.commit=$RUSTRIGHT", `-X main.commit=${other}`);
+  assert.notEqual(altered, yaml, "pin mutation did not change the actual workflow");
+  assert.ok(altered.includes(`-X main.commit=${other}`));
   assert.match(checkPins(launcher, generator, parseYaml(altered))[0], /embeds/);
+
+  const braces = yaml.replaceAll("$RUSTRIGHT", "${RUSTRIGHT}").replaceAll("$PREVIOUS_ENGINE", "${PREVIOUS_ENGINE}");
+  assert.notEqual(braces, yaml);
+  assert.deepEqual(checkPins(launcher, generator, parseYaml(braces)), []);
+  assert.deepEqual(checkPins(launcher, generator, parseYaml(yaml.replaceAll("-X main.commit=$RUSTRIGHT", `-X main.commit=${pin}`))), []);
+
+  const currentBuild = (changed) => changed.jobs["candidate-admission"].steps.find((step) => step.run?.includes("-X main.commit=$RUSTRIGHT"));
+  const previousBuild = (changed) => changed.jobs["packaged-launcher"].steps.find((step) => step.run?.includes("-X main.commit=$PREVIOUS_ENGINE"));
+  const checkout = (changed, id, location) => changed.jobs[id].steps.find((step) => step.with?.repository === "bogusyogi/rustright" && step.with.path === location);
+  const refused = (label, mutate, expected = /engine pin|engine commit/) => {
+    const changed = structuredClone(proof);
+    mutate(changed);
+    assert.notDeepEqual(changed, proof, `${label}: mutation changed no workflow data`);
+    assert.match(checkPins(launcher, generator, changed).join("\n"), expected, label);
+  };
+  for (const token of ["$UNKNOWN_ENGINE", "${UNKNOWN_ENGINE}", "${RUSTRIGHT:-" + other + "}"]) {
+    refused(`unbound embed ${token}`, (changed) => {
+      const step = currentBuild(changed);
+      step.run = step.run.replace("main.commit=$RUSTRIGHT", "main.commit=" + token);
+      step.env = { UNKNOWN_ENGINE: pin }; // an invented alias is not this contract's binding
+    });
+  }
+  refused("missing job pin", (changed) => { delete changed.jobs["candidate-admission"].env.RUSTRIGHT; });
+  refused("build step override", (changed) => { currentBuild(changed).env = { RUSTRIGHT: other }; });
+  refused("checkout step override", (changed) => { checkout(changed, "candidate-admission", "rustright").env = { RUSTRIGHT: other }; });
+  refused("consumer step override", (changed) => {
+    changed.jobs.qualified.steps.find((step) => step.run?.includes("qualify-gate-package.mjs join")).env = { RUSTRIGHT: other };
+  });
+  refused("shell reassignment", (changed) => { const step = currentBuild(changed); step.run = `export RUSTRIGHT=${other}\n` + step.run; });
+  refused("literal dollar in single quotes", (changed) => {
+    const step = currentBuild(changed);
+    step.run = step.run.replace('-ldflags "-X main.commit=$RUSTRIGHT"', "-ldflags '-X main.commit=$RUSTRIGHT'");
+  });
+  refused("wrong source checkout", (changed) => { checkout(changed, "candidate-admission", "rustright").with.ref = other; });
+  refused("unbound source directory", (changed) => { currentBuild(changed)["working-directory"] = "some-other-source"; });
+  refused("removed embed", (changed) => {
+    const step = currentBuild(changed); step.run = step.run.replace('-ldflags "-X main.commit=$RUSTRIGHT" ', "");
+  });
+  refused("empty embed", (changed) => {
+    const step = currentBuild(changed); step.run = step.run.replace("main.commit=$RUSTRIGHT", "main.commit=");
+  });
+
+  // The historical parser is the sole different-pin build. Its environment,
+  // preceding checkout and source directory must all bind the same revision.
+  assert.ok(previousBuild(proof), "actual historical parser build is missing");
+  refused("previous step override", (changed) => { previousBuild(changed).env = { PREVIOUS_ENGINE: other }; });
+  refused("previous source is current source", (changed) => { previousBuild(changed)["working-directory"] = "rustright/qualification-gate/src"; });
+  refused("previous checkout uses candidate ref", (changed) => { checkout(changed, "packaged-launcher", "rustright-previous").with.ref = "${{ env.RUSTRIGHT }}"; });
+  refused("previous embed uses candidate pin", (changed) => {
+    const step = previousBuild(changed); step.run = step.run.replace("main.commit=$PREVIOUS_ENGINE", "main.commit=$RUSTRIGHT");
+  });
+  refused("previous checkout is absent", (changed) => {
+    const job = changed.jobs["packaged-launcher"], old = checkout(changed, "packaged-launcher", "rustright-previous");
+    job.steps.splice(job.steps.indexOf(old), 1);
+  });
 });
 
 function history(t) {

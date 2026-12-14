@@ -1,4 +1,5 @@
 name: Qualify the gate package on Windows and macOS
+run-name: Gate qualification ${{ inputs.admission_commit }}
 on:
   workflow_dispatch:
     inputs:
@@ -6,8 +7,15 @@ on:
         description: Full RightKit SHA at the selected ref
         type: string
         required: true
+      ci_only_fixture:
+        description: Immutable canonical fixture SHA bound to this candidate
+        type: string
+        required: true
 permissions:
   contents: read
+concurrency:
+  group: gate-qualification
+  cancel-in-progress: false
 jobs:
   # Exercise the candidate against this repository's committed gate.json before changing any installed pin.
   candidate-admission:
@@ -15,7 +23,8 @@ jobs:
     timeout-minutes: 15
     env:
       REQUESTED: ${{ inputs.admission_commit }}
-      RUSTRIGHT: edf0693461d94f27e284ed8ab6818b882c063ae3
+      CI_ONLY_FIXTURE: ${{ inputs.ci_only_fixture }}
+      RUSTRIGHT: f2d28684787499ff03d26f75350e968aca9c5c74
     outputs:
       digest: ${{ steps.package.outputs.digest }}
     steps:
@@ -28,6 +37,7 @@ jobs:
         run: |
           test "$GITHUB_SHA" = "$REQUESTED"
           test "$(git -C rightkit rev-parse HEAD)" = "$REQUESTED"
+          [[ "$CI_ONLY_FIXTURE" =~ ^[0-9a-f]{40}$ ]]
           git -C rightkit rev-parse 'HEAD^{tree}'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -43,23 +53,28 @@ jobs:
         with:
           node-version: '26.15.0'
           package-manager-cache: false
+      - name: Verify canonical live fixture before candidate compilation
+        working-directory: rightkit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/gate-live-ci-only.mjs verify-fixture "$CI_ONLY_FIXTURE" "$RUSTRIGHT"
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
         with:
           version: 12.29.0
           run_install: false
       - name: Install preflight dependencies from the selected lock
         working-directory: rightkit
-        run: pnpm install --filter rightkit-shared --filter @rightkit/release... --frozen-lockfile --ignore-scripts
+        run: pnpm install --filter rightkit-shared --filter @rightkit/release... --filter @rightkit/ci... --frozen-lockfile --ignore-scripts
       - name: Check the shipped workflow generator and evidence rules
         working-directory: rightkit
-        run: node --test packages/ci/gate-dispatch.test.mjs scripts/ci/gate-native-result.test.mjs
+        run: node --test packages/ci/gate-dispatch.test.mjs scripts/ci/gate-native-result.test.mjs scripts/ci/gate-qualification.test.mjs scripts/ci/gate-qualified-source.test.mjs
       - name: Build the matching gate and standard in a private home
         working-directory: rustright/qualification-gate/src
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$RUSTRIGHT"
-          go build -trimpath -ldflags "-X main.commit=edf0693461d94f27e284ed8ab6818b882c063ae3" -o "$RUNNER_TEMP/gate-bin/gate" .
-          go build -trimpath -ldflags "-X main.commit=edf0693461d94f27e284ed8ab6818b882c063ae3" -o "$RUNNER_TEMP/gate-bin/gate-standard" ./standard
+          go build -trimpath -buildvcs=false -ldflags "-X main.commit=$RUSTRIGHT" -o "$RUNNER_TEMP/gate-bin/gate" .
+          go build -trimpath -buildvcs=false -ldflags "-X main.commit=$RUSTRIGHT" -o "$RUNNER_TEMP/gate-bin/gate-standard" ./standard
       - name: Verify RustRight removes temporary programs on both harness exits
         working-directory: rightkit
         run: node --test scripts/ci/hosted/gate-harness-cleanup.test.mjs
@@ -109,7 +124,10 @@ jobs:
   packaged-launcher:
     needs: candidate-admission
     runs-on: ${{ matrix.host }}
-    timeout-minutes: 15
+    timeout-minutes: 35
+    permissions:
+      contents: write
+      actions: write
     strategy:
       fail-fast: false
       matrix:
@@ -118,9 +136,14 @@ jobs:
       run:
         shell: bash
     env:
+      CGO_ENABLED: '1'
+      CC: gcc
+      RR_RIGHTKIT_SOURCE_ROOT: ${{ github.workspace }}/rightkit
+      PREVIOUS_ENGINE: 2b4e86a265c54dad2fd7fe819e507c246917efff
       EXPECTED_DIGEST: ${{ needs.candidate-admission.outputs.digest }}
       REQUESTED: ${{ inputs.admission_commit }}
-      RUSTRIGHT: edf0693461d94f27e284ed8ab6818b882c063ae3
+      CI_ONLY_FIXTURE: ${{ inputs.ci_only_fixture }}
+      RUSTRIGHT: f2d28684787499ff03d26f75350e968aca9c5c74
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -156,29 +179,47 @@ jobs:
           run_install: false
       - name: Install preflight dependencies from the selected lock
         working-directory: rightkit
-        run: pnpm install --filter rightkit-shared --filter @rightkit/release... --frozen-lockfile --ignore-scripts
-      - name: Build the pinned gate and checker for the native runner
+        run: pnpm install --filter rightkit-shared --filter @rightkit/release... --filter @rightkit/ci... --frozen-lockfile --ignore-scripts
+      - name: Build the pinned standard for the native runner
         working-directory: rustright/qualification-gate/src
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$RUSTRIGHT"
-          exe=""
-          if [[ "$RUNNER_OS" == Windows ]]; then exe=.exe; fi
+          exe=""; if [[ "$RUNNER_OS" == Windows ]]; then exe=.exe; fi
           mkdir -p "$RUNNER_TEMP/gate-bin"
-          go build -trimpath -ldflags "-X main.commit=edf0693461d94f27e284ed8ab6818b882c063ae3" -o "$RUNNER_TEMP/gate-bin/gate$exe" .
-          go build -trimpath -ldflags "-X main.commit=edf0693461d94f27e284ed8ab6818b882c063ae3" -o "$RUNNER_TEMP/gate-bin/gate-standard$exe" ./standard
-      - name: Prepare the pinned compiler and lint tools
-        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy --no-self-update
-      - name: Exercise the packed entry point with the generated floor
-        working-directory: rightkit
+          go build -trimpath -buildvcs=false -ldflags "-X main.commit=$RUSTRIGHT" -o "$RUNNER_TEMP/gate-bin/gate-standard$exe" ./standard
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: bogusyogi/rustright
+          ref: ${{ env.PREVIOUS_ENGINE }}
+          persist-credentials: false
+          path: rustright-previous
+      - name: Reconstruct the prior parser from its qualified source for isolated upgrade acceptance
+        working-directory: rustright-previous/qualification-gate/src
         run: |
           set -euo pipefail
-          node --input-type=module -e 'import { GATE_FLOOR_SCRIPT } from "./packages/ci/manifest.mjs"; console.log(GATE_FLOOR_SCRIPT)' | node --input-type=commonjs
-          node scripts/ci/qualify-gate-package.mjs consume
+          test "$(git rev-parse HEAD)" = "$PREVIOUS_ENGINE"
+          exe=""; if [[ "$RUNNER_OS" == Windows ]]; then exe=.exe; fi
+          mkdir -p "$RUNNER_TEMP/previous-gate"
+          go build -trimpath -buildvcs=false -ldflags "-X main.commit=$PREVIOUS_ENGINE" -o "$RUNNER_TEMP/previous-gate/gate$exe" .
+          node -e 'const fs=require("node:fs"),p=require("node:path"); fs.appendFileSync(process.env.GITHUB_ENV,"PREVIOUS_GATE="+p.join(process.env.RUNNER_TEMP,"previous-gate",process.platform==="win32"?"gate.exe":"gate")+"\n")'
+      - name: Prepare the pinned compiler and lint tools
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy --no-self-update
+      - name: Require the real native compiler for the cgo positive and refusal controls
+        run: gcc --version
+      - name: Exercise both exact packages, the generated floor and all native journeys
+        working-directory: rightkit
+        run: node scripts/ci/qualify-gate-package.mjs consume
+      - name: Offload the real mixed fixture while another home holds compilation
+        working-directory: rightkit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/qualify-gate-package.mjs live
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
         with:
           name: native-${{ runner.os }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/native.json
+          path: ${{ runner.temp }}/gate-proof
           if-no-files-found: error
       - name: Report native check and step failures
         if: failure()
@@ -197,7 +238,7 @@ jobs:
     env:
       REQUESTED: ${{ inputs.admission_commit }}
       EXPECTED_DIGEST: ${{ needs.candidate-admission.outputs.digest }}
-      RUSTRIGHT: edf0693461d94f27e284ed8ab6818b882c063ae3
+      RUSTRIGHT: f2d28684787499ff03d26f75350e968aca9c5c74
     steps:
       - name: Refuse failed, cancelled or skipped prerequisites
         env:
@@ -209,6 +250,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          path: rightkit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: bogusyogi/rustright
+          ref: ${{ env.RUSTRIGHT }}
+          persist-credentials: false
+          path: rustright
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '26.15.0'
@@ -220,15 +268,16 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: native-Windows-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/win32
+          path: ${{ runner.temp }}/native-windows
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: native-macOS-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/darwin
+          path: ${{ runner.temp }}/native-macos
       - name: Bind both native results to this attempt and the admitted bytes
-        run: node scripts/ci/qualify-gate-package.mjs verify
+        working-directory: rightkit
+        run: node scripts/ci/qualify-gate-package.mjs join
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: qualified-gate-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/candidate
+          path: ${{ runner.temp }}/qualified
           if-no-files-found: error

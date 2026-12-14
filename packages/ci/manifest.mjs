@@ -866,13 +866,12 @@ function rustCacheKeyLine(manifest, lane) {
 }
 
 /**
- * The ci job's build cache is the gate's own home (bogusyogi/rightkit#2264, orthic#36 item 139).
+ * The ci job caches the engine's reported reusable paths (orthic#36 item 139, D05/D06).
  *
- * RR-02 keeps shared Cargo units in cargo-build, their source owners in state/local-identities.json and each workspace's
- * output in builds/<repository>/out/<workspace>. Keep the source copy and index under builds too, to preserve mtimes.
- * The gate never builds in the checkout's `target` folder, and keeps what it has already proved in
- * `<GATE_HOME>/cache` and `artifacts`. A cache of the checkout's `target` (Swatinem/rust-cache, and the `ciIncremental`
- * entries before this) held folders no gate step writes. So the job carries the gate's home across runs instead:
+ * Cargo intermediates, source identities and unit-use records have account scope; final outputs, source copies,
+ * cache records and artifacts belong to the request's private GATE_HOME. Ask the pinned engine for both sets:
+ * a cache of only GATE_HOME/cargo-build would miss the actual compiler directory. Keep source copies and indexes
+ * under builds too, to preserve mtimes. Never cache the floor, process locks or live-use pins.
  * - restore the newest entry of the same OS, gate commit and toolchain;
  * - with `ciIncremental`, a miss stops the job and says why (D15), unless an owner-approved seeding run dispatched
  *   ci.yml with seed_rust_cache; without it a miss builds cold, as a rust-cache miss did;
@@ -882,16 +881,96 @@ function rustCacheKeyLine(manifest, lane) {
  *   entry each (Legion's target was about 2 GB per OS, 7572424836) instead of one per run.
  * No lane names a compiler wrapper: the gate's stand-in is the only one (RustRight STANDARD.md W1).
  */
+// Shared by the rendered workflow and its real hosted cache witness. No OS
+// cache-root formula belongs here: only the engine chooses those paths.
+export function gateCachePaths(paths, pathApi = path) {
+  const selected = ["cache_dir", "artifacts_dir", "builds_dir", "build_dir", "local_identities_file", "unit_use_dir"];
+  const excluded = ["compile_lane_lock", "shared_retention_lock", "shared_usage_dir"];
+  const required = [...selected, ...excluded, "home", "shared_root"], clean = {};
+  for (const key of required) {
+    const value = paths?.[key];
+    if (typeof value !== "string" || !pathApi.isAbsolute(value) || /[\r\n\0*?\[\]{}!]/.test(value)) throw new Error(`gate paths: ${key} must be one absolute, literal path`);
+    clean[key] = pathApi.normalize(value);
+  }
+  const contains = (parent, child) => {
+    const rel = pathApi.relative(parent, child);
+    return rel === "" || rel !== ".." && !rel.startsWith(".." + pathApi.sep) && !pathApi.isAbsolute(rel);
+  };
+  for (const key of selected) {
+    const scope = ["cache_dir", "artifacts_dir", "builds_dir"].includes(key) ? clean.home : clean.shared_root;
+    if (clean[key] === scope || !contains(scope, clean[key])) throw new Error(`gate paths: ${key} is outside its reported scope`);
+    for (const forbidden of [...excluded.map((name) => clean[name]), pathApi.join(clean.home, "floor.json")]) {
+      if (contains(clean[key], forbidden)) throw new Error(`gate paths: ${key} would cache a lock, live-use pin or floor`);
+    }
+  }
+  for (const [index, key] of selected.entries()) for (const other of selected.slice(index + 1)) {
+    if (contains(clean[key], clean[other]) || contains(clean[other], clean[key])) throw new Error(`gate paths: ${key} overlaps ${other}`);
+  }
+  return Object.fromEntries(selected.map((key) => [key, clean[key].split(pathApi.sep).join("/")]));
+}
+
+export const GATE_CACHE_PATHS_SCRIPT = [
+  'const fs = require("node:fs");',
+  'const path = require("node:path");',
+  'const { execFileSync } = require("node:child_process");',
+  `const select = (${gateCachePaths.toString()});`,
+  'if (!path.isAbsolute(process.env.RK_GATE ?? "")) throw new Error("RK_GATE must name the pinned absolute executable");',
+  'const reported = JSON.parse(execFileSync(process.env.RK_GATE, ["paths", "--json"], { encoding: "utf8", windowsHide: true }));',
+  'const paths = select(reported);',
+  'fs.writeFileSync(path.join(process.env.RUNNER_TEMP, "gate-cache-paths.json"), JSON.stringify(paths, null, 2) + "\\n");',
+  'fs.appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(paths).map(([key, value]) => `${key}=${value}\\n`).join(""));',
+].join("\n");
+
+function gateCachePathStep(condition = null) {
+  return [
+    "      - name: Read reusable cache paths from the pinned gate",
+    "        id: gate-paths",
+    ...(condition ? [`        if: ${condition}`] : []),
+    "        shell: bash",
+    "        run: |",
+    "          node --input-type=commonjs <<'GATE_PATHS'",
+    ...GATE_CACHE_PATHS_SCRIPT.split("\n").map((line) => "          " + line),
+    "          GATE_PATHS",
+  ];
+}
+
+// Use the exact same selected paths for restore and save. Known Cargo lock
+// sentinels inside the compiler/output trees are transient, unlike Cargo.lock.
 const GATE_HOME_CACHE_PATHS = Object.freeze([
-  "            \${{ runner.temp }}/gate-home/cache",
-  "            \${{ runner.temp }}/gate-home/artifacts",
-  "            \${{ runner.temp }}/gate-home/builds",
-  "            \${{ runner.temp }}/gate-home/cargo-build",
-  "            \${{ runner.temp }}/gate-home/state/local-identities.json",
+  ...["cache_dir", "artifacts_dir", "builds_dir", "build_dir", "local_identities_file", "unit_use_dir"].map((key) => `            \${{ steps.gate-paths.outputs.${key} }}`),
+  ...["build_dir", "builds_dir"].flatMap((key) => [".cargo-lock", ".cargo-build-lock"].map((name) => `            !\${{ steps.gate-paths.outputs.${key} }}/**/${name}`)),
   "            ~/.cargo/registry/index/",
   "            ~/.cargo/registry/cache/",
   "            ~/.cargo/git/db/",
 ]);
+
+export function gateCacheChanged(paths, marker, fsApi = fs, pathApi = path) {
+  if (!fsApi.existsSync(marker)) return false;
+  const restored = fsApi.statSync(marker).mtimeMs;
+  const ignored = new Set([".gate-last-built.json", ".rustc_info.json", ".cargo-lock", ".cargo-build-lock"]);
+  const changedUnder = (dir) => {
+    if (!fsApi.existsSync(dir) || !fsApi.lstatSync(dir).isDirectory()) return false;
+    for (const entry of fsApi.readdirSync(dir, { withFileTypes: true })) {
+      const file = pathApi.join(dir, entry.name);
+      if (entry.isDirectory() ? changedUnder(file) : entry.isFile() && !ignored.has(entry.name) && fsApi.statSync(file).mtimeMs > restored) return true;
+    }
+    return false;
+  };
+  if (changedUnder(paths.build_dir)) return true;
+  if (!fsApi.existsSync(paths.builds_dir)) return false;
+  // Source copies and their indexes do not mean that any product was compiled.
+  return fsApi.readdirSync(paths.builds_dir, { withFileTypes: true }).some((entry) => entry.isDirectory() && changedUnder(pathApi.join(paths.builds_dir, entry.name, "out")));
+}
+
+export const GATE_CACHE_CHANGED_SCRIPT = [
+  'const fs = require("node:fs");',
+  'const path = require("node:path");',
+  `const compiled = (${gateCacheChanged.toString()});`,
+  'const paths = JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP, "gate-cache-paths.json"), "utf8"));',
+  'const changed = compiled(paths, path.join(process.env.RUNNER_TEMP, "gate-home-restored"));',
+  'fs.appendFileSync(process.env.GITHUB_OUTPUT, `changed=${changed}\\n`);',
+  'console.log(`Gate cache: compiled since restore: ${changed}; unchanged compiler data is not saved again`);',
+].join("\n");
 const GATE_HOME_CACHE_PIN = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0";
 // The rust-hybrid ci job's limit: 60 less the guard (2), the check job (15) and the prune job (5). job-limits.test.mjs
 // holds the sum.
@@ -1000,6 +1079,10 @@ function ciGateHomeRestore(manifest, artifactPrefix, rustWorkspaces) {
   const keys = gateHomeCacheKeys(artifactPrefix);
   const seeded = manifest.ciIncremental === true;
   return [
+    // Build only the gate bootstrap before cache discovery. The engine owns
+    // account-wide paths; admission still precedes all application compilation.
+    ...gateOnRunnerSteps(CHECK_ACTION_PINS.sha.checkout),
+    ...gateCachePathStep(),
     "      - name: Name the Rust toolchain for the gate home's cache key",
     "        id: rust-toolchain-id",
     "        shell: bash",
@@ -1042,7 +1125,7 @@ function ciGateHomeRestore(manifest, artifactPrefix, rustWorkspaces) {
     ...(seeded
       ? [
         "          if [ \"$SEED\" = \"true\" ]; then echo \"::warning::RK_CACHE_SEED: $why; building cold to seed it, as this dispatch was approved to.\"; exit 0; fi",
-        "          echo \"::error::RK_CACHE_MISS (D15): $why. Nothing was compiled. Bring this to the owner; only a seeding run the owner approved (this workflow dispatched on this ref with seed_rust_cache=true) builds cold, and only on the default branch does it save.\"",
+        "          echo \"::error::RK_CACHE_MISS (D15): $why. Application compilation has not started. Bring this to the owner; only a seeding run the owner approved (this workflow dispatched on this ref with seed_rust_cache=true) builds cold, and only on the default branch does it save.\"",
         "          exit 1",
       ]
       : ["          echo \"::warning::RK_CACHE_COLD: $why; the gate builds everything this run.\""]),
@@ -1059,20 +1142,9 @@ function ciGateHomeSave(artifactPrefix) {
     `        if: \${{ success() && ${GATE_HOME_SAVES} }}`,
     "        shell: bash",
     "        run: |",
-    "          set -euo pipefail",
-    "          changed=false",
-    "          cd \"$GATE_HOME\"",
-    '          marker="$RUNNER_TEMP/gate-home-restored"',
-    '          if [ -f "$marker" ]; then',
-    '            for dir in cargo-build builds/*/out; do',
-    '              [ -d "$dir" ] || continue',
-    '              hit="$(find "$dir" -type f -newer "$marker" ! -name .gate-last-built.json ! -name .rustc_info.json ! -name .cargo-lock ! -name .cargo-build-lock -print -quit)"',
-    '              if [ -n "$hit" ]; then changed=true; break; fi',
-    '            done',
-    '          fi',
-    "          echo \"changed=$changed\" >> \"$GITHUB_OUTPUT\"",
-    "          echo \"The gate's home: compiled since the restore: $changed (an unchanged home is not saved again)\"",
-    "          du -sh cache artifacts builds cargo-build state/local-identities.json 2>/dev/null || true",
+    "          node --input-type=commonjs <<'GATE_CHANGED'",
+    ...GATE_CACHE_CHANGED_SCRIPT.split("\n").map((line) => "          " + line),
+    "          GATE_CHANGED",
     "      - name: Save the gate's home for the next run",
     "        id: gate-home-save",
     "        if: \${{ success() && steps.gate-home-changed.outputs.changed == 'true' }}",
@@ -1090,6 +1162,7 @@ function ciGateHomeSave(artifactPrefix) {
 function gateHomeRestoreOnly(artifactPrefix) {
   const prefix = gateHomeCachePrefix(artifactPrefix);
   return [
+    ...gateCachePathStep("steps.changes.outputs.changed == 'true'"),
     "      - name: Restore the gate's home of the newest default-branch run (never saved here)",
     "        if: steps.changes.outputs.changed == 'true'",
     `        uses: actions/cache/restore@${GATE_HOME_CACHE_PIN}`,
@@ -1940,9 +2013,9 @@ const CLASS_A_TOOL_STEPS = Object.freeze([
 // dispatch the door reads; move it in one place, with the tests, when the gate moves.
 export const RUSTRIGHT_GATE = Object.freeze({
   repository: "bogusyogi/rustright",
-  commit: "edf0693461d94f27e284ed8ab6818b882c063ae3",
-  setupGo: "actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff",
-  goVersion: "1.24.4",
+  commit: "f2d28684787499ff03d26f75350e968aca9c5c74",
+  setupGo: "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+  goVersion: "1.27.5",
 });
 export const GATE_ON_RUNNER_STEP_NAME = "Build the pinned RustRight gate and name its home";
 // Run with native Node so floor.json has an absolute Windows path even in Git Bash.
@@ -1979,8 +2052,8 @@ export function gateOnRunnerSteps(checkout) {
     // Git Bash on Windows: the door looks for the file it is given, so the name carries .exe there.
     "          exe=\"\"; if [ \"$RUNNER_OS\" = Windows ]; then exe=.exe; fi",
     // The door needs the gate's version line to say the pinned commit; a build in a checkout with no .git reads none, so it is named here.
-    `          (cd .rustright-gate/qualification-gate/src && go build -trimpath -ldflags "-X main.commit=${RUSTRIGHT_GATE.commit}" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)`,
-    '          (cd .rustright-gate/qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-bin/gate-standard$exe" ./standard)',
+    `          (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=${RUSTRIGHT_GATE.commit}" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)`,
+    '          (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/gate-bin/gate-standard$exe" ./standard)',
     "          node --input-type=commonjs <<'FLOOR'",
     ...GATE_FLOOR_SCRIPT.split("\n").map((line) => "          " + line),
     "          FLOOR",
@@ -2324,7 +2397,9 @@ export function buildRenderContext(manifest, repoPath, lane = "ci") {
     CI_CONCURRENCY_GROUP: manifest.concurrency?.mainPushes === "queue" ? CI_GROUP_PER_REF : CI_GROUP_SUPERSEDE,
     CHECK_JOB: checkJob(manifest, lane),
     // The door's compile stage runs class A first on the job's own runner, so that runner needs the gate and class A's pinned tools too.
-    CLASS_A_TOOLS_STEP: `\n${[...gateOnRunnerSteps(CHECK_ACTION_PINS.sha.checkout), ...CLASS_A_TOOL_STEPS].join("\n")}`,
+    // The rust-hybrid ci cache fragment already bootstrapped the gate once so
+    // it could query paths before restoring. Other jobs still bootstrap here.
+    CLASS_A_TOOLS_STEP: `\n${[...(manifest.profile === "rust-hybrid" && lane === "ci" ? [] : gateOnRunnerSteps(CHECK_ACTION_PINS.sha.checkout)), ...CLASS_A_TOOL_STEPS].join("\n")}`,
     CI_SUPERSEDE_JOB: manifest.concurrency?.mainPushes === "queue" ? "" : supersedeJob(manifest),
     CI_JOB_CONCURRENCY: manifest.concurrency?.mainPushes === "queue" ? "" : ciJobConcurrency(manifest),
     ...gateShardContext(manifest, pm),

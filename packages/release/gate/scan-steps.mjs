@@ -35,7 +35,7 @@ export const CLASS_A_RULES = Object.freeze([
   "changelog-version", "dependency-freshness", "eslint", "feature-coverage", "generated-docs", "ghsa-audit",
   "gradle-lock", "json-parse", "license", "node-check", "ownership-catalog", "oxlint", "path-policy", "pnpm-audit",
   "pnpm-lockfile", "python-lock", "qa-runner-version", "rightkit-version-feed", "rustfmt", "secret-scan",
-  "shellcheck", "signing-notary-readiness", "signing-receipt-in-snapshot", "suite-api", "swift-lock", "test", "toml-parse",
+  "shellcheck", "signing-notary-readiness", "signing-receipt-in-snapshot", "suite-api", "swift-lock", "toml-parse",
   "tsc", "yaml-parse",
 ]);
 
@@ -58,6 +58,14 @@ const READS_ARE_FILES = new Set(["changelog-version", "ownership-catalog", "righ
 export const HISTORY_RULES = Object.freeze(["commit-citations", "lint-waiver-added"]);
 
 const ruleOf = (id) => String(id).split(":")[0];
+
+// These rules actually read Cargo state (or use the pinned Rust formatter). The
+// other built-in scans run through the Node checker. A package script is not
+// classified from the name of its launcher: arbitrary test execution is moved
+// out of preflight below and retains its declared compilation boundary.
+const CARGO_CHECK_RULES = new Set(["cargo-audit", "cargo-deny", "cargo-metadata", "cargo-package-list", "rustfmt"]);
+const checkKind = (rule) => CARGO_CHECK_RULES.has(rule) ? "cargo" : "node";
+export const preflightScan = (row) => row.class === "A" && row.kind !== "test";
 
 // The tracked paths that are links in the commit (git mode 120000): a checkout that cannot make links holds them as files.
 export function trackedLinks(root) {
@@ -165,12 +173,12 @@ export function planContext(root, { files = trackedFiles(root), platform = proce
   return { rustUnits: rust.units, npmUnits, npmRoots, crateFeatures, packageFeatures, swiftPackages, e2eCrateDirs, rustLocks, crateDependents, externalInputs, shardSolo, skipped: rust.skipped, platform };
 }
 
-export function plan(root, { files = null, platform = process.platform, includeTests = false } = {}) {
+export function plan(root, { files = null, platform = process.platform, includeTests = false, quietTests = "ci" } = {}) {
   const all = trackedFiles(root);
   const ctx = planContext(root, { files: all, platform });
   return planScans({
     changed: files ?? all, contentRoot: root, liveRoot: root, trustedRoot: root, platform, includeTests,
-    tier: "release", quietTests: "ci", cargoCommand: ["cargo"], cargoDir: ".", localCompile: true, classBBatching: true,
+    tier: "release", quietTests, cargoCommand: ["cargo"], cargoDir: ".", localCompile: true, classBBatching: true,
     rustUnits: ctx.rustUnits, npmUnits: ctx.npmUnits, npmRoots: ctx.npmRoots, crateFeatures: ctx.crateFeatures,
     packageFeatures: ctx.packageFeatures, swiftPackages: ctx.swiftPackages, e2eCrateDirs: ctx.e2eCrateDirs,
     rustLocks: ctx.rustLocks, crateDependents: ctx.crateDependents, externalInputs: ctx.externalInputs, shardSolo: ctx.shardSolo,
@@ -211,6 +219,7 @@ export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => cons
   }
   const [id, ...files] = rest;
   if (!id || id.startsWith("-")) { err(usage); return 2; }
+  if (ruleOf(id) === "test") { err(`right-release scan: ${id} is project test execution, not preflight; regenerate the step list and run its declared test/compile stage`); return 2; }
   if (!CLASS_A_RULES.includes(ruleOf(id))) { err(`right-release scan: ${id} is not a Class A rule (right-release scan --list)`); return 2; }
   if (id === "app-rules") {
     const tier = process.env.RK_RULE_TIER ?? "release";
@@ -239,7 +248,12 @@ export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => cons
   let planned;
   try { planned = files.length ? plan(root, { files: files.map((f) => f.split(path.sep).join("/")) }) : memoPlan(root); }
   catch (error) { err(`scan ${id}: could not run: the planner failed: ${error.message}`); return 2; }
-  const rows = planned.scans.filter((s) => s.class === "A" && (s.id === id || (ruleOf(s.id) === id && !id.includes(":"))));
+  const selected = planned.scans.filter((s) => s.class === "A" && (s.id === id || (ruleOf(s.id) === id && !id.includes(":"))));
+  if (selected.some((s) => !preflightScan(s))) {
+    err(`scan ${id}: project test execution is not preflight; regenerate the step list and run its declared test/compile stage`);
+    return 2;
+  }
+  const rows = selected;
   if (!rows.length) { out(`scan ${id}: nothing to check`); return 0; }
   const deferred = rows.filter((s) => s.deferred);
   if (deferred.length) { for (const s of deferred) err(`scan ${s.id}: could not run: ${s.deferred}`); return 2; }
@@ -364,9 +378,11 @@ export function splitRootByCrate(root, w, { exists = (f) => fs.existsSync(path.j
   for (const [name, rows] of [...crates].sort(([a], [b]) => a.localeCompare(b))) {
     const dir = byName.get(name);
     const reads = [...new Set([dir, ...closure(dir), ...base])].sort();
-    out.push({ id: `crate-${name}`, dir: ".", reads, b: rows.b, build: [], tests: rows.tests });
+    out.push({ id: `crate-${name}`, kind: "cargo", dir: ".", reads, b: rows.b, build: [], tests: rows.tests });
   }
-  if (rest.length) out.push({ id: "npm", dir: ".", reads: ["."], b: rest, build: [], tests: [] });
+  // These commands have no proven Node-only capability. Preserve the managed
+  // native boundary instead of guessing from an npm/pnpm executable name.
+  if (rest.length) out.push({ id: "npm", kind: "cargo", dir: ".", reads: ["."], b: rest, build: [], tests: [] });
   return out;
 }
 
@@ -395,14 +411,29 @@ export function windowsEnvWords(cmd) {
 export function generateSteps(root, { host, runner = "right-release", fingerprints = [], checkerDir = CHECKER_DIR } = {}) {
   const platform = HOSTS[host];
   if (!platform) throw new Error(`right-release steps: --host must be linux, darwin or win32 (got ${JSON.stringify(host)})`);
-  const planned = plan(root, { platform, includeTests: true });
+  // A standalone step list has no implicit CI shard to inherit omitted tests.
+  const planned = plan(root, { platform, includeTests: true, quietTests: "local" });
+  if (planned.qualifyOwed?.length) throw new Error(`right-release steps: required qualification work has no declared stage in this standalone step list: ${planned.qualifyOwed.map((row) => row.id).join(", ")}; use the application's explicit qualification workspace rather than replacing it with an incomplete generated list`);
+  for (const s of planned.scans) {
+    if (s.deferred && !s.advise) throw new Error(`right-release steps: required row ${s.id} cannot be generated: ${s.deferred}; resolve the prerequisite before replacing the step list`);
+  }
+  return renderPlannedSteps(root, planned, { host, runner, fingerprints, checkerDir });
+}
+
+// Formatting only: callers accepting a whole application use generateSteps,
+// which verifies that mandatory work was not omitted before rendering. This
+// separate function also lets source tests inspect the Cargo command mapping
+// without claiming that an incomplete standalone plan qualifies the app.
+export function renderPlannedSteps(root, planned, { host, runner = "right-release", fingerprints = [], checkerDir = CHECKER_DIR } = {}) {
+  const platform = HOSTS[host];
+  if (!platform) throw new Error(`right-release steps: invalid host ${JSON.stringify(host)}`);
   const notes = [];
   const checks = [];
   const byRule = new Map();
-  for (const s of planned.scans.filter((x) => x.class === "A")) {
+  for (const s of planned.scans.filter(preflightScan)) {
     const rule = ruleOf(s.id);
     if (!CLASS_A_RULES.includes(rule)) throw new Error(`right-release steps: the planner emitted Class A row ${s.id}, whose rule is not in CLASS_A_RULES`);
-    if (s.deferred) { notes.push(`${s.id}: not in the step list: ${s.deferred}`); continue; }
+    if (s.deferred) { notes.push(`${s.id}: advisory only: ${s.deferred}`); continue; }
     if (!byRule.has(rule)) byRule.set(rule, []);
     byRule.get(rule).push(s);
   }
@@ -422,11 +453,11 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   // The version feed, where it is a file of this commit: the checks that read it name it, and the checker's word
   // leaves it out, so recording a published version does not run every check again (gate/check-reads.mjs).
   const feed = checkerFeed(tracked, root, checkerDir);
-  checks.push({ id: "app-rules", cmd: `${runner} scan ${repoName && SCAN_OPTION.repository.test(repoName) ? `--repository=${repoName} ` : ""}app-rules`, dir: ".", reads: ["."] });
+  checks.push({ id: "app-rules", kind: "node", cmd: `${runner} scan ${repoName && SCAN_OPTION.repository.test(repoName) ? `--repository=${repoName} ` : ""}app-rules`, dir: ".", reads: ["."] });
   for (const [rule, rows] of [...byRule].sort(([a], [b]) => a.localeCompare(b))) {
     if (PER_FILE[rule]) {
       // The files the rule checks and the files that decide how (gate/check-reads.mjs), not the repository.
-      checks.push({ id: rule, cmd: `${runner} scan ${perFileKeyWord(rule, PER_FILE[rule], tracked, { root, checkerDir })}${rule}`, dir: ".", reads: perFileReads(rule, PER_FILE[rule], tracked, { root, checkerDir }), files: PER_FILE[rule] });
+      checks.push({ id: rule, kind: checkKind(rule), cmd: `${runner} scan ${perFileKeyWord(rule, PER_FILE[rule], tracked, { root, checkerDir })}${rule}`, dir: ".", reads: perFileReads(rule, PER_FILE[rule], tracked, { root, checkerDir }), files: PER_FILE[rule] });
       continue;
     }
     const perRow = rows.length > 1 && rows.every((r) => r.id.includes(":"));
@@ -437,7 +468,7 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
       : READS_ARE_FILES.has(rule) && Array.isArray(r.files) && r.files.length ? [...new Set(r.files.map(posix))].sort() : ["."]);
     // A cargo-package-list row also depends on the names of the files in every crate of its workspace: one word.
     const wordOf = (r, reads) => (rule === "cargo-package-list" ? cargoLayoutWord(r, reads, cargoWorkspaceOf) : "");
-    const check = (id, r) => { const reads = r ? readsOf(r) : ["."]; return { id, cmd: `${runner} scan ${r ? wordOf(r, reads) : ""}${id}`, dir: ".", reads }; };
+    const check = (id, r) => { const reads = r ? readsOf(r) : ["."]; return { id, kind: checkKind(rule), cmd: `${runner} scan ${r ? wordOf(r, reads) : ""}${id}`, dir: ".", reads }; };
     if (perRow) for (const r of rows) checks.push(check(r.id, r));
     else checks.push(check(rule, rows.length === 1 ? rows[0] : null));
   }
@@ -446,9 +477,11 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   // Class B and tests: one Cargo workspace per folder the rows run in. A test row is built in `b` with
   // --no-run and run in `tests` with the same words, so the test step compiles nothing.
   const workspaces = new Map();
-  const ws = (dir) => {
-    const key = posix(dir || ".");
-    if (!workspaces.has(key)) workspaces.set(key, { id: key === "." ? "root" : key.replace(/[^A-Za-z0-9._-]+/g, "-"), dir: key, reads: [key], b: [], build: [], tests: [] });
+  const ws = (dir, kind = "cargo") => {
+    const place = posix(dir || ".");
+    const key = `${place}:${kind}`;
+    const id = place === "." ? (kind === "node" ? "node" : "root") : place.replace(/[^A-Za-z0-9._-]+/g, "-") + (kind === "node" ? "-node" : "");
+    if (!workspaces.has(key)) workspaces.set(key, { id, kind, dir: place, reads: [place], b: [], build: [], tests: [] });
     return workspaces.get(key);
   };
   const words = (r) => {
@@ -457,8 +490,16 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     return [...env, r.tool, ...r.args.map(quote)].join(" ");
   };
   const crateDirs = new Map(crateWorkspaces.crateWorkspaces(root).map((c) => [c.name, c.dir]));
+  const declaredNoncompilingTests = planned.scans.filter((x) => x.class === "A" && x.kind === "test");
+  for (const r of declaredNoncompilingTests) {
+    // The planner's Class A declaration is an explicit no-compilation claim,
+    // enforced by the Node workspace's runtime authority. It is not permission
+    // for an opaque script to run while preflight is being accepted.
+    ws(r.cwd, "node").tests.push(words(r));
+    notes.push(`${r.id}: preserved as a noncompiling test after preflight; its declaration grants no native compiler authority`);
+  }
   for (const r of planned.scans.filter((x) => x.class === "B")) {
-    const w = ws(r.cwd);
+    const w = ws(r.cwd, "cargo");
     if (r.tool === "cargo" && r.args[0] === "test" && r.args.includes("--no-run")) {
       w.b.push(words(r)); // a test row that only builds (an end-to-end crate's binaries) is a build step
     } else if (r.tool === "cargo" && r.args[0] === "test") {
@@ -477,16 +518,18 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
         if (lib.doctests) w.b.push(words({ ...r, args: [...head, "--doc", ...tail] }));
       }
     } else if (r.kind === "test") {
-      w.tests.push(words(r));
+      // Opaque package scripts may compile in-process or via a wrapper. They
+      // remain declared compile-capable work; `pnpm` alone proves no language.
+      w.b.push(words(r));
     } else {
       w.b.push(words(r));
     }
   }
   // The root Cargo workspace becomes one gate workspace per crate, so `gate run --workspace crate-<name>` builds
   // and tests one crate and a change reruns only the crates that read it (orthic#36 proposal 77).
-  if (workspaces.has(".")) {
-    const split = splitRootByCrate(root, workspaces.get("."));
-    workspaces.delete(".");
+  if (workspaces.has(".:cargo")) {
+    const split = splitRootByCrate(root, workspaces.get(".:cargo"));
+    workspaces.delete(".:cargo");
     for (const w of split) workspaces.set(`crate:${w.id}`, w);
   }
   // The rules and the tests need the repository's Node dependencies, which a commit does not carry: one setup
@@ -528,7 +571,7 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     // repository would otherwise keep its pass when the code that judges it changes (bogusyogi/orthic#36).
     fingerprints: [...new Set([...TOOL_FINGERPRINTS, checkerFingerprint(checkerDir, { without: feed === null ? [] : [VERSION_FEED] }), ...fingerprints])],
     checks,
-    workspaces: [...workspaces.values()].filter((w) => w.b.length).map((w) => ({ ...w, build: w.build, tests: w.tests })),
+    workspaces: [...workspaces.values()].filter((w) => w.b.length || w.build.length || w.tests.length || w.package?.length).map((w) => ({ ...w, build: w.build, tests: w.tests })),
   };
   if (platform === "win32") {
     const step = (x) => (typeof x === "string" ? windowsEnvWords(x) : { ...x, cmd: windowsEnvWords(x.cmd) });

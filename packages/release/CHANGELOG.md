@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.103
+
+- Pin RustRight f2d286847 for shared account-wide Cargo intermediates, cross-home trim protection, bounded Rustup ownership and compiler refusal in preflight and Go QA.
+- Return the actual public route and exact engine identity in JSON without repeating a request. Preserve generated mixed-workspace declarations and require real packed native, live CI-only, upgrade, toolchain recovery and hosted cache evidence before the original paired archives can be published.
+
 ## 0.6.102
 
 - Offer preflight, compile, ci and ci-only through one launcher. Require matching preflight evidence, stored outputs and a successful bound CI run when requested.

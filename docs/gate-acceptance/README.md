@@ -1,5 +1,7 @@
 # Gate regression matrix
 
+See the [candidate qualification contract](QUALIFICATION.md) for the current implementation, actual witness requirements and exact-artifact publication path, and the [53-group acceptance design](TESTS.md) for the intended assertions. The historical proof labels below remain tied to their recorded revisions.
+
 The archive through 14 December 2026 has 215 numbered observations, L0 through L214. The source is [the pinned SSOT](https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md), sections 5 and 11. This table summarizes observations and corrections. Reports about one incident can refer to the same underlying defect. Count each historical ID once.
 
 ## Decide the required behavior first

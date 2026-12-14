@@ -50,7 +50,7 @@ test("one manual candidate path requires both reports before emitting qualified 
     const { steps } = jobs[name];
     const source = steps.find((s) => s.with?.path === "rightkit");
     assert.equal(Number(source.with["fetch-depth"]), 2, name + " needs HEAD and its parent");
-    const install = steps.findIndex((s) => s.run === "pnpm install --filter rightkit-shared --filter @rightkit/release... --frozen-lockfile --ignore-scripts");
+    const install = steps.findIndex((s) => s.run === "pnpm install --filter rightkit-shared --filter @rightkit/release... --filter @rightkit/ci... --frozen-lockfile --ignore-scripts");
     assert.ok(install > 0 && install < steps.findIndex((s) => s.run?.includes("go build")), name + " needs the locked parser before preflight");
   }
   assert.ok(jobs["candidate-admission"].steps.some(step => step.run === "node --test scripts/ci/hosted/gate-harness-cleanup.test.mjs"));
@@ -67,6 +67,6 @@ test("one manual candidate path requires both reports before emitting qualified 
   assert.deepEqual(downloads.map((s) => s.with.name), [
     "gate-package-${{ github.sha }}-${{ github.run_attempt }}", "native-Windows-${{ github.run_attempt }}", "native-macOS-${{ github.run_attempt }}",
   ]);
-  assert.match(verdict.steps.at(-2).run, /qualify-gate-package\.mjs verify/);
+  assert.match(verdict.steps.at(-2).run, /qualify-gate-package\.mjs join/);
   assert.match(verdict.steps.at(-1).with.name, /^qualified-gate-/);
 });

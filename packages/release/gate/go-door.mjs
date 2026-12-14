@@ -126,6 +126,11 @@ export function parseDoorArgs(argv) {
     const token = String(argv[i]);
     const eq = token.startsWith("--") ? token.indexOf("=") : -1;
     const flag = eq > 0 ? token.slice(0, eq) : token;
+    if (token === "--json") {
+      if (found.json) return { problem: "--json is given more than once" };
+      found.json = true;
+      continue;
+    }
     if (REFUSED_FLAGS[flag]) return { problem: `${flag} is refused: ${REFUSED_FLAGS[flag]}` };
     if (RETIRED_FLAGS.includes(flag)) return { problem: `${flag} is not supported by the door; ${RETIRED_HINT}` };
     if (!VALUE_FLAGS.includes(flag)) return { problem: `${token} is not supported by the door` };
@@ -232,7 +237,7 @@ export function classASummary(reply, { top = CLASS_A_SLOWEST, legacy = false } =
 
 const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 
-function runGate(argv, { cwd = process.cwd(), env = process.env, platform = process.platform, spawn = spawnSync, out = (l) => console.log(l), err = (l) => console.error(l), exists = fs.existsSync, homedir = os.homedir, readFile = fs.readFileSync, managedGate = locateManagedGate, now = Date.now, sleep = sleepSync } = {}) {
+function runGate(argv, { cwd = process.cwd(), env = process.env, platform = process.platform, spawn = spawnSync, out = (l) => console.log(l), err = (l) => console.error(l), exists = fs.existsSync, homedir = os.homedir, readFile = fs.readFileSync, managedGate = locateManagedGate, now = Date.now, sleep = sleepSync, observed = null } = {}) {
   const startedAt = now();
   const stage = wantsGoGate(argv);
   if (!stage) {
@@ -264,6 +269,7 @@ function runGate(argv, { cwd = process.cwd(), env = process.env, platform = proc
   // The gate must be the pinned one before it is asked anything but its version.
   const identity = verifyManagedGate(gate, { spawn, env, readFile });
   if (identity.problem) { err(`rightkit-gate: ${identity.problem}`); return 2; }
+  if (observed) observed.identity = { engine_path: gate, engine_commit: identity.commit, engine_sha256: identity.sha256 };
   out(`rightkit-gate: the RustRight gate: commit ${identity.commit}, ${gate} sha256 ${identity.sha256}`);
   // One deadline for the whole command; the gate is told the seconds that are left, and at least one.
   const deadline = startedAt + DOOR_BUDGET_S * 1000;
@@ -281,6 +287,7 @@ function runGate(argv, { cwd = process.cwd(), env = process.env, platform = proc
     if (r.error) { err(`rightkit-gate: the RustRight gate could not be started (${r.error.code ?? r.error.message}); nothing ran`); return 2; }
     if (r.stderr) process.stderr.write(r.stderr);
     const reply = parseJson(r.stdout);
+    if (observed) observed.reply = reply;
     if (r.status === 3) { err("rightkit-gate: the RustRight gate service is not running on this host; start it with `gate serve` and `gate broker` (INSTALL.md)"); return 2; }
     if (hosted && r.status !== 0) for (const line of jobFailureLines(reply)) err(line);
     if (r.status === 4) {
@@ -325,7 +332,7 @@ function runGate(argv, { cwd = process.cwd(), env = process.env, platform = proc
       if (status === "refused") return notPass(`the gate refused${reply?.error ? `: ${reply.error}` : ""}`);
       if (status === "dispatched" && !(d && typeof d === "object")) return notPass("the gate said only that CI was started, with no start record");
       if (status === "queued") return notPass("the gate queued jobs and started no CI (a gate that waits for its jobs before CI is needed); the job(s) keep running");
-      if ((status === "pass" || status === "dispatched") && r.status === 0) return waitForCiRun(reply, { stage, commit, repo, env, spawn, out, err, now, sleep, deadline });
+      if ((status === "pass" || status === "dispatched") && r.status === 0) return waitForCiRun(reply, { stage, commit, repo, env, spawn, out, err, now, sleep, deadline, observed });
     } else if (status === "pass" && r.status === 0) {
       out(`rightkit-gate: --to ${parsed.to}: pass (RustRight gate, ${stage === "preflight" ? parsed.to : GO_STAGES[stage]})`);
       return 0;
@@ -338,7 +345,23 @@ function runGate(argv, { cwd = process.cwd(), env = process.env, platform = proc
     }
     // R3: wait on every queued job for whole-repository requests (compile or ci) on a service host.
     if (status === "queued" && r.status === 0 && stage === "compile" && !hosted) {
-      return waitForJobs(ctx, { label, jobs: jobIds(reply), owned: newJobs(reply) });
+      const jobs = jobIds(reply);
+      const code = waitForJobs(ctx, { label, jobs, owned: newJobs(reply) });
+      if (observed && (code === 0 || code === 1)) {
+        const results = [];
+        for (const job of jobs) {
+          if (left() === 0) { err(`rightkit-gate: ${label}: no time remains to read terminal job evidence`); return 2; }
+          const state = spawn(gate, ["status", job, "--json"], { ...spawnOptions(repo, env), timeout: left() * 1000 });
+          const result = state.status === 0 && !state.error ? parseJson(state.stdout) : null;
+          if (!result || (code === 0 && result.status !== "pass")) {
+            err(`rightkit-gate: ${label}: terminal evidence for job ${job} is missing or disagrees with gate wait`);
+            return 2;
+          }
+          results.push(result);
+        }
+        observed.reply = { ...reply, final: code === 0 ? "pass" : "fail", results };
+      }
+      return code;
     }
     if (status === "queued") { err(`rightkit-gate: --to ${stage} queued a job the door cannot wait for here, so this is refused rather than read as a pass`); return 2; }
     const problems = Array.isArray(reply?.problems) ? reply.problems : [];
@@ -356,21 +379,42 @@ function runGate(argv, { cwd = process.cwd(), env = process.env, platform = proc
  * sealed release costs nothing: no gate start, no spawn. A failed fill is told on stderr and never changes the gate's own exit.
  */
 export function runGoDoor(argv, options = {}) {
-  const code = runGate(argv, options);
-  // A checks-only local run must not inspect or mutate any sealed package.
-  const stage = wantsGoGate(argv);
-  if (code !== 0 || stage === "preflight" || stage === "ci-only") return code;
+  const parsed = parseDoorArgs(argv);
+  const json = argv.includes("--json");
+  const observed = {};
+  const messages = [];
+  const output = options.out ?? ((line) => console.log(line));
+  const errors = options.err ?? ((line) => console.error(line));
+  const execution = json ? { ...options, observed,
+    out: (line) => errors(line),
+    err: (line) => { messages.push(line); errors(line); },
+  } : options;
+  const code = runGate(argv, execution);
+  // Preflight and CI-only cannot complete a local sealed release as a side effect.
+  if (code === 0 && (parsed.to === "compile" || parsed.to === "ci")) fillLocalAdmission(argv, execution);
+  if (json) {
+    const reply = observed.reply && typeof observed.reply === "object" ? { ...observed.reply } : {};
+    if (observed.ci) reply.ci = observed.ci;
+    output(JSON.stringify({ ...reply,
+      door: { schema: "rightkit.gate-result/1", stage: wantsGoGate(argv) ?? parsed.to ?? null, ...observed.identity,
+        status: code === 0 ? "pass" : code === 1 ? "fail" : "refused", exit_code: code },
+      ...(messages.length ? { door_errors: messages } : {}),
+    }));
+  }
+  return code;
+}
+
+function fillLocalAdmission(argv, options) {
   const { cwd = process.cwd(), env = process.env, platform = process.platform, spawn = spawnSync, err = (l) => console.error(l), out = (l) => console.log(l), exists = fs.existsSync, homedir = os.homedir, readFile = fs.readFileSync, managedGate = locateManagedGate } = options;
   const parsed = parseDoorArgs(argv);
   const repo = path.resolve(parsed.repo ?? cwd);
-  if (!unfilledSealedReleases({ repo, commit: null }).length) return code;
+  if (!unfilledSealedReleases({ repo, commit: null }).length) return;
   const asked = parsed.commit ?? "HEAD";
   const head = SHA.test(asked) ? { stdout: asked } : spawn("git", ["-C", repo, "rev-parse", `${asked}^{commit}`], { encoding: "utf8", windowsHide: true });
   const commit = String(head?.stdout ?? "").trim();
   const result = fillGateAdmission({ repo, commit, readStored: ({ commit: c, repo: r }) => readGateStored({ commit: c, repo: r, env, platform, spawn, exists, homedir, managedGate, readFile }) });
   for (const dir of result.filled) out(`rightkit-gate: gateAdmission written for ${commit} into ${dir}`);
   for (const p of result.problems) err(`rightkit-gate: ${p}`);
-  return code;
 }
 
 const spawnOptions = (repo, env) => ({ cwd: repo, env, encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
@@ -496,7 +540,7 @@ export function runNameCarries(title, runId) {
 
 // `--to ci` after the gate's pass: find the run the gate started and wait for its conclusion.
 // 0: the run concluded success. 1: it concluded failure. 2: anything else, with the reason. Nothing is cancelled.
-function waitForCiRun(reply, { stage, commit, repo, env, spawn, out, err, now, sleep, deadline }) {
+function waitForCiRun(reply, { stage, commit, repo, env, spawn, out, err, now, sleep, deadline, observed = null }) {
   const refuse = (why) => { err(`rightkit-gate: --to ${stage}: ${why}; this is not a pass`); return 2; };
   const d = reply?.dispatch;
   if (!d || typeof d !== "object") return refuse("the gate passed but named no CI run it started");
@@ -539,6 +583,8 @@ function waitForCiRun(reply, { stage, commit, repo, env, spawn, out, err, now, s
         // The gate starts a run once. A later attempt was started on GitHub, outside the gate (GC-T25).
         if (run.run_attempt !== 1) return refuse(`${run.html_url ?? `run ${run.id}`} is attempt ${run.run_attempt ?? "unknown"}: it was run again outside the gate, which started only the first attempt`);
         seen = run;
+        if (observed) observed.ci = { id: run.id, url: run.html_url, commit: run.head_sha,
+          attempt: run.run_attempt, status: run.status, conclusion: run.conclusion };
         if (run.status === "completed") {
           const where = run.html_url ?? `run ${run.id}`;
           if (run.conclusion === "success") { out(`rightkit-gate: --to ${stage}: pass (RustRight gate, then CI ${where} concluded success)`); return 0; }
