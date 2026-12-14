@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { runGoDoor, wantsGoGate, locateManagedGate, SWITCHED_STAGES, DOOR_BUDGET_S, REQUEST_POLLS, MAX_ASKS, CI_FIND_S, CI_POLL_S, CI_READ_FAILURES, runNameCarries, classASummary, CLASS_A_SLOWEST } from "./go-door.mjs";
+import { jobFailureLines, runGoDoor, wantsGoGate, locateManagedGate, SWITCHED_STAGES, DOOR_BUDGET_S, REQUEST_POLLS, MAX_ASKS, CI_FIND_S, CI_POLL_S, CI_READ_FAILURES, runNameCarries, classASummary, CLASS_A_SLOWEST } from "./go-door.mjs";
 import { GATE_COMMIT } from "./gate-pin.mjs";
 
 const REPO = path.resolve("/repo");
@@ -867,4 +867,20 @@ test("the entry sends a door stage to the door, answers --version and --help its
     assert.equal(help.status, 0, `${flag}: ${help.stderr}`);
     assert.match(help.stdout, /^usage: rightkit-gate /m, flag);
   }
+});
+
+test("#2345 hosted failures after green Class A retain the workspace, reason and bounded step output", () => {
+  const lines = jobFailureLines({ final: "fail", class_a: { status: "pass" }, results: [
+    { status: "pass", workspace: "other", reason: "unrelated" },
+    { status: "interrupted", workspace: "release-package", job: "job1", reason: "the runner did not start", steps: [] },
+    { status: "fail", workspace: "root", job: "job2", steps: [
+      { name: "build:1", status: "fail", seconds: 3, log: "job.log", tail: Array.from({ length: 15 }, (_, i) => "line " + i).join("\n") },
+    ] },
+  ], go_qa: [{ status: "timeout", workspace: "qa", name: "test:1", reason: "deadline" }] });
+  assert.match(lines[0], /release-package, job job1 interrupted: the runner did not start/);
+  assert.match(lines[2], /build:1 fail in 3s .*job.log/);
+  assert.equal(lines[3], "rightkit-gate: | line 3");
+  assert.equal(lines.at(-2), "rightkit-gate: | line 14");
+  assert.match(lines.at(-1), /Go QA qa test:1 timeout: deadline/);
+  assert.deepEqual(jobFailureLines(null), []);
 });

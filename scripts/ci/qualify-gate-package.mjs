@@ -66,6 +66,7 @@ if (process.argv[2] === "produce") {
   const bin = path.join(pkg, manifest.bin["rightkit-gate"]);
   assert.equal((await import(pathToFileURL(path.join(pkg, "gate/gate-pin.mjs")))).GATE_COMMIT, engine);
   function run(args, exit, expected) {
+    console.log("Running packed launcher", process.platform, commit, args.join(" "));
     const r = spawnSync(process.execPath, [bin, ...args, "--repo", repo, "--commit", commit], { env, cwd: repo, encoding: "utf8" });
     if (r.error) throw r.error;
     console.log(r.stdout, r.stderr);

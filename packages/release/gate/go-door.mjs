@@ -155,6 +155,37 @@ function failingChecks(reply) {
   return checks.filter((c) => c && (c.status === "fail" || c.status === "not-run"));
 }
 
+// A hosted run returns its terminal job records inline. Do not lose the
+// failure after a green Class A, or attribute a runner failure to app code.
+export function jobFailureLines(reply) {
+  const lines = [];
+  const rows = (xs) => Array.isArray(xs) ? xs.filter((x) => x && typeof x === "object") : [];
+  const clean = (v) => typeof v === "string" ? v.replace(/[\r\n]+/g, " ").slice(0, 1200) : "";
+  function report(row, label) {
+    const seconds = Number.isFinite(row.seconds) ? " in " + row.seconds + "s" : "";
+    const reason = clean(row.reason || row.error || row.why);
+    const log = clean(row.log);
+    lines.push(`rightkit-gate: ${label} ${clean(row.status) || "failed"}${seconds}${reason ? ": " + reason : ""}${log ? " (log " + log + ")" : ""}`);
+    if (typeof row.tail === "string") {
+      for (const line of row.tail.trimEnd().split(/\r?\n/).slice(-12)) {
+        if (line) lines.push("rightkit-gate: | " + clean(line));
+      }
+    }
+  }
+  for (const job of rows(reply?.results)) {
+    if (job.status === "pass") continue;
+    report(job, `workspace ${clean(job.workspace) || "?"}, job ${clean(job.job || job.id) || "?"}`);
+    for (const step of rows(job.steps)) {
+      if (step.status !== "pass" && step.status !== "cached") report(step, "step " + clean(step.name));
+    }
+  }
+  for (const qa of rows(reply?.go_qa)) {
+    if (qa.status !== "pass") report(qa, `Go QA ${clean(qa.workspace)} ${clean(qa.name)}`);
+  }
+  if (!lines.length && (reply?.reason || reply?.error)) report(reply, "request");
+  return lines;
+}
+
 /** How many of the checks that ran are named, slowest first. */
 export const CLASS_A_SLOWEST = 10;
 
@@ -237,6 +268,7 @@ function runGate(argv, { cwd = process.cwd(), env = process.env, platform = proc
     if (r.stderr) process.stderr.write(r.stderr);
     const reply = parseJson(r.stdout);
     if (r.status === 3) { err("rightkit-gate: the RustRight gate service is not running on this host; start it with `gate serve` and `gate broker` (INSTALL.md)"); return 2; }
+    if (hosted && r.status !== 0) for (const line of jobFailureLines(reply)) err(line);
     if (r.status === 4) {
       if (hosted) { err("rightkit-gate: the RustRight gate gave no answer in time; not asked again"); return 2; }
       return requestTimedOut(ctx, { reply, stderr: r.stderr });
@@ -277,6 +309,7 @@ function runGate(argv, { cwd = process.cwd(), env = process.env, platform = proc
     }
     if (status === "class-a-failed" || status === "fail" || r.status === 1) {
       const failed = failingChecks(reply);
+      if (hosted && !failed.length) { err(`rightkit-gate: ${label}: gate failed`); return 1; }
       err(`rightkit-gate: --to ${stage}: the code failed${failed.length ? `: ${failed.map((c) => `${c.id ?? c.name}${c.log ? ` (log ${c.log})` : ""}`).join(", ")}` : ""}`);
       return 1;
     }
