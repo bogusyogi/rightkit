@@ -158,7 +158,7 @@ pub(crate) fn seed_told_session_state(session_id: &str, told: ToldSessionState) 
 pub(crate) fn session_state_note(
     live: &crate::api::LiveSession,
     session_id: &str,
-    created_at: &str,
+    user_seq: i64,
 ) -> Option<String> {
     let note = session_state_text(live)?;
     let told_text;
@@ -179,7 +179,8 @@ pub(crate) fn session_state_note(
             note.clone()
         };
         told.last = Some(note);
-        told.turns.insert(created_at.to_string(), told_text.clone());
+        told.turns
+            .insert(told_turn_key(user_seq), told_text.clone());
     }
     persist_told_session_state(live.storage.clone(), session_id);
     Some(told_text)
@@ -214,12 +215,28 @@ fn persist_told_session_state(storage: Option<crate::api::SharedStorage>, sessio
 }
 
 /// The state text a resumed session told with the user turn sent at `created_at`, if any.
-pub(crate) fn told_session_state_at(session_id: &str, created_at: &str) -> Option<String> {
+/// The told-state record keys a turn by its user event's sequence number, which is unique within the session.
+/// Records written before that keyed by the turn's timestamp, which two turns in the same second share; those are
+/// still read when no sequence key is present.
+fn told_turn_key(user_seq: i64) -> String {
+    format!("seq:{user_seq}")
+}
+
+pub(crate) fn told_session_state_at(
+    session_id: &str,
+    user_seq: i64,
+    created_at: &str,
+) -> Option<String> {
     told_session_states()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .get(session_id)
-        .and_then(|told| told.turns.get(created_at).cloned())
+        .and_then(|told| {
+            told.turns
+                .get(&told_turn_key(user_seq))
+                .or_else(|| told.turns.get(created_at))
+                .cloned()
+        })
 }
 
 pub(crate) fn session_start_snapshot_block(workspace: &std::path::Path) -> Option<String> {
@@ -334,8 +351,8 @@ mod snapshot_cap_tests {
 mod session_posture_tests {
     use super::{
         duration_phrase, posture_block_text, reminder_text, sandbox_phrase,
-        seed_told_session_state, session_posture_block, told_session_state_at, ToldSessionState,
-        TOLD_SESSION_STATE_KEY,
+        seed_told_session_state, session_posture_block, told_session_state_at, told_turn_key,
+        ToldSessionState, TOLD_SESSION_STATE_KEY,
     };
     use rightkit_agent_policy::SandboxTier;
 
@@ -397,6 +414,35 @@ mod session_posture_tests {
     }
 
     #[test]
+    fn two_turns_in_the_same_second_keep_their_own_told_state() {
+        let told = ToldSessionState {
+            last: Some("Session state: B".into()),
+            turns: [
+                (told_turn_key(3), "Session state: B".to_string()),
+                (
+                    "2026-12-09T11:00:00Z".to_string(),
+                    "Session state: legacy".to_string(),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        seed_told_session_state("s-told-same-second", told);
+        assert_eq!(
+            told_session_state_at("s-told-same-second", 3, "2026-12-09T11:00:00Z").as_deref(),
+            Some("Session state: B")
+        );
+        assert_eq!(
+            told_session_state_at("s-told-same-second", 7, "2026-12-09T11:00:01Z"),
+            None
+        );
+        assert_eq!(
+            told_session_state_at("s-told-same-second", 4, "2026-12-09T11:00:00Z").as_deref(),
+            Some("Session state: legacy")
+        );
+    }
+
+    #[test]
     fn a_resumed_session_rebuilds_each_turn_with_the_state_it_was_told() {
         let told = ToldSessionState {
             last: Some("Session state: permission mode plan; shell sandbox none.".into()),
@@ -423,17 +469,17 @@ mod session_posture_tests {
         assert_eq!(loaded.turns, told.turns);
         seed_told_session_state("s-told-1", loaded);
         assert_eq!(
-            told_session_state_at("s-told-1", "2026-12-09T10:05:00Z").as_deref(),
+            told_session_state_at("s-told-1", 9, "2026-12-09T10:05:00Z").as_deref(),
             Some("Session state: permission mode plan; shell sandbox none.")
         );
         assert_eq!(
-            told_session_state_at("s-told-1", "2026-12-09T10:02:00Z"),
+            told_session_state_at("s-told-1", 5, "2026-12-09T10:02:00Z"),
             None
         );
         let rebuilt = super::user_turn_reminder_with_state_at(
             "2026-12-09T10:00:00Z",
             &[],
-            told_session_state_at("s-told-1", "2026-12-09T10:00:00Z").as_deref(),
+            told_session_state_at("s-told-1", 1, "2026-12-09T10:00:00Z").as_deref(),
         );
         assert!(rebuilt.contains("<session_start_git>"), "{rebuilt}");
         assert!(ToldSessionState::from_config_json("{}").last.is_none());

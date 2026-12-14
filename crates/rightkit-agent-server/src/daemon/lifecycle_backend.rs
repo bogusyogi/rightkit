@@ -468,7 +468,7 @@ async fn stop_daemon_from(
     discovery_path: &std::path::Path,
     force: bool,
 ) -> Result<BackendOutcome, String> {
-    let content = match std::fs::read_to_string(&discovery_path) {
+    let content = match std::fs::read_to_string(discovery_path) {
         Ok(content) => content,
         Err(_) => {
             return Ok(BackendOutcome {

@@ -111,7 +111,7 @@ impl DaemonState {
         let reminder = crate::api::user_turn_reminder_in_session(
             &user_created_at,
             &[],
-            crate::api::session_state_note(&live, id, &user_created_at).as_deref(),
+            crate::api::session_state_note(&live, id, user_seq).as_deref(),
             Some(live.created_at.as_str()),
         );
         let engine_text = decorate_user_payload_with_system_reminder(
@@ -218,7 +218,7 @@ impl DaemonState {
         let reminder = crate::api::user_turn_reminder_in_session(
             &user_created_at,
             &[],
-            crate::api::session_state_note(&live, id, &user_created_at).as_deref(),
+            crate::api::session_state_note(&live, id, user_seq).as_deref(),
             Some(live.created_at.as_str()),
         );
         let engine_text = remote_channel_engine_payload(text, &trust, &reminder);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.9
+
+- The told `Session state` record keys each turn by its user event's sequence number (`seq:<n>`), not its timestamp. Timestamps have second resolution, so two turns sent within one second shared a key. A resumed process then rebuilt the later turn with the earlier turn's state line, and the rebuilt history no longer matched what the model was sent (bogusyogi/coderight#790, the loop-warning resume in `w38`). A record written by 0.3.7 or 0.3.8 is still read by timestamp when a turn has no sequence key.
+
 ## 0.3.8
 
 - An auxiliary daemon (`serve --db <path>` on a database other than the default) publishes its discovery record beside that database as `<database file>.daemon.port`, atomic and owner-only like the primary's file. It removes the record on exit only while the record is still its own. `stop --db <path>` reads that record and stops the daemon with the same cooperative-then-pinned-signal steps as `stop`. Before, an auxiliary daemon wrote no record, so nothing could stop it except a raw signal. The primary's `<state root>/daemon.port` is never written or removed by an auxiliary daemon, even one whose database sits in the state root (bogusyogi/rightkit#1979, bogusyogi/coderight#699).
