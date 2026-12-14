@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { admitStoredGateRelease, readGateStored } from "../../packages/release/gate-release-admission.mjs";
+import { admitStoredGateRelease, main as admitArchive, readGateStored } from "../../packages/release/gate-release-admission.mjs";
 import { GATE_COMMIT } from "../../packages/release/gate/gate-pin.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
@@ -33,9 +33,10 @@ if (process.argv[2] === "produce") {
   assert.equal(entry.rel, path.basename(archiveFile));
   fs.copyFileSync(path.join(entry.folder, entry.rel), archiveFile, fs.constants.COPYFILE_EXCL);
   const request = { archiveFile, repo, commit, workspace, version, env };
-  const result = admitStoredGateRelease(request);
-  assert.ok(result.ok, result.problems.join("\n"));
-  assert.equal(result.facts.archiveSha256, hash(archiveFile));
+  const receipt = path.join(dir, "admission.json");
+  assert.equal(admitArchive(["--archive", archiveFile, "--repo", repo, "--commit", commit,
+    "--workspace", workspace, "--version", version, "--record", receipt], { env }), 0);
+  assert.equal(JSON.parse(fs.readFileSync(receipt)).archiveSha256, hash(archiveFile));
   const wrong = path.join(temp, "altered.tgz");
   fs.copyFileSync(archiveFile, wrong);
   fs.appendFileSync(wrong, "changed");
@@ -43,13 +44,15 @@ if (process.argv[2] === "produce") {
   assert.equal(refused.ok, false);
   assert.match(refused.problems.join("\n"), /stale or foreign archive/);
   assert.equal(readGateStored({ repo, env, commit, workspace: "unknown-workspace" }).ok, false);
-  fs.writeFileSync(path.join(dir, "admission.json"), JSON.stringify(result.facts));
   fs.appendFileSync(process.env.GITHUB_OUTPUT, "digest=" + hash(archiveFile) + "\n");
   console.log("Admitted", commit, tree, version, hash(archiveFile));
 } else {
   assert.equal(process.argv[2], "consume");
   assert.equal(hash(archiveFile), process.env.EXPECTED_DIGEST);
   const record = JSON.parse(fs.readFileSync(path.join(dir, "admission.json")));
+  assert.equal(record.schema, "rightkit.gate-release-admission/1");
+  assert.equal(record.ok, true);
+  assert.equal(record.unit, "@rightkit/release");
   assert.equal(record.commit, commit);
   assert.equal(record.tree, tree);
   assert.equal(record.version, version);
