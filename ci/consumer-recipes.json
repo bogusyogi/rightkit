@@ -2470,18 +2470,30 @@
     "rightkit-qa": {
       "pkId": "PK14",
       "id": "ci/consumers/rightkit-qa/src/main.rs",
-      "dependency": "rightkit-qa = { version = \"=0.10.10\", features = [\"credential-owner\", \"in-app-shot\"] }",
+      "dependency": "rightkit-qa = { version = \"=0.10.26\", features = [\"credential-owner\", \"in-app-shot\"] }",
       "extraDependencies": [
-        "serde_json = \"1\""
+        "serde_json = \"1\"",
+        "linux only: rightkit-control = { version = \"=0.6.5\" }",
+        "linux only: tauri = { version = \"=2.12.5\" }",
+        "linux only: x11rb = { version = \"=0.13.2\", default-features = false }",
+        "linux build: tauri-build = { version = \"=2.7.4\" }"
       ],
-      "gateEvidence": "no assets needed; in-memory values only; screenshot argument validation without native capture",
-      "consumes": "PK14-4 named QA glue consumers per 01-packages.md: MailRight tauri_run.rs:109 QA registration, HeardRight and ScrapeRight journey runners; exercised modules: scenario, config, settings, check, storage, util (crates/rightkit-qa/src/lib.rs)",
+      "gateEvidence": "the original checks hold in-memory values only, with screenshot argument validation without native capture; scenarios 26a (owner-door storage read: named key read, unnamed key and an app naming none refused with not_allowed, no value in a refusal; Linux, needs RIGHTKIT_OWNER_KEY) and 26b (real XDND drop onto a child X11 process whose own log is checked against the crate report, a non-XDND window and a refusing target; Linux, needs an X display, otherwise NOT COVERED) print PASS or FAIL each and exit non-zero on a FAIL; on Windows and macOS os_drop::drop_on must refuse and 26a is not applicable",
+      "consumes": "PK14-4 named QA glue consumers per 01-packages.md: MailRight tauri_run.rs:109 QA registration, HeardRight and ScrapeRight journey runners; exercised modules: scenario, config, settings, check, storage, util, os_drop (drop_on, uri_list, fixture_names), owner_launch and owner (OwnerApp::storage), pass_mint (crates/rightkit-qa/src/lib.rs); rightkit-control builder and Control::readable_storage_keys (crates/rightkit-control/src/lib.rs)",
       "files": {
-        "Cargo.toml": "f2068162a72ea145f5657635398e6db3639416380a45783c00bb1b7890845fb3",
-        "README.md": "2a7c250cf674ea7a29db3b2f93367691102bb0e44ec155b50f6186e64f5be910",
-        "src/main.rs": "503b0fe3e42905699d8b65a6fde96ae3c5f93b8495b8b8a84520b808de741e06"
+        "build.rs": "bb13195871dc367753606877c17d9247afa70c22661309c2b322f9c99e056f57",
+        "Cargo.toml": "427f20547c0b16144f1088e7d6302fdb14fc717a6023ffc8e56524412426913e",
+        "README.md": "75c043d2f2d2db61e1c2679b9703e101272f187e44791df941b47381bfca4729",
+        "src/door.rs": "0b68d0e1a97019b31794eddaedf9faec707b4a6eb60178b2c933ffd6f644a685",
+        "src/main.rs": "70725099fd9b72494c3d19613cc8fb1abee304e3997284c948607bd92a2958eb",
+        "src/report.rs": "59065b44c8efa4b7f4faa6a225bf255cbec7c5ad8f6a16b4b37475e3cc75fdd4",
+        "src/xdrop.rs": "f989bbc868ee48fb89a6df331b55da5f259d8346135950140e809a0d8c272dcd",
+        "src/xtarget.rs": "207a1844c0f0c5af743540a659dabe8a6584bcbb188ed6f5d9e13fc9cef386f9",
+        "tauri.conf.json": "a5919bf361060dcc1c6e2e643a703e2da508ea37709179eab4dc002a388bfa32",
+        "ui/icon.png": "6e0a8a0bdc83befa30783da9c5a8a6381180d83409f6c168990eba9173425fd5",
+        "ui/index.html": "84d6fc8e72a161b0b6728befea3da9297759946bf739f49f6e38c3b375edfc21"
       },
-      "aggregateSha256": "f1c6621c5d16d7b5c2b21b3bf3e0f9cd8cfecea13e917c96e8ed5ae0a0c732ea"
+      "aggregateSha256": "97a523c81ce0f0b25e742d6c184f013051f7733e1c0160913d70859a791ea96a"
     },
     "rightkit-sandbox": {
       "pkId": "PK12",
@@ -4229,8 +4241,8 @@
       "pkId": "PK262",
       "id": "ci/consumers/rightkit-control/src/main.rs",
       "files": {
-        "Cargo.toml": "74e30d32c68fe4ef61481e88d0825e39fc190b2208d9f7656ed3ddc96eab8cfe",
-        "README.md": "ea6d9a8f497b939b9a080f80e59715cd2fbf78685b0b9e74b9d994719333f0db",
+        "Cargo.toml": "73a6bbead46376df9be65d7732f2eab455f690d7a55c036880dc339b2d5e18cf",
+        "README.md": "16aff83c5a6278601be8e05ac2504d4ab9cb4f1b9ed6de23ce2f3a2fdf58aa70",
         "src/main.rs": "0aa08909aa5749a37f6881bb51d4c2e8b82685aba66c1964681d34936344d575"
       }
     },

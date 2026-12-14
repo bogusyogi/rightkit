@@ -1,6 +1,6 @@
-# rightkit-control 0.6.0 registry consumer
+# rightkit-control 0.6.5 registry consumer
 
-Standalone consumer, outside the workspace, pinning `rightkit-control =0.6.0` exactly, with its default features. It installs the crate from the sealed archive through the offline directory registry and runs `src/main.rs`, which exits non-zero on the first failed assertion.
+Standalone consumer, outside the workspace, pinning `rightkit-control =0.6.5` exactly, with its default features. It installs the crate from the sealed archive through the offline directory registry and runs `src/main.rs`, which exits non-zero on the first failed assertion.
 
 The record it checks was signed once by a throwaway P-256 key whose private half was discarded. Its machine id and account are made up; no real computer is named.
 
@@ -17,3 +17,12 @@ The record it checks was signed once by a throwaway P-256 key whose private half
 - A pass signed by a real security chip: the private key never leaves the Dell.
 - The control service hosting either door inside a running app. It checks only that `owner_session()` is `None` in a process the QA runner did not launch.
 - That an app refuses to open the owner door without a pass.
+
+## Where the owner door's `storage` order is proved
+
+This consumer hosts no app, so it proves nothing about the owner door's `storage` order
+(`Control::readable_storage_keys`, rightkit-control 0.6.5). The `rightkit-qa` registry consumer
+(`ci/consumers/rightkit-qa`, scenarios `26a-*`) hosts a real window with rightkit-control 0.6.5 from
+the registry and reads its page's `localStorage` through the owner door: a named key is returned, an
+unnamed key and every key of an app that names none are refused with `not_allowed`, and no refusal
+carries a value. It runs on Linux and needs an owner pass; see that README.

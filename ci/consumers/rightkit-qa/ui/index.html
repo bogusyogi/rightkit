@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>rightkit-qa registry consumer page</title>
+</head>
+<body>
+<h1>rightkit-qa registry consumer</h1>
+<script>
+// The page owns its own localStorage. src/door.rs holds the same two values: its PANEL and SECRET.
+var PANEL = "compact-5d1e";
+var SECRET = "SECRET-b7f20c91-not-for-the-door";
+localStorage.setItem("settings.panel", PANEL);
+localStorage.setItem("auth.token", SECRET);
+localStorage.removeItem("onboarding.done");
+var marker = document.createElement("p");
+marker.id = "rk-ready";
+marker.textContent =
+  "ready panel=" + (localStorage.getItem("settings.panel") === PANEL ? "set" : "missing") +
+  " token=" + (localStorage.getItem("auth.token") === SECRET ? "set" : "missing");
+document.body.appendChild(marker);
+</script>
+</body>
+</html>
