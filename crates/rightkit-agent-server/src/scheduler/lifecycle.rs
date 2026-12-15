@@ -150,6 +150,12 @@ pub(crate) async fn ensure_workflow_schedule_mapping(
 }
 
 pub fn spawn_schedule_runner(state: DaemonState) {
+    super::persistence::mark_runner_started(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_millis() as i64)
+            .unwrap_or(0),
+    );
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(60));
         loop {

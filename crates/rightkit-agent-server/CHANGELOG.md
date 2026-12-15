@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.14
+
+- A one-shot schedule whose misfire policy is `skip` no longer runs after downtime. A one-shot due while no daemon ran (its time is before this daemon's schedule runner started, or more than a minute past) is recorded once as `skipped` and never claimed. Before, a one-shot was due on any tick after its time, whatever its misfire policy, so a `skip` one-shot ran as soon as the daemon came back. A retry of a run that did start is unaffected (bogusyogi/coderight `journeys/d24_daemon`).
+- `POST /sessions/{id}/kill` stops the session's whole subtree. Every live descendant, a background sub-agent included, is interrupted with it. Before, only the killed session was interrupted, so a background child kept running its tools until they timed out and then reported `completed` (bogusyogi/coderight#287 DFX-03, `journeys/d24_sess`).
+- A scheduled agent prompt that reaches no engine (the session has no usable provider key and is answered with the missing-key notice) is recorded as a failed run, so retries and the run list see it. Before, the run stayed `submitted` with nothing left to finish it.
+- Depends on rightkit-agent-coding-tools 0.2.5, which stops the foreground shell of a killed session with its whole process session.
+
 ## 0.3.13
 
 - `POST /qualification/matrix/run` with no capabilities named runs every row of the matrix as written. Before, it looked each row up by its capability, so the two `read_file` rows both ran as `read_file.allowed`, and `read_file.outside_workspace` (the `/etc/hosts` probe) was never run or reported (bogusyogi/coderight#278, `journeys/d24_eng`).

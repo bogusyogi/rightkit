@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.5
+
+- A foreground shell command is stopped with its whole session when the future running it is dropped before the command was reaped. A turn interrupted by a session kill drops its tool call instead of signalling the call's cancel channel, so before, the shell and anything it started (`sleep 300 & …; wait`) kept running after the kill (bogusyogi/coderight#287 DFX-03). The cancel and timeout paths are unchanged.
+- Requires rightkit-child-process 0.5.17 (`signal_session`).
+
 ## 0.2.4
 
 Linux shell sandbox fix (rightkit#2220). With `shell::set_sandbox_policy_confinement` on, the local shell could not start `/bin/sh` (`EACCES`): read paths map to `SandboxPolicy::allow_read`, which carries no execute.

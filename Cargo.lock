@@ -9904,7 +9904,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-coding-tools"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10335,7 +10335,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server"
-version = "0.3.13"
+version = "0.3.14"
 dependencies = [
  "async-stream",
  "async-trait",

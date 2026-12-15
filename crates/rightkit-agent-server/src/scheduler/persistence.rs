@@ -348,6 +348,14 @@ fn pending_retry(
         && newest_minute.is_some_and(|minute| epoch_minute > minute)
 }
 
+/// When this process's schedule runner started, in Unix milliseconds: a one-shot due
+/// before it was missed while no daemon ran.
+static RUNNER_STARTED_MS: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+
+pub(crate) fn mark_runner_started(now_unix_ms: i64) {
+    let _ = RUNNER_STARTED_MS.set(now_unix_ms);
+}
+
 pub fn claim_due_schedules(root: &Path, epoch_minute: i64) -> Result<Vec<ScheduleEntry>, String> {
     let schedules = load_schedules(root)?;
     let mut run_state = load_run_state(root)?;
@@ -433,6 +441,36 @@ pub fn claim_due_schedules(root: &Path, epoch_minute: i64) -> Result<Vec<Schedul
             })
         {
             due_now = false;
+        }
+        // R8: a one-shot whose time passed while no daemon ran is a missed occurrence. Under
+        // `skip` it is recorded as skipped once and never run; a retry of a run that did start
+        // is not a missed occurrence.
+        if let ScheduleSpec::Once { at_unix_ms } = &trigger {
+            let missed = epoch_minute - at_unix_ms.div_euclid(60_000) > 1
+                || RUNNER_STARTED_MS
+                    .get()
+                    .is_some_and(|started| *at_unix_ms < *started);
+            let started = run_state
+                .history
+                .iter()
+                .any(|event| event.schedule_id == entry.id && event.status != "skipped");
+            if due_now && missed && !started && metadata.lifecycle.misfire.trim() == "skip" {
+                due_now = false;
+                let already_skipped = run_state
+                    .history
+                    .iter()
+                    .any(|event| event.schedule_id == entry.id && event.status == "skipped");
+                if !already_skipped {
+                    run_state.history.push(schedule_run_event(
+                        entry,
+                        epoch_minute,
+                        "skipped",
+                        &format!("schedule-{}", sanitize_id(&entry.id)),
+                        "missed one-shot occurrence skipped by its misfire policy",
+                    ));
+                    changed = true;
+                }
+            }
         }
         let mut misfire_recovered = false;
         if !due_now && metadata.lifecycle.misfire.trim() != "skip" {
