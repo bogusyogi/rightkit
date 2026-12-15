@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.4
+
+- Query the selected gate for its shared Cargo directory and private output paths when restoring and saving hosted caches. Keep live ownership locks and the machine floor outside restored state.
+- Qualify this generator and the matching launcher as one pair of original archives, including generated mixed Rust, frontend and Go workloads and actual CI-only offload.
+
 ## 0.5.3
 
 - Generate preflight workflows with the same engine as the launcher. Check the minimum launcher version on adoption.

@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { CHECKER_DIR, FEED_NOT_READ, PER_FILE_INPUTS, TOOL_FINGERPRINTS, VERSION_FEED, cargoLayoutWord, cargoPackageReads, cargoWorkspace, checkerFeed, checkerFiles, checkerLock, checkerFingerprint, checkerIdentity, feedReads, outsideReads, parseJsonc, perFileKeyWord, perFileReads, tsconfigReach, tscReads, watchOpens } from "./check-reads.mjs";
-import { PER_FILE, generateSteps, holdToReads, lockRootsOf, plan, scanCommand, trackedFiles, trackedLinks, tscOpens } from "./scan-steps.mjs";
+import { PER_FILE, generateSteps, holdToReads, lockRootsOf, plan, renderPlannedSteps, scanCommand, trackedFiles, trackedLinks, tscOpens } from "./scan-steps.mjs";
 import { TSC_PROJECT, runScans } from "../deterministic-scans.mjs";
 import { codeClosure } from "../code-closure.mjs";
 import { loadTomlParse } from "../toml-parser.mjs";
@@ -17,6 +17,10 @@ import { loadTomlParse } from "../toml-parser.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const RUNNER = "node packages/release/cli/right-release.mjs";
+// This repository's end-to-end crates owe qualification that no standalone step list can declare, so the public
+// generator refuses it by name (scan-steps.test.mjs holds that refusal, rightkit#2382). What these tests read is how
+// its rows are rendered: the same plan and the same rendering generateSteps uses, without that acceptance.
+const rootSteps = (options = {}) => renderPlannedSteps(ROOT, plan(ROOT, { platform: "linux", includeTests: true, quietTests: "local" }), { host: "linux", runner: RUNNER, ...options });
 const under = (file, dir) => dir === "." || file === dir || file.startsWith(`${dir}/`);
 const temp = (t, prefix = "rk-reads-") => { const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), prefix)); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
 const writer = (dir) => (f, text) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), typeof text === "string" ? text : `${JSON.stringify(text, null, 2)}\n`); };
@@ -66,9 +70,9 @@ test("every check's key holds the tools on the machine and the checker's code: t
   // In this repository the version feed is a file of the commit, so the checker's word leaves it out.
   const word = checkerFingerprint(undefined, { without: [VERSION_FEED] });
   assert.notEqual(word, checkerFingerprint());
-  const { list } = generateSteps(ROOT, { host: "linux", runner: RUNNER, fingerprints: ["rustc --version", "node --version"] });
+  const { list } = rootSteps({ fingerprints: ["rustc --version", "node --version"] });
   assert.deepEqual(list.fingerprints, ["node --version", "pnpm --version", word, "rustc --version"]);
-  assert.deepEqual(generateSteps(ROOT, { host: "linux", runner: RUNNER }).list.fingerprints, ["node --version", "pnpm --version", word]);
+  assert.deepEqual(rootSteps().list.fingerprints, ["node --version", "pnpm --version", word]);
 });
 
 // ---- the version feed ----
@@ -133,7 +137,7 @@ test("feedReads: a check that reads less than the repository names the feed unle
 
 test("on this repository a change to the version feed alone runs the checks that read it, and no other", () => {
   const feed = "packages/release/rightkit-versions.json";
-  const { list } = generateSteps(ROOT, { host: "linux", runner: RUNNER });
+  const { list } = rootSteps();
   const rule = (c) => c.id.split(":")[0];
   const holds = (c) => c.reads.some((p) => under(feed, p));
   // Every check either reads the feed or is of a rule shown not to open it.
@@ -441,7 +445,7 @@ test("scan: a rule that passed is then held to its reads, and the hold's answer 
 // ---- this repository ----
 
 test("on this repository every type check names what it reads, and what it names holds its package, its declared packages and its install", () => {
-  const { list } = generateSteps(ROOT, { host: "linux", runner: RUNNER });
+  const { list } = rootSteps();
   const tracked = new Set(trackedFiles(ROOT));
   const typed = list.checks.filter((c) => c.id.startsWith("tsc:"));
   const rows = new Map(plan(ROOT).scans.filter((s) => s.id.startsWith("tsc:")).map((s) => [s.id, s]));
@@ -468,9 +472,19 @@ test("on this repository every type check names what it reads, and what it names
     assert.equal(reads.some((r) => under(file, r)), runs, `a change to ${file} ${runs ? "runs" : "does not run"} tsc:rightkit-onboarding again`);
   }
   // The rules that are about the whole repository, and the ones whose answer changes with the day, stay on it.
-  for (const id of ["app-rules", "secret-scan", "license", "cargo-deny", "cargo-audit", "pnpm-audit", "pnpm-lockfile", "advisory-exceptions", "ghsa-audit", "test"]) {
+  for (const id of ["app-rules", "secret-scan", "license", "cargo-deny", "cargo-audit", "pnpm-audit", "pnpm-lockfile", "advisory-exceptions", "ghsa-audit"]) {
     assert.deepEqual(list.checks.find((c) => c.id === id)?.reads, ["."], id);
   }
+  // A package's own test script is project test execution, not preflight (rightkit#2382): it is no check at all, and
+  // the one this repository declares as compiling nothing is kept as a test of the Node workspace, on the repository.
+  assert.deepEqual(list.checks.filter((c) => c.id === "test" || c.id.startsWith("test:")).map((c) => c.id), [], "no project test is a preflight check");
+  const quietTests = plan(ROOT, { platform: "linux", includeTests: true, quietTests: "local" }).scans.filter((s) => s.class === "A" && s.kind === "test");
+  assert.ok(quietTests.length > 0, "this repository declares a test that compiles nothing");
+  const node = list.workspaces.filter((w) => w.kind === "node");
+  assert.equal(node.length, 1, "one Node workspace holds them");
+  assert.deepEqual(node[0].reads, ["."]);
+  assert.equal(node[0].tests.length, quietTests.length, "each is run once, after preflight");
+  assert.deepEqual([node[0].b, node[0].build], [[], []], "and the Node workspace compiles nothing");
 });
 
 test("on this repository a type check opens only files inside what it reads, and one declared package fewer is caught", async (t) => {
@@ -697,7 +711,7 @@ test("with `.` as its reads a per-file rule ran on every file after any change t
 });
 
 test("on this repository each per-file rule reads its files and its inputs, and no other file", () => {
-  const { list } = generateSteps(ROOT, { host: "linux", runner: RUNNER });
+  const { list } = rootSteps();
   const tracked = trackedFiles(ROOT);
   const name = (f) => f.slice(f.lastIndexOf("/") + 1);
   const nearest = (f, file) => { for (let d = path.posix.dirname(f); ; d = path.posix.dirname(d)) { const at = d === "." ? file : `${d}/${file}`; if (tracked.includes(at)) return at; if (d === ".") return null; } };
@@ -1050,9 +1064,12 @@ test("cargo itself: a listing is the same in a tree that holds only what its row
 });
 
 test("on this repository every crate listing names what it reads: its crate, every manifest of the workspace and the settings, and no other crate's code", () => {
-  const { list } = generateSteps(ROOT, { host: "linux", runner: RUNNER });
+  const { list } = rootSteps();
   const tracked = trackedFiles(ROOT);
-  const checks = list.checks.filter((c) => c.id.startsWith("cargo-package-list:"));
+  const listings = list.checks.filter((c) => c.id.startsWith("cargo-package-list:"));
+  // A crate of another Cargo workspace in this repository is named with that workspace's folder; the root's are not.
+  const nested = listings.filter((c) => c.id.split(":").length > 2);
+  const checks = listings.filter((c) => !nested.includes(c));
   assert.ok(checks.length > 200, `${checks.length} crate listings`);
   // Counted here from the tracked files, not from the code under test: the root workspace takes crates/*.
   const root = toml(fs.readFileSync(path.join(ROOT, "Cargo.toml"), "utf8"));
@@ -1082,6 +1099,24 @@ test("on this repository every crate listing names what it reads: its crate, eve
   assert.ok(inside, `${one} has a source file`);
   assert.deepEqual(reading(inside), [checks[0].id]);
   assert.equal(reading(`${nameAt.get(one)}/Cargo.toml`).length, checks.length);
+  // The other workspaces: each listing reads its own workspace and the settings above it, and none of the root's code,
+  // so a change in the root's crates runs no listing of theirs and a change in theirs runs no listing of the root's.
+  const roots = [...new Set(tracked.filter((f) => f !== "Cargo.toml" && path.posix.basename(f) === "Cargo.toml" && Array.isArray(toml(fs.readFileSync(path.join(ROOT, f), "utf8")).workspace?.members)).map((f) => path.posix.dirname(f)))];
+  for (const check of nested) {
+    const [, dir, name] = check.id.split(":");
+    assert.ok(roots.includes(dir), `${check.id} is named for a workspace of this repository`);
+    const member = toml(fs.readFileSync(path.join(ROOT, dir, "Cargo.toml"), "utf8")).workspace.members.map((m) => path.posix.join(dir, m)).find((m) => tracked.includes(`${m}/Cargo.toml`) && toml(fs.readFileSync(path.join(ROOT, m, "Cargo.toml"), "utf8")).package.name === name);
+    assert.ok(member, `${name} is a member of ${dir}`);
+    assert.equal(check.reads.includes("."), false, `${check.id} does not read the repository`);
+    for (const f of [member, `${dir}/Cargo.toml`, `${dir}/Cargo.lock`]) assert.ok(check.reads.includes(f), `${check.id} reads ${f}`);
+    for (const p of check.reads) assert.ok(under(p, dir) || ["rust-toolchain.toml", ".gitignore", ".cargo"].includes(p), `${check.id} reads ${p}`);
+    assert.match(check.cmd, /^(.*) scan --inputs=[0-9a-f]{32} (\S+)$/, check.cmd);
+    assert.deepEqual(reading(inside).filter((id) => id === check.id), [], `a change in ${one} does not run ${check.id}`);
+    const own = tracked.find((f) => f.startsWith(`${member}/src/`));
+    assert.ok(own, `${name} has a source file`);
+    assert.deepEqual(listings.filter((c) => c.reads.some((r) => under(own, r))).map((c) => c.id), [check.id], `a change in ${name} runs its listing only`);
+  }
+  assert.ok(nested.length >= 1 && nested.some((c) => c.id === "cargo-package-list:docs/gate-acceptance/live-fixture:rk_live"), "the live fixture's crate is listed in its own workspace");
 });
 
 test("the step list of a repository that holds the checker leaves the feed out of the checker's word and names it in the checks that may open it; elsewhere the feed stays in the word", (t) => {

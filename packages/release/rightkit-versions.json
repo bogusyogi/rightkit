@@ -23,7 +23,7 @@
     "@rightkit/app-update": "0.4.9",
     "@rightkit/ax": "0.3.2",
     "@rightkit/blender-worker": "0.1.1",
-    "@rightkit/ci": "0.5.3",
+    "@rightkit/ci": "0.5.4",
     "@rightkit/config": "0.1.1",
     "@rightkit/doc-render": "0.2.2",
     "@rightkit/document-core": "0.2.0",
@@ -50,7 +50,7 @@
     "@rightkit/qa": "0.7.0",
     "@rightkit/qa-chrome": "0.1.12",
     "@rightkit/react-shell": "0.8.1",
-    "@rightkit/release": "0.6.102",
+    "@rightkit/release": "0.6.103",
     "@rightkit/send-ui": "0.1.0",
     "@rightkit/settings-ui": "0.7.9",
     "@rightkit/social-ui": "0.2.1",
@@ -112,7 +112,8 @@
       "0.4.0",
       "0.4.1",
       "0.5.0",
-      "0.5.1"
+      "0.5.1",
+      "0.5.3"
     ],
     "@rightkit/doc-render": [
       "0.1.0",
@@ -486,7 +487,8 @@
       "0.6.97",
       "0.6.98",
       "0.6.99",
-      "0.6.100"
+      "0.6.100",
+      "0.6.102"
     ],
     "@rightkit/settings-ui": [
       "0.1.0",
@@ -1117,7 +1119,7 @@
       "@rightkit/app-update": "0.4.9",
       "@rightkit/ax": "0.3.2",
       "@rightkit/blender-worker": "0.1.1",
-      "@rightkit/ci": "0.5.0",
+      "@rightkit/ci": "0.5.3",
       "@rightkit/config": "0.1.1",
       "@rightkit/doc-render": "0.2.2",
       "@rightkit/document-core": "0.2.0",
@@ -1145,7 +1147,7 @@
       "@rightkit/qa": "0.7.0",
       "@rightkit/qa-chrome": "0.1.12",
       "@rightkit/react-shell": "0.8.1",
-      "@rightkit/release": "0.6.99",
+      "@rightkit/release": "0.6.102",
       "@rightkit/send-ui": "0.1.0",
       "@rightkit/settings-ui": "0.7.9",
       "@rightkit/shell": "0.1.1",
