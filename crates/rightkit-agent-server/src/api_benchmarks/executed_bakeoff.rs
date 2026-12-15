@@ -243,15 +243,31 @@ async fn run_executed_bakeoff_handler(
     let run = run_live_executed_bakeoff(state, body);
     match tokio::time::timeout(Duration::from_secs(timeout), run).await {
         Ok(Ok(response)) => Ok(Json(response)),
-        Ok(Err(status)) => Err(status),
+        Ok(Err(failure)) => Err(failure.status),
         Err(_) => Err(StatusCode::GATEWAY_TIMEOUT),
+    }
+}
+
+/// Why an executed bakeoff did not produce a report: the HTTP status, and the executor's or
+/// verifier's own message when one failed, so a caller can say why instead of a bare 502.
+pub(crate) struct BakeoffFailure {
+    pub(crate) status: StatusCode,
+    pub(crate) reason: Option<String>,
+}
+
+impl From<StatusCode> for BakeoffFailure {
+    fn from(status: StatusCode) -> Self {
+        Self {
+            status,
+            reason: None,
+        }
     }
 }
 
 pub(crate) async fn run_live_executed_bakeoff(
     state: DaemonState,
     body: ExecutedBakeoffBody,
-) -> Result<ExecutedBakeoffResponse, StatusCode> {
+) -> Result<ExecutedBakeoffResponse, BakeoffFailure> {
     validate_bakeoff_body(&state, &body)?;
     let private_secret = private_corpus_secret(&state.token, &body.suite_namespace);
     let default_limit = lock_recover(&state.settings, "settings").per_task_max_usd;
@@ -283,7 +299,7 @@ pub(crate) async fn run_live_executed_bakeoff(
                 }));
                 VerificationContract { required_artifacts }
             }
-            _ => return Err(StatusCode::BAD_REQUEST),
+            _ => return Err(StatusCode::BAD_REQUEST.into()),
         };
         let mut task = EvaluationTask::new(
             TaskIdentity {
@@ -298,7 +314,7 @@ pub(crate) async fn run_live_executed_bakeoff(
         let measured_context_tokens =
             rightkit_llm::agent_providers::client::capacity::measure_o200k_base(&row.prompt);
         if row.context_tokens > 0 && row.context_tokens != measured_context_tokens {
-            return Err(StatusCode::BAD_REQUEST);
+            return Err(StatusCode::BAD_REQUEST.into());
         }
         task.context_tokens = measured_context_tokens;
         task.context_class = row.context_class;
@@ -354,7 +370,13 @@ pub(crate) async fn run_live_executed_bakeoff(
     );
     let report = run_executed_bakeoff(&candidate, &baseline, &ArtifactDigestVerifier, &tasks)
         .await
-        .map_err(map_bakeoff_error)?;
+        .map_err(|error| {
+            tracing::warn!(%error, "executed bakeoff failed");
+            BakeoffFailure {
+                status: map_bakeoff_error(&error),
+                reason: Some(error.to_string()),
+            }
+        })?;
     let gate = BakeoffGateConfig {
         evidence_policy: EvidencePolicy::LiveOnly,
         require_same_cost_comparison: true,
@@ -572,7 +594,7 @@ fn private_corpus_secret(token: &str, suite_namespace: &str) -> [u8; 32] {
     digest.finalize_bytes()
 }
 
-fn map_bakeoff_error(error: BakeoffError) -> StatusCode {
+fn map_bakeoff_error(error: &BakeoffError) -> StatusCode {
     match error {
         BakeoffError::WeakCorpusSecret
         | BakeoffError::InvalidTaskIdentity
@@ -1200,10 +1222,21 @@ impl BakeoffWorktree {
             .filter(|ch| ch.is_ascii_alphanumeric())
             .take(16)
             .collect::<String>();
-        let path = std::env::temp_dir().join(format!(
-            "{app}-executed-bakeoff-{strategy}-{task_fragment}-{}-{sequence}",
-            std::process::id(),
-            app = crate::host_identity::app()
+        // The worktree goes inside the repository, under `<state dir>/worktrees/`: `git worktree
+        // add` runs in the benchmark command sandbox, which lets it write only under the
+        // repository, so a worktree in the system temp folder was refused and every executed
+        // bakeoff failed before its first provider call (bogusyogi/coderight#68).
+        let worktrees = repository_root
+            .join(rightkit_agent_config::state_dir_name())
+            .join("worktrees");
+        std::fs::create_dir_all(&worktrees)
+            .map_err(|error| format!("failed to create bakeoff worktree folder: {error}"))?;
+        if let Err(error) = rightkit_agent_coding_tools::git_read::ignore_runtime_worktrees(&repository_root) {
+            tracing::debug!(%error, "bakeoff worktrees not excluded from Git status");
+        }
+        let path = worktrees.join(format!(
+            "executed-bakeoff-{strategy}-{task_fragment}-{}-{sequence}",
+            std::process::id()
         ));
         // Own the cleanup guard before awaiting the mutating Git operation. If
         // the outer bakeoff timeout cancels this future midway through `add`,

@@ -4,6 +4,8 @@
 
 - `POST /schedules` refuses a time zone outside the supported set with 400 and its reason, `unsupported IANA time zone: <zone>` for an Area/City name, as the scheduler contract (D28) states. Before, every validation failure in schedule creation answered "schedule create refused: Bad Request".
 - A sub-agent that runs inside an engine-owned isolation worktree (its bypass-mode parent's, or the one a parallel writer gets) is not isolated a second time. Before, a bypass-mode child got its own worktree nested inside that one: the first of two parallel writers wrote where neither the parent nor its result trailer (`worktree: null`) pointed, and the second wrote one level below the worktree its trailer named (bogusyogi/coderight#558, `journeys/d24_sess`).
+- An executed or corpus bakeoff puts its disposable worktrees under the repository's `<state dir>/worktrees/`. Before, it put them in the system temp folder, which the benchmark command sandbox does not let `git worktree add` write to, so every live bakeoff failed with 502 before its first provider call (bogusyogi/coderight#68, #50).
+- A corpus bakeoff whose executor or verifier fails answers with that failure's message after "corpus bakeoff execution failed: ", and the daemon logs it. Before, the 502 carried no reason and nothing was logged (bogusyogi/coderight#68).
 - Depends on rightkit-agent-coding-tools 0.2.6.
 
 ## 0.3.14
