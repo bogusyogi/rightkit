@@ -588,7 +588,7 @@
   "stagedCargo": {
     "rightkit-adapt": "0.2.1",
     "rightkit-adapt-taste": "0.1.3",
-    "rightkit-agent-coding-tools": "0.2.3",
+    "rightkit-agent-coding-tools": "0.2.4",
     "rightkit-agent-config": "0.1.6",
     "rightkit-agent-daemon": "0.2.0",
     "rightkit-agent-demo": "0.2.1",
@@ -616,8 +616,8 @@
     "rightkit-agent-plugins": "0.1.4",
     "rightkit-agent-policy": "0.2.5",
     "rightkit-agent-recipes": "0.1.4",
-    "rightkit-agent-server": "0.3.5",
-    "rightkit-agent-skills": "0.2.1",
+    "rightkit-agent-server": "0.3.11",
+    "rightkit-agent-skills": "0.2.2",
     "rightkit-agent-task-contract": "0.1.5",
     "rightkit-agent-task-journal": "0.1.3",
     "rightkit-agent-telemetry": "0.1.1",
@@ -675,7 +675,7 @@
     "rightkit-crash": "0.4.4",
     "rightkit-credentials": "0.5.14",
     "rightkit-crypto": "0.1.4",
-    "rightkit-daemon": "0.9.6",
+    "rightkit-daemon": "0.9.7",
     "rightkit-daemon-remote": "0.1.0",
     "rightkit-db": "0.5.12",
     "rightkit-decimal": "0.1.0",
@@ -848,7 +848,7 @@
     "cargo": {
       "rightkit-adapt": "0.2.1",
       "rightkit-adapt-taste": "0.1.3",
-      "rightkit-agent-coding-tools": "0.2.3",
+      "rightkit-agent-coding-tools": "0.2.4",
       "rightkit-agent-config": "0.1.6",
       "rightkit-agent-daemon": "0.2.0",
       "rightkit-agent-demo": "0.2.1",
@@ -876,8 +876,8 @@
       "rightkit-agent-plugins": "0.1.4",
       "rightkit-agent-policy": "0.2.5",
       "rightkit-agent-recipes": "0.1.4",
-      "rightkit-agent-server": "0.3.5",
-      "rightkit-agent-skills": "0.2.1",
+      "rightkit-agent-server": "0.3.11",
+      "rightkit-agent-skills": "0.2.2",
       "rightkit-agent-task-contract": "0.1.5",
       "rightkit-agent-task-journal": "0.1.3",
       "rightkit-agent-telemetry": "0.1.1",
@@ -935,7 +935,7 @@
       "rightkit-crash": "0.4.4",
       "rightkit-credentials": "0.5.14",
       "rightkit-crypto": "0.1.4",
-      "rightkit-daemon": "0.9.6",
+      "rightkit-daemon": "0.9.7",
       "rightkit-daemon-remote": "0.1.0",
       "rightkit-db": "0.5.12",
       "rightkit-decimal": "0.1.0",
@@ -1457,7 +1457,8 @@
       "0.9.2",
       "0.9.3",
       "0.9.4",
-      "0.9.5"
+      "0.9.5",
+      "0.9.6"
     ],
     "rightkit-db": [
       "0.2.1",
@@ -2378,14 +2379,21 @@
       "0.1.1"
     ],
     "rightkit-agent-skills": [
-      "0.2.0"
+      "0.2.0",
+      "0.2.1"
     ],
     "rightkit-agent-engine-mobile-runtime": [
       "0.1.2"
     ],
     "rightkit-agent-server": [
       "0.3.3",
-      "0.3.4"
+      "0.3.4",
+      "0.3.5",
+      "0.3.6",
+      "0.3.7",
+      "0.3.8",
+      "0.3.9",
+      "0.3.10"
     ],
     "rightkit-memory-client": [
       "0.1.2",
@@ -2393,7 +2401,8 @@
     ],
     "rightkit-agent-coding-tools": [
       "0.2.1",
-      "0.2.2"
+      "0.2.2",
+      "0.2.3"
     ],
     "rightkit-agent-engine-runtime-middleware": [
       "0.1.4"

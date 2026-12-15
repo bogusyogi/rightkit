@@ -21,7 +21,7 @@ Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners 
 | agent-api-workflows | `rightkit-agent-engine-api-workflows` | none | declaration-only | 0 | rightkit-agent-engine-api-workflows: published 0.2.2 (crates.io) |
 | agent-attention | `rightkit-agent-engine-attention` | none | declaration-only | 0 | rightkit-agent-engine-attention: published 0.2.6 (crates.io) |
 | agent-cli | `rightkit-agent-engine-cli` | none | declaration-only | 0 | rightkit-agent-engine-cli: published 0.1.1 (crates.io) |
-| agent-coding-tools | `rightkit-agent-coding-tools` | none | declaration-only | 0 | rightkit-agent-coding-tools: published 0.2.3 (crates.io) |
+| agent-coding-tools | `rightkit-agent-coding-tools` | none | declaration-only | 0 | rightkit-agent-coding-tools: published 0.2.4 (crates.io) |
 | agent-config | `rightkit-agent-config` | none | declaration-only | 0 | rightkit-agent-config: published 0.1.6 (crates.io) |
 | agent-contracts | `rightkit-agent-task-contract` | none | declaration-only | 0 | rightkit-agent-task-contract: published 0.1.5 (crates.io) |
 | agent-daemon | `rightkit-agent-daemon` | none | declaration-only | 0 | rightkit-agent-daemon: published 0.2.0 (crates.io) |
@@ -44,9 +44,9 @@ Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners 
 | agent-recipes | `rightkit-agent-recipes` | none | declaration-only | 0 | rightkit-agent-recipes: published 0.1.4 (crates.io) |
 | agent-runtime-middleware | `rightkit-agent-engine-runtime-middleware` | none | declaration-only | 0 | rightkit-agent-engine-runtime-middleware: published 0.1.5 (crates.io) |
 | agent-runtime-resources | `rightkit-agent-engine-runtime-resources` | none | declaration-only | 0 | rightkit-agent-engine-runtime-resources: published 0.1.2 (crates.io) |
-| agent-server | `rightkit-agent-server` | none | declaration-only | 0 | rightkit-agent-server: published 0.3.5 (crates.io) |
+| agent-server | `rightkit-agent-server` | none | declaration-only | 0 | rightkit-agent-server: published 0.3.11 (crates.io) |
 | agent-sessions | `rightkit-agents` | none | declaration-only | 0 | rightkit-agents: published 0.3.1 (crates.io) |
-| agent-skills | `rightkit-agent-skills` | none | declaration-only | 0 | rightkit-agent-skills: published 0.2.1 (crates.io) |
+| agent-skills | `rightkit-agent-skills` | none | declaration-only | 0 | rightkit-agent-skills: published 0.2.2 (crates.io) |
 | agent-storage | `rightkit-agent-engine-storage` | none | declaration-only | 0 | rightkit-agent-engine-storage: published 0.3.2 (crates.io) |
 | agent-task-journal | `rightkit-agent-task-journal` | none | declaration-only | 0 | rightkit-agent-task-journal: published 0.1.3 (crates.io) |
 | agent-tasks | `rightkit-agent-engine-tasks` | none | declaration-only | 0 | rightkit-agent-engine-tasks: published 0.3.0 (crates.io) |
@@ -187,7 +187,7 @@ Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners 
 | llm-providers | `rightkit-llm` | advise | fingerprinted | 6 (0 block, 6 advise) | rightkit-llm: published 0.7.3 (crates.io) |
 | local-artifact-library | `rightkit-library` | none | declaration-only | 0 | rightkit-library: published 0.3.1 (crates.io) |
 | local-image-generation | `rightkit-local-gen` | none | declaration-only | 0 | rightkit-local-gen: published 0.1.4 (crates.io) |
-| local-services | `rightkit-daemon` | advise | fingerprinted | 3 (0 block, 3 advise) | rightkit-daemon: published 0.9.6 (crates.io) |
+| local-services | `rightkit-daemon` | advise | fingerprinted | 3 (0 block, 3 advise) | rightkit-daemon: published 0.9.7 (crates.io) |
 | localization | `@rightkit/i18n` | advise | fingerprinted | 2 (0 block, 2 advise) | @rightkit/i18n: published 0.2.1 (npm) |
 | localization-catalog | `rightkit-catalog` | none | declaration-only | 0 | rightkit-catalog: published 0.1.0 (crates.io) |
 | localization-catalog-rust-runtime | `rightkit-i18n` | none | declaration-only | 0 | rightkit-i18n: published 0.1.0 (crates.io) |

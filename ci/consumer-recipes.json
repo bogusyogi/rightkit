@@ -2461,7 +2461,7 @@
       "gateEvidence": "per-run private temp suites removed on drop; local current-user IPC to same process for PK07 R2; no TCP or real user data",
       "consumes": "PK07 named consumers per docs/plans/2026-10-20-rightkit-implementation/01-packages.md: HeardRight and ScrapeRight data-folder move; Pulse migrated_app_root() retirement (PK07-3); CutoverParticipant surface at crates/rightkit-roots/src/root_cutover.rs:231 (re-exported by rightkit-daemon since 0.8.0); PK07 R2 Service builder/local host, Client::connect_expecting, echo, method/app denial & executable mismatch",
       "files": {
-        "Cargo.toml": "6e71de001fbe03cccc114c9dae7435a4928f820311e548bd8850fab01737dce7",
+        "Cargo.toml": "63536cf5cf35a1b0cfa1c36f514aca1d09406caab8fcd6c98b3ec9933fea4d68",
         "README.md": "f22334339f3882d892f14678425f5bf1b4e975607ad9e181dcc01240bba7c7f0",
         "src/main.rs": "d2b85600d65982f5bb4236e90206e6e9133dc8d2031815fc3abf2e24ad1abd62"
       },
@@ -4012,7 +4012,7 @@
       "pkId": "PK172",
       "id": "ci/consumers/rightkit-agent-server/src/main.rs",
       "files": {
-        "Cargo.toml": "fcd8129291cc69dc2bd39e89a0dc29512cdf6cb59addc75192478d042835c4fd",
+        "Cargo.toml": "ff535aac650fb72102ef2dc9d1ef8bed0f349b79e4b2d671c8e589f6e7985c3d",
         "README.md": "ad9496a48ad63d85236486a2dab9f9016965fdb5c119cceba0ed835e4bbe881f",
         "src/main.rs": "be762334bd5b257424fc1337723f25f0d5b589b5abcadd1634c4e4dbdd7b227b"
       }
@@ -4021,7 +4021,7 @@
       "pkId": "PK173",
       "id": "ci/consumers/rightkit-agent-skills/src/main.rs",
       "files": {
-        "Cargo.toml": "0b5d4d7dde69193e2682f014eb0808269cbbf85273807192ac4c7cc0f5eca470",
+        "Cargo.toml": "786b3f430a79298388e6cd22a41709b57be7fadc91871311cda189542d571f4e",
         "README.md": "c1aa7cfc7c4ad5337062561eea539963247d9a5380f0a82adb1a3994b77f8f01",
         "src/main.rs": "133df2f19d804d3265839934837a16569f63852d94fb8af01fbf9db5f70d5197"
       }
@@ -4427,7 +4427,7 @@
       "pkId": "PK251",
       "id": "ci/consumers/rightkit-agent-coding-tools/src/main.rs",
       "files": {
-        "Cargo.toml": "bf5994b1577b56a6f31d9668eecd8cce3c80ae3093d6bd32a91aa5e85ddcb5c9",
+        "Cargo.toml": "1ac2902a0cca35c761acd74efd02399fe8302e9601d7d5212b04d7b14e723e06",
         "README.md": "869a94a5e9d713d8a403923427381947e95f3b61ab0ebea9ec8d28a851b036b7",
         "src/main.rs": "84a6ef8ee020b776525e6efd185c1e649458f162e44450a3d5df504951d37273"
       }
