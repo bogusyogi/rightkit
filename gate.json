@@ -1,0 +1,126 @@
+{
+  "env": [
+    "CI_ONLY_CHILD",
+    "CI_ONLY_HOLD",
+    "CI_ONLY_EVENTS",
+    "CI_ONLY_READY",
+    "CI_ONLY_RELEASE",
+    "CI_ONLY_PROBE",
+    "RR_REAL_GO",
+    "RR_GO_LEDGER"
+  ],
+  "checks": [
+    {
+      "id": "standard",
+      "standard": true
+    },
+    {
+      "id": "fixture",
+      "kind": "node",
+      "cmd": "node fixture.mjs check",
+      "reads": [
+        "fixture.mjs",
+        "ci-fixture.json"
+      ]
+    },
+    {
+      "id": "lock",
+      "kind": "cargo",
+      "cmd": "cargo metadata --locked --offline --format-version 1",
+      "reads": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "native/Cargo.toml",
+        "rust-toolchain.toml"
+      ]
+    }
+  ],
+  "ci": {
+    "workflow": "r22-qualification-proof.yml",
+    "ref": "qualification/live-ci-only-cd81d3b0"
+  },
+  "workspaces": [
+    {
+      "id": "rust",
+      "dir": ".",
+      "kind": "cargo",
+      "one_pass": true,
+      "reads": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        "native",
+        "fixture.mjs",
+        "ci/recheck.txt"
+      ],
+      "b": [
+        {
+          "cmd": "node fixture.mjs rust-build --no-run",
+          "reads": [
+            "Cargo.toml",
+            "Cargo.lock",
+            "rust-toolchain.toml",
+            "native",
+            "fixture.mjs",
+            "ci/recheck.txt"
+          ],
+          "outputs": [
+            "release/rk_live{exe}",
+            "required-test{exe}"
+          ]
+        }
+      ],
+      "tests": [
+        {
+          "cmd": "node fixture.mjs rust-test",
+          "reads": [
+            "native/mode.txt",
+            "fixture.mjs"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "frontend",
+      "dir": "frontend",
+      "kind": "node",
+      "reads": [
+        "frontend",
+        "fixture.mjs"
+      ],
+      "b": [
+        {
+          "cmd": "node ../fixture.mjs node-build",
+          "outputs": [
+            "web/app.mjs"
+          ]
+        }
+      ],
+      "tests": [
+        "node ../fixture.mjs node-test"
+      ]
+    },
+    {
+      "id": "qa",
+      "dir": "qa",
+      "kind": "go",
+      "toolchain": "go1.27.5",
+      "reads": [
+        "qa"
+      ],
+      "tests": [
+        "go test -trimpath -count=1 ."
+      ],
+      "inputs": [
+        {
+          "workspace": "rust",
+          "output": "release/rk_live{exe}"
+        },
+        {
+          "workspace": "frontend",
+          "output": "web/app.mjs"
+        }
+      ]
+    }
+  ]
+}
