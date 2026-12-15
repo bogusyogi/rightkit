@@ -89,7 +89,7 @@ function validate(text) {
 }
 
 test("SSOT retains every observation and names existing local checks", () => {
-  assert.equal(baseline, "57b2bc6b231e69732943aeb7b0eb45eabd7860c9a8be3a8c86afc85cfabee664",
+  assert.equal(baseline, "ddcdf22ea85ffda0318531b54043aba8fb6a4dc227e8d4891c2c6aed4426d8c1",
     "SSOT decisions or named controls changed. Review the row diff before changing the baseline.");
   assert.equal(rightkitCases().length, 94);
   assert.equal(linuxJourneys().length, 5);
