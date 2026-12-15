@@ -2013,7 +2013,7 @@ const CLASS_A_TOOL_STEPS = Object.freeze([
 // dispatch the door reads; move it in one place, with the tests, when the gate moves.
 export const RUSTRIGHT_GATE = Object.freeze({
   repository: "bogusyogi/rustright",
-  commit: "99369689b2944609626cd61dd07bcd2b75002ae9",
+  commit: "acbdad618f2c127a2d72324aace78da5885bb453",
   setupGo: "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
   goVersion: "1.27.5",
 });

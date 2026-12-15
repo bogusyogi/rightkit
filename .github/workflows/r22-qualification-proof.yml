@@ -24,7 +24,7 @@ jobs:
     env:
       REQUESTED: ${{ inputs.admission_commit }}
       CI_ONLY_FIXTURE: ${{ inputs.ci_only_fixture }}
-      RUSTRIGHT: 99369689b2944609626cd61dd07bcd2b75002ae9
+      RUSTRIGHT: acbdad618f2c127a2d72324aace78da5885bb453
     outputs:
       digest: ${{ steps.package.outputs.digest }}
     steps:
@@ -146,7 +146,7 @@ jobs:
       EXPECTED_DIGEST: ${{ needs.candidate-admission.outputs.digest }}
       REQUESTED: ${{ inputs.admission_commit }}
       CI_ONLY_FIXTURE: ${{ inputs.ci_only_fixture }}
-      RUSTRIGHT: 99369689b2944609626cd61dd07bcd2b75002ae9
+      RUSTRIGHT: acbdad618f2c127a2d72324aace78da5885bb453
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -254,7 +254,7 @@ jobs:
     env:
       REQUESTED: ${{ inputs.admission_commit }}
       EXPECTED_DIGEST: ${{ needs.candidate-admission.outputs.digest }}
-      RUSTRIGHT: 99369689b2944609626cd61dd07bcd2b75002ae9
+      RUSTRIGHT: acbdad618f2c127a2d72324aace78da5885bb453
     steps:
       - name: Refuse failed, cancelled or skipped prerequisites
         env:
