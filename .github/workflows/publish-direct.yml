@@ -51,10 +51,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # B07 part 3, case 2 (orthic#67): no publish while main's latest ci push run is red, in progress or not on main's tip.
+  # A publish is judged on the commit it publishes (GC-T23, GC-A03), never on main's tip: the qualified run's own head_sha must have a green gate-dispatched ci run.
   main-green:
-    # The exact joined gate proof is its qualification. Product publication keeps
-    # the existing generic main CI requirement; selecting a profile is checked
+    # The exact joined gate proof is its qualification. Product publication needs
+    # the qualified commit's own green ci run; selecting a profile is checked
     # against the actual source run by prepareQualified before any upload.
     if: ${{ (github.event_name == 'workflow_run' && github.event.workflow_run.name != 'Qualify the gate package on Windows and macOS') || (github.event_name == 'workflow_dispatch' && inputs.source_profile != 'gate') }}
     runs-on: ubuntu-24.04
@@ -68,10 +68,11 @@ jobs:
           sparse-checkout: scripts/ci/main-green.mjs
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - name: No publish while main is red or mid-run
+      - name: The qualified commit has a green gate-dispatched ci run
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/ci/main-green.mjs
+          COMMIT: ${{ github.event.workflow_run.head_sha || inputs.head_sha }}
+        run: node scripts/ci/main-green.mjs --commit "$COMMIT"
 
   upload:
     # The gate source carries original gate-stored archives and both native proofs.

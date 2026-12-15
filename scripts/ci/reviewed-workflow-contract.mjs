@@ -11,12 +11,13 @@ export const REVIEWED_CONCURRENCY = "publish";
 export const MAIN_GUARD = "${{ github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit' }}";
 export const REVIEWED_UPLOAD_IF = "${{ needs.seal-check.result == 'success' && github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit' }}";
 export const REVIEWED_SPARSE = "scripts/ci/upload.mjs\nscripts/ci/registry-spec.mjs\nscripts/ci/reviewed-candidate.mjs\nscripts/ci/supplemental-proof.mjs\nci/approved-artifacts.json\nci/supplemental-proofs.json\nci/linux-required.json\n";
-// B07 part 3, case 2 (orthic#67): the reviewed route refuses while main is red or mid-run. Its first job is exactly this.
+// The reviewed route is judged on its candidate's own source commit (GC-T23, GC-A03), never on main's tip. Its first job is exactly this.
+export const MAIN_GREEN_RUN = "set -euo pipefail\nCOMMIT=$(node -p '(JSON.parse(require(\"fs\").readFileSync(\"ci/approved-artifacts.json\", \"utf8\")).candidates.find((c) => c.id === process.env.PUBLISH_CANDIDATE_ID) ?? {}).sourceSha ?? \"\"')\nnode scripts/ci/main-green.mjs --commit \"$COMMIT\"\n";
 export const MAIN_GREEN_JOB = Object.freeze({
   "runs-on": "ubuntu-24.04", "timeout-minutes": "5", permissions: { contents: "read", actions: "read" },
   steps: [
-    { uses: CHECKOUT, with: { "sparse-checkout": "scripts/ci/main-green.mjs", "sparse-checkout-cone-mode": "false", "persist-credentials": "false" } },
-    { name: "No publish while main is red or mid-run", env: { GH_TOKEN: "${{ github.token }}" }, run: "node scripts/ci/main-green.mjs" },
+    { uses: CHECKOUT, with: { "sparse-checkout": "scripts/ci/main-green.mjs\nci/approved-artifacts.json\n", "sparse-checkout-cone-mode": "false", "persist-credentials": "false" } },
+    { name: "The candidate's source commit has a green gate-dispatched ci run", env: { GH_TOKEN: "${{ github.token }}", PUBLISH_CANDIDATE_ID: "${{ inputs.candidate_id }}" }, run: MAIN_GREEN_RUN },
   ],
 });
 const keys = (object, expected) => assert.deepEqual(Object.keys(object).sort(), [...expected].sort());
@@ -122,6 +123,7 @@ export const REVIEWED_MUTATIONS = [
   ["main-green removed", (d) => { delete d.jobs["main-green"]; delete d.jobs["seal-check"].needs; }],
   ["seal-check does not wait for main-green", (d) => { delete d.jobs["seal-check"].needs; }],
   ["main-green replaced by a no-op", (d) => { d.jobs["main-green"].steps[1].run = "echo ok"; }],
+  ["main-green loses the commit", (d) => { d.jobs["main-green"].steps[1].run = "node scripts/ci/main-green.mjs"; }],
   ["main-green failure ignored", (d) => { d.jobs["main-green"].steps[1]["continue-on-error"] = "true"; }],
   ...["scripts/ci/supplemental-proof.mjs", "ci/supplemental-proofs.json", "ci/linux-required.json"].map((file) => [`upload omits ${file}`, (d) => { d.jobs.upload.steps[0].with["sparse-checkout"] = REVIEWED_SPARSE.replace(`${file}\n`, ""); }]),
   ["missing trusted uploader dependency", (d) => { d.jobs.upload.steps[0].with["sparse-checkout"] = REVIEWED_SPARSE.replace("scripts/ci/registry-spec.mjs\n", ""); }],

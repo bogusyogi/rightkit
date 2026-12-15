@@ -9,7 +9,7 @@ Use [one gate entry](GATE-CONTRACT.md#public-gate-routes) for apps and agents. A
 `publish.yml` qualifies sealed archives;
 `publish-direct.yml` uploads every green qualification run's sealed bytes as soon as it completes;
 `publish-reviewed.yml` promotes committed, reviewed candidates (locally qualified bytes).
-RightKit publishes from CI on request ([GC-T23](GATE-CONTRACT.md)): a gate-dispatched qualification that asks for publication publishes once every required check passes; a CI request without one publishes nothing. Every publishing route's `main-green` job accepts the gate's dispatched `ci` run on main's tip (`scripts/ci/main-green.mjs`), so no route depends on push CI. Local qualification and publication stay available under GC-T22.
+RightKit publishes from CI on request ([GC-T23](GATE-CONTRACT.md)): a gate-dispatched qualification that asks for publication publishes once every required check passes; a CI request without one publishes nothing. Every publishing route's `main-green` job (`scripts/ci/main-green.mjs`) accepts only the gate's dispatched `ci` run on the exact commit that route publishes; main's tip, red, mid-run or ahead of that commit, never blocks it, and no route depends on push CI. Local qualification and publication stay available under GC-T22.
 The public-repository guard rejects private forks.
 
 ## `@rightkit/release` tests: unit class and broker class

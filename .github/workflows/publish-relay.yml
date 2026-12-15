@@ -37,10 +37,10 @@ jobs:
           sparse-checkout: scripts/ci/main-green.mjs
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      # B07 part 3, case 2 (orthic#67): before it dispatches, the relay reads main once per pass; while main's latest ci
-      # push run is red, in progress or not on its tip it dispatches nothing and waits like a pass with work pending. A
-      # tick with nothing to relay never reads main, no tick fails for it, and held work is taken up once main is green
-      # (the relay re-derives its work from the last day's green publish runs).
+      # A publish is judged on the commit it publishes (GC-T23, GC-A03), never on main's tip: before it dispatches a run the
+      # relay asks main-green about that run's own head sha and skips the run (a notice, not a failure) unless that commit has
+      # a green gate-dispatched ci run. main's tip does not hold the pass. A skipped run is taken up again on a later pass,
+      # which re-derives its work from the last day's green publish runs, once its commit's ci run is green.
       - name: Dispatch publish-direct for unrelayed green publish runs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -51,7 +51,6 @@ jobs:
           last_retry=0
           relay_pass() {
             waiting=0
-            mg=
             now=$(date -u +%s)
             # One retry per ten minutes for the whole account: none while any upload failed, or a retry went out, in that window.
             newest_failure=$(grep -F '|completed|failure|' relayed.txt | cut -d'|' -f4 | sort | tail -1 || true)
@@ -79,8 +78,7 @@ jobs:
               last=$(grep -F "$title|completed|" relayed.txt | cut -d'|' -f4 | sort | tail -1 || true)
               if [ -n "$last" ] && [ $(( $(date -u +%s) - $(date -u -d "$last" +%s) )) -lt 600 ]; then waiting=1; continue; fi
               if grep -qxF "$title $(grep -cF "$title|completed|" relayed.txt || true)" dispatched.txt; then continue; fi
-              [ -n "$mg" ] || { node scripts/ci/main-green.mjs --notice </dev/null && mg=1 || mg=0; }
-              [ "$mg" = 1 ] || { waiting=1; continue; }
+              node scripts/ci/main-green.mjs --notice --commit "$sha" </dev/null || continue
               if [ "$failures" -gt 0 ]; then retry_open=0; last_retry=$now; fi
               echo "relay publish run $id attempt $attempt at $sha"
               gh workflow run publish-direct.yml --repo "$REPO" --ref main -f run_id="$id" -f run_attempt="$attempt" -f head_sha="$sha"

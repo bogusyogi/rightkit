@@ -2,7 +2,7 @@
 //   LR10-5  scripts/ci/gate.mjs (the hosted gate) with packages/release/cross-targets.mjs: a host lints its own target only, so a crate that
 //           bundles helper programs never gets a row for another operating system; the opt-in that would add one is refused.
 //   S12.4-1 scripts/generate-index.mjs --check (the command behind preflight rule generated-docs): a hand-edited INDEX.md row and a commit
-//           that reverted lines of a generated doc are refused; scripts/ci/main-green.mjs: a publish is refused once main has moved.
+//           that reverted lines of a generated doc are refused; scripts/ci/main-green.mjs: a publish is judged on its own commit only.
 // Stand-ins, said plainly: gate.mjs runs here with GITHUB_ACTIONS=true and RK_SCANS_JOB_RESULT=success and a stand-in `cargo` that only writes
 // down the arguments it was given; main-green.mjs is given a stand-in GitHub API through a preloaded fetch. No network, no real compile,
 // no global git config. What the real Tauri build says about a missing helper for a foreign target, and what GitHub does, is not observed.
@@ -167,8 +167,11 @@ test("S12.4-1 a commit that reverts two lines of a generated doc is refused by n
 });
 
 // ---- S12.4-1: main moves under a running publish ------------------------------------------------------------------------------------
+// The failure was pushes moving main under running publishes. The protection is that a publish is bound to its own commit
+// (GC-T23, GC-A03): its own gate-dispatched qualification must be green on that exact sha, and main's tip never decides.
 const TIP = "b5010167ca359b9a50c781f4ebe4e232746d058e";
 const MOVED = "1111111111111111111111111111111111111111";
+const OTHER = "2222222222222222222222222222222222222222";
 function publishGate(t) {
   const dir = temp(t, "main-green");
   const state = path.join(dir, "github-state.json");
@@ -178,39 +181,74 @@ function publishGate(t) {
     "const reply = (body) => ({ ok: true, status: 200, json: async () => body });",
     "globalThis.fetch = async (url) => {",
     "  const state = JSON.parse(fs.readFileSync(process.env.RK_STAND_IN_STATE, 'utf8'));",
-    "  if (String(url).includes('/commits/main')) return reply({ sha: state.mainSha });",
-    "  if (String(url).includes('/actions/workflows/ci.yml/runs')) return reply({ workflow_runs: state.runs });",
+    "  if (state.apiError) return { ok: false, status: state.apiError, json: async () => ({}) };",
+    "  if (String(url).includes('/actions/workflows/ci.yml/runs')) {",
+    "    const sha = new URL(String(url)).searchParams.get('head_sha');",
+    "    return reply({ workflow_runs: state.runs.filter((r) => !sha || r.head_sha === sha) });",
+    "  }",
     "  return { ok: false, status: 404, json: async () => ({}) };",
     "};",
     "",
   ].join("\n"));
   const ciRun = (over = {}) => ({ id: 77, event: "workflow_dispatch", head_branch: "main", head_sha: TIP, status: "completed", conclusion: "success", created_at: "2026-11-25T07:00:00Z", ...over });
-  const set = (mainSha, runs) => fs.writeFileSync(state, JSON.stringify({ mainSha, runs }));
-  const publish = () => run(["--import", pathToFileURL(preload).href, path.join(root, "scripts/ci/main-green.mjs")],
+  const set = (runs, apiError) => fs.writeFileSync(state, JSON.stringify({ runs, apiError }));
+  const publish = (...args) => run(["--import", pathToFileURL(preload).href, path.join(root, "scripts/ci/main-green.mjs"), ...args],
     { cwd: dir, env: cleanEnv(dir, { GITHUB_REPOSITORY: "bogusyogi/rightkit", RK_STAND_IN_STATE: state }) });
   return { set, ciRun, publish };
 }
 
-test("S12.4-1 a publish is refused once a push has moved main off the commit the gate went green on, and while that run is still going", (t) => {
+test("S12.4-1 a publish is bound to its own commit: main moving, red or mid-run never blocks it; its own run red, running, missing or a push run refuses it", (t) => {
   const g = publishGate(t);
-  g.set(TIP, [g.ciRun()]);
-  const control = g.publish();
+  const ok = /main-green: the gate-dispatched ci run on commit b5010167ca359b9a50c781f4ebe4e232746d058e is green/;
+  const refused = (r, reason) => { assert.equal(r.status, 1, r.text); assert.match(r.stdout, reason); assert.match(r.stdout, /RK_MAIN_NOT_GREEN/); assert.match(r.stdout, /Nothing was published\./); assert.doesNotMatch(r.stdout, /main-green: the gate-dispatched ci run/); };
+  g.set([g.ciRun()]);
+  const control = g.publish("--commit", TIP);
   assert.equal(control.status, 0, control.text);
-  assert.match(control.stdout, /main-green: main's ci run on its tip is green/);
-  // Break one thing: a push lands, so main's tip is no longer the commit the green run was on.
-  g.set(MOVED, [g.ciRun()]);
-  const moved = g.publish();
-  assert.equal(moved.status, 1, moved.text);
-  assert.match(moved.stdout, /::error::RK_MAIN_NOT_GREEN: main's latest ci run 77 \(workflow_dispatch\) is on b5010167c, not main's tip 111111111\. Nothing was published\./);
-  assert.doesNotMatch(moved.stdout, /main-green: main's ci run on its tip is green/);
-  // The same tip with the gate's run still in progress is refused too, with its own reason.
-  g.set(TIP, [g.ciRun({ status: "in_progress", conclusion: null })]);
-  const running = g.publish();
-  assert.equal(running.status, 1, running.text);
-  assert.match(running.stdout, /RK_MAIN_NOT_GREEN: main's ci run 77 on b5010167c is in_progress\. Nothing was published\./);
-  // A green push run on the new tip does not qualify: ci has no push trigger and such a run compiled nothing.
-  g.set(MOVED, [g.ciRun(), g.ciRun({ id: 78, event: "push", head_sha: MOVED, created_at: "2026-11-25T07:05:00Z" })]);
-  const pushRun = g.publish();
-  assert.equal(pushRun.status, 1, pushRun.text);
-  assert.match(pushRun.stdout, /RK_MAIN_NOT_GREEN: main's latest ci run 77 \(workflow_dispatch\) is on b5010167c, not main's tip 111111111/);
+  assert.match(control.stdout, ok);
+  // A push lands: main has moved on to a commit with no run yet. The commit being published is unaffected.
+  g.set([g.ciRun()]);
+  const moved = g.publish("--commit", TIP);
+  assert.equal(moved.status, 0, moved.text);
+  assert.match(moved.stdout, ok);
+  // Main's tip is red, or its run is mid-run: the published commit's own green run still decides.
+  g.set([g.ciRun(), g.ciRun({ id: 78, head_sha: MOVED, conclusion: "failure", created_at: "2026-11-25T07:05:00Z" })]);
+  assert.equal(g.publish("--commit", TIP).status, 0);
+  g.set([g.ciRun(), g.ciRun({ id: 79, head_sha: MOVED, status: "in_progress", conclusion: null, created_at: "2026-11-25T07:06:00Z" })]);
+  const midRun = g.publish("--commit", TIP);
+  assert.equal(midRun.status, 0, midRun.text);
+  assert.match(midRun.stdout, ok);
+  // The commit's own run red, still going, missing or only a push run: refused, each with its own reason.
+  g.set([g.ciRun({ conclusion: "failure" })]);
+  refused(g.publish("--commit", TIP), /ci run 77 \(workflow_dispatch\) on commit b5010167ca359b9a50c781f4ebe4e232746d058e is failure/);
+  g.set([g.ciRun({ status: "in_progress", conclusion: null })]);
+  refused(g.publish("--commit", TIP), /ci run 77 \(workflow_dispatch\) on commit b5010167ca359b9a50c781f4ebe4e232746d058e is in_progress/);
+  g.set([g.ciRun({ head_sha: MOVED })]);
+  refused(g.publish("--commit", TIP), /commit b5010167ca359b9a50c781f4ebe4e232746d058e has no gate-dispatched ci run on main/);
+  // A green push run on the commit does not qualify: ci has no push trigger and such a run compiled nothing.
+  g.set([g.ciRun({ event: "push" })]);
+  refused(g.publish("--commit", TIP), /no gate-dispatched ci run on main/);
+  // An API error refuses.
+  g.set([g.ciRun()], 500);
+  refused(g.publish("--commit", TIP), /could not be read .*HTTP 500/);
+  // No commit given: refused, never a fallback to main's tip.
+  g.set([g.ciRun()]);
+  refused(g.publish(), /no commit was given/);
+});
+
+test("S12.4-1 regression (#2386): main red on another package does not block a qualified commit's publish", (t) => {
+  const g = publishGate(t);
+  // 474ee9e8f's own gate-dispatched qualification is green; main's newest tip is red (a broken unrelated package) and ahead of it.
+  const QUALIFIED = "474ee9e8f0000000000000000000000000000000";
+  g.set([
+    g.ciRun({ id: 49473830372, head_sha: QUALIFIED, created_at: "2026-12-15T09:00:00Z" }),
+    g.ciRun({ id: 49480000001, head_sha: OTHER, conclusion: "failure", created_at: "2026-12-15T10:00:00Z" }),
+  ]);
+  const published = g.publish("--commit", QUALIFIED);
+  assert.equal(published.status, 0, published.text);
+  assert.match(published.stdout, /main-green: the gate-dispatched ci run on commit 474ee9e8f0+ is green/);
+  assert.doesNotMatch(published.stdout, /RK_MAIN_NOT_GREEN/);
+  // The red commit itself is still refused.
+  const red = g.publish("--commit", OTHER);
+  assert.equal(red.status, 1, red.text);
+  assert.match(red.stdout, /RK_MAIN_NOT_GREEN: ci run 49480000001 \(workflow_dispatch\) on commit 2{40} is failure/);
 });
