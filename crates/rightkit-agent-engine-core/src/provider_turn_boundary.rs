@@ -98,10 +98,23 @@ type CoalescedLatest = Arc<Mutex<BTreeMap<u8, ProviderBoundaryUpdate>>>;
 pub struct ProviderBoundarySender {
     tx: tokio::sync::mpsc::Sender<ProviderBoundaryUpdate>,
     coalesced: CoalescedLatest,
+    tools_published: Arc<tokio::sync::Notify>,
 }
 
 impl ProviderBoundarySender {
     pub fn send_latest(&self, update: ProviderBoundaryUpdate) -> BoundarySendOutcome {
+        let tools = matches!(
+            update,
+            ProviderBoundaryUpdate::ToolCatalog { .. } | ProviderBoundaryUpdate::McpManager { .. }
+        );
+        let outcome = self.send(update);
+        if tools && outcome != BoundarySendOutcome::Closed {
+            self.tools_published.notify_one();
+        }
+        outcome
+    }
+
+    fn send(&self, update: ProviderBoundaryUpdate) -> BoundarySendOutcome {
         match self.tx.try_send(update) {
             Ok(()) => BoundarySendOutcome::Queued,
             Err(tokio::sync::mpsc::error::TrySendError::Full(update)) => {
@@ -131,9 +144,16 @@ impl ProviderBoundarySender {
 pub struct ProviderBoundaryReceiver {
     rx: tokio::sync::mpsc::Receiver<ProviderBoundaryUpdate>,
     coalesced: CoalescedLatest,
+    tools_published: Arc<tokio::sync::Notify>,
 }
 
 impl ProviderBoundaryReceiver {
+    /// Notified each time a tool catalog or MCP manager is published, so a
+    /// session's idle loop can adopt it between turns.
+    pub fn tools_published(&self) -> Arc<tokio::sync::Notify> {
+        self.tools_published.clone()
+    }
+
     fn drain(&mut self) -> Vec<ProviderBoundaryUpdate> {
         let mut pending = std::iter::from_fn(|| self.rx.try_recv().ok()).collect::<Vec<_>>();
         let mut latest = match self.coalesced.lock() {
@@ -151,12 +171,18 @@ pub fn provider_boundary_channel(
 ) -> (ProviderBoundarySender, ProviderBoundaryReceiver) {
     let (tx, rx) = tokio::sync::mpsc::channel(capacity);
     let coalesced: CoalescedLatest = Arc::new(Mutex::new(BTreeMap::new()));
+    let tools_published = Arc::new(tokio::sync::Notify::new());
     (
         ProviderBoundarySender {
             tx,
             coalesced: coalesced.clone(),
+            tools_published: tools_published.clone(),
         },
-        ProviderBoundaryReceiver { rx, coalesced },
+        ProviderBoundaryReceiver {
+            rx,
+            coalesced,
+            tools_published,
+        },
     )
 }
 
@@ -181,6 +207,9 @@ pub struct ProviderBoundaryProjection {
     world_state_raw: String,
     tool_catalog_revision: u64,
     mcp_manager_revision: u64,
+    /// Text updates drained by `promote_tools_at_idle` and held for the next
+    /// provider boundary, which applies them in its usual order.
+    deferred: Vec<ProviderBoundaryUpdate>,
 }
 
 #[derive(Default)]
@@ -249,11 +278,42 @@ impl ProviderBoundaryProjection {
     }
 
     pub fn promote_pending(&mut self, rx: &mut ProviderBoundaryReceiver) -> BoundaryPromotion {
-        let mut pending = rx.drain();
+        let mut pending = std::mem::take(&mut self.deferred);
+        pending.extend(rx.drain());
+        self.promote(pending, false)
+    }
+
+    /// Adopt a replacement tool catalog or MCP manager while no turn is in
+    /// flight, so the manager it replaces, and the MCP leases that manager
+    /// holds, are released now instead of at the session's next provider turn
+    /// (bogusyogi/coderight#171). Prompt, context and world-state text is held
+    /// and applied at the next provider boundary, as before.
+    pub fn promote_tools_at_idle(
+        &mut self,
+        rx: &mut ProviderBoundaryReceiver,
+    ) -> BoundaryPromotion {
+        let mut pending = std::mem::take(&mut self.deferred);
+        pending.extend(rx.drain());
+        self.promote(pending, true)
+    }
+
+    fn promote(
+        &mut self,
+        mut pending: Vec<ProviderBoundaryUpdate>,
+        tools_only: bool,
+    ) -> BoundaryPromotion {
         pending.sort_by_key(|update| (update.rank(), update.revision()));
         let mut promoted = BoundaryPromotion::default();
         for update in pending {
             let accepted = match update {
+                update @ (ProviderBoundaryUpdate::Prompt(_)
+                | ProviderBoundaryUpdate::Context(_)
+                | ProviderBoundaryUpdate::WorldState(_))
+                    if tools_only =>
+                {
+                    self.deferred.push(update);
+                    false
+                }
                 ProviderBoundaryUpdate::Prompt(update) => apply_text(&mut self.prompt, update),
                 ProviderBoundaryUpdate::Context(update) => apply_text(&mut self.context, update),
                 ProviderBoundaryUpdate::WorldState(update) => self.apply_world_state(update),

@@ -84,7 +84,8 @@ pub(crate) fn command_openapi_components() -> Map<String, Value> {
             "required": ["input"],
             "properties": {
                 "input": {"type": "string"},
-                "sessionId": {"type": "string"}
+                "sessionId": {"type": "string"},
+                "workspaceRoot": {"type": "string"}
             },
             "additionalProperties": false
         }),
@@ -159,6 +160,11 @@ struct ExecuteCommandRequest {
     /// users paste ids into the composer.
     #[serde(rename = "sessionId")]
     session_id: Option<String>,
+    /// The caller's workspace, for a session it has not stored yet (a TUI
+    /// before its first turn). Plugin commands use it only when the session
+    /// has no stored workspace and the folder is trusted.
+    #[serde(rename = "workspaceRoot", default)]
+    workspace_root: Option<String>,
 }
 
 /// Execute a slash command and return the result.
@@ -169,8 +175,47 @@ async fn execute_command_handler(
 ) -> Result<Json<CommandResult>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;
     Ok(Json(
-        execute_command_on_state(&state, &body.input, body.session_id.as_deref()).await,
+        execute_command_in_workspace(
+            &state,
+            &body.input,
+            body.session_id.as_deref(),
+            body.workspace_root,
+        )
+        .await,
     ))
+}
+
+tokio::task_local! {
+    /// The caller's workspace for the command being executed, see
+    /// [`execute_command_in_workspace`].
+    static CALLER_WORKSPACE: Option<String>;
+}
+
+/// [`execute_command_on_state`] with the caller's workspace in scope: a plugin
+/// command whose session is not stored yet (a TUI before its first turn)
+/// runs there, when that folder is an existing trusted directory.
+pub(crate) async fn execute_command_in_workspace(
+    state: &DaemonState,
+    input: &str,
+    session_id: Option<&str>,
+    workspace_root: Option<String>,
+) -> CommandResult {
+    CALLER_WORKSPACE
+        .scope(
+            workspace_root,
+            execute_command_on_state(state, input, session_id),
+        )
+        .await
+}
+
+fn trusted_caller_workspace(state: &DaemonState) -> Option<String> {
+    let root = CALLER_WORKSPACE.try_with(Clone::clone).ok().flatten()?;
+    let path = FsPath::new(&root);
+    if !path.is_absolute() || !path.is_dir() {
+        return None;
+    }
+    (state.workspace_trust_for(&root) == rightkit_agent_policy::WorkspaceTrust::Trusted)
+        .then_some(root)
 }
 
 /// The single slash-command dispatch flow shared by the ServiceHost HTTP
@@ -222,7 +267,8 @@ pub(crate) async fn execute_command_on_state(
                 .ok()
                 .flatten(),
             None => None,
-        };
+        }
+        .or_else(|| trusted_caller_workspace(state));
         match workspace {
             Some(workspace) => {
                 execute_plugin_command(manifest, root, &cmd, PathBuf::from(workspace)).await

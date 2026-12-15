@@ -1052,15 +1052,26 @@ impl DaemonSessionClient {
         input: &str,
         active_session_id: Option<&str>,
     ) -> Result<Value, String> {
+        self.execute_slash_in(input, active_session_id, None).await
+    }
+
+    /// [`Self::execute_slash`] with the caller's workspace, which a plugin
+    /// command uses when the session is not stored yet.
+    pub(crate) async fn execute_slash_in(
+        &self,
+        input: &str,
+        active_session_id: Option<&str>,
+        workspace_root: Option<&str>,
+    ) -> Result<Value, String> {
+        let mut body = json!({
+            "input": input,
+            "sessionId": active_session_id,
+        });
+        if let Some(root) = workspace_root {
+            body["workspaceRoot"] = json!(root);
+        }
         let response = self
-            .send(self.req_json(
-                DaemonVerb::Post,
-                "/commands/execute",
-                &json!({
-                    "input": input,
-                    "sessionId": active_session_id,
-                }),
-            ))
+            .send(self.req_json(DaemonVerb::Post, "/commands/execute", &body))
             .await
             .map_err(|error| format!("execute daemon slash command: {error}"))?;
         if !rightkit_agent_daemon::http_client::is_success(response.status) {

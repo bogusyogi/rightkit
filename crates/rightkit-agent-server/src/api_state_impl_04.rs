@@ -2149,6 +2149,9 @@ impl DaemonState {
         let mut compaction_wake_pending = false;
         let mut permission_mode_watch_open = true;
         let mut compaction_policy_watch_open = true;
+        // bogusyogi/coderight#171: a reloaded MCP manager is adopted between turns, so the one
+        // it replaces releases its pool leases now, not at the session's next provider turn.
+        let provider_tools_published = engine.provider_tools_published();
         loop {
         while let Ok(request) = rewind_rx.try_recv() {
         request.apply(&mut engine);
@@ -2181,6 +2184,14 @@ impl DaemonState {
         } else {
         compaction_wake_pending = true;
         }
+        }
+        () = async {
+            match &provider_tools_published {
+                Some(published) => published.notified().await,
+                None => std::future::pending().await,
+            }
+        } => {
+        engine.promote_provider_tools_at_idle();
         }
         msg = msg_rx.recv() => {
         match msg {

@@ -234,17 +234,24 @@ async fn run_executed_bakeoff_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<ExecutedBakeoffBody>,
-) -> Result<Json<ExecutedBakeoffResponse>, StatusCode> {
-    enforce_trusted_source_authority(&headers)?;
+) -> Result<Json<ExecutedBakeoffResponse>, axum::response::Response> {
+    use axum::response::IntoResponse;
+    enforce_trusted_source_authority(&headers).map_err(IntoResponse::into_response)?;
     if body.timeout_seconds == 0 || body.timeout_seconds > MAX_TIMEOUT_SECONDS {
-        return Err(StatusCode::BAD_REQUEST);
+        return Err(StatusCode::BAD_REQUEST.into_response());
     }
     let timeout = body.timeout_seconds;
     let run = run_live_executed_bakeoff(state, body);
     match tokio::time::timeout(Duration::from_secs(timeout), run).await {
         Ok(Ok(response)) => Ok(Json(response)),
-        Ok(Err(failure)) => Err(failure.status),
-        Err(_) => Err(StatusCode::GATEWAY_TIMEOUT),
+        // The executor's or verifier's own message goes back with the status, as the corpus
+        // route does, so a caller can say why the run failed.
+        Ok(Err(BakeoffFailure {
+            status,
+            reason: Some(reason),
+        })) => Err((status, Json(serde_json::json!({ "error": reason }))).into_response()),
+        Ok(Err(failure)) => Err(failure.status.into_response()),
+        Err(_) => Err(StatusCode::GATEWAY_TIMEOUT.into_response()),
     }
 }
 

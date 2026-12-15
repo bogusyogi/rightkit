@@ -1,4 +1,3 @@
-use std::path::Path;
 
 impl DaemonState {
     pub fn get_session(&self, id: &str) -> Option<Arc<LiveSession>> {
@@ -382,64 +381,74 @@ impl DaemonState {
             })
             .await
             .unwrap_or_default();
-        let events_storage = storage.clone();
-        let events_pool = read_pool.clone();
-        let events_id = id.to_string();
-        let (events, lineage_spent_usd, events_load_error) =
-            tokio::task::spawn_blocking(move || {
-                let load_events = |session_id: &str| -> Result<
-                    Vec<rightkit_agent_engine_storage::EventRow>,
-                    String,
-                > {
-                    match &events_pool {
-                        Some(pool) => pool
-                            .all_events_paged(
-                                session_id,
-                                rightkit_agent_engine_storage::RESUME_PAGE_ROWS,
-                            )
-                            .map_err(|error| error.to_string()),
-                        None => events_storage
-                            .blocking_lock()
-                            .all_events(session_id)
-                            .map_err(|error| error.to_string()),
-                    }
-                };
-                let (events, load_error) = match load_events(&events_id) {
-                    Ok(events) => (events, None),
-                    Err(error) => (Vec::new(), Some(error)),
-                };
+        // Audit M12: the log is read twice, page by page, and never held whole. The scan learns
+        // the ids, seqs and unsettled calls resume needs; the fold below rebuilds the transcript.
+        let scan_storage = storage.clone();
+        let scan_pool = read_pool.clone();
+        let scan_id = id.to_string();
+        let scanned = tokio::task::spawn_blocking(
+            move || -> Result<(crate::rehydrate::ResumeScan, f64), String> {
+                let mut scan = crate::rehydrate::ResumeScan::new(&scan_id);
+                // Audit M4: fold the full payload of oversized events, not their
+                // spill stubs, so replay matches what the live session showed
+                // and a spilled tool result still settles its tool call.
+                for_each_stored_event_page(
+                    scan_pool.as_ref(),
+                    &scan_storage,
+                    &scan_id,
+                    i64::MAX,
+                    true,
+                    |rows| {
+                        for row in &rows {
+                            scan.note(row);
+                        }
+                    },
+                )?;
                 let mut spent = 0.0f64;
                 for member in &lineage_member_ids {
-                    spent += match &events_pool {
+                    spent += match &scan_pool {
                         Some(pool) => pool.latest_known_cost_usd(member).unwrap_or(0.0),
                         None => {
-                            latest_known_session_cost_usd(&load_events(member).unwrap_or_default())
+                            let mut member_scan = crate::rehydrate::ResumeScan::new(member);
+                            match for_each_stored_event_page(
+                                None,
+                                &scan_storage,
+                                member,
+                                i64::MAX,
+                                false,
+                                |rows| {
+                                    for row in &rows {
+                                        member_scan.note(row);
+                                    }
+                                },
+                            ) {
+                                Ok(()) => member_scan.latest_known_cost_usd,
+                                Err(_) => 0.0,
+                            }
                         }
                     };
                 }
-                (events, spent, load_error)
-            })
-            .await
-            // Audit L1: a load task that panicked or was cancelled is an unreadable log, not an empty one.
-            .unwrap_or_else(|error| {
-                (
-                    Vec::new(),
-                    0.0,
-                    Some(format!("the event load task did not finish: {error}")),
-                )
-            });
-        if let Some(error) = events_load_error {
-            // An unreadable log must never become an empty session: the fresh event counter would
-            // collide with the stored rows.
-            tracing::warn!(session_id = %id, error = %error, "resume refused: the stored event log could not be read");
-            return None;
-        }
+                Ok((scan, spent))
+            },
+        )
+        .await
+        // Audit L1: a load task that panicked or was cancelled is an unreadable log, not an empty one.
+        .unwrap_or_else(|error| Err(format!("the event load task did not finish: {error}")));
+        let (scan, lineage_spent_usd) = match scanned {
+            Ok(scanned) => scanned,
+            Err(error) => {
+                // An unreadable log must never become an empty session: the fresh event counter would
+                // collide with the stored rows.
+                tracing::warn!(session_id = %id, error = %error, "resume refused: the stored event log could not be read");
+                return None;
+            }
+        };
         let lineage_spent_usd = if row.is_none() {
-            lineage_spent_usd + latest_known_session_cost_usd(&events)
+            lineage_spent_usd + scan.latest_known_cost_usd
         } else {
             lineage_spent_usd
         };
-        if row.is_none() && events.is_empty() {
+        if row.is_none() && scan.rows == 0 {
             return None;
         }
         // EVT-006: before provider history is rehydrated, close every durable
@@ -447,67 +456,42 @@ impl DaemonState {
         // if SQLite cannot record interrupted/unknown settlement, do not revive
         // the session with an ambiguous external effect in its history.
         let reconcile_storage = storage.clone();
-        let reconcile_pool = read_pool;
         let reconcile_session_id = id.to_string();
-        let prior_events = events;
-        let events = tokio::task::spawn_blocking(
-            move || -> Result<Vec<rightkit_agent_engine_storage::EventRow>, String> {
-                // Audit M4: fold the full payload of oversized events, not their
-                // spill stubs, so replay matches what the live session showed
-                // and a spilled tool result still settles its tool call.
-                let restore = |rows: &mut Vec<rightkit_agent_engine_storage::EventRow>| {
-                    reconcile_storage
-                        .blocking_lock()
-                        .restore_spilled_payloads(&reconcile_session_id, rows)
-                        .map_err(|error| error.to_string())
-                };
-                let mut prior_events = prior_events;
-                restore(&mut prior_events)?;
-                let reconciled = {
+        let reconciled = tokio::task::spawn_blocking(
+            move || -> Result<(crate::rehydrate::ResumeScan, i64), String> {
+                let mut scan = scan;
+                let loaded_last = scan.last_seq.unwrap_or(0);
+                let effects = std::mem::take(&mut scan.interrupted_effects);
+                let settled = {
                     let mut store = reconcile_storage.blocking_lock();
-                    crate::api_tool_invocations::reconcile_interrupted_effects(
-                        &mut store,
-                        &reconcile_session_id,
-                        &prior_events,
-                    )?
+                    effects.settle(&mut store, &reconcile_session_id, loaded_last)?
                 };
+                scan.note_settled(&settled);
                 // A reply that was still streaming when the process stopped
                 // leaves a snapshot; settle it as an interrupted reply.
-                let reconciled = reconciled
-                    + {
-                        let mut store = reconcile_storage.blocking_lock();
-                        append_interrupted_partial_reply(
-                            &mut store,
-                            &reconcile_session_id,
-                            &prior_events,
-                        )?
-                    };
-                let mut events = prior_events;
-                if reconciled != 0 {
-                    // Audit M3: reconciliation only appends settlement rows after the
-                    // loaded tail, so read those rows instead of the whole log again.
-                    let after = events.last().map(|row| row.seq).unwrap_or(0);
-                    let mut appended = match reconcile_pool {
-                        Some(pool) => pool
-                            .events_after_paged(
-                                &reconcile_session_id,
-                                after,
-                                rightkit_agent_engine_storage::RESUME_PAGE_ROWS,
-                            )
-                            .map_err(|error| error.to_string())?,
-                        None => reconcile_storage
-                            .blocking_lock()
-                            .events_after(&reconcile_session_id, after)
-                            .map_err(|error| error.to_string())?,
-                    };
-                    restore(&mut appended)?;
-                    events.extend(appended);
-                }
+                let partial = {
+                    let mut store = reconcile_storage.blocking_lock();
+                    append_interrupted_partial_reply(
+                        &mut store,
+                        &reconcile_session_id,
+                        scan.last_superseding_seq,
+                    )?
+                };
+                // Reconciliation only appends settlement rows after the loaded tail.
+                let high_water = if settled.is_empty() && partial == 0 {
+                    loaded_last
+                } else {
+                    reconcile_storage
+                        .blocking_lock()
+                        .latest_seq(&reconcile_session_id)
+                        .map_err(|error| error.to_string())?
+                };
                 // Audit M1: rows this build cannot decode (possibly written by a
                 // newer build) stay in the live log and are skipped by the fold;
                 // a copy goes to quarantine. The copy is forensic only, so failing
                 // to write it (e.g. a busy database) must not refuse the resume.
-                let undecodable = crate::rehydrate::undecodable_event_seqs(&events);
+                let final_seq = (high_water != 0 || scan.rows != 0).then_some(high_water);
+                let undecodable = scan.undecodable_seqs(final_seq);
                 if !undecodable.is_empty() {
                     match reconcile_storage.blocking_lock().quarantine_undecodable_events(
                         &reconcile_session_id,
@@ -529,13 +513,13 @@ impl DaemonState {
                         ),
                     }
                 }
-                Ok(events)
+                Ok((scan, high_water))
             },
         )
         .await;
         // Audit L2: a failure after the load is not "session not found"; say why.
-        let events = match events {
-            Ok(Ok(events)) => events,
+        let (scan, high_water) = match reconciled {
+            Ok(Ok(reconciled)) => reconciled,
             Ok(Err(error)) => {
                 tracing::warn!(session_id = %id, error = %error, "resume refused: interrupted-effect reconciliation failed");
                 return None;
@@ -545,7 +529,6 @@ impl DaemonState {
                 return None;
             }
         };
-        let high_water = events.last().map(|row| row.seq).unwrap_or(0);
         let (role, parent, title, ws, mut options) = match &row {
             Some(r) => (
                 r.role.clone(),
@@ -596,8 +579,52 @@ impl DaemonState {
                 crate::api::ToldSessionState::from_config_json(&r.config_json),
             );
         }
-        let (mut visible_messages, mut engine_messages) =
-            crate::rehydrate::rehydrate_for_resume(events, id, Path::new(workspace_root), None);
+        let fold_storage = storage.clone();
+        let fold_pool = read_pool.clone();
+        let fold_id = id.to_string();
+        let fold_workspace = std::path::PathBuf::from(workspace_root);
+        let answered_call_ids = scan.into_answered_call_ids();
+        let folded = tokio::task::spawn_blocking(
+            move || -> Result<(Vec<TranscriptMessage>, Vec<TranscriptMessage>), String> {
+                let mut fold = crate::rehydrate::ResumeFold::new(
+                    answered_call_ids,
+                    &fold_id,
+                    &fold_workspace,
+                    None,
+                );
+                for_each_stored_event_page(
+                    fold_pool.as_ref(),
+                    &fold_storage,
+                    &fold_id,
+                    high_water,
+                    true,
+                    |rows| {
+                        for row in rows {
+                            fold.push(row);
+                        }
+                    },
+                )?;
+                if fold.last_seq.unwrap_or(0) != high_water {
+                    return Err(format!(
+                        "the stored log ended at seq {} on the second read, not {high_water}",
+                        fold.last_seq.unwrap_or(0)
+                    ));
+                }
+                Ok(fold.finish())
+            },
+        )
+        .await;
+        let (mut visible_messages, mut engine_messages) = match folded {
+            Ok(Ok(folded)) => folded,
+            Ok(Err(error)) => {
+                tracing::warn!(session_id = %id, error = %error, "resume refused: the stored event log could not be rebuilt");
+                return None;
+            }
+            Err(error) => {
+                tracing::warn!(session_id = %id, error = %error, "resume refused: the rebuild task did not finish");
+                return None;
+            }
+        };
         // A session whose last turn never finished is stored as `interrupted`
         // (daemon start stamps it). Tell the model, never retry the turn.
         if let Some(r) = row.as_ref().filter(|r| r.status == "interrupted") {
@@ -756,20 +783,49 @@ fn persisted_lineage_root_id(
     current
 }
 
-fn latest_known_session_cost_usd(events: &[rightkit_agent_engine_storage::EventRow]) -> f64 {
-    events
-        .iter()
-        .filter_map(|event| serde_json::from_str::<ProtocolEvent>(&event.payload_json).ok())
-        .filter_map(|event| match event {
-            ProtocolEvent::UsageUpdated {
-                cost_usd,
-                cost_known: true,
-                ..
-            } if cost_usd.is_finite() && cost_usd >= 0.0 => Some(cost_usd),
-            _ => None,
-        })
-        .next_back()
-        .unwrap_or(0.0)
+/// Read a session's stored rows with `seq <= through_seq` in pages of
+/// `RESUME_PAGE_ROWS`, through the read pool when there is one, and hand each
+/// page to `each`. Only one page is held at a time; the writer lock is taken per
+/// page, and only without a pool or to restore spilled payloads.
+fn for_each_stored_event_page(
+    pool: Option<&rightkit_agent_engine_storage::StoragePool>,
+    storage: &SharedStorage,
+    session_id: &str,
+    through_seq: i64,
+    restore_spilled: bool,
+    mut each: impl FnMut(Vec<rightkit_agent_engine_storage::EventRow>),
+) -> Result<(), String> {
+    let mut after = 0i64;
+    loop {
+        let page = match pool {
+            Some(pool) => pool.events_page_after(
+                session_id,
+                after,
+                rightkit_agent_engine_storage::RESUME_PAGE_ROWS,
+            ),
+            None => storage.blocking_lock().events_page_after(
+                session_id,
+                after,
+                rightkit_agent_engine_storage::RESUME_PAGE_ROWS,
+            ),
+        }
+        .map_err(|error| error.to_string())?;
+        let complete = page.complete;
+        after = page.next;
+        let mut rows = page.rows;
+        let reached_end = rows.last().is_some_and(|row| row.seq >= through_seq);
+        rows.retain(|row| row.seq <= through_seq);
+        if restore_spilled && !rows.is_empty() {
+            storage
+                .blocking_lock()
+                .restore_spilled_payloads(session_id, &mut rows)
+                .map_err(|error| error.to_string())?;
+        }
+        each(rows);
+        if complete || reached_end {
+            return Ok(());
+        }
+    }
 }
 
 /// Turn a leftover partial-reply snapshot into a durable, marked-interrupted
@@ -784,13 +840,15 @@ pub(crate) fn append_partial_reply_at_shutdown(
     store: &mut rightkit_agent_engine_storage::Storage,
     session_id: &str,
 ) -> Result<usize, String> {
-    append_interrupted_partial_reply(store, session_id, &[])
+    append_interrupted_partial_reply(store, session_id, None)
 }
 
+/// `last_superseding_seq`: the highest seq of a stored row for which `supersedes_partial_reply`
+/// holds, read before this call appends anything.
 fn append_interrupted_partial_reply(
     store: &mut rightkit_agent_engine_storage::Storage,
     session_id: &str,
-    events: &[rightkit_agent_engine_storage::EventRow],
+    last_superseding_seq: Option<i64>,
 ) -> Result<usize, String> {
     // The snapshot is a recovery aid: a database that is busy or cannot be read must not stop the
     // session from resuming; the snapshot stays for a later resume.
@@ -802,21 +860,7 @@ fn append_interrupted_partial_reply(
             return Ok(0);
         }
     };
-    let superseded = events.iter().any(|row| {
-        row.seq > partial.anchor_seq
-            && matches!(
-                row.kind.as_str(),
-                "assistantMessageCompleted"
-                    | "toolCallStarted"
-                    | "toolApprovalRequested"
-                    | "toolResultAdded"
-                    | "sessionTurnFinished"
-                    | "runInterrupted"
-                    | "runFailed"
-                    | "budgetExceeded"
-                    | "userMessageSubmitted"
-            )
-    });
+    let superseded = last_superseding_seq.is_some_and(|seq| seq > partial.anchor_seq);
     let text = partial.text.trim_end().to_string();
     if superseded || text.is_empty() {
         store

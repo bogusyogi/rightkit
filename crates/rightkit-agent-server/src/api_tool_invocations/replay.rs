@@ -8,24 +8,18 @@ fn records_from_events(
         .collect()
 }
 
-/// Reconcile a pre-effect origin that has no durable settlement after a
-/// process restart. `ToolCallStarted` is committed immediately before the
-/// effect on the mutating path; if no `ToolResultAdded` exists, the effect may
-/// have executed and automatic replay is unsafe. Recovery closes that gap with
-/// an explicit durable interrupted/unknown result and mirrors the same state in
-/// the tool-invocation ledger. Re-running this function is idempotent because
-/// the synthetic result becomes the durable settlement for the origin.
-pub(crate) fn reconcile_interrupted_effects(
-    store: &mut rightkit_agent_engine_storage::Storage,
-    session_id: &str,
-    events: &[rightkit_agent_engine_storage::EventRow],
-) -> Result<usize, String> {
-    let mut starts = BTreeMap::<String, (i64, String, ToolCall)>::new();
-    let mut settled = std::collections::HashSet::<String>::new();
-    for row in events {
-        let Ok(event) = serde_json::from_str::<ProtocolEvent>(&row.payload_json) else {
-            continue;
-        };
+/// Unsettled pre-effect origins found while a stored log is read page by page
+/// on resume (audit M12). It keeps call ids, and the call itself only while no
+/// result has settled it, so it stays small whatever the log holds.
+#[derive(Default)]
+pub(crate) struct InterruptedEffectScan {
+    starts: BTreeMap<String, (i64, String, ToolCall)>,
+    settled: std::collections::HashSet<String>,
+}
+
+impl InterruptedEffectScan {
+    /// Feed one decoded row, in seq order.
+    pub(crate) fn note(&mut self, session_id: &str, seq: i64, event: &ProtocolEvent) {
         match event {
             ProtocolEvent::ToolCallStarted {
                 session_id: sid,
@@ -33,8 +27,9 @@ pub(crate) fn reconcile_interrupted_effects(
                 call,
                 ..
             } if sid == session_id => {
-                if !settled.contains(&call.id) {
-                    starts.insert(call.id.clone(), (row.seq, created_at, call));
+                if !self.settled.contains(&call.id) {
+                    self.starts
+                        .insert(call.id.clone(), (seq, created_at.clone(), call.clone()));
                 }
             }
             ProtocolEvent::ToolResultAdded {
@@ -42,77 +37,94 @@ pub(crate) fn reconcile_interrupted_effects(
                 result: TranscriptMessage::Tool { tool_call_id, .. },
                 ..
             } if sid == session_id => {
-                starts.remove(&tool_call_id);
-                settled.insert(tool_call_id);
+                self.starts.remove(tool_call_id);
+                self.settled.insert(tool_call_id.clone());
             }
             _ => {}
         }
     }
-    let mut next_seq = events.last().map(|row| row.seq).unwrap_or(0) + 1;
-    let mut reconciled = 0usize;
-    for (call_id, (_origin_seq, started_at, call)) in starts {
-        if settled.contains(&call_id) {
-            continue;
-        }
-        let created_at = rightkit_agent_engine_protocol::now_iso();
-        let summary = "External effect settlement is interrupted/unknown after process recovery; automatic replay is forbidden until reconciled.".to_string();
-        let event = ProtocolEvent::ToolResultAdded {
-            session_id: session_id.to_string(),
-            seq: next_seq,
-            created_at: created_at.clone(),
-            result: TranscriptMessage::Tool {
-                id: format!("recovery:{call_id}"),
+
+    /// Reconcile a pre-effect origin that has no durable settlement after a
+    /// process restart. `ToolCallStarted` is committed immediately before the
+    /// effect on the mutating path; if no `ToolResultAdded` exists, the effect may
+    /// have executed and automatic replay is unsafe. Recovery closes that gap with
+    /// an explicit durable interrupted/unknown result, appended after `last_seq`,
+    /// and mirrors the same state in the tool-invocation ledger. Re-running is
+    /// idempotent because the synthetic result becomes the durable settlement for
+    /// the origin. Returns the ids of the calls it settled, in the order appended.
+    pub(crate) fn settle(
+        self,
+        store: &mut rightkit_agent_engine_storage::Storage,
+        session_id: &str,
+        last_seq: i64,
+    ) -> Result<Vec<String>, String> {
+        let Self { starts, settled } = self;
+        let mut next_seq = last_seq + 1;
+        let mut reconciled = Vec::new();
+        for (call_id, (_origin_seq, started_at, call)) in starts {
+            if settled.contains(&call_id) {
+                continue;
+            }
+            let created_at = rightkit_agent_engine_protocol::now_iso();
+            let summary = "External effect settlement is interrupted/unknown after process recovery; automatic replay is forbidden until reconciled.".to_string();
+            let event = ProtocolEvent::ToolResultAdded {
+                session_id: session_id.to_string(),
+                seq: next_seq,
                 created_at: created_at.clone(),
-                tool_call_id: call_id.clone(),
-                summary: summary.clone(),
-                output: None,
-                trust: None,
-                is_error: true,
-                pinned: true,
-                process_id: None,
-            },
-        };
-        let payload = serde_json::to_string(&event).map_err(|error| error.to_string())?;
-        crate::api::append_event_via_storage_authority(
-            store,
-            session_id,
-            next_seq,
-            "toolResultAdded",
-            &payload,
-        )?;
-        let mut row = store
-            .get_tool_invocation(&call_id)
-            .map_err(|error| error.to_string())?
-            .unwrap_or_else(|| {
-                let mut builder = builder_from_call(session_id, &call, &HashMap::new());
-                builder.started_at = Some(started_at.clone());
-                storage_row_from_builder(builder, "interrupted_unknown", &created_at)
-            });
-        row.lifecycle_state = "interrupted_unknown".to_string();
-        row.completed_at = None;
-        row.output_hash = None;
-        row.error_class = Some("interrupted_unknown".to_string());
-        row.updated_at = created_at.clone();
-        store
-            .upsert_tool_invocation(&row)
-            .map_err(|error| error.to_string())?;
-        store
-            .append_tool_invocation_event(&storage_event_row(
+                result: TranscriptMessage::Tool {
+                    id: format!("recovery:{call_id}"),
+                    created_at: created_at.clone(),
+                    tool_call_id: call_id.clone(),
+                    summary: summary.clone(),
+                    output: None,
+                    trust: None,
+                    is_error: true,
+                    pinned: true,
+                    process_id: None,
+                },
+            };
+            let payload = serde_json::to_string(&event).map_err(|error| error.to_string())?;
+            crate::api::append_event_via_storage_authority(
+                store,
                 session_id,
-                &call_id,
                 next_seq,
-                "effectSettlementInterruptedUnknown",
-                &created_at,
-                serde_json::json!({
-                    "settlement": rightkit_agent_engine_protocol::ExternalEffectSettlement::InterruptedUnknown,
-                    "automaticReplayAllowed": false
-                }),
-            ))
-            .map_err(|error| error.to_string())?;
-        next_seq += 1;
-        reconciled += 1;
+                "toolResultAdded",
+                &payload,
+            )?;
+            let mut row = store
+                .get_tool_invocation(&call_id)
+                .map_err(|error| error.to_string())?
+                .unwrap_or_else(|| {
+                    let mut builder = builder_from_call(session_id, &call, &HashMap::new());
+                    builder.started_at = Some(started_at.clone());
+                    storage_row_from_builder(builder, "interrupted_unknown", &created_at)
+                });
+            row.lifecycle_state = "interrupted_unknown".to_string();
+            row.completed_at = None;
+            row.output_hash = None;
+            row.error_class = Some("interrupted_unknown".to_string());
+            row.updated_at = created_at.clone();
+            store
+                .upsert_tool_invocation(&row)
+                .map_err(|error| error.to_string())?;
+            store
+                .append_tool_invocation_event(&storage_event_row(
+                    session_id,
+                    &call_id,
+                    next_seq,
+                    "effectSettlementInterruptedUnknown",
+                    &created_at,
+                    serde_json::json!({
+                        "settlement": rightkit_agent_engine_protocol::ExternalEffectSettlement::InterruptedUnknown,
+                        "automaticReplayAllowed": false
+                    }),
+                ))
+                .map_err(|error| error.to_string())?;
+            next_seq += 1;
+            reconciled.push(call_id);
+        }
+        Ok(reconciled)
     }
-    Ok(reconciled)
 }
 
 fn builders_from_events(

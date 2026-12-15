@@ -3798,6 +3798,16 @@ mod interactive_session {
     /// `TurnHost::execute_command` and return its output only on success.
     /// Nothing is printed.
     async fn engine_host_slash_output(host: &EngineTurnHost, input: &str) -> Option<String> {
+        engine_host_slash_output_in(host, input, None).await
+    }
+
+    /// [`engine_host_slash_output`] with the folder the session's turns run
+    /// in, for a plugin command run before the session is stored.
+    async fn engine_host_slash_output_in(
+        host: &EngineTurnHost,
+        input: &str,
+        workspace_root: Option<&str>,
+    ) -> Option<String> {
         let active: Option<String> = Some({
             let id = host
                 .active_session_id
@@ -3811,12 +3821,20 @@ mod interactive_session {
         });
         let result = if crate::main_runtime::service_host_explicitly_selected() {
             match host.daemon_client().await {
-                Ok(client) => client.execute_slash(input, active.as_deref()).await,
+                Ok(client) => {
+                    client
+                        .execute_slash_in(input, active.as_deref(), workspace_root)
+                        .await
+                }
                 Err(reason) => Err(reason),
             }
         } else {
             match super::SessionExecutionHost::select().await {
-                Ok(selected) => selected.execute_command(input, active.as_deref()).await,
+                Ok(selected) => {
+                    selected
+                        .execute_command_in(input, active.as_deref(), workspace_root)
+                        .await
+                }
                 Err(reason) => Err(reason),
             }
         };
@@ -5198,7 +5216,15 @@ mod interactive_session {
             {
                 return None;
             }
-            engine_host_slash_output(self, &format!("/plugins ui {slot_id}")).await
+            // Before the first turn the session is not stored yet, so the
+            // daemon has no workspace for it: send the folder its turns will run in.
+            let workspace = self.active_workspace_root();
+            engine_host_slash_output_in(
+                self,
+                &format!("/plugins ui {slot_id}"),
+                workspace.as_deref(),
+            )
+            .await
         }
 
         fn attach_input_pause(&self, pause: std::sync::Arc<crate::tui_host::InputPause>) {

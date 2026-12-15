@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.4
+
+Additive; an engine whose host never calls the new methods behaves as 0.2.3.
+
+- `Engine::provider_tools_published` and `Engine::promote_provider_tools_at_idle`: a host can now adopt a published tool catalog or MCP manager between turns. The manager it replaces, and the MCP pool leases that manager holds, are dropped at once. Before, they were dropped only at the session's next provider turn, so after an MCP config reload an idle session held twice its leases (bogusyogi/coderight#171). Prompt, context and world-state text published at the same time still waits for the next provider boundary and is applied in its usual order.
+- `ProviderBoundaryReceiver::tools_published`: notified each time a tool catalog or MCP manager is sent.
+
 ## 0.2.3
 
 Harness calibration, first part (bogusyogi/orthic#42 HRN-5). Additive; with the new option off the engine behaves as 0.2.2.
