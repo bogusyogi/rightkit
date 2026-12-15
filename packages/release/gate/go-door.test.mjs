@@ -429,6 +429,23 @@ test("RK-01: the gate's own error reaches the person: an unknown workspace is sa
   assert.match(reason.text, /refused: the programs the steps need are not on this machine/);
 });
 
+test("a commit that fails the machine's standard check is the code's failure, whichever gate command answered; other refusals stay refusals", () => {
+  // r22 run 49441983529 (macOS): `gate ci` refused the commit "not-admitted: the standard check did not pass" with exit 2,
+  // where `gate run` exits 1 for the same answer; the native journey asks exit 1 for a broken standard field.
+  const admission = { checks: [{ id: "standard", status: "fail", log: "/h/logs/standard.log", tail: "$ gate-standard\nP1 Cargo.toml: [profile.release] sets strip = \"none\"" }] };
+  const notAdmitted = { status: "refused", error: "not-admitted: the standard check did not pass on this commit; nothing the app supplies was run", admission };
+  for (const code of [1, 2]) {
+    const r = scripted(["--to", "compile"], { run: [code, notAdmitted] });
+    assert.equal(r.code, 1, r.text);
+    assert.match(r.text, /--to compile: the code failed: standard \(log \/h\/logs\/standard\.log\): not-admitted/);
+    assert.match(r.text, /P1 Cargo\.toml/);
+  }
+  const floor = scripted(["--to", "compile"], { run: [2, { status: "refused", error: "not-admitted: /x/gate-standard is not the program the floor pins (sha256 ab, <nil>)" }] });
+  assert.equal(floor.code, 2, floor.text);
+  const none = scripted(["--to", "compile"], { run: [2, { status: "refused", error: "not-admitted: the step list carries no standard check pinned by this machine's floor" }] });
+  assert.equal(none.code, 2, none.text);
+});
+
 test("RK-01: queued jobs are waited for with exactly the time that is left, and one budget covers run and wait", () => {
   const queued = { ...compiled, status: "queued", jobs: [{ job: "j1", workspace: "root", new: true }] };
   const w = scripted(["--to", "compile", "--commit", "abc"], { run: [0, queued], takes: 100 * 1000 });

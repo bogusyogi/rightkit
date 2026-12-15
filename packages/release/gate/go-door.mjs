@@ -324,6 +324,16 @@ function runGate(argv, { cwd = process.cwd(), env = process.env, platform = proc
         return ask(round + 1);
       }
     }
+    // Admission: the machine's pinned standard check failed on this commit, and nothing the app supplies ran. That is the
+    // commit's own failure (`gate run` exits 1 for it, `gate ci` 2), so the door says the code failed and names the check.
+    // A refusal for any other reason (the floor pins another program, no standard check) stays a refusal.
+    if (status === "refused" && /^not-admitted: the standard check did not pass\b/.test(reply?.error ?? "")) {
+      const failed = (Array.isArray(reply?.admission?.checks) ? reply.admission.checks : []).filter((c) => c && c.status === "fail");
+      const named = failed.length ? failed.map((c) => `${c.id ?? c.name}${c.log ? ` (log ${c.log})` : ""}`).join(", ") : "standard";
+      err(`rightkit-gate: --to ${stage}: the code failed: ${named}: ${reply.error}`);
+      for (const c of failed) for (const line of String(c.tail ?? "").split(/\r?\n/).filter(Boolean).slice(-10)) err(`rightkit-gate: | ${line}`);
+      return 1;
+    }
     if (dispatches) {
       // Dispatch is not a verdict. Wait for the run started for this request.
       const notPass = (why) => { err(`rightkit-gate: --to ${stage}: ${why}; this is not a pass`); return 2; };
