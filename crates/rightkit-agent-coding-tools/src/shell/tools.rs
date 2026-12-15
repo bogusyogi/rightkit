@@ -421,9 +421,63 @@ fn clause_programs(cmd: &str) -> Vec<(String, Vec<String>)> {
     let mut words: Vec<String> = Vec::new();
     let mut word = String::new();
     let mut in_word = false;
+    // Here-documents: the word after `<<` names the delimiter, and the lines after the clause's
+    // newline up to that delimiter are the document's text (data handed to stdin), not clauses.
+    let mut want_delimiter = false;
+    let mut delimiters: Vec<String> = Vec::new();
     let mut chars = cmd.chars().peekable();
     while let Some(c) = chars.next() {
+        if want_delimiter
+            && in_word
+            && (c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')'))
+        {
+            delimiters.push(std::mem::take(&mut word));
+            in_word = false;
+            want_delimiter = false;
+        }
         match c {
+            '<' if chars.peek() == Some(&'<') => {
+                chars.next();
+                if chars.peek() == Some(&'<') {
+                    // `<<<` is a here-string: its word is an ordinary operand.
+                    chars.next();
+                    flush_word(&mut words, &mut word, &mut in_word);
+                    continue;
+                }
+                flush_word(&mut words, &mut word, &mut in_word);
+                if chars.peek() == Some(&'-') {
+                    chars.next();
+                }
+                while chars.peek().is_some_and(|c| *c == ' ' || *c == '\t') {
+                    chars.next();
+                }
+                want_delimiter = true;
+            }
+            '\n' if !delimiters.is_empty() || (want_delimiter && in_word) => {
+                if want_delimiter && in_word {
+                    delimiters.push(std::mem::take(&mut word));
+                    in_word = false;
+                    want_delimiter = false;
+                }
+                flush_word(&mut words, &mut word, &mut in_word);
+                finish_clause(&mut words, &mut out);
+                for delimiter in delimiters.drain(..) {
+                    loop {
+                        let mut line = String::new();
+                        let mut ended = true;
+                        for q in chars.by_ref() {
+                            if q == '\n' {
+                                ended = false;
+                                break;
+                            }
+                            line.push(q);
+                        }
+                        if line.trim() == delimiter || ended {
+                            break;
+                        }
+                    }
+                }
+            }
             '\'' => {
                 in_word = true;
                 for q in chars.by_ref() {

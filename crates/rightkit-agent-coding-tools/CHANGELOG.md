@@ -4,6 +4,7 @@
 
 - The request's tool block lists the base tools sorted by name, then the deferred tools `tool_search` promoted, in the order they were first promoted. Before, the whole block was sorted by name, so a promoted tool landed mid-way through it and every byte after that point changed; a prefix cache (OpenAI-style automatic caching, which keys on the request bytes) lost the rest of the block and everything after it at each promotion. A promotion now appends. New `PromotedToolState::promotion_rank`. The per-call schema window (`scoped_for_request`, the 16 most recently scoped) is unchanged.
 - `wait_for_subagents` reports a child stopped by `interrupt_subagent` as `cancelled` again. The daemon now appends the child's structured result to the interrupt text (`sub-agent interrupted` then `[sub-agent result] {..}`), and the exact match on the text missed it, so the child read as `failed`.
+- The shell's exec-boundary guard no longer reads a here-document's text as commands. `cat <<'EOF'` followed by lines that mention `shutdown -h now` or `rm -rf /` was refused ("`shutdown -h now` runs a file that contains a catastrophic command") although the text is data handed to `cat`. The guard's clause reader now takes the word after `<<` (or `<<-`, quoted or not) as the delimiter and skips the lines up to it; a here-string (`<<<`) stays an operand, and the lexical guard (`catastrophic_reason`) still judges a here-document fed to a shell (`bash <<EOF`).
 
 ## 0.2.6
 

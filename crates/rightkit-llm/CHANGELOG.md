@@ -3,6 +3,7 @@
 ## 0.7.4
 
 - A native Anthropic stream that sent its `stop_reason` and then ended without `message_stop` now fails with its own message, `stream ended before completion: stop_reason without message_stop` (the constant `STOP_REASON_WITHOUT_MESSAGE_STOP`), apart from a stream cut before its `stop_reason` (still `stream ended before completion`). The model had finished, so a caller that retries cut streams can leave this one alone. The outcome is unchanged: the turn still fails rather than complete as a partial success.
+- The streaming chat-completions path reports a bare `[DONE]` with no content as `stream ended before completion: bare [DONE] with no content`, as the completed path already did, apart from a stream cut before its finish reason.
 
 ## 0.7.3
 

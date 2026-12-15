@@ -1091,6 +1091,13 @@ impl OpenAiCompatClient {
             let produced_output = !partial.text.is_empty()
                 || partial.reasoning.as_ref().is_some_and(|text| !text.is_empty())
                 || !pending_calls.is_empty();
+            if finish_reason.is_none() && got_done && !produced_output {
+                // The provider closed the stream on purpose with nothing in it: told apart from a
+                // cut stream so a caller that retries cuts does not replay it.
+                Err(ProviderError::Sse(
+                    "stream ended before completion: bare [DONE] with no content".into(),
+                ))?;
+            }
             if finish_reason.is_none() && !(got_done && produced_output) {
                 Err(ProviderError::Sse("stream ended before completion".into()))?;
             }
