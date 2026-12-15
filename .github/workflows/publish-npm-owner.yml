@@ -1,7 +1,7 @@
 # Owner-run npm publication with provenance (Adrian, 2026-10-31: "isn't there a way to go via path, to git and publish that i can run?").
 # The owner starts it by hand for one package directory and one commit on main; it publishes exactly that commit's package with
 # `npm publish --provenance`, so the version carries the signed GitHub build attestation pnpm's trust policy expects. It needs a
-# green ci run (a gate dispatch, or a push to main that ran the cheap rows only) on that exact commit and on main's tip (main-green --commit); that run qualified the commit
+# green ci run (a gate dispatch; a push run never qualifies) on that exact commit alone, never on main's tip (main-green --commit); that run qualified the commit
 # repo-wide, not the package alone. Starting it is still the owner's decision (rightkit#1326).
 #   gh workflow run publish-npm-owner.yml --repo bogusyogi/rightkit --ref main -f package=packages/release -f commit=<sha>
 name: publish-npm-owner
@@ -23,8 +23,8 @@ concurrency:
   group: publish
   cancel-in-progress: false
 jobs:
-  # B07 part 3, case 2 (orthic#67): no publish while main's latest ci run is red, in progress or not on main's tip, and none
-  # unless the selected commit has its own green ci run (--commit), so an older commit is not admitted on the tip's result.
+  # A publish is judged on the commit it publishes (GC-T23, GC-A03): none unless the selected commit has its own green
+  # gate-dispatched ci run (--commit); main's tip, red or ahead, does not matter.
   main-green:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -37,7 +37,7 @@ jobs:
           sparse-checkout: scripts/ci/main-green.mjs
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - name: No publish while main is red or mid-run
+      - name: The selected commit has a green gate-dispatched ci run
         env:
           GH_TOKEN: ${{ github.token }}
           COMMIT: ${{ inputs.commit }}
