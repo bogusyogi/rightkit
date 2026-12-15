@@ -158,6 +158,22 @@ test("matched distribution proof accepts a complete pair and refuses stale, part
   for (const [name, mutate, why] of attacks) await t.test(name, () => { fs.rmSync(dir, { recursive: true, force: true }); fixture(dir); mutate(); assert.throws(verify, why); });
 });
 
+test("the Cargo archive journey's plans meet the machine's standard: lint and compile the tests in 'b', run them in 'tests', release profile only", async () => {
+  const { producerPlan, consumerPlan } = await import("./hosted/gate-cargo-e2e.mjs");
+  for (const [label, config] of [["producer", producerPlan("cargo package --no-verify --release")], ["consumer", consumerPlan(false)], ["consumer with alternate", consumerPlan(true)]]) {
+    assert.equal(config.workspaces.length, 1, label);
+    const [ws] = config.workspaces;
+    const b = ws.b.join("\n");
+    assert.match(b, /\bcargo\s+clippy\b/, label + ": 'b' lints");
+    assert.match(b, /--no-run/, label + ": 'b' compiles the tests");
+    assert.ok(Array.isArray(ws.tests) && ws.tests.length > 0, label + ": 'tests' runs them");
+    const compiling = [...ws.b, ...ws.build.map((step) => step.cmd ?? step), ...ws.tests].filter((cmd) => /\bcargo\s+(build|test|clippy)\b/.test(cmd));
+    for (const cmd of compiling) assert.match(cmd, /--release\b/, label + ": only the release profile is built: " + cmd);
+    for (const cmd of ws.tests) assert.doesNotMatch(cmd, /--no-run/, label);
+    for (const cmd of ws.tests.filter((c) => /\bcargo\s+test\b/.test(c))) assert.match(cmd, /--tests?\b/, label + ": a tests step compiles no doctest: " + cmd);
+  }
+});
+
 test("macOS gets Rustup's own proxies, pinned and checked, before the toolchain journey runs", () => {
   const file = fileURLToPath(new URL("../../.github/workflows/r22-qualification-proof.yml", import.meta.url));
   const steps = parseYaml(fs.readFileSync(file, "utf8")).jobs["packaged-launcher"].steps;
