@@ -15,6 +15,8 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadTomlParse } from "./toml-parser.mjs";
+import { parseJsonc, tsconfigReach } from "./gate/check-reads.mjs";
+import { TYPECHECK_PATH } from "./gate/scan-steps.mjs";
 import { CARGO_PROFILE_TEMPLATE, checkManifestProfiles, loadCargoProfileTemplate } from "./cargo-profile-contract.mjs";
 import { defaultReleaseConfigFile, isJsonReleaseConfig } from "./release-config.mjs";
 
@@ -588,6 +590,95 @@ export function normalizeCargoProfilesText(raw) {
 const FRONTEND_FILE = /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|tsconfig(?:\.[\w-]+)?\.json|vite\.config\.[cm]?[jt]s|[^/]+\.html)$/;
 const INSTALL_FILE = /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc)$/;
 
+// Type checking is analysis, so it belongs before either local compilation or
+// hosted dispatch. Its check copy gets its own frozen, script-free dependency
+// install; the later asset build keeps a separate node_modules directory.
+function typecheckFrontend(step, dir = ".") {
+  let command = stepCmd(step);
+  for (const prefix of [`set TAURI_CONFIG=${TAURI_CLEAR_CONFIG}&& `, `TAURI_CONFIG='${TAURI_CLEAR_CONFIG}' `]) if (command.startsWith(prefix)) command = command.slice(prefix.length);
+  const match = /^pnpm(?: --dir ([A-Za-z0-9_./-]+))? exec (?:tsc --noEmit|right-release typecheck(?: --read=[A-Za-z0-9_./-]+)+)$/.exec(command);
+  return match ? pjoin(dir, match[1] ?? ".") : null;
+}
+
+function frontendTypecheck(info, frontend, problems, existingChecks = []) {
+  const refuse = (message) => { problems.push({ rule: "GATE-typescript-preflight", file: pjoin(frontend, "tsconfig.json"), message }); return null; };
+  if (!/^[A-Za-z0-9_./-]+$/.test(frontend) || frontend === ".." || frontend.startsWith("../")) return refuse(`frontend ${frontend} cannot be represented safely in a generated command; declare its preflight explicitly`);
+  const lockRoots = info.files.filter((f) => path.posix.basename(f) === "pnpm-lock.yaml" && !isFixture(f)).map((f) => path.posix.dirname(f));
+  const lockOf = (dir) => lockRoots.filter((root) => root === "." || dir === root || dir.startsWith(`${root}/`)).sort((a, b) => b.length - a.length)[0];
+  const lockRoot = lockOf(frontend);
+  if (lockRoot === undefined) return refuse(`frontend ${frontend} needs a committed pnpm-lock.yaml before its frozen preflight install can be generated`);
+  const manifests = new Map(info.files.filter((f) => path.posix.basename(f) === "package.json" && !isFixture(f)).map((f) => [path.posix.dirname(f), readJson(path.join(info.repo, f))]));
+  const local = new Map();
+  for (const [dir, pkg] of manifests) if (typeof pkg?.name === "string" && lockOf(dir) === lockRoot) {
+    if (!local.has(pkg.name)) local.set(pkg.name, []);
+    local.get(pkg.name).push(dir);
+  }
+  const reached = new Set(), todo = [frontend];
+  while (todo.length) {
+    const dir = todo.pop();
+    if (reached.has(dir)) continue;
+    reached.add(dir);
+    const pkg = manifests.get(dir);
+    if (!isTable(pkg)) return refuse(`frontend dependency ${dir} has no readable committed package.json`);
+    for (const [name, spec] of Object.entries({ ...pkg.dependencies, ...pkg.devDependencies, ...pkg.optionalDependencies, ...pkg.peerDependencies })) {
+      if (typeof spec !== "string") return refuse(`dependency ${name} in ${dir}/package.json has no string version`);
+      if (/^(?:file|link):/.test(spec)) {
+        const location = spec.slice(spec.indexOf(":") + 1);
+        if (path.posix.isAbsolute(location) || /^[A-Za-z]:|\\/.test(location)) return refuse(`local dependency ${name} at ${spec} leaves the committed input model; declare its preflight explicitly`);
+        const target = pjoin(dir, location);
+        if (target === ".." || target.startsWith("../") || path.posix.isAbsolute(target) || !manifests.has(target)) return refuse(`local dependency ${name} at ${spec} needs an explicit committed source/type declaration for compile-free preflight`);
+        todo.push(target);
+      } else {
+        const candidates = local.get(name) ?? [];
+        if (candidates.length > 1 || spec.startsWith("workspace:") && candidates.length !== 1) return refuse(`workspace dependency ${name} of ${dir} is ambiguous or missing; declare its preflight input closure`);
+        if (candidates.length === 1) todo.push(candidates[0]);
+      }
+    }
+  }
+  const reach = tsconfigReach(info.repo, frontend, { read: info.readRepo, exists: (f) => info.fileSet.has(f) });
+  if (!reach.ok) return refuse(`cannot resolve compile-free TypeScript inputs: ${reach.why}`);
+  for (const config of reach.configs) {
+    const doc = parseJsonc(info.readRepo(config));
+    if (Array.isArray(doc.references) && doc.references.length) return refuse(`${config} declares project references that may need generated declarations; provide a compile-free typecheck configuration instead of silently building them before preflight`);
+  }
+  const exportedTypes = (value, named = false) => typeof value === "string" ? named ? [value] : [] : Array.isArray(value) ? value.flatMap((row) => exportedTypes(row, named)) : isTable(value) ? Object.entries(value).flatMap(([key, row]) => exportedTypes(row, named || key === "types")) : [];
+  for (const dir of reached) {
+    if (dir === frontend) continue;
+    const pkg = manifests.get(dir);
+    for (const declared of [pkg.types, pkg.typings, ...exportedTypes(pkg.exports)].filter((value) => typeof value === "string")) {
+      const file = pjoin(dir, declared), fixed = file.split(/[?*]/)[0];
+      const committed = /[?*]/.test(file) ? info.files.some((f) => f.startsWith(fixed)) : info.fileSet.has(file);
+      if (!committed) return refuse(`TypeScript dependency ${dir} requires uncommitted declarations ${declared}; commit the type inputs or declare a compile-free producer before generating preflight`);
+    }
+  }
+  const installReads = info.files.filter((f) => INSTALL_FILE.test(path.posix.basename(f)) && lockOf(path.posix.dirname(f)) === lockRoot);
+  for (const dir of reached) installReads.push(pjoin(dir, "package.json"));
+  for (let dir = lockRoot; ; dir = path.posix.dirname(dir)) {
+    if (info.fileSet.has(pjoin(dir, ".npmrc"))) installReads.push(pjoin(dir, ".npmrc"));
+    if (dir === ".") break;
+  }
+  // Patched dependencies are install inputs too, without widening this to the
+  // frontend's source files or running pnpm hooks.
+  installReads.push(...info.files.filter((f) => f.endsWith(".patch") && lockOf(path.posix.dirname(f)) === lockRoot));
+  const dirFlag = frontend === "." ? "" : ` --dir ${frontend}`;
+  const declared = existingChecks.filter((check) => isTable(check) && typecheckFrontend(check, check.dir ?? ".") === frontend);
+  if (declared.length > 1) return refuse(`frontend ${frontend} has multiple identical typechecks; reconcile their application-owned declarations before regeneration`);
+  // The check names the frontend, the local packages it reaches and its install's files, never the whole repository
+  // (the standard's S1). Plain tsc may follow a relative import anywhere, so the command is right-release's, which
+  // fails when tsc opens a repository file outside those names (gate/scan-steps.mjs typecheckCommand).
+  if (frontend === ".") return refuse("the frontend is the repository's root, so its type check would read the whole repository; move it into a folder of its own");
+  const folders = [...reached].sort();
+  const outside = [...reach.configs, ...reach.paths].filter((f) => !f.split("/").includes("node_modules") && !folders.some((d) => f === d || f.startsWith(`${d}/`)));
+  if (outside.length) return refuse(`the tsconfig of ${frontend} reaches ${outside.join(", ")}, outside the frontend and the packages it declares`);
+  const reads = [...new Set([...folders, ...installReads.filter((f) => !folders.some((d) => f.startsWith(`${d}/`)))])].sort();
+  const odd = reads.find((r) => !TYPECHECK_PATH.test(r));
+  if (odd !== undefined) return refuse(`${odd} cannot be named in a generated command; rename it or declare the preflight explicitly`);
+  return {
+    check: { id: declared[0]?.id ?? `typecheck-${frontend.replace(/[^A-Za-z0-9_-]+/g, "-")}`, kind: "node", dir: declared[0]?.dir ?? ".", cmd: `pnpm${dirFlag} exec right-release typecheck ${reads.map((r) => `--read=${r}`).join(" ")}`, reads },
+    setup: { cmd: `pnpm${dirFlag} install --frozen-lockfile --ignore-scripts --ignore-pnpmfile`, reads: [...new Set(installReads)].sort(), outputs: [pjoin(frontend, "node_modules")] },
+  };
+}
+
 // The root rust-toolchain.toml carries the profile and targets the app declares; nested ones stay canonical.
 export function toolchainTomlFor(rel, toolchain = { profile: null, targets: [] }) {
   if (rel !== "rust-toolchain.toml") return CANONICAL_TOOLCHAIN_TOML;
@@ -653,6 +744,171 @@ function dependsOnTauri(info, closure) {
 // command and the SHA-256 pins of the standard program from the machine's floor.json (config.go:782-824), never from this file.
 export const STANDARD_CHECK = Object.freeze({ id: "standard", standard: true });
 
+// Generated defaults are not authority to erase an application's own work.
+// Keep additional declarations verbatim. Only a recognized old generated form
+// is upgraded automatically; two competing native plans require an explicit
+// declaration instead of silently dropping one or compiling both.
+const gatePhaseNames = ["setup", "b", "build", "tests", "package"];
+const sameData = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const uniqueData = (items) => items.filter((item, i) => items.findIndex((other) => sameData(item, other)) === i);
+const managedCommand = (step) => stepCmd(step).replace(/ --features tauri\/custom-protocol(?:,([^\s]+))?/, (_, rest) => rest ? ` --features ${rest}` : "");
+const stepSystems = (step) => typeof step === "string" ? [] : [...(step.systems ?? [])].sort();
+const managedMatch = (a, b) => managedCommand(a) === managedCommand(b) && sameData(stepSystems(a), stepSystems(b));
+const hasNativeCommand = (step) => /(?:^|[\s;&|])(?:cargo|rustc|rustdoc|clippy-driver|swiftc?|clang(?:\+\+)?|gcc|g\+\+|cl)(?:\.exe)?\s/.test(stepCmd(step));
+
+export function preserveAppGate(existing, generated, { excluded = [], problems = [] } = {}) {
+  if (!existing) return generated;
+  const refuse = (message) => problems.push({ rule: "GATE-preserve-declaration", file: "gate.json", message });
+  if (!isTable(existing)) { refuse("gate.json must be an object; its existing contents will not be replaced"); return generated; }
+  for (const key of ["checks", "workspaces", "setup", "fingerprints", "env"]) {
+    if (existing[key] !== undefined && !Array.isArray(existing[key])) { refuse(`${key} must be an array; its existing contents will not be replaced`); return existing; }
+  }
+  // Validate the lists this merge needs before reading or combining them. A
+  // malformed app declaration is a repair request, never a thrown exception or
+  // permission to replace that declaration with defaults.
+  const stringLists = (row, keys, where) => {
+    for (const key of keys) if (row[key] !== undefined && (!Array.isArray(row[key]) || row[key].some((item) => typeof item !== "string"))) {
+      refuse(`${where}${key} must be an array of strings; its existing contents will not be replaced`);
+      return false;
+    }
+    return true;
+  };
+  if (!stringLists(existing, ["env", "fingerprints"], "")) return existing;
+  for (const check of existing.checks ?? []) if (isTable(check) && !stringLists(check, ["reads", "systems"], `check ${check.id}.`)) return existing;
+  for (const workspace of [{ id: "(root)", setup: existing.setup }, ...(existing.workspaces ?? [])]) {
+    if (!isTable(workspace)) continue;
+    if (!stringLists(workspace, ["reads", "systems"], `workspace ${workspace.id}.`)) return existing;
+    for (const phase of gatePhaseNames) {
+      if (workspace[phase] === undefined) continue;
+      if (!Array.isArray(workspace[phase])) { refuse(`workspace ${workspace.id}.${phase} must be an array; it will not be discarded`); return existing; }
+      for (const step of workspace[phase]) if (isTable(step) && !stringLists(step, ["reads", "outputs", "systems"], `workspace ${workspace.id}.${phase}.`)) return existing;
+    }
+  }
+  const output = { ...existing, ...generated };
+  const ids = new Set();
+  for (const c of existing.checks ?? []) {
+    if (!isTable(c) || typeof c.id !== "string" || ids.has(c.id) && c.id !== "standard") {
+      refuse("checks must have unique stable ids before regeneration");
+      continue;
+    }
+    ids.add(c.id);
+  }
+  output.checks = [...generated.checks];
+  const generatedChecks = new Map(output.checks.map((c) => [c.id, c]));
+  for (const c of existing.checks ?? []) {
+    if (!isTable(c) || c.id === "standard" || c.standard === true) continue;
+    const current = generatedChecks.get(c.id);
+    if (!current) {
+      // An old generated Cargo formatter is replaced only when the new row
+      // covers the same directory. A custom fmt-* name alone proves nothing.
+      const oldFormatter = /-format$/.test(c.id) && /^cargo fmt --all -- --check$/.test(c.cmd ?? "") && output.checks.some((n) => n.cmd === c.cmd && (n.dir ?? ".") === (c.dir ?? "."));
+      if (!oldFormatter) output.checks.push(c);
+      continue;
+    }
+    const oldLock = /^lock-/.test(c.id) && /^cargo metadata(?: --(?:locked|offline|no-deps|format-version 1))*$/.test(c.cmd ?? "") && current.cmd === "cargo metadata --locked --offline --format-version 1";
+    if ((current.dir ?? ".") !== (c.dir ?? ".") || c.cmd !== current.cmd && !oldLock || c.kind && current.kind && c.kind !== current.kind) {
+      refuse(`check ${c.id} conflicts with a generated check; preserve its command under a distinct id or declare its intended replacement before sync`);
+      continue;
+    }
+    Object.assign(current, { ...c, ...current, reads: [...new Set([...(c.reads ?? []), ...(current.reads ?? [])])] });
+  }
+  const prior = new Map();
+  for (const w of existing.workspaces ?? []) {
+    if (!isTable(w) || typeof w.id !== "string" || prior.has(w.id)) { refuse("workspaces must have unique stable ids before regeneration"); continue; }
+    prior.set(w.id, w);
+  }
+  output.workspaces = (generated.workspaces ?? []).map((next) => {
+    const before = prior.get(next.id);
+    prior.delete(next.id);
+    if (!before) return next;
+    if ((before.dir ?? ".") !== (next.dir ?? ".")) {
+      refuse(`workspace ${next.id} changes directory from ${before.dir ?? "."} to ${next.dir ?? "."}; reconcile its app-owned commands and outputs before sync`);
+      return before;
+    }
+    if (before.kind && before.kind !== "cargo") {
+      refuse(`workspace ${next.id} declares kind ${before.kind} but is a discovered Cargo workspace; use a separate declared workspace for that workload`);
+    }
+    if (before.one_pass === true && next.one_pass !== true) refuse(`workspace ${next.id} declares one_pass but the generated plan does not; reconcile the standard sidecar before sync`);
+    const merged = { ...before, ...next, reads: collapseReads(new Set([...(before.reads ?? []), ...(next.reads ?? [])])) };
+    // Preserve explicit host and timeout requirements. A generator cannot widen
+    // a platform-specific application command just because Cargo is portable.
+    for (const key of ["systems", "timeout_s"]) if (before[key] !== undefined && next[key] === undefined) merged[key] = before[key];
+    if (before.systems && next.systems && !sameData([...before.systems].sort(), [...next.systems].sort())) refuse(`workspace ${next.id} has conflicting platform restrictions; reconcile gate.json and ${STANDARD_SIDECAR} before sync`);
+    for (const phase of gatePhaseNames) {
+      const oldRows = before[phase];
+      if (oldRows === undefined) continue;
+      if (!Array.isArray(oldRows)) { refuse(`workspace ${next.id}.${phase} must be an array; it will not be discarded`); continue; }
+      const newRows = [...(next[phase] ?? [])];
+      for (const old of oldRows) {
+        if (!(typeof old === "string" && old.trim() || isTable(old) && typeof old.cmd === "string" && old.cmd.trim())) { refuse(`workspace ${next.id}.${phase} contains a malformed command; it will not be discarded`); continue; }
+        const frontend = phase === "b" ? typecheckFrontend(old, before.dir ?? ".") : null;
+        if (frontend !== null && output.checks.some((check) => check.kind === "node" && typecheckFrontend(check, check.dir ?? ".") === frontend)) {
+          if (isTable(old) && Object.keys(old).some((key) => !["cmd", "systems"].includes(key))) refuse(`workspace ${next.id}.b typecheck has custom metadata; move that declaration into its preflight check before sync`);
+          // The same TypeScript analysis now runs once during preflight. Only
+          // this recognized old row moves; arbitrary app commands stay intact.
+          continue;
+        }
+        const at = newRows.findIndex((row) => managedMatch(old, row));
+        if (at >= 0) {
+          // Outputs, input declarations and other app-owned step metadata are
+          // retained while the recognized generated command is upgraded.
+          if (isTable(old)) {
+            const replacement = isTable(newRows[at]) ? newRows[at] : { cmd: newRows[at] };
+            const retained = { ...replacement, ...old, cmd: replacement.cmd };
+            for (const key of ["reads", "outputs"]) if (old[key] !== undefined || replacement[key] !== undefined) retained[key] = [...new Set([...(replacement[key] ?? []), ...(old[key] ?? [])])];
+            newRows[at] = retained;
+          }
+          continue;
+        }
+        if (newRows.some((row) => sameData(old, row))) continue;
+        // Existing setup can deliberately use another frontend builder. Its
+        // exact output contract replaces a default for the same outputs.
+        const sameOutputs = phase === "setup" && isTable(old) && old.outputs?.length
+          ? newRows.findIndex((row) => isTable(row) && sameData([...(row.outputs ?? [])].sort(), [...old.outputs].sort())) : -1;
+        if (sameOutputs >= 0) { newRows[sameOutputs] = old; continue; }
+        if (hasNativeCommand(old) || phase === "build" || phase === "package" && (next.package?.length ?? 0) > 0) {
+          refuse(`workspace ${next.id}.${phase} contains a command that differs from the generated plan: ${stepCmd(old)}; declare the matching features/extraB or reconcile this stage before sync (neither plan is silently removed or run twice)`);
+        }
+        newRows.push(old);
+      }
+      merged[phase] = uniqueData(newRows);
+    }
+    return merged;
+  });
+  for (const w of prior.values()) {
+    if (excluded.includes(w.id) || excluded.includes(w.dir ?? ".")) continue;
+    // Non-Cargo/custom workspaces are real application obligations too. Their
+    // declared kind and stages survive; a package-manager name is no inference.
+    output.workspaces.push(w);
+  }
+  if (!output.workspaces.length) delete output.workspaces;
+  const rootSetup = [...(generated.setup ?? [])];
+  for (const old of existing.setup ?? []) {
+    const match = (generated.setup ?? []).findIndex((step) => stepCmd(step) === stepCmd(old));
+    if (match >= 0) {
+      if (isTable(old)) {
+        const next = rootSetup[match];
+        rootSetup[match] = { ...next, ...old };
+        for (const key of ["reads", "outputs"]) rootSetup[match][key] = [...new Set([...(next[key] ?? []), ...(old[key] ?? [])])];
+      }
+      continue;
+    }
+    const outputs = isTable(old) ? old.outputs ?? [] : [];
+    if ((generated.setup ?? []).some((step) => step.outputs?.some((a) => outputs.some((b) => under(a, b) || under(b, a))))) refuse(`root setup command conflicts with the generated preflight dependency output: ${stepCmd(old)}; reconcile the setup declaration before sync`);
+    rootSetup.push(old);
+  }
+  if (rootSetup.length) output.setup = uniqueData(rootSetup);
+  for (const key of ["fingerprints"]) {
+    if (existing[key] !== undefined && !Array.isArray(existing[key])) { refuse(`${key} must be an array; it will not be discarded`); continue; }
+    const values = uniqueData([...(generated[key] ?? []), ...(existing[key] ?? [])]);
+    if (values.length) output[key] = values;
+  }
+  const env = [...new Set([...(generated.env ?? []), ...(existing.env ?? [])])].sort();
+  for (const name of env) if (classifyBuildEnv(name) === "secret") refuse(`existing environment input ${name} needs explicit security classification; sync will not silently remove it or grant it`);
+  if (env.length) output.env = env;
+  return output;
+}
+
 export function renderGateJson(info, { includeStandardFloor: _legacyFlag = false } = {}) {
   const existing = readJson(path.join(info.repo, "gate.json"));
   const excludeSet = new Set(info.manifestFacts.excludeWorkspaces);
@@ -665,15 +921,10 @@ export function renderGateJson(info, { includeStandardFloor: _legacyFlag = false
   const onePassCandidates = [];
 
   const workspaces = [];
+  const typechecks = new Map();
   const closureWarnings = [];
   const problems = [];
-  // Without Cargo there are no inferred rows. Keep the app's complete setup, checks and
-  // language-specific workspaces, repairing only the mandatory preflight marker.
-  if (info.workspaceRoots.length === 0 && Array.isArray(existing?.checks)) {
-    checks.push(...existing.checks.filter((c) => !c?.standard && c?.id !== STANDARD_CHECK.id));
-    const gateJson = { ...existing, checks };
-    return { gateJson, text: `${JSON.stringify(gateJson, null, 2)}\n`, closureWarnings, problems, onePassCandidates };
-  }
+  if (fs.existsSync(path.join(info.repo, "gate.json")) && existing === null) problems.push({ rule: "GATE-preserve-declaration", file: "gate.json", message: "existing gate.json is not a readable JSON object; repair it before regeneration so its declarations cannot be lost" });
   for (const ws of activeWs) {
     const closure = crateClosure(info, ws);
     closureWarnings.push(...closure.warnings);
@@ -743,6 +994,7 @@ export function renderGateJson(info, { includeStandardFloor: _legacyFlag = false
     if (info.manifestFacts.sidecar) cargoReads.add(info.manifestFacts.sidecar);
     checks.push({
       id: `fmt-${ws.id}`,
+      kind: "cargo",
       dir: ws.dir,
       reads: collapseReads(fmtReads),
       cmd: "cargo fmt --all -- --check",
@@ -771,7 +1023,7 @@ export function renderGateJson(info, { includeStandardFloor: _legacyFlag = false
       }
       if (d === ".") break;
     }
-    checks.push({ id: `lock-${ws.id}`, dir: ws.dir, reads: collapseReads(lockReads), cmd: "cargo metadata --locked --offline --format-version 1" });
+    checks.push({ id: `lock-${ws.id}`, kind: "cargo", dir: ws.dir, reads: collapseReads(lockReads), cmd: "cargo metadata --locked --offline --format-version 1" });
     for (const r of cargoReads) wsReads.add(r);
 
     // The frontend (committed, or made by setup above) and the bundled files the commit has.
@@ -854,7 +1106,15 @@ export function renderGateJson(info, { includeStandardFloor: _legacyFlag = false
       problems.push({ rule: "S7-one-pass", file: info.manifestFacts.sidecar ?? info.manifestFacts.configFile, message: `workspace ${ws.id}: onePass lints while it compiles, and an extraB clippy row lints the same crates again` });
     }
     const bRaw = [];
-    if (hasTs) bRaw.push(`${pnpmPrefix} tsc --noEmit`);
+    if (hasTs) {
+      if (!typechecks.has(feRootRelForCmd)) typechecks.set(feRootRelForCmd, frontendTypecheck(info, feRootRelForCmd, problems, Array.isArray(existing?.checks) ? existing.checks : []));
+      const typecheck = typechecks.get(feRootRelForCmd);
+      if (typecheck) {
+        typecheck.allSystems ||= wsSystems === null;
+        typecheck.systems ??= new Set();
+        for (const system of wsSystems ?? []) typecheck.systems.add(system);
+      }
+    }
     if (!onePass) {
       bRaw.push(cargo("clippy", "--all-targets --locked --release -- -D warnings"));
       // A separate clippy row today: the app owner may move it to `one_pass` once a planted-lint test proves equal coverage.
@@ -880,6 +1140,7 @@ export function renderGateJson(info, { includeStandardFloor: _legacyFlag = false
 
     workspaces.push({
       id: ws.id,
+      kind: "cargo",
       dir: ws.dir,
       reads: collapseReads(wsReads),
       ...(wsSystems ? { systems: wsSystems } : {}),
@@ -893,22 +1154,13 @@ export function renderGateJson(info, { includeStandardFloor: _legacyFlag = false
     });
   }
 
-  // Keep every app check (audit, deny, lint, typecheck, tests, contract checks). Only what sync writes itself is dropped: a
-  // check whose id it generated, the old `fmt-` rows and legacy Cargo lock checks.
-  if (Array.isArray(existing?.checks)) {
-    const generatedIds = new Set(checks.map((c) => c.id));
-    for (const c of existing.checks) {
-      if (!c || c.standard || generatedIds.has(c.id)) continue;
-      const id = String(c.id ?? "");
-      // `fmt-` and `lock-` are sync's own ids; a `<name>-format` is an older sync's fmt row, told by its command (an app's prettier check keeps).
-      if (/^fmt-/.test(id) || (/^lock-/.test(id) && /^cargo metadata\b/.test(c.cmd ?? "")) || (/-format$/.test(id) && /\bcargo\s+fmt\b/.test(String(c.cmd ?? "")))) continue;
-      checks.push(c);
-    }
-  }
-
-  // Cargo discovery cannot regenerate a Go workspace. Keep its declared QA in mixed apps.
-  for (const ws of existing?.workspaces ?? []) {
-    if (ws.kind === "go" && !excludeSet.has(ws.id) && !excludeSet.has(ws.dir)) workspaces.push(ws);
+  const preflightSetup = [];
+  for (const [, typecheck] of [...typechecks].sort(([a], [b]) => a.localeCompare(b))) {
+    if (!typecheck) continue;
+    if (!typecheck.allSystems) typecheck.check.systems = ["windows", "macos", "linux"].filter((system) => typecheck.systems.has(system));
+    if (checks.some((check) => check.id === typecheck.check.id)) problems.push({ rule: "GATE-typescript-preflight", file: "gate.json", message: `generated typecheck id ${typecheck.check.id} collides with another check; declare distinct frontend identities` });
+    checks.push(typecheck.check);
+    preflightSetup.push(typecheck.setup);
   }
 
   // Safe build-time env vars (NEVER auto-include secret-classified vars!)
@@ -916,8 +1168,8 @@ export function renderGateJson(info, { includeStandardFloor: _legacyFlag = false
   const safeEnv = [...envAllowed].filter((n) => classifyBuildEnv(n) !== "secret").sort();
 
   const fps = info.manifestFacts.fingerprints.length ? info.manifestFacts.fingerprints : (Array.isArray(existing?.fingerprints) ? existing.fingerprints : []);
-  const out = {
-    ...(existing?.setup ? { setup: existing.setup } : {}),
+  let out = {
+    ...(preflightSetup.length ? { setup: preflightSetup } : {}),
     ...(fps.length ? { fingerprints: fps } : {}),
     ...(safeEnv.length ? { env: safeEnv } : {}),
     checks,
@@ -926,6 +1178,7 @@ export function renderGateJson(info, { includeStandardFloor: _legacyFlag = false
 
   if (existing?.ci) out.ci = existing.ci;
   else if (info.manifestFacts.ciWorkflow) out.ci = { workflow: info.manifestFacts.ciWorkflow, ref: info.defaultBranch };
+  out = preserveAppGate(existing, out, { excluded: info.manifestFacts.excludeWorkspaces, problems });
 
   // An override for a workspace this repository does not have changes nothing, so it is reported, not dropped.
   const known = new Set(activeWs.map((ws) => ws.id));
@@ -984,7 +1237,7 @@ export function planRepoSync(repo, { includeStandardFloor = false, syncGate = tr
   const existingGate = readJson(path.join(info.repo, "gate.json"));
   const missingLocks = [];
   if (syncGate) {
-    const previous = new Set((existingGate?.workspaces ?? []).map((w) => w.dir ?? "."));
+    const previous = new Set((Array.isArray(existingGate?.workspaces) ? existingGate.workspaces : []).map((w) => w?.dir ?? "."));
     for (const file of info.files) {
       if (path.posix.basename(file) !== "Cargo.toml" || isFixture(file)) continue;
       const dir = path.posix.dirname(file);
@@ -994,14 +1247,14 @@ export function planRepoSync(repo, { includeStandardFloor = false, syncGate = tr
     }
     blockers.push(...missingLocks);
   }
-  if (syncGate && !missingLocks.length && (info.workspaceRoots.length > 0 || Array.isArray(existingGate?.checks))) {
+  if (syncGate && !missingLocks.length && (info.workspaceRoots.length > 0 || fs.existsSync(path.join(info.repo, "gate.json")))) {
     const { text, closureWarnings, problems, onePassCandidates: candidates } = renderGateJson(info, { includeStandardFloor });
     onePassCandidates = candidates;
     for (const w of closureWarnings) blockers.push({ rule: "G1-closure", message: w });
     blockers.push(...problems);
     const current = readText(path.join(info.repo, "gate.json"));
     // A checkout with core.autocrlf holds the committed LF file as CRLF; that is the same gate.json, not a change.
-    if (current?.replace(/\r\n/g, "\n") !== text) {
+    if (!problems.length && current?.replace(/\r\n/g, "\n") !== text) {
       actions.push({ file: "gate.json", kind: current === null ? "create" : "update", reason: "sync canonical gate.json (transitive reads, setup outputs, S4/S7/K7)", content: text });
     }
   }

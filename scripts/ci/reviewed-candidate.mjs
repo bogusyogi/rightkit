@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import zlib from "node:zlib";
 import { APPROVED_ARTIFACTS_FILE, REPOSITORY, GATE_PACKAGE, TOKEN_VARS, gateAdmissionProblem, sha, linuxRequiredFor, loadSealed, checkReceipts, checkLocalReceipts, checkApprovedArtifacts, checkUploadPayloads, executeUpload, childEnv, authenticatedArchiveScanResolver, RUNTIME_PROOF_WORKLOADS, localRuntimeProofSha256 } from "./upload.mjs";
 import { validateSupplementPin, verifyArchiveSupplement } from "./supplemental-proof.mjs";
 
@@ -424,6 +425,9 @@ export function assertAuthenticatedContext(context, actual) {
   requireThat(bound && ["packDir", "receiptsDir", "approvedFile"].every((key) => bound[key] === actual[key]), "unauthenticated candidate context");
   for (const [key, value] of Object.entries(bound.env)) if (key.startsWith("GITHUB_")) requireThat(actual.env[key] === value, "promotion GitHub identity changed");
   requireThat(bound.admitted === true, "semantic admission is required");
+  if (bound.gateQualification) {
+    requireThat(actual.env.RK_GATE_ADMISSION_RECORD === bound.admissionFile && !actual.env.RK_GATE_ADMISSION_WAIVER && sha("sha256", fs.readFileSync(bound.admissionFile)) === bound.admissionSha256, "authenticated gate admission changed after qualification");
+  }
   const candidate = context.candidate;
   const local = candidate.source === "local";
   const pins = local ? candidate.assets : candidate.artifacts;
@@ -439,6 +443,24 @@ export function assertAuthenticatedContext(context, actual) {
 
 // ZIP metadata is inspected before streaming selected members. No untrusted entry is
 // materialized. Reject ZIP64, links, duplicate/unsafe names & oversized JSON proofs.
+// One member's exact bytes, read from the archive already parsed above rather than by an unzip on PATH (run
+// 49441983529: the packaged gate's preflight on windows-2025 could not read a member through unzip). Stored or
+// deflated only; the local header must agree with the central directory, and the size and CRC-32 must match.
+function zipMember(bytes, entry, limit) {
+  const at = entry.local;
+  if (!(at + 30 <= entry.directoryAt && bytes.readUInt32LE(at) === 0x04034b50)) return null;
+  const flags = bytes.readUInt16LE(at + 6), method = bytes.readUInt16LE(at + 8), nameLength = bytes.readUInt16LE(at + 26), extra = bytes.readUInt16LE(at + 28);
+  const start = at + 30 + nameLength + extra, end = start + entry.packed;
+  if (flags & 1 || method !== entry.method || end > entry.directoryAt || !bytes.subarray(at + 30, at + 30 + nameLength).equals(entry.nameBytes)) return null;
+  let out;
+  try {
+    if (method === 0) out = Buffer.from(bytes.subarray(start, end));
+    else if (method === 8) out = zlib.inflateRawSync(bytes.subarray(start, end), { maxOutputLength: limit });
+    else return null;
+  } catch { return null; }
+  return out.length === entry.size && out.length <= limit && zlib.crc32(out) === entry.crc ? out : null;
+}
+
 function proofZip(bytes, zipFile, wanted, spawn) {
   requireThat(Buffer.isBuffer(bytes) && bytes.length <= 512 * 1024 * 1024 && bytes.length >= 22, "invalid proof ZIP size");
   let end = -1;
@@ -460,7 +482,7 @@ function proofZip(bytes, zipFile, wanted, spawn) {
     requireThat(Buffer.from(name).equals(nameBytes) && name.length <= 1024 && !/[\\\x00-\x1f\x7f:]/.test(name) && parts.every((part) => /^[A-Za-z0-9][A-Za-z0-9._ -]*$/.test(part) && !/[. ]$/.test(part)) && !entries.has(name), "unsafe/duplicate proof ZIP path");
     const type = mode & 0xf000, directory = name.endsWith("/");
     requireThat((type === 0 || type === (directory ? 0x4000 : 0x8000)) && !(bytes.readUInt32LE(cursor + 38) & 0x400), "proof ZIP contains nonregular entry");
-    entries.set(name, { size: bytes.readUInt32LE(cursor + 24), directory }); cursor = next;
+    entries.set(name, { size: bytes.readUInt32LE(cursor + 24), directory, method: bytes.readUInt16LE(cursor + 10), crc: bytes.readUInt32LE(cursor + 16), packed: bytes.readUInt32LE(cursor + 20), local: bytes.readUInt32LE(cursor + 42), directoryAt: offset, nameBytes: Buffer.from(nameBytes) }); cursor = next;
   }
   requireThat(cursor === end, "extra proof ZIP directory data");
   fs.writeFileSync(zipFile, bytes, { flag: "wx" });
@@ -468,15 +490,15 @@ function proofZip(bytes, zipFile, wanted, spawn) {
   for (const name of wanted) {
     const entry = entries.get(name);
     requireThat(entry && !entry.directory && entry.size > 0 && entry.size <= 16 * 1024 * 1024, `missing/oversized regular ${name}`);
-    const result = spawn("unzip", ["-p", zipFile, name], { encoding: "buffer", maxBuffer: 16 * 1024 * 1024, env: childEnv(process.env), timeout: 30_000, windowsHide: true });
-    requireThat(!result.error && result.status === 0 && Buffer.byteLength(result.stdout ?? "") === entry.size, `cannot read exact ${name}`);
-    const raw = Buffer.from(result.stdout); proofs[name] = { value: JSON.parse(raw.toString("utf8")), sha256: sha("sha256", raw) };
+    const raw = zipMember(bytes, entry, 16 * 1024 * 1024);
+    requireThat(raw !== null, `cannot read exact ${name}`);
+    proofs[name] = { value: JSON.parse(raw.toString("utf8")), sha256: sha("sha256", raw) };
   }
-  return { proofs, names: [...entries.keys()] };
+  return { proofs, names: [...entries.keys()], entries };
 }
 
-export const artifactMatches = (artifact, { id, digest, name, runId, sourceSha, repository }) =>
-  POS.test(String(artifact?.id)) && (!id || String(artifact.id) === String(id)) && /^sha256:[0-9a-f]{64}$/.test(artifact.digest ?? "") && (!digest || artifact.digest === digest) && artifact.name === name && artifact.expired === false && String(artifact.workflow_run?.id) === String(runId) && artifact.workflow_run?.head_sha === sourceSha && artifact.workflow_run?.head_branch === "main" && artifact.workflow_run?.repository_id === repository.id && artifact.workflow_run?.head_repository_id === repository.id;
+export const artifactMatches = (artifact, { id, digest, name, runId, sourceSha, repository, headBranch = "main" }) =>
+  POS.test(String(artifact?.id)) && (!id || String(artifact.id) === String(id)) && /^sha256:[0-9a-f]{64}$/.test(artifact.digest ?? "") && (!digest || artifact.digest === digest) && artifact.name === name && artifact.expired === false && String(artifact.workflow_run?.id) === String(runId) && artifact.workflow_run?.head_sha === sourceSha && artifact.workflow_run?.head_branch === headBranch && artifact.workflow_run?.repository_id === repository.id && artifact.workflow_run?.head_repository_id === repository.id;
 
 async function originalQa({ prepared, env, fetchImpl, spawn }) {
   const bound = contexts.get(prepared.context), candidate = prepared.context.candidate;
@@ -721,32 +743,164 @@ export async function runReviewed({ env, dryRun = false, verifyAdmission = false
 // qualification run is the approver, and the publication receipt records its run URL as the review reference.
 export const QUALIFIED_WORKFLOW = "publish-direct.yml";
 export const QUALIFIED_ARTIFACTS = { packed: "publish-packed", macos: "publish-receipt-verify-xcode-27", windows: "publish-receipt-verify-windows-2025", linux: "publish-receipt-verify-ubuntu-24.04" };
+export const GATE_SOURCE_WORKFLOW = "r22-qualification-proof.yml";
+const GATE_SOURCE_JOBS = Object.freeze({ packed: "candidate-admission", windows: "packaged-launcher (windows-2025)", macos: "packaged-launcher (macos-latest)", joined: "qualified" });
+// This is the complete schema-2 distribution. Keep it explicit: promotion never
+// extracts arbitrary candidate files, imports candidate code or runs its binaries.
+const GATE_BUNDLE_FILES = Object.freeze([
+  "qualification.json", "packed/manifest.json", "packed/rightkit-release.tgz", "packed/rightkit-ci.tgz",
+  "stored-outputs.json", "stored-admission.json", "testkit-manifest.json",
+  "proofs/windows/summary.json", "proofs/windows/native.json", "receipts/windows/receipt.json", "engines/windows/gate.exe", "engines/windows/gate-standard.exe",
+  "proofs/macos/summary.json", "proofs/macos/native.json", "receipts/macos/receipt.json", "engines/macos/gate", "engines/macos/gate-standard",
+  "proofs/windows/dispatch.json", "proofs/windows/dispatch-child.json", "proofs/macos/dispatch.json", "proofs/macos/dispatch-child.json",
+]);
+const gateArtifactNames = (sourceSha, runAttempt) => ({
+  packed: `gate-package-${sourceSha}-${runAttempt}`,
+  windows: `native-Windows-${runAttempt}`,
+  macos: `native-macOS-${runAttempt}`,
+  joined: `qualified-gate-${sourceSha}-${runAttempt}`,
+});
 const UNIT_NAME = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 
-// The trusted checkout the scan receipt binds crate locks against: this repository root (publish-direct.yml checks out the root Cargo.toml
-// and Cargo.lock, crates/*/Cargo.toml and crates/*/Cargo.lock of the qualified commit). Tests pass their own `candidateDir`; no workflow or CLI does.
+async function qualificationArtifacts(runId, env, fetchImpl) {
+  const listing = []; let expected;
+  for (let page = 1; page <= 10; page++) {
+    const doc = await api(`actions/runs/${runId}/artifacts?per_page=100&page=${page}`, env, fetchImpl);
+    requireThat(Number.isSafeInteger(doc.total_count) && doc.total_count >= 0 && doc.total_count <= 1000 && Array.isArray(doc.artifacts) && doc.artifacts.length <= 100, "invalid artifact listing");
+    expected ??= doc.total_count; requireThat(doc.total_count === expected, "artifact listing changed");
+    listing.push(...doc.artifacts); if (listing.length >= expected) break;
+  }
+  requireThat(listing.length === expected, "artifact listing is incomplete");
+  return listing;
+}
+
+async function committedSourceFile({ repository, file, commit, env, fetchImpl }) {
+  requireThat([REPOSITORY, "bogusyogi/rustright"].includes(repository) && /^[0-9a-f]{40}$/.test(commit), "untrusted source repository/ref");
+  const url = `https://api.github.com/repos/${repository}/contents/${file}?ref=${commit}`;
+  const response = await fetchImpl(url, { headers: { authorization: `Bearer ${env.GITHUB_TOKEN}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" }, redirect: "error", signal: AbortSignal.timeout(60_000) });
+  requireThat(response.ok, `cannot authenticate committed ${file}`);
+  const doc = await response.json();
+  requireThat(doc.type === "file" && doc.path === file && doc.encoding === "base64" && typeof doc.content === "string" && /^[0-9a-f]{40}$/.test(doc.sha ?? "") && doc.size > 0 && doc.size <= 1024 * 1024, `invalid committed ${file}`);
+  const bytes = Buffer.from(doc.content.replace(/\s/g, ""), "base64");
+  requireThat(bytes.length === doc.size && sha("sha1", Buffer.concat([Buffer.from(`blob ${bytes.length}\0`), bytes])) === doc.sha, `committed ${file} blob mismatch`);
+  return bytes;
+}
+
+// Only fixed data and executable bytes are extracted; none are imported or run.
+// The original flat artifact extractor remains unchanged for product sources.
+export function unpackGateQualification({ bytes, zipFile, destination, spawn = spawnSync }) {
+  const { entries } = proofZip(bytes, zipFile, [], spawn);
+  const wanted = GATE_BUNDLE_FILES;
+  const files = [...entries].filter(([, row]) => !row.directory).map(([name]) => name).sort();
+  requireThat(same(files, [...wanted].sort()), "joined gate bundle has missing or unexpected files");
+  let total = 0;
+  for (const name of wanted) {
+    const entry = entries.get(name), limit = name.endsWith(".json") ? 16 * 1024 * 1024 : 256 * 1024 * 1024;
+    requireThat(entry.size > 0 && entry.size <= limit && (total += entry.size) <= 512 * 1024 * 1024, `invalid joined member size: ${name}`);
+    const raw = zipMember(bytes, entry, limit);
+    requireThat(raw !== null, `cannot read joined member ${name}`);
+    const target = path.join(destination, ...name.split("/"));
+    fs.mkdirSync(path.dirname(target), { recursive: true }); fs.writeFileSync(target, raw, { flag: "wx" });
+  }
+  return wanted;
+}
+
+async function prepareGateQualified({ env, fetchImpl, spawn, linuxFile, repository, workflow, runId, runAttempt, sourceSha, headBranch, rows }) {
+  const jobs = {};
+  for (const [kind, name] of Object.entries(GATE_SOURCE_JOBS)) {
+    const found = rows.filter((job) => job.name === name);
+    requireThat(found.length === 1 && POS.test(String(found[0].id)) && found[0].status === "completed" && found[0].conclusion === "success", `${name} did not succeed in attempt ${runAttempt}`);
+    jobs[kind] = found[0];
+  }
+  requireThat(new Set(Object.values(jobs).map((job) => String(job.id))).size === Object.keys(GATE_SOURCE_JOBS).length, "duplicate gate job identity");
+  const listing = await qualificationArtifacts(runId, env, fetchImpl), source = {};
+  const names = gateArtifactNames(sourceSha, runAttempt);
+  for (const [kind, name] of Object.entries(names)) {
+    const found = listing.filter((row) => row.name === name), job = jobs[kind];
+    requireThat(found.length === 1 && artifactMatches(found[0], { name, runId, sourceSha, repository, headBranch }), `${kind} gate artifact has missing or foreign provenance`);
+    const created = Date.parse(found[0].created_at), started = Date.parse(job.started_at), ended = Date.parse(job.completed_at);
+    requireThat(Number.isFinite(created) && Number.isFinite(started) && Number.isFinite(ended) && created >= started && created <= ended, `${kind} gate artifact was not created during its successful job in this attempt`);
+    source[kind] = found[0];
+  }
+  requireThat(new Set(Object.values(source).map((artifact) => String(artifact.id))).size === Object.keys(names).length, "duplicate gate artifact identity");
+  const pin = await committedSourceFile({ repository: REPOSITORY, file: "packages/release/gate/gate-pin.mjs", commit: sourceSha, env, fetchImpl });
+  const declaration = pin.toString("utf8").replace(/^\s*\/\/[^\n]*$/gm, "").trim();
+  const engine = /^export\s+const\s+GATE_COMMIT\s*=\s*["']([0-9a-f]{40})["'];?$/.exec(declaration)?.[1];
+  requireThat(engine, "qualified source has no one literal RustRight pin");
+  const commit = await api(`git/commits/${sourceSha}`, env, fetchImpl);
+  requireThat(commit.sha === sourceSha && /^[0-9a-f]{40}$/.test(commit.tree?.sha ?? ""), "qualified source tree is not authenticated");
+  const inventory = await committedSourceFile({ repository: "bogusyogi/rustright", file: "testkit/manifest.json", commit: engine, env, fetchImpl });
+  const root = fs.mkdtempSync(path.join(env.RUNNER_TEMP, "qualified-gate-"));
+  const dir = path.join(root, "bundle");
+  const bytes = await api(`actions/artifacts/${source.joined.id}/zip`, env, fetchImpl, true);
+  requireThat(`sha256:${sha("sha256", bytes)}` === source.joined.digest, "joined gate ZIP digest mismatch");
+  unpackGateQualification({ bytes, zipFile: path.join(root, "joined.zip"), destination: dir, spawn });
+  const { validateGateQualification, GATE_DISTRIBUTION_UNITS } = await import("./gate-qualification.mjs");
+  const proof = validateGateQualification({ dir, commit: sourceSha, engine, tree: commit.tree.sha, runId, runAttempt, repository: repository.full_name });
+  requireThat(sha("sha256", inventory) === proof.qualification.testkit_manifest_sha256, "joined journey inventory is not the exact pinned RustRight inventory");
+  // The join's JSON cannot stand in for the original producers. Authenticate
+  // their own immutable artifacts and compare the exact bytes of their proofs.
+  const expectedProofs = {
+    packed: { "packed/manifest.json": proof.qualification.manifest_sha256, "stored-outputs.json": proof.qualification.stored_outputs_sha256, "stored-admission.json": proof.qualification.stored_admission_sha256, "testkit-manifest.json": proof.qualification.testkit_manifest_sha256 },
+    windows: { "summary.json": proof.qualification.hosts.windows.summary_sha256, "receipt.json": proof.qualification.hosts.windows.receipt_sha256, "native.json": proof.qualification.hosts.windows.native_sha256, "dispatch.json": proof.qualification.hosts.windows.dispatch_sha256 },
+    macos: { "summary.json": proof.qualification.hosts.macos.summary_sha256, "receipt.json": proof.qualification.hosts.macos.receipt_sha256, "native.json": proof.qualification.hosts.macos.native_sha256, "dispatch.json": proof.qualification.hosts.macos.dispatch_sha256 },
+  };
+  for (const host of ["windows", "macos"]) expectedProofs[host]["dispatch-child.json"] = JSON.parse(fs.readFileSync(path.join(dir, "proofs", host, "dispatch.json"), "utf8")).child.report_sha256;
+  for (const [kind, expected] of Object.entries(expectedProofs)) {
+    const original = await api(`actions/artifacts/${source[kind].id}/zip`, env, fetchImpl, true);
+    requireThat(`sha256:${sha("sha256", original)}` === source[kind].digest, `${kind} original gate ZIP digest mismatch`);
+    const read = proofZip(original, path.join(root, `${kind}.zip`), Object.keys(expected), spawn);
+    for (const [file, digest] of Object.entries(expected)) requireThat(read.proofs[file].sha256 === digest, `${kind} joined ${file} differs from the successful producer artifact`);
+  }
+  const { packDir, receiptsDir, admissionFile } = proof;
+  const registry = "npm", units = [...GATE_DISTRIBUTION_UNITS], allow = { hostExclusion: [], noTest: [], ignored: [], missingAssets: [] };
+  const linux = linuxRequiredFor({ registry, units, ...(linuxFile ? { file: linuxFile } : {}) });
+  requireThat(linux.problems.length === 0 && linux.units.length === 0, "gate source profile does not satisfy a required Linux publication host");
+  const sealed = loadSealed({ packDir, registry, unitsText: units.join(" "), run: { runId, runAttempt } });
+  const verifiedEnv = { ...env, RK_GATE_ADMISSION_RECORD: admissionFile, RK_GATE_ADMISSION_WAIVER: "" };
+  const problems = [...sealed.problems, ...checkReceipts({ manifest: sealed.manifest, manifestSha256: sealed.manifestSha256, receiptsDir, allow, run: { runId, runAttempt }, linuxRequired: [] }), ...checkUploadPayloads({ manifest: sealed.manifest, packDir, registry, spawn })];
+  for (const unit of sealed.manifest.units) { const refusal = gateAdmissionProblem({ unit, commit: sourceSha, env: verifiedEnv }); if (refusal) problems.push(refusal); }
+  requireThat(problems.length === 0, problems.join("; "));
+  const artifacts = { packed: { id: String(source.joined.id), digest: source.joined.digest } };
+  for (const host of ["windows", "macos"]) artifacts[host] = { id: String(source[host].id), digest: source[host].digest, receiptSha256: proof.qualification.hosts[host].receipt_sha256 };
+  const approvedFile = path.join(root, "qualified-approval.json"), reviewRef = `https://github.com/${REPOSITORY}/actions/runs/${runId}/attempts/${runAttempt}`;
+  fs.writeFileSync(approvedFile, `${JSON.stringify({ schema: 1, artifacts: sealed.manifest.units.map((unit) => ({ registry, name: unit.name, version: unit.version, sha256: unit.sha256, reviewer: "gate-qualification qualified", reviewRef })) }, null, 2)}\n`, { flag: "wx" });
+  const candidate = { id: `qualified-${runId}-${runAttempt}`, source: "qualified", qualificationProfile: "gate", sourceSha, sourceBranch: headBranch, runId, runAttempt, workflowId: String(workflow.id), manifestSha256: sealed.manifestSha256, registry, units, allow, artifacts, gateQualification: { engine, tree: commit.tree.sha, qualificationSha256: sha("sha256", fs.readFileSync(path.join(dir, "qualification.json"))), producerArtifact: { id: String(source.packed.id), digest: source.packed.digest }, jobs: Object.fromEntries(Object.entries(jobs).map(([kind, job]) => [kind, String(job.id)])) } };
+  const context = JSON.parse(JSON.stringify({ candidate })); freezeDeep(context);
+  contexts.set(context, { env: verifiedEnv, packDir, receiptsDir, approvedFile, manifest: sealed.manifest, manifestSha256: sealed.manifestSha256, repository, admitted: true, ciProof: null, gateQualification: true, admissionFile, admissionSha256: proof.qualification.stored_admission_sha256 });
+  return { context, packDir, receiptsDir, approvedFile };
+}
+
+// Product scan receipts read the qualified commit's Cargo manifests/locks from
+// a separate data-only checkout. Executable verifier code stays at the trusted
+// main workflow revision. Other callers and tests keep the existing root default.
 const TRUSTED_CANDIDATE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 // `gateAdmission: false` is for exportGateArchive alone, the credential-free step that fetches the archive the gate admission is run on (it cannot hold
 // the record it is about to make); every upload path leaves it true.
-export async function prepareQualified({ env, fetchImpl = fetch, spawn = spawnSync, linuxFile, candidateDir = TRUSTED_CANDIDATE_DIR, gateAdmission = true }) {
+export async function prepareQualified({ env, fetchImpl = fetch, spawn = spawnSync, linuxFile, candidateDir = env.PUBLISH_QUALIFIED_SOURCE_DIR ?? TRUSTED_CANDIDATE_DIR, gateAdmission = true }) {
   requireThat(env.GITHUB_ACTIONS === "true" && env.GITHUB_REPOSITORY === REPOSITORY && env.GITHUB_REF === "refs/heads/main" && /^[0-9a-f]{40}$/.test(env.GITHUB_SHA ?? ""), "direct publication requires trusted main of the repository");
   requireThat(env.GITHUB_TOKEN && env.RUNNER_TEMP, "GitHub read token & runner temp are required");
   requireThat(env.GITHUB_WORKFLOW_REF === `${REPOSITORY}/.github/workflows/${QUALIFIED_WORKFLOW}@refs/heads/main`, "wrong direct publication workflow");
   const runId = env.PUBLISH_QUALIFIED_RUN_ID ?? "", runAttempt = env.PUBLISH_QUALIFIED_RUN_ATTEMPT ?? "", sourceSha = env.PUBLISH_QUALIFIED_SHA ?? "";
   requireThat(POS.test(runId) && POS.test(runAttempt) && /^[0-9a-f]{40}$/.test(sourceSha), "invalid qualified run id, attempt or commit");
   const repository = await api("", env, fetchImpl);
-  const workflow = await api("actions/workflows/publish.yml", env, fetchImpl);
   const run = await api(`actions/runs/${runId}/attempts/${runAttempt}`, env, fetchImpl);
+  const sourceWorkflow = run.path === `.github/workflows/${GATE_SOURCE_WORKFLOW}` ? GATE_SOURCE_WORKFLOW : "publish.yml";
+  const actualProfile = sourceWorkflow === GATE_SOURCE_WORKFLOW ? "gate" : "product";
+  if (env.PUBLISH_QUALIFIED_PROFILE !== undefined) requireThat(env.PUBLISH_QUALIFIED_PROFILE === actualProfile, "selected qualification profile does not match the source workflow");
+  const workflow = await api(`actions/workflows/${sourceWorkflow}`, env, fetchImpl);
   const jobs = await api(`actions/runs/${runId}/attempts/${runAttempt}/jobs?per_page=100`, env, fetchImpl);
   const comparison = await api(`compare/${sourceSha}...${env.GITHUB_SHA}`, env, fetchImpl);
   requireThat(repository.full_name === REPOSITORY && repository.default_branch === "main", "wrong repository/default branch");
-  requireThat(POS.test(String(workflow.id)) && workflow.path === ".github/workflows/publish.yml" && workflow.state === "active", "wrong qualification workflow");
+  requireThat(POS.test(String(workflow.id)) && workflow.path === `.github/workflows/${sourceWorkflow}` && workflow.state === "active", "wrong qualification workflow");
   requireThat(String(run.id) === runId && String(run.run_attempt) === runAttempt && String(run.workflow_id) === String(workflow.id) && run.path === workflow.path, "wrong run/attempt/workflow");
   requireThat(run.repository?.id === repository.id && run.repository?.full_name === REPOSITORY && run.head_repository?.id === repository.id && run.head_repository?.full_name === REPOSITORY, "foreign source/head repository");
-  requireThat(run.event === "workflow_dispatch" && run.head_branch === "main" && run.head_sha === sourceSha && run.status === "completed" && run.conclusion === "success", "qualification event/ref/SHA/conclusion mismatch");
+  const permittedBranch = actualProfile === "gate" ? typeof run.head_branch === "string" && run.head_branch.length > 0 : run.head_branch === "main";
+  requireThat(run.event === "workflow_dispatch" && permittedBranch && run.head_sha === sourceSha && run.status === "completed" && run.conclusion === "success", "qualification event/ref/SHA/conclusion mismatch");
   requireThat((env.GITHUB_SHA === sourceSha && comparison.status === "identical") || (env.GITHUB_SHA !== sourceSha && comparison.status === "ahead" && comparison.merge_base_commit?.sha === sourceSha), "direct publication must run at the qualified commit or a descendant of it on main");
   const rows = jobs.jobs;
   requireThat(Array.isArray(rows) && rows.length === jobs.total_count && rows.every((job) => String(job.run_id) === runId && String(job.run_attempt) === runAttempt && job.head_sha === sourceSha), "incomplete or foreign job provenance");
+  if (sourceWorkflow === GATE_SOURCE_WORKFLOW) return prepareGateQualified({ env, fetchImpl, spawn, linuxFile, repository, workflow, runId, runAttempt, sourceSha, headBranch: run.head_branch, rows });
   for (const name of ["guard", "plan", "pack", "qualified"]) {
     const found = rows.filter((job) => job.name === name);
     requireThat(found.length === 1 && found[0].status === "completed" && found[0].conclusion === "success", `${name} did not succeed in attempt ${runAttempt}`);
@@ -862,6 +1016,8 @@ export async function runQualified({ env, identify = false, fetchImpl = fetch, s
   if (identify) return { registry: candidate.registry, units: candidate.units, sourceSha: candidate.sourceSha };
   requireThat(env.PUBLISH_REGISTRY === candidate.registry, `this credentialed step publishes to ${env.PUBLISH_REGISTRY}; the qualified run sealed ${candidate.registry}`);
   const uploadEnv = { ...env, PUBLISH_REGISTRY: candidate.registry, PUBLISH_UNITS: candidate.units.join(" "), PUBLISH_ALLOW_HOST_EXCLUSION: candidate.allow.hostExclusion.join(" "), PUBLISH_ALLOW_NO_TEST: candidate.allow.noTest.join(" "), PUBLISH_ALLOW_IGNORED: candidate.allow.ignored.join(" "), PUBLISH_ALLOW_MISSING_ASSETS: candidate.allow.missingAssets.join(" ") };
+  const bound = contexts.get(prepared.context);
+  if (bound?.gateQualification) { uploadEnv.RK_GATE_ADMISSION_RECORD = bound.admissionFile; delete uploadEnv.RK_GATE_ADMISSION_WAIVER; }
   return executeUpload({ env: uploadEnv, packDir: prepared.packDir, receiptsDir: prepared.receiptsDir, candidateContext: prepared.context, approvedFile: prepared.approvedFile, outDir: path.join(env.RUNNER_TEMP, "publication-receipt"), dryRun: false, fetchImpl, spawn, ...(pause === undefined ? {} : { pause }), ...(log === undefined ? {} : { log }) });
 }
 

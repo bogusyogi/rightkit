@@ -344,7 +344,7 @@ test("RK-01: the pinned gate is run, and one line says its commit and the sha256
 test("RK-01: the door takes only the flags it acts on; every other token is 2 with the gate never asked", () => {
   const rows = [
     ...["--unit", "--units-file", "--changed", "--base", "--receipt-dir", "--receipt-out", "--platform", "--nonce"].flatMap((f) => [[f, "x"], [`${f}=x`]]),
-    ["--unit", "cargo:x"], ["--bogus"], ["--bogus", "x"], ["--full-a"], ["--scope", "x"], ["--only", "eol-policy"], ["--class-a"], ["--snapshot", "s"], ["--json"], ["--timeout", "5"], ["--all"],
+    ["--unit", "cargo:x"], ["--bogus"], ["--bogus", "x"], ["--full-a"], ["--scope", "x"], ["--only", "eol-policy"], ["--class-a"], ["--snapshot", "s"], ["--json=x"], ["--json", "--json"], ["--timeout", "5"], ["--all"],
     ["--receipt-out", "f"], ["x"], ["-x"], ["--"],
     ["--commit"], ["--commit", ""], ["--commit="], ["--commit", "--json"], ["--repo"], ["--workspace"], ["--workspace", "--commit", "abc"],
     ["--commit", "a", "--commit", "b"], ["--commit=a", "--commit", "b"], ["--repo", "/a", "--repo=/b"], ["--to", "check"], ["--rule-tier", "release", "--rule-tier", "release"],
@@ -427,6 +427,23 @@ test("RK-01: the gate's own error reaches the person: an unknown workspace is sa
   assert.match(both.text, /--to check: bad-config: no such commit; p1; p2/);
   const reason = scripted(["--to", "check"], { run: [2, { status: "refused", reason: "the programs the steps need are not on this machine" }] });
   assert.match(reason.text, /refused: the programs the steps need are not on this machine/);
+});
+
+test("a commit that fails the machine's standard check is the code's failure, whichever gate command answered; other refusals stay refusals", () => {
+  // r22 run 49441983529 (macOS): `gate ci` refused the commit "not-admitted: the standard check did not pass" with exit 2,
+  // where `gate run` exits 1 for the same answer; the native journey asks exit 1 for a broken standard field.
+  const admission = { checks: [{ id: "standard", status: "fail", log: "/h/logs/standard.log", tail: "$ gate-standard\nP1 Cargo.toml: [profile.release] sets strip = \"none\"" }] };
+  const notAdmitted = { status: "refused", error: "not-admitted: the standard check did not pass on this commit; nothing the app supplies was run", admission };
+  for (const code of [1, 2]) {
+    const r = scripted(["--to", "compile"], { run: [code, notAdmitted] });
+    assert.equal(r.code, 1, r.text);
+    assert.match(r.text, /--to compile: the code failed: standard \(log \/h\/logs\/standard\.log\): not-admitted/);
+    assert.match(r.text, /P1 Cargo\.toml/);
+  }
+  const floor = scripted(["--to", "compile"], { run: [2, { status: "refused", error: "not-admitted: /x/gate-standard is not the program the floor pins (sha256 ab, <nil>)" }] });
+  assert.equal(floor.code, 2, floor.text);
+  const none = scripted(["--to", "compile"], { run: [2, { status: "refused", error: "not-admitted: the step list carries no standard check pinned by this machine's floor" }] });
+  assert.equal(none.code, 2, none.text);
 });
 
 test("RK-01: queued jobs are waited for with exactly the time that is left, and one budget covers run and wait", () => {
@@ -946,4 +963,44 @@ test("#2345 hosted failures after green Class A retain the workspace, reason and
   assert.equal(lines.at(-2), "rightkit-gate: | line 14");
   assert.match(lines.at(-1), /Go QA qa test:1 timeout: deadline/);
   assert.deepEqual(jobFailureLines(null), []);
+});
+
+// Controlled transport tests check serialization and refusal decisions; native testkit journeys
+// exercise the real packed entry. These records are not live GitHub evidence.
+test("JSON carries the one real door answer for preflight, compiled jobs and completed CI without weakening validation", () => {
+  const g = fakeGate(0, { ...checked, jobs: [] }), stdout = [], stderr = [];
+  assert.equal(runGoDoor(["--to", "preflight", "--json"], { ...io(g.spawn), out: (line) => stdout.push(line), err: (line) => stderr.push(line) }), 0);
+  assert.equal(g.calls.length, 1);
+  assert.equal(stdout.length, 1);
+  const first = JSON.parse(stdout[0]);
+  assert.equal(first.to, "check");
+  assert.equal(first.door.stage, "preflight");
+  assert.equal(first.door.engine_commit, GATE_COMMIT);
+  assert.equal(first.door.engine_sha256, GATE_SHA256);
+  assert.equal(first.door.exit_code, 0);
+  assert.ok(stderr.some((line) => IDENTITY_LINE.test(line)));
+  const compile = scripted(["--to", "compile", "--json"], {
+    run: [0, { ...compiled, status: "queued", jobs: [{ job: "j1", new: true }] }],
+    statuses: { j1: [{ status: "pass", commit: SHA_A, workspace: "app", steps: [{ name: "build:1", status: "pass" }] }] },
+  });
+  assert.equal(compile.code, 0, compile.text);
+  const built = JSON.parse(compile.lines.find((line) => line.startsWith("{")));
+  assert.equal(built.final, "pass");
+  assert.equal(built.results[0].steps[0].name, "build:1");
+  assert.equal(compile.runs.length, 1);
+  for (const stage of ["ci", "ci-only"]) {
+    const answer = serviceAnswer(startRecord(), { to: stage, jobs: [], job_results: [] });
+    const result = ciDoor({ argv: ["--to", stage, "--commit", SHA_A, "--json"], gate: [0, answer] });
+    assert.equal(result.code, 0, result.text);
+    const body = JSON.parse(result.lines.find((line) => line.startsWith("{")));
+    assert.equal(body.door.stage, stage);
+    assert.equal(body.ci.id, 7);
+    assert.equal(body.ci.conclusion, "success");
+    assert.equal(body.door.exit_code, 0);
+  }
+  const broken = scripted(["--to", "preflight", "--json"], { run: [0, { ...checked, class_a: { status: "pass", checks: [] } }] });
+  assert.equal(broken.code, 2);
+  const refused = JSON.parse(broken.lines.find((line) => line.startsWith("{")));
+  assert.equal(refused.door.exit_code, 2);
+  assert.equal(refused.door.status, "refused");
 });

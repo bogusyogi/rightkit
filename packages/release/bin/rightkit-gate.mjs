@@ -9,18 +9,19 @@ const invokedDirectly = (() => {
 // The old gate's subcommands that were removed with it (bogusyogi/orthic#36 RK-02). Each is 2 with nothing started.
 const REMOVED = Object.freeze({
   stage: "publication is staged and admitted from the gate's own stored output (right-release publish, RK-03)",
-  clippy: "Clippy runs as a step of `rightkit-gate --to preflight` or `--to compile`",
+  clippy: "Clippy runs after preflight as a step of `rightkit-gate --to compile`",
   "candidate-receipt": "the gate's own result is the record; there is no separate candidate receipt command",
   snapshot: "the RustRight gate keeps its own copy of the commit",
   "env-digest": "the RustRight gate keys its own cache",
   "live-scans": "the RustRight gate runs the scans as steps of `--to preflight`",
 });
 const USAGE = [
-  "usage: rightkit-gate --to preflight|compile|ci|ci-only [--repo <dir>] [--commit <sha>] [--workspace <id>]...",
+  "usage: rightkit-gate --to preflight|compile|ci|ci-only [--repo <dir>] [--commit <sha>] [--workspace <id>]... [--json]",
   "  preflight   Run checks only.",
   "  compile     Run preflight, then compile and test locally.",
   "  ci          Run compile, then qualify the whole commit on CI.",
   "  ci-only     Run preflight locally, then CI without a local compile.",
+  "--json emits one machine-readable result with the executed engine identity; diagnostics stay on stderr.",
   "Both CI routes wait for the exact run and reject --workspace.",
   "rightkit-gate preflight [--list | --rule-tier compile] | install-hook | --version | --help",
   "Deprecated alias: check means preflight.",
