@@ -665,7 +665,7 @@ impl Worker for DaemonSpawnWorker {
             ),
             Err(error) => {
                 let kind = FailureKind::infer_from_output(&error, false, false);
-                failed_worker_result(task, kind, "live agent execution failed")
+                failed_worker_result(task, kind, &format!("live agent execution failed: {error}"))
             }
         }
     }
@@ -838,7 +838,19 @@ async fn execute_routed_candidate_body(
     };
     let drafts = conductor.collect(&draft_plan).await;
     if let Some(failed) = drafts.as_slice().iter().find(|result| !result.success) {
-        let (cost, tool_calls) = collect_live_evidence(state, &parent_id).await?;
+        // A draft that failed before its provider answered has no metered
+        // cost: name the draft's own failure, not only the missing cost.
+        let (cost, tool_calls) =
+            collect_live_evidence(state, &parent_id)
+                .await
+                .map_err(|cost_error| {
+                    format!(
+                        "draft {} ({}) failed: {}; {cost_error}",
+                        failed.task_id,
+                        failed.agent,
+                        failed.output.trim()
+                    )
+                })?;
         return Ok(failed_execution_record(
             cost,
             tool_calls,
@@ -1238,7 +1250,9 @@ impl BakeoffWorktree {
             .join("worktrees");
         std::fs::create_dir_all(&worktrees)
             .map_err(|error| format!("failed to create bakeoff worktree folder: {error}"))?;
-        if let Err(error) = rightkit_agent_coding_tools::git_read::ignore_runtime_worktrees(&repository_root) {
+        if let Err(error) =
+            rightkit_agent_coding_tools::git_read::ignore_runtime_worktrees(&repository_root)
+        {
             tracing::debug!(%error, "bakeoff worktrees not excluded from Git status");
         }
         let path = worktrees.join(format!(
@@ -1486,7 +1500,34 @@ async fn collect_live_evidence(
         }
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
-    Err("live execution cost is unavailable; refusing synthetic cost evidence".to_string())
+    // Name the worker sessions that have no metered cost, so the refusal says
+    // which run and model left the evidence incomplete.
+    let sessions = descendant_sessions(state, parent_id);
+    let unpriced = sessions
+        .iter()
+        .filter(|session| lock_recover(&session.cost_usd, "session.cost_usd").is_none())
+        .map(|session| {
+            format!(
+                "{} (model {}, {} transcript messages)",
+                session.id,
+                lock_recover(&session.model, "session.model"),
+                lock_recover(&session.transcript, "session.transcript").len()
+            )
+        })
+        .collect::<Vec<_>>();
+    let detail = if sessions.is_empty() {
+        "no worker session was found".to_string()
+    } else {
+        format!(
+            "{} of {} worker sessions have no metered cost: {}",
+            unpriced.len(),
+            sessions.len(),
+            unpriced.join(", ")
+        )
+    };
+    Err(format!(
+        "live execution cost is unavailable ({detail}); refusing synthetic cost evidence"
+    ))
 }
 
 fn descendant_sessions(state: &DaemonState, parent_id: &str) -> Vec<Arc<LiveSession>> {

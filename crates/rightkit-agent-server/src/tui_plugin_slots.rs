@@ -153,11 +153,19 @@ pub fn parse_slot_text(output: &str) -> Option<String> {
 }
 
 impl PluginSlotFeed {
-    /// True when no list was read yet or [`LIST_INTERVAL`] has elapsed.
+    /// True when no list was read yet or [`LIST_INTERVAL`] has elapsed. An
+    /// empty list is read again after [`REFRESH_INTERVAL`]: the first list is
+    /// taken as the terminal starts, often before its host can answer, and a
+    /// plugin's slots must not wait a whole [`LIST_INTERVAL`] for the next one.
     pub fn list_due(&self, now: Instant) -> bool {
+        let interval = if self.specs.is_empty() {
+            REFRESH_INTERVAL
+        } else {
+            LIST_INTERVAL
+        };
         match self.last_list {
             None => true,
-            Some(last) => now.saturating_duration_since(last) >= LIST_INTERVAL,
+            Some(last) => now.saturating_duration_since(last) >= interval,
         }
     }
 
