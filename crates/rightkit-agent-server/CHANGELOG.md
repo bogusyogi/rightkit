@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.12
+
+- A session created with a `parentSessionId` and no permission mode starts in AutoSafe, as the engine configuration and the create-time Bypass refusal already assumed. Before, its live mode was seeded with Bypass, so over `POST /sessions` such a child ran a destructive shell command with no approval, in a trusted or an untrusted workspace (bogusyogi/coderight `journeys/w1orch` and `journeys/a`). A child forked or delegated by a session still takes its parent's mode, never above it. The scheduled-run verifier, which names no mode, now runs in AutoSafe.
+- Side calls to the provider (the session title, the skill loop, background review) redact secret-shaped values before the request leaves, as a turn does. Before, the title request sent the first user message raw, so a token pasted into a session reached the provider unredacted (bogusyogi/coderight `journeys/w24fixed`).
+
 ## 0.3.11
 
 - The automatic session title is generated on the engine the session runs on. Before, it took the daemon-wide provider only, so a session whose engine came from its own route (a `route::model` selection, a bare model a configured route declares, or a qualified Direct route) on a daemon with no daemon-wide default was never titled and published no `sessionTitleUpdated` (bogusyogi/coderight#692). With a daemon-wide default the title uses it as before.

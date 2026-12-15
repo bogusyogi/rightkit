@@ -601,7 +601,7 @@ impl DaemonState {
         // Must be before any git worktree creation seam so Bypass on non-sandboxed
         // workspaces forces isolation even if caller requested in-place.
         let initial_mode_for_isolation = options.permission_mode.unwrap_or(if parent_session_id.is_some() {
-        rightkit_agent_policy::PermissionMode::Bypass } else {
+        rightkit_agent_policy::PermissionMode::AutoSafe } else {
         rightkit_agent_policy::PermissionMode::Ask });
         let requires_isolation = rightkit_agent_policy::TrustPolicy::requires_isolation(initial_mode_for_isolation, workspace_trust);
         if requires_isolation {
