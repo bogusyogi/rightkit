@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.4
+
+- A native Anthropic stream that sent its `stop_reason` and then ended without `message_stop` now fails with its own message, `stream ended before completion: stop_reason without message_stop` (the constant `STOP_REASON_WITHOUT_MESSAGE_STOP`), apart from a stream cut before its `stop_reason` (still `stream ended before completion`). The model had finished, so a caller that retries cut streams can leave this one alone. The outcome is unchanged: the turn still fails rather than complete as a partial success.
+
 ## 0.7.3
 
 - Prompt-cache options (CCH-2, partly written behind options that are off by default, #2025): `with_split_lifetimes`, `with_prompt_cache_retention`, `prompt_cache_retention_for_route`. Additive.

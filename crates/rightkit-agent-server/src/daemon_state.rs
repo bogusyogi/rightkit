@@ -1619,8 +1619,10 @@ impl DaemonState {
                     None => 0,
                 };
                 // This child's own slot is already admitted, so more than one means another
-                // child of the same parent is running.
-                if in_flight > 1 {
+                // child of the same parent is running. A worktree is cut from the parent's HEAD,
+                // so a workspace with no commit yet (or outside git) keeps the shared workspace:
+                // the default must not fail a child the caller never asked to isolate.
+                if in_flight > 1 && workspace_has_head_commit(&parent_workspace).await {
                     options.worktree = Some(rightkit_agent_coding_tools::SubagentWorktreeOptions {
                         branch: None,
                         path: None,
@@ -2922,4 +2924,20 @@ pub(crate) fn without_subagent_result_trailer(output: &str) -> &str {
     output
         .rfind(SUBAGENT_RESULT_TRAILER)
         .map_or(output, |at| &output[..at])
+}
+
+/// True when `workspace` is a git checkout whose HEAD names a commit, so a worktree can be cut
+/// from it.
+async fn workspace_has_head_commit(workspace: &str) -> bool {
+    if workspace.trim().is_empty() {
+        return false;
+    }
+    crate::api_environments::run_managed_process_with_timeout(
+        "git",
+        &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+        workspace,
+        std::time::Duration::from_secs(10),
+    )
+    .await
+    .is_ok_and(|output| output.success)
 }

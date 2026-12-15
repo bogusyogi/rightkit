@@ -136,7 +136,7 @@ pub fn stream_retry_reason(error: &str) -> String {
 
 pub fn is_retryable_stream_failure(error: &str) -> bool {
     let lowered = error.to_lowercase();
-    const REFUSALS: [&str; 7] = [
+    const REFUSALS: [&str; 9] = [
         "context length exceeded",
         "provider quota or billing limit reached",
         "auth failed",
@@ -144,6 +144,11 @@ pub fn is_retryable_stream_failure(error: &str) -> bool {
         "declined to answer",
         "provider output incomplete",
         "budget",
+        // The provider ended the stream on purpose but without a completion: a bare `[DONE]`, or
+        // a `stop_reason` with no `message_stop` after it. A replay gets the same stream back
+        // (ADR providers-models, CR4: a begun stream that ended this way is not replayed).
+        "bare [done] with no content",
+        "stop_reason without message_stop",
     ];
     if REFUSALS.iter().any(|needle| lowered.contains(needle)) {
         return false;

@@ -62,6 +62,7 @@ async fn serve(
         }
     }
 
+    crate::api_runtime::mark_daemon_started();
     let token = generate_token();
     // SC-2: no state root means no daemon; refuse before storage opens or anything is written.
     let _ = rightkit_agent_config::state_root_required();

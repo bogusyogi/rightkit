@@ -504,7 +504,7 @@ pub(crate) async fn resource_metrics_json(state: &DaemonState) -> serde_json::Va
                 "available": wakeups.total > 0,
                 "note": "recorder defined; daemon wakeup sites (workflow tick loop and client-presence reaper in main_runtime_server.rs) are instrumented via record_wakeup; rate is observation-window derived, total is monotonic until reset",
                 "total": wakeups.total,
-                "perSecond": wakeups.per_second,
+                "perSecond": wakeups.per_second.or_else(|| wakeups_per_second_since_start(wakeups.total)),
             },
             // OPS-003: SQLite latency measured inside the single storage
             // authority (append_event / all_events); bounded windows.
@@ -864,6 +864,21 @@ fn ops009_resource_report() -> serde_json::Value {
 
 /// Resident set size of the daemon process in bytes, when the platform can
 /// report it without a new dependency. `None` elsewhere.
+/// When `serve` began, for a wakeup rate the observation window cannot give.
+static DAEMON_STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// Records the start of `serve`; later calls keep the first instant.
+pub(crate) fn mark_daemon_started() {
+    let _ = DAEMON_STARTED.get_or_init(std::time::Instant::now);
+}
+
+/// The telemetry rate needs two wakeups (first to last). An idle daemon may have woken once or
+/// not at all, and that is a rate too: wakeups since `serve` began over the time since.
+fn wakeups_per_second_since_start(total: u64) -> Option<f64> {
+    let elapsed = DAEMON_STARTED.get()?.elapsed().as_secs_f64();
+    (elapsed > 0.0).then(|| total as f64 / elapsed)
+}
+
 #[cfg(target_os = "linux")]
 fn daemon_rss_bytes() -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;

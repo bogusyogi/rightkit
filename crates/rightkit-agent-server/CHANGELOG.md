@@ -2,7 +2,7 @@
 
 ## 0.3.18
 
-Needs `rightkit-agent-engine-core` 0.2.6.
+Needs `rightkit-agent-engine-core` 0.2.6 and `rightkit-llm` 0.7.4.
 
 - The browser client's files are served on the owner listener without a bearer, as the LAN listener already served them. A browser opening the `{app} web` URL (`/web#token=..`) sends no header on that page load (the token is in the fragment, which the page reads itself), so the page answered 401 and the client could not load. Only the files the host declared (`host_options::set_web_client_assets`) are public; every API call the page makes stays behind the bearer.
 - A stalled provider stream's retry notice in the terminal names the idle timeout (from engine-core 0.2.6).
@@ -10,6 +10,10 @@ Needs `rightkit-agent-engine-core` 0.2.6.
 - When a daemon the CLI auto-started exits before it serves, the CLI repeats the last lines that daemon wrote (from the scrubbed `daemon-autostart.log`, at most 12) as `[{app}] daemon: ..` on stderr, after "exited early". Before, the terminal showed only "exited early" and "No running daemon found", and the reason (a missing per-user data directory, a database folder that cannot be created, a database in both folders) was only in the log.
 - A database in both the old and the new folder is refused before anything is written: the refusal no longer leaves a `db-folder-move.lock` behind in the new folder, so both folders stay exactly as they were.
 - A startup that cannot place the database (no per-user data directory, a folder that cannot be created) prints its reason before it exits with status 2 on the `serve` path too. `serve` tees stderr through a pipe, and exiting without draining it lost the line, so the daemon died silently.
+- A message with an image is accepted up to the wire contract's limits (R39): at most 8 attachments and 20 MiB per decoded image; past them `POST /sessions/{id}/messages` answers `413 attachment_too_large` with the reason. Before, the loopback listener cut any request body over 1 MiB (the client saw a broken pipe) and the route kept axum's 2 MB default, so an ordinary screenshot could not be sent. The listener's cap is now 32 MiB (the largest body a route takes, also the largest request Anthropic's Messages API accepts), the messages route takes up to 32 MiB, and every other route keeps its own limit. `/sessions/import`'s 32 MiB limit is now reachable too, and an oversized browser annotation gets its typed `413` instead of a cut connection.
+- `/runtime/resource-metrics` reports `daemon.wakeups.perSecond` as a number for an idle daemon: with fewer than two wakeups the telemetry window has no rate, and the figure is the wakeups since `serve` began over the time since (0 for a daemon that has not woken). Before it was `null`, which a budget check cannot compare.
+- `{app} provider test <id>` without a stored key says `No key is set for this provider.` before anything else; for a provider with no endpoint to probe it said that instead, though the missing key is the thing to fix.
+- A second writing sub-agent that runs beside another child gets its own worktree by default (ORCH-07) only when the parent workspace has a commit to cut it from. In a repository with no commit yet, `git worktree add .. HEAD` failed with "invalid reference: HEAD" and the child failed although its caller never asked for isolation; it now shares the parent workspace, as it did before ORCH-07. An isolation the caller asks for is unchanged.
 - `{app} rpc --approval-timeout-secs N` is honoured among the trailing `run` flags too (`rpc --model X --approval-timeout-secs 3`). Before, everything after the first `run` flag went to the `run` child, so the timer stayed at 300 s and the child got a flag it does not know. `run` has no flag of that name; the last value given wins, and a bare `--` still ends option parsing.
 
 ## 0.3.17
