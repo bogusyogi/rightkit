@@ -88,7 +88,7 @@
     },
     {
       "id": "ci-workflow-contracts",
-      "cmd": "node --test scripts/ci/gate-preflight.test.mjs scripts/ci/ci-plan-command-coverage.test.mjs scripts/ci/ci-plan-selection.test.mjs scripts/ci/push-range.test.mjs scripts/ci/gate-ssot.test.mjs scripts/ci/gate-ssot-cases.test.mjs scripts/ci/gate-native-result.test.mjs scripts/ci/main-green.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-admission-verdict.test.mjs scripts/ci/publish-admission-ci-evidence.test.mjs scripts/ci/publish-direct-no-receipts.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/workflow-job-limits.test.mjs scripts/ci/gate-qualification.test.mjs scripts/ci/gate-qualified-source.test.mjs && node scripts/ci/gate-live-ci-only.mjs selfcheck",
+      "cmd": "node --test scripts/ci/gate-preflight.test.mjs scripts/ci/ci-plan-command-coverage.test.mjs scripts/ci/ci-plan-selection.test.mjs scripts/ci/push-range.test.mjs scripts/ci/gate-ssot.test.mjs scripts/ci/gate-ssot-cases.test.mjs scripts/ci/gate-tracker.test.mjs scripts/ci/gate-native-result.test.mjs scripts/ci/main-green.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-admission-verdict.test.mjs scripts/ci/publish-admission-ci-evidence.test.mjs scripts/ci/publish-direct-no-receipts.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/workflow-job-limits.test.mjs scripts/ci/gate-qualification.test.mjs scripts/ci/gate-qualified-source.test.mjs && node scripts/ci/gate-live-ci-only.mjs selfcheck",
       "dir": ".",
       "reads": [
         "scripts",
