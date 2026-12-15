@@ -2917,6 +2917,7 @@ mod run_tree_budget_tests {
 pub(crate) const SUBAGENT_RESULT_TRAILER: &str = "\n\n[sub-agent result] ";
 
 /// A sub-agent's answer without the trailing `[sub-agent result]` outcome.
+#[cfg(feature = "benchmarks")]
 pub(crate) fn without_subagent_result_trailer(output: &str) -> &str {
     output
         .rfind(SUBAGENT_RESULT_TRAILER)

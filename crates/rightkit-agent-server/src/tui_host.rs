@@ -1682,7 +1682,7 @@ struct SessionState {
     /// Serial of the tool cell `expandable` holds (None when it holds a reasoning block).
     expandable_serial: Option<u64>,
     /// Plan/todo list, rebuilt from durable `todo_write` calls (live and
-    /// replayed on resume) and from `rehydrate_tasks`; Alt+P shows it.
+    /// replayed on resume) and from `rehydrate_tasks`; `/plan` shows it.
     todo_overlay: rightkit_terminal_ui::todo_overlay::TodoOverlay,
     /// #136 panes: observability (Alt+O), diff review (Alt+D/]/[/A/R), PR/CI band (Alt+B).
     panes: crate::tui_panes::PaneState,
@@ -5644,6 +5644,7 @@ async fn try_open_overlay_chord(
     host: &impl TurnHost,
     event: &TuiEvent,
     session: &mut SessionState,
+    transcript: &mut Transcript,
     requester: &FrameRequester,
 ) -> bool {
     use crate::tui_projects::{key_matches, PickKind};
@@ -5665,7 +5666,10 @@ async fn try_open_overlay_chord(
     let sidebar = key_matches(&session.proj.settings.key_for("sidebar"), key);
     let projects = key_matches(&session.proj.settings.key_for("projects"), key);
     let config = key_matches(&session.proj.settings.key_for("config"), key);
-    if sidebar {
+    let model = key_matches(&session.proj.settings.key_for("model"), key);
+    if model {
+        open_route_picker(host, session, transcript, PickerRequest::Model, requester).await;
+    } else if sidebar {
         open_project_picker(host, session, PickKind::Sidebar).await;
     } else if projects {
         open_project_picker(host, session, PickKind::Home).await;
@@ -7162,25 +7166,6 @@ async fn handle_event(
                 return;
             }
         }
-        if key.code == KeyCode::Char('p')
-            && key.modifiers == KeyModifiers::ALT
-            && key.kind == KeyEventKind::Press
-            && session.pending_plan.is_none()
-            && session.pending_question.is_none()
-        {
-            let lines = session.todo_overlay.lines();
-            if lines.is_empty() {
-                session.notice(transcript, "No plan yet.");
-                flush_history(transcript, surface, requester);
-            } else {
-                transcript.push_cell(
-                    Box::new(rightkit_terminal_ui::render::cell::PlainCell::new(lines)),
-                    &session.theme,
-                );
-                flush_history(transcript, surface, requester);
-            }
-            return;
-        }
         if crate::tui_projects::key_matches(&session.proj.settings.key_for("expand_output"), key)
             && key.kind == KeyEventKind::Press
             && session.pending_plan.is_none()
@@ -7951,7 +7936,7 @@ async fn handle_event(
                 flush_history(transcript, surface, requester);
                 return;
             }
-        } else if try_open_overlay_chord(host, event, session, requester).await {
+        } else if try_open_overlay_chord(host, event, session, transcript, requester).await {
             return;
         }
         if session.rewind.is_some() {
@@ -9518,6 +9503,27 @@ async fn handle_submit(
                     }
                     if name == "/raw" {
                         session.raw_toggle = true;
+                        requester.schedule_immediate();
+                        return false;
+                    }
+                    if name == "/projects" {
+                        open_project_picker(host, session, crate::tui_projects::PickKind::Home).await;
+                        requester.schedule_immediate();
+                        return false;
+                    }
+                    if name == "/plan" {
+                        // The plan the model keeps with its todo tool (bogusyogi/coderight#259:
+                        // this was Alt+P, which now opens the model picker).
+                        let lines = session.todo_overlay.lines();
+                        if lines.is_empty() {
+                            session.notice(transcript, "No plan yet.");
+                        } else {
+                            transcript.push_cell(
+                                Box::new(rightkit_terminal_ui::render::cell::PlainCell::new(lines)),
+                                &session.theme,
+                            );
+                        }
+                        flush_history(transcript, surface, requester);
                         requester.schedule_immediate();
                         return false;
                     }

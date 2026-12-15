@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.17
+
+Key bindings in the terminal (behaviour change, bogusyogi/coderight#259):
+
+- Alt+P opens the model picker, as Option+P / Alt+P does in Claude Code. It is the new remappable action `model`.
+- Before, the projects keymap action was documented on Alt+P, but a hard-coded Alt+P handler ran first and printed the plan view, so the projects home never opened from that key.
+- The plan view is now `/plan`, which shows the plan the model keeps with its todo tool, or "No plan yet.".
+- `projects` ships without a default chord: Ctrl+B (the sidebar) and the new `/projects` command open the projects home. A user binding in `[tui.keymap]` still puts it on any chord.
+
 ## 0.3.16
 
 - A session created without a model, which runs on the daemon's own engine, now hands that engine's route to its sub-agents in single-model mode (bogusyogi/coderight#68). Before, its children re-derived a provider from the model's name, so `claude-*` went to OpenRouter. With a daemon started as `--model anthropic-direct::claude-haiku-5-5`, every executed and corpus bakeoff worker was refused with 401 and the bakeoff answered "live execution cost is unavailable". The route is the one `--provider` or the `provider::model` form of `--model` named, and is used only while the child's model is the engine's model. A configured boss model that replaces it drops the route.
