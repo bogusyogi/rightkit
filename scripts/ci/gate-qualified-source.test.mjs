@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import zlib from "node:zlib";
 import { prepareQualified, assertAuthenticatedContext } from "./reviewed-candidate.mjs";
 import { syntheticLiveCIOnly } from "./fixtures/synthetic-live-ci-only.mjs";
 import { syntheticNativeTransitions } from "./fixtures/synthetic-native-transitions.mjs";
@@ -17,12 +18,14 @@ const sourceSha = "1".repeat(40), engine = "2".repeat(40), tree = "3".repeat(40)
 const hash = (data) => createHash("sha256").update(data).digest("hex");
 const json = (data) => Buffer.from(JSON.stringify(data) + "\n");
 const crc32 = (bytes) => { let crc = -1; for (const byte of bytes) { crc ^= byte; for (let bit = 0; bit < 8; bit++) crc = crc >>> 1 ^ (crc & 1 ? 0xedb88320 : 0); } return (crc ^ -1) >>> 0; };
-function zip(files) {
+function zip(files, deflate = false, flip = null) {
   const local = [], directory = []; let offset = 0;
-  for (const [name, bytes] of Object.entries(files)) {
-    const encoded = Buffer.from(name), crc = crc32(bytes), head = Buffer.alloc(30), entry = Buffer.alloc(46);
-    head.writeUInt32LE(0x04034b50); head.writeUInt16LE(20, 4); head.writeUInt32LE(crc, 14); head.writeUInt32LE(bytes.length, 18); head.writeUInt32LE(bytes.length, 22); head.writeUInt16LE(encoded.length, 26);
-    entry.writeUInt32LE(0x02014b50); entry.writeUInt16LE(0x0314, 4); entry.writeUInt16LE(20, 6); entry.writeUInt32LE(crc, 16); entry.writeUInt32LE(bytes.length, 20); entry.writeUInt32LE(bytes.length, 24); entry.writeUInt16LE(encoded.length, 28); entry.writeUInt32LE((0o100644 << 16) >>> 0, 38); entry.writeUInt32LE(offset, 42);
+  for (let [name, bytes] of Object.entries(files)) {
+    const plain = bytes; bytes = deflate ? zlib.deflateRawSync(plain) : plain;
+    if (name === flip) { bytes = Buffer.from(bytes); bytes[bytes.length - 1] ^= 1; } // changed after its CRC was taken
+    const encoded = Buffer.from(name), crc = crc32(plain), head = Buffer.alloc(30), entry = Buffer.alloc(46);
+    head.writeUInt32LE(0x04034b50); head.writeUInt16LE(20, 4); head.writeUInt32LE(crc, 14); head.writeUInt16LE(deflate ? 8 : 0, 8); head.writeUInt32LE(bytes.length, 18); head.writeUInt32LE(plain.length, 22); head.writeUInt16LE(encoded.length, 26);
+    entry.writeUInt32LE(0x02014b50); entry.writeUInt16LE(0x0314, 4); entry.writeUInt16LE(20, 6); entry.writeUInt32LE(crc, 16); entry.writeUInt16LE(deflate ? 8 : 0, 10); entry.writeUInt32LE(bytes.length, 20); entry.writeUInt32LE(plain.length, 24); entry.writeUInt16LE(encoded.length, 28); entry.writeUInt32LE((0o100644 << 16) >>> 0, 38); entry.writeUInt32LE(offset, 42);
     local.push(head, encoded, bytes); directory.push(entry, encoded); offset += head.length + encoded.length + bytes.length;
   }
   const central = Buffer.concat(directory), end = Buffer.alloc(22), count = Object.keys(files).length;
@@ -88,7 +91,7 @@ function fixture(t) {
   const jobs = ["candidate-admission", "packaged-launcher (windows-2025)", "packaged-launcher (macos-latest)", "qualified"].map((name, index) => ({ id: 200 + index, name, run_id: 123, run_attempt: 1, head_sha: sourceSha, status: "completed", conclusion: "success", started_at: "2026-12-14T00:00:00Z", completed_at: "2026-12-14T00:01:00Z" }));
   const artifacts = ["packed", "windows", "macos", "joined"].map((kind, index) => ({ id: 100 + index, kind, name: kind === "packed" ? `gate-package-${sourceSha}-1` : kind === "joined" ? `qualified-gate-${sourceSha}-1` : `native-${kind === "windows" ? "Windows" : "macOS"}-1`, expired: false, created_at: "2026-12-14T00:00:30Z", workflow_run: { id: 123, head_sha: sourceSha, head_branch: "main", repository_id: 99, head_repository_id: 99 } }));
   const env = { GITHUB_ACTIONS: "true", GITHUB_REPOSITORY: repository, GITHUB_REF: "refs/heads/main", GITHUB_SHA: sourceSha, GITHUB_TOKEN: "synthetic-read-token", RUNNER_TEMP: root, GITHUB_WORKFLOW_REF: `${repository}/.github/workflows/publish-direct.yml@refs/heads/main`, PUBLISH_QUALIFIED_RUN_ID: "123", PUBLISH_QUALIFIED_RUN_ATTEMPT: "1", PUBLISH_QUALIFIED_SHA: sourceSha, PUBLISH_QUALIFIED_PROFILE: "gate" };
-  const state = { root, files, originals, qualification, repo, workflow, source, jobs, artifacts, env, inventory, comparison: { status: "identical" }, pin: Buffer.from(`export const GATE_COMMIT = "${engine}";\n`), substituteZip: false, commands: [] };
+  const state = { root, files, originals, qualification, repo, workflow, source, jobs, artifacts, env, inventory, comparison: { status: "identical" }, pin: Buffer.from(`export const GATE_COMMIT = "${engine}";\n`), substituteZip: false, deflate: false, flip: null, allowed: ["unzip", "tar"], commands: [] };
   const fetchImpl = async (url) => {
     const route = new URL(url).pathname + new URL(url).search;
     const prefix = `/repos/${repository}`; let data;
@@ -100,16 +103,16 @@ function fixture(t) {
     else if (route === `${prefix}/git/commits/${sourceSha}`) data = { sha: sourceSha, tree: { sha: tree } };
     else if (route === `${prefix}/contents/packages/release/gate/gate-pin.mjs?ref=${sourceSha}`) data = content("packages/release/gate/gate-pin.mjs", state.pin);
     else if (route.startsWith("/repos/bogusyogi/rustright/contents/testkit/manifest.json?ref=")) data = content("testkit/manifest.json", state.inventory);
-    else if (route === `${prefix}/actions/runs/123/artifacts?per_page=100&page=1`) data = { total_count: artifacts.length, artifacts: artifacts.map((artifact) => ({ ...artifact, digest: `sha256:${hash(zip(artifact.kind === "joined" ? files : originals[artifact.kind]))}` })) };
+    else if (route === `${prefix}/actions/runs/123/artifacts?per_page=100&page=1`) data = { total_count: artifacts.length, artifacts: artifacts.map((artifact) => ({ ...artifact, digest: `sha256:${hash(zip(artifact.kind === "joined" ? files : originals[artifact.kind], state.deflate, state.flip))}` })) };
     else {
       const id = Number(route.match(/\/actions\/artifacts\/(\d+)\/zip$/)?.[1]), artifact = artifacts.find((row) => row.id === id);
       if (!artifact) throw new Error(`unexpected fixture request ${route}`);
-      const bytes = zip(artifact.kind === "joined" ? files : originals[artifact.kind]);
+      const bytes = zip(artifact.kind === "joined" ? files : originals[artifact.kind], state.deflate, state.flip);
       return new Response(state.substituteZip ? Buffer.concat([bytes, Buffer.from("changed")]) : bytes);
     }
     return new Response(JSON.stringify(data));
   };
-  const spawn = (command, args, options) => { state.commands.push([command, ...args]); assert.ok(["unzip", "tar"].includes(command), `unexpected candidate execution: ${command}`); return spawnSync(command, args, options); };
+  const spawn = (command, args, options) => { state.commands.push([command, ...args]); assert.ok(state.allowed.includes(command), `unexpected candidate execution: ${command}`); return spawnSync(command, args, options); };
   state.prepare = () => prepareQualified({ env, fetchImpl, spawn });
   return state;
 }
@@ -126,6 +129,20 @@ test("a complete authenticated gate source admits the original pair without a wa
   assert.throws(() => assertAuthenticatedContext(prepared.context, { ...prepared, env: { ...uploadEnv, RK_GATE_ADMISSION_RECORD: "caller-controlled.json" } }), /admission changed/);
   fs.appendFileSync(uploadEnv.RK_GATE_ADMISSION_RECORD, " ");
   assert.throws(() => assertAuthenticatedContext(prepared.context, { ...prepared, env: uploadEnv }), /admission changed/);
+});
+
+test("the gate bundle and its proofs are read without an unzip on PATH, stored or deflated, and a changed member is refused", async (t) => {
+  // Run 49441983529: on windows-2025 the packaged gate's preflight could not read "qualification.json" through unzip.
+  for (const deflate of [false, true]) {
+    const f = fixture(t);
+    f.deflate = deflate; f.allowed = ["tar"];
+    const prepared = await f.prepare();
+    assert.equal(prepared.context.candidate.qualificationProfile, "gate");
+    assert.ok(!f.commands.some(([command]) => command === "unzip"), "no member is read through unzip");
+  }
+  const f = fixture(t);
+  f.allowed = ["tar"]; f.flip = "stored-outputs.json";
+  await assert.rejects(f.prepare, /cannot read joined member stored-outputs\.json/);
 });
 
 test("an unchanged qualified candidate branch is reusable only after its exact commit is an ancestor of trusted main", async (t) => {

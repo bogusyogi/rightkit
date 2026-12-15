@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import zlib from "node:zlib";
 import { APPROVED_ARTIFACTS_FILE, REPOSITORY, GATE_PACKAGE, TOKEN_VARS, gateAdmissionProblem, sha, linuxRequiredFor, loadSealed, checkReceipts, checkLocalReceipts, checkApprovedArtifacts, checkUploadPayloads, executeUpload, childEnv, authenticatedArchiveScanResolver, RUNTIME_PROOF_WORKLOADS, localRuntimeProofSha256 } from "./upload.mjs";
 import { validateSupplementPin, verifyArchiveSupplement } from "./supplemental-proof.mjs";
 
@@ -442,6 +443,24 @@ export function assertAuthenticatedContext(context, actual) {
 
 // ZIP metadata is inspected before streaming selected members. No untrusted entry is
 // materialized. Reject ZIP64, links, duplicate/unsafe names & oversized JSON proofs.
+// One member's exact bytes, read from the archive already parsed above rather than by an unzip on PATH (run
+// 49441983529: the packaged gate's preflight on windows-2025 could not read a member through unzip). Stored or
+// deflated only; the local header must agree with the central directory, and the size and CRC-32 must match.
+function zipMember(bytes, entry, limit) {
+  const at = entry.local;
+  if (!(at + 30 <= entry.directoryAt && bytes.readUInt32LE(at) === 0x04034b50)) return null;
+  const flags = bytes.readUInt16LE(at + 6), method = bytes.readUInt16LE(at + 8), nameLength = bytes.readUInt16LE(at + 26), extra = bytes.readUInt16LE(at + 28);
+  const start = at + 30 + nameLength + extra, end = start + entry.packed;
+  if (flags & 1 || method !== entry.method || end > entry.directoryAt || !bytes.subarray(at + 30, at + 30 + nameLength).equals(entry.nameBytes)) return null;
+  let out;
+  try {
+    if (method === 0) out = Buffer.from(bytes.subarray(start, end));
+    else if (method === 8) out = zlib.inflateRawSync(bytes.subarray(start, end), { maxOutputLength: limit });
+    else return null;
+  } catch { return null; }
+  return out.length === entry.size && out.length <= limit && zlib.crc32(out) === entry.crc ? out : null;
+}
+
 function proofZip(bytes, zipFile, wanted, spawn) {
   requireThat(Buffer.isBuffer(bytes) && bytes.length <= 512 * 1024 * 1024 && bytes.length >= 22, "invalid proof ZIP size");
   let end = -1;
@@ -463,7 +482,7 @@ function proofZip(bytes, zipFile, wanted, spawn) {
     requireThat(Buffer.from(name).equals(nameBytes) && name.length <= 1024 && !/[\\\x00-\x1f\x7f:]/.test(name) && parts.every((part) => /^[A-Za-z0-9][A-Za-z0-9._ -]*$/.test(part) && !/[. ]$/.test(part)) && !entries.has(name), "unsafe/duplicate proof ZIP path");
     const type = mode & 0xf000, directory = name.endsWith("/");
     requireThat((type === 0 || type === (directory ? 0x4000 : 0x8000)) && !(bytes.readUInt32LE(cursor + 38) & 0x400), "proof ZIP contains nonregular entry");
-    entries.set(name, { size: bytes.readUInt32LE(cursor + 24), directory }); cursor = next;
+    entries.set(name, { size: bytes.readUInt32LE(cursor + 24), directory, method: bytes.readUInt16LE(cursor + 10), crc: bytes.readUInt32LE(cursor + 16), packed: bytes.readUInt32LE(cursor + 20), local: bytes.readUInt32LE(cursor + 42), directoryAt: offset, nameBytes: Buffer.from(nameBytes) }); cursor = next;
   }
   requireThat(cursor === end, "extra proof ZIP directory data");
   fs.writeFileSync(zipFile, bytes, { flag: "wx" });
@@ -471,9 +490,9 @@ function proofZip(bytes, zipFile, wanted, spawn) {
   for (const name of wanted) {
     const entry = entries.get(name);
     requireThat(entry && !entry.directory && entry.size > 0 && entry.size <= 16 * 1024 * 1024, `missing/oversized regular ${name}`);
-    const result = spawn("unzip", ["-p", zipFile, name], { encoding: "buffer", maxBuffer: 16 * 1024 * 1024, env: childEnv(process.env), timeout: 30_000, windowsHide: true });
-    requireThat(!result.error && result.status === 0 && Buffer.byteLength(result.stdout ?? "") === entry.size, `cannot read exact ${name}`);
-    const raw = Buffer.from(result.stdout); proofs[name] = { value: JSON.parse(raw.toString("utf8")), sha256: sha("sha256", raw) };
+    const raw = zipMember(bytes, entry, 16 * 1024 * 1024);
+    requireThat(raw !== null, `cannot read exact ${name}`);
+    proofs[name] = { value: JSON.parse(raw.toString("utf8")), sha256: sha("sha256", raw) };
   }
   return { proofs, names: [...entries.keys()], entries };
 }
@@ -778,10 +797,10 @@ export function unpackGateQualification({ bytes, zipFile, destination, spawn = s
   for (const name of wanted) {
     const entry = entries.get(name), limit = name.endsWith(".json") ? 16 * 1024 * 1024 : 256 * 1024 * 1024;
     requireThat(entry.size > 0 && entry.size <= limit && (total += entry.size) <= 512 * 1024 * 1024, `invalid joined member size: ${name}`);
-    const result = spawn("unzip", ["-p", zipFile, name], { encoding: "buffer", maxBuffer: limit, timeout: 30_000, windowsHide: true, env: childEnv(process.env) });
-    requireThat(!result.error && result.status === 0 && Buffer.byteLength(result.stdout ?? "") === entry.size, `cannot read joined member ${name}`);
+    const raw = zipMember(bytes, entry, limit);
+    requireThat(raw !== null, `cannot read joined member ${name}`);
     const target = path.join(destination, ...name.split("/"));
-    fs.mkdirSync(path.dirname(target), { recursive: true }); fs.writeFileSync(target, result.stdout, { flag: "wx" });
+    fs.mkdirSync(path.dirname(target), { recursive: true }); fs.writeFileSync(target, raw, { flag: "wx" });
   }
   return wanted;
 }
