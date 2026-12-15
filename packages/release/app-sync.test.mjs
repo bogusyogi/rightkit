@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { applyRepoSync, COMPILER_WRAPPER_NAMES, normalizeCargoProfilesText, planRepoSync } from "./app-sync.mjs";
+import { applyRepoSync, COMPILER_WRAPPER_NAMES, discoverRepo, normalizeCargoProfilesText, planRepoSync, renderGateJson } from "./app-sync.mjs";
 import { runSyncCli } from "./app-sync-command.mjs";
 import { validateManifest } from "../ci/manifest.mjs";
 import { renderLanes } from "../ci/sync.mjs";
@@ -108,6 +108,15 @@ test("right-release sync renders a Pulse-shaped app from its standard sidecar, a
       ["hub/package.json", "hub/pnpm-lock.yaml", "hub/pnpm-workspace.yaml"],
       ["hub/index.html", "hub/onboarding.html", "hub/package.json", "hub/pnpm-lock.yaml", "hub/pnpm-workspace.yaml", "hub/public", "hub/src", "hub/tsconfig.json", "hub/vite.config.ts"],
     ]);
+    assert.deepEqual(gate.setup, [{ cmd: "pnpm --dir hub install --frozen-lockfile --ignore-scripts --ignore-pnpmfile", reads: ["hub/package.json", "hub/pnpm-lock.yaml", "hub/pnpm-workspace.yaml"], outputs: ["hub/node_modules"] }]);
+    const typecheck = gate.checks.find((check) => check.id === "typecheck-hub");
+    assert.equal(typecheck.kind, "node");
+    // The standard's S1 refuses a check that reads the whole repository: the check names the frontend, and
+    // right-release typecheck fails where it runs when tsc opens a repository file outside that.
+    assert.deepEqual(typecheck.reads, ["hub"]);
+    assert.equal(typecheck.cmd, "pnpm --dir hub exec right-release typecheck --read=hub");
+    assert.equal(gate.workspaces.flatMap((workspace) => workspace.b).some((step) => /tsc --noEmit/.test(typeof step === "string" ? step : step.cmd)), false, "type checking does not repeat during compilation");
+    assert.ok(gate.setup.every((step) => !step.reads.some((read) => /src|tsconfig|vite/.test(read))), "dependency setup is not invalidated by frontend source changes");
 
     // Every package row's --config resolves to the real file from the folder pnpm runs in.
     assert.equal(ws.hub.package.length, 2);
@@ -126,7 +135,6 @@ test("right-release sync renders a Pulse-shaped app from its standard sidecar, a
     ]);
     // The hub is a Tauri workspace: every row is a per-system pair that clears the bundle (M1).
     assert.deepEqual(ws.hub.b, [
-      ...pair("pnpm --dir .. exec tsc --noEmit"),
       ...pair("cargo clippy --workspace --features device-link --all-targets --locked --release -- -D warnings"),
       ...pair("cargo test --workspace --features device-link --locked --release --no-run --lib --bins --tests"),
       ...pair("cargo test --workspace --features device-link --locked --release --doc"),
@@ -164,8 +172,9 @@ test("normalizeCargoProfilesText keeps comments in [profile.release] and is idem
 });
 
 // The overrides are written into other files: rust-toolchain.toml and the command lines of gate.json. A value that
-// is not what its place takes is left out and reported, and sync never writes it.
-test("an override that is not what its place takes is reported and never written; the good ones beside it are kept", () => {
+// is not what its place takes is reported. The proposed plan keeps valid fields,
+// but gate.json is not replaced until all required declarations are resolved.
+test("invalid overrides block gate regeneration while the proposed plan retains the valid declarations", () => {
   const repo = pulseShapedRepo({
     "right-release.standard.json": JSON.stringify({
       toolchain: { profile: 'minimal"\n[evil]\nx = "1', targets: ["aarch64-apple-ios", 'x"]\nevil = ["y', 7, "--help"] },
@@ -208,7 +217,8 @@ test("an override that is not what its place takes is reported and never written
     assert.equal(written["rust-toolchain.toml"], '[toolchain]\nchannel = "1.100.1"\ncomponents = ["rustfmt", "clippy"]\ntargets = ["aarch64-apple-ios"]\n');
     const everything = Object.values(written).join("\n");
     for (const bad of ["evil", "rm -rf", "x;rm", "a b", "solaris", "cargo a", "--help", '"run"']) assert.ok(!everything.includes(bad), `${bad} reached a written file`);
-    const gate = JSON.parse(written["gate.json"]);
+    assert.equal(written["gate.json"], undefined, "an incomplete interpretation cannot replace the app's gate");
+    const gate = renderGateJson(discoverRepo(repo)).gateJson;
     const ws = Object.fromEntries(gate.workspaces.map((w) => [w.id, w]));
     assert.deepEqual(gate.fingerprints, ["rustc --version"]);
     assert.deepEqual(ws.hub.build, [{ cmd: UNIX("cargo build --workspace --features device-link,serde/derive --locked --release"), systems: ["macos"] }]);
@@ -224,16 +234,13 @@ test("an override that is not what its place takes is reported and never written
   } finally { fs.rmSync(repo, { recursive: true, force: true }); }
 });
 
-test("a frontend whose install or build would write outside the repository gets no setup step, and sync says so", () => {
+test("a frontend whose install or build would write outside the repository blocks gate regeneration", () => {
   const repo = pulseShapedRepo({ "hub/src-tauri/tauri.conf.json": JSON.stringify({ build: { frontendDist: "../../../dist" } }) });
   try {
     const plan = planRepoSync(repo);
     const said = plan.blockers.filter((b) => b.rule === "G2-setup-output");
     assert.deepEqual(said.map((b) => [b.file, b.message]), [["hub/src-tauri/tauri.conf.json", "workspace hub: the frontend setup would write ../../../dist, outside the repository; no setup step is written for it"]]);
-    const gate = JSON.parse(plan.actions.find((a) => a.file === "gate.json").content);
-    const hub = gate.workspaces.find((w) => w.id === "hub");
-    assert.equal(hub.setup, undefined, "neither the install nor the build step is written without its output");
-    assert.ok(!JSON.stringify(gate).includes("../../.."), "no path in gate.json leaves the repository");
+    assert.equal(plan.actions.find((a) => a.file === "gate.json"), undefined, "no incomplete gate replaces the application's required setup");
   } finally { fs.rmSync(repo, { recursive: true, force: true }); }
 });
 
@@ -612,7 +619,6 @@ test("a Tauri workspace builds the shipped shape: every cargo row carries tauri/
     const ws = Object.fromEntries(gate.workspaces.map((w) => [w.id, w]));
     const f = "--features tauri/custom-protocol,device-link";
     assert.deepEqual(ws.hub.b, [
-      ...pair("pnpm --dir .. exec tsc --noEmit"),
       ...pair(`cargo clippy --workspace ${f} --all-targets --locked --release -- -D warnings`),
       ...pair(`cargo test --workspace ${f} --locked --release --no-run --lib --bins --tests`),
       ...pair(`cargo test --workspace ${f} --locked --release --doc`),
@@ -777,8 +783,9 @@ for (const app of ["heardright", "pulse", "coderight"]) {
       assert.deepEqual(r.plan.blockers, [], `${app}: no blocker`);
       const gate = r.gate;
       // Checks: the app's own, as committed; fmt rows for the same workspaces; the lock rows, which checked nothing, gone.
-      const isOwn = (c) => !/^(?:fmt|lock)-/.test(c.id) && !c.standard;
+      const isOwn = (c) => !/^(?:fmt|lock|typecheck)-/.test(c.id) && !c.standard;
       assert.deepEqual(gate.checks.filter(isOwn), old.checks.filter(isOwn), `${app}: app checks`);
+      assert.equal(gate.checks.filter((check) => /^typecheck-/.test(check.id)).length, 1, `${app}: the existing TypeScript check moves to preflight exactly once`);
       // RK-04: the committed copy predates the floor; the sync adds exactly the one marker RustRight reads, first.
       assert.equal(old.checks.some((c) => c.standard), false, `${app}: the fixture predates the marker`);
       assert.deepEqual(gate.checks[0], { id: "standard", standard: true }, `${app}: the standard check is first`);
@@ -799,7 +806,8 @@ for (const app of ["heardright", "pulse", "coderight"]) {
         assert.deepEqual((now.setup ?? []).map((s) => [s.cmd, s.outputs]), (was.setup ?? []).map((s) => [s.cmd, s.outputs]), `${was.id}: setup`);
         const tauri = was.setup !== undefined || was.package !== undefined;
         for (const stage of ["b", "build", "tests", "package"]) {
-          assert.deepEqual((now[stage] ?? []).map(withoutShipped), was[stage] ?? [], `${was.id}.${stage}`);
+          const retained = (was[stage] ?? []).filter((step) => stage !== "b" || !/\btsc --noEmit$/.test(rowCmd(step)));
+          assert.deepEqual((now[stage] ?? []).map(withoutShipped), retained, `${was.id}.${stage}: other commands are preserved`);
           // A Tauri desktop's own cargo rows build the embedded front end; no other workspace's row names the feature.
           for (const step of now[stage] ?? []) {
             const cmd = rowCmd(step);
@@ -856,6 +864,61 @@ test("every sync writes the standard check first; a missing, altered or duplicat
 });
 
 // ---- The output does not depend on the machine ----
+test("sync keeps Go QA and offline setup when repairing preflight in Go-only and mixed apps", (t) => {
+  const setup = [{ cmd: "pnpm install --offline --frozen-lockfile --ignore-scripts", reads: ["package.json", "pnpm-lock.yaml"] }];
+  const go = { id: "go", dir: ".", kind: "go", toolchain: "go1.27.5", reads: ["go.mod", "cmd"], tests: ["go test ./cmd/..."] };
+  const lint = { id: "lint", cmd: "pnpm lint", reads: ["src"] };
+  const files = {
+    "gate.json": JSON.stringify({ setup, checks: [lint, { id: "standard", standard: true, cmd: "true" }], workspaces: [go] }),
+    "go.mod": "module sample\ngo 1.27\n", "cmd/main.go": "package main\nfunc main() {}\n",
+    "src/example.ts": "export {};\n", "package.json": "{}", "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+  };
+  for (const input of [files, { ...files, "api/Cargo.toml": pkg("api"), "api/Cargo.lock": lock("api"), "api/src/lib.rs": "pub fn f() {}\n" }]) {
+    const { repo, gate, cleanup } = syncedRepo(input);
+    t.after(cleanup);
+    assert.deepEqual(gate.checks[0], { id: "standard", standard: true });
+    assert.equal(gate.checks.filter((c) => c.standard).length, 1);
+    assert.deepEqual(gate.checks.find((c) => c.id === "lint"), lint);
+    assert.deepEqual(gate.setup, setup);
+    assert.deepEqual(gate.workspaces.find((w) => w.id === "go"), go);
+    assert.equal(gate.workspaces.some((w) => w.id === "api"), "api/Cargo.lock" in input);
+    assert.deepEqual(planRepoSync(repo).actions, []);
+  }
+});
+
+test("Tauri preflight deduplicates shared frontend installs and preserves custom root setup", (t) => {
+  const custom = { cmd: "node prepare-contract.mjs", reads: ["contract.json"], outputs: ["contract-generated"] };
+  const repo = pulseShapedRepo({
+    "core/Cargo.toml": pkg("pulse-core", '\n[dependencies]\nhub = { path = "../hub/src-tauri" }\n'),
+    "gate.json": JSON.stringify({ checks: [{ id: "standard", standard: true }], setup: [custom] }),
+    "contract.json": "{}\n", "prepare-contract.mjs": "// source generator\n",
+  });
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const plan = planRepoSync(repo);
+  assert.deepEqual(plan.blockers, []);
+  const gate = JSON.parse(plan.actions.find((action) => action.file === "gate.json").content);
+  assert.equal(gate.checks.filter((check) => check.id === "typecheck-hub").length, 1);
+  assert.equal(gate.setup.filter((step) => /pnpm .*install/.test(step.cmd)).length, 1);
+  assert.ok(gate.setup.some((step) => JSON.stringify(step) === JSON.stringify(custom)));
+  assert.equal(gate.workspaces.flatMap((workspace) => workspace.b).some((step) => /tsc --noEmit/.test(typeof step === "string" ? step : step.cmd)), false);
+});
+
+test("Tauri preflight refuses generated dependency types and conflicting root setup before replacing declarations", (t) => {
+  for (const [name, extra, message] of [
+    ["generated types", { "hub/package.json": JSON.stringify({ name: "hub", devDependencies: { typescript: "6.0.0" }, dependencies: { shared: "workspace:*" } }), "hub/packages/shared/package.json": JSON.stringify({ name: "shared", types: "dist/index.d.ts" }), "hub/pnpm-workspace.yaml": "packages:\n  - packages/*\n" }, /uncommitted declarations/],
+    ["project references", { "hub/tsconfig.json": JSON.stringify({ references: [{ path: "../shared" }] }) }, /project references/],
+    ["conflicting setup", { "gate.json": JSON.stringify({ checks: [{ id: "standard", standard: true }], setup: [{ cmd: "node custom-install.mjs", reads: ["hub/package.json"], outputs: ["hub/node_modules"] }] }) }, /root setup command conflicts/],
+  ]) {
+    const repo = pulseShapedRepo(extra);
+    t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+    const before = fs.existsSync(path.join(repo, "gate.json")) ? fs.readFileSync(path.join(repo, "gate.json"), "utf8") : null;
+    const plan = planRepoSync(repo);
+    assert.ok(plan.blockers.some((row) => message.test(row.message)), `${name}: explicit unmet preflight requirement`);
+    assert.equal(plan.actions.some((action) => action.file === "gate.json"), false, `${name}: no incomplete replacement`);
+    assert.equal(fs.existsSync(path.join(repo, "gate.json")) ? fs.readFileSync(path.join(repo, "gate.json"), "utf8") : null, before);
+  }
+});
+
 test("a gate.json checked out with CRLF line endings (core.autocrlf) is the same file: sync writes nothing", () => {
   const r = syncedRepo(tauriSidecarFiles());
   try {
@@ -950,5 +1013,45 @@ test("W1: sync reads the same four names as RustRight's own checker, in workflow
     } finally {
       fs.rmSync(repo, { recursive: true, force: true });
     }
+  }
+});
+
+test("sync upgrades gate scripts without changing the requested scope or turning ci-only into ci", (t) => {
+  const scripts = {
+    check: "rightkit-gate check --commit HEAD",
+    lint: "pnpm exec rightkit-host-gate --to=check --workspace hub",
+    compile: "rightkit-host-gate --to compile --commit abc --workspace hub --workspace qa",
+    ci: "rightkit-host-gate --to ci",
+    remote: "rightkit-host-gate --to ci-only --commit HEAD",
+    rules: "rightkit-gate check --list",
+    local: "rightkit-gate --to compile",
+  };
+  const repo = pulseShapedRepo({ "package.json": JSON.stringify({ scripts }) });
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const plan = planRepoSync(repo, { syncGate: false, syncDoors: true });
+  applyRepoSync(plan);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(repo, "package.json"))).scripts, {
+    ...scripts, check: "rightkit-gate --to preflight --commit HEAD",
+    lint: "pnpm exec rightkit-gate --to preflight --workspace hub",
+    compile: "rightkit-gate --to compile --commit abc --workspace hub --workspace qa",
+    ci: "rightkit-gate --to ci", remote: "rightkit-gate --to ci-only --commit HEAD",
+  });
+  assert.deepEqual(planRepoSync(repo, { syncGate: false, syncDoors: true }).actions, []);
+});
+
+test("sync never widens a scoped CI request or loses a custom script when migrating gate commands", (t) => {
+  const scripts = {
+    custom: "rightkit-host-gate --to compile && node extra.mjs",
+    scoped: "rightkit-host-gate --to ci-only --workspace hub",
+    foreign: "rightkit-host-gate --to package",
+    unsupported: "rustright cargo test -p a",
+    invalid: "rightkit-host-gate --to ci-other",
+  };
+  const repo = pulseShapedRepo({ "package.json": JSON.stringify({ scripts }) });
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const plan = planRepoSync(repo, { syncGate: false, syncDoors: true });
+  assert.equal(plan.actions.some((a) => a.file === "package.json"), false);
+  for (const name of Object.keys(scripts)) {
+    assert.ok(plan.blockers.some((b) => b.file === "package.json" && b.message.includes(name)), name);
   }
 });

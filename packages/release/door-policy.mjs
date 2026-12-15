@@ -212,22 +212,17 @@ export function doorViolation(command, depth = 0) {
   return null;
 }
 
-// The Go gate has no clippy command; clippy runs as the check's clippy rows (bogusyogi/orthic#36 RK-02 owner decision 1).
-export const CLIPPY_ROUTE = "rightkit-gate --to check";
+// Clippy is compilation work. Preflight never promises a compiler invocation.
+export const CLIPPY_ROUTE = "rightkit-gate --to compile";
 
 export function doorDenial(violation) {
-  if (violation === "cargo clippy") {
-    return `[HOOK:one-door:block]\nWhy: \`${violation}\` builds outside the one door. Every check, compile and package goes through rightkit-gate, class A first.\nRequired: ${CLIPPY_ROUTE} (the check runs Clippy on the commit, class A first).`;
-  }
-  const mobile = /^(cargo )?tauri (android|ios)$|^xcodebuild (archive|install)|^gradle (assemble|bundle|build|publish|install)/.test(violation) ? (/ios|xcodebuild/.test(violation) ? "ios" : "android") : null;
-  // The gate ends at package (GATE-CONTRACT NN-5): there is no dev, test, qualify or release stage to name. A dev or test entry
-  // is a compile; every other packaging, upload or QA entry is answered by the package stage (QA and upload run outside the gate).
-  const stage = /^right-release (dev|test)$/.test(violation) || /^(cargo )?tauri dev$/.test(violation) ? "compile"
-    : /^right-release /.test(violation) || /^(cargo )?tauri (build|bundle|android|ios)$/.test(violation) || /^xcodebuild (archive|install)/.test(violation) || /^gradle /.test(violation) ? "package"
-    : "compile";
-  const platform = mobile ?? "mac|win";
-  const tail = stage === "package" ? ` --platform ${platform}` : "";
-  return `[HOOK:one-door:block]\nWhy: \`${violation}\` builds outside the one door. Every check, compile and package goes through rightkit-gate, class A first.\nRequired: rightkit-gate --to ${stage}${tail} (or rustright cargo ... on a broker host, which runs class A first).`;
+  return [
+    "[HOOK:one-door:block]",
+    `Why: ${violation} is outside the managed build route.`,
+    "Run rightkit-gate --to preflight for checks alone or " + CLIPPY_ROUTE + " for local compilation and tests.",
+    "Public repositories also support rightkit-gate --to ci after local compilation or rightkit-gate --to ci-only after preflight with no local compile.",
+    "Packaging and publication use the release workflow.",
+  ].join("\n");
 }
 
 // Adrian, 9 December 2026 (O3; SSOT D12, Linux runs direct): "On Linux, the cloud agents can compile". In a Linux cloud

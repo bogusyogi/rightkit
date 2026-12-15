@@ -51,7 +51,7 @@ test("the release-candidate check job fetches the default branch before the gate
       assert.ok(fetchAt >= 0, "release-candidate check has the fetch step");
       assert.ok(check.includes("        if: github.event_name == 'workflow_dispatch'"));
       assert.ok(check.includes(`refs/remotes/origin/${branch ?? "main"}"`), "fetches into the manifest's default branch ref");
-      assert.ok(fetchAt < check.indexOf("check --commit HEAD"), "fetch runs before the gate");
+      assert.ok(fetchAt < check.indexOf("--to preflight --commit HEAD"), "fetch runs before the gate");
       assert.ok(!check.includes("Name the pull request base"), "the pull_request steps stay in the ci lane");
       assert.ok(!check.includes("Attach the pull request checkout"));
       assert.ok(checkSection(rendered.ci).includes(FETCH), "the ci lane keeps the fetch step");

@@ -29,66 +29,176 @@
       "standard": true
     },
     {
+      "id": "repository-preflight",
+      "reads_commit": true,
+      "cmd": "node scripts/ci/gate-preflight.mjs",
+      "dir": ".",
+      "reads": [
+        ".cargo",
+        ".gitattributes",
+        ".github",
+        ".gitignore",
+        ".rightgit.json",
+        ".rightkit",
+        ".rightkit-local-build.json",
+        ".rightkit-test-env.json",
+        "Cargo.lock",
+        "Cargo.toml",
+        "INDEX.md",
+        "Package.swift",
+        "README.md",
+        "characterization",
+        "ci",
+        "contracts",
+        "crates",
+        "deny.toml",
+        "desktop-app-template",
+        "docs",
+        "e2e-app",
+        "gate.json",
+        "infrastructure",
+        "legal",
+        "native-artifacts",
+        "owner-fixes",
+        "ownership-approval",
+        "package.json",
+        "packages",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        "release-evidence",
+        "rust-toolchain.toml",
+        "scripts",
+        "spikes",
+        "swift",
+        "tasks",
+        "vendor"
+      ],
+      "kind": "node"
+    },
+    {
       "id": "manifests-and-gate-syntax",
       "cmd": "node -e \"JSON.parse(require('fs').readFileSync('package.json','utf8'))\" && node --check packages/release/gate/go-door.mjs && node --check packages/build-control-policy/src/host-gate.mjs",
       "dir": ".",
-      "reads": ["package.json", "packages/release/gate/go-door.mjs", "packages/build-control-policy/src/host-gate.mjs"]
+      "reads": [
+        "package.json",
+        "packages/release/gate/go-door.mjs",
+        "packages/build-control-policy/src/host-gate.mjs"
+      ],
+      "kind": "node"
     },
     {
       "id": "ci-workflow-contracts",
-      "cmd": "node --test scripts/ci/main-green.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-admission-verdict.test.mjs scripts/ci/publish-admission-ci-evidence.test.mjs scripts/ci/publish-direct-no-receipts.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/workflow-job-limits.test.mjs",
+      "cmd": "node --test scripts/ci/gate-preflight.test.mjs scripts/ci/ci-plan-command-coverage.test.mjs scripts/ci/ci-plan-selection.test.mjs scripts/ci/push-range.test.mjs scripts/ci/gate-ssot.test.mjs scripts/ci/gate-ssot-cases.test.mjs scripts/ci/gate-tracker.test.mjs scripts/ci/gate-native-result.test.mjs scripts/ci/main-green.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-admission-verdict.test.mjs scripts/ci/publish-admission-ci-evidence.test.mjs scripts/ci/publish-direct-no-receipts.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/workflow-job-limits.test.mjs scripts/ci/gate-qualification.test.mjs scripts/ci/gate-qualified-source.test.mjs && node scripts/ci/gate-live-ci-only.mjs selfcheck",
       "dir": ".",
-      "reads": ["scripts/ci", ".github/workflows", "packages/release"]
+      "reads": [
+        "scripts",
+        ".github/workflows",
+        "packages/release",
+        "packages/ci",
+        "docs",
+        "gate.json",
+        "ci",
+        "e2e-app",
+        "desktop-app-template"
+      ],
+      "kind": "node"
     },
     {
       "id": "ci-gate-start",
       "cmd": "node --test scripts/ci/ci-gate-start.test.mjs",
       "dir": ".",
-      "reads": ["scripts/ci", ".github/workflows", "packages"]
+      "reads": [
+        "scripts/ci",
+        ".github/workflows",
+        "packages"
+      ],
+      "kind": "node"
     },
     {
       "id": "gate-admission-stored",
       "cmd": "node --test packages/release/gate-admission-stored.test.mjs packages/release/gate-admission-fill.test.mjs packages/release/door-admission.test.mjs",
       "dir": ".",
-      "reads": ["packages/release", "scripts/ci", "gate.json"]
+      "reads": [
+        "packages/release",
+        "scripts/ci",
+        "gate.json"
+      ],
+      "kind": "node"
     }
   ],
   "workspaces": [
     {
       "id": "root",
       "dir": ".",
-      "reads": ["Cargo.toml", "Cargo.lock", "crates", "vendor/citationberg", "rust-toolchain.toml", ".cargo"],
+      "reads": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "crates",
+        "vendor/citationberg",
+        "rust-toolchain.toml",
+        ".cargo"
+      ],
       "b": [
-        {"cmd": "cargo clippy --workspace --locked --release --all-targets --no-deps -- -D warnings"},
-        {"cmd": "cargo test --workspace --locked --release --no-run --lib --bins --tests"},
-        {"cmd": "cargo test --workspace --locked --release --doc"}
+        {
+          "cmd": "cargo clippy --workspace --locked --release --all-targets --no-deps -- -D warnings"
+        },
+        {
+          "cmd": "cargo test --workspace --locked --release --no-run --lib --bins --tests"
+        },
+        {
+          "cmd": "cargo test --workspace --locked --release --doc"
+        }
       ],
       "build": [
-        {"cmd": "cargo build --workspace --locked --release"}
+        {
+          "cmd": "cargo build --workspace --locked --release"
+        }
       ],
       "tests": [
-        {"cmd": "cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests"}
+        {
+          "cmd": "cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests"
+        }
       ]
     },
     {
       "id": "release-package",
       "dir": "packages/release",
-      "reads": ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "packages/release"],
+      "reads": [
+        "package.json",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        "packages/release",
+        "packages/ci"
+      ],
       "b": [
-        {"cmd": "node --check bin/rightkit-gate.mjs"}
+        {
+          "cmd": "node --check bin/rightkit-gate.mjs"
+        }
       ],
       "package": [
         {
-          "systems": ["windows"],
-          "cmd": "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-release.tgz\"",
-          "outputs": ["rightkit-release.tgz"]
+          "systems": [
+            "windows"
+          ],
+          "cmd": "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"%GATE_TARGET_DIR%\\rightkit-ci.tgz\"",
+          "outputs": [
+            "rightkit-release.tgz",
+            "rightkit-ci.tgz"
+          ]
         },
         {
-          "systems": ["macos", "linux"],
-          "cmd": "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-release.tgz\"",
-          "outputs": ["rightkit-release.tgz"]
+          "systems": [
+            "macos",
+            "linux"
+          ],
+          "cmd": "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"$GATE_TARGET_DIR/rightkit-ci.tgz\"",
+          "outputs": [
+            "rightkit-release.tgz",
+            "rightkit-ci.tgz"
+          ]
         }
-      ]
+      ],
+      "kind": "node"
     }
   ]
 }

@@ -9,21 +9,27 @@ const invokedDirectly = (() => {
 // The old gate's subcommands that were removed with it (bogusyogi/orthic#36 RK-02). Each is 2 with nothing started.
 const REMOVED = Object.freeze({
   stage: "publication is staged and admitted from the gate's own stored output (right-release publish, RK-03)",
-  clippy: "Clippy runs as a step of `rightkit-gate --to check` or `--to compile`",
+  clippy: "Clippy runs after preflight as a step of `rightkit-gate --to compile`",
   "candidate-receipt": "the gate's own result is the record; there is no separate candidate receipt command",
   snapshot: "the RustRight gate keeps its own copy of the commit",
   "env-digest": "the RustRight gate keys its own cache",
-  "live-scans": "the RustRight gate runs the scans as steps of `--to check`",
+  "live-scans": "the RustRight gate runs the scans as steps of `--to preflight`",
 });
-const USAGE = "usage: rightkit-gate --to check|compile|ci [--repo <dir>] [--commit <sha>] [--workspace <id>]... | rightkit-gate check [--list | --rule-tier compile] | rightkit-gate install-hook | --version | --help";
+const USAGE = [
+  "usage: rightkit-gate --to preflight|compile|ci|ci-only [--repo <dir>] [--commit <sha>] [--workspace <id>]... [--json]",
+  "  preflight   Run checks only.",
+  "  compile     Run preflight, then compile and test locally.",
+  "  ci          Run compile, then qualify the whole commit on CI.",
+  "  ci-only     Run preflight locally, then CI without a local compile.",
+  "--json emits one machine-readable result with the executed engine identity; diagnostics stay on stderr.",
+  "Both CI routes wait for the exact run and reject --workspace.",
+  "rightkit-gate preflight [--list | --rule-tier compile] | install-hook | --version | --help",
+  "Deprecated alias: check means preflight.",
+].join("\n");
 const packageVersion = () => JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
-// R1-R3: every `--to` door stage goes exclusively to the RustRight Go gate. `check` is `--to check` (orthic#36 proposal
-// 127), except the two forms that check no commit: `check --list` prints the rule list and a `--rule-tier` that is not a
-// tier is a usage error; those run no Class A. `install-hook`, `--version` and `--help` need no gate. Anything else is
-// 2 with the usage and nothing started.
 if (invokedDirectly) {
   const argv = process.argv.slice(2);
-  if (argv[0] === "check") process.exit(await runCheck(argv.slice(1)));
+  if (argv[0] === "preflight" || argv[0] === "check") process.exit(await runCheck(argv.slice(1), { stage: argv[0] }));
   if (argv.includes("--to") || argv.some((a) => a.startsWith("--to=")) || wantsGoGate(argv)) process.exit(runGoDoor(argv));
   if (argv[0] === "install-hook") {
     const { runInstallHookCommand } = await import("../gate/install-hook-command.mjs");

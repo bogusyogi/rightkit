@@ -1,14 +1,14 @@
-// What `rightkit-gate check` answers itself, with no gate asked (bogusyogi/orthic#36 RK-01, moved out of legacy-main.mjs so
+// What `rightkit-gate preflight` answers itself, with no gate asked (bogusyogi/orthic#36 RK-01, moved out of legacy-main.mjs so
 // the entry does not need the old controller to read it): the rule list, and a --rule-tier that is not a tier. Neither
-// checks a commit. Every other `check` goes to the RustRight gate (orthic#36 proposal 127).
+// checks a commit. Every other preflight goes to the RustRight gate (orthic#36 proposal 127).
 
 // A bad --rule-tier is refused before any snapshot or lock is taken, so a refused call changes no state (rightkit#2228).
-export function ruleTierProblem(args, option) {
-  if (args.filter((arg) => arg === "--rule-tier").length > 1 || (args.includes("--rule-tier") && option("--rule-tier") === undefined)) return "rightkit-gate: check requires exactly one value for --rule-tier";
+export function ruleTierProblem(args, option, stage = "check") {
+  if (args.filter((arg) => arg === "--rule-tier").length > 1 || (args.includes("--rule-tier") && option("--rule-tier") === undefined)) return `rightkit-gate: ${stage} requires exactly one value for --rule-tier`;
   const requestedTier = option("--rule-tier") ?? "compile";
-  // The door's own sentence (go-door.mjs runGoDoor): the Go gate runs one Class A for the commit, the compile tier.
-  if (requestedTier === "release") return "rightkit-gate: --rule-tier release is not supported by the door: the Go gate runs one Class A for the commit, the compile tier; nothing ran";
-  return requestedTier === "compile" ? null : `rightkit-gate: check --rule-tier must be compile, not ${JSON.stringify(requestedTier)}`;
+  // The door's own sentence (go-door.mjs runGoDoor): the gate runs preflight at the compile tier.
+  if (requestedTier === "release") return "rightkit-gate: --rule-tier release is not supported by the door: the gate runs preflight at the compile tier; nothing ran";
+  return requestedTier === "compile" ? null : `rightkit-gate: ${stage} --rule-tier must be compile, not ${JSON.stringify(requestedTier)}`;
 }
 
 export function checkAnsweredWithoutGate(args) {
@@ -17,17 +17,17 @@ export function checkAnsweredWithoutGate(args) {
 }
 
 /**
- * `rightkit-gate check ...` and `right-release check ...`, with `args` what follows `check`. `check --list` prints the app rule
- * list and a bad `--rule-tier` is a usage error; neither asks a gate. Everything else is `--to check` at the door, with `--repo`
+ * `rightkit-gate preflight ...` and `right-release check ...`, with `args` what follows `check`. `check --list` prints the app rule
+ * list and a bad `--rule-tier` is a usage error; neither asks a gate. Everything else is `--to preflight` at the door, with `--repo`
  * the app directory unless the caller named one. Returns the exit code.
  */
-export async function runCheck(args, { cwd = process.cwd(), repo = null } = {}) {
+export async function runCheck(args, { cwd = process.cwd(), repo = null, stage = "check" } = {}) {
   if (checkAnsweredWithoutGate(args)) {
     const option = (name) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; };
-    const problem = ruleTierProblem(args, option);
+    const problem = ruleTierProblem(args, option, stage);
     if (problem) { console.error(problem); return 2; }
     const { main } = await import("../app-check.mjs");
-    return main(args, { label: "check", cwd });
+    return main(args, { label: stage, cwd });
   }
   const { runGoDoor } = await import("./go-door.mjs");
   // --config and --app-root only say where the app is (app-check.mjs appDirectory); the door takes that as --repo, so they are
@@ -36,7 +36,7 @@ export async function runCheck(args, { cwd = process.cwd(), repo = null } = {}) 
   const named = rest.some((a) => a === "--repo" || a.startsWith("--repo="));
   let app = repo;
   if (!app && located) app = (await import("../app-check.mjs")).appDirectory(args, cwd);
-  return runGoDoor(["--to", "check", ...rest, ...(app && !named ? ["--repo", app] : [])], { cwd });
+  return runGoDoor(["--to", stage, ...rest, ...(app && !named ? ["--repo", app] : [])], { cwd });
 }
 
 /** `args` without --config and --app-root (either spelling, with their values); `located` says whether either was there. */

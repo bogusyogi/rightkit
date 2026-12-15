@@ -3,7 +3,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { APP_CALLERS, callerListProblems, FAIL, judgeCallers, PASS } from "./acceptance-callers.mjs";
-import { parseDoorArgs } from "./gate/go-door.mjs";
+import { parseDoorArgs, wantsGoGate } from "./gate/go-door.mjs";
 
 const SHA = "9da554ea136a70b7a82fb466ca7e00e0fd85ce37";
 const defs = {
@@ -53,14 +53,16 @@ test("APP_CALLERS lists every file of RightKit that names the gate, and each cal
   assert.deepEqual(callerListProblems(APP_CALLERS, path.resolve(here, "..", "..")), []);
 });
 
-// What the door accepts (go-door.mjs parseDoorArgs and runGoDoor): --to check|compile|ci, --repo, --commit, --workspace, and --rule-tier
-// compile with --to check only. A caller that sends anything else is exit 2 with nothing started.
+// What the door accepts (go-door.mjs parseDoorArgs and runGoDoor): --to preflight|compile|ci|ci-only and the check alias, --repo, --commit, --workspace, and --rule-tier
+// compile with --to preflight only. A caller that sends anything else is exit 2 with nothing started.
 const doorArgv = (args) => (args[0] === "check" ? ["--to", "check", ...args.slice(1)] : args);
 const doorProblem = (argv) => {
   const parsed = parseDoorArgs(argv);
   if (parsed.problem) return parsed.problem;
-  if (!["check", "compile", "ci"].includes(parsed.to)) return `--to ${parsed.to} is not a door stage`;
-  if (parsed["rule-tier"] !== undefined && (parsed.to !== "check" || parsed["rule-tier"] !== "compile")) return `--rule-tier ${parsed["rule-tier"]} is refused with --to ${parsed.to}`;
+  const stage = wantsGoGate(argv);
+  if (!stage) return `--to ${parsed.to} is not a door stage`;
+  if ((stage === "ci" || stage === "ci-only") && parsed.workspaces.length) return `--to ${parsed.to} cannot target a workspace`;
+  if (parsed["rule-tier"] !== undefined && (stage !== "preflight" || parsed["rule-tier"] !== "compile")) return `--rule-tier ${parsed["rule-tier"]} is refused with --to ${parsed.to}`;
   return null;
 };
 
