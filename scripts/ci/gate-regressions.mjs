@@ -2,7 +2,7 @@
 // count is never a result. Keep package/file identity as well as the test name.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -25,14 +25,32 @@ export function linuxJourneys() {
   ].sort();
 }
 
+// Every test in the SSOT end-to-end files, read from the files themselves. The annex records and the rows set
+// aside have no ledger row to cite a test from, and a test no job runs is not a test.
+export function ssotFileCases() {
+  const dir = "scripts/ci/hosted";
+  const cases = [];
+  for (const name of readdirSync(resolve(root, dir)).filter(n => /^gate-ssot-[\w-]+-e2e\.test\.mjs$/.test(n)).sort()) {
+    const lines = readFileSync(resolve(root, dir, name), "utf8").split(/\r?\n/);
+    const titles = lines.map(line => line.match(/^test\("((?:[^"\\$]|\$(?!\{))+)",/)?.[1]).filter(Boolean);
+    // A title this cannot read would be a test nothing selects. Refuse the file instead.
+    assert.equal(titles.length, lines.filter(line => /^test(?:\.\w+)?\(/.test(line)).length, name + " has a test this list cannot name");
+    assert.equal(new Set(titles).size, titles.length, name + " names a test twice");
+    for (const title of titles) cases.push(dir + "/" + name + ":" + title);
+  }
+  return cases;
+}
+
 export function rightkitCases() {
-  const cases = new Set();
+  const cases = new Set(ssotFileCases());
+  const journeys = new Set(linuxJourneys());
   for (const row of rows) {
     for (const [, file, name] of row.matchAll(/\[RK\]\(\.\.\/\.\.\/(\S+) "([^"]+)"\)/g)) {
       // These have separate compulsory hosted steps and need their real inputs.
       if (file === "scripts/ci/gate-native-journey.mjs" || file === "scripts/ci/hosted/gate-harness-cleanup.test.mjs") continue;
       const names = name.includes("${host}") ? ["windows", "macos"].map(h => name.replace("${host}", h)) : [name];
-      for (const title of names) cases.add(file + ":" + title);
+      // A row may cite a journey. It runs once, as a journey.
+      for (const title of names) if (!journeys.has(file + ":" + title)) cases.add(file + ":" + title);
     }
   }
   return [...cases].sort();
