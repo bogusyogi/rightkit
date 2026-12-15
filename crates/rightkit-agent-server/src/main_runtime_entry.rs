@@ -1411,6 +1411,16 @@ async fn async_main(mut cli: Cli) {
             if !crate::host_options::rpc_mode() {
                 cli_exit(host_only_command_unavailable("rpc"));
             }
+            // `run` has no flag of this name, so one typed among the trailing `run` flags is
+            // still the rpc timer (the last one wins), not an unknown flag for the child.
+            let (run_args, trailing_timeout) = match split_rpc_timeout(run_args) {
+                Ok(split) => split,
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    cli_exit(2);
+                }
+            };
+            let approval_timeout_secs = trailing_timeout.or(approval_timeout_secs);
             if approval_timeout_secs == Some(0) {
                 eprintln!("error: --approval-timeout-secs must be at least 1");
                 cli_exit(2);
@@ -1846,8 +1856,39 @@ fn print_completion(shell: CompletionShell) -> i32 {
     }
 }
 
+/// `rpc`'s trailing `run` flags without any `--approval-timeout-secs N` (or `=N`) among them,
+/// and the last such value.
+fn split_rpc_timeout(run_args: Vec<String>) -> Result<(Vec<String>, Option<u64>), String> {
+    const FLAG: &str = "--approval-timeout-secs";
+    let parse = |raw: &str| {
+        raw.parse::<u64>()
+            .map_err(|_| format!("invalid value '{raw}' for '{FLAG} <APPROVAL_TIMEOUT_SECS>'"))
+    };
+    let mut kept = Vec::with_capacity(run_args.len());
+    let mut timeout = None;
+    let mut args = run_args.into_iter();
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            kept.push(arg);
+            kept.extend(args);
+            break;
+        }
+        if arg == FLAG {
+            let value = args
+                .next()
+                .ok_or_else(|| format!("a value is required for '{FLAG} <APPROVAL_TIMEOUT_SECS>'"))?;
+            timeout = Some(parse(&value)?);
+        } else if let Some(value) = arg.strip_prefix("--approval-timeout-secs=") {
+            timeout = Some(parse(value)?);
+        } else {
+            kept.push(arg);
+        }
+    }
+    Ok((kept, timeout))
+}
+
 fn generate_completion(shell: CompletionShell) -> Vec<u8> {
-    let mut cmd = crate::cli::localized_command();
+    let mut cmd = crate::cli::completion_command();
     let name = cmd.get_name().to_string();
     let mut output = Vec::new();
     match shell {

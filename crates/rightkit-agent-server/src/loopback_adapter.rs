@@ -287,6 +287,15 @@ pub(crate) fn start(
         ))
         .limits(Limits::default())
         .origin_policy(origin_policy());
+    // The browser client's files hold no data, and a browser opening `/web#token=..` sends no
+    // header on that page load (the token sits in the fragment, read by the page itself), so a
+    // bearer here would make the page unreachable. Only the files the host declared are public;
+    // every API call the page makes stays behind the bearer.
+    for &(path, _, _) in crate::host_options::web_client_assets() {
+        if crate::api_web::is_web_path(path) {
+            config = config.route(RouteSpec::public(Method::Get, path));
+        }
+    }
     if crate::host_options::legacy_token_header() {
         config = config.legacy_token_header(&crate::host_identity::header("token"));
     }

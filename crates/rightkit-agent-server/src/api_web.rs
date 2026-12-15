@@ -7,10 +7,11 @@
 //! `/web/<file>` with a plain file name; anything else is skipped with a warning, so a host can
 //! never mount a file outside that prefix.
 //!
-//! These routes are the only static files the daemon serves. They hold no data, but on the owner
-//! listener they sit behind the same bearer as every other route (the loopback host checks it
-//! before the router runs; only the trigger delivery routes are public there). The LAN listener
-//! (guest links) answers exactly these paths. The page reads a token from its URL fragment
+//! These routes are the only static files the daemon serves. They hold no data, and both
+//! listeners answer them without a bearer: a browser opening `/web#token=..` sends no header on
+//! that page load. The owner listener marks exactly these paths public (`loopback_adapter.rs`;
+//! besides them only the trigger delivery routes are); the LAN listener (guest links) answers
+//! exactly these paths. The page reads a token from its URL fragment
 //! (which a browser never sends to a server), keeps it in `sessionStorage`, and calls the
 //! ordinary API with `Authorization: Bearer`. Every API call stays behind `require_token`.
 //! Which token that is follows `host_options::web_scoped_credential`: on, a web credential the

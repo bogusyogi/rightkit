@@ -325,6 +325,7 @@ pub enum Command {
     /// `approval/request` and `approval/expired` notifications). Trailing flags are `run` flags.
     Rpc {
         /// Seconds an approval request waits for `approval/respond` before it is denied (default 300).
+        /// Accepted before or among the trailing `run` flags.
         #[arg(long = "approval-timeout-secs")]
         approval_timeout_secs: Option<u64>,
         /// `run` flags for the session (for example `--model`, `--permission-mode`).

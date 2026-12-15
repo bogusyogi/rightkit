@@ -93,6 +93,47 @@ pub fn classify_failure(error: &str) -> FailureKind {
 
 /// True when a stream failed because the connection or provider failed and the same request
 /// may succeed later; never for a refusal of the request itself.
+/// Whether a provider retry notice is a transport ladder for a status: a 429 or 5xx at stream
+/// establishment re-sent (reasons `rate limited` and `HTTP <status>`), or a rate limit or overload
+/// reported inside the stream before any content and re-sent by the adapter (its reason is the
+/// error text: `HTTP error <status>: ..` or `rate limited — retry after ..`).
+pub fn is_status_retry_reason(reason: &str) -> bool {
+    reason == "rate limited"
+        || reason
+            .strip_prefix("HTTP ")
+            .is_some_and(|code| !code.is_empty() && code.bytes().all(|b| b.is_ascii_digit()))
+        || is_status_failure(reason)
+}
+
+/// Whether a provider error is a status (an HTTP error status or a rate limit, at stream
+/// establishment or as an error event inside the stream), as opposed to a stream that was cut.
+pub fn is_status_failure(error: &str) -> bool {
+    let lowered = error.to_lowercase();
+    lowered.contains("rate limited — retry after") || lowered.contains("http error ")
+}
+
+/// The `providerRetrying` reason for a retried stream failure: a stream that went quiet past
+/// the provider's idle (semantic-progress) limit says so, with the limit, so a person watching a
+/// stalled turn sees why it is being retried; any other retried cut reads `stream interrupted`.
+pub fn stream_retry_reason(error: &str) -> String {
+    let lowered = error.to_lowercase();
+    for marker in ["made no semantic progress for ", "stream idle for "] {
+        if let Some(at) = lowered.find(marker) {
+            let after = &lowered[at + marker.len()..];
+            let number: String = after
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '.')
+                .collect();
+            let secs = number.trim_end_matches(".0").trim_end_matches('.');
+            if !secs.is_empty() {
+                return format!("stream idle timeout (no progress for {secs}s)");
+            }
+            return "stream idle timeout".to_string();
+        }
+    }
+    "stream interrupted".to_string()
+}
+
 pub fn is_retryable_stream_failure(error: &str) -> bool {
     let lowered = error.to_lowercase();
     const REFUSALS: [&str; 7] = [

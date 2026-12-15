@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.18
+
+Needs `rightkit-agent-engine-core` 0.2.6.
+
+- The browser client's files are served on the owner listener without a bearer, as the LAN listener already served them. A browser opening the `{app} web` URL (`/web#token=..`) sends no header on that page load (the token is in the fragment, which the page reads itself), so the page answered 401 and the client could not load. Only the files the host declared (`host_options::set_web_client_assets`) are public; every API call the page makes stays behind the bearer.
+- A stalled provider stream's retry notice in the terminal names the idle timeout (from engine-core 0.2.6).
+- `{app} completion <shell>` no longer offers the subcommands a host option removed (`acp-server`, the plugin marketplace verbs, `mcp status`). The help already hid them and the binary refuses them as unrecognised, but the completion generators list hidden subcommands, so a shell completed a command that then failed. New `cli::completion_command`.
+- `{app} rpc --approval-timeout-secs N` is honoured among the trailing `run` flags too (`rpc --model X --approval-timeout-secs 3`). Before, everything after the first `run` flag went to the `run` child, so the timer stayed at 300 s and the child got a flag it does not know. `run` has no flag of that name; the last value given wins, and a bare `--` still ends option parsing.
+
 ## 0.3.17
 
 Key bindings in the terminal (behaviour change, bogusyogi/coderight#259):
