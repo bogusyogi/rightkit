@@ -603,7 +603,12 @@ impl DaemonState {
         let initial_mode_for_isolation = options.permission_mode.unwrap_or(if parent_session_id.is_some() {
         rightkit_agent_policy::PermissionMode::AutoSafe } else {
         rightkit_agent_policy::PermissionMode::Ask });
-        let requires_isolation = rightkit_agent_policy::TrustPolicy::requires_isolation(initial_mode_for_isolation, workspace_trust);
+        // A sub-agent whose workspace is already an engine-owned isolation worktree (its parent's
+        // forced worktree, or the worktree ORCH-07 gave a parallel writer) is isolated: a second
+        // worktree nested inside it would hide the child's files from the parent and from the
+        // `worktree` its result trailer reports.
+        let already_isolated = parent_session_id.is_some() && is_engine_isolation_worktree(std::path::Path::new(workspace_root.trim()));
+        let requires_isolation = !already_isolated && rightkit_agent_policy::TrustPolicy::requires_isolation(initial_mode_for_isolation, workspace_trust);
         if requires_isolation {
             tracing::warn!(
                 session_id = %id,
@@ -3159,4 +3164,18 @@ mod role_compact_window_tests {
             policy()
         );
     }
+}
+
+/// True when `workspace` is a linked git worktree the engine made under
+/// `<workspace>/<state dir>/worktrees/<name>`.
+fn is_engine_isolation_worktree(workspace: &std::path::Path) -> bool {
+    let Some(worktrees) = workspace.parent() else {
+        return false;
+    };
+    worktrees.file_name().is_some_and(|name| name == "worktrees")
+        && worktrees
+            .parent()
+            .and_then(|state| state.file_name())
+            .is_some_and(|name| name == std::ffi::OsStr::new(&rightkit_agent_config::state_dir_name()))
+        && rightkit_agent_coding_tools::repository_root::linked_worktree_source(workspace).is_some()
 }
