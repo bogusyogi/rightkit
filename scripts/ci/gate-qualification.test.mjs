@@ -158,6 +158,22 @@ test("matched distribution proof accepts a complete pair and refuses stale, part
   for (const [name, mutate, why] of attacks) await t.test(name, () => { fs.rmSync(dir, { recursive: true, force: true }); fixture(dir); mutate(); assert.throws(verify, why); });
 });
 
+test("macOS gets Rustup's own proxies, pinned and checked, before the toolchain journey runs", () => {
+  const file = fileURLToPath(new URL("../../.github/workflows/r22-qualification-proof.yml", import.meta.url));
+  const steps = parseYaml(fs.readFileSync(file, "utf8")).jobs["packaged-launcher"].steps;
+  const at = steps.findIndex((step) => step.env?.RUSTUP_INIT_SHA256);
+  const consume = steps.findIndex((step) => step.run?.includes("qualify-gate-package.mjs consume"));
+  const prepare = steps.findIndex((step) => step.run?.includes("rustup toolchain install"));
+  assert.ok(at >= 0 && at < prepare && prepare < consume, "the official Rustup is installed before the toolchain and the journeys");
+  const step = steps[at];
+  assert.equal(step.if, "runner.os == 'macOS'");
+  assert.match(step.env.RUSTUP_INIT_URL, /^https:\/\/static\.rust-lang\.org\/rustup\/archive\/\d+\.\d+\.\d+\/aarch64-apple-darwin\/rustup-init$/);
+  assert.match(step.env.RUSTUP_INIT_SHA256, /^[0-9a-f]{64}$/);
+  assert.match(step.run, /shasum -a 256 "\$RUNNER_TEMP\/rustup-init".*= "\$RUSTUP_INIT_SHA256"/);
+  assert.match(step.run, /--default-toolchain none/);
+  assert.match(step.run, /\$HOME\/\.cargo\/bin" >> "\$GITHUB_PATH"/);
+});
+
 test("one candidate workflow joins both native consumers before exposing a qualified archive", () => {
   const file = fileURLToPath(new URL("../../.github/workflows/r22-qualification-proof.yml", import.meta.url));
   const doc = parseYaml(fs.readFileSync(file, "utf8"));

@@ -206,6 +206,19 @@ jobs:
           mkdir -p "$RUNNER_TEMP/previous-gate"
           go build -trimpath -buildvcs=false -ldflags "-X main.commit=$PREVIOUS_ENGINE" -o "$RUNNER_TEMP/previous-gate/gate$exe" .
           node -e 'const fs=require("node:fs"),p=require("node:path"); fs.appendFileSync(process.env.GITHUB_ENV,"PREVIOUS_GATE="+p.join(process.env.RUNNER_TEMP,"previous-gate",process.platform==="win32"?"gate.exe":"gate")+"\n")'
+      - name: Give macOS Rustup's own proxies (its image has only Homebrew's wrapper scripts)
+        if: runner.os == 'macOS'
+        env:
+          RUSTUP_INIT_URL: https://static.rust-lang.org/rustup/archive/1.29.3/aarch64-apple-darwin/rustup-init
+          RUSTUP_INIT_SHA256: 63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          curl --fail --silent --show-error --location --proto '=https' --output "$RUNNER_TEMP/rustup-init" "$RUSTUP_INIT_URL"
+          test "$(shasum -a 256 "$RUNNER_TEMP/rustup-init" | cut -d' ' -f1)" = "$RUSTUP_INIT_SHA256"
+          chmod +x "$RUNNER_TEMP/rustup-init"
+          "$RUNNER_TEMP/rustup-init" -y --no-modify-path --default-toolchain none --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Prepare the pinned compiler and lint tools
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy --no-self-update
       - name: Require the real native compiler for the cgo positive and refusal controls
