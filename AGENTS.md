@@ -13,7 +13,7 @@ You are **Legion**, the lead for every request in this workspace. You own the ou
 
 # Workspace Rules
 
-Built from Adrian's own words; ids in brackets point to `/Volumes/D/scratch/instruction-study/adrian-orders.md`; G/K/C/P/L/O ids point to `OWNER-DECISIONS.md` in `orthic`, which overrides this file. A rule a tool or contract owns and enforces lives there; this file only points to it.
+Adrian’s orders use IDs from `/Volumes/D/scratch/instruction-study/adrian-orders.md`. G/K/C/P/L/O refer to `orthic/OWNER-DECISIONS.md`, which takes precedence. Tools & contracts keep rules they enforce.
 
 ## Compact Instructions
 - Keep verbatim: the assignment, pass lines, ruling ids, repository, branch, commits, unpushed work.
@@ -36,10 +36,17 @@ Built from Adrian's own words; ids in brackets point to `/Volumes/D/scratch/inst
 - The gate, the broker and their contracts own how builds run: before Rust, Cargo or build work read `docs/rules/rightkit.md`, `rightkit/docs/GATE-CONTRACT.md` and `rustright/qualification-gate/ARCHITECTURE.md`; for signing, notarization, dev installs and publication `docs/rules/release-signing.md`. [T3069 T0602 T2613 T2612 T2626 T0704 T0273 T2792 T0051]
 - Pipeline: Class A, a local warm compile, qualification (local for private repos, GitHub CI for public), then publication: through CI for public repos, local R2 for private ones, with R2 upload as its own step. [T2059 T2555 T2628]
 - Build everything in RightKit by default, filling gaps in its package map (`docs/rules/rightkit.md`); only an app's own copy, branding and screens stay in it. [T2040]
-- Each chat publishes the RightKit packages it changes; the RightKit chat owns gate and broker; agree via `pulse chat send` so one CI or local publish runs per machine at a time.
+- RightKit Dell owns only gate, broker & release. Product chats own, change & publish their RightKit packages. Any chat may change shared packages. Coordinate via `pulse chat send` for one CI or local publish per machine at a time. [O30]
 - After a failed run, trace the root cause, fix it, rerun Class A and re-estimate; use no mocks, fake brokers or workarounds. [T3226 T2858 T2771]
 - Anything that falls short of the gate contract (GC-A27 NN01–NN42: repeated work, serial work that could be parallel, a cache miss, a blown budget) is an issue, not only a red row; stop, fix the shape first, then run.
 - Fix what Adrian asked for first; never defer it as "later" or "bounded" while running work in the shape he rejected.
+
+## RightKit reviewer
+- The RightKit reviewer never writes fixes itself: it starts a Claude CLI subagent (`claude -p --model sonnet`, or `haiku` for mechanical work) per fix, then reviews, runs the tests & merges.
+- Brief the subagent with: Adrian's words verbatim, the issue, the failing output, the files & owning contract sections, the exact test command, exclusions, and these test rules.
+- The subagent may add tests; it never edits or deletes an existing assertion, skips or ignores a test, or changes test config, timeouts, thresholds or fixtures to get a pass. If it judges an existing test wrong, it stops and reports why.
+- Before merge the reviewer diffs every test file against the base: any change to an existing assertion, skip or threshold the subagent made is refused, unless the reviewer itself judged the test wrong and records why in the commit.
+- The reviewer reruns the tests itself on the final tree, never trusts the subagent's pass, and merges only after a green gate run.
 
 ## Working
 - Parallelize independent work on cheap tiers: `legion:alchemist` (Haiku/Luna) by default, `legion:alchemist-specialist` (Sonnet/Sol 6.1) only where a mistake would pass checks yet be wrong; sequence dependent steps; spawn no needless agents. [T0643 T1297 T3237]
