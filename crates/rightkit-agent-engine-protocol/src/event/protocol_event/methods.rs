@@ -340,6 +340,12 @@ macro_rules! match_event_meta {
                 created_at: $created_at,
                 ..
             }
+            | ProtocolEvent::HookError {
+                session_id: $session_id,
+                seq: $seq,
+                created_at: $created_at,
+                ..
+            }
             | ProtocolEvent::RunGovernanceRejected {
                 session_id: $session_id,
                 seq: $seq,
@@ -413,6 +419,7 @@ fn assign_seq(event: &mut ProtocolEvent, new_seq: i64) {
         | ProtocolEvent::ModelRouteDecision { seq, .. }
         | ProtocolEvent::ToolApprovalReviewed { seq, .. }
         | ProtocolEvent::ToolPolicyEvent { seq, .. }
+        | ProtocolEvent::HookError { seq, .. }
         | ProtocolEvent::RunGovernanceRejected { seq, .. } => *seq = new_seq,
     }
 }

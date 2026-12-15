@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- `ProtocolEvent` gains `hookError` (`hookEvent`, optional `hook` and `toolCallId`, `error`): a hook failed without blocking and the turn went on. Matches `rightkit-agent-engine-protocol` 0.4.2.
+
 ## 0.1.4
 
 - New host option `importedThemeRetintsBrandRed` (default `true`, the previous output). When a host sets it to `false` with `setHostOptions({ importedThemeRetintsBrandRed: false })`, `applyImportedTheme` neither sets nor clears `--color-brand-red` and `--color-brand-red-2`; it retints only `--color-accent`, `--color-focus` and `--color-on-accent`.

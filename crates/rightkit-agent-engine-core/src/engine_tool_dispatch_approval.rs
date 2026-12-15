@@ -120,6 +120,40 @@ impl SessionEngine {
         });
     }
 
+    /// Rule 58 (coderight#170): store a `hookError` event for a hook that failed without
+    /// blocking, so every client can tell the user the hook failed while the turn went on. The
+    /// cause is redacted and capped; the hook label is the name the engine's own message gives.
+    pub(in crate::engine) fn emit_hook_error(
+        &mut self,
+        sid: &str,
+        hook_event: &str,
+        tool_call_id: Option<&str>,
+        error: &str,
+    ) {
+        const MAX_HOOK_ERROR_CHARS: usize = 500;
+        let redacted = rightkit_agent_engine_protocol::secret_scan::redact_irreversible(error);
+        let mut cause: String = redacted.chars().take(MAX_HOOK_ERROR_CHARS).collect();
+        if redacted.chars().count() > MAX_HOOK_ERROR_CHARS {
+            cause.push('…');
+        }
+        // Only the engine's own wording ("<Event> hook `label` ...") names a hook; a hook's
+        // stderr may contain backticks of its own.
+        let hook = cause
+            .strip_prefix(&format!("{hook_event} hook `"))
+            .and_then(|rest| rest.split_once('`'))
+            .map(|(label, _)| label.trim().to_string())
+            .filter(|label| !label.is_empty());
+        self.emit(|seq| ProtocolEvent::HookError {
+            session_id: sid.to_string(),
+            seq,
+            created_at: now_iso(),
+            hook_event: hook_event.to_string(),
+            hook,
+            tool_call_id: tool_call_id.map(str::to_string),
+            error: cause,
+        });
+    }
+
     /// Rule 31: store a `sandbox_refusal` policy event when `result` is a sandbox refusal. Two
     /// shapes: the launch was refused because the sandbox could not start (the contract's
     /// "refusing unsandboxed ..." strings), or a confined command was denied access. The cause

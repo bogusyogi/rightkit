@@ -336,6 +336,7 @@ impl SessionEngine {
                     // Rule 54: a non-blocking hook error leaves a recorded span naming the
                     // call and the cause, not only a stderr line.
                     tracing::warn!(tool = %effective_call.name, %message, "PreToolUse hook error (non-blocking)");
+                    self.emit_hook_error(&sid, "PreToolUse", Some(&effective_call.id), &message);
                     self.record_tool_runtime_span(
                         MiddlewarePhase::PreToolCall,
                         "hookError",

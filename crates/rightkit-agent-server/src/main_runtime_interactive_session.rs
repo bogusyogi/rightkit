@@ -7210,6 +7210,24 @@ mod interactive_session {
         format!("Prompt cache miss ({reason}): {lost} tokens re-billed{cost}{detail}")
     }
 
+/// A hook that failed without blocking (`hookError`): one line naming the event and the cause.
+fn hook_error_notice(event: &serde_json::Value) -> String {
+    let hook_event = event
+        .get("hookEvent")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("A");
+    let error = event
+        .get("error")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if error.is_empty() {
+        format!("{hook_event} hook failed; the turn went on.")
+    } else {
+        format!("Hook error (the turn went on): {error}")
+    }
+}
+
     /// Clear system line for the live-only persistence latch event.
     fn persistence_failed_notice(event: &serde_json::Value) -> String {
         let reason = event
@@ -7295,6 +7313,9 @@ mod interactive_session {
             },
             "persistenceFailed" => DaemonEvent::System {
                 text: persistence_failed_notice(event),
+            },
+            "hookError" => DaemonEvent::System {
+                text: hook_error_notice(event),
             },
             // Not shown as a line: the host keeps the latest figures for the
             // footer's context gauge (the full ledger stays in `/usage`).

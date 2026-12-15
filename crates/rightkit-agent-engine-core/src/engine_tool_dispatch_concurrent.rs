@@ -463,6 +463,7 @@ impl SessionEngine {
                         repair_attribution.as_ref(),
                     );
                     let mut hook_denied = false;
+                    let mut hook_error: Option<String> = None;
                     if arg_parse_error.is_none() {
                         if let Some(bus) = &hook_bus {
                             match bus
@@ -510,6 +511,7 @@ impl SessionEngine {
                                     message,
                                 ) => {
                                     tracing::warn!(tool = %call.name, %message, "PreToolUse hook error (non-blocking)");
+                                    hook_error = Some(message);
                                 }
                                 rightkit_hooks::agent_hooks::bus::PreToolUseOutcome::Proceed => {}
                             }
@@ -525,7 +527,7 @@ impl SessionEngine {
                         &workspace_root,
                     ) {
                         Ok(process_launch) => process_launch,
-                        Err(result) => return (call, *result),
+                        Err(result) => return (call, *result, hook_error),
                     };
                     let mut ctx = rightkit_agent_coding_tools::ToolContext::new(
                         &session_id,
@@ -658,7 +660,7 @@ impl SessionEngine {
                             is_error: result.is_error,
                         });
                     }
-                    (call, result)
+                    (call, result, hook_error)
                 }
             })
             .collect();
@@ -666,7 +668,7 @@ impl SessionEngine {
         let results = futures::future::join_all(futs).await;
 
         // Record all results sequentially (requires &mut self for transcript + emit).
-        for (call, result) in results {
+        for (call, result, hook_error) in results {
             // Record the post-execution mutation list before the engine has
             // any chance to forget. The post-edit guard and the unbacked-
             // mutation detector both read from `turn_results`. The
@@ -675,6 +677,9 @@ impl SessionEngine {
             // whichever call returned last.
             let mut result = result;
             let batch_sid = self.session_id.clone();
+            if let Some(error) = hook_error.as_deref() {
+                self.emit_hook_error(&batch_sid, "PreToolUse", Some(&call.id), error);
+            }
             self.emit_sandbox_refusal_events(&batch_sid, &call.id, &result);
             if let Err(error) = self.record_assurance_receipt(&call, &result) {
                 result.is_error = true;

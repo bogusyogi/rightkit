@@ -746,6 +746,7 @@ impl SessionEngine {
             } else {
                 eprintln!("[hook] {event} error (non-blocking): {error}");
             }
+            self.emit_hook_error(&session_id, event, None, error);
         }
         report
     }

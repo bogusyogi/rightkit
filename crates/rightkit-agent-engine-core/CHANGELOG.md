@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.5
+
+Needs `rightkit-agent-engine-protocol` 0.4.2.
+
+- A hook that fails without blocking now stores a `hookError` event, with the hook event, the hook's label when the engine's message names it, the tool call for `PreToolUse`, and the redacted cause (bogusyogi/coderight#170, #1980). This covers `UserPromptSubmit`, `PreToolUse` on both the single and the concurrent dispatch path, and the events the engine runs in its own turn: `SessionStart`, `Stop`, `SubagentStop`, `PreCompact`, `PostCompact`, `PreModelRequest`, `PostModelRequest`, `PostToolBatch`, `FileChanged` and `Interrupt`. `SessionEnd`, `PermissionRequest` and `PermissionDenied` hooks run detached from the turn and still only log. Before, the error reached only `tracing` or stderr, and on the single `PreToolUse` path a runtime span, so no client could show it. The `tracing` and stderr lines and the runtime span stay.
+- `conduit::seq_of` returns `ProtocolEvent::seq()` instead of matching every kind, so it compiles against later protocol versions.
+
 ## 0.2.4
 
 Additive; an engine whose host never calls the new methods behaves as 0.2.3.

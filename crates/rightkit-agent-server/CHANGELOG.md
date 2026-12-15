@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.16
+
+- A session created without a model, which runs on the daemon's own engine, now hands that engine's route to its sub-agents in single-model mode (bogusyogi/coderight#68). Before, its children re-derived a provider from the model's name, so `claude-*` went to OpenRouter. With a daemon started as `--model anthropic-direct::claude-haiku-5-5`, every executed and corpus bakeoff worker was refused with 401 and the bakeoff answered "live execution cost is unavailable". The route is the one `--provider` or the `provider::model` form of `--model` named, and is used only while the child's model is the engine's model. A configured boss model that replaces it drops the route.
+- A session bound to the daemon engine's own route, whose workspace does not configure that route, uses the engine's base URL and key (bogusyogi/coderight#68). A bakeoff worker runs in a disposable worktree without the project's `.coderight/config.toml`. Before, it fell through to the provider catalog, which has no entry for a configured route name such as `anthropic-direct`, and every request failed with "invalid provider URL: relative URL without a base".
+- An executed bakeoff compares a worker's answer without the `[sub-agent result] {...}` outcome trailer the worker adds for its parent (bogusyogi/coderight#68). Before, the trailer was part of the compared response, so no answer could match its expected text, and every task was reported as `wrong_output`.
+- `hookError` is listed in the contract's `ProtocolEvent` kinds, and the terminal shows it as one line: "Hook error (the turn went on): <cause>" (bogusyogi/coderight#170).
+
 ## 0.3.15
 
 - `POST /schedules` refuses a time zone outside the supported set with 400 and its reason, `unsupported IANA time zone: <zone>` for an Area/City name, as the scheduler contract (D28) states. Before, every validation failure in schedule creation answered "schedule create refused: Bad Request".

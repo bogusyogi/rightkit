@@ -1476,14 +1476,24 @@ impl DaemonState {
         if let Some(route) = configured_route {
         (route.model_id, route.base_url, route.api_key, route.approved_private, route.compat) } else {
         if explicit_native_provider.is_some() {
-        let route = native_provider_fallback_route(
-            &d.provider_id,
-            &d.model_id,
-            requested_effort.clone(),
-            options.thinking_budget_tokens,
-            options.disable_thinking,
-            global_cfg.fallback_models.clone(),
-        );
+        let route = self
+            .engine_route_for(
+                &d.provider_id,
+                &d.model_id,
+                requested_effort.clone(),
+                options.thinking_budget_tokens,
+                options.disable_thinking,
+            )
+            .unwrap_or_else(|| {
+                native_provider_fallback_route(
+                    &d.provider_id,
+                    &d.model_id,
+                    requested_effort.clone(),
+                    options.thinking_budget_tokens,
+                    options.disable_thinking,
+                    global_cfg.fallback_models.clone(),
+                )
+            });
         (route.model_id, route.base_url, route.api_key, route.approved_private, route.compat)
         } else {
         // Credentials belong to the route they were issued for: the global
@@ -1513,6 +1523,15 @@ impl DaemonState {
                     disable_thinking: options.disable_thinking,
                 },
             )
+            .or_else(|| {
+                self.engine_route_for(
+                    provider_id,
+                    &model_id,
+                    requested_effort.clone(),
+                    options.thinking_budget_tokens,
+                    options.disable_thinking,
+                )
+            })
             .unwrap_or_else(|| {
                 native_provider_fallback_route(
                     provider_id,

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2
+
+- New event `hookError` (`ProtocolEvent::HookError`): a hook failed without blocking, so the turn went on (bogusyogi/coderight#170, #1980). Fields: `hookEvent` (the hook event it ran for), `hook` (the hook's label, when the engine's message names it), `toolCallId` (when the event is about one tool call) and `error` (the cause, secrets redacted, at most 500 characters). It is a durable fact. A hook that blocks is still reported by `toolPolicyEvent` (`hook_block`).
+- `ProtocolEvent` is now `#[non_exhaustive]`: a `match` outside this crate needs a `_` arm, and `seq()`, `session_id()` and `created_at()` give the common fields. With it, a new event kind is a minor addition. Adding `hookError` already breaks an exhaustive match: `rightkit-agent-engine-core` up to 0.2.4 and `rightkit-bot-messaging` up to 0.3.2 had one, and do not compile with 0.4.2. Use engine-core 0.2.5 and bot-messaging 0.3.3 or later with it. In this workspace, no other dependent matched every kind.
+
 ## 0.4.1
 
 Fixes 0.4.0, whose changelog listed weak-name secret redaction that the code did not contain.

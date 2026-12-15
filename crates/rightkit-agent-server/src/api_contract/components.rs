@@ -36,7 +36,7 @@ fn api_contract_openapi_components() -> Map<String, Value> {
 
 /// Every `$kind` a `ProtocolEvent` can carry (crates/protocol `protocol_event.rs`; the test below
 /// keeps this list equal to the enum's `serde(rename)` names).
-const PROTOCOL_EVENT_KINDS: [&str; 57] = [
+const PROTOCOL_EVENT_KINDS: [&str; 58] = [
     "sessionStarted",
     "sessionTitleUpdated",
     "assistantDelta",
@@ -94,6 +94,7 @@ const PROTOCOL_EVENT_KINDS: [&str; 57] = [
     "selfReviewProposalReceived",
     "modelRouteDecision",
     "runGovernanceRejected",
+    "hookError",
 ];
 
 /// The event union one `data:` frame of `GET /sessions/{id}/events` holds. Every event carries

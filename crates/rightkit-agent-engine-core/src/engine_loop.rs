@@ -261,6 +261,7 @@ impl SessionEngine {
                 } else {
                     eprintln!("[hook] UserPromptSubmit error (non-blocking): {error}");
                 }
+                self.emit_hook_error(&hook_session_id, "UserPromptSubmit", None, error);
             }
             if report.is_denied() {
                 let message = format!(

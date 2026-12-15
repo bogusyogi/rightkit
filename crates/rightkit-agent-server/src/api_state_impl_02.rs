@@ -249,6 +249,24 @@ impl DaemonState {
         self
     }
 
+    /// Name the provider route the daemon's engine runs on (see `engine_route_provider`).
+    pub fn with_engine_route_provider(mut self, provider: Option<String>) -> Self {
+        self.engine_route_provider = provider
+            .map(|provider| provider.trim().to_string())
+            .filter(|provider| !provider.is_empty());
+        self
+    }
+
+    /// The daemon engine's route provider, when `model` is the model that engine runs.
+    pub(crate) fn engine_route_provider_for(&self, model: &str) -> Option<String> {
+        let model = model.trim();
+        let cfg = self.engine_cfg.as_ref()?;
+        if model.is_empty() || cfg.model_id.trim() != model {
+            return None;
+        }
+        self.engine_route_provider.clone()
+    }
+
     /// Attach the Lane-C transcript exporter built on the same authenticated
     /// native binding (`None` when the binding carried no service claim).
     pub fn with_transcript_exporter(
@@ -357,6 +375,36 @@ impl DaemonState {
             disable_thinking,
             Vec::new(),
         ))
+    }
+
+    /// The daemon engine's own route, for a session bound to that engine's provider and model
+    /// whose workspace does not configure the route (a bakeoff or isolation worktree has no
+    /// project config; bogusyogi/coderight#68). `None` when `provider` and `model` are not the
+    /// engine's.
+    pub(crate) fn engine_route_for(
+        &self,
+        provider: &str,
+        model: &str,
+        effort: Option<String>,
+        thinking_budget_tokens: Option<u32>,
+        disable_thinking: bool,
+    ) -> Option<crate::provider_client::ProviderRoute> {
+        let engine = self.engine_cfg.as_ref()?;
+        if self.engine_route_provider_for(model)?.as_str() != provider.trim() {
+            return None;
+        }
+        Some(crate::provider_client::ProviderRoute {
+            api_key: engine.api_key.clone(),
+            model_id: engine.model_id.clone(),
+            base_url: engine.base_url.clone(),
+            effort,
+            thinking_budget_tokens,
+            disable_thinking,
+            fallback_models: Vec::new(),
+            approved_private: false,
+            api_key_required: false,
+            compat: Default::default(),
+        })
     }
 
     pub(crate) fn provider_route_for_model(

@@ -522,6 +522,11 @@ pub struct DaemonState {
     pub deleted_session_ids: Arc<Mutex<HashSet<String>>>,
     pub token: String,
     pub engine_cfg: Option<EngineConfig>,
+    /// The provider route the daemon's own engine was started on (`--provider`, or the
+    /// `provider::model` form of `--model`), when one was named. A session created without a
+    /// route runs on `engine_cfg`; its children need this name to stay on the same route instead
+    /// of re-deriving a provider from the model's name.
+    pub engine_route_provider: Option<String>,
     /// Fixed Pro feature set. Empty in production, where the licence gate below decides; only a
     /// test or `test-mode` build seeds it (never from the environment).
     pub licensed_features: Arc<Mutex<HashSet<String>>>,

@@ -359,6 +359,9 @@ async fn serve(
         crate::api::record_engine_unavailable_reason(reason);
         None
     };
+    let engine_route_provider = engine_cfg.as_ref().and_then(|cfg| {
+        engine_route_provider(&config, model.as_deref(), provider.as_deref(), &cfg.model_id)
+    });
 
     // Load agent overrides from config files and apply them on top of builtins.
     let remote_cfg = config.remote.clone();
@@ -583,10 +586,15 @@ async fn serve(
         // Boss model from config overrides the CLI --model flag. The setting
         // accepts either a raw model slug or an agent alias such as
         // "conductor"; resolve aliases before building the provider route.
+        let route_provider = if resolved_boss_model.is_empty() || resolved_boss_model == cfg.model_id {
+            engine_route_provider
+        } else {
+            None
+        };
         if !resolved_boss_model.is_empty() {
             cfg.model_id = resolved_boss_model;
         }
-        state = state.with_engine(cfg);
+        state = state.with_engine(cfg).with_engine_route_provider(route_provider);
     }
     if !agent_overrides.is_empty() {
         state.agent_registry = Arc::new(effective_registry);

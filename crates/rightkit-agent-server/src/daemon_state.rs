@@ -1777,9 +1777,14 @@ impl DaemonState {
             {
                 if let Some(parent) = parent_session.as_ref() {
                     let parent_model = lock_recover(&parent.model, "session.model").clone();
-                    let parent_provider =
-                        lock_recover(&parent.provider_id, "session.provider_id").clone();
-                    if let Some(provider) = parent_provider.filter(|p| !p.trim().is_empty()) {
+                    // A parent created without a route runs on the daemon's own engine; its
+                    // children take that engine's route, not a provider guessed from the model's
+                    // name (an executed bakeoff's workers were sent to OpenRouter, #68).
+                    let parent_provider = lock_recover(&parent.provider_id, "session.provider_id")
+                        .clone()
+                        .filter(|p| !p.trim().is_empty())
+                        .or_else(|| state.engine_route_provider_for(&parent_model));
+                    if let Some(provider) = parent_provider {
                         if !parent_model.trim().is_empty() {
                             fork.use_route(&parent_model, &provider);
                         }
@@ -2217,7 +2222,7 @@ impl DaemonState {
                 },
             };
             let result_trailer = format!(
-                "\n\n[sub-agent result] {}",
+                "{SUBAGENT_RESULT_TRAILER}{}",
                 serde_json::json!({
                     "status": outcome_label,
                     "outcomeDetail": outcome_detail,
@@ -2905,4 +2910,15 @@ mod run_tree_budget_tests {
         );
         assert!(error.contains("auditor"), "{error}");
     }
+}
+
+/// What precedes the JSON outcome a sub-agent's output ends with (`status`, `costUsd`,
+/// `touchedFiles`, ...), for the parent to read. It is not part of the agent's own answer.
+pub(crate) const SUBAGENT_RESULT_TRAILER: &str = "\n\n[sub-agent result] ";
+
+/// A sub-agent's answer without the trailing `[sub-agent result]` outcome.
+pub(crate) fn without_subagent_result_trailer(output: &str) -> &str {
+    output
+        .rfind(SUBAGENT_RESULT_TRAILER)
+        .map_or(output, |at| &output[..at])
 }

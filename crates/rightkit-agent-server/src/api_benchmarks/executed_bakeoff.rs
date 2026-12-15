@@ -782,7 +782,9 @@ async fn execute_routed_candidate_body(
         let response = outcome
             .results
             .last()
-            .map(|result| result.output.clone())
+            .map(|result| {
+                crate::daemon_state::without_subagent_result_trailer(&result.output).to_string()
+            })
             .unwrap_or_default();
         let artifacts = execution_artifacts(isolated.task_path(), response, Some(verifier)).await?;
         return Ok(ExecutionRecord {
@@ -884,9 +886,11 @@ async fn execute_routed_candidate_body(
                 .unwrap_or(FailureKind::Unknown),
         ));
     }
+    // The answer is compared without the outcome trailer the worker adds for its parent;
+    // with it, no response could ever match the expected text (bogusyogi/coderight#68).
     let artifacts = execution_artifacts(
         isolated.task_path(),
-        final_result.output,
+        crate::daemon_state::without_subagent_result_trailer(&final_result.output).to_string(),
         coding_verifier.as_ref(),
     )
     .await?;
@@ -997,7 +1001,7 @@ async fn execute_single_agent_body(
     }
     let artifacts = execution_artifacts(
         isolated.task_path(),
-        result.output,
+        crate::daemon_state::without_subagent_result_trailer(&result.output).to_string(),
         coding_verifier.as_ref(),
     )
     .await?;

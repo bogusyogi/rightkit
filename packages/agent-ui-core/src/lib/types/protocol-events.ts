@@ -325,6 +325,17 @@ export type ProtocolEvent =
       reason: string;
     }
   | {
+      /** A hook failed without blocking; the turn went on. `error` is redacted and capped. */
+      $kind: "hookError";
+      sessionId: string;
+      seq: number;
+      createdAt: string;
+      hookEvent: string;
+      hook?: string;
+      toolCallId?: string;
+      error: string;
+    }
+  | {
       $kind: "dispatchDecided";
       sessionId: string;
       seq: number;

@@ -484,6 +484,30 @@ pub(crate) fn load_current_merged_config() -> rightkit_agent_config::HostConfig 
     load_merged_config_for_workspace(&cwd, &env_vars)
 }
 
+/// The provider route `--provider` / `--model provider::model` named for the daemon's engine, when
+/// the engine still runs that route's model (a configured boss model replaces it).
+pub(crate) fn engine_route_provider(
+    config: &rightkit_agent_config::HostConfig,
+    requested_model: Option<&str>,
+    requested_provider: Option<&str>,
+    engine_model: &str,
+) -> Option<String> {
+    let requested_model = requested_model.map(str::trim).unwrap_or_default();
+    let (provider, model) = match requested_provider.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(provider) => (provider, requested_model.rsplit("::").next().unwrap_or_default()),
+        None => {
+            let (provider, model) = requested_model.split_once("::")?;
+            let known = config.provider_routes.contains_key(provider)
+                || rightkit_llm::agent_providers::find_provider(provider).is_some();
+            if !known {
+                return None;
+            }
+            (provider, model)
+        }
+    };
+    (!model.is_empty() && model == engine_model.trim()).then(|| provider.to_string())
+}
+
 pub(crate) fn resolve_engine_config(
     config: &rightkit_agent_config::HostConfig,
     requested_model: Option<&str>,
