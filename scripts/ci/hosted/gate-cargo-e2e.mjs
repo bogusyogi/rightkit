@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { archiveTool } from "../registry-consumer.mjs";
+import { OWNER_STEP } from "./gate-owner-step.mjs";
 
 const name = "rk_archive_probe";
 const stem = name + "-0.1.0";
@@ -33,8 +34,8 @@ export function producerPlan(pack) {
   return plan(b, [{ cmd: pack, outputs: [archive] }], ["cargo test --tests --release --locked --offline"]);
 }
 
-// The consumer's step that compiles its library and test: its cache record is the owner the join checks.
-export const OWNER_STEP = "b:2";
+// The consumer's step that compiles its library and test (gate-owner-step.mjs): its cache record is the owner the join checks.
+export { OWNER_STEP };
 
 // The consumer builds the archive's sources, unpacked as a member of its own workspace.
 export function consumerPlan(alternate) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { engineCases, requirePasses } from "./gate-regressions.mjs";
-import { OWNER_STEP } from "./hosted/gate-cargo-e2e.mjs";
+import { OWNER_STEP } from "./hosted/gate-owner-step.mjs";
 
 const sha = /^[0-9a-f]{40}$/;
 const digest = /^[0-9a-f]{64}$/;

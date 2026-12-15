@@ -224,6 +224,10 @@ jobs:
             scripts/ci/reviewed-candidate.mjs
             scripts/ci/gate-qualification.mjs
             scripts/ci/gate-native-result.mjs
+            scripts/ci/gate-regressions.mjs
+            scripts/ci/gate-toolchain-journey.mjs
+            scripts/ci/hosted/gate-owner-step.mjs
+            docs/gate-acceptance/README.md
             scripts/ci/publish-admission.mjs
             scripts/ci/merge-batch.mjs
             packages/release/pack-digest.mjs

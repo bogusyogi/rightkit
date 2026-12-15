@@ -4,7 +4,7 @@ import test from "node:test";
 import { parseYaml } from "./workflow-yaml.mjs";
 import { candidateIdentity, qualification } from "./gate-native-result.mjs";
 import { engineCases, goPasses } from "./gate-regressions.mjs";
-import { OWNER_STEP } from "./hosted/gate-cargo-e2e.mjs";
+import { OWNER_STEP } from "./hosted/gate-owner-step.mjs";
 
 // Data integrity tests only. The gate and Cargo actually run in the native jobs.
 const archive = { unit: "@rightkit/release", version: "1.2.3", workspace: "release-package", rel: "rightkit-release.tgz",

@@ -64,3 +64,39 @@ for (const [name, mutate] of mutations) {
     assert.throws(() => assertJoinedGateRoute(doc));
   });
 }
+
+// 15 December 2026: publish-direct 49484342513 refused @rightkit/release 0.6.103 at upload with "Cannot find module
+// scripts/ci/gate-regressions.mjs imported from scripts/ci/gate-native-result.mjs": the upload job checks out only the
+// files it lists, and #2382 gave gate-native-result.mjs imports the list did not carry. Every module the scripts it
+// runs import (statically, relatively) must be in its sparse checkout, and so must a file one of them reads on load.
+test("the upload job's sparse checkout holds every module its scripts import", () => {
+  const rootUrl = new URL("../../", import.meta.url);
+  const steps = load().jobs.upload.steps;
+  const sparse = String(steps.find((s) => s.with?.["sparse-checkout"] && !s.with?.path)?.with["sparse-checkout"] ?? "")
+    .split("\n").map((l) => l.trim().replace(/^\//, "")).filter(Boolean);
+  assert.ok(sparse.length > 10, "the upload job has a sparse checkout list");
+  const listed = new Set(sparse);
+  const rel = (url) => url.pathname.slice(rootUrl.pathname.length);
+  const missing = new Set();
+  const seen = new Set();
+  // From what the job runs (every `node <script>` in its steps) and the gate verifiers it loads by dynamic import
+  // (every listed scripts/ci/gate-*.mjs, gate-qualification.mjs among them).
+  const stack = [...new Set([...steps.flatMap((s) => [...String(s.run ?? "").matchAll(/\bnode\s+(\S+\.mjs)/g)].map((m) => m[1])),
+    ...sparse.filter((f) => /^scripts\/ci\/gate-[\w-]+\.mjs$/.test(f))])];
+  assert.ok(stack.length, "the upload job runs a script");
+  while (stack.length) {
+    const f = stack.pop();
+    if (seen.has(f)) continue;
+    seen.add(f);
+    if (!listed.has(f)) missing.add(f);
+    const url = new URL(f, rootUrl);
+    if (!fs.existsSync(url)) continue;
+    const text = fs.readFileSync(url, "utf8");
+    for (const m of text.matchAll(/^\s*(?:import|export)\b[^"'`;]*?\bfrom\s*["'](\.{1,2}\/[^"']+)["']|^\s*import\s*["'](\.{1,2}\/[^"']+)["']/gm)) {
+      stack.push(rel(new URL(m[1] ?? m[2], url)));
+    }
+  }
+  assert.deepEqual([...missing].sort(), [], "modules the upload job imports but does not check out");
+  // gate-regressions.mjs reads the ledger when it loads.
+  assert.ok(listed.has("docs/gate-acceptance/README.md"), "the ledger gate-regressions.mjs reads on load");
+});
