@@ -932,6 +932,7 @@ Every operative requirement id of this contract, its subject, status (`operative
 | GC-T21 | Concurrent retries need durable shared coordination at existing boundaries | operative | - |
 | GC-T22 | Publication runs through CI by default | operative | - |
 | GC-T23 | RightKit publishes automatically after a requested, gate-dispatched qualification passes; local publication stays under GC-T22 (amended 2026-12-11) | operative | - |
+| GC-T23a | A package publishes on its own commit's qualification; main's tip being red, mid-run or ahead never blocks it (2026-12-15) | operative | - |
 | GC-T25 | CI starts only by explicit gate dispatch. Pushes, merges and pull requests start nothing, including on `main`. Preserve qualification and publication safeguards (2026-12-13) | operative | - |
 | GC-T26 | Every repository pins the latest stable node and pnpm (node 26.15.0, pnpm 12.29.0 on 2026-12-11); dated records keep what they recorded | operative | rightkit#2239 |
 | GC-I01 | Snapshot root | operative | D1, B11, BR16, §10 |
