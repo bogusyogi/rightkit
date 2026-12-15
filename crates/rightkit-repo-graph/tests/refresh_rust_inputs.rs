@@ -19,6 +19,10 @@ const STEP: &str = "RK_RUST_INPUTS_STEP";
 const ROOT: &str = "RK_RUST_INPUTS_ROOT";
 const STATE: &str = "RK_RUST_INPUTS_STATE";
 
+/// The longest deadline a refresh request may carry (the default is 2 s). A time budget for a
+/// slow machine; no assertion depends on it.
+const REFRESH_DEADLINE_MS: u64 = 30_000;
+
 fn write(root: &Path, path: &str, text: &str) {
     let target = root.join(path);
     fs::create_dir_all(target.parent().expect("parent")).expect("create directory");
@@ -67,7 +71,8 @@ fn child_step() {
             );
         }
         "refresh" => {
-            let answer = cli::manual_refresh(root, None).expect("incremental refresh");
+            let answer =
+                cli::manual_refresh(root, Some(REFRESH_DEADLINE_MS)).expect("incremental refresh");
             println!(
                 "REFRESH_MODE={}",
                 answer

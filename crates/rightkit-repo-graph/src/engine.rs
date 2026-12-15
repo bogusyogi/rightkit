@@ -1074,13 +1074,34 @@ thread_local! {
     static BUILD_BATCH_IN_FORCE: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
+/// Environment variable that lowers the bytes one partial refresh or refresh batch may materialise
+/// below `PARTIAL_REFRESH_BYTE_BUDGET`, so a test can force the staged batches of a large-delta
+/// refresh with a small repository. A larger value, or one that is not a number, is ignored.
+pub const REFRESH_BATCH_BYTES_ENV: &str = "RIGHTKIT_REPO_GRAPH_REFRESH_BATCH_BYTES";
+
+/// The bytes one partial refresh, and one refresh batch, may materialise: the smaller budget a
+/// batched build sets on this thread, else the partial-refresh budget (lowered by
+/// `REFRESH_BATCH_BYTES_ENV`).
+fn refresh_budget_bytes() -> u64 {
+    static OVERRIDE: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    BUILD_BATCH_IN_FORCE.with(Cell::get).unwrap_or_else(|| {
+        let lowered = *OVERRIDE.get_or_init(|| {
+            std::env::var(REFRESH_BATCH_BYTES_ENV)
+                .ok()
+                .and_then(|value| value.trim().parse::<u64>().ok())
+        });
+        lowered
+            .map(|bytes| bytes.max(crate::memory::ESTIMATED_BYTES_PER_ROW * 2))
+            .map_or(crate::memory::PARTIAL_REFRESH_BYTE_BUDGET, |bytes| {
+                bytes.min(crate::memory::PARTIAL_REFRESH_BYTE_BUDGET)
+            })
+    })
+}
+
 /// Whether a partial refresh of `rows` rows fits the budget in force on this thread: the
 /// partial-refresh budget, or the smaller one a batched build sets.
 fn refresh_fits(rows: u64) -> bool {
-    let budget = BUILD_BATCH_IN_FORCE
-        .with(Cell::get)
-        .unwrap_or(crate::memory::PARTIAL_REFRESH_BYTE_BUDGET);
-    crate::memory::estimated_graph_bytes(rows) <= budget
+    crate::memory::estimated_graph_bytes(rows) <= refresh_budget_bytes()
 }
 
 /// Holds the batched-build budget on this thread until dropped.
@@ -1179,21 +1200,24 @@ fn run_batches(
         changed,
         repair,
     } = delta;
-    let batch_bytes = BUILD_BATCH_IN_FORCE
-        .with(Cell::get)
-        .unwrap_or(crate::memory::PARTIAL_REFRESH_BYTE_BUDGET);
+    let batch_bytes = refresh_budget_bytes();
     let fingerprint = run.as_ref().map(|run| {
         run.attempt.reach("scan");
         (
             crate::git_source_observation::git_source_observation(&root.to_string_lossy()),
-            refresh_plan_digest(request, &files, &repair),
+            refresh_plan_digest(request, &files, &changed, &repair),
         )
     });
     if let Some(run) = &run {
         run.attempt.reach("plan");
     }
     let after: HashSet<&str> = files.iter().map(|file| file.path.as_str()).collect();
+    // The change set arrives in no fixed order (the re-derived paths come from a hash set), and a
+    // saved batch is only reusable when the next attempt cuts the same batches, so the order is
+    // made a function of the paths alone. Deleted files stay first.
     let mut changed = changed;
+    changed.sort_unstable();
+    changed.dedup();
     changed.sort_by_key(|path| after.contains(path.as_str()));
     let mut batches: Vec<Vec<String>> = Vec::new();
     let mut batch_rows: Vec<u64> = Vec::new();
@@ -1275,11 +1299,15 @@ fn run_batches(
 
 /// Digest of what every batch of a refresh shares: this build and its extractors, the event, the
 /// post-change file set by path (the resolvers ask which files exist), the hashes of the build
-/// configuration files they read, and the repair set. A batch's own files are checked by hash on
-/// their own.
+/// configuration files they read, the content hash of every file of the delta, and the repair set.
+/// A batch's own files are also checked by hash on their own. The delta's hashes belong here
+/// because a batch reads the current content of files outside it (framework intelligence reads
+/// the other users of a shared domain from the post-change file set, including files of later
+/// batches), so a saved batch is only valid while every file of the delta is as it was.
 fn refresh_plan_digest(
     request: &BlueprintRequest,
     files: &[graph::FileRecord],
+    changed: &[String],
     repair: &HashSet<String>,
 ) -> String {
     let mut digest = crate::refresh_progress::PlanDigest::new();
@@ -1287,10 +1315,13 @@ fn refresh_plan_digest(
     digest.field(graph::PROVIDER_VERSION);
     digest.field(&graph::GRAPH_SCHEMA_VERSION.to_string());
     digest.field(&format!("{:?}", parse_event_kind(request)));
+    let delta: HashSet<&str> = changed.iter().map(String::as_str).collect();
     let mut inputs: Vec<(&str, &str)> = files
         .iter()
         .map(|file| {
-            let hash = if crate::static_provider::is_build_config_file(&file.path) {
+            let hash = if crate::static_provider::is_build_config_file(&file.path)
+                || delta.contains(file.path.as_str())
+            {
                 file.content_hash.as_str()
             } else {
                 ""
