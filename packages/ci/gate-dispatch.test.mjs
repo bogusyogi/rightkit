@@ -297,6 +297,16 @@ test("the gate the door runs and the gate the runners build are one commit (bogu
   const { gate } = JSON.parse(readFileSync(path.resolve(here, "../../infrastructure/rightkit-cli/internal/policy/policy.json"), "utf8"));
   assert.equal(gate.repository, RUSTRIGHT_GATE.repository);
   assert.equal(gate.commit, GATE_COMMIT, "the CLI workflow generator must pin the same gate as the door");
+  // The CLI's reference applications are generated from that policy. A pin moved without regenerating them left
+  // two of them fetching an older gate. Only the CLI's own Go test compared them, and no job ran it (14 December 2026).
+  const apps = path.resolve(here, "../../infrastructure/rightkit-cli/testdata/apps");
+  const fetched = [];
+  for (const file of readdirSync(apps, { recursive: true }).filter((f) => f.endsWith(path.join(".github", "workflows", "gate.yml")))) {
+    const text = readFileSync(path.join(apps, file), "utf8");
+    for (const [, commit] of text.matchAll(/fetch bogusyogi\/rustright "\$RUNNER_TEMP\/gate-src" ([0-9a-f]{40})/g)) fetched.push([file, commit]);
+  }
+  assert.ok(fetched.length >= 2, "no reference application builds the gate");
+  for (const [file, commit] of fetched) assert.equal(commit, GATE_COMMIT, `${file} fetches another gate: regenerate the reference applications`);
 });
 
 test("every job that calls the door carries the pinned gate, RK_GATE and GATE_HOME before the call (rightkit#2264, item 139)", () => {
