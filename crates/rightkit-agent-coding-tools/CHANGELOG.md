@@ -3,6 +3,7 @@
 ## 0.2.5
 
 - A foreground shell command is stopped with its whole session when the future running it is dropped before the command was reaped. A turn interrupted by a session kill drops its tool call instead of signalling the call's cancel channel, so before, the shell and anything it started (`sleep 300 & …; wait`) kept running after the kill (bogusyogi/coderight#287 DFX-03). The cancel and timeout paths are unchanged.
+- `run_program` reports `run_program timed out` when a program is stopped at its deadline by the interrupt handler (a synchronous endless loop such as `while(true){}`). Before, the caller got QuickJS's own uncatchable-exception text (bogusyogi/coderight#259).
 - Requires rightkit-child-process 0.5.17 (`signal_session`).
 
 ## 0.2.4
