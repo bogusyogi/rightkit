@@ -172,3 +172,13 @@ test("one candidate workflow joins both native consumers before exposing a quali
   assert.match(JSON.stringify(doc.jobs.qualified.steps), /qualify-gate-package\.mjs join/);
   assert.match(JSON.stringify(doc.jobs.qualified.steps), /qualified-gate-/);
 });
+
+test("the package qualification unpacks with the system tar, which reads a Windows drive as a drive", () => {
+  // Run 49437516770 (15 December 2026): on windows-2025 Git's GNU tar came first on PATH and read
+  // D:\a\_temp\...\rightkit-release.tgz as a file on a remote host "D". registry-consumer.mjs already named System32's tar.
+  const dir = path.dirname(fileURLToPath(import.meta.url));
+  for (const file of ["qualify-gate-package.mjs", "gate-native-journey.mjs", "gate-native-result.mjs", "gate-qualification.mjs"]) {
+    const text = fs.readFileSync(path.join(dir, file), "utf8");
+    assert.doesNotMatch(text, /(?:spawnSync|execFileSync|spawn|execFile)\(\s*["']tar["']/, `${file} runs whatever tar is first on PATH`);
+  }
+});

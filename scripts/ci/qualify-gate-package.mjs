@@ -13,6 +13,7 @@ import { readArchiveEntries, scanArchiveForSecrets } from "./archive-secret-scan
 import { GATE_DISTRIBUTION_UNITS, GATE_QUALIFICATION_HOSTS, GATE_QUALIFICATION_SCHEMA, fileSha256, validateJourneySummary, validateLiveCIOnly, validateGateQualification } from "./gate-qualification.mjs";
 import { cargoJourney } from "./hosted/gate-cargo-e2e.mjs";
 import { engineRegressions } from "./hosted/gate-engine-regressions.mjs";
+import { archiveTool } from "./registry-consumer.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const { GITHUB_SHA: commit, RUNNER_TEMP: temp, RUSTRIGHT: engine } = process.env;
@@ -140,7 +141,7 @@ async function consume() {
     const target = path.join(consumed, unit.name.split("/")[1]);
     fs.mkdirSync(target, { recursive: true });
     // The strict archive reader above rejected links, absolute paths and path traversal before extraction.
-    execFileSync("tar", ["-xzf", file, "-C", target], { windowsHide: true });
+    execFileSync(archiveTool(), ["-xzf", file, "-C", target], { windowsHide: true }); // GNU tar reads D: as a host
     unpacked.set(unit.name, path.join(target, "package"));
   }
   const pkg = unpacked.get("@rightkit/release"), generator = unpacked.get("@rightkit/ci");
