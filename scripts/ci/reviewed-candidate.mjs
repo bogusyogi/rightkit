@@ -461,7 +461,10 @@ function zipMember(bytes, entry, limit) {
   return out.length === entry.size && out.length <= limit && zlib.crc32(out) === entry.crc ? out : null;
 }
 
-function proofZip(bytes, zipFile, wanted, spawn) {
+// A name part starts with a letter or digit and holds only letters, digits and . _ + space -: no separator, no "..",
+// nothing that ends in a dot or space. "+" is allowed: the native artifacts carry stand-in compilers named c++, clang++
+// and g++, and publish-direct 49485116947 refused 0.6.103 for them (15 December 2026).
+export function proofZip(bytes, zipFile, wanted, spawn) {
   requireThat(Buffer.isBuffer(bytes) && bytes.length <= 512 * 1024 * 1024 && bytes.length >= 22, "invalid proof ZIP size");
   let end = -1;
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
@@ -479,7 +482,7 @@ function proofZip(bytes, zipFile, wanted, spawn) {
     requireThat(next <= end && bytes.readUInt16LE(cursor + 34) === 0 && !(flags & 1), "encrypted/foreign proof ZIP entry");
     const nameBytes = bytes.subarray(cursor + 46, cursor + 46 + length), name = nameBytes.toString("utf8");
     const parts = name.replace(/\/$/, "").split("/");
-    requireThat(Buffer.from(name).equals(nameBytes) && name.length <= 1024 && !/[\\\x00-\x1f\x7f:]/.test(name) && parts.every((part) => /^[A-Za-z0-9][A-Za-z0-9._ -]*$/.test(part) && !/[. ]$/.test(part)) && !entries.has(name), "unsafe/duplicate proof ZIP path");
+    requireThat(Buffer.from(name).equals(nameBytes) && name.length <= 1024 && !/[\\\x00-\x1f\x7f:]/.test(name) && parts.every((part) => /^[A-Za-z0-9][A-Za-z0-9._+ -]*$/.test(part) && !/[. ]$/.test(part)) && !entries.has(name), "unsafe/duplicate proof ZIP path");
     const type = mode & 0xf000, directory = name.endsWith("/");
     requireThat((type === 0 || type === (directory ? 0x4000 : 0x8000)) && !(bytes.readUInt32LE(cursor + 38) & 0x400), "proof ZIP contains nonregular entry");
     entries.set(name, { size: bytes.readUInt32LE(cursor + 24), directory, method: bytes.readUInt16LE(cursor + 10), crc: bytes.readUInt32LE(cursor + 16), packed: bytes.readUInt32LE(cursor + 20), local: bytes.readUInt32LE(cursor + 42), directoryAt: offset, nameBytes: Buffer.from(nameBytes) }); cursor = next;
