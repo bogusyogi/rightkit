@@ -4,6 +4,7 @@
 
 - A session created with a `parentSessionId` and no permission mode starts in AutoSafe, as the engine configuration and the create-time Bypass refusal already assumed. Before, its live mode was seeded with Bypass, so over `POST /sessions` such a child ran a destructive shell command with no approval, in a trusted or an untrusted workspace (bogusyogi/coderight `journeys/w1orch` and `journeys/a`). A child forked or delegated by a session still takes its parent's mode, never above it. The scheduled-run verifier, which names no mode, now runs in AutoSafe.
 - Side calls to the provider (the session title, the skill loop, background review) redact secret-shaped values before the request leaves, as a turn does. Before, the title request sent the first user message raw, so a token pasted into a session reached the provider unredacted (bogusyogi/coderight `journeys/w24fixed`).
+- A request that goes out with no Membrane context because Membrane was unavailable when the daemon started now records one durable `context_degraded` receipt, as contract rule 26 requires. Before, the degraded path never reached request authorization, which is where the receipt is written, so such a session recorded none. A request rebuilt for a retry still records one receipt (bogusyogi/coderight `journeys/d24_prov`, #262).
 
 ## 0.3.11
 
