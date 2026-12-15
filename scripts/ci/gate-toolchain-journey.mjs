@@ -20,19 +20,6 @@ function environment(source, changes) {
   return { ...Object.fromEntries(Object.entries(source).filter(([name]) => !remove.has(name.toUpperCase()))), ...changes };
 }
 
-function executable(name, env) {
-  const key = Object.keys(env).find((key) => key.toUpperCase() === "PATH");
-  const extensions = process.platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""];
-  for (const dir of String(env[key] ?? "").split(path.delimiter)) {
-    if (!dir) continue;
-    for (const ext of extensions) {
-      const file = path.join(dir.replace(/^"|"$/g, ""), name + ext);
-      if (fs.existsSync(file) && fs.statSync(file).isFile()) return path.resolve(file);
-    }
-  }
-  throw new Error(`the native toolchain witness needs the real ${name} on PATH`);
-}
-
 function ledger(file) {
   if (!fs.existsSync(file)) return [];
   const raw = fs.readFileSync(file, "utf8");
@@ -116,6 +103,27 @@ function logsUnder(root) {
   });
 }
 
+// The Rustup proxies this journey witnesses: the first folder on PATH whose rustc is the rustup program itself (Rustup
+// installs its proxies as links to, or copies of, itself). The first rustup on PATH need not be that folder: on macOS
+// (r22 run 49444125856) the rustc beside it was another program. Every folder seen is kept as evidence and named
+// when none qualifies.
+export function rustupProxies(env, { platform = process.platform, hash = sha256 } = {}) {
+  const key = Object.keys(env).find((name) => name.toUpperCase() === "PATH");
+  const ext = platform === "win32" ? ".exe" : "";
+  const isFile = (file) => { try { return fs.statSync(file).isFile(); } catch { return false; } };
+  const seen = [];
+  for (const raw of String(env[key] ?? "").split(path.delimiter)) {
+    const dir = raw.replace(/^"|"$/g, "");
+    if (!dir) continue;
+    const rustup = path.resolve(dir, "rustup" + ext), rustc = path.resolve(dir, "rustc" + ext);
+    if (!isFile(rustup)) continue;
+    const row = { dir: path.resolve(dir), rustup_sha256: hash(rustup), rustc_sha256: isFile(rustc) ? hash(rustc) : null };
+    seen.push(row);
+    if (row.rustc_sha256 === row.rustup_sha256) return { dir: row.dir, rustup, rustc, seen };
+  }
+  throw new Error(`the native toolchain witness needs Rustup's proxies on PATH: no folder holds a rustc that is rustup itself (${JSON.stringify(seen)})`);
+}
+
 export async function toolchainJourney({ pkg, env, run, repo, write, commit, engine, probe }) {
   assert.ok(path.isAbsolute(probe) && fs.statSync(probe).isFile(), "real qualified probe is required");
   const started = Date.now(), deadline = started + 8 * 60_000;
@@ -125,8 +133,9 @@ export async function toolchainJourney({ pkg, env, run, repo, write, commit, eng
   const root = path.join(dir, "rustup"), observers = path.join(dir, "observers");
   fs.mkdirSync(root); fs.mkdirSync(observers);
   assert.deepEqual(fs.readdirSync(root), [], "installer witness must begin with an empty Rustup root");
-  const rustup = executable("rustup", env);
-  const realRustc = path.join(path.dirname(rustup), "rustc" + (process.platform === "win32" ? ".exe" : ""));
+  const proxies = rustupProxies(env);
+  writeJSON(path.join(evidence, "rustup-proxies.json"), proxies.seen);
+  const rustup = proxies.rustup, realRustc = proxies.rustc;
   assert.equal(sha256(realRustc), sha256(rustup), "rustc must be the real Rustup proxy, not a replacement compiler");
   const observed = path.join(observers, path.basename(realRustc)), events = path.join(evidence, "rustup.jsonl");
   fs.copyFileSync(probe, observed, fs.constants.COPYFILE_EXCL); fs.chmodSync(observed, 0o755);
@@ -135,7 +144,7 @@ export async function toolchainJourney({ pkg, env, run, repo, write, commit, eng
   const floor = path.join(env.GATE_HOME, "floor.json"), floorHash = sha256(floor);
   const homeA = path.join(dir, "home-a"), homeB = path.join(dir, "home-b");
   for (const home of [homeA, homeB]) { fs.mkdirSync(home); fs.copyFileSync(floor, path.join(home, "floor.json")); }
-  const configured = (home) => environment(env, { GATE_HOME: home, RUSTUP_HOME: root, PATH: observers + path.delimiter + originalPath });
+  const configured = (home) => environment(env, { GATE_HOME: home, RUSTUP_HOME: root, PATH: [observers, proxies.dir, originalPath].join(path.delimiter) });
   const envA = configured(homeA), envB = configured(homeB);
   const paths = (environment) => JSON.parse(execFileSync(env.RK_GATE, ["paths", "--json"], { env: environment, encoding: "utf8", windowsHide: true, timeout: 30_000 }));
   const pathsA = paths(envA), pathsB = paths(envB);

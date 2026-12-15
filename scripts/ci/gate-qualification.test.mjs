@@ -10,6 +10,7 @@ import { syntheticLiveCIOnly } from "./fixtures/synthetic-live-ci-only.mjs";
 import { syntheticNativeTransitions } from "./fixtures/synthetic-native-transitions.mjs";
 import { syntheticRegressionReplay } from "./fixtures/synthetic-regression-replay.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
+import { rustupProxies } from "./gate-toolchain-journey.mjs";
 
 const commit = "1".repeat(40), engine = "2".repeat(40), tree = "3".repeat(40);
 const repository = "bogusyogi/rightkit";
@@ -210,4 +211,22 @@ test("every lane the package qualification renders holds what the qualification 
     }
     assert.deepEqual(lanes, ["node:ci.yml", "hybrid:ci.yml", "hybrid:release-candidate.yml"]);
   } finally { fs.rmSync(fixture, { recursive: true, force: true }); }
+});
+
+test("the toolchain journey witnesses Rustup's own proxies, not another rustup and compiler earlier on PATH", () => {
+  // r22 run 49444125856 (macOS): the first rustup on PATH stood beside a rustc that was another program.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rk-proxies-"));
+  try {
+    const other = path.join(root, "other"), cargo = path.join(root, "cargo-bin"), empty = path.join(root, "empty");
+    for (const dir of [other, cargo, empty]) fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(other, "rustup"), "a packaged rustup");
+    fs.writeFileSync(path.join(other, "rustc"), "a compiler of its own");
+    fs.writeFileSync(path.join(cargo, "rustup"), "rustup itself");
+    fs.copyFileSync(path.join(cargo, "rustup"), path.join(cargo, "rustc"));
+    const found = rustupProxies({ PATH: [empty, other, cargo].join(path.delimiter) }, { platform: "linux" });
+    assert.equal(found.dir, cargo);
+    assert.equal(found.rustc, path.join(cargo, "rustc"));
+    assert.deepEqual(found.seen.map((row) => row.dir), [other, cargo], "every rustup seen is evidence");
+    assert.throws(() => rustupProxies({ PATH: [empty, other].join(path.delimiter) }, { platform: "linux" }), /no folder holds a rustc that is rustup itself.*other/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
