@@ -7,6 +7,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { GATE_COMMIT } from "../../packages/release/gate/gate-pin.mjs";
+import { baseline, engineCases, linuxJourneys, rightkitCases } from "./gate-regressions.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const ledger = readFileSync(resolve(root, "docs/gate-acceptance/README.md"), "utf8");
@@ -45,7 +47,7 @@ function validate(text) {
     const level = proof.split(" ")[0];
     assert.match(level, /^(Replay|Source|Partial|Gap|Excluded)$/, id);
     assert.equal(level === "Excluded", disposition === "Outside", id);
-    const matches = [...proof.matchAll(/ \[(RR|RK|caught)\]\((\S+) "([^"]+)"\)/g)];
+    const matches = [...proof.matchAll(/ \[(RR|RE|RK|caught)\]\((\S+) "([^"]+)"\)/g)];
     assert.equal(level + matches.map(m => m[0]).join(""), proof, id + " malformed evidence link");
     const tests = new Set(), faults = new Set();
     for (const [, kind, url, name] of matches) {
@@ -53,6 +55,14 @@ function validate(text) {
       if (kind === "RR") {
         const base = "https://github.com/bogusyogi/rustright/blob/" + engine + "/";
         assert.ok(url.startsWith(base), id);
+        assert.match(url.slice(base.length), /^(qualification-gate\/src|testkit)\/(?:[\w-]+\/)*[\w-]+_test\.go#L[1-9]\d*$/, id);
+        assert.match(name, /^Test\w+$/, id);
+      }
+      if (kind === "RE") {
+        // A test in the engine commit this checkout pins. The engine's own qualification runs it on Windows and
+        // macOS; the native replay here selects RR links only, so an RE link adds nothing to that run.
+        const base = "https://github.com/bogusyogi/rustright/blob/" + GATE_COMMIT + "/";
+        assert.ok(url.startsWith(base), id + " cites an engine commit this checkout does not pin");
         assert.match(url.slice(base.length), /^(qualification-gate\/src|testkit)\/(?:[\w-]+\/)*[\w-]+_test\.go#L[1-9]\d*$/, id);
         assert.match(name, /^Test\w+$/, id);
       }
@@ -79,6 +89,12 @@ function validate(text) {
 }
 
 test("SSOT retains every observation and names existing local checks", () => {
+  assert.equal(baseline, "29198777957210e139bab3665b5031ccf75bebc24cb7c882c59fd31f90bd4603",
+    "SSOT decisions or named controls changed. Review the row diff before changing the baseline.");
+  assert.equal(rightkitCases().length, 94);
+  assert.equal(linuxJourneys().length, 5);
+  assert.equal(engineCases("win32").length, 93);
+  assert.equal(engineCases("darwin").length, 95);
   const rows = validate(ledger);
   for (const id of ["L24", "L27", "L67", "L112", "L124", "L128", "L182"]) {
     assert.equal(rows.get(id).disposition, "Revised", id + " must retain the changed policy");
@@ -93,6 +109,32 @@ test("SSOT retains every observation and names existing local checks", () => {
   for (const id of ["L34", "L45", "L46", "L47", "L87", "L93", "L101", "L171"]) {
     assert.ok(rows.get(id).matches.some(m => m[2].endsWith("/gate-ssot-cases.test.mjs")), id + " lost its executable case");
   }
+});
+
+test("each non-gap SSOT reference group retains a runnable control or an explicit hosted journey", () => {
+  const local = new Set([...rightkitCases(), ...linuxJourneys()]);
+  const native = new Set([...engineCases("win32"), ...engineCases("darwin")]);
+  const gaps = [];
+  for (const [id, { matches, level }] of validate(ledger)) {
+    if (level === "Excluded") continue;
+    if (level === "Gap") { gaps.push(id); continue; }
+    const selected = matches.some(([, kind, url, name]) => {
+      if (kind === "RE") return true;
+      if (kind === "RR") {
+        const file = url.split("/qualification-gate/src/")[1];
+        return file && native.has(["gate", ...file.split("/").slice(0, -1)].join("/") + ":" + name);
+      }
+      if (kind !== "RK") return false;
+      const file = url.slice(6);
+      if (file === "scripts/ci/gate-native-journey.mjs" || file === "scripts/ci/hosted/gate-harness-cleanup.test.mjs") return true;
+      return ["windows", "macos"].every(host => local.has(file + ":" + name.replace("${host}", host)));
+    });
+    assert.ok(selected, id + " has references but no selected regression control");
+  }
+  // Selection proves no behavior. Keep the remaining gaps visible even on a green run. Six of the eight
+  // historical gaps gained a test of their own on 14 December 2026; L28 and L80 cite only journeys that
+  // existed while they were gaps, so they stay gaps until a test reproduces them.
+  assert.deepEqual(gaps, ["L28", "L80"]);
 });
 
 test("preflight covers the matrix and every local test file the matrix reads", () => {
@@ -113,6 +155,10 @@ test("SSOT missing rows, duplicates, invented references and unsupported replay 
   assert.throws(() => validate(ledger.replace('"nativeJourney"', '"This test does not exist"')), /missing local test/);
   assert.throws(() => validate(ledger.replace('"L46 private', '"L93 private')), /L46 cites another case/);
   assert.throws(() => validate(ledger.replace(row, row.replace(/ \[caught\]\(.+?\)/, ""))), /L75 missing replay/);
+  // An engine test is cited at the commit this checkout pins and at no other.
+  const pinned = "/rustright/blob/" + GATE_COMMIT + "/";
+  assert.ok(ledger.includes("[RE](https://github.com/bogusyogi" + pinned), "no row cites a test of the pinned engine");
+  assert.throws(() => validate(ledger.replace(pinned, "/rustright/blob/" + engine + "/")), /cites an engine commit this checkout does not pin/);
 });
 
 if (process.env.GATE_SSOT_FILE) test("SSOT matches the exact archive snapshot and its numbered rows", () => {
@@ -126,18 +172,20 @@ if (process.env.GATE_SSOT_RUSTRIGHT) test("SSOT historical RustRight links resol
   // Resolve the immutable evidence against the actual Git object, even when a
   // later revision has renamed or moved its tests. Never fetch in a check.
   const cache = new Map();
-  const read = file => {
-    if (!cache.has(file)) cache.set(file, execFileSync("git", ["--no-lazy-fetch", "show", engine + ":" + file], {
-      cwd: process.env.GATE_SSOT_RUSTRIGHT, encoding: "utf8",
+  const read = (file, commit = engine) => {
+    const object = commit + ":" + file;
+    if (!cache.has(object)) cache.set(object, execFileSync("git", ["--no-lazy-fetch", "show", object], {
+      cwd: process.env.GATE_SSOT_RUSTRIGHT, encoding: "utf8", maxBuffer: 32 << 20,
     }));
-    return cache.get(file);
+    return cache.get(object);
   };
   const faults = JSON.parse(read("qualification-gate/src/selfcheck/mutations.json"));
   for (const [id, { matches, tests, faults: names }] of validate(ledger)) {
     for (const [, kind, url, name] of matches) {
-      if (kind !== "RR") continue;
-      const [file, n] = url.split(engine + "/")[1].split("#L");
-      assert.ok(read(file).split("\n")[Number(n) - 1]?.startsWith("func " + name + "("), id + " " + name);
+      if (kind !== "RR" && kind !== "RE") continue;
+      const commit = kind === "RR" ? engine : GATE_COMMIT;
+      const [file, n] = url.split(commit + "/")[1].split("#L");
+      assert.ok(read(file, commit).split("\n")[Number(n) - 1]?.startsWith("func " + name + "("), id + " " + name);
     }
     for (const name of names) {
       const fault = faults.find(f => f.name === name);
