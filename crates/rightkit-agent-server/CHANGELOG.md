@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.13
+
+- `POST /qualification/matrix/run` with no capabilities named runs every row of the matrix as written. Before, it looked each row up by its capability, so the two `read_file` rows both ran as `read_file.allowed`, and `read_file.outside_workspace` (the `/etc/hosts` probe) was never run or reported (bogusyogi/coderight#278, `journeys/d24_eng`).
+- The daemon writes held-back runtime-middleware records within about a second. The store is rewritten at most once a second, and a span or observation recorded inside that second was written only when the next record arrived or at shutdown. A span recorded right after a write, such as the guard being switched back on, could stay in memory indefinitely (bogusyogi/coderight#539, `journeys/d24_daemon`).
+
 ## 0.3.12
 
 - A session created with a `parentSessionId` and no permission mode starts in AutoSafe, as the engine configuration and the create-time Bypass refusal already assumed. Before, its live mode was seeded with Bypass, so over `POST /sessions` such a child ran a destructive shell command with no approval, in a trusted or an untrusted workspace (bogusyogi/coderight `journeys/w1orch` and `journeys/a`). A child forked or delegated by a session still takes its parent's mode, never above it. The scheduled-run verifier, which names no mode, now runs in AutoSafe.
