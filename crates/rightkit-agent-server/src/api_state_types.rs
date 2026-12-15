@@ -151,6 +151,11 @@ pub struct LiveSession {
     pub compaction_revision_notifier: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Set to `true` to interrupt the engine at its next iteration boundary.
     pub interrupt_tx: Option<tokio::sync::watch::Sender<bool>>,
+    /// Set to `true` when the session is removed from the daemon (deleted).
+    /// The engine task ends its loop at the next idle point and runs its
+    /// on-exit work (A204 auto-commit), even while another task still holds
+    /// a clone of this session.
+    pub removed_tx: tokio::sync::watch::Sender<bool>,
     /// Live permission-mode control; the engine adopts the latest value each turn.
     pub permission_mode_tx:
         Option<tokio::sync::watch::Sender<rightkit_agent_policy::PermissionMode>>,
@@ -279,6 +284,11 @@ impl Drop for PendingElicitationCleanup {
 }
 
 impl LiveSession {
+    /// Tell the engine task this session was removed, so its loop ends.
+    pub(crate) fn mark_removed(&self) {
+        let _ = self.removed_tx.send(true);
+    }
+
     /// Internal producers serialize with the same route authority as user admission.
     pub(crate) async fn send_route_bound_text(&self, text: String) -> Result<(), String> {
         let tx = self.msg_tx.as_ref().ok_or("session has no live engine")?;

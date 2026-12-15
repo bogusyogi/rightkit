@@ -624,6 +624,9 @@ pub(crate) async fn delete_session_handler(
             .filter_map(|session_id| sessions.remove(session_id))
             .collect()
     };
+    for live in &removed {
+        live.mark_removed();
+    }
     // A deleted session never resumes with its `trustWorkspace` config grant.
     for session_id in &deleted_ids {
         crate::daemon_state::set_session_config_grant(session_id, false);
