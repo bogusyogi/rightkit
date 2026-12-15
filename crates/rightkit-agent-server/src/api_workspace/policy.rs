@@ -122,13 +122,7 @@ pub(crate) fn is_secret_leaf(name: &str) -> bool {
         }
     }
     // ssh secret matches
-    if lower.starts_with("id_rsa")
-        || lower.starts_with("id_ed25519")
-        || lower.starts_with("id_ecdsa")
-    {
-        return true;
-    }
-    false
+    lower.starts_with("id_rsa") || lower.starts_with("id_ed25519") || lower.starts_with("id_ecdsa")
 }
 
 /// The same deny globs the file tools enforce (credential stores, key

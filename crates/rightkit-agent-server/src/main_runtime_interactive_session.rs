@@ -6725,6 +6725,12 @@ mod interactive_session {
             value: Option<&str>,
         ) -> Result<String, String> {
             let host = super::SessionExecutionHost::select().await?;
+            let here = (action == "fork_here").then(|| self.active_directory()).flatten();
+            let (action, value) = match (action, here.as_deref()) {
+                ("fork_here", Some(folder)) => ("fork_into", Some(folder)),
+                ("fork_here", None) => ("fork", value),
+                other => (other.0, value),
+            };
             let response = host.session_action(action, session_id, value).await?;
             if action == "export" {
                 return response

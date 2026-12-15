@@ -9904,7 +9904,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-coding-tools"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10335,7 +10335,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server"
-version = "0.3.5"
+version = "0.3.11"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -10422,7 +10422,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-skills"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "globset",
  "regex",
@@ -11297,7 +11297,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.6"
+version = "0.9.7"
 dependencies = [
  "core-foundation 0.10.1",
  "getrandom 0.4.3",

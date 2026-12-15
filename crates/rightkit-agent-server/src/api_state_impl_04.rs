@@ -1097,6 +1097,29 @@ impl DaemonState {
         let cache_warmth: Arc<Mutex<Option<CacheWarmth>>> = Arc::new(Mutex::new(None));
         let rendered_system_prompt: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let rendered_system_prompt_for_task = rendered_system_prompt.clone();
+        // An explicit session route or a qualified Direct route can start the native engine without a
+        // configured default. ChatGPT OAuth resolves at request construction.
+        let session_engine_cfg = self.engine_cfg.clone().or_else(|| {
+            // With no daemon-wide provider, a session still gets its own engine from the model it was asked
+            // for: an explicit `route::model` pair, or a bare model name that a configured route declares
+            // (the same resolution `run` uses to decide whether a provider exists; without this the
+            // run's pre-check passed and the session then answered "no model provider is active").
+            selected_model.and_then(|model| {
+                crate::main_runtime::resolve_engine_config(&workspace_config, Some(model), explicit_native_provider)
+            })
+        }).or_else(|| {
+            // Issue 455: a qualified Direct route is the session's own engine; it needs no daemon-wide default.
+            options
+                .resolved_inference_route
+                .as_ref()
+                .filter(|route| matches!(route.selection.authority, crate::inference_runtime::InferenceAuthority::Direct))
+                .map(|route| rightkit_agent_daemon::EngineConfig {
+                    api_key: String::new(),
+                    model_id: route.selection.model_id.clone(),
+                    base_url: route.endpoint.clone(),
+                    fallback_models: Vec::new(),
+                })
+        });
         {
         let transcript_bg = transcript.clone();
         let tasks_bg = tasks.clone();
@@ -1105,7 +1128,9 @@ impl DaemonState {
         let updated_at_for_auto = updated_at_state.clone();
         let auto_title_started = auto_title_started.clone();
         let storage_for_auto = self.storage.clone();
-        let engine_cfg_for_auto = self.engine_cfg.clone();
+        // The title is generated on the engine the session itself runs on, so a session whose
+        // route is its own (no daemon-wide default) is titled too.
+        let engine_cfg_for_auto = session_engine_cfg.clone();
         let session_id_for_auto = id.to_string();
         let workspace_root_for_auto = workspace_root.to_string();
         let conduit_for_auto = conduit.clone();
@@ -1312,29 +1337,6 @@ impl DaemonState {
                 decision_expires_at_unix_ms: 0,
             },
         ));
-        // An explicit session route or a qualified Direct route can start the native engine without a
-        // configured default. ChatGPT OAuth resolves at request construction.
-        let session_engine_cfg = self.engine_cfg.clone().or_else(|| {
-            // With no daemon-wide provider, a session still gets its own engine from the model it was asked
-            // for: an explicit `route::model` pair, or a bare model name that a configured route declares
-            // (the same resolution `run` uses to decide whether a provider exists; without this the
-            // run's pre-check passed and the session then answered "no model provider is active").
-            selected_model.and_then(|model| {
-                crate::main_runtime::resolve_engine_config(&workspace_config, Some(model), explicit_native_provider)
-            })
-        }).or_else(|| {
-            // Issue 455: a qualified Direct route is the session's own engine; it needs no daemon-wide default.
-            options
-                .resolved_inference_route
-                .as_ref()
-                .filter(|route| matches!(route.selection.authority, crate::inference_runtime::InferenceAuthority::Direct))
-                .map(|route| rightkit_agent_daemon::EngineConfig {
-                    api_key: String::new(),
-                    model_id: route.selection.model_id.clone(),
-                    base_url: route.endpoint.clone(),
-                    fallback_models: Vec::new(),
-                })
-        });
         let msg_tx = if let Some(global_cfg) = session_engine_cfg.as_ref() {
         let (tx, mut msg_rx) =
             tokio::sync::mpsc::channel::<String>(SESSION_MSG_CHANNEL_CAPACITY);

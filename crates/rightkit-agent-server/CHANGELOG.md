@@ -1,14 +1,38 @@
 # Changelog
 
-## Unreleased
+## 0.3.11
 
-- `SessionRow` carries `permissionMode`: the live session's mode in the spelling `POST /sessions/{id}/permission-mode` accepts (`plan`, `ask`, `accept-edits`, `auto-safe`, `bypass`). Every live session has a mode channel, so a live row is never null. A client reads the mode from the row instead of remembering the last value it set (coderight#708). The engine takes up a new mode at the start of its next turn, so during a turn the row can show a mode the engine has not used yet. Unit tests check that the row carries every mode in a spelling the route parses, and that the contract lists them.
-- Dormant rows in `GET /sessions` and stored rows from the session binding also carry `permissionMode`. For a session that is not live, it is the mode the session resumes in (sessions rule 35): a stored Ask or Plan, and Ask for every other stored mode or none. A test lists stored sessions and reads their binding rows. The `session` in the fork response carries it too, with `driverKind`, and the contract states which mode a row that is not live shows.
+- The automatic session title is generated on the engine the session runs on. Before, it took the daemon-wide provider only, so a session whose engine came from its own route (a `route::model` selection, a bare model a configured route declares, or a qualified Direct route) on a daemon with no daemon-wide default was never titled and published no `sessionTitleUpdated` (bogusyogi/coderight#692). With a daemon-wide default the title uses it as before.
+
+## 0.3.10
+
+- A session titled "CLI session" is given a generated title after its first answer, like an empty, "New session" or "Default session" title. `run` and `exec` create their sessions with that title, so before, a session started from the command line kept "CLI session" for good and published no `sessionTitleUpdated` (bogusyogi/coderight#692). The terminal's session picker and the browser client already treated the name as unnamed.
+
+## 0.3.9
+
+- The told `Session state` record keys each turn by its user event's sequence number (`seq:<n>`), not its timestamp. Timestamps have second resolution, so two turns sent within one second shared a key. A resumed process then rebuilt the later turn with the earlier turn's state line, and the rebuilt history no longer matched what the model was sent (bogusyogi/coderight#790, the loop-warning resume in `w38`). A record written by 0.3.7 or 0.3.8 is still read by timestamp when a turn has no sequence key.
+
+## 0.3.8
+
+- An auxiliary daemon (`serve --db <path>` on a database other than the default) publishes its discovery record beside that database as `<database file>.daemon.port`, atomic and owner-only like the primary's file. It removes the record on exit only while the record is still its own. `stop --db <path>` reads that record and stops the daemon with the same cooperative-then-pinned-signal steps as `stop`. Before, an auxiliary daemon wrote no record, so nothing could stop it except a raw signal. The primary's `<state root>/daemon.port` is never written or removed by an auxiliary daemon, even one whose database sits in the state root (bogusyogi/rightkit#1979, bogusyogi/coderight#699).
+- The terminal's "Session folder is gone" card: Fork here now forks into the folder the terminal runs in (`POST /sessions/{id}/fork` with `workspaceRoot`), as the card says. Before, the fork kept the deleted folder (bogusyogi/coderight#691).
+
+## 0.3.7
+
+- A resumed session keeps the provider's cached prefix. The `Session state` text told with a user turn (the line, plus the start-of-session git snapshot the first time) is stored with the session, as `toldSessionState` in `config_json`. A resumed process rebuilds each earlier turn with the text it carried and tells the state again only when it differs from what the model was last told. Before, a resumed process rebuilt earlier turns without the line and re-told it with its first message, which cost one cache miss on every resume (bogusyogi/coderight#790, bogusyogi/rightkit#1983). A fork copies the record together with the parent's config, so a fork's copied turns rebuild the same way.
+
+## 0.3.6
+
+- The contract gives a response schema to the 74 routes that listed none and a request schema to the 34 write routes that listed none (the accounts, clients, file-system watch, execution terminal lease and workflow control-plane routes, and `POST /adapt/proposals/apply`, `/delegations/coding`, `/qualification/matrix/run`, `/internal/takeover`, `GET /context/discovery`, `/diagnostics/denials`, `/notifications/push-events/{id}`, `/provider-extensions`). Each schema is written from the handler's own types. `GET /health/machine/status`, `/health/machine/info` and `GET /openapi.json` reuse the schemas of the routes they alias. A body-less route that answers 204 documents an empty object.
+- The arms are direct matches in `openapi_response_schema` and `openapi_request_schema`; the helpers they call are in `src/api_contract/served_schemas.rs`. No route, handler or behaviour changes.
+- Clippy on Rust 1.100 is clean: the secret-file check returns its last condition directly, and the fullscreen selection highlight walks the selection lines it indexes (a selection on a transcript shorter than the viewport no longer indexes past its end).
 
 ## 0.3.5
 
 Harness calibration, first part (bogusyogi/orthic#42 HRN-5). Additive; with the new options off the prompts are byte for byte those of 0.3.4. Requires `rightkit-agent-engine-core` 0.2.3 and `rightkit-agent-coding-tools` 0.2.3.
 
+- `SessionRow` carries `permissionMode`: the live session's mode in the spelling `POST /sessions/{id}/permission-mode` accepts (`plan`, `ask`, `accept-edits`, `auto-safe`, `bypass`). Every live session has a mode channel, so a live row is never null. A client reads the mode from the row instead of remembering the last value it set (coderight#708). The engine takes up a new mode at the start of its next turn, so during a turn the row can show a mode the engine has not used yet. Unit tests check that the row carries every mode in a spelling the route parses, and that the contract lists them.
+- Dormant rows in `GET /sessions` and stored rows from the session binding also carry `permissionMode`. For a session that is not live, it is the mode the session resumes in (sessions rule 35): a stored Ask or Plan, and Ask for every other stored mode or none. A test lists stored sessions and reads their binding rows. The `session` in the fork response carries it too, with `driverKind`, and the contract states which mode a row that is not live shows.
 - `host_options::set_fable_directive_plain`: fable mode keeps effort `high` but appends a short directive (depth, evidence, a finishing criterion) instead of the longer one with self-review rituals and emphasis words.
 - `host_options::set_posture_states_limits`: the session posture states how the iteration budget is charged (a read-only round counts as a quarter) and, for a scheduled run, its wall-clock limit (`max_seconds`, the figure the scheduler interrupts at); the reminder on each user turn says how long the session has run, computed from stored times so a rebuilt turn reads the same.
 - `SessionRuntimeOptions::wall_clock_limit_s` carries a scheduled run's limit into the session; the scheduler computes it once (`scheduled_timeout_seconds`) for the posture and for its interrupt.

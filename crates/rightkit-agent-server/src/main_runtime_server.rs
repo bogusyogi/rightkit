@@ -943,8 +943,10 @@ async fn serve(
     if primary_daemon {
         write_daemon_port_file(&info);
     } else {
+        write_auxiliary_port_file(&info, std::path::Path::new(&db_path));
         eprintln!(
-            "[serve] auxiliary daemon (--db): not writing ~/{home}/daemon.port",
+            "[serve] auxiliary daemon (--db): discovery record at {}, not ~/{home}/daemon.port",
+            auxiliary_discovery_path(std::path::Path::new(&db_path)).display(),
             home = rightkit_agent_config::state_dir_name()
         );
     }
@@ -1012,11 +1014,9 @@ async fn serve(
 
     // Graceful exit (Ctrl-C/SIGTERM or client-presence auto-exit): remove the
     // port file so CLI subcommands and the startup guard don't find a stale
-    // (now-dead) daemon. Auxiliary daemons never wrote it — and must not
-    // delete the primary daemon's file on their way out.
-    if primary_daemon {
-        remove_daemon_port_file();
-    }
+    // (now-dead) daemon. An auxiliary daemon removes only its own record beside
+    // its database, never the primary daemon's file.
+    remove_daemon_port_file();
     // #296: revoke the interpreter read-root ACL leases pinned for the life of
     // this process so no grant for a dead AppContainer SID stays on the user's
     // Python install.
@@ -1467,10 +1467,8 @@ async fn shutdown_signal(
             SHUTDOWN_DRAIN_TIMEOUT.as_secs()
         );
         // Same ownership rule as the normal exit path: an auxiliary daemon
-        // must never delete the primary's file on its way out.
-        if primary_daemon {
-            remove_daemon_port_file();
-        }
+        // removes only its own record.
+        remove_daemon_port_file();
         crate::cli_log::exit_after_tee(1);
     });
 }

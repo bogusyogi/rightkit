@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Changed: `SkillManifest::validate` refuses a manifest whose `path_affinity` holds a pattern that does not compile as a glob (`SkillError::Frontmatter`, naming the pattern). Before, such a pattern passed validation and a router skipped it, so the skill silently never matched that path (bogusyogi/coderight#771). A manifest with only valid patterns validates as before.
+
 ## 0.2.1
 
 - Additive, Breaking: none.

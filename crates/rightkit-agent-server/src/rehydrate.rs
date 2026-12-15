@@ -275,6 +275,7 @@ impl<'a> EngineContextFold<'a> {
     pub(crate) fn push(&mut self, seq: i64, event: ProtocolEvent) {
         match event {
             ProtocolEvent::UserMessageSubmitted {
+                seq: user_seq,
                 text,
                 created_at,
                 trust,
@@ -282,9 +283,13 @@ impl<'a> EngineContextFold<'a> {
                 ..
             } => {
                 // The engine sent this turn with a reminder keyed to the event's own
-                // timestamp; rebuild that exact content so a resumed session keeps the
-                // provider's cached prefix byte-identical.
-                let reminder = crate::api::user_turn_reminder_at(&created_at, &[]);
+                // timestamp and the session state it told then; rebuild that exact
+                // content so a resumed session keeps the provider's cached prefix
+                // byte-identical.
+                let told =
+                    crate::api::told_session_state_at(self.session_id, user_seq, &created_at);
+                let reminder =
+                    crate::api::user_turn_reminder_with_state_at(&created_at, &[], told.as_deref());
                 let wrapped = trust.as_ref().map_or_else(
                     || text.clone(),
                     |trust| trust.boundary_wrapped_content(&text),

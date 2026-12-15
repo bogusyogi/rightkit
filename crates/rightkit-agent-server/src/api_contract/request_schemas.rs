@@ -193,6 +193,49 @@ fn openapi_request_schema(method: &str, path: &str) -> Option<Value> {
         ("post", "/skills/provenance-review") => {
             Some(crate::api_skills::skill_provenance_review_request_schema())
         }
+        // Routes the router serves that the contract listed without a request schema
+        // (`endpoints/group_17_served.rs`); the shapes are in `served_schemas.rs`.
+        ("post", "/accounts/api-key") => Some(sv_add_api_key_account_request()),
+        ("put", "/accounts/session/{session_id}") => Some(sv_session_account_request()),
+        ("put", "/accounts/project-default") => Some(sv_project_default_account_request()),
+        ("post", "/clients") => Some(sv_attach_client_request()),
+        ("post", "/clients/{id}/heartbeat")
+        | ("post", "/internal/takeover")
+        | ("post", "/provider-keys/{provider}/test")
+        | ("post", "/execution/processes/{id}/detach")
+        | ("post", "/runs/{id}/cancel")
+        | ("post", "/runs/{id}/pause")
+        | ("post", "/runs/{id}/resume")
+        | ("post", "/workflows/{id}/versions/{version_id}/validate")
+        | ("post", "/workflows/{id}/versions/{version_id}/publish")
+        | ("post", "/workflow-triggers/{id}/occurrences")
+        | ("post", "/workflow-optimizations/{id}/rollback") => Some(sv_empty_request()),
+        ("post", "/fs/watch/{client_id}") => Some(sv_fs_watch_request()),
+        ("post", "/adapt/proposals/apply") => Some(sv_adapt_proposal_request()),
+        ("post", "/delegations/coding") => Some(sv_delegation_request()),
+        ("post", "/qualification/matrix/run") => Some(sv_qualification_matrix_request()),
+        ("post", "/execution/processes/{id}/attach") => Some(sv_attach_execution_process_request()),
+        ("post", "/execution/processes/{id}/ack") => Some(sv_ack_execution_process_request()),
+        ("post", "/workflows") => Some(sv_wf_create_request()),
+        ("post", "/workflows/{id}/runs") => Some(sv_wf_start_run_request()),
+        ("post", "/workflows/{id}/triggers") => Some(sv_wf_trigger_request()),
+        ("patch", "/workflow-triggers/{id}") => Some(sv_wf_trigger_patch_request()),
+        ("post", "/runs/{id}/approve") => Some(json!({
+            "type": "object",
+            "description": "The body is read and ignored; the decision is recorded through the workflow inbox."
+        })),
+        ("post", "/workflow-inbox/{id}/decision") => Some(sv_wf_inbox_decision_request()),
+        ("post", "/workflow-imports") => Some(sv_wf_import_request()),
+        ("post", "/workflow-imports/{id}/review") => Some(sv_wf_import_review_request()),
+        ("post", "/workflow-optimizations") => Some(sv_wf_optimization_request()),
+        ("post", "/workflow-optimizations/{id}/promote") => {
+            Some(sv_wf_optimization_promote_request())
+        }
+        ("post", "/workflow-optimizations/{id}/monitor") => {
+            Some(sv_wf_optimization_monitor_request())
+        }
+        ("post", "/workflow-interop/mcp/tasks") => Some(sv_wf_mcp_task_create_request()),
+        ("patch", "/workflow-interop/mcp/tasks/{id}") => Some(sv_wf_mcp_task_update_request()),
         _ => crate::api_triggers::trigger_openapi_request_schema(method, path)
             .or_else(|| crate::api_runtime::runtime_openapi_request_schema(method, path))
             .or_else(|| crate::api::session_openapi_request_schema(method, path))

@@ -450,8 +450,25 @@ async fn stop_daemon(force: bool) -> Result<BackendOutcome, String> {
     let discovery_path = crate::daemon::ownership::default_lockfile_path()
         .and_then(|lock| lock.parent().map(|parent| parent.join("daemon.port")))
         .ok_or_else(|| "daemon discovery path unavailable".to_string())?;
+    stop_daemon_from(&discovery_path, force).await
+}
 
-    let content = match std::fs::read_to_string(&discovery_path) {
+/// Stop the daemon whose discovery record is at `discovery_path` (an auxiliary `--db` daemon's
+/// record beside its database), with the same cooperative-then-pinned-signal steps as `stop`.
+pub(crate) async fn stop_daemon_at(
+    discovery_path: &std::path::Path,
+    force: bool,
+) -> Result<String, String> {
+    stop_daemon_from(discovery_path, force)
+        .await
+        .map(|outcome| outcome.detail)
+}
+
+async fn stop_daemon_from(
+    discovery_path: &std::path::Path,
+    force: bool,
+) -> Result<BackendOutcome, String> {
+    let content = match std::fs::read_to_string(discovery_path) {
         Ok(content) => content,
         Err(_) => {
             return Ok(BackendOutcome {
