@@ -538,7 +538,14 @@ export function NavList({ groups, activeId, onNavigate, label = DEFAULT_SHELL_LA
                       onClick={() => onNavigate(item.id)}
                     >
                       {item.icon}
-                      <span className="rk-item__label">{item.label}</span>
+                      {item.description ? (
+                        <span className="rk-item__text">
+                          <span className="rk-item__label">{item.label}</span>
+                          <span className="rk-item__desc">{item.description}</span>
+                        </span>
+                      ) : (
+                        <span className="rk-item__label">{item.label}</span>
+                      )}
                       {item.badge ? <span className="rk-item__badge">{item.badge}</span> : null}
                       {active ? <FuseCurves /> : null}
                     </button>
@@ -677,6 +684,19 @@ export interface AppShellProps {
   settingsActive?: boolean;
   /** Health / queue rows above the wordmark footer. */
   statusFooter?: ReactNode;
+  /**
+   * Layout family. `"classic"` (default) is the 0.8 frame. `"desk"` is the suite desktop layout (Pulse/Prana, CodeRight):
+   * a 52px title bar, the app's identity at the top of the sidebar ({@link AppShellProps.sidebarHeader}), and the plane as
+   * an inset sheet with an outline that the selected row and the fused page tab join.
+   */
+  variant?: "classic" | "desk";
+  /** First thing in the sidebar, above the search: the app's identity and its new-item button in the `"desk"` layout. */
+  sidebarHeader?: ReactNode;
+  /**
+   * Replaces the wordmark footer (wordmark, settings button, appearance menu) with the app's own row, for example a
+   * Worktrees destination and a settings button. `statusFooter` still renders above it.
+   */
+  sidebarFooter?: ReactNode;
   /** Sidebar search: palette trigger (default), inline filter, or none. */
   searchMode?: "palette" | "filter" | "none";
   /** Extra palette commands (the shell already adds "Go to" for every destination). */
@@ -801,27 +821,32 @@ function ShellLayout(props: AppShellProps) {
 
   const defaultSidebar = (
     <aside className={cx("rk-side", props.slots?.sidebar)} aria-label={labels.sections} hidden={sideHidden}>
+      {props.sidebarHeader ? <div className="rk-side__head">{props.sidebarHeader}</div> : null}
       {searchMode === "palette" ? <PaletteTrigger onOpen={shell.palette.show} label={labels.jumpTo} platform={platform} chord={shell.keybindings.palette} /> : null}
       {searchMode === "filter" ? <JumpTo groups={props.groups} query={query} onQueryChange={setQuery} onNavigate={props.onNavigate} label={labels.jumpTo} platform={platform} /> : null}
       {props.sidebarTop}
       <NavList groups={visible} activeId={props.activeId} onNavigate={(id) => { props.onNavigate(id); if (narrow) setCollapsed(true); }} label={labels.sections} />
       <div className={cx("rk-side__foot", props.slots?.sidebarFoot)}>
         {props.statusFooter ? <div className="rk-status">{props.statusFooter}</div> : null}
-        <footer className="rk-brand-foot">
-          <span className="rk-wordmark">{props.wordmark}</span>
-          {props.onOpenSettings ? (
-            <IconButton label={labels.settings} pressed={props.settingsActive} onClick={props.onOpenSettings}>
-              <GearIcon />
-            </IconButton>
-          ) : null}
-          <AppearanceMenu value={theme} onChange={setTheme} labels={labels} />
-        </footer>
+        {props.sidebarFooter !== undefined ? (
+          <footer className="rk-side__footer">{props.sidebarFooter}</footer>
+        ) : (
+          <footer className="rk-brand-foot">
+            <span className="rk-wordmark">{props.wordmark}</span>
+            {props.onOpenSettings ? (
+              <IconButton label={labels.settings} pressed={props.settingsActive} onClick={props.onOpenSettings}>
+                <GearIcon />
+              </IconButton>
+            ) : null}
+            <AppearanceMenu value={theme} onChange={setTheme} labels={labels} />
+          </footer>
+        )}
       </div>
     </aside>
   );
 
   return (
-    <AppFrame platform={platform} className={cx("rk-shell--fused", sideHidden && "is-collapsed", showRail && "has-rail", narrow && "is-narrow", !hasSidebar && "no-sidebar", props.className, props.slots?.root)} style={showRail ? ({ ...style, "--rk-rail-width": railWidthCss } as CSSProperties) : style}>
+    <AppFrame platform={platform} className={cx("rk-shell--fused", props.variant === "desk" && "rk-shell--desk", sideHidden && "is-collapsed", showRail && "has-rail", narrow && "is-narrow", !hasSidebar && "no-sidebar", props.className, props.slots?.root)} style={showRail ? ({ ...style, "--rk-rail-width": railWidthCss } as CSSProperties) : style}>
       {props.titlebar === false ? null : props.titlebar !== undefined ? (
         props.titlebar
       ) : (

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0
+Additive; no existing export or signature changes, and an app that sets none of the new props renders as before. Built, typechecked and screenshotted in Chromium (light and dark) through CodeRight's desktop app.
+
+- Desk layout: `AppShell` `variant="desk"` (or the class `rk-shell--desk` on `AppFrame`) is the suite desktop look from the 2026-12-13 mockup. A 52px fused title bar, a 238px sidebar, the content plane as an inset sheet with a 14px radius and a hairline outline, 36px sidebar rows whose selected row fuses into the plane, and a page tab that covers the plane's outline where they meet. Tokens: `--rk-desk-gutter`, `--rk-desk-outline`, `--rk-item-active-icon` (the selected row's icon colour, default the accent).
+- `AppShell` `sidebarHeader` (rendered in `.rk-side__head` above the search) and `sidebarFooter` (rendered in `.rk-side__footer` in place of the brand footer): where an app puts its wordmark, its new-item action, and its footer links and settings button.
+- `NavItem.description`: a second line under the label (`.rk-item__desc`). `filterNavGroups` also matches it.
+- Conversation blocks (`./react`, classes `rk-chat*`, `rk-worked*`, `rk-change-card*`, `rk-composer*`, `rk-meta-chip`, `rk-send`). `ChatColumn` is the measured column. `ChatDay` is a day separator. `ChatBubble` is the user's turn. `WorkedFor` folds finished work behind "Worked for …". `ChangeCard` shows "N files changed" with added and removed counts. `ComposerShell` is the pill composer with meta, leading, trailing and top slots. `MetaChip` is a quiet chip for that row, and `SendButton` the round send. Each block has structural rules in `shell.structure.css` and the desk look in `shell.visual.css`. Forced-colours mode draws outlines.
+
 ## 0.8.1
 Fixes to 0.8.0's `FusedTabs`; no export or signature changes.
 

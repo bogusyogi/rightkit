@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 export interface NavItem {
   id: string;
   label: string;
+  /** Second line under the label, for example the project a thread belongs to. Searched by Jump to. */
+  description?: string;
   icon?: ReactNode;
   /** Right-aligned tag, count, or status dot. */
   badge?: ReactNode;
@@ -36,6 +38,7 @@ export function filterNavGroups(groups: readonly NavGroup[], query: string): Nav
         (item) =>
           !q ||
           item.label.toLowerCase().includes(q) ||
+          (item.description ?? "").toLowerCase().includes(q) ||
           (item.keywords ?? []).some((keyword) => keyword.toLowerCase().includes(q)),
       ),
     }))

@@ -105,3 +105,35 @@
 .rk-settings-modal__body .rk-settings { height: 100%; }
 .rk-settings-modal__foot { display: flex; align-items: center; gap: 8px; padding: 12px 18px; border-top: .5px solid var(--rk-hairline); }
 .rk-settings-modal__spacer { flex: 1; }
+
+/* 0.8.0: the settings modal in the suite desktop design (Right Desktop, Porcelain): a blurred veil, a 22px sheet in the
+   plane colour, a large title with a round close button, rail-style section rows and grouped rows as cards. */
+.rk-settings-modal__veil { background: color-mix(in srgb, var(--rk-scrim, rgba(25, 35, 31, .38)) 50%, transparent); backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); }
+.rk-settings-modal { border-radius: 22px; background: var(--rk-plane); box-shadow: 0 20px 80px rgba(15, 36, 27, .15), 0 0 0 1px var(--rk-line); max-height: min(88vh, 800px); animation: rk-settings-arrive .19s var(--rk-ease-out, ease-out); }
+.rk-settings-modal__head { gap: 10px; padding: 20px 20px 14px 26px; border-bottom: 1px solid var(--rk-line); }
+.rk-settings-modal__title { flex: 1; min-width: 0; font-size: 22px; line-height: 1.2; font-weight: 650; letter-spacing: -.035em; }
+.rk-settings-modal__actions { display: flex; align-items: center; gap: 6px; }
+.rk-settings-modal__close { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 1px solid var(--rk-line-strong); border-radius: 50%; background: var(--rk-panel); color: var(--rk-ink-2); cursor: pointer; transition: background-color .15s, color .15s; }
+.rk-settings-modal__close:hover { background: var(--rk-fill); color: var(--rk-ink); }
+.rk-settings-modal__close:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: 2px; }
+.rk-settings-modal__close:disabled { opacity: .45; cursor: default; }
+.rk-settings-modal__banner, .rk-settings-modal__confirm { margin: 12px 20px 0; }
+.rk-settings-modal__body { height: min(68vh, 660px); }
+.rk-settings-modal .rk-settings__nav { gap: 1px; padding: 16px 12px 16px 14px; border-right: 1px solid var(--rk-line); }
+.rk-settings-modal .rk-settings__search { min-height: 34px; border-radius: 10px; }
+.rk-settings-modal .rk-settings__group { margin: 16px 10px 6px; font-size: 12px; font-weight: 550; letter-spacing: 0; text-transform: none; color: var(--rk-ink-3); }
+.rk-settings-modal .rk-settings__item { min-height: 34px; gap: 10px; padding: 0 10px; border-radius: 9px; color: var(--rk-ink-2); font-weight: 450; }
+.rk-settings-modal .rk-settings__item.is-active { background: var(--rk-plane); color: var(--rk-ink); font-weight: 550; box-shadow: 0 1px 4px rgba(33, 41, 33, .04), 0 0 0 1px var(--rk-line); }
+.rk-settings-modal .rk-settings__item.is-active .rk-settings__icon { color: var(--rk-accent); }
+.rk-settings-modal .rk-settings__body { padding: var(--rk-settings-padding, 26px 34px 44px); }
+.rk-settings-modal .rk-settings__h1 { margin: 0 0 22px; font-size: 24px; letter-spacing: -.04em; }
+.rk-settings-modal .rk-sg { margin-bottom: var(--rk-sg-margin, 28px); }
+.rk-settings-modal .rk-sg__title { margin: 0 0 10px; font-size: 15px; font-weight: 600; letter-spacing: -.018em; color: var(--rk-ink); }
+.rk-settings-modal .rk-sg__desc { font-size: 13px; color: var(--rk-ink-3); }
+.rk-settings-modal .rk-sg__rows { border-radius: var(--rk-sg-border-radius, 17px); box-shadow: var(--rk-sg-shadow, 0 0 0 1px var(--rk-line), 0 1px 3px rgba(38, 42, 32, .06), 0 6px 24px rgba(53, 54, 38, .03)); }
+.rk-settings-modal .rk-sr { padding: var(--rk-sr-padding, 15px 20px); border-bottom: var(--rk-sr-border, 1px solid var(--rk-line)); }
+.rk-settings-modal .rk-sr__label { font-weight: 500; }
+.rk-settings-modal .rk-sr__desc { font-size: 13px; color: var(--rk-ink-3); }
+.rk-settings-modal__foot { gap: 9px; padding: 14px 20px; border-top: 1px solid var(--rk-line); }
+@keyframes rk-settings-arrive { from { opacity: 0; transform: translateY(5px); } }
+@media (prefers-reduced-motion: reduce) { .rk-settings-modal { animation: none; } }
