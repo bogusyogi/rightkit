@@ -1033,3 +1033,54 @@ pub fn take_notice(store: &Store, session: &str) -> Option<String> {
     let lines: Vec<String> = updates.iter().map(describe).collect();
     Some(lines.join("\n"))
 }
+
+#[cfg(test)]
+mod watch_tests {
+    use super::*;
+
+    fn store(name: &str) -> Store {
+        let root = std::env::temp_dir().join(format!("chat-watch-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("a chat folder");
+        Store::at_chat_folder(&root)
+    }
+
+    fn watch(store: &Store, id: &str, wake_only: bool, created_ms: u64) {
+        let watch = Watch {
+            msg_id: id.to_string(),
+            queue_id: format!("no-such-queue-row-{id}"),
+            wake_only,
+            from_device: "far-computer".to_string(),
+            from_session: "sender".to_string(),
+            by: "chat on here".to_string(),
+            created_ms,
+        };
+        store
+            .save_record(&store.record_path(WATCH_DIR, id), &watch)
+            .expect("a watch");
+    }
+
+    #[test]
+    fn a_wake_only_watch_never_reports_picked_up() {
+        let store = store("wake-only");
+        let old = now_ms().saturating_sub(WINDOW_MS + 1);
+        watch(&store, "m-wake", true, old);
+        watch(&store, "m-whole", false, old);
+        check_watches(&store);
+        // The wake line's watch is dropped without a word to the sender.
+        assert!(store.list_records::<Watch>(WATCH_DIR).is_empty());
+        let queued = store.list_records::<Outbox>(OUTBOX_DIR);
+        assert!(
+            queued
+                .iter()
+                .all(|(_, item)| item.update.msg_id != "m-wake")
+        );
+        // A watch for a message queued whole still reports (expired, or picked up when a Codex
+        // queue database on this computer has no such row).
+        assert!(
+            queued
+                .iter()
+                .any(|(_, item)| item.update.msg_id == "m-whole")
+        );
+    }
+}
