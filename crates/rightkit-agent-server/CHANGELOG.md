@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.11
+
+- The automatic session title is generated on the engine the session runs on. Before, it took the daemon-wide provider only, so a session whose engine came from its own route (a `route::model` selection, a bare model a configured route declares, or a qualified Direct route) on a daemon with no daemon-wide default was never titled and published no `sessionTitleUpdated` (bogusyogi/coderight#692). With a daemon-wide default the title uses it as before.
+
 ## 0.3.10
 
 - A session titled "CLI session" is given a generated title after its first answer, like an empty, "New session" or "Default session" title. `run` and `exec` create their sessions with that title, so before, a session started from the command line kept "CLI session" for good and published no `sessionTitleUpdated` (bogusyogi/coderight#692). The terminal's session picker and the browser client already treated the name as unnamed.
