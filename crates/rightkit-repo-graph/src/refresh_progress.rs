@@ -168,6 +168,8 @@ pub(crate) struct Progress {
     saved: usize,
     bytes: u64,
     chain: String,
+    /// The chain before the batch `load` last returned, so rejecting that batch restores it.
+    loaded: Option<(usize, String)>,
     saving: bool,
     reusing: bool,
 }
@@ -199,6 +201,7 @@ impl Progress {
             saved: 0,
             bytes: 0,
             chain: next_chain(&seed, &[]),
+            loaded: None,
             saving: true,
             reusing: true,
         };
@@ -244,7 +247,10 @@ impl Progress {
             });
         match record {
             Some(record) => {
-                self.chain = record.chain.clone();
+                self.loaded = Some((
+                    index,
+                    std::mem::replace(&mut self.chain, record.chain.clone()),
+                ));
                 Some(record)
             }
             None => {
@@ -256,6 +262,11 @@ impl Progress {
 
     /// Stop reusing and delete batch `index` and every batch after it.
     pub(crate) fn reject(&mut self, index: usize) {
+        if let Some((loaded, previous)) = self.loaded.take() {
+            if loaded >= index {
+                self.chain = previous;
+            }
+        }
         self.reusing = false;
         self.saved = self.saved.min(index);
         self.remove_from(index);
@@ -481,7 +492,11 @@ impl Attempt {
             "rows": self.rows.get(),
             "deadlineMs": self.deadline_ms,
             "elapsedMs": u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
-            "outcome": if result.is_ok() { "published" } else { "error" },
+            "outcome": match (&result, self.published.get()) {
+                (Err(_), _) => "error",
+                (Ok(_), true) => "published",
+                (Ok(_), false) => "nothing_staged",
+            },
             "code": result.as_ref().err().map(|error| error.code.clone()),
             "preservedGeneration": result.is_err() && !self.published.get(),
             "progressSaved": self.saved.get(),
@@ -525,4 +540,83 @@ pub(crate) fn last_attempt(root: &Path) -> Value {
                 .find_map(|line| serde_json::from_str::<Value>(line).ok())
         })
         .unwrap_or(Value::Null)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(path: &str, hash: &str) -> PathHash {
+        PathHash {
+            path: path.to_owned(),
+            content_hash: hash.to_owned(),
+        }
+    }
+
+    fn output() -> BatchOutput {
+        BatchOutput {
+            deltas: Vec::new(),
+            dependent_repairs: None,
+            source_aggregate: None,
+            deferred: 0,
+            invalidated: Vec::new(),
+        }
+    }
+
+    fn open_at(dir: &Path) -> Progress {
+        let saved = Progress::contiguous_batches_in(dir);
+        Progress {
+            dir: dir.to_path_buf(),
+            saved,
+            bytes: directory_bytes(dir),
+            chain: next_chain("seed", &[]),
+            loaded: None,
+            saving: true,
+            reusing: true,
+        }
+    }
+
+    impl Progress {
+        fn contiguous_batches_in(dir: &Path) -> usize {
+            (0..)
+                .take_while(|index| batch_path(dir, *index).is_file())
+                .count()
+        }
+    }
+
+    /// A batch `load` returned and the caller then rejects (its saved record was unusable) leaves
+    /// the chain where it was, so the batch computed in its place is saved over the prefix before
+    /// it and a later attempt accepts it.
+    #[test]
+    fn rejecting_a_loaded_batch_restores_the_chain() {
+        let dir = std::env::temp_dir().join(format!("rk-progress-chain-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("progress directory");
+        let first = vec![entry("a.rs", "h1")];
+        let second = vec![entry("b.rs", "h2")];
+        let mut writer = open_at(&dir);
+        assert!(writer.save(0, first.clone(), output()).expect("save 0"));
+        assert!(writer.save(1, second.clone(), output()).expect("save 1"));
+
+        let mut reader = open_at(&dir);
+        assert_eq!(reader.saved(), 2);
+        assert!(reader.load(0, &first).is_some());
+        assert!(reader.load(1, &second).is_some());
+        // The caller finds batch 1 unusable after `load` accepted it.
+        reader.reject(1);
+        assert_eq!(reader.saved(), 1);
+        let replacement = vec![entry("b.rs", "h3")];
+        assert!(reader
+            .save(1, replacement.clone(), output())
+            .expect("save replacement"));
+
+        let mut next = open_at(&dir);
+        assert_eq!(next.saved(), 2);
+        assert!(next.load(0, &first).is_some());
+        assert!(
+            next.load(1, &replacement).is_some(),
+            "the replacement was saved over the wrong chain and is rejected"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
