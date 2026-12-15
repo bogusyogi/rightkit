@@ -18,7 +18,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { planScans, runScans, scanFailures, scanDeferrals, scanToolPolicyFromPipeline, defaultSpawnAsync, writeTscProject, TSC_PROJECT } from "../deterministic-scans.mjs";
-import { CHECKER_DIR, TOOL_FINGERPRINTS, VERSION_FEED, cargoLayoutWord, cargoPackageReads, cargoWorkspace, checkerFeed, checkerFingerprint, FEED_NOT_READ, feedReads, outsideReads, perFileKeyWord, perFileReads, tscReads, watchOpens } from "./check-reads.mjs";
+import { CHECKER_DIR, TOOL_FINGERPRINTS, VERSION_FEED, cargoLayoutWord, cargoPackageReads, cargoWorkspace, checkerFeed, checkerFingerprint, FEED_NOT_READ, feedReads, outsideReads, perFileKeyWord, perFileReads, tscReads, tsconfigReach, watchOpens } from "./check-reads.mjs";
 import * as appCheck from "../app-check.mjs";
 import * as lockGraph from "../lock-graph.mjs";
 import * as crateWorkspaces from "../crate-workspaces.mjs";
@@ -281,6 +281,46 @@ export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => cons
   const held = await hold(root, rows, { err });
   if (held !== 0) return held;
   out(`scan ${id}: ${rows.length} row(s) pass`);
+  return 0;
+}
+
+// An app frontend's type check (app-sync.mjs writes it): `right-release typecheck --read=<path>...` in the frontend's
+// folder. The gate keeps the pass until a path the check names changes, so the check is held to them where it runs:
+// its tsconfig chain and every repository file tsc opens must be under one of them. 0 pass, 1 fail, 2 could not run.
+export const TYPECHECK_PATH = /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/;
+export async function typecheckCommand(argv, { cwd = process.cwd(), out = (l) => console.log(l), err = (l) => console.error(l), spawn = defaultSpawnAsync, opens = tscOpens } = {}) {
+  const reads = argv.map((a) => /^--read=(.+)$/.exec(a)?.[1]);
+  if (!reads.length || reads.some((r) => !r || !TYPECHECK_PATH.test(r) || r.split("/").includes(".."))) {
+    err("usage: right-release typecheck --read=<repository path>... (in the frontend's folder)");
+    return 2;
+  }
+  let root;
+  try { root = fs.realpathSync(execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", windowsHide: true }).trim()); }
+  catch { err("right-release typecheck: could not run: the folder is not in a git checkout"); return 2; }
+  const dir = path.relative(root, fs.realpathSync(cwd)).split(path.sep).join("/");
+  const inside = (f) => reads.some((r) => f === r || f.startsWith(`${r}/`));
+  if (!dir || dir.startsWith("..") || !reads.includes(dir)) { err(`FAIL typecheck ${dir || "."}: the frontend's folder is not one of the paths it names`); return 1; }
+  const reach = tsconfigReach(root, dir);
+  const beyond = reach.ok ? [...reach.configs, ...reach.paths].filter((f) => !inside(f) && !f.split("/").includes("node_modules")) : [];
+  if (!reach.ok || beyond.length) {
+    err(`FAIL typecheck ${dir}: its tsconfig reaches ${reach.ok ? beyond.join(", ") : reach.why}, outside what it names; run right-release sync`);
+    return 1;
+  }
+  const row = { id: `tsc:${dir}`, tool: "pnpm", args: ["exec", "tsc", "--noEmit", "-p", "tsconfig.json"], env: { pnpm_config_verify_deps_before_run: "false" }, cwd: dir };
+  const r = await spawn(row.tool, row.args, { cwd: path.join(root, dir), env: { ...process.env, ...row.env } });
+  if (r?.stdout) out(String(r.stdout).trimEnd());
+  if (r?.stderr) err(String(r.stderr).trimEnd());
+  if (!r || r.error) { err(`typecheck ${dir}: could not run: ${r?.error?.message ?? "no result"}`); return 2; }
+  if (r.status !== 0) { err(`FAIL typecheck ${dir}: tsc exited ${r.status}`); return 1; }
+  const opened = await opens(root, row);
+  if (opened.error) { err(`typecheck ${dir}: could not run: the files the type check opens could not be listed: ${opened.error}`); return 2; }
+  const outside = outsideReads(opened.files, reads, root);
+  if (outside.length) {
+    err(`FAIL typecheck ${dir}: tsc opens ${outside.length} file(s) outside what the check names: ${outside.slice(0, 10).join(", ")}${outside.length > 10 ? ", ..." : ""}`);
+    err(`FAIL typecheck ${dir}: it names ${reads.join(", ")}. Declare the package these files belong to in ${dir}/package.json and run right-release sync; until then the gate would keep this pass when they change.`);
+    return 1;
+  }
+  out(`typecheck ${dir}: pass, within ${reads.join(", ")}`);
   return 0;
 }
 

@@ -111,8 +111,10 @@ test("right-release sync renders a Pulse-shaped app from its standard sidecar, a
     assert.deepEqual(gate.setup, [{ cmd: "pnpm --dir hub install --frozen-lockfile --ignore-scripts --ignore-pnpmfile", reads: ["hub/package.json", "hub/pnpm-lock.yaml", "hub/pnpm-workspace.yaml"], outputs: ["hub/node_modules"] }]);
     const typecheck = gate.checks.find((check) => check.id === "typecheck-hub");
     assert.equal(typecheck.kind, "node");
-    assert.equal(typecheck.cmd, "pnpm --dir hub exec tsc --noEmit");
-    assert.deepEqual(typecheck.reads, ["."], "plain tsc can follow relative imports beyond the frontend; its key covers every committed input");
+    // The standard's S1 refuses a check that reads the whole repository: the check names the frontend, and
+    // right-release typecheck fails where it runs when tsc opens a repository file outside that.
+    assert.deepEqual(typecheck.reads, ["hub"]);
+    assert.equal(typecheck.cmd, "pnpm --dir hub exec right-release typecheck --read=hub");
     assert.equal(gate.workspaces.flatMap((workspace) => workspace.b).some((step) => /tsc --noEmit/.test(typeof step === "string" ? step : step.cmd)), false, "type checking does not repeat during compilation");
     assert.ok(gate.setup.every((step) => !step.reads.some((read) => /src|tsconfig|vite/.test(read))), "dependency setup is not invalidated by frontend source changes");
 

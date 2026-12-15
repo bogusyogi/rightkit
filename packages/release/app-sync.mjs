@@ -16,6 +16,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadTomlParse } from "./toml-parser.mjs";
 import { parseJsonc, tsconfigReach } from "./gate/check-reads.mjs";
+import { TYPECHECK_PATH } from "./gate/scan-steps.mjs";
 import { CARGO_PROFILE_TEMPLATE, checkManifestProfiles, loadCargoProfileTemplate } from "./cargo-profile-contract.mjs";
 import { defaultReleaseConfigFile, isJsonReleaseConfig } from "./release-config.mjs";
 
@@ -595,7 +596,7 @@ const INSTALL_FILE = /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.n
 function typecheckFrontend(step, dir = ".") {
   let command = stepCmd(step);
   for (const prefix of [`set TAURI_CONFIG=${TAURI_CLEAR_CONFIG}&& `, `TAURI_CONFIG='${TAURI_CLEAR_CONFIG}' `]) if (command.startsWith(prefix)) command = command.slice(prefix.length);
-  const match = /^pnpm(?: --dir ([A-Za-z0-9_./-]+))? exec tsc --noEmit$/.exec(command);
+  const match = /^pnpm(?: --dir ([A-Za-z0-9_./-]+))? exec (?:tsc --noEmit|right-release typecheck(?: --read=[A-Za-z0-9_./-]+)+)$/.exec(command);
   return match ? pjoin(dir, match[1] ?? ".") : null;
 }
 
@@ -662,12 +663,18 @@ function frontendTypecheck(info, frontend, problems, existingChecks = []) {
   const dirFlag = frontend === "." ? "" : ` --dir ${frontend}`;
   const declared = existingChecks.filter((check) => isTable(check) && typecheckFrontend(check, check.dir ?? ".") === frontend);
   if (declared.length > 1) return refuse(`frontend ${frontend} has multiple identical typechecks; reconcile their application-owned declarations before regeneration`);
+  // The check names the frontend, the local packages it reaches and its install's files, never the whole repository
+  // (the standard's S1). Plain tsc may follow a relative import anywhere, so the command is right-release's, which
+  // fails when tsc opens a repository file outside those names (gate/scan-steps.mjs typecheckCommand).
+  if (frontend === ".") return refuse("the frontend is the repository's root, so its type check would read the whole repository; move it into a folder of its own");
+  const folders = [...reached].sort();
+  const outside = [...reach.configs, ...reach.paths].filter((f) => !f.split("/").includes("node_modules") && !folders.some((d) => f === d || f.startsWith(`${d}/`)));
+  if (outside.length) return refuse(`the tsconfig of ${frontend} reaches ${outside.join(", ")}, outside the frontend and the packages it declares`);
+  const reads = [...new Set([...folders, ...installReads.filter((f) => !folders.some((d) => f.startsWith(`${d}/`)))])].sort();
+  const odd = reads.find((r) => !TYPECHECK_PATH.test(r));
+  if (odd !== undefined) return refuse(`${odd} cannot be named in a generated command; rename it or declare the preflight explicitly`);
   return {
-    // Plain tsc may follow relative imports outside its frontend and declared
-    // package folders. Without a runtime file-list guard, a narrower key could
-    // preserve a pass after an input changes. The dependency install stays
-    // narrowly keyed; the actual analysis conservatively reads the commit.
-    check: { id: declared[0]?.id ?? `typecheck-${frontend === "." ? "root" : frontend.replace(/[^A-Za-z0-9_-]+/g, "-")}`, kind: "node", dir: declared[0]?.dir ?? ".", cmd: declared[0]?.cmd ?? `pnpm${dirFlag} exec tsc --noEmit`, reads: ["."] },
+    check: { id: declared[0]?.id ?? `typecheck-${frontend.replace(/[^A-Za-z0-9_-]+/g, "-")}`, kind: "node", dir: declared[0]?.dir ?? ".", cmd: `pnpm${dirFlag} exec right-release typecheck ${reads.map((r) => `--read=${r}`).join(" ")}`, reads },
     setup: { cmd: `pnpm${dirFlag} install --frozen-lockfile --ignore-scripts --ignore-pnpmfile`, reads: [...new Set(installReads)].sort(), outputs: [pjoin(frontend, "node_modules")] },
   };
 }
