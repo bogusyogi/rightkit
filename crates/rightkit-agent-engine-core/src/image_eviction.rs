@@ -431,12 +431,13 @@ pub fn prepare_image_history_with_accounting(
 
 pub(crate) fn image_budget_observation(
     session_id: &str,
+    seq: i64,
     iteration: usize,
     evidence: ImageBudgetEvidence,
     created_at: String,
 ) -> rightkit_agent_engine_protocol::OrchestrationObservation {
     rightkit_agent_engine_protocol::OrchestrationObservation {
-        id: format!("image-budget-{iteration}"),
+        id: format!("image-budget-{seq}"),
         kind: "image_history_budget".to_string(),
         subject: session_id.to_string(),
         summary: format!(
@@ -447,6 +448,7 @@ pub(crate) fn image_budget_observation(
             evidence.body_bytes_after
         ),
         fields: std::collections::HashMap::from([
+            ("iteration".to_string(), iteration.to_string()),
             (
                 "bodyBytesBefore".to_string(),
                 evidence.body_bytes_before.to_string(),

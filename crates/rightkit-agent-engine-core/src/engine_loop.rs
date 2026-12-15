@@ -813,6 +813,7 @@ impl SessionEngine {
                     created_at: now_iso(),
                     observation: crate::image_eviction::image_budget_observation(
                         &sid,
+                        seq,
                         iteration,
                         image_budget,
                         now_iso(),
