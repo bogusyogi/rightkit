@@ -33,6 +33,9 @@ export function producerPlan(pack) {
   return plan(b, [{ cmd: pack, outputs: [archive] }], ["cargo test --tests --release --locked --offline"]);
 }
 
+// The consumer's step that compiles its library and test: its cache record is the owner the join checks.
+export const OWNER_STEP = "b:2";
+
 // The consumer builds the archive's sources, unpacked as a member of its own workspace.
 export function consumerPlan(alternate) {
   const flags = "--release --locked --offline --message-format=json" + (alternate ? " --features alternate" : "");
@@ -142,7 +145,7 @@ export async function cargoJourney({ pkg, env, run, engine }) {
     const job = execute(consumer, config, alternate ? "Enable only alternate" : "Verify packaged crate");
     const step = id => job.steps.find(s => s.name === id);
     observe(step("b:1"));
-    const build = step("b:2");
+    const build = step(OWNER_STEP);
     const compiled = observe(build);
     // The library and the integration test compile once, in 'b'; the release build and the test run reuse them.
     const unit = library(compiled.artifacts, features, false);
@@ -165,7 +168,7 @@ export async function cargoJourney({ pkg, env, run, engine }) {
     assert.equal(owner.job, job.id);
     assert.equal(owner.first_commit, job.commit);
     assert.equal(owner.status, "pass");
-    assert.ok(owner.id.endsWith("/" + name + "/b:2"));
+    assert.ok(owner.id.endsWith("/" + name + "/" + OWNER_STEP));
     const warm = jobs();
     run(["--to", "compile"], 0, /--to compile: pass/, consumer, job.commit);
     assert.deepEqual(jobs(), warm, "unchanged package scheduled work");

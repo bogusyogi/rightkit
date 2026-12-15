@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { engineCases, requirePasses } from "./gate-regressions.mjs";
+import { OWNER_STEP } from "./hosted/gate-cargo-e2e.mjs";
 
 const sha = /^[0-9a-f]{40}$/;
 const digest = /^[0-9a-f]{64}$/;
@@ -26,7 +27,7 @@ function verifyCargo({ producer, archive, cold, changed }) {
   assert.deepEqual(changed.features, ["alternate"]);
   assert.equal(cold.owner, changed.owner);
   for (const phase of [cold, changed]) {
-    assert.match(phase.owner, /^.+\/rk_archive_probe\/b:1$/);
+    assert.ok(/^.+\/rk_archive_probe\/b:\d+$/.test(phase.owner) && phase.owner.endsWith("/" + OWNER_STEP), "owner " + phase.owner);
     assert.match(phase.key, digest);
     assert.match(phase.library, digest);
     assert.match(phase.job, /\S/);

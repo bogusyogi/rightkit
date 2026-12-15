@@ -4,6 +4,7 @@ import test from "node:test";
 import { parseYaml } from "./workflow-yaml.mjs";
 import { candidateIdentity, qualification } from "./gate-native-result.mjs";
 import { engineCases, goPasses } from "./gate-regressions.mjs";
+import { OWNER_STEP } from "./hosted/gate-cargo-e2e.mjs";
 
 // Data integrity tests only. The gate and Cargo actually run in the native jobs.
 const archive = { unit: "@rightkit/release", version: "1.2.3", workspace: "release-package", rel: "rightkit-release.tgz",
@@ -11,7 +12,7 @@ const archive = { unit: "@rightkit/release", version: "1.2.3", workspace: "relea
 const record = { ...archive, schema: "rightkit.gate-release-admission/1", ok: true };
 const request = { ...archive, record, engine: "d".repeat(40), run: "123", attempt: "2" };
 const identity = candidateIdentity(request);
-const phase = (digit, features) => ({ owner: "example/rk_archive_probe/b:1", job: "job-" + digit, features,
+const phase = (digit, features) => ({ owner: "example/rk_archive_probe/" + OWNER_STEP, job: "job-" + digit, features,
   key: digit.repeat(64), library: digit.repeat(64), commit: digit.repeat(40) });
 const cargo = { producer: "c".repeat(40), archive: "d".repeat(64), cold: phase("1", []), changed: phase("2", ["alternate"]) };
 const reports = ["win32", "darwin"].map((platform) => ({ schema: "rightkit.gate-native/1", platform, ok: true, identity,
@@ -46,6 +47,17 @@ test("qualification binds both native legs to the same attempt, revision, engine
       mutated[i] = { ...mutated[i], ...change };
       assert.throws(() => qualification(identity, mutated));
     }
+  }
+});
+
+test("the join takes the owner step the Cargo journey compiles in, and no other", async () => {
+  const { consumerPlan } = await import("./hosted/gate-cargo-e2e.mjs");
+  const index = Number(OWNER_STEP.slice(2)) - 1;
+  for (const alternate of [false, true]) assert.match(consumerPlan(alternate).workspaces[0].b[index], /--no-run/);
+  for (const step of ["b:1", "b:3", "build:1"]) {
+    const moved = { ...cargo, cold: { ...cargo.cold, owner: "example/rk_archive_probe/" + step },
+      changed: { ...cargo.changed, owner: "example/rk_archive_probe/" + step } };
+    assert.throws(() => qualification(identity, reports.map(r => ({ ...r, cargo: moved }))), /owner/);
   }
 });
 
