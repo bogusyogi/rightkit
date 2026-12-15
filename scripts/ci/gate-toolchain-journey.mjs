@@ -6,6 +6,10 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+// Rustup 1.28 names each component it fetches and installs; Rustup 1.29 says only how many it is downloading.
+// The channel sync alone is not progress: nothing is fetched yet.
+export const RUSTUP_PROGRESS = /(downloading|installing) (component\b|\d+ components?\b)/;
+
 const sha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const normalize = (file) => {
@@ -191,7 +195,7 @@ export async function toolchainJourney({ pkg, env, run, repo, write, commit, eng
       assert.equal(allowedStarts().length, 1, "different gate homes started overlapping Rustup installers");
       const rows = ledger(events);
       assert.equal(rows.some((row) => row.kind === "rustup-exit" && row.pid === initial.pid), false, "first installer ended before actual progress could be interrupted");
-      const actual = rows.find((row) => row.kind === "rustup-progress" && row.pid === initial.pid && /downloading component|installing component/.test(row.message));
+      const actual = rows.find((row) => row.kind === "rustup-progress" && row.pid === initial.pid && RUSTUP_PROGRESS.test(row.message));
       const admitted = logsUnder(path.join(homeB, "logs", "checks")).some((file) => /app standard: met/.test(fs.readFileSync(file, "utf8")));
       return actual && admitted && Date.now() - second.started >= 500 ? actual : null;
     }, "overlapping consumers did not reach real Rustup progress and standard admission", started + 120_000);

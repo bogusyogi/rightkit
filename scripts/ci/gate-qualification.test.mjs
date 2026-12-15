@@ -29,7 +29,7 @@ function fixture(dir) {
   put(path.join(dir, "packed/manifest.json"), manifest);
   put(path.join(dir, "stored-admission.json"), { schema: "rightkit.gate-release-admission/1", ok: true, unit: units[0].name, workspace: "release-package", rel: "rightkit-release.tgz", tree, version: units[0].version, commit, archiveSha256: units[0].sha256 });
   put(path.join(dir, "stored-outputs.json"), { commit, to: "package", entries: units.map((unit) => ({ workspace: "release-package", step: "package:1", rel: unit.file, sha256: unit.sha256 })) });
-  const journeys = ["TestCommittedSourceAndClassA", "TestEnforcementLeaseAuthority", "TestRecoveryCancellationQueueProgressAndRestart", "TestGoQAIndependentAfterClassA", "TestRecoveryFailureRepairAndStatusContract", "TestNativeCargo"].map((name) => ({ name, lane: name === "TestNativeCargo" ? "native" : "process", phases: name === "TestNativeCargo" ? ["frontend", "reuse"] : name === "TestRecoveryFailureRepairAndStatusContract" ? routePhases : [] }));
+  const journeys = ["TestCommittedSourceAndClassA", "TestEnforcementLeaseAuthority", "TestRecoveryCancellationQueueProgressAndRestart", "TestGoQAIndependentAfterClassA", "TestRecoveryFailureRepairAndStatusContract", "TestNativeCargo"].map((name) => ({ name, lane: name === "TestNativeCargo" ? "native" : "process", phases: name === "TestNativeCargo" ? ["frontend", "reuse", "rustup-progress"] : name === "TestRecoveryFailureRepairAndStatusContract" ? routePhases : [] }));
   put(path.join(dir, "testkit-manifest.json"), { schema: "rustright.testkit.manifest/1", journeys });
   const qualification = { schema: "rightkit.gate-qualification/2", status: "pass", repository, rightkit_commit: commit, rightkit_tree: tree, rustright_commit: engine, run_id: run.runId, run_attempt: run.runAttempt, manifest_sha256: fileSha256(path.join(dir, "packed/manifest.json")), testkit_manifest_sha256: fileSha256(path.join(dir, "testkit-manifest.json")), stored_outputs_sha256: fileSha256(path.join(dir, "stored-outputs.json")), stored_admission_sha256: fileSha256(path.join(dir, "stored-admission.json")), required_hosts: ["windows", "macos"], hosts: {} };
   for (const host of qualification.required_hosts) {
@@ -108,6 +108,7 @@ test("matched distribution proof accepts a complete pair and refuses stale, part
     ["reuse starts a third installer", () => mutateNative((j) => { j.toolchain.installer_attempts = 3; }), /recovery\/reuse counts differ/],
     ["interrupted attempt is reported as another success", () => mutateNative((j) => { j.toolchain.completed_installations = 2; }), /recovery\/reuse counts differ/],
     ["interruption has no actual download progress", () => mutateNative((j) => { j.toolchain.interruption.after_progress = "requested installation"; }), /actual progress/],
+    ["interruption came after only the channel sync", () => mutateNative((j) => { j.toolchain.interruption.after_progress = "info: syncing channel updates for 1.100.1-x86_64-pc-windows-msvc"; }), /actual progress/],
     ["toolchain state was already installed", () => mutateNative((j) => { j.toolchain.initially_empty = false; }), /required empty installation/],
     ["toolchain observer was substituted", () => mutateNative((j) => { j.toolchain.probe_sha256 = "0".repeat(64); }), /qualified probe/],
     ["toolchain floor was substituted", () => mutateNative((j) => { j.toolchain.floor_sha256 = "0".repeat(64); }), /floor or ledger identity/],
@@ -147,9 +148,13 @@ test("matched distribution proof accepts a complete pair and refuses stale, part
     ["producer-only proof", () => mutateJson("qualification.json", (q) => { q.required_hosts = []; q.hosts = {}; })],
     ["reported partial qualification", () => mutateJson("proofs/windows/summary.json", (q) => { q.full_qualification = false; }, true)],
     ["skipped required phase with recomputed digest", () => mutateJson("proofs/windows/summary.json", (q) => { q.cases[0].outcome = "skip"; }, true)],
+    ["missing Rustup progress witness with recomputed digest", () => mutateJson("proofs/windows/summary.json", (q) => { q.cases = q.cases.filter((row) => row.name !== "TestNativeCargo/rustup-progress"); }, true), /TestNativeCargo\/rustup-progress/],
     ["missing route assertion with recomputed digest", () => mutateJson("proofs/windows/summary.json", (q) => { q.cases = q.cases.filter((row) => !row.name.endsWith("ci_only_dispatches_without_local_build_or_go_qa")); }, true)],
     ["wrong native archive with recomputed digest", () => mutateJson("proofs/windows/summary.json", (q) => { q.artifacts.find((row) => row.name === "rightkit-launcher-archive").sha256 = "f".repeat(64); }, true)],
   ];
+  for (const progress of ["info: downloading component 'rustc'", "info: installing component 'rustc'", "info: downloading 3 components"]) {
+    await t.test(`Rustup's own progress line is accepted: ${progress}`, () => { fs.rmSync(dir, { recursive: true, force: true }); fixture(dir); mutateNative((j) => { j.toolchain.interruption.after_progress = progress; }); verify(); });
+  }
   for (const [name, mutate, why] of attacks) await t.test(name, () => { fs.rmSync(dir, { recursive: true, force: true }); fixture(dir); mutate(); assert.throws(verify, why); });
 });
 

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { candidateIdentity, qualification as validateNativeReports } from "./gate-native-result.mjs";
+import { RUSTUP_PROGRESS } from "./gate-toolchain-journey.mjs";
 
 export const GATE_QUALIFICATION_SCHEMA = "rightkit.gate-qualification/2";
 export const GATE_QUALIFICATION_HOSTS = Object.freeze(["windows", "macos"]);
@@ -124,7 +125,7 @@ function validateNativeTransitions(journey, { host, engine, gateSha256, summary 
   "toolchain preflight installed or admitted local work");
   const interruption = proof.interruption, delegate = interruption?.delegate;
   refused(interruption?.method === "owned-delegate-tree" && typeof interruption.after_progress === "string"
-    && /downloading component|installing component/.test(interruption.after_progress)
+    && RUSTUP_PROGRESS.test(interruption.after_progress)
     && Number.isSafeInteger(interruption.at_ms) && interruption.at_ms > 0
     && Number.isSafeInteger(delegate?.pid) && delegate.pid > 0
     && Number.isSafeInteger(delegate?.parent_pid) && delegate.parent_pid > 0 && delegate.pid !== delegate.parent_pid
@@ -166,7 +167,7 @@ export function validateJourneySummary(summary, { engine, host, archiveSha256, m
     for (const phase of journey.phases) requireThat(names.has(`${journey.name}/${phase}`), `${host}: missing phase ${journey.name}/${phase}`);
   }
   // These are fixed contract witnesses, not inferred from whichever tests happened to run.
-  for (const name of ["TestCommittedSourceAndClassA", "TestEnforcementLeaseAuthority", "TestRecoveryCancellationQueueProgressAndRestart", "TestGoQAIndependentAfterClassA", "TestNativeCargo/frontend", "TestNativeCargo/reuse"]) requireThat(names.has(name), `${host}: missing mandatory behavior ${name}`);
+  for (const name of ["TestCommittedSourceAndClassA", "TestEnforcementLeaseAuthority", "TestRecoveryCancellationQueueProgressAndRestart", "TestGoQAIndependentAfterClassA", "TestNativeCargo/frontend", "TestNativeCargo/reuse", "TestNativeCargo/rustup-progress"]) requireThat(names.has(name), `${host}: missing mandatory behavior ${name}`);
   for (const phase of ["preflight_admits_without_local_compilation", "ci_only_dispatches_without_local_build_or_go_qa", "ci_only_reuses_its_bound_dispatch", "compile_runs_local_work_without_dispatch", "ci_runs_local_work_before_dispatch", "declared_go_compilation_has_a_real_authorized_positive", "preflight_refuses_hidden_go_compilation_even_if_the_child_error_is_swallowed"]) requireThat(names.has(`TestRecoveryFailureRepairAndStatusContract/${phase}`), `${host}: missing route behavior ${phase}`);
   const artifacts = summary.artifacts ?? [];
   const archives = artifacts.filter((row) => row.name === "rightkit-launcher-archive");
