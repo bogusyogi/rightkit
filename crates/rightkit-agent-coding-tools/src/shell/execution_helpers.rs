@@ -1224,13 +1224,16 @@ impl DroppedCommandGuard {
 
 impl Drop for DroppedCommandGuard {
     fn drop(&mut self) {
+        let Some(session) = self.session.take() else {
+            return;
+        };
         #[cfg(unix)]
-        if let Some(session) = self.session.take() {
-            let _ = rightkit_child_process::signal_session(
-                session,
-                rightkit_child_process::AdoptedSignal::Force,
-            );
-        }
+        let _ = rightkit_child_process::signal_session(
+            session,
+            rightkit_child_process::AdoptedSignal::Force,
+        );
+        #[cfg(not(unix))]
+        let _ = session;
     }
 }
 
