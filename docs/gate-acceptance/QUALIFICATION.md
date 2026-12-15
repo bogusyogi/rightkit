@@ -2,7 +2,7 @@
 
 This document describes the concrete candidate and its acceptance boundary. It is not a release certificate. A source check, a synthetic verifier test, or a process-only run cannot authorize installation.
 
-The engine candidate is [`a57f773aae4b89c689c6ff07c24011565c5cae84`](https://github.com/bogusyogi/rustright/commit/a57f773aae4b89c689c6ff07c24011565c5cae84). This RightKit tree pins that revision in the public launcher, workflow generator, qualification workflow and retained Go CLI policy. The staged pair is `@rightkit/release@0.6.103` and `@rightkit/ci@0.5.4`. Versions `@rightkit/release@0.6.102` and `@rightkit/ci@0.5.3` were already published; their bytes are not overwritten.
+The engine candidate is [`8fd7d9d32d0c9b6383c7b32786444aab8892ed9f`](https://github.com/bogusyogi/rustright/commit/8fd7d9d32d0c9b6383c7b32786444aab8892ed9f). This RightKit tree pins that revision in the public launcher, workflow generator, qualification workflow and retained Go CLI policy. The staged pair is `@rightkit/release@0.6.103` and `@rightkit/ci@0.5.4`. Versions `@rightkit/release@0.6.102` and `@rightkit/ci@0.5.3` were already published; their bytes are not overwritten.
 
 ## System and public entry
 
@@ -42,7 +42,7 @@ Cargo intermediates, compile ownership, local-source identity records and unit-u
 
 The [215-observation matrix](README.md) retains its historical dispositions: 119 Active, 27 Revised, 15 Unresolved and 54 Outside. Its historical Replay/Source/Partial/Gap labels remain historical. They are not upgraded because new source code exists. Six of the eight Gap rows (L55, L81, L131, L156, L197, L212) became Partial on 14 December 2026, when each gained a test of its own that runs. L28 and L80 stay Gap: they cite only journeys that existed while they were gaps.
 
-The [53-group design](TESTS.md) defines expected behavior. The engine's [acceptance implementation map](https://github.com/bogusyogi/rustright/blob/a57f773aae4b89c689c6ff07c24011565c5cae84/testkit/ACCEPTANCE-MAP.md), machine-readable map and flat CSV preserve all 215 IDs, source anchors and remaining proof boundaries. The runner checks the map's structure and actual test declarations before building, then records its digest. That integrity check does not establish assertion strength or behavioral coverage.
+The [53-group design](TESTS.md) defines expected behavior. The engine's [acceptance implementation map](https://github.com/bogusyogi/rustright/blob/8fd7d9d32d0c9b6383c7b32786444aab8892ed9f/testkit/ACCEPTANCE-MAP.md), machine-readable map and flat CSV preserve all 215 IDs, source anchors and remaining proof boundaries. The runner checks the map's structure and actual test declarations before building, then records its digest. That integrity check does not establish assertion strength or behavioral coverage.
 
 Ten compact engine journeys contain 63 named phases. Independent process journeys run in parallel and reuse the candidate binaries. Dependent cold/warm/edit/refusal/recovery phases reuse their own fixture state. Fresh homes are used where an initially empty state or cross-home ownership is the behavior being tested. The packaged native adapter currently serializes launcher requests; it does not establish parallel launcher throughput. Distinct retained compiler, lifecycle and mutation checks remain until equivalent assertions are independently established. The recurring Cargo speed race is absent.
 
