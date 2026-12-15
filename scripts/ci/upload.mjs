@@ -646,10 +646,27 @@ export function cratesRetryAfterMs(status, text, now = Date.now()) {
   return wait <= CRATES_RATE_LIMIT_MAX_WAIT_MS ? wait : null;
 }
 
+const SHA1 = /^[0-9a-f]{40}$/;
+const SRI = /^sha512-[A-Za-z0-9+/]{86}==$/;
+
+// The gate packer seals each archive's sha256 only, while npm reports sha1 (shasum) and sha512 (integrity). Both are
+// derived here from the sealed file itself, refused unless it still matches the sealed sha256, so the registry readback
+// compares npm with these exact bytes. Without this the readback compared npm with undefined and called every gate
+// publish "different bytes" (publish-direct 49485691619, @rightkit/release 0.6.103, rightkit#2386).
+export function npmDigests(packDir, unit) {
+  const bytes = fs.readFileSync(path.join(packDir, unit.file));
+  if (sha("sha256", bytes) !== unit.sha256) throw new Error(`${unit.name}: ${unit.file} no longer matches its sealed sha256`);
+  const derived = { sha1: sha("sha1", bytes), integrity: integrity(bytes) };
+  if (unit.sha1 !== undefined && unit.sha1 !== derived.sha1) throw new Error(`${unit.name}: sealed sha1 ${unit.sha1} does not match ${unit.file}`);
+  if (unit.integrity !== undefined && unit.integrity !== derived.integrity) throw new Error(`${unit.name}: sealed integrity does not match ${unit.file}`);
+  return derived;
+}
+
 export async function waitForNpmBytes({ name, version, sha1, integrity: sri, fetchImpl, attempts = 90, pause = 10_000 }) {
   for (let i = 0; i < attempts; i += 1) {
     const doc = await getJson(`${NPM_REGISTRY_URL}${name.replace("/", "%2F")}/${version}`, fetchImpl, { accept: "application/json" }).catch(() => null);
     if (doc?.dist) {
+      if (!SHA1.test(sha1 ?? "") || !SRI.test(sri ?? "")) throw new Error(`${name}@${version}: no sealed sha1/integrity to compare the registry with`);
       if (doc.dist.shasum !== sha1 || (doc.dist.integrity && doc.dist.integrity !== sri)) throw new Error(`npm serves different bytes for ${name}@${version} (shasum ${doc.dist.shasum}); inspect the registry`);
       return;
     }
@@ -758,6 +775,7 @@ export async function reconcileUnit({ registry, unit, fetchImpl }) {
   if (registry === "npm") {
     const doc = await getJson(`${NPM_REGISTRY_URL}${unit.name.replace("/", "%2F")}/${unit.version}`, fetchImpl, { accept: "application/json" });
     if (!doc?.dist) return "absent";
+    if (!SHA1.test(unit.sha1 ?? "") || !SRI.test(unit.integrity ?? "")) throw new Error(`${unit.name}@${unit.version}: no sealed sha1/integrity to compare the registry with`);
     if (doc.dist.shasum !== unit.sha1 || (doc.dist.integrity && doc.dist.integrity !== unit.integrity)) throw new Error(`npm already serves different bytes for ${unit.name}@${unit.version} (shasum ${doc.dist.shasum}, sealed ${unit.sha1}); refusing to publish`);
     return "same";
   }
@@ -853,8 +871,9 @@ export async function executeUpload({ env, packDir, receiptsDir, approvedFile, p
   // Reconcile EVERY planned unit with the registry before sending anything: a unit already there with the sealed
   // hash was published by an earlier attempt; the same version with other bytes, or an unreadable answer, stops the run.
   const done = new Set();
+  const units = registry === "npm" ? manifest.units.map((unit) => ({ ...unit, ...npmDigests(packDir, unit) })) : manifest.units;
   if (!dryRun) {
-    for (const unit of manifest.units) {
+    for (const unit of units) {
       const base = { unit: unit.name, version: unit.version, artifact: unit.file, sha256: unit.sha256, ...(registry === "npm" ? { sha1: unit.sha1 } : {}) };
       let state;
       try { state = await reconcileUnit({ registry, unit, fetchImpl }); } catch (error) {
@@ -880,7 +899,7 @@ export async function executeUpload({ env, packDir, receiptsDir, approvedFile, p
     // npm substitutes ${NODE_AUTH_TOKEN} itself; the file holds no secret.
     fs.writeFileSync(userconfig, "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}\n", { mode: 0o600 });
     try {
-      for (const unit of manifest.units) {
+      for (const unit of units) {
         const file = path.join(packDir, unit.file);
         const args = ["publish", file, "--ignore-scripts", "--access", "public", "--provenance", "--registry", NPM_REGISTRY_URL, "--userconfig", userconfig];
         const base = { unit: unit.name, version: unit.version, artifact: unit.file, sha256: unit.sha256, sha1: unit.sha1 };
