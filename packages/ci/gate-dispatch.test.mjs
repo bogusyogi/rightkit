@@ -297,6 +297,16 @@ test("the gate the door runs and the gate the runners build are one commit (bogu
   const { gate } = JSON.parse(readFileSync(path.resolve(here, "../../infrastructure/rightkit-cli/internal/policy/policy.json"), "utf8"));
   assert.equal(gate.repository, RUSTRIGHT_GATE.repository);
   assert.equal(gate.commit, GATE_COMMIT, "the CLI workflow generator must pin the same gate as the door");
+  // The CLI's reference applications are generated from that policy. A pin moved without regenerating them left
+  // two of them fetching an older gate. Only the CLI's own Go test compared them, and no job ran it (14 December 2026).
+  const apps = path.resolve(here, "../../infrastructure/rightkit-cli/testdata/apps");
+  const fetched = [];
+  for (const file of readdirSync(apps, { recursive: true }).filter((f) => f.endsWith(path.join(".github", "workflows", "gate.yml")))) {
+    const text = readFileSync(path.join(apps, file), "utf8");
+    for (const [, commit] of text.matchAll(/fetch bogusyogi\/rustright "\$RUNNER_TEMP\/gate-src" ([0-9a-f]{40})/g)) fetched.push([file, commit]);
+  }
+  assert.ok(fetched.length >= 2, "no reference application builds the gate");
+  for (const [file, commit] of fetched) assert.equal(commit, GATE_COMMIT, `${file} fetches another gate: regenerate the reference applications`);
 });
 
 test("every job that calls the door carries the pinned gate, RK_GATE and GATE_HOME before the call (rightkit#2264, item 139)", () => {
@@ -322,13 +332,13 @@ test("every job that calls the door carries the pinned gate, RK_GATE and GATE_HO
       assert.ok(steps[checkout].includes("\n          persist-credentials: false\n") && steps[checkout].includes("\n          path: .rustright-gate\n"), `${where}: beside the repository, with no credential kept`);
       assert.ok(steps[setupGo].includes(`\n          go-version: ${JSON.stringify(RUSTRIGHT_GATE.goVersion)}\n`), `${where}: the Go version is named`);
       const run = steps[build];
-      const standard = run.indexOf('go build -trimpath -o "$RUNNER_TEMP/gate-bin/gate-standard$exe" ./standard');
+      const standard = run.indexOf('go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/gate-bin/gate-standard$exe" ./standard');
       const floor = run.indexOf("node --input-type=commonjs <<'FLOOR'");
       assert.ok(standard > 0 && floor > standard && floor < run.indexOf("rm -rf .rustright-gate"), where);
       assert.ok(run.includes('execFileSync("cargo", ["fetch", "--locked", "--manifest-path", manifest]'), where);
       assert.ok(run.includes(GATE_FLOOR_SCRIPT.split("\n").map((line) => "          " + line).join("\n") + "\n          FLOOR\n"), where);
       assert.ok(!/if:/.test(run) && !/if:/.test(steps[checkout]) && !/if:/.test(steps[setupGo]), `${where}: the gate steps have no condition`);
-      assert.ok(run.includes(`go build -trimpath -ldflags "-X main.commit=${RUSTRIGHT_GATE.commit}" -o "$RUNNER_TEMP/gate-bin/gate$exe" .`), `${where}: built from the pinned source and told its own commit (gate version must report the pin)`);
+      assert.ok(run.includes(`go build -trimpath -buildvcs=false -ldflags "-X main.commit=${RUSTRIGHT_GATE.commit}" -o "$RUNNER_TEMP/gate-bin/gate$exe" .`), `${where}: built from the pinned source and told its own commit (gate version must report the pin)`);
       assert.ok(run.includes('echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe" >> "$GITHUB_ENV"'), `${where}: RK_GATE names the built gate`);
       assert.ok(run.includes('echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"'), `${where}: GATE_HOME is a folder of this run's own`);
       assert.ok(run.includes("rm -rf .rustright-gate"), `${where}: the gate's source is gone before the door reads the tree`);

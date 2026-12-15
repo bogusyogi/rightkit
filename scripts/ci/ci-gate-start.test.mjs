@@ -431,32 +431,75 @@ test("the summary job checks out every file its verdict imports (run 48827660232
   assert.ok(seen.size > 3, "the walk followed shards.mjs into packages/release");
 });
 
+// A gate build names its commit in full, or through the one job-level name the pin contract binds: RUSTRIGHT, or
+// PREVIOUS_ENGINE for the earlier engine (gate-preflight-contract.mjs checkPins refuses a step override, a shell
+// rebinding, an unbound folder and a checkout of another revision; gate-preflight.test.mjs attacks each).
+// Returns the commit the line embeds, read from the workflow and not from the shell.
+function embeddedCommit(job, step, line, where) {
+  const embed = /-ldflags "-X main\.commit=(?:([0-9a-f]{40})|\$(RUSTRIGHT|PREVIOUS_ENGINE))"/.exec(line);
+  assert.ok(embed, `${where}: a gate build tells the gate its own commit: ${line.trim()}`);
+  if (embed[1]) return embed[1];
+  assert.equal(step.env?.[embed[2]], undefined, `${where}: the build step rebinds ${embed[2]}`);
+  assert.match(String(job.env?.[embed[2]]), /^[0-9a-f]{40}$/, `${where}: ${embed[2]} is not one full commit for the whole job`);
+  return job.env[embed[2]];
+}
+const gateBuilds = (job, where) => (job.steps ?? []).flatMap((step) => String(step.run ?? "").split("\n")
+  .filter((line) => /\bgo build\b/.test(line) && /gate/.test(line))
+  .map((line) => ({ step, line: line.trim(), commit: embeddedCommit(job, step, line, where), output: /-o "([^"]+)"/.exec(line)?.[1], source: line.trim().split(" ").at(-1) })));
+
 test("both hosted door proofs check out the launcher's gate and pin its matching standard", () => {
   const workflow = parseYaml(fs.readFileSync(path.join(ROOT, ".github/workflows/r22-qualification-proof.yml"), "utf8"));
   assert.deepEqual(Object.keys(workflow.jobs).sort(), ["candidate-admission", "packaged-launcher", "qualified"]);
   for (const name of ["candidate-admission", "packaged-launcher"]) {
     const { steps, env } = workflow.jobs[name];
     assert.equal(env.RUSTRIGHT, GATE_COMMIT, name);
-    const sources = steps.filter((step) => step.with?.repository === "bogusyogi/rustright");
+    const sources = steps.filter((step) => step.with?.repository === "bogusyogi/rustright" && step.with.path === "rustright");
     assert.equal(sources.length, 1);
     assert.equal(sources[0].with.ref, "${{ env.RUSTRIGHT }}", name);
     const checkout = steps.find((step) => step.with?.path === "rightkit");
     assert.ok(["0", "2"].includes(String(checkout.with["fetch-depth"])), "include the parent for repository preflight");
     assert.ok(steps.some(step => step.run?.includes("pnpm install") && step.run.includes("--frozen-lockfile") && step.run.includes("--ignore-scripts")));
-    const build = steps.find((step) => step.run?.includes("go build")).run;
-    for (const output of ["gate", "gate-standard"]) {
-      const exe = name === "packaged-launcher" ? "$exe" : "";
-      assert.ok(build.includes(`-ldflags "-X main.commit=${GATE_COMMIT}" -o "$RUNNER_TEMP/gate-bin/${output}${exe}"`), name);
-    }
-    assert.ok(steps.some(step => step.run?.includes("GATE_FLOOR_SCRIPT")), name);
+    const build = steps.find((step) => step.run?.includes("go build"));
+    assert.equal(build["working-directory"], "rustright/qualification-gate/src", name);
+    assert.ok(build.run.includes('test "$(git rev-parse HEAD)" = "$RUSTRIGHT"'), name);
+    const exe = name === "packaged-launcher" ? "$exe" : "";
+    const standard = gateBuilds(workflow.jobs[name], name).filter((row) => row.output === `$RUNNER_TEMP/gate-bin/gate-standard${exe}`);
+    assert.deepEqual(standard.map((row) => [row.step === build, row.commit, row.source]), [[true, GATE_COMMIT, "./standard"]], name);
   }
+  // The admission job runs the gate it builds from the pinned commit, behind the floor the hosted app jobs use.
+  const admission = workflow.jobs["candidate-admission"];
+  assert.deepEqual(gateBuilds(admission, "candidate-admission").map((row) => [row.output, row.commit, row.source]), [
+    ["$RUNNER_TEMP/gate-bin/gate", GATE_COMMIT, "."], ["$RUNNER_TEMP/gate-bin/gate-standard", GATE_COMMIT, "./standard"],
+  ]);
+  assert.ok(admission.steps.some(step => step.run?.includes("GATE_FLOOR_SCRIPT")));
+  assert.deepEqual(admission.steps.filter((step) => step.with?.repository === "bogusyogi/rustright").map((step) => step.with.path), ["rustright"]);
+  // The native job compiles no second gate from the pin. RustRight's own qualification builds the gate once from the
+  // checked-out source, binds it to that source and stages those bytes under gate-bin; the packaged entry then runs
+  // exactly them (rustright testkit/PACKAGED-ENTRY.md, qualify-gate-package.mjs consume). A gate built by a workflow
+  // line here would be a second, unqualified program in the one folder the hosted door admits.
+  const native = workflow.jobs["packaged-launcher"];
+  const builds = gateBuilds(native, "packaged-launcher");
+  assert.deepEqual(builds.map((row) => [row.output, row.commit, row.source]), [
+    ["$RUNNER_TEMP/gate-bin/gate-standard$exe", GATE_COMMIT, "./standard"],
+    ["$RUNNER_TEMP/previous-gate/gate$exe", native.env.PREVIOUS_ENGINE, "."],
+  ]);
+  const consume = native.steps.findIndex((step) => step.run?.includes("qualify-gate-package.mjs consume"));
+  assert.ok(builds.every((row) => native.steps.indexOf(row.step) < consume), "both programs exist before the packaged entry runs");
+  assert.ok(fs.readFileSync(path.join(ROOT, "scripts/ci/qualify-gate-package.mjs"), "utf8").includes('summary.artifacts.find((row) => row.name === "gate")'), "the packaged entry runs the gate RustRight's qualification staged");
+  // The earlier engine is rebuilt from its own qualified commit, in its own folder, only for the upgrade journey.
+  assert.match(native.env.PREVIOUS_ENGINE, /^[0-9a-f]{40}$/);
+  assert.notEqual(native.env.PREVIOUS_ENGINE, GATE_COMMIT);
+  const previous = native.steps.filter((step) => step.with?.repository === "bogusyogi/rustright" && step.with.path !== "rustright");
+  assert.deepEqual(previous.map((step) => [step.with.path, step.with.ref, String(step.with["persist-credentials"])]), [["rustright-previous", "${{ env.PREVIOUS_ENGINE }}", "false"]]);
+  assert.equal(builds[1].step["working-directory"], "rustright-previous/qualification-gate/src");
+  assert.ok(builds[1].step.run.includes('test "$(git rev-parse HEAD)" = "$PREVIOUS_ENGINE"'));
   const final = workflow.jobs.qualified;
   assert.equal(final.if, "always()");
   assert.deepEqual(final.needs, ["candidate-admission", "packaged-launcher"]);
   assert.deepEqual(final.steps[0].env, { PRODUCER: "${{ needs.candidate-admission.result }}", NATIVE: "${{ needs.packaged-launcher.result }}" });
   assert.ok(final.steps[0].run.includes('test "$PRODUCER" = success'));
   assert.ok(final.steps[0].run.includes('test "$NATIVE" = success'));
-  assert.ok(final.steps.some(step => step.run?.includes("qualify-gate-package.mjs verify")));
+  assert.ok(final.steps.some(step => step.run?.includes("qualify-gate-package.mjs join")));
 });
 
 test("candidate admission builds from the exact RustRight revision reported by the gate", () => {
@@ -467,7 +510,8 @@ test("candidate admission builds from the exact RustRight revision reported by t
   assert.equal(pin, GATE_COMMIT);
   const build = admission.steps.find((s) => s.run?.includes("go build"));
   assert.ok(build.run.includes('test "$(git rev-parse HEAD)" = "$RUSTRIGHT"'));
-  assert.ok(build.run.includes(`-ldflags "-X main.commit=${pin}" -o "$RUNNER_TEMP/gate-bin/gate" .`));
+  const gate = gateBuilds(admission, "candidate-admission").filter((row) => row.output === "$RUNNER_TEMP/gate-bin/gate");
+  assert.deepEqual(gate.map((row) => [row.step === build, row.commit, row.source]), [[true, pin, "."]]);
   const consumer = workflow.jobs["packaged-launcher"];
   assert.equal(consumer.env.RUSTRIGHT, pin);
   assert.equal(consumer.needs, "candidate-admission");
@@ -483,16 +527,34 @@ test("candidate admission builds from the exact RustRight revision reported by t
 
 test("GC-T25: no workflow starts on a push or pull request and every gate build carries main.commit", () => {
   const dir = path.join(ROOT, ".github/workflows");
+  let builds = 0;
   for (const name of fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f))) {
-    const text = fs.readFileSync(path.join(dir, name), "utf8");
-    const on = parseYaml(text).on ?? {};
+    const text = fs.readFileSync(path.join(dir, name), "utf8"), doc = parseYaml(text);
+    const on = doc.on ?? {};
     const triggers = typeof on === "string" ? [on] : Array.isArray(on) ? on : Object.keys(on);
     for (const key of ["push", "pull_request", "pull_request_target"]) assert.ok(!triggers.includes(key), `${name}: no ${key} trigger`);
     if (name === "chrome-pins.yml") assert.deepEqual(triggers, ["workflow_dispatch"]);
-    for (const line of text.split("\n")) {
-      if (/\bgo build\b/.test(line) && /gate/.test(line)) assert.match(line, /-ldflags "-X main\.commit=[0-9a-f]{40}"/, `${name}: a gate build tells the gate its own commit: ${line.trim()}`);
-    }
+    // Every gate build in the file's text is a line of some job's step, so each is read with the job that binds its commit.
+    const seen = Object.entries(doc.jobs ?? {}).flatMap(([id, job]) => gateBuilds(job, `${name}/${id}`));
+    for (const row of seen) assert.match(row.commit, /^[0-9a-f]{40}$/, `${name}: a gate build tells the gate its own commit: ${row.line}`);
+    assert.deepEqual(seen.map((row) => row.line).sort(), text.split("\n").filter((line) => /\bgo build\b/.test(line) && /gate/.test(line)).map((line) => line.trim()).sort(), `${name}: a gate build outside a job's steps`);
+    builds += seen.length;
   }
+  assert.ok(builds >= 4, "the workflows build the gate, its standard twice and the earlier engine");
+  // A build that names no commit, an unknown name, or a name the job does not bind to a full commit is refused.
+  const job = { env: { RUSTRIGHT: "a".repeat(40), SHORT: "abc123" } };
+  const refused = (run, env = job.env, stepEnv) => assert.throws(() => gateBuilds({ env, steps: [{ run, env: stepEnv }] }, "sample"), /gate build tells the gate its own commit|rebinds|not one full commit/, run);
+  assert.equal(gateBuilds({ ...job, steps: [{ run: 'go build -ldflags "-X main.commit=$RUSTRIGHT" -o "gate" .' }] }, "sample")[0].commit, "a".repeat(40));
+  refused('go build -o "gate" .');
+  refused('go build -ldflags "-X main.commit=" -o "gate" .');
+  refused('go build -ldflags "-X main.commit=abc123" -o "gate" .');
+  refused('go build -ldflags "-X main.commit=$SHORT" -o "gate" .');
+  refused('go build -ldflags "-X main.commit=$OTHER" -o "gate" .');
+  refused('go build -ldflags "-X main.commit=${RUSTRIGHT:-x}" -o "gate" .');
+  refused("go build -ldflags '-X main.commit=$RUSTRIGHT' -o \"gate\" .");
+  refused('go build -ldflags "-X main.commit=$RUSTRIGHT" -o "gate" .', {});
+  refused('go build -ldflags "-X main.commit=$RUSTRIGHT" -o "gate" .', { RUSTRIGHT: "abc" });
+  refused('go build -ldflags "-X main.commit=$RUSTRIGHT" -o "gate" .', job.env, { RUSTRIGHT: "b".repeat(40) });
 });
 
 // The gate-start path of ci-plan: it plans the commit's diff, cuts the plan to max-parallel and refuses what still does not fit. ci-plan runs `gate.mjs --plan`

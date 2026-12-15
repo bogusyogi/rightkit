@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { CLASS_A_RULES, generateSteps, libraryOf, plan, scanCommand, windowsEnvWords } from "./scan-steps.mjs";
+import { CLASS_A_RULES, generateSteps, libraryOf, plan, preflightScan, renderPlannedSteps, scanCommand, windowsEnvWords } from "./scan-steps.mjs";
 import { repositoryName } from "../consumer-input-contracts.mjs";
 import * as crateWorkspaces from "../crate-workspaces.mjs";
 import * as appCheck from "../app-check.mjs";
@@ -14,10 +14,14 @@ import { planScans } from "../deterministic-scans.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const quiet = { out: () => {}, err: () => {} };
+// These are source mapping tests, not qualification of all RightKit. Keep their
+// real planner/command assertions while the public generator refuses standalone
+// plans with a missing trusted check or a separately owed app qualification.
+const renderRootRows = ({ host }) => renderPlannedSteps(ROOT, plan(ROOT, { platform: host, includeTests: true, quietTests: "local" }), { host });
 
 test("T57: every Class A rule the planner emits for this repository is in scan --list, on every host", () => {
   for (const platform of ["linux", "darwin", "win32"]) {
-    const rules = new Set(plan(ROOT, { platform, includeTests: true }).scans.filter((s) => s.class === "A").map((s) => s.id.split(":")[0]));
+    const rules = new Set(plan(ROOT, { platform, includeTests: true }).scans.filter(preflightScan).map((s) => s.id.split(":")[0]));
     const missing = [...rules].filter((r) => !CLASS_A_RULES.includes(r));
     assert.deepEqual(missing, [], `${platform}: planner rules missing from CLASS_A_RULES`);
   }
@@ -25,11 +29,15 @@ test("T57: every Class A rule the planner emits for this repository is in scan -
 
 test("T57: the step list carries every planned row: each Class A row is a check or inside one, each Class B row a b or tests step", () => {
   for (const host of ["linux", "darwin", "win32"]) {
-    const planned = plan(ROOT, { platform: host, includeTests: true });
+    const planned = plan(ROOT, { platform: host, includeTests: true, quietTests: "local" });
+    if (planned.scans.some((s) => s.deferred && !s.advise) || planned.qualifyOwed?.length) {
+      assert.throws(() => generateSteps(ROOT, { host }), /required (row|qualification work)/, `${host}: unsupported mandatory work is refused, never omitted`);
+      continue;
+    }
     const { list, notes } = generateSteps(ROOT, { host });
     const checkIds = new Set(list.checks.map((c) => c.id));
     assert.ok(checkIds.has("app-rules"), `${host}: the app check is a check`);
-    for (const s of planned.scans.filter((x) => x.class === "A")) {
+    for (const s of planned.scans.filter(preflightScan)) {
       if (s.deferred) { assert.ok(notes.some((n) => n.startsWith(`${s.id}:`)), `${host}: deferred ${s.id} is named in the notes`); continue; }
       assert.ok(checkIds.has(s.id) || checkIds.has(s.id.split(":")[0]), `${host}: ${s.id} has a check`);
     }
@@ -37,12 +45,12 @@ test("T57: the step list carries every planned row: each Class A row is a check 
     for (const w of list.workspaces) for (const step of w.b) assert.ok((step.match(/ --no-run\b/g) ?? []).length <= 1, `${host}: ${step}`);
     const rustTests = planned.scans.filter((x) => x.class === "B" && x.tool === "cargo" && x.args[0] === "test" && !x.args.includes("--no-run")).length;
     const docRows = list.workspaces.reduce((n, w) => n + w.b.filter((c) => / cargo test .* --doc( |$)/.test(` ${c}`)).length, 0);
-    assert.equal(stepCount, planned.scans.filter((x) => x.class === "B").length + rustTests + docRows, `${host}: one step per Class B row, a Rust test row twice (built, then run), and its doctests once`);
+    assert.equal(stepCount, planned.scans.filter((x) => x.class === "B" || x.kind === "test").length + rustTests + docRows, `${host}: every test survives after preflight, a Rust test row twice (built, then run), and its doctests once`);
   }
 });
 
 test("a Rust test is built in b with --no-run and run in tests with the same words, and every cargo step is release", () => {
-  const { list } = generateSteps(ROOT, { host: "linux" });
+  const { list } = renderRootRows({ host: "linux" });
   for (const w of list.workspaces) {
     for (const t of w.tests.filter((c) => /(^| )cargo test /.test(c))) {
       const built = t.replace(" --no-fail-fast", "").replace(/ -- .*$/, "").replace(/( --lib)? --bins --tests$/, "").concat(" --no-run");
@@ -69,7 +77,7 @@ test("scan: an unknown rule cannot run (2), a broken file is a finding (1), a go
 // take `NAME=value` words before a command. What the step list has to say to a check is an argument of `scan`.
 test("no Class A check's command starts with a NAME=value word, on any host; app-rules is told the repository's name by an argument", () => {
   for (const host of ["linux", "darwin", "win32"]) {
-    const { list } = generateSteps(ROOT, { host });
+    const { list } = renderRootRows({ host });
     const commands = list.checks.map((c) => c.cmd);
     assert.ok(commands.length > 500, `${host}: ${commands.length} checks`);
     assert.deepEqual(commands.filter((c) => /^\s*[A-Za-z_][A-Za-z0-9_]*=/.test(c)), [], `${host}: checks that only a POSIX shell can run`);
@@ -211,7 +219,7 @@ test("77: a row naming a crate with no folder is refused, never dropped", async 
 });
 
 test("77: on this repository every Rust row of the step list sits in its crate's workspace, and the counts are unchanged", () => {
-  const { list } = generateSteps(ROOT, { host: "linux" });
+  const { list } = renderRootRows({ host: "linux" });
   assert.ok(!list.workspaces.some((w) => w.id === "root"));
   for (const w of list.workspaces.filter((x) => x.id.startsWith("crate-"))) {
     const name = w.id.slice("crate-".length);
@@ -223,7 +231,7 @@ test("77: on this repository every Rust row of the step list sits in its crate's
 // orthic#36 proposal 85: `cargo test --no-run` builds no doctests, so a test row that ran them made rustdoc compile
 // inside the test step, which the gate refuses. The test row names the built targets; the doctests are a b row.
 test("85: every Rust test row names the targets --no-run built, and a crate's doctests are their own b row", () => {
-  const { list } = generateSteps(ROOT, { host: "linux" });
+  const { list } = renderRootRows({ host: "linux" });
   const cargoTests = list.workspaces.flatMap((w) => w.tests.filter((c) => /(^| )cargo test /.test(c)).map((t) => ({ w, t })));
   assert.ok(cargoTests.length > 200, `the real list has its Rust test rows (${cargoTests.length})`);
   for (const { w, t } of cargoTests) {
@@ -263,12 +271,12 @@ test("a Windows step list has no step that starts with a NAME=value word: cmd.ex
     ...list.checks.map((c) => c.cmd),
     ...list.workspaces.flatMap((w) => [...w.b, ...w.build, ...w.tests, ...(w.package ?? [])].map((s) => (typeof s === "string" ? s : s.cmd))),
   ];
-  const win = cmds(generateSteps(ROOT, { host: "win32" }).list);
+  const win = cmds(renderRootRows({ host: "win32" }).list);
   assert.deepEqual(win.filter((c) => word.test(c)), [], "no Windows step starts with a NAME=value word");
   assert.ok(win.some((c) => c.startsWith('set "RUSTDOCFLAGS=-D warnings"&& cargo doc ')), "the rustdoc step sets its flags with set");
   // The POSIX hosts keep the form their shell takes.
   for (const host of ["linux", "darwin"]) {
-    assert.ok(cmds(generateSteps(ROOT, { host }).list).some((c) => c.startsWith("RUSTDOCFLAGS='-D warnings' cargo doc ")), `${host}: the rustdoc step keeps NAME=value`);
+    assert.ok(cmds(renderRootRows({ host }).list).some((c) => c.startsWith("RUSTDOCFLAGS='-D warnings' cargo doc ")), `${host}: the rustdoc step keeps NAME=value`);
   }
 });
 

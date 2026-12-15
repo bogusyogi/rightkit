@@ -36,12 +36,61 @@ export function checkPins(launcher, generator, proof) {
   if (!expected) return ["missing launcher commit"];
   const generatorPin = /export const RUSTRIGHT_GATE\s*=\s*Object.freeze\(\{[^}]*?commit:\s*"([0-9a-f]{40})"/s.exec(generator)?.[1];
   const problems = generatorPin === expected ? [] : ["app generator and launcher pins differ"];
+  const isCommit = (value) => typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
+  const sourceDir = "rustright/qualification-gate/src", previousDir = "rustright-previous/qualification-gate/src";
   for (const id of ["candidate-admission", "packaged-launcher", "qualified"]) {
     const job = proof?.jobs?.[id];
     if (job?.env?.RUSTRIGHT !== expected) problems.push(`${id} and launcher pins differ`);
+    const checkouts = new Map();
     for (const step of job?.steps ?? []) {
-      for (const [, pin] of (step.run ?? "").matchAll(/-X main\.commit=([0-9a-f]{40})/g)) {
-        if (pin !== expected) problems.push(`${id} binary embeds a different engine commit`);
+      const env = { ...proof?.env, ...job.env, ...step.env };
+      if (Object.hasOwn(step.env ?? {}, "RUSTRIGHT") && step.env.RUSTRIGHT !== expected) {
+        problems.push(`${id} step overrides the launcher engine pin`);
+      }
+      if (Object.hasOwn(step.env ?? {}, "PREVIOUS_ENGINE") && step.env.PREVIOUS_ENGINE !== job.env?.PREVIOUS_ENGINE) {
+        problems.push(`${id} step overrides the previous engine pin`);
+      }
+      if (String(step.uses ?? "").startsWith("actions/checkout@") && step.with?.repository === "bogusyogi/rustright") {
+        const location = path.posix.normalize(String(step.with.path ?? ""));
+        const variable = /^\$\{\{\s*env\.(RUSTRIGHT|PREVIOUS_ENGINE)\s*\}\}$/.exec(String(step.with.ref ?? ""))?.[1];
+        const pin = variable ? env[variable] : step.with.ref;
+        const previous = id === "packaged-launcher" && location === "rustright-previous" && variable === "PREVIOUS_ENGINE" &&
+          isCommit(job.env?.PREVIOUS_ENGINE) && pin === job.env.PREVIOUS_ENGINE && pin !== expected;
+        const current = location === "rustright" && pin === expected;
+        if (!previous && !current) problems.push(`${id} RustRight source checkout is not bound to its engine pin`);
+        checkouts.set(location, { pin, previous, current });
+      }
+      const script = String(step.run ?? "");
+      const embeds = [...script.matchAll(/-X[ \t]+main\.commit=([^\s"'`;]+)/g)];
+      if ([...script.matchAll(/-X[ \t]+main\.commit=/g)].length !== embeds.length) {
+        problems.push(`${id} binary embeds an empty or unbound engine commit`);
+      }
+      // This contract accepts the workflow's explicit environment bindings,
+      // not shell-computed pins. Do not try to interpret arbitrary shell.
+      if ((embeds.length || /\bGITHUB_ENV\b/.test(script)) &&
+          (/\b(?:RUSTRIGHT|PREVIOUS_ENGINE)\s*=/.test(script) || /\b(?:unset|read)\s+(?:RUSTRIGHT|PREVIOUS_ENGINE)\b/.test(script))) {
+        problems.push(`${id} shell rebinds an engine pin`);
+      }
+      for (const match of embeds) {
+        const token = match[1];
+        const variable = /^\$(?:\{(RUSTRIGHT|PREVIOUS_ENGINE)\}|(RUSTRIGHT|PREVIOUS_ENGINE))$/.exec(token);
+        const name = variable?.[1] ?? variable?.[2];
+        const pin = name ? env[name] : token;
+        const directory = path.posix.normalize(String(step["working-directory"] ?? job.defaults?.run?.["working-directory"] ?? proof.defaults?.run?.["working-directory"] ?? ""));
+        const prefix = script.slice(script.lastIndexOf("\n", match.index) + 1, match.index);
+        // A dollar inside single quotes is literal text, not the env pin.
+        const expanded = !name || /-ldflags[ \t]+"[^"]*$/.test(prefix);
+        const previous = name === "PREVIOUS_ENGINE" && id === "packaged-launcher" && directory === previousDir &&
+          checkouts.get("rustright-previous")?.previous && pin === job.env?.PREVIOUS_ENGINE;
+        const current = name !== "PREVIOUS_ENGINE" && directory === sourceDir && checkouts.get("rustright")?.current && pin === expected;
+        if (!isCommit(pin) || !expanded || (!previous && !current)) {
+          problems.push(`${id} binary embeds a different or unbound engine commit`);
+        }
+      }
+      for (const line of script.split("\n")) {
+        if (/\bgo[ \t]+build\b/.test(line) && !/-X[ \t]+main\.commit=/.test(line)) {
+          problems.push(`${id} binary build has no bound engine commit`);
+        }
       }
     }
   }

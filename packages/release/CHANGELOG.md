@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.103
+
+- Pin RustRight acbdad618 for shared account-wide Cargo intermediates, cross-home trim protection, bounded Rustup ownership and compiler refusal in preflight and Go QA. This engine also takes out the programs a dead test run leaves behind, keeps a lock or reader let go twice from closing another file, compiles again what a stopped Cargo left unfinished before the next compile, and on Windows replaces a job's record while a reader has it open. Its Rustup observer records the download progress Rustup 1.29 prints, so the toolchain journey can interrupt a real install, and it keeps a build copy restored from a hosted cache instead of rewriting its files.
+- Return the actual public route and exact engine identity in JSON without repeating a request. Preserve generated mixed-workspace declarations and require real packed native, live CI-only, upgrade, toolchain recovery and hosted cache evidence before the original paired archives can be published.
+- `right-release sync` names what an app frontend's type check reads (the frontend and the local packages it declares, never the whole repository, which the gate's standard refuses) and runs it as `right-release typecheck`, which fails when tsc opens a repository file outside those names.
+
 ## 0.6.102
 
 - Offer preflight, compile, ci and ci-only through one launcher. Require matching preflight evidence, stored outputs and a successful bound CI run when requested.
