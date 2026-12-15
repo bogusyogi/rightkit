@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { archiveTool } from "../registry-consumer.mjs";
 
 const name = "rk_archive_probe";
 const stem = name + "-0.1.0";
@@ -108,7 +109,7 @@ export async function cargoJourney({ pkg, env, run, engine }) {
   assert.equal(entry.rel, archive);
   const file = path.join(entry.folder, entry.rel);
   assert.equal(hash(file), entry.digest);
-  execFileSync("tar", ["-xzf", file, "-C", temp], { windowsHide: true });
+  execFileSync(archiveTool(), ["-xzf", file, "-C", temp], { windowsHide: true });
   for (const rel of ["src/lib.rs", "tests/consumer.rs", "Cargo.lock"]) {
     assert.equal(hash(path.join(consumer, rel)), hash(path.join(producer, rel)), rel);
   }

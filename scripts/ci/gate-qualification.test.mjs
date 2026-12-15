@@ -176,10 +176,18 @@ test("one candidate workflow joins both native consumers before exposing a quali
 test("the package qualification unpacks with the system tar, which reads a Windows drive as a drive", () => {
   // Run 49437516770 (15 December 2026): on windows-2025 Git's GNU tar came first on PATH and read
   // D:\a\_temp\...\rightkit-release.tgz as a file on a remote host "D". registry-consumer.mjs already named System32's tar.
+  // Run 49440483849: the packaged gate's own preflight ran gate-qualified-source.test.mjs on windows-2025, whose
+  // bare tar read C:\Users\... as a remote host. Every script of the gate qualification and its tests runs there.
   const dir = path.dirname(fileURLToPath(import.meta.url));
-  for (const file of ["qualify-gate-package.mjs", "gate-native-journey.mjs", "gate-native-result.mjs", "gate-qualification.mjs"]) {
+  const files = [
+    "qualify-gate-package.mjs",
+    ...fs.readdirSync(dir).filter((file) => file.startsWith("gate-") && file.endsWith(".mjs")),
+    ...fs.readdirSync(path.join(dir, "hosted")).filter((file) => file.endsWith(".mjs")).map((file) => `hosted/${file}`),
+  ];
+  assert.ok(files.includes("gate-qualified-source.test.mjs") && files.includes("gate-live-ci-only.mjs") && files.includes("hosted/gate-cargo-e2e.mjs"));
+  for (const file of files) {
     const text = fs.readFileSync(path.join(dir, file), "utf8");
-    assert.doesNotMatch(text, /(?:spawnSync|execFileSync|spawn|execFile)\(\s*["']tar["']/, `${file} runs whatever tar is first on PATH`);
+    assert.doesNotMatch(text, /\b\w+\(\s*["'`]tar["'`]\s*,/, `${file} runs whatever tar is first on PATH`);
   }
 });
 

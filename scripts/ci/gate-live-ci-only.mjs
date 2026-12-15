@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { validateHostedCacheProof } from "./gate-qualification.mjs";
+import { archiveTool } from "./registry-consumer.mjs";
 
 const sourceRoot = fileURLToPath(new URL("../../", import.meta.url));
 const templates = path.join(sourceRoot, "docs/gate-acceptance/live-fixture");
@@ -516,7 +517,7 @@ export async function runLiveChild(fixture, env = process.env) {
   const unpacked = path.join(env.RUNNER_TEMP, "live-unpacked");
   if (!fs.existsSync(unpacked)) {
     fs.mkdirSync(unpacked);
-    command("tar", ["-xzf", prepared.archive, "-C", unpacked], { env });
+    command(archiveTool(), ["-xzf", prepared.archive, "-C", unpacked], { env });
   }
   const pkg = path.join(unpacked, "package"), manifest = json(path.join(pkg, "package.json"));
   assert.equal(manifest.name, "@rightkit/release");
@@ -638,7 +639,7 @@ export async function initCacheChild(fixture, phase, env = process.env) {
   const work = path.join(env.RUNNER_TEMP, "live-child"); fs.mkdirSync(work);
   const pkgRoot = path.join(env.RUNNER_TEMP, "live-unpacked"), generatorRoot = path.join(env.RUNNER_TEMP, "live-generator");
   for (const [archive, target] of [[prepared.archive, pkgRoot], [prepared.generator_archive, generatorRoot]]) {
-    fs.mkdirSync(target); command("tar", ["-xzf", archive, "-C", target], { env });
+    fs.mkdirSync(target); command(archiveTool(), ["-xzf", archive, "-C", target], { env });
   }
   const generator = await import(pathToFileURL(path.join(generatorRoot, "package/manifest.mjs")));
   assert.equal(generator.RUSTRIGHT_GATE.commit, prepared.info.rustright_commit);

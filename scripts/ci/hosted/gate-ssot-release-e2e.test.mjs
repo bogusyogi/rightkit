@@ -9,6 +9,7 @@ import path from "node:path";
 import test from "node:test";
 import { root } from "../gate-regressions.mjs";
 import { GATE_COMMIT } from "../../../packages/release/gate/gate-pin.mjs";
+import { archiveTool } from "../registry-consumer.mjs";
 
 const release = path.join(root, "packages/release");
 const sha = (b) => createHash("sha256").update(b).digest("hex");
@@ -83,7 +84,7 @@ function scene(t, { extraNeighbours = false } = {}) {
   const src = path.join(dir, "pk", "package");
   fs.mkdirSync(src, { recursive: true });
   fs.writeFileSync(path.join(src, "package.json"), JSON.stringify({ name: "@rightkit/release", version: "0.6.100" }));
-  execFileSync("tar", ["-czf", path.join(dir, "rk.tgz"), "package"], { cwd: path.join(dir, "pk") });
+  execFileSync(archiveTool(), ["-czf", path.join(dir, "rk.tgz"), "package"], { cwd: path.join(dir, "pk") });
   const archive = path.join(dir, "rk.tgz");
   const bytes = fs.readFileSync(archive);
   const folder = path.join(dir, "gate-home", "artifacts", "k");

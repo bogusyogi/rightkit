@@ -11,6 +11,7 @@ import { prepareQualified, assertAuthenticatedContext } from "./reviewed-candida
 import { syntheticLiveCIOnly } from "./fixtures/synthetic-live-ci-only.mjs";
 import { syntheticNativeTransitions } from "./fixtures/synthetic-native-transitions.mjs";
 import { syntheticRegressionReplay } from "./fixtures/synthetic-regression-replay.mjs";
+import { archiveTool } from "./registry-consumer.mjs";
 
 const sourceSha = "1".repeat(40), engine = "2".repeat(40), tree = "3".repeat(40), repository = "bogusyogi/rightkit";
 const hash = (data) => createHash("sha256").update(data).digest("hex");
@@ -41,7 +42,7 @@ function fixture(t) {
     const folder = path.join(root, name), packageDir = path.join(folder, "package"); fs.mkdirSync(packageDir, { recursive: true });
     fs.writeFileSync(path.join(packageDir, "package.json"), JSON.stringify({ name: `@rightkit/${name}`, version: "1.2.3", repository: { type: "git", url: `https://github.com/${repository}.git`, directory: `packages/${name}` } }));
     const file = `rightkit-${name}.tgz`, archive = path.join(root, file);
-    execFileSync("tar", ["-czf", archive, "package"], { cwd: folder });
+    execFileSync(archiveTool(), ["-czf", archive, "package"], { cwd: folder });
     const bytes = fs.readFileSync(archive); files[`packed/${file}`] = bytes;
     return { name: `@rightkit/${name}`, version: "1.2.3", dir: `packages/${name}`, file, sha256: hash(bytes), size: bytes.length };
   });
