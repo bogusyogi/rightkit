@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.7
+
+- The request's tool block lists the base tools sorted by name, then the deferred tools `tool_search` promoted, in the order they were first promoted. Before, the whole block was sorted by name, so a promoted tool landed mid-way through it and every byte after that point changed; a prefix cache (OpenAI-style automatic caching, which keys on the request bytes) lost the rest of the block and everything after it at each promotion. A promotion now appends. New `PromotedToolState::promotion_rank`. The per-call schema window (`scoped_for_request`, the 16 most recently scoped) is unchanged.
+
 ## 0.2.6
 
 - The `apply_patch` description ends with a worked example, a one-line change to `src/greet.py` with a context line above it, and says that every file is checked before any is changed, so a patch with a line that does not match is refused and nothing is written (bogusyogi/coderight#554).

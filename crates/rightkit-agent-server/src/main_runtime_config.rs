@@ -53,7 +53,8 @@ pub(crate) fn default_db_path() -> Result<String, String> {
 pub(crate) fn default_db_path_required() -> String {
     default_db_path().unwrap_or_else(|error| {
         eprintln!("{}: {error}", rightkit_agent_config::host_slug());
-        std::process::exit(2)
+        // `serve` tees stderr through a pipe: exiting without draining it loses this line.
+        crate::cli_log::exit_after_tee(2)
     })
 }
 
@@ -132,8 +133,18 @@ fn move_legacy_database_folder(
     let old = old_dir.display();
     let new = new_dir.display();
 
+    let both = || {
+        let app = rightkit_agent_config::app_name();
+        format!(
+            "the database exists in both {old} and {new}: {app} will not choose between them and will not start. Keep the one you want, move or delete the other, then start {app} again."
+        )
+    };
     if !old_database_present(old_dir)? {
         return Ok(());
+    }
+    // Refused before the lock file is made: a refusal leaves both folders exactly as they were.
+    if exists(new_dir.join(db_file_name())) {
+        return Err(both());
     }
     rightkit_fs::ensure_private_dir(new_dir).map_err(|error| {
         format!(
@@ -151,10 +162,7 @@ fn move_legacy_database_folder(
         return Ok(());
     }
     if exists(new_dir.join(db_file_name())) {
-        let app = rightkit_agent_config::app_name();
-        return Err(format!(
-            "the database exists in both {old} and {new}: {app} will not choose between them and will not start. Keep the one you want, move or delete the other, then start {app} again."
-        ));
+        return Err(both());
     }
     let old_daemon_lock = old_dir.join(format!("{}.daemon.lock", crate::host_identity::app()));
     if exists(old_daemon_lock.clone()) {

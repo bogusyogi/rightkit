@@ -157,6 +157,10 @@ pub struct PromotedToolState {
     /// name and re-enter on re-scope. (CQ-11: the previous take-from-front
     /// priority permanently starved every promotion past the cap.)
     order: Vec<String>,
+    /// Names in the order they were first promoted (never reordered). The request's tool block
+    /// lists promoted deferred tools in this order after the base tools, so a new promotion is
+    /// appended and every byte before it stays the same for prefix caches.
+    promotion_order: Vec<String>,
 }
 
 impl PromotedToolState {
@@ -201,12 +205,18 @@ impl PromotedToolState {
             }
             self.promoted.insert(name.clone());
             self.order.push(name.clone());
+            self.promotion_order.push(name.clone());
             events.push(ToolPromotionEvent {
                 tool_name: name,
                 reason: "tool_search-scoped",
             });
         }
         events
+    }
+
+    /// Where `name` stands in first-promotion order; `None` when it was never promoted.
+    pub fn promotion_rank(&self, name: &str) -> Option<usize> {
+        self.promotion_order.iter().position(|promoted| promoted == name)
     }
 
     /// Every tool ever promoted this session (monotonic — never shrinks).
@@ -361,20 +371,37 @@ pub fn tool_defs_for_messages(
         return fixed_v1_tool_defs(tools);
     }
     let scoped_deferred_tools = promoted.scoped_for_request();
+    // `Some(rank)` for a deferred tool shipped because `tool_search` promoted it, `None` for a
+    // tool that ships on its own (prelude or eager).
+    let promoted_rank = |tool: &dyn Tool| {
+        let deferred = tool.defer_schema_by_default() || !tools.is_prelude_tool(tool.name());
+        if deferred && !tools.is_eager_tool(tool.name()) {
+            Some(promoted.promotion_rank(tool.name()).unwrap_or(usize::MAX))
+        } else {
+            None
+        }
+    };
     let mut selected: Vec<&Box<dyn Tool>> = tools
         .all()
         .iter()
         .filter(|tool| process_resource_available(tool.as_ref()))
         .filter(|tool| {
-            let deferred_by_tool = tool.defer_schema_by_default();
-            let deferred_by_lazy_mode = !tools.is_prelude_tool(tool.name());
-            let is_deferred = deferred_by_tool || deferred_by_lazy_mode;
-            !is_deferred
-                || tools.is_eager_tool(tool.name())
-                || scoped_deferred_tools.contains(tool.name())
+            promoted_rank(tool.as_ref()).is_none() || scoped_deferred_tools.contains(tool.name())
         })
         .collect();
-    selected.sort_by(|a, b| a.name().cmp(b.name()));
+    // The base tools sorted by name, then the promoted ones in the order they were first
+    // promoted: a promotion appends to the block instead of landing mid-way through it, so the
+    // bytes before it are unchanged and a prefix cache keeps them (`at(beta) < at(alpha)` after
+    // beta, then alpha, were promoted).
+    selected.sort_by(|a, b| {
+        let key = |tool: &dyn Tool| match promoted_rank(tool) {
+            None => (0usize, 0usize),
+            Some(rank) => (1, rank),
+        };
+        key(a.as_ref())
+            .cmp(&key(b.as_ref()))
+            .then_with(|| a.name().cmp(b.name()))
+    });
     selected
         .into_iter()
         .map(|tool| {

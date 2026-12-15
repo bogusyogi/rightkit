@@ -98,7 +98,7 @@ tokio = { version = "1", features = ["full"] }
 axum = { version = "0.8" }
 tokio-stream = { version = "0.1" }
 tower = { version = "0.5", features = ["util"] }
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "string"] }
 clap_complete = { version = "4" }
 url = { version = "2" }
 async-trait = { version = "0.1" }
