@@ -1,3 +1,10 @@
+/// The worked example both descriptions end with (bogusyogi/coderight#554): it changes one line
+/// of `src/greet.py`, keeping the line above it as context.
+macro_rules! apply_patch_example {
+    () => {
+        "Example:\n*** src/greet.py\ndef greet():\n---     return \"hi\"\n+++     return \"hello\"\nEvery file is checked before any is changed: if a context or removed line does not match, the whole patch is refused and nothing is written. Read the file and retry."
+    };
+}
 #[async_trait::async_trait]
 impl Tool for ApplyPatchTool {
     fn name(&self) -> &str {
@@ -12,9 +19,15 @@ impl Tool for ApplyPatchTool {
 
     fn description(&self) -> &str {
         if crate::tool_options::apply_patch_newer() {
-            return "Apply a custom patch to files. Format: lines starting with '*** ' set the target file, '--- ' remove a line, '+++ ' add a line, and bare lines are context that must match. A Codex patch (`*** Begin Patch` with `*** Update File: path` / `*** Add File: path` headers, `@@` markers, and ` `/`-`/`+` prefixed lines) is also accepted.";
+            return concat!(
+                "Apply a custom patch to files. Format: lines starting with '*** ' set the target file, '--- ' remove a line, '+++ ' add a line, and bare lines are context that must match. A Codex patch (`*** Begin Patch` with `*** Update File: path` / `*** Add File: path` headers, `@@` markers, and ` `/`-`/`+` prefixed lines) is also accepted.\n",
+                apply_patch_example!()
+            );
         }
-        "Apply a custom patch to files. Format: lines starting with '*** ' set the target file, '--- ' remove a line, '+++ ' add a line, and bare lines are context that must match."
+        concat!(
+            "Apply a custom patch to files. Format: lines starting with '*** ' set the target file, '--- ' remove a line, '+++ ' add a line, and bare lines are context that must match.\n",
+            apply_patch_example!()
+        )
     }
 
     fn input_schema(&self) -> Value {

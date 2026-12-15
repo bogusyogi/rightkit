@@ -96,6 +96,18 @@ async fn create_schedule_handler(
     if let Some(lifecycle) = &req.lifecycle {
         validate_lifecycle_policies(lifecycle).map_err(|m| refuse(StatusCode::BAD_REQUEST, m))?;
     }
+    // Contract D28: a zone outside the supported set is refused with its own reason, not the
+    // bare status `create_schedule` maps every validation failure to.
+    if let Some(zone) = req.time_zone.as_deref() {
+        crate::scheduler::normalize_time_zone(zone).map_err(|message| {
+            let message = if zone.contains('/') {
+                format!("unsupported IANA time zone: {}", zone.trim())
+            } else {
+                message
+            };
+            refuse(StatusCode::BAD_REQUEST, message)
+        })?;
+    }
     create_schedule(state, headers, q, req)
         .await
         .map_err(|status| {

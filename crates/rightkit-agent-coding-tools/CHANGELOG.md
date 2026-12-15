@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.6
+
+- The `apply_patch` description ends with a worked example, a one-line change to `src/greet.py` with a context line above it, and says that every file is checked before any is changed, so a patch with a line that does not match is refused and nothing is written (bogusyogi/coderight#554).
+- The exec-boundary destructive guard names the clause it refused: "`sh x.sh` runs a file that contains a catastrophic command". Before, the message said only "a file that this command runs".
+
 ## 0.2.5
 
 - A foreground shell command is stopped with its whole session when the future running it is dropped before the command was reaped. A turn interrupted by a session kill drops its tool call instead of signalling the call's cancel channel, so before, the shell and anything it started (`sleep 300 & …; wait`) kept running after the kill (bogusyogi/coderight#287 DFX-03). The cancel and timeout paths are unchanged.

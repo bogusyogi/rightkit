@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.15
+
+- `POST /schedules` refuses a time zone outside the supported set with 400 and its reason, `unsupported IANA time zone: <zone>` for an Area/City name, as the scheduler contract (D28) states. Before, every validation failure in schedule creation answered "schedule create refused: Bad Request".
+- Depends on rightkit-agent-coding-tools 0.2.6.
+
 ## 0.3.14
 
 - A one-shot schedule whose misfire policy is `skip` no longer runs after downtime. A one-shot due while no daemon ran (its time is before this daemon's schedule runner started, or more than a minute past) is recorded once as `skipped` and never claimed. Before, a one-shot was due on any tick after its time, whatever its misfire policy, so a `skip` one-shot ran as soon as the daemon came back. A retry of a run that did start is unaffected (bogusyogi/coderight `journeys/d24_daemon`).

@@ -654,8 +654,12 @@ async fn execute_shell_unguarded(
             if let Some(reason) =
                 rightkit_agent_policy::exec_reason(&program, &program_args, &run_cwd)
             {
+                let clause = std::iter::once(program.as_str())
+                    .chain(program_args.iter().map(String::as_str))
+                    .collect::<Vec<_>>()
+                    .join(" ");
                 return ToolResult::error(format!(
-                    "Blocked by destructive guard ({reason}): a file that this command runs contains a catastrophic command; this command is refused in any mode."
+                    "Blocked by destructive guard ({reason}): `{clause}` runs a file that contains a catastrophic command; this command is refused in any mode."
                 ));
             }
         }
