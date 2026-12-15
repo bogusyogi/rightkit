@@ -174,6 +174,27 @@ test("the Cargo archive journey's plans meet the machine's standard: lint and co
   }
 });
 
+test("the live child finds its parent and the parent its child by the run-name GitHub reports as the run's name", async () => {
+  const { renderedRunName, isLiveParentRun, LIVE_CHILD_NAME, LIVE_WORKFLOW } = await import("./gate-live-ci-only.mjs");
+  const read = (rel) => fs.readFileSync(fileURLToPath(new URL("../../" + rel, import.meta.url)), "utf8");
+  const parentWorkflow = read(LIVE_WORKFLOW), childWorkflow = read("docs/gate-acceptance/live-fixture/workflow.yml");
+  const commit = "cd81d3b0ecb6b62c4ea03e90a6199dc3df2d0dab";
+  // The parent run as GitHub's API returned it (run 49448686748): "name" is the rendered run-name.
+  const parent = { name: "Gate qualification " + commit, display_title: "Gate qualification " + commit, path: LIVE_WORKFLOW,
+    head_sha: commit, event: "workflow_dispatch", status: "in_progress", run_attempt: 1 };
+  assert.equal(isLiveParentRun(parent, parentWorkflow, commit), true);
+  assert.equal(isLiveParentRun({ ...parent, name: /^name:\s*(.+)$/m.exec(parentWorkflow)[1] }, parentWorkflow, commit), false, "the workflow's own name is not what GitHub reports");
+  assert.equal(isLiveParentRun({ ...parent, name: "Gate qualification " + "a".repeat(40) }, parentWorkflow, commit), false, "a run for another commit");
+  assert.equal(isLiveParentRun({ ...parent, head_sha: "a".repeat(40) }, parentWorkflow, commit), false);
+  assert.equal(isLiveParentRun({ ...parent, path: LIVE_WORKFLOW + "@refs/heads/main" }, parentWorkflow, commit), true);
+  assert.equal(isLiveParentRun({ ...parent, status: "completed" }, parentWorkflow, commit), false);
+  assert.equal(isLiveParentRun({ ...parent, event: "push" }, parentWorkflow, commit), false);
+  // The child run as GitHub's API returned it (run 49449660559).
+  assert.equal(renderedRunName(childWorkflow, { request_id: "01797302837500236000-fa3f0b" }), LIVE_CHILD_NAME + " 01797302837500236000-fa3f0b");
+  assert.throws(() => renderedRunName(childWorkflow, {}), /not a given input/);
+  assert.throws(() => renderedRunName("run-name: x ${{ github.sha }}\n", { sha: "x" }), /not a given input/);
+});
+
 test("macOS gets Rustup's own proxies, pinned and checked, before the toolchain journey runs", () => {
   const file = fileURLToPath(new URL("../../.github/workflows/r22-qualification-proof.yml", import.meta.url));
   const steps = parseYaml(fs.readFileSync(file, "utf8")).jobs["packaged-launcher"].steps;

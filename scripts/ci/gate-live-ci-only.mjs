@@ -13,6 +13,24 @@ const sourceRoot = fileURLToPath(new URL("../../", import.meta.url));
 const templates = path.join(sourceRoot, "docs/gate-acceptance/live-fixture");
 export const LIVE_WORKFLOW = ".github/workflows/r22-qualification-proof.yml";
 export const LIVE_CHILD_NAME = "Gate CI-only acceptance child";
+
+// GitHub reports a run's rendered run-name as its "name", not the workflow's name. Render a workflow's
+// run-name from the dispatch inputs; an expression other than an input is refused, not guessed.
+export function renderedRunName(workflowText, inputs) {
+  const template = /^run-name:\s*(.+)$/m.exec(workflowText)?.[1]?.trim();
+  assert.ok(template, "the workflow names no run-name");
+  return template.replace(/\$\{\{\s*([^}]*?)\s*\}\}/g, (_, expression) => {
+    const input = /^inputs\.([A-Za-z0-9_]+)$/.exec(expression)?.[1];
+    assert.ok(input && typeof inputs[input] === "string" && inputs[input].length > 0, `run-name expression ${expression} is not a given input`);
+    return inputs[input];
+  });
+}
+
+// The candidate parent of a live child: the qualification workflow, dispatched for this RightKit commit and still running.
+export function isLiveParentRun(run, workflowText, commit) {
+  return run.name === renderedRunName(workflowText, { admission_commit: commit }) && cleanWorkflow(run.path) === LIVE_WORKFLOW
+    && run.head_sha === commit && run.event === "workflow_dispatch" && run.status === "in_progress";
+}
 const REPOSITORY = "bogusyogi/rightkit";
 const sha = /^[0-9a-f]{40}$/;
 const digest = /^[0-9a-f]{64}$/;
@@ -387,7 +405,8 @@ export async function liveCIOnly({ pkg, env, engine, archiveSha256, fixtureCommi
       "local work or a leaked dispatch credential reached the fixture");
     const childRun = api(`repos/${REPOSITORY}/actions/runs/${first.workflow_run_id}`, env);
     assert.equal(String(childRun.id), first.workflow_run_id); assert.equal(String(childRun.run_attempt), "1");
-    assert.equal(childRun.name, LIVE_CHILD_NAME); assert.equal(cleanWorkflow(childRun.path), LIVE_WORKFLOW);
+    assert.equal(childRun.name, renderedRunName(fs.readFileSync(path.join(templates, "workflow.yml"), "utf8"), { request_id: first.request_id }));
+    assert.ok(childRun.name.startsWith(LIVE_CHILD_NAME + " ")); assert.equal(cleanWorkflow(childRun.path), LIVE_WORKFLOW);
     assert.equal(childRun.head_sha, fixtureCommit); assert.equal(childRun.event, "workflow_dispatch");
     assert.equal(childRun.status, "completed"); assert.equal(childRun.conclusion, "success");
     const matching = list(`repos/${REPOSITORY}/actions/workflows/${path.posix.basename(LIVE_WORKFLOW)}/runs?head_sha=${fixtureCommit}&event=workflow_dispatch&per_page=100`, "workflow_runs", env)
@@ -474,10 +493,10 @@ export async function prepareLiveChild(fixture, env = process.env) {
   const binding = JSON.parse(boundCommit.message);
   assert.deepEqual(binding, { schema: "rightkit.gate-start/1", repo: REPOSITORY, workflow: LIVE_WORKFLOW,
     ref: env.GITHUB_REF, sha: commit, tree, request_id: env.REQUEST_ID, run: { id: Number(env.GITHUB_RUN_ID), attempt: 1 } });
-  const parentName = /^name:\s*(.+)$/m.exec(fs.readFileSync(path.join(sourceRoot, LIVE_WORKFLOW), "utf8"))?.[1];
-  assert.ok(parentName && parentName !== LIVE_CHILD_NAME);
+  const parentWorkflow = fs.readFileSync(path.join(sourceRoot, LIVE_WORKFLOW), "utf8");
+  assert.ok(!renderedRunName(parentWorkflow, { admission_commit: info.rightkit_commit }).startsWith(LIVE_CHILD_NAME));
   const parents = list(`repos/${REPOSITORY}/actions/workflows/${path.posix.basename(LIVE_WORKFLOW)}/runs?head_sha=${info.rightkit_commit}&event=workflow_dispatch&status=in_progress&per_page=100`, "workflow_runs", env)
-    .filter((run) => run.name === parentName && cleanWorkflow(run.path) === LIVE_WORKFLOW && run.head_sha === info.rightkit_commit && run.status === "in_progress");
+    .filter((run) => isLiveParentRun(run, parentWorkflow, info.rightkit_commit));
   assert.equal(parents.length, 1, "live fixture must have exactly one authentic active candidate parent");
   const [parentRun] = parents;
   const run = String(parentRun.id), attempt = String(parentRun.run_attempt);
