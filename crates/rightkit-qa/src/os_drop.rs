@@ -89,17 +89,34 @@ impl DropReport {
             && self.dropped
             && self.finished_accepted == Some(true)
     }
+
+    /// Forgets the `XdndStatus` of the previous target: the pointer moved to another one, and
+    /// only that target's own answer may count.
+    fn reset_target_status(&mut self) {
+        self.status_received = false;
+        self.accepted = false;
+        self.action = None;
+    }
 }
 
 /// Checks the fixture rule and returns the files' names, for the report and errors.
 pub fn fixture_names(paths: &[PathBuf]) -> Result<Vec<String>> {
+    Ok(checked_fixtures(paths)?
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect())
+}
+
+/// Checks the fixture rule and returns each file's name with its canonical path. A drop must
+/// offer the canonical paths that passed the check, never the paths it was given.
+pub fn checked_fixtures(paths: &[PathBuf]) -> Result<Vec<(String, PathBuf)>> {
     if paths.is_empty() {
         return Err(Error("a file drop needs at least one file".into()));
     }
     let tmp = std::env::temp_dir()
         .canonicalize()
         .map_err(|e| Error(format!("system temp directory: {e}")))?;
-    let mut names = Vec::with_capacity(paths.len());
+    let mut checked = Vec::with_capacity(paths.len());
     for p in paths {
         let name = p
             .file_name()
@@ -116,9 +133,9 @@ pub fn fixture_names(paths: &[PathBuf]) -> Result<Vec<String>> {
         if !real.is_file() {
             return Err(Error(format!("fixture `{name}` is not a regular file")));
         }
-        names.push(name);
+        checked.push((name, real));
     }
-    Ok(names)
+    Ok(checked)
 }
 
 /// The `text/uri-list` body for files: one `file://` URI per line, each ending in CRLF.
@@ -132,9 +149,20 @@ pub fn uri_list(paths: &[PathBuf]) -> Vec<u8> {
     out.into_bytes()
 }
 
+#[cfg(unix)]
+fn path_bytes(p: &Path) -> std::borrow::Cow<'_, [u8]> {
+    use std::os::unix::ffi::OsStrExt;
+    std::borrow::Cow::Borrowed(p.as_os_str().as_bytes())
+}
+
+#[cfg(not(unix))]
+fn path_bytes(p: &Path) -> std::borrow::Cow<'_, [u8]> {
+    std::borrow::Cow::Owned(p.to_string_lossy().into_owned().into_bytes())
+}
+
 fn percent_encode_path(p: &Path) -> String {
     let mut s = String::new();
-    for &b in p.to_string_lossy().as_bytes() {
+    for &b in path_bytes(p).iter() {
         if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
             s.push(b as char);
         } else {
@@ -161,8 +189,9 @@ pub fn drop_on(_display: &str, _payload: &DragPayload, _at: DropPoint) -> Result
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::{fixture_names, uri_list, DragPayload, DropPoint, DropReport};
+    use super::{checked_fixtures, uri_list, DragPayload, DropPoint, DropReport};
     use crate::util::{Error, Result};
+    use std::path::PathBuf;
     use std::time::{Duration, Instant};
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{
@@ -251,8 +280,10 @@ mod linux {
         };
         let (type_names, data): (Vec<&str>, Vec<u8>) = match payload {
             DragPayload::Files(paths) => {
-                report.files = fixture_names(paths)?;
-                (vec!["text/uri-list"], uri_list(paths))
+                let checked = checked_fixtures(paths)?;
+                let real: Vec<PathBuf> = checked.iter().map(|(_, p)| p.clone()).collect();
+                report.files = checked.into_iter().map(|(name, _)| name).collect();
+                (vec!["text/uri-list"], uri_list(&real))
             }
             DragPayload::Text(text) => {
                 (vec!["text/plain", "UTF8_STRING"], text.as_bytes().to_vec())
@@ -428,48 +459,53 @@ mod linux {
                 self.conn
                     .xtest_fake_input(BUTTON_PRESS_EVENT, 1, CURRENT_TIME, NONE, 0, 0, 0),
             )?;
-            x("flush", self.conn.flush())?;
-            self.pump(Duration::from_millis(50), |_| false)?;
 
-            let mut current: Option<(Window, Window, u32)> = None;
-            for i in 1..=STEPS {
-                let p = (
-                    from.0 + (to.0 - from.0) * i / STEPS,
-                    from.1 + (to.1 - from.1) * i / STEPS,
-                );
-                self.motion(p)?;
-                let under = self.aware_at(p)?;
-                if under.map(|u| u.0) != current.map(|c| c.0) {
-                    if let Some((_, msg, _)) = current.take() {
-                        self.send(msg, self.a.leave, [self.win, 0, 0, 0, 0])?;
-                    }
-                    if let Some((target, msg, version)) = under {
-                        let v = version.min(XDND_VERSION);
-                        let mut data = [
-                            self.win,
-                            (v << 24) | u32::from(self.types.len() > 3),
-                            0,
-                            0,
-                            0,
-                        ];
-                        for (slot, t) in data[2..].iter_mut().zip(&self.types) {
-                            *slot = *t;
+            let span = (|| -> Result<Option<(Window, Window, u32)>> {
+                x("flush", self.conn.flush())?;
+                self.pump(Duration::from_millis(50), |_| false)?;
+                let mut current: Option<(Window, Window, u32)> = None;
+                for i in 1..=STEPS {
+                    let p = (
+                        from.0 + (to.0 - from.0) * i / STEPS,
+                        from.1 + (to.1 - from.1) * i / STEPS,
+                    );
+                    self.motion(p)?;
+                    let under = self.aware_at(p)?;
+                    if under.map(|u| u.0) != current.map(|c| c.0) {
+                        self.report.reset_target_status();
+                        if let Some((_, msg, _)) = current.take() {
+                            self.send(msg, self.a.leave, [self.win, 0, 0, 0, 0])?;
                         }
-                        self.send(msg, self.a.enter, data)?;
-                        current = Some((target, msg, v));
+                        if let Some((target, msg, version)) = under {
+                            let v = version.min(XDND_VERSION);
+                            let mut data = [
+                                self.win,
+                                (v << 24) | u32::from(self.types.len() > 3),
+                                0,
+                                0,
+                                0,
+                            ];
+                            for (slot, t) in data[2..].iter_mut().zip(&self.types) {
+                                *slot = *t;
+                            }
+                            self.send(msg, self.a.enter, data)?;
+                            current = Some((target, msg, v));
+                        }
+                    }
+                    if let Some((target, msg, _)) = current {
+                        self.position(target, msg, p)?;
                     }
                 }
-                if let Some((target, msg, _)) = current {
-                    self.position(target, msg, p)?;
-                }
-            }
-
-            x(
+                Ok(current)
+            })();
+            let release = x(
                 "xtest_fake_input",
                 self.conn
                     .xtest_fake_input(BUTTON_RELEASE_EVENT, 1, CURRENT_TIME, NONE, 0, 0, 0),
-            )?;
-            x("flush", self.conn.flush())?;
+            )
+            .and_then(|_| x("flush", self.conn.flush()));
+            let current = span?;
+            release?;
             let Some((target, msg, version)) = current else {
                 return Err(Error(format!(
                     "no drop-aware window under ({}, {}); the system never offered the drop to anything",
@@ -747,5 +783,46 @@ mod tests {
         };
         assert!(!r.system_answered());
         assert!(!r.completed());
+    }
+
+    #[test]
+    fn the_offered_uris_are_built_from_the_canonical_paths() {
+        let dir = std::env::temp_dir().join(format!("rightkit-os-drop-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let file = dir.join("a b.txt");
+        std::fs::write(&file, b"x").unwrap();
+        let real = file.canonicalize().unwrap();
+        let dotted = dir.join("sub").join("..").join("a b.txt");
+        let checked = checked_fixtures(&[dotted.clone()]).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(checked, vec![("a b.txt".to_string(), real.clone())]);
+        assert!(!checked[0].1.to_string_lossy().contains(".."));
+        let want = format!("file://{}\r\n", percent_encode_path(&real));
+        let real_paths: Vec<PathBuf> = checked.into_iter().map(|(_, p)| p).collect();
+        assert_eq!(uri_list(&real_paths), want.into_bytes());
+        let raw = String::from_utf8(uri_list(&[dotted])).unwrap();
+        assert!(raw.contains("/sub/../"), "{raw}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_path_is_encoded_from_its_raw_bytes() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let p = PathBuf::from(OsStr::from_bytes(b"/tmp/a\xff\xfeb.png"));
+        let body = uri_list(&[p]);
+        assert_eq!(body, b"file:///tmp/a%FF%FEb.png\r\n".to_vec());
+    }
+
+    #[test]
+    fn a_new_target_does_not_inherit_the_previous_status() {
+        let mut r = DropReport {
+            status_received: true,
+            accepted: true,
+            action: Some("XdndActionCopy".into()),
+            ..DropReport::default()
+        };
+        r.reset_target_status();
+        assert!(!r.status_received && !r.accepted && r.action.is_none());
     }
 }
