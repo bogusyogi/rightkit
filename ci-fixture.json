@@ -1,0 +1,7 @@
+{
+  "schema": "rightkit.gate-live-ci-fixture/1",
+  "repository": "bogusyogi/rightkit",
+  "rightkit_commit": "450fecf46141e3af4b7fcca891253b7ba8c52047",
+  "rustright_commit": "aaf42e8d0a5c33c40592bd7120fb471ace1f75a4",
+  "ref": "qualification/live-ci-only-450fecf46141e3af"
+}
