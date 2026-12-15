@@ -4,8 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
-import { fileSha256, validateGateQualification } from "./gate-qualification.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { GENERATOR_FIXTURES, assertGeneratedLane, fileSha256, validateGateQualification } from "./gate-qualification.mjs";
 import { syntheticLiveCIOnly } from "./fixtures/synthetic-live-ci-only.mjs";
 import { syntheticNativeTransitions } from "./fixtures/synthetic-native-transitions.mjs";
 import { syntheticRegressionReplay } from "./fixtures/synthetic-regression-replay.mjs";
@@ -181,4 +181,25 @@ test("the package qualification unpacks with the system tar, which reads a Windo
     const text = fs.readFileSync(path.join(dir, file), "utf8");
     assert.doesNotMatch(text, /(?:spawnSync|execFileSync|spawn|execFile)\(\s*["']tar["']/, `${file} runs whatever tar is first on PATH`);
   }
+});
+
+test("every lane the package qualification renders holds what the qualification asks of it", async () => {
+  // Run 49439267733 (15 December 2026): the qualification asked expected_sha of the rust-hybrid release-candidate
+  // lane, which the release dispatches with version and source_revision, on both hosts.
+  const ci = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../packages/ci");
+  const { RUSTRIGHT_GATE, validateManifest } = await import(pathToFileURL(path.join(ci, "manifest.mjs")));
+  const { renderLanes } = await import(pathToFileURL(path.join(ci, "sync.mjs")));
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "rk-generated-"));
+  try {
+    fs.writeFileSync(path.join(fixture, "package.json"), "{}\n");
+    const lanes = [];
+    for (const [name, manifest] of GENERATOR_FIXTURES) {
+      assert.deepEqual(validateManifest(manifest).errors, [], name);
+      for (const rendered of renderLanes(manifest, fixture)) {
+        assertGeneratedLane(rendered, manifest, RUSTRIGHT_GATE.commit);
+        lanes.push(`${name}:${path.basename(rendered.filename)}`);
+      }
+    }
+    assert.deepEqual(lanes, ["node:ci.yml", "hybrid:ci.yml", "hybrid:release-candidate.yml"]);
+  } finally { fs.rmSync(fixture, { recursive: true, force: true }); }
 });

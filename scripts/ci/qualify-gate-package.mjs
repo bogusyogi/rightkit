@@ -10,7 +10,7 @@ import { nativeJourney } from "./gate-native-journey.mjs";
 import { candidateIdentity } from "./gate-native-result.mjs";
 import * as scannerOwner from "../../packages/release/secret-scan.mjs";
 import { readArchiveEntries, scanArchiveForSecrets } from "./archive-secret-scan.mjs";
-import { GATE_DISTRIBUTION_UNITS, GATE_QUALIFICATION_HOSTS, GATE_QUALIFICATION_SCHEMA, fileSha256, validateJourneySummary, validateLiveCIOnly, validateGateQualification } from "./gate-qualification.mjs";
+import { GATE_DISTRIBUTION_UNITS, GATE_QUALIFICATION_HOSTS, GENERATOR_FIXTURES, assertGeneratedLane, GATE_QUALIFICATION_SCHEMA, fileSha256, validateJourneySummary, validateLiveCIOnly, validateGateQualification } from "./gate-qualification.mjs";
 import { cargoJourney } from "./hosted/gate-cargo-e2e.mjs";
 import { engineRegressions } from "./hosted/gate-engine-regressions.mjs";
 import { archiveTool } from "./registry-consumer.mjs";
@@ -97,25 +97,14 @@ async function exerciseGenerator(generatorDir, evidence) {
   const { RUSTRIGHT_GATE, GATE_FLOOR_SCRIPT, validateManifest } = await importFile(path.join(generatorDir, "manifest.mjs"));
   const { renderLanes } = await importFile(path.join(generatorDir, "sync.mjs"));
   assert.equal(RUSTRIGHT_GATE.commit, engine);
-  const common = { schemaVersion: 1, compile: "github-actions-only", matrix: { os: ["macos-latest", "windows-2025"], node: ["26"] }, packageManager: "pnpm@12.29.0", templateVersion: "1.0.0" };
-  const fixtures = [
-    ["node", { ...common, lanes: ["ci"] }],
-    ["hybrid", { ...common, profile: "rust-hybrid", gate: { path: "tools/gate" }, lanes: ["ci", "release-candidate"], candidate: { os: ["macos-latest"], buildScript: "build", checkScript: "check", artifactRoot: "dist", admissionScript: "admit", stageSummaryScript: "summary" } }],
-  ];
   let executed = 0;
-  for (const [name, manifest] of fixtures) {
+  for (const [name, manifest] of GENERATOR_FIXTURES) {
     assert.deepEqual(validateManifest(manifest).errors, []);
     const fixture = path.join(evidence, "generated", name);
     fs.mkdirSync(fixture, { recursive: true });
     write(path.join(fixture, "package.json"), { name: `gate-${name}`, devDependencies: { "@rightkit/release": version } });
     for (const rendered of renderLanes(manifest, fixture)) {
-      assert.match(rendered.content, /workflow_dispatch:/);
-      assert.doesNotMatch(rendered.content, /^  (?:push|pull_request|schedule):/m);
-      assert.ok(rendered.content.includes(engine), "generated workflow lost the exact engine pin");
-      assert.match(rendered.content, /expected_sha/);
-      assert.match(rendered.content, /expected_tree/);
-      assert.match(rendered.content, /floor\.json/);
-      assert.match(rendered.content, /rightkit-gate/);
+      assertGeneratedLane(rendered, manifest, engine);
       fs.writeFileSync(path.join(fixture, path.basename(rendered.filename)), rendered.content);
       executed++;
     }

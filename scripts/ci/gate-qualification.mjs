@@ -12,6 +12,29 @@ const SHA = /^[a-f0-9]{40}$/;
 const HASH = /^[a-f0-9]{64}$/;
 const POS = /^[1-9][0-9]*$/;
 const CACHE_FIELDS = Object.freeze(["cache_dir", "artifacts_dir", "builds_dir", "build_dir", "local_identities_file", "unit_use_dir"]);
+// The manifests the package qualification renders with the packed @rightkit/ci, and what each rendered lane must hold.
+const GENERATOR_COMMON = Object.freeze({ schemaVersion: 1, compile: "github-actions-only", matrix: { os: ["macos-latest", "windows-2025"], node: ["26"] }, packageManager: "pnpm@12.29.0", templateVersion: "1.0.0" });
+export const GENERATOR_FIXTURES = Object.freeze([
+  ["node", { ...GENERATOR_COMMON, lanes: ["ci"] }],
+  ["hybrid", { ...GENERATOR_COMMON, profile: "rust-hybrid", gate: { path: "tools/gate" }, lanes: ["ci", "release-candidate"], candidate: { os: ["macos-latest"], buildScript: "build", checkScript: "check", artifactRoot: "dist", admissionScript: "admit", stageSummaryScript: "summary" } }],
+]);
+
+// A gate-dispatched lane takes the gate's expected_sha and expected_tree. The rust-hybrid release-candidate lane is
+// dispatched by the release with version and source_revision instead (packages/ci/gate-dispatch.test.mjs).
+export function assertGeneratedLane(rendered, manifest, engine) {
+  assert.match(rendered.content, /workflow_dispatch:/);
+  assert.doesNotMatch(rendered.content, /^  (?:push|pull_request|schedule):/m);
+  assert.ok(rendered.content.includes(engine), "generated workflow lost the exact engine pin");
+  if (manifest.profile === "rust-hybrid" && path.basename(rendered.filename) === "release-candidate.yml") {
+    assert.match(rendered.content, /inputs\.source_revision/);
+  } else {
+    assert.match(rendered.content, /expected_sha/);
+    assert.match(rendered.content, /expected_tree/);
+  }
+  assert.match(rendered.content, /floor\.json/);
+  assert.match(rendered.content, /rightkit-gate/);
+}
+
 export const fileSha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 const requireThat = (ok, why) => { if (!ok) throw new Error(`gate qualification refused: ${why}`); };
