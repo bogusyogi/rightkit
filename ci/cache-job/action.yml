@@ -1,0 +1,140 @@
+name: Exact mixed consumer and hosted cache phase
+description: Reuse one actual fixture and the same exact candidate binaries on three fresh runners
+inputs:
+  phase:
+    description: Canonical A, B or C phase
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Bind fixture source before selecting its candidate
+      id: fixture
+      shell: bash
+      run: node fixture/ci/child.mjs
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ steps.fixture.outputs.rightkit_commit }}
+        path: source
+        fetch-depth: 2
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      if: inputs.phase == 'A'
+      with:
+        repository: bogusyogi/rustright
+        ref: ${{ steps.fixture.outputs.rustright_commit }}
+        path: rustright
+        fetch-depth: 1
+        persist-credentials: false
+    - name: Bind the authentic parent and download its original archive pair
+      if: inputs.phase == 'A'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: node source/scripts/ci/gate-live-ci-only.mjs child-prepare fixture
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      if: inputs.phase != 'A'
+      with:
+        name: gate-ci-only-seed-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/live-seed
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      if: inputs.phase == 'C'
+      with:
+        name: gate-ci-only-cache-B-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/live-previous
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      if: inputs.phase == 'A'
+      with:
+        go-version: '1.27.5'
+        cache: false
+    - name: Build the exact Linux engine, standard and observer once
+      if: inputs.phase == 'A'
+      shell: bash
+      env:
+        EXPECTED_ENGINE: ${{ steps.fixture.outputs.rustright_commit }}
+      run: |
+        set -euo pipefail
+        test "$(git -C rustright rev-parse HEAD)" = "$EXPECTED_ENGINE"
+        test -z "$(git -C rustright status --porcelain)"
+        mkdir -p "$RUNNER_TEMP/gate-bin"
+        (cd rustright/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=$EXPECTED_ENGINE" -o "$RUNNER_TEMP/gate-bin/gate" .)
+        (cd rustright/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=$EXPECTED_ENGINE" -o "$RUNNER_TEMP/gate-bin/gate-standard" ./standard)
+        (cd rustright/testkit && go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/gate-bin/probe" ./cmd/probe)
+    - name: Prepare the declared compiler and lint components
+      shell: bash
+      run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy --no-self-update
+    - name: Read actual cache paths through the packed generator and exact engine
+      id: paths
+      shell: bash
+      env:
+        CACHE_PHASE: ${{ inputs.phase }}
+      run: node source/scripts/ci/gate-live-ci-only.mjs child-cache-init fixture "$CACHE_PHASE"
+    - name: Restore the exact preceding hosted cache
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
+      with:
+        key: ${{ steps.paths.outputs.restore_key }}
+        fail-on-cache-miss: ${{ inputs.phase != 'A' }}
+        path: |
+          ${{ steps.paths.outputs.cache_dir }}
+          ${{ steps.paths.outputs.artifacts_dir }}
+          ${{ steps.paths.outputs.builds_dir }}
+          ${{ steps.paths.outputs.build_dir }}
+          ${{ steps.paths.outputs.local_identities_file }}
+          ${{ steps.paths.outputs.unit_use_dir }}
+          !${{ steps.paths.outputs.build_dir }}/**/.cargo-lock
+          !${{ steps.paths.outputs.build_dir }}/**/.cargo-build-lock
+          !${{ steps.paths.outputs.builds_dir }}/**/.cargo-lock
+          !${{ steps.paths.outputs.builds_dir }}/**/.cargo-build-lock
+    - name: Require actual compiler evidence and executable products
+      id: workload
+      shell: bash
+      env:
+        CACHE_PHASE: ${{ inputs.phase }}
+        CACHE_MATCHED_KEY: ${{ steps.restore.outputs.cache-matched-key }}
+        CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
+      run: node source/scripts/ci/gate-live-ci-only.mjs child-cache-run fixture "$CACHE_PHASE"
+    - name: Save the actual advanced cache under its new key
+      if: inputs.phase != 'C' && steps.workload.outputs.changed == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        key: ${{ steps.paths.outputs.save_key }}
+        path: |
+          ${{ steps.paths.outputs.cache_dir }}
+          ${{ steps.paths.outputs.artifacts_dir }}
+          ${{ steps.paths.outputs.builds_dir }}
+          ${{ steps.paths.outputs.build_dir }}
+          ${{ steps.paths.outputs.local_identities_file }}
+          ${{ steps.paths.outputs.unit_use_dir }}
+          !${{ steps.paths.outputs.build_dir }}/**/.cargo-lock
+          !${{ steps.paths.outputs.build_dir }}/**/.cargo-build-lock
+          !${{ steps.paths.outputs.builds_dir }}/**/.cargo-lock
+          !${{ steps.paths.outputs.builds_dir }}/**/.cargo-build-lock
+    - name: Bind the real cache entry and runner job without exposing a token to compilation
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CACHE_PHASE: ${{ inputs.phase }}
+      run: node source/scripts/ci/gate-live-ci-only.mjs child-cache-seal fixture "$CACHE_PHASE"
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      if: always() && inputs.phase == 'A'
+      with:
+        name: gate-ci-only-seed-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/live-child
+        if-no-files-found: error
+        retention-days: 7
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      if: always() && inputs.phase == 'B'
+      with:
+        name: gate-ci-only-cache-B-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/live-child
+        if-no-files-found: error
+        retention-days: 7
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      if: always() && inputs.phase == 'C'
+      with:
+        name: gate-ci-only-child-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/live-child
+        if-no-files-found: error
+        retention-days: 7
