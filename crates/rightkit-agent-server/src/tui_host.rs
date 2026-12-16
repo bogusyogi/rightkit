@@ -5959,6 +5959,16 @@ fn picker_open(session: &SessionState) -> bool {
         || session.proj.picker.is_some()
 }
 
+/// True while a picker, card or prompt that closes on its own Esc is open.
+fn esc_owned_by_overlay(session: &SessionState) -> bool {
+    picker_open(session)
+        || session.copy_picker.is_some()
+        || session.rewind.is_some()
+        || session.pending_question.is_some()
+        || session.pending_plan.is_some()
+        || session.pending_trust.is_some()
+}
+
 /// The card for a session whose workspace folder is gone (B-folderrgone): Continue here (keep the
 /// chat, work in the current folder), Fork here (copy the chat into a new session that works in the
 /// current folder), Cancel. It rides the session-action picker, so its keys are that picker's.
@@ -6742,7 +6752,11 @@ async fn handle_event(
     // flags the host sets, so this is the host's own gate, applied before the
     // event ever reaches a component.
     session.width_hint = surface.screen_size().0.max(20);
+    // Esc leaves fullscreen only when nothing drawn over it owns Esc: an open picker, card or
+    // prompt is closed by its own Esc first, so a picker opened in fullscreen closes back to the
+    // same fullscreen screen.
     if surface.modal() == Some(ModalKind::Fullscreen)
+        && !esc_owned_by_overlay(session)
         && matches!(event, TuiEvent::Key(key) if key.kind == KeyEventKind::Press && key.code == KeyCode::Esc)
     {
         surface.leave_modal();
