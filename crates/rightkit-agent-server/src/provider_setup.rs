@@ -299,9 +299,11 @@ pub fn probe_verdict(status: u16) -> Result<String, String> {
 }
 
 pub async fn test_connection(provider_id: &str) -> Result<String, String> {
-    let request = test_request(provider_id)?;
+    // The missing key is the thing the person can fix, so it is reported before an endpoint the
+    // provider lacks.
     let key = rightkit_llm::agent_providers::load_api_key(provider_id)
         .ok_or_else(|| "No key is set for this provider.".to_string())?;
+    let request = test_request(provider_id)?;
     let client =
         rightkit_agent_daemon::http_client::endpoint_client(&request.url, Duration::from_secs(10))
             .map_err(|_| "could not build the HTTP client".to_string())?;

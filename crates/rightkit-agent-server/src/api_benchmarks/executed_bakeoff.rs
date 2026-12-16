@@ -234,24 +234,47 @@ async fn run_executed_bakeoff_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<ExecutedBakeoffBody>,
-) -> Result<Json<ExecutedBakeoffResponse>, StatusCode> {
-    enforce_trusted_source_authority(&headers)?;
+) -> Result<Json<ExecutedBakeoffResponse>, axum::response::Response> {
+    use axum::response::IntoResponse;
+    enforce_trusted_source_authority(&headers).map_err(IntoResponse::into_response)?;
     if body.timeout_seconds == 0 || body.timeout_seconds > MAX_TIMEOUT_SECONDS {
-        return Err(StatusCode::BAD_REQUEST);
+        return Err(StatusCode::BAD_REQUEST.into_response());
     }
     let timeout = body.timeout_seconds;
     let run = run_live_executed_bakeoff(state, body);
     match tokio::time::timeout(Duration::from_secs(timeout), run).await {
         Ok(Ok(response)) => Ok(Json(response)),
-        Ok(Err(status)) => Err(status),
-        Err(_) => Err(StatusCode::GATEWAY_TIMEOUT),
+        // The executor's or verifier's own message goes back with the status, as the corpus
+        // route does, so a caller can say why the run failed.
+        Ok(Err(BakeoffFailure {
+            status,
+            reason: Some(reason),
+        })) => Err((status, Json(serde_json::json!({ "error": reason }))).into_response()),
+        Ok(Err(failure)) => Err(failure.status.into_response()),
+        Err(_) => Err(StatusCode::GATEWAY_TIMEOUT.into_response()),
+    }
+}
+
+/// Why an executed bakeoff did not produce a report: the HTTP status, and the executor's or
+/// verifier's own message when one failed, so a caller can say why instead of a bare 502.
+pub(crate) struct BakeoffFailure {
+    pub(crate) status: StatusCode,
+    pub(crate) reason: Option<String>,
+}
+
+impl From<StatusCode> for BakeoffFailure {
+    fn from(status: StatusCode) -> Self {
+        Self {
+            status,
+            reason: None,
+        }
     }
 }
 
 pub(crate) async fn run_live_executed_bakeoff(
     state: DaemonState,
     body: ExecutedBakeoffBody,
-) -> Result<ExecutedBakeoffResponse, StatusCode> {
+) -> Result<ExecutedBakeoffResponse, BakeoffFailure> {
     validate_bakeoff_body(&state, &body)?;
     let private_secret = private_corpus_secret(&state.token, &body.suite_namespace);
     let default_limit = lock_recover(&state.settings, "settings").per_task_max_usd;
@@ -283,7 +306,7 @@ pub(crate) async fn run_live_executed_bakeoff(
                 }));
                 VerificationContract { required_artifacts }
             }
-            _ => return Err(StatusCode::BAD_REQUEST),
+            _ => return Err(StatusCode::BAD_REQUEST.into()),
         };
         let mut task = EvaluationTask::new(
             TaskIdentity {
@@ -298,7 +321,7 @@ pub(crate) async fn run_live_executed_bakeoff(
         let measured_context_tokens =
             rightkit_llm::agent_providers::client::capacity::measure_o200k_base(&row.prompt);
         if row.context_tokens > 0 && row.context_tokens != measured_context_tokens {
-            return Err(StatusCode::BAD_REQUEST);
+            return Err(StatusCode::BAD_REQUEST.into());
         }
         task.context_tokens = measured_context_tokens;
         task.context_class = row.context_class;
@@ -354,7 +377,13 @@ pub(crate) async fn run_live_executed_bakeoff(
     );
     let report = run_executed_bakeoff(&candidate, &baseline, &ArtifactDigestVerifier, &tasks)
         .await
-        .map_err(map_bakeoff_error)?;
+        .map_err(|error| {
+            tracing::warn!(%error, "executed bakeoff failed");
+            BakeoffFailure {
+                status: map_bakeoff_error(&error),
+                reason: Some(error.to_string()),
+            }
+        })?;
     let gate = BakeoffGateConfig {
         evidence_policy: EvidencePolicy::LiveOnly,
         require_same_cost_comparison: true,
@@ -572,7 +601,7 @@ fn private_corpus_secret(token: &str, suite_namespace: &str) -> [u8; 32] {
     digest.finalize_bytes()
 }
 
-fn map_bakeoff_error(error: BakeoffError) -> StatusCode {
+fn map_bakeoff_error(error: &BakeoffError) -> StatusCode {
     match error {
         BakeoffError::WeakCorpusSecret
         | BakeoffError::InvalidTaskIdentity
@@ -636,7 +665,7 @@ impl Worker for DaemonSpawnWorker {
             ),
             Err(error) => {
                 let kind = FailureKind::infer_from_output(&error, false, false);
-                failed_worker_result(task, kind, "live agent execution failed")
+                failed_worker_result(task, kind, &format!("live agent execution failed: {error}"))
             }
         }
     }
@@ -753,7 +782,9 @@ async fn execute_routed_candidate_body(
         let response = outcome
             .results
             .last()
-            .map(|result| result.output.clone())
+            .map(|result| {
+                crate::daemon_state::without_subagent_result_trailer(&result.output).to_string()
+            })
             .unwrap_or_default();
         let artifacts = execution_artifacts(isolated.task_path(), response, Some(verifier)).await?;
         return Ok(ExecutionRecord {
@@ -809,7 +840,19 @@ async fn execute_routed_candidate_body(
     };
     let drafts = conductor.collect(&draft_plan).await;
     if let Some(failed) = drafts.as_slice().iter().find(|result| !result.success) {
-        let (cost, tool_calls) = collect_live_evidence(state, &parent_id).await?;
+        // A draft that failed before its provider answered has no metered
+        // cost: name the draft's own failure, not only the missing cost.
+        let (cost, tool_calls) =
+            collect_live_evidence(state, &parent_id)
+                .await
+                .map_err(|cost_error| {
+                    format!(
+                        "draft {} ({}) failed: {}; {cost_error}",
+                        failed.task_id,
+                        failed.agent,
+                        failed.output.trim()
+                    )
+                })?;
         return Ok(failed_execution_record(
             cost,
             tool_calls,
@@ -843,9 +886,11 @@ async fn execute_routed_candidate_body(
                 .unwrap_or(FailureKind::Unknown),
         ));
     }
+    // The answer is compared without the outcome trailer the worker adds for its parent;
+    // with it, no response could ever match the expected text (bogusyogi/coderight#68).
     let artifacts = execution_artifacts(
         isolated.task_path(),
-        final_result.output,
+        crate::daemon_state::without_subagent_result_trailer(&final_result.output).to_string(),
         coding_verifier.as_ref(),
     )
     .await?;
@@ -956,7 +1001,7 @@ async fn execute_single_agent_body(
     }
     let artifacts = execution_artifacts(
         isolated.task_path(),
-        result.output,
+        crate::daemon_state::without_subagent_result_trailer(&result.output).to_string(),
         coding_verifier.as_ref(),
     )
     .await?;
@@ -1200,10 +1245,23 @@ impl BakeoffWorktree {
             .filter(|ch| ch.is_ascii_alphanumeric())
             .take(16)
             .collect::<String>();
-        let path = std::env::temp_dir().join(format!(
-            "{app}-executed-bakeoff-{strategy}-{task_fragment}-{}-{sequence}",
-            std::process::id(),
-            app = crate::host_identity::app()
+        // The worktree goes inside the repository, under `<state dir>/worktrees/`: `git worktree
+        // add` runs in the benchmark command sandbox, which lets it write only under the
+        // repository, so a worktree in the system temp folder was refused and every executed
+        // bakeoff failed before its first provider call (bogusyogi/coderight#68).
+        let worktrees = repository_root
+            .join(rightkit_agent_config::state_dir_name())
+            .join("worktrees");
+        std::fs::create_dir_all(&worktrees)
+            .map_err(|error| format!("failed to create bakeoff worktree folder: {error}"))?;
+        if let Err(error) =
+            rightkit_agent_coding_tools::git_read::ignore_runtime_worktrees(&repository_root)
+        {
+            tracing::debug!(%error, "bakeoff worktrees not excluded from Git status");
+        }
+        let path = worktrees.join(format!(
+            "executed-bakeoff-{strategy}-{task_fragment}-{}-{sequence}",
+            std::process::id()
         ));
         // Own the cleanup guard before awaiting the mutating Git operation. If
         // the outer bakeoff timeout cancels this future midway through `add`,
@@ -1446,7 +1504,34 @@ async fn collect_live_evidence(
         }
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
-    Err("live execution cost is unavailable; refusing synthetic cost evidence".to_string())
+    // Name the worker sessions that have no metered cost, so the refusal says
+    // which run and model left the evidence incomplete.
+    let sessions = descendant_sessions(state, parent_id);
+    let unpriced = sessions
+        .iter()
+        .filter(|session| lock_recover(&session.cost_usd, "session.cost_usd").is_none())
+        .map(|session| {
+            format!(
+                "{} (model {}, {} transcript messages)",
+                session.id,
+                lock_recover(&session.model, "session.model"),
+                lock_recover(&session.transcript, "session.transcript").len()
+            )
+        })
+        .collect::<Vec<_>>();
+    let detail = if sessions.is_empty() {
+        "no worker session was found".to_string()
+    } else {
+        format!(
+            "{} of {} worker sessions have no metered cost: {}",
+            unpriced.len(),
+            sessions.len(),
+            unpriced.join(", ")
+        )
+    };
+    Err(format!(
+        "live execution cost is unavailable ({detail}); refusing synthetic cost evidence"
+    ))
 }
 
 fn descendant_sessions(state: &DaemonState, parent_id: &str) -> Vec<Arc<LiveSession>> {

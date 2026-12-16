@@ -84,6 +84,16 @@ pub(crate) async fn post_message(
     headers: HeaderMap,
     Json(body): Json<PostMessage>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    if let Some(refusal) = attachment_refusal(body.attachments.as_deref()) {
+        return Err(machine_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "attachment_too_large",
+            &refusal,
+            &rightkit_agent_engine_protocol::uuid_v7(),
+            false,
+            "none",
+        ));
+    }
     if let Some(reason) = &state.storage_open_failure {
         // Rule 7: no persistence, no turn. History is not being saved, so the daemon says so.
         let correlation_id = rightkit_agent_engine_protocol::uuid_v7();
@@ -731,6 +741,41 @@ fn machine_message_digest(body: &PostMessage) -> String {
         "sha256:{}",
         rightkit_fs::digest::sha256_bytes(canonical.to_string().as_bytes())
     )
+}
+
+/// Most attachments one message may carry (wire contract R39).
+pub(crate) const MAX_MESSAGE_ATTACHMENTS: usize = 8;
+/// Largest decoded image one attachment may carry (wire contract R39).
+const MAX_ATTACHMENT_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+/// Body limit of `POST /sessions/{id}/messages`: one image at the R39 ceiling, base64-encoded,
+/// fits with room for the text. 32 MiB is also the largest request Anthropic's Messages API
+/// accepts, so a larger message could not be sent on anyway. Axum's 2 MB default refused an
+/// ordinary screenshot.
+pub(crate) const MESSAGE_BODY_LIMIT: usize = 32 * 1024 * 1024;
+
+/// Why a message's attachments are refused (R39: at most 8, at most 20 MiB per image), or `None`.
+fn attachment_refusal(attachments: Option<&[crate::api::Attachment]>) -> Option<String> {
+    let attachments = attachments.unwrap_or_default();
+    if attachments.len() > MAX_MESSAGE_ATTACHMENTS {
+        return Some(format!(
+            "a message carries at most {MAX_MESSAGE_ATTACHMENTS} attachments; this one has {}",
+            attachments.len()
+        ));
+    }
+    attachments
+        .iter()
+        .enumerate()
+        .find(|(_, attachment)| {
+            attachment.attachment_type == "image"
+                && attachment.data.len() / 4 * 3 > MAX_ATTACHMENT_IMAGE_BYTES
+        })
+        .map(|(index, _)| {
+            format!(
+                "attachment {} is larger than the {} MiB an image may be",
+                index + 1,
+                MAX_ATTACHMENT_IMAGE_BYTES / (1024 * 1024)
+            )
+        })
 }
 
 fn machine_error(

@@ -359,7 +359,13 @@ async fn run_corpus_bakeoff_handler(
             executions.push(
                 run_live_executed_bakeoff(state.clone(), body)
                     .await
-                    .map_err(|status| (status, "corpus bakeoff execution failed".to_string()))?,
+                    .map_err(|failure| {
+                        let message = match failure.reason {
+                            Some(reason) => format!("corpus bakeoff execution failed: {reason}"),
+                            None => "corpus bakeoff execution failed".to_string(),
+                        };
+                        (failure.status, message)
+                    })?,
             );
         }
         Ok::<_, (StatusCode, String)>(executions)

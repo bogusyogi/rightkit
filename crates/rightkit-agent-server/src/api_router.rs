@@ -44,6 +44,7 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(sessions_routes())
         .merge(compaction_archive_routes())
         .merge(context_fold_routes())
+        .merge(side_question_routes())
         .merge(session_handoff_routes())
         .merge(permission_routes())
         .merge(tool_schema_routes())

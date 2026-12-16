@@ -1,5 +1,86 @@
 # Changelog
 
+## 0.3.20
+
+Needs `rightkit-agent-engine-core` 0.2.8 and `rightkit-agent-coding-tools` 0.2.9.
+
+- The TUI's `/resume` replays the chosen chat's newest stored page (`RESUME_PAGE_ROWS` events) instead of its whole history, and the Ctrl+T reader pages older history from that page's first event. Before, the whole chat replayed, the reader was never told where the replay began, and a resumed long chat whose first entries had left memory said "earlier lines not loaded" with no way to page them. New `TurnHost::take_resume_floor` (default `None`: the whole history replays).
+- In fullscreen, a left press outside the transcript (on the composer) reaches the composer, so a press, drag and release there selects text and Delete removes it. Before, the transcript's selection handler took every left press in fullscreen and the composer never saw one.
+- A pasted clipboard image is saved in a private folder this process creates with a unique name (0700 on Unix). Before, every process shared `<temp>/{app}-clipboard`: on a machine with more than one account the first one owned it, so the paste failed for the others, and their pasted images were readable by anyone.
+
+## 0.3.19
+
+Needs `rightkit-agent-skills` 0.2.3.
+
+- New `POST /sessions/{id}/side-question` (`{"question"}` → `{"answer"}`): the live engine answers one read-only question on the session's own request prefix (`SessionEngine::answer_side_question`), between turns, with nothing written back. `404` when the session is not live, `409` while a turn runs, `422` when the model gave no answer.
+- In fullscreen, a route picker (`/model`, `/effort`) and the other chat-view key owners get keys as they do inline, and Esc closes an open picker, card or prompt before it leaves fullscreen. Before, a picker opened in fullscreen received no keys: the first Esc turned fullscreen off and only then could the picker be closed.
+- The TUI's `/side` (`/btw`) uses it on both hosts. Before, it forked the chat and ran an ephemeral turn: the fork was offered the write tools, opened and deleted a session in the store, and appended a task envelope to the workspace's assurance log.
+
+## 0.3.18
+
+Needs `rightkit-agent-engine-core` 0.2.6, `rightkit-agent-coding-tools` 0.2.7 and `rightkit-llm` 0.7.4.
+
+- The browser client's files are served on the owner listener without a bearer, as the LAN listener already served them. A browser opening the `{app} web` URL (`/web#token=..`) sends no header on that page load (the token is in the fragment, which the page reads itself), so the page answered 401 and the client could not load. Only the files the host declared (`host_options::set_web_client_assets`) are public; every API call the page makes stays behind the bearer.
+- A stalled provider stream's retry notice in the terminal names the idle timeout (from engine-core 0.2.6).
+- `{app} completion <shell>` no longer offers the subcommands a host option removed (`acp-server`, the plugin marketplace verbs, `mcp status`). The help already hid them and the binary refuses them as unrecognised, but the completion generators list hidden subcommands, so a shell completed a command that then failed. New `cli::completion_command`.
+- When a daemon the CLI auto-started exits before it serves, the CLI repeats the last lines that daemon wrote (from the scrubbed `daemon-autostart.log`, at most 12) as `[{app}] daemon: ..` on stderr, after "exited early". Before, the terminal showed only "exited early" and "No running daemon found", and the reason (a missing per-user data directory, a database folder that cannot be created, a database in both folders) was only in the log.
+- A database in both the old and the new folder is refused before anything is written: the refusal no longer leaves a `db-folder-move.lock` behind in the new folder, so both folders stay exactly as they were.
+- A startup that cannot place the database (no per-user data directory, a folder that cannot be created) prints its reason before it exits with status 2 on the `serve` path too. `serve` tees stderr through a pipe, and exiting without draining it lost the line, so the daemon died silently.
+- A message with an image is accepted up to the wire contract's limits (R39): at most 8 attachments and 20 MiB per decoded image; past them `POST /sessions/{id}/messages` answers `413 attachment_too_large` with the reason. Before, the loopback listener cut any request body over 1 MiB (the client saw a broken pipe) and the route kept axum's 2 MB default, so an ordinary screenshot could not be sent. The listener's cap is now 32 MiB (the largest body a route takes, also the largest request Anthropic's Messages API accepts), the messages route takes up to 32 MiB, and every other route keeps its own limit. `/sessions/import`'s 32 MiB limit is now reachable too, and an oversized browser annotation gets its typed `413` instead of a cut connection.
+- `/runtime/resource-metrics` reports `daemon.wakeups.perSecond` as a number for an idle daemon: with fewer than two wakeups the telemetry window has no rate, and the figure is the wakeups since `serve` began over the time since (0 for a daemon that has not woken). Before it was `null`, which a budget check cannot compare.
+- `{app} provider test <id>` without a stored key says `No key is set for this provider.` before anything else; for a provider with no endpoint to probe it said that instead, though the missing key is the thing to fix.
+- A second writing sub-agent that runs beside another child gets its own worktree by default (ORCH-07) only when the parent workspace has a commit to cut it from. In a repository with no commit yet, `git worktree add .. HEAD` failed with "invalid reference: HEAD" and the child failed although its caller never asked for isolation; it now shares the parent workspace, as it did before ORCH-07. An isolation the caller asks for is unchanged.
+- Deleting a session ends its engine task. Before, the task ended only when every holder of the session's message channel had dropped it, and a clone outlived the delete, so the task kept running and the opt-in auto-commit on exit (A204, `auto-commit-on-exit = true`) never ran. The delete now signals the task, which stops at its next idle point and then auto-commits.
+- `{app} rpc --approval-timeout-secs N` is honoured among the trailing `run` flags too (`rpc --model X --approval-timeout-secs 3`). Before, everything after the first `run` flag went to the `run` child, so the timer stayed at 300 s and the child got a flag it does not know. `run` has no flag of that name; the last value given wins, and a bare `--` still ends option parsing.
+
+## 0.3.17
+
+Key bindings in the terminal (behaviour change, bogusyogi/coderight#259):
+
+- Alt+P opens the model picker, as Option+P / Alt+P does in Claude Code. It is the new remappable action `model`.
+- Before, the projects keymap action was documented on Alt+P, but a hard-coded Alt+P handler ran first and printed the plan view, so the projects home never opened from that key.
+- The plan view is now `/plan`, which shows the plan the model keeps with its todo tool, or "No plan yet.".
+- `projects` ships without a default chord: Ctrl+B (the sidebar) and the new `/projects` command open the projects home. A user binding in `[tui.keymap]` still puts it on any chord.
+
+## 0.3.16
+
+- A session created without a model, which runs on the daemon's own engine, now hands that engine's route to its sub-agents in single-model mode (bogusyogi/coderight#68). Before, its children re-derived a provider from the model's name, so `claude-*` went to OpenRouter. With a daemon started as `--model anthropic-direct::claude-haiku-5-5`, every executed and corpus bakeoff worker was refused with 401 and the bakeoff answered "live execution cost is unavailable". The route is the one `--provider` or the `provider::model` form of `--model` named, and is used only while the child's model is the engine's model. A configured boss model that replaces it drops the route.
+- A session bound to the daemon engine's own route, whose workspace does not configure that route, uses the engine's base URL and key (bogusyogi/coderight#68). A bakeoff worker runs in a disposable worktree without the project's `.coderight/config.toml`. Before, it fell through to the provider catalog, which has no entry for a configured route name such as `anthropic-direct`, and every request failed with "invalid provider URL: relative URL without a base".
+- An executed bakeoff compares a worker's answer without the `[sub-agent result] {...}` outcome trailer the worker adds for its parent (bogusyogi/coderight#68). Before, the trailer was part of the compared response, so no answer could match its expected text, and every task was reported as `wrong_output`.
+- `hookError` is listed in the contract's `ProtocolEvent` kinds, and the terminal shows it as one line: "Hook error (the turn went on): <cause>" (bogusyogi/coderight#170).
+
+## 0.3.15
+
+- `POST /schedules` refuses a time zone outside the supported set with 400 and its reason, `unsupported IANA time zone: <zone>` for an Area/City name, as the scheduler contract (D28) states. Before, every validation failure in schedule creation answered "schedule create refused: Bad Request".
+- A sub-agent that runs inside an engine-owned isolation worktree (its bypass-mode parent's, or the one a parallel writer gets) is not isolated a second time. Before, a bypass-mode child got its own worktree nested inside that one: the first of two parallel writers wrote where neither the parent nor its result trailer (`worktree: null`) pointed, and the second wrote one level below the worktree its trailer named (bogusyogi/coderight#558, `journeys/d24_sess`).
+- An executed or corpus bakeoff puts its disposable worktrees under the repository's `<state dir>/worktrees/`. Before, it put them in the system temp folder, which the benchmark command sandbox does not let `git worktree add` write to, so every live bakeoff failed with 502 before its first provider call (bogusyogi/coderight#68, #50).
+- A corpus bakeoff whose executor or verifier fails answers with that failure's message after "corpus bakeoff execution failed: ", and the daemon logs it. Before, the 502 carried no reason and nothing was logged (bogusyogi/coderight#68).
+- A bakeoff whose live cost is missing names the worker sessions without a metered cost, with each one's model and transcript length. A failed draft names its own failure, and a worker's error text is kept ("live agent execution failed: <error>"). Before, both answered only "live execution cost is unavailable" (bogusyogi/coderight#68).
+- `POST /runtime/executed-bakeoff` answers a failed executor or verifier with its message in `{"error": ...}`, as the corpus route does. Before, the 502 had an empty body (bogusyogi/coderight#68).
+- Resume reads a stored log twice, a page at a time, and never holds it whole (bogusyogi/coderight#375, audit M12). The first read learns the ids, seqs and still-unsettled calls that resume needs. The second read rebuilds the transcript and the model context from one page of rows at a time. Before, every page was gathered into one list, folded twice, and stored payloads were put back in full, so resuming a 109 MiB log grew the daemon by about 430 MiB. Recovery behaviour is unchanged: interrupted effects are settled, a leftover partial reply is kept, and undecodable rows are quarantined, all as before. A log that ends at a different seq on the second read than on the first is refused, not rebuilt from a mix.
+- After an MCP config reload (`POST /mcp/servers` and the other lifecycle routes), an idle session adopts its new MCP manager at once, so the old manager's pool leases are released. Before, the old manager and its leases stayed until the session's next provider turn, and the pool entry showed twice the session count (bogusyogi/coderight#171 FM-100).
+- A TUI's plugin status and toast slots are filled before its first turn. `POST /commands/execute` takes an optional `workspaceRoot`. A plugin command uses it when its session is not stored yet, and only if the folder is an existing, trusted directory. The terminal sends the folder its turns run in with each slot refresh. Before, a session that had sent no message had no stored workspace, so every slot command was refused ("runs in a session's workspace") and the footer stayed empty (bogusyogi/coderight#137 A201, `journeys/d24_tui`).
+- The terminal reads an empty plugin slot list again after 10 seconds, not 60. Its first list is taken as it starts, often before its host answers, and a plugin's slots then waited a whole minute to appear.
+- Depends on rightkit-agent-coding-tools 0.2.6 and rightkit-agent-engine-core 0.2.4.
+
+## 0.3.14
+
+- A one-shot schedule whose misfire policy is `skip` no longer runs after downtime. A one-shot due while no daemon ran (its time is before this daemon's schedule runner started, or more than a minute past) is recorded once as `skipped` and never claimed. Before, a one-shot was due on any tick after its time, whatever its misfire policy, so a `skip` one-shot ran as soon as the daemon came back. A retry of a run that did start is unaffected (bogusyogi/coderight `journeys/d24_daemon`).
+- `POST /sessions/{id}/kill` stops the session's whole subtree. Every live descendant, a background sub-agent included, is interrupted with it. Before, only the killed session was interrupted, so a background child kept running its tools until they timed out and then reported `completed` (bogusyogi/coderight#287 DFX-03, `journeys/d24_sess`).
+- A scheduled agent prompt that reaches no engine (the session has no usable provider key and is answered with the missing-key notice) is recorded as a failed run, so retries and the run list see it. Before, the run stayed `submitted` with nothing left to finish it.
+- Depends on rightkit-agent-coding-tools 0.2.5, which stops the foreground shell of a killed session with its whole process session.
+
+## 0.3.13
+
+- `POST /qualification/matrix/run` with no capabilities named runs every row of the matrix as written. Before, it looked each row up by its capability, so the two `read_file` rows both ran as `read_file.allowed`, and `read_file.outside_workspace` (the `/etc/hosts` probe) was never run or reported (bogusyogi/coderight#278, `journeys/d24_eng`).
+- The daemon writes held-back runtime-middleware records within about a second. The store is rewritten at most once a second, and a span or observation recorded inside that second was written only when the next record arrived or at shutdown. A span recorded right after a write, such as the guard being switched back on, could stay in memory indefinitely (bogusyogi/coderight#539, `journeys/d24_daemon`).
+
+## 0.3.12
+
+- A session created with a `parentSessionId` and no permission mode starts in AutoSafe, as the engine configuration and the create-time Bypass refusal already assumed. Before, its live mode was seeded with Bypass, so over `POST /sessions` such a child ran a destructive shell command with no approval, in a trusted or an untrusted workspace (bogusyogi/coderight `journeys/w1orch` and `journeys/a`). A child forked or delegated by a session still takes its parent's mode, never above it. The scheduled-run verifier, which names no mode, now runs in AutoSafe.
+- Side calls to the provider (the session title, the skill loop, background review) redact secret-shaped values before the request leaves, as a turn does. Before, the title request sent the first user message raw, so a token pasted into a session reached the provider unredacted (bogusyogi/coderight `journeys/w24fixed`).
+- A request that goes out with no Membrane context because Membrane was unavailable when the daemon started now records one durable `context_degraded` receipt, as contract rule 26 requires. Before, the degraded path never reached request authorization, which is where the receipt is written, so such a session recorded none. A request rebuilt for a retry still records one receipt (bogusyogi/coderight `journeys/d24_prov`, #262).
+
 ## 0.3.11
 
 - The automatic session title is generated on the engine the session runs on. Before, it took the daemon-wide provider only, so a session whose engine came from its own route (a `route::model` selection, a bare model a configured route declares, or a qualified Direct route) on a daemon with no daemon-wide default was never titled and published no `sessionTitleUpdated` (bogusyogi/coderight#692). With a daemon-wide default the title uses it as before.

@@ -324,6 +324,12 @@ fn spawn_detached_daemon() -> Option<rightkit_child_process::OwnedChild> {
     if let Some(capture) = capture.as_ref() {
         let _ = capture.drain();
     }
+    if let Some(path) = log_path.as_ref() {
+        let start = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+        if let Ok(mut guard) = AUTOSTART_LOG_START.lock() {
+            *guard = Some((path.clone(), start));
+        }
+    }
 
     // `OwnedCommand` hides the console, and `spawn_uncontained_detached` starts the daemon
     // detached from this CLI (setsid on Unix; breakaway / DETACHED_PROCESS on Windows) with no
@@ -418,6 +424,44 @@ fn finish_autostart_capture_after_exit() {
     }
 }
 
+/// The autostart log and its length just before this process spawned a daemon: what the daemon
+/// wrote is after that offset.
+static AUTOSTART_LOG_START: std::sync::Mutex<Option<(std::path::PathBuf, u64)>> =
+    std::sync::Mutex::new(None);
+
+/// Most of the failed daemon's own output repeated on this terminal.
+const EARLY_EXIT_ECHO_LINES: usize = 12;
+const EARLY_EXIT_ECHO_BYTES: u64 = 8 * 1024;
+
+/// After the daemon this process spawned exited before it served, repeat the last lines it wrote
+/// (already drained into the scrubbed log) so the reason, such as a missing data directory, is on
+/// the terminal and not only in the log. Best-effort; prints nothing when the log is unreadable.
+fn echo_early_exit_output() {
+    use std::io::{Read, Seek, SeekFrom};
+    let Some((path, start)) = AUTOSTART_LOG_START.lock().ok().and_then(|guard| guard.clone())
+    else {
+        return;
+    };
+    let Ok(mut file) = std::fs::File::open(&path) else {
+        return;
+    };
+    let len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+    // A rotation since the spawn leaves a shorter file: read its tail instead.
+    let from = if len >= start { start } else { 0 };
+    let from = from.max(len.saturating_sub(EARLY_EXIT_ECHO_BYTES));
+    if file.seek(SeekFrom::Start(from)).is_err() {
+        return;
+    }
+    let mut written = String::new();
+    if file.read_to_string(&mut written).is_err() {
+        return;
+    }
+    let lines: Vec<&str> = written.lines().filter(|line| !line.trim().is_empty()).collect();
+    for line in &lines[lines.len().saturating_sub(EARLY_EXIT_ECHO_LINES)..] {
+        eprintln!("[{app}] daemon: {line}", app = crate::host_identity::app());
+    }
+}
+
 /// The drainer of the capture this process started, kept until the process exits.
 static AUTOSTART_DRAINER: std::sync::Mutex<
     Option<(
@@ -455,6 +499,7 @@ async fn poll_for_daemon(
                     app = crate::host_identity::app()
                 );
                 finish_autostart_capture_after_exit();
+                echo_early_exit_output();
                 return SpawnPoll::ExitedEarly;
             }
             Err(error) => {

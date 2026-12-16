@@ -23,3 +23,4 @@ export * from "./react/tabs.js";
 export * from "./react/colorgrid.js";
 export * from "./react/bootstrap.js";
 export * from "./react/fused-titlebar.js";
+export * from "./react/conversation.js";

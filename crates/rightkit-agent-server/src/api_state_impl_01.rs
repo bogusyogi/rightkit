@@ -81,6 +81,7 @@ impl DaemonState {
             deleted_session_ids: Arc::new(Mutex::new(HashSet::new())),
             token: token.into(),
             engine_cfg: None,
+            engine_route_provider: None,
             licensed_features: Arc::new(Mutex::new(initial_license_features())),
             license_gate: None,
             license_enforced: crate::host_options::license_enforced(),

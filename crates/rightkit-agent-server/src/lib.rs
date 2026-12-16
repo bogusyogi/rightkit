@@ -70,6 +70,7 @@ mod api_command_renderers;
 mod api_commands;
 mod api_compaction_archives;
 mod api_context_folds;
+mod api_side_question;
 mod api_contract;
 mod api_coordination;
 mod api_delivery;

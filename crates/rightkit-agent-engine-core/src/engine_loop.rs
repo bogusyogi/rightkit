@@ -261,6 +261,7 @@ impl SessionEngine {
                 } else {
                     eprintln!("[hook] UserPromptSubmit error (non-blocking): {error}");
                 }
+                self.emit_hook_error(&hook_session_id, "UserPromptSubmit", None, error);
             }
             if report.is_denied() {
                 let message = format!(
@@ -749,6 +750,12 @@ impl SessionEngine {
                 self.subagent_role.is_some(),
                 self.conduit.human_subscriber_count(),
             );
+            // Set when the provider transport re-sent this request for a status (a 429 or 5xx at
+            // stream establishment, or a rate limit or overload event before any content: its
+            // own ladder). A status error that ladder gave up on is not replayed by the stream
+            // retry below: the two ladders would multiply (4 x 4 sends).
+            let transport_status_retried =
+                std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let request_metadata = LlmRequestMetadata {
                 cache_retention: Some(request_cache_retention),
                 request_identity: Some(crate::llm::LlmRequestIdentity::new(
@@ -764,7 +771,11 @@ impl SessionEngine {
                 retry_notifier: {
                     let conduit = self.conduit.clone();
                     let session_id = sid.clone();
+                    let status_retried = transport_status_retried.clone();
                     rightkit_agent_engine_protocol::RetryNotifier::new(move |notice| {
+                        if crate::failure::is_status_retry_reason(&notice.reason) {
+                            status_retried.store(true, std::sync::atomic::Ordering::SeqCst);
+                        }
                         let seq = conduit.next_seq();
                         conduit.publish(ProtocolEvent::ProviderRetrying {
                             session_id: session_id.clone(),
@@ -802,6 +813,7 @@ impl SessionEngine {
                     created_at: now_iso(),
                     observation: crate::image_eviction::image_budget_observation(
                         &sid,
+                        seq,
                         iteration,
                         image_budget,
                         now_iso(),
@@ -963,6 +975,8 @@ impl SessionEngine {
                             continue;
                         }
                         if crate::failure::is_retryable_stream_failure(&e)
+                            && !(transport_status_retried.load(std::sync::atomic::Ordering::SeqCst)
+                                && crate::failure::is_status_failure(&e))
                             && stream_retries < MAX_STREAM_RETRIES
                         {
                             // An Anthropic history may not end in a thinking block.
@@ -977,12 +991,13 @@ impl SessionEngine {
                             stream_retries += 1;
                             let delay = crate::failure::stream_retry_delay(stream_retries);
                             let delay_ms = delay.as_millis() as u64;
+                            let reason = crate::failure::stream_retry_reason(&e);
                             self.emit(|seq| ProtocolEvent::ProviderRetrying {
                                 session_id: sid.clone(),
                                 seq,
                                 created_at: now_iso(),
                                 provider: String::new(),
-                                reason: "stream interrupted".into(),
+                                reason,
                                 attempt: stream_retries,
                                 max_attempts: MAX_STREAM_RETRIES,
                                 delay_ms,

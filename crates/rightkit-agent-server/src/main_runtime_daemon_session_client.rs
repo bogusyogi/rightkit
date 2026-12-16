@@ -556,6 +556,33 @@ impl DaemonSessionClient {
         }
     }
 
+    /// One read-only side question on the live session (`/side-question`): the answer text, or
+    /// the reason it could not be given.
+    pub(crate) async fn side_question(
+        &self,
+        session_id: &str,
+        question: &str,
+    ) -> Result<String, String> {
+        let response = self
+            .send(self.req_json(
+                DaemonVerb::Post,
+                &Self::session_path(session_id, "/side-question"),
+                &json!({ "question": question }),
+            ))
+            .await
+            .map_err(|error| format!("side question: {error}"))?;
+        if !rightkit_agent_daemon::http_client::is_success(response.status) {
+            return Err(crate::api_side_question::refusal(response.status));
+        }
+        response
+            .json::<Value>()
+            .map_err(|error| format!("side question: {error}"))?
+            .get("answer")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| "side question: the reply has no answer".to_string())
+    }
+
     /// Goal control over the daemon routes (`/goal`, `/goal/pause|resume|edit`).
     /// `op` is one of `get|set|edit|pause|resume|clear`; the JSON body is the
     /// route's own request (`{"text":..}` for set/edit).
@@ -1052,15 +1079,26 @@ impl DaemonSessionClient {
         input: &str,
         active_session_id: Option<&str>,
     ) -> Result<Value, String> {
+        self.execute_slash_in(input, active_session_id, None).await
+    }
+
+    /// [`Self::execute_slash`] with the caller's workspace, which a plugin
+    /// command uses when the session is not stored yet.
+    pub(crate) async fn execute_slash_in(
+        &self,
+        input: &str,
+        active_session_id: Option<&str>,
+        workspace_root: Option<&str>,
+    ) -> Result<Value, String> {
+        let mut body = json!({
+            "input": input,
+            "sessionId": active_session_id,
+        });
+        if let Some(root) = workspace_root {
+            body["workspaceRoot"] = json!(root);
+        }
         let response = self
-            .send(self.req_json(
-                DaemonVerb::Post,
-                "/commands/execute",
-                &json!({
-                    "input": input,
-                    "sessionId": active_session_id,
-                }),
-            ))
+            .send(self.req_json(DaemonVerb::Post, "/commands/execute", &body))
             .await
             .map_err(|error| format!("execute daemon slash command: {error}"))?;
         if !rightkit_agent_daemon::http_client::is_success(response.status) {

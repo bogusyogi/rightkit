@@ -59,6 +59,10 @@ export interface SettingsModalProps<R extends SettingsRevision = number> {
   deepLinkHash?: boolean;
   /** Dialog width in pixels. Default 880. */
   width?: number;
+  /** Controls in the header, left of the close button (for example a "Setup" link that reopens onboarding). */
+  actions?: ReactNode;
+  /** Accessible name of the close button. Default "Close". */
+  closeLabel?: string;
 }
 
 const HASH_KEY = "settings";
@@ -108,6 +112,8 @@ export function SettingsModal<R extends SettingsRevision = number>({
   confirmDiscard,
   deepLinkHash = false,
   width = 880,
+  actions,
+  closeLabel = "Close",
 }: SettingsModalProps<R>) {
   const titleId = useId();
   const confirmId = useId();
@@ -153,10 +159,15 @@ export function SettingsModal<R extends SettingsRevision = number>({
   };
 
   return (
-    <ModalShell label="Settings" labelledBy={titleId} onClose={onClose} width={width} dismissible={guard} className="rk-settings-modal">
+    <ModalShell label="Settings" labelledBy={titleId} onClose={onClose} width={width} dismissible={guard} className="rk-settings-modal" overlayClassName="rk-settings-modal__veil">
       <div className="rk-settings-modal__head">
         <h2 id={titleId} className="rk-settings-modal__title">{title}</h2>
-        <Button size="sm" variant="ghost" disabled={pending} onClick={() => guard() && onClose()}>Close</Button>
+        {actions ? <div className="rk-settings-modal__actions">{actions}</div> : null}
+        <button type="button" className="rk-settings-modal__close" aria-label={closeLabel} title={closeLabel} disabled={pending} onClick={() => guard() && onClose()}>
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true" focusable="false">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
       </div>
       {dirty ? (
         <div className="rk-settings-modal__banner" role="status">{banner ?? "You have unsaved changes."}</div>

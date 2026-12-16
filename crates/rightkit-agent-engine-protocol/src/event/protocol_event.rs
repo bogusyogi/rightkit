@@ -155,8 +155,11 @@ impl AssistantMessagePhase {
     }
 }
 
+/// Every event kind the engine emits. New kinds are added in minor releases, so a `match` outside
+/// this crate needs a `_` arm; use `seq()`, `session_id()` and `created_at()` for the common fields.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "$kind")]
+#[non_exhaustive]
 pub enum ProtocolEvent {
     #[serde(rename = "sessionStarted", rename_all = "camelCase")]
     SessionStarted {
@@ -1054,6 +1057,28 @@ pub enum ProtocolEvent {
         ownership: Option<super::types::RunOwnershipFailure>,
         #[serde(default)]
         origin: Option<super::types::RunOriginFailure>,
+    },
+
+    /// A hook failed without blocking, so the turn went on (coderight#170, rightkit#1980): it
+    /// exited with an error status, timed out or could not start where its event does not fail
+    /// closed, or its configuration could not be read. `hook_event` is the hook event it ran for
+    /// (`PreToolUse`, `UserPromptSubmit`, `Stop`, ...); `hook` is the hook's label (its command's
+    /// program name) when the engine's message names it; `tool_call_id` is set when the event is about one
+    /// tool call; `error` is the cause: for exit status 1 the hook's own message (its stderr, as
+    /// Claude Code shows it), otherwise the engine's account of the failure, with secrets redacted
+    /// and its length capped at 500 characters. A hook that blocks is reported by
+    /// `toolPolicyEvent` (`hook_block`), not by this event.
+    #[serde(rename = "hookError", rename_all = "camelCase")]
+    HookError {
+        session_id: String,
+        seq: i64,
+        created_at: String,
+        hook_event: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hook: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_call_id: Option<String>,
+        error: String,
     },
 }
 

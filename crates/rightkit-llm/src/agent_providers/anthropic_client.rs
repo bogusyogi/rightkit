@@ -53,6 +53,11 @@ pub enum CacheRetention {
     Long,
 }
 
+/// The error of a stream that sent its `stop_reason` and then ended without `message_stop`. The
+/// model had finished its answer, so the stream is not a transient cut: callers do not replay it.
+pub const STOP_REASON_WITHOUT_MESSAGE_STOP: &str =
+    "stream ended before completion: stop_reason without message_stop";
+
 /// The `cache_control` value for every breakpoint in a native Anthropic request, or `None` when the
 /// request must not cache.
 fn cache_control_marker(retention: CacheRetention) -> Option<Value> {
@@ -987,6 +992,9 @@ impl AnthropicCompatClient {
             }
             thinking_tracker.finish();
             // Explicit completion needs both a stop_reason and `message_stop`.
+            if finish_reason.is_some() && !got_stop {
+                Err(ProviderError::Sse(STOP_REASON_WITHOUT_MESSAGE_STOP.into()))?;
+            }
             if !got_stop || finish_reason.is_none() {
                 Err(ProviderError::Sse("stream ended before completion".into()))?;
             }
@@ -1849,8 +1857,12 @@ async fn parse_sse(
         ));
     }
     // Success requires `message_stop` for every turn, text-only included; a
-    // stop_reason followed by EOF is a cut stream, not a completion.
+    // stop_reason followed by EOF is not a completion. It is reported apart from a stream cut
+    // before its stop_reason: the model had finished, so a retry would repeat the same answer.
     if !got_message_stop {
+        if turn.finish_reason.is_some() {
+            return Err(ProviderError::Sse(STOP_REASON_WITHOUT_MESSAGE_STOP.into()));
+        }
         return Err(ProviderError::Sse("stream ended before completion".into()));
     }
     turn.tool_calls = tool_calls

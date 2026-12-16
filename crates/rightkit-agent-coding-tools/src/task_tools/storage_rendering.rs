@@ -39,6 +39,21 @@ fn tasks_path(ctx: &ToolContext) -> PathBuf {
         .join("tasks.json")
 }
 
+/// The workspace's durable task graph as protocol nodes, in id order (the order `task_list`
+/// prints). The engine publishes it as `TaskGraphUpdated` after a task tool changes it, so the
+/// session history and the UI show the graph `task_list` reads. Empty when there is no task file
+/// or it does not parse.
+pub fn durable_task_nodes(workspace_root: &std::path::Path) -> Vec<TaskNode> {
+    let path = workspace_root
+        .join(rightkit_agent_config::state_dir_name())
+        .join("tasks.json");
+    let mut nodes: Vec<TaskNode> = read_tasks_file(&path)
+        .map(|records| records.into_values().map(|record| record.node).collect())
+        .unwrap_or_default();
+    nodes.sort_by(|a, b| a.id.cmp(&b.id));
+    nodes
+}
+
 /// `unix-ms:N` stamp as a number; 0 for anything else.
 fn record_stamp(record: &TaskRecord) -> u128 {
     record

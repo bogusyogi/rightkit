@@ -1203,7 +1203,53 @@ async fn cancel_requested(cancel_rx: Option<tokio::sync::watch::Receiver<bool>>)
     }
 }
 
+/// Stops a foreground command's whole session when the future running it is dropped before the
+/// command was reaped: a turn interrupted by a kill drops the tool call instead of signalling its
+/// cancel channel, and the shell, which leads its own session, must not outlive it.
+struct DroppedCommandGuard {
+    session: Option<std::num::NonZeroU32>,
+}
+
+impl DroppedCommandGuard {
+    fn new(pid: Option<u32>) -> Self {
+        Self {
+            session: pid.and_then(std::num::NonZeroU32::new),
+        }
+    }
+
+    fn disarm(mut self) {
+        self.session = None;
+    }
+}
+
+impl Drop for DroppedCommandGuard {
+    fn drop(&mut self) {
+        let Some(session) = self.session.take() else {
+            return;
+        };
+        #[cfg(unix)]
+        let _ = rightkit_child_process::signal_session(
+            session,
+            rightkit_child_process::AdoptedSignal::Force,
+        );
+        #[cfg(not(unix))]
+        let _ = session;
+    }
+}
+
 async fn collect_child_output(
+    child: tokio::process::Child,
+    timeout_ms: u64,
+    ctx: &ToolContext,
+    cmd: &str,
+) -> ToolResult {
+    let guard = DroppedCommandGuard::new(child.id());
+    let result = collect_child_output_until_reaped(child, timeout_ms, ctx, cmd).await;
+    guard.disarm();
+    result
+}
+
+async fn collect_child_output_until_reaped(
     mut child: tokio::process::Child,
     timeout_ms: u64,
     ctx: &ToolContext,

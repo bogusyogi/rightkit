@@ -463,3 +463,71 @@ button.rk-card__header:focus-visible { outline: 2px solid var(--rk-focus); outli
   .rk-fused__tab.is-active, .rk-fused__sheet { outline: 1px solid CanvasText; }
   .rk-fused__tab-button:focus-visible, .rk-fused__close:focus-visible { outline-color: Highlight; }
 }
+
+/* Desk layout: the suite desktop frame from the Right Desktop design (Porcelain). 52px title bar; the app's identity
+   heads the sidebar; the plane is an inset sheet with an outline; the selected row and the fused page tab join it. */
+.rk-shell--desk { --rk-titlebar-height: 52px; --rk-sidebar-width: 238px; --rk-plane-radius: 14px; --rk-fused-top-gap: 10px; --rk-desk-gutter: 8px; --rk-desk-outline: var(--rk-line); }
+.rk-shell--desk .rk-body { padding: 0 var(--rk-desk-gutter) var(--rk-desk-gutter) 0; }
+.rk-shell--desk.is-collapsed .rk-body, .rk-shell--desk.no-sidebar .rk-body { padding-left: var(--rk-desk-gutter); }
+.rk-shell--desk .rk-plane { border-radius: var(--rk-plane-radius); box-shadow: 0 0 0 1px var(--rk-desk-outline), 0 2px 5px rgba(0, 0, 0, .016); }
+.rk-shell--desk .rk-fused[data-rk-flush] ~ .rk-body .rk-plane { border-top-left-radius: 0; }
+.rk-shell--desk.is-collapsed .rk-fused[data-rk-flush] ~ .rk-body .rk-plane { border-top-left-radius: var(--rk-plane-radius); }
+.rk-shell--desk .rk-side { padding: 5px 0 4px 13px; background: var(--rk-chrome); }
+.rk-side__head { gap: 7px; min-height: 40px; padding: 0 13px 13px 10px; }
+.rk-shell--desk .rk-search--trigger { width: calc(100% - 13px); min-height: 36px; margin: 0 0 6px; border-radius: 10px; }
+.rk-shell--desk .rk-nav { margin-right: 0; padding-bottom: 8px; scrollbar-width: none; }
+.rk-shell--desk .rk-group { margin-top: 10px; }
+.rk-shell--desk .rk-group:first-child { margin-top: 0; }
+.rk-shell--desk .rk-group h6 { margin: 0; padding: 14px 11px 7px; font-size: 12px; font-weight: 550; letter-spacing: 0; text-transform: none; }
+.rk-shell--desk .rk-item { gap: 11px; width: calc(100% - 13px); height: auto; min-height: 36px; margin: 1px 0; padding: 0 11px; border-radius: 8px; color: var(--rk-ink-2); font-size: 13.5px; font-weight: 450; letter-spacing: -.01em; }
+.rk-shell--desk .rk-item > svg:not(.rk-fuse) { width: 18px; height: 18px; color: var(--rk-ink-2); }
+.rk-shell--desk .rk-item.is-active { width: calc(100% + 1px); margin-right: -1px; padding-right: 24px; border-radius: 11px 0 0 11px; background: var(--rk-plane); color: var(--rk-ink); font-weight: 550; box-shadow: -1px 0 var(--rk-desk-outline), 0 -1px var(--rk-desk-outline), 0 1px var(--rk-desk-outline); }
+.rk-shell--desk .rk-item.is-active > svg:not(.rk-fuse) { color: var(--rk-accent); }
+.rk-shell--desk .rk-item.is-active .rk-fuse { right: 1px; }
+.rk-shell--desk .rk-item__badge { min-width: 20px; justify-content: center; padding: 1px 6px; border-radius: 7px; background: var(--rk-warn-soft); color: var(--rk-warn); font-size: 11.5px; font-weight: 550; }
+.rk-item__text { gap: 2px; padding: 8px 0; }
+.rk-item__desc { font-size: 12px; font-weight: 400; color: var(--rk-ink-3); text-overflow: ellipsis; white-space: nowrap; }
+.rk-side__footer { gap: 10px; margin: 11px 13px 0 0; padding: 12px 6px 4px; border-top: 1px solid var(--rk-line); }
+.rk-shell--desk .rk-fused__sheet { max-width: 280px; padding: 0 16px 3px; font-size: 13px; font-weight: 550; box-shadow: 0 -1px 0 var(--rk-desk-outline), 1px 0 var(--rk-desk-outline), -1px 0 var(--rk-desk-outline); }
+.rk-shell--desk .rk-fused[data-rk-flush] .rk-fused__main > .rk-fused__sheet:first-child { box-shadow: 0 -1px 0 var(--rk-desk-outline), 1px 0 var(--rk-desk-outline); }
+
+/* Conversation blocks. */
+.rk-chat { max-width: var(--rk-chat-measure, 732px); padding: 0 20px; }
+.rk-chat__day { margin: 44px 0 22px; text-align: center; font-size: 12px; color: var(--rk-ink-3); }
+.rk-chat__bubble { max-width: 87%; padding: 13px 18px; border-radius: 19px 19px 5px 19px; background: var(--rk-fill); color: var(--rk-ink); font-size: 14.5px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+.rk-worked { margin: 18px 0 10px; }
+.rk-worked__summary { gap: 8px; list-style: none; cursor: pointer; font-size: 13px; color: var(--rk-ink-3); border-radius: 6px; user-select: none; }
+.rk-worked__summary::-webkit-details-marker { display: none; }
+.rk-worked__summary:hover { color: var(--rk-ink-2); }
+.rk-worked__caret { transition: transform .15s var(--rk-ease-out); }
+.rk-worked[open] > .rk-worked__summary .rk-worked__caret { transform: rotate(90deg); }
+.rk-worked__body { margin: 10px 0 4px 3px; padding: 2px 0 2px 14px; border-left: 2px solid var(--rk-line-strong); color: var(--rk-ink-2); font-size: 13px; }
+.rk-change-card { gap: 9px; margin: 14px 0 4px; padding: 12px 14px; border: 1px solid var(--rk-line-strong); border-radius: 13px; background: var(--rk-panel); color: var(--rk-ink); font: inherit; font-size: 13px; cursor: pointer; transition: background-color .15s, box-shadow .15s; }
+.rk-change-card:hover { background: var(--rk-sunk); }
+.rk-change-card:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: 2px; }
+.rk-change-card__icon { display: inline-flex; color: var(--rk-ink-2); }
+.rk-change-card__add { color: var(--rk-ok); font-weight: 550; }
+.rk-change-card__del { color: var(--rk-bad); font-weight: 550; }
+.rk-change-card__chevron { display: inline-flex; color: var(--rk-ink-3); margin-left: 2px; }
+.rk-composer { max-width: calc(var(--rk-chat-measure, 732px) + 40px); padding: 0 20px 20px; }
+.rk-composer__meta { gap: 6px; padding: 0 12px 10px; font-size: 12.5px; color: var(--rk-ink-2); }
+.rk-composer__pill { gap: 6px; padding: 9px 9px 9px 12px; border: 1px solid var(--rk-line-strong); border-radius: 28px; background: var(--rk-panel); box-shadow: 0 8px 24px rgba(52, 63, 45, .035), 0 3px 6px rgba(38, 44, 34, .025), 0 0 0 4px rgba(136, 137, 122, .03); transition: box-shadow .25s; }
+.rk-composer__pill:focus-within { box-shadow: 0 0 0 3px var(--rk-accent-soft), 0 8px 36px rgba(58, 71, 50, .05); }
+.rk-composer__row { gap: 6px; min-height: 38px; }
+.rk-composer__top:empty { display: none; }
+.rk-composer__input textarea { display: block; width: 100%; resize: none; border: 0; outline: none; background: transparent; color: var(--rk-ink); font: inherit; font-size: 15px; line-height: 1.5; }
+.rk-composer__input textarea::placeholder { color: var(--rk-ink-3); }
+.rk-meta-chip { gap: 6px; padding: 4px 7px; border: 0; border-radius: 8px; background: none; color: var(--rk-ink-2); font: inherit; font-size: 12.5px; cursor: pointer; }
+.rk-meta-chip:hover { background: var(--rk-fill); color: var(--rk-ink); }
+.rk-meta-chip:focus-visible, .rk-send:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: 2px; }
+.rk-send { width: 38px; height: 38px; border: 0; border-radius: 50%; background: var(--rk-ink); color: var(--rk-plane); cursor: pointer; transition: opacity .15s, transform .16s; }
+.rk-send:hover { opacity: .86; }
+.rk-send:active { transform: scale(.96); }
+.rk-send:disabled { opacity: .35; cursor: default; }
+@media (forced-colors: active) {
+  .rk-chat__bubble, .rk-change-card, .rk-composer__pill { outline: 1px solid CanvasText; }
+}
+.rk-shell--desk .rk-fused { z-index: 3; }
+.rk-shell--desk .rk-fused__sheet { height: calc(100% - var(--rk-fused-top-gap, 8px) + 1px); margin-bottom: -1px; }
+.rk-shell--desk .rk-fused .rk-icon-btn > svg { width: 18px; height: 18px; }
+.rk-shell--desk .rk-item.is-active > svg:not(.rk-fuse) { color: var(--rk-item-active-icon, var(--rk-accent)); }

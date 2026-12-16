@@ -601,9 +601,14 @@ impl DaemonState {
         // Must be before any git worktree creation seam so Bypass on non-sandboxed
         // workspaces forces isolation even if caller requested in-place.
         let initial_mode_for_isolation = options.permission_mode.unwrap_or(if parent_session_id.is_some() {
-        rightkit_agent_policy::PermissionMode::Bypass } else {
+        rightkit_agent_policy::PermissionMode::AutoSafe } else {
         rightkit_agent_policy::PermissionMode::Ask });
-        let requires_isolation = rightkit_agent_policy::TrustPolicy::requires_isolation(initial_mode_for_isolation, workspace_trust);
+        // A sub-agent whose workspace is already an engine-owned isolation worktree (its parent's
+        // forced worktree, or the worktree ORCH-07 gave a parallel writer) is isolated: a second
+        // worktree nested inside it would hide the child's files from the parent and from the
+        // `worktree` its result trailer reports.
+        let already_isolated = parent_session_id.is_some() && is_engine_isolation_worktree(std::path::Path::new(workspace_root.trim()));
+        let requires_isolation = !already_isolated && rightkit_agent_policy::TrustPolicy::requires_isolation(initial_mode_for_isolation, workspace_trust);
         if requires_isolation {
             tracing::warn!(
                 session_id = %id,
@@ -1079,6 +1084,7 @@ impl DaemonState {
             Arc::new(move || wake_notify.notify_one())
         };
         let (context_fold_tx, mut context_fold_rx) = tokio::sync::mpsc::channel::<crate::api_context_folds::ContextFoldCommand>(4);
+        let (side_question_tx, mut side_question_rx) = tokio::sync::mpsc::channel::<crate::api_side_question::SideQuestionCommand>(1);
         let fold_archive_dir = crate::api_context_folds::session_fold_archive_dir(&self.database_path, id).ok();
         let initial_compaction_policy =
             crate::provider_client::compaction_policy_for_model(&model_label);
@@ -1315,6 +1321,7 @@ impl DaemonState {
         let pending_admissions_for_engine = pending_admissions.clone();
         let (driver_tool_tx, mut driver_tool_rx) =
             tokio::sync::mpsc::channel::<DriverToolRequest>(16);
+        let (removed_tx, mut removed_rx) = tokio::sync::watch::channel(false);
         // Shared by the engine task and the compaction archive sink, including
         // providerless sessions where no engine task is started.
         let compaction_snapshot_feed = Arc::new(std::sync::RwLock::new(
@@ -1471,14 +1478,24 @@ impl DaemonState {
         if let Some(route) = configured_route {
         (route.model_id, route.base_url, route.api_key, route.approved_private, route.compat) } else {
         if explicit_native_provider.is_some() {
-        let route = native_provider_fallback_route(
-            &d.provider_id,
-            &d.model_id,
-            requested_effort.clone(),
-            options.thinking_budget_tokens,
-            options.disable_thinking,
-            global_cfg.fallback_models.clone(),
-        );
+        let route = self
+            .engine_route_for(
+                &d.provider_id,
+                &d.model_id,
+                requested_effort.clone(),
+                options.thinking_budget_tokens,
+                options.disable_thinking,
+            )
+            .unwrap_or_else(|| {
+                native_provider_fallback_route(
+                    &d.provider_id,
+                    &d.model_id,
+                    requested_effort.clone(),
+                    options.thinking_budget_tokens,
+                    options.disable_thinking,
+                    global_cfg.fallback_models.clone(),
+                )
+            });
         (route.model_id, route.base_url, route.api_key, route.approved_private, route.compat)
         } else {
         // Credentials belong to the route they were issued for: the global
@@ -1508,6 +1525,15 @@ impl DaemonState {
                     disable_thinking: options.disable_thinking,
                 },
             )
+            .or_else(|| {
+                self.engine_route_for(
+                    provider_id,
+                    &model_id,
+                    requested_effort.clone(),
+                    options.thinking_budget_tokens,
+                    options.disable_thinking,
+                )
+            })
             .unwrap_or_else(|| {
                 native_provider_fallback_route(
                     provider_id,
@@ -2144,6 +2170,9 @@ impl DaemonState {
         let mut compaction_wake_pending = false;
         let mut permission_mode_watch_open = true;
         let mut compaction_policy_watch_open = true;
+        // bogusyogi/coderight#171: a reloaded MCP manager is adopted between turns, so the one
+        // it replaces releases its pool leases now, not at the session's next provider turn.
+        let provider_tools_published = engine.provider_tools_published();
         loop {
         while let Ok(request) = rewind_rx.try_recv() {
         request.apply(&mut engine);
@@ -2176,6 +2205,14 @@ impl DaemonState {
         } else {
         compaction_wake_pending = true;
         }
+        }
+        () = async {
+            match &provider_tools_published {
+                Some(published) => published.notified().await,
+                None => std::future::pending().await,
+            }
+        } => {
+        engine.promote_provider_tools_at_idle();
         }
         msg = msg_rx.recv() => {
         match msg {
@@ -2486,6 +2523,10 @@ impl DaemonState {
         };
         let _ = command.response.send(result);
         }
+        Some(command) = side_question_rx.recv() => {
+        let result = engine.answer_side_question(&command.question).await;
+        let _ = command.response.send(result);
+        }
         Some(request) = driver_tool_rx.recv() => {
         let call_id = request.call.id.clone();
         let mut response = request.response;
@@ -2503,6 +2544,9 @@ impl DaemonState {
         if response.send(result).is_err() && request.permission_only {
             engine.revoke_external_tool_approval(&call_id);
         }
+        }
+        changed = removed_rx.changed() => {
+        if changed.is_err() || *removed_rx.borrow() { break; }
         }
         else => break, }
         }
@@ -2745,6 +2789,7 @@ impl DaemonState {
         let compact_tx = msg_tx.as_ref().map(|_| compact_tx);
         let compaction_policy_tx = msg_tx.as_ref().map(|_| compaction_policy_tx);
         let context_fold_tx = msg_tx.as_ref().map(|_| context_fold_tx);
+        let side_question_tx = msg_tx.as_ref().map(|_| side_question_tx);
         let driver_tool_tx = Some(driver_tool_tx);
         // Shared typed-mutations counter: the engine bumps it on every
         // successful `WorkspaceMutation`; `finalize_goal` reads it from
@@ -2761,7 +2806,7 @@ impl DaemonState {
         provider_id: Arc::new(Mutex::new(initial_provider_id)),
         route_update_gate,
         pending_admissions,
-        id: id.to_string(), title: title_state, model: Arc::new(Mutex::new(model_label)), model_route: live_model_route, workspace_root: effective_workspace_root.clone(), role: role.map(|s| s.to_string()), parent_session_id: parent_session_id.map(|s| s.to_string()), forked_from_session_id: options.forked_from_session_id, allowed_tools: options.allowed_tools, disallowed_tools: options.disallowed_tools, toolset: options.toolset, active_skills: options.active_skills, execution_backend: options.execution_backend, execution_workspace_id: options.execution_workspace_id, execution_workspace_path: options.execution_workspace_path, execution_network_profile: resolved_execution_network_profile, driver_kind: Arc::new(Mutex::new(driver_kind)), mcp_channel, spec_id: Arc::new(Mutex::new(options.spec_id)), workspace_trust, effort: Arc::new(Mutex::new(options.effort)), thinking_budget_tokens: options.thinking_budget_tokens, disable_thinking: options.disable_thinking, safe_mode: options.safe_mode, budget_ceiling_usd: (effective_budget_ceiling_usd > 0.0 && effective_budget_ceiling_usd.is_finite()).then_some(effective_budget_ceiling_usd), lineage_budget, created_at: now.clone(), updated_at: updated_at_state, conduit, msg_tx, live_turn_handle, driver_tool_tx, compact_tx, context_fold_tx, compaction_policy_tx, interrupt_tx: Some(interrupt_tx), permission_mode_tx: Some(permission_mode_tx), permission_rules, pending_approvals, pending_approval_contexts: pending_approval_contexts.clone(), pending_credential_requests, cancel_tokens, pending_questions, sandbox_grant_prompts, pending_elicitations, pending_plans, transcript, persistence_state, tasks, background_shells, process_launch_adapter, process_launch_context, browser_sessions, artifacts, storage: self.storage.clone(), steer_tx: Some(steer_tx), provider_boundary_tx: Some(provider_boundary_tx), goal, goal_state, goal_gap_tracker, rewind_tx, hook_bus: hook_bus.clone(), agent_roster: Mutex::new(crate::agent_roster::AgentRoster::default()), cost_usd, cost_billed, typed_mutations, task_typed_evidence: Arc::new(Mutex::new(std::collections::HashMap::new())), task_job_ids: Arc::new(Mutex::new(std::collections::HashMap::new())), completion_evidence: Arc::new(Mutex::new(CompletionEvidence::default())),
+        id: id.to_string(), title: title_state, model: Arc::new(Mutex::new(model_label)), model_route: live_model_route, workspace_root: effective_workspace_root.clone(), role: role.map(|s| s.to_string()), parent_session_id: parent_session_id.map(|s| s.to_string()), forked_from_session_id: options.forked_from_session_id, allowed_tools: options.allowed_tools, disallowed_tools: options.disallowed_tools, toolset: options.toolset, active_skills: options.active_skills, execution_backend: options.execution_backend, execution_workspace_id: options.execution_workspace_id, execution_workspace_path: options.execution_workspace_path, execution_network_profile: resolved_execution_network_profile, driver_kind: Arc::new(Mutex::new(driver_kind)), mcp_channel, spec_id: Arc::new(Mutex::new(options.spec_id)), workspace_trust, effort: Arc::new(Mutex::new(options.effort)), thinking_budget_tokens: options.thinking_budget_tokens, disable_thinking: options.disable_thinking, safe_mode: options.safe_mode, budget_ceiling_usd: (effective_budget_ceiling_usd > 0.0 && effective_budget_ceiling_usd.is_finite()).then_some(effective_budget_ceiling_usd), lineage_budget, created_at: now.clone(), updated_at: updated_at_state, conduit, msg_tx, live_turn_handle, driver_tool_tx, compact_tx, context_fold_tx, side_question_tx, compaction_policy_tx, interrupt_tx: Some(interrupt_tx), removed_tx, permission_mode_tx: Some(permission_mode_tx), permission_rules, pending_approvals, pending_approval_contexts: pending_approval_contexts.clone(), pending_credential_requests, cancel_tokens, pending_questions, sandbox_grant_prompts, pending_elicitations, pending_plans, transcript, persistence_state, tasks, background_shells, process_launch_adapter, process_launch_context, browser_sessions, artifacts, storage: self.storage.clone(), steer_tx: Some(steer_tx), provider_boundary_tx: Some(provider_boundary_tx), goal, goal_state, goal_gap_tracker, rewind_tx, hook_bus: hook_bus.clone(), agent_roster: Mutex::new(crate::agent_roster::AgentRoster::default()), cost_usd, cost_billed, typed_mutations, task_typed_evidence: Arc::new(Mutex::new(std::collections::HashMap::new())), task_job_ids: Arc::new(Mutex::new(std::collections::HashMap::new())), completion_evidence: Arc::new(Mutex::new(CompletionEvidence::default())),
         compaction_revision_notifier: Some(compaction_revision_notifier),
 // Lane C3 (task 2): per-run sub-agent budget ledger. Default caps (4 concurrent / 64 cumulative) match RunSubagentBudget::default; the spawn gate consults this so a runaway conductor can never blow the budget.
 run_budget: tokio::sync::Mutex::new(RunBudgetLedger::new(RunSubagentBudget::default())),
@@ -3159,4 +3204,18 @@ mod role_compact_window_tests {
             policy()
         );
     }
+}
+
+/// True when `workspace` is a linked git worktree the engine made under
+/// `<workspace>/<state dir>/worktrees/<name>`.
+fn is_engine_isolation_worktree(workspace: &std::path::Path) -> bool {
+    let Some(worktrees) = workspace.parent() else {
+        return false;
+    };
+    worktrees.file_name().is_some_and(|name| name == "worktrees")
+        && worktrees
+            .parent()
+            .and_then(|state| state.file_name())
+            .is_some_and(|name| name == std::ffi::OsStr::new(&rightkit_agent_config::state_dir_name()))
+        && rightkit_agent_coding_tools::repository_root::linked_worktree_source(workspace).is_some()
 }

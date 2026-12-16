@@ -544,6 +544,13 @@ pub trait TurnHost: Send + Sync + 'static {
     /// cursor; `limit` bounds the page. Entries are oldest-first with their
     /// sequence numbers so the caller can advance its cursor. The default
     /// refuses: no feed means there is no ledger to page from.
+    /// After `switch_session`: where the replay of the session switched to begins (the oldest seq it
+    /// replays, and whether nothing older is stored), so the transcript reader pages older history from
+    /// there. `None` when the whole history replays.
+    fn take_resume_floor(&self) -> Option<(i64, bool)> {
+        None
+    }
+
     async fn fetch_older_history_page(
         &self,
         _before_seq: i64,
@@ -1577,6 +1584,9 @@ struct SessionState {
     selection_anchor: Option<(usize, usize)>,
     selection_extent: Option<(usize, usize)>,
     last_selection_click: Option<(usize, usize, Instant, u8)>,
+    /// A left press landed in the transcript, so its drag and release extend that selection; a press anywhere
+    /// else (the composer) is left to the components below.
+    transcript_drag: bool,
     copy_picker: Option<CopyPickerState>,
     selected_copy_message: Option<usize>,
     inspection: Option<crate::tui_inspection::InspectionState>,
@@ -1682,7 +1692,7 @@ struct SessionState {
     /// Serial of the tool cell `expandable` holds (None when it holds a reasoning block).
     expandable_serial: Option<u64>,
     /// Plan/todo list, rebuilt from durable `todo_write` calls (live and
-    /// replayed on resume) and from `rehydrate_tasks`; Alt+P shows it.
+    /// replayed on resume) and from `rehydrate_tasks`; `/plan` shows it.
     todo_overlay: rightkit_terminal_ui::todo_overlay::TodoOverlay,
     /// #136 panes: observability (Alt+O), diff review (Alt+D/]/[/A/R), PR/CI band (Alt+B).
     panes: crate::tui_panes::PaneState,
@@ -1962,6 +1972,7 @@ impl SessionState {
             selection_anchor: None,
             selection_extent: None,
             last_selection_click: None,
+            transcript_drag: false,
             copy_picker: None,
             selected_copy_message: None,
             inspection: None,
@@ -5644,6 +5655,7 @@ async fn try_open_overlay_chord(
     host: &impl TurnHost,
     event: &TuiEvent,
     session: &mut SessionState,
+    transcript: &mut Transcript,
     requester: &FrameRequester,
 ) -> bool {
     use crate::tui_projects::{key_matches, PickKind};
@@ -5665,7 +5677,10 @@ async fn try_open_overlay_chord(
     let sidebar = key_matches(&session.proj.settings.key_for("sidebar"), key);
     let projects = key_matches(&session.proj.settings.key_for("projects"), key);
     let config = key_matches(&session.proj.settings.key_for("config"), key);
-    if sidebar {
+    let model = key_matches(&session.proj.settings.key_for("model"), key);
+    if model {
+        open_route_picker(host, session, transcript, PickerRequest::Model, requester).await;
+    } else if sidebar {
         open_project_picker(host, session, PickKind::Sidebar).await;
     } else if projects {
         open_project_picker(host, session, PickKind::Home).await;
@@ -5955,6 +5970,16 @@ fn picker_open(session: &SessionState) -> bool {
         || session.proj.picker.is_some()
 }
 
+/// True while a picker, card or prompt that closes on its own Esc is open.
+fn esc_owned_by_overlay(session: &SessionState) -> bool {
+    picker_open(session)
+        || session.copy_picker.is_some()
+        || session.rewind.is_some()
+        || session.pending_question.is_some()
+        || session.pending_plan.is_some()
+        || session.pending_trust.is_some()
+}
+
 /// The card for a session whose workspace folder is gone (B-folderrgone): Continue here (keep the
 /// chat, work in the current folder), Fork here (copy the chat into a new session that works in the
 /// current folder), Cancel. It rides the session-action picker, so its keys are that picker's.
@@ -6226,6 +6251,10 @@ async fn switch_to_session(
                 // cursor or skip paging under a stale exhaustion
                 // flag.
                 paging.rebind_session();
+                if let Some((oldest, exhausted)) = host.take_resume_floor() {
+                    paging.cursor = Some(oldest);
+                    paging.exhausted = exhausted;
+                }
                 session.active_session = id.0.clone();
                 let _ = host.goal_op("get", None).await;
                 let to = view_key(session, viewed_agent.as_ref());
@@ -6738,7 +6767,11 @@ async fn handle_event(
     // flags the host sets, so this is the host's own gate, applied before the
     // event ever reaches a component.
     session.width_hint = surface.screen_size().0.max(20);
+    // Esc leaves fullscreen only when nothing drawn over it owns Esc: an open picker, card or
+    // prompt is closed by its own Esc first, so a picker opened in fullscreen closes back to the
+    // same fullscreen screen.
     if surface.modal() == Some(ModalKind::Fullscreen)
+        && !esc_owned_by_overlay(session)
         && matches!(event, TuiEvent::Key(key) if key.kind == KeyEventKind::Press && key.code == KeyCode::Esc)
     {
         surface.leave_modal();
@@ -6900,18 +6933,21 @@ async fn handle_event(
                             session.selection_extent = Some((line, column));
                         }
                     }
+                    session.transcript_drag = true;
+                    requester.schedule_immediate();
+                    return;
                 }
-                requester.schedule_immediate();
-                return;
+                session.transcript_drag = false;
             }
-            MouseEventKind::Drag(MouseButton::Left) => {
+            MouseEventKind::Drag(MouseButton::Left) if session.transcript_drag => {
                 if let Some(point) = selection_point(session, mouse.column, mouse.row) {
                     session.selection_extent = Some(point);
                     requester.schedule_immediate();
                 }
                 return;
             }
-            MouseEventKind::Up(MouseButton::Left) => {
+            MouseEventKind::Up(MouseButton::Left) if session.transcript_drag => {
+                session.transcript_drag = false;
                 let word_or_line_click =
                     session
                         .last_selection_click
@@ -7161,25 +7197,6 @@ async fn handle_event(
                 requester.schedule_immediate();
                 return;
             }
-        }
-        if key.code == KeyCode::Char('p')
-            && key.modifiers == KeyModifiers::ALT
-            && key.kind == KeyEventKind::Press
-            && session.pending_plan.is_none()
-            && session.pending_question.is_none()
-        {
-            let lines = session.todo_overlay.lines();
-            if lines.is_empty() {
-                session.notice(transcript, "No plan yet.");
-                flush_history(transcript, surface, requester);
-            } else {
-                transcript.push_cell(
-                    Box::new(rightkit_terminal_ui::render::cell::PlainCell::new(lines)),
-                    &session.theme,
-                );
-                flush_history(transcript, surface, requester);
-            }
-            return;
         }
         if crate::tui_projects::key_matches(&session.proj.settings.key_for("expand_output"), key)
             && key.kind == KeyEventKind::Press
@@ -7656,11 +7673,12 @@ async fn handle_event(
         }
     }
 
-    // Route picker (`/model`, `/effort`): while open AND the surface is
-    // inline it owns key input — on the alternate screen a nav picker
-    // already holds the keys. Route selections are applied through the
-    // host's route authority — the picker never writes route state itself.
-    if surface.mode() == ScreenMode::Inline {
+    // Route picker (`/model`, `/effort`): while open AND the surface shows the chat (inline, or
+    // the fullscreen chat view, which renders like inline on the alternate screen) it owns key
+    // input — under a nav modal on the alternate screen the nav picker already holds the keys.
+    // Route selections are applied through the host's route authority — the picker never writes
+    // route state itself.
+    if surface.mode() == ScreenMode::Inline || surface.modal() == Some(ModalKind::Fullscreen) {
         if session.active_agent.is_some()
             && matches!(event, TuiEvent::Key(key) if key.kind == KeyEventKind::Press && key.code == KeyCode::Esc)
         {
@@ -7951,7 +7969,7 @@ async fn handle_event(
                 flush_history(transcript, surface, requester);
                 return;
             }
-        } else if try_open_overlay_chord(host, event, session, requester).await {
+        } else if try_open_overlay_chord(host, event, session, transcript, requester).await {
             return;
         }
         if session.rewind.is_some() {
@@ -9518,6 +9536,27 @@ async fn handle_submit(
                     }
                     if name == "/raw" {
                         session.raw_toggle = true;
+                        requester.schedule_immediate();
+                        return false;
+                    }
+                    if name == "/projects" {
+                        open_project_picker(host, session, crate::tui_projects::PickKind::Home).await;
+                        requester.schedule_immediate();
+                        return false;
+                    }
+                    if name == "/plan" {
+                        // The plan the model keeps with its todo tool (bogusyogi/coderight#259:
+                        // this was Alt+P, which now opens the model picker).
+                        let lines = session.todo_overlay.lines();
+                        if lines.is_empty() {
+                            session.notice(transcript, "No plan yet.");
+                        } else {
+                            transcript.push_cell(
+                                Box::new(rightkit_terminal_ui::render::cell::PlainCell::new(lines)),
+                                &session.theme,
+                            );
+                        }
+                        flush_history(transcript, surface, requester);
                         requester.schedule_immediate();
                         return false;
                     }

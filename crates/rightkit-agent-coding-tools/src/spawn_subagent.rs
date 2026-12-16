@@ -1029,8 +1029,13 @@ fn background_take(child_id: &str) {
 
 fn background_error_is_cancelled(text: &str) -> bool {
     // The daemon's exact interrupt texts (daemon_state.rs: "sub-agent
-    // interrupted"; a queued spawn whose parent was interrupted).
-    text == "sub-agent interrupted" || text.starts_with("sub-agent spawn cancelled while queued")
+    // interrupted"; a queued spawn whose parent was interrupted). The daemon
+    // may append the child's structured result after a blank line
+    // (`\n\n[sub-agent result] {..}`); the interrupt text is what precedes it.
+    let head = text
+        .split_once("\n\n[sub-agent result]")
+        .map_or(text, |(head, _)| head);
+    head == "sub-agent interrupted" || head.starts_with("sub-agent spawn cancelled while queued")
 }
 
 /// Event-driven wait for a mailbox result; `None` on timeout (or if the entry

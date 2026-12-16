@@ -20,7 +20,7 @@
 //!   frame described above.
 //!
 //! Mirrors pi's `ToolExecutionComponent`
-//! (`packages/tui/src/components/tool-execution.ts:16-388`): per-tool
+//! (`packages/coding-agent/src/modes/interactive/components/tool-execution.ts:16-388`): per-tool
 //! classification resolved from a registry, a shell choice between the
 //! generic frame and a tool-drawn one, and a bounded fallback for anything
 //! not recognized.

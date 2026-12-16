@@ -218,6 +218,15 @@ async fn fire_schedule_inner(
         )
         .await
     {
+        Ok((_, false)) => {
+            // R8: a prompt that reached no engine (no usable provider key, so the session was
+            // answered with the missing-key notice) is a failed run, never a run left submitted.
+            let reason =
+                "scheduled prompt reached no engine: the session has no usable provider key"
+                    .to_string();
+            warn!(schedule_id = %entry.id, "{reason}");
+            record_schedule_failure(root, entry, session_id, &reason)
+        }
         Ok((_, delivered_to_engine)) => {
             if let Some(rendered) = rendered_recipe.as_ref() {
                 record_scheduled_recipe_run(state, entry, session_id, rendered);

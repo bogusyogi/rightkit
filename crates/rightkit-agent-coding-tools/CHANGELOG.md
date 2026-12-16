@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.2.9
+
+- `write_file`, `edit_file` and `multi_edit` name their effect receipt in a successful result (`Effect receipt <id>.`). `undo_edit`'s `target_receipt_id` is documented as taken "from a prior write_file/edit_file/multi_edit result", but no result carried it, so a bounded undo could not be asked for.
+
+## 0.2.8
+
+- With `shell::set_sandbox_policy_confinement` on Linux, a launch whose tier keeps the network (Workspace-Write, which Bypass also maps to) has it again. `SandboxConfig::rightkit_policy` set the network only when denying it, and `rightkit_sandbox::SandboxPolicy` denies it by default with the strict seccomp allowlist, so every such shell, background shell, native launch and streamed PTY got `socket()` refused with EPERM. The policy now says `NetworkPolicy::Allow` when the request does not deny the network.
+- New `task_tools::durable_task_nodes(workspace_root)`: the durable task graph as protocol nodes, in id order, for the engine to publish after a task tool changes it.
+- Command-aware output compaction folds a run of three or more identical non-blank lines in the output of a command it has no rule for (a progress line a build prints over and over) into one copy and a count, as it already did for the commands it knows. The full output stays recoverable through the handle, which is appended whenever the folding shortened the text. Before, an unrecognised command's output reached the model whole, so 181 copies of the same progress line spent the context.
+
+## 0.2.7
+
+- The request's tool block lists the base tools sorted by name, then the deferred tools `tool_search` promoted, in the order they were first promoted. Before, the whole block was sorted by name, so a promoted tool landed mid-way through it and every byte after that point changed; a prefix cache (OpenAI-style automatic caching, which keys on the request bytes) lost the rest of the block and everything after it at each promotion. A promotion now appends. New `PromotedToolState::promotion_rank`. The per-call schema window (`scoped_for_request`, the 16 most recently scoped) is unchanged.
+- `wait_for_subagents` reports a child stopped by `interrupt_subagent` as `cancelled` again. The daemon now appends the child's structured result to the interrupt text (`sub-agent interrupted` then `[sub-agent result] {..}`), and the exact match on the text missed it, so the child read as `failed`.
+- The shell's exec-boundary guard no longer reads a here-document's text as commands. `cat <<'EOF'` followed by lines that mention `shutdown -h now` or `rm -rf /` was refused ("`shutdown -h now` runs a file that contains a catastrophic command") although the text is data handed to `cat`. The guard's clause reader now takes the word after `<<` (or `<<-`, quoted or not) as the delimiter and skips the lines up to it; a here-string (`<<<`) stays an operand, and the lexical guard (`catastrophic_reason`) still judges a here-document fed to a shell (`bash <<EOF`).
+
+## 0.2.6
+
+- The `apply_patch` description ends with a worked example, a one-line change to `src/greet.py` with a context line above it, and says that every file is checked before any is changed, so a patch with a line that does not match is refused and nothing is written (bogusyogi/coderight#554).
+- The exec-boundary destructive guard names the clause it refused: "`sh x.sh` runs a file that contains a catastrophic command". Before, the message said only "a file that this command runs".
+
+## 0.2.5
+
+- A foreground shell command is stopped with its whole session when the future running it is dropped before the command was reaped. A turn interrupted by a session kill drops its tool call instead of signalling the call's cancel channel, so before, the shell and anything it started (`sleep 300 & …; wait`) kept running after the kill (bogusyogi/coderight#287 DFX-03). The cancel and timeout paths are unchanged.
+- `run_program` reports `run_program timed out` when a program is stopped at its deadline by the interrupt handler (a synchronous endless loop such as `while(true){}`). Before, the caller got QuickJS's own uncatchable-exception text (bogusyogi/coderight#259).
+- Requires rightkit-child-process 0.5.17 (`signal_session`).
+
 ## 0.2.4
 
 Linux shell sandbox fix (rightkit#2220). With `shell::set_sandbox_policy_confinement` on, the local shell could not start `/bin/sh` (`EACCES`): read paths map to `SandboxPolicy::allow_read`, which carries no execute.

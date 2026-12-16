@@ -11,6 +11,9 @@ pub(crate) fn session_openapi_request_schema(method: &str, path: &str) -> Option
         ("post", "/sessions/{id}/context-fold") => {
             Some(crate::api_context_folds::fold_request_schema())
         }
+        ("post", "/sessions/{id}/side-question") => {
+            Some(crate::api_side_question::side_question_request_schema())
+        }
         ("post", "/sessions/{id}/tool-approval") => Some(resolve_tool_approval_request_schema()),
         ("post", "/sessions/{id}/answer-question") => Some(answer_question_request_schema()),
         ("post", "/sessions/{id}/resolve-plan") => Some(resolve_plan_request_schema()),
@@ -76,6 +79,9 @@ pub(crate) fn session_openapi_response_schema(method: &str, path: &str) -> Optio
         }
         ("get", "/sessions/{id}/context-folds/{archive_ref}") => {
             Some(crate::api_context_folds::fold_archive_response_schema())
+        }
+        ("post", "/sessions/{id}/side-question") => {
+            Some(crate::api_side_question::side_question_response_schema())
         }
         ("post", "/sessions/{id}/tool-approval") => Some(resolve_tool_approval_response_schema()),
         ("get", "/sessions/{id}/pending") => Some(session_pending_response_schema()),

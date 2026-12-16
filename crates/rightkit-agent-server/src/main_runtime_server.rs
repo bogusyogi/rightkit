@@ -62,6 +62,7 @@ async fn serve(
         }
     }
 
+    crate::api_runtime::mark_daemon_started();
     let token = generate_token();
     // SC-2: no state root means no daemon; refuse before storage opens or anything is written.
     let _ = rightkit_agent_config::state_root_required();
@@ -359,6 +360,9 @@ async fn serve(
         crate::api::record_engine_unavailable_reason(reason);
         None
     };
+    let engine_route_provider = engine_cfg.as_ref().and_then(|cfg| {
+        engine_route_provider(&config, model.as_deref(), provider.as_deref(), &cfg.model_id)
+    });
 
     // Load agent overrides from config files and apply them on top of builtins.
     let remote_cfg = config.remote.clone();
@@ -583,10 +587,15 @@ async fn serve(
         // Boss model from config overrides the CLI --model flag. The setting
         // accepts either a raw model slug or an agent alias such as
         // "conductor"; resolve aliases before building the provider route.
+        let route_provider = if resolved_boss_model.is_empty() || resolved_boss_model == cfg.model_id {
+            engine_route_provider
+        } else {
+            None
+        };
         if !resolved_boss_model.is_empty() {
             cfg.model_id = resolved_boss_model;
         }
-        state = state.with_engine(cfg);
+        state = state.with_engine(cfg).with_engine_route_provider(route_provider);
     }
     if !agent_overrides.is_empty() {
         state.agent_registry = Arc::new(effective_registry);
@@ -883,6 +892,7 @@ async fn serve(
     let live_sessions = state.sessions.clone();
     let shutdown_storage = state.storage.clone();
     let shutdown_runtime_middleware = state.runtime_middleware.clone();
+    spawn_runtime_middleware_flusher(&state.runtime_middleware);
 
     // OPS-003: periodic resource sampler feeding /runtime/resource-metrics.
     crate::api_runtime::spawn_resource_sampler(state.clone());
@@ -1314,6 +1324,28 @@ async fn settle_live_turns(
             let _ = store.update_session_status(&session.id, "interrupted", &now_iso());
         }
     }
+}
+
+/// Writes span and observation records the once-per-second limit held back. The registry
+/// writes a record only when the next one arrives a second later, so without this a span
+/// recorded within a second of the last write stayed in memory until another record or the
+/// daemon's shutdown (bogusyogi/coderight#539). The thread holds the registry weakly and ends
+/// with it.
+fn spawn_runtime_middleware_flusher(
+    registry: &std::sync::Arc<
+        std::sync::Mutex<rightkit_agent_engine_runtime_middleware::RuntimeMiddlewareRegistry>,
+    >,
+) {
+    let registry = std::sync::Arc::downgrade(registry);
+    let _ = std::thread::Builder::new()
+        .name("middleware-flush".to_string())
+        .spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let Some(registry) = registry.upgrade() else {
+                return;
+            };
+            lock_recover(&registry, "state.runtime_middleware").flush();
+        });
 }
 
 /// Resolve when the process is asked to stop — Ctrl-C, SIGTERM on Unix, or the

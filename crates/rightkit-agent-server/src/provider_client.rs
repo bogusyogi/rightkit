@@ -73,6 +73,9 @@ pub(crate) struct HostRequestAuthority {
     /// authorization id -> sha256 of the exact context envelope serialized
     /// into that authorized request; joins H9/H10 evidence to delivered bytes.
     delivered: Arc<Mutex<BTreeMap<String, String>>>,
+    /// Requests that already carry a context-off receipt, so a request rebuilt for a retry
+    /// records one, not one per attempt (contract rule 26).
+    degraded_recorded: Arc<Mutex<std::collections::BTreeSet<(String, String)>>>,
 }
 
 pub(crate) struct CompactionDecisionProvider {
@@ -218,11 +221,26 @@ impl HostRequestAuthority {
             state,
             pulled: Arc::new(Mutex::new(BTreeMap::new())),
             delivered: Arc::new(Mutex::new(BTreeMap::new())),
+            degraded_recorded: Arc::new(Mutex::new(std::collections::BTreeSet::new())),
         }
     }
 
     fn direct_context(&self) -> bool {
         self.state.uses_direct_context()
+    }
+
+    /// A request that goes out unbound because Membrane was unavailable from the start still
+    /// leaves one durable `context_degraded` receipt (contract rule 26): `authorize`, which
+    /// writes it for a bound session, is never reached on this path.
+    fn record_unbound_request(&self, identity: &ProviderRequestIdentityV1) {
+        let Some(reason) = self.state.context_degraded_reason().map(str::to_string) else {
+            return;
+        };
+        let key = (identity.session_id.clone(), identity.request_id.clone());
+        if !lock_recover(&self.degraded_recorded, "degraded receipts").insert(key) {
+            return;
+        }
+        self.record_context_off(identity, &reason);
     }
 
     /// Kept for host wiring; the MCP bridge no longer takes part in context.
@@ -1293,8 +1311,36 @@ pub(crate) async fn complete_projection(
     build_attempt_client(&route, None, None, AnthropicOptions::short())
         .await?
         .without_reasoning()
-        .complete_with_tools_metadata(messages, Vec::new(), &ProviderRequestMetadata::default())
+        .complete_with_tools_metadata(redact_side_call_messages(messages), Vec::new(), &ProviderRequestMetadata::default())
         .await
+}
+
+/// A side call (title, skill loop, background review) carries no session redactor, so each
+/// secret-shaped value is replaced before the request leaves, as it is on a turn.
+pub(crate) fn redact_side_call_messages(messages: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
+    let redactor = rightkit_agent_engine_core::secret_redaction::SecretRedactor::new();
+    messages
+        .into_iter()
+        .map(|message| redact_json_strings(&redactor, message))
+        .collect()
+}
+
+fn redact_json_strings(
+    redactor: &rightkit_agent_engine_core::secret_redaction::SecretRedactor,
+    value: serde_json::Value,
+) -> serde_json::Value {
+    match value {
+        serde_json::Value::String(text) => serde_json::Value::String(redactor.redact(&text)),
+        serde_json::Value::Array(items) => serde_json::Value::Array(
+            items.into_iter().map(|item| redact_json_strings(redactor, item)).collect(),
+        ),
+        serde_json::Value::Object(map) => serde_json::Value::Object(
+            map.into_iter()
+                .map(|(key, item)| (key, redact_json_strings(redactor, item)))
+                .collect(),
+        ),
+        other => other,
+    }
 }
 
 /// One tool-free completion on `route` through the checked path: the egress check pins the
@@ -1306,7 +1352,7 @@ pub(crate) async fn complete_on_route(
 ) -> Result<rightkit_llm::agent_providers::CompletedTurn, Box<ProviderError>> {
     build_attempt_client(route, None, None, AnthropicOptions::short())
         .await?
-        .complete_with_tools_metadata(messages, Vec::new(), &ProviderRequestMetadata::default())
+        .complete_with_tools_metadata(redact_side_call_messages(messages), Vec::new(), &ProviderRequestMetadata::default())
         .await
 }
 
@@ -1718,14 +1764,22 @@ impl ProviderLlmClient {
         let Some(authority) = self.host_request_authority.as_ref() else {
             return Ok(None);
         };
-        if authority.direct_context() {
-            return Ok(None);
-        }
         // Identity-less requests (the compaction summarizer) carry no task to
         // pull Membrane context for; they go out unbound instead of failing.
         let Some(identity) = metadata.request_identity.as_ref() else {
             return Ok(None);
         };
+        if authority.direct_context() {
+            if !identity.session_id.trim().is_empty() && !identity.request_id.trim().is_empty() {
+                authority.record_unbound_request(&ProviderRequestIdentityV1 {
+                    session_id: identity.session_id.clone(),
+                    task_id: identity.task_id.clone(),
+                    request_id: identity.request_id.clone(),
+                    generation: identity.generation,
+                });
+            }
+            return Ok(None);
+        }
         if identity.session_id.trim().is_empty()
             || identity.task_id.trim().is_empty()
             || identity.request_id.trim().is_empty()

@@ -810,9 +810,15 @@ impl InlineHost {
         &self,
         input: &str,
         session_id: Option<&str>,
+        workspace_root: Option<&str>,
     ) -> Result<serde_json::Value, String> {
-        let result =
-            crate::api_commands::execute_command_on_state(&self.state, input, session_id).await;
+        let result = crate::api_commands::execute_command_in_workspace(
+            &self.state,
+            input,
+            session_id,
+            workspace_root.map(str::to_string),
+        )
+        .await;
         serde_json::to_value(result)
             .map_err(|error| format!("encode inline command result: {error}"))
     }
@@ -1886,6 +1892,19 @@ impl SessionExecutionHost {
         }
     }
 
+    /// One read-only side question on the live session, answered on its request prefix with
+    /// nothing written back (`/side`, `/btw`). Both hosts reach the same engine operation.
+    async fn side_question(&self, session_id: &str, question: &str) -> Result<String, String> {
+        match self {
+            Self::Inline(host) => {
+                crate::api_side_question::answer(&host.state, session_id, question.to_string())
+                    .await
+                    .map_err(|status| crate::api_side_question::refusal(status.as_u16()))
+            }
+            Self::Service(host) => host.client.side_question(session_id, question).await,
+        }
+    }
+
     async fn interrupt(&self, session_id: &str) -> Result<(), String> {
         match self {
             Self::Inline(host) => crate::api_sessions::lifecycle::interrupt_session(
@@ -2263,9 +2282,27 @@ impl SessionExecutionHost {
         input: &str,
         session_id: Option<&str>,
     ) -> Result<serde_json::Value, String> {
+        self.execute_command_in(input, session_id, None).await
+    }
+
+    /// [`Self::execute_command`] with the caller's workspace, which a plugin
+    /// command uses when the session is not stored yet.
+    async fn execute_command_in(
+        &self,
+        input: &str,
+        session_id: Option<&str>,
+        workspace_root: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
         match self {
-            Self::Inline(host) => host.execute_command(input, session_id).await,
-            Self::Service(host) => host.client.execute_slash(input, session_id).await,
+            Self::Inline(host) => {
+                host.execute_command(input, session_id, workspace_root)
+                    .await
+            }
+            Self::Service(host) => {
+                host.client
+                    .execute_slash_in(input, session_id, workspace_root)
+                    .await
+            }
         }
     }
 }

@@ -68,7 +68,12 @@ pub(crate) fn sessions_routes() -> Router<DaemonState> {
         .route("/sessions/{id}/fork", post(fork_session_handler))
         .route("/sessions/{id}/interrupt", post(interrupt_session))
         // messages + steering
-        .route("/sessions/{id}/messages", post(post_message))
+        .route(
+            "/sessions/{id}/messages",
+            post(post_message).layer(axum::extract::DefaultBodyLimit::max(
+                super::messages::MESSAGE_BODY_LIMIT,
+            )),
+        )
         .route("/sessions/{id}/steer", post(steer_session))
         .route(
             "/sessions/{id}/goal",

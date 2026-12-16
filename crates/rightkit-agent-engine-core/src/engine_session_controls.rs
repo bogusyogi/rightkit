@@ -650,6 +650,36 @@ impl SessionEngine {
         self.provider_boundary_rx = Some(rx);
     }
 
+    /// Notified when a tool catalog or MCP manager is published to this engine;
+    /// wait on it between turns and then call `promote_provider_tools_at_idle`.
+    pub fn provider_tools_published(&self) -> Option<std::sync::Arc<tokio::sync::Notify>> {
+        self.provider_boundary_rx
+            .as_ref()
+            .map(crate::provider_turn_boundary::ProviderBoundaryReceiver::tools_published)
+    }
+
+    /// Call between turns: adopt a published tool catalog or MCP manager now,
+    /// so the manager it replaces and its MCP leases are dropped at once.
+    /// Text host state still waits for the next provider boundary. Returns
+    /// whether anything was adopted.
+    pub fn promote_provider_tools_at_idle(&mut self) -> bool {
+        let Some(rx) = &mut self.provider_boundary_rx else {
+            return false;
+        };
+        let promotion = self.provider_boundary_projection.promote_tools_at_idle(rx);
+        let adopted = promotion.mcp.is_some() || promotion.tools.is_some();
+        if let Some((manager, tools)) = promotion.mcp {
+            self.mcp = Some(manager);
+            self.llm.replace_tool_registry(tools.clone());
+            self.tools = tools;
+        }
+        if let Some(tools) = promotion.tools {
+            self.llm.replace_tool_registry(tools.clone());
+            self.tools = tools;
+        }
+        adopted
+    }
+
     /// Attach a sub-agent spawner.
     /// Attach a lifecycle hook bus. The engine will publish UserPromptSubmit and
     /// Pre/PostToolUse events for subscribers.
@@ -716,6 +746,7 @@ impl SessionEngine {
             } else {
                 eprintln!("[hook] {event} error (non-blocking): {error}");
             }
+            self.emit_hook_error(&session_id, event, None, error);
         }
         report
     }

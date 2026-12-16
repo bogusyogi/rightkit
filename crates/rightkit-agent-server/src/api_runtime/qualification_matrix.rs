@@ -112,25 +112,34 @@ async fn post_qualification_matrix_run(
         .clone()
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
 
-    let requested: Vec<String> = if body.capabilities.is_empty() {
+    // With no capabilities named, every row runs as written: two rows may probe one capability
+    // with different arguments (`read_file.allowed` and `read_file.outside_workspace`), so a row
+    // is never looked up by its capability alone.
+    let requested: Vec<(String, String, &str, &str)> = if body.capabilities.is_empty() {
         QUALIFICATION_MATRIX_V2
             .iter()
-            .map(|row| row.1.to_string())
+            .map(|row| (row.0.to_string(), row.1.to_string(), row.2, row.3))
             .collect()
     } else {
-        body.capabilities.clone()
+        body.capabilities
+            .iter()
+            .map(|capability| {
+                match QUALIFICATION_MATRIX_V2
+                    .iter()
+                    .find(|row| row.1 == capability.as_str())
+                {
+                    Some(row) => (row.0.to_string(), capability.clone(), row.2, row.3),
+                    None => (format!("{capability}.observed"), capability.clone(), "{}", ""),
+                }
+            })
+            .collect()
     };
 
     let mut cases = Vec::with_capacity(requested.len());
     let mut failed = 0usize;
-    for (index, capability) in requested.iter().enumerate() {
-        let (row_id, arguments, expected): (String, &str, &str) = match QUALIFICATION_MATRIX_V2
-            .iter()
-            .find(|row| row.1 == capability.as_str())
-        {
-            Some(row) => (row.0.to_string(), row.2, row.3),
-            None => (format!("{capability}.observed"), "{}", ""),
-        };
+    for (index, (row_id, capability, arguments, expected)) in requested.iter().enumerate() {
+        let (row_id, arguments, expected): (String, &str, &str) =
+            (row_id.clone(), *arguments, *expected);
 
         let (response, receiver) = tokio::sync::oneshot::channel();
         let probe = crate::api::DriverToolRequest {

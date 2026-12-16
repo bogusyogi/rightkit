@@ -18,6 +18,13 @@ struct SessionCredentialRequester {
 }
 
 impl rightkit_agent_coding_tools::CredentialRequester for SessionCredentialRequester {
+    // A person is attached when a human client subscribes to the session's events. Without this a
+    // shell command never got a stdin to answer a password on (`shell::set_shell_password_prompts`
+    // checks it first), so the masked credential card could not appear.
+    fn attended(&self) -> bool {
+        self.conduit.human_subscriber_count() > 0
+    }
+
     fn request(
         &self,
         tool_call_id: String,

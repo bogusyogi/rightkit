@@ -1,6 +1,6 @@
 use super::ApiEndpoint;
 
-pub(super) const ENDPOINT_GROUP_02: [ApiEndpoint; 41] = [
+pub(super) const ENDPOINT_GROUP_02: [ApiEndpoint; 42] = [
     ApiEndpoint {
         method: "GET",
         path: "/sessions/{id}/goal",
@@ -140,6 +140,11 @@ pub(super) const ENDPOINT_GROUP_02: [ApiEndpoint; 41] = [
         method: "GET",
         path: "/sessions/{id}/context-folds/{archive_ref}",
         summary: "Retrieve a session context-fold archive",
+    },
+    ApiEndpoint {
+        method: "POST",
+        path: "/sessions/{id}/side-question",
+        summary: "Answer one read-only side question on the session's prefix",
     },
     ApiEndpoint {
         method: "POST",

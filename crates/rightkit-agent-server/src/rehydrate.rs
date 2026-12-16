@@ -179,50 +179,154 @@ fn apply_rewind_marker(
     }
 }
 
-/// Result-backed calls can be grouped ahead of their retained outputs. Ids only;
-/// no payload is kept.
-fn answered_call_ids(events: &[EventRow]) -> std::collections::HashSet<String> {
-    let mut answered = std::collections::HashSet::new();
-    for row in events {
-        if let Some(ProtocolEvent::ToolResultAdded {
-            result: TranscriptMessage::Tool { tool_call_id, .. },
-            ..
-        }) = decode_row_durable_event(row)
-        {
-            answered.insert(tool_call_id);
-        }
-    }
-    answered
+/// What resume learns from one page-by-page read of a stored log before it
+/// rebuilds anything (audit M12). It holds ids, seqs and the calls still
+/// unsettled, never the rows, so its size does not follow the log's.
+pub(crate) struct ResumeScan {
+    session_id: String,
+    pub(crate) rows: usize,
+    pub(crate) last_seq: Option<i64>,
+    pub(crate) latest_known_cost_usd: f64,
+    pub(crate) last_superseding_seq: Option<i64>,
+    pub(crate) interrupted_effects: crate::api_tool_invocations::InterruptedEffectScan,
+    answered_call_ids: std::collections::HashSet<String>,
+    undecodable_seqs: Vec<i64>,
 }
 
-/// Rebuild the visible transcript and the model context for a resume in one
-/// pass that consumes the rows, so each payload is freed as soon as it is
-/// folded. Folds and their inputs are the same as `rehydrate_transcript` and
-/// `rehydrate_engine_context`; a row that does not decode is skipped by both.
-pub(crate) fn rehydrate_for_resume(
-    events: Vec<EventRow>,
-    session_id: &str,
-    workspace_root: &std::path::Path,
-    memory_block_provider: Option<std::sync::Arc<dyn MemoryBlockProvider>>,
-) -> (Vec<TranscriptMessage>, Vec<TranscriptMessage>) {
-    let mut context = EngineContextFold::new(
-        answered_call_ids(&events),
-        session_id,
-        workspace_root,
-        memory_block_provider,
-    );
-    let mut transcript = TranscriptFold::new();
-    for row in events {
-        context.note_row(row.seq);
-        let Some(event) = decode_row_durable_event(&row) else {
-            continue;
-        };
-        if TranscriptFold::uses(&event) {
-            transcript.push(row.seq, event.clone());
+impl ResumeScan {
+    pub(crate) fn new(session_id: &str) -> Self {
+        Self {
+            session_id: session_id.to_string(),
+            rows: 0,
+            last_seq: None,
+            latest_known_cost_usd: 0.0,
+            last_superseding_seq: None,
+            interrupted_effects: Default::default(),
+            answered_call_ids: Default::default(),
+            undecodable_seqs: Vec::new(),
         }
-        context.push(row.seq, event);
     }
-    (transcript.finish(), context.finish())
+
+    /// Feed one row (spill stubs already restored), in seq order. Each payload
+    /// is decoded once.
+    pub(crate) fn note(&mut self, row: &EventRow) {
+        self.rows += 1;
+        self.last_seq = Some(row.seq);
+        if supersedes_partial_reply(&row.kind) {
+            self.last_superseding_seq = Some(row.seq);
+        }
+        let Ok(raw) = serde_json::from_str::<ProtocolEvent>(&row.payload_json) else {
+            if row.kind != rightkit_agent_engine_core::compaction_archive::PROJECTION_EVENT_KIND {
+                self.undecodable_seqs.push(row.seq);
+            }
+            return;
+        };
+        if let ProtocolEvent::UsageUpdated {
+            cost_usd,
+            cost_known: true,
+            ..
+        } = &raw
+        {
+            if cost_usd.is_finite() && *cost_usd >= 0.0 {
+                self.latest_known_cost_usd = *cost_usd;
+            }
+        }
+        self.interrupted_effects
+            .note(&self.session_id, row.seq, &raw);
+        if raw.session_id() != row.session_id {
+            if row.kind != rightkit_agent_engine_core::compaction_archive::PROJECTION_EVENT_KIND {
+                self.undecodable_seqs.push(row.seq);
+            }
+            return;
+        }
+        let mut event = raw;
+        event.canonicalize_identity(row.seq);
+        if !event.is_durable_fact() {
+            return;
+        }
+        if let ProtocolEvent::ToolResultAdded {
+            result: TranscriptMessage::Tool { tool_call_id, .. },
+            ..
+        } = event
+        {
+            self.answered_call_ids.insert(tool_call_id);
+        }
+    }
+
+    /// Calls that resume settled after the scan count as answered too, as they
+    /// would if their recovery results had been read with the log.
+    pub(crate) fn note_settled(&mut self, call_ids: &[String]) {
+        self.answered_call_ids.extend(call_ids.iter().cloned());
+    }
+
+    /// Seqs of rows that cannot be decoded as protocol events for this session
+    /// (corrupt JSON, a foreign session's payload, or an oversized spill stub).
+    /// The compaction projection record is a legitimate non-protocol row and the
+    /// final row of the log, `final_seq`, anchors the persisted high-water mark,
+    /// so neither is ever reported. Callers copy the reported rows to quarantine
+    /// but keep them in the live log, because a newer build may decode them
+    /// (audit M1).
+    pub(crate) fn undecodable_seqs(&self, final_seq: Option<i64>) -> Vec<i64> {
+        self.undecodable_seqs
+            .iter()
+            .copied()
+            .filter(|seq| Some(*seq) != final_seq)
+            .collect()
+    }
+
+    pub(crate) fn into_answered_call_ids(self) -> std::collections::HashSet<String> {
+        self.answered_call_ids
+    }
+}
+
+/// Rebuild the visible transcript and the model context for a resume, fed one
+/// row at a time so each payload is freed as soon as it is folded and a page
+/// of rows is all that is held besides what is rebuilt (audit M12). Folds and
+/// their inputs are the same as `rehydrate_transcript` and
+/// `rehydrate_engine_context`; a row that does not decode is skipped by both.
+/// `answered_call_ids` comes from a `ResumeScan` of the same log.
+pub(crate) struct ResumeFold<'a> {
+    context: EngineContextFold<'a>,
+    transcript: TranscriptFold,
+    pub(crate) last_seq: Option<i64>,
+}
+
+impl<'a> ResumeFold<'a> {
+    pub(crate) fn new(
+        answered_call_ids: std::collections::HashSet<String>,
+        session_id: &'a str,
+        workspace_root: &'a std::path::Path,
+        memory_block_provider: Option<std::sync::Arc<dyn MemoryBlockProvider>>,
+    ) -> Self {
+        Self {
+            context: EngineContextFold::new(
+                answered_call_ids,
+                session_id,
+                workspace_root,
+                memory_block_provider,
+            ),
+            transcript: TranscriptFold::new(),
+            last_seq: None,
+        }
+    }
+
+    pub(crate) fn push(&mut self, row: EventRow) {
+        self.last_seq = Some(row.seq);
+        self.context.note_row(row.seq);
+        let Some(event) = decode_row_durable_event(&row) else {
+            return;
+        };
+        drop(row);
+        if TranscriptFold::uses(&event) {
+            self.transcript
+                .push(self.last_seq.unwrap_or_default(), event.clone());
+        }
+        self.context.push(self.last_seq.unwrap_or_default(), event);
+    }
+
+    pub(crate) fn finish(self) -> (Vec<TranscriptMessage>, Vec<TranscriptMessage>) {
+        (self.transcript.finish(), self.context.finish())
+    }
 }
 
 /// Model-context fold behind `rehydrate_engine_context` and `rehydrate_for_resume`.
@@ -474,21 +578,18 @@ pub fn rehydrate_tasks(events: &[EventRow]) -> Vec<rightkit_agent_engine_protoco
     tasks
 }
 
-/// Seqs of persisted rows that cannot be decoded as protocol events for
-/// `session_id` (corrupt JSON, a foreign session's payload, or an oversized
-/// spill stub). The compaction projection record is a legitimate non-protocol
-/// row and the final row anchors the persisted high-water mark, so neither is
-/// ever reported. Callers copy the reported rows to quarantine but keep them in
-/// the live log, because a newer build may decode them (audit M1).
-pub(crate) fn undecodable_event_seqs(events: &[EventRow]) -> Vec<i64> {
-    let last_seq = events.last().map(|row| row.seq);
-    events
-        .iter()
-        .filter(|row| Some(row.seq) != last_seq)
-        .filter(|row| {
-            row.kind != rightkit_agent_engine_core::compaction_archive::PROJECTION_EVENT_KIND
-        })
-        .filter(|row| decode_row_event(row).is_none())
-        .map(|row| row.seq)
-        .collect()
+/// Whether a stored row of this kind settles the turn a partial-reply snapshot belongs to.
+pub(crate) fn supersedes_partial_reply(kind: &str) -> bool {
+    matches!(
+        kind,
+        "assistantMessageCompleted"
+            | "toolCallStarted"
+            | "toolApprovalRequested"
+            | "toolResultAdded"
+            | "sessionTurnFinished"
+            | "runInterrupted"
+            | "runFailed"
+            | "budgetExceeded"
+            | "userMessageSubmitted"
+    )
 }

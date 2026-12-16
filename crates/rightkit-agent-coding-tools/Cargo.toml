@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-coding-tools"
-version = "0.2.4"
+version = "0.2.9"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The coding agent's host tools (files, edit and patch, shell and PTY, git, browser, MCP, LSP, tasks, checkpoints, sandboxing) behind an async `Tool` trait and a `ToolRegistry`."
@@ -57,7 +57,7 @@ rightkit-http = { version = "0.4.0", features = ["gzip", "untrusted", "async"], 
 url = "2"
 async-trait = "0.1"
 rightkit-embed = { version = "0.7.0", default-features = false, features = ["vector"], path = "../rightkit-embed" }
-rightkit-child-process = { version = "0.5.16", features = ["tokio"], path = "../rightkit-child-process" }
+rightkit-child-process = { version = "0.5.17", features = ["tokio"], path = "../rightkit-child-process" }
 futures = "0.3"
 tempfile = "3"
 scraper = "0.29"

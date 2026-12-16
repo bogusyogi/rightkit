@@ -58,6 +58,73 @@ fn removed_subcommands() -> Vec<&'static [&'static str]> {
     removed
 }
 
+/// The command a completion script is generated from: [`localized_command`] without the
+/// subcommands a host option removed. The help hides them, but the completion generators list
+/// hidden subcommands too, so a shell would offer a command the binary refuses as unrecognised.
+pub(crate) fn completion_command() -> clap::Command {
+    fn drop_at(command: clap::Command, path: &[&'static str]) -> clap::Command {
+        match path {
+            [] => command,
+            [last] => without_subcommand(command, last),
+            [first, rest @ ..] => command.mut_subcommand(*first, |sub| drop_at(sub, rest)),
+        }
+    }
+    let mut command = localized_command();
+    for path in removed_subcommands() {
+        command = drop_at(command, path);
+    }
+    command
+}
+
+/// `command` rebuilt with its own name, texts, aliases, flags, groups and the settings the
+/// completion generators read, and every subcommand but `name` (clap cannot remove one in place).
+fn without_subcommand(command: clap::Command, name: &str) -> clap::Command {
+    let mut rebuilt = clap::Command::new(command.get_name().to_string())
+        .hide(command.is_hide_set())
+        .disable_help_flag(command.is_disable_help_flag_set())
+        .disable_version_flag(command.is_disable_version_flag_set())
+        .disable_help_subcommand(command.is_disable_help_subcommand_set())
+        .subcommand_required(command.is_subcommand_required_set())
+        .args_conflicts_with_subcommands(command.is_args_conflicts_with_subcommands_set())
+        .allow_external_subcommands(command.is_allow_external_subcommands_set());
+    if let Some(bin) = command.get_bin_name() {
+        rebuilt = rebuilt.bin_name(bin.to_string());
+    }
+    if let Some(about) = command.get_about() {
+        rebuilt = rebuilt.about(about.clone());
+    }
+    if let Some(long_about) = command.get_long_about() {
+        rebuilt = rebuilt.long_about(long_about.clone());
+    }
+    if let Some(version) = command.get_version() {
+        rebuilt = rebuilt.version(version.to_string());
+    }
+    if let Some(long_version) = command.get_long_version() {
+        rebuilt = rebuilt.long_version(long_version.to_string());
+    }
+    let visible: Vec<&str> = command.get_visible_aliases().collect();
+    for alias in command.get_all_aliases() {
+        rebuilt = if visible.contains(&alias) {
+            rebuilt.visible_alias(alias.to_string())
+        } else {
+            rebuilt.alias(alias.to_string())
+        };
+    }
+    for arg in command.get_arguments() {
+        rebuilt = rebuilt.arg(arg.clone());
+    }
+    for group in command.get_groups() {
+        rebuilt = rebuilt.group(group.clone());
+    }
+    rebuilt.subcommands(
+        command
+            .get_subcommands()
+            .filter(|sub| sub.get_name() != name)
+            .cloned()
+            .collect::<Vec<_>>(),
+    )
+}
+
 /// The flags a host option removes from the command line: the command path and the argument id.
 fn removed_flags() -> Vec<(&'static [&'static str], &'static str)> {
     let mut removed: Vec<(&'static [&'static str], &'static str)> = Vec::new();

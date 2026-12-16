@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.2.8
+
+Needs rightkit-agent-coding-tools 0.2.9.
+
+- A session with a human client subscribed counts as attended for credential prompts (`CredentialRequester::attended`). Before, the session's requester kept the default `false`, so a shell command never got a stdin to answer on and a password prompt (`shell::set_shell_password_prompts`) never raised the masked credential card: the command waited for input until it timed out.
+
+## 0.2.7
+
+Needs rightkit-agent-coding-tools 0.2.8.
+
+- A successful `task_create`, `task_update` or `task_stop` publishes the workspace's durable task graph (the records `task_list` reads, in id order) as one `TaskGraphUpdated`, on the single-call and the concurrent dispatch path alike. Before, only `todo_write` published a graph, so the session history and the UI never showed the durable tasks.
+
+## 0.2.6
+
+- A stream retried because it went quiet past the provider's idle limit now says so: its `providerRetrying` reason is `stream idle timeout (no progress for 120s)` (the limit the provider adapter reported), where before every retried stream read `stream interrupted`, so a stalled turn looked like a dropped connection. Other retried cuts keep `stream interrupted`. New `failure::stream_retry_reason`.
+- An error the provider transport's own status ladder already retried (a 429 or 5xx at stream establishment, re-sent by the host's `status_retries`) is no longer replayed by the engine's stream retry. The two ladders multiplied: a persistent 429 or 529 was sent 16 times (4 transport attempts for each of 4 engine attempts) and the run took far longer to fail. The same held for a rate limit or overload reported inside the stream before any content, which the Anthropic adapter re-sends itself. The engine now sees the transport's status retry notices for the request (`rate limited`, `HTTP <status>`, or the adapter's error text) and surfaces a status error after that ladder. A stream cut mid-way is still retried by the engine as before, and so is a status error the transport did not retry. New `failure::is_status_retry_reason` and `failure::is_status_failure`.
+- A stream the provider ended on purpose without a completion is no longer replayed: a bare `[DONE]` with no content (OpenAI-compatible) and a `stop_reason` with no `message_stop` after it (Anthropic, from `rightkit-llm` 0.7.4). A replay gets the same stream back, so the request was sent four times before the run failed (CodeRight's ADR on providers, CR4: a begun stream that ended this way is not replayed). A stream cut before its end is still retried.
+- Each `image_history_budget` observation has its own id (`image-budget-<event seq>`). The id was `image-budget-<iteration>`, and the iteration restarts with every turn, so the first request of each turn reused the same id and a reader keyed on the id kept one observation per iteration number instead of one per request. The iteration is now the observation's `iteration` field.
+
+## 0.2.5
+
+Needs `rightkit-agent-engine-protocol` 0.4.2.
+
+- A hook that fails without blocking now stores a `hookError` event, with the hook event, the hook's label when the engine's message names it, the tool call for `PreToolUse`, and the redacted cause (bogusyogi/coderight#170, #1980). This covers `UserPromptSubmit`, `PreToolUse` on both the single and the concurrent dispatch path, and the events the engine runs in its own turn: `SessionStart`, `Stop`, `SubagentStop`, `PreCompact`, `PostCompact`, `PreModelRequest`, `PostModelRequest`, `PostToolBatch`, `FileChanged` and `Interrupt`. `SessionEnd`, `PermissionRequest` and `PermissionDenied` hooks run detached from the turn and still only log. Before, the error reached only `tracing` or stderr, and on the single `PreToolUse` path a runtime span, so no client could show it. The `tracing` and stderr lines and the runtime span stay.
+- `conduit::seq_of` returns `ProtocolEvent::seq()` instead of matching every kind, so it compiles against later protocol versions.
+
+## 0.2.4
+
+Additive; an engine whose host never calls the new methods behaves as 0.2.3.
+
+- `Engine::provider_tools_published` and `Engine::promote_provider_tools_at_idle`: a host can now adopt a published tool catalog or MCP manager between turns. The manager it replaces, and the MCP pool leases that manager holds, are dropped at once. Before, they were dropped only at the session's next provider turn, so after an MCP config reload an idle session held twice its leases (bogusyogi/coderight#171). Prompt, context and world-state text published at the same time still waits for the next provider boundary and is applied in its usual order.
+- `ProviderBoundaryReceiver::tools_published`: notified each time a tool catalog or MCP manager is sent.
+
 ## 0.2.3
 
 Harness calibration, first part (bogusyogi/orthic#42 HRN-5). Additive; with the new option off the engine behaves as 0.2.2.

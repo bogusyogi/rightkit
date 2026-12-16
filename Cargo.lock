@@ -9904,7 +9904,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-coding-tools"
-version = "0.2.4"
+version = "0.2.9"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10075,7 +10075,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-core"
-version = "0.2.3"
+version = "0.2.8"
 dependencies = [
  "async-trait",
  "futures",
@@ -10144,7 +10144,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-protocol"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "rightkit-agent-task-contract",
  "rightkit-approvals",
@@ -10335,7 +10335,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server"
-version = "0.3.11"
+version = "0.3.20"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -10422,7 +10422,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-skills"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "globset",
  "regex",
@@ -10793,7 +10793,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-bot-messaging"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "async-trait",
  "rightkit-agent-daemon",
@@ -12159,7 +12159,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-llm"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-stream",
  "bytes",

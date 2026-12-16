@@ -199,7 +199,10 @@ pub struct TuiActionSpec {
 /// The TUI actions and their shipped defaults.
 ///
 /// Ctrl+P decision: the editor owns Ctrl+P (move up in the draft and history,
-/// `docs/user/tui.md`), so `projects` ships on Alt+P and never shadows it.
+/// `docs/user/tui.md`). Alt+P opens the model picker, as Option+P / Alt+P does in
+/// Claude Code (bogusyogi/coderight#259). `projects` ships unbound: Ctrl+B
+/// (the sidebar) and `/projects` reach it, and no comparable agent CLI binds a
+/// projects chord. The plan view is the `/plan` command.
 /// `sidebar` keeps Ctrl+B, a deliberate shadow of the editor's move-left (Left
 /// does the same), and so do the approval chords while a card is on screen
 /// (`approve` Ctrl+Y, `deny` Ctrl+N: the card owns the keyboard).
@@ -211,9 +214,15 @@ pub const TUI_ACTIONS: &[TuiActionSpec] = &[
         shadows_editor: true,
     },
     TuiActionSpec {
-        name: "projects",
+        name: "model",
         default: "alt+p",
-        summary: "Open the projects home.",
+        summary: "Open the model picker.",
+        shadows_editor: false,
+    },
+    TuiActionSpec {
+        name: "projects",
+        default: "",
+        summary: "Open the projects home (unbound by default; Ctrl+B and /projects reach it).",
         shadows_editor: false,
     },
     TuiActionSpec {

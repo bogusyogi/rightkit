@@ -1,7 +1,7 @@
 //! The finite set of render classes a tool call can resolve to.
 //!
 //! Mirrors pi's `ToolExecutionComponent` registry
-//! (`packages/tui/src/components/tool-execution.ts:84-102`): every built-in
+//! (`packages/coding-agent/src/modes/interactive/components/tool-execution.ts:84-102`): every built-in
 //! tool is classified up front into one of a small, closed set of classes,
 //! and anything not on the list -- including every dynamic/MCP tool, which
 //! by definition we cannot enumerate ahead of time -- falls back to

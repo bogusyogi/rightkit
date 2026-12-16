@@ -624,6 +624,9 @@ pub(crate) async fn delete_session_handler(
             .filter_map(|session_id| sessions.remove(session_id))
             .collect()
     };
+    for live in &removed {
+        live.mark_removed();
+    }
     // A deleted session never resumes with its `trustWorkspace` config grant.
     for session_id in &deleted_ids {
         crate::daemon_state::set_session_config_grant(session_id, false);
@@ -1751,6 +1754,25 @@ pub(crate) async fn interrupt_session(
         "cancelledChildren": cancelled_descendants,
     })))
 }
+/// The live sessions below `root` in the parent chain, nearest first.
+fn live_descendants(state: &DaemonState, root: &str) -> Vec<Arc<LiveSession>> {
+    let sessions = lock_recover(&state.sessions, "sessions");
+    let mut found: Vec<Arc<LiveSession>> = Vec::new();
+    let mut seen = std::collections::HashSet::from([root.to_string()]);
+    let mut frontier = vec![root.to_string()];
+    while let Some(parent) = frontier.pop() {
+        for (child_id, child) in sessions.iter() {
+            if child.parent_session_id.as_deref() == Some(parent.as_str())
+                && seen.insert(child_id.clone())
+            {
+                frontier.push(child_id.clone());
+                found.push(child.clone());
+            }
+        }
+    }
+    found
+}
+
 pub(crate) async fn kill_session(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
@@ -1760,6 +1782,14 @@ pub(crate) async fn kill_session(
     let live = state.get_session(&id).ok_or(StatusCode::NOT_FOUND)?;
     if let Some(tx) = &live.interrupt_tx {
         let _ = tx.send(true);
+    }
+    // DFX-03: a kill is scoped to the session's whole subtree. Every live descendant (a
+    // background sub-agent included) is interrupted, so none keeps running its tools after
+    // the session that started it was killed.
+    for descendant in live_descendants(&state, &id) {
+        if let Some(tx) = &descendant.interrupt_tx {
+            let _ = tx.send(true);
+        }
     }
     if let Some(store) = state.storage.clone() {
         let now = now_iso();

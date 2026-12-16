@@ -202,3 +202,21 @@ html.os-windows { font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, 
   .rk-shell.rk-shell--fused .rk-fused__head { width: auto; }
 }
 .rk-shell.is-collapsed .rk-fused__head { width: auto; }
+
+/* Desk layout (AppShell variant="desk", or `rk-shell--fused rk-shell--desk` on a custom AppFrame) and the
+   conversation blocks (react/conversation.tsx). */
+.rk-side__head { display: flex; align-items: center; flex: none; }
+.rk-side__footer { display: flex; align-items: center; flex: none; }
+.rk-item__text { display: flex; flex-direction: column; min-width: 0; }
+.rk-item__desc { min-width: 0; overflow: hidden; }
+.rk-chat { width: 100%; margin: 0 auto; }
+.rk-chat__bubble { width: fit-content; margin-left: auto; }
+.rk-worked__summary { display: inline-flex; align-items: center; }
+.rk-change-card { display: inline-flex; align-items: center; }
+.rk-composer { width: 100%; margin: 0 auto; }
+.rk-composer__meta { display: flex; align-items: center; min-width: 0; }
+.rk-composer__meta-end { display: flex; align-items: center; margin-left: auto; }
+.rk-composer__pill { display: flex; flex-direction: column; min-width: 0; }
+.rk-composer__row { display: flex; align-items: center; min-width: 0; }
+.rk-composer__input { flex: 1; min-width: 0; }
+.rk-meta-chip, .rk-send { display: inline-flex; align-items: center; justify-content: center; flex: none; }

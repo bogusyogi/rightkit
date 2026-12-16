@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- `daemon::event_seq` returns `ProtocolEvent::seq()` instead of matching every kind. 0.3.2 does not compile with `rightkit-agent-engine-protocol` 0.4.2, which adds `hookError`; this version needs 0.4.2.
+
 ## 0.3.2
 
 - Fix: the Telegram transport splits a reply longer than 4096 UTF-16 units into several `sendMessage` calls, never inside a character and preferring a line break, with the inline buttons on the last piece. Before, one oversized message was sent and Telegram refused it. Taken for every host.

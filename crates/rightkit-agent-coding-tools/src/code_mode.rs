@@ -557,6 +557,9 @@ const tools = Object.freeze(Object.fromEntries({names}.map(name => [name, async 
         if payload["ok"] == true { serde_json::to_string(&payload["value"]).map_err(|e| e.to_string()) }
         else { Err(format!("program failed: {}", payload["error"].as_str().unwrap_or("unknown error"))) }
     }).await
+    // The interrupt handler stops a program at its deadline with QuickJS's own uncatchable
+    // exception; the caller is told the documented reason instead of that exception's text.
+    .map_err(|error| if Instant::now() >= deadline { "run_program timed out".to_string() } else { error })
 }
 
 /// The deadline gates admission only. Once a nested call is admitted it runs

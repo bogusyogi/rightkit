@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+Additive props and a suite restyle; no export removed. Built and screenshotted in Chromium (light) through CodeRight's desktop app.
+
+- `SettingsModal` `actions` (nodes in the header, before the close button) and `closeLabel` (default `"Close"`, the close button's accessible name).
+- The close control is a round × button whose accessible name is still `"Close"` by default. It replaces the text button, so a caller that found it by role and name still finds it.
+- Suite look, so settings stay a modal in every Right app, with each app passing its own `sections`. A blurred veil (`.rk-settings-modal__veil`), a 22px radius on the plane background, a 22px title, 34px nav rows with the selected row on the plane, sentence-case group headings, and 17px group cards. Rows animate in, except under reduced motion.
+
 ## 0.7.9
 Additive; the default width is unchanged.
 

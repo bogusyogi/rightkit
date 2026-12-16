@@ -518,16 +518,17 @@ pub static COMMAND_SPECS: &[CommandSpec] = &[
         aliases: &["/btw"],
         scope: CommandScope::Session,
         effect: CommandEffect::Read,
-        // A fork copies the chat, which is refused while a turn writes to it.
+        // The answer reuses the chat's request prefix, which ends in an unanswered tool call
+        // while a turn runs.
         valid_mid_turn: false,
         args: &[ArgSpec {
             name: "question",
-            help: "A quick question, asked on a throwaway fork of this chat.",
+            help: "A quick question about this chat, answered read-only and not added to it.",
             required: true,
         }],
         renderer: RendererHint::Status,
         help_group: HelpGroup::Common,
-        summary_template: "Ask a quick question on a throwaway fork; the answer shows here and is not added to this chat.",
+        summary_template: "Ask a quick read-only question about this chat; the answer shows here and is not added to it.",
         surfaces: INTERACTIVE_ONLY,
         usage_template: "/side <question>",
         daemon_handler: Some(tui_surface_guidance_handler),

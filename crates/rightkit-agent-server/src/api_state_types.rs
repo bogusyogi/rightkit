@@ -142,6 +142,10 @@ pub struct LiveSession {
     /// Request a structural, recoverable fold from the live engine task.
     pub context_fold_tx:
         Option<tokio::sync::mpsc::Sender<crate::api_context_folds::ContextFoldCommand>>,
+    /// Ask the live engine task one read-only side question (`/side`, `/btw`), answered between
+    /// turns on the session's request prefix with nothing written back.
+    pub side_question_tx:
+        Option<tokio::sync::mpsc::Sender<crate::api_side_question::SideQuestionCommand>>,
     /// Live active-model compaction capability sent to the engine on model changes.
     /// Unknown models remain explicit and disable deterministic auto-compaction.
     pub compaction_policy_tx:
@@ -151,6 +155,11 @@ pub struct LiveSession {
     pub compaction_revision_notifier: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Set to `true` to interrupt the engine at its next iteration boundary.
     pub interrupt_tx: Option<tokio::sync::watch::Sender<bool>>,
+    /// Set to `true` when the session is removed from the daemon (deleted).
+    /// The engine task ends its loop at the next idle point and runs its
+    /// on-exit work (A204 auto-commit), even while another task still holds
+    /// a clone of this session.
+    pub removed_tx: tokio::sync::watch::Sender<bool>,
     /// Live permission-mode control; the engine adopts the latest value each turn.
     pub permission_mode_tx:
         Option<tokio::sync::watch::Sender<rightkit_agent_policy::PermissionMode>>,
@@ -279,6 +288,11 @@ impl Drop for PendingElicitationCleanup {
 }
 
 impl LiveSession {
+    /// Tell the engine task this session was removed, so its loop ends.
+    pub(crate) fn mark_removed(&self) {
+        let _ = self.removed_tx.send(true);
+    }
+
     /// Internal producers serialize with the same route authority as user admission.
     pub(crate) async fn send_route_bound_text(&self, text: String) -> Result<(), String> {
         let tx = self.msg_tx.as_ref().ok_or("session has no live engine")?;
@@ -522,6 +536,11 @@ pub struct DaemonState {
     pub deleted_session_ids: Arc<Mutex<HashSet<String>>>,
     pub token: String,
     pub engine_cfg: Option<EngineConfig>,
+    /// The provider route the daemon's own engine was started on (`--provider`, or the
+    /// `provider::model` form of `--model`), when one was named. A session created without a
+    /// route runs on `engine_cfg`; its children need this name to stay on the same route instead
+    /// of re-deriving a provider from the model's name.
+    pub engine_route_provider: Option<String>,
     /// Fixed Pro feature set. Empty in production, where the licence gate below decides; only a
     /// test or `test-mode` build seeds it (never from the environment).
     pub licensed_features: Arc<Mutex<HashSet<String>>>,
