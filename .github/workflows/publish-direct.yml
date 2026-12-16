@@ -8,10 +8,6 @@ run-name: publish-direct ${{ github.event.workflow_run.id || inputs.run_id }} ${
 # The verifier code comes only from the trusted main workflow revision. Candidate
 # archives and Cargo source metadata are data, and never select executable code.
 on:
-  workflow_run:
-    workflows: [publish, "Qualify the gate package on Windows and macOS"]
-    types: [completed]
-    branches: [main]
   # A publish.yml run dispatched by a workflow token (qualify-direct.yml) raises no workflow_run event, so a maintainer names the
   # completed run here. The uploader re-reads that run through the API and refuses anything but a green workflow_dispatch run of
   # the selected source workflow at this sha and attempt. Product qualification is main-only; a gate candidate
