@@ -2467,6 +2467,10 @@ mod interactive_session {
         /// timeline. Kept apart from viewed-agent cursors: one is semantic
         /// session state, one is a display-only agent excerpt.
         timeline_cursors: std::sync::Mutex<std::collections::HashMap<String, i64>>,
+        /// Where the replay of a session just switched to begins: the oldest seq of its newest stored page and
+        /// whether nothing older is stored. Taken once by the view (`take_resume_floor`), which pages older
+        /// history from there in the transcript reader.
+        resume_floor: std::sync::Mutex<Option<(i64, bool)>>,
         /// Failure backoff for the service-host branch of `poll_timeline_events`.
         timeline_poll_backoff: std::sync::Mutex<TimelinePollBackoff>,
         /// KRN defect #4: real InlineHost startup/context readiness, shared
@@ -2642,6 +2646,7 @@ mod interactive_session {
                 live_pending: std::sync::Mutex::new(Vec::new()),
                 viewed_cursors: std::sync::Mutex::new(std::collections::HashMap::new()),
                 timeline_cursors: std::sync::Mutex::new(std::collections::HashMap::new()),
+                resume_floor: std::sync::Mutex::new(None),
                 timeline_poll_backoff: std::sync::Mutex::new(TimelinePollBackoff::default()),
                 readiness_tx,
                 selected_repository: std::sync::Mutex::new(selected_repository),
@@ -5583,12 +5588,30 @@ mod interactive_session {
                 }
                 (None, None) => None,
             };
-            // Forget any timeline cursor for the target so the next poll
-            // replays its durable history into the cleared transcript.
-            self.timeline_cursors
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&id.0);
+            // The next poll replays the target's newest stored page into the cleared transcript, not its whole
+            // history: the cursor starts just below that page and the view pages older history from its first
+            // seq in the reader. With no readable page the whole history replays, as before.
+            let newest_page = host
+                .fetch_history(&id.0, i64::MAX, rightkit_agent_engine_storage::RESUME_PAGE_ROWS)
+                .await
+                .ok()
+                .and_then(|page| {
+                    page.as_array()
+                        .cloned()
+                        .or_else(|| page.get("events").and_then(serde_json::Value::as_array).cloned())
+                });
+            let floor = newest_page.as_ref().and_then(|events| {
+                let oldest = events.iter().map(daemon_event_seq_of).filter(|seq| *seq > 0).min()?;
+                Some((oldest, events.len() < rightkit_agent_engine_storage::RESUME_PAGE_ROWS || oldest <= 1))
+            });
+            {
+                let mut cursors = self.timeline_cursors.lock().unwrap_or_else(|e| e.into_inner());
+                match floor {
+                    Some((oldest, _)) => cursors.insert(id.0.clone(), oldest - 1),
+                    None => cursors.remove(&id.0),
+                };
+            }
+            *self.resume_floor.lock().unwrap_or_else(|e| e.into_inner()) = floor;
             // All durable reads resolved — commit local state as one unit.
             *self
                 .active_session_id
@@ -5880,6 +5903,10 @@ mod interactive_session {
                 .lock()
                 .map(|slot| slot.is_some())
                 .unwrap_or(false)
+        }
+
+        fn take_resume_floor(&self) -> Option<(i64, bool)> {
+            self.resume_floor.lock().unwrap_or_else(|e| e.into_inner()).take()
         }
 
         async fn fetch_older_history_page(

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.9
+
+- `write_file`, `edit_file` and `multi_edit` name their effect receipt in a successful result (`Effect receipt <id>.`). `undo_edit`'s `target_receipt_id` is documented as taken "from a prior write_file/edit_file/multi_edit result", but no result carried it, so a bounded undo could not be asked for.
+
 ## 0.2.8
 
 - With `shell::set_sandbox_policy_confinement` on Linux, a launch whose tier keeps the network (Workspace-Write, which Bypass also maps to) has it again. `SandboxConfig::rightkit_policy` set the network only when denying it, and `rightkit_sandbox::SandboxPolicy` denies it by default with the strict seccomp allowlist, so every such shell, background shell, native launch and streamed PTY got `socket()` refused with EPERM. The policy now says `NetworkPolicy::Allow` when the request does not deny the network.

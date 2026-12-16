@@ -261,6 +261,8 @@ impl Tool for MultiEditTool {
                     original.len(),
                     content.len()
                 );
+                // The id `undo_edit` takes as `target_receipt_id` to refuse unwinding past a later change.
+                msg.push_str(&format!(" Effect receipt {receipt_id}."));
                 if !diff.is_empty() {
                     msg.push_str(&format!("\n```diff\n{diff}```"));
                 }

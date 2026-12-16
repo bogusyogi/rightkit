@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.20
+
+Needs `rightkit-agent-engine-core` 0.2.8 and `rightkit-agent-coding-tools` 0.2.9.
+
+- The TUI's `/resume` replays the chosen chat's newest stored page (`RESUME_PAGE_ROWS` events) instead of its whole history, and the Ctrl+T reader pages older history from that page's first event. Before, the whole chat replayed, the reader was never told where the replay began, and a resumed long chat whose first entries had left memory said "earlier lines not loaded" with no way to page them. New `TurnHost::take_resume_floor` (default `None`: the whole history replays).
+- In fullscreen, a left press outside the transcript (on the composer) reaches the composer, so a press, drag and release there selects text and Delete removes it. Before, the transcript's selection handler took every left press in fullscreen and the composer never saw one.
+- A pasted clipboard image is saved in a private folder this process creates with a unique name (0700 on Unix). Before, every process shared `<temp>/{app}-clipboard`: on a machine with more than one account the first one owned it, so the paste failed for the others, and their pasted images were readable by anyone.
+
 ## 0.3.19
 
 Needs `rightkit-agent-skills` 0.2.3.

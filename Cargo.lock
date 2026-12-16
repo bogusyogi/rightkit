@@ -10075,7 +10075,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-core"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "async-trait",
  "futures",
@@ -10335,7 +10335,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server"
-version = "0.3.19"
+version = "0.3.20"
 dependencies = [
  "async-stream",
  "async-trait",

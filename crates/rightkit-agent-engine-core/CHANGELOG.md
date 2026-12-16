@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.8
+
+Needs rightkit-agent-coding-tools 0.2.9.
+
+- A session with a human client subscribed counts as attended for credential prompts (`CredentialRequester::attended`). Before, the session's requester kept the default `false`, so a shell command never got a stdin to answer on and a password prompt (`shell::set_shell_password_prompts`) never raised the masked credential card: the command waited for input until it timed out.
+
 ## 0.2.7
 
 Needs rightkit-agent-coding-tools 0.2.8.

@@ -264,6 +264,8 @@ impl Tool for EditFileTool {
                         " No exact match for old_string: a {rung} match was replaced; check the diff."
                     ));
                 }
+                // The id `undo_edit` takes as `target_receipt_id` to refuse unwinding past a later change.
+                msg.push_str(&format!(" Effect receipt {receipt_id}."));
                 if !diff.is_empty() {
                     msg.push_str(&format!("\n```diff\n{diff}```"));
                 }

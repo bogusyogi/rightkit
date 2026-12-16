@@ -544,6 +544,13 @@ pub trait TurnHost: Send + Sync + 'static {
     /// cursor; `limit` bounds the page. Entries are oldest-first with their
     /// sequence numbers so the caller can advance its cursor. The default
     /// refuses: no feed means there is no ledger to page from.
+    /// After `switch_session`: where the replay of the session switched to begins (the oldest seq it
+    /// replays, and whether nothing older is stored), so the transcript reader pages older history from
+    /// there. `None` when the whole history replays.
+    fn take_resume_floor(&self) -> Option<(i64, bool)> {
+        None
+    }
+
     async fn fetch_older_history_page(
         &self,
         _before_seq: i64,
@@ -1577,6 +1584,9 @@ struct SessionState {
     selection_anchor: Option<(usize, usize)>,
     selection_extent: Option<(usize, usize)>,
     last_selection_click: Option<(usize, usize, Instant, u8)>,
+    /// A left press landed in the transcript, so its drag and release extend that selection; a press anywhere
+    /// else (the composer) is left to the components below.
+    transcript_drag: bool,
     copy_picker: Option<CopyPickerState>,
     selected_copy_message: Option<usize>,
     inspection: Option<crate::tui_inspection::InspectionState>,
@@ -1962,6 +1972,7 @@ impl SessionState {
             selection_anchor: None,
             selection_extent: None,
             last_selection_click: None,
+            transcript_drag: false,
             copy_picker: None,
             selected_copy_message: None,
             inspection: None,
@@ -6240,6 +6251,10 @@ async fn switch_to_session(
                 // cursor or skip paging under a stale exhaustion
                 // flag.
                 paging.rebind_session();
+                if let Some((oldest, exhausted)) = host.take_resume_floor() {
+                    paging.cursor = Some(oldest);
+                    paging.exhausted = exhausted;
+                }
                 session.active_session = id.0.clone();
                 let _ = host.goal_op("get", None).await;
                 let to = view_key(session, viewed_agent.as_ref());
@@ -6918,18 +6933,21 @@ async fn handle_event(
                             session.selection_extent = Some((line, column));
                         }
                     }
+                    session.transcript_drag = true;
+                    requester.schedule_immediate();
+                    return;
                 }
-                requester.schedule_immediate();
-                return;
+                session.transcript_drag = false;
             }
-            MouseEventKind::Drag(MouseButton::Left) => {
+            MouseEventKind::Drag(MouseButton::Left) if session.transcript_drag => {
                 if let Some(point) = selection_point(session, mouse.column, mouse.row) {
                     session.selection_extent = Some(point);
                     requester.schedule_immediate();
                 }
                 return;
             }
-            MouseEventKind::Up(MouseButton::Left) => {
+            MouseEventKind::Up(MouseButton::Left) if session.transcript_drag => {
+                session.transcript_drag = false;
                 let word_or_line_click =
                     session
                         .last_selection_click

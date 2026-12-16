@@ -230,9 +230,22 @@ pub fn expand_image_placeholders(text: &str, session: Option<&str>) -> String {
 /// Save the clipboard image (if any) to a PNG under the temp dir and return
 /// its path. `None` when the clipboard holds no image or the platform helper
 /// is unavailable.
+/// This process's own folder for pasted images: created private (0700 on Unix) with a unique name, so another
+/// account on the same machine can neither read a pasted image nor own the folder and block the paste.
+fn clipboard_dir() -> Option<&'static Path> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        tempfile::Builder::new()
+            .prefix(&format!("{}-", crate::host_identity::prefixed("clipboard")))
+            .tempdir()
+            .ok()
+            .map(tempfile::TempDir::keep)
+    })
+    .as_deref()
+}
+
 pub fn capture_clipboard_image() -> Option<PathBuf> {
-    let dir = std::env::temp_dir().join(crate::host_identity::prefixed("clipboard"));
-    std::fs::create_dir_all(&dir).ok()?;
+    let dir = clipboard_dir()?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
