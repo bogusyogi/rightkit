@@ -142,6 +142,10 @@ pub struct LiveSession {
     /// Request a structural, recoverable fold from the live engine task.
     pub context_fold_tx:
         Option<tokio::sync::mpsc::Sender<crate::api_context_folds::ContextFoldCommand>>,
+    /// Ask the live engine task one read-only side question (`/side`, `/btw`), answered between
+    /// turns on the session's request prefix with nothing written back.
+    pub side_question_tx:
+        Option<tokio::sync::mpsc::Sender<crate::api_side_question::SideQuestionCommand>>,
     /// Live active-model compaction capability sent to the engine on model changes.
     /// Unknown models remain explicit and disable deterministic auto-compaction.
     pub compaction_policy_tx:

@@ -2,7 +2,7 @@
 autotests = false
 autobins = false
 name = "rightkit-agent-server"
-version = "0.3.18"
+version = "0.3.19"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Agent server host: HTTP/daemon API routes, CLI and interactive-session runtime, session hosting and orchestration glue for coding-agent applications"
@@ -84,7 +84,7 @@ rightkit-agent-engine-attention = { version = "0.2.6", path = "../rightkit-agent
 rightkit-agent-engine-api-workflows = { version = "0.2.0", path = "../rightkit-agent-engine-api-workflows" }
 rightkit-agent-engine-api-integrations = { version = "0.1.6", path = "../rightkit-agent-engine-api-integrations" }
 rightkit-agent-engine-api-platform = { version = "0.1.3", path = "../rightkit-agent-engine-api-platform" }
-rightkit-agent-skills = { version = "0.2.0", path = "../rightkit-agent-skills" }
+rightkit-agent-skills = { version = "0.2.3", path = "../rightkit-agent-skills" }
 rightkit-agent-engine-history = { version = "0.1.6", path = "../rightkit-agent-engine-history" }
 rightkit-agent-tools = { version = "0.4.4", path = "../rightkit-agent-tools", default-features = false }
 rightkit-agent-engine-cli = { version = "0.1.1", path = "../rightkit-agent-engine-cli" }

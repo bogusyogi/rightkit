@@ -556,6 +556,33 @@ impl DaemonSessionClient {
         }
     }
 
+    /// One read-only side question on the live session (`/side-question`): the answer text, or
+    /// the reason it could not be given.
+    pub(crate) async fn side_question(
+        &self,
+        session_id: &str,
+        question: &str,
+    ) -> Result<String, String> {
+        let response = self
+            .send(self.req_json(
+                DaemonVerb::Post,
+                &Self::session_path(session_id, "/side-question"),
+                &json!({ "question": question }),
+            ))
+            .await
+            .map_err(|error| format!("side question: {error}"))?;
+        if !rightkit_agent_daemon::http_client::is_success(response.status) {
+            return Err(crate::api_side_question::refusal(response.status));
+        }
+        response
+            .json::<Value>()
+            .map_err(|error| format!("side question: {error}"))?
+            .get("answer")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| "side question: the reply has no answer".to_string())
+    }
+
     /// Goal control over the daemon routes (`/goal`, `/goal/pause|resume|edit`).
     /// `op` is one of `get|set|edit|pause|resume|clear`; the JSON body is the
     /// route's own request (`{"text":..}` for set/edit).

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.19
+
+Needs `rightkit-agent-skills` 0.2.3.
+
+- New `POST /sessions/{id}/side-question` (`{"question"}` → `{"answer"}`): the live engine answers one read-only question on the session's own request prefix (`SessionEngine::answer_side_question`), between turns, with nothing written back. `404` when the session is not live, `409` while a turn runs, `422` when the model gave no answer.
+- The TUI's `/side` (`/btw`) uses it on both hosts. Before, it forked the chat and ran an ephemeral turn: the fork was offered the write tools, opened and deleted a session in the store, and appended a task envelope to the workspace's assurance log.
+
 ## 0.3.18
 
 Needs `rightkit-agent-engine-core` 0.2.6, `rightkit-agent-coding-tools` 0.2.7 and `rightkit-llm` 0.7.4.

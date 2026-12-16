@@ -1892,6 +1892,19 @@ impl SessionExecutionHost {
         }
     }
 
+    /// One read-only side question on the live session, answered on its request prefix with
+    /// nothing written back (`/side`, `/btw`). Both hosts reach the same engine operation.
+    async fn side_question(&self, session_id: &str, question: &str) -> Result<String, String> {
+        match self {
+            Self::Inline(host) => {
+                crate::api_side_question::answer(&host.state, session_id, question.to_string())
+                    .await
+                    .map_err(|status| crate::api_side_question::refusal(status.as_u16()))
+            }
+            Self::Service(host) => host.client.side_question(session_id, question).await,
+        }
+    }
+
     async fn interrupt(&self, session_id: &str) -> Result<(), String> {
         match self {
             Self::Inline(host) => crate::api_sessions::lifecycle::interrupt_session(

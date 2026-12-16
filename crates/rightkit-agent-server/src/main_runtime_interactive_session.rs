@@ -3219,9 +3219,10 @@ mod interactive_session {
             self.enqueue_text(&text);
         }
 
-        /// `/side <question>`: ask on a throwaway fork of this chat. The fork copies the chat, runs
-        /// the one question as an ephemeral, unattended turn (the run deletes its session after the
-        /// terminal event), and the answer is queued for this view. This chat is never written to.
+        /// `/side <question>` (`/btw`): one read-only question about this chat, answered by the
+        /// live engine on the chat's own request prefix (`POST /sessions/{id}/side-question`) and
+        /// queued for this view. Nothing is written: no transcript entry, no tool call is run, no
+        /// fork, and the workspace and session store are unchanged.
         async fn execute_side_command(&self, rest: &str) {
             let question = rest.trim();
             if question.is_empty() {
@@ -3229,29 +3230,18 @@ mod interactive_session {
                 return;
             }
             let session_id = self.current_session_id();
-            let (provider, model) = {
-                let turn_model = self.turn_model.lock().unwrap_or_else(|e| e.into_inner());
-                (
-                    turn_model.provider_id().to_string(),
-                    turn_model.model_id().to_string(),
-                )
-            };
+            let provider = self
+                .turn_model
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .provider_id()
+                .to_string();
             if rightkit_agents::driver_host::vendor_cli::VendorCli::from_provider_id(&provider)
                 .is_some()
             {
                 self.enqueue_text("/side is not available on a vendor CLI route.");
                 return;
             }
-            let Some(workspace) = self.active_workspace_root() else {
-                self.enqueue_text("Select a workspace before /side.");
-                return;
-            };
-            let effort = self
-                .committed_route_state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .effort
-                .clone();
             let host = match super::SessionExecutionHost::select().await {
                 Ok(host) => host,
                 Err(reason) => {
@@ -3259,56 +3249,15 @@ mod interactive_session {
                     return;
                 }
             };
-            let fork_id = match host
-                .session_action("fork", &session_id, Some("Side question"))
-                .await
-            {
-                Ok(value) => match value.get("id").and_then(serde_json::Value::as_str) {
-                    Some(id) => id.to_string(),
-                    None => {
-                        self.enqueue_text("/side: the fork has no id.");
-                        return;
-                    }
-                },
-                Err(reason) => {
-                    self.enqueue_text(&format!(
-                        "/side needs a saved chat to fork (send a message first): {reason}"
-                    ));
-                    return;
-                }
-            };
-            self.enqueue_text("Side question sent on a fork. The answer shows here and is not added to this chat.");
+            // The engine answers on this chat's own request prefix and writes nothing back: no
+            // transcript entry, no tool call, no fork, no workspace or session-store change.
+            self.enqueue_text("Side question asked. The answer shows here and is not added to this chat.");
             let events = std::sync::Arc::clone(&self.host_events);
-            let prompt = format!(
-                "Side question, asked on a throwaway copy of this chat. Answer it briefly from what is already known. Do not change files or run commands.\n\n{question}"
-            );
+            let question = question.to_string();
             tokio::spawn(async move {
-                let answer_file = std::env::temp_dir().join(format!(
-                    "{}-side-{fork_id}.txt",
-                    crate::host_identity::app()
-                ));
-                let mut args = build_turn_args(
-                    prompt,
-                    &fork_id,
-                    &provider,
-                    (!model.is_empty()).then_some(model.as_str()),
-                    Some(workspace),
-                    effort,
-                    true,
-                );
-                args.permission_mode = Some(rightkit_agent_policy::PermissionMode::Ask);
-                args.ephemeral = true;
-                args.unattended = true;
-                args.output_last_message = Some(answer_file.to_string_lossy().into_owned());
-                let code = super::run_session(args).await;
-                let answer = std::fs::read_to_string(&answer_file).unwrap_or_default();
-                let _ = std::fs::remove_file(&answer_file);
-                // The run deletes its session after the terminal event; a failed run may not have.
-                let _ = host.session_action("delete", &fork_id, None).await;
-                let text = if answer.trim().is_empty() {
-                    format!("Side answer: none (the side turn ended with exit code {code}).")
-                } else {
-                    format!("Side answer (not added to this chat):\n{}", answer.trim())
+                let text = match host.side_question(&session_id, &question).await {
+                    Ok(answer) => format!("Side answer (not added to this chat):\n{}", answer.trim()),
+                    Err(reason) => format!("Side answer: none ({reason})."),
                 };
                 if let Ok(mut queue) = events.lock() {
                     for line in text.lines() {
