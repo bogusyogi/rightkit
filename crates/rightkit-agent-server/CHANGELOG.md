@@ -2,7 +2,7 @@
 
 ## 0.3.18
 
-Needs `rightkit-agent-engine-core` 0.2.6 and `rightkit-llm` 0.7.4.
+Needs `rightkit-agent-engine-core` 0.2.6, `rightkit-agent-coding-tools` 0.2.7 and `rightkit-llm` 0.7.4.
 
 - The browser client's files are served on the owner listener without a bearer, as the LAN listener already served them. A browser opening the `{app} web` URL (`/web#token=..`) sends no header on that page load (the token is in the fragment, which the page reads itself), so the page answered 401 and the client could not load. Only the files the host declared (`host_options::set_web_client_assets`) are public; every API call the page makes stays behind the bearer.
 - A stalled provider stream's retry notice in the terminal names the idle timeout (from engine-core 0.2.6).
