@@ -399,5 +399,29 @@ impl SessionEngine {
                 });
             }
         }
+        if changes_durable_task_graph(&call.name) && !is_error {
+            self.emit_durable_task_graph(sid);
+        }
     }
+
+    /// Publishes the workspace's durable task graph (the records `task_list` reads) as one
+    /// `TaskGraphUpdated`, so the session history and the UI follow `task_create`, `task_update`
+    /// and `task_stop` as they already follow `todo_write`.
+    pub(in crate::engine) fn emit_durable_task_graph(&mut self, sid: &str) {
+        let tasks =
+            rightkit_agent_coding_tools::task_tools::durable_task_nodes(&self.workspace_root);
+        let summary = format!("{} tasks", tasks.len());
+        self.emit(|seq| ProtocolEvent::TaskGraphUpdated {
+            session_id: sid.to_string(),
+            seq,
+            created_at: now_iso(),
+            summary,
+            tasks,
+        });
+    }
+}
+
+/// The task tools whose success changes the durable task graph.
+pub(in crate::engine) fn changes_durable_task_graph(tool: &str) -> bool {
+    matches!(tool, "task_create" | "task_update" | "task_stop")
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.8
+
+- With `shell::set_sandbox_policy_confinement` on Linux, a launch whose tier keeps the network (Workspace-Write, which Bypass also maps to) has it again. `SandboxConfig::rightkit_policy` set the network only when denying it, and `rightkit_sandbox::SandboxPolicy` denies it by default with the strict seccomp allowlist, so every such shell, background shell, native launch and streamed PTY got `socket()` refused with EPERM. The policy now says `NetworkPolicy::Allow` when the request does not deny the network.
+- New `task_tools::durable_task_nodes(workspace_root)`: the durable task graph as protocol nodes, in id order, for the engine to publish after a task tool changes it.
+- Command-aware output compaction folds a run of three or more identical non-blank lines in the output of a command it has no rule for (a progress line a build prints over and over) into one copy and a count, as it already did for the commands it knows. The full output stays recoverable through the handle, which is appended whenever the folding shortened the text. Before, an unrecognised command's output reached the model whole, so 181 copies of the same progress line spent the context.
+
 ## 0.2.7
 
 - The request's tool block lists the base tools sorted by name, then the deferred tools `tool_search` promoted, in the order they were first promoted. Before, the whole block was sorted by name, so a promoted tool landed mid-way through it and every byte after that point changed; a prefix cache (OpenAI-style automatic caching, which keys on the request bytes) lost the rest of the block and everything after it at each promotion. A promotion now appends. New `PromotedToolState::promotion_rank`. The per-call schema window (`scoped_for_request`, the 16 most recently scoped) is unchanged.

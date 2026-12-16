@@ -668,6 +668,7 @@ impl SessionEngine {
         let results = futures::future::join_all(futs).await;
 
         // Record all results sequentially (requires &mut self for transcript + emit).
+        let mut durable_task_graph_changed = false;
         for (call, result, hook_error) in results {
             // Record the post-execution mutation list before the engine has
             // any chance to forget. The post-edit guard and the unbacked-
@@ -691,6 +692,8 @@ impl SessionEngine {
             turn_results.insert(call.id.clone(), result.clone());
             if !result.is_error {
                 self.add_typed_mutations(result.mutations.len() as u32);
+                durable_task_graph_changed |=
+                    super::single_result::changes_durable_task_graph(&call.name);
             }
             self.observe_tool_result_provenance(&call.name);
             if !result.is_error {
@@ -760,6 +763,11 @@ impl SessionEngine {
                 &call.id,
                 crate::tool_dispatch_plumbing::EffectAdmissionStage::Settle,
             );
+        }
+
+        if durable_task_graph_changed {
+            let sid = self.session_id.clone();
+            self.emit_durable_task_graph(&sid);
         }
 
         // Mirror the latest todo_write call into the task graph so the UI and any

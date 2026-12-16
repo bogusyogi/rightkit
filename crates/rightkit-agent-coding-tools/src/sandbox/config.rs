@@ -163,6 +163,11 @@ impl SandboxConfig {
                 } else {
                     rightkit_sandbox::SeccompMode::NetworkOnly
                 });
+        } else {
+            // `SandboxPolicy` denies the network by default (with the strict seccomp allowlist),
+            // so a request that keeps the network must say so: without this every Workspace-Write
+            // launch through the RightKit policy lost the network it was promised.
+            policy = policy.network(rightkit_sandbox::NetworkPolicy::Allow);
         }
         if self.lists_no_path() {
             policy = policy.landlock(rightkit_sandbox::LandlockMode::SkipWhenNoPaths);

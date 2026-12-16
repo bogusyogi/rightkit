@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.7
+
+Needs rightkit-agent-coding-tools 0.2.8.
+
+- A successful `task_create`, `task_update` or `task_stop` publishes the workspace's durable task graph (the records `task_list` reads, in id order) as one `TaskGraphUpdated`, on the single-call and the concurrent dispatch path alike. Before, only `todo_write` published a graph, so the session history and the UI never showed the durable tasks.
+
 ## 0.2.6
 
 - A stream retried because it went quiet past the provider's idle limit now says so: its `providerRetrying` reason is `stream idle timeout (no progress for 120s)` (the limit the provider adapter reported), where before every retried stream read `stream interrupted`, so a stalled turn looked like a dropped connection. Other retried cuts keep `stream interrupted`. New `failure::stream_retry_reason`.

@@ -400,6 +400,10 @@ fn apply_command_rule(s: &str, command: &str) -> String {
         Some(CommandKind::GitDiff) => drop_lines(s, "index", git_diff_noise),
         Some(CommandKind::GitPush) => drop_lines(s, "transfer progress", git_push_noise),
         Some(CommandKind::Pip) => drop_lines(s, "download and build progress", pip_noise),
+        // An unrecognised command keeps every line, but a run of three or more identical lines
+        // (a progress tick, a retry loop) still folds into one line and its count. Output with no
+        // such run is returned byte for byte.
+        None if has_repeat_run(s) => return collapse_repeats(s),
         None => return s.to_string(),
     };
     collapse_repeats(&reduced)
@@ -422,6 +426,24 @@ fn drop_lines(s: &str, label: &str, noise: fn(&str) -> bool) -> String {
         return out;
     }
     format!("[{dropped} {label} lines omitted]\n{out}")
+}
+
+/// Whether `s` holds a run of three or more identical non-blank lines.
+fn has_repeat_run(s: &str) -> bool {
+    let mut previous: Option<&str> = None;
+    let mut run = 0usize;
+    for line in s.lines() {
+        if previous == Some(line) {
+            run += 1;
+        } else {
+            previous = Some(line);
+            run = 1;
+        }
+        if run >= 3 && !line.trim().is_empty() {
+            return true;
+        }
+    }
+    false
 }
 
 /// Fold a run of three or more identical non-blank lines into the line and a count.
