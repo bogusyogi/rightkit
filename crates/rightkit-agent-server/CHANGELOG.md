@@ -5,7 +5,7 @@
 Needs `rightkit-agent-skills` 0.2.3.
 
 - New `POST /sessions/{id}/side-question` (`{"question"}` → `{"answer"}`): the live engine answers one read-only question on the session's own request prefix (`SessionEngine::answer_side_question`), between turns, with nothing written back. `404` when the session is not live, `409` while a turn runs, `422` when the model gave no answer.
-- In fullscreen, Esc closes an open picker, card or prompt first and leaves fullscreen only when none is open. Before, the first Esc on a picker opened in fullscreen turned fullscreen off and the picker stayed until a second Esc.
+- In fullscreen, a route picker (`/model`, `/effort`) and the other chat-view key owners get keys as they do inline, and Esc closes an open picker, card or prompt before it leaves fullscreen. Before, a picker opened in fullscreen received no keys: the first Esc turned fullscreen off and only then could the picker be closed.
 - The TUI's `/side` (`/btw`) uses it on both hosts. Before, it forked the chat and ran an ephemeral turn: the fork was offered the write tools, opened and deleted a session in the store, and appended a task envelope to the workspace's assurance log.
 
 ## 0.3.18

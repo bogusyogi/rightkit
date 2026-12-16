@@ -7655,11 +7655,12 @@ async fn handle_event(
         }
     }
 
-    // Route picker (`/model`, `/effort`): while open AND the surface is
-    // inline it owns key input — on the alternate screen a nav picker
-    // already holds the keys. Route selections are applied through the
-    // host's route authority — the picker never writes route state itself.
-    if surface.mode() == ScreenMode::Inline {
+    // Route picker (`/model`, `/effort`): while open AND the surface shows the chat (inline, or
+    // the fullscreen chat view, which renders like inline on the alternate screen) it owns key
+    // input — under a nav modal on the alternate screen the nav picker already holds the keys.
+    // Route selections are applied through the host's route authority — the picker never writes
+    // route state itself.
+    if surface.mode() == ScreenMode::Inline || surface.modal() == Some(ModalKind::Fullscreen) {
         if session.active_agent.is_some()
             && matches!(event, TuiEvent::Key(key) if key.kind == KeyEventKind::Press && key.code == KeyCode::Esc)
         {
