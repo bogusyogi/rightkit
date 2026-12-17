@@ -1,6 +1,7 @@
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
 import { readGateStored, GATE_STORED_STAGES } from "./gate-release-admission.mjs";
+import { readSourceSplit, SourceSplitError } from "./source-split.mjs";
 
 // The door check of a release command (bogusyogi/orthic#36 RK-03): the command runs only when the managed, pinned gate's `gate stored` answers
 // for the exact current commit (HEAD of a clean tracked tree) at a stage at least as strong as `stage`. The run record RK_GATE_RUN is gone; nothing
@@ -16,9 +17,16 @@ export function doorRefusal({ cwd = process.cwd(), env = process.env, command = 
   if (!top || !/^[0-9a-f]{40}$/.test(commit ?? "")) return `${command} runs only in a git checkout with a commit, once the gate has stored that commit at stage ${stage}: ${next}`;
   const dirty = git(["status", "--porcelain", "--untracked-files=no"]);
   if (dirty === null || dirty !== "") return `${command} admits only a clean tracked tree at the exact stored commit; this checkout has uncommitted changes to tracked files: commit them, then ${next}`;
+  // Inside a gate step the checkout is the gate's snapshot, whose own .git gives it another store key: ask about the real checkout.
+  let split = null;
+  try { split = readSourceSplit({ env, cwd, run }); } catch (error) {
+    if (!(error instanceof SourceSplitError)) throw error;
+    return `${command} runs in a gate snapshot whose source checkout cannot be resolved (${error.message}): ${next}`;
+  }
+  if (split && split.commit !== commit) return `${command} runs in a gate snapshot at ${commit}, but the gate step is for ${split.commit}: ${next}`;
   // RustRight echoes the requested stored stage even when no output has been produced.
   // A preflight verdict by itself cannot admit a compile or package consumer.
-  const stored = readStored({ ...gate, commit, to: stage, requireOutputs: stage !== "preflight", repo: path.resolve(top), env });
+  const stored = readStored({ ...gate, commit, to: stage, requireOutputs: stage !== "preflight", repo: split ? split.checkout : path.resolve(top), env });
   if (stored.ok === true) return null;
   return `${command} needs the gate to have stored commit ${commit} at stage ${stage} or stronger (${(stored.problems ?? ["no answer"]).slice(0, 3).join("; ")}): ${next}`;
 }
