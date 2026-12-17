@@ -92,6 +92,7 @@ impl DropReport {
 
     /// Forgets the `XdndStatus` of the previous target: the pointer moved to another one, and
     /// only that target's own answer may count.
+    #[cfg(any(target_os = "linux", test))]
     fn reset_target_status(&mut self) {
         self.status_received = false;
         self.accepted = false;
