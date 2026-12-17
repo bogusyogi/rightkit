@@ -1,31 +1,31 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { FOREIGN_PRE_COMMIT, retireHooksIn } from "../hook-retirement.mjs";
 const posix = (p) => String(p).replaceAll("\\", "/");
 const text = (r) => String(r?.stdout ?? "");
 const failed = (r) => !r || Boolean(r.error) || r.status !== 0;
 const why = (r) => String(r?.error?.message ?? r?.stderr ?? "").trim().split(/\r?\n/).slice(-3).join(" | ");
 
-// Resolve with Node so Bash, PowerShell and cmd use the same tracked command.
-// Only a project-relative package location may be embedded in shell input.
-export function updateAgentHook(settings, prefix = "") {
-  if ((prefix && !/^(?:[\w@.-][\w@. -]*\/)+$/.test(prefix)) || prefix.split("/").includes("..")) {
-    throw new Error("RightKit hook must be inside the project");
+// The one-door agent hook is retired (Adrian's ruling, 17 December 2026: Legion owns agent enforcement, and packaging runs
+// outside the gate, which the hook refused). Remove every RightKit agent-hook command the installer ever wrote, in any of
+// its forms, and keep every other hook.
+const AGENT_HOOK = /node_modules\/@rightkit\/release\/bin\/rightkit-agent-hook\.mjs/;
+export function removeAgentHook(settings) {
+  const pre = settings.hooks?.PreToolUse;
+  if (!Array.isArray(pre)) return false;
+  let removed = false;
+  const kept = [];
+  for (const entry of pre) {
+    const hooks = (entry.hooks ?? []).filter((hook) => {
+      const ours = hook.type === "command" && AGENT_HOOK.test(String(hook.command));
+      if (ours) removed = true;
+      return !ours;
+    });
+    if (hooks.length) kept.push({ ...entry, hooks });
   }
-  const file = prefix + "node_modules/@rightkit/release/bin/rightkit-agent-hook.mjs";
-  const command = 'node -e "require(require(\'node:path\').join(process.env.CLAUDE_PROJECT_DIR, \'' + file + '\'))"';
-  const pre = settings.hooks?.PreToolUse ?? [];
-  const legacy = /^node (?:[\w@+./=-]*node_modules\/@rightkit\/release\/bin\/rightkit-agent-hook\.mjs|"(?:\$\{CLAUDE_PROJECT_DIR\}\/)?[^"]*node_modules\/@rightkit\/release\/bin\/rightkit-agent-hook\.mjs")$/;
-  const existing = pre.filter((entry) => entry.matcher === "Bash")
-    .flatMap((entry) => entry.hooks ?? [])
-    .filter((hook) => hook.type === "command" && (hook.command === command || legacy.test(hook.command)));
-  if (existing.length) {
-    if (existing.every((hook) => hook.command === command)) return false;
-    for (const hook of existing) hook.command = command;
-  } else {
-    settings.hooks = { ...(settings.hooks ?? {}), PreToolUse: [...pre, { matcher: "Bash", hooks: [{ type: "command", command }] }] };
-  }
+  if (!removed) return false;
+  if (kept.length) settings.hooks.PreToolUse = kept; else delete settings.hooks.PreToolUse;
+  if (!Object.keys(settings.hooks).length) delete settings.hooks;
   return true;
 }
 
@@ -71,23 +71,12 @@ export async function installHook(o, root) {
   } else if (hooksPath) done.push(`core.hooksPath is ${JSON.stringify(hooksPath)}: left as it is`);
   if (!done.length) done.push("no git hook of RightKit's to retire");
 
-  // Never serialize the installer's cache path or the distance to a sibling checkout.
-  // Nested apps may own the dependency under their own project-relative directory.
-  const bundled = posix(path.relative(root, fileURLToPath(new URL("../bin/rightkit-agent-hook.mjs", import.meta.url))));
-  const prefix = bundled.split("node_modules/")[0];
-  const localPrefix = bundled.includes("node_modules/") && !path.isAbsolute(bundled) &&
-    !prefix.startsWith("../") && !o.exists(path.join(root, "node_modules/@rightkit/release/bin/rightkit-agent-hook.mjs"))
-    ? prefix : "";
   const settingsPath = path.join(root, ".claude", "settings.json");
-  let settings = {};
-  if (o.exists(settingsPath)) { try { settings = JSON.parse(o.readFile(settingsPath)); } catch { o.err("rightkit-gate: .claude/settings.json is not JSON; the agent hook was not added"); settings = null; } }
-  if (settings) {
-    if (!updateAgentHook(settings, localPrefix)) done.push(".claude/settings.json agent hook already present");
-    else {
-      try { o.mkdir(path.dirname(settingsPath), { recursive: true }); } catch {  }
-      o.writeFile(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
-      done.push("updated the one-door agent hook in .claude/settings.json (commit it)");
-    }
+  let settings = null;
+  if (o.exists(settingsPath)) { try { settings = JSON.parse(o.readFile(settingsPath)); } catch { o.err("rightkit-gate: .claude/settings.json is not JSON; the retired agent hook was not looked for"); } }
+  if (settings && removeAgentHook(settings)) {
+    o.writeFile(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
+    done.push("removed the retired one-door agent hook from .claude/settings.json (commit it)");
   }
   for (const line of done) o.out(`rightkit-gate: ${line}`);
   o.out("rightkit-gate: no git hook is written: commit and push run no gate and no local hook check (the gate is for building)");

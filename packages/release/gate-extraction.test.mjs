@@ -58,7 +58,7 @@ test("rightkit-gate check --list and a bad --rule-tier are answered with no gate
     assert.doesNotMatch(door.stderr, /not installed/, `check ${args.join(" ")}: refused before a gate is looked for`);
   }
 });
-test("both hook entry points retire only RightKit hooks, restore foreign hooks and register agent hook idempotently", (t) => {
+test("both hook entry points retire only RightKit hooks, restore foreign hooks and remove the retired agent hook idempotently", (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rk-hook-extract-"));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const results = [];
@@ -73,11 +73,17 @@ test("both hook entry points retire only RightKit hooks, restore foreign hooks a
     hook("pre-commit", "#!/bin/sh\n# rightkit-ownership-precommit v1\n");
     hook("pre-commit.rightkit-foreign", "#!/bin/sh\necho foreign\n");
     hook("pre-push", "#!/bin/sh\n# Mandatory local gate before every push (rightkit-gate install-hook). Never bypass with --no-verify.\n");
+    const custom = { type: "command", command: "node scripts/check.mjs" };
+    fs.mkdirSync(path.join(root, ".claude"));
+    fs.writeFileSync(path.join(root, ".claude/settings.json"), JSON.stringify({ hooks: { PreToolUse: [
+      { matcher: "Bash", hooks: [{ type: "command", command: "node -e \"require(require('node:path').join(process.env.CLAUDE_PROJECT_DIR, 'node_modules/@rightkit/release/bin/rightkit-agent-hook.mjs'))\"" }, custom] },
+    ] } }));
     const first = run(file, args, root); assert.equal(first.status, 0, first.stderr);
     assert.equal(fs.readFileSync(path.join(root, ".githooks/pre-commit"), "utf8"), "#!/bin/sh\necho foreign\n");
     assert.equal(fs.existsSync(path.join(root, ".githooks/pre-push")), false);
     const settings = fs.readFileSync(path.join(root, ".claude/settings.json"), "utf8");
-    assert.match(settings, /rightkit-agent-hook/);
+    assert.doesNotMatch(settings, /rightkit-agent-hook/);
+    assert.deepEqual(JSON.parse(settings), { hooks: { PreToolUse: [{ matcher: "Bash", hooks: [custom] }] } });
     const second = run(file, args, root); assert.equal(second.status, 0, second.stderr);
     assert.equal(fs.readFileSync(path.join(root, ".claude/settings.json"), "utf8"), settings);
     results.push({ first, second, settings });
