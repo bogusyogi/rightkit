@@ -3,6 +3,8 @@
 //! A store is created once, in its final shape. There are no upgrade steps: a
 //! store carrying any other schema version is rejected, never rewritten.
 //!
+//! Version 3 adds the indexed `edges.call_name` and `files.base_name` columns (see `SCHEMA_V3_SQL`).
+//!
 //! Version 2 (Blueprint 01.1) is created as version 1 followed by one layered statement set, so
 //! a fresh store is created in a single call. A version 1 store is never upgraded in place: the
 //! engine sets it aside and rebuilds it (`engine::verified_construction_reason`), carrying the
@@ -12,7 +14,7 @@ use rightkit_db::rusqlite::{self, Connection, OptionalExtension};
 use rightkit_db::{DbError, MigrateOptions, Migration, VersionStorage};
 use thiserror::Error;
 
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, Error)]
 pub enum MigrationError {
@@ -115,9 +117,51 @@ CREATE INDEX idx_refs_name ON refs(generation_id,name);
 CREATE INDEX idx_refs_file ON refs(generation_id,file_path);
 CREATE INDEX idx_refs_unresolved ON refs(generation_id,resolved,name);"#;
 
+/// Schema version 3, layered on version 2 (bogusyogi/rightkit#635, incremental refresh cost):
+///
+/// - `edges.call_name`: the call name of the first evidence entry, as a virtual column derived from
+///   the stored JSON. Indexed, so the refresh's call-edge filter is an index lookup and never a
+///   `json_each` walk over every CALLS edge.
+/// - `files.base_name`: the last path segment, as a virtual column, indexed, so the build-config
+///   files a refresh digests are found without reading every stored path.
+///
+/// A store written by version 2 is set aside and rebuilt (`engine::verified_construction_reason`),
+/// which also writes the aggregate source hash the refresh updates by delta.
+const SCHEMA_V3_SQL: &str = r#"ALTER TABLE edges ADD COLUMN call_name TEXT GENERATED ALWAYS AS (CASE WHEN json_valid(evidence) THEN json_extract(evidence,'$[0].callName') END) VIRTUAL;
+CREATE INDEX idx_edges_call_name ON edges(call_name) WHERE call_name IS NOT NULL;
+ALTER TABLE files ADD COLUMN base_name TEXT GENERATED ALWAYS AS (replace(path, rtrim(path, replace(path, '/', '')), '')) VIRTUAL;
+CREATE INDEX idx_files_base_name ON files(base_name);"#;
+
+/// The call-edge lookup the refresh runs: the evidence of every call edge naming one of `count`
+/// bound call names. The `call_name IS NOT NULL` term states the partial index's condition, so
+/// the planner uses `idx_edges_call_name` without having to infer it from the `IN` list.
+pub fn call_edge_lookup_sql(count: usize) -> String {
+    let marks = vec!["?"; count].join(",");
+    format!(
+        "SELECT evidence FROM edges WHERE call_name IN ({marks}) AND call_name IS NOT NULL AND kind IN ('CALLS', 'CALL')"
+    )
+}
+
+/// The refresh's file-set lookups, each a key or index lookup and never a walk of the file list:
+/// whether a path is stored, the stored paths in a key range (a directory), and the stored paths of
+/// one base name (the indexed virtual column of schema 3).
+pub const FILE_EXISTS_SQL: &str = "SELECT EXISTS(SELECT 1 FROM files WHERE path = ?1)";
+pub const FILES_IN_RANGE_SQL: &str =
+    "SELECT path FROM files WHERE path >= ?1 AND path < ?2 ORDER BY path";
+pub const FILES_NAMED_SQL: &str = "SELECT path FROM files WHERE base_name = ?1 ORDER BY path";
+
+/// The build-config lookup the refresh runs: the path and stored hash of every file whose base
+/// name is one of `names`, a list of quoted literals.
+pub fn config_file_lookup_sql(names: &str) -> String {
+    format!(
+        "SELECT path, COALESCE(json_extract(evidence, '$[0].contentHash'), content_hash, '') FROM files WHERE base_name IN ({names})"
+    )
+}
+
 const MIGRATIONS: &[Migration] = &[
     Migration::sql(1, "schema", SCHEMA_SQL),
     Migration::sql(2, "schema_v2", SCHEMA_V2_SQL),
+    Migration::sql(3, "schema_v3", SCHEMA_V3_SQL),
 ];
 
 /// Create the final schema in a fresh store; a store already at the current

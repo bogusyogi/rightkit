@@ -14,6 +14,7 @@
 //! collide on the same hunks.
 
 pub mod bridges;
+pub mod file_inputs;
 pub mod frameworks;
 pub mod iac_terraform;
 pub mod scip;
@@ -21,7 +22,6 @@ pub mod sql;
 
 use crate::graph::FileRecord;
 use crate::model::{GraphEdge, GraphNode};
-use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 static UNSAFE_ID_RUN: LazyLock<regex::Regex> =
@@ -47,7 +47,7 @@ pub struct ProviderContext<'a> {
     pub files: &'a [FileRecord],
     /// path -> file, for O(log n) lookup during resolution (mirrors the
     /// `file_map` already threaded through `graph.rs`'s lexical pass).
-    pub file_map: &'a BTreeMap<String, &'a FileRecord>,
+    pub file_map: &'a dyn crate::graph::FileLookup,
 }
 
 /// What a single provider run contributes to a generation. Nodes/edges are
@@ -84,6 +84,7 @@ pub const PROVIDER_ORDER: &[&str] = &[
     "blueprint-terraform",
     "scip-python",
     "blueprint-bridges",
+    "blueprint-file-inputs",
     "structural-intelligence",
     "framework-intelligence",
     "portable-identity",
@@ -123,6 +124,10 @@ pub fn registry() -> Vec<ProviderDescriptor> {
         ProviderDescriptor {
             id: "blueprint-bridges",
             run: bridges::run,
+        },
+        ProviderDescriptor {
+            id: "blueprint-file-inputs",
+            run: file_inputs::run,
         },
     ];
 

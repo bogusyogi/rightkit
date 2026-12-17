@@ -173,23 +173,10 @@ pub(crate) fn batches(
     facts_by_path: &mut HashMap<String, FileFacts>,
     scope: &[String],
     files: &[FileRecord],
-    after_paths: &HashSet<String>,
     read: &dyn Fn(&str) -> Option<FileRecord>,
 ) -> Result<HashMap<String, FactBatch>, BlueprintError> {
     let in_scope: HashSet<&str> = scope.iter().map(String::as_str).collect();
     let mut nodes = stored_nodes(connection, &in_scope)?;
-    for path in after_paths {
-        if !in_scope.contains(path.as_str()) {
-            nodes.push(GraphNode {
-                id: format!("file:{path}"),
-                kind: "file".into(),
-                path: Some(path.clone()),
-                name: None,
-                generation_id: String::new(),
-                evidence: Vec::new(),
-            });
-        }
-    }
     let mut edges = stored_imports(connection, &in_scope)?;
     for path in scope {
         if let Some(facts) = facts_by_path.get(path) {
@@ -204,9 +191,9 @@ pub(crate) fn batches(
             );
         }
     }
-    let before: HashMap<String, Value> = nodes
+    let before: HashMap<&str, &[Value]> = nodes
         .iter()
-        .map(|node| (node.id.clone(), json!(node.evidence)))
+        .map(|node| (node.id.as_str(), node.evidence.as_slice()))
         .collect();
     let run = |files: &[FileRecord]| {
         let mut generation = GraphGeneration {
@@ -278,7 +265,7 @@ pub(crate) fn batches(
             }
             continue;
         }
-        match before.get(&node.id) {
+        match before.get(node.id.as_str()) {
             None => {
                 let owner = node
                     .path
@@ -296,7 +283,7 @@ pub(crate) fn batches(
                     owned_nodes.entry(owner).or_default().push(node);
                 }
             }
-            Some(evidence) if *evidence != json!(node.evidence) => {
+            Some(evidence) if *evidence != node.evidence.as_slice() => {
                 if let Some(path) = node.path.as_deref().filter(|path| in_scope.contains(path)) {
                     if let Some(facts) = facts_by_path.get_mut(path) {
                         if let Some(own) = facts.nodes.iter_mut().find(|own| own.id == node.id) {

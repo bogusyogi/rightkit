@@ -74,10 +74,6 @@ fn dim(theme: &Theme) -> Style {
     Style::default().fg(theme.color(Role::Dim))
 }
 
-fn bold() -> Style {
-    Style::default().add_modifier(Modifier::BOLD)
-}
-
 /// Wrap a styled `Line` to `width` columns, preserving span styles.
 ///
 /// Donor lineage: `codex-rs/tui/src/history_cell/base.rs`'s
@@ -312,7 +308,7 @@ impl UserPromptCell {
 
 impl Cell for UserPromptCell {
     fn display_lines(&self, width: u16, theme: &Theme) -> Vec<Line<'static>> {
-        let gutter = "› ";
+        let gutter = "‹ ";
         let gutter_w = display_width(gutter);
         let wrap_width = (width as usize).saturating_sub(gutter_w).max(1);
         let message = self.message.trim_end_matches(['\r', '\n']);
@@ -320,7 +316,7 @@ impl Cell for UserPromptCell {
         let mut out: Vec<Line<'static>> = Vec::new();
         out.push(Line::from(""));
         if !message.is_empty() {
-            let marker = Span::styled(gutter.to_string(), bold());
+            let marker = Span::styled(gutter.to_string(), dim(theme));
             let indent = Span::raw("  ");
             for (i, logical) in message.split('\n').enumerate() {
                 for (j, wrapped) in wrap(logical, wrap_width as u16).into_iter().enumerate() {
@@ -346,8 +342,7 @@ impl Cell for UserPromptCell {
     }
 }
 
-/// One assistant text block: `• ` on the first line of the entry, `  ` on
-/// the rest — the codex `AgentMessageCell` gutter convention.
+/// One assistant text block: a two-column blank gutter on every row, the codex `AgentMessageCell` gutter convention.
 #[derive(Debug)]
 pub struct AssistantCell {
     text: String,
@@ -366,18 +361,12 @@ impl AssistantCell {
 
 impl Cell for AssistantCell {
     fn display_lines(&self, width: u16, _theme: &Theme) -> Vec<Line<'static>> {
-        let gutter_w = 2usize; // "• " or "  "
+        let gutter_w = 2usize;
         let wrap_width = (width as usize).saturating_sub(gutter_w).max(1);
         let mut out = Vec::new();
-        let mut first_row = true;
         for logical in self.text.split('\n') {
             for wrapped in wrap(logical, wrap_width as u16) {
-                let marker = if first_row && self.is_first_line {
-                    "• "
-                } else {
-                    "  "
-                };
-                first_row = false;
+                let marker = "  ";
                 out.push(Line::from(vec![
                     Span::styled(
                         marker.to_string(),

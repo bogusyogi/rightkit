@@ -195,9 +195,9 @@ const CELL_CACHE_HASH: u64 = 0;
 /// [`Transcript::ensure_rendered`] and the unmemoized estimate in
 /// `desired_height` share exactly one implementation.
 fn render_message(message: &Message, width: u16, theme: &Theme) -> Vec<RenderedLine> {
-    // The user's own message is a raised panel carrying the brand rail, the
-    // same `▌` the composer wears — no speaker header. A system notice is a
-    // plain dim line, also without a header. Only the assistant keeps one.
+    // The user's own message is a plain row led by a dim `‹` — no speaker
+    // header. A system notice is a plain dim line, also without a header.
+    // Only the assistant keeps one.
     match message.speaker {
         Speaker::User => return render_user_panel(&message.content, width, theme),
         Speaker::System => return render_system_notice(&message.content, width, theme),
@@ -234,16 +234,11 @@ fn render_message(message: &Message, width: u16, theme: &Theme) -> Vec<RenderedL
     out
 }
 
-/// `▌ text` rows on the raised panel, padded to the full width so the panel
-/// reads as one block. Text is literal (wrapped, never markdown-parsed): what
-/// the user typed is what they see. A blank row follows to separate the turn.
+/// `‹ text` rows, the mark dim and the text in the terminal's own colour.
+/// Text is literal (wrapped, never markdown-parsed): what the user typed is
+/// what they see. A blank row follows to separate the turn.
 fn render_user_panel(content: &str, width: u16, theme: &Theme) -> Vec<RenderedLine> {
-    let panel = |style: Style| match theme.panel_bg() {
-        Some(bg) => style.bg(bg),
-        None => style,
-    };
-    let rail = panel(Style::default().fg(theme.accent()));
-    let body = panel(Style::default());
+    let mark = Style::default().fg(theme.color(Role::Dim));
     let wrap_width = width.saturating_sub(2).max(1);
     let content = content.trim_end_matches(['\r', '\n']);
     let mut rows: Vec<String> = Vec::new();
@@ -255,17 +250,10 @@ fn render_user_panel(content: &str, width: u16, theme: &Theme) -> Vec<RenderedLi
     }
     let mut out: Vec<RenderedLine> = rows
         .into_iter()
-        .map(|row| {
-            let used = 2 + wrap::display_width(&row);
-            let pad = usize::from(width).saturating_sub(used);
-            let mut spans = vec![
-                Span::styled("▌".to_string(), rail),
-                Span::styled(" ".to_string(), body),
-                Span::styled(row, body),
-            ];
-            if pad > 0 {
-                spans.push(Span::styled(" ".repeat(pad), body));
-            }
+        .enumerate()
+        .map(|(index, row)| {
+            let lead = if index == 0 { "‹ " } else { "  " };
+            let spans = vec![Span::styled(lead.to_string(), mark), Span::raw(row)];
             RenderedLine::styled(HyperlinkLine::new(Line::from(spans)))
         })
         .collect();

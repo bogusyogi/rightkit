@@ -36,6 +36,7 @@ const OWNER_METHODS: &[&str] = &[
     "wait",
     "ax",
     "timing",
+    "storage",
     "screenshot",
     "native_input",
     "set_viewport",
@@ -64,6 +65,28 @@ struct OwnerDoor {
     viewport: ViewportCtx,
     allow: Allowlist,
     natives: Arc<Vec<NativeTarget>>,
+    storage_keys: &'static [&'static str],
+}
+
+/// The key of a `storage` order, when the app named it readable ([`super::Control::readable_storage_keys`]).
+// The internal functions below return a boxed ServiceError (large: clippy result_large_err);
+// `Handler::call` unboxes it.
+fn readable_storage_key<'a>(
+    readable: &[&str],
+    params: &'a Value,
+) -> Result<&'a str, Box<ServiceError>> {
+    let key = params
+        .get("key")
+        .and_then(Value::as_str)
+        .filter(|k| !k.is_empty())
+        .ok_or_else(|| ServiceError::new("bad_request", "storage needs a non-empty 'key'"))?;
+    if !readable.contains(&key) {
+        return Err(Box::new(ServiceError::new(
+            "not_allowed",
+            format!("'{key}' is not a storage key this app names readable (Control::readable_storage_keys)"),
+        )));
+    }
+    Ok(key)
 }
 
 struct OwnerService<R: Runtime> {
@@ -119,9 +142,12 @@ fn effect_kind(method: &str) -> Option<EffectKind> {
     }
 }
 
-fn u64_param(params: &Value, key: &str) -> Result<u64, ServiceError> {
+fn u64_param(params: &Value, key: &str) -> Result<u64, Box<ServiceError>> {
     params.get(key).and_then(Value::as_u64).ok_or_else(|| {
-        ServiceError::new("lease_required", format!("input requires integer '{key}'"))
+        Box::new(ServiceError::new(
+            "lease_required",
+            format!("input requires integer '{key}'"),
+        ))
     })
 }
 
@@ -145,18 +171,26 @@ fn snapshot_json(s: LeaseSnapshot) -> Value {
     })
 }
 
-fn lease_method(lease: &InputLease, method: &str, params: &Value) -> Result<Value, ServiceError> {
+fn lease_method(
+    lease: &InputLease,
+    method: &str,
+    params: &Value,
+) -> Result<Value, Box<ServiceError>> {
     let decision = |k: &str| match params.get(k).and_then(Value::as_str) {
         Some("delivered") => Ok(Some(UnacknowledgedInputDecision::ReconcileAsDelivered)),
         Some("lost") => Ok(Some(UnacknowledgedInputDecision::ReconcileAsLost)),
         None => Ok(None),
-        Some(other) => Err(ServiceError::new(
+        Some(other) => Err(Box::new(ServiceError::new(
             "bad_request",
             format!("unknown decision '{other}'"),
-        )),
+        ))),
     };
-    let lease_err =
-        |e: LeaseError| ServiceError::new(format!("lease_{}", e.label()), e.to_string());
+    let lease_err = |e: LeaseError| {
+        Box::new(ServiceError::new(
+            format!("lease_{}", e.label()),
+            e.to_string(),
+        ))
+    };
     match method {
         "lease_status" => Ok(snapshot_json(lease.snapshot())),
         "lease_acquire" => {
@@ -180,10 +214,10 @@ fn lease_method(lease: &InputLease, method: &str, params: &Value) -> Result<Valu
                 .map(snapshot_json)
                 .map_err(lease_err)
         }
-        _ => Err(ServiceError::new(
+        _ => Err(Box::new(ServiceError::new(
             "bad_request",
             format!("unknown method {method}"),
-        )),
+        ))),
     }
 }
 
@@ -230,6 +264,7 @@ impl<R: Runtime> Handler for OwnerService<R> {
             return Ok(self.health());
         }
         self.dispatch(&self.owner, cx, method, &params)
+            .map_err(|e| *e)
     }
 }
 
@@ -244,12 +279,12 @@ impl<R: Runtime> OwnerService<R> {
         })
     }
 
-    fn window(&self, label: &str) -> Result<WebviewWindow<R>, ServiceError> {
+    fn window(&self, label: &str) -> Result<WebviewWindow<R>, Box<ServiceError>> {
         self.handle.get_webview_window(label).ok_or_else(|| {
-            ServiceError::retryable(
+            Box::new(ServiceError::retryable(
                 "window_not_found",
                 format!("webview window '{label}' not created yet"),
-            )
+            ))
         })
     }
 
@@ -259,7 +294,7 @@ impl<R: Runtime> OwnerService<R> {
         cx: &CallContext,
         method: &str,
         params: &Value,
-    ) -> Result<Value, ServiceError> {
+    ) -> Result<Value, Box<ServiceError>> {
         if method == "batch" {
             return self.batch(owner, cx, params);
         }
@@ -310,39 +345,40 @@ impl<R: Runtime> OwnerService<R> {
                 Ok(InputOutcome::Duplicate { ack }) => {
                     Ok(with_ack(json!({"ok": true}), ack.epoch, ack.sequence, true))
                 }
-                Err(InputError::Lease(e)) => Err(ServiceError::new(
+                Err(InputError::Lease(e)) => Err(Box::new(ServiceError::new(
                     format!("lease_{}", e.label()),
                     e.to_string(),
-                )),
-                Err(InputError::NotDelivered { reason }) => Err(ServiceError::new(
+                ))),
+                Err(InputError::NotDelivered { reason }) => Err(Box::new(ServiceError::new(
                     if reason.starts_with("denied") {
                         "denied"
                     } else {
                         "not_delivered"
                     },
                     reason,
-                )),
-                Err(e @ InputError::Ambiguous { .. }) => {
-                    Err(ServiceError::new("input_unacknowledged", e.to_string()))
-                }
+                ))),
+                Err(e @ InputError::Ambiguous { .. }) => Err(Box::new(ServiceError::new(
+                    "input_unacknowledged",
+                    e.to_string(),
+                ))),
             };
         }
         let effect = owner.gate.admit(request, &cancel, exec);
         let st = &effect.settlement;
         match st.outcome {
             SettleOutcome::Ok => Ok(effect.value.unwrap_or(Value::Null)),
-            SettleOutcome::Denied => Err(ServiceError::new(
+            SettleOutcome::Denied => Err(Box::new(ServiceError::new(
                 "denied",
                 st.reason.clone().unwrap_or_default(),
-            )),
-            SettleOutcome::Cancelled => Err(ServiceError::new(
+            ))),
+            SettleOutcome::Cancelled => Err(Box::new(ServiceError::new(
                 "cancelled",
                 st.reason.clone().unwrap_or_default(),
-            )),
-            SettleOutcome::Failed => Err(ServiceError::new(
+            ))),
+            SettleOutcome::Failed => Err(Box::new(ServiceError::new(
                 "control_error",
                 st.reason.clone().unwrap_or_default(),
-            )),
+            ))),
         }
     }
 
@@ -354,7 +390,7 @@ impl<R: Runtime> OwnerService<R> {
         win: Option<&WebviewWindow<R>>,
         label: &str,
         native: Option<&str>,
-    ) -> Result<Value, ServiceError> {
+    ) -> Result<Value, Box<ServiceError>> {
         let out = match (native, win) {
             (Some(target), _) => {
                 let t = native_window::lookup(&owner.natives, target)?;
@@ -369,12 +405,19 @@ impl<R: Runtime> OwnerService<R> {
                 let (png, masked) = native_window::screenshot(t, &scratch)?;
                 Out::Png(png, masked)
             }
+            (None, Some(win)) if method == "storage" => {
+                let key = readable_storage_key(owner.storage_keys, params)?;
+                Out::Json(super::probe::run(
+                    win,
+                    json!({"op": "storage", "key": key}),
+                )?)
+            }
             (None, Some(win)) => orders::route(method, params, win, label, &owner.viewport)?,
             (None, None) => {
-                return Err(ServiceError::retryable(
+                return Err(Box::new(ServiceError::retryable(
                     "window_not_found",
                     "webview window not created yet",
-                ))
+                )))
             }
         };
         match out {
@@ -396,16 +439,16 @@ impl<R: Runtime> OwnerService<R> {
         owner: &OwnerDoor,
         cx: &CallContext,
         params: &Value,
-    ) -> Result<Value, ServiceError> {
+    ) -> Result<Value, Box<ServiceError>> {
         let steps = params
             .get("steps")
             .and_then(Value::as_array)
             .ok_or_else(|| ServiceError::new("bad_request", "batch needs a 'steps' array"))?;
         if steps.len() > MAX_BATCH_STEPS {
-            return Err(ServiceError::new(
+            return Err(Box::new(ServiceError::new(
                 "bad_request",
                 format!("batch has {} steps; at most {MAX_BATCH_STEPS}", steps.len()),
-            ));
+            )));
         }
         let mut plan = Vec::with_capacity(steps.len());
         for (i, step) in steps.iter().enumerate() {
@@ -413,22 +456,22 @@ impl<R: Runtime> OwnerService<R> {
                 ServiceError::new("bad_request", format!("step {i}: missing 'method'"))
             })?;
             if m == "batch" {
-                return Err(ServiceError::new(
+                return Err(Box::new(ServiceError::new(
                     "bad_request",
                     format!("step {i}: batch cannot nest"),
-                ));
+                )));
             }
             if m != "health" && !OWNER_METHODS.contains(&m) {
-                return Err(ServiceError::new(
+                return Err(Box::new(ServiceError::new(
                     "request_not_allowed",
                     format!("step {i}: {m} is not an owner order"),
-                ));
+                )));
             }
             if !owner.allow.permits(cx.app(), m) {
-                return Err(ServiceError::new(
+                return Err(Box::new(ServiceError::new(
                     "request_not_allowed",
                     format!("step {i}: app '{}' may not call {m}", cx.app()),
-                ));
+                )));
             }
             let mut p = step.get("params").cloned().unwrap_or_else(|| json!({}));
             if m == "screenshot" && p.get("inline").is_none() {
@@ -470,15 +513,27 @@ impl<R: Runtime> OwnerService<R> {
     }
 }
 
+/// What the owner door needs beyond the app and its session: native targets, the viewport
+/// placement gate and the storage keys the app names readable.
+pub struct OwnerParts {
+    pub natives: Arc<Vec<NativeTarget>>,
+    pub placement: Arc<PlacementGate>,
+    pub storage_keys: &'static [&'static str],
+}
+
 pub fn host_owner<R: Runtime>(
     handle: &AppHandle<R>,
     suite: &Suite,
     app: &'static str,
     version: &str,
     opened: &'static Opened,
-    natives: Arc<Vec<NativeTarget>>,
-    placement: Arc<PlacementGate>,
+    parts: OwnerParts,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let OwnerParts {
+        natives,
+        placement,
+        storage_keys,
+    } = parts;
     let service = format!("control-{app}-owner");
     let gate_events = placement.clone();
     handle.listen(PLACEMENT_EVENT, move |event| {
@@ -510,6 +565,7 @@ pub fn host_owner<R: Runtime>(
         },
         allow: allow.clone(),
         natives,
+        storage_keys,
     };
     let svc = OwnerService {
         app,
@@ -521,4 +577,40 @@ pub fn host_owner<R: Runtime>(
     let hosted = host(suite, cfg, Arc::new(svc))?;
     std::mem::forget(hosted);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::readable_storage_key;
+    use serde_json::json;
+
+    const READABLE: &[&str] = &["settings.panel", "onboarding.done"];
+
+    #[test]
+    fn a_storage_order_may_read_a_key_the_app_names() {
+        let params = json!({"key": "settings.panel"});
+        let key = readable_storage_key(READABLE, &params).unwrap();
+        assert_eq!(key, "settings.panel");
+    }
+
+    #[test]
+    fn a_storage_order_for_a_key_the_app_did_not_name_is_not_allowed() {
+        let e = readable_storage_key(READABLE, &json!({"key": "auth.token"})).unwrap_err();
+        assert_eq!(e.code, "not_allowed");
+        assert!(e.message.contains("auth.token"), "{}", e.message);
+    }
+
+    #[test]
+    fn an_app_that_names_no_storage_key_reads_nothing() {
+        let e = readable_storage_key(&[], &json!({"key": "settings.panel"})).unwrap_err();
+        assert_eq!(e.code, "not_allowed");
+    }
+
+    #[test]
+    fn a_storage_order_without_a_key_is_a_bad_request() {
+        for params in [json!({}), json!({"key": ""}), json!({"key": 3})] {
+            let e = readable_storage_key(READABLE, &params).unwrap_err();
+            assert_eq!(e.code, "bad_request", "{params}");
+        }
+    }
 }

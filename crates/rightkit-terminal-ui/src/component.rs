@@ -7,7 +7,7 @@
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier, Style};
 
 use crate::terminal::{Background, ColorDepth};
 
@@ -145,6 +145,9 @@ pub enum Role {
     Attention,
     /// Structural lines: borders, rules, separators.
     Border,
+    Added,
+    Removed,
+    Selected,
 }
 
 /// Resolves semantic roles to concrete colours for this terminal.
@@ -185,8 +188,8 @@ impl Theme {
 
             // Contrast floor: >= #a8a6a0 for secondary text; nothing text-like
             // may fall below #8c8a85 (the host app TUI rev 2).
-            (Role::Dim, Background::Dark) => (0xa8, 0xa6, 0xa0),
-            (Role::Dim, Background::Light) => (0x6a, 0x6a, 0x6a),
+            (Role::Dim, Background::Dark) => (0xaa, 0xaa, 0xaa),
+            (Role::Dim, Background::Light) => (0x68, 0x67, 0x5f),
 
             (Role::Running, Background::Dark) => (0x7f, 0xa8, 0xd8),
             (Role::Running, Background::Light) => (0x1e, 0x5a, 0x99),
@@ -200,8 +203,22 @@ impl Theme {
             (Role::Attention, Background::Dark) => (0xf2, 0xc0, 0x5f),
             (Role::Attention, Background::Light) => (0x8a, 0x5d, 0x00),
 
-            (Role::Border, Background::Dark) => (0x4a, 0x4a, 0x4a),
-            (Role::Border, Background::Light) => (0xb0, 0xb0, 0xb0),
+            (Role::Border, Background::Dark) => (0x3a, 0x3a, 0x3a),
+            (Role::Border, Background::Light) => (0xd5, 0xd4, 0xce),
+
+            (Role::Added, _) if self.depth == ColorDepth::Ansi16 => {
+                return Color::Indexed(2);
+            }
+            (Role::Removed, _) if self.depth == ColorDepth::Ansi16 => {
+                return Color::Indexed(1);
+            }
+            (Role::Added, Background::Dark) => (0x90, 0xbd, 0x9e),
+            (Role::Added, Background::Light) => (0x32, 0x79, 0x51),
+            (Role::Removed, Background::Dark) => (0xd5, 0x99, 0x91),
+            (Role::Removed, Background::Light) => (0xa1, 0x46, 0x3e),
+
+            (Role::Selected, Background::Dark) => (0x1c, 0x1c, 0x1c),
+            (Role::Selected, Background::Light) => (0xeb, 0xeb, 0xe5),
         };
 
         self.downsample(rgb)
@@ -229,6 +246,25 @@ impl Theme {
         }))
     }
 
+    pub fn selected_style(&self) -> Style {
+        match self.depth {
+            ColorDepth::Monochrome | ColorDepth::Ansi16 => {
+                Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+            }
+            ColorDepth::Ansi256 | ColorDepth::TrueColor => Style::default()
+                .bg(self.color(Role::Selected))
+                .add_modifier(Modifier::BOLD),
+        }
+    }
+
+    pub fn count_style(&self, role: Role) -> Style {
+        let style = Style::default().add_modifier(Modifier::BOLD);
+        match self.depth {
+            ColorDepth::Monochrome => style,
+            _ => style.fg(self.color(role)),
+        }
+    }
+
     fn downsample(&self, (r, g, b): (u8, u8, u8)) -> Color {
         match self.depth {
             ColorDepth::TrueColor => Color::Rgb(r, g, b),
@@ -253,7 +289,9 @@ impl Theme {
             Role::Success => "✓",
             Role::Failure => "✗",
             Role::Attention => "!",
-            Role::Text | Role::Dim | Role::Border => " ",
+            Role::Added => "+",
+            Role::Removed => "\u{2212}",
+            Role::Text | Role::Dim | Role::Border | Role::Selected => " ",
         }
     }
 }

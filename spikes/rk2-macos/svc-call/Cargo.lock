@@ -112,7 +112,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-fs"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "libc",
  "thiserror",
@@ -121,7 +121,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-roots"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "getrandom",
  "rightkit-fs",

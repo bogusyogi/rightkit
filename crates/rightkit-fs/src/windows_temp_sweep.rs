@@ -205,6 +205,7 @@ fn sweep_report(directory: &File) -> Result<SweepReport> {
         retained_counted: true,
         ..SweepReport::default()
     };
+    let mut snapshot = crate::ProcessSnapshot::default();
     for_each_candidate(directory, |candidate| {
         let Some(pid) = generated_temp_pid(&candidate.name) else {
             return;
@@ -213,7 +214,7 @@ fn sweep_report(directory: &File) -> Result<SweepReport> {
             report.retained_live += 1;
             return;
         }
-        match crate::process_liveness(pid) {
+        match crate::process_liveness_in(pid, &mut snapshot) {
             crate::ProcessLiveness::Alive => report.retained_live += 1,
             crate::ProcessLiveness::Unknown => report.retained_unknown += 1,
             // Even a proven-dead PID supplies no ownership proof for this name.

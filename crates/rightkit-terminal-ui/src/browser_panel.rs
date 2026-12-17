@@ -118,7 +118,14 @@ impl Component for BrowserPanel {
             Paragraph::new(text).block(
                 Block::default()
                     .borders(Borders::ALL)
-                    .title(Span::styled(title, Style::default().fg(theme.color(role))))
+                    .title(Span::styled(
+                        title,
+                        Style::default().fg(theme.color(if self.focused {
+                            Role::Running
+                        } else {
+                            Role::Dim
+                        })),
+                    ))
                     .border_style(Style::default().fg(theme.color(role))),
             ),
             area,

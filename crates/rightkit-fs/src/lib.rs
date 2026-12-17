@@ -275,38 +275,45 @@ pub(crate) fn process_liveness(pid: u32) -> ProcessLiveness {
     }
     #[cfg(windows)]
     {
-        if pid == 0 {
-            return ProcessLiveness::Unknown;
-        }
-        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
-        const STILL_ACTIVE: u32 = 259;
-        // SAFETY: the PID is scalar; the exit-code pointer stays live through the call.
-        unsafe {
-            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if handle.is_null() {
-                // Error 87 alone is not proof that the process vanished. A complete bounded
-                // process snapshot may prove absence; all other failed probes remain Unknown.
-                if std::io::Error::last_os_error().raw_os_error() == Some(ERROR_INVALID_PARAMETER) {
-                    return snapshot_liveness(pid);
-                }
-                return ProcessLiveness::Unknown;
-            }
-            let mut code = 0u32;
-            let ok = GetExitCodeProcess(handle, &mut code);
-            CloseHandle(handle);
-            if ok == 0 {
-                ProcessLiveness::Unknown
-            } else if code == STILL_ACTIVE {
-                ProcessLiveness::Alive
-            } else {
-                ProcessLiveness::Dead
-            }
-        }
+        process_liveness_in(pid, &mut ProcessSnapshot::default())
     }
     #[cfg(not(any(unix, windows)))]
     {
         let _ = pid;
         ProcessLiveness::Unknown
+    }
+}
+
+/// [`process_liveness`] for one PID, taking absence proof from `snapshot`, which is filled on the
+/// first failed `OpenProcess` that needs it and reused afterwards.
+#[cfg(all(feature = "fs", windows))]
+pub(crate) fn process_liveness_in(pid: u32, snapshot: &mut ProcessSnapshot) -> ProcessLiveness {
+    if pid == 0 {
+        return ProcessLiveness::Unknown;
+    }
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    // SAFETY: the PID is scalar; the exit-code pointer stays live through the call.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            // Error 87 alone is not proof that the process vanished. A complete bounded
+            // process snapshot may prove absence; all other failed probes remain Unknown.
+            if std::io::Error::last_os_error().raw_os_error() == Some(ERROR_INVALID_PARAMETER) {
+                return snapshot.liveness(pid);
+            }
+            return ProcessLiveness::Unknown;
+        }
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(handle, &mut code);
+        CloseHandle(handle);
+        if ok == 0 {
+            ProcessLiveness::Unknown
+        } else if code == STILL_ACTIVE {
+            ProcessLiveness::Alive
+        } else {
+            ProcessLiveness::Dead
+        }
     }
 }
 
@@ -342,14 +349,36 @@ fn snapshot_liveness_from_pids(pid: u32, pids: &[u32], complete: bool) -> Proces
     }
 }
 
-/// A failed `OpenProcess` with ERROR_INVALID_PARAMETER still needs independent absence proof.
+/// One process snapshot shared by every PID probe that needs absence proof. It is taken lazily, at
+/// most once, so a caller probing many PIDs pays for a snapshot only when some `OpenProcess` fails
+/// with ERROR_INVALID_PARAMETER.
 #[cfg(all(feature = "fs", windows))]
-fn snapshot_liveness(pid: u32) -> ProcessLiveness {
+#[derive(Default)]
+pub(crate) struct ProcessSnapshot {
+    taken: bool,
+    pids: Vec<u32>,
+    complete: bool,
+}
+
+#[cfg(all(feature = "fs", windows))]
+impl ProcessSnapshot {
+    fn liveness(&mut self, pid: u32) -> ProcessLiveness {
+        if !self.taken {
+            self.taken = true;
+            (self.pids, self.complete) = snapshot_pids();
+        }
+        snapshot_liveness_from_pids(pid, &self.pids, self.complete)
+    }
+}
+
+/// Every PID in one process snapshot, and whether the walk finished within the bound.
+#[cfg(all(feature = "fs", windows))]
+fn snapshot_pids() -> (Vec<u32>, bool) {
     const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
     // SAFETY: process ID zero selects every process; no pointers are dereferenced here.
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if snapshot as isize == -1 {
-        return ProcessLiveness::Unknown;
+        return (Vec::new(), false);
     }
     let mut pids = Vec::with_capacity(64);
     // SAFETY: zero initialization is valid for this C record after setting its required size.
@@ -359,7 +388,7 @@ fn snapshot_liveness(pid: u32) -> ProcessLiveness {
     if unsafe { Process32FirstW(snapshot, &mut entry) } == 0 {
         // SAFETY: snapshot came from CreateToolhelp32Snapshot and is closed exactly once.
         unsafe { CloseHandle(snapshot) };
-        return ProcessLiveness::Unknown;
+        return (Vec::new(), false);
     }
     let complete = loop {
         pids.push(entry.process_id);
@@ -374,7 +403,7 @@ fn snapshot_liveness(pid: u32) -> ProcessLiveness {
     };
     // SAFETY: snapshot came from CreateToolhelp32Snapshot and is closed exactly once.
     unsafe { CloseHandle(snapshot) };
-    snapshot_liveness_from_pids(pid, &pids, complete)
+    (pids, complete)
 }
 
 #[cfg(all(feature = "fs", windows))]

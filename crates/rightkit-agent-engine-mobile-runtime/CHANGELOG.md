@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Requires `rightkit-llm` 0.8.0 (dependency requirement raised for the breaking `codex_originator` return; no API change here).
+
 ## 0.1.3
 
 - Builds against `rightkit-memory-client` 0.2.0. No change to this crate's own API or behaviour.

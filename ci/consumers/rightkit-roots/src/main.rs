@@ -149,6 +149,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     assert_eq!(folder_id.org, Some(SUITE_DIR_NAME));
     ok("app_dirs and StateDir re-exports");
 
-    println!("OK rightkit-roots 0.3.0 (registry consumer)");
+    println!("OK rightkit-roots 0.3.1 (registry consumer)");
     Ok(())
 }

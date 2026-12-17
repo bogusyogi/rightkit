@@ -11,7 +11,7 @@
 //! `rightkit_agent_config::set_state_dir_name` / `set_app_name`; this module holds what is left.
 //!
 //! Two more once-per-process settings: [`set_codex_originator`] (the `originator` the ChatGPT
-//! routes send; default `pi`) and [`set_input_transformation_logger`] (receives the
+//! routes send; unset by default, and nothing is sent until a host names itself) and [`set_input_transformation_logger`] (receives the
 //! `input_transformations` array an Anthropic response reports). Call each once at start-up.
 
 use std::sync::OnceLock;
@@ -269,7 +269,8 @@ pub(crate) fn context_window_for(model: &str) -> Option<u64> {
 
 /// Sets the value sent as the `originator` header on every chatgpt.com request and as the
 /// `originator` parameter of the ChatGPT sign-in URL; a host should set its own product label.
-/// Without a call the value is `pi`. An empty or whitespace-only value is ignored and returns
+/// Without a call there is none: ChatGPT sign-in refuses and chatgpt.com requests carry no
+/// `originator`, so no host is ever sent under another product's name. An empty or whitespace-only value is ignored and returns
 /// `false`. Call once at start-up; returns `false` when one was already set.
 pub fn set_codex_originator(originator: &str) -> bool {
     let originator = originator.trim();
@@ -279,9 +280,9 @@ pub fn set_codex_originator(originator: &str) -> bool {
     CODEX_ORIGINATOR.set(originator.to_string()).is_ok()
 }
 
-/// The `originator` in force: the one from [`set_codex_originator`], else `pi`.
-pub fn codex_originator() -> &'static str {
-    CODEX_ORIGINATOR.get().map(String::as_str).unwrap_or("pi")
+/// The `originator` from [`set_codex_originator`], or `None` before a host has set one.
+pub fn codex_originator() -> Option<&'static str> {
+    CODEX_ORIGINATOR.get().map(String::as_str)
 }
 
 /// Sets the logger that receives the `input_transformations` array an Anthropic response reports
@@ -305,10 +306,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn codex_originator_defaults_to_pi_and_refuses_empty() {
+    fn codex_originator_is_unset_without_a_setter_and_refuses_empty() {
         assert!(!set_codex_originator(""));
         assert!(!set_codex_originator("   "));
-        assert_eq!(codex_originator(), "pi");
+        assert_eq!(codex_originator(), None);
     }
 
     #[test]

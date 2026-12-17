@@ -358,7 +358,11 @@ fn ensure_response_bytes(value: &Value, context: &RequestContext) -> Result<(), 
     let bytes =
         serde_json::to_vec(value).map_err(|error| BlueprintError::malformed(error.to_string()))?;
     if bytes.len() > context.bounds.max_response_bytes {
-        Err(BlueprintError::oversized("response_bytes"))
+        Err(BlueprintError::oversized_by(
+            "response_bytes",
+            bytes.len(),
+            context.bounds.max_response_bytes,
+        ))
     } else {
         Ok(())
     }

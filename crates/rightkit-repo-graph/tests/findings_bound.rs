@@ -106,7 +106,11 @@ fn findings_child_step() {
     match operation.as_str() {
         "build" => {
             let response = cli::run_one_shot("findings-build", Operation::Build, root, None);
-            assert!(response.ok, "build failed");
+            assert!(
+                response.ok,
+                "build failed: {}",
+                serde_json::to_string(&response).unwrap_or_default()
+            );
         }
         "findings" => {
             let mut request = BlueprintRequest::new("findings-get", Operation::FindingsGet, root);

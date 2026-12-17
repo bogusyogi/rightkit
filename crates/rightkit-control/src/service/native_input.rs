@@ -48,12 +48,13 @@ const MECH_KEY: &str = "PostMessage WM_KEYDOWN then WM_KEYUP to the window's HWN
 const MECH_CHORD: &str = "SendInput (system keyboard input) of the modifiers and key in one call, only after the user has been idle for 30 s and no full-screen app is in front; the foreground window and the cursor are restored afterwards";
 const MECH_TYPE: &str = "PostMessage WM_CHAR, one per UTF-16 unit, to the window's HWND; no SendInput, the user's focus is untouched";
 
-fn bad(message: impl Into<String>) -> ServiceError {
-    ServiceError::new("bad_request", message)
+// Boxed: ServiceError is large (clippy result_large_err).
+fn bad(message: impl Into<String>) -> Box<ServiceError> {
+    Box::new(ServiceError::new("bad_request", message))
 }
 
-fn failed(message: impl Into<String>) -> ServiceError {
-    ServiceError::new("control_error", message)
+fn failed(message: impl Into<String>) -> Box<ServiceError> {
+    Box::new(ServiceError::new("control_error", message))
 }
 
 enum Where {
@@ -120,7 +121,7 @@ struct Chord {
     settle: Duration,
 }
 
-fn parse_where(params: &Value, action: &str) -> Result<Where, ServiceError> {
+fn parse_where(params: &Value, action: &str) -> Result<Where, Box<ServiceError>> {
     match params.get("target") {
         Some(Value::String(id)) if !id.is_empty() => Ok(Where::Element(id.clone())),
         Some(Value::Object(o)) => match (
@@ -136,7 +137,7 @@ fn parse_where(params: &Value, action: &str) -> Result<Where, ServiceError> {
     }
 }
 
-fn parse_key(name: &str) -> Result<Key, ServiceError> {
+fn parse_key(name: &str) -> Result<Key, Box<ServiceError>> {
     let lower = name.trim().to_ascii_lowercase();
     if lower.chars().count() > 1 && lower.contains('+') {
         return Err(bad(
@@ -182,7 +183,7 @@ fn parse_key(name: &str) -> Result<Key, ServiceError> {
     Ok(key)
 }
 
-fn parse_chord(params: &Value) -> Result<Chord, ServiceError> {
+fn parse_chord(params: &Value) -> Result<Chord, Box<ServiceError>> {
     let spec = params
         .get("key")
         .and_then(Value::as_str)
@@ -224,7 +225,7 @@ fn parse_chord(params: &Value) -> Result<Chord, ServiceError> {
     })
 }
 
-fn parse_click(params: &Value) -> Result<Click, ServiceError> {
+fn parse_click(params: &Value) -> Result<Click, Box<ServiceError>> {
     let button = match params.get("button") {
         None | Some(Value::Null) => Button::Left,
         Some(Value::String(b)) => match b.trim().to_ascii_lowercase().as_str() {
@@ -251,7 +252,7 @@ fn parse_click(params: &Value) -> Result<Click, ServiceError> {
     })
 }
 
-fn parse(params: &Value) -> Result<Request, ServiceError> {
+fn parse(params: &Value) -> Result<Request, Box<ServiceError>> {
     let action = params
         .get("action")
         .and_then(Value::as_str)
@@ -285,7 +286,7 @@ fn parse(params: &Value) -> Result<Request, ServiceError> {
     }
 }
 
-fn post(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> Result<(), ServiceError> {
+fn post(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> Result<(), Box<ServiceError>> {
     // SAFETY: PostMessageW only queues a message for the window; the handle is a plain value and no pointer crosses the call.
     unsafe { PostMessageW(Some(hwnd), message, WPARAM(wparam), LPARAM(lparam)) }
         .map_err(|e| failed(format!("PostMessage {message:#x} was refused: {e}")))
@@ -293,16 +294,16 @@ fn post(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> Result<(), Se
 
 type Bounds = (f64, f64, f64, f64);
 
-fn guard(o: &Opened, label: &str) -> Result<(HWND, Bounds), ServiceError> {
+fn guard(o: &Opened, label: &str) -> Result<(HWND, Bounds), Box<ServiceError>> {
     let hwnd = HWND(o.window as usize as *mut c_void);
     let mut pid = 0u32;
     // SAFETY: a query on a window handle value; `pid` is a live local the call writes to.
     let thread = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     if thread == 0 || pid as i32 != o.pid {
-        return Err(ServiceError::new(
+        return Err(Box::new(ServiceError::new(
             "window_not_owned",
             format!("window '{label}' does not belong to the registered process"),
-        ));
+        )));
     }
     // SAFETY: queries on a window handle value; no pointers.
     let shown = unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() };
@@ -316,10 +317,10 @@ fn guard(o: &Opened, label: &str) -> Result<(HWND, Bounds), ServiceError> {
             let b = w.bounds;
             Ok((hwnd, (b.x, b.y, b.w, b.h)))
         }
-        _ => Err(ServiceError::retryable(
+        _ => Err(Box::new(ServiceError::retryable(
             "window_not_visible",
             format!("native window '{label}' is not visible"),
-        )),
+        ))),
     }
 }
 
@@ -327,7 +328,7 @@ fn screen_point(
     o: &Opened,
     at: &Where,
     bounds: Bounds,
-) -> Result<(f64, f64, Option<String>), ServiceError> {
+) -> Result<(f64, f64, Option<String>), Box<ServiceError>> {
     let (x, y, id) = match at {
         Where::Point(x, y) => (*x, *y, None),
         Where::Element(id) => {
@@ -367,7 +368,7 @@ fn screen_point(
     Ok((x, y, id))
 }
 
-fn client_lparam(hwnd: HWND, sx: f64, sy: f64) -> Result<(isize, i32, i32), ServiceError> {
+fn client_lparam(hwnd: HWND, sx: f64, sy: f64) -> Result<(isize, i32, i32), Box<ServiceError>> {
     let mut p = POINT {
         x: sx.round() as i32,
         y: sy.round() as i32,
@@ -397,7 +398,7 @@ fn key_lparam(key: &Key, up: bool) -> isize {
     l as i32 as isize
 }
 
-pub fn run(t: &NativeTarget, params: &Value) -> Result<Value, ServiceError> {
+pub fn run(t: &NativeTarget, params: &Value) -> Result<Value, Box<ServiceError>> {
     if !matches!(t.find, Finder::Other(_)) {
         return Err(bad(format!(
             "native input is only for windows registered with native_window_in; '{}' is not",
@@ -459,7 +460,7 @@ pub fn run(t: &NativeTarget, params: &Value) -> Result<Value, ServiceError> {
     }
 }
 
-fn idle_ms() -> Result<u64, ServiceError> {
+fn idle_ms() -> Result<u64, Box<ServiceError>> {
     let mut info = LASTINPUTINFO {
         cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
         dwTime: 0,
@@ -541,7 +542,7 @@ fn send(inputs: &[INPUT]) -> u32 {
 
 /// The idle and full-screen guards of every system-input action: `Err(reply)` is the
 /// `user_active` answer to return without sending anything, `Ok(idle)` is the idle time to report.
-fn idle_guard() -> Result<Result<u64, Value>, ServiceError> {
+fn idle_guard() -> Result<Result<u64, Value>, Box<ServiceError>> {
     let idle = idle_ms()?;
     if idle < MIN_IDLE_MS {
         return Ok(Err(user_active(idle, "idle")));
@@ -570,7 +571,12 @@ fn mouse_input(flags: MOUSE_EVENT_FLAGS) -> INPUT {
 
 /// A click as system input at screen point (`sx`, `sy`): the cursor is moved there, the button is
 /// pressed and released, then the cursor and the foreground window are put back.
-fn send_click(t: &NativeTarget, click: &Click, sx: f64, sy: f64) -> Result<Value, ServiceError> {
+fn send_click(
+    t: &NativeTarget,
+    click: &Click,
+    sx: f64,
+    sy: f64,
+) -> Result<Value, Box<ServiceError>> {
     let idle = match idle_guard()? {
         Ok(idle) => idle,
         Err(refused) => return Ok(refused),
@@ -640,7 +646,7 @@ fn restore(
     (foreground_restored, cursor_restored)
 }
 
-fn send_chord(t: &NativeTarget, chord: &Chord) -> Result<Value, ServiceError> {
+fn send_chord(t: &NativeTarget, chord: &Chord) -> Result<Value, Box<ServiceError>> {
     let idle = match idle_guard()? {
         Ok(idle) => idle,
         Err(refused) => return Ok(refused),

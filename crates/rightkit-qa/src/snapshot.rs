@@ -1171,10 +1171,74 @@ fn norm_name(n: &str) -> String {
     }
 }
 
+/// A running process: its image name as the OS lists it, and its executable path when the OS lets
+/// the runner read it.
+struct Proc {
+    image: String,
+    path: Option<String>,
+}
+
+/// An executable path in one spelling for comparing: `/` separators, no `\\?\` prefix, and on
+/// Windows lower-case with no `.exe`.
+fn norm_path(p: &str) -> String {
+    let p = p.trim();
+    let slashed = p.strip_prefix(r"\\?\").unwrap_or(p).replace('\\', "/");
+    if cfg!(windows) {
+        let lower = slashed.to_ascii_lowercase();
+        match lower.strip_suffix(".exe") {
+            Some(stem) => stem.to_string(),
+            None => lower,
+        }
+    } else {
+        slashed
+    }
+}
+
+/// One `[snapshot].process_names` entry: a bare image name matches by name alone; an entry with a
+/// path separator matches the process whose executable path is that path.
+enum Want {
+    Image(String),
+    Path { path: String, image: String },
+}
+
+impl Want {
+    fn parse(entry: &str) -> Result<Want> {
+        if !entry.contains(['/', '\\']) {
+            return Ok(Want::Image(norm_name(entry)));
+        }
+        let raw = entry.trim();
+        let full = match raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+            Some(rest) => {
+                let home = rightkit_fs::account_home().map_err(|e| {
+                    Error(format!("cannot resolve the account home for {raw:?}: {e}"))
+                })?;
+                home.join(rest).to_string_lossy().into_owned()
+            }
+            None => raw.to_string(),
+        };
+        Ok(Want::Path {
+            path: norm_path(&full),
+            image: norm_name(raw),
+        })
+    }
+
+    /// A process whose path cannot be read matches a path entry by its image name: a snapshot
+    /// must not pass on a process that might be the app.
+    fn matches(&self, p: &Proc) -> bool {
+        match self {
+            Want::Image(name) => norm_name(&p.image) == *name,
+            Want::Path { path, image } => match &p.path {
+                Some(found) => norm_path(found) == *path,
+                None => norm_name(&p.image) == *image,
+            },
+        }
+    }
+}
+
 #[cfg(unix)]
-fn list_process_names() -> Result<Vec<String>> {
+fn list_processes(with_paths: bool) -> Result<Vec<Proc>> {
     let out = crate::process::output_bounded(
-        Command::new("ps").args(["-axo", "comm="]),
+        Command::new("ps").args(["-axo", "pid=,comm="]),
         Duration::from_secs(15),
     )?
     .ok_or_else(|| {
@@ -1185,14 +1249,69 @@ fn list_process_names() -> Result<Vec<String>> {
     }
     Ok(String::from_utf8_lossy(&out.stdout)
         .lines()
-        .map(|l| l.trim().to_string())
-        .filter(|l| !l.is_empty())
+        .filter_map(|l| {
+            let (pid, comm) = l.trim().split_once(char::is_whitespace)?;
+            let comm = comm.trim();
+            if comm.is_empty() {
+                return None;
+            }
+            let path = if comm.starts_with('/') {
+                Some(comm.to_string())
+            } else if with_paths && cfg!(target_os = "linux") {
+                std::fs::read_link(format!("/proc/{pid}/exe"))
+                    .ok()
+                    .map(|p| p.to_string_lossy().into_owned())
+            } else {
+                None
+            };
+            Some(Proc {
+                image: comm.to_string(),
+                path,
+            })
+        })
         .collect())
 }
 
 #[cfg(windows)]
-fn list_process_names() -> Result<Vec<String>> {
+fn list_processes(with_paths: bool) -> Result<Vec<Proc>> {
     use std::os::windows::process::CommandExt;
+    if with_paths {
+        let mut cmd = Command::new("powershell.exe");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ForEach-Object { [string]$_.Name + [char]9 + [string]$_.ExecutablePath }",
+        ])
+        .creation_flags(0x0800_0000);
+        let out = crate::process::output_bounded(&mut cmd, Duration::from_secs(60))?.ok_or_else(
+            || {
+                Error(
+                    "powershell timed out; the snapshot cannot prove the app is not running".into(),
+                )
+            },
+        )?;
+        if !out.status.success() {
+            return err("powershell failed; the snapshot cannot prove the app is not running");
+        }
+        let procs: Vec<Proc> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| {
+                let (image, path) = l.trim_end_matches('\r').split_once('\t')?;
+                let path = path.trim();
+                Some(Proc {
+                    image: image.trim().to_string(),
+                    path: (!path.is_empty()).then(|| path.to_string()),
+                })
+            })
+            .collect();
+        if procs.is_empty() {
+            return err(
+                "powershell listed no processes; the snapshot cannot prove the app is not running",
+            );
+        }
+        return Ok(procs);
+    }
     let mut cmd = Command::new("tasklist");
     cmd.args(["/FO", "CSV", "/NH"]).creation_flags(0x0800_0000);
     let out =
@@ -1208,22 +1327,34 @@ fn list_process_names() -> Result<Vec<String>> {
             l.trim()
                 .strip_prefix('"')
                 .and_then(|rest| rest.split('"').next())
-                .map(str::to_string)
+                .map(|image| Proc {
+                    image: image.to_string(),
+                    path: None,
+                })
         })
         .collect())
 }
 
 #[cfg(not(any(unix, windows)))]
-fn list_process_names() -> Result<Vec<String>> {
+fn list_processes(_with_paths: bool) -> Result<Vec<Proc>> {
     err("the snapshot cannot list processes on this platform")
 }
 
-/// The running processes whose image name is one of `names`.
+/// The running processes that one of `names` names: by image name for a bare name, by executable
+/// path for an entry with a path separator. A path entry lists the match with its path.
 pub(crate) fn running_processes(names: &[String]) -> Result<Vec<String>> {
-    let want: Vec<String> = names.iter().map(|n| norm_name(n)).collect();
-    Ok(list_process_names()?
+    let want = names
+        .iter()
+        .map(|n| Want::parse(n))
+        .collect::<Result<Vec<_>>>()?;
+    let with_paths = want.iter().any(|w| matches!(w, Want::Path { .. }));
+    Ok(list_processes(with_paths)?
         .into_iter()
-        .filter(|p| want.contains(&norm_name(p)))
+        .filter(|p| want.iter().any(|w| w.matches(p)))
+        .map(|p| match p.path {
+            Some(path) if with_paths => format!("{} ({path})", p.image),
+            _ => p.image,
+        })
         .collect())
 }
 

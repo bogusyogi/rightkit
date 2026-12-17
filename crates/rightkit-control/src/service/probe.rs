@@ -12,8 +12,9 @@ pub const MAX_TEXT_BYTES: usize = 65_536;
 const WAIT_SLICE_MS: u64 = 5_000;
 const PAGE_PROBE_JS: &str = include_str!("../page_probe.js");
 
-fn control_error(message: impl Into<String>) -> ServiceError {
-    ServiceError::new("control_error", message)
+// Boxed: ServiceError is large (clippy result_large_err).
+fn control_error(message: impl Into<String>) -> Box<ServiceError> {
+    Box::new(ServiceError::new("control_error", message))
 }
 
 fn compile(request: &Value) -> String {
@@ -21,7 +22,7 @@ fn compile(request: &Value) -> String {
     format!("{}(JSON.parse({literal}))", PAGE_PROBE_JS.trim_end())
 }
 
-fn parse(raw: &str) -> Result<Value, ServiceError> {
+fn parse(raw: &str) -> Result<Value, Box<ServiceError>> {
     if raw.trim().is_empty() {
         return Err(control_error("the page returned no value"));
     }
@@ -30,7 +31,7 @@ fn parse(raw: &str) -> Result<Value, ServiceError> {
     if value["error"].is_object() {
         let code = value["error"]["code"].as_str().unwrap_or("probe_error");
         let message = value["error"]["message"].as_str().unwrap_or("probe failed");
-        return Err(ServiceError::new(code, message));
+        return Err(Box::new(ServiceError::new(code, message)));
     }
     Ok(value)
 }
@@ -40,7 +41,7 @@ pub fn script(mut request: Value) -> String {
     compile(&request)
 }
 
-pub fn run<R: Runtime>(win: &WebviewWindow<R>, request: Value) -> Result<Value, ServiceError> {
+pub fn run<R: Runtime>(win: &WebviewWindow<R>, request: Value) -> Result<Value, Box<ServiceError>> {
     let raw = native::eval(win, &script(request)).map_err(control_error)?;
     parse(&raw)
 }
@@ -49,7 +50,7 @@ pub fn wait<R: Runtime>(
     win: &WebviewWindow<R>,
     mut request: Value,
     timeout_ms: u64,
-) -> Result<Value, ServiceError> {
+) -> Result<Value, Box<ServiceError>> {
     request["secret"] = json!(SECRET_SELECTORS);
     request["op"] = json!("wait");
     let start = Instant::now();

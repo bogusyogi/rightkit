@@ -1952,11 +1952,11 @@ fn strip_verbatim(p: PathBuf) -> PathBuf {
 /// Whether two link target texts name the same target. Exact on Unix. On Windows the stored text
 /// may come back with `/` as `\`, a verbatim prefix or another case, so those are normalised.
 fn same_link_target(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
-    }
     #[cfg(windows)]
     {
+        if a == b {
+            return true;
+        }
         fn norm(p: &Path) -> String {
             let s = p.to_string_lossy().replace('/', "\\");
             let s = s
@@ -1971,7 +1971,7 @@ fn same_link_target(a: &Path, b: &Path) -> bool {
     }
     #[cfg(not(windows))]
     {
-        false
+        a == b
     }
 }
 

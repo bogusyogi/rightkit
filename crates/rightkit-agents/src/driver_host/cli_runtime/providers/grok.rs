@@ -470,10 +470,7 @@ fn signed_in_from_output(output: &str) -> bool {
         return false;
     }
     let lower = output.to_lowercase();
-    if lower.contains("not signed in") || lower.contains("signed out") {
-        return false;
-    }
-    true
+    !(lower.contains("not signed in") || lower.contains("signed out"))
 }
 
 /// Derive a 16-hex-char account fingerprint from the auth-status

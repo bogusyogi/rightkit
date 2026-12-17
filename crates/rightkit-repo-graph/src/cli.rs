@@ -691,7 +691,7 @@ pub fn apply_repair(repo_root: impl Into<String>, yes: bool) -> Result<Value, Bl
                 // evidence) so the rebuild below can create a fresh store,
                 // matching this action's own `reversible: false` marking.
                 let db_path = crate::graph_dir::graph_db_path(std::path::Path::new(&repo_root));
-                if db_path.exists() && crate::store::open_store_read_only(&db_path).and_then(|c| crate::store::load_generation(&c)).is_err() {
+                if db_path.exists() && crate::store::open_store_read_only(&db_path).and_then(|c| crate::store::load_generation(&c)).is_err_and(|error| !matches!(error, crate::store::StoreError::GenerationTooLarge { .. })) {
                     let _ = rightkit_db::quarantine_database(&db_path);
                 }
                 match manual_refresh(repo_root.clone(), None) {

@@ -118,13 +118,13 @@ const MIN_HEIGHT: u16 = 5;
 /// reserves on every row. Continuation rows carry a blank gutter of the same
 /// width, so wrapped and multiline content stays aligned and the cursor
 /// column offset is uniform (`gutter + text column`).
-const PROMPT_MARKER: &str = "▌";
+const PROMPT_MARKER: &str = "›";
 const PROMPT_GUTTER: u16 = 2;
 
 /// Placeholder for an empty buffer — the affordance a fresh session shows
 /// instead of a bare blank line with the cursor at column zero.
-const PLACEHOLDER: &str = "Ask anything · @ to attach files · / for commands";
-const PLACEHOLDER_RUNNING: &str = "Type to queue · ⇥ pushes now";
+const PLACEHOLDER: &str = "Message · @ files · / commands";
+const PLACEHOLDER_RUNNING: &str = "Queue a follow-up · ⇥ pushes now";
 const RUNNING_HINT: &str = "⏎ queue · ⇥ push now";
 
 /// Pastes larger than this collapse to a placeholder element that expands on
@@ -2424,10 +2424,7 @@ impl Component for Composer {
         for row in 0..textarea_area.height.max(1) {
             let y = textarea_area.y + row;
             let span = if row == 0 {
-                Span::styled(
-                    format!("{PROMPT_MARKER} "),
-                    Style::default().fg(theme.accent()),
-                )
+                Span::styled(format!("{PROMPT_MARKER} "), dim_style)
             } else {
                 Span::styled(" ".repeat(PROMPT_GUTTER as usize), dim_style)
             };

@@ -8,6 +8,7 @@ export interface AgentRosterRow {
   toolUses: number;
   elapsedMs: number;
   lastTools: string[];
+  parentSessionId?: string;
 }
 
 export type UserQuestionOption = { label: string; description: string };

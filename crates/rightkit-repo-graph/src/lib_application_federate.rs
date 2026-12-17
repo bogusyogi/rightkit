@@ -109,23 +109,44 @@ fn contract_edge_from_json(edge: &Value) -> ContractEdge {
     }
 }
 
+/// Why one repository contributed no contracts to the stitched projection.
+enum ContractSource {
+    NoGeneration,
+    TooLarge { rows: u64, limit: u64 },
+    Busy { held: usize },
+    Unreadable(String),
+}
+
 /// Load one repo's own persisted generation, read-only, and convert it into
-/// a `contract_registry::ContractRegistry`. Returns `None` (rather than an
-/// error) when that repo has no persisted generation yet -- a repo simply
-/// contributes no contracts to the stitched projection, matching legacy's
-/// `slice.contracts` being empty/absent for a repo that returned no result.
+/// a `contract_registry::ContractRegistry`. Every reason a repository gives no
+/// registry is returned, so the caller names what it left out instead of
+/// dropping it silently.
 fn contract_registry_for_repo(
     repo_root: &str,
     repo_id: &str,
-) -> Option<contract_registry::ContractRegistry> {
+) -> Result<contract_registry::ContractRegistry, ContractSource> {
     let db_path = crate::security::canonical_root(Path::new(repo_root))
         .ok()
-        .map(|root| crate::graph_dir::graph_db_path(&root))?;
+        .map(|root| crate::graph_dir::graph_db_path(&root))
+        .ok_or(ContractSource::NoGeneration)?;
     if !db_path.exists() {
-        return None;
+        return Err(ContractSource::NoGeneration);
     }
-    let connection = crate::store::open_store_read_only(&db_path).ok()?;
-    let generation = crate::store::load_generation(&connection).ok()??;
+    let connection = crate::store::open_store_read_only(&db_path)
+        .map_err(|error| ContractSource::Unreadable(error.to_string()))?;
+    let generation = crate::memory::load_held(
+        crate::memory::OVER_BUDGET_COPY_WAIT,
+        |held| ContractSource::Busy { held },
+        || {
+            crate::store::load_generation(&connection).map_err(|error| match error {
+                crate::store::StoreError::GenerationTooLarge { rows, limit } => {
+                    ContractSource::TooLarge { rows, limit }
+                }
+                other => ContractSource::Unreadable(other.to_string()),
+            })
+        },
+    )?
+    .ok_or(ContractSource::NoGeneration)?;
     let contract_generation = contract_registry::Generation {
         generation_id: generation.generation_id().map(str::to_owned),
         nodes: generation
@@ -139,7 +160,7 @@ fn contract_registry_for_repo(
             .map(contract_edge_from_json)
             .collect(),
     };
-    Some(contract_registry::build_contract_registry(
+    Ok(contract_registry::build_contract_registry(
         &contract_generation,
         Some(repo_id),
     ))
@@ -164,6 +185,20 @@ fn trace_to_json(trace: &contract_registry::Trace) -> Value {
         "steps": trace.steps.iter().map(|s| json!({"repoId": s.repo_id, "nodeId": s.node_id, "role": s.role, "generationId": s.generation_id})).collect::<Vec<_>>(),
         "evidence": trace.evidence,
     })
+}
+
+/// Ids of the nodes one repository's slice reached, across its results.
+fn slice_node_ids(slice: &Value) -> BTreeSet<String> {
+    slice
+        .get("results")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|result| result.get("nodes").and_then(Value::as_array))
+        .flatten()
+        .filter_map(|node| node.get("id").and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect()
 }
 
 const ALLOWED_OPERATIONS: [&str; 4] = ["search", "recall", "impact", "architecture"];
@@ -442,17 +477,162 @@ pub fn execute_federate_within(
             continue;
         }
         match contract_registry_for_repo(&repo.repo_root, &repo.repo_id) {
-            Some(registry) => registries.push(registry),
-            None => federation_omissions.push(json!({
+            Ok(registry) => registries.push(registry),
+            Err(ContractSource::NoGeneration) => federation_omissions.push(json!({
                 "reason": "repository_generation_unavailable",
                 "repoId": repo.repo_id,
                 "detail": "no persisted Blueprint generation to source contracts from",
+            })),
+            Err(ContractSource::TooLarge { rows, limit }) => federation_omissions.push(json!({
+                "reason": "repository_generation_too_large",
+                "repoId": repo.repo_id,
+                "rows": rows,
+                "limitRows": limit,
+                "detail": "the repository's contracts are left out of the stitched projection: its stored generation is above the whole-graph read limit",
+            })),
+            Err(ContractSource::Busy { held }) => federation_omissions.push(json!({
+                "reason": "repository_generation_busy",
+                "repoId": repo.repo_id,
+                "heldGenerations": held,
+                "detail": "the repository's contracts are left out of the stitched projection: another over-budget generation was still in use",
+            })),
+            Err(ContractSource::Unreadable(detail)) => federation_omissions.push(json!({
+                "reason": "repository_generation_unreadable",
+                "repoId": repo.repo_id,
+                "detail": detail,
             })),
         }
     }
     let stitching = contract_registry::stitch_contract_traces(&registries);
 
-    Ok(json!({
+    let mut cross_repo_impact: Vec<Value> = Vec::new();
+    if operation == Operation::Impact {
+        for bridge in &stitching.bridges {
+            let (Some(provider_repo), Some(consumer_repo)) = (
+                bridge.provider_repo_id.as_deref(),
+                bridge.consumer_repo_id.as_deref(),
+            ) else {
+                continue;
+            };
+            let reached = slices
+                .iter()
+                .find(|slice| slice["repoId"].as_str() == Some(provider_repo))
+                .map(slice_node_ids)
+                .unwrap_or_default();
+            if !reached.contains(&bridge.provider_node_id) {
+                continue;
+            }
+            let Some(consumer) = repositories
+                .iter()
+                .find(|repo| repo.repo_id == consumer_repo)
+            else {
+                continue;
+            };
+            if deadline.is_some_and(|left| remaining_ms(left) < STITCH_MIN_REMAINING_MS) {
+                federation_omissions.push(json!({
+                    "reason": "cross_repo_impact_skipped_deadline",
+                    "repoId": consumer.repo_id,
+                    "bridgeId": bridge.id,
+                }));
+                continue;
+            }
+            let mut input = query_input.clone();
+            if let Value::Object(map) = &mut input {
+                map.insert("seed".into(), json!(bridge.consumer_node_id));
+                map.insert("target".into(), json!(bridge.consumer_node_id));
+                map.insert("repoRoot".into(), json!(consumer.repo_root));
+                map.insert("repoId".into(), json!(consumer.repo_id));
+            }
+            let mut child = BlueprintRequest::new(
+                format!("{}-federate-impact-{}", request.request_id, bridge.id),
+                Operation::Impact,
+                consumer.repo_root.clone(),
+            );
+            child.input = input;
+            child.repo_id = Some(consumer.repo_id.clone());
+            child.generation = consumer.generation.clone();
+            child.deadline_ms = request.deadline_ms;
+            let response = operation_target.dispatch(child, cancellation.clone());
+            let entry = if response.ok {
+                let result = response.result.unwrap_or(Value::Null);
+                let mut files: Vec<String> = result
+                    .get("nodes")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter(|node| node.get("kind").and_then(Value::as_str) == Some("file"))
+                    .filter_map(|node| node.get("path").and_then(Value::as_str))
+                    .map(str::to_owned)
+                    .collect();
+                files.sort();
+                files.dedup();
+                json!({
+                    "bridgeId": bridge.id,
+                    "contractKind": bridge.kind,
+                    "address": bridge.address,
+                    "providerRepoId": provider_repo,
+                    "providerNodeId": bridge.provider_node_id,
+                    "consumerRepoId": consumer_repo,
+                    "consumerNodeId": bridge.consumer_node_id,
+                    "consumerFiles": files,
+                    "omissions": result.get("omissions").cloned().unwrap_or_else(|| json!([])),
+                })
+            } else {
+                let error = response.error.unwrap_or_else(|| {
+                    fail("blueprint_unavailable", "native Blueprint request failed")
+                });
+                json!({
+                    "bridgeId": bridge.id,
+                    "contractKind": bridge.kind,
+                    "address": bridge.address,
+                    "providerRepoId": provider_repo,
+                    "consumerRepoId": consumer_repo,
+                    "consumerFiles": [],
+                    "omissions": [{
+                        "reason": "repository_query_failed",
+                        "repoId": consumer_repo,
+                        "code": error.code,
+                        "message": error.message,
+                    }],
+                })
+            };
+            cross_repo_impact.push(entry);
+        }
+    }
+
+    let bridges_json: Vec<Value> = stitching.bridges.iter().map(bridge_to_json).collect();
+    let traces_json: Vec<Value> = stitching.traces.iter().map(trace_to_json).collect();
+    let budget = crate::api::Bounds::default()
+        .for_request(request)
+        .max_response_bytes
+        .saturating_sub(1536);
+    let measure = |value: &Value| serde_json::to_vec(value).map_or(usize::MAX, |bytes| bytes.len());
+    let stripped: Vec<Value> = slices
+        .iter()
+        .map(|slice| {
+            let mut slice = slice.clone();
+            slice["results"] = json!([]);
+            slice
+        })
+        .collect();
+    let fixed = measure(&json!({
+        "repos": repos,
+        "slices": stripped,
+        "contractBridges": bridges_json,
+        "traces": traces_json,
+        "crossRepoImpact": cross_repo_impact,
+        "omissions": federation_omissions,
+    })) + 512;
+    let per_result = (budget.saturating_sub(fixed) / (2 * slices.len().max(1))).max(512);
+    for slice in slices.iter_mut() {
+        if let Some(results) = slice["results"].as_array_mut() {
+            for result in results {
+                crate::query::fit_to_byte_ceiling(result, per_result, request);
+            }
+        }
+    }
+
+    let mut answer = json!({
         "schemaVersion": 1,
         "kind": "federated",
         "groupName": Value::Null,
@@ -461,8 +641,32 @@ pub fn execute_federate_within(
         "selection": "unranked_repository_slices",
         "slices": slices,
         "results": slices.iter().map(|slice| json!({"repoId": slice["repoId"], "generationId": slice["generationId"], "results": slice["results"]})).collect::<Vec<_>>(),
-        "contractBridges": stitching.bridges.iter().map(bridge_to_json).collect::<Vec<_>>(),
-        "traces": stitching.traces.iter().map(trace_to_json).collect::<Vec<_>>(),
+        "contractBridges": bridges_json,
+        "traces": traces_json,
+        "crossRepoImpact": cross_repo_impact,
         "omissions": federation_omissions,
-    }))
+    });
+    for field in ["results", "slices"] {
+        if measure(&answer) + 256 <= budget {
+            break;
+        }
+        let count = answer[field].as_array().map_or(0, Vec::len);
+        for index in 0..count {
+            let cut = answer[field][index]["results"]
+                .as_array()
+                .map_or(0, Vec::len);
+            if cut == 0 {
+                continue;
+            }
+            answer[field][index]["results"] = json!([]);
+            if let Some(omissions) = answer["omissions"].as_array_mut() {
+                omissions.push(json!({
+                    "reason": "byte_ceiling",
+                    "field": format!("{field}.{index}.results"),
+                    "count": cut,
+                }));
+            }
+        }
+    }
+    Ok(answer)
 }

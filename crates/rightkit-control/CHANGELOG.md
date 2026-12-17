@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.5
+
+- A `storage` order on the owner door reads one page `localStorage` key: `{"key": "<name>"}` answers `{"ok": true, "key", "value"}`, with `value` null when the key is unset. It reads only keys the app names with `Control::readable_storage_keys(&[...])`, which are to be keys whose values are not secret (a settings flag, never a token). Every other key, and every key on an app that names none, is refused with `not_allowed`. It is a read: no effect gate, no input lease (proposal 26, orthic#36).
+
 ## 0.6.4
 
 - The owner door on Linux (ruling K9, orthic#36): `control-<app>-owner` is hosted under the same rule as on Windows and macOS (owner pass verified, then the run's token file, the pass checked again on every order). Page orders, input, wheel, viewport, screenshot and focus drive the WebKitGTK view: input is GDK events delivered to the view (button, motion, key, smooth scroll); JavaScript runs through `webkit_web_view_run_javascript`, and a wait's promise is read back without needing WebKitGTK 2.40; screenshots come from the view's own snapshot. Native-window orders answer `no_such_target` on Linux, as on macOS.

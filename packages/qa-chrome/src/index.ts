@@ -213,8 +213,15 @@ export interface LaunchChromeOptions extends ResolveChromeForTestingOptions {
   muteAudio?: boolean;
   /** Extra flags. The launcher owns `--user-data-dir` and `--remote-debugging-port`. */
   args?: string[];
-  /** Temp profile directory prefix. */
+  /** Temp profile directory prefix. Unused when `userDataDir` is given. */
   profilePrefix?: string;
+  /**
+   * Profile directory to launch with instead of a fresh temp one. The caller owns it: `close()` stops the
+   * browser but never removes it (`profileRemoval: 'not-attempted'`). Default: a harness-owned temp profile.
+   */
+  userDataDir?: string;
+  /** Windows: hide the browser's window. Default true; `false` (with `headless: false`) shows it. No effect elsewhere. */
+  windowsHide?: boolean;
   /** Initial URL. Default `about:blank`. */
   url?: string;
   /** DevTools endpoint wait. Default 20s. */
@@ -288,7 +295,7 @@ export interface ChromeForTestingBrowser {
   /** Browser-level DevTools WebSocket URL. */
   wsEndpoint: string;
   port: number;
-  /** Harness-owned temp profile, removed by {@link ChromeForTestingBrowser.close}. */
+  /** The profile directory: the harness-owned temp profile removed by {@link ChromeForTestingBrowser.close}, or the caller's `userDataDir`, left in place. */
   profileDir: string;
   /** Graceful close; idempotent. */
   close(options?: CloseChromeOptions): Promise<ChromeCloseReport>;
@@ -305,7 +312,7 @@ export function rootSandboxArgs(platform: NodeJS.Platform, euid: number | undefi
   return platform === 'linux' && euid === 0 && !extra.includes('--no-sandbox') ? ['--no-sandbox'] : [];
 }
 
-/** Launch Chrome for Testing with a fresh temp profile and a DevTools endpoint. */
+/** Launch Chrome for Testing with a fresh temp profile (or the caller's `userDataDir`) and a DevTools endpoint. */
 export async function launchChromeForTesting(options: LaunchChromeOptions = {}): Promise<ChromeForTestingBrowser> {
   const executablePath = resolveChromeForTesting(options);
   const extra = options.args ?? [];
@@ -317,7 +324,8 @@ export async function launchChromeForTesting(options: LaunchChromeOptions = {}):
     const unreadable = sandboxAccessProblem(executablePath);
     if (unreadable) throw unreadable;
   }
-  const profileDir = mkdtempSync(path.join(tmpdir(), options.profilePrefix ?? 'rk-qa-chrome-'));
+  const ownsProfile = options.userDataDir === undefined;
+  const profileDir = options.userDataDir === undefined ? mkdtempSync(path.join(tmpdir(), options.profilePrefix ?? 'rk-qa-chrome-')) : path.resolve(options.userDataDir);
   const args = [
     ...(options.headless === false ? [] : ['--headless=new']),
     ...(options.muteAudio === false ? [] : ['--mute-audio']),
@@ -336,11 +344,11 @@ export async function launchChromeForTesting(options: LaunchChromeOptions = {}):
   const child = spawn(executablePath, args, {
     stdio: ['ignore', 'ignore', 'pipe'],
     detached: process.platform !== 'win32',
-    windowsHide: true,
+    windowsHide: options.windowsHide ?? true,
   });
   const pid = child.pid;
   if (!pid) {
-    rmSync(profileDir, { recursive: true, force: true });
+    if (ownsProfile) rmSync(profileDir, { recursive: true, force: true });
     throw new Error(`failed to start Chrome for Testing: ${executablePath}`);
   }
   let closing: Promise<ChromeCloseReport> | undefined;
@@ -350,7 +358,7 @@ export async function launchChromeForTesting(options: LaunchChromeOptions = {}):
   process.once('exit', onHostExit);
   const close = (closeOptions: CloseChromeOptions = {}) => {
     process.removeListener('exit', onHostExit);
-    closing ??= closeChromeGracefully({ child, wsEndpoint, profileDir, ...closeOptions });
+    closing ??= closeChromeGracefully({ child, wsEndpoint, profileDir, keepProfile: !ownsProfile, ...closeOptions });
     return closing;
   };
   let wsEndpoint: string | undefined;
@@ -1095,6 +1103,8 @@ export async function closeChromeGracefully(options: {
   child: ChildProcess;
   wsEndpoint?: string;
   profileDir?: string;
+  /** Leave `profileDir` in place (the caller owns it): it is still scanned for leftover processes, never removed. */
+  keepProfile?: boolean;
   graceMs?: number;
   /** Upper bound for the forced-kill phase (re-issued until the tree is gone). Default 15 s. */
   killTimeoutMs?: number;
@@ -1165,10 +1175,10 @@ export async function closeChromeGracefully(options: {
     scanUnknown = settle.unknown === true;
   }
   let profileRemoval: ProfileRemoval = 'not-attempted';
-  if (profileDir) {
+  if (profileDir && !options.keepProfile) {
     profileRemoval = await removeProfileDir(d, b, child, profileDir, options.profileRemoveMs ?? 10_000);
   }
-  const profileRemoved = !profileDir || profileRemoval === 'removed';
+  const profileRemoved = !profileDir || !!options.keepProfile || profileRemoval === 'removed';
   // Fresh final observations decide the verdict: the settle's list is replaced by a new scan (unknown if the
   // scan fails), and the launcher is asked again.
   if (profileDir) {

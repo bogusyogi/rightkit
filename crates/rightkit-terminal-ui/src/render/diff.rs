@@ -8,23 +8,21 @@
 //! - **Donor parser retained.** Unified diffs use Codex's `diffy::Patch`
 //!   validation; malformed hunks never produce invented line numbers.
 //! - **Semantic roles, not literal colours.** Additions resolve through
-//!   [`Role::Success`], deletions through [`Role::Failure`]; the gutter uses
-//!   [`Role::Dim`]. The donor's tinted diff backgrounds apply only when the
-//!   terminal supports indexed/true colour (`theme.depth() >= Ansi256`) so
-//!   16-colour and monochrome terminals still get foreground-only diffs.
+//!   [`Role::Added`], deletions through [`Role::Removed`], on the sign and the
+//!   counts only; the gutter uses [`Role::Dim`]. Rows carry no tinted
+//!   background, so the sign alone marks a line on every terminal.
 //! - **Sanitizer boundary preserved.** File paths and diff content pass
 //!   through [`super::sanitize::sanitize`] before they are stored or drawn.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::component::{Role, Theme};
-use crate::terminal::{Background, ColorDepth};
 use crate::transcript::wrap::display_width;
 
 use super::sanitize::sanitize;
@@ -159,45 +157,6 @@ fn count_add_remove(diff: &str) -> (usize, usize) {
         })
 }
 
-/// Diff-tinted backgrounds from the donor's fallback palettes
-/// (`diff_render::create_diff_summary`'s `DEFAULT_LIGHT`/`DEFAULT_DARK`
-/// tail). Applied only when the terminal reports at least 256-colour depth;
-/// below that the sign and role foreground carry the meaning.
-fn diff_bg(kind: DiffLineKind, theme: &Theme) -> Option<Color> {
-    if theme.depth() < ColorDepth::Ansi256 {
-        return None;
-    }
-    let rgb = match (kind, theme.background()) {
-        (DiffLineKind::Insert, Background::Dark) => (33, 58, 43),
-        (DiffLineKind::Delete, Background::Dark) => (74, 34, 29),
-        (DiffLineKind::Insert, Background::Light) => (232, 245, 233),
-        (DiffLineKind::Delete, Background::Light) => (253, 235, 235),
-        (DiffLineKind::Context, _) => return None,
-    };
-    Some(match theme.depth() {
-        ColorDepth::TrueColor => Color::Rgb(rgb.0, rgb.1, rgb.2),
-        _ => Color::Indexed(crate::terminal::capability::rgb_to_xterm256(
-            rgb.0, rgb.1, rgb.2,
-        )),
-    })
-}
-
-fn gutter_bg(theme: &Theme) -> Option<Color> {
-    if theme.depth() < ColorDepth::Ansi256 {
-        return None;
-    }
-    let rgb = match theme.background() {
-        Background::Dark => (44, 50, 58),
-        Background::Light => (240, 241, 243),
-    };
-    Some(match theme.depth() {
-        ColorDepth::TrueColor => Color::Rgb(rgb.0, rgb.1, rgb.2),
-        _ => Color::Indexed(crate::terminal::capability::rgb_to_xterm256(
-            rgb.0, rgb.1, rgb.2,
-        )),
-    })
-}
-
 fn gutter_fg(theme: &Theme) -> Style {
     Style::default().fg(theme.color(Role::Dim))
 }
@@ -279,9 +238,11 @@ fn render_diff_line(
     // Add/Delete body is still a body line, not a header — no skipping here.
 
     let mut gutter_spans: Vec<Span<'static>> = Vec::new();
-    let gutter_style = match gutter_bg(theme) {
-        Some(bg) => gutter_fg(theme).bg(bg),
-        None => gutter_fg(theme),
+    let gutter_style = gutter_fg(theme);
+    let sign_style = match line.kind {
+        DiffLineKind::Insert => theme.count_style(Role::Added),
+        DiffLineKind::Delete => theme.count_style(Role::Removed),
+        DiffLineKind::Context => gutter_style,
     };
 
     let mut old_number_str = String::new();
@@ -295,26 +256,15 @@ fn render_diff_line(
         }
     }
 
-    gutter_spans.push(Span::styled(format!("{sign} "), gutter_style));
+    gutter_spans.push(Span::styled(format!("{sign} "), sign_style));
     gutter_spans.push(Span::styled(format!("{old_number_str} "), gutter_style));
     gutter_spans.push(Span::styled(format!("{new_number_str} "), gutter_style));
 
-    let fg = match line.kind {
-        DiffLineKind::Insert => theme.color(Role::Success),
-        DiffLineKind::Delete => theme.color(Role::Failure),
-        DiffLineKind::Context => theme.color(Role::Text),
-    };
-    let mut content_style = Style::default().fg(fg);
-    if let Some(bg) = diff_bg(line.kind, theme) {
-        content_style = content_style.bg(bg);
-        for span in &mut gutter_spans {
-            span.style = span.style.bg(bg);
-        }
-    }
+    let content_style = Style::default();
     let content_span = Span::styled(line.text.clone(), content_style);
 
     if width <= 4 {
-        return vec![Line::from(Span::styled(sign.to_string(), content_style))];
+        return vec![Line::from(Span::styled(sign.to_string(), sign_style))];
     }
 
     let mut all_spans = gutter_spans;
@@ -383,19 +333,23 @@ fn create_diff_lines(
             FileChange::Delete { content } => (0, content.lines().count()),
             FileChange::Update { unified_diff } => count_add_remove(unified_diff),
         };
-        let change_text = format!("(+{adds} -{dels})");
+        let change_text = format!("+{adds} \u{2212}{dels}");
         max_change_width = max_change_width.max(display_width(&change_text));
         changed_files.push((change_text, path.clone(), change.clone(), adds, dels));
     }
 
     let mut is_first_file = true;
-    for (change_text, original_path, change, _, _) in changed_files.iter() {
-        let header_text = format!(
-            "{change_text:>max_change_width$} {}",
-            display_path(original_path, cwd)
-        );
+    for (change_text, original_path, change, adds, dels) in changed_files.iter() {
+        let pad = max_change_width.saturating_sub(display_width(change_text));
+        let header_spans = vec![
+            Span::raw(" ".repeat(pad)),
+            Span::styled(format!("+{adds}"), theme.count_style(Role::Added)),
+            Span::raw(" "),
+            Span::styled(format!("\u{2212}{dels}"), theme.count_style(Role::Removed)),
+            Span::raw(format!(" {}", display_path(original_path, cwd))),
+        ];
         for line in wrap_styled_spans(
-            vec![Span::styled(header_text, Style::default())],
+            header_spans,
             width.saturating_sub(display_width(block_indent)),
         ) {
             let mut spans = vec![Span::styled(block_indent.to_string(), dim_style(theme))];
@@ -558,9 +512,8 @@ pub fn create_diff_preview(
     lines
 }
 
-/// One inline-diff row for the tool ledger: `    41 − text` (4 columns in), tinted across
-/// the full `width` at 256 colours or better (sign + foreground role carry the
-/// meaning below that). `text` is sanitized and clipped to the row.
+/// One inline-diff row for the tool ledger: `    41 − text` (4 columns in), the sign
+/// carrying the colour. `text` is sanitized and clipped to the row.
 pub fn ledger_diff_row(
     insert: bool,
     number: Option<usize>,
@@ -568,11 +521,6 @@ pub fn ledger_diff_row(
     width: usize,
     theme: &Theme,
 ) -> Line<'static> {
-    let kind = if insert {
-        DiffLineKind::Insert
-    } else {
-        DiffLineKind::Delete
-    };
     // The body starts at the 4-column gutter: number, marker, then the text.
     let sign = if insert { '+' } else { '−' };
     let number = number.map_or_else(|| "   ".to_string(), |n| format!("{n:>3}"));
@@ -596,21 +544,22 @@ pub fn ledger_diff_row(
         used += 1;
     }
     let pad = width.saturating_sub(display_width(&prefix) + used);
-    let fg = theme.color(if insert { Role::Success } else { Role::Failure });
-    let mut gutter = Style::default().fg(theme.color(Role::Dim));
-    let mut content = Style::default().fg(fg);
-    if let Some(bg) = diff_bg(kind, theme) {
-        gutter = gutter.bg(bg);
-        content = content.bg(bg);
-    }
-    let mut spans = vec![Span::styled(prefix, gutter), Span::styled(body, content)];
+    let gutter = Style::default().fg(theme.color(Role::Dim));
+    let sign_style = theme.count_style(if insert { Role::Added } else { Role::Removed });
+    let lead = display_width(&prefix).saturating_sub(2);
+    let mut spans = vec![
+        Span::styled(prefix.chars().take(lead).collect::<String>(), gutter),
+        Span::styled(sign.to_string(), sign_style),
+        Span::styled(" ".to_string(), gutter),
+        Span::raw(body),
+    ];
     if pad > 0 {
-        spans.push(Span::styled(" ".repeat(pad), content));
+        spans.push(Span::raw(" ".repeat(pad)));
     }
     Line::from(spans)
 }
 
-/// Tinted ledger rows for a unified diff, at most `max_rows`, with context
+/// Ledger rows for a unified diff, at most `max_rows`, with context
 /// lines dropped (the ledger shows only what changed). Returns the rows plus
 /// the full `(added, removed)` counts so a result column can state them even
 /// when the rows are capped. Malformed diffs yield no rows, never invented

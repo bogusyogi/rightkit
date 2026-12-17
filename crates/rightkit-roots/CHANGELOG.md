@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 — 2026-12-17
+
+- Satisfy Rust 1.100.1 `clippy::needless_bool` in `same_link_target` (#2382).
+
 ## 0.3.0
 
 - Update the filesystem re-exports to `rightkit-fs` 0.5.0. Callers of `app_dirs::AppId::new` supply `Some(SUITE_DIR_NAME)` for a suite-nested layout or `None` for a flat layout. Existing suite and app root layouts are preserved.

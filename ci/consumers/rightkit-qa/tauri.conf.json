@@ -1,0 +1,11 @@
+{
+  "productName": "RkQaRegistryConsumer",
+  "version": "0.0.0",
+  "identifier": "app.rightkit.qaregistryconsumer",
+  "build": { "frontendDist": "./ui" },
+  "app": {
+    "security": { "csp": "default-src 'self'; frame-ancestors 'none'; connect-src 'self' ipc: http://ipc.localhost" },
+    "windows": [{ "label": "main", "title": "RkQaRegistryConsumer", "width": 640, "height": 480, "focus": false, "visible": false }]
+  },
+  "bundle": { "active": false, "icon": ["ui/icon.png"] }
+}

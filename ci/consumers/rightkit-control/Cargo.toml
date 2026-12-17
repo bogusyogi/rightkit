@@ -7,4 +7,4 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-control = { version = "=0.6.4" }
+rightkit-control = { version = "=0.6.5" }

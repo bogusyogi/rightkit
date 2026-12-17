@@ -3,6 +3,7 @@
 ## 0.2.9
 
 - `write_file`, `edit_file` and `multi_edit` name their effect receipt in a successful result (`Effect receipt <id>.`). `undo_edit`'s `target_receipt_id` is documented as taken "from a prior write_file/edit_file/multi_edit result", but no result carried it, so a bounded undo could not be asked for.
+- Requires `rightkit-llm` 0.8.0 (dependency requirement raised for the breaking `codex_originator` return; no API change here).
 
 ## 0.2.8
 

@@ -2547,8 +2547,14 @@ pub fn deliver(
                     super::trace::resumed(store, &env.id, "codex_queue_wait", "queue_row_removed");
                 }
                 // Still in Codex's queue: watch it, so the sender hears when the thread takes it.
+                // A wake line is watched too, but taking it is no pick-up of the body (the hook
+                // hands that over; the sender's `picked-up` waits for the transcript).
                 if matches!(receipt.state, ReceiptState::Queued | ReceiptState::Held) {
-                    crate::chat::receipts::watch_codex_queue(store, env, id, &session.name);
+                    if hidden {
+                        crate::chat::receipts::watch_codex_wake_line(store, env, id, &session.name);
+                    } else {
+                        crate::chat::receipts::watch_codex_queue(store, env, id, &session.name);
+                    }
                 }
                 receipt
             }

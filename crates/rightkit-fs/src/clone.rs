@@ -545,15 +545,13 @@ fn check_destination(dst: &Path) -> FsResult<()> {
 }
 
 fn is_link(meta: &std::fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & REPARSE_POINT != 0 {
-            return true;
-        }
+        meta.file_type().is_symlink() || (meta.file_attributes() & REPARSE_POINT != 0)
     }
-    false
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
 }

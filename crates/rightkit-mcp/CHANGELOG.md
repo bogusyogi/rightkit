@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.3
+
+- Requires `rightkit-llm` 0.8.0 (dependency requirement raised for the breaking `codex_originator` return; no API change here).
+
 ## 0.10.2
 
 - Windows: the bearer-token command starts with the no-window creation flag (2a85de778). 0.10.1 on crates.io keeps the earlier files (preflight G34).
