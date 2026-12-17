@@ -438,7 +438,10 @@ const EARLY_EXIT_ECHO_BYTES: u64 = 8 * 1024;
 /// the terminal and not only in the log. Best-effort; prints nothing when the log is unreadable.
 fn echo_early_exit_output() {
     use std::io::{Read, Seek, SeekFrom};
-    let Some((path, start)) = AUTOSTART_LOG_START.lock().ok().and_then(|guard| guard.clone())
+    let Some((path, start)) = AUTOSTART_LOG_START
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone())
     else {
         return;
     };
@@ -456,7 +459,10 @@ fn echo_early_exit_output() {
     if file.read_to_string(&mut written).is_err() {
         return;
     }
-    let lines: Vec<&str> = written.lines().filter(|line| !line.trim().is_empty()).collect();
+    let lines: Vec<&str> = written
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
     for line in &lines[lines.len().saturating_sub(EARLY_EXIT_ECHO_LINES)..] {
         eprintln!("[{app}] daemon: {line}", app = crate::host_identity::app());
     }

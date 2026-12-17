@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { formatDrift, rightkitDrift } from './rightkit-drift.mjs';
+import { rightkitDrift } from './rightkit-drift.mjs';
 import { fileURLToPath } from 'node:url';
 import { ownershipAvailability, ownershipDetection } from './ownership-availability.mjs';
 
@@ -15,7 +15,16 @@ export function renderSessionCatalog(manifest = catalog, versionManifest = versi
     return `- ${item.capability} → ${item.package}: ${resolvedVersions || 'no published version recorded'}; ${ownershipDetection(item)}`;
   });
   if (manifest.internalOwners?.length) rows.push('Internal owners (not app capabilities):', ...manifest.internalOwners.map((item) => `- ${item.package}: ${item.reason}`));
-  return ['RightKit ownership index (availability from rightkit-versions.json; dependency declarations do not prove integration):', ...rows, 'Lookup details: `rustright owns <capability>`'].join('\n');
+  return ['RightKit ownership index (declared dependencies do not prove integration)', ...rows].join('\n');
+}
+
+export function lookupOwnership(query) {
+  const term = query.trim().toLowerCase();
+  if (!term) return null;
+  const matches = (item) => [item.capability, item.package].some((name) => name?.toLowerCase().includes(term));
+  const capabilities = catalog.capabilities.filter(matches);
+  const internalOwners = (catalog.internalOwners ?? []).filter(matches);
+  return capabilities.length || internalOwners.length ? renderSessionCatalog({ capabilities, internalOwners }) : null;
 }
 
 function availabilityFrom(item, versionManifest) {
@@ -29,14 +38,18 @@ export function sessionDrift(cwd) {
     if (top.status !== 0 || !top.stdout.trim()) return null;
     const drift = rightkitDrift(top.stdout.trim(), versions);
     if (!drift.length) return null;
-    const adopt = `node "${fileURLToPath(new URL('./rightkit-drift.mjs', import.meta.url))}" --apply "${top.stdout.trim()}"`;
-    return `${formatDrift(drift)}
-Adopt compatible updates (refreshes lockfiles; add --all for breaking ones, which need code changes): ${adopt}`;
+    const report = fileURLToPath(new URL('./rightkit-drift.mjs', import.meta.url));
+    return `Review ${drift.length} available updates from repo root with node "${report}"`;
   } catch { return null; }
 }
 
 export function ownershipSessionDecision(input = {}) {
-  const drift = sessionDrift(input?.cwd);
-  return { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: drift ? `${renderSessionCatalog()}
-${drift}` : renderSessionCatalog() } };
+  const cli = fileURLToPath(new URL('./ownership-session-hook-cli.mjs', import.meta.url));
+  const additionalContext = [
+    `Look up RightKit ownership with node "${cli}" --lookup release-tooling`,
+    `Replace release-tooling with any capability or package. Use --catalog for all ${catalog.capabilities.length} capabilities.`,
+    'Check availability before use. Staged versions need verification & declarations alone do not prove integration.',
+    sessionDrift(input?.cwd),
+  ].filter(Boolean).join('\n');
+  return { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } };
 }

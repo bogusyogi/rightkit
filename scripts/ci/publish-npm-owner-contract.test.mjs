@@ -1,5 +1,5 @@
 // publish-npm-owner publishes the exact commit the owner selected: its main-green job must hold the commit rule, and the
-// publish job must wait for it and keep its exclusions and provenance. Read from the committed workflow, not a copy.
+// publish job must wait for it and keep its provenance. Read from the committed workflow, not a copy.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
@@ -24,8 +24,8 @@ export function assertOwnerDoc(doc) {
   assert.equal(publish["continue-on-error"], undefined);
   assert.equal(publish.permissions["id-token"], "write");
   const run = text(publish);
-  assert.match(run, /"\$PACKAGE" == "packages\/release"/);
-  assert.match(run, /"\$name" == "@rightkit\/release"/);
+  // S6: @rightkit/release publishes here like any other npm package; no folder or name is singled out.
+  assert.doesNotMatch(run, /"\$PACKAGE" == "packages\/|"\$name" == "@rightkit\//);
   assert.match(run, /npm publish --provenance --access public --ignore-scripts/);
   assert.match(run, /\^@rightkit\/\[a-z0-9-\]\+\$/, "the package name must be an @rightkit package");
   assert.match(run, /private/, "a private package is refused");
@@ -45,8 +45,8 @@ const mutations = [
   ["main-green job ignores failure", (d) => { d.jobs["main-green"]["continue-on-error"] = "true"; }],
   ["publish does not wait for main-green", (d) => { delete d.jobs.publish.needs; }],
   ["publish ignores failure", (d) => { d.jobs.publish["continue-on-error"] = "true"; }],
-  ["the gate package exclusion by folder goes", (d) => { d.jobs.publish.steps[0].run = d.jobs.publish.steps[0].run.replace('"$PACKAGE" == "packages/release"', '"$PACKAGE" == "packages/none"'); }],
-  ["the gate package exclusion by name goes", (d) => { const s = d.jobs.publish.steps.at(-1); s.run = s.run.replace('"$name" == "@rightkit/release"', '"$name" == "@rightkit/none"'); }],
+  ["a package exclusion by folder returns", (d) => { d.jobs.publish.steps[0].run += '\nif [[ "$PACKAGE" == "packages/release" ]]; then exit 1; fi'; }],
+  ["a package exclusion by name returns", (d) => { const s = d.jobs.publish.steps.at(-1); s.run = 'if [[ "$name" == "@rightkit/release" ]]; then exit 1; fi\n' + s.run; }],
   ["provenance goes", (d) => { const s = d.jobs.publish.steps.at(-1); s.run = s.run.replace("--provenance ", ""); }],
   ["id-token goes", (d) => { d.jobs.publish.permissions["id-token"] = "read"; }],
   ["the package check goes", (d) => { d.jobs.publish.steps = d.jobs.publish.steps.filter((s) => !/@rightkit\/\[a-z0-9-\]/.test(String(s.run ?? "")) || /main-green/.test(String(s.run ?? ""))); }],

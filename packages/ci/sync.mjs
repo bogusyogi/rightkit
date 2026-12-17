@@ -122,6 +122,47 @@ export function lineDiff(oldText, newText) {
   return out;
 }
 
+/** The steps of a workflow file as { name, command }: a step is a list item that opens with name:, uses: or run:; its command is the
+ * run: or uses: value, whitespace-normalised. */
+function stepsOf(text) {
+  const lines = text.split("\n");
+  const steps = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const open = /^( *)- (name|uses|run):/.exec(lines[i]);
+    if (!open) continue;
+    const indent = open[1].length;
+    let end = i + 1;
+    while (end < lines.length && (lines[end].trim() === "" || lines[end].search(/\S/) > indent)) end += 1;
+    const keys = new Map();
+    let key = null;
+    lines.slice(i, end).forEach((line, n) => {
+      const body = n === 0 ? `${" ".repeat(indent + 2)}${line.slice(indent + 2)}` : line;
+      const head = body.search(/\S/) === indent + 2 ? /^ *([A-Za-z_][\w-]*):\s*(.*)$/.exec(body) : null;
+      if (head) { key = head[1]; keys.set(key, head[2]); } else if (key) keys.set(key, `${keys.get(key)} ${body.trim()}`);
+    });
+    const norm = (value) => String(value ?? "").replace(/^[|>][-+]?\s*/, "").replace(/\s+/g, " ").trim();
+    steps.push({ name: norm(keys.get("name")), command: norm(keys.get("run") ?? keys.get("uses")) });
+    i = end - 1;
+  }
+  return steps;
+}
+
+/** Steps present in the file on disk that the new render lacks: what a regeneration would silently drop. A named step is matched by its
+ * name. An unnamed step (the generator's own checkout, setup and install steps) is matched by its exact command, and what is left over
+ * counts: a pin bump or a changed install command swaps one unmatched step for another and drops nothing, while an extra unnamed
+ * step in the file is the app's own. */
+export function droppedSteps(existing, rendered) {
+  const next = stepsOf(rendered);
+  const old = stepsOf(existing);
+  const names = new Set(next.map((step) => step.name).filter(Boolean));
+  const commands = new Set(next.map((step) => step.command).filter(Boolean));
+  const droppedNamed = old.filter((step) => step.name && !names.has(step.name));
+  const oldCommands = new Set(old.map((step) => step.command).filter(Boolean));
+  const oldUnmatched = old.filter((step) => !step.name && !commands.has(step.command));
+  const nextUnmatched = next.filter((step) => !step.name && !oldCommands.has(step.command));
+  return [...droppedNamed, ...(oldUnmatched.length > nextUnmatched.length ? oldUnmatched : [])];
+}
+
 /**
  * Compute the sync plan without writing anything: visibility check, manifest
  * load, per-lane render, diff against what's on disk, plus removal of any
@@ -168,6 +209,11 @@ export async function planSync(repoPath, deps = {}, manifestOverride = null) {
     } else if (existing !== null && !existing.startsWith(MANAGED_MARKER)) {
       changes.push({ lane, filename, action: "managed-conflict", before: existing, diff: [] });
     } else {
+      const dropped = existing === null ? [] : droppedSteps(existing, content);
+      if (dropped.length) {
+        changes.push({ lane, filename, action: "dropped-step", before: existing, diff: [], dropped });
+        continue;
+      }
       changes.push({ lane, filename, action: existing === null ? "create" : "update", before: existing, diff: lineDiff(existing, content), content });
     }
   }
@@ -179,9 +225,13 @@ export async function planSync(repoPath, deps = {}, manifestOverride = null) {
   }
 
   const conflicts = changes.filter((change) => change.action === "managed-conflict");
-  return conflicts.length
-    ? { ok: false, stage: "managed-conflict", errors: conflicts.map((change) => `${change.filename} is unmanaged`), warnings, changes }
-    : { ok: true, stage: "planned", errors: [], warnings, changes };
+  if (conflicts.length) return { ok: false, stage: "managed-conflict", errors: conflicts.map((change) => `${change.filename} is unmanaged`), warnings, changes };
+  const dropping = changes.filter((change) => change.action === "dropped-step");
+  if (dropping.length) {
+    const errors = dropping.flatMap((change) => change.dropped.map((step) => `${change.filename}: regenerating would drop the app's own step ${step.name ? JSON.stringify(step.name) : "(unnamed)"}${step.command ? ` (${step.command})` : ""}; keep it out of a managed workflow (a kind: "custom" workflow in the manifest holds app steps) or delete it from the file on purpose, then sync again`));
+    return { ok: false, stage: "dropped-step", errors, warnings, changes };
+  }
+  return { ok: true, stage: "planned", errors: [], warnings, changes };
 }
 
 /** Apply a plan produced by planSync: write/update/remove files on disk. */

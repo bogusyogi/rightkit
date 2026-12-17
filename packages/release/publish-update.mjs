@@ -15,6 +15,7 @@ import { assertCleanSource } from "./source-gate.mjs";
 import { verifyPublicationRelease, PublicationError, assertArtifactUnchanged, digestBytes } from "./publication-artifacts.mjs";
 import { putVerifiedR2Artifact } from "./r2-verified-upload.mjs";
 import { verifyPlatformTrust } from "./github-release.mjs";
+import { gateAdmissionRefusal, readGateStored } from "./gate-release-admission.mjs";
 import { admitInstalledQa } from "./release-qa-audit.mjs";
 import { RIGHT_SUITE_API_ORIGIN, RIGHT_SUITE_GATED_ARTIFACT_HOST, RIGHT_SUITE_PUBLIC_INSTALLER_BASE } from "./suite-api.generated.mjs";
 import { assertAssetName, assertGitHubRepository, assertUpdaterKeyId, assertUpdaterPlatform, assertUpdaterSignature, buildLatestJson, githubAssetUrl, githubTag, publishGitHubUpdaterRelease, resolveUpdaterTrust } from "./github-updater-release.mjs";
@@ -90,6 +91,14 @@ if (!dryRun || releaseId) {
   else console.log("no sealed installer; skipping installer platform trust check (github-releases updater-only seal)");
   for (const artifact of sealed.artifacts.values()) assertArtifactUnchanged(artifact);
   if (!dryRun) {
+    const admissionRefusal = gateAdmissionRefusal({
+      gateAdmission: sealed.manifest.gateAdmission,
+      commit,
+      readStored: ({ commit: c, to, requireOutputs }) => readGateStored({ commit: c, repo: repoRoot, ...(to ? { to } : {}), ...(requireOutputs !== undefined ? { requireOutputs } : {}) }),
+      files: sealed.manifest.files,
+      manifest: sealed.manifest,
+    });
+    if (admissionRefusal) fail(`gate admission refused: ${admissionRefusal}`);
     const sealedDigests = [digestBytes(readFileSync(sealed.manifestPath)), ...(sealed.manifest.files ?? []).map((item) => item.sha256)];
     const receiptProblem = qaReceiptFileProblem(qaReceipt, { sealedPackageSha256: sealedDigests });
     if (receiptProblem) fail(`${receiptProblem}; publish of ${releaseId} refused`);

@@ -948,19 +948,19 @@
         "install": {
           "react": "19.3.1",
           "react-dom": "19.3.1",
-          "@rightkit/app-update": "0.4.4",
+          "@rightkit/app-update": "0.4.9",
           "@rightkit/ci": "0.3.2",
-          "@rightkit/legal": "0.6.3",
+          "@rightkit/legal": "0.6.4",
           "@rightkit/legal-ui": "0.4.2",
-          "@rightkit/license": "0.3.2",
-          "@rightkit/logs": "0.1.6",
-          "@rightkit/onboarding": "0.6.5",
+          "@rightkit/license": "0.3.6",
+          "@rightkit/logs": "0.1.8",
+          "@rightkit/onboarding": "0.6.13",
           "@rightkit/outdated": "0.3.1",
-          "@rightkit/platform-ui": "0.4.1",
-          "@rightkit/react-shell": "0.7.4",
+          "@rightkit/platform-ui": "0.4.6",
+          "@rightkit/react-shell": "0.9.0",
           "@rightkit/release": "0.6.52",
           "@rightkit/tauri-shell": "0.1.4",
-          "@rightkit/theme": "0.3.3"
+          "@rightkit/theme": "0.3.5"
         },
         "declaredOnly": [
           "@phosphor-icons/react",
@@ -973,7 +973,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-core/README.md": "80128c86df54e0d298c40f89690e108d4c5fbf0ab0e43a064ad2df1aaf8bbde9",
         "ci/consumers/npm/agent-ui-core/consumer.mjs": "dbf03977682a09f7ff267b16bc0bf414c8ad38e14ee63be905156dcb6b116ca5",
-        "ci/consumers/npm/agent-ui-core/package.json": "e581d0834138375f1a727f6ce00bc8a826a69efea7080b41bcc74d01e22e2896",
+        "ci/consumers/npm/agent-ui-core/package.json": "5655ba376658a7eb6f7e2a23a7466f8b103071cb6a88ed2d6413f7e273cbb354",
         "ci/consumers/npm/agent-ui-core/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -2735,7 +2735,7 @@
       "pkId": "PK26",
       "id": "ci/consumers/rightkit-llm/src/main.rs",
       "files": {
-        "Cargo.toml": "7fd499a986f6d32c31dc34599adebb9ec8ae521a0dce279f07147bc2abb5ab33",
+        "Cargo.toml": "618be5c75cdd6e03331358fdd07c5622862f65314af624a4ed86773bee21c815",
         "README.md": "b6615409fe6230ce89f536708e07002b33df0b9712c828baca6335480662e47a",
         "src/main.rs": "af9e5de71bcd646a770d34f76853e42621347b156f0a5cd6e440f138022c36fa"
       }
@@ -3142,7 +3142,7 @@
       "pkId": "PK69",
       "id": "ci/consumers/rightkit-agent-engine-protocol/src/main.rs",
       "files": {
-        "Cargo.toml": "fdf6dae6084d139cfc7bd8426dff67624cfd37ca0a411a7575f24a7397b9ccfc",
+        "Cargo.toml": "4cf4b1d4918e41f84fc2eb152b1e0b30371dfb01813f0e2cc64e9151c5d8354d",
         "README.md": "97be1f861cddc689daca2c7f71585ac54b31c91810930ef9d635eda2e7c817a1",
         "src/main.rs": "746b26ce31a67e4420a9334d926c1a6f891357fc1e971e9001086e3cb2f28dc2"
       }
@@ -3241,7 +3241,7 @@
       "pkId": "PK81",
       "id": "ci/consumers/rightkit-bot-messaging/src/main.rs",
       "files": {
-        "Cargo.toml": "af90d2d84470df390ddd2310c0ed7670e2677784d79c1b6a10be3d4c9a41f7b6",
+        "Cargo.toml": "7c167d8adc6c0facd944ca10b330b83b97dbae7543b3c92bf42cb24024f5793f",
         "README.md": "c8d1c29165a7352f1eac04ecb15cac3eec7c6b796a40598a1ea9a060af2b6d6a",
         "src/main.rs": "cf4576f8915937d402d51eb0ea51eb5959e716a1b96a9e0e7824413138bbfcc0"
       }
@@ -3805,7 +3805,7 @@
       "pkId": "PK154",
       "id": "ci/consumers/rightkit-agent-engine-core/src/main.rs",
       "files": {
-        "Cargo.toml": "37e887dd9f2618e5426138d2b5cd6ed91538e1bd37161e7d293f739f44260166",
+        "Cargo.toml": "c51aeb7e186a5daf36270e9c112449f3342f14ea9575a6f3bdcbc513b176dbb6",
         "README.md": "fec1f84333d677725e9c5f37281264f6e94f98573a36c1c71bd61f3af940d318",
         "src/main.rs": "02b9514066b4ac2d5bc5f6a2b43592073330373b8e14d3f06046ca2422c18da8"
       }
@@ -4012,7 +4012,7 @@
       "pkId": "PK172",
       "id": "ci/consumers/rightkit-agent-server/src/main.rs",
       "files": {
-        "Cargo.toml": "ff535aac650fb72102ef2dc9d1ef8bed0f349b79e4b2d671c8e589f6e7985c3d",
+        "Cargo.toml": "0069ce3e16f1bb32cf38864426458a6f97ae42882555634d4644294a2e97dbe8",
         "README.md": "ad9496a48ad63d85236486a2dab9f9016965fdb5c119cceba0ed835e4bbe881f",
         "src/main.rs": "be762334bd5b257424fc1337723f25f0d5b589b5abcadd1634c4e4dbdd7b227b"
       }
@@ -4021,7 +4021,7 @@
       "pkId": "PK173",
       "id": "ci/consumers/rightkit-agent-skills/src/main.rs",
       "files": {
-        "Cargo.toml": "786b3f430a79298388e6cd22a41709b57be7fadc91871311cda189542d571f4e",
+        "Cargo.toml": "cfc5b03471d35fd71d15a552b410aa093453b3e665b5b38c7727ccfd284bccd9",
         "README.md": "c1aa7cfc7c4ad5337062561eea539963247d9a5380f0a82adb1a3994b77f8f01",
         "src/main.rs": "133df2f19d804d3265839934837a16569f63852d94fb8af01fbf9db5f70d5197"
       }
@@ -4427,7 +4427,7 @@
       "pkId": "PK251",
       "id": "ci/consumers/rightkit-agent-coding-tools/src/main.rs",
       "files": {
-        "Cargo.toml": "1ac2902a0cca35c761acd74efd02399fe8302e9601d7d5212b04d7b14e723e06",
+        "Cargo.toml": "f5847a5ab19bfa2e0938063b12c53bfd3238f439f919ae9b41d44ff6083b25d3",
         "README.md": "869a94a5e9d713d8a403923427381947e95f3b61ab0ebea9ec8d28a851b036b7",
         "src/main.rs": "84a6ef8ee020b776525e6efd185c1e649458f162e44450a3d5df504951d37273"
       }

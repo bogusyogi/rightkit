@@ -1,6 +1,8 @@
 # Agent ownership policy hooks
 
-`ownership-write-hook-cli.mjs` adds secondary feedback for Claude `Write`/`Edit`/`MultiEdit` and shell (`Bash`) calls, and for Codex `apply_patch` and shell (`exec_command`) calls. Both adapters deny writes targeting ownership exception or platform trust records. `ownership-session-hook-cli.mjs` adds the current RightKit ownership index at session start. Hook feedback is fail-open for ambiguous edits; build admission remains authoritative.
+`ownership-write-hook-cli.mjs` checks Claude `Write`, `Edit`, `MultiEdit` & `Bash` plus Codex `apply_patch` & `exec_command`. Both adapters deny writes targeting ownership exceptions or platform trust records. Ambiguous edits pass through. Build admission remains authoritative. `ownership-session-hook-cli.mjs` provides an ownership lookup command & available update count at startup.
+
+From this package, run `node src/ownership-session-hook-cli.mjs --lookup release-tooling` to check one capability or package. Use `--catalog` for full results. Staged versions need verification. A dependency declaration alone cannot prove integration.
 
 Install the fifteen runtime assets (`src/install-policy-assets.mjs:9-25`) & append the hook records to both host configs:
 

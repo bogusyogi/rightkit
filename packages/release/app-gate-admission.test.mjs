@@ -38,9 +38,9 @@ test("the reader asks the gate once, for `stored` only, in the repository, and r
   assert.deepEqual(r.calls[0].argv, ["stored", path.resolve(os.tmpdir()), "--commit", COMMIT, "--to", "package"]);
   assert.equal(r.calls[0].cwd, path.resolve(os.tmpdir()));
   // A gate in the RustRight folder that is not the pinned one is never asked `stored`.
-  const other = reader(reply(), 0, "9".repeat(40));
+  const other = reader(reply(), 0, `${GATE_COMMIT} with changes not committed`);
   const wrong = other.read({ commit: COMMIT });
-  assert.equal(wrong.ok, false); assert.equal(wrong.early, true); assert.match(wrong.problems.join(" | "), /not the pinned one: the installed gate is 9{40}, the door needs /);
+  assert.equal(wrong.ok, false); assert.equal(wrong.early, true); assert.match(wrong.problems.join(" | "), /not the pinned one: the installed gate is ".*with changes not committed", the door needs /);
   assert.equal(other.calls.length, 0, "`gate stored` was asked of a gate that is not the pinned one");
   const none = readGateStored({ commit: COMMIT, repo: os.tmpdir(), managedGate: () => ({ gate: null, problem: "the managed gate is not installed on this host" }), spawn: () => { throw new Error("must not start a process"); } });
   assert.equal(none.ok, false); assert.equal(none.early, true); assert.match(none.problems.join(" | "), /managed gate is not installed on this host/);

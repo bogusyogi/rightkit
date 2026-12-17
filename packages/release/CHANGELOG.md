@@ -1,8 +1,16 @@
 # Changelog
 
+## 0.6.104
+
+- Allow non-compiling `cargo about`, `cargo update`, and `cargo generate-lockfile` to run directly without the retired runtime client.
+- Add deterministic `.tar.gz` + POSIX `install.sh` (with `postSwapArgs`, signed manifest verification, pre-extraction link/traversal refusal, and macOS notarization checks) alongside Windows `.zip` + `install.ps1` in `right-release direct-release`.
+- Recognize Go `gate` `linkGit` snapshots (`GATE_COMMIT`, `GATE_HOME`, `GATE_WORKSPACE`, `GATE_LANE`) in `readSourceSplit`, `app-check`, `release`, and split `CARGO_TARGET_DIR` artifact paths (`macPackage`/`winPackage`).
+- Split unsigned `producer.files[]` from post-gate signed `final.files[]` in sealed release manifests and support `commit-qualified` / `producer` `admit-seal` + `publish-update` gate admission for signed desktop releases (`P0-3`).
+- Gate v0.6 Wave 1 (`S3`–`S6`, `S3b`): minimum-version gate door check, ordinary `publish-npm-owner.yml` route for `@rightkit/release`, and portable checkout-relative agent hook paths.
+
 ## 0.6.103
 
-- Pin RustRight acbdad618 for shared account-wide Cargo intermediates, cross-home trim protection, bounded Rustup ownership and compiler refusal in preflight and Go QA. This engine also takes out the programs a dead test run leaves behind, keeps a lock or reader let go twice from closing another file, compiles again what a stopped Cargo left unfinished before the next compile, and on Windows replaces a job's record while a reader has it open. Its Rustup observer records the download progress Rustup 1.29 prints, so the toolchain journey can interrupt a real install, and it keeps a build copy restored from a hosted cache instead of rewriting its files.
+- Pin RustRight 99de9e3f9 for shared account-wide Cargo intermediates, cross-home trim protection, bounded Rustup ownership and compiler refusal in preflight and Go QA. This engine also takes out the programs a dead test run leaves behind, keeps a lock or reader let go twice from closing another file, compiles again what a stopped Cargo left unfinished before the next compile, and on Windows replaces a job's record while a reader has it open. Its Rustup observer records the download progress Rustup 1.29 prints, so the toolchain journey can interrupt a real install, and it keeps a build copy restored from a hosted cache instead of rewriting its files. It also carries an end-to-end test for every SSOT failure record still unmet; the ones that replay a failure that still happens are kept apart behind the `openfailure` build tag, so the ordinary suite stays usable.
 - Return the actual public route and exact engine identity in JSON without repeating a request. Preserve generated mixed-workspace declarations and require real packed native, live CI-only, upgrade, toolchain recovery and hosted cache evidence before the original paired archives can be published.
 - `right-release sync` names what an app frontend's type check reads (the frontend and the local packages it declares, never the whole repository, which the gate's standard refuses) and runs it as `right-release typecheck`, which fails when tsc opens a repository file outside those names.
 

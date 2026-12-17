@@ -14,14 +14,14 @@ export function assertJoinedGateRoute(doc) {
   const inputs = doc.on.workflow_dispatch.inputs;
   assert.equal(inputs.gate_acceptance, undefined, "no user-supplied acceptance folder");
   assert.ok(inputs.gate_acceptance_waiver, "the existing product-route waiver input is unchanged");
-  assert.deepEqual(inputs.source_profile.options, ["product", "gate"]);
-  assert.deepEqual(doc.on.workflow_run.workflows, ["publish", "Qualify the gate package on Windows and macOS"]);
+  assert.equal(inputs.source_profile, undefined, "one source: publish.yml");
+  assert.equal(doc.on.workflow_run, undefined, "publish-direct runs by manual dispatch only (#2393)");
   assert.equal(doc.jobs["gate-admission"], undefined, "qualification is not repeated during publication");
   assert.deepEqual(Object.keys(doc.jobs).sort(), ["main-green", "upload"]);
   assert.equal(doc.jobs.upload.needs, "main-green");
-  assert.match(doc.jobs["main-green"].if, /inputs\.source_profile != 'gate'/);
-  assert.match(doc.jobs.upload.if, /needs\.main-green\.result == 'skipped'/);
-  assert.match(doc.jobs.upload.if, /inputs\.source_profile == 'gate'/);
+  assert.equal(doc.jobs["main-green"].if, undefined, "every publication needs the green ci run");
+  assert.match(doc.jobs.upload.if, /needs\.main-green\.result == 'success'/);
+  assert.doesNotMatch(doc.jobs.upload.if, /skipped/);
   assert.match(doc.jobs.upload.if, /github\.ref == 'refs\/heads\/main'/);
   assert.equal(doc.jobs.upload.env.PUBLISH_QUALIFIED_SOURCE_DIR, "${{ github.workspace }}/qualified-source");
   const steps = doc.jobs.upload.steps;
@@ -36,11 +36,10 @@ export function assertJoinedGateRoute(doc) {
   const commands = steps.filter((step) => /reviewed-candidate\.mjs run-qualified/.test(step.run ?? ""));
   assert.equal(commands.length, 3, "identification and the two existing registry upload paths");
   for (const step of commands) {
-    assert.match(step.env.PUBLISH_QUALIFIED_PROFILE, /Qualify the gate package on Windows and macOS/);
+    assert.equal(step.env.PUBLISH_QUALIFIED_PROFILE, undefined);
     assert.equal(step.env.RK_GATE_ADMISSION_RECORD, undefined, "no input or arbitrary path becomes an admission record");
   }
-  assert.match(steps.find((step) => step.with?.["sparse-checkout"])?.with["sparse-checkout"], /scripts\/ci\/gate-qualification\.mjs/);
-  assert.doesNotMatch(JSON.stringify(steps), /qualify-gate-package\.mjs|gate-release-admission\.mjs|\b(?:npm|pnpm) pack\b|go build|cargo build/, "promotion only verifies and uploads original bytes");
+  assert.doesNotMatch(JSON.stringify(steps), /gate-release-admission\.mjs|\b(?:npm|pnpm) pack\b|go build|cargo build/, "promotion only verifies and uploads original bytes");
   return true;
 }
 
@@ -51,8 +50,8 @@ test("publication accepts the authenticated joined gate source and retains the p
 const mutations = [
   ["the acceptance input returns", (d) => { d.on.workflow_dispatch.inputs.gate_acceptance = { type: "string" }; }],
   ["the gate-admission job returns", (d) => { d.jobs["gate-admission"] = { "runs-on": "ubuntu-24.04", steps: [] }; }],
-  ["the gate trigger goes", (d) => { d.on.workflow_run.workflows = ["publish"]; }],
-  ["the profile binding goes", (d) => { delete d.jobs.upload.steps.find((step) => /run-qualified --identify/.test(step.run ?? "")).env.PUBLISH_QUALIFIED_PROFILE; }],
+  ["a workflow_run trigger returns", (d) => { d.on.workflow_run = { workflows: ["publish", "Qualify the gate package on Windows and macOS"] }; }],
+  ["a profile binding returns", (d) => { d.jobs.upload.steps.find((step) => /run-qualified --identify/.test(step.run ?? "")).env.PUBLISH_QUALIFIED_PROFILE = "gate"; }],
   ["a step names an arbitrary record", (d) => { d.jobs.upload.steps.find((step) => /run-qualified --identify/.test(step.run ?? "")).env.RK_GATE_ADMISSION_RECORD = "input.json"; }],
   ["candidate SHA selects the verifier code", (d) => { d.jobs.upload.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with.ref = "${{ inputs.head_sha }}"; }],
   ["candidate scripts enter the metadata checkout", (d) => { d.jobs.upload.steps.find((step) => step.with?.path === "qualified-source").with["sparse-checkout"] += "\nscripts/ci\n"; }],
@@ -65,10 +64,8 @@ for (const [name, mutate] of mutations) {
   });
 }
 
-// 15 December 2026: publish-direct 49484342513 refused @rightkit/release 0.6.103 at upload with "Cannot find module
-// scripts/ci/gate-regressions.mjs imported from scripts/ci/gate-native-result.mjs": the upload job checks out only the
-// files it lists, and #2382 gave gate-native-result.mjs imports the list did not carry. Every module the scripts it
-// runs import (statically, relatively) must be in its sparse checkout, and so must a file one of them reads on load.
+// The upload job checks out only the files it lists: every module the scripts it runs import (statically, relatively)
+// must be in its sparse checkout (publish-direct 49484342513 refused a release for one missing module).
 test("the upload job's sparse checkout holds every module its scripts import", () => {
   const rootUrl = new URL("../../", import.meta.url);
   const steps = load().jobs.upload.steps;
@@ -79,8 +76,7 @@ test("the upload job's sparse checkout holds every module its scripts import", (
   const rel = (url) => url.pathname.slice(rootUrl.pathname.length);
   const missing = new Set();
   const seen = new Set();
-  // From what the job runs (every `node <script>` in its steps) and the gate verifiers it loads by dynamic import
-  // (every listed scripts/ci/gate-*.mjs, gate-qualification.mjs among them).
+  // From what the job runs (every `node <script>` in its steps) and every listed scripts/ci/gate-*.mjs.
   const stack = [...new Set([...steps.flatMap((s) => [...String(s.run ?? "").matchAll(/\bnode\s+(\S+\.mjs)/g)].map((m) => m[1])),
     ...sparse.filter((f) => /^scripts\/ci\/gate-[\w-]+\.mjs$/.test(f))])];
   assert.ok(stack.length, "the upload job runs a script");
@@ -97,6 +93,4 @@ test("the upload job's sparse checkout holds every module its scripts import", (
     }
   }
   assert.deepEqual([...missing].sort(), [], "modules the upload job imports but does not check out");
-  // gate-regressions.mjs reads the ledger when it loads.
-  assert.ok(listed.has("docs/gate-acceptance/README.md"), "the ledger gate-regressions.mjs reads on load");
 });

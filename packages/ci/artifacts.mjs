@@ -115,8 +115,24 @@ export function treeDigest(files) {
   return crypto.createHash("sha256").update(lines.join("")).digest("hex");
 }
 
+/** True when `command` is an executable file in a PATH directory (PATHEXT too on Windows). */
+function onPath(command) {
+  const exts = process.platform === "win32" ? ["", ...(process.env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";").filter(Boolean)] : [""];
+  for (const dir of (process.env.PATH ?? "").split(path.delimiter).filter(Boolean)) {
+    for (const ext of exts) {
+      const candidate = path.join(dir, command + ext);
+      try {
+        if (!fs.statSync(candidate).isFile()) continue;
+        fs.accessSync(candidate, fs.constants.X_OK);
+        return true;
+      } catch { /* not here */ }
+    }
+  }
+  return false;
+}
+
 /**
- * Fetch, merge, verify. `deps.execFile(cmd, args, opts)` defaults to child_process.execFile (promisified).
+ * Fetch, merge, verify.`deps.execFile(cmd, args, opts)` defaults to child_process.execFile (promisified).
  * Returns the receipt; throws a coded Error on any failure (staging removed, output tree untouched).
  */
 export async function fetchArtifacts(options, deps = {}) {
@@ -124,6 +140,12 @@ export async function fetchArtifacts(options, deps = {}) {
   const out = path.resolve(options.out);
   const repoArg = options.repo ?? "{owner}/{repo}";
   const gh = (args) => execFile("gh", args, { maxBuffer: 64 * 1024 * 1024 });
+
+  // The extractor is found before any download: a machine without it is not a failed download. An injected execFile fakes the extractor too.
+  const extractor = process.platform === "win32" ? "tar" : "unzip";
+  if (!(deps.hasTool ?? (deps.execFile ? () => true : onPath))(extractor)) {
+    throw fail("ARTIFACTS_EXTRACTOR", `${extractor} is not on PATH: it unpacks the artifact archives, so nothing was downloaded; install ${extractor} and retry`);
+  }
 
   let listed;
   try {

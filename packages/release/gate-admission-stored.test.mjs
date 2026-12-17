@@ -39,7 +39,7 @@ function packArchive(dir, name, pkg) {
 // The stand-in prints what the plan file says and exits as it says; it logs every start with its arguments.
 const STAND_IN = `const fs = require("node:fs");
 // The pin check (gate version) is answered first and is not a start of gate stored.
-if (require("node:path").basename(process.argv[1]) === "version") { fs.writeSync(1, "simple-gate 0.5.0 " + process.env.RK_TEST_GATE_VERSION_COMMIT + "\\n"); process.exit(0); }
+if (require("node:path").basename(process.argv[1]) === "version") { fs.writeSync(1, "simple-gate " + (process.env.RK_TEST_GATE_VERSION || "0.5.0") + " " + process.env.RK_TEST_GATE_VERSION_COMMIT + "\\n"); process.exit(0); }
 fs.appendFileSync(process.env.RK_TEST_GATE_LOG, JSON.stringify({ argv: process.argv.slice(1), cwd: process.cwd() }) + "\\n");
 const plan = JSON.parse(fs.readFileSync(process.env.RK_TEST_GATE_PLAN, "utf8"));
 fs.writeSync(1, plan.stdout);
@@ -267,7 +267,7 @@ test("a selected workspace whose package step declares no outputs in the commit'
 }));
 
 test("a managed-folder gate that is not the pinned one is never asked `stored`: admission is refused before the reply is read", () => withScene(({ repo, archiveFile, env, starts, admit }) => {
-  refused(admit({ env: { ...env, RK_TEST_GATE_VERSION_COMMIT: "9".repeat(40) } }), /not the pinned one: the installed gate is 9{40}, the door needs /);
+  refused(admit({ env: { ...env, RK_TEST_GATE_VERSION: "0.4.9" } }), /not the pinned one: the installed gate is 0\.4\.9, the door needs 0\.5\.0 or later/);
   refused(admit({ env: { ...env, RK_TEST_GATE_VERSION_COMMIT: `${GATE_COMMIT} with changes not committed` } }), /not the pinned one/);
   assert.equal(starts().length, 0, "`gate stored` was asked of a gate that is not the pinned one");
   assert.ok(archiveFile && repo);

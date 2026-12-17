@@ -7,6 +7,7 @@
 //   right-release scan --list                  the Class A rule ids, one per line
 //   right-release scan <id> [files...]         exit 0 pass, 1 findings, 2 could not run
 //   right-release steps --host <h> [--root <dir>] [--runner "<command>"] [--fingerprint <text>]...
+//   right-release steps --qualification-plan --host <h> [--root <dir>] [--verify <plan.json>]
 //
 // A scan id is a rule id (`node-check`) or one row of it (`changelog-version:rightkit-adapt`). With files,
 // only those files are planned (the gate's per-file checks pass the files that changed); with none, every
@@ -297,9 +298,12 @@ export async function typecheckCommand(argv, { cwd = process.cwd(), out = (l) =>
   let root;
   try { root = fs.realpathSync(execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", windowsHide: true }).trim()); }
   catch { err("right-release typecheck: could not run: the folder is not in a git checkout"); return 2; }
-  const dir = path.relative(root, fs.realpathSync(cwd)).split(path.sep).join("/");
+  const here = path.relative(root, fs.realpathSync(cwd)).split(path.sep).join("/");
+  // A frontend at the repository's root is the repository: its folder cannot be one of the paths it names, so what it names is
+  // what its tsconfig lists (app-sync.mjs frontendTypecheck), and the check below holds tsc to exactly that.
+  const dir = here || ".";
   const inside = (f) => reads.some((r) => f === r || f.startsWith(`${r}/`));
-  if (!dir || dir.startsWith("..") || !reads.includes(dir)) { err(`FAIL typecheck ${dir || "."}: the frontend's folder is not one of the paths it names`); return 1; }
+  if (here.startsWith("..") || (here && !reads.includes(here)) || (!here && reads.includes("."))) { err(`FAIL typecheck ${dir}: the frontend's folder is not one of the paths it names`); return 1; }
   const reach = tsconfigReach(root, dir);
   const beyond = reach.ok ? [...reach.configs, ...reach.paths].filter((f) => !inside(f) && !f.split("/").includes("node_modules")) : [];
   if (!reach.ok || beyond.length) {
@@ -426,6 +430,39 @@ export function splitRootByCrate(root, w, { exists = (f) => fs.existsSync(path.j
   return out;
 }
 
+// The planner's cargo rows (cross-targets.mjs oneOutput) say `--profile release` and name the host's `--target`. The
+// pinned gate admits neither as it is written:
+//  - gate-standard S4 asks for the one spelling `--release` ("must be --release --locked"): the same profile, and only
+//    the words before `--` change;
+//  - the gate's compiler admission (qualification-gate/src/standin.go offPolicy) reads rustdoc's output folder, which
+//    is `target/<triple>/doc` when `cargo doc` names a target, as a profile called `<triple>` and refuses it. A doc row
+//    builds for the host with no `--target`: documentation lands in `target/doc`, which it admits.
+export function gateArgs(tool, args) {
+  if (tool !== "cargo") return args;
+  const end = args.indexOf("--") < 0 ? args.length : args.indexOf("--");
+  const doc = args[0] === "doc";
+  const out = [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (i < end && args[i] === "--profile" && args[i + 1] === "release") { out.push("--release"); i += 1; }
+    else if (i < end && doc && args[i] === "--target") i += 1;
+    else if (i < end && doc && args[i].startsWith("--target=")) continue;
+    else out.push(args[i]);
+  }
+  return out;
+}
+
+// The gate finds the programs a step needs by splitting it at white space and skipping leading NAME=value words
+// (qualification-gate/src/preflight.go programsOf), so a quoted value with a space in it (`RUSTDOCFLAGS='-D warnings'`)
+// reads as a program called `warnings` and the run is refused before anything compiles. A step with such a leading word
+// starts with `env`, which the gate leaves unnamed and the shell runs the same.
+const SPACED_ENV = /^(?:[A-Za-z_][A-Za-z0-9_]*=(?:[^\s']|'[^']*')*\s+)*[A-Za-z_][A-Za-z0-9_]*='[^']* [^']*'/;
+export const gateStep = (cmd) => (SPACED_ENV.test(cmd) ? `env ${cmd}` : cmd);
+export function forGate(list) {
+  const step = (x) => (typeof x === "string" ? gateStep(x) : { ...x, cmd: gateStep(x.cmd) });
+  const own = (w) => { const next = { ...w }; for (const key of ["b", "build", "tests", "package", "setup"]) if (Array.isArray(w[key])) next[key] = w[key].map(step); return next; };
+  return { ...list, setup: list.setup.map(step), checks: list.checks.map(step), workspaces: list.workspaces.map(own) };
+}
+
 const HOSTS = { linux: "linux", darwin: "darwin", win32: "win32", windows: "win32", macos: "darwin" };
 
 // A step starts with its environment as `NAME=value` words, in POSIX form (value single-quoted when it needs it). The
@@ -457,7 +494,8 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   for (const s of planned.scans) {
     if (s.deferred && !s.advise) throw new Error(`right-release steps: required row ${s.id} cannot be generated: ${s.deferred}; resolve the prerequisite before replacing the step list`);
   }
-  return renderPlannedSteps(root, planned, { host, runner, fingerprints, checkerDir });
+  const rendered = renderPlannedSteps(root, planned, { host, runner, fingerprints, checkerDir });
+  return platform === "win32" ? rendered : { ...rendered, list: forGate(rendered.list) };
 }
 
 // Formatting only: callers accepting a whole application use generateSteps,
@@ -527,7 +565,7 @@ export function renderPlannedSteps(root, planned, { host, runner = "right-releas
   const words = (r) => {
     const env = Object.entries(r.env ?? {}).map(([k, v]) => `${k}=${/^[A-Za-z0-9@%+=:,./_-]*$/.test(v) ? v : `'${String(v).replace(/'/g, `'"'"'`)}'`}`);
     const quote = (a) => (/^[A-Za-z0-9@%+=:,./_-]+$/.test(a) ? a : `'${String(a).replace(/'/g, `'"'"'`)}'`);
-    return [...env, r.tool, ...r.args.map(quote)].join(" ");
+    return [...env, r.tool, ...gateArgs(r.tool, r.args).map(quote)].join(" ");
   };
   const crateDirs = new Map(crateWorkspaces.crateWorkspaces(root).map((c) => [c.name, c.dir]));
   const declaredNoncompilingTests = planned.scans.filter((x) => x.class === "A" && x.kind === "test");
@@ -633,6 +671,11 @@ export async function stepsCommand(argv, { cwd = process.cwd(), out = (l) => fs.
   const runner = value("--runner") ?? "right-release";
   const fingerprints = argv.flatMap((a, i) => (a === "--fingerprint" ? [argv[i + 1]] : []));
   try {
+    if (argv.includes("--verify") || argv.includes("--qualification-plan")) {
+      const { qualificationCommand } = await import("./qualification-plan.mjs");
+      out(JSON.stringify(qualificationCommand(argv, cwd), null, 2) + "\n");
+      return 0;
+    }
     const { list, notes } = generateSteps(root, { host, runner, fingerprints });
     for (const n of notes) err(`right-release steps: note: ${n}`);
     out(`${JSON.stringify(list, null, 2)}\n`);

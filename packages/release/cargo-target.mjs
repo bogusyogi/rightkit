@@ -14,9 +14,9 @@ export function resolveTargetRoot(manifestPath, options = {}) {
   try {
     const args = ["metadata", "--offline", "--format-version", "1", "--no-deps", "--manifest-path", manifestPath];
     if (options.execFileSync) {
-      output = execute("cargo", args, { cwd: path.dirname(manifestPath), encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+      output = execute("cargo", args, { cwd: path.dirname(manifestPath), ...(options.env ? { env: options.env } : {}), encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     } else {
-      const result = runCargoSync(args, { cwd: path.dirname(manifestPath), encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+      const result = runCargoSync(args, { cwd: path.dirname(manifestPath), ...(options.env ? { env: options.env } : {}), encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
       if (result.error) throw result.error;
       if (result.status !== 0) throw new Error(String(result.stderr ?? "").trim() || `exited ${result.status}`);
       if (typeof result.outputDir === "string") return path.resolve(result.outputDir);

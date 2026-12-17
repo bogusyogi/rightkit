@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { nonCompilingCargoEnv } from "./managed-cargo.mjs";
 import { spawnSync } from "./background-process.mjs";
 import { existsSync, readFileSync, writeFileSync, realpathSync } from "node:fs";
 import path from "node:path";
@@ -99,8 +98,9 @@ export function applyRightkitAdoption(appRoot, versions = loadRightkitVersions()
     for (const file of byFile.keys()) {
       const dir = path.join(appRoot, path.dirname(file));
       if (file.endsWith("package.json")) run("pnpm", ["install", "--lockfile-only", "--ignore-scripts"], dir, runOptions);
-      else run("cargo", ["metadata", "--format-version", "1", "--manifest-path", path.join(appRoot, file)], dir, { ...runOptions, env: nonCompilingCargoEnv(runOptions?.env ?? process.env) });
     }
+    // Gate discovers all Rust workspaces in this checkout. Refresh once per adoption.
+    if (drift.some((item) => item.ecosystem === "cargo")) run("gate", ["lock", "."], appRoot, runOptions);
   }
   return drift;
 }

@@ -9,27 +9,17 @@ import { platformDirOf, platformOfDir } from "./platform-dir.mjs";
 
 const MOBILE_PLATFORMS = new Set(["ios", "android"]);
 
-function refusalStatus(error) {
-  return /^no installed QA receipt/.test(error.message) ? "missing" : "rejected";
-}
 const refusalReason = (error) => String(error.message).split("\n  run:")[0];
-
-export function formatQaWarning({ status, reason, command }) {
-  return `[right-release] QA warning: ${reason}; release continues and is recorded as QA ${status} for audit.${command ? ` Run: ${command}` : ""}`;
-}
 
 export const appOfReleaseId = (releaseId) => String(releaseId).match(/^(.+?)-\d+\.\d+\.\d+(?:[-+].*)?-[0-9a-f]{8}$/)?.[1] ?? String(releaseId);
 
-function admit(check, { warn = (line) => console.error(line), mode = { mode: "warn" }, app } = {}) {
-  try { return { status: "passed", result: check() }; }
+// The installed floor requires launch and critical journeys on desktop.
+// A per-app policy can add refusal context, but cannot waive this floor.
+function admitInstalled(check, { mode, app }) {
+  try { return check(); }
   catch (error) {
-    if (error?.code !== "QA_ADMISSION_REFUSED") throw error;
-    const outcome = { status: refusalStatus(error), reason: refusalReason(error), command: error.command ?? null };
-    if (mode.mode === "refuse") {
-      throw new QaAdmissionError(`QA admission refused for ${app} (policy refuse since ${mode.since} by ${mode.set_by}): ${outcome.reason}`, { command: outcome.command ?? undefined });
-    }
-    warn(formatQaWarning(outcome));
-    return outcome;
+    if (error?.code !== "QA_ADMISSION_REFUSED" || mode.mode !== "refuse") throw error;
+    throw new QaAdmissionError(`QA admission refused for ${app} (policy refuse since ${mode.since} by ${mode.set_by}): ${refusalReason(error)}`, { command: error.command ?? undefined });
   }
 }
 
@@ -63,10 +53,10 @@ export function admitInstalledQa(opts, { provider, now = () => new Date(), ...ho
     return record;
   }
   const { loaded, app, mode } = policyContext(opts, hooks, "installed");
-  const outcome = admit(() => assertInstalledQaAdmission({ ...opts, afterVerify: hardening("installed", opts, loaded, { ...hooks, now }) }), { ...hooks, mode, app });
+  const result = admitInstalled(() => assertInstalledQaAdmission({ ...opts, afterVerify: hardening("installed", opts, loaded, { ...hooks, now }) }), { mode, app });
   const record = {
-    status: outcome.status,
-    ...(outcome.status === "passed" ? { receiptDigest: outcome.result.digest } : { reason: outcome.reason }),
+    status: "passed",
+    receiptDigest: result.digest,
     checkedAt: now().toISOString(),
     provider,
   };

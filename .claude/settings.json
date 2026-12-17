@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node node_modules/@rightkit/release/bin/rightkit-agent-hook.mjs"
+            "command": "node -e \"require(require('node:path').join(process.env.CLAUDE_PROJECT_DIR, 'node_modules/@rightkit/release/bin/rightkit-agent-hook.mjs'))\""
           }
         ]
       }

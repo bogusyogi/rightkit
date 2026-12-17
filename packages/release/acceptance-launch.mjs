@@ -105,6 +105,65 @@ export function exportWindowsProcesses(from, to, { run = execFileSync } = {}) {
   return { kind: "windows-security", from, to, newest: raw?.newest ?? null, continuous: raw?.continuous === true, events, problems };
 }
 
+export function parsePsTable(text) {
+  const rows = [];
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), cmd: m[3] });
+  }
+  return rows;
+}
+
+// An unprivileged process record for Mac and Linux (no eslogger, no sudo): `ps` is read straight after the spawn, every
+// intervalMs while the gate runs and once after it exits, and each program found under the gate's pid is written as the
+// exec/exit lines processesFromEslogger reads. A program that starts and ends between two reads is not seen.
+export function startPosixProcessTree({ rootPid, launcherPid = process.pid, startedAt, argv = [], cwd = null, run = execFileSync, intervalMs = 25 }) {
+  const events = [{ event: "exec", pid: rootPid, ppid: launcherPid, path: process.execPath, args: [process.execPath, ...argv], cwd, time: startedAt }];
+  const open = new Map();
+  let polls = 0; let failures = 0; let firstFailure = null; let timer = null;
+  const at = (stamp) => new Date(stamp).toISOString();
+  const closeAt = (pid, stamp) => { const o = open.get(pid); events.push({ event: "exit", pid, status: null, time: at(Math.max(stamp, o.execMs)) }); open.delete(pid); };
+  const poll = (stamp = Date.now()) => {
+    polls += 1;
+    let rows;
+    // ps shows a program that has ended but not yet been reaped as "(name)"; it is gone, not a new program (Linux marks it "<defunct>").
+    try { rows = parsePsTable(run("ps", ["-axo", "pid=,ppid=,args="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024, windowsHide: true })).filter((r) => !/^\([^\s)]*\)$/.test(r.cmd.trim()) && !/<defunct>$/.test(r.cmd.trim())); }
+    catch (e) { failures += 1; firstFailure ??= String(e?.stderr || e?.message || e).trim().split(/\r?\n/)[0]; return; }
+    const byPid = new Map(rows.map((r) => [r.pid, r]));
+    const kids = new Map();
+    for (const r of rows) { if (!kids.has(r.ppid)) kids.set(r.ppid, []); kids.get(r.ppid).push(r); }
+    const live = new Map();
+    // A program already recorded and still running stays in the tree when its parent has gone and it was handed to init.
+    const queue = [rootPid, ...[...open.keys()].filter((pid) => byPid.get(pid)?.cmd === open.get(pid).cmd)];
+    while (queue.length) for (const r of kids.get(queue.shift()) ?? []) if (r.pid !== rootPid && !live.has(r.pid)) { live.set(r.pid, r); queue.push(r.pid); }
+    for (const pid of open.keys()) if (!live.has(pid) && byPid.get(pid)?.cmd === open.get(pid).cmd) live.set(pid, byPid.get(pid));
+    for (const [pid, o] of [...open]) { const r = live.get(pid); if (!r || r.cmd !== o.cmd) closeAt(pid, stamp); }
+    for (const [pid, r] of live) {
+      if (open.has(pid)) continue;
+      const tokens = r.cmd.trim().split(/\s+/);
+      const parentMs = open.get(r.ppid)?.execMs ?? Date.parse(startedAt);
+      const execMs = Math.max(stamp, parentMs);
+      open.set(pid, { cmd: r.cmd, execMs });
+      events.push({ event: "exec", pid, ppid: r.ppid, path: tokens[0] ?? "", args: tokens, cwd: null, time: at(execMs) });
+    }
+  };
+  poll();
+  timer = setInterval(() => poll(), intervalMs);
+  const stop = () => { if (timer) { clearInterval(timer); timer = null; } };
+  return {
+    stop,
+    finish({ endedAt, code }) {
+      stop();
+      poll(Date.parse(endedAt));
+      for (const pid of [...open.keys()]) closeAt(pid, Date.parse(endedAt));
+      events.push({ event: "exit", pid: rootPid, status: code ?? null, time: endedAt });
+      const to = at(Math.max(Date.now(), Date.parse(endedAt)) + 2000);
+      const problems = failures ? [`ps could not be read on ${failures} of ${polls} reads (${firstFailure})`] : [];
+      return { kind: "posix-process-tree", from: at(Date.parse(startedAt) - 2000), to, newest: to, continuous: failures === 0, events, problems };
+    },
+  };
+}
+
 export const kindOf = (gateArgs) => { const i = gateArgs.indexOf("--to"); return i < 0 ? "check" : gateArgs[i + 1] ?? null; };
 
 export function listFolder(dir, { cap = 200_000 } = {}) {
@@ -173,13 +232,17 @@ export async function launch({ out, commit, kind = null, receiptsDir, limits = n
   record.startedAt = new Date().toISOString(); record.startMono = mono();
   const child = spawnImpl(process.execPath, args, { cwd: repo, windowsHide: true, stdio: ["ignore", logFd, logFd], env: (() => { const e = { ...env }; for (const k of Object.keys(e)) if (/^(RK_GATE_JOBS|RK_GATE_CACHE_DIR)$/i.test(k)) delete e[k]; return e; })() });
   record.gatePid = Number.isInteger(child.pid) ? child.pid : null;
+  const posixTree = !exportProcesses && (platform === "darwin" || platform === "linux") && record.gatePid !== null ? startPosixProcessTree({ rootPid: record.gatePid, startedAt: record.startedAt, argv: args, cwd: repo }) : null;
   save();
   if (typeof onStart === "function") { try { onStart({ child, record: { ...record }, out }); } catch {  } }
   const forward = (sig) => { try { child.kill(sig); } catch {  } };
   process.on("SIGINT", forward); process.on("SIGTERM", forward);
-  const [code, signal] = await new Promise((resolve) => { child.once("error", () => resolve([null, null])); child.once("exit", (c, s) => resolve([c, s])); });
+  let code; let signal;
+  try { [code, signal] = await new Promise((resolve) => { child.once("error", () => resolve([null, null])); child.once("exit", (c, s) => resolve([c, s])); }); }
+  finally { posixTree?.stop(); }
   process.off("SIGINT", forward); process.off("SIGTERM", forward);
   record.endedAt = new Date().toISOString(); record.endMono = mono(); record.exit = code; record.signal = signal ?? null;
+  const posixRecord = posixTree ? posixTree.finish({ endedAt: record.endedAt, code }) : null;
   const rootEntries = (() => { try { return snapRoot ? fs.readdirSync(snapRoot, { withFileTypes: true }) : null; } catch { return null; } })();
   const locksNow = (d) => (rootEntries === null ? null : rootEntries.map((e) => e.name).filter((n) => n.endsWith(".lock")).map((n) => path.join(d, n)));
   const seenLocks = snapRoot ? locksNow(snapRoot) : null;
@@ -206,6 +269,7 @@ export async function launch({ out, commit, kind = null, receiptsDir, limits = n
   const from = new Date(Date.parse(record.startedAt) - 2000).toISOString();
   let exported;
   if (exportProcesses) exported = exportProcesses(from, new Date(Date.now() + 2000).toISOString());
+  else if (posixRecord) exported = posixRecord;
   else if (platform === "win32") {
     const deadline = Date.now() + 30_000;
     for (;;) {

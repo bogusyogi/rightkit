@@ -7,7 +7,8 @@ import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { CHECKER_DIR, FEED_NOT_READ, PER_FILE_INPUTS, TOOL_FINGERPRINTS, VERSION_FEED, cargoLayoutWord, cargoPackageReads, cargoWorkspace, checkerFeed, checkerFiles, checkerLock, checkerFingerprint, checkerIdentity, feedReads, outsideReads, parseJsonc, perFileKeyWord, perFileReads, tsconfigReach, tscReads, watchOpens } from "./check-reads.mjs";
-import { PER_FILE, generateSteps, holdToReads, lockRootsOf, plan, renderPlannedSteps, scanCommand, trackedFiles, trackedLinks, tscOpens } from "./scan-steps.mjs";
+import { generateQualificationPlan } from "./qualification-plan.mjs";
+import { PER_FILE, generateSteps, holdToReads, lockRootsOf, plan, scanCommand, trackedFiles, trackedLinks, tscOpens } from "./scan-steps.mjs";
 import { TSC_PROJECT, runScans } from "../deterministic-scans.mjs";
 import { codeClosure } from "../code-closure.mjs";
 import { loadTomlParse } from "../toml-parser.mjs";
@@ -17,10 +18,29 @@ import { loadTomlParse } from "../toml-parser.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const RUNNER = "node packages/release/cli/right-release.mjs";
-// This repository's end-to-end crates owe qualification that no standalone step list can declare, so the public
-// generator refuses it by name (scan-steps.test.mjs holds that refusal, rightkit#2382). What these tests read is how
-// its rows are rendered: the same plan and the same rendering generateSteps uses, without that acceptance.
-const rootSteps = (options = {}) => renderPlannedSteps(ROOT, plan(ROOT, { platform: "linux", includeTests: true, quietTests: "local" }), { host: "linux", runner: RUNNER, ...options });
+// RightKit owes two installed-app suites. A standalone gate list must still
+// refuse this repository. Use the production qualification plan so those
+// obligations stay visible while exercising the gate's actual read sets.
+const expectedQa = ["test:rust:desktop-app-template/qa-e2e:rightapp-qa-e2e", "test:rust:e2e-app:rke2e-engine"];
+let rootPlan;
+function repositoryPlan(fingerprints) {
+  if (rootPlan && !fingerprints) return rootPlan;
+  const result = generateQualificationPlan(ROOT, "linux", { runner: RUNNER, fingerprints });
+  const suites = result.stages.filter((s) => s.kind === "installed-qa").map((s) => s.id);
+  for (const id of expectedQa) assert.equal(suites.filter((s) => s === id).length, 1, id);
+  assert.equal(result.source.commit, execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim());
+  assert.ok(result.trustedPreflight.some((s) => s.id === "generated-docs" && s.cwd === "trusted-root"));
+  if (!fingerprints) rootPlan = result;
+  return result;
+}
+
+test("publish route retains installed QA in the qualification plan and refuses a standalone omission", () => {
+  const result = repositoryPlan();
+  assert.throws(() => generateSteps(ROOT, { host: "linux", runner: RUNNER }), (error) =>
+    error.message.includes("required qualification work") && expectedQa.every((id) => error.message.includes(id)));
+  console.log("rightkit-qualification-plan " + JSON.stringify({ source: result.source, stages: result.stages.map((s) => s.id), standaloneRefused: true }));
+});
+
 const under = (file, dir) => dir === "." || file === dir || file.startsWith(`${dir}/`);
 const temp = (t, prefix = "rk-reads-") => { const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), prefix)); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
 const writer = (dir) => (f, text) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), typeof text === "string" ? text : `${JSON.stringify(text, null, 2)}\n`); };
@@ -70,9 +90,9 @@ test("every check's key holds the tools on the machine and the checker's code: t
   // In this repository the version feed is a file of the commit, so the checker's word leaves it out.
   const word = checkerFingerprint(undefined, { without: [VERSION_FEED] });
   assert.notEqual(word, checkerFingerprint());
-  const { list } = rootSteps({ fingerprints: ["rustc --version", "node --version"] });
+  const list = repositoryPlan(["rustc --version", "node --version"]).gate;
   assert.deepEqual(list.fingerprints, ["node --version", "pnpm --version", word, "rustc --version"]);
-  assert.deepEqual(rootSteps().list.fingerprints, ["node --version", "pnpm --version", word]);
+  assert.deepEqual(repositoryPlan().gate.fingerprints, ["node --version", "pnpm --version", word]);
 });
 
 // ---- the version feed ----
@@ -137,7 +157,7 @@ test("feedReads: a check that reads less than the repository names the feed unle
 
 test("on this repository a change to the version feed alone runs the checks that read it, and no other", () => {
   const feed = "packages/release/rightkit-versions.json";
-  const { list } = rootSteps();
+  const list = repositoryPlan().gate;
   const rule = (c) => c.id.split(":")[0];
   const holds = (c) => c.reads.some((p) => under(feed, p));
   // Every check either reads the feed or is of a rule shown not to open it.
@@ -445,7 +465,7 @@ test("scan: a rule that passed is then held to its reads, and the hold's answer 
 // ---- this repository ----
 
 test("on this repository every type check names what it reads, and what it names holds its package, its declared packages and its install", () => {
-  const { list } = rootSteps();
+  const list = repositoryPlan().gate;
   const tracked = new Set(trackedFiles(ROOT));
   const typed = list.checks.filter((c) => c.id.startsWith("tsc:"));
   const rows = new Map(plan(ROOT).scans.filter((s) => s.id.startsWith("tsc:")).map((s) => [s.id, s]));
@@ -464,6 +484,14 @@ test("on this repository every type check names what it reads, and what it names
   const byName = new Map(fs.readdirSync(path.join(ROOT, "packages")).filter((n) => fs.existsSync(path.join(ROOT, "packages", n, "package.json"))).map((n) => [manifest(`packages/${n}`).name, `packages/${n}`]));
   const declared = (d) => ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"].flatMap((k) => Object.keys(manifest(d)[k] ?? {})).filter((n) => byName.has(n)).map((n) => byName.get(n));
   const closure = (d, seen = new Set()) => { for (const n of declared(d)) if (n !== d && !seen.has(n)) { seen.add(n); closure(n, seen); } return [...seen].filter((n) => n !== d).sort(); };
+  // Project tests moved out of preflight. Both the declared Node-only
+  // test and opaque compile-capable scripts must retain whole-tree keys.
+  assert.ok(!list.checks.some((c) => c.id.split(":")[0] === "test"));
+  for (const [id, phase] of [["node", "tests"], ["npm", "b"]]) {
+    const workspace = list.workspaces.find((w) => w.id === id);
+    assert.deepEqual(workspace?.reads, ["."], id);
+    assert.ok(workspace[phase].some((cmd) => cmd.includes(" run test")), id);
+  }
   const onboarding = rows.get("tsc:rightkit-onboarding");
   assert.deepEqual(onboarding.tscWorkspace, closure("packages/onboarding"));
   assert.ok(onboarding.tscWorkspace.includes("packages/react-shell"));
@@ -711,7 +739,7 @@ test("with `.` as its reads a per-file rule ran on every file after any change t
 });
 
 test("on this repository each per-file rule reads its files and its inputs, and no other file", () => {
-  const { list } = rootSteps();
+  const list = repositoryPlan().gate;
   const tracked = trackedFiles(ROOT);
   const name = (f) => f.slice(f.lastIndexOf("/") + 1);
   const nearest = (f, file) => { for (let d = path.posix.dirname(f); ; d = path.posix.dirname(d)) { const at = d === "." ? file : `${d}/${file}`; if (tracked.includes(at)) return at; if (d === ".") return null; } };
@@ -1064,9 +1092,17 @@ test("cargo itself: a listing is the same in a tree that holds only what its row
 });
 
 test("on this repository every crate listing names what it reads: its crate, every manifest of the workspace and the settings, and no other crate's code", () => {
-  const { list } = rootSteps();
+  const list = repositoryPlan().gate;
   const tracked = trackedFiles(ROOT);
   const listings = list.checks.filter((c) => c.id.startsWith("cargo-package-list:"));
+  // The committed gate acceptance fixture is its own Cargo workspace.
+  // It has a different layout word and must never read the root crates.
+  const liveFixtureDir = "docs/gate-acceptance/live-fixture";
+  const fixtureId = "cargo-package-list:" + liveFixtureDir + ":rk_live";
+  const fixture = listings.filter((c) => c.id === fixtureId);
+  assert.equal(fixture.length, 1);
+  assert.deepEqual(fixture[0].reads, [".cargo", ".gitignore", liveFixtureDir + "/Cargo.lock", liveFixtureDir + "/Cargo.toml", liveFixtureDir + "/native", liveFixtureDir + "/rust-toolchain.toml", "rust-toolchain.toml"]);
+  assert.match(fixture[0].cmd, / scan --inputs=[0-9a-f]{32} cargo-package-list:/);
   // A crate of another Cargo workspace in this repository is named with that workspace's folder; the root's are not.
   const nested = listings.filter((c) => c.id.split(":").length > 2);
   const checks = listings.filter((c) => !nested.includes(c));

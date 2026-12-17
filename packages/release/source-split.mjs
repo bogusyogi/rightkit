@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
@@ -7,6 +8,10 @@ export { CHECKOUT_ENV };
 export const SOURCE_SPLIT_CODE = "RK_SOURCE_SPLIT";
 export const SOURCE_SPLIT_UNSUPPORTED = "RK_SOURCE_SPLIT_UNSUPPORTED";
 
+const OBJECT_ID = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+const REPO_KEY = /^[0-9a-f]{16}$/;
+export const GO_GATE_SNAPSHOT_LANES = Object.freeze(new Set(["setup", "b", "build", "package", "test"]));
+
 export class SourceSplitError extends Error {
   constructor(message, code = SOURCE_SPLIT_CODE) { super(message); this.name = "SourceSplitError"; this.code = code; }
 }
@@ -15,9 +20,129 @@ const real = (p) => { try { return fs.realpathSync.native(p); } catch { return p
 const fold = (p) => (process.platform === "win32" || process.platform === "darwin" ? p.toLowerCase() : p);
 const contains = (parent, child) => { const rel = path.relative(fold(real(parent)), fold(real(child))); return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)); };
 
+export function goGateRepoKey(commonDir) {
+  let normalized = real(commonDir).replaceAll("\\", "/").replace(/\/+$/, "");
+  if (normalized.length > 1 && normalized[1] === ":") {
+    normalized = normalized[0].toLowerCase() + normalized.slice(1);
+  }
+  return createHash("sha256").update(normalized).digest("hex").slice(0, 16);
+}
+
+export function hasGoGateSnapshotEnv(env = process.env) {
+  const commit = String(env?.GATE_COMMIT ?? "").trim();
+  const home = String(env?.GATE_HOME ?? "").trim();
+  const workspace = String(env?.GATE_WORKSPACE ?? "").trim();
+  const lane = String(env?.GATE_LANE ?? "").trim();
+  return Boolean(commit && home && workspace && GO_GATE_SNAPSHOT_LANES.has(lane));
+}
+
+function locateGoGateSnapshot(cwd, env = process.env) {
+  if (!hasGoGateSnapshotEnv(env)) return null;
+  const gateHome = String(env.GATE_HOME ?? "").trim();
+  if (!path.isAbsolute(gateHome)) return null;
+  const buildsRoot = real(path.join(gateHome, "builds"));
+  const cwdReal = real(cwd);
+  if (!contains(buildsRoot, cwdReal)) return null;
+  const buildsParts = buildsRoot.split(/[\\/]+/).filter(Boolean);
+  const cwdParts = cwdReal.split(/[\\/]+/).filter(Boolean);
+  const relParts = cwdParts.slice(buildsParts.length);
+  if (relParts.length < 2 || !REPO_KEY.test(relParts[0]) || relParts[1] !== "src") return null;
+  const rkey = relParts[0];
+  return {
+    rkey,
+    snapshot: path.join(buildsRoot, rkey, "src"),
+    appDir: relParts.length > 2 ? relParts.slice(2).join("/") : ".",
+  };
+}
+
+export function isGoGateSnapshotCwd(cwd = process.cwd(), env = process.env) {
+  return locateGoGateSnapshot(cwd, env) !== null;
+}
+
+function readGoGateSourceSplit({ env, cwd, run, readFile }) {
+  if (!hasGoGateSnapshotEnv(env)) return null;
+  const gateCommit = String(env.GATE_COMMIT).trim();
+  const gateHome = String(env.GATE_HOME).trim();
+  const gateLane = String(env.GATE_LANE).trim();
+  if (!OBJECT_ID.test(gateCommit)) throw new SourceSplitError(`GATE_COMMIT is not a valid commit object id (got ${JSON.stringify(gateCommit)})`);
+  if (!path.isAbsolute(gateHome)) throw new SourceSplitError(`GATE_HOME must be an absolute path (got ${JSON.stringify(gateHome)})`);
+
+  const located = locateGoGateSnapshot(cwd, env);
+  if (!located) return null;
+  const { rkey, snapshot, appDir } = located;
+  const readText = readFile ?? ((file) => fs.readFileSync(file, "utf8"));
+
+  let snapshotHead;
+  try { snapshotHead = String(readText(path.join(snapshot, ".git", "HEAD"))).trim(); }
+  catch (error) { throw new SourceSplitError(`Go gate snapshot ${snapshot} has no readable .git/HEAD: ${error.message}`); }
+  if (snapshotHead !== gateCommit) {
+    throw new SourceSplitError(`Go gate snapshot ${snapshot} HEAD is ${snapshotHead || "(empty)"}, not GATE_COMMIT ${gateCommit}`);
+  }
+
+  let alternatesText;
+  try { alternatesText = String(readText(path.join(snapshot, ".git", "objects", "info", "alternates"))); }
+  catch (error) { throw new SourceSplitError(`Go gate snapshot ${snapshot} has no readable .git/objects/info/alternates: ${error.message}`); }
+  const alternatesLine = alternatesText.split(/\r?\n/).map((line) => line.trim()).find((line) => line && !line.startsWith("#"));
+  if (!alternatesLine || !path.isAbsolute(alternatesLine) || path.basename(alternatesLine).toLowerCase() !== "objects") {
+    throw new SourceSplitError(`Go gate snapshot alternates does not point to a git objects directory (got ${JSON.stringify(alternatesLine ?? "")})`);
+  }
+  const commonDir = real(path.dirname(alternatesLine));
+  const expectedKey = goGateRepoKey(commonDir);
+  if (expectedKey !== rkey) {
+    throw new SourceSplitError(`Go gate snapshot key ${rkey} does not match alternates common dir ${commonDir} (expected ${expectedKey})`);
+  }
+
+  let checkout = null;
+  const worktrees = run("git", ["--git-dir", commonDir, "worktree", "list", "--porcelain"], {
+    cwd: path.dirname(commonDir), encoding: "utf8", windowsHide: true,
+  });
+  if (worktrees?.status === 0) {
+    const first = String(worktrees.stdout ?? "").match(/^worktree (.+)$/m)?.[1]?.trim();
+    if (first) checkout = first;
+  }
+  if (!checkout && path.basename(commonDir).toLowerCase() === ".git") {
+    checkout = path.dirname(commonDir);
+  }
+  if (!checkout) throw new SourceSplitError(`could not resolve primary checkout from Go gate alternates ${commonDir}`);
+  checkout = real(checkout);
+
+  const checkoutCommon = run("git", ["rev-parse", "--git-common-dir"], { cwd: checkout, encoding: "utf8", windowsHide: true });
+  if (checkoutCommon?.status !== 0 || !String(checkoutCommon.stdout ?? "").trim()) {
+    throw new SourceSplitError(`Go gate primary checkout ${checkout} is not a git repository`);
+  }
+  const resolvedCheckoutCommon = real(path.resolve(checkout, String(checkoutCommon.stdout).trim()));
+  if (fold(resolvedCheckoutCommon) !== fold(commonDir)) {
+    throw new SourceSplitError(`Go gate primary checkout ${checkout} uses common dir ${resolvedCheckoutCommon}, not snapshot alternates ${commonDir}`);
+  }
+
+  const commitCheck = run("git", ["rev-parse", "--verify", "--quiet", `${gateCommit}^{commit}`], { cwd: checkout, encoding: "utf8", windowsHide: true });
+  if (commitCheck?.status !== 0 || String(commitCheck.stdout ?? "").trim() !== gateCommit) {
+    throw new SourceSplitError(`Go gate commit ${gateCommit} is not present in primary checkout ${checkout}`);
+  }
+  const treeCheck = run("git", ["rev-parse", "--verify", "--quiet", `${gateCommit}^{tree}`], { cwd: checkout, encoding: "utf8", windowsHide: true });
+  const tree = String(treeCheck?.stdout ?? "").trim();
+  if (treeCheck?.status !== 0 || !OBJECT_ID.test(tree)) {
+    throw new SourceSplitError(`could not resolve tree for Go gate commit ${gateCommit} in ${checkout}`);
+  }
+
+  return Object.freeze({
+    checkout,
+    snapshot,
+    commit: gateCommit,
+    tree,
+    appDir,
+    commonDir,
+    appRoot: appDir === "." ? snapshot : path.join(snapshot, ...appDir.split("/")),
+    checkoutAppRoot: appDir === "." ? checkout : path.join(checkout, ...appDir.split("/")),
+    stage: gateLane,
+  });
+}
+
 export function readSourceSplit({ env = process.env, cwd = process.cwd(), run = spawnSync, readFile, alive } = {}) {
   const named = env[CHECKOUT_ENV];
-  if (named === undefined || named === "") return null;
+  if (named === undefined || named === "") {
+    return readGoGateSourceSplit({ env, cwd, run, readFile });
+  }
   if (!path.isAbsolute(named)) throw new SourceSplitError(`${CHECKOUT_ENV} must be an absolute path (got ${JSON.stringify(named)})`);
   const common = run("git", ["rev-parse", "--git-common-dir"], { cwd: named, encoding: "utf8", windowsHide: true });
   if (common.status !== 0 || !String(common.stdout).trim()) throw new SourceSplitError(`${CHECKOUT_ENV} ${named} is not a git checkout`);
@@ -27,7 +152,7 @@ export function readSourceSplit({ env = process.env, cwd = process.cwd(), run = 
   const source = found.run.source;
   if (!source || typeof source !== "object") throw new SourceSplitError("the live door run carries no source split");
   for (const key of ["checkout", "snapshot"]) if (typeof source[key] !== "string" || !path.isAbsolute(source[key])) throw new SourceSplitError(`the door run's source.${key} is not an absolute path`);
-  for (const key of ["commit", "tree"]) if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(source[key] ?? "")) throw new SourceSplitError(`the door run's source.${key} is not an object id`);
+  for (const key of ["commit", "tree"]) if (!OBJECT_ID.test(source[key] ?? "")) throw new SourceSplitError(`the door run's source.${key} is not an object id`);
   if (typeof source.appDir !== "string" || source.appDir.startsWith("/") || source.appDir.split("/").includes("..") || source.appDir.includes("\\")) throw new SourceSplitError("the door run's source.appDir is not a contained relative path");
   if (real(source.checkout) !== real(named)) throw new SourceSplitError(`the door run was made in ${source.checkout}, not in ${named}`);
   if (found.run.commit !== source.commit) throw new SourceSplitError("the door run's commit and its source split's commit differ");

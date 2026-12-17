@@ -18,7 +18,6 @@
 //   npm-surface      G02  scripts/ci/npm-recipe-consumer.mjs validateRecipeEntry + validatePackedClosure on the source
 //                         package.json: reviewed surface, importClosures and dependencies match the exports
 //   version-pins     G03  scripts/ci/release-version-pins.mjs versionPinProblems: every hand-written copy of a unit's version
-//   dispatch-pins    G05  the helper digests pinned in scripts/ci/rightkit-dispatch.mjs match the committed helpers
 //   consumer-locks   G08  every tracked Cargo.lock (the root, each crate's own, ci/consumers/**, desktop-app-template, e2e-app, the example
 //                         apps and the spikes) lists each path crate at its crates/<name>/Cargo.toml version: a sibling version bump leaves
 //                         each dependent's lock stale (cargo --locked refuses a stale one: tauri-shell consumer-0-0, wv2-0_39, 2026-10-23;
@@ -80,7 +79,6 @@ import { frozenManifestProblems, packageIdentity } from "./ci/published-manifest
 import { releaseSwitchReadProblems } from "./ci/release-switch-reads.mjs";
 import { buildScriptScopeProblems } from "./ci/build-script-scope.mjs";
 import { classACoverageProblems } from "./ci/class-a-coverage.mjs";
-import { ciContract } from "./ci/gate-preflight-contract.mjs";
 import { parseYaml } from "./ci/workflow-yaml.mjs";
 import { PUBLISH_ROUTE_CHECKS } from "./ci/publish-preflight.mjs";
 import { syncConsumerCopies } from "../packages/release/rightkit-sync.mjs";
@@ -345,35 +343,6 @@ function versionPins({ root }) {
     if (crate?.version && exception?.version !== crate.version) {
       out.push({ problem: `${unit}: ci/rk-pipeline.json dispatch.exceptions["${unit}"].version is ${JSON.stringify(exception?.version)} but ${crate.dir}/Cargo.toml is ${crate.version}; the exception no longer applies`, fix: `if ${unit} ${crate.version} still needs it (re-read its reason), set its version to "${crate.version}"; otherwise remove the entry` });
     }
-  }
-  return out;
-}
-
-// Which committed file each named digest constant of scripts/ci/rightkit-dispatch.mjs pins. A constant this table does not
-// know refuses: a new pin must be added here, never silently unchecked.
-const DISPATCH_PIN_FILES = Object.freeze({
-  PREFLIGHT_SHA256: "scripts/ci/rk-preflight.mjs",
-  NPM_PREFLIGHT_SHA256: "scripts/ci/rk-npm-preflight.mjs",
-  NPM_SELECT_SHA256: "scripts/ci/select.mjs",
-  NPM_VERSION_PINS_SHA256: "scripts/ci/release-version-pins.mjs",
-});
-
-function dispatchPins({ root }) {
-  const source = readText(root, "scripts/ci/rightkit-dispatch.mjs");
-  if (source === null) return [];
-  const pins = [];
-  for (const m of source.matchAll(/^const ([A-Z0-9_]+_SHA256) = "([0-9a-f]{64})";/gm)) {
-    if (!DISPATCH_PIN_FILES[m[1]]) return [{ problem: `scripts/ci/rightkit-dispatch.mjs pins ${m[1]}, which preflight cannot map to a file`, fix: "add the constant and its file to DISPATCH_PIN_FILES in scripts/preflight.mjs" }];
-    pins.push({ name: m[1], file: DISPATCH_PIN_FILES[m[1]], expected: m[2] });
-  }
-  const table = /const ADMISSION_DEPENDENCIES = \{([\s\S]*?)\};/.exec(source)?.[1];
-  if (table === undefined) return [{ problem: "scripts/ci/rightkit-dispatch.mjs has no ADMISSION_DEPENDENCIES table preflight can read" }];
-  for (const m of table.matchAll(/"([^"]+)":\s*"([0-9a-f]{64})"/g)) pins.push({ name: `ADMISSION_DEPENDENCIES["${m[1]}"]`, file: m[1], expected: m[2] });
-  const out = [];
-  for (const pin of pins) {
-    let actual;
-    try { actual = sha256(fs.readFileSync(path.join(root, pin.file))); } catch { out.push({ problem: `${pin.name} pins ${pin.file}, which is not committed` }); continue; }
-    if (actual !== pin.expected) out.push({ problem: `${pin.file} changed but scripts/ci/rightkit-dispatch.mjs ${pin.name} still pins ${pin.expected.slice(0, 12)}… (the local dispatch refuses: "implementation digest changed")`, fix: `review the helper change, then set ${pin.name} to ${actual}` });
   }
   return out;
 }
@@ -664,7 +633,7 @@ function feedLegacy({ root, files = [] }) {
  * [workspace.dependencies], while it kept a version the feed records as published, is refused. */
 /** The push a G29/G34 check compares: its base (RK_PUSH_BEFORE when that is an ancestor of the head, else the merge base with origin/main)
  * and head, with git helpers bound to the repository. null when there is nothing to compare. */
-export function pushRange({ repo, commit, trunk = "origin/main", env = process.env }) {
+export function pushRange({ repo, commit, trunk = "origin/main", env = process.env, parentFallback = false }) {
   const run = (args, input) => spawnSync("git", args, { cwd: repo, env: gitEnv(), input, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
   const one = (args) => { const r = run(args); return r.status === 0 ? r.stdout.trim() : null; };
   const head = one(["rev-parse", "--verify", `${commit}^{commit}`]);
@@ -679,7 +648,18 @@ export function pushRange({ repo, commit, trunk = "origin/main", env = process.e
   const onTrunk = !trunkTip || run(["merge-base", "--is-ancestor", head, trunkTip]).status === 0;
   const fromTrunk = trunkTip ? one(["merge-base", head, trunkTip]) : null;
   const base = (onTrunk && /^[0-9a-f]{40,64}$/.test(named) && !/^0+$/.test(named) && one(["rev-parse", "--verify", `${named}^{commit}`]) && ancestor(named) && named) || fromTrunk;
-  if (!base || base === head) return null;
+  // parentFallback: with neither a usable RK_PUSH_BEFORE nor the trunk (a packaged copy has no origin/main) the commit's first parent is the
+  // base, as lint-waiver-added takes it; a commit with no parent returns `noBase` so the caller can refuse instead of comparing nothing.
+  let from = base;
+  if (!from && parentFallback && !trunkTip) {
+    from = one(["rev-parse", "--verify", "--quiet", `${head}~1^{commit}`]);
+    if (!from) {
+      let feed = {};
+      try { feed = JSON.parse(one(["show", `${head}:packages/release/rightkit-versions.json`]) ?? "{}").registry?.cargo ?? {}; } catch { feed = {}; }
+      return { noBase: true, head, published: feed };
+    }
+  }
+  if (!from || from === head) return null;
   // One git process per revision: `cat-file --batch` answers every file in order.
   const readAll = (rev, files) => {
     const r = spawnSync("git", ["cat-file", "--batch"], { cwd: repo, env: gitEnv(), input: files.map((f) => `${rev}:${f}`).join("\n") + "\n", maxBuffer: 256 * 1024 * 1024 });
@@ -695,12 +675,16 @@ export function pushRange({ repo, commit, trunk = "origin/main", env = process.e
   };
   let published = {};
   try { published = JSON.parse(one(["show", `${head}:packages/release/rightkit-versions.json`]) ?? "{}").registry?.cargo ?? {}; } catch { published = {}; }
-  return { run, one, head, base, readAll, published };
+  return { run, one, head, base: from, readAll, published };
 }
 
 function publishedManifestFrozen({ repo = REPO, commit = "HEAD" }) {
-  const range = pushRange({ repo, commit });
+  const range = pushRange({ repo, commit, parentFallback: true });
   if (!range) return [];
+  if (range.noBase) {
+    if (!Object.keys(range.published).length) return [];
+    return [{ subject: "published-manifest-frozen", problem: "no base to compare: neither RK_PUSH_BEFORE, origin/main nor a parent commit exists, so a published crate's manifest could not be compared", fix: "set RK_PUSH_BEFORE to the push's previous tip, or run it in a checkout that has origin/main or history" }];
+  }
   const { one, head, base, readAll, published } = range;
   const changed = (one(["diff", "--name-only", base, head, "--", "Cargo.toml", "crates/*/Cargo.toml"]) ?? "").split("\n").filter(Boolean);
   if (!changed.length) return [];
@@ -787,6 +771,7 @@ const APP_RULES_FIRST = ["eol-policy", "file-url", "retired-alias"];
  * the checks CI's publish-route job and publish.yml's plan job run. Read-only and seconds long; before this a change could pass
  * preflight and Class A and fail only in CI (rightkit#2206's first run; orthic#36 proposal 75). */
 export const PUBLISH_ROUTE_PATHS = Object.freeze([".github/workflows/", "scripts/ci/"]);
+const PUBLISH_UPLOADER = /upload\.mjs|owner-upload|upload-gate-package|publish\.mjs|npm publish|cargo publish|publish-swift/;
 export function publishRouteContract({ root, repo = REPO, commit = "HEAD", range = pushRange({ repo, commit }), checks = PUBLISH_ROUTE_CHECKS, spawn = spawnSync }) {
   if (!range) return [];
   const changed = (range.one(["diff", "--name-only", range.base, range.head]) ?? "").split("\n").filter(Boolean);
@@ -810,8 +795,8 @@ export function publishRouteContract({ root, repo = REPO, commit = "HEAD", range
       if (required && (triggers.length !== 1 || triggers[0] !== "workflow_dispatch")) throw new Error("expected workflow_dispatch alone");
       const automatic = triggers.find((key) => ["push", "pull_request", "pull_request_target"].includes(key));
       if (automatic) throw new Error(`automatic ${automatic} trigger`);
-      if (name === workflow && crypto.createHash("sha256").update(bytes).digest("hex") !== "d3686c98f26b971bd146f09ae64657533a6a9e58660062da34a7e6e760d2a710") {
-        throw new Error("workflow differs from the reviewed dispatch plan");
+      if (/^\.github\/workflows\/publish[^/]*\.ya?ml$/.test(name) && triggers.includes("schedule") && PUBLISH_UPLOADER.test(bytes.toString("utf8"))) {
+        throw new Error("schedule trigger on a workflow that runs an uploader (a scheduled run would publish untested bytes)");
       }
     } catch (error) {
       out.push({ problem: `${name} violates GC-T25 (C1): ${error.message}`,
@@ -871,7 +856,6 @@ export const RULES = Object.freeze([
   { id: "feed-legacy", gap: "G27", run: feedLegacy },
   { id: "published-manifest-frozen", gap: "G29", run: publishedManifestFrozen },
   { id: "published-contents-frozen", gap: "G34", run: publishedContentsFrozen },
-  { id: "dispatch-pins", gap: "G05", run: dispatchPins },
   { id: "consumer-locks", gap: "G08", run: consumerLocks },
   appRule("file-url"),
   { id: "generated-docs", gap: "G10", run: generatedDocs },
@@ -882,7 +866,6 @@ export const RULES = Object.freeze([
   { id: "class-a-coverage", gap: "G36", run: classACoverage },
   { id: "publish-route-contract", gap: "G37", run: (o) => publishRouteContract(o) },
   { id: "consumer-copies", gap: "G38", run: (o) => consumerCopies(o) },
-  { id: "gate-ci-contract", run: ciContract },
   appRule("retired-alias"),
   // G13-G22, the app defects, in app-check's order.
   ...APP_RULES.filter((rule) => !APP_RULES_FIRST.includes(rule.id)),

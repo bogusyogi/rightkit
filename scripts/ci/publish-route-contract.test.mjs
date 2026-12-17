@@ -39,20 +39,10 @@ test("preflight catches a workflow change that would break RustRight C1 before m
   const file = ".github/workflows/ci.yml";
   const check = () => publishRouteContract({ root, range: range([file]), checks: [] });
   assert.deepEqual(check(), []);
-  fs.appendFileSync(path.join(root, file), "\n# another toolchain install\n");
-  assert.match(check()[0].problem, /GC-T25.*C1/);
+  fs.appendFileSync(path.join(root, file), "\n# a reviewed edit: the workflow's bytes are not frozen\n");
+  assert.deepEqual(check(), []);
   fs.unlinkSync(path.join(root, file));
   assert.match(check()[0].problem, /GC-T25.*C1/);
-});
-
-test("#2366 requires the reviewed limit split even when the total still fits G16", (t) => {
-  const root = tree(t);
-  const file = ".github/workflows/ci.yml";
-  const pathToWorkflow = path.join(root, file);
-  const changed = fs.readFileSync(pathToWorkflow, "utf8").replaceAll("&& 26 || 60", "&& 25 || 60").replace("&& 24 || 45", "&& 25 || 45");
-  fs.writeFileSync(pathToWorkflow, changed);
-  const problems = publishRouteContract({ root, range: range([file]), checks: [] });
-  assert.match(problems[0]?.problem ?? "", /workflow differs from the reviewed dispatch plan/);
 });
 
 test("GC-T25 forbids automatic push and PR triggers even on another workflow or extension", (t) => {
@@ -120,7 +110,7 @@ test("the publish route runs the suites of @rightkit/release and @rightkit/ci, e
 
 test("G37 refuses a CI caller missing from AA20 before dispatch (#2345)", (t) => {
   const root = tree(t);
-  const file = "scripts/ci/qualify-gate-package.mjs";
+  const file = "scripts/ci/publish-admission.mjs";
   const renamed = "scripts/ci/unregistered-gate.mjs";
   fs.renameSync(path.join(root, file), path.join(root, renamed));
   const problems = publishRouteContract({ root, range: range([file, renamed]) });

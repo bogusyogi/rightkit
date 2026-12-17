@@ -237,3 +237,190 @@ test("a seal whose installer bytes are not any output the gate stored gets no re
     assert.equal(s.read().gateAdmission, undefined);
   } finally { s.done(); }
 });
+
+function signedSealedRepo({ commit = COMMIT, gateAdmission, producer, final } = {}) {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "fill-signed-"));
+  const sealedDir = path.join(repo, ".right-release", "sealed", RELEASE_ID, "macos");
+  fs.mkdirSync(sealedDir, { recursive: true });
+  const dmgBytes = Buffer.from("signed notarized dmg bytes");
+  const sigBytes = Buffer.from("updater signature bytes");
+  fs.writeFileSync(path.join(sealedDir, "HeardRight_0.1.264_universal.dmg"), dmgBytes);
+  fs.writeFileSync(path.join(sealedDir, "HeardRight.app.tar.gz.sig"), sigBytes);
+  const files = [
+    { role: "installer", name: "HeardRight_0.1.264_universal.dmg", sha256: createHash("sha256").update(dmgBytes).digest("hex"), sizeBytes: dmgBytes.length },
+    { role: "updater-signature", name: "HeardRight.app.tar.gz.sig", sha256: createHash("sha256").update(sigBytes).digest("hex"), sizeBytes: sigBytes.length },
+  ];
+  const manifest = {
+    schema: 1,
+    releaseId: RELEASE_ID,
+    app: "heardright",
+    version: "0.1.264",
+    commit,
+    platform: "mac",
+    signing: {
+      contract: "macos-developer-id-notarized-portable-v1",
+      receipts: [
+        { file: ".right-release/state/signing.json", sha256: "a".repeat(64) },
+        { file: ".right-release/state/notarization.json", sha256: "b".repeat(64) },
+      ],
+    },
+    files,
+    ...(final ? { final } : {}),
+    ...(producer ? { producer } : {}),
+    ...(gateAdmission ? { gateAdmission } : {}),
+    checkpoints: ["preflight_complete", "build_complete", "signed", "hardened", "sealed"],
+  };
+  const manifestPath = path.join(sealedDir, "release-manifest.json");
+  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  return { repo, sealedDir, manifestPath, manifest, text: () => fs.readFileSync(manifestPath, "utf8"), read: () => JSON.parse(fs.readFileSync(manifestPath, "utf8")), done: () => fs.rmSync(repo, { recursive: true, force: true }) };
+}
+
+const flexReader = (stdout, status = 0) => {
+  const calls = [];
+  const spawn = standIn(stdout, status, calls);
+  return {
+    calls,
+    read: ({ commit, repo, to, requireOutputs }) => readGateStored({
+      commit,
+      repo,
+      ...(to ? { to } : {}),
+      ...(requireOutputs !== undefined ? { requireOutputs } : {}),
+      managedGate: () => ({ gate: "gate" }),
+      readFile,
+      spawn,
+    }),
+  };
+};
+
+test("P0-3: signed desktop seal admits via commit-qualified binding when .gate.toml build/package declares no outputs (HeardRight shape)", () => {
+  const s = signedSealedRepo();
+  try {
+    const noOutputsBuild = {
+      class_a: "pass",
+      commit: COMMIT,
+      to: "build",
+      workspaces: {
+        "tauri-app-next": { not_stored: [], stored: [] },
+        "tauri-app-next-qa-e2e": { not_stored: [], stored: [] },
+      },
+    };
+    const r = flexReader(noOutputsBuild);
+    const got = fillGateAdmission({ repo: s.repo, commit: COMMIT, readStored: r.read });
+    assert.deepEqual(got, { filled: [s.sealedDir], problems: [] });
+    assert.equal(r.calls.length, 1);
+    assert.deepEqual(r.calls[0].argv, ["stored", path.resolve(s.repo), "--commit", COMMIT, "--to", "build"]);
+
+    const written = s.read();
+    assert.deepEqual(written.gateAdmission, {
+      commit: COMMIT,
+      to: "compile",
+      binding: "commit-qualified",
+      workspaces: ["tauri-app-next", "tauri-app-next-qa-e2e"],
+      entries: [],
+    });
+    assert.deepEqual(written.producer, { files: [] });
+    assert.deepEqual(written.final, { files: s.manifest.files });
+    assert.doesNotThrow(() => verifySealedRelease(s.sealedDir));
+
+    // Upload/publish gate admits signed final artifacts against commit-qualified gate stored reply.
+    const check = (fresh, status = 0, manifestOverride = written) => {
+      const fr = flexReader(fresh, status);
+      return {
+        out: gateAdmissionRefusal({
+          gateAdmission: manifestOverride.gateAdmission,
+          commit: COMMIT,
+          readStored: ({ commit, to, requireOutputs }) => fr.read({ commit, repo: s.repo, to, requireOutputs }),
+          files: manifestOverride.files,
+          manifest: manifestOverride,
+        }),
+        calls: fr.calls,
+      };
+    };
+    assert.equal(check(noOutputsBuild).out, null, "positive control: signed commit-qualified seal admits");
+    // Workspace dropped or added -> refused.
+    assert.match(check({ ...noOutputsBuild, workspaces: { "tauri-app-next": { not_stored: [], stored: [] } } }).out, /no longer present: tauri-app-next-qa-e2e/);
+    // Pending or failed step in not_stored -> refused.
+    assert.match(check({ ...noOutputsBuild, workspaces: { "tauri-app-next": { not_stored: ["test:1"], stored: [] }, "tauri-app-next-qa-e2e": { not_stored: [], stored: [] } } }, 1).out, /keeps no output for step\(s\) test:1/);
+    // Gate later starts storing producer outputs -> stale commit-qualified refused.
+    assert.match(check({ ...noOutputsBuild, workspaces: { "tauri-app-next": { not_stored: [], stored: [{ step: "build", class: "build", folder: FOLDER, sha256: { "heardright_next_bin": D2 } }] }, "tauri-app-next-qa-e2e": { not_stored: [], stored: [] } } }).out, /commit-qualified admission is stale/);
+    // Tampered final.files -> refused before calling gate.
+    const tamperedFinal = { ...written, final: { files: [{ name: "evil.dmg", sha256: D3 }] } };
+    const noCall = check(noOutputsBuild, 0, tamperedFinal);
+    assert.match(noCall.out, /final\.files/);
+    assert.equal(noCall.calls.length, 0);
+    // Unsigned seal trying to spoof commit-qualified -> refused before calling gate.
+    const unsignedSpoof = { ...written, signing: null, checkpoints: ["preflight_complete", "sealed"] };
+    const spoofed = check(noOutputsBuild, 0, unsignedSpoof);
+    assert.match(spoofed.out, /valid only for a signed sealed release/);
+    assert.equal(spoofed.calls.length, 0);
+    // Preflight stage trying to bypass build -> refused before calling gate.
+    const preflightSpoof = { ...written, gateAdmission: { ...written.gateAdmission, to: "preflight" } };
+    assert.match(check(noOutputsBuild, 0, preflightSpoof).out, /not "compile" or "package"/);
+  } finally { s.done(); }
+});
+
+test("P0-3: signed desktop seal splits producer.files (bound to gate stored) from final signed files (bound by signing receipts)", () => {
+  const s = signedSealedRepo();
+  try {
+    const producerReply = {
+      class_a: "pass",
+      commit: COMMIT,
+      to: "build",
+      workspaces: {
+        "tauri-app-next": {
+          not_stored: [],
+          stored: [{ step: "build", class: "build", folder: FOLDER, sha256: { "heardright_next_bin": D2 } }],
+        },
+      },
+    };
+    const r = flexReader(producerReply);
+    const got = fillGateAdmission({ repo: s.repo, commit: COMMIT, to: "compile", readStored: r.read });
+    assert.deepEqual(got, { filled: [s.sealedDir], problems: [] });
+    const written = s.read();
+    assert.deepEqual(written.gateAdmission, {
+      commit: COMMIT,
+      to: "compile",
+      binding: "producer",
+      workspaces: ["tauri-app-next"],
+      entries: [{ workspace: "tauri-app-next", step: "build", rel: "heardright_next_bin", sha256: D2 }],
+    });
+    assert.deepEqual(written.producer, {
+      files: [{ workspace: "tauri-app-next", step: "build", rel: "heardright_next_bin", name: "heardright_next_bin", sha256: D2 }],
+    });
+    assert.deepEqual(written.final, { files: s.manifest.files });
+
+    const check = (manifestOverride, fresh = producerReply) => gateAdmissionRefusal({
+      gateAdmission: manifestOverride.gateAdmission,
+      commit: COMMIT,
+      readStored: ({ commit, to, requireOutputs }) => flexReader(fresh).read({ commit, repo: s.repo, to, requireOutputs }),
+      files: manifestOverride.files,
+      manifest: manifestOverride,
+    });
+    // Positive control: signed .dmg/.sig differ from D2, yet admit because producer.files binds D2 and signing receipts bind final.files.
+    assert.equal(check(written), null);
+    // Swapped producer digest -> refused.
+    assert.match(check({ ...written, producer: { files: [{ name: "heardright_next_bin", sha256: D3 }] } }), /sealed producer file\(s\) heardright_next_bin are not output the gate stored/);
+    // Missing producer.files -> refused.
+    assert.match(check({ ...written, producer: { files: [] } }), /lists no producer\.files to bind/);
+    // Gate stored producer digest changed -> refused.
+    assert.match(check(written, { ...producerReply, workspaces: { "tauri-app-next": { not_stored: [], stored: [{ step: "build", class: "build", folder: FOLDER, sha256: { "heardright_next_bin": D3 } }] } } }), /changed digest: tauri-app-next\/build\/heardright_next_bin/);
+  } finally { s.done(); }
+});
+
+test("P0-3 wiring: publish-update enforces gateAdmissionRefusal on non-dry-run and admit-seal accepts --to package for signed seals", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const publishUpdate = fs.readFileSync(path.join(here, "publish-update.mjs"), "utf8");
+  assert.match(publishUpdate, /gateAdmissionRefusal\(/);
+  assert.ok(publishUpdate.indexOf("gateAdmissionRefusal(") < publishUpdate.indexOf("qaReceiptFileProblem(qaReceipt"));
+
+  const s = signedSealedRepo();
+  try {
+    const pkgNoOutputs = { class_a: "pass", commit: COMMIT, to: "package", workspaces: { "tauri-app-next": { not_stored: [], stored: [] } } };
+    const r = flexReader(pkgNoOutputs);
+    const got = fillGateAdmission({ repo: s.repo, commit: COMMIT, to: "package", readStored: r.read });
+    assert.deepEqual(got, { filled: [s.sealedDir], problems: [] });
+    assert.deepEqual(r.calls[0].argv, ["stored", path.resolve(s.repo), "--commit", COMMIT, "--to", "package"]);
+    assert.equal(s.read().gateAdmission.to, "package");
+    assert.equal(s.read().gateAdmission.binding, "commit-qualified");
+  } finally { s.done(); }
+});

@@ -15,7 +15,7 @@
   "stagedNpm": {
     "@rightkit/agent-ui-approvals": "0.2.2",
     "@rightkit/agent-ui-components": "0.1.2",
-    "@rightkit/agent-ui-core": "0.1.4",
+    "@rightkit/agent-ui-core": "0.1.5",
     "@rightkit/agent-ui-hooks": "0.1.1",
     "@rightkit/agent-ui-settings": "0.1.1",
     "@rightkit/agent-ui-web": "0.1.0",
@@ -49,10 +49,10 @@
     "@rightkit/platform-ui": "0.4.6",
     "@rightkit/qa": "0.7.0",
     "@rightkit/qa-chrome": "0.1.12",
-    "@rightkit/react-shell": "0.8.1",
-    "@rightkit/release": "0.6.103",
+    "@rightkit/react-shell": "0.9.0",
+    "@rightkit/release": "0.6.104",
     "@rightkit/send-ui": "0.1.0",
-    "@rightkit/settings-ui": "0.7.9",
+    "@rightkit/settings-ui": "0.8.0",
     "@rightkit/social-ui": "0.2.1",
     "@rightkit/system-ui": "0.2.2",
     "@rightkit/tauri": "0.4.7",
@@ -488,7 +488,8 @@
       "0.6.98",
       "0.6.99",
       "0.6.100",
-      "0.6.102"
+      "0.6.102",
+      "0.6.103"
     ],
     "@rightkit/settings-ui": [
       "0.1.0",
@@ -565,6 +566,9 @@
       "0.2.0",
       "0.2.1",
       "0.2.2"
+    ],
+    "@rightkit/agent-ui-core": [
+      "0.1.4"
     ]
   },
   "cargo": {
@@ -588,7 +592,7 @@
   "stagedCargo": {
     "rightkit-adapt": "0.2.1",
     "rightkit-adapt-taste": "0.1.3",
-    "rightkit-agent-coding-tools": "0.2.4",
+    "rightkit-agent-coding-tools": "0.2.9",
     "rightkit-agent-config": "0.1.6",
     "rightkit-agent-daemon": "0.2.0",
     "rightkit-agent-demo": "0.2.1",
@@ -599,10 +603,10 @@
     "rightkit-agent-engine-api-workflows": "0.2.2",
     "rightkit-agent-engine-attention": "0.2.6",
     "rightkit-agent-engine-cli": "0.1.1",
-    "rightkit-agent-engine-core": "0.2.3",
+    "rightkit-agent-engine-core": "0.2.8",
     "rightkit-agent-engine-history": "0.1.6",
     "rightkit-agent-engine-mobile-runtime": "0.1.3",
-    "rightkit-agent-engine-protocol": "0.4.1",
+    "rightkit-agent-engine-protocol": "0.4.2",
     "rightkit-agent-engine-runtime-middleware": "0.1.5",
     "rightkit-agent-engine-runtime-resources": "0.1.2",
     "rightkit-agent-engine-storage": "0.3.2",
@@ -616,8 +620,8 @@
     "rightkit-agent-plugins": "0.1.4",
     "rightkit-agent-policy": "0.2.5",
     "rightkit-agent-recipes": "0.1.4",
-    "rightkit-agent-server": "0.3.11",
-    "rightkit-agent-skills": "0.2.2",
+    "rightkit-agent-server": "0.3.20",
+    "rightkit-agent-skills": "0.2.3",
     "rightkit-agent-task-contract": "0.1.5",
     "rightkit-agent-task-journal": "0.1.3",
     "rightkit-agent-telemetry": "0.1.1",
@@ -642,7 +646,7 @@
     "rightkit-automation": "0.7.9",
     "rightkit-autostart": "0.1.1",
     "rightkit-bench": "0.2.1",
-    "rightkit-bot-messaging": "0.3.2",
+    "rightkit-bot-messaging": "0.3.3",
     "rightkit-browser": "0.3.16",
     "rightkit-cache": "0.2.5",
     "rightkit-captions": "0.1.1",
@@ -732,7 +736,7 @@
     "rightkit-launcher-win": "0.2.1",
     "rightkit-library": "0.3.1",
     "rightkit-license": "0.3.6",
-    "rightkit-llm": "0.7.3",
+    "rightkit-llm": "0.7.4",
     "rightkit-local-gen": "0.1.4",
     "rightkit-logs": "0.4.5",
     "rightkit-mail": "0.1.2",
@@ -1146,10 +1150,10 @@
       "@rightkit/platform-ui": "0.4.6",
       "@rightkit/qa": "0.7.0",
       "@rightkit/qa-chrome": "0.1.12",
-      "@rightkit/react-shell": "0.8.1",
-      "@rightkit/release": "0.6.102",
+      "@rightkit/react-shell": "0.9.0",
+      "@rightkit/release": "0.6.103",
       "@rightkit/send-ui": "0.1.0",
-      "@rightkit/settings-ui": "0.7.9",
+      "@rightkit/settings-ui": "0.8.0",
       "@rightkit/shell": "0.1.1",
       "@rightkit/social-ui": "0.2.1",
       "@rightkit/system-ui": "0.2.2",
@@ -1181,7 +1185,8 @@
       "0.1.4",
       "0.2.0",
       "0.2.1",
-      "0.2.2"
+      "0.2.2",
+      "0.2.3"
     ],
     "rightkit-agent-local-models": [
       "0.1.1",
@@ -1314,7 +1319,8 @@
       "0.7.8"
     ],
     "rightkit-bot-messaging": [
-      "0.3.1"
+      "0.3.1",
+      "0.3.2"
     ],
     "rightkit-browser": [
       "0.2.0",
@@ -1713,7 +1719,8 @@
       "0.3.1",
       "0.7.0",
       "0.7.1",
-      "0.7.2"
+      "0.7.2",
+      "0.7.3"
     ],
     "rightkit-logs": [
       "0.2.0",
@@ -2380,7 +2387,8 @@
     ],
     "rightkit-agent-skills": [
       "0.2.0",
-      "0.2.1"
+      "0.2.1",
+      "0.2.2"
     ],
     "rightkit-agent-engine-mobile-runtime": [
       "0.1.2"
@@ -2393,7 +2401,8 @@
       "0.3.7",
       "0.3.8",
       "0.3.9",
-      "0.3.10"
+      "0.3.10",
+      "0.3.11"
     ],
     "rightkit-memory-client": [
       "0.1.2",
@@ -2402,7 +2411,8 @@
     "rightkit-agent-coding-tools": [
       "0.2.1",
       "0.2.2",
-      "0.2.3"
+      "0.2.3",
+      "0.2.4"
     ],
     "rightkit-agent-engine-runtime-middleware": [
       "0.1.4"
@@ -2418,6 +2428,9 @@
     ],
     "rightkit-vault-import": [
       "0.1.0"
+    ],
+    "rightkit-agent-engine-protocol": [
+      "0.4.1"
     ]
   }
 }

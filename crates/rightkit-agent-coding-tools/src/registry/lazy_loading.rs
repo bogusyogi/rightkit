@@ -216,7 +216,9 @@ impl PromotedToolState {
 
     /// Where `name` stands in first-promotion order; `None` when it was never promoted.
     pub fn promotion_rank(&self, name: &str) -> Option<usize> {
-        self.promotion_order.iter().position(|promoted| promoted == name)
+        self.promotion_order
+            .iter()
+            .position(|promoted| promoted == name)
     }
 
     /// Every tool ever promoted this session (monotonic — never shrinks).

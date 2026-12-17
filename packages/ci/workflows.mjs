@@ -569,6 +569,20 @@ function triggerLines(manifest, config, name) {
   return lines;
 }
 
+// The same pin packages/ci/manifest.mjs uses for its DerivedData cache.
+const SWIFTPM_CACHE_ACTION_PIN = "actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4";
+function swiftBuildCacheLines(pkg) {
+  return [
+    `      - name: Cache SwiftPM build ${pkg}`,
+    `        uses: ${SWIFTPM_CACHE_ACTION_PIN}`,
+    "        with:",
+    `          path: ${pkg}/.build`,
+    `          key: \${{ runner.os }}-\${{ matrix.os }}-swiftpm-${pkg}-\${{ hashFiles('${pkg}/Package.swift', '${pkg}/Package.resolved') }}`,
+    "          restore-keys: |",
+    `            \${{ runner.os }}-\${{ matrix.os }}-swiftpm-${pkg}-`,
+  ];
+}
+
 function buildJobs(manifest, name, config) {
   const limits = workflowLimits(config);
   if (limits.problem) throw new Error(`workflows.${name}: ${limits.problem}`);
@@ -588,7 +602,11 @@ function buildJobs(manifest, name, config) {
   }
   if (config.kind === "swift-host") {
     const swiftArgs = config.swiftArgs?.length ? ` ${config.swiftArgs.join(" ")}` : "";
-    const steps = config.packages.map((pkg) => ({ name: `swift test ${pkg}`, shell: "bash", workingDirectory: pkg, run: `swift test${swiftArgs}` }));
+    // The SwiftPM build folder is restored before each package's tests (actions/cache saves it in its post step, on success only).
+    const steps = config.packages.flatMap((pkg) => [
+      { raw: swiftBuildCacheLines(pkg) },
+      { name: `swift test ${pkg}`, shell: "bash", workingDirectory: pkg, run: `swift test${swiftArgs}` },
+    ]);
     return [{
       id: "swift-host",
       matrixOs: config.os,

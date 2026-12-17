@@ -153,7 +153,6 @@ App rules (`packages/release/app-check.mjs` `RULES`) and RightKit's own prefligh
 | `npm-surface-self-check` | A (RightKit preflight) | G02: npm-surface must refuse agent-ui-approvals 0.2.2's six frozen stale pins and accept the closure #2189 landed (orthic#36 proposal 32) |
 | `version-pins` | A (RightKit preflight) | G03 |
 | `feed-legacy` | A (RightKit preflight) | G27 |
-| `dispatch-pins` | A (RightKit preflight) | G05 |
 | `consumer-locks` | A (RightKit preflight) | G08 |
 | `generated-docs` | A (RightKit preflight) | G10 |
 | `tmpdir-realpath` | A (RightKit preflight) | G26 |

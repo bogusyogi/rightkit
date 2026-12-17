@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { shimMapOfEnv } from "./cargo-target-shim.mjs";
 import { resolveTargetRoot as cargoResolveTargetRoot } from "./cargo-target.mjs";
 import { expandRecipeBuildCommands } from "./recipe-build.mjs";
-import { SourceSplitError, readSourceSplit } from "./source-split.mjs";
+import { SourceSplitError, isGoGateSnapshotCwd, readSourceSplit } from "./source-split.mjs";
 
 export const SPLIT_TARGET_PATH_CODE = "RK_SPLIT_TARGET_PATH";
 export const SPLIT_TARGET_UNRESOLVED_CODE = "RK_SPLIT_TARGET_UNRESOLVED";
@@ -39,7 +39,8 @@ const insideCanonical = (child, parent) => {
   return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 };
 
-export const isSplitArtifactEnv = (env = process.env) => typeof env?.RK_GATE_CHECKOUT === "string" && env.RK_GATE_CHECKOUT !== "";
+export const isSplitArtifactEnv = (env = process.env, cwd = process.cwd()) =>
+  (typeof env?.RK_GATE_CHECKOUT === "string" && env.RK_GATE_CHECKOUT !== "") || isGoGateSnapshotCwd(cwd, env);
 
 function prefixOf(appRoot, dir) {
   const relative = posix(path.relative(appRoot, dir)).replace(/\/+$/, "");
@@ -73,7 +74,7 @@ export function splitArtifactContext({
   if (!cwd) throw new TypeError("splitArtifactContext requires cwd (the app root)");
   const appRoot = path.resolve(cwd);
   const artifactDir = env.RIGHT_RELEASE_ARTIFACT_DIR ? path.resolve(env.RIGHT_RELEASE_ARTIFACT_DIR) : null;
-  if (!isSplitArtifactEnv(env)) return Object.freeze({ mode: "checkout", appRoot, snapshotAppRoot: null, boundTargets: Object.freeze([]), prefixes: Object.freeze([]), artifactDir, env, exists });
+  if (!isSplitArtifactEnv(env, appRoot)) return Object.freeze({ mode: "checkout", appRoot, snapshotAppRoot: null, boundTargets: Object.freeze([]), prefixes: Object.freeze([]), artifactDir, env, exists });
   const declared = declaredTargetManifests({ appRoot, nativeLayout, target, exists });
   let root = snapshotRoot ? path.resolve(snapshotRoot) : null;
   if (!root) { try { root = readSourceSplit({ env, cwd: appRoot })?.snapshot ?? null; } catch (error) { if (!(error instanceof SourceSplitError)) throw error; } }
@@ -85,7 +86,7 @@ export function splitArtifactContext({
     if (!resolve) return Object.freeze({ prefix, manifest, dir: null });
     if (!cache.has(manifest)) {
       const mapped = wrapperMap ? wrapperBindingOf(wrapperMap, manifest) : null;
-      cache.set(manifest, bindManifest({ manifest, appRoot, snapshot, pinned: wrapperMap ? (mapped?.target ?? null) : pinned, workspace: mapped?.workspace ?? null, resolveTargetRoot, exists }));
+      cache.set(manifest, bindManifest({ manifest, appRoot, snapshot, pinned: wrapperMap ? (mapped?.target ?? null) : pinned, workspace: mapped?.workspace ?? null, resolveTargetRoot, env, exists }));
     }
     return Object.freeze({ prefix, manifest, dir: cache.get(manifest) });
   });
@@ -111,10 +112,10 @@ function wrapperBindingOf(map, manifest) {
   return best ? { workspace: best.workspace, target: best.target } : null;
 }
 
-function bindManifest({ manifest, appRoot, snapshot, pinned, workspace = null, resolveTargetRoot, exists }) {
+function bindManifest({ manifest, appRoot, snapshot, pinned, workspace = null, resolveTargetRoot, env, exists }) {
   if (!exists(manifest)) throw new ArtifactPathError(SPLIT_TARGET_UNRESOLVED_CODE, `the Cargo manifest ${manifest} is not in the snapshot, so its target directory cannot be bound; a split never falls back to a snapshot-relative target/`);
   let dir;
-  try { dir = resolveTargetRoot(manifest); } catch (error) {
+  try { dir = resolveTargetRoot(manifest, { env }); } catch (error) {
     throw new ArtifactPathError(SPLIT_TARGET_UNRESOLVED_CODE, `cargo metadata for ${manifest} reported no target directory (${error.message}); a split never falls back to a snapshot-relative target/ (the snapshot carrier must serve cargo metadata for a split child)`);
   }
   if (typeof dir !== "string" || !path.isAbsolute(dir)) throw new ArtifactPathError(SPLIT_TARGET_UNRESOLVED_CODE, `cargo metadata for ${manifest} did not report an absolute target directory`);
@@ -127,7 +128,7 @@ function bindManifest({ manifest, appRoot, snapshot, pinned, workspace = null, r
 }
 
 export async function loadSplitArtifactContext({ cwd = process.cwd(), env = process.env, configName, ...inject } = {}) {
-  if (!isSplitArtifactEnv(env)) return splitArtifactContext({ cwd, env, ...inject });
+  if (!isSplitArtifactEnv(env, cwd)) return splitArtifactContext({ cwd, env, ...inject });
   const { defaultReleaseConfigFile, importReleaseConfig } = await import("./release-config.mjs");
   const { resolveNativeCargoLayout, nativeCargoDeclared } = await import("./native-cargo-layout.mjs");
   const appRoot = path.resolve(cwd);

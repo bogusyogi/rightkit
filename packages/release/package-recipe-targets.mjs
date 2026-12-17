@@ -92,15 +92,15 @@ function targetRootMapper({ spec, appRoot, cwd, env, resolveTargetRoot, label, m
 function buildTargetRootMapper({ spec, appRoot, cwd, env, resolveTargetRoot, label, managedRoots, staged, deferSplitTarget = false }) {
   const explicit = spec.cargoTargetRoot;
   if (explicit !== undefined && explicit !== true && explicit !== false && typeof explicit !== "string") fail(`${label}.cargoTargetRoot must be true or an app-relative Cargo.toml path`);
-  if (deferSplitTarget && isSplitArtifactEnv(env)) { const mapper = (declared) => declared; mapper.bound = []; return mapper; }
-  if (isSplitArtifactEnv(env)) return splitTargetRootMapper({ spec, appRoot, cwd, resolveTargetRoot, label });
+  if (deferSplitTarget && isSplitArtifactEnv(env, appRoot)) { const mapper = (declared) => declared; mapper.bound = []; return mapper; }
+  if (isSplitArtifactEnv(env, appRoot)) return splitTargetRootMapper({ spec, appRoot, cwd, env, resolveTargetRoot, label });
   const envDir = typeof env.CARGO_TARGET_DIR === "string" && env.CARGO_TARGET_DIR.trim() !== "";
   if (explicit === false || (!explicit && !envDir)) return (declared) => declared;
   const manifestRel = typeof explicit === "string" ? relativeInside(explicit, `${label}.cargoTargetRoot`) : path.posix.join(cwd === "." ? "" : cwd, "src-tauri", "Cargo.toml");
   const manifest = path.resolve(appRoot, manifestRel);
   if (typeof explicit !== "string" && explicit !== true && !existsSync(manifest)) return (declared) => declared;
   let targetDir;
-  try { targetDir = resolveTargetRoot(manifest); } catch (error) { fail(`${label}: cannot resolve the Cargo target directory (${error.message})`); }
+  try { targetDir = resolveTargetRoot(manifest, { env }); } catch (error) { fail(`${label}: cannot resolve the Cargo target directory (${error.message})`); }
   const prefix = path.posix.join(path.posix.dirname(manifestRel).replace(/^\.$/, ""), "target");
   return (declared) => {
     const normalized = String(declared).replaceAll("\\", "/");
@@ -120,13 +120,13 @@ function buildTargetRootMapper({ spec, appRoot, cwd, env, resolveTargetRoot, lab
   };
 }
 
-function splitTargetRootMapper({ spec, appRoot, cwd, resolveTargetRoot, label }) {
+function splitTargetRootMapper({ spec, appRoot, cwd, env, resolveTargetRoot, label }) {
   const explicit = spec.cargoTargetRoot;
   const manifestRel = typeof explicit === "string" ? relativeInside(explicit, `${label}.cargoTargetRoot`) : path.posix.join(cwd === "." ? "" : cwd, "src-tauri", "Cargo.toml");
   const manifest = path.resolve(appRoot, manifestRel);
   if (explicit !== true && typeof explicit !== "string" && !existsSync(manifest)) return (declared) => declared;
   let targetDir;
-  try { targetDir = resolveTargetRoot(manifest); } catch (error) {
+  try { targetDir = resolveTargetRoot(manifest, { env }); } catch (error) {
     throw new ArtifactPathError(SPLIT_TARGET_UNRESOLVED_CODE, `${label}: cannot resolve the Cargo target directory of ${manifest} (${error.message}); a split never falls back to a snapshot-relative target/`);
   }
   const relativeToApp = path.relative(appRoot, targetDir);
@@ -172,7 +172,7 @@ export function expandWinPackageTarget(target, { appRoot, config = {}, env = pro
   const override = { bundle: { createUpdaterArtifacts: false, windows: { nsis: { installMode: plan.perMachine ? "perMachine" : "currentUser" } } } };
   const mapPath = targetRootMapper({ spec: target.winPackage, appRoot: plan.appRoot, cwd, env, resolveTargetRoot, label: "targets.win.winPackage", deferSplitTarget, ...(managedRoots ? { managedRoots } : {}) });
   const managedCopy = (absolute) => {
-    if (isSplitArtifactEnv(env)) return absolute;
+    if (isSplitArtifactEnv(env, plan.appRoot)) return absolute;
     const to = path.posix.join(cwd === "." ? "" : cwd, "src-tauri", "target", "rightkit-managed", path.basename(absolute));
     mapPath.staged.set(to, { from: absolute, to });
     return to;

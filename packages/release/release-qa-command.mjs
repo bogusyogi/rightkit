@@ -250,7 +250,7 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
 }
 
 function usage(code) {
-  console.log("usage: right-release qa --stage installed --platform mac|win [--release <sealed-id>] [--config right-release.config.json]\n       (seals the QA receipt; admission is warn or refuse per app in qa-admission-policy.json; refused inside a QA run)\n       right-release qa audit [--app <dir>] [--json] [--since <YYYY-MM-DD>]\n       right-release qa policy show | set --repo <rightkit checkout> --app <app> --mode warn|refuse --set-by <name> [--stage installed]\n                             | approve-runner --repo <rightkit checkout> --runner <file> --version <v> --platform mac|win --set-by <name> [--note <text>]\n       (policy writes name their checkout with --repo or --dir and are refused inside node_modules or a trusted-gates root)");
+  console.log("usage: right-release qa --stage installed --platform mac|win [--release <sealed-id>] [--config right-release.config.json] [--qualification-plan <file>]\n       (seals the QA receipt; admission is warn or refuse per app in qa-admission-policy.json; refused inside a QA run)\n       right-release qa audit [--app <dir>] [--json] [--since <YYYY-MM-DD>]\n       right-release qa policy show | set --repo <rightkit checkout> --app <app> --mode warn|refuse --set-by <name> [--stage installed]\n                             | approve-runner --repo <rightkit checkout> --runner <file> --version <v> --platform mac|win --set-by <name> [--note <text>]\n       (policy writes name their checkout with --repo or --dir and are refused inside node_modules or a trusted-gates root)");
   process.exit(code);
 }
 
@@ -288,6 +288,7 @@ export async function main(args) {
   if (args[0] === "audit") process.exit(auditMain(args.slice(1)));
   if (args[0] === "policy") process.exit(policyMain(args.slice(1), { program: "right-release qa policy" }));
   if (args[0] === "runner") process.exit(runnerMain(args.slice(1), { program: "right-release qa runner" }));
+  let qualificationPlan = null;
   let stage = "installed", platform = process.platform === "win32" ? "win" : "mac", releaseId = "", configName = defaultReleaseConfigFile();
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
@@ -295,6 +296,10 @@ export async function main(args) {
     else if (arg === "--platform") platform = args[++index];
     else if (arg === "--release") releaseId = args[++index];
     else if (arg === "--config") configName = args[++index];
+    else if (arg === "--qualification-plan") {
+      if (qualificationPlan !== null || !args[index + 1] || args[index + 1].startsWith("--")) usage(2);
+      qualificationPlan = args[++index];
+    }
     else if (arg === "-h" || arg === "--help") usage(0);
     else { console.error(`right-release qa: unknown argument: ${arg}`); process.exit(2); }
   }
@@ -302,6 +307,10 @@ export async function main(args) {
   if (!QA_STAGES.includes(stage)) { console.error("right-release qa: --stage must be installed"); process.exit(2); }
   if (platform !== "win" && platform !== "mac") { console.error("right-release qa: --platform must be win or mac"); process.exit(2); }
   try {
+    if (qualificationPlan !== null) {
+      const { checkQaPlan } = await import("./gate/qualification-plan.mjs");
+      checkQaPlan(qualificationPlan, path.resolve(configName), platform);
+    }
     const { receipt, file } = await runQa({ stage, platform, releaseIdArg: releaseId, configPath: path.resolve(configName) });
     console.log(`right-release qa: ${stage} receipt ${receipt.status} ${receipt.digest.slice(0, 16)} -> ${file}`);
     for (const item of receipt.required) console.log(`  ${item.id}: ${item.status}`);

@@ -10,6 +10,7 @@
 // files. Nothing here runs Cargo: the closure is read from the committed manifests, so the output is the same on
 // every machine.
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -44,7 +45,7 @@ const MACHINE_ENV = new Set(
 const CARGO_BUILTIN_PREFIXES = ["CARGO_", "OUT_DIR", "TARGET", "HOST", "PROFILE", "OPT_LEVEL", "DEBUG", "NUM_JOBS", "RUSTC", "RUSTDOC", "RUSTFLAGS", "DEP_", "DOCS_RS"];
 const VITE_BUILTIN_ENV = new Set(["DEV", "PROD", "MODE", "SSR", "BASE_URL"]);
 const SECRET_ENV_PATTERN = /(?:SECRET|TOKEN|PRIVATE_KEY|PASSWORD|PASSWD|API_KEY|SIGNING_KEY|CERTIFICATE|AUTH_KEY|CLIENT_SECRET|CREDENTIAL)/i;
-const FIXTURE_DIR_PATTERN = /(^|\/)(?:fixtures?|testdata|examples?|vendor|archive|out|node_modules|target|\.work|\.factory-work|\.sandbox|dogfood|fixture-app|sample-app|probes|spikes|ci\/consumers)\//;
+const FIXTURE_DIR_PATTERN = /(^|\/)(?:fixtures?|testdata|examples?|vendor|archive|out|node_modules|target|\.work|\.factory-work|\.sandbox|dogfood|fixture-app|sample-app|probes|spikes|ci\/consumers|gate-acceptance\/live-fixture)\//;
 
 // What gate-standard reads (inputs.go), as the same patterns.
 const RE_INCLUDED = /\binclude_(?:str|bytes)!\s*\(\s*"([^"]+)"/g;
@@ -438,6 +439,14 @@ export function discoverRepo(repo) {
 
   // build.rs hazards (B1, B2, missing rerun-if-changed) & compile-time env vars (P0-4)
   const buildRsFindings = [];
+  // A build script that runs git is a finding unless ci/build-script-scope.json holds a reviewed exception for it at the
+  // script's own sha256 (the record gate-standard reads: one `git` kind, a reason, no other kinds).
+  const ledger = readJson(path.join(absRepo, "ci/build-script-scope.json"));
+  const reviewedGit = (file, raw) => {
+    const digest = crypto.createHash("sha256").update(raw).digest("hex");
+    const rows = (Array.isArray(ledger?.exceptions) ? ledger.exceptions : []).filter((e) => e?.file === file);
+    return rows.length === 1 && rows[0].sha256 === digest && Array.isArray(rows[0].kinds) && rows[0].kinds.length === 1 && rows[0].kinds[0] === "git" && typeof rows[0].reason === "string" && rows[0].reason.trim() !== "";
+  };
   const envVarsFound = new Map();
   const recordEnv = (name, file) => {
     const kind = classifyBuildEnv(name);
@@ -447,10 +456,10 @@ export function discoverRepo(repo) {
     if (!entry.files.includes(file) && entry.files.length < 5) entry.files.push(file);
   };
 
-  for (const f of files.filter((p) => p.endsWith("build.rs") && !isFixture(p))) {
+  for (const f of files.filter((p) => path.posix.basename(p) === "build.rs" && !isFixture(p))) {
     const raw = readText(path.join(absRepo, f)) ?? "";
     const dir = path.dirname(f);
-    if (/Command::new\s*\(\s*"git"|rev-parse|--git-dir|rerun-if-changed=[^"\n]*\.git\b/.test(raw)) {
+    if (/Command::new\s*\(\s*"git"|rev-parse|--git-dir|rerun-if-changed=[^"\n]*\.git\b/.test(raw) && !reviewedGit(f, raw)) {
       buildRsFindings.push({ file: f, rule: "B1", message: "build.rs queries git or watches .git/HEAD (forces recompile on every commit)" });
     }
     if (/provision_runtime|reqwest::|ureq::|http_get|curl|Invoke-WebRequest/.test(raw)) {
@@ -467,7 +476,7 @@ export function discoverRepo(repo) {
     for (const m of raw.matchAll(/(?:std::env::var(?:_os)?|env::var(?:_os)?)\s*\(\s*"([A-Z0-9_]+)"/g)) recordEnv(m[1], f);
   }
 
-  for (const f of files.filter((p) => p.endsWith(".rs") && !p.endsWith("build.rs") && !isFixture(p))) {
+  for (const f of files.filter((p) => p.endsWith(".rs") && path.posix.basename(p) !== "build.rs" && !isFixture(p))) {
     const raw = readText(path.join(absRepo, f)) ?? "";
     for (const m of raw.matchAll(/\b(?:option_)?env!\s*\(\s*"([A-Z0-9_]+)"/g)) recordEnv(m[1], f);
   }
@@ -478,7 +487,7 @@ export function discoverRepo(repo) {
 
   // Staging scripts hardcoding target/release
   const stagingFindings = [];
-  for (const f of files.filter((p) => /(^|\/)scripts\/.*\.(?:mjs|js|sh|ps1)$/.test(p) && !isFixture(p))) {
+  for (const f of files.filter((p) => /(^|\/)scripts\/.*\.(?:mjs|js|sh|ps1)$/.test(p) && !/\.test\.[cm]?js$/.test(p) && !isFixture(p))) {
     const raw = readText(path.join(absRepo, f)) ?? "";
     if (/join\([^)]*"target"\s*,\s*"release"|target[\\/]release/.test(raw) && !/CARGO_TARGET_DIR|GATE_TARGET_DIR/.test(raw)) {
       stagingFindings.push({ file: f, rule: "G7-target-dir", message: "hardcodes target/release instead of reading CARGO_TARGET_DIR (crashes under Go gate)" });
@@ -666,15 +675,24 @@ function frontendTypecheck(info, frontend, problems, existingChecks = []) {
   // The check names the frontend, the local packages it reaches and its install's files, never the whole repository
   // (the standard's S1). Plain tsc may follow a relative import anywhere, so the command is right-release's, which
   // fails when tsc opens a repository file outside those names (gate/scan-steps.mjs typecheckCommand).
-  if (frontend === ".") return refuse("the frontend is the repository's root, so its type check would read the whole repository; move it into a folder of its own");
-  const folders = [...reached].sort();
+  // A frontend at the repository's root cannot be named by its folder, which is the whole repository. What its tsconfig lists
+  // names it instead: the folders and files of `include` and `files`, the configs themselves, and (below) its install. A
+  // tsconfig that lists nothing type checks everything under its folder, and one that lists "." says so.
+  let named = [];
+  if (frontend === ".") {
+    const lists = (config) => { const doc = parseJsonc(info.readRepo(config)); return [doc.include, doc.files].some((v) => Array.isArray(v) && v.some((x) => typeof x === "string")); };
+    if (!reach.configs.some(lists)) return refuse("the frontend is the repository's root and its tsconfig lists no \"include\" or \"files\", so its type check would read the whole repository; list the folders it checks");
+    if (reach.paths.includes(".")) return refuse("the frontend is the repository's root and its tsconfig lists \".\", so its type check would read the whole repository; list the folders it checks");
+    named = [...reach.configs, ...reach.paths].filter((f) => !f.split("/").includes("node_modules"));
+  }
+  const folders = [...new Set([...[...reached].filter((d) => d !== "." || frontend !== "."), ...named])].sort();
   const outside = [...reach.configs, ...reach.paths].filter((f) => !f.split("/").includes("node_modules") && !folders.some((d) => f === d || f.startsWith(`${d}/`)));
   if (outside.length) return refuse(`the tsconfig of ${frontend} reaches ${outside.join(", ")}, outside the frontend and the packages it declares`);
   const reads = [...new Set([...folders, ...installReads.filter((f) => !folders.some((d) => f.startsWith(`${d}/`)))])].sort();
   const odd = reads.find((r) => !TYPECHECK_PATH.test(r));
   if (odd !== undefined) return refuse(`${odd} cannot be named in a generated command; rename it or declare the preflight explicitly`);
   return {
-    check: { id: declared[0]?.id ?? `typecheck-${frontend.replace(/[^A-Za-z0-9_-]+/g, "-")}`, kind: "node", dir: declared[0]?.dir ?? ".", cmd: `pnpm${dirFlag} exec right-release typecheck ${reads.map((r) => `--read=${r}`).join(" ")}`, reads },
+    check: { id: declared[0]?.id ?? `typecheck-${frontend === "." ? "root" : frontend.replace(/[^A-Za-z0-9_-]+/g, "-")}`, kind: "node", dir: declared[0]?.dir ?? ".", cmd: `pnpm${dirFlag} exec right-release typecheck ${reads.map((r) => `--read=${r}`).join(" ")}`, reads },
     setup: { cmd: `pnpm${dirFlag} install --frozen-lockfile --ignore-scripts --ignore-pnpmfile`, reads: [...new Set(installReads)].sort(), outputs: [pjoin(frontend, "node_modules")] },
   };
 }
@@ -754,6 +772,8 @@ const uniqueData = (items) => items.filter((item, i) => items.findIndex((other) 
 const managedCommand = (step) => stepCmd(step).replace(/ --features tauri\/custom-protocol(?:,([^\s]+))?/, (_, rest) => rest ? ` --features ${rest}` : "");
 const stepSystems = (step) => typeof step === "string" ? [] : [...(step.systems ?? [])].sort();
 const managedMatch = (a, b) => managedCommand(a) === managedCommand(b) && sameData(stepSystems(a), stepSystems(b));
+// A read of the whole repository is what the standard's S1 refuses, so it is never an app declaration to keep: the generated names replace it.
+const unwidened = (reads) => (reads ?? []).filter((r) => r !== "." && r !== "./");
 const hasNativeCommand = (step) => /(?:^|[\s;&|])(?:cargo|rustc|rustdoc|clippy-driver|swiftc?|clang(?:\+\+)?|gcc|g\+\+|cl)(?:\.exe)?\s/.test(stepCmd(step));
 
 export function preserveAppGate(existing, generated, { excluded = [], problems = [] } = {}) {
@@ -810,7 +830,7 @@ export function preserveAppGate(existing, generated, { excluded = [], problems =
       refuse(`check ${c.id} conflicts with a generated check; preserve its command under a distinct id or declare its intended replacement before sync`);
       continue;
     }
-    Object.assign(current, { ...c, ...current, reads: [...new Set([...(c.reads ?? []), ...(current.reads ?? [])])] });
+    Object.assign(current, { ...c, ...current, reads: [...new Set([...unwidened(c.reads), ...(current.reads ?? [])])] });
   }
   const prior = new Map();
   for (const w of existing.workspaces ?? []) {
@@ -829,7 +849,7 @@ export function preserveAppGate(existing, generated, { excluded = [], problems =
       refuse(`workspace ${next.id} declares kind ${before.kind} but is a discovered Cargo workspace; use a separate declared workspace for that workload`);
     }
     if (before.one_pass === true && next.one_pass !== true) refuse(`workspace ${next.id} declares one_pass but the generated plan does not; reconcile the standard sidecar before sync`);
-    const merged = { ...before, ...next, reads: collapseReads(new Set([...(before.reads ?? []), ...(next.reads ?? [])])) };
+    const merged = { ...before, ...next, reads: collapseReads(new Set([...unwidened(before.reads), ...(next.reads ?? [])])) };
     // Preserve explicit host and timeout requirements. A generator cannot widen
     // a platform-specific application command just because Cargo is portable.
     for (const key of ["systems", "timeout_s"]) if (before[key] !== undefined && next[key] === undefined) merged[key] = before[key];
@@ -1116,7 +1136,14 @@ export function renderGateJson(info, { includeStandardFloor: _legacyFlag = false
       }
     }
     if (!onePass) {
-      bRaw.push(cargo("clippy", "--all-targets --locked --release -- -D warnings"));
+      // Clippy lints every path crate the build compiles, member or not. A workspace that patches a vendored copy of someone
+      // else's code in by path would lint it under -D warnings, so it lints with --no-deps (which also skips its other path
+      // crates outside the workspace). Without a patched crate an ordinary path dependency is the app's own code and stays linted.
+      const patched = new Set(closure.crates.flatMap((crate) => {
+        try { return Object.values(parseToml(info.readRepo(pjoin(crate, "Cargo.toml")) ?? "").patch ?? {}).flatMap((table) => Object.values(table ?? {})).map((spec) => spec?.path).filter((p) => typeof p === "string").map((p) => pjoin(crate, p)); } catch { return []; }
+      }));
+      const vendored = closure.crates.some((c) => !closure.members.has(c) && patched.has(c));
+      bRaw.push(cargo("clippy", `--all-targets${vendored ? " --no-deps" : ""} --locked --release -- -D warnings`));
       // A separate clippy row today: the app owner may move it to `one_pass` once a planted-lint test proves equal coverage.
       onePassCandidates.push({ id: ws.id, dir: ws.dir, extraClippyRow: ov.extraB.some((s) => /\bcargo\s+clippy\b/.test(stepCmd(s))) });
     }

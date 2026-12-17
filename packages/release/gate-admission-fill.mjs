@@ -1,22 +1,23 @@
-// bogusyogi/orthic#36 RK-03: fill the sealed app release's gateAdmission after the gate's run has passed.
+// bogusyogi/orthic#36 RK-03 & P0-3: fill the sealed app release's gateAdmission after the gate's run has passed.
 //
-// `right-release package` seals inside the gate's own package step, before the gate has stored that step's output, so the seal cannot name it
-// (build-release.mjs writes gateAdmission only when `gate stored` already answers a clean pass). After the gate's run returns, the sealed manifest
-// of the commit is completed here: `gate stored` is asked once for the exact commit and stage ("package"), and its clean reply is written as
-// gateAdmission with gateAdmissionRecord. The upload (github-upload-gate.mjs) asks `gate stored` again and compares.
-// A reply that is not a clean pass writes nothing: no stored output, no record. A manifest that already has one is never rewritten, and the
-// sealed files themselves are never touched (the manifest is not part of the sealed file hashes; verifySealedRelease checks the files).
+// Unsigned seals bind every file in manifest.files directly to `gate stored` (`--to package`, non-empty stored outputs).
+// Signed desktop/app seals (`hasSignedSealEvidence(manifest)`) split unsigned gate-built producer outputs (`producer.files[]`)
+// from post-gate signed/notarized final artifacts (`final.files[]`, admitted via signing/notarization receipts + installed QA):
+// `gate stored --to compile` (or `--to package`) binds producer outputs when stored, or records `binding: "commit-qualified"`
+// over the exact passing workspaces when `.gate.toml` steps declare no `outputs`.
+// A reply that is not a clean pass writes nothing. An existing gateAdmission is never rewritten, and sealed files are untouched.
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { gateAdmissionRecord, readGateStored } from "./gate-release-admission.mjs";
-import { unboundSealedFiles } from "./sealed-file-binding.mjs";
+import { finalFilesMismatch, hasSignedSealEvidence, unboundSealedFiles } from "./sealed-file-binding.mjs";
 import { verifySealedRelease } from "./release-state.mjs";
 
 const FULL_COMMIT = /^[0-9a-f]{40}$/;
+const FILL_STAGES = new Set(["compile", "build", "package"]);
 
-/** The sealed release folders of `repo` whose manifest is for `commit` (any commit when null) and has no gateAdmission yet: [{ sealedDir, manifestPath }]. Reads files only. */
+/** The sealed release folders of `repo` whose manifest is for `commit` (any commit when null) and has no gateAdmission yet: [{ sealedDir, manifestPath, signed }]. Reads files only. */
 export function unfilledSealedReleases({ repo, commit, readdir = fs.readdirSync, readFile = fs.readFileSync, exists = fs.existsSync }) {
   const root = path.join(path.resolve(repo), ".right-release", "sealed");
   const found = [];
@@ -27,51 +28,124 @@ export function unfilledSealedReleases({ repo, commit, readdir = fs.readdirSync,
       const manifestPath = path.join(sealedDir, "release-manifest.json");
       let manifest;
       try { manifest = JSON.parse(String(readFile(manifestPath, "utf8"))); } catch { continue; }
-      if ((commit === null || manifest?.commit === commit) && manifest?.gateAdmission === undefined) found.push({ sealedDir, manifestPath });
+      if ((commit === null || manifest?.commit === commit) && manifest?.gateAdmission === undefined) {
+        found.push({ sealedDir, manifestPath, signed: hasSignedSealEvidence(manifest) });
+      }
     }
   }
   return found;
 }
 
 /**
- * Write gateAdmission into every sealed manifest of `commit` that lacks one, from one `gate stored` reply.
+ * Write gateAdmission into every sealed manifest of `commit` that lacks one, from one `gate stored` reply per mode.
  * Returns { filled: [sealedDir], problems: [string] }. `filled` empty with no problem means there was nothing to fill (the gate is then not asked).
  * `readStored` is `readGateStored` by default; the tests hand in one that drives a stand-in gate (its managedGate and spawn parameters), never RK_GATE.
  */
-export function fillGateAdmission({ repo = process.cwd(), commit, readStored = readGateStored, verify = verifySealedRelease } = {}) {
+export function fillGateAdmission({ repo = process.cwd(), commit, to = null, readStored = readGateStored, verify = verifySealedRelease } = {}) {
   if (typeof commit !== "string" || !FULL_COMMIT.test(commit)) return { filled: [], problems: [`the release commit must be a full 40-hex commit id, not ${JSON.stringify(commit ?? null)}`] };
+  if (to !== null && !FILL_STAGES.has(to)) return { filled: [], problems: [`--to must be compile or package, not ${JSON.stringify(to)}`] };
   const root = path.resolve(repo);
   const targets = unfilledSealedReleases({ repo: root, commit });
   if (!targets.length) return { filled: [], problems: [] };
-  const stored = readStored({ commit, repo: root });
-  const record = gateAdmissionRecord({ commit, stored });
-  if (!record) return { filled: [], problems: (stored?.problems?.length ? stored.problems : ["`gate stored` gave no clean pass with stored output"]).map((p) => `gate admission not written: ${p}`) };
+
+  const unsignedTargets = targets.filter((t) => !t.signed);
+  const signedTargets = targets.filter((t) => t.signed);
   const filled = [];
   const problems = [];
-  for (const { sealedDir, manifestPath } of targets) {
-    try {
-      const { manifest } = verify(sealedDir);
-      if (manifest.commit !== commit) throw new Error(`sealed manifest is for commit ${manifest.commit}, not ${commit}`);
-      const loose = unboundSealedFiles(manifest.files, record.entries.map((e) => e.sha256));
-      if (loose.length || !manifest.files?.length) throw new Error(`sealed file(s) ${loose.join(", ") || "(none listed)"} are not output the gate stored for ${commit}`);
-      const temp = `${manifestPath}.tmp-${process.pid}`;
-      fs.writeFileSync(temp, `${JSON.stringify({ ...manifest, gateAdmission: record }, null, 2)}\n`);
-      fs.renameSync(temp, manifestPath);
-      filled.push(sealedDir);
-    } catch (error) {
-      problems.push(`gate admission not written for ${sealedDir}: ${error.message}`);
+
+  if (unsignedTargets.length) {
+    const stored = readStored({ commit, repo: root });
+    const record = gateAdmissionRecord({ commit, stored });
+    if (!record) {
+      for (const p of (stored?.problems?.length ? stored.problems : ["`gate stored` gave no clean pass with stored output"])) {
+        problems.push(`gate admission not written: ${p}`);
+      }
+    } else {
+      for (const { sealedDir, manifestPath } of unsignedTargets) {
+        try {
+          const { manifest } = verify(sealedDir);
+          if (manifest.commit !== commit) throw new Error(`sealed manifest is for commit ${manifest.commit}, not ${commit}`);
+          const loose = unboundSealedFiles(manifest.files, record.entries.map((e) => e.sha256));
+          if (loose.length || !manifest.files?.length) throw new Error(`sealed file(s) ${loose.join(", ") || "(none listed)"} are not output the gate stored for ${commit}`);
+          const temp = `${manifestPath}.tmp-${process.pid}`;
+          fs.writeFileSync(temp, `${JSON.stringify({ ...manifest, gateAdmission: record }, null, 2)}\n`);
+          fs.renameSync(temp, manifestPath);
+          filled.push(sealedDir);
+        } catch (error) {
+          problems.push(`gate admission not written for ${sealedDir}: ${error.message}`);
+        }
+      }
     }
   }
+
+  if (signedTargets.length) {
+    const requestedStage = to === "build" ? "compile" : (to ?? "compile");
+    const stored = readStored({ commit, repo: root, to: requestedStage, requireOutputs: false });
+    const record = gateAdmissionRecord({ commit, stored, to: requestedStage, allowEmptyOutputs: true });
+    if (!record) {
+      for (const p of (stored?.problems?.length ? stored.problems : [`\`gate stored --to ${requestedStage}\` gave no clean pass`])) {
+        problems.push(`gate admission not written: ${p}`);
+      }
+    } else {
+      for (const { sealedDir, manifestPath } of signedTargets) {
+        try {
+          const { manifest } = verify(sealedDir);
+          if (manifest.commit !== commit) throw new Error(`sealed manifest is for commit ${manifest.commit}, not ${commit}`);
+          if (!hasSignedSealEvidence(manifest)) throw new Error("sealed manifest lacks verified signing receipts");
+          const mismatch = finalFilesMismatch(manifest);
+          if (mismatch) throw new Error(mismatch);
+
+          let producerFiles;
+          if (record.binding === "producer") {
+            const existing = manifest.producer?.files;
+            if (Array.isArray(existing) && existing.length > 0) {
+              const loose = unboundSealedFiles(existing, record.entries.map((e) => e.sha256));
+              if (loose.length) throw new Error(`sealed producer file(s) ${loose.join(", ")} are not output the gate stored for ${commit}`);
+              producerFiles = existing;
+            } else {
+              producerFiles = record.entries.map((e) => ({
+                workspace: e.workspace,
+                step: e.step,
+                rel: e.rel,
+                name: path.basename(e.rel),
+                sha256: e.sha256,
+              }));
+            }
+          } else {
+            if (Array.isArray(manifest.producer?.files) && manifest.producer.files.length > 0) {
+              throw new Error(`sealed manifest lists producer.files but \`gate stored --to ${requestedStage}\` stored no outputs for ${commit}`);
+            }
+            producerFiles = [];
+          }
+
+          const updated = {
+            ...manifest,
+            producer: { files: producerFiles },
+            final: { files: manifest.files },
+            gateAdmission: record,
+          };
+          const temp = `${manifestPath}.tmp-${process.pid}`;
+          fs.writeFileSync(temp, `${JSON.stringify(updated, null, 2)}\n`);
+          fs.renameSync(temp, manifestPath);
+          filled.push(sealedDir);
+        } catch (error) {
+          problems.push(`gate admission not written for ${sealedDir}: ${error.message}`);
+        }
+      }
+    }
+  }
+
   return { filled, problems };
 }
 
-// `right-release admit-seal [--repo <dir>] [--commit <40-hex>]`: the step after the gate's package run has passed. Exit 0 filled or nothing to fill, 1 not filled.
+// `right-release admit-seal [--repo <dir>] [--commit <40-hex>] [--to compile|package]`: write gateAdmission after the gate run passed. Exit 0 filled or nothing to fill, 1 not filled.
 export function main(argv = process.argv.slice(2), { out = console.log, err = console.error, ...options } = {}) {
   const opt = (name) => { const i = argv.indexOf(name); return i < 0 ? undefined : argv[i + 1]; };
-  for (const a of argv) if (a.startsWith("--") && !["--commit", "--repo"].includes(a)) { err(`right-release admit-seal: unknown option ${a}`); return 64; }
+  for (const a of argv) if (a.startsWith("--") && !["--commit", "--repo", "--to"].includes(a)) { err(`right-release admit-seal: unknown option ${a}`); return 64; }
   const repo = path.resolve(opt("--repo") ?? process.cwd());
   const commit = opt("--commit") ?? String(spawnSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8", windowsHide: true }).stdout ?? "").trim();
-  const result = fillGateAdmission({ repo, commit, ...options });
+  const to = opt("--to") ?? null;
+  const result = fillGateAdmission({ repo, commit, to, ...options });
   for (const dir of result.filled) out(`right-release admit-seal: wrote gateAdmission for ${commit} into ${dir}`);
   for (const p of result.problems) err(`right-release admit-seal: ${p}`);
   if (!result.filled.length && !result.problems.length) out(`right-release admit-seal: no sealed release of ${commit} lacks gateAdmission; the gate was not asked`);
