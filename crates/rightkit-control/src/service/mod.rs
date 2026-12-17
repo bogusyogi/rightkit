@@ -1,3 +1,5 @@
+#![allow(clippy::result_large_err)]
+
 mod handler;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod input;
