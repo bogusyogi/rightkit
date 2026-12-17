@@ -5,7 +5,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import {
   buildChecksums,
   buildReleaseManifest,
@@ -179,6 +179,46 @@ function writeSignedFixtureRelease({ dir, version, target, archiveName, archiveP
   return { manifestPath, manifestSha256: sha256File(manifestPath) };
 }
 
+function readTarGzFiles(tarGzPath) {
+  const buf = gunzipSync(readFileSync(tarGzPath));
+  const files = new Map();
+  let pendingPaxPath = null;
+  for (let offset = 0; offset + 512 <= buf.length; ) {
+    const header = buf.subarray(offset, offset + 512);
+    if (header.every((b) => b === 0)) break;
+    const readStr = (start, end) => header.subarray(start, end).toString("utf8").replace(/\0.*$/, "");
+    const name = readStr(0, 100);
+    const prefix = readStr(345, 500);
+    const mode = Number.parseInt(readStr(100, 108).trim(), 8);
+    const size = Number.parseInt(readStr(124, 136).trim(), 8) || 0;
+    const typeflag = String.fromCharCode(header[156]);
+    const dataStart = offset + 512;
+    const dataEnd = dataStart + size;
+    const nextOffset = dataStart + Math.ceil(size / 512) * 512;
+    if (typeflag === "x") {
+      const pax = buf.subarray(dataStart, dataEnd);
+      for (let pos = 0; pos < pax.length; ) {
+        const sp = pax.indexOf(0x20, pos);
+        if (sp < 0) break;
+        const recLen = Number.parseInt(pax.subarray(pos, sp).toString("ascii"), 10);
+        if (!Number.isFinite(recLen) || recLen <= 0) break;
+        const rec = pax.subarray(sp + 1, pos + recLen - 1).toString("utf8");
+        const eq = rec.indexOf("=");
+        if (eq > 0 && rec.slice(0, eq) === "path") pendingPaxPath = rec.slice(eq + 1);
+        pos += recLen;
+      }
+    } else {
+      const fullName = pendingPaxPath ?? (prefix ? `${prefix}/${name}` : name);
+      pendingPaxPath = null;
+      if (typeflag === "0" || typeflag === "\0") {
+        files.set(fullName, { mode, content: buf.subarray(dataStart, dataEnd).toString("utf8") });
+      }
+    }
+    offset = nextOffset;
+  }
+  return files;
+}
+
 test("createPortableArchive writes deterministic .tar.gz with explicit 0755 bits, long non-ASCII PAX paths, and refuses symlinks", () => {
   const dir = makeTempDir("rk-targz-");
   try {
@@ -201,21 +241,41 @@ test("createPortableArchive writes deterministic .tar.gz with explicit 0755 bits
     const r2 = createPortableArchive({ sourceDir: src, outputPath: out2, executablePaths: ["helper-tool"] });
     assert.equal(r1.sha256, r2.sha256, "deterministic tar.gz hashes must match");
 
+    const unicodeRel = `share/${"日本語".repeat(20)}/ノート-émoji-テスト.txt`;
+    const tarEntries = readTarGzFiles(out1);
+    assert.equal(tarEntries.get("bin/legion")?.mode, 0o755);
+    assert.equal(tarEntries.get("helper-tool")?.mode, 0o755);
+    assert.equal(tarEntries.get(unicodeRel)?.mode, 0o644);
+    assert.equal(tarEntries.get(unicodeRel)?.content, "hello unicode\n");
+
     const extracted = join(dir, "extracted");
     mkdirSync(extracted, { recursive: true });
-    const untar = spawnSync("tar", ["-xzf", out1, "-C", extracted], { encoding: "utf8" });
+    // Relative archive/output args with cwd avoid GNU tar treating Windows drive letters (C:) as remote hosts.
+    const untar = spawnSync("tar", ["-xzf", "out1.tar.gz", "-C", "extracted"], { cwd: dir, encoding: "utf8" });
     assert.equal(untar.status, 0, untar.stderr);
-    assert.equal(statSync(join(extracted, "bin", "legion")).mode & 0o777, 0o755);
-    assert.equal(statSync(join(extracted, "helper-tool")).mode & 0o777, 0o755);
-    const extractedUnicode = join(extracted, "share", "日本語".repeat(20), "ノート-émoji-テスト.txt");
-    assert.equal(statSync(extractedUnicode).mode & 0o777, 0o644);
-    assert.equal(readFileSync(extractedUnicode, "utf8"), "hello unicode\n");
+    assert.equal(readFileSync(join(extracted, "bin", "legion"), "utf8"), "#!/bin/sh\necho hi\n");
+    assert.equal(readFileSync(join(extracted, "helper-tool"), "utf8"), "#!/bin/sh\necho helper\n");
+    if (process.platform !== "win32") {
+      assert.equal(statSync(join(extracted, "bin", "legion")).mode & 0o777, 0o755);
+      assert.equal(statSync(join(extracted, "helper-tool")).mode & 0o777, 0o755);
+      const extractedUnicode = join(extracted, "share", "日本語".repeat(20), "ノート-émoji-テスト.txt");
+      assert.equal(statSync(extractedUnicode).mode & 0o777, 0o644);
+      assert.equal(readFileSync(extractedUnicode, "utf8"), "hello unicode\n");
+    }
 
-    symlinkSync("helper-tool", join(src, "any-symlink"));
-    assert.throws(
-      () => createPortableArchive({ sourceDir: src, outputPath: join(dir, "bad.tar.gz") }),
-      /refuses symlink entry/,
-    );
+    let createdSymlink = false;
+    try {
+      symlinkSync("helper-tool", join(src, "any-symlink"));
+      createdSymlink = true;
+    } catch (error) {
+      if (process.platform !== "win32" || (error?.code !== "EPERM" && error?.code !== "EACCES")) throw error;
+    }
+    if (createdSymlink) {
+      assert.throws(
+        () => createPortableArchive({ sourceDir: src, outputPath: join(dir, "bad.tar.gz") }),
+        /refuses symlink entry/,
+      );
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -428,6 +488,20 @@ test("install.sh end-to-end: signed manifest verification, healthAssertions, rol
 
     const r100 = buildRelease("1.0.0");
     assert.ok(r100.outcome.posixScriptPath && existsSync(r100.outcome.posixScriptPath));
+    assert.ok(r100.outcome.posixSignaturePath && existsSync(r100.outcome.posixSignaturePath));
+    assert.equal(
+      verifyReleaseManifestPosix({
+        manifestPath: join(r100.releaseDir, "release-manifest.json"),
+        signaturePath: r100.outcome.posixSignaturePath,
+        publicKeyPem: TEST_EC_PUB_PEM,
+      }),
+      true,
+    );
+    const shSyntax = spawnSync("sh", ["-n", r100.outcome.posixScriptPath], { encoding: "utf8" });
+    assert.equal(shSyntax.status, 0, `generated install.sh syntax failed:\n${shSyntax.stderr}`);
+
+    // Live POSIX install.sh symlink/rollback runs require POSIX ln -s semantics (Windows uses install.ps1).
+    if (process.platform === "win32") return;
 
     // 1. Fresh install verifies ECDSA manifest sig, checksums, runs postSwapArgs, and checks healthAssertions
     const run1 = spawnSync("sh", [r100.outcome.posixScriptPath, "--release-root", r100.releaseDir, "--root", installRoot, "--non-interactive"], {

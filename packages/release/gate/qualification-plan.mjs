@@ -14,9 +14,14 @@ const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", windowsHide: true, maxBuffer: 32 << 20 });
 function refuse(reason) { throw new Error("right-release steps: " + reason); }
 
+const canonicalPath = (p) => {
+  const resolved = fs.realpathSync.native(p);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+};
+
 function identity(root) {
   const top = git(root, "rev-parse", "--show-toplevel").trim();
-  if (fs.realpathSync(top) !== fs.realpathSync(root)) refuse("select the repository root");
+  if (canonicalPath(top) !== canonicalPath(root)) refuse("select the repository root");
   if (git(root, "status", "--porcelain", "--untracked-files=all")) refuse("qualification planning requires a clean checkout");
   const [commit, tree] = git(root, "rev-parse", "HEAD", "HEAD^{tree}").trim().split(/\r?\n/);
   return { commit, tree };
@@ -167,5 +172,5 @@ export function checkQaPlan(file, configPath, platform) {
   const root = git(path.dirname(configPath), "rev-parse", "--show-toplevel").trim();
   const { plan: checked } = verifyQualificationPlan(root, process.platform, file);
   if (({ win: "win32", mac: "darwin" })[platform] !== process.platform) refuse("installed QA requires its native host");
-  if (!checked.stages.some((s) => s.targets[platform] && path.resolve(root, s.config) === configPath)) refuse("no required installed QA stage for this config");
+  if (!checked.stages.some((s) => s.targets[platform] && canonicalPath(path.resolve(root, s.config)) === canonicalPath(configPath))) refuse("no required installed QA stage for this config");
 }
