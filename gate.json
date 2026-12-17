@@ -450,6 +450,11 @@
         "crates/rightkit-credentials",
         "rust-toolchain.toml"
       ],
+      "b": [
+        {
+          "cmd": "cargo clippy -p rightkit-credentials --bins --no-deps --locked --release -- -D warnings"
+        }
+      ],
       "build": [
         {
           "systems": [
