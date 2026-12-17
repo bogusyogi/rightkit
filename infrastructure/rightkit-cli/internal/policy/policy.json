@@ -6,7 +6,7 @@
   },
   "gate": {
     "repository": "bogusyogi/rustright",
-    "commit": "ffc75604a338fcc2ab5833b083894ac9f5a40167",
+    "commit": "165efd4c2a2094286a22c155c00611308fdc630e",
     "source": "qualification-gate/src"
   },
   "rightkit": {

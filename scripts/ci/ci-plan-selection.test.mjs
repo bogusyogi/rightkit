@@ -24,7 +24,11 @@ test("planning changes add coverage without dropping units or overriding global 
   assert.deepEqual(rust(paths), { all: false, test: ["other", bridge], check: ["dependent"] });
   assert.deepEqual(npm(paths), { all: false, test: ["packages/ci", "packages/other"] });
   assert.deepEqual(npm([...paths, "packages/ci/manifest.mjs"]).test, ["packages/ci", "packages/consumer", "packages/other"]);
-  for (const global of ["scripts/ci/gate.mjs", ".github/workflows/ci.yml", "scripts/ci/shards.mjs"]) {
+  for (const harness of ["scripts/ci/gate.mjs", ".github/workflows/ci.yml", "scripts/ci/shards.mjs"]) {
+    assert.deepEqual(rust([...paths, harness]), { all: false, test: ["other", bridge], check: ["dependent"] });
+    assert.deepEqual(npm([...paths, harness]), { all: false, test: ["packages/ci", "packages/other"] });
+  }
+  for (const global of [".rightgit.json", "ci/chrome-for-testing.json"]) {
     for (const select of [rust, npm]) assert.throws(() => select([...paths, global]), /global input/);
   }
   assert.throws(() => selectRust({ changedPaths: paths, members: [] }), /requires rightkit-chat-bridge/);

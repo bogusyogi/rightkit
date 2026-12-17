@@ -9,7 +9,13 @@ const PLANNER_INPUTS = new Set([
   "scripts/ci/ci-plan.mjs", "scripts/ci/select.mjs", "scripts/ci/gate-evidence.mjs",
   "scripts/ci/ci-plan-command-coverage.test.mjs", "scripts/ci/ci-plan-selection.test.mjs",
 ]);
+const CI_HARNESS_PATTERNS = [
+  /^\.github\/workflows\/ci\.yml$/, /^\.github\/actions\/rk-setup\//, /^scripts\/gate\.sh$/,
+  /^scripts\/ci\/(gate|gate-preflight|ci-summary|shards|secret-scan|test-results|provision-chrome|provision-ort)\.mjs$/,
+  /^ci\/shards\.json$/,
+];
 const changesPlanner = (paths) => paths.some((p) => PLANNER_INPUTS.has(p));
+const changesCiHarness = (paths) => paths.some((p) => CI_HARNESS_PATTERNS.some((re) => re.test(p)));
 
 /**
  * Paths that change what every Rust unit means. There is no root Cargo.toml or Cargo.lock: every crates/<x> is its own Cargo
@@ -17,7 +23,7 @@ const changesPlanner = (paths) => paths.some((p) => PLANNER_INPUTS.has(p));
  */
 export const RUST_GLOBAL = [
   /^rust-toolchain(\.toml)?$/, /^\.cargo\//, /^\.rightgit\.json$/,
-  /^\.github\/workflows\/ci\.yml$/, /^\.github\/actions\/rk-setup\//, /^scripts\/gate\.sh$/, /^scripts\/ci\/(gate|ci-summary|shards|secret-scan|test-results|provision-chrome|provision-ort)\.mjs$/, /^ci\/(shards\.json|chrome-for-testing\.json)$/, /^crates\/rightkit-ffmpeg\/catalog\/native-libraries\.json$/,
+  /^ci\/chrome-for-testing\.json$/, /^crates\/rightkit-ffmpeg\/catalog\/native-libraries\.json$/,
 ];
 /**
  * Inputs outside crates/<x>/ that one crate (and so its dependents) compiles. Everything else a crate reads is under its own directory
@@ -29,7 +35,7 @@ export const RUST_SHARED_INPUTS = [
 /** Paths that change what every npm unit means. */
 export const NPM_GLOBAL = [
   /^package\.json$/, /^pnpm-lock\.yaml$/, /^pnpm-workspace\.yaml$/, /^\.rightgit\.json$/,
-  /^\.github\/workflows\/ci\.yml$/, /^\.github\/actions\/rk-setup\//, /^scripts\/gate\.sh$/, /^scripts\/ci\/(gate|ci-summary|shards|secret-scan|test-results|provision-chrome|provision-ort)\.mjs$/, /^ci\/(shards\.json|chrome-for-testing\.json)$/, /^crates\/rightkit-ffmpeg\/catalog\/native-libraries\.json$/,
+  /^ci\/chrome-for-testing\.json$/, /^crates\/rightkit-ffmpeg\/catalog\/native-libraries\.json$/,
 ];
 /** Files inside a unit that cannot change its behaviour. */
 const INERT = [/(^|\/)CHANGELOG\.md$/, /(^|\/)runtime-budget\.evidence\//];
@@ -108,8 +114,8 @@ export function selectRust({ changedPaths, members, dependents = () => new Set()
   refuseGlobalExpansion(changedPaths, RUST_GLOBAL, "Rust");
   const memberNames = new Set(names);
   const test = new Set();
-  if (changesPlanner(changedPaths)) {
-    // Planner changes alone are covered by one smoke crate, without selecting the whole dependent graph.
+  if (changesPlanner(changedPaths) || changesCiHarness(changedPaths)) {
+    // Planner and CI harness changes are covered by one smoke crate, without selecting the whole dependent graph.
     const fixture = "rightkit-chat-bridge";
     if (!memberNames.has(fixture)) throw new Error(`CI planner coverage requires ${fixture}`);
     test.add(fixture);
@@ -135,14 +141,17 @@ export function selectNpm({ changedPaths, packages, all = false }) {
   if (all) return { all: true, test: dirs };
   refuseGlobalExpansion(changedPaths, NPM_GLOBAL, "npm");
   const selected = new Set(packages.filter((pkg) => changedPaths.some((p) => !inert(p) && under(p, pkg.dir))).map((p) => p.name));
+  if (changesCiHarness(changedPaths) && packages.some((p) => p.name === "@rightkit/release")) {
+    selected.add("@rightkit/release");
+  }
   for (let grew = true; grew;) {
     grew = false;
     for (const pkg of packages) {
       if (!selected.has(pkg.name) && pkg.deps.some((dep) => selected.has(dep))) { selected.add(pkg.name); grew = true; }
     }
   }
-  // For planner changes alone, use a smoke test without selecting the whole consumer graph.
-  if (changesPlanner(changedPaths)) {
+  // For planner and CI harness changes, use bounded smoke coverage without selecting the whole consumer graph.
+  if (changesPlanner(changedPaths) || changesCiHarness(changedPaths)) {
     const fixture = "@rightkit/ci";
     if (!packages.some((p) => p.name === fixture)) throw new Error(`CI planner coverage requires ${fixture}`);
     selected.add(fixture);
