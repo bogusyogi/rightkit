@@ -11,66 +11,6 @@ const PLANNER_INPUTS = new Set([
 ]);
 const changesPlanner = (paths) => paths.some((p) => PLANNER_INPUTS.has(p));
 
-// Only the reviewed installer upgrade and its planner wiring (#2336). Check the old
-// and new committed blobs together. Any other change still needs its own review.
-const SCAN_UPGRADE = new Map([
-  [".github/workflows/ci.yml", ["fef06e48bf7f89ab9e2a8bb339706718db307bf6", "fda8520c8664de055902c095b85478be7758ba23"]],
-  ["scripts/ci/gate.mjs", ["87529667a21d986af774f56e17d32e477362380a", "891e489583141ac92ca84fa9ae1b746d2466f086"]],
-]);
-// gate.mjs already supplies both Git blobs to this hook. Keep the closure
-// planner review distinct from scanner approval, even on a mixed diff.
-const SHARDS = "scripts/ci/shards.mjs";
-const MAC_SERVER = Symbol("dedicated macOS agent-server checks #2341");
-const RUST_BATCH = Symbol("reviewed Rust job grouping #2337");
-const CLOSURE_SPLIT = Symbol("reviewed closure split #2350");
-const SPLIT_WITH_BUDGET = Symbol("reviewed closure split with native cleanup budget");
-const CROSS_TARGET_REFUSAL = Symbol("reviewed tidy crossTargets refusal #2382");
-const GATE_SCRIPT = "scripts/ci/gate.mjs";
-const workflow = ".github/workflows/ci.yml";
-const reviewedBudget = ([before, after]) =>
-  before === "c4cad4990991a115b0c4fd3d31bfbf2946abee13" && after === "648d7c27708ea2f53d5d3c8146138d550920523d";
-
-export function reviewedScanUpgrade(paths, blobs) {
-  if (paths.includes(SHARDS)) {
-    const [before, after] = blobs(SHARDS);
-    if (before === "8fc00cdec42e26193244658b59c580ddc1f998f4" && after === "52e61c0738cf3bc83150e67a3ba045a77e008e75" && paths.includes(workflow)) {
-      const [oldCI, newCI] = blobs(workflow);
-      return oldCI === "648d7c27708ea2f53d5d3c8146138d550920523d" && newCI === "855332c93b8d9ebf10944a3a458b802b5feadc2c" ? MAC_SERVER : false;
-    }
-    if (before === "284285cef181cd8bbfa626f23ba3abb394662ab6" && after === "8fc00cdec42e26193244658b59c580ddc1f998f4") {
-      return paths.includes(workflow) ? false : RUST_BATCH;
-    }
-    if (before !== "7b153186dcdbbedee5bf1929383283193b1b00ce" || after !== "284285cef181cd8bbfa626f23ba3abb394662ab6") return false;
-    if (!paths.includes(workflow)) return CLOSURE_SPLIT;
-    return reviewedBudget(blobs(workflow)) ? SPLIT_WITH_BUDGET : false;
-  }
-  // #2340 added a second install and an unzip shim after #2336 had fixed both.
-  // Restore exactly the workflow already qualified with this planner. A changed
-  // gate.mjs must still go through the paired review below.
-  if (paths.includes(workflow) && !paths.includes("scripts/ci/gate.mjs")) {
-    const [before, after] = blobs(workflow);
-    const reviewed = SCAN_UPGRADE.get(workflow)[1];
-    // #2351 removes push admission and its baseline lookup. Keep native
-    // scanner, release and dependent coverage for this exact transition.
-    return (before === "59e0a5de4b05937b96d9903db30d2aafdd5cbc97" && after === reviewed) ||
-      (before === reviewed && after === "c4cad4990991a115b0c4fd3d31bfbf2946abee13") ||
-      // #2366 reallocates six minutes to native setup and cleanup inside the same G16 budget.
-      reviewedBudget([before, after]);
-  }
-  if (paths.includes(GATE_SCRIPT) && !paths.includes(workflow)) {
-    const [before, after] = blobs(GATE_SCRIPT);
-    if (before === "891e489583141ac92ca84fa9ae1b746d2466f086" && after === "02199283a48990cb85b0dda32abf5a177d96a193") {
-      return CROSS_TARGET_REFUSAL;
-    }
-  }
-  for (const [file, [before, after]] of SCAN_UPGRADE) {
-    if (!paths.includes(file)) return false;
-    const [base, head] = blobs(file);
-    if (base !== before || head !== after) return false;
-  }
-  return true;
-}
-
 /**
  * Paths that change what every Rust unit means. There is no root Cargo.toml or Cargo.lock: every crates/<x> is its own Cargo
  * workspace with its own lock (rightkit#1285), so a manifest or lock change is a change under that crate's directory.
@@ -99,14 +39,8 @@ const under = (p, dir) => p === dir || p.startsWith(`${dir}/`);
 
 // A global input invalidates every unit, but is never authority to schedule every unit.
 // Named selection bypasses diff selection; only the gate's validated all-units route passes all=true.
-function refuseGlobalExpansion(changedPaths, patterns, registry, scanUpgrade) {
-  const reviewed = (p) => {
-    if (scanUpgrade === SPLIT_WITH_BUDGET || scanUpgrade === MAC_SERVER) return p === SHARDS || p === workflow;
-    if (scanUpgrade === CLOSURE_SPLIT || scanUpgrade === RUST_BATCH) return p === SHARDS;
-    if (scanUpgrade === CROSS_TARGET_REFUSAL) return p === GATE_SCRIPT;
-    return scanUpgrade === true && SCAN_UPGRADE.has(p);
-  };
-  const global = changedPaths.filter((p) => !reviewed(p) && patterns.some((re) => re.test(p)));
+function refuseGlobalExpansion(changedPaths, patterns, registry) {
+  const global = changedPaths.filter((p) => patterns.some((re) => re.test(p)));
   if (global.length) throw new Error(`${registry} global input(s) changed: ${global.join(", ")}; define reviewed coverage for the shared input before dispatch. CI cannot expand a diff to every unit`);
 }
 
@@ -166,29 +100,17 @@ export function reach(lock, name, memo = new Map()) {
  * `check`: `dependents(test)` names it: it path-depends on a `test` crate, transitively, and must still compile. `dependents` comes from
  * packages/release/crate-workspaces.mjs reverseDependents over the manifests' path dependencies (injected: this file reads nothing).
  */
-export function selectRust({ changedPaths, scanUpgrade = false, members, dependents = () => new Set(), configChanged = new Set(), all = false }) {
+export function selectRust({ changedPaths, members, dependents = () => new Set(), configChanged = new Set(), all = false }) {
   const names = members.map((m) => m.name).sort();
   if (all) {
     return { all: true, test: names, check: [] };
   }
-  refuseGlobalExpansion(changedPaths, RUST_GLOBAL, "Rust", scanUpgrade);
+  refuseGlobalExpansion(changedPaths, RUST_GLOBAL, "Rust");
   const memberNames = new Set(names);
   const test = new Set();
-  if (scanUpgrade === MAC_SERVER) {
-    for (const name of ["rightkit-context-protocol", "rightkit-memory-core"]) {
-      if (!memberNames.has(name)) throw new Error("CI planner coverage requires " + name);
-      test.add(name);
-    }
-  } else if (scanUpgrade === RUST_BATCH) {
-    // Six independent groups force actual consolidation on the five-slot Mac runner.
-    for (const unit of ["adapt-taste", "content-proof", "contrast", "decimal", "feed", "i18n"]) {
-      const name = "rightkit-" + unit;
-      if (!memberNames.has(name)) throw new Error("CI planner coverage requires " + name);
-      test.add(name);
-    }
-  } else if (scanUpgrade || changesPlanner(changedPaths)) {
-    // The three actual dependents of engine-core reproduce #2337's eight checks.
-    const fixture = scanUpgrade === CLOSURE_SPLIT || scanUpgrade === SPLIT_WITH_BUDGET ? "rightkit-agent-engine-core" : "rightkit-chat-bridge";
+  if (changesPlanner(changedPaths)) {
+    // Planner changes alone are covered by one smoke crate, without selecting the whole dependent graph.
+    const fixture = "rightkit-chat-bridge";
     if (!memberNames.has(fixture)) throw new Error(`CI planner coverage requires ${fixture}`);
     test.add(fixture);
   }
@@ -208,17 +130,11 @@ export function selectRust({ changedPaths, scanUpgrade = false, members, depende
  * packages: [{ name, dir, deps: string[] }] (deps: workspace package names of any kind).
  * A changed package selects itself and everything that depends on it, transitively.
  */
-export function selectNpm({ changedPaths, scanUpgrade = false, packages, all = false }) {
+export function selectNpm({ changedPaths, packages, all = false }) {
   const dirs = packages.map((p) => p.dir).sort();
   if (all) return { all: true, test: dirs };
-  refuseGlobalExpansion(changedPaths, NPM_GLOBAL, "npm", scanUpgrade);
+  refuseGlobalExpansion(changedPaths, NPM_GLOBAL, "npm");
   const selected = new Set(packages.filter((pkg) => changedPaths.some((p) => !inert(p) && under(p, pkg.dir))).map((p) => p.name));
-  // The Windows installer runs only in the release package shard.
-  if (scanUpgrade === true || scanUpgrade === SPLIT_WITH_BUDGET) {
-    if (!packages.some((p) => p.name === "@rightkit/release")) throw new Error("scan tool upgrade requires @rightkit/release");
-    selected.add("@rightkit/release");
-    selected.add("@rightkit/ci"); // Exercise both tool packages and their consumers for the installer upgrade.
-  }
   for (let grew = true; grew;) {
     grew = false;
     for (const pkg of packages) {
@@ -226,7 +142,7 @@ export function selectNpm({ changedPaths, scanUpgrade = false, packages, all = f
     }
   }
   // For planner changes alone, use a smoke test without selecting the whole consumer graph.
-  if (scanUpgrade || changesPlanner(changedPaths)) {
+  if (changesPlanner(changedPaths)) {
     const fixture = "@rightkit/ci";
     if (!packages.some((p) => p.name === fixture)) throw new Error(`CI planner coverage requires ${fixture}`);
     selected.add(fixture);

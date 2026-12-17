@@ -50,7 +50,7 @@ import { dependentClosureEvidence } from "./gate-evidence.mjs";
 import { resolveDispatchRequest } from "./shards.mjs";
 import { needsChrome, provisionForTests } from "./provision-chrome.mjs";
 import { parseSelectTokens, parseSteps, requiredConsumerLockCommands, swiftXcodebuilds } from "./shards.mjs";
-import { changedConfigCrates, parseLock, pnpmBuildClosureArgs, reviewedScanUpgrade, selectByPaths, selectNpm, selectRust, selectUnits } from "./select.mjs";
+import { changedConfigCrates, parseLock, pnpmBuildClosureArgs, selectByPaths, selectNpm, selectRust, selectUnits } from "./select.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const WIN = process.platform === "win32";
@@ -217,14 +217,10 @@ function plan() {
     configChanged = changedConfigCrates(previous.status === 0 ? JSON.parse(previous.stdout) : {}, config);
   }
   const packages = npmPackages();
-  const scanUpgrade = reviewedScanUpgrade(changedPaths, (file) => [base, "HEAD"].map((rev) => {
-    const blob = git("rev-parse", "--verify", `${rev}:${file}`);
-    return blob.status === 0 ? blob.stdout.trim() : null;
-  }));
   return {
     host: HOST, base, all, changedPaths: changedPaths.length, config, packages,
-    rust: selectRust({ changedPaths, scanUpgrade, members: rustMembers(config), dependents: crateDependents(), configChanged, all }),
-    npm: selectNpm({ changedPaths, scanUpgrade, packages, all }),
+    rust: selectRust({ changedPaths, members: rustMembers(config), dependents: crateDependents(), configChanged, all }),
+    npm: selectNpm({ changedPaths, packages, all }),
     root: selectByPaths({ changedPaths, suites: ROOT_SUITES, all }),
     swift: HOST === "macos" ? selectByPaths({ changedPaths, suites: SWIFT_PACKAGES, all }) : [],
   };
