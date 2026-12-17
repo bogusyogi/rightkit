@@ -571,7 +571,12 @@ fn mouse_input(flags: MOUSE_EVENT_FLAGS) -> INPUT {
 
 /// A click as system input at screen point (`sx`, `sy`): the cursor is moved there, the button is
 /// pressed and released, then the cursor and the foreground window are put back.
-fn send_click(t: &NativeTarget, click: &Click, sx: f64, sy: f64) -> Result<Value, Box<ServiceError>> {
+fn send_click(
+    t: &NativeTarget,
+    click: &Click,
+    sx: f64,
+    sy: f64,
+) -> Result<Value, Box<ServiceError>> {
     let idle = match idle_guard()? {
         Ok(idle) => idle,
         Err(refused) => return Ok(refused),

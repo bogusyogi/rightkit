@@ -115,10 +115,12 @@ pub fn resolve_click<R: Runtime>(
     }
     let reply = probe::run(win, json!({"op": "locate", "locator": locator}))?;
     match reply["count"].as_u64().unwrap_or(0) {
-        0 => return Err(Box::new(ServiceError::new(
-            "no_match",
-            "nothing matches the locator",
-        ))),
+        0 => {
+            return Err(Box::new(ServiceError::new(
+                "no_match",
+                "nothing matches the locator",
+            )))
+        }
         1 => {}
         n => {
             return Err(Box::new(ServiceError::new(
@@ -161,7 +163,10 @@ const WAIT_STATES: &[&str] = &[
     "attribute",
 ];
 
-fn wait_order<R: Runtime>(win: &WebviewWindow<R>, params: &Value) -> Result<Out, Box<ServiceError>> {
+fn wait_order<R: Runtime>(
+    win: &WebviewWindow<R>,
+    params: &Value,
+) -> Result<Out, Box<ServiceError>> {
     let state = params
         .get("state")
         .and_then(Value::as_str)
