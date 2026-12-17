@@ -34,15 +34,17 @@ pub fn png_reply(png: &[u8], masked: u64) -> Value {
     })
 }
 
-fn failed(message: impl Into<String>) -> ServiceError {
-    ServiceError::new("control_error", message)
+// Internal order errors are boxed: ServiceError is large (clippy result_large_err); the owner
+// door's Handler::call unboxes them.
+fn failed(message: impl Into<String>) -> Box<ServiceError> {
+    Box::new(ServiceError::new("control_error", message))
 }
 
-fn bad(message: impl Into<String>) -> ServiceError {
-    ServiceError::new("bad_request", message)
+fn bad(message: impl Into<String>) -> Box<ServiceError> {
+    Box::new(ServiceError::new("bad_request", message))
 }
 
-fn ok() -> Result<Out, ServiceError> {
+fn ok() -> Result<Out, Box<ServiceError>> {
     Ok(Out::Json(json!({"ok": true})))
 }
 
@@ -102,7 +104,7 @@ pub fn locator_of(params: &Value) -> Option<Value> {
 pub fn resolve_click<R: Runtime>(
     win: &WebviewWindow<R>,
     params: &Value,
-) -> Result<Value, ServiceError> {
+) -> Result<Value, Box<ServiceError>> {
     let Some(locator) = locator_of(params) else {
         return Ok(params.clone());
     };
@@ -113,13 +115,16 @@ pub fn resolve_click<R: Runtime>(
     }
     let reply = probe::run(win, json!({"op": "locate", "locator": locator}))?;
     match reply["count"].as_u64().unwrap_or(0) {
-        0 => return Err(ServiceError::new("no_match", "nothing matches the locator")),
+        0 => return Err(Box::new(ServiceError::new(
+            "no_match",
+            "nothing matches the locator",
+        ))),
         1 => {}
         n => {
-            return Err(ServiceError::new(
+            return Err(Box::new(ServiceError::new(
                 "ambiguous",
                 format!("{n} elements match the locator; a click needs exactly one"),
-            ))
+            )))
         }
     }
     let (cx, cy) = (
@@ -132,10 +137,10 @@ pub fn resolve_click<R: Runtime>(
     );
     let inside = cx.is_finite() && cy.is_finite() && cx >= 0.0 && cy >= 0.0 && cx < vw && cy < vh;
     if reply["visible"] != json!(true) || !inside {
-        return Err(ServiceError::new(
+        return Err(Box::new(ServiceError::new(
             "not_visible",
             "the single match has no visible centre inside the viewport",
-        ));
+        )));
     }
     let mut resolved = params.clone();
     resolved["x"] = json!(cx);
@@ -156,7 +161,7 @@ const WAIT_STATES: &[&str] = &[
     "attribute",
 ];
 
-fn wait_order<R: Runtime>(win: &WebviewWindow<R>, params: &Value) -> Result<Out, ServiceError> {
+fn wait_order<R: Runtime>(win: &WebviewWindow<R>, params: &Value) -> Result<Out, Box<ServiceError>> {
     let state = params
         .get("state")
         .and_then(Value::as_str)
@@ -215,7 +220,7 @@ const STYLE_PROPERTIES: &[&str] = &[
     "display",
 ];
 
-fn style_request(params: &Value) -> Result<Option<Vec<String>>, ServiceError> {
+fn style_request(params: &Value) -> Result<Option<Vec<String>>, Box<ServiceError>> {
     let Some(styles) = params.get("styles").filter(|v| !v.is_null()) else {
         return Ok(None);
     };
@@ -238,7 +243,7 @@ fn style_request(params: &Value) -> Result<Option<Vec<String>>, ServiceError> {
     Ok(Some(names))
 }
 
-fn dom_order<R: Runtime>(win: &WebviewWindow<R>, params: &Value) -> Result<Out, ServiceError> {
+fn dom_order<R: Runtime>(win: &WebviewWindow<R>, params: &Value) -> Result<Out, Box<ServiceError>> {
     let locator =
         locator_of(params).ok_or_else(|| bad("dom takes one of selector, role or text"))?;
     let all = params.get("all").and_then(Value::as_bool) == Some(true);
@@ -251,7 +256,7 @@ fn dom_order<R: Runtime>(win: &WebviewWindow<R>, params: &Value) -> Result<Out, 
     Ok(Out::Json(reply))
 }
 
-pub fn webview_ax<R: Runtime>(win: &WebviewWindow<R>) -> Result<Value, ServiceError> {
+pub fn webview_ax<R: Runtime>(win: &WebviewWindow<R>) -> Result<Value, Box<ServiceError>> {
     let mut reply = probe::run(win, json!({"op": "ax"}))?;
     reply["target"] = json!("webview");
     reply["visible"] = json!(win.is_visible().unwrap_or(false));
@@ -265,7 +270,7 @@ pub fn webview_ax<R: Runtime>(win: &WebviewWindow<R>) -> Result<Value, ServiceEr
 fn screenshot_order<R: Runtime>(
     win: &WebviewWindow<R>,
     params: &Value,
-) -> Result<Out, ServiceError> {
+) -> Result<Out, Box<ServiceError>> {
     let extra: Vec<String> = params
         .get("mask")
         .and_then(Value::as_array)
@@ -292,7 +297,7 @@ pub fn route<R: Runtime>(
     win: &WebviewWindow<R>,
     label: &str,
     vp: &ViewportCtx,
-) -> Result<Out, ServiceError> {
+) -> Result<Out, Box<ServiceError>> {
     let num = |k: &str| {
         params
             .get(k)

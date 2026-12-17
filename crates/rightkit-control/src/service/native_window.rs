@@ -15,18 +15,21 @@ pub struct NativeTarget {
     pub find: Finder,
 }
 
-fn failed(message: impl Into<String>) -> ServiceError {
-    ServiceError::new("control_error", message)
+// Boxed: ServiceError is large (clippy result_large_err).
+fn failed(message: impl Into<String>) -> Box<ServiceError> {
+    Box::new(ServiceError::new("control_error", message))
 }
 
 pub fn lookup<'a>(
     targets: &'a [NativeTarget],
     label: &str,
-) -> Result<&'a NativeTarget, ServiceError> {
-    targets
-        .iter()
-        .find(|t| t.label == label)
-        .ok_or_else(|| ServiceError::new("no_such_target", format!("no native window '{label}'")))
+) -> Result<&'a NativeTarget, Box<ServiceError>> {
+    targets.iter().find(|t| t.label == label).ok_or_else(|| {
+        Box::new(ServiceError::new(
+            "no_such_target",
+            format!("no native window '{label}'"),
+        ))
+    })
 }
 
 fn node_json(n: &Node) -> Value {
@@ -58,12 +61,12 @@ pub(super) struct Opened {
     pub(super) pid: i32,
 }
 
-pub(super) fn open(t: &NativeTarget) -> Result<Opened, ServiceError> {
+pub(super) fn open(t: &NativeTarget) -> Result<Opened, Box<ServiceError>> {
     let not_found = || {
-        ServiceError::retryable(
+        Box::new(ServiceError::retryable(
             "window_not_found",
             format!("native window '{}' not found", t.label),
-        )
+        ))
     };
     let (pid, hwnd) = match t.find {
         Finder::Own(find) => (std::process::id() as i32, find().ok_or_else(not_found)?),
@@ -88,7 +91,7 @@ pub(super) fn open(t: &NativeTarget) -> Result<Opened, ServiceError> {
     })
 }
 
-pub fn ax(t: &NativeTarget) -> Result<Value, ServiceError> {
+pub fn ax(t: &NativeTarget) -> Result<Value, Box<ServiceError>> {
     let o = open(t)?;
     let snap = o
         .automation
@@ -119,7 +122,7 @@ pub fn ax(t: &NativeTarget) -> Result<Value, ServiceError> {
     }))
 }
 
-pub fn screenshot(t: &NativeTarget, scratch: &Path) -> Result<(Vec<u8>, u64), ServiceError> {
+pub fn screenshot(t: &NativeTarget, scratch: &Path) -> Result<(Vec<u8>, u64), Box<ServiceError>> {
     let o = open(t)?;
     let report = o
         .automation
