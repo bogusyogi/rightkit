@@ -689,6 +689,7 @@ pub fn apply_file_deltas_on(
         ] {
             tx.execute(&table.replace("ORPHANS", orphan), [])?;
         }
+        prune_deleted_domain_evidence(tx)?;
     }
     if let Some(update) = options.dependent_repairs.as_ref() {
         crate::store_delta::update_dependent_repairs(tx, update)?;
@@ -701,6 +702,61 @@ pub fn apply_file_deltas_on(
         serde_json::json!({"event":"blueprint_apply_phase","phase":"rows","elapsedMs":started.elapsed().as_millis()})
     );
     Ok(results)
+}
+
+/// A domain node lists every file that uses it in `frameworkEvidence`. A file the refresh deleted
+/// is no longer a user, so its entry is dropped and the node's own line range and content hash
+/// (the first entry's, as a full build writes them) follow the entries that remain (B5,
+/// rightkit#2170): a full build of the tree without the file never lists it.
+fn prune_deleted_domain_evidence(tx: &Connection) -> Result<(), ApplyFileDeltaError> {
+    let mut pruned: Vec<(String, String)> = Vec::new();
+    {
+        let mut domains = tx.prepare("SELECT id, evidence FROM symbols WHERE kind = 'domain'")?;
+        let mut present = tx.prepare("SELECT 1 FROM files WHERE path = ?1")?;
+        let mut rows = domains.query([])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let text: String = row.get(1)?;
+            let Ok(mut value) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            let Some(node) = value.get_mut(0).and_then(Value::as_object_mut) else {
+                continue;
+            };
+            let Some(users) = node.get("frameworkEvidence").and_then(Value::as_array) else {
+                continue;
+            };
+            let mut kept = Vec::with_capacity(users.len());
+            for user in users {
+                let gone = match user.get("path").and_then(Value::as_str) {
+                    Some(path) => !present.exists([path])?,
+                    None => false,
+                };
+                if !gone {
+                    kept.push(user.clone());
+                }
+            }
+            if kept.len() == users.len() {
+                continue;
+            }
+            if let Some(first) = kept.first() {
+                for key in ["startLine", "endLine", "contentHash"] {
+                    if let Some(field) = first.get(key) {
+                        node.insert(key.to_owned(), field.clone());
+                    }
+                }
+            }
+            node.insert("frameworkEvidence".to_owned(), Value::Array(kept));
+            pruned.push((id, value.to_string()));
+        }
+    }
+    for (id, evidence) in pruned {
+        tx.execute(
+            "UPDATE symbols SET evidence = ?1 WHERE id = ?2",
+            params![evidence, id],
+        )?;
+    }
+    Ok(())
 }
 
 /// Counts are transaction-final metadata. Recounting every whole table after
