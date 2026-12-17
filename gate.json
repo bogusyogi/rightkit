@@ -440,6 +440,45 @@
       "kind": "cargo"
     },
     {
+      "id": "host-tools",
+      "dir": ".",
+      "reads": [
+        ".cargo",
+        "Cargo.lock",
+        "Cargo.toml",
+        "crates/rightkit-child-process",
+        "crates/rightkit-credentials",
+        "rust-toolchain.toml"
+      ],
+      "b": [
+        {
+          "cmd": "cargo clippy -p rightkit-credentials --bins --no-deps --locked --release -- -D warnings"
+        }
+      ],
+      "build": [
+        {
+          "systems": [
+            "macos",
+            "linux"
+          ],
+          "cmd": "cargo build --locked --release -p rightkit-credentials --bin rightkit-credentials",
+          "outputs": [
+            "release/rightkit-credentials"
+          ]
+        },
+        {
+          "systems": [
+            "windows"
+          ],
+          "cmd": "cargo build --locked --release -p rightkit-credentials --bin rightkit-credentials",
+          "outputs": [
+            "release/rightkit-credentials.exe"
+          ]
+        }
+      ],
+      "kind": "cargo"
+    },
+    {
       "id": "release-package",
       "dir": "packages/release",
       "reads": [

@@ -27,11 +27,12 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Ask only when a missing decision materially changes the requested outcome & available evidence cannot resolve it.
 
 ## Builds and release
-- Run Rust/Go locks, fetches, preflight, compiles, and tests only via Go `gate` (`gate lock|fetch|run`); never run raw `cargo` or retired wrappers.
-- Keep `gate-standard` green via native discovery and minimal `.gate.toml` overrides (use `gate.json` only where required, such as Go or Python repos).
+- Run Rust/Go locks, fetches, preflight, compiles & tests only via Go `gate` (`gate lock|fetch|preflight|build|ci|remote`), never raw `cargo` or retired wrappers.
+- Keep `gate standard` green via native discovery & minimal `.gate.toml` overrides, using `gate.json` only where required (such as Go or Python repos).
 - Keep signing, notarization, SBOM, provenance, manifests & installers in `@rightkit/release` (`github-releases` public, `r2` private), adding new formats there & keeping release scripts out of apps.
-- Sign every locally installed binary with a stable identity (`6KLGD3LLKF` on Mac, `right-release sign-windows` on Windows), verify it, and refresh stand-ins.
-- Build shared capabilities in RightKit by default; keep app-specific copy, theme, screens, and composition in the app, coordinating publishes via Pulse chat.
+- Sign every locally installed binary with a stable identity (`6KLGD3LLKF` on Mac, `right-release sign-windows` on Windows) & verify its signature.
+- Build shared capabilities in `rightkit/` while keeping app-specific copy, theme, screens & composition in the app.
+- Execute needed `rightkit/` edits, tool enrollments, PRs & publishes directly by default unless an assigned RightKit coordinator on Pulse serializes concurrent `main` work.
 - Trace failures to root cause without mocks or test weakening; report cache or gate bugs to the gate owner instead of re-architecting the gate mid-task.
 
 ## Coding principles
