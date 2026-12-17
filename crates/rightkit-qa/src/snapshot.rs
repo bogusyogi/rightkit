@@ -1306,7 +1306,9 @@ fn list_processes(with_paths: bool) -> Result<Vec<Proc>> {
             })
             .collect();
         if procs.is_empty() {
-            return err("powershell listed no processes; the snapshot cannot prove the app is not running");
+            return err(
+                "powershell listed no processes; the snapshot cannot prove the app is not running",
+            );
         }
         return Ok(procs);
     }
