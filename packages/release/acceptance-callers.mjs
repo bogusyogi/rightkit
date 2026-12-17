@@ -60,7 +60,7 @@ export const APP_CALLERS = Object.freeze({
     ".gitattributes": "attributes only",
     "INDEX.md": "the index names the package",
     "decisions.md": "a record",
-    "gate.json": "names the entry file in a `node --check` step; runs no gate",
+    ".gate.toml": "names the entry file in a `node --check` step; runs no gate",
     "ci/class-a-coverage.json": "the Class A coverage map (G36) names the r22 proof steps; calls nothing",
     "ci/consumer-recipes.json": "consumer recipe data",
     "ci/consumers/npm/ci/consumer.mjs": "asserts the rendered --to compile door text; the rendered check job is the consumer-check-job caller",
