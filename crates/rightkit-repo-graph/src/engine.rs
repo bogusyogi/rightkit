@@ -1860,7 +1860,7 @@ fn rederive_scope_for(
 ) -> Result<HashSet<String>, BlueprintError> {
     let structural: std::collections::BTreeSet<String> = changed
         .iter()
-        .filter(|path| before_paths.contains(*path) != after_paths.contains(*path))
+        .filter(|path| before_paths.contains(path) != after_paths.contains(path))
         .cloned()
         .collect();
     let mut wanted = graph::rust_crates::RustCrates::rederive_scope(
@@ -1878,7 +1878,7 @@ fn rederive_scope_for(
         ));
         let deleted: Vec<String> = structural
             .iter()
-            .filter(|path| !after_paths.contains(*path))
+            .filter(|path| !after_paths.contains(path))
             .cloned()
             .collect();
         wanted.extend(view.input_readers(&deleted)?);
@@ -1933,6 +1933,8 @@ fn event_file_changes(
 /// gets its stored one when a batch rewrites its file. Built only where an event is handed to
 /// the batches whole (a rename that cannot be one delta, a delta too large for one refresh); a
 /// refresh that applies one delta asks the stored file set through `StoredFiles` instead.
+type ExplicitIdentityDelta = (HashSet<String>, HashSet<String>, Vec<graph::FileRecord>);
+
 fn explicit_identity(
     view: &RefreshView,
     root: &Path,
@@ -1940,7 +1942,7 @@ fn explicit_identity(
     paths: &[String],
     rename_to: Option<&str>,
     observed: &HashMap<String, graph::FileRecord>,
-) -> Result<(HashSet<String>, HashSet<String>, Vec<graph::FileRecord>), BlueprintError> {
+) -> Result<ExplicitIdentityDelta, BlueprintError> {
     let before_paths: HashSet<String> = view.file_paths()?.into_iter().collect();
     let mut after_paths = before_paths.clone();
     match event_kind {
@@ -2761,7 +2763,7 @@ fn incremental_partial(
         if !observed.contains_key(&dependent)
             && provider_file_map
                 .get(dependent.as_str())
-                .map_or(true, |file| file.content_hash.is_empty())
+                .is_none_or(|file| file.content_hash.is_empty())
         {
             if let Some(hash) = view.file_hash(&dependent)? {
                 hashed_targets.insert(

@@ -1665,9 +1665,11 @@ fn scan_cargo_toml(text: &str) -> CargoFacts {
     facts
 }
 
+type PackageJsonScan = (Option<(String, i64)>, Vec<(String, i64)>);
+
 /// The package name and every registry pin (a version, range or tag, not a `file:`, `link:`,
 /// `workspace:` or URL specifier) of a `package.json`, each with its line.
-fn scan_package_json(text: &str) -> (Option<(String, i64)>, Vec<(String, i64)>) {
+fn scan_package_json(text: &str) -> PackageJsonScan {
     let Ok(manifest) = serde_json::from_str::<serde_json::Value>(text) else {
         return (None, Vec::new());
     };

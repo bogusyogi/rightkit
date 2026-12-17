@@ -80,7 +80,7 @@ fn record_text(file: &FileRecord) -> Option<String> {
     fs::read_to_string(&file.absolute_path).ok()
 }
 
-impl<'f> FileLookup for BTreeMap<String, &'f FileRecord> {
+impl FileLookup for BTreeMap<String, &FileRecord> {
     fn contains(&self, path: &str) -> bool {
         self.contains_key(path)
     }
