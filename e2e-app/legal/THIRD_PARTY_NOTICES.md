@@ -1,7 +1,7 @@
 # RkE2E Third-Party Notices
 
 Build provenance: RkE2E 0.1.0, effective 2026-10-24.
-inputs: pnpm-lock.yaml sha256 4198e0f78195e5d41bf0e4c4bc3500e1c6e1ab5d6d6ca92f1a41db2c9da7b82f; Cargo.lock sha256 550814d3fe6c26017500461134966692df11a67e6e4f01b8a70ec7459f0d9c13; legal/THIRD_PARTY_NPM_LICENSES.html sha256 60727bb27cf7061f43a43d11c267a2b9bd147e9b2beed93905a1ee5f2aa89701.
+inputs: pnpm-lock.yaml sha256 4198e0f78195e5d41bf0e4c4bc3500e1c6e1ab5d6d6ca92f1a41db2c9da7b82f; Cargo.lock sha256 e4addd54c685976386e2e3e4d3d676dc593ab7f8344a6d6f78573d59e9c1ed07; legal/THIRD_PARTY_NPM_LICENSES.html sha256 60727bb27cf7061f43a43d11c267a2b9bd147e9b2beed93905a1ee5f2aa89701.
 generated-by=@rightkit/legal legal-snapshot from legal/NOTICES.template.md
 
 RkE2E includes third-party software that stays under its own licences. This notice does not reduce any permission those licences grant.

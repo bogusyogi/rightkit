@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- `signed_in_from_output` in the Cline and Grok providers returns the negated condition instead of an `if` guard around a bool literal (`clippy::needless_bool`). The result is the same for every input.
+
 ## 0.3.1
 
 - Windows job best effort is never silent (rightkit#2108, rightkit#2149): uncapped vendor launches are counted and reported (`UncappedChildren`, `set_windows_suspended_launch`). Delegate capability reports (`delegate_capabilities`: `DelegateCapabilityReport`, `DelegateCapability`, `CapabilitySupport`, `DELEGATE_CAPABILITY_NAMES`) and registration lines for the CodeRight halves (DLG-3, #2025). Additive.
