@@ -794,7 +794,7 @@ mod tests {
         std::fs::write(&file, b"x").unwrap();
         let real = file.canonicalize().unwrap();
         let dotted = dir.join("sub").join("..").join("a b.txt");
-        let checked = checked_fixtures(&[dotted.clone()]).unwrap();
+        let checked = checked_fixtures(std::slice::from_ref(&dotted)).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(checked, vec![("a b.txt".to_string(), real.clone())]);
         assert!(!checked[0].1.to_string_lossy().contains(".."));
