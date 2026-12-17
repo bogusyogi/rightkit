@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { defaultSpawn } from "../deterministic-scans.mjs";
 import { installHook } from "./install-hook.mjs";
 
-// `right-release hooks install` and `rightkit-gate install-hook`: retire the git hooks an earlier release wrote and add the agent hook.
+// `right-release hooks install` and `rightkit-gate install-hook`: retire the git hooks and the agent hook an earlier release wrote.
 // It needs no gate, so it calls installHook directly instead of going through gate/legacy-main.mjs.
 export async function runInstallHookCommand({ cwd = process.cwd(), env = process.env, out = (m) => console.log(m), err = (m) => console.error(m), spawn = defaultSpawn } = {}) {
   const o = { spawn, exists: fs.existsSync, readFile: (f) => fs.readFileSync(f, "utf8"), writeFile: fs.writeFileSync, mkdir: fs.mkdirSync, chmod: fs.chmodSync, readdir: fs.readdirSync, out, err, cwd, env, platform: process.platform };

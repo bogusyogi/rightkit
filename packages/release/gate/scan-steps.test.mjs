@@ -10,7 +10,7 @@ import { repositoryName } from "../consumer-input-contracts.mjs";
 import * as crateWorkspaces from "../crate-workspaces.mjs";
 import * as appCheck from "../app-check.mjs";
 import { runInstallHookCommand } from "./install-hook-command.mjs";
-import { updateAgentHook } from "./install-hook.mjs";
+import { removeAgentHook } from "./install-hook.mjs";
 import { planScans } from "../deterministic-scans.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -327,21 +327,23 @@ test("planScans: dependency-freshness is off the blocking path unless advice is 
   assert.equal(planScans({ ...base, freshnessAdvice: true }).scans.some((x) => x.id === "dependency-freshness"), true);
 });
 
-test("project hook migration uses the checkout's dependency & preserves custom hooks", () => {
+test("retiring the agent hook removes every form the installer wrote & preserves custom hooks", () => {
   const file = "node_modules/@rightkit/release/bin/rightkit-agent-hook.mjs";
   const custom = { type: "command", command: "node scripts/rightkit-agent-hook.mjs --report" };
   for (const old of ["node " + file, "node ../../.rightkit-managed/trusted-gates/123/" + file,
-    'node "${CLAUDE_PROJECT_DIR}/../../.rightkit-managed/trusted-gates/123/' + file + '"']) {
-    const hook = { type: "command", command: old, timeout: 5 };
-    const settings = { hooks: { PreToolUse: [{ matcher: "Bash", hooks: [custom, hook] }] } };
-    assert.equal(updateAgentHook(settings), true);
-    assert.equal(updateAgentHook(settings), false);
-    assert.equal(hook.command, JSON.parse(fs.readFileSync(path.join(ROOT, ".claude/settings.json"))).hooks.PreToolUse[0].hooks[0].command);
-    assert.equal(hook.timeout, 5);
-    assert.equal(settings.hooks.PreToolUse[0].hooks.length, 2);
+    'node "${CLAUDE_PROJECT_DIR}/../../.rightkit-managed/trusted-gates/123/' + file + '"',
+    'node -e "require(require(\'node:path\').join(process.env.CLAUDE_PROJECT_DIR, \'tauri-app-next/' + file + '\'))"']) {
+    const settings = { hooks: { PreToolUse: [{ matcher: "Bash", hooks: [custom, { type: "command", command: old, timeout: 5 }] }] } };
+    assert.equal(removeAgentHook(settings), true);
+    assert.equal(removeAgentHook(settings), false);
+    assert.deepEqual(settings, { hooks: { PreToolUse: [{ matcher: "Bash", hooks: [custom] }] } });
     assert.equal(custom.command, "node scripts/rightkit-agent-hook.mjs --report");
   }
-  assert.throws(() => updateAgentHook({}, "../../"), /inside the project/);
+  const only = { hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "node " + file }] }] } };
+  assert.equal(removeAgentHook(only), true);
+  assert.deepEqual(only, {});
+  assert.equal(removeAgentHook({}), false);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, ".claude/settings.json"))).hooks, undefined, "RightKit's own settings carry no agent hook");
 });
 
 test("install-hook-command refuses outside a git repository, and inside one calls installHook without the old controller", async (t) => {
@@ -354,8 +356,7 @@ test("install-hook-command refuses outside a git repository, and inside one call
   const lines = [];
   assert.equal(await runInstallHookCommand({ cwd: dir, out: (m) => lines.push(m), err: (m) => lines.push(m), spawn }), 0);
   assert.ok(lines.some((l) => /no git hook is written/.test(l)), lines.join("\n"));
-  const settings = JSON.parse(fs.readFileSync(path.join(dir, ".claude", "settings.json"), "utf8"));
-  assert.match(settings.hooks.PreToolUse[0].hooks[0].command, /rightkit-agent-hook/);
+  assert.equal(fs.existsSync(path.join(dir, ".claude", "settings.json")), false, "the retired agent hook is never written");
 });
 
 test("the qualification plan binds installed suites to the source, retains the trusted preflight and rejects an equal-count swap", async (t) => {

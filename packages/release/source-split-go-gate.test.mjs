@@ -18,6 +18,7 @@ import { expandMacPackageTarget } from "./package-recipe-targets.mjs";
 import { isSplitArtifactEnv, resolveArtifactPath, splitArtifactContext } from "./release-artifact-path.mjs";
 import { resolveReleaseLayout } from "./release-state.mjs";
 import { SourceSplitError, goGateRepoKey, readSourceSplit } from "./source-split.mjs";
+import { doorRefusal } from "./door.mjs";
 
 const real = (p) => fs.realpathSync.native(p);
 
@@ -231,6 +232,30 @@ test("readSourceSplit fails closed on Go gate snapshot HEAD mismatch, repoKey sp
       }),
       (err) => err instanceof SourceSplitError && /alternates/.test(err.message),
     );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("the door asks `gate stored` about the primary checkout, not the snapshot, inside a Go gate step", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rk-go-door-"));
+  try {
+    const repo = makePrimaryRepo(path.join(tmp, "heardright"));
+    const gateHome = path.join(tmp, "gate-home");
+    const snapshot = makeGoGateSnapshot({ gateHome, repo });
+    const env = { GATE_COMMIT: repo.commit, GATE_HOME: gateHome, GATE_WORKSPACE: "tauri-app-next", GATE_LANE: "package" };
+    // The snapshot has no index; the gate's real one is clean, so answer status as clean and run every other git call for real.
+    const run = (cmd, args, opts) => (args[0] === "status" ? { status: 0, stdout: "" } : spawnSync(cmd, args, opts));
+    const asked = [];
+    const readStored = (o) => { asked.push(o); return { ok: true, problems: [], entries: [] }; };
+    assert.equal(doorRefusal({ cwd: path.join(snapshot, "tauri-app-next"), env, command: "right-release web-build", stage: "check", run, readStored }), null);
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0].repo, repo.root);
+    assert.equal(asked[0].commit, repo.commit);
+
+    const refusal = doorRefusal({ cwd: path.join(snapshot, "tauri-app-next"), env: { ...env, GATE_COMMIT: "f".repeat(40) }, command: "right-release web-build", stage: "check", run, readStored });
+    assert.match(refusal, /snapshot/);
+    assert.equal(asked.length, 1, "a snapshot that does not match the gate step is refused before the gate is asked");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
