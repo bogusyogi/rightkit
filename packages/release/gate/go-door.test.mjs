@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { jobFailureLines, runGoDoor, wantsGoGate, locateManagedGate, SWITCHED_STAGES, DOOR_BUDGET_S, REQUEST_POLLS, MAX_ASKS, CI_FIND_S, CI_POLL_S, CI_READ_FAILURES, runNameCarries, classASummary, CLASS_A_SLOWEST } from "./go-door.mjs";
-import { GATE_COMMIT } from "./gate-pin.mjs";
+import { GATE_COMMIT, MIN_GATE_VERSION } from "./gate-pin.mjs";
 
 const REPO = path.resolve("/repo");
 const entryFile = fileURLToPath(new URL("../bin/rightkit-gate.mjs", import.meta.url));
@@ -303,10 +303,27 @@ test("RK-01: through the door a local RK_GATE, a gate on PATH only and a linux h
   assert.equal(hosted.runs[0][1], "ci");
 });
 
+test("S4: a gate at the minimum version or later runs, whatever its commit or its bytes", () => {
+  const said = (line) => ({ status: 0, stdout: `${line}\n`, stderr: "" });
+  for (const version of [versionOf(GATE_COMMIT), versionOf("a".repeat(40)), said(`simple-gate 0.6.0 ${"b".repeat(40)}`), said("simple-gate 0.5.0"), said("simple-gate 1.0.0"), said("simple-gate 0.10.0")]) {
+    const door = realDoor({ PATH: "" }, { exists: (p) => p === MAC_GATE, version });
+    assert.equal(door.code, 0, `${JSON.stringify(version)}: ${door.text}`);
+    assert.equal(door.runs.length, 1);
+  }
+  // The program's bytes are reported, never compared: another build of an accepted version runs.
+  const lines = [];
+  const code = runGoDoor(["--to", "check"], { cwd: REPO, env: { PATH: "" }, platform: "darwin", homedir: () => "/Users/x", exists: (p) => p === MAC_GATE, readFile: () => Buffer.from("another build of the gate"),
+    spawn: (cmd, args) => (args[0] === "version" ? versionOf(GATE_COMMIT) : { status: 0, stdout: JSON.stringify(checked), stderr: "" }), out: (l) => lines.push(l), err: (l) => lines.push(l) });
+  assert.equal(code, 0, lines.join("\n"));
+  assert.ok(!lines.join("\n").includes(GATE_SHA256));
+});
+
+// The title is the one docs/gate-acceptance's ledger (L9) names; the rule is now the minimum version, not a commit (S4).
 test("RK-01: a gate that is not the pinned commit, or does not say, is 2 with gate version the only call", () => {
+  assert.equal(MIN_GATE_VERSION, "0.5.0");
   const rows = [
-    [versionOf("a".repeat(40)), new RegExp(`^rightkit-gate: the installed gate is a{40}, the door needs ${GATE_COMMIT}; nothing ran$`)],
-    [versionOf("fbd696b0269d4a2ec849937981da767ee2ea1697"), /the installed gate is fbd696b0.*; nothing ran$/],
+    [{ status: 0, stdout: "simple-gate 0.4.9\n", stderr: "" }, /^rightkit-gate: the installed gate is 0\.4\.9, the door needs 0\.5\.0 or later: upgrade it \(RustRight qualification-gate\/INSTALL\.md\); nothing ran$/],
+    [{ status: 0, stdout: `simple-gate 0.4.9 ${GATE_COMMIT}\n`, stderr: "" }, /the installed gate is 0\.4\.9, the door needs 0\.5\.0 or later: upgrade it/],
     [{ status: 0, stdout: `simple-gate 0.5.0 ${GATE_COMMIT} with changes not committed\n`, stderr: "" }, /the installed gate is ".*with changes not committed", the door needs /],
     [{ status: 0, stdout: "simple-gate 0.5.0 unknown (built without its commit: go build in the repository, or -ldflags -X main.commit=<sha>)\n", stderr: "" }, /the installed gate is ".*unknown \(built without its commit/],
     [{ status: 0, stdout: `simple-gate 0.5.0 ${GATE_COMMIT.slice(0, 39)}\n`, stderr: "" }, /the installed gate is ".*", the door needs/],

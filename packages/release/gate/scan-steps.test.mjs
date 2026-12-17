@@ -10,6 +10,7 @@ import { repositoryName } from "../consumer-input-contracts.mjs";
 import * as crateWorkspaces from "../crate-workspaces.mjs";
 import * as appCheck from "../app-check.mjs";
 import { runInstallHookCommand } from "./install-hook-command.mjs";
+import { updateAgentHook } from "./install-hook.mjs";
 import { planScans } from "../deterministic-scans.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -362,6 +363,23 @@ test("planScans: dependency-freshness is off the blocking path unless advice is 
   assert.equal(planScans({ ...base, freshnessAdvice: true }).scans.some((x) => x.id === "dependency-freshness"), true);
 });
 
+test("project hook migration uses the checkout's dependency & preserves custom hooks", () => {
+  const file = "node_modules/@rightkit/release/bin/rightkit-agent-hook.mjs";
+  const custom = { type: "command", command: "node scripts/rightkit-agent-hook.mjs --report" };
+  for (const old of ["node " + file, "node ../../.rightkit-managed/trusted-gates/123/" + file,
+    'node "${CLAUDE_PROJECT_DIR}/../../.rightkit-managed/trusted-gates/123/' + file + '"']) {
+    const hook = { type: "command", command: old, timeout: 5 };
+    const settings = { hooks: { PreToolUse: [{ matcher: "Bash", hooks: [custom, hook] }] } };
+    assert.equal(updateAgentHook(settings), true);
+    assert.equal(updateAgentHook(settings), false);
+    assert.equal(hook.command, JSON.parse(fs.readFileSync(path.join(ROOT, ".claude/settings.json"))).hooks.PreToolUse[0].hooks[0].command);
+    assert.equal(hook.timeout, 5);
+    assert.equal(settings.hooks.PreToolUse[0].hooks.length, 2);
+    assert.equal(custom.command, "node scripts/rightkit-agent-hook.mjs --report");
+  }
+  assert.throws(() => updateAgentHook({}, "../../"), /inside the project/);
+});
+
 test("install-hook-command refuses outside a git repository, and inside one calls installHook without the old controller", async (t) => {
   const outside = [];
   assert.equal(await runInstallHookCommand({ cwd: ROOT, out: () => {}, err: (m) => outside.push(m), spawn: () => ({ status: 128, stdout: "", stderr: "fatal" }) }), 2);
@@ -374,4 +392,63 @@ test("install-hook-command refuses outside a git repository, and inside one call
   assert.ok(lines.some((l) => /no git hook is written/.test(l)), lines.join("\n"));
   const settings = JSON.parse(fs.readFileSync(path.join(dir, ".claude", "settings.json"), "utf8"));
   assert.match(settings.hooks.PreToolUse[0].hooks[0].command, /rightkit-agent-hook/);
+});
+
+test("the qualification plan binds installed suites to the source, retains the trusted preflight and rejects an equal-count swap", async (t) => {
+  const { generateQualificationPlan, verifyQualificationPlan, checkQaPlan } = await import("./qualification-plan.mjs");
+  // Use the real QA crate, without any application build or installation.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rk-stages-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const root = path.join(tmp, "repo");
+  const config = "desktop-app-template/right-release.config.json";
+  const manifest = "desktop-app-template/journeys.toml";
+  for (const file of [config, manifest, "desktop-app-template/qa-e2e", "scripts/generate-index.mjs", "INDEX.md"]) {
+    fs.cpSync(path.join(ROOT, file), path.join(root, file), { recursive: true, filter: (src) => path.basename(src) !== "target" });
+  }
+  const git = (...args) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
+  git("init", "-q", "-b", "main");
+  git("add", "-A");
+  git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false", "commit", "-qm", "QA input");
+  const host = process.platform;
+  const file = path.join(tmp, "qualification.json");
+  const id = "test:rust:desktop-app-template/qa-e2e:rightapp-qa-e2e";
+  const generated = generateQualificationPlan(root, host);
+  const put = (doc) => fs.writeFileSync(file, JSON.stringify(doc));
+  const verify = () => verifyQualificationPlan(root, host, file);
+  assert.deepEqual(generated.stages.map((s) => s.id), [id]);
+  assert.deepEqual(generated.stages[0].targets.mac.journeys, ["J-001", "J-release"]);
+  assert.deepEqual(generated.trustedPreflight.map((s) => s.id), ["generated-docs"]);
+  assert.throws(() => generateSteps(root, { host }), /required qualification work/, "standalone still cannot omit installed QA");
+  put(generated);
+  assert.deepEqual(verify().plan, generated);
+  const order = generated.releaseOrder[0];
+  assert.equal(order.config, config);
+  assert.deepEqual(order.prerequisites, { package: [], [id]: ["package"], publication: ["package", id] });
+  const change = (edges) => put({ ...generated, releaseOrder: [{ ...order, prerequisites: { ...order.prerequisites, ...edges } }] });
+  change({ package: [id] });
+  assert.throws(verify, /release dependency cycle/);
+  assert.throws(() => checkQaPlan(file, path.join(root, config), "win"), /release dependency cycle/);
+  change({ package: ["publication"] });
+  assert.throws(verify, /release dependency cycle/);
+  change({ publication: ["package"] });
+  assert.throws(verify, /missing release prerequisite/);
+  change({ [id]: [] });
+  assert.throws(verify, /missing release prerequisite/);
+  change({ [id]: ["unrelated"] });
+  assert.throws(verify, /unknown release prerequisite/);
+  for (const stages of [[], [{ ...generated.stages[0], id: "other" }]]) {
+    put({ ...generated, stages });
+    const missing = new RegExp("missing required qualification stage " + id);
+    assert.throws(verify, missing);
+    assert.throws(() => checkQaPlan(file, path.join(root, config), "win"), missing);
+  }
+  put({ ...generated, stages: [...generated.stages, ...generated.stages] });
+  assert.throws(verify, /duplicate qualification stage/);
+  put({ ...generated, trustedPreflight: [] });
+  assert.throws(verify, /plan differs/);
+  put({ ...generated, source: { ...generated.source, commit: "0".repeat(40) } });
+  assert.throws(verify, /plan differs/);
+  put(generated);
+  fs.appendFileSync(path.join(root, manifest), "\n");
+  assert.throws(verify, /clean checkout/);
 });

@@ -305,14 +305,15 @@ Commands:
   upload --platform ios --release <id> [--apply]       Sealed IPA to TestFlight, then the exact build into the beta groups; dry run unless --apply (macOS)
   ios-credentials store --key-id <KEYID> --issuer <uuid> | check
                                                       Put the App Store Connect API key (stdin), key id and issuer into the login Keychain once, or check them; never a file (macOS)
-  qa --stage installed --platform mac|win [--release <id>]   Run rightkit-qa (and the journeys lane when the config sets qa.journeys) and write the sealed QA receipt. Refused inside a QA run. The receipt must match the platform and release id, come from an approved runner digest, and show every release-critical journey passed
+  steps --qualification-plan --host <os> [--root <repo>] [--verify <file>]   Generate or verify source-bound gate and installed-QA obligations
+  qa --stage installed --platform mac|win --release <id> [--qualification-plan <file>]   Run rightkit-qa (and the journeys lane when the config sets qa.journeys) and write the sealed QA receipt. Refused inside a QA run. The receipt must match the platform and release id, come from an approved runner digest, and show every release-critical journey passed
                                                       Admission is per app (installed = upload and publish; there is no source stage, GATE-CONTRACT GC-A07), in qa-admission-policy.json: warn (default) records a refusal and continues; refuse blocks the publication. Only adrian moves an app from refuse back to warn, or approves a runner
   qa audit [--app <dir>] [--json] [--since <YYYY-MM-DD>]            List installed QA status per release; exit 1 if an uploaded build lacks passing QA
   qa policy show | set --app <app> --mode warn|refuse --set-by <name> [--stage installed]
                                                       Show the QA admission policy, or set an app's mode (both stages, or one with --stage)
   qa policy approve-runner --runner <file> --version <v> --platform mac|win --set-by adrian [--note <text>]
                                                       Approve a rightkit-qa runner build for one platform: the file must report "rightkit-qa <v>" from --version and <v> must be the published version
-  admit-seal [--repo <dir>] [--commit <sha>]          After the gate's package run passed: write what the gate stored for the commit into its sealed release as gateAdmission (upload refuses a seal without it)
+  admit-seal [--repo <dir>] [--commit <sha>] [--to compile|package]  After the gate build/package run passed: write gateAdmission into its sealed release (supports split producer/final signed seals)
   publish-update --release <id> --platform mac|win --tier patch|update
                                                       Upload sealed bytes to R2 & register RightApps
   release                                             Compatibility alias for build
@@ -353,7 +354,7 @@ Commands:
                                                       Sign and promote one runtime/model artifact
   addon doctor|build|upload|adopt <options>           Manage a signed headless add-on
   provision-model [--config <file>] [--id <bundle>] [--dry-run]  Fetch each modelBundles entry's pinned files into its dest, verifying size and sha256 (resumable; nothing unpinned)
-  direct-release finalize [--config <file>] [--output-dir <dir>] [--dry-run]  Zip, SLSA provenance and CycloneDX SBOM when the asset names none, signed release manifest, install.ps1 bootstrap, publication plan for a direct (non-store) release, from the config's directRelease block (checked; uploads nothing)
+  direct-release finalize [--config <file>] [--output-dir <dir>] [--dry-run]  Archive (.zip for Windows, .tar.gz for macOS/Linux), SLSA provenance and CycloneDX SBOM, signed release manifest, install.ps1/install.sh bootstraps (with optional postSwapArgs), and publication plans (checked; uploads nothing)
   apple profile renew [--config <file>] [--profile <file>] [--dry-run]
                                                       Renew macOS profile for current Keychain signer
   signing-agent install|uninstall|status              Manage invisible Aqua-session signing service

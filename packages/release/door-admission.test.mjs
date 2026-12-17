@@ -54,7 +54,7 @@ test("a dirty tracked tree, another commit, a weaker stage, a failed Class A, no
     ask({}, gateAnswering(reply({ to: "check" }))),
     ask({}, gateAnswering(reply({ class_a: "fail" }), { status: 1 })),
     ask({}, { managedGate: () => ({ gate: null, problem: "the managed gate is not installed on this host" }), spawn: () => { throw new Error("must not start a process"); } }),
-    ask({}, gateAnswering(reply(), { pinned: "f".repeat(40) })),
+    ask({}, gateAnswering(reply(), { pinned: `${GATE_COMMIT} with changes not committed` })),
     ask({ top: null }, gateAnswering(reply())),
   ];
   for (const r of refusals) { assert.equal(typeof r, "string"); assert.match(r, /rightkit-gate --to compile/); }

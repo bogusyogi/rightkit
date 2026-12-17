@@ -1,6 +1,6 @@
 name: publish-direct
 run-name: publish-direct ${{ github.event.workflow_run.id || inputs.run_id }} ${{ github.event.workflow_run.run_attempt || inputs.run_attempt }}
-# Direct publication. A publish.yml product run or complete gate package qualification on main is uploaded to its registry
+# Direct publication. A publish.yml product run on main is uploaded to its registry
 # here, with no committed candidate, approval pin or publish-reviewed dispatch between qualification and upload
 # (Adrian, 2026-10-22: "As soon as the qualification passes on GitHub, GitHub can directly push it to npm and crates").
 # The uploader (scripts/ci/reviewed-candidate.mjs run-qualified) reads only that run's own sealed artifact and verify
@@ -10,12 +10,11 @@ run-name: publish-direct ${{ github.event.workflow_run.id || inputs.run_id }} ${
 on:
   # A publish.yml run dispatched by a workflow token (qualify-direct.yml) raises no workflow_run event, so a maintainer names the
   # completed run here. The uploader re-reads that run through the API and refuses anything but a green workflow_dispatch run of
-  # the selected source workflow at this sha and attempt. Product qualification is main-only; a gate candidate
-  # must be the exact qualified commit or an ancestor of trusted main (prepareQualified), without a repack or rerun.
+  # publish.yml at this sha and attempt. Qualification is main-only (prepareQualified).
   workflow_dispatch:
     inputs:
       run_id:
-        description: Completed product or gate qualification run id
+        description: Completed publish.yml qualification run id
         type: string
         required: true
       run_attempt:
@@ -25,12 +24,6 @@ on:
       head_sha:
         description: Its head commit SHA
         type: string
-        required: true
-      source_profile:
-        description: Product qualification or the complete matched gate distribution
-        type: choice
-        options: [product, gate]
-        default: product
         required: true
       gate_acceptance_waiver:
         description: "Only with Adrian's waiver of the acceptance run (bogusyogi/rightkit#2051): '@rightkit/release@<version> <commit> <issue url>' for that exact sealed unit"
@@ -49,10 +42,7 @@ concurrency:
 jobs:
   # A publish is judged on the commit it publishes (GC-T23, GC-A03), never on main's tip: the qualified run's own head_sha must have a green gate-dispatched ci run.
   main-green:
-    # The exact joined gate proof is its qualification. Product publication needs
-    # the qualified commit's own green ci run; selecting a profile is checked
-    # against the actual source run by prepareQualified before any upload.
-    if: ${{ (github.event_name == 'workflow_run' && github.event.workflow_run.name != 'Qualify the gate package on Windows and macOS') || (github.event_name == 'workflow_dispatch' && inputs.source_profile != 'gate') }}
+    # Publication needs the qualified commit's own green ci run.
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -71,11 +61,8 @@ jobs:
         run: node scripts/ci/main-green.mjs --commit "$COMMIT"
 
   upload:
-    # The gate source carries original gate-stored archives and both native proofs.
-    # Its admission record is authenticated inside prepareQualified, never supplied
-    # by a dispatch path or created by rerunning qualification here.
     needs: main-green
-    if: ${{ !cancelled() && (needs.main-green.result == 'success' || (needs.main-green.result == 'skipped' && ((github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Qualify the gate package on Windows and macOS') || (github.event_name == 'workflow_dispatch' && inputs.source_profile == 'gate')))) && ((github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == 'bogusyogi/rightkit' && github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit')) }}
+    if: ${{ !cancelled() && needs.main-green.result == 'success' && ((github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == 'bogusyogi/rightkit' && github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit')) }}
     environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -218,12 +205,6 @@ jobs:
             scripts/ci/upload.mjs
             scripts/ci/registry-spec.mjs
             scripts/ci/reviewed-candidate.mjs
-            scripts/ci/gate-qualification.mjs
-            scripts/ci/gate-native-result.mjs
-            scripts/ci/gate-regressions.mjs
-            scripts/ci/gate-toolchain-journey.mjs
-            scripts/ci/hosted/gate-owner-step.mjs
-            docs/gate-acceptance/README.md
             scripts/ci/publish-admission.mjs
             scripts/ci/merge-batch.mjs
             packages/release/pack-digest.mjs
@@ -260,7 +241,6 @@ jobs:
       # any step that holds a token, and it is the same frozen, script-free install publish-reviewed.yml runs.
       - name: Install the RightKit release closure without lifecycle scripts
         run: pnpm install --filter rightkit-shared --filter @rightkit/release... --frozen-lockfile --ignore-scripts
-      # NN31: gate source admission comes from the authenticated joined bundle.
       - name: Identify the green qualification run without registry credentials
         id: qualified
         env:
@@ -269,7 +249,6 @@ jobs:
           PUBLISH_QUALIFIED_RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
           PUBLISH_QUALIFIED_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt || inputs.run_attempt }}
           PUBLISH_QUALIFIED_SHA: ${{ github.event.workflow_run.head_sha || inputs.head_sha }}
-          PUBLISH_QUALIFIED_PROFILE: ${{ github.event_name == 'workflow_run' && (github.event.workflow_run.name == 'Qualify the gate package on Windows and macOS' && 'gate' || 'product') || inputs.source_profile }}
         run: node scripts/ci/reviewed-candidate.mjs run-qualified --identify
       - name: Publish the sealed npm archives of the qualified run
         if: ${{ steps.qualified.outputs.registry == 'npm' }}
@@ -278,7 +257,6 @@ jobs:
           PUBLISH_QUALIFIED_RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
           PUBLISH_QUALIFIED_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt || inputs.run_attempt }}
           PUBLISH_QUALIFIED_SHA: ${{ github.event.workflow_run.head_sha || inputs.head_sha }}
-          PUBLISH_QUALIFIED_PROFILE: ${{ github.event_name == 'workflow_run' && (github.event.workflow_run.name == 'Qualify the gate package on Windows and macOS' && 'gate' || 'product') || inputs.source_profile }}
           PUBLISH_REGISTRY: npm
           RK_GATE_ADMISSION_WAIVER: ${{ github.event_name == 'workflow_dispatch' && inputs.gate_acceptance_waiver || '' }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -290,7 +268,6 @@ jobs:
           PUBLISH_QUALIFIED_RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
           PUBLISH_QUALIFIED_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt || inputs.run_attempt }}
           PUBLISH_QUALIFIED_SHA: ${{ github.event.workflow_run.head_sha || inputs.head_sha }}
-          PUBLISH_QUALIFIED_PROFILE: ${{ github.event_name == 'workflow_run' && (github.event.workflow_run.name == 'Qualify the gate package on Windows and macOS' && 'gate' || 'product') || inputs.source_profile }}
           PUBLISH_REGISTRY: crates
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: node scripts/ci/reviewed-candidate.mjs run-qualified

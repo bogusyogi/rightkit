@@ -5,6 +5,7 @@ import { execFileSync } from "./background-process.mjs";
 import path from "node:path";
 import { importReleaseConfig } from "./release-config.mjs";
 import { ArtifactPathError, isSplitArtifactEnv, loadSplitArtifactContext, resolveArtifactPath } from "./release-artifact-path.mjs";
+import { readSourceSplit } from "./source-split.mjs";
 
 const args = parseArgs(process.argv.slice(2));
 const usage = "Usage: right-release mirror-root-artifact (--file <artifact> --package-root <dir> [--name <filename>] | --config <file> --platform mac|win [--package-root <dir>])";
@@ -46,9 +47,10 @@ if (args.config) {
 
 const packageRoot = realpathSync(path.resolve(rootArg));
 const managedOutput = path.resolve(process.env.RIGHT_RELEASE_ARTIFACT_DIR);
-const splitMirror = isSplitArtifactEnv(process.env);
+const splitMirror = isSplitArtifactEnv(process.env, packageRoot);
 const artifactPaths = await loadSplitArtifactContext({ cwd: packageRoot });
-const repoRoots = splitMirror ? [path.resolve(process.env.RK_GATE_CHECKOUT), packageRoot] : [path.resolve(git(packageRoot, "rev-parse", "--show-toplevel"))];
+const splitCheckout = splitMirror ? (process.env.RK_GATE_CHECKOUT || readSourceSplit({ env: process.env, cwd: packageRoot })?.checkout || null) : null;
+const repoRoots = splitCheckout ? [path.resolve(splitCheckout), packageRoot] : [path.resolve(git(packageRoot, "rev-parse", "--show-toplevel"))];
 for (const repoRoot of repoRoots) {
   if (inside(managedOutput, repoRoot)) {
     console.error(`right-release mirror-root-artifact: managed output must be outside repository: ${managedOutput}`);

@@ -40,7 +40,7 @@ import { signingReceiptPath } from "./signing-receipts.mjs";
 import { MEDIA_SIDECAR_RECEIPT_NAME, validateMediaSidecarConfig, validateMediaSidecarReceipt, windowsSidecarSigningProblems } from "./media-sidecar.mjs";
 import { validateNotarizationReceipt } from "./macos-notarization.mjs";
 import { brokerManagedHost } from "./cargo-contract.mjs";
-import { sccacheRequired, settleBuildEnvironment } from "./gate-step-env.mjs";
+import { sccacheRequired, settleBuildEnvironment, underGateStep } from "./gate-step-env.mjs";
 import { ensureLegacyTargetLink, resolveReleaseCacheMode } from "./release-cache-mode.mjs";
 import { resolveTargetRoot } from "./cargo-target.mjs";
 import { assertNsisInPlaceUpgradeContract } from "./nsis-upgrade-contract.mjs";
@@ -526,7 +526,7 @@ try {
         // What the gate stored for this commit, when it can say: the upload gate (github-upload-gate.mjs) asks again and compares. A seal made where the gate has
         // nothing stored yet (inside the gate's own package step) carries none, and its upload is refused for want of it.
         const gateAdmission = gateAdmissionRecord({ commit, stored: readGateStored({ commit, repo: repoRoot }) });
-        sealRelease({ gateAdmission, configRoot: appRoot, managedCargoTarget, artifactPaths, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields: rightKitResolution ? registryManifestFields(rightKitResolution.snapshot, RELEASE_TOOL_VERSION) : undefined, splitSealSource: splitSource ? { commit: releaseSource.commit, tree: releaseSource.tree, snapshotAppRoot: appRoot, checkoutAppRoot: releaseSource.checkoutAppRoot } : null });
+        sealRelease({ gateAdmission, repoRoot, configRoot: appRoot, managedCargoTarget, artifactPaths, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields: rightKitResolution ? registryManifestFields(rightKitResolution.snapshot, RELEASE_TOOL_VERSION) : undefined, splitSealSource: splitSource ? { commit: releaseSource.commit, tree: releaseSource.tree, snapshotAppRoot: appRoot, checkoutAppRoot: releaseSource.checkoutAppRoot } : null });
         verifySealedRelease(sealedDir);
         if (cacheMode === "shared") markCacheEntrySuccessful({ layout: sharedLayout });
         checkpoint(stateRoot, "sealed");
@@ -677,7 +677,7 @@ function sqlCipherFeatures(text) {
     .filter((value) => /sqlcipher|openssl/i.test(value));
 }
 
-function sealRelease({ gateAdmission = null, configRoot, managedCargoTarget, artifactPaths = null, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields, splitSealSource = null }) {
+function sealRelease({ gateAdmission = null, repoRoot = null, configRoot, managedCargoTarget, artifactPaths = null, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields, splitSealSource = null }) {
   const targetPrefix = "src-tauri/target/";
   const effectiveTargetPrefix = nativeLayout?.targetPrefix ?? targetPrefix;
   const resolveArtifactPath = artifactPaths?.mode === "split" ? (file) => {
@@ -813,6 +813,28 @@ function sealRelease({ gateAdmission = null, configRoot, managedCargoTarget, art
   const hardeningTargets = hardeningScanTargets(target);
   const hardeningScanned = hardeningTargets.length > 0;
   writeJson(path.join(temp, "hardening.json"), { schema: 1, status: hardeningScanned ? "passed" : "skipped", passed: hardeningScanned, checkedAt: new Date().toISOString(), targets: hardeningTargets.length, files: hardeningScanned ? files.map((file) => file.sha256) : [] });
+  const signing = signingIdentity ? { ...signingIdentity, receipts: (() => {
+    const present = signingIdentity.receiptInputs.filter((file) => existsSync(file));
+    if (present.length === 0) fail(`no signing receipts found to seal; expected at least ${signingIdentity.receiptInputs[0]}`);
+    if (platform === "mac") {
+      if (present.length !== signingIdentity.receiptInputs.length) fail("missing current-build macOS signing or notarization receipt");
+      validateNotarizationReceipt({ receiptPath: signingIdentity.receiptInputs[1], archive: resolveArtifactPath(target.notarize.file) });
+    }
+    const recorded = (file) => {
+      if (!splitSealSource) return file;
+      const rel = (base) => path.relative(base, file).replaceAll("\\", "/");
+      if (!rel(splitSealSource.snapshotAppRoot).startsWith("../") && rel(splitSealSource.snapshotAppRoot) !== "..") fail(`signing receipt ${file} is inside the snapshot, which the next sync replaces; write it under the state root (${stateRoot}) so the seal can name it`);
+      return rel(splitSealSource.checkoutAppRoot);
+    };
+    return present.map((file) => ({ file: recorded(file), sha256: hashFile(file) }));
+  })() } : null;
+  if (!gateAdmission && signing?.receipts?.length > 0 && repoRoot && !underGateStep(process.env)) {
+    const compiled = readGateStored({ commit, to: "compile", requireOutputs: false, repo: repoRoot });
+    gateAdmission = gateAdmissionRecord({ commit, stored: compiled, to: "compile", allowEmptyOutputs: true });
+  }
+  const producerFiles = gateAdmission?.binding === "producer"
+    ? gateAdmission.entries.map((e) => ({ workspace: e.workspace, step: e.step, rel: e.rel, name: path.basename(e.rel), sha256: e.sha256 }))
+    : signing?.receipts?.length > 0 ? [] : null;
   const manifest = {
     schema: 1,
     releaseId,
@@ -828,22 +850,10 @@ function sealRelease({ gateAdmission = null, configRoot, managedCargoTarget, art
     ...(typeof config.distribution?.provider === "string" ? { distribution: { provider: config.distribution.provider } } : {}),
     ...(mediaSidecars ? { mediaSidecars } : {}),
     cacheKey,
-    signing: signingIdentity ? { ...signingIdentity, receipts: (() => {
-      const present = signingIdentity.receiptInputs.filter((file) => existsSync(file));
-      if (present.length === 0) fail(`no signing receipts found to seal; expected at least ${signingIdentity.receiptInputs[0]}`);
-      if (platform === "mac") {
-        if (present.length !== signingIdentity.receiptInputs.length) fail("missing current-build macOS signing or notarization receipt");
-        validateNotarizationReceipt({ receiptPath: signingIdentity.receiptInputs[1], archive: resolveArtifactPath(target.notarize.file) });
-      }
-      const recorded = (file) => {
-        if (!splitSealSource) return file;
-        const rel = (base) => path.relative(base, file).replaceAll("\\", "/");
-        if (!rel(splitSealSource.snapshotAppRoot).startsWith("../") && rel(splitSealSource.snapshotAppRoot) !== "..") fail(`signing receipt ${file} is inside the snapshot, which the next sync replaces; write it under the state root (${stateRoot}) so the seal can name it`);
-        return rel(splitSealSource.checkoutAppRoot);
-      };
-      return present.map((file) => ({ file: recorded(file), sha256: hashFile(file) }));
-    })() } : null,
+    signing,
     files,
+    final: { files },
+    ...(producerFiles !== null ? { producer: { files: producerFiles } } : {}),
     routes,
     inputs: inputHashes,
     ...(gateAdmission ? { gateAdmission } : {}),

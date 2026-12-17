@@ -1311,13 +1311,19 @@ pub(crate) async fn complete_projection(
     build_attempt_client(&route, None, None, AnthropicOptions::short())
         .await?
         .without_reasoning()
-        .complete_with_tools_metadata(redact_side_call_messages(messages), Vec::new(), &ProviderRequestMetadata::default())
+        .complete_with_tools_metadata(
+            redact_side_call_messages(messages),
+            Vec::new(),
+            &ProviderRequestMetadata::default(),
+        )
         .await
 }
 
 /// A side call (title, skill loop, background review) carries no session redactor, so each
 /// secret-shaped value is replaced before the request leaves, as it is on a turn.
-pub(crate) fn redact_side_call_messages(messages: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
+pub(crate) fn redact_side_call_messages(
+    messages: Vec<serde_json::Value>,
+) -> Vec<serde_json::Value> {
     let redactor = rightkit_agent_engine_core::secret_redaction::SecretRedactor::new();
     messages
         .into_iter()
@@ -1332,7 +1338,10 @@ fn redact_json_strings(
     match value {
         serde_json::Value::String(text) => serde_json::Value::String(redactor.redact(&text)),
         serde_json::Value::Array(items) => serde_json::Value::Array(
-            items.into_iter().map(|item| redact_json_strings(redactor, item)).collect(),
+            items
+                .into_iter()
+                .map(|item| redact_json_strings(redactor, item))
+                .collect(),
         ),
         serde_json::Value::Object(map) => serde_json::Value::Object(
             map.into_iter()
@@ -1352,7 +1361,11 @@ pub(crate) async fn complete_on_route(
 ) -> Result<rightkit_llm::agent_providers::CompletedTurn, Box<ProviderError>> {
     build_attempt_client(route, None, None, AnthropicOptions::short())
         .await?
-        .complete_with_tools_metadata(redact_side_call_messages(messages), Vec::new(), &ProviderRequestMetadata::default())
+        .complete_with_tools_metadata(
+            redact_side_call_messages(messages),
+            Vec::new(),
+            &ProviderRequestMetadata::default(),
+        )
         .await
 }
 

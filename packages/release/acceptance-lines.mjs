@@ -154,7 +154,7 @@ export function readRunDir(dir, { repo = null, receiptsDir = null, verify = null
   const text = (p) => { try { return fs.readFileSync(p, "utf8"); } catch { return null; } };
   const json = (p) => { try { return JSON.parse(text(p) ?? "null"); } catch { return null; } };
   const launch = json(path.join(dir, "launch.json"));
-  const procsOf = (d) => { const proc = json(path.join(d, "processes.json")); return proc?.kind === "windows-security" ? processesFromWindowsEvents(proc.events) : proc?.kind === "eslogger" ? processesFromEslogger(proc.events) : null; };
+  const procsOf = (d) => { const proc = json(path.join(d, "processes.json")); return proc?.kind === "windows-security" ? processesFromWindowsEvents(proc.events) : proc?.kind === "eslogger" || proc?.kind === "posix-process-tree" ? processesFromEslogger(proc.events) : null; };
   const processes = procsOf(dir); const proc = json(path.join(dir, "processes.json"));
   const receiptsBefore = new Set((text(path.join(dir, "before", "receipts.txt")) ?? "").split(/\r?\n/).filter(Boolean));
   const receiptsOf = (rdir, skip) => {

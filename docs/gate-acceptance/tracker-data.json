@@ -197,7 +197,7 @@
    "mechanism": "",
    "needs_native_host": "Run nativeJourney on a Mac and a Windows host against the candidate archive.",
    "one_line": "Gate 0.6.55-0.6.57 were published from Linux CI and never run on a Mac or Dell broker; 0.6.57 lacked its gate folder.",
-   "remaining": "The real tarball content is not packed and listed by any test here (RightKit scripts may not run npm pack); the journey that runs the packed launcher needs Mac and Windows hosts.",
+   "remaining": "The real tarball is packed, listed and its launcher run from the extracted tree on Linux only; this test is not run on macOS or Windows (the incident: published packages never run on a Mac or the Dell).",
    "same_as": [
     "L10",
     "L35"
@@ -217,6 +217,18 @@
      "new": false,
      "repo": "rightkit",
      "test": "nativeJourney"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-a-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "LR10-2 the real tarball lists the launcher's gate folder and every module the launcher imports, runs from the extracted tree alone, and the same tarball without its gate folder fails by name",
+     "hosts": [
+      "linux",
+      "windows",
+      "macos"
+     ]
     }
    ],
    "text": "#: 2 || What happened, 10 to 17 November: Gate 0.6.55, 0.6.56, 0.6.57 published from Linux CI and never run on a Mac or Dell broker. 0.6.57 lacks its `gate` folder. || Row of this review it repeats: Section 4: \"the gate was published and installed four times with its contract test failing\"; \"Gate version churn: 44 versions in 10 days\" || Times that row had already occurred: 44 versions || State: Fixed in 0.6.58, unpublished"
@@ -226,9 +238,9 @@
    "kind": "program",
    "line": 9034,
    "mechanism": "",
-   "needs_native_host": "Windows: run the new test (written portable, uses git update-index only) and a case where the checked-out file mode disagrees with the committed mode.",
+   "needs_native_host": "The Windows arm (a working file whose mode differs from the committed mode) runs in the engine's hosted Windows parts; not run here.",
    "one_line": "Windows snapshot check reported a wrong tree after a file-mode change (AN01).",
-   "remaining": "Runs on Linux only here. Not observed: Windows host where the working file's mode differs from the committed mode (sameAsCommitted skips the mode check on Windows by design, commit.go).",
+   "remaining": "",
    "same_as": [
     "L53",
     "L83",
@@ -242,6 +254,20 @@
      "new": true,
      "repo": "rustright",
      "test": "TestAnnexLR103ACommittedModeChangeAloneVoidsTheStepsThatReadTheFile"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_annex_a_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestAnnexLR103AWorkingFileWhoseModeDiffersFromTheCommittedModeIsNotAnEditOfTheCommit"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_annex_a_unix_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestAnnexLR103AStepThatOnlyDropsTheExecutableBitEditsTheCommitOnAHostThatSeesModes"
     }
    ],
    "text": "#: 3 || What happened, 10 to 17 November: Windows snapshot check reports a wrong tree after a file-mode change. || Row of this review it repeats: Section 4 largest loops: \"Seam, snapshot lock, build ownership, about 58 commits, repaired about 8 times in one day\" || Times that row had already occurred: about 58 commits || State: Fixed in 0.6.58, unpublished"
@@ -253,7 +279,7 @@
    "mechanism": "Engine has no cutover protocol to reinstate (AN02: do not reinstate it). Health vs admission: the service answers identity (service.go serviceIdentity) and job admission separately; no existing e2e asserts both after recovery.",
    "needs_native_host": "Windows and macOS: the same recovery with the platform's own observation failing.",
    "one_line": "One failed process listing locked the Mac broker and the documented restart refused (AN02).",
-   "remaining": "Failing process listing now observed on Linux/macOS by the new test; not observed: Windows (no ps; process observation there is Job Object / proc_windows.go, TestAParentIdTakenByALaterProcessIsNotFollowed is ledger-cited), and a health-vs-admission pair. The Go engine has no broker cutover protocol (AN02: do not reinstate).",
+   "remaining": "Windows: a failing process listing (the Toolhelp snapshot) has no point where a test can make it fail, so that arm is observed on Linux and macOS only.",
    "same_as": [
     "L19",
     "L20",
@@ -282,6 +308,20 @@
      "new": false,
      "repo": "rustright",
      "test": "TestABusyServiceIsNotReadAsDown"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_annex_a_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestAnnexLR104LR17A3AfterARunnerIsKilledHealthAdmissionARealJobAndTheTrustedIdentityAreSeparateAnswers"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_annex_a_unix_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestAnnexLR104WithEveryProcessListingFailingHealthAdmissionARealJobAndTheTrustedIdentityAreSeparateAnswers"
     }
    ],
    "text": "#: 4 || What happened, 10 to 17 November: One failed process listing locks the Mac broker; the documented restart refuses. || Row of this review it repeats: Section 4 largest loops: \"Broker cutover, 'broker down or refusing', reopened on 5 dates\"; table 3 \"Gate or broker blocked a real build\" || Times that row had already occurred: 26 || State: Open, rustright#241"
@@ -293,7 +333,7 @@
    "mechanism": "packages/release/cross-targets.mjs crossTargetsFor returns no cross target and throws on crossTargets/crossTargetsSkip, used by scripts/ci/gate.mjs and scripts/ci/shards.mjs (CHANGELOG: a host lints its own target only); the broker-side RK_TARGET_NOT_HOST admission refusal lives in rustright, not here.",
    "needs_native_host": "A real Tauri crate with externalBin built on a Windows and a macOS host (or hosted run) to show the host row passes with its helper staged; the broker RK_TARGET_NOT_HOST path needs the rustright repo.",
    "one_line": "App lint for the other operating systems failed when the app bundles helper programs (cross-target rows need a helper per target triple).",
-   "remaining": "The real Tauri/tauri-build failure ('resource path binaries/<name>-<triple> doesn't exist') and a real clippy run were not observed; app-repo gates (Go door, broker RK_TARGET_NOT_HOST item 20a, TAURI_CONFIG override in rustright) are outside this repo; the refusal is an uncaught Error stack, not a tidy message.",
+   "remaining": "Finding open. The Tauri-shaped engine tests are Unix-only (they use sh), and tauri-build's tauri crate is a stand-in (the real one needs GTK).",
    "same_as": [],
    "section": "10. Update, 17 November 2026: what has repeated since this review",
    "tests": [
@@ -310,9 +350,31 @@
      "new": true,
      "repo": "rightkit",
      "test": "LR10-5 the crossTargetsSkip opt-out is refused as well, so no config can switch the other-OS lint on or off per crate"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_annex_a_unix_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestAnnexLR105ACrateThatBundlesAHelperIsLintedAndBuiltForTheHostOnlyAndTheGateRefusesWhatWouldNeedAHelperPerTarget"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_annex_a_unix_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestAnnexLR105TheRealTauriBuildFailsOnAMissingHelperRawAndPassesThroughTheGateWithTheHelperClearedAndStaged"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-a-finding.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "LR10-5 the hosted gate's refusal of a crossTargets opt-in is a tidy message with no stack trace"
     }
    ],
-   "text": "#: 5 || What happened, 10 to 17 November: App lint for the other operating systems fails when the app bundles helper programs. || Row of this review it repeats: Section 4 flips: \"Feature coverage (#1231)\", three-OS checks with no opt-out; table 3 \"Gate or broker blocked a real build\" || Times that row had already occurred: 26 || State: Open"
+   "text": "#: 5 || What happened, 10 to 17 November: App lint for the other operating systems fails when the app bundles helper programs. || Row of this review it repeats: Section 4 flips: \"Feature coverage (#1231)\", three-OS checks with no opt-out; table 3 \"Gate or broker blocked a real build\" || Times that row had already occurred: 26 || State: Open",
+   "finding": "scripts/ci/gate.mjs refuses a crossTargets opt-in with an uncaught Error and its stack trace (cross-targets.mjs, gate.mjs), not a tidy refusal. The RightKit finding test fails until it is tidy."
   },
   {
    "id": "LR10-6",
@@ -350,7 +412,7 @@
    "mechanism": "",
    "needs_native_host": "Mac and Dell: run the door on each and compare gate version.",
    "one_line": "Mac and Dell ran different broker/gate versions installed by different agents on different days.",
-   "remaining": "Both hosts running the same pinned gate is not observed across two real hosts.",
+   "remaining": "The two installs are stand-ins made here; comparing the gate-version receipts of two real hosts (RK_ANNEX_REAL_GATE, RK_ANNEX_RECEIPT_DIR) is not run by any job.",
    "same_as": [
     "L35"
    ],
@@ -362,6 +424,13 @@
      "new": false,
      "repo": "rightkit",
      "test": "RK-01: a gate that is not the pinned commit, or does not say, is 2 with gate version the only call"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-a-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "LR10-8 two separate installs of the gate, a Mac's and a Dell's, are told apart by the door on the pinned commit alone: the one that is the pin passes and the other is refused naming both commits"
     }
    ],
    "text": "#: 8 || What happened, 10 to 17 November: Mac on broker 1fd4595c, Dell on 18c1f534; Mac gate installed by Fab2, Dell by me, on different days. || Row of this review it repeats: Table 3 \"Mac and Dell do not match\" || Times that row had already occurred: 19 || State: Open"
@@ -386,12 +455,20 @@
    "mechanism": "Partial: commit-citation preflight (packages/release/commit-citations-range.test.mjs, ledger L93); whether it verifies that the cited heading exists was not read",
    "needs_native_host": "",
    "one_line": "Two commits cited a 'Contract:' heading that does not exist; the citation check judged only unpushed commits and a [skip ci] push never reached CI.",
-   "remaining": "Whether a citation to a non-existent heading, on a pushed [skip ci] commit, is refused was not read or tested.",
+   "remaining": "",
    "same_as": [
     "L93"
    ],
    "section": "12. Errors of my own found after this audit was written",
-   "tests": [],
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-a-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "LR12-err1 a Contract: citation of a heading the file does not have is refused by the commit-msg hook before it lands and by the preflight on a pushed [skip ci] range; the real heading is accepted"
+    }
+   ],
    "text": "- Commits `80c8efc2c` and `918105f02` cite `Contract: docs/BUILD.md#Gate-side rules`. `docs/BUILD.md` has no such heading; the rule sits under `### Gate` in `## 3. Invariants`. Found by Fab2, who had copied the line into `8afcd0574`. The citation check only judges unpushed commits and a `[skip ci]` push never reaches CI's check, so nothing caught it. Pushed history is not rewritten; from here the line is `docs/BUILD.md#Gate`. Matrix row: \"Agent broke the contract or a standing rule\"."
   },
   {
@@ -471,7 +548,7 @@
    "mechanism": "",
    "needs_native_host": "GitHub-hosted: a scheduled run of a publishing workflow cannot be exercised here.",
    "one_line": "A scheduled workflow came within one never-run check of publishing an untested gate; stopped by a cancel, not by design; design fix not built.",
-   "remaining": "Test calls the function, not the workflow or a process; preflight rule publishRouteContract (scripts/preflight.mjs ~811) rejects push/pull_request/pull_request_target on changed workflows but not `schedule`, and committed publish-relay.yml has a */5 schedule (documented as carrying no authority). No test starts a publish by schedule.",
+   "remaining": "Finding open. A real scheduled run on GitHub is not observed.",
    "same_as": [
     "L10",
     "L208"
@@ -484,9 +561,24 @@
      "new": false,
      "repo": "rightkit",
      "test": "the upload refuses the gate package before anything else when no admission record is named"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-a-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "LR16.3-b4 a workflow that publishes cannot be given a schedule trigger: publish.yml and publish-reviewed.yml refuse it by name, and the one committed workflow with a schedule runs no uploader"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-a-finding.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "LR16.3-b4 a schedule trigger added to any workflow that runs an uploader is refused by the publish-route preflight, by workflow name"
     }
    ],
-   "text": "- Publication of an untested gate (section 10 row 2): came within one never-run check of happening again, by a scheduled workflow. Stopped by a cancel and a disabled workflow, not by design. The design fix is not built."
+   "text": "- Publication of an untested gate (section 10 row 2): came within one never-run check of happening again, by a scheduled workflow. Stopped by a cancel and a disabled workflow, not by design. The design fix is not built.",
+   "finding": "A schedule trigger added to publish-direct.yml, publish-npm-owner.yml, publish-owner.yml or publish-swift.yml passes the publish-route preflight (exit 0); only publish.yml and publish-reviewed.yml refuse it. The finding test fails until every workflow that runs an uploader refuses it."
   },
   {
    "id": "LR17A-1",
@@ -521,7 +613,7 @@
    "mechanism": "",
    "needs_native_host": "Windows broker restart on the Dell.",
    "one_line": "A Windows broker cutover failed while housekeeping changed receipts; failed attempts left admission paused while health read healthy; one attempt chose a commit absent from the Dell checkout (AN02).",
-   "remaining": "Go engine has no broker cutover or paused-admission state (grep: no pause/drain/cutover in qualification-gate/src/*.go), so the historical mechanism is retired; ordinary job after recovery is observed by the cited test; health-vs-admission pair not asserted.",
+   "remaining": "",
    "same_as": [
     "L19",
     "L20",
@@ -535,6 +627,20 @@
      "new": false,
      "repo": "rustright",
      "test": "TestRecoveryAKilledRunnerIsCleanedUpAndTheNextJobRuns"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_annex_a_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestAnnexLR17A3ABrokerRestartedWithWorkQueuedReadsDownThenUpAndALaterRequestForAnAbsentCommitDoesNotCloseAdmission"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_annex_a_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestAnnexLR104LR17A3AfterARunnerIsKilledHealthAdmissionARealJobAndTheTrustedIdentityAreSeparateAnswers"
     }
    ],
    "text": "When: 17 Nov evening || What happened: A Windows broker cutover failed while housekeeping changed the receipts being checked. FabDell reported that failed attempts left admission paused while health still read healthy. Another attempt selected a commit absent from the Dell checkout. The later cutover to `2d9ef2e` recorded success. || Prior record and consequence for the reset: §11 A/C & reset step 4. Distinguish process health, open admission, a real job after recovery & the trusted gate identity. A successful broker cutover establishes only its part of the step."
@@ -572,14 +678,37 @@
    "mechanism": "",
    "needs_native_host": "",
    "one_line": "Hand-written TOML/manifest readers broke on more spellings; callers still read manifests differently after switching to a parser.",
-   "remaining": "Not traced in this batch: Go-engine manifest readers and their tests (L157 TestWhatABuildReadsIsInItsReads is ledger-cited, not read).",
+   "remaining": "Finding open.",
    "same_as": [
     "L137",
     "L157"
    ],
    "section": "17. November 18 regressions / What repeated and how to recognize it",
-   "tests": [],
-   "text": "When: 18 Nov, Astra rounds 1–4 || What happened: Early fixes covered reuse keys, grouped failures, snapshot listings, workspace inputs & implicit features. More TOML spellings broke the hand-written readers. Round 3 switched to a TOML parser; round 4 still found callers reading manifests differently. Source commits included `18e7da17a`, `746ff4dd2`, `98410d041` & `3517fa470`. || Prior record and consequence for the reset: §5 & §11 D. A passing example did not cover every production consumer. List those consumers & the defect class before returning the entire batch for review."
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_annex_a_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestAnnexLR17A6EverySpellingOfAPathDependencyOutsideTheReadsIsNamedByTheStandard"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_annex_a_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestAnnexLR17A6EverySpellingOfAWorkspaceMemberListAndOfAForbiddenProfileIsReadTheSameWay"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_annex_a_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestAnnexLR17A6FindingSpellingsOfAPathDependencyOrMemberListOrProfileTheStandardReadsDifferently"
+    }
+   ],
+   "text": "When: 18 Nov, Astra rounds 1–4 || What happened: Early fixes covered reuse keys, grouped failures, snapshot listings, workspace inputs & implicit features. More TOML spellings broke the hand-written readers. Round 3 switched to a TOML parser; round 4 still found callers reading manifests differently. Source commits included `18e7da17a`, `746ff4dd2`, `98410d041` & `3517fa470`. || Prior record and consequence for the reset: §5 & §11 D. A passing example did not cover every production consumer. List those consumers & the defect class before returning the entire batch for review.",
+   "finding": "The standard reads 8 valid TOML spellings differently: an inline-table single-quoted path, a [dependencies.x] path, a quoted \"path\" key, single-quoted members, [profile.dev] # comment, [ profile.dev ], and [profile] dev.opt-level. TestAnnexLR17A6FindingSpellingsOfAPathDependencyOrMemberListOrProfileTheStandardReadsDifferently fails until each is read the same way."
   },
   {
    "id": "LR17A-7",
@@ -746,7 +875,7 @@
    "mechanism": "",
    "needs_native_host": "Dell installed gate probe.",
    "one_line": "Installed gate probe: PATH ambiguity, a version query classed as a workload, a broker correlation label entered row cache keys (31 unexpected misses, work dispatched), monitor misread an unreadable Cargo command line (AN04).",
-   "remaining": "This was the retired JS gate's broker label; the Go engine has no caller-supplied label (request id is newID(), cli.go:184). Not tested: version query not taking the compile lane, PATH ambiguity, unreadable command-line monitor.",
+   "remaining": "PATH ambiguity is not tested. The unreadable-command-line monitor was the retired JS gate's; the engine runs none (run.go:140). The installed probe and its remaining lifecycle cases are a person's run on the Dell.",
    "same_as": [
     "L84",
     "L26"
@@ -759,6 +888,20 @@
      "new": false,
      "repo": "rustright",
      "test": "TestDefectAnIdenticalRequestRunsNothing"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_annex_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestAnnexLR19N1AVersionQueryIsNeverAWorkloadAndTakesNoLane"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_annex_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestAnnexLR19N1TheCallersLabelAndTheRequestIdAreNoPartOfAnyKey"
     }
    ],
    "text": "The first two probe attempts exposed PATH ambiguity & a version query misclassified as a workload. The third reached the fixture, reclaimed the old snapshot lock & exposed a gate defect. A unique broker correlation label entered the row cache keys. The installed gate reported 31 unexpected misses & dispatched work. Its monitor also mistook an unreadable Cargo command line for a fatal measurement error. Three probe cases passed. Every remaining lifecycle case & the subsequent compile remain open. Reuse the fixture evidence only for the exact behavior observed. [Installed probe](/D:/scratch/gate-ready/dell-probe-8574fecd89bd4d7d91f0932067756741/probe.json) · [Failed batch](/D:/scratch/gate-ready/dell-probe-8574fecd89bd4d7d91f0932067756741/lifecycle/cancel-batch.json) · [Input comparison](/D:/scratch/gate-ready/dell-probe-8574fecd89bd4d7d91f0932067756741/cache-comparison.json)"
@@ -770,7 +913,7 @@
    "mechanism": "",
    "needs_native_host": "",
    "one_line": "Corrected Dell candidate kept 46/46 hits when a broker label changed; an absent result and an equal-count identity swap each stopped the gate with zero dispatches (AN04).",
-   "remaining": "Identity-swap control exists only at library level for the JS forecast option that no production code passes (classACacheForecast is read only in deterministic-scans.mjs); no end-to-end equivalent in the Go engine, which has no expected-row list.",
+   "remaining": "The engine has no forecast to refuse before dispatch: a missing or mismatched row is a safe miss naming the row, and the rebuild audit names crates by identity (both tested). Whether that replaces the recorded refusal is not written down as decided. The four installed-probe witnesses are a person's run on the Dell.",
    "same_as": [
     "L84",
     "L94"
@@ -790,6 +933,20 @@
      "new": false,
      "repo": "rightkit",
      "test": "SC-1 reports both swapped row identities before dispatch although totals agree"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_annex_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestAnnexLR19N2OneAbsentResultNamesItsRowAndOnlyThatRowRuns"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_annex_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestAnnexLR19N2AnEqualCountOfRecompiledCratesWithTheWrongIdentityIsNamed"
     }
    ],
    "text": "The corrected Dell candidate reproduced the user’s cache requirement on 19 November. A changed broker label preserved 46/46 hits. One absent result stopped before dispatch & named the affected row. A second negative control kept the total at four but swapped two row identities. Both mismatches stopped the gate with zero dispatches. The held-out file edit ran exactly four expected rows. Astra had previously stopped after pushing source despite owning packaging & Dell qualification. Adrian had to prompt again. Pushed source, a staged archive, evidence from the installed pair & a release PASS are separate milestones. The [pilot state](../../../../rightkit/docs/plans/2026-11-18-gate-reset-pilot-state.md#19-november-corrected-dell-candidate) records each result, current owners & four outstanding installed-probe witnesses. [Dell decisions](/D:/scratch/gate-ready/qualification-44390754794) · [CI package](https://github.com/bogusyogi/rightkit/actions/runs/44391159457)"
@@ -822,13 +979,35 @@
    "mechanism": "",
    "needs_native_host": "Windows Dell installed probe.",
    "one_line": "Installed probe: competing gate refused live owner, hashing timeout, repository vs snapshot subdirectory mix-up, Windows sharing error rewriting evidence, a process-tree receipt confirmed 25 s late.",
-   "remaining": "Probe harness belonged to the installed JS/Windows setup; not traced to an engine test here.",
+   "remaining": "The installed probe's hashing timeout and process-tree receipt belonged to the JS/Windows harness (the engine has neither); the Dell probe run itself is a person's run.",
    "same_as": [
     "L114",
     "L214"
    ],
    "section": "19 November (Dell probe and repeat approvals; cache refusal and work attribution)",
-   "tests": [],
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_annex_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestAnnexLR19N4ACompetingGateIsRefusedAndTheLiveOwnerKeepsItsJob"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_annex_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestAnnexLR19N4ARequestFromAFolderInsideTheRepositoryMeansTheRepository"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_annex_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestAnnexLR19N4AFailedJobWithADescendantKeepsItsFailureAfterTheDescendantEndsAndARetry"
+    }
+   ],
    "text": "The installed probe verified four cases: wiring, service, OS process & warm repeat. A competing gate refused the live owner. The probe timed out during hashing in one run, compared the broker’s repository to the client’s snapshot subdirectory in another, then hit a Windows file-sharing error while rewriting evidence. Cleanup exposed a real failed process-tree receipt; the broker confirmed termination 25 seconds later. Neither the late event nor a subsequent retry changes the original failure. Repeated progress reports made Adrian responsible for restarting the task after each partial result. Astra retains Step 4 ownership. [Probe results, receipt & next acceptance check](../../../../rightkit/docs/plans/2026-11-18-gate-reset-pilot-state.md#dell-installed-probe-19-november)"
   },
   {
@@ -851,7 +1030,7 @@
    "mechanism": "",
    "needs_native_host": "",
    "one_line": "Candidate 0.6.59 predicted 43 hits/34 reruns for a leaf edit yet NN20 named unrelated crates in the recompiled group; removal of one verified cache entry was refused before Class B.",
-   "remaining": "Refusal half is superseded (see LR19N-3). Leaf-edit unrelated-crate recompile is covered by ledger-cited TestCargoWarmReuseLeafEdit* (cargo_test.go:48, not read).",
+   "remaining": "The refusal half is superseded (see LR19N-3). Step 4's installed probe and the compile after it are a person's run on the Dell.",
    "same_as": [
     "L84",
     "L86",
@@ -865,6 +1044,13 @@
      "new": false,
      "repo": "rustright",
      "test": "TestStepsAChangedProductRerunsOnlyTheStepThatMadeIt"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_annex_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestAnnexLR19N6ALeafEditRecompilesTheLeafAndNoUnrelatedCrate"
     }
    ],
    "text": "A matching forecast can still allow wasted work. With one leaf file edited, candidate 0.6.59 correctly predicted 43 hits & 34 reruns, yet NN20 identified unrelated crates in the recompiled group. A separate controlled removal of one previously verified cache entry made the same sealed candidate name the absent row & refuse before any Class B dispatch. Step 4 still requires the installed probe & subsequent compile. Candidate runs supply evidence for the two cache cases only. [Pilot state & exact receipts](../../../../rightkit/docs/plans/2026-11-18-gate-reset-pilot-state.md#19-november-dell-class-b-qualification)"
@@ -1059,10 +1245,10 @@
    "id": "S12.4-1",
    "kind": "program",
    "line": 9115,
-   "mechanism": "scripts/preflight.mjs rule generated-docs runs scripts/generate-index.mjs --check; scripts/ci/main-green.mjs runs as the first job of the publish workflows (.github/workflows/publish-owner.yml etc., concurrency group publish).",
+   "mechanism": "scripts/preflight.mjs rule generated-docs runs scripts/generate-index.mjs --check; scripts/ci/main-green.mjs, first job of each publish workflow, checks the publication's own commit (--commit), never main's tip (GATE-CONTRACT GC-T23a, 15 December 2026).",
    "needs_native_host": "A hosted GitHub run to see a publish dispatched, a push landing during it, and the workflow concurrency group queueing; the real GitHub API answers.",
    "one_line": "25 crate-publish runs failed on the owner's own commits: a hand-edited INDEX.md row (15), a commit reverting two generated doc lines (6), main moved under running publishes (4).",
-   "remaining": "Preflight rule generated-docs itself was not driven (the generator command it runs was); the archive's 'Pulse doc lines' were not found, so the revert test uses a CAPABILITY-MAP revert as the stand-in; main-green runs against a stand-in GitHub API; that every publish workflow has the main-green job first and that a push landing after that job (mid-publish) is caught was not observed (only the check at the start).",
+   "remaining": "The two tests against the real GitHub API (gate-ssot-r2-annex-b-hosted.test.mjs) are not run by any job yet. Pulse's own two doc lines are in no file (two lines of the generated docs stand in). A push landing on main during a real hosted publish, and the workflow concurrency queue, are seen only by pushing during a hosted run.",
    "same_as": [],
    "section": "12.4 Failures of chat gate, 25 and 26 November",
    "tests": [
@@ -1085,7 +1271,84 @@
      "file": "scripts/ci/hosted/gate-ssot-annex-e2e.test.mjs",
      "new": true,
      "repo": "rightkit",
-     "test": "S12.4-1 a publish is refused once a push has moved main off the commit the gate went green on, and while that run is still going"
+     "test": "S12.4-1 a publish is bound to its own commit: main moving, red or mid-run never blocks it; its own run red, running, missing or a push run refuses it"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-annex-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "S12.4-1 regression (#2386): main red on another package does not block a qualified commit's publish"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "S12.4-1 the preflight rule generated-docs itself refuses a hand-edited INDEX.md row by name, and passes again once the docs are regenerated"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "S12.4-1 the preflight rule generated-docs refuses a commit that reverts two lines of each generated doc, naming both, and passes after the revert is reverted"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "S12.4-1 qualify-direct.yml: its main-green job, run as written, passes the publication's own green commit while main's tip is red and ahead, and refuses a red, unqualified or tip-only commit"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "S12.4-1 publish-direct.yml: its main-green job, run as written, passes the publication's own green commit while main's tip is red and ahead, and refuses a red, unqualified or tip-only commit"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "S12.4-1 publish-npm-owner.yml: its main-green job, run as written, passes the publication's own green commit while main's tip is red and ahead, and refuses a red, unqualified or tip-only commit"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "S12.4-1 publish-owner.yml: its main-green job, run as written, passes the publication's own green commit while main's tip is red and ahead, and refuses a red, unqualified or tip-only commit"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "S12.4-1 publish-reviewed.yml: its main-green job, run as written, passes the publication's own green commit while main's tip is red and ahead, and refuses a red, unqualified or tip-only commit"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "S12.4-1 publish-relay asks main-green about each qualified run's own head sha before it dispatches that run, and skips a run whose commit is not green"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-b-hosted.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "S12.4-1 against the real GitHub API the gate-dispatched ci run of this very commit is found by its sha, and a commit that never had one is named as having none"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-b-hosted.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "S12.4-1 the real main-green command judges the commit it is given and not main's tip: run for this commit it refuses with this run's own state whatever main is now"
     }
    ],
    "text": "1. **25 crate-publish runs failed on my own commits** (25 November, 07:08 to 08:30): a hand-edited INDEX.md row (15 runs), a commit that reverted two of Pulse's doc lines (6), and pushes that moved main under running publishes (4). Listed in `summary-2026-11-25.md`."
@@ -1097,7 +1360,7 @@
    "mechanism": "",
    "needs_native_host": "",
    "one_line": "Gate 0.6.67 broke RightKit CI and npm publishing: plain rightkit-gate check began exiting 3 (rightkit#1695); fixed in 0.6.77.",
-   "remaining": "The 0.6.67 engine and JS door are retired; the exit-3 behaviour of a plain `check` call is not observed by a test I read.",
+   "remaining": "The gate behind the Go-gate door is a stand-in program (the 0.6.67 engine and JS door are retired); the real npm publish route is not run.",
    "same_as": [
     "L205"
    ],
@@ -1109,6 +1372,13 @@
      "new": false,
      "repo": "rightkit",
      "test": "G17: preflight, compile, ci and ci-only are the door's stages and all go to the Go gate; package is not a door stage"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "S12.4-2 a plain rightkit-gate check goes to the Go gate and exits with the gate's own verdict: 0 on a pass, 1 on a failed check, 2 when the service is down or silent, never 3"
     }
    ],
    "text": "2. **Gate 0.6.67 broke RightKit CI and npm publishing** (rightkit#1695): plain `rightkit-gate check` began exiting 3. Fixed in 0.6.77."
@@ -1177,14 +1447,32 @@
    "kind": "program",
    "line": 9121,
    "mechanism": "",
-   "needs_native_host": "Windows host: run the publish script from Git Bash and PowerShell.",
+   "needs_native_host": "The Windows test (Git Bash's tar first on PATH, an archive at an absolute drive path) has not run on Windows.",
    "one_line": "First Dell publish of 0.6.84 failed from Git Bash because its tar reads D:\\ as a remote host; fixed in #1777.",
-   "remaining": "Not observed here.",
+   "remaining": "",
    "same_as": [
     "L38"
    ],
    "section": "12.4 Failures of chat gate, 25 and 26 November",
-   "tests": [],
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "S12.4-7 the publish-time archive reader hands tar a bare file name, so an archive under a folder named like a drive (D:scratch) is read where a drive-letter operand is refused"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-b-windows.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "S12.4-7 on Windows the publish-time archive reader reads an archive at an absolute drive path with Git Bash's tar first on PATH, where Git's own tar refuses that path as a host",
+     "hosts": [
+      "windows"
+     ]
+    }
+   ],
    "text": "7. **First Dell publish of 0.6.84 failed** because I ran it from Git Bash, whose `tar` reads `D:\\…` as a remote host. Rerun from PowerShell it published. Fix is in #1777."
   },
   {
@@ -1194,7 +1482,7 @@
    "mechanism": "",
    "needs_native_host": "Windows host: packaged serve-env then trusted-gate promote.",
    "one_line": "0.6.84 acceptance run left a gate-serve.mjs serve-env process running from the candidate folder, which made trusted-gate promote fail with Access is denied; NN12 did not see it (AN03).",
-   "remaining": "No test launches gate-serve.mjs through the packaged entry and checks it is gone and the candidate folder can be replaced; engine-child cleanup (recovery_test.go:88 TestRecoveryNothingAStepStartsOutlivesTheStep) is not equivalent proof.",
+   "remaining": "Finding open.",
    "same_as": [
     "L151",
     "L172"
@@ -1207,9 +1495,34 @@
      "new": false,
      "repo": "rightkit",
      "test": "L151 the actual RustRight harness removes its programs on success and build failure"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "S12.4-8 the resident gate server started through the packaged entry answers, stops on request, and then nothing of it holds the candidate folder: it can be replaced"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-b-finding.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "S12.4-8 a resident gate server started through the packaged entry does not keep the candidate folder as its working directory"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-annex-b-windows-finding.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "S12.4-8 on Windows a resident gate server started through the packaged entry leaves the candidate folder replaceable",
+     "hosts": [
+      "windows"
+     ]
     }
    ],
-   "text": "8. **Left a process behind.** The 0.6.84 acceptance run left a `gate-serve.mjs serve-env` process running from the candidate folder, which made `trusted-gate promote` fail with \"Access is denied\" until I stopped it. NN12 (\"no program was left behind\") passed in that same run, so NN12 does not see this process. Not yet filed."
+   "text": "8. **Left a process behind.** The 0.6.84 acceptance run left a `gate-serve.mjs serve-env` process running from the candidate folder, which made `trusted-gate promote` fail with \"Access is denied\" until I stopped it. NN12 (\"no program was left behind\") passed in that same run, so NN12 does not see this process. Not yet filed.",
+   "finding": "A resident gate-serve server started through the packaged entry keeps the candidate folder as its working directory, so on Windows the folder cannot be replaced while it runs. The finding test fails on Linux today; the Windows replay has not run."
   },
   {
    "id": "S12.4-9",
@@ -2998,6 +3311,218 @@
     "gate:TestWorkspaceRetentionWaitStopsBeforeTrimFinishes": "pass"
    },
    "where": "hosted"
+  },
+  {
+   "host": "linux",
+   "hosted": false,
+   "tests": {
+    "gate/e2e:TestAnnexLR103AStepThatOnlyDropsTheExecutableBitEditsTheCommitOnAHostThatSeesModes": "pass",
+    "gate/e2e:TestAnnexLR103AWorkingFileWhoseModeDiffersFromTheCommittedModeIsNotAnEditOfTheCommit": "pass",
+    "gate/e2e:TestAnnexLR104LR17A3AfterARunnerIsKilledHealthAdmissionARealJobAndTheTrustedIdentityAreSeparateAnswers": "pass",
+    "gate/e2e:TestAnnexLR104WithEveryProcessListingFailingHealthAdmissionARealJobAndTheTrustedIdentityAreSeparateAnswers": "pass",
+    "gate/e2e:TestAnnexLR105ACrateThatBundlesAHelperIsLintedAndBuiltForTheHostOnlyAndTheGateRefusesWhatWouldNeedAHelperPerTarget": "pass",
+    "gate/e2e:TestAnnexLR105TheRealTauriBuildFailsOnAMissingHelperRawAndPassesThroughTheGateWithTheHelperClearedAndStaged": "pass",
+    "gate/e2e:TestAnnexLR17A3ABrokerRestartedWithWorkQueuedReadsDownThenUpAndALaterRequestForAnAbsentCommitDoesNotCloseAdmission": "pass",
+    "gate/e2e:TestAnnexLR17A6EverySpellingOfAPathDependencyOutsideTheReadsIsNamedByTheStandard": "pass",
+    "gate/e2e:TestAnnexLR17A6EverySpellingOfAWorkspaceMemberListAndOfAForbiddenProfileIsReadTheSameWay": "pass",
+    "gate/e2e:TestAnnexLR19N1AVersionQueryIsNeverAWorkloadAndTakesNoLane": "pass",
+    "gate/e2e:TestAnnexLR19N1TheCallersLabelAndTheRequestIdAreNoPartOfAnyKey": "pass",
+    "gate/e2e:TestAnnexLR19N2AnEqualCountOfRecompiledCratesWithTheWrongIdentityIsNamed": "pass",
+    "gate/e2e:TestAnnexLR19N2OneAbsentResultNamesItsRowAndOnlyThatRowRuns": "pass",
+    "gate/e2e:TestAnnexLR19N4ACompetingGateIsRefusedAndTheLiveOwnerKeepsItsJob": "pass",
+    "gate/e2e:TestAnnexLR19N4AFailedJobWithADescendantKeepsItsFailureAfterTheDescendantEndsAndARetry": "pass",
+    "gate/e2e:TestAnnexLR19N4ARequestFromAFolderInsideTheRepositoryMeansTheRepository": "pass",
+    "gate/e2e:TestAnnexLR19N6ALeafEditRecompilesTheLeafAndNoUnrelatedCrate": "pass",
+    "gate/e2e:TestL115AQueuedJobStaysQueuedWhileItsRunningFileCannotBeWritten": "pass",
+    "gate/e2e:TestL115AStartedJobInNoLaneIsReadAsRunningNeverUnknown": "pass",
+    "gate/e2e:TestL119ADebugBundleLinkBesideTheBinariesDoesNotRerunTheBuild": "pass",
+    "gate/e2e:TestL128TwoAppsOnOneMachineShareOneIntermediateFolderAndTheSecondReusesTheCommonCrate": "pass",
+    "gate/e2e:TestL131AReleaseProfileVerificationOfTheUnpackedPackageCompilesOnlyItsOwnUnit": "pass",
+    "gate/e2e:TestL133L135L136L142L189CacheSavedOnOneRunnerIsReusedByCompilerStartsOnTheNext": "pass",
+    "gate/e2e:TestL134OnlyAProfileInACargoRootCountsAndTheStandardRefusesItByName": "pass",
+    "gate/e2e:TestL137EveryWorkspaceReadingTheWholeRepositoryIsRefusedAndNarrowReadsKeepTheOthersWork": "pass",
+    "gate/e2e:TestL138AFrontendEditAndARustEditInvalidateExactlyWhatDeclaresThem": "pass",
+    "gate/e2e:TestL138ASetupStepWithNoDeclaredReadsRunsAgainOnAnyChangeAndOneWithReadsDoesNot": "pass",
+    "gate/e2e:TestL139ARustTestThatRunsTheTauriBuildIsRefusedOutsideTheCompileLane": "pass",
+    "gate/e2e:TestL143TheCargoTestsOfThisBatchFailRatherThanSkipWhenCargoIsMissing": "pass",
+    "gate/e2e:TestL144GoCacheSavedByItsOwnPathIsReusedByTheNextRunnersGoWork": "pass",
+    "gate/e2e:TestL147TwoHomesStandInsReachTheSelectedRealToolExactlyOnceAndNeverEachOther": "pass",
+    "gate/e2e:TestL149ABuildInACheckoutWithToolFoldersAtItsRootNamesItsCommitOnly": "pass",
+    "gate/e2e:TestL149ARealCargoResponseFileIsReadAndHeldToTheRules": "pass",
+    "gate/e2e:TestL150AnInstallationCutShortIsRecoveredOnceUnderTheLockAndNoStepInstallsOne": "pass",
+    "gate/e2e:TestL153ARustdocLineLongerThanTheOSTakesReachesTheRealRustdocAsAResponseFileWithEveryArgument": "pass",
+    "gate/e2e:TestL153AnOffPolicyArgumentInsideAResponseFileIsRefusedWithItsOwnReason": "pass",
+    "gate/e2e:TestL157ADependencyAmongTheReadsInvalidatesOnlyTheWorkspaceThatReadsIt": "pass",
+    "gate/e2e:TestL162ABuildScriptThatDownloadsOrWritesIntoTheSourceBreaksRuleB2Alone": "pass",
+    "gate/e2e:TestL164AProductOfASetupWithNoOutputsChangedInContentKeepingItsMarkerRunsTheSetupAndItsStepsAgain": "pass",
+    "gate/e2e:TestL167EachStandardRuleSaysItsOwnFindingsForItsOwnFaultAndNothingElse": "pass",
+    "gate/e2e:TestL175ANodeWrappedCargoIsAdmittedAndHeldToTheReleaseProfileEvenWhenTheScriptSwallowsTheRefusal": "pass",
+    "gate/e2e:TestL177ARunningStepIsEndedAtTheRequestsHorizonAndNothingIsLeftBehind": "pass",
+    "gate/e2e:TestL179AJobWhoseHandoffCannotBeCompletedIsStillQueuedAndNeverUnknown": "pass",
+    "gate/e2e:TestL193AnInterruptedInstallationIsRecoveredByExactlyOneInstallerUnderTheLock": "pass",
+    "gate/e2e:TestL194TheRepositoryAndTheHomeBelowALinkAreTheSameForEveryCaller": "pass",
+    "gate/e2e:TestL195ACheckoutAndItsControlFilesGoOnlyWhenTheRepositoryIsIdleAndStayWhileItsOutputExpires": "pass",
+    "gate/e2e:TestL196GitProcessStartsPerRequestDoNotGrowWithDeclaredInputsOrRepeats": "pass",
+    "gate/e2e:TestL1L99L178ACandidateParserQualifiesWhatTheInstalledGateRefusesAndTheInstalledGateIsLeftIntact": "pass",
+    "gate/e2e:TestL200TwelveLockChecksThatSkipResolutionAreRefusedAndTheResolvingOnesRun": "pass",
+    "gate/e2e:TestL202L213AStepEndedByItsTimeIsReportedWithItsWorkspaceStepAndLastOutput": "pass",
+    "gate/e2e:TestL202L213AnInterruptedJobKeepsItsTerminalReasonAndWorkspaceAfterGreenPreflight": "pass",
+    "gate/e2e:TestL203ARealTrimRunningWhileARequestWaitsIsStoppedByCancelAndTheNextRequestRuns": "pass",
+    "gate/e2e:TestL20L100AStatusAndANewRequestNeverReadThePastResultsOfAGateWithAThousandOfThem": "pass",
+    "gate/e2e:TestL212AFailedNativeCompileKeepsItsBoundedDiagnosticsAndALaterGreenCommitDoesNotClearIt": "pass",
+    "gate/e2e:TestL214TheGatesOwnReadersOverlapTheRunnersReplacementOfItsRecordWithoutARefusedWriteOrAnUnknownJob": "pass",
+    "gate/e2e:TestL24TheCommandsOfOneWorkspaceAskedForAtOnceNeverRunSideBySide": "pass",
+    "gate/e2e:TestL48AJourneyWithNoTestOnThisPlatformCannotSatisfyARequiredCase": "pass",
+    "gate/e2e:TestL59TheHostBuildsForItsOwnTargetWithItsOwnToolVersionsAndSaysSo": "pass",
+    "gate/e2e:TestL67AThirtyTwoJobRequestThatCannotFitTheHourIsRefusedWholeAndOneThatFitsRuns": "pass",
+    "gate/e2e:TestL67ThirtyTwoOneCrateJobsOfARepositoryAllFinishInsideTheirTimeAndCompileEachUnitOnce": "pass",
+    "gate/e2e:TestL6AWrongFlagAndAStaleGeneratedStepListAreEachRefusedBeforeAnyWork": "pass",
+    "gate/e2e:TestL71TheGeneratedPlansOfAnAppAndOfPackagesCompileTheCrateTheyShareOnce": "pass",
+    "gate/e2e:TestL81ACallersSccacheFoldersAreNotTouchedByTheGateAndTheGatesOwnAreNotNumberedGenerations": "pass",
+    "gate/e2e:TestL94AStoreMadeUnderAnyEarlierKeySchemeIsASafeMissForChecksAndStepsAlike": "pass",
+    "gate/e2e:TestL95AChangedInputInvalidatesExactlyWhatItReachesInARealCargoBuild": "pass",
+    "gate/e2e:TestL95UnchangedInputsAreReusedByARealCargoBuild": "pass"
+   },
+   "where": "r2-e2e"
+  },
+  {
+   "host": "linux",
+   "hosted": false,
+   "tests": {
+    "gate/e2e:TestAnnexLR17A6FindingSpellingsOfAPathDependencyOrMemberListOrProfileTheStandardReadsDifferently": "fail",
+    "gate/e2e:TestL105AMissingProgramAndAFailingCheckAreNamedInOneAnswer": "fail",
+    "gate/e2e:TestL111TheGateStatusATextPersonReadsSaysARunningRecordIsUnreadable": "fail",
+    "gate/e2e:TestL112FindingAJobCancelledWhileQueuedCarriesHowLongItWaited": "fail",
+    "gate/e2e:TestL121ABuildScriptNamingDotGitRefsTagsByPathRunsAgainOnlyWhenTheRefsChange": "fail",
+    "gate/e2e:TestL121ANewTagOnAnUnchangedCommitBuildsAgainWhatStampsTheTag": "fail",
+    "gate/e2e:TestL129TheFailureOfAGeneratorThatWroteElsewhereNamesTheDeclaredOutputPath": "fail",
+    "gate/e2e:TestL144TheQualificationWorkflowKeepsAGoBuildCacheOfItsOwn": "fail",
+    "gate/e2e:TestL155AMissingHostLibraryIsReportedAsTheMachinesBeforeAnyNativeWorkIsScheduled": "fail",
+    "gate/e2e:TestL175ANodeWrappedCargoCannotCleanTheBuildFolderOrCompileIntoAFolderOfItsOwn": "fail",
+    "gate/e2e:TestL187APackageStepThatMakesNoArchiveIsNotCreditedWithAStaleOneFromAnEarlierRun": "fail",
+    "gate/e2e:TestL191AWorkflowWhoseChainOfJobLimitsPassesSixtyMinutesIsRefusedBeforeAnythingRuns": "fail",
+    "gate/e2e:TestL202L213AnInterruptedJobNamesTheStepThatWasRunningAndKeepsItsLastOutput": "fail",
+    "gate/e2e:TestL203FindingACancelledWaiterIsToldItWaitedForTheWorkspaceRetentionLock": "fail",
+    "gate/e2e:TestL28TheGateRecordsTheMachinesCPULoadWithEveryJob": "fail",
+    "gate/e2e:TestL48AWorkspaceWhoseTestsAreAllForAnotherSystemIsNotAPass": "fail",
+    "gate/e2e:TestL6AnInvalidFlagAndAStaleGeneratedStepListAreRefusedTogetherInOneAnswer": "fail",
+    "gate/e2e:TestL87L197AJobSaysWhereItsElapsedTimeWentAndStatesWhatItCannotAttribute": "fail",
+    "gate/e2e:TestL96FindingAJobsResultSeparatesItsNecessaryQueueWaitFromReadyButIdleTime": "fail",
+    "gate/e2e:TestL98FindingACancelledRunRecordsWhoAskedForTheCancel": "fail"
+   },
+   "where": "r2-open"
+  },
+  {
+   "host": "linux",
+   "hosted": false,
+   "tests": {
+    "gate/e2e:TestAnnexLR105ACrateThatBundlesAHelperIsLintedAndBuiltForTheHostOnlyAndTheGateRefusesWhatWouldNeedAHelperPerTarget": "pass",
+    "gate/e2e:TestAnnexLR105TheRealTauriBuildFailsOnAMissingHelperRawAndPassesThroughTheGateWithTheHelperClearedAndStaged": "pass",
+    "gate/e2e:TestL119ADebugBundleLinkBesideTheBinariesDoesNotRerunTheBuild": "pass",
+    "gate/e2e:TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits": "pass",
+    "gate/e2e:TestL133L135L136L142L189CacheSavedOnOneRunnerIsReusedByCompilerStartsOnTheNext": "pass",
+    "gate/e2e:TestL141ABuiltGateNamesItsPinnedCommitInTheLineTheDoorReads": "pass",
+    "gate/e2e:TestL144GoCacheSavedByItsOwnPathIsReusedByTheNextRunnersGoWork": "pass",
+    "gate/e2e:TestL144RepeatedGoWorkReusesGoCachesThatNoRustPathHolds": "pass",
+    "gate/e2e:TestL177ARunningStepIsEndedAtTheRequestsHorizonAndNothingIsLeftBehind": "pass",
+    "gate/e2e:TestL48AJourneyWithNoTestOnThisPlatformCannotSatisfyARequiredCase": "pass",
+    "gate/e2e:TestL59TheHostBuildsForItsOwnTargetWithItsOwnToolVersionsAndSaysSo": "pass"
+   },
+   "where": "r2-fix-e82120c"
+  },
+  {
+   "host": "linux",
+   "hosted": false,
+   "tests": {
+    "crates/rightkit-qa/examples/ssot_l55_snapshot_names_the_running_helper.rs:l55_a_helper_that_runs_at_restore_or_arm_is_named_in_the_refusal_and_a_quiet_machine_restores": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-annex-a-e2e.test.mjs:LR10-2 the real tarball lists the launcher's gate folder and every module the launcher imports, runs from the extracted tree alone, and the same tarball without its gate folder fails by name": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-annex-a-e2e.test.mjs:LR10-8 two separate installs of the gate, a Mac's and a Dell's, are told apart by the door on the pinned commit alone: the one that is the pin passes and the other is refused naming both commits": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-annex-a-e2e.test.mjs:LR12-err1 a Contract: citation of a heading the file does not have is refused by the commit-msg hook before it lands and by the preflight on a pushed [skip ci] range; the real heading is accepted": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-annex-a-e2e.test.mjs:LR16.3-b4 a workflow that publishes cannot be given a schedule trigger: publish.yml and publish-reviewed.yml refuse it by name, and the one committed workflow with a schedule runs no uploader": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-annex-a-finding.test.mjs:LR10-5 the hosted gate's refusal of a crossTargets opt-in is a tidy message with no stack trace": "fail",
+    "scripts/ci/hosted/gate-ssot-r2-annex-a-finding.test.mjs:LR16.3-b4 a schedule trigger added to any workflow that runs an uploader is refused by the publish-route preflight, by workflow name": "fail",
+    "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs:S12.4-1 publish-direct.yml: its main-green job, run as written, passes the publication's own green commit while main's tip is red and ahead, and refuses a red, unqualified or tip-only commit": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs:S12.4-1 publish-npm-owner.yml: its main-green job, run as written, passes the publication's own green commit while main's tip is red and ahead, and refuses a red, unqualified or tip-only commit": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs:S12.4-1 publish-owner.yml: its main-green job, run as written, passes the publication's own green commit while main's tip is red and ahead, and refuses a red, unqualified or tip-only commit": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs:S12.4-1 publish-relay asks main-green about each qualified run's own head sha before it dispatches that run, and skips a run whose commit is not green": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs:S12.4-1 publish-reviewed.yml: its main-green job, run as written, passes the publication's own green commit while main's tip is red and ahead, and refuses a red, unqualified or tip-only commit": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs:S12.4-1 qualify-direct.yml: its main-green job, run as written, passes the publication's own green commit while main's tip is red and ahead, and refuses a red, unqualified or tip-only commit": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs:S12.4-1 the preflight rule generated-docs itself refuses a hand-edited INDEX.md row by name, and passes again once the docs are regenerated": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs:S12.4-1 the preflight rule generated-docs refuses a commit that reverts two lines of each generated doc, naming both, and passes after the revert is reverted": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs:S12.4-2 a plain rightkit-gate check goes to the Go gate and exits with the gate's own verdict: 0 on a pass, 1 on a failed check, 2 when the service is down or silent, never 3": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs:S12.4-7 the publish-time archive reader hands tar a bare file name, so an archive under a folder named like a drive (D:scratch) is read where a drive-letter operand is refused": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-annex-b-e2e.test.mjs:S12.4-8 the resident gate server started through the packaged entry answers, stops on request, and then nothing of it holds the candidate folder: it can be replaced": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-annex-b-finding.test.mjs:S12.4-8 a resident gate server started through the packaged entry does not keep the candidate folder as its working directory": "fail",
+    "scripts/ci/hosted/gate-ssot-r2-ci-e2e.test.mjs:L141 every workflow right-git writes, on every lane and profile, builds the one pinned engine commit before its first call of the door and never runs the retired JS gate": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-ci-e2e.test.mjs:L145 a swift-host workflow written by right-git keeps its job inside the 60 minute run budget, and a timeout that cannot fit is refused by name": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-ci-e2e.test.mjs:L174 --to ci-only through the real door: only the bound run's success is a pass; pending, cancelled, another revision and a rerun are not": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-ci-e2e.test.mjs:L174 L156 a run still pending when the 55 minute budget ends is refused with its status and never called a pass or the commit's failure, on both CI routes": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-ci-e2e.test.mjs:L182 L198 the real preflight refuses a push or pull_request trigger, or any change to ci.yml, in every committed workflow, and passes a harmless change": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-ci-e2e.test.mjs:L184 the shard checker passes the commands the Windows and macOS shards ran as planned, and refuses a report that disagrees with the plan in any way": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-ci-finding.test.mjs:L145 a swift-host workflow written by right-git restores and saves the SwiftPM build folder around `swift test`": "fail",
+    "scripts/ci/hosted/gate-ssot-r2-ci-finding.test.mjs:L156 the door reports how long a hosted run waited for a runner apart from how long it worked": "fail",
+    "scripts/ci/hosted/gate-ssot-r2-ci-finding.test.mjs:L198 every committed workflow of the repository is started by an explicit dispatch and by nothing else": "fail",
+    "scripts/ci/hosted/gate-ssot-r2-ci-hosted.mjs:L141 L174 the door drives the real engine through both CI routes: only the bound run's success is a pass, and a gate that is not the pinned commit is never run": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-ci-hosted.mjs:L141 the door's launcher route on this host reaches the pinned real engine, and where no gate is installed it refuses and runs nothing": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-compile-e2e.test.mjs:L11 the launcher never starts a gate an agent chose for itself on a local host, and starts only the pipeline's own gate on hosted CI": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-compile-e2e.test.mjs:L71 right-release steps gives an app and a package the same kind of plan, one workspace per crate, reading the crates they share": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-lifecycle-e2e.test.mjs:L112 eleven compatible end-to-end units of one workspace go to the broker as one request, not eleven": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-lifecycle-e2e.test.mjs:L38 an unrelated live process that looks like a running gate does not hold up the release door": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-lifecycle-e2e.test.mjs:L69 the client sends every request it has at once, in plan order, with no count window, and each keeps its own job": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-lifecycle-e2e.test.mjs:L74 the acceptance line fails a request held until the broker was empty, and a launch lock is held by its own run only": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-lifecycle-e2e.test.mjs:L96 the acceptance line judges the recorded gaps between jobs apart from waits the broker made necessary": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-native-a-e2e.test.mjs:L22 the argv the real planner freezes for each runner is the argv the real shard runner starts, and a plan without the runner's profile and target is refused": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-native-a-e2e.test.mjs:L23 the judge counts a Class A program only if the gate started it and it ended before the first broker submission, and takes node --check of a tracked relative file as a check, not a build": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-native-a-e2e.test.mjs:L31 the Class A workspace of an installed QA run is the directory of the build's --manifest-path, not the app's own folder, and two different manifests are refused": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-native-a-e2e.test.mjs:L40 create-mac-updater and assemble-app get past the app check in a snapshot stage and do their own work, while a command written for the checkout is refused before anything starts": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-native-a-e2e.test.mjs:L59 a Mac run's own process record is read by the acceptance judge, a cargo job without --target belongs to the Mac's own target, and a Class A program still running is caught on the Mac too": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-native-a-finding.test.mjs:L59 the acceptance launcher keeps a process record of a run on the Mac and on Windows, naming the programs the gate started": "fail",
+    "scripts/ci/hosted/gate-ssot-r2-native-b-native.test.mjs:L146 the packed launcher builds, tests and hands on the products of a real generated capability fixture, and refuses it with one capability malformed": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-native-b-native.test.mjs:L166 a Class A compile refusal is counted only when the seeded rule is the one said, never for a missing program or a green control": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-native-b-native.test.mjs:L171 a real Vite build runs through the packed launcher and the real gate, its bundle is stored, and a broken source fails the launcher": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-native-b-native.test.mjs:L186 the actual stored build is read by the packed compile reader: build and stronger package are accepted, a commit only checked is refused": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-native-b-native.test.mjs:L201 a Go-only failure through the packed launcher is a nonzero exit and a failed Go QA row, with no Rust job, and the repair passes": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-native-b-native.test.mjs:L206 the packed launcher hands over only to the real gate built under RUNNER_TEMP/gate-bin and refuses every other override before any gate starts": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-outside-e2e.test.mjs:L106 a clean app is accepted by every app rule the staging runs first, and one broken rule refuses with that rule's name": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-outside-e2e.test.mjs:L106 the measurement refuses a sidecar built twice by one run and passes the same run built once": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-outside-e2e.test.mjs:L106 the real stage-sidecar sends each sidecar's build once, takes a finished warm-up build without a second send, and rebuilds one that changed": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-outside-e2e.test.mjs:L109 a run whose broker queue was 1,262 s is never read as passing: not measured under the shipped limits, refused under a configured limit": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-outside-e2e.test.mjs:L32 the real ownership command admits Pulse's origin on a host with no protected registry and never offers an administrator step": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-preflight-a-e2e.test.mjs:L105 one preflight answer names every independent static failure of an app, of different kinds, before any compiler starts": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-preflight-a-e2e.test.mjs:L33 the retired host-trust verbs change nothing and the dependency allowlist is read from the lists the gate ships, so an edit to the manifest changes the answer": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-preflight-a-e2e.test.mjs:L90 L97 the real gate runs RightKit's own contract tests before anything is packed, and a failing unit stops the request with no job": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-preflight-a-e2e.test.mjs:L91 L101 the door reaches the real engine: preflight and a node-only compile pass with no release tool and no credential, and start no compiler or packager": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-preflight-b-e2e.test.mjs:L168 a packaged copy with no origin/main refuses every kind of added lint waiver against its first parent and passes a commit that adds none": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-preflight-b-e2e.test.mjs:L180 the real sync accepts the pinned standard declaration, which carries no command, and refuses a malformed ordinary command on its own": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-preflight-b-e2e.test.mjs:L200 for twelve repository shapes the generated lock check resolves the locked dependencies and keys on every member, and a member added without the lock changes what it keys on or is already covered": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-preflight-b-finding.test.mjs:L168 a published-manifest check with no selected base and no origin/main does not pass silently": "fail",
+    "scripts/ci/hosted/gate-ssot-r2-preflight-b-finding.test.mjs:L192 the fetch of a run's artifacts, with its extractor present, unpacks the archive; with the extractor removed from the machine it is named before any download": "fail",
+    "scripts/ci/hosted/gate-ssot-r2-preflight-b-finding.test.mjs:L207 regenerating a managed workflow never drops an app-specific step without refusing": "fail",
+    "scripts/ci/hosted/gate-ssot-r2-release-e2e.test.mjs:L45 a receipt that met the journey floor id with an ordinary check and carries no journeys block is rejected at upload admission; one with the journeys receipt is admitted": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-release-e2e.test.mjs:L46 the private route sends the exact sealed bytes through the real upload command, reads them back, and refuses changed bytes or a store that kept others": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-release-e2e.test.mjs:L47 a real upload is refused without a QA receipt bound to the sealed bytes, and without an installed-QA receipt when the app's admission is refuse": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-release-native.test.mjs:L34 the signing-host rows are checked where the build signs: this host's own platform is probed for real, the other platform's host is never required, and compile defers both": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-replay-a-e2e.test.mjs:L134 an app whose release profile differs from the intended one is refused by name, and the intended profile is not": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-replay-a-e2e.test.mjs:L134 the Cargo roots RightKit's own gate builds carry the one release profile, and the check that holds apps to it refuses a changed one": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-replay-a-e2e.test.mjs:L36 the release tool gives an app contract advice only to a repository the owner's ruling names": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-replay-a-e2e.test.mjs:L36 the switch class S7 (a handoff) is a narrow class: it needs its handoff anchors and the env channel, or the inventory is refused": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-replay-b-e2e.test.mjs:L183 RightKit's reviewed build script, its ledger record, the engine's pinned sha and the engine's test copies are one and the same bytes": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-replay-b-e2e.test.mjs:L183 a build script edited by one byte, a ledger edited to approve it, or a stale engine copy is each reported by name": "pass",
+    "scripts/ci/hosted/gate-ssot-r2-replay-b-e2e.test.mjs:L191 ci.yml's job limits end a gate start's critical path inside 60 minutes, and a limit raised along that path is read as over": "pass",
+    "scripts/ci/hosted/gate-ssot-r3-real-gate.test.mjs:L170 the door hands each of its routes to the real pinned gate on this host, and refuses a bad selector before the gate runs": "pass",
+    "scripts/ci/hosted/gate-ssot-r3-real-gate.test.mjs:L190 the generated floor step, run under bash on this host, admits an app with the floor it pins and refuses one with the floor altered or removed": "pass",
+    "scripts/ci/hosted/gate-ssot-r3-real-gate.test.mjs:L202 L213 through the real door, a failing, a timed-out and a dead job each keep their workspace, step, reason and last output on this host": "pass"
+   },
+   "where": "r2-rightkit"
+  },
+  {
+   "host": "linux",
+   "hosted": false,
+   "tests": {
+    "gate/e2e:TestL200TwelveLockChecksThatSkipResolutionAreRefusedAndTheResolvingOnesRun": "pass",
+    "scripts/ci/hosted/gate-ssot-r3-real-gate-findings.test.mjs:L71 the generator's live plans, handed straight to the real pinned gate, compile the crate an app and a package share once": "fail"
+   },
+   "where": "r3-tests"
   }
  ],
  "rows": {
@@ -3011,7 +3536,23 @@
   "L1": {
    "needs_native_host": "Isolated replacement of the active pin runs in the hosted r22 workflow (candidate-admission job) and the agent door's sealed-candidate path only acts on Windows/macOS roots (D:\\.rightkit-managed, /Volumes/D); needs_native_host.",
    "one_line": "The installed gate had no passing result and a replacement could not be admitted without one.",
-   "remaining": "Isolated candidate qualification and replacement boundary not observed."
+   "remaining": "The native-host half: Written for the hosted r22 'qualified' job (after the join): it reads the real joined artifacts there; locally it passes only against a synthetic fixture with tamper controls. No hosted job runs it yet. A promotion is never executed by the qualification (promotion_executed stays false by design).",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_release_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL1L99L178ACandidateParserQualifiesWhatTheInstalledGateRefusesAndTheInstalledGateIsLeftIntact"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-release-qualified.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L1 L99 L178 on both native hosts the previous parser refused the candidate's declarations and was left intact, and the candidate's own parser qualified them from an isolated parser tree"
+    }
+   ]
   },
   "L10": {
    "needs_native_host": "Windows and macOS hosted runners, both consuming one archive.",
@@ -3019,7 +3560,16 @@
     "L208 L10 L169 the uploader refuses the gate package without the real admission record for these exact bytes, and then wants both hosts' receipts"
    ],
    "one_line": "Two chats were sent a gate that had never run; no one required both native consumers on the same bytes.",
-   "remaining": "Native consumer legs."
+   "remaining": "Written for the hosted r22 'qualified' job (after the join): it reads the real joined artifacts there; locally it passes only against a synthetic fixture with tamper controls. No hosted job runs it yet.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-release-qualified.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L10 both native consumers accepted the same release bytes, and a receipt for other bytes is refused"
+    }
+   ]
   },
   "L100": {
    "mutations": [
@@ -3030,7 +3580,16 @@
     "TestL20L100ABusyServiceIsUpWhateverItsHeartbeatSays"
    ],
    "one_line": "The broker status probe read a busy broker as offline and a run was refused.",
-   "remaining": "whole-store scan not asserted"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_lifecycle_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL20L100AStatusAndANewRequestNeverReadThePastResultsOfAGateWithAThousandOfThem"
+    }
+   ]
   },
   "L101": {
    "mutations": [
@@ -3041,7 +3600,16 @@
     "TestL101ReleaseOnlyToolsAreNotNeededByPreflightOrCompile"
    ],
    "one_line": "Release admission (pin freshness, signing secrets) refused runs with no release to make.",
-   "remaining": "RightKit registry admission without credentials."
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-preflight-a-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L91 L101 the door reaches the real engine: preflight and a node-only compile pass with no release tool and no credential, and start no compiler or packager"
+    }
+   ]
   },
   "L102": {
    "mutations": [
@@ -3069,7 +3637,7 @@
   "L104": {
    "needs_native_host": "Hosted runs for the identical-bytes promotion check.",
    "one_line": "Acceptance depended on a named app's uncompiled code; qualification must use real buildable capability fixtures independent of any app.",
-   "remaining": "publisher identity pair"
+   "remaining": "No new test: the hosted join of r22-qualification-proof.yml over the real Windows and macOS consumers, and the publisher's consumption of the same pair, are not yet read into this tracker."
   },
   "L105": {
    "mutations": [
@@ -3080,14 +3648,31 @@
     "TestL105EveryStaticFailureOfAKindIsNamedInOneAnswerBeforeAnyCompile"
    ],
    "one_line": "No zero-build check before a build; static errors found while compiling.",
-   "remaining": "Cross-kind aggregation (see not-observed clause); app-specific static checks."
+   "remaining": "Finding open.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-preflight-a-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L105 one preflight answer names every independent static failure of an app, of different kinds, before any compiler starts"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_preflight_a_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL105AMissingProgramAndAFailingCheckAreNamedInOneAnswer"
+    }
+   ],
+   "finding": "One preflight answer names every independent static failure of an app (7 rules of 7 kinds, the RightKit test passes), but the engine stops at a missing program: it answers 'nothing ran: programs ... not on this machine' and never runs the failing check. TestL105AMissingProgramAndAFailingCheckAreNamedInOneAnswer fails until both are named in one answer."
   },
   "L106": {
    "kind": "program",
    "mechanism": "",
    "needs_native_host": "Sidecar double build: a real broker host (Windows) run of the compile stage.",
    "one_line": "After 0.6.96 the gate went out one fix at a time; two program faults in that run: the GC-A35 warm-up built each sidecar twice (AA18), and gate step 4 (abcc6c141, Class A rule EC-08 refusing an unpinned rightkit-control) shipped in 0.6.97 with an empty pin so it would refuse every app, and was reverted 7 minutes later (f26f147b4).",
-   "remaining": "Sidecar built twice: observed only at function level; no test runs the real stage-sidecar against a broker. Step 4: the rule is gone from the tree (no EC-08 anywhere) and ADR-0005 was later accepted, so that exact fault cannot recur; the class 'a new Class A rule refuses every app' has no test: I ran 'right-release scan app-rules' on a temp copy of e2e-app and it reports 3 failures (lint-waiver-added, e2e-under-cargo-test, lint-table-not-adopted), so the repository has no known-good app fixture to pin that, and I did not write one. The one-fix-per-release cadence is conduct.",
+   "remaining": "The warm-up half against a real broker (carried cargo map, seam receipts) is not observed: the double send is observed in the staging command with a seeded warm-up result and in the measurement over written receipts. The one-fix-per-release cadence is conduct.",
    "tests": [
     {
      "end_to_end": false,
@@ -3102,6 +3687,27 @@
      "new": false,
      "repo": "rightkit",
      "test": "GC-A35: stage-sidecar takes --prebuild-only, and prebuild mode returns before any claim or write"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-outside-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L106 the real stage-sidecar sends each sidecar's build once, takes a finished warm-up build without a second send, and rebuilds one that changed"
+    },
+    {
+     "end_to_end": false,
+     "file": "scripts/ci/hosted/gate-ssot-r2-outside-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L106 the measurement refuses a sidecar built twice by one run and passes the same run built once"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-outside-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L106 a clean app is accepted by every app rule the staging runs first, and one broken rule refuses with that rule's name"
     }
    ],
    "triage": "The ledger sets this row aside as outside the gate. This review reads it as a fault in a program. Whether the triage changes is the owner's decision."
@@ -3125,7 +3731,7 @@
    "mechanism": "",
    "needs_native_host": "A broker host run with real receipts.",
    "one_line": "Process rules drifted; the one program fact is that the 10-minute measurement 'passed a 1,262 s queue' (register row 9504 has nothing more; the audit file it cites is not in the archive). Other items (missing run-batch.sh, amended commit on shared main, few issues filed) are conduct.",
-   "remaining": "The measurement's lines AA05/AA14 are tested only as pure functions on synthetic runs. Whether the real measurement, run over real broker receipts, still passes a long queue is not observed; a queue of 1,262 s is not covered by AA05 (it judges gaps between a job's end and the next start, and waits where the broker says the host was full are exempt) and I found no line that limits queue time. Register row L112 (cancelled-while-queued job read as queue 0) is a separate row.",
+   "remaining": "Real broker-produced receipts through 'app-acceptance-run --judge-only' are not observed. No whole-run limit is set (all null in app-acceptance.json), so a long queue is 'not measured', not refused, until the owner sets the limits. The test reads written receipts through the judging functions in a child process, not the real app-acceptance-run command, so it is supporting evidence only.",
    "tests": [
     {
      "end_to_end": false,
@@ -3140,6 +3746,13 @@
      "new": false,
      "repo": "rightkit",
      "test": "AA05: a waiting request must start within the limit of the previous end, unless the broker says the host was full"
+    },
+    {
+     "end_to_end": false,
+     "file": "scripts/ci/hosted/gate-ssot-r2-outside-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L109 a run whose broker queue was 1,262 s is never read as passing: not measured under the shipped limits, refused under a configured limit"
     }
    ],
    "triage": "The ledger sets this row aside as outside the gate. This review reads it as a fault in a program. Whether the triage changes is the owner's decision."
@@ -3154,7 +3767,16 @@
     "TestL11AnotherGateHomeAndACallersCacheFoldersDoNotMakeABuildCold"
    ],
    "one_line": "An agent gave every run a cache/home of its own so four runs were cold, and the gate allowed it.",
-   "remaining": "RK_GATE refusal is only observed through a fake-spawn unit test (RightKit)."
+   "remaining": "The real launcher (bin/rightkit-gate.mjs) is run, but the gate it starts is a recording stand-in, not the engine gate; the engine-side cache clauses are observed by the round-1 engine test.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-compile-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L11 the launcher never starts a gate an agent chose for itself on a local host, and starts only the pipeline's own gate on hosted CI"
+    }
+   ]
   },
   "L110": {
    "kind": "conduct",
@@ -3172,7 +3794,17 @@
     "TestL111AnUnreadableRecordIsNamedByJobAndPhaseAndALiveOneIsNotTakenForStale"
    ],
    "one_line": "A measurement stopped on '24 receipts could not be parsed' without naming which, and could not tell a corrupt live record from a stale one.",
-   "remaining": "human `gate status` text does not say 'unreadable' (only --json does); not asserted"
+   "remaining": "Finding open: the text status does not name the unreadable record.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_diagnostics_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL111TheGateStatusATextPersonReadsSaysARunningRecordIsUnreadable"
+    }
+   ],
+   "finding": "Human `gate status` shows a running job whose record is unreadable with an empty workspace and commit and never says the record is unreadable (only --json does). TestL111TheGateStatusATextPersonReadsSaysARunningRecordIsUnreadable fails until it does."
   },
   "L112": {
    "mutations": [
@@ -3184,7 +3816,24 @@
     "TestL112ManyCallsOnOneBuildFolderCompileOneAtATimeAndTheWaitIsAccounted"
    ],
    "one_line": "Eleven calls sharing one build folder were sent at once and ten waited unstarted behind one cold compile, with their queue read as 0.",
-   "remaining": "queue duration of a job cancelled while queued; client-side sequencing"
+   "remaining": "Finding open.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_lifecycle_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL112FindingAJobCancelledWhileQueuedCarriesHowLongItWaited"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-lifecycle-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L112 eleven compatible end-to-end units of one workspace go to the broker as one request, not eleven"
+    }
+   ],
+   "finding": "A job cancelled while queued has no queue duration in its engine result. TestL112FindingAJobCancelledWhileQueuedCarriesHowLongItWaited fails until it has."
   },
   "L113": {
    "needs_native_host": "",
@@ -3211,7 +3860,23 @@
     "TestL115AJobWhoseResultCannotBeWrittenKeepsItsRunningFile"
    ],
    "one_line": "A started job could have no record saying where it is.",
-   "remaining": "queue-to-running half and the jobState fallback only have unit tests."
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_a_unix_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL115AQueuedJobStaysQueuedWhileItsRunningFileCannotBeWritten"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_a_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL115AStartedJobInNoLaneIsReadAsRunningNeverUnknown"
+    }
+   ]
   },
   "L116": {
    "mutations": [
@@ -3234,7 +3899,16 @@
     "TestL38L117AnIdRecordedForADeadRunnersStepThatNamesAnotherProcessIsNeitherEndedNorWaitedFor"
    ],
    "one_line": "Windows parent process tracking could follow a reused process ID.",
-   "remaining": "the Windows parent-tracking behaviour itself"
+   "remaining": "Windows-only test, never run on Windows. A genuinely reused parent id is not provoked (Windows gives no way to force reuse); the test gives the dead step's id to another live process instead.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_lifecycle_windows_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL117WindowsAnIdRecordedForADeadRunnersStepThatNamesAnotherLiveProcessIsNeitherEndedNorWaitedFor"
+    }
+   ]
   },
   "L118": {
    "needs_native_host": "",
@@ -3242,9 +3916,18 @@
    "remaining": ""
   },
   "L119": {
-   "needs_native_host": ".dSYM on macOS and .pdb on Windows need those hosts; Linux produces .dwp.",
+   "needs_native_host": "Linux uses .dwp and a simulated link; a real .dSYM bundle (macOS) and .pdb (Windows) come only from the hosted runs.",
    "one_line": "Timing reports and split debug info broke identical repeats.",
-   "remaining": "The debug-info test has no mutation of its own (the cited mutation names only the timings test)."
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_a_unix_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL119ADebugBundleLinkBesideTheBinariesDoesNotRerunTheBuild"
+    }
+   ]
   },
   "L12": {
    "kind": "conduct",
@@ -3267,7 +3950,24 @@
     "TestL121TheGatesCopyKeepsTheTagsAStepAsksGitFor"
    ],
    "one_line": "The copy's git layout broke literal watches on HEAD and refs/tags.",
-   "remaining": "A literal refs/tags watch through real Cargo, and 'changed refs invalidate consumers' (a new tag on an unchanged commit), are not driven."
+   "remaining": "Finding open.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_a_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL121ABuildScriptNamingDotGitRefsTagsByPathRunsAgainOnlyWhenTheRefsChange"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_a_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL121ANewTagOnAnUnchangedCommitBuildsAgainWhatStampsTheTag"
+    }
+   ],
+   "finding": "The gate's copy has no .git/refs/tags, so a build script watching ../.git/refs/tags runs again on every build and the compile is refused; and a new tag on an unchanged commit is not seen, the request is answered from the store. Both tests fail until each is fixed."
   },
   "L122": {
    "mutations": [
@@ -3289,7 +3989,7 @@
     "TestL123AnInvalidOrExcessiveCoreShareNeverExceedsTheHostLimit"
    ],
    "one_line": "A core share above the 80% host limit (or NaN/Inf) was accepted.",
-   "remaining": "needs a machine with >=2 cores where 80% differs from 100% (fails loudly otherwise)"
+   "remaining": ""
   },
   "L124": {
    "mutations": [
@@ -3327,7 +4027,16 @@
   "L128": {
    "needs_native_host": "",
    "one_line": "Separate targets rebuilt compatible dependencies.",
-   "remaining": "Counting the gate layout once across apps/homes is native/testkit (D05)."
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_a_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL128TwoAppsOnOneMachineShareOneIntermediateFolderAndTheSecondReusesTheCommonCrate"
+    }
+   ]
   },
   "L129": {
    "mutations": [
@@ -3338,7 +4047,17 @@
     "TestL129AGenerateThenCompileStepFailsAtTheGeneratorWhenItWritesElsewhere"
    ],
    "one_line": "A generate-then-compile step reportedly failed once and the report could not place the write.",
-   "remaining": "the failure text does not name the output path (gap, see clause); the original incident's cause is unresolved"
+   "remaining": "Finding open; the original incident's cause is unresolved in the register.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_compile_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL129TheFailureOfAGeneratorThatWroteElsewhereNamesTheDeclaredOutputPath"
+    }
+   ],
+   "finding": "A setup whose generator wrote its output elsewhere fails with 'setup did not produce every declared output, or an output could not be read' and does not name the declared output path. TestL129TheFailureOfAGeneratorThatWroteElsewhereNamesTheDeclaredOutputPath fails until it names it."
   },
   "L13": {
    "kind": "conduct",
@@ -3367,7 +4086,16 @@
     "TestL131PackageVerificationDoesNotCompileAgainWhatTheBuildCompiled"
    ],
    "one_line": "Cargo package verification could compile the package a second time; the report measured no second compile.",
-   "remaining": "A release-profile verification (equal profile, different source path) cannot be requested: cargo package has no --release; not observable."
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_compile_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL131AReleaseProfileVerificationOfTheUnpackedPackageCompilesOnlyItsOwnUnit"
+    }
+   ]
   },
   "L132": {
    "mutations": [
@@ -3390,7 +4118,16 @@
     "TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits"
    ],
    "one_line": "Publish verification restored a cache with no compatible units and compiled cold.",
-   "remaining": "Real cache keys, restored bytes and compiler starts on a second hosted runner."
+   "remaining": "The test runs its three runner phases here with a plain folder as the cache service; the hosted proof (SSOT2_CI_PHASE=1..3 on three runners with actions/cache between them) is written into the test but no workflow runs it yet.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_ci_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL133L135L136L142L189CacheSavedOnOneRunnerIsReusedByCompilerStartsOnTheNext"
+    }
+   ]
   },
   "L134": {
    "mutations": [
@@ -3401,7 +4138,30 @@
     "TestL36L134L137TheRealStandardRunsBeforeAppCodeAndRefusesWhatItForbids"
    ],
    "one_line": "Release profiles diverged between RightKit and apps.",
-   "remaining": "A profile in a non-root member manifest is not flagged by the standard (cargo ignores it); RightKit's own release profile is not driven."
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_a_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL134OnlyAProfileInACargoRootCountsAndTheStandardRefusesItByName"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-replay-a-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L134 an app whose release profile differs from the intended one is refused by name, and the intended profile is not"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-replay-a-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L134 the Cargo roots RightKit's own gate builds carry the one release profile, and the check that holds apps to it refuses a changed one"
+    }
+   ]
   },
   "L135": {
    "mutations": [
@@ -3413,7 +4173,16 @@
     "TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits"
    ],
    "one_line": "Exact cache hits kept restoring the first snapshot because no newer one was saved.",
-   "remaining": "Snapshot B restored through the real hosted cache service on a fresh hosted runner."
+   "remaining": "The test runs its three runner phases here with a plain folder as the cache service; the hosted proof (SSOT2_CI_PHASE=1..3 on three runners with actions/cache between them) is written into the test but no workflow runs it yet.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_ci_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL133L135L136L142L189CacheSavedOnOneRunnerIsReusedByCompilerStartsOnTheNext"
+    }
+   ]
   },
   "L136": {
    "mutations": [
@@ -3425,7 +4194,16 @@
     "TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits"
    ],
    "one_line": "The hosted proof kept no build state between runs, so every attempt was cold.",
-   "remaining": "Two hosted requests."
+   "remaining": "The test runs its three runner phases here with a plain folder as the cache service; the hosted proof (SSOT2_CI_PHASE=1..3 on three runners with actions/cache between them) is written into the test but no workflow runs it yet. Two real hosted requests are not compared.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_ci_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL133L135L136L142L189CacheSavedOnOneRunnerIsReusedByCompilerStartsOnTheNext"
+    }
+   ]
   },
   "L137": {
    "mutations": [
@@ -3436,7 +4214,16 @@
     "TestL36L134L137TheRealStandardRunsBeforeAppCodeAndRefusesWhatItForbids"
    ],
    "one_line": "Overbroad whole-repository inputs invalidated unrelated work.",
-   "remaining": "The 'Pulse declared the repository for every workspace' app itself is not driven."
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_a_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL137EveryWorkspaceReadingTheWholeRepositoryIsRefusedAndNarrowReadsKeepTheOthersWork"
+    }
+   ]
   },
   "L138": {
    "mutations": [
@@ -3447,12 +4234,37 @@
     "TestL138ASetupStepWithNoDeclaredReadsOrOutputsIsNamedBeforeAnyWork"
    ],
    "one_line": "Pulse and CodeRight setup steps declared no reads or outputs and nothing said so before work had been done.",
-   "remaining": "Reads omission is caught only through the standard rule S2 (engine defaults to whole-repo reads); mixed native edits (testkit) not exercised."
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_preflight_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL138ASetupStepWithNoDeclaredReadsRunsAgainOnAnyChangeAndOneWithReadsDoesNot"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_preflight_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL138AFrontendEditAndARustEditInvalidateExactlyWhatDeclaresThem"
+    }
+   ]
   },
   "L139": {
    "needs_native_host": "",
    "one_line": "A runtime test started a Rust build (Tauri rebuild).",
-   "remaining": "The Tauri-specific trigger is not driven (no Tauri toolchain here)."
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_a_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL139ARustTestThatRunsTheTauriBuildIsRefusedOutsideTheCompileLane"
+    }
+   ]
   },
   "L14": {
    "kind": "conduct",
@@ -3470,7 +4282,7 @@
     "TestL140AJobBesideRunningTestsWaitsWhenItsMemoryIsNotThere"
    ],
    "one_line": "An engine job ran out of memory beside concurrent compiles; the cause was never resolved.",
-   "remaining": "cause of the historical failure; actual host memory pressure"
+   "remaining": ""
   },
   "L141": {
    "mutations": [
@@ -3482,7 +4294,40 @@
     "TestL141ABuiltGateNamesItsPinnedCommitInTheLineTheDoorReads"
    ],
    "one_line": "Legion CI still ran the retired JS gate while others moved to the replacement.",
-   "remaining": "The door driving the real engine binary: the door's stand-in gate is not the engine. Per-OS launcher routes."
+   "remaining": "The door reaching the pinned real engine is run here on Linux only (gate-ssot-r2-ci-hosted.mjs is run by no job yet); the launcher route on Windows and macOS workspaces is not run.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-ci-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L141 every workflow right-git writes, on every lane and profile, builds the one pinned engine commit before its first call of the door and never runs the retired JS gate"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-ci-hosted.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L141 L174 the door drives the real engine through both CI routes: only the bound run's success is a pass, and a gate that is not the pinned commit is never run",
+     "hosts": [
+      "linux",
+      "windows",
+      "macos"
+     ]
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-ci-hosted.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L141 the door's launcher route on this host reaches the pinned real engine, and where no gate is installed it refuses and runs nothing",
+     "hosts": [
+      "linux",
+      "windows",
+      "macos"
+     ]
+    }
+   ]
   },
   "L142": {
    "mutations": [
@@ -3494,7 +4339,23 @@
     "TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits"
    ],
    "one_line": "An audit workflow had no cache; one observed run, no estimate of repeated cost.",
-   "remaining": "Hosted measurement."
+   "remaining": "The test runs its three runner phases here with a plain folder as the cache service; the hosted proof (SSOT2_CI_PHASE=1..3 on three runners with actions/cache between them) is written into the test but no workflow runs it yet. The hosted measurement test reads a run's JSON given to it; gate-ssot-r2-ci-hosted.mjs is run by no job yet.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_ci_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL133L135L136L142L189CacheSavedOnOneRunnerIsReusedByCompilerStartsOnTheNext"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-ci-hosted.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L145 L156 a hosted run is measured as waiting for a runner and working apart, and its work, with setup and cleanup, fits the 60 minute run budget"
+    }
+   ]
   },
   "L143": {
    "mutations": [
@@ -3505,7 +4366,16 @@
     "TestL143TheRetainedLogAndSummarySeparateReusedUnitsFromCompilerRuns"
    ],
    "one_line": "Logs hid Cargo's Fresh and Compiling lines so reused units could not be told from compiler invocations.",
-   "remaining": "The test fails (not skips) when cargo is absent"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_diagnostics_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL143TheCargoTestsOfThisBatchFailRatherThanSkipWhenCargoIsMissing"
+    }
+   ]
   },
   "L144": {
    "mutations": [
@@ -3516,7 +4386,24 @@
     "TestL144RepeatedGoWorkReusesGoCachesThatNoRustPathHolds"
    ],
    "one_line": "Go caching was disabled; its value was disputed.",
-   "remaining": "A hosted measurement and the decision to save a Go cache across runners."
+   "remaining": "Finding open; owner decision on saving a Go cache, using the hosted measurement.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_ci_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL144GoCacheSavedByItsOwnPathIsReusedByTheNextRunnersGoWork"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_ci_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL144TheQualificationWorkflowKeepsAGoBuildCacheOfItsOwn"
+    }
+   ],
+   "finding": "The engine's hosted qualification workflow keeps no Go build cache (setup-go cache: false and no actions/cache for Go), though the Go cache saved by its own path is reused by the next runner (TestL144GoCacheSavedByItsOwnPathIsReusedByTheNextRunnersGoWork passes). TestL144TheQualificationWorkflowKeepsAGoBuildCacheOfItsOwn fails until it keeps one. Owner decision: whether to save a Go cache across runners."
   },
   "L145": {
    "needs_native_host": "Hosted macOS run for the 312 s setup and cleanup.",
@@ -3524,17 +4411,64 @@
     "L145 the workflow limits keep the critical path inside 60 minutes: a missing limit or a 61 fails the route's own limits test"
    ],
    "one_line": "SwiftRight's host test workflow had no cache and its timeout exceeded the later budget.",
-   "remaining": "SwiftRight workflow and hosted timing."
+   "remaining": "Finding open. SwiftRight's own host workflow and its hosted macOS timing are not run (gate-ssot-r2-ci-hosted.mjs is run by no job yet).",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-ci-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L145 a swift-host workflow written by right-git keeps its job inside the 60 minute run budget, and a timeout that cannot fit is refused by name"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-ci-finding.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L145 a swift-host workflow written by right-git restores and saves the SwiftPM build folder around `swift test`"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-ci-hosted.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L145 L156 a hosted run is measured as waiting for a runner and working apart, and its work, with setup and cleanup, fits the 60 minute run budget"
+    }
+   ],
+   "finding": "The swift-host workflow right-git renders restores and saves no SwiftPM build folder around swift test. The finding test fails until it does."
   },
   "L146": {
-   "needs_native_host": "hosted Windows and macOS runs of gate-native-journey.mjs (TestNativeCargo / nativeJourney) with the packed archive",
+   "needs_native_host": "The RightKit file runs here on Linux; it is written for the packaged-launcher job on windows-2025 and macos-latest, which does not run it yet.",
    "one_line": "Apps had no recorded gate route while the engine had qualification results: engine-only tests were taken as product readiness, with no consumer run of the packaged launcher on a real generated fixture.",
-   "remaining": "all consumer-level clauses; I wrote no test because any version here would drive a stand-in gate, not the real packed pair"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-native-b-native.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L146 the packed launcher builds, tests and hands on the products of a real generated capability fixture, and refuses it with one capability malformed",
+     "hosts": [
+      "linux",
+      "windows",
+      "macos"
+     ]
+    }
+   ]
   },
   "L147": {
    "needs_native_host": "",
    "one_line": "Two gate homes' native stand-ins on one PATH each took the other for the real tool and started each other without end.",
-   "remaining": "the number of real-tool starts is not counted (output is exactly one line); I did not run this test against the recursion fault"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL147TwoHomesStandInsReachTheSelectedRealToolExactlyOnceAndNeverEachOther"
+    }
+   ]
   },
   "L148": {
    "mutations": [
@@ -3557,7 +4491,23 @@
     "TestL149AResponseFileIsHeldToTheRulesOfTheLineItStandsFor"
    ],
    "one_line": "Doctest, response-file and build-record call shapes each broke a real run one at a time (Dell/Mac, 11 Dec 2026); each shape must be exercised through the real gate.",
-   "remaining": "build-record (.gitignore) clause; real Cargo-made response file only exists on Windows"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_native_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL149ARealCargoResponseFileIsReadAndHeldToTheRules"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_native_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL149ABuildInACheckoutWithToolFoldersAtItsRootNamesItsCommitOnly"
+    }
+   ]
   },
   "L15": {
    "kind": "conduct",
@@ -3576,7 +4526,16 @@
     "TestL150AnAllowedMissingToolchainRequestedAtOnceIsInstalledOnceAndNoStepInstallsOne"
    ],
    "one_line": "Two checks asked for the same missing pinned toolchain at once and each had rustup install it; a step could also install one.",
-   "remaining": "real interrupted install"
+   "remaining": "The cut-short installation is a stand-in rustc killed mid-install; a real rustup installation interrupted on each host is not run.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL150AnInstallationCutShortIsRecoveredOnceUnderTheLockAndNoStepInstallsOne"
+    }
+   ]
   },
   "L151": {
    "needs_native_host": "",
@@ -3585,7 +4544,7 @@
     "TestL151TheRunInside"
    ],
    "one_line": "The test harness skipped cleanup on exit and left 775 program folders (about 10 GB) behind; the run that ends by the outer test timeout still leaves one.",
-   "remaining": "timeout path leaks the programs (FINDING); no mutation because the harness is test code"
+   "remaining": "No new test. A timed-out run leaves its temporary programs until the next run removes them (by design since engine d5a6ced, held by TestL151ARunLeavesNoProgramsAndTheNextRunRemovesWhatADeadOneLeft); that this meets 'every harness-owned temporary program is removed' is not written down as decided."
   },
   "L152": {
    "mutations": [
@@ -3602,7 +4561,23 @@
   "L153": {
    "needs_native_host": "Windows host: a command line beyond the OS limit so Cargo hands rustdoc an @argfile; run scale_test.go there",
    "one_line": "Short fixtures never produced the command lengths a real app has (response files) on Windows.",
-   "remaining": "the response-file path is not reached on Linux by the e2e test"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL153ARustdocLineLongerThanTheOSTakesReachesTheRealRustdocAsAResponseFileWithEveryArgument"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL153AnOffPolicyArgumentInsideAResponseFileIsRefusedWithItsOwnReason"
+    }
+   ]
   },
   "L154": {
    "mutations": [
@@ -3614,13 +4589,14 @@
     "TestL154ThePinnedStandardSweepsTheGeneratedListOnceAndNamesEachDriftBeforeAppCode"
    ],
    "one_line": "The standard sweep found 5/19/1 findings in three apps only after their step lists were written, found piecemeal.",
-   "remaining": "managed consumers"
+   "remaining": "Finding open. The evidence is gate-ssot-r2-preflight-b-managed.mjs is a script, not a node test, and no hosted job runs it yet; consumers outside RightKit (HeardRight, Orthic, ...) are not checked.",
+   "finding": "Sync of the shipped desktop-app-template is refused (its frontend is at the repository root) and RightKit's own sync --check is not clean (live-fixture toolchain/profile updates; the swift native Cargo.lock is missing). Seen by gate-ssot-r2-preflight-b-managed.mjs, a script run here."
   },
   "L155": {
-   "finding": "A build that fails because a system library is missing still ends as an ordinary code failure after the whole build has run: the job's outcome is code-failure, not infrastructure. The gate's written rule calls every failed build step the code's, and a step list has no way to name the libraries it needs, so nothing can report the missing one before the work starts. What the gate should do is not decided; the reproduction is kept in the tree and fails until it is.",
+   "finding": "With gdk-sys's host library missing the engine schedules the build, compiles the crates before gdk-sys and reports code-failure, not the machine. TestL155AMissingHostLibraryIsReportedAsTheMachinesBeforeAnyNativeWorkIsScheduled fails until it does.",
    "needs_native_host": "",
    "one_line": "Linux host lacked GTK; the build failed in gdk-sys after 432 crates and nothing told the machine's limitation from a source failure.",
-   "remaining": "finding open; pre-scheduling half has no mechanism",
+   "remaining": "Finding open; the fix is undecided.",
    "tests": [
     {
      "end_to_end": true,
@@ -3628,6 +4604,13 @@
      "new": true,
      "repo": "rustright",
      "test": "TestL155AMissingHostLibraryIsTheMachinesFailureAndNotTheSourcesOutcome"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_preflight_b_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL155AMissingHostLibraryIsReportedAsTheMachinesBeforeAnyNativeWorkIsScheduled"
     }
    ]
   },
@@ -3637,7 +4620,31 @@
     "L156 a hosted run that never got a runner is never a pass or a failure of the gate: every unplaced end is 2"
    ],
    "one_line": "GitHub could not place two Mac jobs; capacity event, no product defect inferred.",
-   "remaining": "Placement tracking itself; a queued-forever run."
+   "remaining": "Finding open. The hosted queued-forever test is written but not run (gate-ssot-r2-ci-hosted.mjs is run by no job yet).",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-ci-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L174 L156 a run still pending when the 55 minute budget ends is refused with its status and never called a pass or the commit's failure, on both CI routes"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-ci-finding.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L156 the door reports how long a hosted run waited for a runner apart from how long it worked"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-ci-hosted.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L156 a hosted run that no runner picks up is read by the door as not done, with its queued status, and is never a pass or the commit's failure"
+    }
+   ],
+   "finding": "The door's result records no time a hosted run waited for a runner apart from the time it worked, so placement is not tracked separately. The finding test fails until it is."
   },
   "L157": {
    "mutations": [
@@ -3649,7 +4656,16 @@
     "TestL157ARemovedDiscoveredDependencyIsNamedAsAMissingReadAndTheCompleteReadsAreMet"
    ],
    "one_line": "Build read sets missed path dependencies, included files, watched paths.",
-   "remaining": "'invalidate only dependent work' half of the required observation"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL157ADependencyAmongTheReadsInvalidatesOnlyTheWorkspaceThatReadsIt"
+    }
+   ]
   },
   "L158": {
    "needs_native_host": "",
@@ -3708,7 +4724,16 @@
     "TestL162ASidecarAVariableAndAHardcodedTargetEachBreakTheirOwnRule"
    ],
    "one_line": "The standard lacked checks for sidecars, variables, step shape, build side effects, hardcoded output paths.",
-   "remaining": "build-script side-effect rule (B2 download/write) only partly: watched path via L157 test"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL162ABuildScriptThatDownloadsOrWritesIntoTheSourceBreaksRuleB2Alone"
+    }
+   ]
   },
   "L163": {
    "needs_native_host": "",
@@ -3718,7 +4743,16 @@
   "L164": {
    "needs_native_host": "",
    "one_line": "Setup with no declared outputs was accepted from a marker alone after its product was removed.",
-   "remaining": "content change of an undeclared product"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL164AProductOfASetupWithNoOutputsChangedInContentKeepingItsMarkerRunsTheSetupAndItsStepsAgain"
+    }
+   ]
   },
   "L165": {
    "mutations": [
@@ -3735,12 +4769,26 @@
    "mutations": [
     "native-b-l166-compile-refusal-not-told-apart"
    ],
-   "needs_native_host": "",
+   "needs_native_host": "The RightKit file runs here on Linux; it is written for the packaged-launcher job on windows-2025 and macos-latest, which does not run it yet.",
    "new": [
     "TestL166AClassACompileRefusalIsToldApartFromAMissingProgram"
    ],
    "one_line": "A Class A refusal fixture asked for a compile but failed first for a missing pnpm, so a catch was credited to the wrong rule.",
-   "remaining": "RightKit-side fixture/mutation executor"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-native-b-native.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L166 a Class A compile refusal is counted only when the seeded rule is the one said, never for a missing program or a green control",
+     "hosts": [
+      "linux",
+      "windows",
+      "macos"
+     ]
+    }
+   ]
   },
   "L167": {
    "mutations": [
@@ -3751,7 +4799,16 @@
     "TestL167AMutationIsCaughtOnlyByItsOwnRule"
    ],
    "one_line": "Two overlapping findings meant a failure of a different check was counted as the catch, so a surviving fault looked caught.",
-   "remaining": "standard-package finding overlap"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_native_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL167EachStandardRuleSaysItsOwnFindingsForItsOwnFaultAndNothingElse"
+    }
+   ]
   },
   "L168": {
    "needs_native_host": "packaged managed copy on Windows/macOS (gate copy with alternates) needs the hosted run",
@@ -3759,7 +4816,24 @@
     "L168 a packaged copy with no origin/main is judged against the selected base given explicitly"
    ],
    "one_line": "The packaged copy had no origin/main and the preflight base check assumed it existed.",
-   "remaining": "waiver semantics; behaviour with no base (silently unchecked) not decided"
+   "remaining": "Finding open. Windows/macOS packaged copies: the same tests are not run on those hosts.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-preflight-b-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L168 a packaged copy with no origin/main refuses every kind of added lint waiver against its first parent and passes a commit that adds none"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-preflight-b-finding.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L168 a published-manifest check with no selected base and no origin/main does not pass silently"
+    }
+   ],
+   "finding": "With no RK_PUSH_BEFORE and no origin/main the published-manifest rule compares nothing and exits 0 'passed 1 rules'. The finding test fails until it refuses."
   },
   "L169": {
    "needs_native_host": "",
@@ -3787,18 +4861,46 @@
     "TestL170EachPublicRouteDoesItsOwnWorkAndASelectorThatCannotMatchIsRefused"
    ],
    "one_line": "The door only switched the check stage and accepted workspace names that do not exist.",
-   "remaining": "RightKit entry cannot be run against a real pinned gate on Linux (the managed gate folder exists only on Windows/macOS)"
+   "remaining": "The four routes and the selector refusals against the real pinned gate are checked by gate-ssot-r2-preflight-b-door.mjs is a script, not a node test, and no hosted job runs it yet on Windows/macOS, where the managed gate folder exists (it ran here on Linux with RK_GATE set, exit 0).",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r3-real-gate.test.mjs",
+     "hosts": [
+      "linux",
+      "windows",
+      "macos"
+     ],
+     "new": true,
+     "repo": "rightkit",
+     "test": "L170 the door hands each of its routes to the real pinned gate on this host, and refuses a bad selector before the gate runs"
+    }
+   ]
   },
   "L171": {
    "mutations": [
     "native-b-l171-web-build-failure-not-propagated"
    ],
-   "needs_native_host": "hosted packed run with the managed consumer apps",
+   "needs_native_host": "The RightKit file runs here on Linux; it is written for the packaged-launcher job on windows-2025 and macos-latest, which does not run it yet. The RightKit apps' own frontends (e2e-app, desktop-app-template) are not built: that needs a registry install.",
    "new": [
     "TestL171AWebBuildRunsMakesItsOutputAndItsFailureReachesTheLauncher"
    ],
    "one_line": "Web repositories checked only their JSON, so no real web build, output or build failure was ever observed.",
-   "remaining": "the app's own real pnpm/vite frontend (RightKit app) is not built here"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-native-b-native.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L171 a real Vite build runs through the packed launcher and the real gate, its bundle is stored, and a broken source fails the launcher",
+     "hosts": [
+      "linux",
+      "windows",
+      "macos"
+     ]
+    }
+   ]
   },
   "L172": {
    "mutations": [
@@ -3824,7 +4926,37 @@
     "L141 L174 the door runs only the pinned gate, and a dispatched run is a pass only when that run concluded success"
    ],
    "one_line": "Starting CI could be presented as passing it.",
-   "remaining": "ci-only through the real door process; a run pending to the budget; real gate+GitHub pair."
+   "remaining": "The test with the real door, the real engine and real GitHub is written but not run (gate-ssot-r2-ci-hosted.mjs is run by no job yet).",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-ci-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L174 --to ci-only through the real door: only the bound run's success is a pass; pending, cancelled, another revision and a rerun are not"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-ci-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L174 L156 a run still pending when the 55 minute budget ends is refused with its status and never called a pass or the commit's failure, on both CI routes"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-ci-hosted.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L141 L174 the door drives the real engine through both CI routes: only the bound run's success is a pass, and a gate that is not the pinned commit is never run"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-ci-hosted.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L174 the real door, the real engine and real GitHub: the door's exit is the conclusion of the one run the gate started for the commit"
+    }
+   ]
   },
   "L175": {
    "mutations": [
@@ -3835,12 +4967,29 @@
     "TestL175EveryCommandOfAChainedOrWrappedCargoStepIsHeldToThePolicy"
    ],
    "one_line": "A chained or wrapped Cargo command (build && clean, env cargo clean, --target-dir) escaped the Cargo policy.",
-   "remaining": "Node-wrapped Cargo admitted by the native phases is covered only by the existing stand-in tests and the testkit journey (not run here)."
+   "remaining": "Finding open. Not run on Windows/macOS.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_preflight_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL175ANodeWrappedCargoIsAdmittedAndHeldToTheReleaseProfileEvenWhenTheScriptSwallowsTheRefusal"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_preflight_b_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL175ANodeWrappedCargoCannotCleanTheBuildFolderOrCompileIntoAFolderOfItsOwn"
+    }
+   ],
+   "finding": "Cargo started from a Node script can run cargo clean on the gate's target folder (the step then fails on 'could not persist target pass') and can build into a --target-dir of its own, which passes; only the release-profile rule is held at the compiler. TestL175ANodeWrappedCargoCannotCleanTheBuildFolderOrCompileIntoAFolderOfItsOwn fails until both are refused."
   },
   "L176": {
    "needs_native_host": "",
    "one_line": "A later step rewrote an earlier step's recorded product without invalidating the record.",
-   "remaining": "cited mutation's expect text names the second test's message only"
+   "remaining": ""
   },
   "L177": {
    "mutations": [
@@ -3852,7 +5001,16 @@
     "TestL177ARequestsSetupAndQueueTimeCountAgainstItsOneHorizon"
    ],
    "one_line": "The admission estimate left out setup and queue time.",
-   "remaining": "cleanup time and the actual 60-minute expiry"
+   "remaining": "The horizon is moved forward in the test, so the real 60 minutes are not waited; cleanup time is not part of the admission estimate.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL177ARunningStepIsEndedAtTheRequestsHorizonAndNothingIsLeftBehind"
+    }
+   ]
   },
   "L178": {
    "mutations": [
@@ -3863,18 +5021,50 @@
     "TestL178AGoOnlyModuleIsAcceptedWithoutARustBuildStepAndAnInvalidShapeIsRefused"
    ],
    "one_line": "An older parser demanded a Class B step the replacement's Go schema forbids.",
-   "remaining": "Isolated RightKit parser."
+   "remaining": "The native hosts' generated-parser evidence: Written for the hosted r22 'qualified' job (after the join): it reads the real joined artifacts there; locally it passes only against a synthetic fixture with tamper controls. No hosted job runs it yet.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_release_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL1L99L178ACandidateParserQualifiesWhatTheInstalledGateRefusesAndTheInstalledGateIsLeftIntact"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-release-qualified.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L1 L99 L178 on both native hosts the previous parser refused the candidate's declarations and was left intact, and the candidate's own parser qualified them from an isolated parser tree"
+    }
+   ]
   },
   "L179": {
    "mutations": [
     "l179-an-accepted-job-has-no-record-for-a-moment"
    ],
-   "needs_native_host": "Windows open-record handoff (synchronized) needs a Windows host",
+   "needs_native_host": "The Windows test (the job record held open with share mode 0) only compiles here; it has not run on Windows.",
    "new": [
     "TestL179AnAcceptedJobIDIsNeverUnknownThroughEveryHandoff"
    ],
    "one_line": "A queued job's ID was read before its record existed and reported unknown.",
-   "remaining": "polling can only hit the real window by chance; the mutation widens it with a sleep"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_b_unix_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL179AJobWhoseHandoffCannotBeCompletedIsStillQueuedAndNeverUnknown"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_b_windows_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL179AnAcceptedJobWhoseRecordIsOpenElsewhereIsNeverReportedUnknown"
+    }
+   ]
   },
   "L18": {
    "kind": "conduct",
@@ -3892,7 +5082,16 @@
     "TestL180AStandardDeclarationNeedsNoCommandAndAnOrdinaryCheckStillDoes"
    ],
    "one_line": "A package test assumed every declared check had an inline command, so the standard's declaration (which has none) looked malformed.",
-   "remaining": "RightKit side unidentified"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-preflight-b-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L180 the real sync accepts the pinned standard declaration, which carries no command, and refuses a malformed ordinary command on its own"
+    }
+   ]
   },
   "L181": {
    "mutations": [
@@ -3913,7 +5112,16 @@
     "L182 the planner admits only a workflow dispatch: a push or pull request event is refused and plans nothing"
    ],
    "one_line": "The interim main push trigger conflicted with dispatch-only policy.",
-   "remaining": "The other committed workflows (ci.yml hash rule) are checked only by the existing in-process rule."
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-ci-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L182 L198 the real preflight refuses a push or pull_request trigger, or any change to ci.yml, in every committed workflow, and passes a harmless change"
+    }
+   ]
   },
   "L183": {
    "mutations": [
@@ -3924,15 +5132,40 @@
     "TestL183TheReviewedBuildScriptIsAcceptedByItsExactBytesAndOneByteMoreIsRefused"
    ],
    "one_line": "The identity exception conflicted with the build-script rule (B1) for the reviewed script.",
-   "remaining": "testdata copies RightKit's build.rs and ledger (.gitattributes '* -text'); if RightKit changes them the pinned sha in the standard must change too"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-replay-b-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L183 RightKit's reviewed build script, its ledger record, the engine's pinned sha and the engine's test copies are one and the same bytes"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-replay-b-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L183 a build script edited by one byte, a ledger edited to approve it, or a stale engine copy is each reported by name"
+    }
+   ]
   },
   "L184": {
-   "needs_native_host": "Windows and macOS hosted shards.",
+   "needs_native_host": "Run over real hosted evidence on 15 December 2026: gate-ssot-r2-ci-shards.mjs read the ci-plan and every qa-evidence report that ci.yml runs 49472916749 (main 474ee9e8f, npm shards) and 49225926242 (cbdfe3405, 26 windows-2025 and xcode-27 shards, 465 cargo commands) uploaded: every shard executed exactly its planned commands, each cargo command with its host's --profile release --target. Its separate no-test rule flagged 9 Rust shards of 49225926242 whose cargo test ran 0 tests on that host and passed (see L48). No hosted job runs the checker on every ci.yml run yet.",
    "new": [
     "L184 the plan freezes each runner's own profile and target, and the summary refuses a plan frozen without them"
    ],
    "one_line": "Platform flags made the report disagree with the plan.",
-   "remaining": "Executed commands on real Windows and macOS shards."
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-ci-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L184 the shard checker passes the commands the Windows and macOS shards ran as planned, and refuses a report that disagrees with the plan in any way"
+    }
+   ]
   },
   "L185": {
    "needs_native_host": "",
@@ -3946,12 +5179,26 @@
    "mutations": [
     "native-b-l186-stored-echoes-compile"
    ],
-   "needs_native_host": "hosted Windows/macOS native journey (scripts/ci/gate-native-journey.mjs)",
+   "needs_native_host": "The RightKit file runs here on Linux; it is written for the packaged-launcher job on windows-2025 and macos-latest, which does not run it yet.",
    "new": [
     "TestL186TheRealStoredAnswerNamesBuildForACompileRequest"
    ],
    "one_line": "A Windows fixture answered 'compile' where the real producer answers 'build', so the consumer was green on an interface the producer never had.",
-   "remaining": "real packed consumer against real gate was not executed here"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-native-b-native.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L186 the actual stored build is read by the packed compile reader: build and stronger package are accepted, a commit only checked is refused",
+     "hosts": [
+      "linux",
+      "windows",
+      "macos"
+     ]
+    }
+   ]
   },
   "L187": {
    "needs_native_host": "",
@@ -3959,7 +5206,17 @@
     "L187 L169 the admission command hashes the stored file and refuses stale, foreign, altered or duplicated archives"
    ],
    "one_line": "The npm archive was written relative to the package and collected elsewhere.",
-   "remaining": "Engine does not delete stale files in the target before a package step; not probed."
+   "remaining": "Finding open: stale package output is credited.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_release_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL187APackageStepThatMakesNoArchiveIsNotCreditedWithAStaleOneFromAnEarlierRun"
+    }
+   ],
+   "finding": "A package step that leaves its declared archive missing is credited with the stale archive of an earlier run: the engine does not clear declared outputs before the step. TestL187APackageStepThatMakesNoArchiveIsNotCreditedWithAStaleOneFromAnEarlierRun fails until it does."
   },
   "L188": {
    "mutations": [
@@ -3982,7 +5239,16 @@
     "TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits"
    ],
    "one_line": "Hosted cache logic watched the retired target layout and missed cargo-build.",
-   "remaining": "Real second hosted runner."
+   "remaining": "The test runs its three runner phases here with a plain folder as the cache service; the hosted proof (SSOT2_CI_PHASE=1..3 on three runners with actions/cache between them) is written into the test but no workflow runs it yet.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_ci_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL133L135L136L142L189CacheSavedOnOneRunnerIsReusedByCompilerStartsOnTheNext"
+    }
+   ]
   },
   "L19": {
    "needs_native_host": "Windows: the lock is an exclusive file open there (proc_windows.go OsLock); that a dead holder's lock is released by Windows needs a Windows host run of the same three tests.",
@@ -3995,7 +5261,21 @@
     "L190 the real rendered hosted workflow pins the standard floor before app code, and a removed or altered floor is refused"
    ],
    "one_line": "Generated hosted setup omitted the mandatory standard floor.",
-   "remaining": "hosted run of the generated workflow"
+   "remaining": "The rendered workflow's gate step with the floor altered or removed is checked by gate-ssot-r2-preflight-b-floor.mjs is a script, not a node test, and no hosted job runs it yet (it ran here under bash, exit 0); not run on windows-latest or macos-latest.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r3-real-gate.test.mjs",
+     "hosts": [
+      "linux",
+      "windows",
+      "macos"
+     ],
+     "new": true,
+     "repo": "rightkit",
+     "test": "L190 the generated floor step, run under bash on this host, admits an app with the floor it pins and refuses one with the floor altered or removed"
+    }
+   ]
   },
   "L191": {
    "mutations": [
@@ -4006,7 +5286,24 @@
     "TestL191AWorkflowIsStartedOnlyWithNativeJobLimitsAndItsCriticalPathIsRecordedWithNoSecondWatcher"
    ],
    "one_line": "The two repositories assigned the workflow deadline differently.",
-   "remaining": "engine records the bound but does not itself refuse a chain over 60 minutes; the RightKit half was not examined"
+   "remaining": "Finding open (engine half).",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_b_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL191AWorkflowWhoseChainOfJobLimitsPassesSixtyMinutesIsRefusedBeforeAnythingRuns"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-replay-b-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L191 ci.yml's job limits end a gate start's critical path inside 60 minutes, and a limit raised along that path is read as over"
+    }
+   ],
+   "finding": "The engine records a workflow's job-limit chain (bound_minutes) but starts one whose chain is 80 minutes (40+40) and exits 0. TestL191AWorkflowWhoseChainOfJobLimitsPassesSixtyMinutesIsRefusedBeforeAnythingRuns fails until it is refused before anything runs. RightKit's own ci.yml chain is 60 minutes and its check passes."
   },
   "L192": {
    "mutations": [
@@ -4017,7 +5314,17 @@
     "TestL192AnExtractorMissingFromAPackageStepIsNamedBeforeAnythingRuns"
    ],
    "one_line": "A missing Windows unzip surfaced during native CI in the middle of a package.",
-   "remaining": "real Windows extractor"
+   "remaining": "Finding open. Windows tar/7-Zip and the hosted actionlint unzip step are not run.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-preflight-b-finding.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L192 the fetch of a run's artifacts, with its extractor present, unpacks the archive; with the extractor removed from the machine it is named before any download"
+    }
+   ],
+   "finding": "The artifact fetch starts the download first and runs unzip/tar only after it, so a missing extractor is reported late as ARTIFACTS_DOWNLOAD 'spawn unzip ENOENT'. The finding test fails until the missing tool is named before anything runs."
   },
   "L193": {
    "mutations": [
@@ -4028,28 +5335,71 @@
     "TestL193TwoConsumersOfOneMissingToolchainPinHaveExactlyOneInstaller"
    ],
    "one_line": "Two consumers pinning the same missing toolchain each asked rustup to install it at once and one failed.",
-   "remaining": "real rustup install and interruption recovery"
+   "remaining": "A real rustup install, two real consumers and a real cut-off recovery: gate-ssot-r2-preflight-b-rustup.mjs is a script, not a node test, and no hosted job runs it yet (it needs the network; here it ran only as a dry run with 0 installs).",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_preflight_b_unix_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL193AnInterruptedInstallationIsRecoveredByExactlyOneInstallerUnderTheLock"
+    }
+   ]
   },
   "L194": {
    "mutations": [
     "native-b-l194-path-not-made-yet-unresolved"
    ],
-   "needs_native_host": "macOS /var and Windows 8.3 short-name aliases (symlink here only)",
+   "needs_native_host": "The Windows 8.3 short-name test only compiles here, and macOS /var has not been run; both run in the engine's hosted qualification.",
    "new": [
     "TestL194APathBelowALinkNotMadeYetIsJudgedAsItIs"
    ],
    "one_line": "A compile into a folder not made yet, below a link (macOS /var, Windows short names), was judged outside the gate's folders because the alias was not resolved.",
-   "remaining": "callers other than the stand-in"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_native_b_unix_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL194TheRepositoryAndTheHomeBelowALinkAreTheSameForEveryCaller"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_native_b_windows_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL194APathBelowAShortNameNotMadeYetIsJudgedAsItIs"
+    }
+   ]
   },
   "L195": {
    "needs_native_host": "",
    "one_line": "Expiring a private output evicted a live shared checkout.",
-   "remaining": "index/setup/audit/sync.json removal of an idle repo is not asserted"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL195ACheckoutAndItsControlFilesGoOnlyWhenTheRepositoryIsIdleAndStayWhileItsOutputExpires"
+    }
+   ]
   },
   "L196": {
    "needs_native_host": "Windows Git process counts",
    "one_line": "38 ordinary Windows edits launched 2,933 Git processes (835 more for no-op repeats) versus 76 in the reference.",
-   "remaining": "testkit is the journey module, not the hosted engine e2e replay"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_diagnostics_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL196GitProcessStartsPerRequestDoNotGrowWithDeclaredInputsOrRepeats"
+    }
+   ]
   },
   "L197": {
    "needs_native_host": "",
@@ -4057,7 +5407,17 @@
     "L197 L87 simultaneous jobs are counted by interval union and the time no step covers is disclosed"
    ],
    "one_line": "Overlapping lab timers could not attribute a slowdown.",
-   "remaining": "the engine itself reports no unattributed time for a job (only per-step seconds)"
+   "remaining": "Finding open: no unattributed time in the engine's job record.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_diagnostics_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL87L197AJobSaysWhereItsElapsedTimeWentAndStatesWhatItCannotAttribute"
+    }
+   ],
+   "finding": "The engine's job record reports no unattributed time (same test as L87); only RightKit's hosted run report discloses it."
   },
   "L198": {
    "needs_native_host": "",
@@ -4067,7 +5427,24 @@
     "L182 the planner admits only a workflow dispatch: a push or pull request event is refused and plans nothing"
    ],
    "one_line": "Dispatch-only policy had to be restated after the interim push path stayed on main.",
-   "remaining": "The other committed workflows (ci.yml hash rule) are checked only by the existing in-process rule."
+   "remaining": "Finding open; owner decision on the two publish workflows.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-ci-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L182 L198 the real preflight refuses a push or pull_request trigger, or any change to ci.yml, in every committed workflow, and passes a harmless change"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-ci-finding.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L198 every committed workflow of the repository is started by an explicit dispatch and by nothing else"
+    }
+   ],
+   "finding": "publish-direct.yml (workflow_run) and publish-relay.yml (schedule, workflow_run) are committed workflows started by something other than an explicit dispatch. The finding test fails until they are dispatch-only. Owner decision: whether these two are accepted exceptions."
   },
   "L199": {
    "kind": "conduct",
@@ -4092,7 +5469,16 @@
     "TestL20L100ABusyServiceIsUpWhateverItsHeartbeatSays"
    ],
    "one_line": "A broker busy with a job was read as silent because its status was taken from a slow probe, and a run was refused.",
-   "remaining": "no scan of past results is asserted"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_lifecycle_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL20L100AStatusAndANewRequestNeverReadThePastResultsOfAGateWithAThousandOfThem"
+    }
+   ]
   },
   "L200": {
    "mutations": [
@@ -4103,12 +5489,42 @@
     "TestL200AMemberAddedWithoutRefreshingTheLockIsARedPreflightUntilTheLockIsRefreshed"
    ],
    "one_line": "Stale workspace locks passed weak metadata checks with incomplete cache inputs.",
-   "remaining": "31-check/12-repository breadth is not reproduced"
+   "remaining": "The packed native journey (gate-native-journey.mjs) is not run on Windows/macOS here.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_preflight_b_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL200TwelveLockChecksThatSkipResolutionAreRefusedAndTheResolvingOnesRun"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-preflight-b-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L200 for twelve repository shapes the generated lock check resolves the locked dependencies and keys on every member, and a member added without the lock changes what it keys on or is already covered"
+    }
+   ]
   },
   "L201": {
-   "needs_native_host": "packed JSON mode on the hosted native runners (testkit TestNativeCargo / TestRecoveryFailureRepairAndStatusContract)",
+   "needs_native_host": "The RightKit file runs here on Linux; it is written for the packaged-launcher job on windows-2025 and macos-latest, which does not run it yet.",
    "one_line": "A Go-only test failure was reported unclearly: a failing Go QA test must give exit 1, a failed job result and a readable log, with Go QA outside the Rust compile lane.",
-   "remaining": "packed-journey clauses (testkit) not run here"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-native-b-native.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L201 a Go-only failure through the packed launcher is a nonzero exit and a failed Go QA row, with no Rust job, and the repair passes",
+     "hosts": [
+      "linux",
+      "windows",
+      "macos"
+     ]
+    }
+   ]
   },
   "L202": {
    "mutations": [
@@ -4119,7 +5535,43 @@
     "TestL202L213AFailureAfterGreenPreflightKeepsWorkspaceStepAndBoundedOutput"
    ],
    "one_line": "A long-running request showed only a header until exit; no progress evidence.",
-   "remaining": "interrupted/timeout terminal reasons through the RightKit door"
+   "remaining": "Finding open (interrupted job loses its step). The RightKit door replay (scripts/ci/hosted/gate-ssot-r2-diagnostics-door.mjs) passes locally against a gate built at the pin but has no hosted job yet.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_diagnostics_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL202L213AStepEndedByItsTimeIsReportedWithItsWorkspaceStepAndLastOutput"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_diagnostics_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL202L213AnInterruptedJobKeepsItsTerminalReasonAndWorkspaceAfterGreenPreflight"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_diagnostics_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL202L213AnInterruptedJobNamesTheStepThatWasRunningAndKeepsItsLastOutput"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r3-real-gate.test.mjs",
+     "hosts": [
+      "linux",
+      "windows",
+      "macos"
+     ],
+     "new": true,
+     "repo": "rightkit",
+     "test": "L202 L213 through the real door, a failing, a timed-out and a dead job each keep their workspace, step, reason and last output on this host"
+    }
+   ],
+   "finding": "An interrupted job's result keeps its reason and workspace but lists no steps: the step that was running and its last output are lost. TestL202L213AnInterruptedJobNamesTheStepThatWasRunningAndKeepsItsLastOutput fails until they are kept."
   },
   "L203": {
    "mutations": [
@@ -4130,7 +5582,24 @@
     "TestL203CancelWhileWaitingForTrimReleasesTheWaiterAndTheNextRequestRuns"
    ],
    "one_line": "A job cancelled while waiting for gate trim's lock stayed blocked and held up the queue.",
-   "remaining": "result reason is the generic 'cancelled by name while it was running' (the runner overwrites the more specific wait reason); trim itself being run concurrently is simulated by its lock"
+   "remaining": "Finding open (the reason only).",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_lifecycle_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL203ARealTrimRunningWhileARequestWaitsIsStoppedByCancelAndTheNextRequestRuns"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_lifecycle_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL203FindingACancelledWaiterIsToldItWaitedForTheWorkspaceRetentionLock"
+    }
+   ],
+   "finding": "A real trim is stopped by cancel and the next request runs, but the cancelled waiter's result says it was running and a step was stopped, not that it waited for the retention lock. TestL203FindingACancelledWaiterIsToldItWaitedForTheWorkspaceRetentionLock fails until it says so."
   },
   "L204": {
    "mutations": [
@@ -4153,12 +5622,26 @@
    "remaining": ""
   },
   "L206": {
-   "needs_native_host": "Windows and macOS hosted runners, packed archive",
+   "needs_native_host": "The RightKit file runs here on Linux; it is written for the packaged-launcher job on windows-2025 and macos-latest, which does not run it yet.",
    "new": [
     "L206 the launcher starts only the gate built under RUNNER_TEMP/gate-bin and refuses every other override"
    ],
    "one_line": "Admission ran a binary outside the packaged launcher's accepted override directory (RUNNER_TEMP/gate-bin), so both separate checks could pass without the handoff.",
-   "remaining": "gate is a recording stand-in; real-gate handoff only on hosted"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-native-b-native.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L206 the packed launcher hands over only to the real gate built under RUNNER_TEMP/gate-bin and refuses every other override before any gate starts",
+     "hosts": [
+      "linux",
+      "windows",
+      "macos"
+     ]
+    }
+   ]
   },
   "L207": {
    "needs_native_host": "",
@@ -4166,7 +5649,17 @@
     "L207 a regeneration keeps the app's own checks and scripts and a second render writes nothing"
    ],
    "one_line": "Regenerating SwiftRight and Legion workflows dropped app-specific commands; both proposals were withheld.",
-   "remaining": "workflow-file regeneration drops an added custom step and exits 0 (hand probe, no test); owner decision needed on whether that is the failure"
+   "remaining": "Finding open; owner decision on custom steps in managed workflow files.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-preflight-b-finding.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L207 regenerating a managed workflow never drops an app-specific step without refusing"
+    }
+   ],
+   "finding": "right-git sync on a rendered ci.yml with an added custom step rewrites the file without it and exits 0 (it prints the diff). The finding test fails until it refuses. Owner decision: whether managed workflow files may carry custom steps at all."
   },
   "L208": {
    "needs_native_host": "hosted Windows and macOS",
@@ -4174,7 +5667,16 @@
     "L208 L10 L169 the uploader refuses the gate package without the real admission record for these exact bytes, and then wants both hosts' receipts"
    ],
    "one_line": "Promotion lacked the original archive and admission record.",
-   "remaining": "Native outcomes."
+   "remaining": "Written for the hosted r22 'qualified' job (after the join): it reads the real joined artifacts there; locally it passes only against a synthetic fixture with tamper controls. No hosted job runs it yet.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-release-qualified.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L208 the joined verdict binds this run, the exact archive, the stored admission record and both native outcomes; a repack, another commit or a missing host is refused"
+    }
+   ]
   },
   "L209": {
    "kind": "conduct",
@@ -4210,7 +5712,16 @@
     "L212 a failed native run keeps its failing step and no other commit's green run clears or explains it"
    ],
    "one_line": "Main's Windows compile failed after an unexplained 129.6 s while a different commit's diagnostic branch passed.",
-   "remaining": "engine-side bounded diagnostics of a native failure (see clauses)"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_diagnostics_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL212AFailedNativeCompileKeepsItsBoundedDiagnosticsAndALaterGreenCommitDoesNotClearIt"
+    }
+   ]
   },
   "L213": {
    "mutations": [
@@ -4221,7 +5732,36 @@
     "TestL202L213AFailureAfterGreenPreflightKeepsWorkspaceStepAndBoundedOutput"
    ],
    "one_line": "The launcher discarded the terminal job reason after five green Class A runs.",
-   "remaining": "interrupted/timeout terminal reasons through the RightKit door"
+   "remaining": "Finding open (interrupted job loses its step); the door replay has no hosted job yet.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_diagnostics_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL202L213AnInterruptedJobKeepsItsTerminalReasonAndWorkspaceAfterGreenPreflight"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_diagnostics_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL202L213AnInterruptedJobNamesTheStepThatWasRunningAndKeepsItsLastOutput"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r3-real-gate.test.mjs",
+     "hosts": [
+      "linux",
+      "windows",
+      "macos"
+     ],
+     "new": true,
+     "repo": "rightkit",
+     "test": "L202 L213 through the real door, a failing, a timed-out and a dead job each keep their workspace, step, reason and last output on this host"
+    }
+   ],
+   "finding": "Same as L202: an interrupted job's result lists no steps, so the running step and its bounded output are not retained."
   },
   "L214": {
    "mutations": [
@@ -4232,7 +5772,16 @@
     "TestL114L214AJobIsNeverUnknownWhileItsRecordIsReplacedUnderAnOpenReader"
    ],
    "one_line": "Windows state-file replacement conflicted with open readers.",
-   "remaining": "Windows behaviour"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_lifecycle_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL214TheGatesOwnReadersOverlapTheRunnersReplacementOfItsRecordWithoutARefusedWriteOrAnUnknownJob"
+    }
+   ]
   },
   "L22": {
    "mutations": [
@@ -4243,7 +5792,16 @@
     "TestL22TheGateStartsExactlyTheCargoCommandsTheStepListNamesEachOnce"
    ],
    "one_line": "An acceptance fixture expected commands taken from a planner the real route does not use, so it disagreed with what was actually started.",
-   "remaining": "RightKit planner vs shard runner end to end"
+   "remaining": "The Windows runner arm: the test runs the shard runner on Linux and macOS (Windows runs only the planner arm); no hosted windows-2025 job runs it yet.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-native-a-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L22 the argv the real planner freezes for each runner is the argv the real shard runner starts, and a plan without the runner's profile and target is refused"
+    }
+   ]
   },
   "L23": {
    "mutations": [
@@ -4254,7 +5812,16 @@
     "TestL23TheJudgeCountsOnlyTheNamedFailureAsACatchAndNeverASetupFailure"
    ],
    "one_line": "The new judge misclassified cases (setup failures, wrong-reason failures) so it called things caught that were not.",
-   "remaining": "old RightKit acceptance judge unobserved end to end"
+   "remaining": "The judge reads a run record written on disk here; a live Windows/macOS gate run's own record is not judged, and the broker's receipt verification is a stand-in.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-native-a-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L23 the judge counts a Class A program only if the gate started it and it ended before the first broker submission, and takes node --check of a tracked relative file as a check, not a build"
+    }
+   ]
   },
   "L24": {
    "mutations": [
@@ -4265,7 +5832,16 @@
     "TestL24TwoGatesOnOneHostNeverCompileAtTheSameTime"
    ],
    "one_line": "Compile commands ran side by side on one build folder and one host (0.6.64).",
-   "remaining": "Concurrent dispatch of two commands of one workspace is not drivable in the current engine."
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_replay_a_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL24TheCommandsOfOneWorkspaceAskedForAtOnceNeverRunSideBySide"
+    }
+   ]
   },
   "L25": {
    "mutations": [
@@ -4303,12 +5879,22 @@
   "L28": {
    "needs_native_host": "quiet-machine pinning of NN11 limits",
    "one_line": "A slow host (load) and repeated Git calls were conflated; ls-tree was wrongly blamed.",
-   "remaining": "CPU-load recording by the gate/acceptance runner"
+   "remaining": "Finding open: no CPU load is recorded with a job.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_diagnostics_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL28TheGateRecordsTheMachinesCPULoadWithEveryJob"
+    }
+   ],
+   "finding": "The gate's job record holds memory samples but no CPU load, so host contention cannot be told apart from the gate's own time before attribution. TestL28TheGateRecordsTheMachinesCPULoadWithEveryJob fails until it does."
   },
   "L29": {
    "needs_native_host": "Windows and macOS runs of nativeJourney and TestNativeCargo.",
    "one_line": "The gate was called accepted from a fixture that took no app through package or qualify; capability cases must run through the packed launcher, release reader and admission.",
-   "remaining": "I ran neither journey here (hosted/native lane, cargo+packed archive); evidence is by reading"
+   "remaining": "No new test: the hosted windows-2025 and xcode results of nativeJourney (r22-qualification-proof.yml) and TestNativeCargo (engine qualification) are not yet read into this tracker."
   },
   "L3": {
    "kind": "conduct",
@@ -4333,14 +5919,23 @@
     "TestL31ANestedCargoWorkspaceIsBuiltFromItsFolderAndGuardedByItsRoot"
    ],
    "one_line": "A release assumed the broker checks the build's cwd when it checks the manifest's directory (and shipped a statement no test reached); a workspace below its Cargo root must be built from its own folder and guarded by the root above.",
-   "remaining": "retired launcher statement unobservable"
+   "remaining": "The runCwd statement of `right-release qa --stage installed` (release-qa-command.mjs) is reached by no test: it needs a sealed release, a receipt key and a runner.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-native-a-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L31 the Class A workspace of an installed QA run is the directory of the build's --manifest-path, not the app's own folder, and two different manifests are refused"
+    }
+   ]
   },
   "L32": {
    "kind": "program",
    "mechanism": "",
    "needs_native_host": "On a Windows or macOS host: write a protected trust.json at the fixed path whose registry lacks bogusyogi/pulse, make a temp git repo with that origin, run the real 'right-release ownership' scan and expect admission with the shipped-list warning; with an unlisted origin expect the 'not registered in protected trust' refusal.",
    "one_line": "Pulse qualify was refused because the Dell's protected registry listed orthic-labs/pulse while the origin was bogusyogi/pulse (the register calls it a gate bug), and the installed gate still offered an elevated ownership trust-refresh, which the agent told the owner to run (Pulse waited 6 h 20 min).",
-   "remaining": "The real command cannot be pointed at a controlled trust location: the path is fixed at packages/release/ownership-approval.mjs:10-13 (DEFAULT_TRUST_PATH, win32 and darwin only; no environment variable or option), loadTrustedExternal (365-370) takes trustedPath() (279-284), and on Linux it returns 'external trust file is absent' so the registration check (ownership-evidence.mjs:105-110) never runs. Also protectedLocation (322) demands an admin-owned file. Not observed end to end: the stale-registry admission.",
+   "remaining": "Windows: the protected trust file path (ACL audit needs a non-elevated process and an admin-owned file) is not observed; macOS stale-registry test is written and compiled but has not run on a macOS host.",
    "tests": [
     {
      "end_to_end": true,
@@ -4355,6 +5950,23 @@
      "new": true,
      "repo": "rightkit",
      "test": "L32 a repository the host's protected registry lacks but this gate ships is admitted with a warning; an unknown one is refused"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-outside-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L32 the real ownership command admits Pulse's origin on a host with no protected registry and never offers an administrator step"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-outside-macos.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L32 a host whose protected registry lacks Pulse's origin admits it with the shipped-list warning, refuses an unregistered origin, and offers no administrator step",
+     "hosts": [
+      "macos"
+     ]
     }
    ],
    "triage": "The ledger sets this row aside as outside the gate. This review reads it as a fault in a program. Whether the triage changes is the owner's decision."
@@ -4369,12 +5981,35 @@
     "TestL33EveryReaderOfADeclaredInputReadsTheSelectedCommitsInput"
    ],
    "one_line": "A frozen host copy of the dependency allowlist refused what the commit now allowed.",
-   "remaining": "Host-trust copies of RightKit/registry (not an engine concept)."
+   "remaining": "A protected host-trust copy exists only on a Windows/macOS host after a key ceremony; whether such a copy, written before the verbs were retired, still reads the old plan is not observed.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-preflight-a-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L33 the retired host-trust verbs change nothing and the dependency allowlist is read from the lists the gate ships, so an edit to the manifest changes the answer"
+    }
+   ]
   },
   "L34": {
    "needs_native_host": "A real macOS/Windows signing host.",
    "one_line": "Publication assumed the Mac although another host could pack.",
-   "remaining": "Signing-host proof."
+   "remaining": "Runs on Linux here; its Windows and macOS branches run only in the packaged-launcher legs, which do not run it yet. Real signing identities are owner-held and not exercised.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-release-native.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L34 the signing-host rows are checked where the build signs: this host's own platform is probed for real, the other platform's host is never required, and compile defers both",
+     "hosts": [
+      "linux",
+      "windows",
+      "macos"
+     ]
+    }
+   ]
   },
   "L35": {
    "needs_native_host": "Windows and macOS.",
@@ -4382,7 +6017,16 @@
     "L9 L35 L205 the door asks the installed gate for its commit first and refuses any gate that is not the pinned one"
    ],
    "one_line": "Mac ran an older gate than the Dell so a fix was not seen.",
-   "remaining": "Cross-platform equality."
+   "remaining": "Written for the hosted r22 'qualified' job (after the join): it reads the real joined artifacts there; locally it passes only against a synthetic fixture with tamper controls. No hosted job runs it yet.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-release-qualified.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L35 both native hosts resolved the same candidate engine revision before the unpacked launcher ran, and another revision is refused"
+    }
+   ]
   },
   "L36": {
    "mutations": [
@@ -4393,7 +6037,23 @@
     "TestL36L134L137TheRealStandardRunsBeforeAppCodeAndRefusesWhatItForbids"
    ],
    "one_line": "Blocking standard rules were shipped as advice; app code ran without the pinned standard.",
-   "remaining": "The switch class S7 and the Legion app-contract rules (the incident's own wording) are decisions in RightKit/standard text and are not driven here; the packed actual-standard journey is a RightKit/testkit run."
+   "remaining": "The packed actual-standard testkit journey (the pinned standard run before app code from the packed package) is not run here.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-replay-a-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L36 the release tool gives an app contract advice only to a repository the owner's ruling names"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-replay-a-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L36 the switch class S7 (a handoff) is a narrow class: it needs its handoff anchors and the env channel, or the inventory is refused"
+    }
+   ]
   },
   "L37": {
    "kind": "conduct",
@@ -4408,13 +6068,29 @@
     "lifecycle-step-group-followed-across-a-boot",
     "lifecycle-step-group-followed-by-id-alone"
    ],
-   "needs_native_host": "Windows and macOS variants (this test is unix-only; sh job control via bash)",
+   "needs_native_host": "TestL38Windows... runs only on Windows and has not run there yet. (The 25 November release script is gone; the release door that replaced it is the one observed.)",
    "new": [
     "TestL38ALeaseGivenToAProcessThatEndedIsRefusedWhenItsIdNamesAnotherProcess",
     "TestL38L117AnIdRecordedForADeadRunnersStepThatNamesAnotherProcessIsNeitherEndedNorWaitedFor"
    ],
    "one_line": "A release script counted another chat's waiting shell as a running gate and stalled behind it.",
-   "remaining": "release-script behaviour"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_lifecycle_windows_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL38WindowsALeaseGivenToAProcessThatEndedIsRefusedWhenItsIdNamesAnotherProcess"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-lifecycle-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L38 an unrelated live process that looks like a running gate does not hold up the release door"
+    }
+   ]
   },
   "L39": {
    "kind": "conduct",
@@ -4436,7 +6112,16 @@
     "L40 assemble-app and create-mac-updater run from a snapshot stage while an unsplit command is refused"
    ],
    "one_line": "A package stage was refused by launcher/right-release rules about snapshot stages; assemble-app and create-mac-updater were missing from the allowed split commands.",
-   "remaining": "actual assemble/updater work after the check needs macOS packaging"
+   "remaining": "The run stops at MAC_SIGNING_SESSION_UNKNOWN: signing the updater archive and assembling the mac bundle need macOS and a signing identity.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-native-a-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L40 create-mac-updater and assemble-app get past the app check in a snapshot stage and do their own work, while a command written for the checkout is refused before anything starts"
+    }
+   ]
   },
   "L41": {
    "mutations": [
@@ -4447,7 +6132,7 @@
     "TestL41ASigningHookThatBreaksPolicyIsRefusedWithTheWholeListBeforeAnyCompile"
    ],
    "one_line": "Generated package/sign hooks conflicted with policy and were met after compilation.",
-   "remaining": "RightKit side (a snapshot stage refusing a post-sign hook, Windows externalBin) has no process-level test; it is an in-process rule."
+   "remaining": "No new test. RightKit's snapshot-stage refusal of a post-sign hook, and the Windows externalBin declaration, run only inside a live door run packaging a real app on its native host; no preflight rule reads post-sign hooks."
   },
   "L42": {
    "mutations": [
@@ -4481,7 +6166,7 @@
    "mechanism": "",
    "needs_native_host": "On a release host with the pinned toolchain (Windows or macOS): run 'right-release package' on a repo whose target.qaControlScan lists (1) a native binary carrying '--remote-debugging-port' and expect refusal naming rule remote-debugging, (2) a pipe-only binary and expect no scan finding; and run devtools_pipe_e2e with Chrome for Testing installed (RIGHTKIT_CHROME_FOR_TESTING) on Linux or macOS.",
    "one_line": "The ship-blocking remote-debugging scan refused RightKit's own shared browser crate because rightkit-browser launched Chrome with a TCP debugging port; the scan was right, the crate was wrong (CHANGELOG: 0.3.13 uses the DevTools pipe).",
-   "remaining": "(a) The scan command was not driven as a process: the only caller of the binary scan, packages/release/release.mjs:765 (assertNoQaControlBinaries), runs under 'right-release package/build'. I tried it on a throwaway git repo: app-check rules refuse first (switches.json, origin/main, commit citations, Contract line; all satisfiable), then build admission refuses with 7 blocking problems including host-tools (pnpm 12.29.0 pinned, sccache >= 0.15 required), so the scan is not reached on this Linux host. (b) No test scans a compiled rightkit-browser binary, and the crate's own test observes nothing without Chrome.",
+   "remaining": "Not run on a host yet: macOS dmg scan test and the compiled rightkit-browser scan (both written). Not observed: 'right-release package' on the pinned Windows toolchain, and devtools_pipe_e2e with Chrome for Testing.",
    "tests": [
     {
      "end_to_end": true,
@@ -4503,6 +6188,23 @@
      "new": true,
      "repo": "rightkit",
      "test": "L44 the rightkit-browser crate source carries no debugging-port launch argument or WebView2 argument variable"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-outside-macos.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L44 the real dmg build scans the staged app: a native binary with a debugging port is refused before any image is made, a pipe-only browser is not",
+     "hosts": [
+      "macos"
+     ]
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-outside-browser.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L44 the release scan passes the compiled shared browser and refuses the same binary once it carries the debugging-port launch argument"
     }
    ],
    "triage": "The ledger sets this row aside as outside the gate. This review reads it as a fault in a program. Whether the triage changes is the owner's decision."
@@ -4513,7 +6215,16 @@
     "L45 right-release qa refuses a product that declares no journeys and maps the journey floor id to nothing"
    ],
    "one_line": "Generic scenarios were taken for the mandatory journeys.",
-   "remaining": "A config that maps the journey floor id to another check (smoke.launch) and declares no journeys passes right-release qa's config check; by reading the code the receipt is refused later, at upload admission (release-qa-hardening), but no test drives that: it needs a sealed release with gate admission, ownership evidence, a QA key and a runner."
+   "remaining": "The ownership verdict is supplied by a loader in the test (no enrolled registry on Linux) and the receipt is made with the product's own builder, not a real rightkit-qa run. The paired upload checks require refusal in both policy modes.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-release-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L45 a receipt that met the journey floor id with an ordinary check and carries no journeys block is rejected at upload admission; one with the journeys receipt is admitted"
+    }
+   ]
   },
   "L46": {
    "needs_native_host": "",
@@ -4521,7 +6232,16 @@
     "L46 publish-update refuses an unsupported or missing distribution provider and describes a supported route without sending"
    ],
    "one_line": "The private upload route ended in a provider that refused.",
-   "remaining": "The exact-bytes check of the R2 upload is covered in-process only; no test sends through the real private route."
+   "remaining": "Sent through a local stand-in for R2 with a made-up token; the real private route needs the owner's credentials. Ownership verdict supplied by a loader.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-release-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L46 the private route sends the exact sealed bytes through the real upload command, reads them back, and refuses changed bytes or a store that kept others"
+    }
+   ]
   },
   "L47": {
    "needs_native_host": "",
@@ -4529,7 +6249,16 @@
     "L47 a build-only app with no installed QA outcome is flagged by the QA audit; one with a recorded passing outcome is not"
    ],
    "one_line": "Build-only checks were reported as release readiness.",
-   "remaining": "The refusal of a real (non dry-run) upload without an installed QA receipt is not driven: it needs a sealed release with gate admission, ownership evidence and a QA receipt."
+   "remaining": "The paired checks require refusal in both policy modes. A loader supplies the ownership verdict and the test uses receipts from the product builders. A live installed QA run remains outstanding.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-release-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L47 a real upload is refused without a QA receipt bound to the sealed bytes, and without an installed-QA receipt when the app's admission is refuse"
+    }
+   ]
   },
   "L48": {
    "needs_native_host": "Windows: a Windows run of a crate with no Windows test must be refused/flagged.",
@@ -4537,7 +6266,24 @@
     "TestL59L48TheHostRunsItsOwnStepsAndTestsAndLeavesOutAnotherSystems"
    ],
    "one_line": "A unit run on a platform with no test for the behaviour counted zero tests and could not answer the question; a required case must observe an executed test on that platform.",
-   "remaining": "zero-test refusal of the qualifier unobserved by any test; on the Dell/Windows the crate-with-no-Windows-test case needs a Windows host"
+   "remaining": "Finding open (gate arm). The qualifier arm passes: a journey with no test on this platform cannot satisfy a required case. Seen on real hosted evidence: in ci.yml run 49225926242 (cbdfe3405), 9 Rust shards on windows-2025 and xcode-27 (e.g. rust-health: rightkit-hooks, 3 test binaries, 0 tests) passed with no test executed on that host; gate-ssot-r2-ci-shards.mjs names each.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_native_a_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL48AJourneyWithNoTestOnThisPlatformCannotSatisfyARequiredCase"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_native_a_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL48AWorkspaceWhoseTestsAreAllForAnotherSystemIsNotAPass"
+    }
+   ],
+   "finding": "A workspace whose every test step is for another system is accepted by the gate and its job passes with no test run on this one. TestL48AWorkspaceWhoseTestsAreAllForAnotherSystemIsNotAPass fails until such a run is not a pass."
   },
   "L49": {
    "kind": "conduct",
@@ -4583,7 +6329,7 @@
     "TestL53ACheckoutThatMovesDuringARunIsNotAdmittedAsTheCommitAsked"
    ],
    "one_line": "A shared checkout moved while a release ran; the result was still taken as accepted.",
-   "remaining": "The RightKit release script re-checking HEAD before acceptance is not engine behaviour: not driven here (release batch). The mutation for the new test is artificial: no small honest product change makes the engine mix up commits."
+   "remaining": "No new test (a mutation was added for TestL53ACheckoutThatMovesDuringARunIsNotAdmittedAsTheCommitAsked). RightKit's release re-check of HEAD runs only on a managed host (rk-pipeline stillAt, local-publish.mjs); a release run whose HEAD moves mid-batch is not run."
   },
   "L54": {
    "kind": "conduct",
@@ -4593,12 +6339,21 @@
    "remaining": ""
   },
   "L55": {
-   "needs_native_host": "Dell Windows with pulse.exe",
+   "needs_native_host": "The Rust test (cargo test -p rightkit-qa --example ssot_l55_snapshot_names_the_running_helper) passed on Linux; its Windows arm (a copy of PING.EXE as the helper) has not run on Windows. The real Pulse plugin hook on the Dell is not replayed.",
    "new": [
     "L55 a helper's write into the selected snapshot is reported against that snapshot and its commit, and a write elsewhere is not"
    ],
    "one_line": "A helper (pulse.exe) running in a quiet window likely failed an app QA snapshot refusal; the gate was blamed.",
-   "remaining": "process capture; rightkit-qa refusal"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": false,
+     "file": "crates/rightkit-qa/examples/ssot_l55_snapshot_names_the_running_helper.rs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "l55_a_helper_that_runs_at_restore_or_arm_is_named_in_the_refusal_and_a_quiet_machine_restores"
+    }
+   ]
   },
   "L56": {
    "kind": "conduct",
@@ -4635,7 +6390,31 @@
     "TestL59L48TheHostRunsItsOwnStepsAndTestsAndLeavesOutAnotherSystems"
    ],
    "one_line": "Native fixtures assumed another host; steps for another system must be left out and the host's own run with process evidence.",
-   "remaining": "Only this Linux host observed; the same test must run on windows and macos hosted jobs."
+   "remaining": "Finding open. The new tests have run only on Linux; the Windows and macOS hosted jobs do not run them yet.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_native_a_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL59TheHostBuildsForItsOwnTargetWithItsOwnToolVersionsAndSaysSo"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-native-a-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L59 a Mac run's own process record is read by the acceptance judge, a cargo job without --target belongs to the Mac's own target, and a Class A program still running is caught on the Mac too"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-native-a-finding.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L59 the acceptance launcher keeps a process record of a run on the Mac and on Windows, naming the programs the gate started"
+    }
+   ],
+   "finding": "packages/release/acceptance-launch.mjs keeps no process record off Windows, so a Mac run's programs are not evidenced. The finding test (run on Linux as the Mac through a platform preload) fails until it does."
   },
   "L6": {
    "mutations": [
@@ -4648,7 +6427,24 @@
     "TestL6L82L103AnInvalidRequestIsRefusedBeforeAnyWorkAndAValidOneIsNotWidened"
    ],
    "one_line": "Wrong startup arguments and stale generated inputs were met only after runs had begun (eight attempts in one day).",
-   "remaining": "A single answer that combines flag errors with stale inputs and failing checks is not a thing the product does."
+   "remaining": "Finding open.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_preflight_a_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL6AWrongFlagAndAStaleGeneratedStepListAreEachRefusedBeforeAnyWork"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_preflight_a_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL6AnInvalidFlagAndAStaleGeneratedStepListAreRefusedTogetherInOneAnswer"
+    }
+   ],
+   "finding": "A wrong flag and a stale generated step list are each refused before any work, but not together: `gate run --to build --bogus --json` prints only the usage line and never reads the stale list. TestL6AnInvalidFlagAndAStaleGeneratedStepListAreRefusedTogetherInOneAnswer fails until one answer names both."
   },
   "L60": {
    "kind": "conduct",
@@ -4706,7 +6502,23 @@
     "TestL67L71CompatiblePlansAskedTogetherCompileEachUnitOnceAndTakeTurns"
    ],
    "one_line": "The broker serialised every compile job of a repository, so 32 small jobs ran strictly one after another and hit the queue deadline.",
-   "remaining": "32-job queue-deadline scale not exercised"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_compile_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL67ThirtyTwoOneCrateJobsOfARepositoryAllFinishInsideTheirTimeAndCompileEachUnitOnce"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_compile_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL67AThirtyTwoJobRequestThatCannotFitTheHourIsRefusedWholeAndOneThatFitsRuns"
+    }
+   ]
   },
   "L68": {
    "kind": "conduct",
@@ -4725,7 +6537,16 @@
     "TestL69TheQueueTakesEveryRequestWhileTheDeadlineHoldsAndRefusesOnlyWhenItCannot"
    ],
    "one_line": "A four-request submission window lost 13 test rows to the deadline.",
-   "remaining": "the four-request window lived in the submitting client (RightKit/agent side) as far as the record shows; here only the engine's admission is observed"
+   "remaining": "The real submitter and door are observed, but the gate behind the door is a stand-in program, not the engine, so contention within one deadline is not observed end to end.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-lifecycle-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L69 the client sends every request it has at once, in plan order, with no count window, and each keeps its own job"
+    }
+   ]
   },
   "L7": {
    "mutations": [
@@ -4754,7 +6575,36 @@
     "TestL67L71CompatiblePlansAskedTogetherCompileEachUnitOnceAndTakeTurns"
    ],
    "one_line": "The build-together path was wired only for RightKit unit lists; app runs kept per-crate rows and compiled compatible units again.",
-   "remaining": "RightKit-side plan generation for app invocations"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_compile_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL71TheGeneratedPlansOfAnAppAndOfPackagesCompileTheCrateTheyShareOnce"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-compile-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L71 right-release steps gives an app and a package the same kind of plan, one workspace per crate, reading the crates they share"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r3-real-gate-findings.test.mjs",
+     "hosts": [
+      "linux",
+      "windows",
+      "macos"
+     ],
+     "new": true,
+     "repo": "rightkit",
+     "test": "L71 the generator's live plans, handed straight to the real pinned gate, compile the crate an app and a package share once"
+    }
+   ],
+   "finding": "The generator's live plans, handed straight to the real pinned gate (one run, nothing recorded between), are refused by the pinned standard before any compile: S4 on every row (right-release steps writes --profile release, the standard asks --release --locked) and S1 (each plan is read as compiling the other crates its reads do not name). The engine's own L71 test passes only because it feeds a recorded copy to a gate with no standard pinned. L71 the generator's live plans, handed straight to the real pinned gate, compile the crate an app and a package share once fails until the generator and the standard agree."
   },
   "L72": {
    "kind": "conduct",
@@ -4779,7 +6629,16 @@
     "TestL74ChecksAndPreflightAnswerWhileACompileHoldsTheLane"
    ],
    "one_line": "An acceptance script waited for global gate idleness before preflight/independent testing, stalling work behind a compile.",
-   "remaining": "the acceptance script (RightKit/HeardRight side) itself is not exercised"
+   "remaining": "The replacement acceptance line (AA04) refuses the blanket wait on recorded jobs; no full real-app acceptance run with preflight and tests proceeding during a compile.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-lifecycle-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L74 the acceptance line fails a request held until the broker was empty, and a launch lock is held by its own run only"
+    }
+   ]
   },
   "L75": {
    "mutations": [
@@ -4830,7 +6689,19 @@
   "L80": {
    "needs_native_host": "macOS: runInMacAquaSession reading a file on /Volumes",
    "one_line": "An agent passed on an unverified macOS route; launchd was blocked from /Volumes/D by privacy.",
-   "remaining": "macOS privacy block"
+   "remaining": "gate-ssot-r2-diagnostics-macos.test.mjs written, not yet run on a macOS runner; whether TCC blocks a CI runner's /Volumes read depends on that runner's privacy grants.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-diagnostics-macos.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L80 a file on an external volume is read, or refused with its path, in the shell and in the launchd Aqua session, never passed unread",
+     "hosts": [
+      "macos"
+     ]
+    }
+   ]
   },
   "L81": {
    "mutations": [
@@ -4841,7 +6712,16 @@
     "TestL81EachCacheEntryNamesItsRepositoryOwnerAndKeyBeforeAnInvalidationIsAttributed"
    ],
    "one_line": "g/018 vs g/024 in the sccache dir were read as one cache's generations; they were two repositories.",
-   "remaining": "sccache's own g/NNN folders are not the gate's"
+   "remaining": "Mac signing credential fix through the signing agent (GC-A10) needs a macOS host and a signing identity.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_diagnostics_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL81ACallersSccacheFoldersAreNotTouchedByTheGateAndTheGatesOwnAreNotNumberedGenerations"
+    }
+   ]
   },
   "L82": {
    "mutations": [
@@ -4862,7 +6742,16 @@
     "L83 a version already sealed from another commit is refused by the compile-tier preflight before any build tool starts"
    ],
    "one_line": "A hold was overwritten and package metadata failed late (12 minutes before the refusal; preflight about 90 s).",
-   "remaining": "L50/L53 ownership isolation."
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot_replay_a_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL53ACheckoutThatMovesDuringARunIsNotAdmittedAsTheCommitAsked"
+    }
+   ]
   },
   "L84": {
    "needs_native_host": "nativeJourney (RightKit scripts/ci/gate-native-journey.mjs) is a hosted native run; not run here. The Dell/Mac cache numbers of the incident are host measurements.",
@@ -4870,9 +6759,18 @@
    "remaining": ""
   },
   "L85": {
-   "needs_native_host": "Windows interactive desktop: test = run `gate run` on a workspace whose steps spawn git/rustc/cmd children while a WinEvent hook watches for new visible ConsoleWindowClass windows; expect zero.",
+   "needs_native_host": "Windows-only test, not yet run: it needs a hosted Windows job whose session has a desktop where console windows can open.",
    "one_line": "Terminal windows appeared during background work on the owner's laptops; nothing enforced no visible windows.",
-   "remaining": "window observation"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_native_a_windows_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL85NoConsoleWindowOpensWhileTheGateRunsStepsThatStartChildPrograms"
+    }
+   ]
   },
   "L86": {
    "mutations": [
@@ -4891,7 +6789,17 @@
     "L197 L87 simultaneous jobs are counted by interval union and the time no step covers is disclosed"
    ],
    "one_line": "The gate added unexplained wall time to a 7-minute run (45+ minutes).",
-   "remaining": "engine-side attribution (see last clause)"
+   "remaining": "Finding open: elapsed time is not split into waits, work and unknown.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_diagnostics_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL87L197AJobSaysWhereItsElapsedTimeWentAndStatesWhatItCannotAttribute"
+    }
+   ],
+   "finding": "A job's record gives started/ended and per-step seconds only: no waiting time, no active time and no stated unattributed time. TestL87L197AJobSaysWhereItsElapsedTimeWentAndStatesWhatItCannotAttribute fails until it does."
   },
   "L88": {
    "kind": "conduct",
@@ -4924,7 +6832,16 @@
     "TestL90L97AFailingFastCheckOrUnitStepStartsNoPackageCommand"
    ],
    "one_line": "Unit tests first ran inside a pack; three failures that were runnable before packing.",
-   "remaining": "Real gate run of RightKit's own contract tests before pack."
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-preflight-a-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L90 L97 the real gate runs RightKit's own contract tests before anything is packed, and a failing unit stops the request with no job"
+    }
+   ]
   },
   "L91": {
    "mutations": [
@@ -4936,7 +6853,16 @@
     "TestL7L91PreflightRunsOnceOutsideTheCompileLaneAndAFailureSubmitsNoBuild"
    ],
    "one_line": "Focused tests required a full pack; no fast route.",
-   "remaining": "The door-to-real-engine join is a tripwire stand-in here; the real engine is only exercised by the engine and testkit tests."
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-preflight-a-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L91 L101 the door reaches the real engine: preflight and a node-only compile pass with no release tool and no credential, and start no compiler or packager"
+    }
+   ]
   },
   "L92": {
    "kind": "conduct",
@@ -4963,12 +6889,37 @@
     "TestL94AStoreTheKeysNoLongerMatchIsASafeMissThatExplainsItself"
    ],
    "one_line": "A change of the gate's cache keys stopped runs one store at a time (110 rows 'miss: new', 41 Class B rows blocked).",
-   "remaining": "The 'carry-over covers Class A only' detail of 3 historical key changes is not replayed (no old-schema store fixture)"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_compile_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL94AStoreMadeUnderAnyEarlierKeySchemeIsASafeMissForChecksAndStepsAlike"
+    }
+   ]
   },
   "L95": {
    "needs_native_host": "",
    "one_line": "Cache-rule fixes were taken back within the hour (first-seen row as hit; another undone after three tests failed).",
-   "remaining": "The sample test skips without cmake (present here; I did not run it, only Five4, Five4b, Identity, Fixes pass here)"
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_compile_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL95UnchangedInputsAreReusedByARealCargoBuild"
+    },
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_compile_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL95AChangedInputInvalidatesExactlyWhatItReachesInARealCargoBuild"
+    }
+   ]
   },
   "L96": {
    "mutations": [
@@ -4980,7 +6931,24 @@
     "TestL96AJobQueuedBehindAHeldJobIsNotStoppedByTheWaitButEndsAtItsOwnDeadline"
    ],
    "one_line": "A fixed gap threshold between broker jobs stopped unrelated runs.",
-   "remaining": "the 2.0 s guard itself was outside the engine; idle-interval measurement not asserted"
+   "remaining": "Finding open.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_lifecycle_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL96FindingAJobsResultSeparatesItsNecessaryQueueWaitFromReadyButIdleTime"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-lifecycle-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L96 the acceptance line judges the recorded gaps between jobs apart from waits the broker made necessary"
+    }
+   ],
+   "finding": "The engine records no queue-wait or ready-but-idle time in a job's result (only RightKit's acceptance line AA05 measures gaps, from its own receipts). TestL96FindingAJobsResultSeparatesItsNecessaryQueueWaitFromReadyButIdleTime fails until it does."
   },
   "L97": {
    "mutations": [
@@ -4992,7 +6960,16 @@
     "TestL90L97AFailingFastCheckOrUnitStepStartsNoPackageCommand"
    ],
    "one_line": "Unit tests first ran in a pack, which then failed (six packs).",
-   "remaining": "Real gate run of RightKit units."
+   "remaining": "",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-preflight-a-e2e.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L90 L97 the real gate runs RightKit's own contract tests before anything is packed, and a failing unit stops the request with no job"
+    }
+   ]
   },
   "L98": {
    "mutations": [
@@ -5004,12 +6981,38 @@
     "TestL98L124ACancelledRunLeavesOneDurableResultAndFreesTheLaneForTheNextJob"
    ],
    "one_line": "Runs were left with no terminal status and no record of who stopped them.",
-   "remaining": "who stopped a run is not recorded by the engine"
+   "remaining": "Finding open.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_lifecycle_finding_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL98FindingACancelledRunRecordsWhoAskedForTheCancel"
+    }
+   ],
+   "finding": "A run cancelled mid-run gets one durable result and reason, but who asked for the cancel is not recorded. TestL98FindingACancelledRunRecordsWhoAskedForTheCancel fails until it is."
   },
   "L99": {
    "needs_native_host": "Isolated replacement of the active pin runs in the hosted r22 workflow (candidate-admission job) and the agent door's sealed-candidate path only acts on Windows/macOS roots (D:\\.rightkit-managed, /Volumes/D); needs_native_host.",
    "one_line": "The trusted gate refused the source of its replacement.",
-   "remaining": "Same as L1."
+   "remaining": "The native hosts' upgrade evidence: Written for the hosted r22 'qualified' job (after the join): it reads the real joined artifacts there; locally it passes only against a synthetic fixture with tamper controls. No hosted job runs it yet.",
+   "tests": [
+    {
+     "end_to_end": true,
+     "file": "qualification-gate/src/e2e/ssot2_release_test.go",
+     "new": true,
+     "repo": "rustright",
+     "test": "TestL1L99L178ACandidateParserQualifiesWhatTheInstalledGateRefusesAndTheInstalledGateIsLeftIntact"
+    },
+    {
+     "end_to_end": true,
+     "file": "scripts/ci/hosted/gate-ssot-r2-release-qualified.test.mjs",
+     "new": true,
+     "repo": "rightkit",
+     "test": "L1 L99 L178 on both native hosts the previous parser refused the candidate's declarations and was left intact, and the candidate's own parser qualified them from an isolated parser tree"
+    }
+   ]
   }
  },
  "ssot": {

@@ -24,6 +24,8 @@ const MAC_SERVER = Symbol("dedicated macOS agent-server checks #2341");
 const RUST_BATCH = Symbol("reviewed Rust job grouping #2337");
 const CLOSURE_SPLIT = Symbol("reviewed closure split #2350");
 const SPLIT_WITH_BUDGET = Symbol("reviewed closure split with native cleanup budget");
+const CROSS_TARGET_REFUSAL = Symbol("reviewed tidy crossTargets refusal #2382");
+const GATE_SCRIPT = "scripts/ci/gate.mjs";
 const workflow = ".github/workflows/ci.yml";
 const reviewedBudget = ([before, after]) =>
   before === "c4cad4990991a115b0c4fd3d31bfbf2946abee13" && after === "648d7c27708ea2f53d5d3c8146138d550920523d";
@@ -54,6 +56,12 @@ export function reviewedScanUpgrade(paths, blobs) {
       (before === reviewed && after === "c4cad4990991a115b0c4fd3d31bfbf2946abee13") ||
       // #2366 reallocates six minutes to native setup and cleanup inside the same G16 budget.
       reviewedBudget([before, after]);
+  }
+  if (paths.includes(GATE_SCRIPT) && !paths.includes(workflow)) {
+    const [before, after] = blobs(GATE_SCRIPT);
+    if (before === "891e489583141ac92ca84fa9ae1b746d2466f086" && after === "02199283a48990cb85b0dda32abf5a177d96a193") {
+      return CROSS_TARGET_REFUSAL;
+    }
   }
   for (const [file, [before, after]] of SCAN_UPGRADE) {
     if (!paths.includes(file)) return false;
@@ -95,6 +103,7 @@ function refuseGlobalExpansion(changedPaths, patterns, registry, scanUpgrade) {
   const reviewed = (p) => {
     if (scanUpgrade === SPLIT_WITH_BUDGET || scanUpgrade === MAC_SERVER) return p === SHARDS || p === workflow;
     if (scanUpgrade === CLOSURE_SPLIT || scanUpgrade === RUST_BATCH) return p === SHARDS;
+    if (scanUpgrade === CROSS_TARGET_REFUSAL) return p === GATE_SCRIPT;
     return scanUpgrade === true && SCAN_UPGRADE.has(p);
   };
   const global = changedPaths.filter((p) => !reviewed(p) && patterns.some((re) => re.test(p)));

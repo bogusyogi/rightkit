@@ -9540,7 +9540,8 @@ async fn handle_submit(
                         return false;
                     }
                     if name == "/projects" {
-                        open_project_picker(host, session, crate::tui_projects::PickKind::Home).await;
+                        open_project_picker(host, session, crate::tui_projects::PickKind::Home)
+                            .await;
                         requester.schedule_immediate();
                         return false;
                     }

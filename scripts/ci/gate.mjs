@@ -507,10 +507,12 @@ async function rustGate(selection, config, consumers = new Map()) {
     // Keep every tested feature set linted, matching local publication & the frozen shard command plan.
     // The clippy and check command lines come from the one scan module (packages/release/deterministic-scans.mjs).
     const cwd = crateCwd(name);
+    let crossTargets;
+    try { crossTargets = crossTargetsFor(entry, process.platform); } catch (error) { console.error(`gate: ${error.message}`); process.exit(1); }
     for (const features of featureSets) await run(`rust:${name}`, "cargo", clippyArgs(name, { features }), { cwd, timeoutMinutes });
     // The other two OS targets, every tested feature set (packages/release/cross-targets.mjs; Adrian 2026-11-02), with the zig C toolchain
     // scripts/ci/provision-zig.mjs provisioned (RIGHTKIT_CROSS_CC_DIR).
-    for (const target of crossTargetsFor(entry, process.platform)) {
+    for (const target of crossTargets) {
       const crossEnv = crossCompileEnv(target);
       // GC-A14: a host without the zig C toolchain fails the check, never skips it.
       if (!crossEnv) { results.push({ unit: `rust:${name}`, command: `cargo clippy --target ${target} (RK_CROSS_CC_UNPROVISIONED: run node scripts/ci/provision-zig.mjs)`, ok: false, code: 1, seconds: 0 }); continue; }

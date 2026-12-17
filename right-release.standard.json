@@ -1,0 +1,30 @@
+{
+  "excludeWorkspaces": [
+    "swift/RightKitSwift/native",
+    "crates/rightkit-mesh-ffi",
+    "crates/rightkit-tauri-shell/example-app",
+    "desktop-app-template",
+    "desktop-app-template/qa-e2e",
+    "e2e-app"
+  ],
+  "env": [
+    "BLA_VENDOR",
+    "CMAKE",
+    "CMAKE_GENERATOR",
+    "GGML_BLAS_VENDOR",
+    "GGML_SRC",
+    "LIBCLANG_PATH",
+    "RIGHTKIT_BUILD_PROFILE",
+    "RIGHTKIT_BUILD_UTC",
+    "RIGHTKIT_CHANNEL",
+    "RIGHTKIT_CONTEXT_ENGINE_ROOT",
+    "RIGHTKIT_CONTEXT_SOURCE_COMMIT",
+    "RIGHTKIT_CONTEXT_SOURCE_TREE_SHA256",
+    "RIGHTKIT_EMBED_MODEL_URL",
+    "RIGHTKIT_GIT_DIRTY",
+    "RIGHTKIT_GIT_REV",
+    "RIGHTKIT_MODEL_WORKER_BASE",
+    "VITE_RIGHTKIT_QA",
+    "VULKAN_SDK"
+  ]
+}

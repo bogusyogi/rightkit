@@ -1762,7 +1762,7 @@ export function guardCommand({ args, cwd = process.cwd(), run = runAppCheck, sou
   if (!repo) return { exitCode: 1, lines: [`right-release ${name}: the app check needs a git repository and ${dir} is not inside one; nothing was started`] };
   // Inside the Go gate's post-Class-A lanes (setup/b/build/package/test), Class A already passed on this exact commit.
   // Do not re-run lint-policy checks during packaging or setup (GC-A27).
-  if (!source && inGatePostClassA(repo, env)) return null;
+  if (inGatePostClassA(source?.snapshot ?? repo, env)) return null;
   const tier = tierForCommand(name, args);
   const inSnapshot = Boolean(source && typeof source.snapshot === "string" && source.snapshot);
   const kept = inSnapshot ? verdict({ commonDir: source.commonDir, tree: source.tree, tier, refuse: BUILD_REFUSES }) : null;

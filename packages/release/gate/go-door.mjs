@@ -1,7 +1,7 @@
 // Public stages are preflight, compile, ci (local compile and tests before dispatch), and ci-only
 // (preflight directly to dispatch). Packaging stays with right-release. Only RustRight runs the gate.
 // One managed gate (bogusyogi/orthic#36 RK-01): the one installed in the RustRight folder, never one found on PATH, and
-// only after `gate version` reports the pinned commit (gate-pin.mjs). RK_GATE is honoured on hosted CI alone.
+// only after `gate version` reports the minimum version or later (gate-pin.mjs). RK_GATE is honoured on hosted CI alone.
 //
 // Hosted CI (GITHUB_ACTIONS=true) has no resident service, so the door asks `gate ci`, which runs the same
 // pipeline in one process. Elsewhere it asks the running service with `gate run`, and waits for every job it
@@ -24,7 +24,7 @@ import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { GATE_COMMIT } from "./gate-pin.mjs";
+import { MIN_GATE_VERSION } from "./gate-pin.mjs";
 import { fillGateAdmission, unfilledSealedReleases } from "../gate-admission-fill.mjs";
 import { readGateStored } from "../gate-release-admission.mjs";
 
@@ -83,22 +83,29 @@ export function locateManagedGate({ env = process.env, platform = process.platfo
   return exists(candidate) ? { gate: candidate } : { problem: `${NOT_INSTALLED} (looked for ${candidate}; ${INSTALL_HINT})` };
 }
 
-// `gate version` prints `simple-gate <version> <commit>`; a build with changes not committed, or without its commit,
-// adds words after it or says `unknown (...)`, and none of those is the pinned gate.
-const GATE_VERSION_LINE = /^simple-gate \d+\.\d+\.\d+ ([0-9a-f]{40})$/;
+// `gate version` prints `simple-gate <version>` and, for a build that knows it, its commit. A build with changes not
+// committed, or without its commit, adds other words after the version, and is not run.
+const GATE_VERSION_LINE = /^simple-gate (\d+)\.(\d+)\.(\d+)(?: ([0-9a-f]{40}))?$/;
+const MIN_GATE = MIN_GATE_VERSION.split(".").map(Number);
 
-/** The located gate's own commit, read from `gate version` once, and the sha256 of its file. Returns { commit, sha256 } or { problem }. */
+/** The located gate's version, read from `gate version` once and held to MIN_GATE_VERSION, with its commit when it says one and the
+ * sha256 of its file (reported, never compared). Returns { version, commit, sha256 } or { problem }. */
 export function verifyManagedGate(gate, { spawn, env, readFile }) {
   const v = spawn(gate, ["version"], { env, encoding: "utf8", maxBuffer: 1 << 20, windowsHide: true, timeout: 60_000 });
   if (v?.error) return { problem: `the installed gate could not be asked its version (${v.error.code ?? v.error.message}); nothing ran` };
   const said = String(v?.stdout ?? "").trim();
   const shown = JSON.stringify(said.replace(/[^\x20-\x7e]/g, "?").slice(0, 160));
-  if (v?.status !== 0) return { problem: `the installed gate's version could not be read (gate version exited ${v?.status}, said ${shown}); the door needs ${GATE_COMMIT}; nothing ran` };
-  const commit = GATE_VERSION_LINE.exec(said)?.[1];
-  if (commit !== GATE_COMMIT) return { problem: `the installed gate is ${commit ?? shown}, the door needs ${GATE_COMMIT}; nothing ran` };
+  const needs = `the door needs ${MIN_GATE_VERSION} or later: upgrade it (RustRight qualification-gate/INSTALL.md); nothing ran`;
+  if (v?.status !== 0) return { problem: `the installed gate's version could not be read (gate version exited ${v?.status}, said ${shown}); ${needs}` };
+  const m = GATE_VERSION_LINE.exec(said);
+  if (!m) return { problem: `the installed gate is ${shown}, ${needs}` };
+  const parts = m.slice(1, 4).map(Number);
+  const at = parts.findIndex((n, i) => n !== MIN_GATE[i]);
+  if (at >= 0 && parts[at] < MIN_GATE[at]) return { problem: `the installed gate is ${parts.join(".")}, ${needs}` };
+  const commit = m[4] ?? null;
   let bytes;
   try { bytes = readFile(gate); } catch (e) { return { problem: `the installed gate file cannot be read to be hashed (${e.code ?? e.message}); nothing ran` }; }
-  return { commit, sha256: createHash("sha256").update(bytes).digest("hex") };
+  return { version: parts.join("."), commit, sha256: createHash("sha256").update(bytes).digest("hex") };
 }
 
 // The stage asked for, read loosely: it only routes, and parseDoorArgs judges every token.
@@ -266,11 +273,11 @@ function runGate(argv, { cwd = process.cwd(), env = process.env, platform = proc
   const commit = parsed.commit ?? "HEAD";
   const hosted = env.GITHUB_ACTIONS === "true";
   if (hosted && !env.GATE_HOME) { err("rightkit-gate: hosted CI runs `gate ci`, which needs GATE_HOME set to this run's own folder; nothing ran"); return 2; }
-  // The gate must be the pinned one before it is asked anything but its version.
+  // The gate must be new enough before it is asked anything but its version.
   const identity = verifyManagedGate(gate, { spawn, env, readFile });
   if (identity.problem) { err(`rightkit-gate: ${identity.problem}`); return 2; }
   if (observed) observed.identity = { engine_path: gate, engine_commit: identity.commit, engine_sha256: identity.sha256 };
-  out(`rightkit-gate: the RustRight gate: commit ${identity.commit}, ${gate} sha256 ${identity.sha256}`);
+  out(`rightkit-gate: the RustRight gate: commit ${identity.commit ?? "not stated"}, ${gate} sha256 ${identity.sha256}`);
   // One deadline for the whole command; the gate is told the seconds that are left, and at least one.
   const deadline = startedAt + DOOR_BUDGET_S * 1000;
   const left = () => Math.max(0, Math.ceil((deadline - now()) / 1000));
@@ -422,11 +429,16 @@ function fillLocalAdmission(argv, options) {
   const asked = parsed.commit ?? "HEAD";
   const head = SHA.test(asked) ? { stdout: asked } : spawn("git", ["-C", repo, "rev-parse", `${asked}^{commit}`], { encoding: "utf8", windowsHide: true });
   const commit = String(head?.stdout ?? "").trim();
-  const result = fillGateAdmission({ repo, commit, readStored: ({ commit: c, repo: r }) => readGateStored({ commit: c, repo: r, env, platform, spawn, exists, homedir, managedGate, readFile }) });
+  const result = fillGateAdmission({ repo, commit, readStored: ({ commit: c, repo: r, to, requireOutputs }) => readGateStored({ commit: c, repo: r, ...(to ? { to } : {}), ...(requireOutputs !== undefined ? { requireOutputs } : {}), env, platform, spawn, exists, homedir, managedGate, readFile }) });
   for (const dir of result.filled) out(`rightkit-gate: gateAdmission written for ${commit} into ${dir}`);
   for (const p of result.problems) err(`rightkit-gate: ${p}`);
 }
 
+/** Seconds a hosted run waited for a runner (created_at to run_started_at); undefined when either stamp does not parse. */
+const queueWaitSeconds = (run) => {
+  const created = Date.parse(run?.created_at); const started = Date.parse(run?.run_started_at);
+  return Number.isFinite(created) && Number.isFinite(started) ? Math.max(0, Math.round((started - created) / 1000)) : undefined;
+};
 const spawnOptions = (repo, env) => ({ cwd: repo, env, encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
 const jobIds = (reply) => (Array.isArray(reply?.jobs) ? reply.jobs : []).map((j) => j?.job).filter((j) => typeof j === "string" && j);
 // The jobs this request queued itself (the gate marks them `new`); a job another request holds is not ours to cancel.
@@ -594,7 +606,8 @@ function waitForCiRun(reply, { stage, commit, repo, env, spawn, out, err, now, s
         if (run.run_attempt !== 1) return refuse(`${run.html_url ?? `run ${run.id}`} is attempt ${run.run_attempt ?? "unknown"}: it was run again outside the gate, which started only the first attempt`);
         seen = run;
         if (observed) observed.ci = { id: run.id, url: run.html_url, commit: run.head_sha,
-          attempt: run.run_attempt, status: run.status, conclusion: run.conclusion };
+          attempt: run.run_attempt, status: run.status, conclusion: run.conclusion,
+          created_at: run.created_at, run_started_at: run.run_started_at, queue_wait_seconds: queueWaitSeconds(run) };
         if (run.status === "completed") {
           const where = run.html_url ?? `run ${run.id}`;
           if (run.conclusion === "success") { out(`rightkit-gate: --to ${stage}: pass (RustRight gate, then CI ${where} concluded success)`); return 0; }

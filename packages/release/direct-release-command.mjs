@@ -1,10 +1,22 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "./background-process.mjs";
 import { CommandSpecError, loadAppConfig, relativeInside } from "./command-spec.mjs";
-import { collectReleaseAsset, createPortableArchive, materializeDirectRelease, planBootstrapPublication, renderPowerShellBootstrap, sha256File, validatePowerShellBootstrap } from "./direct-bootstrap.mjs";
+import {
+  collectReleaseAsset,
+  createPortableArchive,
+  materializeDirectRelease,
+  planBootstrapPublication,
+  planPosixBootstrapPublication,
+  renderPosixBootstrap,
+  renderPowerShellBootstrap,
+  sha256File,
+  signReleaseManifestPosix,
+  validatePosixBootstrap,
+  validatePowerShellBootstrap,
+} from "./direct-bootstrap.mjs";
 import { defaultReleaseConfigFile } from "./release-config.mjs";
 import { assertCleanSource } from "./source-gate.mjs";
 import { assertIdentity, materializeCycloneDxSbom, materializeInTotoSlsaProvenance } from "./supply-chain-evidence.mjs";
@@ -12,8 +24,25 @@ import { assertIdentity, materializeCycloneDxSbom, materializeInTotoSlsaProvenan
 const fail = (message) => { throw new CommandSpecError(message); };
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const KEYS = ["product", "repository", "minimumBootstrapVersion", "bootstrapVersion", "outputDir", "assets", "bootstrap"];
-const ASSET_KEYS = ["target", "name", "archive", "sourceDir", "executablePath", "nativeSignaturePolicy", "provenance", "sbom"];
-const BOOTSTRAP_KEYS = ["installRootSubdir", "executablePath", "activationArgs", "statusArgs", "preflightArgs", "expectedStatusKind", "expectedStatus", "healthAssertions", "priorExecutableMinVersion", "allowLocalReleaseRoot"];
+const ASSET_KEYS = ["target", "name", "archive", "sourceDir", "executablePath", "executablePaths", "nativeSignaturePolicy", "provenance", "sbom"];
+const BOOTSTRAP_KEYS = [
+  "installRootSubdir",
+  "executablePath",
+  "posixInstallRootSubdir",
+  "posixExecutablePath",
+  "acceptedPosixManifestSigners",
+  "macosTeamId",
+  "activationArgs",
+  "statusArgs",
+  "preflightArgs",
+  "postSwapArgs",
+  "expectedStatusKind",
+  "expectedStatus",
+  "healthAssertions",
+  "priorExecutableMinVersion",
+  "allowLocalReleaseRoot",
+  "generatePosixBootstrap",
+];
 
 export function resolveDirectReleaseOptions(config, flags = {}) {
   const declared = config?.directRelease;
@@ -31,6 +60,22 @@ export function resolveDirectReleaseOptions(config, flags = {}) {
     if (bad.length) fail(`${where} has unknown key(s): ${bad.join(", ")} (allowed: ${ASSET_KEYS.join(", ")})`);
     for (const key of ["target", "name", "archive", "executablePath", "nativeSignaturePolicy"]) if (typeof asset[key] !== "string" || !asset[key]) fail(`${where}.${key} is required`);
     for (const key of ["archive", "sourceDir", "provenance", "sbom"]) if (asset[key] !== undefined) relativeInside(asset[key], `${where}.${key}`);
+    if (asset.executablePaths !== undefined) {
+      if (!Array.isArray(asset.executablePaths) || asset.executablePaths.some((p) => typeof p !== "string" || !p.trim())) {
+        fail(`${where}.executablePaths must be an array of relative paths`);
+      }
+      for (const p of asset.executablePaths) relativeInside(p, `${where}.executablePaths`);
+    }
+    if (asset.target.startsWith("windows-")) {
+      if (!asset.archive.endsWith(".zip") || !asset.name.endsWith(".zip")) fail(`${where}: Windows direct-release archives must use .zip`);
+    } else if (asset.target.startsWith("macos-") || asset.target.startsWith("linux-")) {
+      if (asset.archive.endsWith(".tar.xz") || asset.name.endsWith(".tar.xz")) {
+        fail(`${where}: macOS/Linux direct-release archives must use .tar.gz (not .tar.xz) for minimal Linux/Alpine compatibility`);
+      }
+      if (!asset.archive.endsWith(".tar.gz") || !asset.name.endsWith(".tar.gz")) {
+        fail(`${where}: macOS/Linux direct-release archives must use .tar.gz`);
+      }
+    }
     if (asset.provenance !== undefined && !asset.provenance.endsWith(".intoto.jsonl")) fail(`${where}.provenance must end in .intoto.jsonl`);
     if (asset.sbom !== undefined && !asset.sbom.endsWith(".cdx.json")) fail(`${where}.sbom must end in .cdx.json`);
     return asset;
@@ -46,6 +91,17 @@ export function resolveDirectReleaseOptions(config, flags = {}) {
   if (!isObject(declared.bootstrap)) fail("directRelease.bootstrap is required (installRootSubdir, executablePath, activationArgs, statusArgs, health)");
   const badBootstrap = Object.keys(declared.bootstrap).filter((key) => !BOOTSTRAP_KEYS.includes(key));
   if (badBootstrap.length) fail(`directRelease.bootstrap has unknown key(s): ${badBootstrap.join(", ")} (allowed: ${BOOTSTRAP_KEYS.join(", ")})`);
+  if (declared.bootstrap.postSwapArgs !== undefined && (!Array.isArray(declared.bootstrap.postSwapArgs) || declared.bootstrap.postSwapArgs.some((v) => typeof v !== "string"))) {
+    fail("directRelease.bootstrap.postSwapArgs must be an array of strings");
+  }
+  if (declared.bootstrap.generatePosixBootstrap !== undefined && typeof declared.bootstrap.generatePosixBootstrap !== "boolean") {
+    fail("directRelease.bootstrap.generatePosixBootstrap must be boolean");
+  }
+  for (const key of ["posixInstallRootSubdir", "posixExecutablePath"]) {
+    if (declared.bootstrap[key] !== undefined && (typeof declared.bootstrap[key] !== "string" || !declared.bootstrap[key].trim())) {
+      fail(`directRelease.bootstrap.${key} must be a non-empty string`);
+    }
+  }
   return { ...declared, outputDir, assets, version: config.version };
 }
 
@@ -55,7 +111,15 @@ const gitText = (cwd, args) => {
   return String(result.stdout ?? "");
 };
 
-export function finalizeDirectRelease({ appRoot, config, flags = {}, dryRun = false, repoRoot = gitText(appRoot, ["rev-parse", "--show-toplevel"]).trim() }) {
+export function finalizeDirectRelease({
+  appRoot,
+  config,
+  flags = {},
+  dryRun = false,
+  repoRoot = gitText(appRoot, ["rev-parse", "--show-toplevel"]).trim(),
+  materialize = materializeDirectRelease,
+  posixManifestSigner = null,
+}) {
   const options = resolveDirectReleaseOptions(config, flags);
   const inApp = (relative) => path.join(appRoot, relative);
   const sourceCommit = gitText(repoRoot, ["rev-parse", "HEAD"]).trim();
@@ -78,7 +142,13 @@ export function finalizeDirectRelease({ appRoot, config, flags = {}, dryRun = fa
   const tag = `v${options.version}`;
   const evidence = [];
   const assets = options.assets.map((asset) => {
-    if (asset.sourceDir !== undefined) createPortableArchive({ sourceDir: inApp(asset.sourceDir), outputPath: inApp(asset.archive) });
+    if (asset.sourceDir !== undefined) {
+      createPortableArchive({
+        sourceDir: inApp(asset.sourceDir),
+        outputPath: inApp(asset.archive),
+        executablePaths: [asset.executablePath, ...(asset.executablePaths ?? [])],
+      });
+    }
     const archivePath = inApp(asset.archive);
     const archiveFile = { name: asset.name, sha256: sha256File(archivePath), size: statSync(archivePath).size };
     const provenancePath = asset.provenance ? inApp(asset.provenance) : path.join(outputDir, `provenance-${asset.target}.intoto.jsonl`);
@@ -97,25 +167,94 @@ export function finalizeDirectRelease({ appRoot, config, flags = {}, dryRun = fa
       sbomPath,
     });
   });
-  const release = materializeDirectRelease({
+  const release = materialize({
     outputDir,
     manifestInput: { product: options.product, version: options.version, tag, sourceCommit, minimumBootstrapVersion: options.minimumBootstrapVersion, assets },
   });
-  const script = renderPowerShellBootstrap({
+  const hasWindows = options.assets.some((asset) => asset.target.startsWith("windows-"));
+  const hasPosix = options.assets.some((asset) => asset.target.startsWith("macos-") || asset.target.startsWith("linux-")) || options.bootstrap.generatePosixBootstrap === true;
+  let scriptPath;
+  let planPath;
+  let bootstrapSha256;
+  if (hasWindows || !hasPosix) {
+    const script = renderPowerShellBootstrap({
+      product: options.product,
+      repository: options.repository,
+      bootstrapVersion: options.bootstrapVersion,
+      acceptedManifestSigners: [release.signing.signer],
+      ...options.bootstrap,
+    });
+    const validation = validatePowerShellBootstrap(script, { product: options.product, acceptedSignerIds: [release.signing.signer.id], allowLocalReleaseRoot: options.bootstrap.allowLocalReleaseRoot === true });
+    if (!validation.valid) throw new Error(`generated bootstrap violates its own contract: ${validation.errors.join("; ")}`);
+    scriptPath = path.join(outputDir, "install.ps1");
+    writeFileSync(scriptPath, script);
+    const plan = planBootstrapPublication({ product: options.product, bootstrapVersion: options.bootstrapVersion, scriptPath });
+    planPath = path.join(outputDir, "bootstrap-publication-plan.json");
+    writeFileSync(planPath, `${JSON.stringify(plan, null, 2)}\n`);
+    bootstrapSha256 = plan.sha256;
+  }
+  let posixScriptPath;
+  let posixPlanPath;
+  let posixBootstrapSha256;
+  let posixSignaturePath;
+  if (hasPosix) {
+    const envKeyPath = process.env.RIGHTKIT_POSIX_MANIFEST_PRIVATE_KEY_PATH;
+    const signerConfig = posixManifestSigner ?? (envKeyPath ? {
+      privateKeyPem: readFileSync(envKeyPath, "utf8"),
+      keyId: process.env.RIGHTKIT_POSIX_MANIFEST_KEY_ID ?? options.bootstrap.acceptedPosixManifestSigners?.[0]?.id ?? "posix-manifest-signer",
+    } : null);
+    if (signerConfig) {
+      const signedPosix = signReleaseManifestPosix({
+        manifestPath: release.manifestPath,
+        signaturePath: path.join(outputDir, "release-manifest.sig"),
+        privateKeyPem: signerConfig.privateKeyPem,
+        keyId: signerConfig.keyId,
+      });
+      posixSignaturePath = signedPosix.signaturePath;
+    }
+    const posixExecutablePath = options.bootstrap.posixExecutablePath ?? String(options.bootstrap.executablePath).replace(/\.exe$/i, "");
+    const posixScript = renderPosixBootstrap({
+      product: options.product,
+      repository: options.repository,
+      bootstrapVersion: options.bootstrapVersion,
+      installRootSubdir: options.bootstrap.posixInstallRootSubdir ?? options.bootstrap.installRootSubdir,
+      executablePath: posixExecutablePath,
+      acceptedPosixManifestSigners: options.bootstrap.acceptedPosixManifestSigners ?? [],
+      macosTeamId: options.bootstrap.macosTeamId ?? null,
+      preflightArgs: options.bootstrap.preflightArgs ?? [],
+      postSwapArgs: options.bootstrap.postSwapArgs ?? [],
+      statusArgs: options.bootstrap.statusArgs ?? [],
+      expectedStatusKind: options.bootstrap.expectedStatusKind,
+      expectedStatus: options.bootstrap.expectedStatus,
+      healthAssertions: options.bootstrap.healthAssertions ?? null,
+      allowLocalReleaseRoot: options.bootstrap.allowLocalReleaseRoot === true,
+    });
+    const posixValidation = validatePosixBootstrap(posixScript, {
+      product: options.product,
+      allowLocalReleaseRoot: options.bootstrap.allowLocalReleaseRoot === true,
+      acceptedPosixSignerIds: (options.bootstrap.acceptedPosixManifestSigners ?? []).map((signer) => signer.id),
+    });
+    if (!posixValidation.valid) throw new Error(`generated posix bootstrap violates its own contract: ${posixValidation.errors.join("; ")}`);
+    posixScriptPath = path.join(outputDir, "install.sh");
+    writeFileSync(posixScriptPath, posixScript, { mode: 0o755 });
+    const posixPlan = planPosixBootstrapPublication({ product: options.product, bootstrapVersion: options.bootstrapVersion, scriptPath: posixScriptPath });
+    posixPlanPath = path.join(outputDir, "bootstrap-posix-publication-plan.json");
+    writeFileSync(posixPlanPath, `${JSON.stringify(posixPlan, null, 2)}\n`);
+    posixBootstrapSha256 = posixPlan.sha256;
+  }
+  return {
+    dryRun: false,
     product: options.product,
-    repository: options.repository,
-    bootstrapVersion: options.bootstrapVersion,
-    acceptedManifestSigners: [release.signing.signer],
-    ...options.bootstrap,
-  });
-  const validation = validatePowerShellBootstrap(script, { product: options.product, acceptedSignerIds: [release.signing.signer.id], allowLocalReleaseRoot: options.bootstrap.allowLocalReleaseRoot === true });
-  if (!validation.valid) throw new Error(`generated bootstrap violates its own contract: ${validation.errors.join("; ")}`);
-  const scriptPath = path.join(outputDir, "install.ps1");
-  writeFileSync(scriptPath, script);
-  const plan = planBootstrapPublication({ product: options.product, bootstrapVersion: options.bootstrapVersion, scriptPath });
-  const planPath = path.join(outputDir, "bootstrap-publication-plan.json");
-  writeFileSync(planPath, `${JSON.stringify(plan, null, 2)}\n`);
-  return { dryRun: false, product: options.product, version: options.version, sourceCommit, outputDir, manifestPath: release.manifestPath, signaturePath: release.signaturePath, scriptPath, planPath, bootstrapSha256: plan.sha256, evidence };
+    version: options.version,
+    sourceCommit,
+    outputDir,
+    manifestPath: release.manifestPath,
+    signaturePath: release.signaturePath,
+    ...(posixSignaturePath ? { posixSignaturePath } : {}),
+    ...(scriptPath ? { scriptPath, planPath, bootstrapSha256 } : {}),
+    ...(posixScriptPath ? { posixScriptPath, posixPlanPath, posixBootstrapSha256 } : {}),
+    evidence,
+  };
 }
 
 export function parseDirectReleaseArgs(argv) {
@@ -144,7 +283,9 @@ export async function main(argv = process.argv.slice(2)) {
     return 0;
   }
   console.log(`right-release direct-release finalize: ${outcome.product} ${outcome.version} at ${outcome.sourceCommit.slice(0, 12)}`);
-  console.log(`manifest: ${outcome.manifestPath}\nsignature: ${outcome.signaturePath}\nbootstrap: ${outcome.scriptPath} (sha256 ${outcome.bootstrapSha256})\nplan: ${outcome.planPath}`);
+  console.log(`manifest: ${outcome.manifestPath}\nsignature: ${outcome.signaturePath}`);
+  if (outcome.scriptPath) console.log(`bootstrap (windows): ${outcome.scriptPath} (sha256 ${outcome.bootstrapSha256})\nplan (windows): ${outcome.planPath}`);
+  if (outcome.posixScriptPath) console.log(`bootstrap (posix): ${outcome.posixScriptPath} (sha256 ${outcome.posixBootstrapSha256})\nplan (posix): ${outcome.posixPlanPath}`);
   for (const item of outcome.evidence) console.log(`evidence: ${item.provenancePath} and ${item.sbomPath} (${item.materialized ? "materialized" : "given"})`);
   return 0;
 }

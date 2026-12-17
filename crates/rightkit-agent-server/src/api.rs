@@ -121,7 +121,6 @@ use crate::api_command_renderers::{
 use crate::api_commands::command_routes;
 use crate::api_compaction_archives::compaction_archive_routes;
 use crate::api_context_folds::context_fold_routes;
-use crate::api_side_question::side_question_routes;
 use crate::api_contract::api_contract_routes;
 use crate::api_coordination::{coordination_routes, render_messages_command, render_teams_command};
 use crate::api_execution::{
@@ -149,6 +148,7 @@ use crate::api_session_handoff::{
 };
 use crate::api_sessions::sessions_routes;
 use crate::api_settings::settings_routes;
+use crate::api_side_question::side_question_routes;
 use crate::api_skills::{
     default_skills_dirs, skill_runtime_context_with_behavioral, skills_routes,
 };

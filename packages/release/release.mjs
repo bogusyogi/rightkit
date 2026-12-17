@@ -22,6 +22,7 @@ import { assertPluginMatchesApp } from "./plugin-delivery.mjs";
 import { DECLARED_UNRELATED_POLICY, declaredUnrelatedRefusal, releaseArtifactPaths } from "./hosted-workflow-policy.mjs";
 import { assertNativeIosPrepareHasManifest, assertPrimaryReleaseCheckout, dirtyBuildInputs, resolveReleaseBuildInputs } from "./release-invocation.mjs";
 import { gitRootOf, isSnapshotSource, resolveReleaseSource, sourceRootOf } from "./release-source-identity.mjs";
+import { hasGoGateSnapshotEnv } from "./source-split.mjs";
 import { ArtifactPathError, assertSplitCommandPaths, releaseCommandSteps, resolveArtifactPath, splitArtifactContext } from "./release-artifact-path.mjs";
 import { declaredCargoManifest, hasDefaultTauriManifest, resolveNativeCargoLayout } from "./native-cargo-layout.mjs";
 import {
@@ -259,8 +260,11 @@ const rightKitSnapshotFile = process.env[SNAPSHOT_ENV] || null;
 let rightKitResolution = null;
 let workerSource = null;
 let artifactPathContext = null;
-if (!opts.doctor && process.env.RK_GATE_CHECKOUT) {
-  try { workerSource = resolveReleaseSource({ cwd: process.cwd() }); } catch (error) { fail(`${error.code ?? "RK_SOURCE_IDENTITY"}: ${error.message}`); }
+if (!opts.doctor && (process.env.RK_GATE_CHECKOUT || hasGoGateSnapshotEnv(process.env))) {
+  try {
+    const resolved = resolveReleaseSource({ cwd: process.env.RK_GATE_CHECKOUT ? process.cwd() : root });
+    if (isSnapshotSource(resolved) || process.env.RK_GATE_CHECKOUT) workerSource = resolved;
+  } catch (error) { fail(`${error.code ?? "RK_SOURCE_IDENTITY"}: ${error.message}`); }
 }
 try {
   const lockInventory = () => {
