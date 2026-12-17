@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 — 2026-12-17
+
+- Satisfy Rust 1.100.1 `clippy::needless_bool` in `is_link_or_reparse` (#2382).
+
 ## 0.1.1
 
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.1.0 requires 0.4.15. The 0.1.0 manifest on crates.io stays as published; this version carries the new requirements.
