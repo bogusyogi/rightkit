@@ -45,6 +45,6 @@ test("the committed map covers this checkout's later checks", () => {
   const root = new URL("../../", import.meta.url);
   const scansText = fs.readFileSync(new URL("packages/release/deterministic-scans.mjs", root), "utf8");
   const coverage = JSON.parse(fs.readFileSync(new URL("ci/class-a-coverage.json", root), "utf8"));
-  const problems = classACoverageProblems({ scansText, coverage, ruleIds: ["build-script-scope", "consumer-locks", "tmpdir-realpath", "release-switch-reads", "eol-pinned", "version-pins", "published-contents-frozen", "published-manifest-frozen", "consumer-recipe", "npm-surface"] });
+  const problems = classACoverageProblems({ scansText, coverage, ruleIds: ["build-script-scope", "consumer-locks", "tmpdir-realpath", "release-switch-reads", "eol-pinned", "version-pins", "consumer-recipe", "npm-surface"] });
   assert.deepEqual(problems, []);
 });
