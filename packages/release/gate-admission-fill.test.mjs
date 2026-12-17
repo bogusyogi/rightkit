@@ -21,10 +21,11 @@ const FOLDER = path.resolve(os.tmpdir(), "gate-store", "step-key");
 const RELEASE_ID = "app-1.0.0-aaaaaaaa";
 process.env[LEGACY_RELEASES_ENV] = RELEASE_ID;
 
-const reply = (over = {}) => ({ class_a: "pass", commit: COMMIT, to: "package", workspaces: { app: { not_stored: [], stored: [
+const reply = (over = {}) => ({ build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass", class_a: "pass", commit: COMMIT, to: "package", workspaces: { app: { not_stored: [], stored: [
   { step: "package", class: "package", folder: FOLDER, sha256: { "setup.exe": D1, "setup.exe.sig": D2 } }] } }, ...over });
 const withDigest = (digest) => reply({ workspaces: { app: { not_stored: [], stored: [{ step: "package", class: "package", folder: FOLDER, sha256: { "setup.exe": digest, "setup.exe.sig": D2 } }] } } });
-const EXPECTED = { commit: COMMIT, to: "package", entries: [{ workspace: "app", step: "package", rel: "setup.exe", sha256: D1 }, { workspace: "app", step: "package", rel: "setup.exe.sig", sha256: D2 }] };
+const DIGESTS = { build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass" };
+const EXPECTED = { commit: COMMIT, to: "package", ...DIGESTS, entries: [{ workspace: "app", step: "package", rel: "setup.exe", sha256: D1 }, { workspace: "app", step: "package", rel: "setup.exe.sig", sha256: D2 }] };
 
 // The gate stand-in: `gate version` answers the pin (not counted); everything else is counted and answered with `stdout`.
 const standIn = (stdout, status = 0, calls = []) => (file, argv, options) => {
@@ -299,7 +300,7 @@ test("P0-3: signed desktop seal admits via commit-qualified binding when .gate.t
   const s = signedSealedRepo();
   try {
     const noOutputsBuild = {
-      class_a: "pass",
+      class_a: "pass", build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass",
       commit: COMMIT,
       to: "build",
       workspaces: {
@@ -320,6 +321,7 @@ test("P0-3: signed desktop seal admits via commit-qualified binding when .gate.t
       binding: "commit-qualified",
       workspaces: ["tauri-app-next", "tauri-app-next-qa-e2e"],
       entries: [],
+      ...DIGESTS,
     });
     assert.deepEqual(written.producer, { files: [] });
     assert.deepEqual(written.final, { files: s.manifest.files });
@@ -366,7 +368,7 @@ test("P0-3: signed desktop seal splits producer.files (bound to gate stored) fro
   const s = signedSealedRepo();
   try {
     const producerReply = {
-      class_a: "pass",
+      class_a: "pass", build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass",
       commit: COMMIT,
       to: "build",
       workspaces: {
@@ -386,6 +388,7 @@ test("P0-3: signed desktop seal splits producer.files (bound to gate stored) fro
       binding: "producer",
       workspaces: ["tauri-app-next"],
       entries: [{ workspace: "tauri-app-next", step: "build", rel: "heardright_next_bin", sha256: D2 }],
+      ...DIGESTS,
     });
     assert.deepEqual(written.producer, {
       files: [{ workspace: "tauri-app-next", step: "build", rel: "heardright_next_bin", name: "heardright_next_bin", sha256: D2 }],
@@ -418,7 +421,7 @@ test("P0-3 wiring: publish-update enforces gateAdmissionRefusal on non-dry-run a
 
   const s = signedSealedRepo();
   try {
-    const pkgNoOutputs = { class_a: "pass", commit: COMMIT, to: "package", workspaces: { "tauri-app-next": { not_stored: [], stored: [] } } };
+    const pkgNoOutputs = { build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass", class_a: "pass", commit: COMMIT, to: "package", workspaces: { "tauri-app-next": { not_stored: [], stored: [] } } };
     const r = flexReader(pkgNoOutputs);
     const got = fillGateAdmission({ repo: s.repo, commit: COMMIT, to: "package", readStored: r.read });
     assert.deepEqual(got, { filled: [s.sealedDir], problems: [] });

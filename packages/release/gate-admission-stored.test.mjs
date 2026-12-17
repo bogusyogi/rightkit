@@ -60,7 +60,7 @@ function withScene(body, { pkg = { name: GATE_PACKAGE, version: VERSION }, raw =
     const log = path.join(dir, "starts.log"); const plan = path.join(dir, "plan.json");
     const env = { NODE_OPTIONS: `--require ${JSON.stringify(preload)}`, RK_TEST_GATE_LOG: log, RK_TEST_GATE_PLAN: plan, RK_TEST_GATE_VERSION_COMMIT: GATE_COMMIT, PATH: process.env.PATH ?? "", SystemRoot: process.env.SystemRoot };
     const entry = (over = {}) => ({ step: "pack", class: "B", folder, sha256: { "release.tgz": sha(bytes) }, ...over });
-    const reply = (over = {}) => ({ class_a: "pass", commit: COMMIT, to: "package", workspaces: { root: { not_stored: [], stored: [entry()] } }, ...over });
+    const reply = (over = {}) => ({ build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass", class_a: "pass", commit: COMMIT, to: "package", workspaces: { root: { not_stored: [], stored: [entry()] } }, ...over });
     const say = (text, code = 0) => fs.writeFileSync(plan, JSON.stringify({ stdout: typeof text === "string" ? text : `${JSON.stringify(text, null, 1)}\n`, code }));
     const starts = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
     const admit = (over = {}) => admitStoredGateRelease({ archiveFile, commit: COMMIT, repo, env, version: VERSION, treeOf: () => TREE, ...over });

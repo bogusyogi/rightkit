@@ -16,7 +16,7 @@ const git = ({ head = HEAD, dirty = "", top = "/repo" } = {}) => (cmd, args) => 
   if (key.startsWith("status --porcelain")) return { status: 0, stdout: dirty };
   return { status: 1, stdout: "" };
 };
-const reply = (over = {}) => ({ class_a: "pass", commit: HEAD, to: "build", workspaces: { app: { not_stored: [], stored: [] } }, ...over });
+const reply = (over = {}) => ({ build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass", class_a: "pass", commit: HEAD, to: "build", workspaces: { app: { not_stored: [], stored: [] } }, ...over });
 const built = (to = "build") => reply({ to, workspaces: { app: { not_stored: [], stored: [
   { step: "build", folder: process.cwd(), sha256: { "app.bin": "d".repeat(64) } },
 ] } } });
@@ -38,7 +38,7 @@ test("stored stage comparisons use RustRight's check, build, package order", () 
   for (const stage of ["preflight", "check"]) {
     const calls = [];
     assert.equal(ask({}, gateAnswering(reply({ to: "check" }), { calls }), stage), null);
-    assert.deepEqual(calls[0].slice(-2), ["--to", "check"]);
+    assert.deepEqual(calls[0].slice(-2), ["--to", "preflight"]);
     assert.equal(ask({}, gateAnswering(reply()), stage), null);
   }
   for (const to of ["check", "ci", "ci-only", "unknown", null]) {

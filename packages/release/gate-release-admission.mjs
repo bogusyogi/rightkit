@@ -55,6 +55,7 @@ function packedManifest(archiveFile, spawn) {
 // to read (no gate, a spawn error, no JSON, no workspace): the entries are then empty. Otherwise `problems` may be non-empty beside `entries`.
 // `to` is the stage asked for (default "package"); the reply must be for that stage or a stronger one. `requireOutputs` (default true) is false for the
 // preflight stage alone, where a passing check cannot produce build outputs.
+const STORED_STAGE_ALIAS = Object.freeze({ check: "preflight", compile: "build" });
 export const GATE_STORED_STAGES = Object.freeze(["preflight", "compile", "package"]);
 export function readGateStored({ commit, to = "package", requireOutputs = true, repo = process.cwd(), workspace = null, env = process.env, platform = process.platform, spawn = spawnSync, exists = fs.existsSync, homedir = os.homedir, managedGate = locateManagedGate, readFile = fs.readFileSync, timeoutMs = STORED_TIMEOUT_MS } = {}) {
   const early = (...problems) => ({ ok: false, early: true, problems, entries: [], workspaces: [], reply: null });
@@ -81,8 +82,17 @@ export function readGateStored({ commit, to = "package", requireOutputs = true, 
   const problems = [];
   if (r.status !== 0) problems.push(`\`gate stored\` exited ${r.status}: Class A did not pass for the commit, or a declared output is not kept`);
   if (reply.commit !== commit) problems.push(`\`gate stored\` answered for commit ${JSON.stringify(reply.commit ?? null)}, not ${commit}`);
-  if (stages.indexOf(reply.to) < stages.indexOf(target)) problems.push(`\`gate stored\` answered for stage ${JSON.stringify(reply.to ?? null)}, not ${JSON.stringify(to)}${to === "package" ? "" : " or a stronger one"}`);
+  // The gate may say its build stage `build` or `compile`, and its first stage `preflight` or `check`.
+  const answered = STORED_STAGE_ALIAS[reply.to] ?? reply.to;
+  if (stages.indexOf(answered) < stages.indexOf(target)) problems.push(`\`gate stored\` answered for stage ${JSON.stringify(reply.to ?? null)}, not ${JSON.stringify(to)}${to === "package" ? "" : " or a stronger one"}`);
   if (reply.class_a !== "pass") problems.push(`Class A for ${commit} is ${JSON.stringify(reply.class_a ?? null)}, not "pass"`);
+  // gate 0.6.0 (STAGE-CONTRACTS section 3, OD-10): from the build stage on, the reply carries the build.json and test.json digests and every required test passed.
+  let digests = null;
+  if (target !== "preflight") {
+    for (const key of ["build_digest", "test_digest"]) if (typeof reply[key] !== "string" || !HEX64.test(reply[key])) problems.push(`\`gate stored\` gave no SHA-256 ${key} (${JSON.stringify(reply[key] ?? null)})`);
+    if (reply.tests_status !== "pass") problems.push(`tests_status for ${commit} is ${JSON.stringify(reply.tests_status ?? null)}, not "pass": every required test must have passed`);
+    digests = { build_digest: reply.build_digest, test_digest: reply.test_digest, tests_status: reply.tests_status };
+  }
   const spaces = isObject(reply.workspaces) ? reply.workspaces : null;
   if (!spaces || Object.keys(spaces).length === 0) return { ...early(...problems, "`gate stored` lists no workspace"), reply };
   const selected = workspace ? [workspace] : Object.keys(spaces);
@@ -101,7 +111,7 @@ export function readGateStored({ commit, to = "package", requireOutputs = true, 
     }
   }
   if (requireOutputs && !entries.length) problems.push("`gate stored` lists no stored output at all: a passing Class A with nothing stored admits no archive");
-  return { ok: problems.length === 0, early: false, problems, entries, workspaces: selected.slice().sort(), reply };
+  return { ok: problems.length === 0, early: false, problems, entries, workspaces: selected.slice().sort(), digests, reply };
 }
 
 // An app's sealed release names what the gate stored for its commit (orthic#36 RK-03, "bind admitted inputs to final bytes"): the manifest's
@@ -117,13 +127,21 @@ const normalizedWorkspaces = (stored) => {
   if (isObject(stored?.reply?.workspaces)) return Object.keys(stored.reply.workspaces).sort();
   return [];
 };
+const recordDigests = (stored) => (stored.digests ? { build_digest: stored.digests.build_digest, test_digest: stored.digests.test_digest, tests_status: stored.digests.tests_status } : {});
+// A record that carries the build.json and test.json digests holds only while the gate still reports the same ones.
+const digestRefusal = (sealed, fresh) => {
+  for (const key of ["build_digest", "test_digest"]) {
+    if (sealed[key] !== undefined && sealed[key] !== fresh?.digests?.[key]) return `the gate's ${key} for the commit is not the one the release was sealed against (sealed ${sealed[key]}, now ${fresh?.digests?.[key] ?? "none"})`;
+  }
+  return sealed.tests_status !== undefined && sealed.tests_status !== "pass" ? `the sealed release's gateAdmission has tests_status ${JSON.stringify(sealed.tests_status)}, not "pass"` : null;
+};
 export function gateAdmissionRecord({ commit, stored, to = null, allowEmptyOutputs = false } = {}) {
   if (!stored || stored.ok !== true) return null;
   const rawEntries = Array.isArray(stored.entries) ? stored.entries : [];
   const entries = rawEntries.map((e) => ({ workspace: e.workspace, step: e.step, rel: e.rel, sha256: e.digest })).sort(byKey);
   if (!allowEmptyOutputs) {
     if (!entries.length) return null;
-    return { commit, to: "package", entries };
+    return { commit, to: "package", entries, ...recordDigests(stored) };
   }
   const stage = to === "build" ? "compile" : (to ?? (stored.reply?.to === "build" ? "compile" : "package"));
   if (!SEAL_ADMISSION_STAGES.has(stage)) return null;
@@ -135,6 +153,7 @@ export function gateAdmissionRecord({ commit, stored, to = null, allowEmptyOutpu
     binding: entries.length > 0 ? "producer" : "commit-qualified",
     workspaces,
     entries,
+    ...recordDigests(stored),
   };
 }
 
@@ -162,6 +181,8 @@ export function gateAdmissionRefusal({ gateAdmission, commit, readStored, files,
     for (const e of sealed) if (!isObject(e) || typeof e.workspace !== "string" || typeof e.step !== "string" || typeof e.rel !== "string" || typeof e.sha256 !== "string" || !HEX64.test(e.sha256)) return "the sealed release's gateAdmission has an entry that is not { workspace, step, rel, sha256 (64-hex) }";
     const fresh = readStored({ commit });
     if (!fresh || fresh.ok !== true) return `the gate does not report the stored output of ${commit} now: ${(fresh?.problems ?? ["no answer"]).slice(0, 4).join("; ")}`;
+    const stale = digestRefusal(gateAdmission, fresh);
+    if (stale) return stale;
     const now = new Map(fresh.entries.map((e) => [entryKey(e), e.digest]));
     const then = new Map(sealed.map((e) => [entryKey(e), e.sha256]));
     const changed = [...then].filter(([k, d]) => now.has(k) && now.get(k) !== d).map(([k]) => k);
@@ -203,6 +224,8 @@ export function gateAdmissionRefusal({ gateAdmission, commit, readStored, files,
 
   const fresh = readStored({ commit, to: gateAdmission.to, requireOutputs: binding === "producer" });
   if (!fresh || fresh.ok !== true) return `the gate does not report ${commit} qualified at stage ${gateAdmission.to} now: ${(fresh?.problems ?? ["no answer"]).slice(0, 4).join("; ")}`;
+  const staleDigest = digestRefusal(gateAdmission, fresh);
+  if (staleDigest) return staleDigest;
   const freshWorkspaces = normalizedWorkspaces(fresh);
   const thenWs = new Set(sealedWorkspaces);
   const nowWs = new Set(freshWorkspaces);
