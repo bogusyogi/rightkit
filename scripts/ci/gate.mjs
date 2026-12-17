@@ -433,6 +433,30 @@ function validatedConsumerRows(selection) {
   return rowsByCrate;
 }
 
+/** True when the crate's own Cargo.toml declares `[workspace]`: it keeps its own root and lock (crates/rightkit-mesh-ffi). */
+const ownsWorkspace = (name) => /^\s*\[workspace([.][^\]]*)?\]/m.test(fs.readFileSync(path.join(crateCwd(name), "Cargo.toml"), "utf8"));
+/**
+ * One Cargo invocation per workspace, never per crate. The root workspace is gate.json's `root` workspace: `gate build` runs its
+ * committed lint, build and test steps at the checked-out commit and its exit code is the verdict (0.6.0 exit codes). A crate that
+ * owns its own workspace has none in gate.json, so its workspace gets one `cargo test` from its own directory.
+ */
+async function gateBuildPerWorkspace(selection, consumers, applies) {
+  const names = [...new Set([...(STEPS.has("test") ? selection.rust.test : []), ...(STEPS.has("closure") ? selection.rust.check : [])])].filter(applies).sort();
+  if (!names.length) return;
+  const own = names.filter(ownsWorkspace);
+  if (names.length > own.length) {
+    const gate = process.env.RK_GATE;
+    const commit = git("rev-parse", "HEAD").stdout.trim();
+    if (!gate) results.push({ unit: "gate:root", command: "gate build (RK_GATE is unset: the job must build the pinned gate first)", ok: false, code: 1, seconds: 0 });
+    else await run("gate:root", gate, ["build", ROOT, "--commit", commit, "--workspace", "root"], { timeoutMinutes: 60 });
+  }
+  for (const name of own) await run(`rust:${name}`, "cargo", ["test", "--locked", "--release", "--no-fail-fast", "--", "--show-output"], { cwd: crateCwd(name), timeoutMinutes: 30, env: assetEnv(selection, name) });
+  for (const name of names) {
+    for (const row of consumers.get(name) ?? []) {
+      for (const step of consumerRowInvocations(row)) await run(`rust:${name}`, step.command, step.args, { timeoutMinutes: selection.config.rust?.[name]?.timeoutMinutes ?? 30, env: assetEnv(selection, name) });
+    }
+  }
+}
 async function rustGate(selection, config, consumers = new Map()) {
   const { rust } = selection;
   if (!rust.test.length && !rust.check.length) return;
@@ -491,6 +515,9 @@ async function rustGate(selection, config, consumers = new Map()) {
     }
   }
 
+  // Hosted CI (--select): the compile, lint, doc and test work of every selected crate is one `gate build` per workspace, from the
+  // committed gate.json. Only the publish verify (--units) still collects per-unit evidence below.
+  if (!UNIT_MODE) { await gateBuildPerWorkspace(selection, consumers, applies); return; }
   for (const name of STEPS.has("test") ? rust.test : []) {
     if (!applies(name)) continue;
     const entry = config.rust?.[name] ?? {};

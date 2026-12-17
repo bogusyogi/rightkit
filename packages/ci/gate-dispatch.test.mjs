@@ -2,14 +2,12 @@
 // (`gh workflow run <wf> --ref <ref> -f request_id=... -f expected_sha=... -f expected_tree=...`), every checkout of the
 // repository takes inputs.expected_sha, and the check job stops on a tree the gate did not pass before anything else runs.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkJob, GATE_DISPATCH_LANES, GATE_FLOOR_SCRIPT, GATE_ON_RUNNER_STEP_NAME, RUSTRIGHT_GATE, validateManifest } from "./manifest.mjs";
+import { checkJob, GATE_DISPATCH_LANES, GATE_ON_RUNNER_STEP_NAME, RUSTRIGHT_GATE, validateManifest } from "./manifest.mjs";
 import { renderLanes } from "./sync.mjs";
 import { decideSupersede } from "./supersede.mjs";
 import { runNameCarries } from "../release/gate/go-door.mjs";
@@ -332,11 +330,8 @@ test("every job that calls the door carries the pinned gate, RK_GATE and GATE_HO
       assert.ok(steps[checkout].includes("\n          persist-credentials: false\n") && steps[checkout].includes("\n          path: .rustright-gate\n"), `${where}: beside the repository, with no credential kept`);
       assert.ok(steps[setupGo].includes(`\n          go-version: ${JSON.stringify(RUSTRIGHT_GATE.goVersion)}\n`), `${where}: the Go version is named`);
       const run = steps[build];
-      const standard = run.indexOf('go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/gate-bin/gate-standard$exe" ./standard');
-      const floor = run.indexOf("node --input-type=commonjs <<'FLOOR'");
-      assert.ok(standard > 0 && floor > standard && floor < run.indexOf("rm -rf .rustright-gate"), where);
+      assert.ok(!run.includes("./standard") && !run.includes("FLOOR") && !run.includes("floor.json"), `${where}: 0.6.0 is one gate binary: no ./standard build and no floor.json`);
       assert.ok(run.includes('execFileSync("cargo", ["fetch", "--locked", "--manifest-path", manifest]'), where);
-      assert.ok(run.includes(GATE_FLOOR_SCRIPT.split("\n").map((line) => "          " + line).join("\n") + "\n          FLOOR\n"), where);
       assert.ok(!/if:/.test(run) && !/if:/.test(steps[checkout]) && !/if:/.test(steps[setupGo]), `${where}: the gate steps have no condition`);
       assert.ok(run.includes(`go build -trimpath -buildvcs=false -ldflags "-X main.commit=${RUSTRIGHT_GATE.commit}" -o "$RUNNER_TEMP/gate-bin/gate$exe" .`), `${where}: built from the pinned source and told its own commit (gate version must report the pin)`);
       assert.ok(run.includes('echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe" >> "$GITHUB_ENV"'), `${where}: RK_GATE names the built gate`);
@@ -350,27 +345,6 @@ test("every job that calls the door carries the pinned gate, RK_GATE and GATE_HO
   // The check job of each lane that has one, the rust-hybrid ci job and the rust-hybrid regenerate job.
   for (const expected of ["node/ci.yml check", "node/qualification.yml check", "node/package-smoke.yml check", "node/release-candidate.yml check", "node/swift-check.yml check", "node/publish-npm.yml check", "hybrid/ci.yml check", "hybrid/ci.yml ci", "hybrid/release-candidate.yml check", "hybrid/regenerate.yml regenerate", "hybridIncremental/ci.yml ci"]) {
     assert.ok(seen.includes(expected), `${expected} calls the door (found: ${seen.join("; ")})`);
-  }
-});
-
-test("the hosted floor uses the exact native path and digest and refuses a missing checker", (t) => {
-  const temp = mkdtempSync(path.join(os.tmpdir(), "rk floor "));
-  t.after(() => rmSync(temp, { recursive: true, force: true }));
-  const bin = path.join(temp, "gate-bin");
-  const file = path.join(bin, process.platform === "win32" ? "gate-standard.exe" : "gate-standard");
-  const floor = path.join(temp, "gate-home", "floor.json");
-  const pin = () => spawnSync(process.execPath, ["--input-type=commonjs"], {
-    env: { ...process.env, RUNNER_TEMP: temp }, input: GATE_FLOOR_SCRIPT, encoding: "utf8",
-  });
-  mkdirSync(bin);
-  assert.notEqual(pin().status, 0);
-  for (const bytes of ["initial checker", "updated checker"]) {
-    writeFileSync(file, bytes);
-    const result = pin();
-    assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(readFileSync(floor, "utf8")), {
-      cmd: [file], sha256: [createHash("sha256").update(bytes).digest("hex")],
-    });
   }
 });
 

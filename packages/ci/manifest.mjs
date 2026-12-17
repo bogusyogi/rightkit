@@ -2018,20 +2018,6 @@ export const RUSTRIGHT_GATE = Object.freeze({
   goVersion: "1.27.5",
 });
 export const GATE_ON_RUNNER_STEP_NAME = "Build the pinned RustRight gate and name its home";
-// Run with native Node so floor.json has an absolute Windows path even in Git Bash.
-// The build cache excludes floor.json. Always pin a fresh checker.
-export const GATE_FLOOR_SCRIPT = [
-  'const fs = require("node:fs");',
-  'const path = require("node:path");',
-  'const temp = process.env.RUNNER_TEMP;',
-  'if (!path.isAbsolute(temp)) throw new Error("RUNNER_TEMP must be absolute");',
-  'const home = path.join(temp, "gate-home");',
-  'const check = path.join(temp, "gate-bin", process.platform === "win32" ? "gate-standard.exe" : "gate-standard");',
-  'const digest = require("node:crypto").createHash("sha256").update(fs.readFileSync(check)).digest("hex");',
-  'fs.mkdirSync(home, { recursive: true });',
-  'fs.writeFileSync(path.join(home, "floor.json"), JSON.stringify({ cmd: [check], sha256: [digest] }));',
-].join("\n");
-
 export function gateOnRunnerSteps(checkout) {
   return [
     "      - name: Check out the RustRight gate at its pinned commit",
@@ -2053,10 +2039,6 @@ export function gateOnRunnerSteps(checkout) {
     "          exe=\"\"; if [ \"$RUNNER_OS\" = Windows ]; then exe=.exe; fi",
     // The door needs the gate's version line to say the pinned commit; a build in a checkout with no .git reads none, so it is named here.
     `          (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=${RUSTRIGHT_GATE.commit}" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)`,
-    '          (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/gate-bin/gate-standard$exe" ./standard)',
-    "          node --input-type=commonjs <<'FLOOR'",
-    ...GATE_FLOOR_SCRIPT.split("\n").map((line) => "          " + line),
-    "          FLOOR",
     "          node --input-type=commonjs <<'CARGO_SEED'",
     ...("("+seedLocks.toString()+")();").split("\n").map((line) => "          " + line),
     "          CARGO_SEED",
