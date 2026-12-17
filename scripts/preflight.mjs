@@ -22,6 +22,9 @@
 //                         apps and the spikes) lists each path crate at its crates/<name>/Cargo.toml version: a sibling version bump leaves
 //                         each dependent's lock stale (cargo --locked refuses a stale one: tauri-shell consumer-0-0, wv2-0_39, 2026-10-23;
 //                         e2e-app at cargo-deny's fetch, rightkit#2174)
+//   published-contents-frozen G34  scripts/ci/published-contents.mjs: a push that changes a file a published crate's package ships, at
+//                         that version, that moves a crate onto a published version, or that lowers one, is refused; "published" is
+//                         either revision's feed, and crates pair by name so a moved folder is still checked (bogusyogi/orthic#36)
 //   generated-docs   G10  scripts/generate-index.mjs --check: INDEX.md and docs/CAPABILITY-MAP.md match the committed sources, and the
 //                         port matrix's MD and HTML are the rendering of its JSON (offline: reads manifests and the version feed only)
 //   eol-pinned       G25  a tracked text file whose .gitattributes entry leaves eol to core.autocrlf: a Windows checkout writes CRLF into it,
@@ -71,6 +74,8 @@ import { validatePackedClosure, validateRecipeEntry } from "./ci/npm-recipe-cons
 import { npmRecipePolicy } from "./ci/rk-npm-preflight.mjs";
 import { consumerRecipePolicy } from "./ci/rk-preflight.mjs";
 import { versionPinProblems } from "./ci/release-version-pins.mjs";
+import { frozenContentProblems, publishedVersions } from "./ci/published-contents.mjs";
+import { frozenManifestProblems, packageIdentity } from "./ci/published-manifest.mjs";
 import { releaseSwitchReadProblems } from "./ci/release-switch-reads.mjs";
 import { buildScriptScopeProblems } from "./ci/build-script-scope.mjs";
 import { classACoverageProblems } from "./ci/class-a-coverage.mjs";
@@ -623,7 +628,10 @@ function feedLegacy({ root, files = [] }) {
   return out;
 }
 
-/** The push a range rule compares: its base (RK_PUSH_BEFORE when that is an ancestor of the head, else the merge base with origin/main)
+/** G29: a published crate's manifest is frozen at its version (scripts/ci/published-manifest.mjs). Compares the push's base (RK_PUSH_BEFORE, else the
+ * merge base with origin/main) with the checked commit: a crate whose RightKit requirements changed, directly or through the root's
+ * [workspace.dependencies], while it kept a version the feed records as published, is refused. */
+/** The push a G29/G34 check compares: its base (RK_PUSH_BEFORE when that is an ancestor of the head, else the merge base with origin/main)
  * and head, with git helpers bound to the repository. null when there is nothing to compare. */
 export function pushRange({ repo, commit, trunk = "origin/main", env = process.env, parentFallback = false }) {
   const run = (args, input) => spawnSync("git", args, { cwd: repo, env: gitEnv(), input, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
@@ -668,6 +676,70 @@ export function pushRange({ repo, commit, trunk = "origin/main", env = process.e
   let published = {};
   try { published = JSON.parse(one(["show", `${head}:packages/release/rightkit-versions.json`]) ?? "{}").registry?.cargo ?? {}; } catch { published = {}; }
   return { run, one, head, base: from, readAll, published };
+}
+
+function publishedManifestFrozen({ repo = REPO, commit = "HEAD" }) {
+  const range = pushRange({ repo, commit, parentFallback: true });
+  if (!range) return [];
+  if (range.noBase) {
+    if (!Object.keys(range.published).length) return [];
+    return [{ subject: "published-manifest-frozen", problem: "no base to compare: neither RK_PUSH_BEFORE, origin/main nor a parent commit exists, so a published crate's manifest could not be compared", fix: "set RK_PUSH_BEFORE to the push's previous tip, or run it in a checkout that has origin/main or history" }];
+  }
+  const { one, head, base, readAll, published } = range;
+  const changed = (one(["diff", "--name-only", base, head, "--", "Cargo.toml", "crates/*/Cargo.toml"]) ?? "").split("\n").filter(Boolean);
+  if (!changed.length) return [];
+  const rootChanged = changed.includes("Cargo.toml");
+  const dirsAt = (rev) => (one(["ls-tree", "-d", "--name-only", `${rev}:crates`]) ?? "").split("\n").filter(Boolean).map((d) => `crates/${d}`);
+  const dirs = rootChanged ? dirsAt(head) : changed.filter((f) => f !== "Cargo.toml").map((f) => f.slice(0, -"/Cargo.toml".length));
+  const files = ["Cargo.toml", ...dirs.map((d) => `${d}/Cargo.toml`)];
+  const before = readAll(base, files); const after = readAll(head, files);
+  const crates = (m) => new Map(dirs.filter((d) => m.has(`${d}/Cargo.toml`)).map((d) => [d, m.get(`${d}/Cargo.toml`)]));
+  return frozenManifestProblems({ before: { root: before.get("Cargo.toml") ?? "", crates: crates(before) }, after: { root: after.get("Cargo.toml") ?? "", crates: crates(after) }, published })
+    .map((p) => ({ subject: p.crate, problem: `${p.dir}/Cargo.toml: ${p.crate} ${p.version} is published, and this push changes its RightKit requirements at that version (${p.changed.join("; ")}); crates.io keeps ${p.version}'s old manifest, so consumers would lock the old requirements`, fix: `raise ${p.crate}'s version (a patch is enough) in the same push, and stage it in packages/release/rightkit-versions.json stagedCargo` }));
+}
+
+/** G34: a published crate's packaged contents are frozen at its version (scripts/ci/published-contents.mjs). Same push range as G29: a crate
+ * folder with a changed file `cargo package` ships, at a version the feed records as published (registry.cargo), is refused. */
+function publishedContentsFrozen({ repo = REPO, commit = "HEAD" }) {
+  const range = pushRange({ repo, commit });
+  if (!range) return [];
+  const { one, head, base, readAll } = range;
+  const changes = new Map();
+  for (const f of (one(["diff", "--no-renames", "--name-only", base, head, "--", "crates/"]) ?? "").split("\n").filter(Boolean)) {
+    const m = /^(crates\/[^/]+)\/(.+)$/.exec(f); if (!m) continue;
+    if (!changes.has(m[1])) changes.set(m[1], []);
+    changes.get(m[1]).push(m[2]);
+  }
+  if (!changes.size) return [];
+  const FEED = "packages/release/rightkit-versions.json";
+  const files = ["Cargo.toml", FEED, ...[...changes.keys()].map((d) => `${d}/Cargo.toml`)];
+  const before = readAll(base, files); const after = readAll(head, files);
+  const feed = (m) => { try { return JSON.parse(m.get(FEED) ?? "{}"); } catch { return {}; } };
+  // Published at EITHER revision: a push that also edits the feed cannot unpublish the version it changes.
+  const published = publishedVersions(feed(before), feed(after));
+  // Pair by package name, so a crate whose folder moves in the same push is still compared with itself.
+  const byName = new Map();
+  for (const dir of changes.keys()) {
+    for (const [side, m] of [["before", before], ["after", after]]) {
+      const text = m.get(`${dir}/Cargo.toml`); if (text === undefined) continue;
+      const name = packageIdentity(text, m.get("Cargo.toml") ?? "").name; if (!name) continue;
+      if (!byName.has(name)) byName.set(name, {});
+      Object.assign(byName.get(name), { [`${side}Dir`]: dir, [side]: text });
+    }
+  }
+  const pairs = [];
+  for (const pair of byName.values()) {
+    if (pair.before === undefined || pair.after === undefined) continue;
+    const files = pair.beforeDir === pair.afterDir ? changes.get(pair.afterDir)
+      : (one(["diff", "--no-renames", "--name-only", `${base}:${pair.beforeDir}`, `${head}:${pair.afterDir}`]) ?? "").split("\n").filter(Boolean);
+    pairs.push({ ...pair, files });
+  }
+  return frozenContentProblems({ pairs, beforeRoot: before.get("Cargo.toml") ?? "", afterRoot: after.get("Cargo.toml") ?? "", published })
+    .map((p) => p.kind === "contents"
+      ? { subject: p.crate, problem: `${p.dir}: ${p.crate} ${p.version} is published, and this push changes files its package ships at that version (${p.files.slice(0, 5).join(", ")}${p.files.length > 5 ? `, and ${p.files.length - 5} more` : ""}); crates.io keeps ${p.version}'s files, so package verify and every consumer build the old ones`, fix: `raise ${p.crate}'s version (a patch is enough) in the same push, with its CHANGELOG entry, and stage it in packages/release/rightkit-versions.json stagedCargo; or keep the change out of the package (a test outside its include list)` }
+      : p.kind === "lowered"
+        ? { subject: p.crate, problem: `${p.dir}: ${p.crate}'s version goes down, ${p.was} -> ${p.version}; a crate's version only rises`, fix: `keep ${p.was} or raise it` }
+        : { subject: p.crate, problem: `${p.dir}: ${p.crate}'s version moves ${p.was} -> ${p.version}, a version already published; main would then hold this push's files under the number crates.io keeps for other files`, fix: `keep ${p.was} (or raise it); a published version is never reused` });
 }
 
 // G32: no crate an app ships reads a release-switch selector in non-test source (scripts/ci/release-switch-reads.mjs). Gate 0.6.97 Tier 1
@@ -782,6 +854,8 @@ export const RULES = Object.freeze([
   { id: "npm-surface-self-check", gap: "G02", run: () => g02SelfCheck() },
   { id: "version-pins", gap: "G03", run: versionPins },
   { id: "feed-legacy", gap: "G27", run: feedLegacy },
+  { id: "published-manifest-frozen", gap: "G29", run: publishedManifestFrozen },
+  { id: "published-contents-frozen", gap: "G34", run: publishedContentsFrozen },
   { id: "consumer-locks", gap: "G08", run: consumerLocks },
   appRule("file-url"),
   { id: "generated-docs", gap: "G10", run: generatedDocs },
