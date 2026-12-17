@@ -16,7 +16,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadTomlParse } from "./toml-parser.mjs";
-import { parseJsonc, tsconfigReach } from "./gate/check-reads.mjs";
+import { parseJsonc, tsconfigReach } from "./gate/tsconfig-reach.mjs";
 import { TYPECHECK_PATH } from "./gate/scan-steps.mjs";
 import { CARGO_PROFILE_TEMPLATE, checkManifestProfiles, loadCargoProfileTemplate } from "./cargo-profile-contract.mjs";
 import { defaultReleaseConfigFile, isJsonReleaseConfig } from "./release-config.mjs";

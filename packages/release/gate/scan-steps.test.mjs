@@ -167,66 +167,30 @@ test("the step list names the repository from the checkout's origin, and names n
   }
 });
 
-// orthic#36 proposal 77: the root Cargo workspace is one gate workspace per crate.
-function threeCrates(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-crate-ws-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const write = (f, text) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); };
-  write("Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n\n[workspace.dependencies]\nrk-c = { path = "crates/rk-c" }\n\n[patch.crates-io]\nvend = { path = "vendor/vend" }\n');
-  write("Cargo.lock", "version = 4\n");
-  write("rust-toolchain.toml", '[toolchain]\nchannel = "1.99.1"\n');
-  write("crates/rk-a/Cargo.toml", '[package]\nname = "rk-a"\nversion = "0.1.0"\n\n[dependencies]\nrk-b = { path = "../rk-b" }\n');
-  write("crates/rk-b/Cargo.toml", '[package]\nname = "rk-b"\nversion = "0.1.0"\n\n[dependencies]\nrk-c = { workspace = true }\n');
-  write("crates/rk-c/Cargo.toml", '[package]\nname = "rk-c"\nversion = "0.1.0"\n');
-  write("vendor/vend/Cargo.toml", '[package]\nname = "vend"\nversion = "0.1.0"\n');
-  return dir;
-}
-const rootRows = {
-  b: ["cargo clippy --profile release -p rk-a --locked", "cargo test --profile release -p rk-a --locked --no-run", "cargo clippy --profile release -p rk-b --locked", "cargo clippy --profile release -p rk-c --locked"],
-  tests: ["cargo test --profile release -p rk-a --locked --no-fail-fast", "pnpm --dir packages/x run test"],
-};
-
-test("77: the root workspace splits into one workspace per crate, and none is called root", async (t) => {
-  const { splitRootByCrate } = await import("./scan-steps.mjs");
-  const split = splitRootByCrate(threeCrates(t), { id: "root", dir: ".", reads: ["."], ...rootRows });
-  assert.deepEqual(split.map((w) => w.id), ["crate-rk-a", "crate-rk-b", "crate-rk-c", "npm"]);
-  assert.ok(!split.some((w) => w.id === "root"));
-  for (const w of split) assert.equal(w.dir, ".");
-  const a = split.find((w) => w.id === "crate-rk-a");
-  assert.deepEqual(a.b, rootRows.b.slice(0, 2));
-  assert.deepEqual(a.tests, rootRows.tests.slice(0, 1));
-  assert.deepEqual(split.find((w) => w.id === "npm").b, ["pnpm --dir packages/x run test"]);
-  const rows = (k) => split.reduce((n, w) => n + w[k].length, 0);
-  assert.equal(rows("b") + rows("tests"), rootRows.b.length + rootRows.tests.length, "no row is lost or doubled");
-});
-
-test("77: a crate reads its dependency two hops away (through [workspace.dependencies]), the root Cargo inputs and the patches", async (t) => {
-  const { splitRootByCrate } = await import("./scan-steps.mjs");
-  const root = threeCrates(t);
-  fs.mkdirSync(path.join(root, ".cargo")); fs.writeFileSync(path.join(root, ".cargo/config.toml"), "");
-  const split = splitRootByCrate(root, { id: "root", dir: ".", reads: ["."], ...rootRows });
-  const a = split.find((w) => w.id === "crate-rk-a");
-  assert.deepEqual(a.reads, [".cargo", "Cargo.lock", "Cargo.toml", "crates/rk-a", "crates/rk-b", "crates/rk-c", "rust-toolchain.toml", "vendor/vend"]);
-  assert.deepEqual(split.find((w) => w.id === "crate-rk-c").reads, [".cargo", "Cargo.lock", "Cargo.toml", "crates/rk-c", "rust-toolchain.toml", "vendor/vend"]);
-  // A file two hops away is under a path rk-a reads, so changing it changes rk-a's key; rk-c's own change does not touch rk-b's siblings.
-  const under = (reads, file) => reads.some((r) => file === r || file.startsWith(`${r}/`));
-  assert.ok(under(a.reads, "crates/rk-c/src/lib.rs"));
-  assert.ok(!under(split.find((w) => w.id === "crate-rk-c").reads, "crates/rk-a/src/lib.rs"));
-});
-
-test("77: a row naming a crate with no folder is refused, never dropped", async (t) => {
-  const { splitRootByCrate } = await import("./scan-steps.mjs");
-  assert.throws(() => splitRootByCrate(threeCrates(t), { id: "root", dir: ".", b: ["cargo clippy -p rk-z"], tests: [] }), /rk-z/);
-});
-
-test("77: on this repository every Rust row of the step list sits in its crate's workspace, and the counts are unchanged", () => {
+// S31 (gate v0.6): the Node planner emits scan check rows and workspace-level entries only. The root Cargo workspace stays one
+// workspace (never one per crate) and no check carries a synthesised read-set.
+test("S31: the root Cargo workspace is one `root` workspace; no per-crate split and no splitRootByCrate", async () => {
+  const mod = await import("./scan-steps.mjs");
+  assert.equal(mod.splitRootByCrate, undefined);
+  assert.equal(mod.ROOT_CARGO_INPUTS, undefined);
   const { list } = renderRootRows({ host: "linux" });
-  assert.ok(!list.workspaces.some((w) => w.id === "root"));
-  for (const w of list.workspaces.filter((x) => x.id.startsWith("crate-"))) {
-    const name = w.id.slice("crate-".length);
-    for (const step of [...w.b, ...w.tests]) assert.match(step, new RegExp(`(^|\\s)-p ${name}(\\s|$)`), `${w.id}: ${step}`);
-    assert.ok(w.reads.includes("Cargo.lock") && w.reads.includes("Cargo.toml") && w.reads.includes("rust-toolchain.toml"), w.id);
+  assert.ok(!list.workspaces.some((w) => w.id.startsWith("crate-")), "no crate-<name> workspace");
+  const root = list.workspaces.find((w) => w.id === "root");
+  assert.ok(root, "the root workspace holds the Cargo rows");
+  assert.ok(list.workspaces.length < 10, `a handful of workspaces, not one per crate (${list.workspaces.length})`);
+  assert.ok(root.b.some((b) => /(^| )-p rightkit-repo-graph( |$)/.test(b)), "a crate's row is a step of the root workspace");
+});
+
+test("S31: every check row reads the repository (no read-set) and names no `--inputs` word; check-reads.mjs is gone", () => {
+  const { list } = renderRootRows({ host: "linux" });
+  assert.ok(list.checks.length > 10);
+  for (const c of list.checks) {
+    assert.deepEqual(c.reads, ["."], c.id);
+    assert.doesNotMatch(c.cmd, /--inputs=/, c.id);
   }
+  assert.ok(list.checks.some((c) => c.id === "rustfmt" && c.files?.includes("*.rs")), "a per-file rule still names its files");
+  assert.equal(fs.existsSync(new URL("./check-reads.mjs", import.meta.url)), false);
+  assert.equal(fs.existsSync(new URL("./check-reads.test.mjs", import.meta.url)), false);
 });
 
 // orthic#36 proposal 85: `cargo test --no-run` builds no doctests, so a test row that ran them made rustdoc compile
@@ -243,8 +207,8 @@ test("85: every Rust test row names the targets --no-run built, and a crate's do
     if (/ --lib --bins --tests$/.test(head)) assert.ok(w.b.includes(t.replace(" --lib --bins --tests", " --doc")), `${w.id}: doctest row for ${t}`);
   }
   for (const w of list.workspaces) for (const d of w.b.filter((b) => / --doc( |$)/.test(b))) assert.doesNotMatch(d, / --no-run\b/, `${w.id}: the doctest row runs them: ${d}`);
-  const graph = list.workspaces.find((w) => w.id === "crate-rightkit-repo-graph");
-  assert.ok(graph.tests.some((t) => / --lib --bins --tests/.test(t)), "rightkit-repo-graph runs its lib, bins and tests");
+  const graph = list.workspaces.find((w) => w.id === "root");
+  assert.ok(graph.tests.some((t) => / -p rightkit-repo-graph .*--lib --bins --tests/.test(t)), "rightkit-repo-graph runs its lib, bins and tests");
   assert.ok(graph.b.some((b) => / -p rightkit-repo-graph .*--doc/.test(b)), "rightkit-repo-graph's doctests are a b row");
 });
 

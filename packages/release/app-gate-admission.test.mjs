@@ -13,17 +13,17 @@ import { MANAGED_ARTIFACT_SLACK_MS, beginArtifactLease, managedArtifactCandidate
 const COMMIT = "a".repeat(40); const OTHER = "b".repeat(40);
 const D1 = "1".repeat(64); const D2 = "2".repeat(64); const D3 = "3".repeat(64);
 const FOLDER = path.resolve(os.tmpdir(), "gate-store", "step-key");
-const reply = (over = {}) => ({ class_a: "pass", commit: COMMIT, to: "package", workspaces: { app: { not_stored: [], stored: [
+const reply = (over = {}) => ({ build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass", class_a: "pass", commit: COMMIT, to: "package", workspaces: { app: { not_stored: [], stored: [
   { step: "package", class: "package", folder: FOLDER, sha256: { "setup.exe": D1, "setup.exe.sig": D2 } }] } }, ...over });
 // `gate version` is the pin check made before `gate stored` (the door's own); it is answered here and not counted among the calls.
-const standIn = (stdout, status = 0, calls = [], commit = GATE_COMMIT) => (file, argv, options) => { if (argv[0] === "version") return { status: 0, stdout: `simple-gate 0.5.0 ${commit}\n`, stderr: "" }; calls.push({ file, argv, cwd: options.cwd }); return { status, stdout: typeof stdout === "string" ? stdout : JSON.stringify(stdout) }; };
+const standIn = (stdout, status = 0, calls = [], commit = GATE_COMMIT) => (file, argv, options) => { if (argv[0] === "version") return { status: 0, stdout: `simple-gate 0.6.0 ${commit}\n`, stderr: "" }; calls.push({ file, argv, cwd: options.cwd }); return { status, stdout: typeof stdout === "string" ? stdout : JSON.stringify(stdout) }; };
 const readFile = () => Buffer.from("gate");
 const reader = (stdout, status = 0, pinned = GATE_COMMIT) => { const calls = []; return { calls, read: ({ commit }) => readGateStored({ commit, repo: os.tmpdir(), managedGate: () => ({ gate: "gate" }), readFile, spawn: standIn(stdout, status, calls, pinned) }) }; };
 const recordOf = (r) => gateAdmissionRecord({ commit: COMMIT, stored: readGateStored({ commit: COMMIT, repo: os.tmpdir(), managedGate: () => ({ gate: "gate" }), readFile, spawn: standIn(r) }) });
 
 test("the record names the commit, the stage and every stored file with its digest, in a fixed order; a reply that is not a clean pass gives none", () => {
   const rec = recordOf(reply());
-  assert.deepEqual(rec, { commit: COMMIT, to: "package", entries: [{ workspace: "app", step: "package", rel: "setup.exe", sha256: D1 }, { workspace: "app", step: "package", rel: "setup.exe.sig", sha256: D2 }] });
+  assert.deepEqual(rec, { commit: COMMIT, to: "package", build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass", entries: [{ workspace: "app", step: "package", rel: "setup.exe", sha256: D1 }, { workspace: "app", step: "package", rel: "setup.exe.sig", sha256: D2 }] });
   assert.equal(recordOf(reply({ class_a: "fail" })), null, "Class A not pass");
   assert.equal(recordOf(reply({ workspaces: { app: { not_stored: [], stored: [] } } })), null, "nothing stored (the HeardRight reply today)");
   assert.equal(recordOf(reply({ workspaces: { app: { not_stored: ["package"], stored: [] } } })), null, "an output not kept");
@@ -120,4 +120,33 @@ test("a resumed build keeps its first lease's createdAt, so the artifact its ear
     assert.equal(readArtifactMarker(markerPath({ app: "app", version: "1.0.0", managedRoot: root })).createdAt, 1_000_000);
     assert.equal(beginArtifactLease({ ...base, now: 9_500_000 }).createdAt, 9_500_000, "a build that is not a resume dates itself");
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("S23 (OD-10): the build.json and test.json digests of `gate stored` are read and recorded; a missing digest or tests_status other than pass gives no record", () => {
+  const rec = recordOf(reply());
+  assert.deepEqual([rec.build_digest, rec.test_digest, rec.tests_status], ["b".repeat(64), "c".repeat(64), "pass"]);
+  for (const over of [{ tests_status: "fail" }, { tests_status: "pending" }, { tests_status: undefined }, { build_digest: undefined }, { test_digest: "short" }]) {
+    assert.equal(recordOf(reply(over)), null, JSON.stringify(over));
+  }
+  const got = reader(reply({ tests_status: "fail" }), 2).read({ commit: COMMIT });
+  assert.equal(got.ok, false);
+  assert.match(got.problems.join(" | "), /tests_status for a{40} is "fail", not "pass"/);
+  // Preflight alone proves no build, so it needs no digests.
+  const light = readGateStored({ commit: COMMIT, to: "preflight", requireOutputs: false, repo: os.tmpdir(), managedGate: () => ({ gate: "gate" }), readFile, spawn: standIn({ class_a: "pass", commit: COMMIT, to: "preflight", workspaces: { app: { stored: [], not_stored: [] } } }) });
+  assert.equal(light.ok, true, light.problems.join(" | "));
+});
+
+test("S23: a stage `build` or `compile` in the reply satisfies a compile admission; the sealed digests must still be the gate's", () => {
+  const ask = (answer) => readGateStored({ commit: COMMIT, to: "compile", requireOutputs: false, repo: os.tmpdir(), managedGate: () => ({ gate: "gate" }), readFile, spawn: standIn(answer) });
+  for (const to of ["build", "compile", "package"]) assert.equal(ask(reply({ to })).ok, true, to);
+  assert.equal(ask(reply({ to: "preflight" })).ok, false);
+  const sealed = recordOf(reply());
+  const fresh = (over) => () => readGateStored({ commit: COMMIT, repo: os.tmpdir(), managedGate: () => ({ gate: "gate" }), readFile, spawn: standIn(reply(over)) });
+  assert.equal(gateAdmissionRefusal({ gateAdmission: sealed, commit: COMMIT, readStored: fresh({}) }), null);
+  assert.match(gateAdmissionRefusal({ gateAdmission: sealed, commit: COMMIT, readStored: fresh({ build_digest: "d".repeat(64) }) }), /build_digest .* not the one the release was sealed against/);
+  assert.match(gateAdmissionRefusal({ gateAdmission: sealed, commit: COMMIT, readStored: fresh({ test_digest: "d".repeat(64) }) }), /test_digest .* not the one the release was sealed against/);
+  assert.match(gateAdmissionRefusal({ gateAdmission: { ...sealed, tests_status: "fail" }, commit: COMMIT, readStored: fresh({}) }), /tests_status "fail"/);
+  // A seal made before 0.6.0 carries no digests and is still judged by its entries.
+  const { build_digest, test_digest, tests_status, ...legacy } = sealed;
+  assert.equal(gateAdmissionRefusal({ gateAdmission: legacy, commit: COMMIT, readStored: fresh({}) }), null);
 });

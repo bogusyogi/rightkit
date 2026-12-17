@@ -10,8 +10,10 @@ import { fileURLToPath } from "node:url";
 import { assertGateStartFits, fitNpmJobsToWave, gateStartEstimate, gateStartProblem, gateStartWaveProblem, matrixMaxParallel, planHost, requiredShardCommands, resolveDispatchRequest, selectionArgs } from "./shards.mjs";
 import { crateWorkspaces, pathDependencies, reverseDependents } from "../../packages/release/crate-workspaces.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
+import { GATE_ON_RUNNER_STEP_NAME } from "../../packages/ci/manifest.mjs";
 import { GATE_COMMIT } from "../../packages/release/gate/gate-pin.mjs";
 
+const GATE_CHECKOUT_STEP_NAME = "Check out the RustRight gate at its pinned commit";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CI_TEXT = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
 const CI = parseYaml(CI_TEXT);
@@ -343,7 +345,10 @@ test("ci.yml: a gate start runs Cargo.lock and rustfmt and the secret scan, and 
   for (const [name, job] of Object.entries(CI.jobs)) {
     for (const step of job.steps ?? []) {
       assert.ok(!/rightkit-gate/.test(step.run ?? ""), `${name}: ${step.name ?? step.run} must not run the gate's check door`);
-      assert.ok(!/rk-gate-class-a-|gate-home\/|\.rustright-gate/.test(`${step.run ?? ""}${JSON.stringify(step.with ?? {})}`), `${name}: ${step.name ?? step.run} must not stage the gate or its Class A cache`);
+      const content = `${step.run ?? ""}${JSON.stringify(step.with ?? {})}`;
+      assert.ok(!/rk-gate-class-a-/.test(content), `${name}: ${step.name ?? step.run} must not stage the Class A cache`);
+      // S32: the compile shards run `gate build` per workspace, so they build the pinned gate; nothing else stages it.
+      if (![GATE_CHECKOUT_STEP_NAME, GATE_ON_RUNNER_STEP_NAME].includes(step.name)) assert.ok(!/gate-home\/|\.rustright-gate/.test(content), `${name}: ${step.name ?? step.run} must not stage the gate`);
     }
   }
   for (const job of ["shards-windows", "shards-macos", "closure-windows", "closure-macos"]) assert.ok(CI.jobs[job].needs.includes("hygiene"), `${job} waits for hygiene`);

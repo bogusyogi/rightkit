@@ -112,3 +112,24 @@ test("readSeamStageReceipts reads the receipt each verified seam ledger row name
     assert.deepEqual(readSeamStageReceipts(path.join(dir, "nothing")), []);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("S25: the preflight verdict is <GATE_HOME>/results/<repoKey>/<commit>/preflight.json, matched on commit, tree, pass and the expected checks", () => {
+  const repoKey = "0123456789abcdef";
+  const file = `/home/gate/results/${repoKey}/${sha}/preflight.json`;
+  const exp = { repoKey, commit: sha, tree, checkIds: ["standard", "fmt"] };
+  const verdict = (over = {}) => ({ schema: "rustright.preflight/1", commit: sha, tree, status: "pass", checks: [{ id: "standard", status: "pass" }, { id: "fmt", status: "cached" }], counts: { pass: 2, fail: 0, total: 2 }, ...over });
+  const ask = (body, over = {}) => {
+    const raw = Buffer.from(JSON.stringify(body));
+    return verifier.verifyPreflightVerdict({ path: file, sha256: createHash("sha256").update(raw).digest("hex"), platform: "linux", expected: exp, read: () => raw, ...over });
+  };
+  assert.ok(ask(verdict()));
+  for (const bad of [{ commit: "c".repeat(40) }, { tree: "c".repeat(40) }, { status: "fail" }, { schema: "rightkit.class-a-verdict/1" }, { checks: [{ id: "standard", status: "pass" }], counts: { pass: 1, fail: 0, total: 1 } }, { checks: [{ id: "standard", status: "pass" }, { id: "fmt", status: "fail" }] }, { counts: { pass: 1, fail: 1, total: 2 } }]) {
+    assert.throws(() => ask(verdict(bad)), /publication admission refused/, JSON.stringify(bad));
+  }
+  // The old write-once verdict folder and another commit's results are not accepted; neither is a digest that differs.
+  assert.throws(() => ask(verdict(), { path: `/home/gate/verdicts/${repoKey}/${sha}/${"d".repeat(64)}.json` }), /results\/<repoKey>\/<commit>\/preflight\.json/);
+  assert.throws(() => ask(verdict(), { path: `/home/gate/results/${repoKey}/${"c".repeat(40)}/preflight.json` }), /not the requested repository and commit/);
+  assert.throws(() => ask(verdict(), { sha256: "e".repeat(64) }), /digest differs/);
+  const source = fs.readFileSync(new URL("./qualification-verify.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /\/verdicts\/\$\{/, "no read of <GATE_HOME>/verdicts/");
+});

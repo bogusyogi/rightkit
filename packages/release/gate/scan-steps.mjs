@@ -19,11 +19,10 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { planScans, runScans, scanFailures, scanDeferrals, scanToolPolicyFromPipeline, defaultSpawnAsync, writeTscProject, TSC_PROJECT } from "../deterministic-scans.mjs";
-import { CHECKER_DIR, TOOL_FINGERPRINTS, VERSION_FEED, cargoLayoutWord, cargoPackageReads, cargoWorkspace, checkerFeed, checkerFingerprint, FEED_NOT_READ, feedReads, outsideReads, perFileKeyWord, perFileReads, tscReads, tsconfigReach, watchOpens } from "./check-reads.mjs";
+import { outsideReads, tsconfigReach } from "./tsconfig-reach.mjs";
 import * as appCheck from "../app-check.mjs";
 import * as lockGraph from "../lock-graph.mjs";
 import * as crateWorkspaces from "../crate-workspaces.mjs";
-import { pathDependencyDirs } from "../crate-graph.mjs";
 import { loadTomlParse } from "../toml-parser.mjs";
 import { repositoryName } from "../consumer-input-contracts.mjs";
 
@@ -51,9 +50,6 @@ export const PER_FILE = Object.freeze({
 
 // One install per pnpm lock root (RightKit has four: the root, e2e-app, desktop-app-template, sync-worker).
 export const lockRootsOf = (tracked) => tracked.filter((f) => f === "pnpm-lock.yaml" || f.endsWith("/pnpm-lock.yaml")).map((f) => path.posix.dirname(f)).sort();
-
-// Rules whose planned row lists every file it reads (`files`), so the row's reads can be that list.
-const READS_ARE_FILES = new Set(["changelog-version", "ownership-catalog", "rightkit-version-feed", "signing-receipt-in-snapshot", "swift-lock"]);
 
 // App rules that read the history between the trunk and the commit.
 export const HISTORY_RULES = Object.freeze(["commit-citations", "lint-waiver-added"]);
@@ -205,13 +201,13 @@ let awaitedEnrolment = null; let awaitedRoots = null;
 
 const SCAN_OPTION = Object.freeze({ repository: /^[A-Za-z0-9_.-]+$/, inputs: /^[0-9a-f]{32}$/ });
 
-export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => console.log(l), err = (l) => console.error(l), hold = holdToReads, runAppCheck = appCheck.runAppCheck, run = runScans, checkerDir = CHECKER_DIR } = {}) {
+export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => console.log(l), err = (l) => console.error(l), runAppCheck = appCheck.runAppCheck, run = runScans } = {}) {
   if (argv[0] === "--list") { for (const id of CLASS_A_RULES) out(id); return 0; }
   const usage = "usage: right-release scan --list | right-release scan [--repository=<name>] [--inputs=<digest>] <id> [files...]";
   // Words the step list puts before the rule. They are arguments, and not `NAME=value` words before the command,
   // because only a POSIX shell takes those and the gate runs a check through cmd.exe on Windows.
   //   --repository=<name>  the repository's name, for app-rules: the gate's copy of the commit has no remote.
-  //   --inputs=<digest>    in the command so that it is in the check's key (gate/check-reads.mjs); not read here.
+  //   --inputs=<digest>    accepted from step lists written before gate v0.6; not read here.
   const options = {};
   let rest = argv;
   for (let m; (m = /^--(repository|inputs)=(.*)$/.exec(rest[0])); rest = rest.slice(1)) {
@@ -259,19 +255,7 @@ export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => cons
   const deferred = rows.filter((s) => s.deferred);
   if (deferred.length) { for (const s of deferred) err(`scan ${s.id}: could not run: ${s.deferred}`); return 2; }
   const tracked = trackedFiles(root);
-  // A rule that is held not to open the version feed (FEED_NOT_READ) is refused when it does: the gate keeps its
-  // pass through a change to the feed only because the rule never reads it. A per-file rule may open the feed as
-  // one of the files it is given (json-parse), and so may one that is given no files and checks them all.
-  const feed = FEED_NOT_READ.includes(ruleOf(id)) ? checkerFeed(tracked, root, checkerDir) : null;
-  const feedIsInput = feed !== null && Boolean(PER_FILE[ruleOf(id)]?.some((p) => feed.endsWith(p.slice(1)))) && (!files.length || files.map((f) => f.split(path.sep).join("/")).includes(feed));
-  let result;
-  const runRows = async () => { result = await run({ ...planned, scans: rows }, { classes: ["A"], toolPolicy: toolPolicy(root, process.platform), trackedFiles: tracked }); };
-  const feedOpened = feed === null || feedIsInput ? [] : await watchOpens([path.join(root, feed), path.join(checkerDir, VERSION_FEED)], runRows);
-  if (feed === null || feedIsInput) await runRows();
-  if (feedOpened.length) {
-    err(`FAIL ${id}: the rule opened the version feed (${feed}), and the step list says it does not (FEED_NOT_READ in gate/check-reads.mjs): the gate would keep its pass when only the feed changes. Name the feed in the rule's reads and take the rule out of FEED_NOT_READ, or stop it opening the feed.`);
-    return 1;
-  }
+  const result = await run({ ...planned, scans: rows }, { classes: ["A"], toolPolicy: toolPolicy(root, process.platform), trackedFiles: tracked });
   for (const line of scanDeferrals(result)) err(line);
   const failures = scanFailures(result);
   for (const line of failures) err(`FAIL ${line}`);
@@ -279,8 +263,6 @@ export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => cons
   const notRun = rows.filter((s) => ran.get(s.id) !== "pass" && ran.get(s.id) !== "fail");
   if (failures.length || rows.some((s) => ran.get(s.id) === "fail")) return 1;
   if (notRun.length) { for (const s of notRun) err(`scan ${s.id}: could not run (${ran.get(s.id) ?? "no result"})`); return 2; }
-  const held = await hold(root, rows, { err });
-  if (held !== 0) return held;
   out(`scan ${id}: ${rows.length} row(s) pass`);
   return 0;
 }
@@ -346,32 +328,6 @@ export async function tscOpens(root, s, { spawn = defaultSpawnAsync, env = proce
   finally { fs.rmSync(tmp, { recursive: true, force: true }); if (project) fs.rmSync(project.dir, { recursive: true, force: true }); }
 }
 
-// A check that says it reads less than the repository is held to it each time it runs: the gate keeps its pass
-// until what it names changes, so a file it opens and does not name would change without the check running again.
-// 0 when every row keeps to its reads, 1 with the files when one does not, 2 when the files could not be listed.
-export async function holdToReads(root, rows, { err = (l) => console.error(l), opens = tscOpens, tracked = null } = {}) {
-  const typed = rows.filter((s) => ruleOf(s.id) === "tsc");
-  if (!typed.length) return 0;
-  const files = tracked ?? trackedFiles(root);
-  const lockRoots = lockRootsOf(files);
-  for (const s of typed) {
-    const reads = tscReads(s, { root, tracked: files, lockRoots });
-    if (reads.includes(".")) continue;
-    const opened = await opens(root, s);
-    if (opened.error) { err(`scan ${s.id}: could not run: the files the type check opens could not be listed: ${opened.error}`); return 2; }
-    const outside = outsideReads(opened.files, reads, root);
-    if (outside.length) {
-      err(`FAIL ${s.id}: the type check opens ${outside.length} file(s) outside what it says it reads: ${outside.slice(0, 10).join(", ")}${outside.length > 10 ? ", ..." : ""}`);
-      err(`FAIL ${s.id}: it reads ${reads.join(", ")}. Declare the workspace package these files belong to in ${s.cwd}/package.json; until then the gate would keep this pass when they change.`);
-      return 1;
-    }
-  }
-  return 0;
-}
-
-// What every crate of the root Cargo workspace builds from besides its own folder and its path dependencies.
-export const ROOT_CARGO_INPUTS = Object.freeze(["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo"]);
-
 // The one crate a cargo row names with -p, or null for a row that names none or several.
 // Cargo's target selectors: a test row that names any of them already says what it runs.
 const TARGET_SELECTORS = new Set(["--lib", "--bin", "--bins", "--test", "--tests", "--example", "--examples", "--bench", "--benches", "--all-targets", "--doc"]);
@@ -391,43 +347,6 @@ export function libraryOf(root, r, crateDirs = new Map()) {
 export function crateOfRow(cmd) {
   const names = [...new Set([...String(cmd).matchAll(/(?:^|\s)-p\s+([A-Za-z0-9_-]+)/g)].map((m) => m[1]))];
   return names.length === 1 ? names[0] : null;
-}
-
-// Split the root Cargo workspace's rows by crate. Each crate's workspace reads its folder, every path dependency it
-// reaches (transitively, through [workspace.dependencies] too), the root's [patch] paths and ROOT_CARGO_INPUTS. Rows
-// that name no crate (the pnpm test rows run from the root) stay in one workspace, `npm`; the gate needs a Class B
-// step in every workspace (qualification-gate config.go), so they run there as its `b`. A row whose crate has no folder
-// under crates/ is refused, so no row is dropped.
-export function splitRootByCrate(root, w, { exists = (f) => fs.existsSync(path.join(root, f)), dirsOf = null } = {}) {
-  const byName = new Map(crateWorkspaces.crateWorkspaces(root).map((c) => [c.name, c.dir]));
-  let patches = [];
-  try {
-    const manifest = loadTomlParse()(fs.readFileSync(path.join(root, "Cargo.toml"), "utf8"));
-    patches = Object.values(manifest.patch ?? {}).flatMap((t) => Object.values(t ?? {})).map((spec) => spec?.path).filter((p) => typeof p === "string").map((p) => path.posix.normalize(p.split(path.sep).join("/")));
-  } catch { patches = []; }
-  const base = [...ROOT_CARGO_INPUTS.filter((f) => exists(f)), ...patches];
-  const closure = dirsOf ?? ((dir) => pathDependencyDirs(path.join(root, dir)).map((d) => path.relative(root, d).split(path.sep).join("/")).filter((d) => d && !d.startsWith("..")));
-  const crates = new Map();
-  const rest = [];
-  for (const kind of ["b", "tests"]) {
-    for (const cmd of w[kind] ?? []) {
-      const name = crateOfRow(cmd);
-      if (!name) { rest.push(cmd); continue; }
-      if (!byName.has(name)) throw new Error(`right-release steps: root row names crate ${name}, which has no folder under crates/: ${cmd}`);
-      if (!crates.has(name)) crates.set(name, { b: [], tests: [] });
-      crates.get(name)[kind].push(cmd);
-    }
-  }
-  const out = [];
-  for (const [name, rows] of [...crates].sort(([a], [b]) => a.localeCompare(b))) {
-    const dir = byName.get(name);
-    const reads = [...new Set([dir, ...closure(dir), ...base])].sort();
-    out.push({ id: `crate-${name}`, kind: "cargo", dir: ".", reads, b: rows.b, build: [], tests: rows.tests });
-  }
-  // These commands have no proven Node-only capability. Preserve the managed
-  // native boundary instead of guessing from an npm/pnpm executable name.
-  if (rest.length) out.push({ id: "npm", kind: "cargo", dir: ".", reads: ["."], b: rest, build: [], tests: [] });
-  return out;
 }
 
 // The planner's cargo rows (cross-targets.mjs oneOutput) say `--profile release` and name the host's `--target`. The
@@ -485,7 +404,7 @@ export function windowsEnvWords(cmd) {
 
 // The step list for one host, in the shape of RustRight's qualification gate (qualification-gate/src/config.go):
 // `checks` (Class A, one per rule or per row) and `workspaces` with `b`, `build`, `package` and `tests`.
-export function generateSteps(root, { host, runner = "right-release", fingerprints = [], checkerDir = CHECKER_DIR } = {}) {
+export function generateSteps(root, { host, runner = "right-release", fingerprints = [] } = {}) {
   const platform = HOSTS[host];
   if (!platform) throw new Error(`right-release steps: --host must be linux, darwin or win32 (got ${JSON.stringify(host)})`);
   // A standalone step list has no implicit CI shard to inherit omitted tests.
@@ -494,7 +413,7 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   for (const s of planned.scans) {
     if (s.deferred && !s.advise) throw new Error(`right-release steps: required row ${s.id} cannot be generated: ${s.deferred}; resolve the prerequisite before replacing the step list`);
   }
-  const rendered = renderPlannedSteps(root, planned, { host, runner, fingerprints, checkerDir });
+  const rendered = renderPlannedSteps(root, planned, { host, runner, fingerprints });
   return platform === "win32" ? rendered : { ...rendered, list: forGate(rendered.list) };
 }
 
@@ -502,7 +421,7 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
 // which verifies that mandatory work was not omitted before rendering. This
 // separate function also lets source tests inspect the Cargo command mapping
 // without claiming that an incomplete standalone plan qualifies the app.
-export function renderPlannedSteps(root, planned, { host, runner = "right-release", fingerprints = [], checkerDir = CHECKER_DIR } = {}) {
+export function renderPlannedSteps(root, planned, { host, runner = "right-release", fingerprints = [] } = {}) {
   const platform = HOSTS[host];
   if (!platform) throw new Error(`right-release steps: invalid host ${JSON.stringify(host)}`);
   const notes = [];
@@ -519,39 +438,14 @@ export function renderPlannedSteps(root, planned, { host, runner = "right-releas
   const repoName = repositoryName(root);
   const tracked = trackedFiles(root);
   const lockRoots = lockRootsOf(tracked);
-  // One reading of each Cargo workspace's manifests for all of its rows.
-  const cargoWorkspaces = new Map();
-  const tomlParse = loadTomlParse();
-  const cargoWorkspaceOf = (dir) => {
-    if (!cargoWorkspaces.has(dir)) cargoWorkspaces.set(dir, cargoWorkspace(dir, tracked, { read: (f) => fs.readFileSync(path.join(root, f), "utf8"), parse: tomlParse, isLink }));
-    return cargoWorkspaces.get(dir);
-  };
-  const links = trackedLinks(root);
-  const isLink = (f) => { if (links.has(f)) return true; try { return fs.lstatSync(path.join(root, f)).isSymbolicLink(); } catch { return true; } };
-  // The version feed, where it is a file of this commit: the checks that read it name it, and the checker's word
-  // leaves it out, so recording a published version does not run every check again (gate/check-reads.mjs).
-  const feed = checkerFeed(tracked, root, checkerDir);
   checks.push({ id: "app-rules", kind: "node", cmd: `${runner} scan ${repoName && SCAN_OPTION.repository.test(repoName) ? `--repository=${repoName} ` : ""}app-rules`, dir: ".", reads: ["."] });
+  // Scan check rows only: each check reads the repository; the gate runs them and no read-set is synthesised here.
   for (const [rule, rows] of [...byRule].sort(([a], [b]) => a.localeCompare(b))) {
-    if (PER_FILE[rule]) {
-      // The files the rule checks and the files that decide how (gate/check-reads.mjs), not the repository.
-      checks.push({ id: rule, kind: checkKind(rule), cmd: `${runner} scan ${perFileKeyWord(rule, PER_FILE[rule], tracked, { root, checkerDir })}${rule}`, dir: ".", reads: perFileReads(rule, PER_FILE[rule], tracked, { root, checkerDir }), files: PER_FILE[rule] });
-      continue;
-    }
+    if (PER_FILE[rule]) { checks.push({ id: rule, kind: checkKind(rule), cmd: `${runner} scan ${rule}`, dir: ".", reads: ["."], files: PER_FILE[rule] }); continue; }
     const perRow = rows.length > 1 && rows.every((r) => r.id.includes(":"));
-    // A type check reads its package, the workspace packages it declares and its install (gate/check-reads.mjs);
-    // `scan` holds it to that on every run. Every other rule without a list of its files reads the repository.
-    const readsOf = (r) => (rule === "tsc" ? tscReads(r, { root, tracked, lockRoots })
-      : rule === "cargo-package-list" ? cargoPackageReads(r, { tracked, workspace: cargoWorkspaceOf, isLink })
-      : READS_ARE_FILES.has(rule) && Array.isArray(r.files) && r.files.length ? [...new Set(r.files.map(posix))].sort() : ["."]);
-    // A cargo-package-list row also depends on the names of the files in every crate of its workspace: one word.
-    const wordOf = (r, reads) => (rule === "cargo-package-list" ? cargoLayoutWord(r, reads, cargoWorkspaceOf) : "");
-    const check = (id, r) => { const reads = r ? readsOf(r) : ["."]; return { id, kind: checkKind(rule), cmd: `${runner} scan ${r ? wordOf(r, reads) : ""}${id}`, dir: ".", reads }; };
-    if (perRow) for (const r of rows) checks.push(check(r.id, r));
-    else checks.push(check(rule, rows.length === 1 ? rows[0] : null));
+    if (perRow) for (const r of rows) checks.push({ id: r.id, kind: checkKind(rule), cmd: `${runner} scan ${r.id}`, dir: ".", reads: ["."] });
+    else checks.push({ id: rule, kind: checkKind(rule), cmd: `${runner} scan ${rule}`, dir: ".", reads: ["."] });
   }
-  // A check that reads less than the repository names the feed too, unless its rule is shown not to open it.
-  for (const c of checks) c.reads = feedReads(c.id.split(":")[0], c.reads, feed);
   // Class B and tests: one Cargo workspace per folder the rows run in. A test row is built in `b` with
   // --no-run and run in `tests` with the same words, so the test step compiles nothing.
   const workspaces = new Map();
@@ -603,13 +497,6 @@ export function renderPlannedSteps(root, planned, { host, runner = "right-releas
       w.b.push(words(r));
     }
   }
-  // The root Cargo workspace becomes one gate workspace per crate, so `gate run --workspace crate-<name>` builds
-  // and tests one crate and a change reruns only the crates that read it (orthic#36 proposal 77).
-  if (workspaces.has(".:cargo")) {
-    const split = splitRootByCrate(root, workspaces.get(".:cargo"));
-    workspaces.delete(".:cargo");
-    for (const w of split) workspaces.set(`crate:${w.id}`, w);
-  }
   // The rules and the tests need the repository's Node dependencies, which a commit does not carry: one setup
   // step installs them from the frozen lockfile, keyed on the lockfile and every manifest it covers.
   const setup = [];
@@ -645,9 +532,8 @@ export function renderPlannedSteps(root, planned, { host, runner = "right-releas
   const list = {
     env: ["RUSTDOCFLAGS"],
     setup,
-    // In every check's key: the tools on the machine, and the checker's own code. A check that reads less than the
-    // repository would otherwise keep its pass when the code that judges it changes (bogusyogi/orthic#36).
-    fingerprints: [...new Set([...TOOL_FINGERPRINTS, checkerFingerprint(checkerDir, { without: feed === null ? [] : [VERSION_FEED] }), ...fingerprints])],
+    // In every check's key: the tools on the machine.
+    fingerprints: [...new Set(["node --version", "pnpm --version", ...fingerprints])],
     checks,
     workspaces: [...workspaces.values()].filter((w) => w.b.length || w.build.length || w.tests.length || w.package?.length).map((w) => ({ ...w, build: w.build, tests: w.tests })),
   };

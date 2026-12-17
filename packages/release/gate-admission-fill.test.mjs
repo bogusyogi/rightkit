@@ -21,14 +21,15 @@ const FOLDER = path.resolve(os.tmpdir(), "gate-store", "step-key");
 const RELEASE_ID = "app-1.0.0-aaaaaaaa";
 process.env[LEGACY_RELEASES_ENV] = RELEASE_ID;
 
-const reply = (over = {}) => ({ class_a: "pass", commit: COMMIT, to: "package", workspaces: { app: { not_stored: [], stored: [
+const reply = (over = {}) => ({ build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass", class_a: "pass", commit: COMMIT, to: "package", workspaces: { app: { not_stored: [], stored: [
   { step: "package", class: "package", folder: FOLDER, sha256: { "setup.exe": D1, "setup.exe.sig": D2 } }] } }, ...over });
 const withDigest = (digest) => reply({ workspaces: { app: { not_stored: [], stored: [{ step: "package", class: "package", folder: FOLDER, sha256: { "setup.exe": digest, "setup.exe.sig": D2 } }] } } });
-const EXPECTED = { commit: COMMIT, to: "package", entries: [{ workspace: "app", step: "package", rel: "setup.exe", sha256: D1 }, { workspace: "app", step: "package", rel: "setup.exe.sig", sha256: D2 }] };
+const DIGESTS = { build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass" };
+const EXPECTED = { commit: COMMIT, to: "package", ...DIGESTS, entries: [{ workspace: "app", step: "package", rel: "setup.exe", sha256: D1 }, { workspace: "app", step: "package", rel: "setup.exe.sig", sha256: D2 }] };
 
 // The gate stand-in: `gate version` answers the pin (not counted); everything else is counted and answered with `stdout`.
 const standIn = (stdout, status = 0, calls = []) => (file, argv, options) => {
-  if (argv[0] === "version") return { status: 0, stdout: `simple-gate 0.5.0 ${GATE_COMMIT}\n`, stderr: "" };
+  if (argv[0] === "version") return { status: 0, stdout: `simple-gate 0.6.0 ${GATE_COMMIT}\n`, stderr: "" };
   calls.push({ file, argv, cwd: options?.cwd });
   return { status, stdout: typeof stdout === "string" ? stdout : JSON.stringify(stdout) };
 };
@@ -152,7 +153,7 @@ test("a seal whose files no longer match their hashes is not given a record", ()
   } finally { s.done(); }
 });
 
-// The door: a stand-in gate answers `version`, `run` (the requested stage) and `stored`.
+// The door: a stand-in 0.6.0 gate answers `version`, `preflight`, `build` (detached) with `wait` and `status`, and `stored`.
 const pass = (to) => ({ status: 0, stdout: { status: "pass", to, commit: COMMIT, class_a: {
   status: "pass", counts: { total: 1, cached: 1, ran: 0, failed: 0, skipped: 0 }, checks: [{ id: "standard", status: "cached" }],
 } } });
@@ -161,9 +162,12 @@ const doorIo = (repo, { run = pass("build"), stored = reply(), storedStatus = 0 
   const lines = []; const errors = [];
   const spawn = (cmd, argv, opts) => {
     if (cmd === "git") { calls.push([cmd, ...argv]); return { status: 0, stdout: `${COMMIT}\n` }; }
-    if (argv[0] === "version") return { status: 0, stdout: `simple-gate 0.5.0 ${GATE_COMMIT}\n`, stderr: "" };
+    if (argv[0] === "version") return { status: 0, stdout: `simple-gate 0.6.0 ${GATE_COMMIT}\n`, stderr: "" };
     calls.push([cmd, ...argv]);
-    if (argv[0] === "run") return { status: run.status, stdout: JSON.stringify(run.stdout), stderr: "" };
+    if (argv[0] === "preflight") return { status: run.status, stdout: JSON.stringify(run.stdout), stderr: "" };
+    if (argv[0] === "build") return run.status === 0 ? { status: 0, stdout: JSON.stringify({ run_id: "r1", state: "running" }), stderr: "" } : { status: run.status, stdout: JSON.stringify(run.stdout), stderr: "" };
+    if (argv[0] === "wait") return { status: 0, stdout: "", stderr: "" };
+    if (argv[0] === "status") return { status: 0, stdout: JSON.stringify(run.stdout), stderr: "" };
     if (argv[0] === "stored") return { status: storedStatus, stdout: JSON.stringify(stored), stderr: "" };
     return { status: 2, stdout: "", stderr: "" };
   };
@@ -181,7 +185,7 @@ test("the door: after the gate's run passes it asks `gate stored` once and write
     for (const name of ["preflight", "check"]) {
       const light = doorIo(s.repo, { run: pass("check") });
       assert.equal(runGoDoor(["--to", name, "--commit", COMMIT], light.options), 0);
-      assert.deepEqual(light.calls.map((c) => c[1]), ["run"]);
+      assert.deepEqual(light.calls.map((c) => c[1]), ["preflight"]);
       assert.equal(s.read().gateAdmission, undefined);
     }
 
@@ -210,7 +214,7 @@ test("the door: a pass whose `gate stored` is not clean keeps its exit 0, writes
     assert.match(d.errors.join(" | "), /gate admission not written: .*keeps no output for step\(s\) package/);
     const plain = doorIo(bare);
     assert.equal(runGoDoor(["--to", "compile", "--commit", COMMIT], plain.options), 0);
-    assert.deepEqual(plain.calls.map((c) => c[1]), ["run"], "only the gate's own run: no git, no stored");
+    assert.deepEqual(plain.calls.map((c) => c[1]), ["build", "wait", "status"], "only the gate's own run: no git, no stored");
   } finally { s.done(); fs.rmSync(bare, { recursive: true, force: true }); }
 });
 
@@ -296,7 +300,7 @@ test("P0-3: signed desktop seal admits via commit-qualified binding when .gate.t
   const s = signedSealedRepo();
   try {
     const noOutputsBuild = {
-      class_a: "pass",
+      class_a: "pass", build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass",
       commit: COMMIT,
       to: "build",
       workspaces: {
@@ -317,6 +321,7 @@ test("P0-3: signed desktop seal admits via commit-qualified binding when .gate.t
       binding: "commit-qualified",
       workspaces: ["tauri-app-next", "tauri-app-next-qa-e2e"],
       entries: [],
+      ...DIGESTS,
     });
     assert.deepEqual(written.producer, { files: [] });
     assert.deepEqual(written.final, { files: s.manifest.files });
@@ -363,7 +368,7 @@ test("P0-3: signed desktop seal splits producer.files (bound to gate stored) fro
   const s = signedSealedRepo();
   try {
     const producerReply = {
-      class_a: "pass",
+      class_a: "pass", build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass",
       commit: COMMIT,
       to: "build",
       workspaces: {
@@ -383,6 +388,7 @@ test("P0-3: signed desktop seal splits producer.files (bound to gate stored) fro
       binding: "producer",
       workspaces: ["tauri-app-next"],
       entries: [{ workspace: "tauri-app-next", step: "build", rel: "heardright_next_bin", sha256: D2 }],
+      ...DIGESTS,
     });
     assert.deepEqual(written.producer, {
       files: [{ workspace: "tauri-app-next", step: "build", rel: "heardright_next_bin", name: "heardright_next_bin", sha256: D2 }],
@@ -415,7 +421,7 @@ test("P0-3 wiring: publish-update enforces gateAdmissionRefusal on non-dry-run a
 
   const s = signedSealedRepo();
   try {
-    const pkgNoOutputs = { class_a: "pass", commit: COMMIT, to: "package", workspaces: { "tauri-app-next": { not_stored: [], stored: [] } } };
+    const pkgNoOutputs = { build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass", class_a: "pass", commit: COMMIT, to: "package", workspaces: { "tauri-app-next": { not_stored: [], stored: [] } } };
     const r = flexReader(pkgNoOutputs);
     const got = fillGateAdmission({ repo: s.repo, commit: COMMIT, to: "package", readStored: r.read });
     assert.deepEqual(got, { filled: [s.sealedDir], problems: [] });
