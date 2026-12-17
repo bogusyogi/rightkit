@@ -16,7 +16,7 @@ fn slot(megabytes: u64, idle_seconds: u64) -> CacheSlot {
 
 #[test]
 fn the_budget_is_bytes_below_the_engine_cap() {
-    assert!(GENERATION_CACHE_BYTE_BUDGET < 1024 * MIB);
+    const { assert!(GENERATION_CACHE_BYTE_BUDGET < 1024 * MIB) };
     let old_row_cap = cache_slot_bytes(300_000);
     assert!(old_row_cap > 1024 * MIB, "{old_row_cap}");
     assert_eq!(cache_slot_bytes(2), 2 * ESTIMATED_BYTES_PER_ROW);
@@ -162,5 +162,5 @@ fn a_whole_graph_read_admitted_cannot_by_itself_pass_the_membrane_cap() {
         estimated_graph_bytes(MAX_WHOLE_GRAPH_READ_ROWS) <= MEMBRANE_FOOTPRINT_CAP_BYTES / 2,
         "{MAX_WHOLE_GRAPH_READ_ROWS}"
     );
-    assert!(GENERATION_CACHE_BYTE_BUDGET <= MEMBRANE_FOOTPRINT_CAP_BYTES / 2);
+    const { assert!(GENERATION_CACHE_BYTE_BUDGET <= MEMBRANE_FOOTPRINT_CAP_BYTES / 2) };
 }
