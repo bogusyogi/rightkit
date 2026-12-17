@@ -28,7 +28,7 @@ const EXPECTED = { commit: COMMIT, to: "package", entries: [{ workspace: "app", 
 
 // The gate stand-in: `gate version` answers the pin (not counted); everything else is counted and answered with `stdout`.
 const standIn = (stdout, status = 0, calls = []) => (file, argv, options) => {
-  if (argv[0] === "version") return { status: 0, stdout: `simple-gate 0.5.0 ${GATE_COMMIT}\n`, stderr: "" };
+  if (argv[0] === "version") return { status: 0, stdout: `simple-gate 0.6.0 ${GATE_COMMIT}\n`, stderr: "" };
   calls.push({ file, argv, cwd: options?.cwd });
   return { status, stdout: typeof stdout === "string" ? stdout : JSON.stringify(stdout) };
 };
@@ -152,7 +152,7 @@ test("a seal whose files no longer match their hashes is not given a record", ()
   } finally { s.done(); }
 });
 
-// The door: a stand-in gate answers `version`, `run` (the requested stage) and `stored`.
+// The door: a stand-in 0.6.0 gate answers `version`, `preflight`, `build` (detached) with `wait` and `status`, and `stored`.
 const pass = (to) => ({ status: 0, stdout: { status: "pass", to, commit: COMMIT, class_a: {
   status: "pass", counts: { total: 1, cached: 1, ran: 0, failed: 0, skipped: 0 }, checks: [{ id: "standard", status: "cached" }],
 } } });
@@ -161,9 +161,12 @@ const doorIo = (repo, { run = pass("build"), stored = reply(), storedStatus = 0 
   const lines = []; const errors = [];
   const spawn = (cmd, argv, opts) => {
     if (cmd === "git") { calls.push([cmd, ...argv]); return { status: 0, stdout: `${COMMIT}\n` }; }
-    if (argv[0] === "version") return { status: 0, stdout: `simple-gate 0.5.0 ${GATE_COMMIT}\n`, stderr: "" };
+    if (argv[0] === "version") return { status: 0, stdout: `simple-gate 0.6.0 ${GATE_COMMIT}\n`, stderr: "" };
     calls.push([cmd, ...argv]);
-    if (argv[0] === "run") return { status: run.status, stdout: JSON.stringify(run.stdout), stderr: "" };
+    if (argv[0] === "preflight") return { status: run.status, stdout: JSON.stringify(run.stdout), stderr: "" };
+    if (argv[0] === "build") return run.status === 0 ? { status: 0, stdout: JSON.stringify({ run_id: "r1", state: "running" }), stderr: "" } : { status: run.status, stdout: JSON.stringify(run.stdout), stderr: "" };
+    if (argv[0] === "wait") return { status: 0, stdout: "", stderr: "" };
+    if (argv[0] === "status") return { status: 0, stdout: JSON.stringify(run.stdout), stderr: "" };
     if (argv[0] === "stored") return { status: storedStatus, stdout: JSON.stringify(stored), stderr: "" };
     return { status: 2, stdout: "", stderr: "" };
   };
@@ -181,7 +184,7 @@ test("the door: after the gate's run passes it asks `gate stored` once and write
     for (const name of ["preflight", "check"]) {
       const light = doorIo(s.repo, { run: pass("check") });
       assert.equal(runGoDoor(["--to", name, "--commit", COMMIT], light.options), 0);
-      assert.deepEqual(light.calls.map((c) => c[1]), ["run"]);
+      assert.deepEqual(light.calls.map((c) => c[1]), ["preflight"]);
       assert.equal(s.read().gateAdmission, undefined);
     }
 
@@ -210,7 +213,7 @@ test("the door: a pass whose `gate stored` is not clean keeps its exit 0, writes
     assert.match(d.errors.join(" | "), /gate admission not written: .*keeps no output for step\(s\) package/);
     const plain = doorIo(bare);
     assert.equal(runGoDoor(["--to", "compile", "--commit", COMMIT], plain.options), 0);
-    assert.deepEqual(plain.calls.map((c) => c[1]), ["run"], "only the gate's own run: no git, no stored");
+    assert.deepEqual(plain.calls.map((c) => c[1]), ["build", "wait", "status"], "only the gate's own run: no git, no stored");
   } finally { s.done(); fs.rmSync(bare, { recursive: true, force: true }); }
 });
 

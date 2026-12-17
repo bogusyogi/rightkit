@@ -16,7 +16,7 @@ const FOLDER = path.resolve(os.tmpdir(), "gate-store", "step-key");
 const reply = (over = {}) => ({ class_a: "pass", commit: COMMIT, to: "package", workspaces: { app: { not_stored: [], stored: [
   { step: "package", class: "package", folder: FOLDER, sha256: { "setup.exe": D1, "setup.exe.sig": D2 } }] } }, ...over });
 // `gate version` is the pin check made before `gate stored` (the door's own); it is answered here and not counted among the calls.
-const standIn = (stdout, status = 0, calls = [], commit = GATE_COMMIT) => (file, argv, options) => { if (argv[0] === "version") return { status: 0, stdout: `simple-gate 0.5.0 ${commit}\n`, stderr: "" }; calls.push({ file, argv, cwd: options.cwd }); return { status, stdout: typeof stdout === "string" ? stdout : JSON.stringify(stdout) }; };
+const standIn = (stdout, status = 0, calls = [], commit = GATE_COMMIT) => (file, argv, options) => { if (argv[0] === "version") return { status: 0, stdout: `simple-gate 0.6.0 ${commit}\n`, stderr: "" }; calls.push({ file, argv, cwd: options.cwd }); return { status, stdout: typeof stdout === "string" ? stdout : JSON.stringify(stdout) }; };
 const readFile = () => Buffer.from("gate");
 const reader = (stdout, status = 0, pinned = GATE_COMMIT) => { const calls = []; return { calls, read: ({ commit }) => readGateStored({ commit, repo: os.tmpdir(), managedGate: () => ({ gate: "gate" }), readFile, spawn: standIn(stdout, status, calls, pinned) }) }; };
 const recordOf = (r) => gateAdmissionRecord({ commit: COMMIT, stored: readGateStored({ commit: COMMIT, repo: os.tmpdir(), managedGate: () => ({ gate: "gate" }), readFile, spawn: standIn(r) }) });
