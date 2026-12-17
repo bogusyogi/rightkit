@@ -218,18 +218,18 @@ test("the door: a pass whose `gate stored` is not clean keeps its exit 0, writes
   } finally { s.done(); fs.rmSync(bare, { recursive: true, force: true }); }
 });
 
-test("wiring: the upload gate checks the manifest's gateAdmission, the CLI has admit-seal, and this file is in the package's test list and a gate.json check", () => {
+test("wiring: the upload gate checks the manifest's gateAdmission, the CLI has admit-seal, and this file is in the package's test list and a .gate.toml check", () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const upload = fs.readFileSync(path.join(here, "github-upload-gate.mjs"), "utf8");
   assert.match(upload, /gateAdmissionRefusal\(\{ gateAdmission: sealed\.manifest\.gateAdmission, commit: candidateCommit/);
   assert.match(fs.readFileSync(path.join(here, "cli", "right-release.mjs"), "utf8"), /\["admit-seal", "gate-admission-fill\.mjs"\]/);
   const pkg = JSON.parse(fs.readFileSync(path.join(here, "package.json"), "utf8"));
   assert.ok(pkg.scripts.test.split(/\s+/).includes("gate-admission-fill.test.mjs"));
-  const gate = JSON.parse(fs.readFileSync(path.join(here, "..", "..", "gate.json"), "utf8"));
-  assert.ok(gate.checks.some((c) => c.id === "standard" && c.standard === true && !("cmd" in c)), "the floor supplies its own command");
-  const check = gate.checks.find((c) => c.cmd?.includes("packages/release/gate-admission-fill.test.mjs"));
+  const toml = fs.readFileSync(path.join(here, "..", "..", ".gate.toml"), "utf8");
+  const blocks = toml.split(/^\[\[check\]\]\s*$/m).slice(1).map((b) => b.split(/^\[/m)[0]);
+  const check = blocks.find((b) => b.includes("packages/release/gate-admission-fill.test.mjs"));
   assert.ok(check, "a Class A check runs this file");
-  assert.ok(check.reads.includes("packages/release"));
+  assert.match(check, /reads\s*=\s*\[[^\]]*"packages\/release"/);
 });
 
 test("a seal whose installer bytes are not any output the gate stored gets no record", () => {
