@@ -731,9 +731,13 @@ pub fn unconfirmed(thread: &str) -> Vec<Unconfirmed> {
     else {
         return Vec::new();
     };
-    let now = now_secs();
+    unconfirmed_in(&claimed, now_secs())
+}
+
+/// `unconfirmed` for the `claimed` folder of one thread, judged at `now` (unix seconds).
+fn unconfirmed_in(claimed: &Path, now: u64) -> Vec<Unconfirmed> {
     let mut out = Vec::new();
-    for entry in std::fs::read_dir(&claimed).into_iter().flatten().flatten() {
+    for entry in std::fs::read_dir(claimed).into_iter().flatten().flatten() {
         let path = entry.path();
         if path.extension().is_none_or(|x| x != "sent") {
             continue;
@@ -1943,5 +1947,130 @@ mod parked_tests {
         park_in(&root, "thread-1", "../m-1");
         assert!(!root.join("thread-1").join("parked").exists());
         assert!(!take_parked_in(&root, "thread-1", "../m-1"));
+    }
+}
+
+#[cfg(test)]
+mod body_tests {
+    use super::*;
+
+    /// A thread inbox with its `claimed` folder, and a chat store for the receipts.
+    fn thread(name: &str) -> (PathBuf, PathBuf, super::super::store::Store) {
+        let root = std::env::temp_dir().join(format!("chat-body-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (dir, chat) = (root.join("inbox"), root.join("chat"));
+        std::fs::create_dir_all(dir.join("claimed")).expect("an inbox");
+        std::fs::create_dir_all(&chat).expect("a chat folder");
+        let claimed = dir.join("claimed");
+        (
+            dir,
+            claimed,
+            super::super::store::Store::at_chat_folder(&chat),
+        )
+    }
+
+    /// A body emitted `age` seconds ago: its `.sent` file and its `.pending` mark.
+    fn emitted(claimed: &Path, id: &str, age: u64, text: &str) -> u64 {
+        let at = now_secs() - age;
+        std::fs::write(claimed.join(format!("{id}.{at}.sent")), text).expect("a sent body");
+        std::fs::write(claimed.join(format!("{id}.pending")), b"").expect("a pending mark");
+        at
+    }
+
+    #[test]
+    fn a_body_whose_marker_is_in_the_transcript_is_confirmed() {
+        let (dir, claimed, store) = thread("confirm");
+        emitted(&claimed, "m-seen", 5, "the body");
+        emitted(&claimed, "m-absent", 5, "the body");
+        let transcript = dir.join("rollout.jsonl");
+        let line = format!(
+            "{{\"text\":\"[chat from Codex chat \\\"A\\\"{}chat reply m-seen --stdin]\"}}\n",
+            super::super::envelope::body_marker("m-seen")
+        );
+        std::fs::write(&transcript, line).expect("a transcript");
+        assert!(confirm_bodies(
+            &store,
+            &claimed,
+            &transcript.to_string_lossy()
+        ));
+        assert!(!claimed.join("m-seen.pending").exists());
+        assert!(claimed.join("m-absent.pending").exists());
+    }
+
+    #[test]
+    fn a_wake_line_with_the_id_but_no_marker_confirms_nothing() {
+        let (dir, claimed, store) = thread("wake");
+        emitted(&claimed, "m-wake", 5, "the body");
+        let transcript = dir.join("rollout.jsonl");
+        std::fs::write(&transcript, "a message m-wake is waiting\n").expect("a transcript");
+        assert!(confirm_bodies(
+            &store,
+            &claimed,
+            &transcript.to_string_lossy()
+        ));
+        assert!(claimed.join("m-wake.pending").exists());
+    }
+
+    #[test]
+    fn nothing_pending_reads_no_transcript() {
+        let (dir, claimed, store) = thread("none");
+        let transcript = dir.join("rollout.jsonl");
+        std::fs::write(&transcript, "x").expect("a transcript");
+        assert!(!confirm_bodies(
+            &store,
+            &claimed,
+            &transcript.to_string_lossy()
+        ));
+    }
+
+    #[test]
+    fn an_unconfirmed_body_is_resent_once() {
+        let (dir, claimed, _store) = thread("resend");
+        let at = emitted(&claimed, "m-1", CLAIM_TIMEOUT_SECS + 1, "the body");
+        let sent = claimed.join(format!("m-1.{at}.sent"));
+        resend_unconfirmed(&dir, &claimed, &sent, now_secs());
+        assert!(!claimed.join("m-1.pending").exists());
+        assert!(claimed.join("m-1.resent").exists());
+        assert!(!sent.exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("m-1.txt")).expect("the requeued body"),
+            "the body"
+        );
+
+        // The second emission is also unconfirmed: it is not handed over a third time.
+        std::fs::remove_file(dir.join("m-1.txt")).expect("the claim took it");
+        let at = emitted(&claimed, "m-1", CLAIM_TIMEOUT_SECS + 1, "the body");
+        let sent = claimed.join(format!("m-1.{at}.sent"));
+        resend_unconfirmed(&dir, &claimed, &sent, now_secs());
+        assert!(!dir.join("m-1.txt").exists());
+        assert!(sent.exists());
+        assert!(claimed.join("m-1.pending").exists());
+        let listed = unconfirmed_in(&claimed, now_secs());
+        assert_eq!(
+            listed,
+            vec![Unconfirmed {
+                id: "m-1".to_string(),
+                emitted_secs: at,
+                text: "the body".to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_young_or_confirmed_body_is_not_resent() {
+        let (dir, claimed, _store) = thread("young");
+        let at = emitted(&claimed, "m-young", 5, "the body");
+        let sent = claimed.join(format!("m-young.{at}.sent"));
+        resend_unconfirmed(&dir, &claimed, &sent, now_secs());
+        assert!(!dir.join("m-young.txt").exists());
+        assert!(claimed.join("m-young.pending").exists());
+        assert!(unconfirmed_in(&claimed, now_secs()).is_empty());
+
+        let at = emitted(&claimed, "m-done", CLAIM_TIMEOUT_SECS + 1, "the body");
+        std::fs::remove_file(claimed.join("m-done.pending")).expect("confirmed");
+        let sent = claimed.join(format!("m-done.{at}.sent"));
+        resend_unconfirmed(&dir, &claimed, &sent, now_secs());
+        assert!(!dir.join("m-done.txt").exists());
+        assert!(unconfirmed_in(&claimed, now_secs()).is_empty());
     }
 }
