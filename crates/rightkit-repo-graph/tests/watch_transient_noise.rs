@@ -108,6 +108,10 @@ fn scratch_files_alone_report_nothing() {
     let root = scratch("scratch-only");
     fs::write(root.join("a.rs"), "fn a() {}\n").expect("seed");
     let mut watcher = NativeWatcher::new(config(&root)).expect("watcher");
+    // macOS FSEvents can deliver the seed write that landed just before the stream started. That
+    // is the target's own change, not scratch noise, so it is drained before the scratch names are
+    // written.
+    let _ = collect(&mut watcher, Duration::from_millis(SETTLE_MS * 4));
 
     fs::write(root.join("a.rs.tmp.9001.beef"), "partial").expect("temp");
     fs::remove_file(root.join("a.rs.tmp.9001.beef")).expect("remove temp");
