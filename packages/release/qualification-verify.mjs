@@ -16,6 +16,7 @@ export function hostPathKey(p, platform) {
   return s.toLowerCase();
 }
 
+const distinct = (xs) => Array.isArray(xs) && xs.every((x) => typeof x === "string" && x) && new Set(xs).size === xs.length;
 const refuse = (message) => { throw new Error(`publication admission refused: ${message}`); };
 const requireThat = (condition, message) => { if (!condition) refuse(message); };
 
@@ -55,6 +56,20 @@ export function verifyConsolidatedNonSuccessJob(receipt, { pins, expected }) {
   return { authority: "shadow", qualified: false, jobId: expected.jobId, requestDigest, status, exitCode, outcome };
 }
 
+/**
+ * The gate's preflight verdict for one commit: the file must sit at `<GATE_HOME>/results/<repoKey>/<commit>/preflight.json`, hash to
+ * `sha256`, and say `rustright.preflight/1`, this commit and tree, `status: "pass"`, and exactly the expected check ids, all passing.
+ */
+export function verifyPreflightVerdict({ path: file, sha256, platform, expected, read }) {
+  requireThat(hostPathKey(file, platform).endsWith(`/results/${expected.repoKey}/${expected.commit}/preflight.json`), "preflight verdict is not the requested repository and commit's results/<repoKey>/<commit>/preflight.json");
+  const raw = read(file);
+  requireThat(evidenceDigest(raw) === sha256, "preflight verdict digest differs");
+  let a; try { a = JSON.parse(String(raw)); } catch { refuse("preflight verdict is not JSON"); }
+  requireThat(a?.schema === "rustright.preflight/1" && a.commit === expected.commit && a.tree === expected.tree && a.status === "pass", "preflight verdict identity or result differs");
+  requireThat(distinct(expected.checkIds) && expected.checkIds.length > 0 && Array.isArray(a.checks) && a.counts?.total === a.checks.length && a.counts.fail === 0 && a.checks.length === expected.checkIds.length && distinct(a.checks.map((c) => c.id)) && a.checks.every((c) => ["pass", "cached"].includes(c.status) && expected.checkIds.includes(c.id)), "preflight has missing, duplicate, unexpected or failing checks");
+  return raw;
+}
+
 export function verifyConsolidatedQualificationJob(receipt, { pins, expected, readClassA }) {
   const { requestDigest, payload, claimExpectation } = verifyConsolidatedEnding(receipt, pins, expected);
   requireThat(payload.result.status === "SUCCEEDED", "job did not succeed");
@@ -62,15 +77,8 @@ export function verifyConsolidatedQualificationJob(receipt, { pins, expected, re
   requireThat(gate.snapshotUnchanged === true && isAbsolutePath(gate.snapshot) && isAbsolutePath(gate.classA), "job lacks an unchanged snapshot or absolute evidence paths");
   requireThat(SHA256_HEX.test(expected.policyDigest ?? "") && payload.policy?.digest === expected.policyDigest && SHA256_HEX.test(payload.policy?.toolchain ?? ""), "job policy or toolchain is not bound");
   requireThat(SHA256_HEX.test(gate.classASha256 ?? "") && typeof readClassA === "function", "Class A evidence bytes unavailable");
-  // Owner ruling, 7 December 2026 (RustRight 9aeb601): a receipt names a write-once verdict keyed by its digest,
-  // <GATE_HOME>/verdicts/<repoKey>/<commit>/<classASha256>.json, which gate trim keeps while any receipt names it.
-  requireThat(hostPathKey(gate.classA, pins.platform).endsWith(`/verdicts/${expected.repoKey}/${expected.commit}/${gate.classASha256}.json`), "Class A verdict is not the requested repository and commit's write-once verdict");
-  const raw = readClassA(gate.classA);
-  requireThat(evidenceDigest(raw) === gate.classASha256, "Class A evidence digest differs");
-  let a; try { a = JSON.parse(String(raw)); } catch { refuse("Class A verdict is not JSON"); }
-  requireThat(a?.schema === "rightkit.class-a-verdict/1" && a.commit === expected.commit && a.tree === expected.tree && a.repoKey === expected.repoKey && a.workspace === "." && a.status === "pass" && a.policyDigest === expected.policyDigest, "Class A verdict identity or result differs");
-  const distinct = (xs) => Array.isArray(xs) && xs.every(x => typeof x === "string" && x) && new Set(xs).size === xs.length;
-  requireThat(distinct(expected.checkIds) && expected.checkIds.length > 0 && Array.isArray(a.scans) && a.scanCount === a.scans.length && a.scans.length === expected.checkIds.length && distinct(a.scans.map(s => s.id)) && a.scans.every(s => s.status === "pass" && expected.checkIds.includes(s.id)), "Class A has missing, duplicate, unexpected or failing checks");
+  // Gate 0.6.0 (STAGE-CONTRACTS section 2): the verdict is <GATE_HOME>/results/<repoKey>/<commit>/preflight.json; the receipt names its digest.
+  verifyPreflightVerdict({ path: gate.classA, sha256: gate.classASha256, platform: pins.platform, expected, read: readClassA });
   const steps = payload.result.steps;
   requireThat(distinct(expected.stepNames) && expected.stepNames.length > 0 && Array.isArray(steps) && steps.length === expected.stepNames.length && steps.every((s, i) => s.name === expected.stepNames[i] && ["pass", "cached"].includes(s.status) && SHA256_HEX.test(s.inputs ?? "")), "job has missing, unexpected, reordered or failing sealed steps");
   return { authority: "shadow", jobId: expected.jobId, requestDigest, payload, claimExpectation };
