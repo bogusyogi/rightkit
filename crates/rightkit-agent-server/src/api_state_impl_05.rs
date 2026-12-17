@@ -4,6 +4,26 @@ impl DaemonState {
         lock_recover(&self.sessions, "sessions").get(id).cloned()
     }
 
+    pub(crate) fn live_ancestors_of(&self, session_id: &str) -> Vec<Arc<LiveSession>> {
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        seen.insert(session_id.to_string());
+        let mut cursor = self
+            .get_session(session_id)
+            .and_then(|session| session.parent_session_id.clone());
+        while let Some(id) = cursor {
+            if !seen.insert(id.clone()) {
+                break;
+            }
+            let Some(session) = self.get_session(&id) else {
+                break;
+            };
+            cursor = session.parent_session_id.clone();
+            out.push(session);
+        }
+        out
+    }
+
     /// Interrupt every live sub-agent whose parent is `parent_id`, returning how
     /// many were reached.
     ///

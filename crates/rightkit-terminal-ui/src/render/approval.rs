@@ -574,12 +574,12 @@ impl ApprovalOverlay {
             if let Some((added, removed)) = layout.counts {
                 right.push(Span::styled(
                     format!("+{added}"),
-                    Style::default().fg(theme.color(Role::Success)),
+                    theme.count_style(Role::Added),
                 ));
                 right.push(Span::raw(" "));
                 right.push(Span::styled(
                     format!("−{removed}"),
-                    Style::default().fg(theme.color(Role::Failure)),
+                    theme.count_style(Role::Removed),
                 ));
                 if layout.who.is_some() {
                     right.push(Span::raw("   "));
@@ -678,13 +678,13 @@ impl ApprovalOverlay {
                 // The card still clips itself to the screen it has.
                 let mut rows = create_diff_preview(changes, cwd, inner, APPROVAL_DIFF_ROWS, theme);
                 // The preview opens with a "Proposed Diff" heading and a
-                // spacer, and (for one file) a "(+a -d) path" row: the title
+                // spacer, and (for one file) a "+a −d path" row: the title
                 // row already says all of that.
                 if rows.len() > 2 {
                     rows.drain(..2);
                     let opens_with_header = rows.first().is_some_and(|row| {
                         let text: String = row.spans.iter().map(|s| s.content.as_ref()).collect();
-                        text.trim_start().starts_with("(+")
+                        text.trim_start().starts_with('+') && text.contains(" \u{2212}")
                     });
                     if changes.len() == 1 && opens_with_header {
                         rows.remove(0);
@@ -1237,7 +1237,12 @@ impl Cell for RoleMarkedCell {
     fn display_lines(&self, width: u16, theme: &Theme) -> Vec<Line<'static>> {
         // Aligned with the tool ledger: two spaces, glyph, then the line.
         let glyph = format!("  {} ", theme.glyph(self.glyph_role));
-        let marker = Span::styled(glyph, Style::default().fg(theme.color(self.glyph_role)));
+        let marker_style = match self.glyph_role {
+            Role::Success => Style::default().fg(theme.color(Role::Dim)),
+            Role::Failure => Style::default().add_modifier(Modifier::BOLD),
+            role => Style::default().fg(theme.color(role)),
+        };
+        let marker = Span::styled(glyph, marker_style);
         let cell = PrefixedWrappedCell::new(
             Line::from(Span::raw(self.summary.clone())),
             marker,

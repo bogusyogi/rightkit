@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.10
+
+- Requires `rightkit-llm` 0.8.0 (dependency requirement raised for the breaking `codex_originator` return; no API change here).
+
 ## 0.1.9
 
 - Requires `rightkit-repo-graph` 0.4.0 (dependency requirement raised; no API change here).

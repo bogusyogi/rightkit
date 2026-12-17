@@ -492,7 +492,12 @@ impl ListPicker {
                 {
                     spans.push(Span::styled(format!(" ({reason})"), dim));
                 }
-                lines.push(clipped_line(Line::from(spans), width.saturating_sub(2)));
+                let row = clipped_line(Line::from(spans), width.saturating_sub(2));
+                lines.push(if selected {
+                    row.style(theme.selected_style())
+                } else {
+                    row
+                });
                 if let Some(desc) = &item.description {
                     let desc_line = Line::from(vec![
                         Span::raw("    ".to_string()),
@@ -536,9 +541,9 @@ impl Component for ListPicker {
         if self.done {
             return;
         }
-        let lines = self.rows(area.width.saturating_sub(2), theme);
+        let lines = self.rows(area.width, theme);
         let block = Block::default()
-            .borders(Borders::ALL)
+            .borders(Borders::TOP | Borders::BOTTOM)
             .border_style(Style::default().fg(theme.color(Role::Border)));
         frame.render_widget(Paragraph::new(lines).block(block), area);
     }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0
+
+- **Breaking:** `codex_originator()` returns `Option<&str>`, and the `pi` fallback is gone. Without `set_codex_originator` or `with_originator`, ChatGPT sign-in refuses (`login` and `to_auth` return an OAuth error naming the fix), and chatgpt.com requests carry no `originator`. No host is sent under another product's name. Hosts that already set their own label (CodeRight: `coderight`) are unaffected. A blank `with_originator` is not a name. Tests: the refusal, the host's own label on the credential, and no borrowed header without a setter.
+
 ## 0.7.4
 
 - A native Anthropic stream that sent its `stop_reason` and then ended without `message_stop` now fails with its own message, `stream ended before completion: stop_reason without message_stop` (the constant `STOP_REASON_WITHOUT_MESSAGE_STOP`), apart from a stream cut before its `stop_reason` (still `stream ended before completion`). The model had finished, so a caller that retries cut streams can leave this one alone. The outcome is unchanged: the turn still fails rather than complete as a partial success.

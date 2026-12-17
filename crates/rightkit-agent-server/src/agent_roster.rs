@@ -53,8 +53,23 @@ impl AgentRoster {
                     last_tools: vec![],
                     provider: provider.map(str::to_string).filter(|p| !p.is_empty()),
                     cost_usd: None,
+                    parent_session_id: None,
                 },
             );
+        }
+    }
+
+    pub fn ensure_under(
+        &mut self,
+        sub_session_id: &str,
+        parent_session_id: &str,
+        role: &str,
+        model: &str,
+        provider: Option<&str>,
+    ) {
+        self.ensure(sub_session_id, role, model, provider);
+        if let Some(row) = self.rows.get_mut(sub_session_id) {
+            row.parent_session_id = Some(parent_session_id.to_string());
         }
     }
 
@@ -151,5 +166,73 @@ impl AgentRoster {
 
     pub fn rollup(&self, session_id: &str, now: &str) -> SessionUsageRollup {
         SessionUsageRollup::from_rows(session_id, &self.rows(), now)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_child_row_carries_no_parent_session_id() {
+        let mut roster = AgentRoster::default();
+        roster.ensure("child", "worker", "model-a", Some("anthropic"));
+        let rows = roster.rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].sub_session_id, "child");
+        assert_eq!(rows[0].parent_session_id, None);
+    }
+
+    #[test]
+    fn ensure_under_marks_a_descendant_row_with_its_parent() {
+        let mut roster = AgentRoster::default();
+        roster.ensure("child", "worker", "model-a", None);
+        roster.ensure_under("grandchild", "child", "reviewer", "model-b", Some("openai"));
+        let rows = roster.rows();
+        assert_eq!(
+            rows.iter()
+                .map(|r| r.sub_session_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["child", "grandchild"]
+        );
+        assert_eq!(rows[0].parent_session_id, None);
+        assert_eq!(rows[1].parent_session_id.as_deref(), Some("child"));
+        assert_eq!(rows[1].role, "reviewer");
+        assert_eq!(rows[1].model, "model-b");
+        assert_eq!(rows[1].provider.as_deref(), Some("openai"));
+        assert_eq!(rows[1].status, "running");
+    }
+
+    #[test]
+    fn descendant_usage_tools_and_status_update_its_own_row() {
+        let mut roster = AgentRoster::default();
+        roster.ensure("child", "worker", "model-a", None);
+        roster.ensure_under("grandchild", "child", "reviewer", "model-b", None);
+        roster.record_usage("grandchild", 30, 12, 5, None);
+        roster.record_tool("grandchild", "read_file");
+        roster.set_status("grandchild", "done");
+        let rows = roster.rows();
+        assert_eq!(rows[1].tokens_in, 30);
+        assert_eq!(rows[1].tokens_out, 12);
+        assert_eq!(rows[1].cache_read, 5);
+        assert_eq!(rows[1].tool_uses, 1);
+        assert_eq!(rows[1].last_tools, vec!["read_file".to_string()]);
+        assert_eq!(rows[1].status, "done");
+        assert_eq!(rows[1].parent_session_id.as_deref(), Some("child"));
+        assert_eq!(rows[0].tokens_in, 0);
+    }
+
+    #[test]
+    fn repeated_ensure_under_keeps_one_row_in_spawn_order() {
+        let mut roster = AgentRoster::default();
+        roster.ensure_under("a", "root-child", "r", "m", None);
+        roster.ensure_under("b", "root-child", "r", "m", None);
+        roster.ensure_under("a", "root-child", "r", "m", None);
+        let ids: Vec<String> = roster
+            .rows()
+            .into_iter()
+            .map(|r| r.sub_session_id)
+            .collect();
+        assert_eq!(ids, vec!["a".to_string(), "b".to_string()]);
     }
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.9
+
+- Requires `rightkit-llm` 0.8.0 (dependency requirement raised for the breaking `codex_originator` return; no API change here).
+
 ## 0.2.8
 
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.2.7 requires 0.4.9. The 0.2.7 manifest on crates.io stays as published; this version carries the new requirements.

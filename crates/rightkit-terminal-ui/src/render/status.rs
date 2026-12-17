@@ -334,12 +334,20 @@ pub fn clock(seconds: u64) -> String {
 fn stage_glyph(mark: StageMark, theme: &Theme) -> Span<'static> {
     let (g, role) = match mark {
         StageMark::Pending => ("○", Role::Dim),
-        StageMark::Active => ("●", Role::Running),
-        StageMark::Done => ("✓", Role::Success),
+        StageMark::Active => ("●", Role::Text),
+        StageMark::Done => ("✓", Role::Dim),
         StageMark::Retry => ("↻", Role::Attention),
         StageMark::Failed => ("✗", Role::Failure),
     };
-    Span::styled(g, Style::default().fg(theme.color(role)))
+    let style = Style::default().fg(theme.color(role));
+    Span::styled(
+        g,
+        if mark == StageMark::Active {
+            style.add_modifier(Modifier::BOLD)
+        } else {
+            style
+        },
+    )
 }
 
 /// The one bright line above the composer: `● <actor>  <operation>` on the
@@ -355,9 +363,7 @@ pub fn working_status_line(status: &WorkingStatus<'_>, width: u16, theme: &Theme
     let (glyph, glyph_style, op_role) = match status.state {
         WorkState::Working => (
             "●",
-            Style::default()
-                .fg(theme.accent())
-                .add_modifier(Modifier::BOLD),
+            Style::default().add_modifier(Modifier::BOLD),
             Role::Text,
         ),
         WorkState::Waiting => (

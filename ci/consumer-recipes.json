@@ -2748,7 +2748,7 @@
       "pkId": "PK26",
       "id": "ci/consumers/rightkit-llm/src/main.rs",
       "files": {
-        "Cargo.toml": "618be5c75cdd6e03331358fdd07c5622862f65314af624a4ed86773bee21c815",
+        "Cargo.toml": "c8f8d29f9200b6a09a9fb0ea2f9ee6eb311fa046af389e637ebd77ca02554292",
         "README.md": "b6615409fe6230ce89f536708e07002b33df0b9712c828baca6335480662e47a",
         "src/main.rs": "af9e5de71bcd646a770d34f76853e42621347b156f0a5cd6e440f138022c36fa"
       }
@@ -2829,7 +2829,7 @@
       "pkId": "PK34",
       "id": "ci/consumers/rightkit-hooks/src/main.rs",
       "files": {
-        "Cargo.toml": "12db4efbbcc6a1bd6ed038e995e4cb046c4cb33d3dfa805c80b19648bef11608",
+        "Cargo.toml": "b0ad3475c85bf09cc81f277e632abd2cd5daf28a2a3033690f7eed7c3c364d65",
         "README.md": "7b92ba222bcda5c0a6a37ab7de9c0433cdaa220a0c21ba576b81945ec9b0e8b9",
         "src/main.rs": "81b3c522d503e3cd84fc0be1efef048e20a4c99ab09f663df910f03b042d1e5b"
       }
@@ -2856,7 +2856,7 @@
       "pkId": "PK37",
       "id": "ci/consumers/rightkit-mcp/src/main.rs",
       "files": {
-        "Cargo.toml": "a968cd3bfb5ba08777cb8eed35291f1cf3bc5d907ed78196bfae77aa3bb4531f",
+        "Cargo.toml": "41f8895a92766b2de2ae77ec1b68c710c4abd62ff9253e2cbcd403264e352dcb",
         "README.md": "00380008eab8b972a86e80df704bbfbc2bbeb1361744e1e857409148c751139a",
         "src/main.rs": "01e99b7fdf687797cb1cfa605b26bfa725caee47718d4b0e98db08c36ad9ff94"
       }
@@ -3065,7 +3065,7 @@
       "pkId": "PK59",
       "id": "ci/consumers/rightkit-shorts/src/main.rs",
       "files": {
-        "Cargo.toml": "162f89fde6e0af1815edf023e4228e7f5153b54687ec7761ffbc2ab3cc07a065",
+        "Cargo.toml": "cf30abf406f838eb0008752810656bbe64d6afe1b761a857be78dfaa92e0c001",
         "README.md": "5768dd5f3b64232a861abb60fde3f2a628fb26682b23e3a66405491abd21e617",
         "src/main.rs": "0a1a41ad8d40b6447d77660665e4cbaee841e3a415ca89403d02034846bafc03"
       }
@@ -3209,7 +3209,7 @@
       "pkId": "PK75",
       "id": "ci/consumers/rightkit-agent-orchestration/src/main.rs",
       "files": {
-        "Cargo.toml": "ca9157357afcbbacf7a4c70851e9b1c9ebb3a9aa243370b0b6a9cab3acb45a12",
+        "Cargo.toml": "c68aa6bfe92f58d3c1faeb3e4619407cb78c4153b974b7904457e5847609e5d1",
         "README.md": "8c11cf6b00919b37e1490c56b1775e887be2c3107f473ba18748b47f94261687",
         "src/main.rs": "c9d49582aa1bcb19eb54d17ed826da3e9419db931901eb92af08ba744a7c793f"
       }
@@ -3571,7 +3571,7 @@
       "pkId": "PK119",
       "id": "ci/consumers/rightkit-terminal-ui/src/main.rs",
       "files": {
-        "Cargo.toml": "f9b2fac64620c2bb05e65d29ecff72facdc8bcd331807eaaa95e5ab9fe78d0c0",
+        "Cargo.toml": "9fdbc1450766fd061688f8232dcc419e6a6286dc15e0aaa4439ff3af1c0d6843",
         "README.md": "e76b805aff8f58bf541d4bdbf4f09d376673115f77ba4b479241df4107cc3335",
         "src/main.rs": "088859e4a5f4473575e8980cb07d25b618c4e907d636ed7f8884b710c0fae7c5"
       }
@@ -3773,7 +3773,7 @@
       "pkId": "PK147",
       "id": "ci/consumers/rightkit-dictation-text-pipeline/src/main.rs",
       "files": {
-        "Cargo.toml": "a2ce1cc64f4406bc0069d4a935ca471a68c3c2e187519fcc1b56313100f24e46",
+        "Cargo.toml": "8b72d50a95191497738438eb29202938bd8e74bee1f5a3c4d081ee25019bc93c",
         "README.md": "80247396b7693d90c48ed5c0e13643617271a1083c3c0f30b3892c7874061261",
         "src/main.rs": "b8adb436ff86d623705d8b5a8244f5a334e3593ea689efac365b3760613f4dc3"
       }
@@ -3827,7 +3827,7 @@
       "pkId": "PK155",
       "id": "ci/consumers/rightkit-agent-engine-mobile-runtime/src/main.rs",
       "files": {
-        "Cargo.toml": "68a2a79ee0286a6985fa41e34cbd73945ae5d848a079f7b997786c69d59ae27f",
+        "Cargo.toml": "1188d2465772ec898bc00ee07c552eb8b2c815ad57870ae3696090c681f9a65c",
         "README.md": "f17ba8cec47b768bdcb4a3b33b3d66d079b337a8d15a6d8f2395e56d89a152fd",
         "src/main.rs": "fddaf293530f847e22b223976664f3e5be4ccff6ccdaf7fc296d6026287e9f92"
       }

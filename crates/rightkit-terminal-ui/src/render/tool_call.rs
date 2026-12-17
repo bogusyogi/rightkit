@@ -231,7 +231,7 @@ impl Component for ToolCallBlock {
     fn render(&mut self, frame: &mut dyn crate::component::RenderFrame, area: Rect, theme: &Theme) {
         let color = theme.color(self.state.role());
         let block = Block::default()
-            .borders(Borders::ALL)
+            .borders(Borders::TOP | Borders::BOTTOM)
             .border_style(Style::default().fg(color))
             .title(self.title(theme));
         let paragraph = Paragraph::new(self.body(theme))

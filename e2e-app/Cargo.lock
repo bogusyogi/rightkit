@@ -6475,7 +6475,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-hooks"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -6550,7 +6550,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-llm"
-version = "0.7.4"
+version = "0.8.0"
 dependencies = [
  "rightkit-http",
  "serde",
@@ -6573,7 +6573,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mcp"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-fs",
