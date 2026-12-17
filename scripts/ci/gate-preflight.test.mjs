@@ -13,13 +13,24 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
 const jobs = new Map([["ci.yml", { jobs: { plan: {}, summary: {} } }]]);
 
+function parseTomlChecks(src) {
+  return src.split(/^\[\[check\]\]\s*$/m).slice(1).map((raw) => {
+    const block = raw.split(/^\[/m)[0];
+    const str = (k) => new RegExp(`^${k}\\s*=\\s*"((?:\\\\.|[^"\\\\])*)"`, "m").exec(block)?.[1]?.replace(/\\"/g, '"') ?? null;
+    const bool = (k) => new RegExp(`^${k}\\s*=\\s*(true|false)\\b`, "m").exec(block)?.[1] === "true";
+    const listRaw = /^reads\s*=\s*\[([\s\S]*?)\]/m.exec(block)?.[1] ?? "";
+    const reads = [...listRaw.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    return { id: str("id"), cmd: str("cmd"), reads_commit: bool("reads_commit"), reads };
+  });
+}
+
 test("the managed gate requires the full repository rules and declared CI inputs", () => {
-  const gate = JSON.parse(read("gate.json"));
-  const steps = gate.checks.filter((step) => step.id === "repository-preflight");
+  const checks = parseTomlChecks(read(".gate.toml"));
+  const steps = checks.filter((step) => step.id === "repository-preflight");
   assert.equal(steps.length, 1);
   assert.equal(steps[0].reads_commit, true);
   assert.equal(steps[0].cmd, "node scripts/ci/gate-preflight.mjs");
-  for (const input of [".github", "scripts", "packages", "crates", "docs", "gate.json", "ci", "Cargo.lock", "pnpm-lock.yaml"]) {
+  for (const input of [".github", "scripts", "packages", "crates", "docs", ".gate.toml", "ci", "Cargo.lock", "pnpm-lock.yaml"]) {
     assert.ok(steps[0].reads.includes(input), `missing input ${input}`);
   }
 });
@@ -77,9 +88,8 @@ test("the managed executable resolves the source parser and rejects a tree-only 
     });
   }
   delete env.NODE_TEST_CONTEXT; // A new test runner must execute its own tests, not defer to the parent.
-  const plan = JSON.parse(read("gate.json"));
-  delete plan.checks.find((check) => check.id === "repository-preflight").reads_commit;
-  fs.writeFileSync(path.join(copy, "gate.json"), JSON.stringify(plan));
+  const unbound = read(".gate.toml").replace("reads_commit = true\n", "");
+  fs.writeFileSync(path.join(copy, ".gate.toml"), unbound);
   const invoke = (lane) => spawnSync(process.execPath, ["scripts/ci/gate-preflight.mjs"], {
     env: { ...env, GATE_LANE: lane, RK_RELEASE_PACKAGE_ROOT: copy }, cwd: copy, encoding: "utf8",
   });

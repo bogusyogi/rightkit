@@ -97,8 +97,8 @@ async function managed() {
   process.env.RK_RELEASE_PACKAGE_ROOT = release;
   process.env.RK_PUSH_BEFORE = parent;
   delete process.env.RK_PREFLIGHT_COMPILE_TIER_PASSED;
-  loadTomlParse();
-  if (!json(root, "gate.json").checks?.some((check) => check.id === "repository-preflight" && check.reads_commit === true)) {
+  const parseToml = loadTomlParse();
+  if (!parseToml(read(root, ".gate.toml")).check?.some((check) => check.id === "repository-preflight" && check.reads_commit === true)) {
     throw new Error("repository-preflight must be bound to the selected commit");
   }
   process.env.RK_REPOSITORY_NAME = sourceRepositoryName(release);
