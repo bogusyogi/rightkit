@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.114
+
+- `right-release assemble-app` accepts a payload row for every kind of file `stage-sidecar` records: `cargo-bin`, `ffmpeg`, `onnxruntime`, `native-library`, `resource`, `command`, `remote`, `cmake`, `prebuilt` and `runtime-manifest`. Before, only four were accepted, so a staged ffmpeg (receipt kind `ffmpeg`) could not be reached by any payload row and Prana's Windows assembly refused `{"stage":"ffmpeg","kind":"ffmpeg"}`. A test now holds the accepted list to the kinds staging writes.
+
 ## 0.6.113
 
 - `right-release sync` no longer writes `gate.json`, which is retired everywhere (the Go gate reads `.gate.toml` by native discovery). The renderer and everything that only fed it are removed: workspace closure and reads, TypeScript preflight, sidecar stage and Tauri clearing rows, onePass and lock-check rows, and the P4 feature check. A repository that still has a `gate.json` gets a `GATE-retired` blocker and the file is never written. `--no-gate-json` and `--include-standard-floor` are refused (exit 2).
