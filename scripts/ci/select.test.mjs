@@ -37,3 +37,95 @@ test("S33: units are selected from changed paths alone; CI harness gets bounded 
   assert.throws(() => selectNpm({ changedPaths: ["pnpm-lock.yaml"], packages }), /npm global input/);
   for (const name of ["selectUnits", "parseLock", "changedLockNames", "reach", "pnpmBuildClosureArgs"]) assert.equal(typeof select[name], "function", name);
 });
+
+// A pnpm v9 lockfile in its fixed layout: a configDependencies document, then importers, packages and snapshots.
+const pnpmLock = ({ pm = "12.29.0", left = "4.0.0", leftIntegrity = "sha512-a", alias = "6.0.3" } = {}) => `---
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    packageManagerDependencies:
+      pnpm:
+        specifier: ${pm}
+        version: ${pm}
+
+---
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    devDependencies:
+      tool:
+        specifier: ^1.0.0
+        version: 1.0.0
+
+  packages/ci:
+    dependencies:
+      '@scope/mid':
+        specifier: ^2.0.0
+        version: 2.0.0(peer@1.0.0)
+
+  packages/other:
+    dependencies:
+      '@rightkit/ci':
+        specifier: 0.1.0
+        version: link:../ci
+      old:
+        specifier: npm:typescript@${alias}
+        version: typescript@${alias}
+
+packages:
+
+  '@scope/mid@2.0.0':
+    resolution: {integrity: sha512-m}
+
+  left-pad@${left}:
+    resolution: {integrity: ${leftIntegrity}}
+
+  peer@1.0.0:
+    resolution: {integrity: sha512-p}
+
+  tool@1.0.0:
+    resolution: {integrity: sha512-t}
+
+  typescript@${alias}:
+    resolution: {integrity: sha512-ts}
+
+snapshots:
+
+  '@scope/mid@2.0.0(peer@1.0.0)':
+    dependencies:
+      left-pad: ${left}
+      peer: 1.0.0
+
+  left-pad@${left}: {}
+
+  peer@1.0.0: {}
+
+  tool@1.0.0: {}
+
+  typescript@${alias}: {}
+`;
+
+test("a pnpm-lock.yaml change selects the packages whose locked closure changed, never every unit", () => {
+  const { parsePnpmLock, changedPnpmImporters } = select;
+  const lock = parsePnpmLock(pnpmLock());
+  assert.deepEqual([...lock.importers.get("packages/ci").refs], ["@scope/mid@2.0.0(peer@1.0.0)"]);
+  assert.deepEqual([...lock.importers.get("packages/other").refs], ["typescript@6.0.3"], "link: is the workspace, an alias names its target");
+  assert.deepEqual([...lock.entries.get("@scope/mid@2.0.0(peer@1.0.0)").refs].sort(), ["left-pad@4.0.0", "peer@1.0.0"]);
+  for (const [k, e] of lock.entries) for (const r of e.refs) assert.ok(lock.entries.has(r), `${k} -> ${r}`);
+  assert.deepEqual(changedPnpmImporters(pnpmLock(), pnpmLock()), { config: false, dirs: new Set() });
+  // A transitive integrity change reaches packages/ci through @scope/mid; a dependent then follows from deps.
+  const transitive = changedPnpmImporters(pnpmLock(), pnpmLock({ leftIntegrity: "sha512-b" }));
+  assert.deepEqual(transitive, { config: false, dirs: new Set(["packages/ci"]) });
+  assert.deepEqual(selectNpm({ changedPaths: ["pnpm-lock.yaml"], packages: [packages[0], { ...packages[1], deps: ["@rightkit/ci"] }], lockImporters: transitive }), { all: false, test: ["packages/ci", "packages/other"] });
+  assert.deepEqual(changedPnpmImporters(pnpmLock(), pnpmLock({ alias: "6.0.4" })).dirs, new Set(["packages/other"]));
+  // The configDependencies document (pnpm itself) and an importer that is no package unit stay global inputs.
+  const pm = changedPnpmImporters(pnpmLock(), pnpmLock({ pm: "12.30.0" }));
+  assert.equal(pm.config, true);
+  assert.throws(() => selectNpm({ changedPaths: ["pnpm-lock.yaml"], packages, lockImporters: pm }), /npm global input/);
+  assert.throws(() => selectNpm({ changedPaths: ["pnpm-lock.yaml"], packages, lockImporters: { config: false, dirs: new Set([".", "packages/ci"]) } }), /npm global input/);
+  assert.throws(() => selectNpm({ changedPaths: ["pnpm-lock.yaml", "package.json"], packages, lockImporters: transitive }), /npm global input/);
+});

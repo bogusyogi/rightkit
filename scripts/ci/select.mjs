@@ -72,6 +72,77 @@ export function parseLock(text) {
   return packages;
 }
 
+/**
+ * Parse a pnpm v9 lockfile (its last YAML document) by its fixed two-space layout, the way parseLock reads Cargo.lock:
+ * importers: dir -> { text, refs }, entries: key -> { text, refs }. An entry's text is its `snapshots:` block plus the
+ * `packages:` block of the same name without peers (resolution and integrity); refs are the `name@version` keys its
+ * dependency lines name. Over-approximate, never under. `config` is every earlier document (configDependencies).
+ */
+export function parsePnpmLock(text) {
+  const docs = String(text ?? "").split(/^---$/m);
+  const body = docs.pop();
+  const sections = new Map();
+  let section = null;
+  let key = null;
+  for (const line of body.split("\n")) {
+    if (/^\S/.test(line)) { section = /^([a-zA-Z]+):/.exec(line)?.[1] ?? null; key = null; if (section) sections.set(section, new Map()); continue; }
+    if (!section || !line.trim()) continue;
+    const top = /^  (\S.*):\s*(\{\})?$/.exec(line);
+    if (top && !line.startsWith("   ")) { key = top[1].replace(/^'(.*)'$/, "$1"); sections.get(section).set(key, []); if (top[2]) sections.get(section).get(key).push(top[2]); continue; }
+    if (key) sections.get(section).get(key).push(line);
+  }
+  // `link:` is a workspace package (its own importer); an npm alias's version is the aliased `name@version` key itself.
+  const ref = (name, version) => (version.startsWith("link:") ? null : /^@?[^@(]+@/.test(version) ? version : `${name.replace(/^'(.*)'$/, "$1")}@${version}`);
+  const importerRefs = (lines) => {
+    const refs = new Set();
+    let name = null;
+    for (const line of lines) {
+      const dep = /^      (\S+):$/.exec(line);
+      if (dep) { name = dep[1]; continue; }
+      const version = /^        version: (\S+)$/.exec(line)?.[1];
+      const r = name && version ? ref(name, version.replace(/^'(.*)'$/, "$1")) : null;
+      if (r) refs.add(r);
+    }
+    return refs;
+  };
+  const entryRefs = (lines) => new Set(lines.map((l) => /^      (\S+): (\S+)$/.exec(l)).filter(Boolean).map((m) => ref(m[1], m[2].replace(/^'(.*)'$/, "$1"))).filter(Boolean));
+  const packages = sections.get("packages") ?? new Map();
+  const importers = new Map([...(sections.get("importers") ?? new Map())].map(([dir, lines]) => [dir, { text: lines.join("\n"), refs: importerRefs(lines) }]));
+  const entries = new Map();
+  for (const [k, lines] of sections.get("snapshots") ?? new Map()) {
+    const bare = k.replace(/\(.*$/, "");
+    entries.set(k, { text: `${lines.join("\n")}\n--\n${(packages.get(bare) ?? []).join("\n")}`, refs: entryRefs(lines) });
+  }
+  return { config: docs.join("---"), importers, entries };
+}
+
+/**
+ * Importer directories whose locked dependency closure differs between two pnpm lockfiles: the importer's own block
+ * changed, or an entry it reaches changed. `config` is true when the configDependencies document changed: that is still a
+ * global input and selects nothing here.
+ */
+export function changedPnpmImporters(previousText, nextText) {
+  const before = parsePnpmLock(previousText);
+  const after = parsePnpmLock(nextText);
+  const changedEntries = new Set([...after.entries].filter(([k, e]) => before.entries.get(k)?.text !== e.text).map(([k]) => k));
+  const reaches = (refs) => {
+    const seen = new Set();
+    const stack = [...refs];
+    while (stack.length) {
+      const k = stack.pop();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      if (changedEntries.has(k)) return true;
+      for (const r of after.entries.get(k)?.refs ?? []) stack.push(r);
+    }
+    return false;
+  };
+  const dirs = new Set();
+  for (const [dir, imp] of after.importers) if (before.importers.get(dir)?.text !== imp.text || reaches(imp.refs)) dirs.add(dir);
+  for (const dir of before.importers.keys()) if (!after.importers.has(dir)) dirs.add(dir);
+  return { config: before.config !== after.config, dirs };
+}
+
 /** Names whose lock entry is new or different in `next`. */
 export function changedLockNames(previous, next) {
   const changed = new Set();
@@ -136,11 +207,16 @@ export function selectRust({ changedPaths, members, dependents = () => new Set()
  * packages: [{ name, dir, deps: string[] }] (deps: workspace package names of any kind).
  * A changed package selects itself and everything that depends on it, transitively.
  */
-export function selectNpm({ changedPaths, packages, all = false }) {
+export function selectNpm({ changedPaths, packages, all = false, lockImporters = null }) {
   const dirs = packages.map((p) => p.dir).sort();
   if (all) return { all: true, test: dirs };
-  refuseGlobalExpansion(changedPaths, NPM_GLOBAL, "npm");
-  const selected = new Set(packages.filter((pkg) => changedPaths.some((p) => !inert(p) && under(p, pkg.dir))).map((p) => p.name));
+  // A pnpm-lock.yaml change selects the packages whose locked closure changed (lockImporters, from changedPnpmImporters);
+  // it stays a global input when that was not computed, when the config document changed, or when an importer that is not
+  // a package unit (the root, a consumer fixture) changed.
+  const units = new Set(dirs);
+  const lockCovered = lockImporters && !lockImporters.config && [...lockImporters.dirs].every((dir) => units.has(dir));
+  refuseGlobalExpansion(lockCovered ? changedPaths.filter((p) => p !== "pnpm-lock.yaml") : changedPaths, NPM_GLOBAL, "npm");
+  const selected = new Set(packages.filter((pkg) => changedPaths.some((p) => !inert(p) && under(p, pkg.dir)) || (lockCovered && lockImporters.dirs.has(pkg.dir))).map((p) => p.name));
   if (changesCiHarness(changedPaths) && packages.some((p) => p.name === "@rightkit/release")) {
     selected.add("@rightkit/release");
   }
