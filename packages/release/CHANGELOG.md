@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.113
+
+- `right-release sync` no longer writes `gate.json`, which is retired everywhere (the Go gate reads `.gate.toml` by native discovery). The renderer and everything that only fed it are removed: workspace closure and reads, TypeScript preflight, sidecar stage and Tauri clearing rows, onePass and lock-check rows, and the P4 feature check. A repository that still has a `gate.json` gets a `GATE-retired` blocker and the file is never written. `--no-gate-json` and `--include-standard-floor` are refused (exit 2).
+- Sync still pins `rust-toolchain.toml`, normalises the K7 `[profile.release]` tables, refuses compiler wrappers (W1) and keeps the doors. The sidecar keys that only fed `gate.json` (`workspaces`, `fingerprints`, `extraReads`, `excludeWorkspaces`, `ciWorkflow`) are blockers naming them retired; RightKit, Prana and ScrapeRight are migrated in the same change.
+
 ## 0.6.112
 
 - The leak scan judges paths from the scanned artifact's own folder down. It tested the absolute path, so an artifact built in a gate step (`<gate home>/builds/<key>/src/...`) was always reported as "source/test tree shipped" (HeardRight's DMG and updater archive). A source or test folder inside the artifact is still refused.
