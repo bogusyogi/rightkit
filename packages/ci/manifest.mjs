@@ -2040,8 +2040,9 @@ export function gateOnRunnerSteps(checkout) {
     `          (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=${RUSTRIGHT_GATE.commit}" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)`,
     // The gate's source is not the repository's: it is gone before the door reads the tree.
     "          rm -rf .rustright-gate",
-    "          # The gate fetches every Cargo.lock it discovers, once each, so its offline lock check finds the packages.",
-    "          GATE_HOME=\"$RUNNER_TEMP/gate-home\" \"$RUNNER_TEMP/gate-bin/gate$exe\" fetch .",
+    "          # The gate fetches every Cargo.lock it discovers, once each, so its offline lock check finds the packages. Only a job",
+    "          # that installed the pinned toolchain runs a Rust step; a job without it (npm) has nothing to fetch for.",
+    "          if rustup which cargo >/dev/null 2>&1; then GATE_HOME=\"$RUNNER_TEMP/gate-home\" \"$RUNNER_TEMP/gate-bin/gate$exe\" fetch .; fi",
     "          echo \"RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe\" >> \"$GITHUB_ENV\"",
     "          echo \"GATE_HOME=$RUNNER_TEMP/gate-home\" >> \"$GITHUB_ENV\"",
   ];
