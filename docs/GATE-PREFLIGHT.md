@@ -24,16 +24,16 @@ Every committed workflow job appears once below. The repository rule refuses a n
 | chrome-pins.yml | record | Workflow inventory | Chrome download, hash and recording |
 | ffmpeg-windows.yml | build | Workflow inventory | Windows binary production |
 | publish-app.yml | retired, publish | Workflow inventory | Actual route refusal or authorized publication |
-| publish-direct.yml | main-green, upload | Main-green and receipt contract tests | Actual baseline and upload |
-| publish-npm-owner.yml | main-green, publish | Owner route and manifest contracts | Registry, credentials and provenance |
-| publish-owner.yml | main-green, verify, publish | Main-green and publish-route checks | Independent verification, owner authorization and publication |
+| publish-direct.yml | upload | Receipt contract tests | Actual baseline and upload |
+| publish-npm-owner.yml | publish | Owner route and manifest contracts | Registry, credentials and provenance |
+| publish-owner.yml | verify, publish | Publish-route checks | Independent verification, owner authorization and publication |
 | publish-relay.yml | relay | Workflow inventory | Scheduled or completed-run event and relay |
-| publish-reviewed.yml | main-green, seal-check, upload | Reviewed workflow and route contracts | Actual seal, authorized upload and registry result |
+| publish-reviewed.yml | seal-check, upload | Reviewed workflow and route contracts | Actual seal, authorized upload and registry result |
 | publish-swift.yml | verify, tag | Version pins and workflow inventory | Native verification and tag creation |
 | publish.yml | guard, scans, plan | Version pins, recipes, closure and publish-route checks | Actual admission and artifact scans |
 | publish.yml | build-swap, sign-swap, build-credentials-helper, sign-credentials-helper | Workflow inventory | Native helpers and signing |
 | publish.yml | pack, verify, verify-linux, qualified | Source closure, manifest and evidence contracts | Packaged contents, platform verification and qualified artifacts |
-| qualify-direct.yml | main-green, plan, qualify | Green marker and workflow contract tests | Native qualification of the selected candidate |
+| qualify-direct.yml | plan, qualify | Workflow contract tests | Native qualification of the selected candidate |
 | qualify-existing-swift.yml | qualify | Workflow inventory | Existing Swift release qualification |
 | qualify-fs.yml | candidate, native | Package and version checks | Actual candidate and native filesystem behavior |
 | qualify-runtime.yml | candidate, measure, qualify | Package and version checks | Candidate behavior and runtime budget measurement |

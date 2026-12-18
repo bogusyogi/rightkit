@@ -9,7 +9,7 @@ Use [one gate entry](GATE-CONTRACT.md#public-gate-routes) for apps and agents. A
 `publish.yml` qualifies sealed archives;
 `publish-direct.yml` uploads every green qualification run's sealed bytes as soon as it completes;
 `publish-reviewed.yml` promotes committed, reviewed candidates (locally qualified bytes).
-RightKit publishes from CI on request ([GC-T23](GATE-CONTRACT.md)): a gate-dispatched qualification that asks for publication publishes once every required check passes; a CI request without one publishes nothing. Every publishing route's `main-green` job (`scripts/ci/main-green.mjs`) accepts only the gate's dispatched `ci` run on the exact commit that route publishes; main's tip, red, mid-run or ahead of that commit, never blocks it, and no route depends on push CI. Local qualification and publication stay available under GC-T22.
+RightKit publishes from CI on request ([GC-T23](GATE-CONTRACT.md)): a gate-dispatched qualification that asks for publication publishes once every required check passes; a CI request without one publishes nothing. No publishing route requires a green `ci` run on any commit (GC-T23a): a publication is judged on the commit it publishes and the route's own checks (inputs, ancestry on main, seals, provenance, admission), and no route depends on push CI. Local qualification and publication stay available under GC-T22.
 The public-repository guard rejects private forks.
 
 ## `@rightkit/release` tests: unit class and broker class
@@ -219,7 +219,7 @@ dispatch with `expected_tree` and none of `units`, `units_file`, `all_units_exce
   arm is above 60, except a named list that may only shrink: `publish-app` and `reviewed-registry-readback` (90 each, no
   run measured yet, so not lowered) and `publish-relay` (180; it waits for crates.io and compiles nothing).
 
-A selector requests the retired fixture route and is refused. The three gate inputs bind the request to a commit and tree. Anyone with dispatch access can supply these strings. They do not prove a local build. The gate follows its own request ID. `main-green.mjs` requires a successful dispatch for the exact commit.
+A selector requests the retired fixture route and is refused. The three gate inputs bind the request to a commit and tree. Anyone with dispatch access can supply these strings. They do not prove a local build. The gate follows its own request ID.
 
 `ci.yml` runs independent jobs:
 

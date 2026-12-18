@@ -26,15 +26,7 @@ jobs:
       contents: read
       actions: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          sparse-checkout: scripts/ci/main-green.mjs
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-      # A publish is judged on the commit it publishes (GC-T23, GC-A03), never on main's tip: before it dispatches a run the
-      # relay asks main-green about that run's own head sha and skips the run (a notice, not a failure) unless that commit has
-      # a green gate-dispatched ci run. main's tip does not hold the pass. A skipped run is taken up again on a later pass,
-      # which re-derives its work from the last day's green publish runs, once its commit's ci run is green.
+      # No green ci run gates a dispatch (GC-T23a): the relay dispatches each green publish.yml run's own commit once.
       - name: Dispatch publish-direct for unrelayed green publish runs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -72,7 +64,6 @@ jobs:
               last=$(grep -F "$title|completed|" relayed.txt | cut -d'|' -f4 | sort | tail -1 || true)
               if [ -n "$last" ] && [ $(( $(date -u +%s) - $(date -u -d "$last" +%s) )) -lt 600 ]; then waiting=1; continue; fi
               if grep -qxF "$title $(grep -cF "$title|completed|" relayed.txt || true)" dispatched.txt; then continue; fi
-              node scripts/ci/main-green.mjs --notice --commit "$sha" </dev/null || continue
               if [ "$failures" -gt 0 ]; then retry_open=0; last_retry=$now; fi
               echo "relay publish run $id attempt $attempt at $sha"
               gh workflow run publish-direct.yml --repo "$REPO" --ref main -f run_id="$id" -f run_attempt="$attempt" -f head_sha="$sha"
