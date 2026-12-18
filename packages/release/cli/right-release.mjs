@@ -52,6 +52,7 @@ const commands = new Map([
   ["cargo-target", "cargo-target.mjs"],
   ["qa", "release-qa-command.mjs"],
   ["journeys-build", "qa-journeys-build.mjs"],
+  ["windows-identity", "windows-identity.mjs"],
   ["ownership", "ownership-command.mjs"],
   ["ownership-approval", "ownership-approval-command.mjs"],
   ["ownership-report", "ownership-report-command.mjs"],
@@ -71,7 +72,7 @@ installSpawnLedger();
 const args = process.argv.slice(2);
 const first = args[0];
 const WORKTREE_COMPILES = new Set(["stage-sidecar", "stage-xcframework"]);
-const SPLIT_COMMANDS = new Set(["test", "stage-sidecar", "stage-xcframework", "web-build", "build", "package", "release", "qa", "journeys-build", "assemble-app", "create-mac-updater"]);
+const SPLIT_COMMANDS = new Set(["test", "stage-sidecar", "stage-xcframework", "web-build", "build", "package", "release", "qa", "journeys-build", "windows-identity", "assemble-app", "create-mac-updater"]);
 const MOBILE_UPLOAD = (argv) => argv.some((a, i) => (a === "--platform" && ["ios", "android"].includes(argv[i + 1])) || a === "--platform=ios" || a === "--platform=android");
 async function requireGreenCheck() {
   const { guardCommand, checkedCommandOf, checkModeFor, appDirectory } = await import("../app-check.mjs");
@@ -310,6 +311,7 @@ Commands:
   qa --stage installed --platform mac|win --release <id> [--qualification-plan <file>]   Run rightkit-qa (and the journeys lane when the config sets qa.journeys) and write the sealed QA receipt. Refused inside a QA run. The receipt must match the platform and release id, come from an approved runner digest, and show every release-critical journey passed
                                                       Admission is per app (installed = upload and publish; there is no source stage, GATE-CONTRACT GC-A07), in qa-admission-policy.json: warn (default) records a refusal and continues; refuse blocks the publication. Only adrian moves an app from refuse back to warn, or approves a runner
   journeys-build --manifest <journeys.toml> --id <journey id>...   Gate step: build the named adapter journeys (manifest build argv without rustright) and keep each listing + executables under $CARGO_TARGET_DIR/journeys/<id> for qa.journeys.prebuilt
+  windows-identity [--config <file>] [--dry-run] [--json]   Recipe prepare row (Windows): build, stamp and sign the identity MSIX the release config declares in windows.identity
   qa audit [--app <dir>] [--json] [--since <YYYY-MM-DD>]            List installed QA status per release; exit 1 if an uploaded build lacks passing QA
   qa policy show | set --app <app> --mode warn|refuse --set-by <name> [--stage installed]
                                                       Show the QA admission policy, or set an app's mode (both stages, or one with --stage)
