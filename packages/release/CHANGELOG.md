@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.116
+
+- Mac signing through the signing agent works for code on another disk. The agent runs Homebrew's node, a separate macOS program; an external volume refuses it with "Operation not permitted" unless it holds a privacy grant, and that grant lapses whenever node is updated (11 Dec). Codesign, updater signing and stapling of anything off the home disk now run on a private copy in a temp folder inside the installed signing roots, which this process moves back afterwards. A bundle's main executable is copied with its bundle, so codesign still binds its Info.plist; entitlements on another disk are copied too; staged items go one per request so inside-out signing sees each nested item back in place. Measured on Prana's Pulse 0.2.27 tree on /Volumes/D: the 10 nested items failed with "Operation not permitted" and now sign in 10 s and pass `codesign --verify --strict --deep`.
+
 ## 0.6.115
 
 - Windows signing over SSH no longer flashes windows on the desktop. The desktop-session task now runs under `conhost.exe --headless`. Before, its program was `powershell.exe`, a console program, so Windows (and Windows Terminal, as the default terminal) opened a window before `-WindowStyle Hidden` applied: one window per call, several calls per signed file, a few hundred for Legion's 41 programs. Measured on the Dell with a desktop window watcher: three calls opened three Windows Terminal windows before, none after.
