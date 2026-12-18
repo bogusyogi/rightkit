@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.106
+
+- A recipe step that runs `pnpm` launches pnpm the way `npm_execpath` names it: a JavaScript entry (`pnpm.cjs`) under node, a native executable (pnpm 12's standalone build) directly. Node read the native binary as source, so HeardRight's `pnpm exec tauri build` failed with "Invalid or unexpected token". `registry-parity` launches pnpm the same way.
+
 ## 0.6.105
 
 - A Mac package built outside the gate addresses its Cargo target in the shared release cache (`<RIGHT_RELEASE_CACHE_ROOT>/targets/mac/<app>/<fingerprint>`): the `cargoTargetRoot` mapper accepted an out-of-app target only under the managed roots, so HeardRight 0.1.264 refused its own bundle as "outside the app". The shared cache's `targets` and `test-targets` folders now count; a target anywhere else is still refused (rightkit#2422).

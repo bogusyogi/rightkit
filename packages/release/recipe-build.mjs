@@ -222,10 +222,16 @@ export function validateRecipePlan(plan) {
 export const OWN_RIGHT_RELEASE = fileURLToPath(new URL("./cli/right-release.mjs", import.meta.url));
 const SHELL_UNSAFE = /[&|<>^%"!\r\n]/;
 
+// pnpm sets npm_execpath to the program it runs as: a JavaScript entry (pnpm.cjs) that node must load, or, from pnpm 12's
+// standalone build, a native executable that node would read as source ("Invalid or unexpected token").
+export function pnpmLaunch(npmExecPath, args, execPath = process.execPath) {
+  return /\.[cm]?js$/i.test(npmExecPath) ? { command: execPath, args: [npmExecPath, ...args] } : { command: npmExecPath, args: [...args] };
+}
+
 export function resolveLaunch({ cmd, args = [], platform = process.platform, env = process.env, execPath = process.execPath, ownRightRelease = OWN_RIGHT_RELEASE }) {
   if (cmd === "right-release") return { command: execPath, args: [ownRightRelease, ...args], shell: false };
   if (cmd === "pnpm" && ((args[0] === "exec" && args[1] === "right-release") || args[0] === "right-release")) return { command: execPath, args: [ownRightRelease, ...args.slice(args[0] === "exec" ? 2 : 1)], shell: false };
-  if (cmd === "pnpm" && env.npm_execpath) return { command: execPath, args: [env.npm_execpath, ...args], shell: false };
+  if (cmd === "pnpm" && env.npm_execpath) return { ...pnpmLaunch(env.npm_execpath, args, execPath), shell: false };
   if (platform === "win32" && !/\.(?:exe|com)$/i.test(cmd)) {
     if ([cmd, ...args].some((value) => SHELL_UNSAFE.test(value))) fail("RECIPE_BUILD_LAUNCH_UNSAFE", `${cmd} needs a shell on Windows and its arguments contain characters a shell would reinterpret; run the release under pnpm (npm_execpath) or name an .exe`, { cmd });
     return { command: cmd, args, shell: true };
