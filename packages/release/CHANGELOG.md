@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.105
+
+- A Mac package built outside the gate addresses its Cargo target in the shared release cache (`<RIGHT_RELEASE_CACHE_ROOT>/targets/mac/<app>/<fingerprint>`): the `cargoTargetRoot` mapper accepted an out-of-app target only under the managed roots, so HeardRight 0.1.264 refused its own bundle as "outside the app". The shared cache's `targets` and `test-targets` folders now count; a target anywhere else is still refused (rightkit#2422).
+- Inside a Go gate step the door asks `gate stored` about the primary checkout, not the gate snapshot, and refuses a snapshot whose commit differs; the `rightkit-agent-hook` (one-door) agent hook is retired, and `install-hook` now removes it from `.claude/settings.json` instead of adding it (rightkit#2421).
+
 ## 0.6.104
 
 - Allow non-compiling `cargo about`, `cargo update`, and `cargo generate-lockfile` to run directly without the retired runtime client.
