@@ -619,6 +619,8 @@ const lockDir = (() => {
 })();
 const releaseLock = acquireReleaseLock(lockRoot, config.app ?? path.basename(root), opts.platform, opts.tier, lockDir);
 const mode = "package";
+// Declared before the top-level Mac path calls runMacPreSealBeforeNotarize: a later `let` throws in its temporal dead zone.
+let macPreSealRan = false;
 let command = target.package;
 if (!command && opts.platform !== "android" && opts.platform !== "ios" && !packageCommandOptional(target, resolveProjectType({ appRoot: root, config, target }), { expanded: true })) fail(`${config.app ?? "app"} has no ${opts.platform} ${mode} command`);
 if (opts.upload && !target.publish && !target.upload) {
@@ -1143,7 +1145,6 @@ function hasNativeTargetSpecificPrePackage(target, packageHook) {
   return args.some((arg) => ["--platform", "--architecture", "--target", "--out"].includes(arg));
 }
 
-let macPreSealRan = false;
 function runMacPreSealBeforeNotarize(root) {
   if (macPreSealRan || !target?.preSeal || opts.dryRun) return;
   macPreSealRan = true;

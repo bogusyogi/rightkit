@@ -63,7 +63,7 @@ export function runMacGuiSigning({ kind, commands, files, cwd = process.cwd(), e
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 180000) throw new TypeError("Signing timeout must be 1..180000ms");
   if (!["codesign", "updater"].includes(kind)) throw new TypeError("Only typed codesign & updater requests supported");
   const paths = signingAgentPaths(home);
-  let roots = allowedRoots ?? defaultSigningRoots(home, env.RIGHTKIT_MANAGED_ROOT);
+  let roots = allowedRoots ?? defaultSigningRoots(home, env.RIGHTKIT_MANAGED_ROOT, [], env);
   if (!allowedRoots && io.existsSync(paths.config)) {
     privatePath(paths.config, 0o600, { io, uid });
     roots = JSON.parse(io.readFileSync(paths.config, "utf8")).roots;
@@ -137,7 +137,7 @@ export function runMacGuiNotarization({ kind = "notarize", file, profile = "appl
   if (kind === "notarize" && (typeof profile !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_. -]{0,127}$/.test(profile))) throw new TypeError("Notarization requires a profile name only");
   requireMacGuiSession({ run, uid });
   const paths = signingAgentPaths(home);
-  let roots = allowedRoots ?? defaultSigningRoots(home, env.RIGHTKIT_MANAGED_ROOT);
+  let roots = allowedRoots ?? defaultSigningRoots(home, env.RIGHTKIT_MANAGED_ROOT, [], env);
   if (!allowedRoots && io.existsSync(paths.config)) {
     privatePath(paths.config, 0o600, { io, uid });
     roots = JSON.parse(io.readFileSync(paths.config, "utf8")).roots;

@@ -1,0 +1,63 @@
+#!/usr/bin/env node
+// Azure Artifact Signing reads the Azure CLI's token cache, which Windows encrypts to the signed-in desktop logon session.
+// A process started over SSH has no such session (az: 0x80070520, ERROR_NO_SUCH_LOGON_SESSION), so signing from the Mac
+// with `win "<cmd>"` always failed with a misleading "sign in again". Over SSH, each signing command runs instead as a
+// one-off scheduled task in the user's desktop session (/IT), and its exit code and output are returned as spawnSync's.
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+export const overSsh = (env = process.env) => Boolean(env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY);
+const sleepSync = (ms) => { if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+const ps = (text) => `'${String(text).replace(/'/g, "''")}'`;
+
+export function desktopSessionRun(cmd, args = [], opts = {}, { run = spawnSync, io = fs, node = process.execPath, tmp = os.tmpdir(), sleep = sleepSync, now = Date.now, pollMs = 500 } = {}) {
+  const timeout = opts.timeout ?? 600000;
+  const dir = io.mkdtempSync(path.join(tmp, "rk-desk-"));
+  const task = `RightKit-Sign-${randomUUID()}`;
+  const request = path.join(dir, "request.json");
+  const out = path.join(dir, "result.json");
+  const script = path.join(dir, "run.ps1");
+  const pathKey = Object.keys(opts.env ?? {}).find((key) => key.toLowerCase() === "path");
+  try {
+    io.writeFileSync(request, JSON.stringify({ cmd, args, cwd: opts.cwd ?? null, path: pathKey ? opts.env[pathKey] : null, timeout, out }));
+    io.writeFileSync(script, `& ${ps(node)} ${ps(fileURLToPath(import.meta.url))} ${ps(request)}\n`);
+    const schtasks = (taskArgs) => run("schtasks.exe", taskArgs, { encoding: "utf8", windowsHide: true, timeout: 60000 });
+    const created = schtasks(["/create", "/tn", task, "/tr", `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${script}"`, "/sc", "once", "/st", "23:59", "/it", "/f"]);
+    if (created.status !== 0) return { status: null, stdout: "", stderr: "", error: new Error(`schtasks /create failed (exit ${created.status ?? "unavailable"}): ${String(created.stderr || created.stdout || "").trim()}`) };
+    const started = schtasks(["/run", "/tn", task]);
+    if (started.status !== 0) return { status: null, stdout: "", stderr: "", error: new Error(`schtasks /run failed (exit ${started.status ?? "unavailable"}): ${String(started.stderr || started.stdout || "").trim()}`) };
+    const deadline = now() + timeout + 30000;
+    while (!io.existsSync(out)) {
+      if (now() > deadline) {
+        const error = new Error("the desktop-session task gave no result: nobody may be signed in at the Windows desktop (signing needs that session)");
+        error.code = "ETIMEDOUT";
+        return { status: null, stdout: "", stderr: "", error };
+      }
+      sleep(pollMs);
+    }
+    const result = JSON.parse(io.readFileSync(out, "utf8"));
+    return { status: result.status, signal: null, stdout: result.stdout ?? "", stderr: result.stderr ?? "", error: result.error ? Object.assign(new Error(result.error), { code: result.code }) : undefined };
+  } finally {
+    run("schtasks.exe", ["/delete", "/tn", task, "/f"], { encoding: "utf8", windowsHide: true, timeout: 60000 });
+    io.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// The task side: run the one command with the caller's PATH, inside the desktop session, and write its result atomically.
+export function runRequest(requestFile, { run = spawnSync, io = fs } = {}) {
+  const req = JSON.parse(io.readFileSync(requestFile, "utf8"));
+  const env = { ...process.env };
+  if (req.path) env[Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "Path"] = req.path;
+  let r;
+  try { r = run(req.cmd, req.args, { env, cwd: req.cwd ?? undefined, encoding: "utf8", windowsHide: true, timeout: req.timeout, maxBuffer: 1 << 26 }); }
+  catch (error) { r = { status: null, error }; }
+  const partial = `${req.out}.part`;
+  io.writeFileSync(partial, JSON.stringify({ status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", ...(r.error ? { error: r.error.message, code: r.error.code } : {}) }));
+  io.renameSync(partial, req.out);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) runRequest(process.argv[2]);

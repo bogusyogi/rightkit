@@ -6,6 +6,7 @@ import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
 import { pathToFileURL } from "node:url";
 import { azureCliCandidates, signingEnv } from "./signing-env.mjs";
+import { desktopSessionRun, overSsh } from "./desktop-session-run.mjs";
 import { WINDOWS_SIGNER_SUBJECT } from "./signing-identity.mjs";
 
 
@@ -35,14 +36,19 @@ const fail = (message) => { throw new WindowsSigningError(message); };
 export const TOKEN_UNAVAILABLE_CODE = "SIGN_WINDOWS_TOKEN_UNAVAILABLE";
 export class WindowsSigningTokenError extends WindowsSigningError {
   constructor(detail) {
-    super(`${TOKEN_UNAVAILABLE_CODE}: the Azure signer has no silent token (${detail}). Fix: sign in to the Windows desktop session as the signing user (interactive \`az login\` there, so AzureCliCredential finds a token in the MSAL cache); \`az account show\` passing is not enough`);
+    const noSession = /0x80070520|-2147023888|token that does not exist/i.test(String(detail));
+    super(noSession
+      ? `${TOKEN_UNAVAILABLE_CODE}: this process has no Windows desktop logon session, so the Azure CLI token cache cannot be read (${detail}). The sign-in itself is fine: run signing in the desktop session (it does so by itself over SSH), and keep the signing user signed in at the Windows desktop`
+      : `${TOKEN_UNAVAILABLE_CODE}: the Azure signer has no silent token (${detail}). Fix: sign in to the Windows desktop session as the signing user (interactive \`az login\` there, so AzureCliCredential finds a token in the MSAL cache); \`az account show\` passing is not enough`);
     this.code = TOKEN_UNAVAILABLE_CODE;
   }
 }
 const CODESIGNING_RESOURCE = "https://codesigning.azure.net";
 const EXPIRY = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d+)?$/;
 
-export function windowsSigningContext({ processEnv = process.env, run = spawnSync, exists = existsSync, platform = process.platform, userEnvReader, quiet = false } = {}) {
+export function windowsSigningContext({ processEnv = process.env, run: given, exists = existsSync, platform = process.platform, userEnvReader, quiet = false, desktopRun = desktopSessionRun } = {}) {
+  // Over SSH there is no desktop logon session, so the Azure token cache cannot be read: run az and signtool in that session instead.
+  const run = given ?? (platform === "win32" && overSsh(processEnv) ? desktopRun : spawnSync);
   const userEnvCache = new Map();
   const readUserEnv = userEnvReader ?? ((name) => {
     const quoted = name.replace(/'/g, "''");

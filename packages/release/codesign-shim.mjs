@@ -17,7 +17,7 @@ export async function runCodesignShim(argv, { cwd = process.cwd(), env = process
     return { status: result.status ?? 1, stdout: "", stderr: "" };
   }
   const paths = signingAgentPaths(home);
-  let roots = defaultSigningRoots(home, env.RIGHTKIT_MANAGED_ROOT);
+  let roots = defaultSigningRoots(home, env.RIGHTKIT_MANAGED_ROOT, [], env);
   if (io.existsSync(paths.config)) {
     privatePath(paths.config, 0o600, { io });
     roots = JSON.parse(io.readFileSync(paths.config, "utf8")).roots;

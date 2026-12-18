@@ -25,9 +25,15 @@ export function signingAgentPaths(home = os.userInfo().homedir) {
     config: path.join(directory, "config.json"), runtime: path.join(directory, "runtime"),
     log: path.join(directory, "requests.jsonl"), plist: path.join(home, "Library/LaunchAgents", `${AGENT_LABEL}.plist`) };
 }
-export function defaultSigningRoots(home = os.userInfo().homedir, managedRoot = resolveManagedRoots({ home }).gateRoot, cargoTargetDirs = []) {
+// The Go gate builds and packages in snapshots under its home (GATE_HOME, else ~/.simple-gate; this workspace sets
+// /Volumes/D/RustRight/home), so a package step's files are signable only when that home is a root.
+export function gateHomeRoots(home = os.userInfo().homedir, env = process.env) {
+  const set = String(env.GATE_HOME ?? "").trim();
+  return [...(path.isAbsolute(set) ? [path.resolve(set)] : []), "/Volumes/D/RustRight/home", path.join(home, ".simple-gate")];
+}
+export function defaultSigningRoots(home = os.userInfo().homedir, managedRoot = resolveManagedRoots({ home }).gateRoot, cargoTargetDirs = [], env = process.env) {
   return [...new Set(["/Volumes/D/claude", managedRoot, resolveManagedRoots({ home }).dataRoot, "/Volumes/D/rightkit-build-control",
-    path.join(home, "Library/Caches/RightSuite/release"), "/tmp", "/private/tmp", os.tmpdir(), ...cargoTargetDirs])];
+    path.join(home, "Library/Caches/RightSuite/release"), "/tmp", "/private/tmp", os.tmpdir(), ...gateHomeRoots(home, env), ...cargoTargetDirs])];
 }
 export const within = (root, file) => file === root || file.startsWith(`${root}${path.sep}`);
 export function privatePath(file, mode, { io = fs, uid = process.getuid?.(), kind = "file" } = {}) {
@@ -381,7 +387,8 @@ export async function startSigningAgent({ paths = signingAgentPaths(), config, i
         if (socket.destroyed) { log({ event: "request.cancelled", id, type: request.type }); return; }
         log({ event: "request.started", id, type: request.type });
         try {
-          if (request.type !== "health") {
+          // health and probe carry no deadline: subtracting from an absent timeoutMs would add a NaN field the probe shape refuses.
+          if (request.type !== "health" && request.type !== "probe") {
             request.timeoutMs -= Date.now() - receivedAt;
             if (request.timeoutMs <= 0) fail("MAC_SIGNING_AGENT_TIMEOUT", "Signing deadline expired in queue");
             request = validateSigningRequest(request, { roots: config.roots, stagingRoot: path.join(paths.directory, "requests"), io });
