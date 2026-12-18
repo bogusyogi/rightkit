@@ -1,66 +1,41 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compileReportProblems, unitListCompileProblems, UNIT_LIST_COMPILE_SCHEMA, UNIT_REPORT_SCHEMA } from "./publish-local-cargo.mjs";
+import { gateBuildProblems, parseArgs, publishLocalCargo } from "./publish-local-cargo.mjs";
 
-const commit = "8e6f0c433d00192f6947c0cb204a487507cbcce3";
-const tree = "ae706fe0a86330d6f683b49234ebc53be7168bfd";
-const name = "rightkit-agent-engine-tasks";
-const unit = `cargo:${name}`;
-const seam = () => ({ seam: true, requestId: "d1257d64-5043-4248-b8b7-3e35b8b05e2d", receiptSha256: "9".repeat(64) });
-const command = (over = {}) => ({ selector: unit, id: `publisher:${unit}:1`, commit, tree, attempts: [{ id: `publisher:${unit}:1`, status: "pass", snapshotEvidence: seam() }], ...over });
-const unitList = (over = {}) => ({
-  schema: UNIT_LIST_COMPILE_SCHEMA, runId: "68d9d224-6434-4e00-8d52-78c113535fc4", commit, unit, status: "passed",
-  requirements: [{ selector: unit, id: `publisher:${unit}:0`, status: "passed" }, { selector: unit, id: `publisher:${unit}:1`, status: "pass" }],
-  commands: [command()],
-  scans: [{ id: `clippy:${name}`, status: "pass", snapshotEvidence: seam(), sharedOrigin: true }],
-  ...over,
-});
-const ctx = { name, version: "0.1.1", commit, tree };
+const commit = "85b00c293a3165f241f6bb59e19f3de66ee35183";
+const tree = "1e60f055878b8c0d775e97e602e1f7b7df7b6aba";
+const name = "rightkit-dictation-command-host";
+const passing = (over = {}) => ({ ok: true, problems: [], workspaces: [name], digests: { build_digest: "c".repeat(64), test_digest: "0".repeat(64), tests_status: "pass" }, reply: { commit, tree, to: "build", class_a: "pass" }, ...over });
 
-test("a unit-list receipt that passed on the exact commit and tree with broker seam receipts proves the crate (rightkit#1560)", () => {
-  assert.deepEqual(compileReportProblems(unitList(), ctx), []);
-  assert.deepEqual(unitListCompileProblems(unitList(), ctx), []);
+test("a passing gate build of the named crate on the commit's tree admits it", () => {
+  assert.deepEqual(gateBuildProblems(passing(), { name, commit, tree }), []);
 });
 
-test("a unit-list receipt is refused for another unit, another commit or tree, or a status other than passed", () => {
-  assert.match(compileReportProblems(unitList({ unit: "cargo:rightkit-agents" }), ctx).join("; "), /unit is "cargo:rightkit-agents"/);
-  assert.match(compileReportProblems(unitList({ unit: `npm:${name}` }), ctx).join("; "), /unit is/);
-  assert.match(compileReportProblems(unitList({ commit: "0".repeat(40) }), ctx).join("; "), /commit 0{40} != /);
-  for (const status of ["failed", "blocked", "pass", undefined]) assert.match(compileReportProblems(unitList({ status }), ctx).join("; "), /unit status is/);
-  assert.match(compileReportProblems(unitList({ commands: [command({ tree: "1".repeat(40) })] }), ctx).join("; "), /ran on tree 1{40}/);
-  assert.match(compileReportProblems(unitList({ commands: [command({ commit: "2".repeat(40) })] }), ctx).join("; "), /ran on commit 2{40}/);
-  assert.match(compileReportProblems(unitList({ commands: [command({ selector: "cargo:rightkit-agents" })] }), ctx).join("; "), /belongs to "cargo:rightkit-agents"/);
+test("a failing gate build, another tree, or another workspace is refused", () => {
+  assert.match(gateBuildProblems(passing({ ok: false, problems: ["Class A for x is \"fail\", not \"pass\""] }), { name, commit, tree }).join(), /Class A/);
+  assert.match(gateBuildProblems(passing({ ok: false, problems: [] }), { name, commit, tree }).join(), /did not pass/);
+  assert.match(gateBuildProblems(passing({ reply: { commit, tree: "f".repeat(40) } }), { name, commit, tree }).join(), /tree/);
+  assert.match(gateBuildProblems(passing({ workspaces: ["rightkit-llm"] }), { name, commit, tree }).join(), /lists no workspace rightkit-dictation-command-host/);
 });
 
-test("a unit-list receipt is refused without commands, requirements or scans, or when any of them did not pass through the broker seam", () => {
-  assert.match(compileReportProblems(unitList({ commands: [] }), ctx).join("; "), /no broker command is recorded/);
-  assert.match(compileReportProblems(unitList({ commands: undefined }), ctx).join("; "), /no broker command is recorded/);
-  assert.match(compileReportProblems(unitList({ requirements: [] }), ctx).join("; "), /no requirement is recorded/);
-  assert.match(compileReportProblems(unitList({ scans: [] }), ctx).join("; "), /no scan is recorded/);
-  const failedLast = command({ attempts: [{ status: "pass", snapshotEvidence: seam() }, { status: "fail", snapshotEvidence: seam() }] });
-  assert.match(compileReportProblems(unitList({ commands: [failedLast] }), ctx).join("; "), /no passing broker seam receipt as its last attempt/);
-  assert.deepEqual(compileReportProblems(unitList({ commands: [command({ attempts: [{ status: "fail", snapshotEvidence: seam() }, { status: "pass", snapshotEvidence: seam() }] })] }), ctx), []);
-  assert.match(compileReportProblems(unitList({ commands: [command({ attempts: [] })] }), ctx).join("; "), /no passing broker seam receipt/);
-  for (const evidence of [{ ...seam(), seam: false }, { ...seam(), requestId: "" }, { ...seam(), receiptSha256: "abc" }, undefined]) {
-    assert.match(compileReportProblems(unitList({ commands: [command({ attempts: [{ status: "pass", snapshotEvidence: evidence }] })] }), ctx).join("; "), /no passing broker seam receipt/);
-  }
-  for (const evidence of [{ ...seam(), seam: false }, { ...seam(), requestId: "" }, { ...seam(), receiptSha256: "abc" }, null, {}]) {
-    assert.match(compileReportProblems(unitList({ scans: [{ id: "clippy:x", status: "pass", snapshotEvidence: evidence }] }), ctx).join("; "), /scan clippy:x carries evidence that is not a broker seam receipt/);
-  }
-  assert.deepEqual(compileReportProblems(unitList({ scans: [{ id: "doc:x", status: "pass", sharedOrigin: true }] }), ctx), []);
-  assert.match(compileReportProblems(unitList({ scans: [{ id: "doc:x", status: "fail", snapshotEvidence: seam() }] }), ctx).join("; "), /scan doc:x is "fail"/);
-  assert.match(compileReportProblems(unitList({ scans: [{ id: "doc:x", status: "cached" }] }), ctx).join("; "), /scan doc:x is "cached"/);
-  assert.match(compileReportProblems(unitList({ commands: [command({ attempts: [{ status: "pass" }] })] }), ctx).join("; "), /no passing broker seam receipt/);
-  assert.match(compileReportProblems(unitList({ requirements: [{ selector: unit, id: "r", status: "failed" }] }), ctx).join("; "), /requirement r/);
-  assert.match(compileReportProblems(unitList({ requirements: [{ selector: "cargo:rightkit-agents", id: "r", status: "passed" }] }), ctx).join("; "), /requirement r/);
+test("the retired --compile-report option is refused; --crate and --commit are required", () => {
+  assert.throws(() => parseArgs(["--crate", name, "--commit", commit, "--compile-report", "r.json"]), /unknown option --compile-report/);
+  assert.throws(() => parseArgs(["--commit", commit]), /--crate/);
+  assert.throws(() => parseArgs(["--crate", name]), /--commit/);
+  assert.equal(parseArgs(["--crate", name, "--commit", commit]).crate, name);
 });
 
-test("the single-unit gate report keeps its own rule, and an unknown schema is refused", () => {
-  const report = { schema: UNIT_REPORT_SCHEMA, unit: { kind: "cargo", name, version: "0.1.1" }, commit, tree, executor: "broker", stages: { check: { ok: true }, compile: { ok: true } } };
-  assert.deepEqual(compileReportProblems(report, ctx), []);
-  assert.match(compileReportProblems({ ...report, executor: "direct" }, ctx).join("; "), /not a broker host's compile/);
-  assert.match(compileReportProblems({ ...report, unit: { kind: "cargo", name, version: "0.1.0" } }, ctx).join("; "), /unit version 0\.1\.0 != 0\.1\.1/);
-  assert.match(compileReportProblems({ ...report, stages: { check: { ok: true }, compile: { ok: false } } }, ctx).join("; "), /stage compile is not ok/);
-  assert.match(compileReportProblems({ ...unitList(), schema: "rightkit.unit-list-report/1" }, ctx).join("; "), /schema is "rightkit\.unit-list-report\/1"/);
-  assert.match(compileReportProblems(null, ctx).join("; "), /schema is undefined/);
+test("publish asks the gate for the named crate's build at the commit and stops before packaging when it has none", async () => {
+  const asked = [];
+  const run = (cmd, args) => {
+    if (cmd !== "git") throw new Error(`unexpected ${cmd}`);
+    if (args[0] === "rev-parse" && args[1].endsWith("^{tree}")) return { status: 0, stdout: tree };
+    if (args[0] === "rev-parse") return { status: 0, stdout: commit };
+    if (args[0] === "show") return { status: 0, stdout: `[package]\nname = "${name}"\nversion = "0.3.8"\n` };
+    return { status: 0, stdout: "" };
+  };
+  const fetchImpl = async () => ({ status: 404, ok: false });
+  const readStored = (q) => { asked.push(q); return passing({ ok: false, problems: ["`gate stored` exited 1"] }); };
+  await assert.rejects(publishLocalCargo(["--crate", name, "--commit", commit], { run, fetchImpl, readStored, log: () => {} }), /gate holds no passing build of rightkit-dictation-command-host 0\.3\.8.*gate build \. --commit/);
+  assert.deepEqual(asked.map((q) => [q.commit, q.to, q.workspace, q.requireOutputs]), [[commit, "build", name, false]]);
 });

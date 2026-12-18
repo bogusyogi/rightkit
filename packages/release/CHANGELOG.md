@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.107
+
+- `publish-local cargo` publishes a crate on the gate's own record of its build: `gate stored --to build --workspace <crate>` for the commit must answer Class A pass with every required test passed, on the commit's tree. The `--compile-report` option and the three report formats of the retired `rightkit-gate` (unit-gate report, unit-list compile, unit result) are gone; gate 0.6.6 writes none of them, so every crate publish was refused. Run `gate build . --commit <sha> --workspace <crate>`, then `right-release publish-local cargo --crate <crate> --commit <sha>`.
+
 ## 0.6.106
 
 - A recipe step that runs `pnpm` launches pnpm the way `npm_execpath` names it: a JavaScript entry (`pnpm.cjs`) under node, a native executable (pnpm 12's standalone build) directly. Node read the native binary as source, so HeardRight's `pnpm exec tauri build` failed with "Invalid or unexpected token". `registry-parity` launches pnpm the same way.

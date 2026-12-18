@@ -319,10 +319,11 @@ Commands:
   release                                             Compatibility alias for build
   publish                                             Compatibility alias for upload
   check-release-dependencies [--platform mac|win|linux | --all-targets]  Check app-forbidden release crates
-  publish-local cargo --crate rightkit-<name> --commit <sha> --compile-report <file>
-                                                      Needs the unit-gate report of a green --to compile of that commit
-                                                      (either host); packages and publishes --no-verify from the commit,
-                                                      verifies the crates.io index checksum
+  publish-local cargo --crate rightkit-<name> --commit <sha>
+                                                      Needs the gate's passing build of that crate at that commit
+                                                      (gate build . --commit <sha> --workspace <crate>, either host);
+                                                      packages and publishes --no-verify from the commit, verifies the
+                                                      crates.io index checksum
   publish-local npm --package @rightkit/<name> --commit <sha>
                                                       Mac: Class A on the pushed commit, pack it, publish with the
                                                       Keychain token (npm-rightkit-publish), verify the registry shasum
