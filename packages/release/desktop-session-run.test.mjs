@@ -30,7 +30,11 @@ test("a command runs as a one-off /IT task in the desktop session and returns it
   assert.equal(r.stdout, "Successfully signed");
   const create = calls.find((c) => c[1] === "/create");
   assert.ok(create.includes("/it"), "the task runs only in the interactive desktop session");
-  assert.match(create[create.indexOf("/tr") + 1], /-WindowStyle Hidden/);
+  // Measured on the Dell (Windows Terminal is the default terminal): powershell.exe as the task's program opened one
+  // visible window per call, three calls three windows; under conhost --headless the same three calls opened none.
+  const tr = create[create.indexOf("/tr") + 1];
+  assert.match(tr, /^conhost\.exe --headless powershell\.exe /, "the task's console has no window");
+  assert.doesNotMatch(tr, /^powershell/);
   assert.ok(calls.some((c) => c[1] === "/delete"), "the task is deleted");
   assert.deepEqual(fs.readdirSync(tmp), [], "the request folder is removed");
   fs.rmSync(tmp, { recursive: true, force: true });

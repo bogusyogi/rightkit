@@ -64,3 +64,22 @@ test("gateStagedSkip: explicit target, host and package; install covers a worksp
   assert.equal(gateStagedSkip({ command: { cmd: "pnpm", args: ["install"] }, args: ["install"], cwd: sub, env: { RK_GATE_DEPS_INSTALLED: root }, real }), "install");
   assert.equal(gateStagedSkip({ command: { cmd: "pnpm", args: ["install"] }, args: ["install"], cwd: root, env: { RK_GATE_DEPS_INSTALLED: sub }, real }), null);
 });
+
+// Prana 0.6.114 on the Dell: "prepare command failed (spawnSync pnpm ENOENT)". Windows has pnpm.cmd, not pnpm.exe, and the
+// step was spawned without a shell.
+test("on Windows a prepare pnpm step runs as pnpm itself does, or through a shell, never as a bare pnpm without one", () => {
+  const launches = (env) => {
+    const ran = [];
+    runPrepare({
+      root, spec: { ...spec, prepare: { release: [{ cmd: "pnpm", args: ["--dir", "hub", "install", "--frozen-lockfile"] }] } }, env,
+      run: (command, args, opts) => { ran.push({ command, args, shell: opts.shell }); return { status: 0 }; },
+      resolveCommand: (cmd, args) => ({ command: cmd, args }), door: (command, args) => ({ command, args }),
+      log: () => {}, real, hostTriple: () => triple, platform: "win32",
+    });
+    return ran;
+  };
+  const native = "C:\\pnpm\\pnpm.exe";
+  assert.deepEqual(launches({ npm_execpath: native }), [{ command: native, args: ["--dir", "hub", "install", "--frozen-lockfile"], shell: false }]);
+  assert.deepEqual(launches({}), [{ command: "pnpm", args: ["--dir", "hub", "install", "--frozen-lockfile"], shell: true }]);
+  for (const r of [...launches({ npm_execpath: native }), ...launches({})]) assert.ok(r.command !== "pnpm" || r.shell === true, "a bare pnpm never runs without a shell");
+});

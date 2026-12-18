@@ -14,6 +14,11 @@ export const overSsh = (env = process.env) => Boolean(env.SSH_CONNECTION || env.
 const sleepSync = (ms) => { if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 const ps = (text) => `'${String(text).replace(/'/g, "''")}'`;
 
+// conhost --headless gives the task a console with no window. powershell.exe started directly is a console program: Windows
+// (and Windows Terminal, when it is the default terminal) shows its window before -WindowStyle Hidden applies, one window
+// per call on the user's desktop. Every console program the task starts inherits the headless console and shows nothing.
+export const TASK_COMMAND = (script) => `conhost.exe --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${script}"`;
+
 export function desktopSessionRun(cmd, args = [], opts = {}, { run = spawnSync, io = fs, node = process.execPath, tmp = os.tmpdir(), sleep = sleepSync, now = Date.now, pollMs = 500 } = {}) {
   const timeout = opts.timeout ?? 600000;
   const dir = io.mkdtempSync(path.join(tmp, "rk-desk-"));
@@ -26,7 +31,7 @@ export function desktopSessionRun(cmd, args = [], opts = {}, { run = spawnSync, 
     io.writeFileSync(request, JSON.stringify({ cmd, args, cwd: opts.cwd ?? null, path: pathKey ? opts.env[pathKey] : null, timeout, out }));
     io.writeFileSync(script, `& ${ps(node)} ${ps(fileURLToPath(import.meta.url))} ${ps(request)}\n`);
     const schtasks = (taskArgs) => run("schtasks.exe", taskArgs, { encoding: "utf8", windowsHide: true, timeout: 60000 });
-    const created = schtasks(["/create", "/tn", task, "/tr", `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${script}"`, "/sc", "once", "/st", "23:59", "/it", "/f"]);
+    const created = schtasks(["/create", "/tn", task, "/tr", TASK_COMMAND(script), "/sc", "once", "/st", "23:59", "/it", "/f"]);
     if (created.status !== 0) return { status: null, stdout: "", stderr: "", error: new Error(`schtasks /create failed (exit ${created.status ?? "unavailable"}): ${String(created.stderr || created.stdout || "").trim()}`) };
     const started = schtasks(["/run", "/tn", task]);
     if (started.status !== 0) return { status: null, stdout: "", stderr: "", error: new Error(`schtasks /run failed (exit ${started.status ?? "unavailable"}): ${String(started.stderr || started.stdout || "").trim()}`) };
