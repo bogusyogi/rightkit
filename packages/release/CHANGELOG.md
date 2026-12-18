@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.117
+
+- Agent signing of code on another disk no longer assumes $TMPDIR is on the home disk. Inside a gate step $TMPDIR points at the build volume, so 0.6.116 refused ("Code on another disk needs a signing root on the home disk", Prana's Mac package). The private copy now goes to the first installed signing root on the home disk, $TMPDIR first. Proven through the real agent with TMPDIR on /Volumes/D.
+
 ## 0.6.116
 
 - Mac signing through the signing agent works for code on another disk. The agent runs Homebrew's node, a separate macOS program; an external volume refuses it with "Operation not permitted" unless it holds a privacy grant, and that grant lapses whenever node is updated (11 Dec). Codesign, updater signing and stapling of anything off the home disk now run on a private copy in a temp folder inside the installed signing roots, which this process moves back afterwards. A bundle's main executable is copied with its bundle, so codesign still binds its Info.plist; entitlements on another disk are copied too; staged items go one per request so inside-out signing sees each nested item back in place. Measured on Prana's Pulse 0.2.27 tree on /Volumes/D: the 10 nested items failed with "Operation not permitted" and now sign in 10 s and pass `codesign --verify --strict --deep`.

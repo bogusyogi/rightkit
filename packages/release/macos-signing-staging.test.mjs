@@ -151,3 +151,18 @@ test("entitlements on another disk reach the agent as a private copy", () => {
   };
   runMacGuiSigning({ ...w.options, kind: "codesign", commands: [["--force", "--sign", IDENTITY, "--entitlements", entitlements, tool]], request });
 });
+
+test("a TMPDIR on the other disk is passed over for a signing root on the home disk", () => {
+  const w = world();
+  const exe = path.join(w.external, "tool");
+  fs.writeFileSync(exe, "unsigned");
+  const saved = process.env.TMPDIR;
+  process.env.TMPDIR = w.external;
+  try {
+    let staged;
+    const request = (plan) => { staged = plan.items[0].path; fs.writeFileSync(staged, "signed"); return { schema: 1, ok: true, results: [{ status: 0, stdout: "", stderr: "" }] }; };
+    runMacGuiSigning({ ...w.options, allowedRoots: [w.external, w.home], kind: "codesign", commands: [codesign(exe)], request });
+    assert.ok(staged.startsWith(path.join(w.home, "rk-sign-")), `copy went to ${staged}`);
+    assert.equal(fs.readFileSync(exe, "utf8"), "signed");
+  } finally { if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved; }
+});
