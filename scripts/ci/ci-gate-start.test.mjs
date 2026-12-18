@@ -164,8 +164,11 @@ test("#2337 fits both native matrices with identical Rust commands and no repeat
     assertGateStartFits({ workflow: CI, key: host, plan: fit });
     assert.deepEqual(fit.closure, raw.closure);
     assert.deepEqual(tokensOf(fit.shards), tokensOf(raw.shards));
+    // A job proves its root-workspace crates with one `gate build` naming each, so fitting jobs together changes how the
+    // names are grouped, never which crates are built: compare one row per named crate.
+    const perCrate = (c) => c.unit === "gate:root" ? c.command.split(" --workspace ").slice(1).map((name) => JSON.stringify({ unit: c.unit, workspace: name })) : [JSON.stringify(c)];
     const commands = (jobs) => jobs.filter((j) => j.rust).flatMap((j) =>
-      requiredShardCommands(j.tokens, { config, nativePublication: { platform, arch } }).map((c) => JSON.stringify(c))).sort();
+      requiredShardCommands(j.tokens, { config, nativePublication: { platform, arch } }).flatMap(perCrate)).sort();
     assert.deepEqual(commands(fit.shards), commands(raw.shards));
     for (const j of fit.shards.filter((j) => j.rust && !raw.shards.some((original) => original.tokens === j.tokens))) {
       assert.ok(!raw.shards.some((original) => original.cacheKey === j.cacheKey));

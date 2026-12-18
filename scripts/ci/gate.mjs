@@ -49,7 +49,7 @@ import { judgeUnit, mergeCounts, ResultScanner, TEST_COMMAND } from "./test-resu
 import { dependentClosureEvidence } from "./gate-evidence.mjs";
 import { resolveDispatchRequest } from "./shards.mjs";
 import { needsChrome, provisionForTests } from "./provision-chrome.mjs";
-import { parseSelectTokens, parseSteps, requiredConsumerLockCommands, swiftXcodebuilds } from "./shards.mjs";
+import { gateBuildCommand, ownsWorkspace, parseSelectTokens, parseSteps, requiredConsumerLockCommands, swiftXcodebuilds } from "./shards.mjs";
 import { changedConfigCrates, changedPnpmImporters, parseLock, pnpmBuildClosureArgs, selectByPaths, selectNpm, selectRust, selectUnits } from "./select.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -248,10 +248,12 @@ function killTree(child) {
 }
 
 /** Run one command, teeing output to the job log and to the unit's evidence log. */
-function run(unit, command, args, { cwd = ROOT, env = {}, timeoutMinutes = 25, discardStdout = false } = {}) {
+function run(unit, command, args, { cwd = ROOT, env = {}, timeoutMinutes = 25, discardStdout = false, recordAs } = {}) {
   // One output directory per crate: every cargo compile is release for the host target unless it names another (oneOutput).
   if (command === "cargo") args = oneOutput(args);
-  const label = `${unit}: ${command} ${args.join(" ")}`;
+  // The evidence names the command as the plan froze it; a host-specific path or commit stays in the log only.
+  const recorded = recordAs ?? `${command} ${args.join(" ")}`;
+  const label = `${unit}: ${recorded}`;
   return new Promise((resolve) => {
     const started = Date.now();
     const logFile = path.join(EVIDENCE, "logs", `${unit.replace(/[^A-Za-z0-9._-]+/g, "_")}.log`);
@@ -272,7 +274,7 @@ function run(unit, command, args, { cwd = ROOT, env = {}, timeoutMinutes = 25, d
       console.log("::endgroup::");
       console.log(`${ok ? "PASS" : "FAIL"} ${label} (${seconds}s${timedOut ? ", timed out" : ""})`);
       const counts = mergeCounts(outScan.finish(), errScan.finish());
-      results.push({ unit, command: `${command} ${args.join(" ")}`, ok, code, timedOut, seconds, isTest: TEST_COMMAND.test(`${command} ${args.join(" ")}`), ...counts });
+      results.push({ unit, command: recorded, ok, code, timedOut, seconds, isTest: TEST_COMMAND.test(recorded), ...counts });
       // Written after every step: a job that is cancelled at its time limit still uploads what ran.
       fs.writeFileSync(path.join(EVIDENCE, "progress.json"), JSON.stringify(results, null, 1));
       resolve(ok);
@@ -440,8 +442,6 @@ function validatedConsumerRows(selection) {
   return rowsByCrate;
 }
 
-/** True when the crate's own Cargo.toml declares `[workspace]`: it keeps its own root and lock (crates/rightkit-mesh-ffi). */
-const ownsWorkspace = (name) => /^\s*\[workspace([.][^\]]*)?\]/m.test(fs.readFileSync(path.join(crateCwd(name), "Cargo.toml"), "utf8"));
 /**
  * One `gate build` naming each selected crate of the root Cargo workspace: every crate is its own gate workspace (gate 0.6.5),
  * so only the crates named are linted, built and tested, and its exit code is the verdict. A crate that owns its own workspace
@@ -450,13 +450,13 @@ const ownsWorkspace = (name) => /^\s*\[workspace([.][^\]]*)?\]/m.test(fs.readFil
 async function gateBuildPerWorkspace(selection, consumers, applies) {
   const names = [...new Set([...(STEPS.has("test") ? selection.rust.test : []), ...(STEPS.has("closure") ? selection.rust.check : [])])].filter(applies).sort();
   if (!names.length) return;
-  const own = names.filter(ownsWorkspace);
+  const own = names.filter((name) => ownsWorkspace(name, ROOT));
   if (names.length > own.length) {
     const gate = process.env.RK_GATE;
     const commit = git("rev-parse", "HEAD").stdout.trim();
-    const named = names.filter((name) => !ownsWorkspace(name)).flatMap((name) => ["--workspace", name]);
+    const workspaces = names.filter((name) => !ownsWorkspace(name, ROOT));
     if (!gate) results.push({ unit: "gate:root", command: "gate build (RK_GATE is unset: the job must build the pinned gate first)", ok: false, code: 1, seconds: 0 });
-    else await run("gate:root", gate, ["build", ROOT, "--commit", commit, ...named], { timeoutMinutes: 60 });
+    else await run("gate:root", gate, ["build", ROOT, "--commit", commit, ...workspaces.flatMap((name) => ["--workspace", name])], { timeoutMinutes: 60, recordAs: gateBuildCommand(workspaces) });
   }
   for (const name of own) await run(`rust:${name}`, "cargo", ["test", "--locked", "--release", "--no-fail-fast", "--", "--show-output"], { cwd: crateCwd(name), timeoutMinutes: 30, env: assetEnv(selection, name) });
   for (const name of names) {

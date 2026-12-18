@@ -4,9 +4,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { pnpmBuildClosureArgs } from "./select.mjs";
 import { TEST_COMMAND } from "./test-results.mjs";
-import { crossTargetsFor, oneOutput } from "../../packages/release/cross-targets.mjs";
-import { clippyArgs } from "../../packages/release/deterministic-scans.mjs";
-import { crossFeatureSets, defaultCheckFeatureSets, hostFeatureSets } from "../../packages/release/feature-sets.mjs";
+import { oneOutput } from "../../packages/release/cross-targets.mjs";
+import { defaultCheckFeatureSets, hostFeatureSets } from "../../packages/release/feature-sets.mjs";
 
 // Pure shard planning for the RightKit CI workflow (.github/workflows/ci.yml): which GitHub Actions jobs a
 // push needs, per runner OS, and which gate tokens each job runs. No process. The only file read is a Swift
@@ -512,8 +511,17 @@ export function requiredConsumerLockCommands(rows = []) {
  * (rightkit#1285): gate.mjs runs each crate's commands with cwd crates/<x>, which a command string does not carry, so the strings stay
  * `cargo <verb> -p <crate> ...` and must match the gate's run() labels exactly. Consumer rows run at the repository root.
  */
+/** True when crates/<name>/Cargo.toml declares `[workspace]`: it keeps its own root and lock (crates/rightkit-mesh-ffi) and is no gate workspace. */
+export const ownsWorkspace = (name, root = REPO_ROOT) => /^\s*\[workspace([.][^\]]*)?\]/m.test(fs.readFileSync(path.join(root, "crates", name, "Cargo.toml"), "utf8"));
+/** The one command a shard runs for its root-workspace crates, in the host-independent form gate.mjs records it under. */
+export const gateBuildCommand = (names) => ["gate", "build", ".", ...names.flatMap((name) => ["--workspace", name])].join(" ");
+
 export function requiredShardCommands(tokens, { config = {}, packages = [], swiftTests = [], nativePublication } = {}) {
   const commands = [];
+  // Every crate of the root Cargo workspace is its own gate workspace: a shard proves them with one `gate build` naming each
+  // (gate.mjs gateBuildPerWorkspace), whose own steps are the crate's lint, build and tests. A crate that owns its workspace
+  // gets one `cargo test` from its own directory.
+  const gateNames = new Set();
   const platform = nativePublication?.platform ?? process.platform;
   const add = (unit, executable, args) => {
     const effectiveArgs = executable === "cargo" && nativePublication ? oneOutput(args, nativePublication) : args;
@@ -529,31 +537,9 @@ export function requiredShardCommands(tokens, { config = {}, packages = [], swif
   for (const [kind, name] of parts) {
     const unit = kind === "rust-check" ? `rust:${name}` : `${kind}:${name}`;
     const entry = config.rust?.[name] ?? {};
-    if (kind === "rust") {
-      if (Array.isArray(entry.featureSets) && !entry.featureSets.length) throw new Error(`${name}: empty featureSets`);
-      // This host's sets: a set scoped to other hosts is not planned here (feature-sets.mjs); a crate with none planned here has no row on this host.
-      const sets = hostFeatureSets(entry, platform, "featureSets", name) ?? [[]];
-      if (!sets.length) continue;
-      const checkSets = sets.some((features) => features.includes("--all-features")) ? [] : hostFeatureSets(entry, platform, "checkFeatureSets", name) ?? defaultCheckFeatureSets(entry, name);
-      for (const features of sets) add(unit, "cargo", clippyArgs(name, { features }));
-      if (nativePublication) {
-        const crossSets = crossFeatureSets(entry, platform, "featureSets", name) ?? [[]];
-        for (const target of crossTargetsFor(entry, platform)) {
-          for (const features of crossSets) add(unit, "cargo", clippyArgs(name, { features, target }));
-        }
-      }
-      for (const features of checkSets) add(unit, "cargo", ["check", "-p", name, "--all-targets", ...features]);
-      const docSets = [...new Map([...sets, ...checkSets].map((features) => [JSON.stringify(features), features])).values()];
-      for (const features of docSets) add(unit, "cargo", ["doc", "-p", name, "--no-deps", ...features]);
-      for (const features of sets) {
-        add(unit, "cargo", ["test", "-p", name, ...features, "--no-fail-fast", "--", "--show-output"]);
-        if (entry.alsoSerial) add(unit, "cargo", ["test", "-p", name, ...features, "--no-fail-fast", "--", "--test-threads=1", "--show-output"]);
-      }
-    } else if (kind === "rust-check") {
-      add(unit, "cargo", ["check", "-p", name, "--all-targets"]);
-      // An empty checkFeatureSets row is the default check above; never run it twice.
-      for (const features of (hostFeatureSets(entry, platform, "checkFeatureSets", name) ?? defaultCheckFeatureSets(entry, name)).filter((features) => features.length)) add(unit, "cargo", ["check", "-p", name, "--all-targets", ...features]);
-    } else if (kind === "npm") {
+    if ((kind === "rust" || kind === "rust-check") && !ownsWorkspace(name)) gateNames.add(name);
+    else if (kind === "rust" || kind === "rust-check") add(`rust:${name}`, "cargo", ["test", "--locked", "--release", "--no-fail-fast", "--", "--show-output"]);
+    else if (kind === "npm") {
       if (npm.find((pkg) => pkg.dir === name).scripts?.test) add(unit, "pnpm", ["--dir", name, "run", "test"]);
     } else if (kind === "root") {
       if (name === "scripts") add(unit, "node", ["--test", "scripts/**/*.test.mjs"]);
@@ -574,6 +560,7 @@ export function requiredShardCommands(tokens, { config = {}, packages = [], swif
       }
     }
   }
+  if (gateNames.size) commands.push({ unit: "gate:root", command: gateBuildCommand([...gateNames].sort()) });
   if (!commands.length) throw new Error("nonempty shard has no required commands");
   return commands;
 }
