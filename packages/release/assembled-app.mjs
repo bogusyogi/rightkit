@@ -57,12 +57,15 @@ function prepareBlock(value, where) {
   return { release: commandList(value.release, `${where}.release`) };
 }
 
+// Every kind stage-sidecar.mjs writes a file row for in its receipt; a payload row reaches a staged file only by one of them.
+export const STAGED_FILE_KINDS = Object.freeze(["cargo-bin", "ffmpeg", "onnxruntime", "native-library", "resource", "command", "remote", "cmake", "prebuilt", "runtime-manifest"]);
+
 const stageEntry = (item, where, { defaultTo }) => {
   const hasStage = item.stage !== undefined;
   const hasProduct = item.product !== undefined;
   const hasFrom = item.from !== undefined;
   if (Number(hasStage) + Number(hasProduct) + Number(hasFrom) !== 1) invalid(`${where} needs exactly one of stage, product${defaultTo ? "" : ", from"}`);
-  if (item.kind !== undefined && !(hasStage && ["cargo-bin", "remote", "resource", "native-library"].includes(item.kind))) invalid(`${where}.kind applies to a stage row: cargo-bin, remote, resource or native-library`);
+  if (item.kind !== undefined && !(hasStage && STAGED_FILE_KINDS.includes(item.kind))) invalid(`${where}.kind applies to a stage row: ${STAGED_FILE_KINDS.join(", ")}`);
   if (item.optional !== undefined && typeof item.optional !== "boolean") invalid(`${where}.optional must be true or false`);
   if (item.ifStaged !== undefined && (typeof item.ifStaged !== "string" || !item.ifStaged)) invalid(`${where}.ifStaged must be a staged row name`);
   const name = item.stage ?? item.product;
