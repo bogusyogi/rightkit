@@ -373,6 +373,8 @@ test("ci.yml: every gate job restores the gate's build store first and saves it 
     assert.equal(save.with.key, restore.with.key, `${job}: one key`);
     assert.equal(save.with.path, restore.with.path, `${job}: one path set`);
     for (const dir of ["gate-bin", "gate-home", "gate-cache"]) assert.ok(restore.with.path.includes(`\${{ runner.temp }}/${dir}\n`), `${job}: caches ${dir}`);
+    // A restored pass record would let an unchanged step count as passed without running (Oracle review, 18 December 2026).
+    assert.ok(restore.with.path.split("\n").map((line) => line.trim()).includes("!${{ runner.temp }}/gate-home/cache"), `${job}: never restores the gate's pass records`);
     assert.ok(restore.with.key.endsWith("-${{ github.sha }}") && restore.with.key.includes("${{ matrix.cacheKey }}"), `${job}: a per-run key under the job's cache key`);
   }
 });

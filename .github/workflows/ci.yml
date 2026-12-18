@@ -210,9 +210,9 @@ jobs:
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1, 7-Zip when Windows has no unzip
         with:
           tool: cargo-deny@0.20.2,cargo-audit@0.22.2
-      # The gate's own build store (compiled crates, stored passes) and the gate binary, from the newest run of this job's
-      # cache key: an unchanged crate is a stored pass, a changed one compiles incrementally. Every entry is content-keyed by
-      # the gate, so a stale restore can only cause a rebuild, never a wrong pass.
+      # The gate's compiled crates and the gate binary, from the newest run of this job's cache key, so a crate compiles
+      # incrementally. The gate's pass records (gate-home/cache) are never restored: every planned step runs and earns its
+      # own verdict here, and an unsigned record from a cache could otherwise stand in for one.
       - name: Restore the gate and its build store
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
@@ -223,6 +223,7 @@ jobs:
             !${{ runner.temp }}/gate-home/logs
             !${{ runner.temp }}/gate-home/jobs
             !${{ runner.temp }}/gate-home/runs
+            !${{ runner.temp }}/gate-home/cache
             !${{ runner.temp }}/gate-cache/*.lock
             !${{ runner.temp }}/gate-cache/active-users
             ~/.cargo/registry/index/
@@ -283,6 +284,7 @@ jobs:
             !${{ runner.temp }}/gate-home/logs
             !${{ runner.temp }}/gate-home/jobs
             !${{ runner.temp }}/gate-home/runs
+            !${{ runner.temp }}/gate-home/cache
             !${{ runner.temp }}/gate-cache/*.lock
             !${{ runner.temp }}/gate-cache/active-users
             ~/.cargo/registry/index/
@@ -354,9 +356,9 @@ jobs:
         uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
         with:
           tool: cargo-deny@0.20.2,cargo-audit@0.22.2
-      # The gate's own build store (compiled crates, stored passes) and the gate binary, from the newest run of this job's
-      # cache key: an unchanged crate is a stored pass, a changed one compiles incrementally. Every entry is content-keyed by
-      # the gate, so a stale restore can only cause a rebuild, never a wrong pass.
+      # The gate's compiled crates and the gate binary, from the newest run of this job's cache key, so a crate compiles
+      # incrementally. The gate's pass records (gate-home/cache) are never restored: every planned step runs and earns its
+      # own verdict here, and an unsigned record from a cache could otherwise stand in for one.
       - name: Restore the gate and its build store
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
@@ -367,6 +369,7 @@ jobs:
             !${{ runner.temp }}/gate-home/logs
             !${{ runner.temp }}/gate-home/jobs
             !${{ runner.temp }}/gate-home/runs
+            !${{ runner.temp }}/gate-home/cache
             !${{ runner.temp }}/gate-cache/*.lock
             !${{ runner.temp }}/gate-cache/active-users
             ~/.cargo/registry/index/
@@ -427,6 +430,7 @@ jobs:
             !${{ runner.temp }}/gate-home/logs
             !${{ runner.temp }}/gate-home/jobs
             !${{ runner.temp }}/gate-home/runs
+            !${{ runner.temp }}/gate-home/cache
             !${{ runner.temp }}/gate-cache/*.lock
             !${{ runner.temp }}/gate-cache/active-users
             ~/.cargo/registry/index/
@@ -493,9 +497,9 @@ jobs:
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
           restore-cache: ${{ github.event_name == 'workflow_dispatch' }}
-      # The gate's own build store (compiled crates, stored passes) and the gate binary, from the newest run of this job's
-      # cache key: an unchanged crate is a stored pass, a changed one compiles incrementally. Every entry is content-keyed by
-      # the gate, so a stale restore can only cause a rebuild, never a wrong pass.
+      # The gate's compiled crates and the gate binary, from the newest run of this job's cache key, so a crate compiles
+      # incrementally. The gate's pass records (gate-home/cache) are never restored: every planned step runs and earns its
+      # own verdict here, and an unsigned record from a cache could otherwise stand in for one.
       - name: Restore the gate and its build store
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
@@ -506,6 +510,7 @@ jobs:
             !${{ runner.temp }}/gate-home/logs
             !${{ runner.temp }}/gate-home/jobs
             !${{ runner.temp }}/gate-home/runs
+            !${{ runner.temp }}/gate-home/cache
             !${{ runner.temp }}/gate-cache/*.lock
             !${{ runner.temp }}/gate-cache/active-users
             ~/.cargo/registry/index/
@@ -566,6 +571,7 @@ jobs:
             !${{ runner.temp }}/gate-home/logs
             !${{ runner.temp }}/gate-home/jobs
             !${{ runner.temp }}/gate-home/runs
+            !${{ runner.temp }}/gate-home/cache
             !${{ runner.temp }}/gate-cache/*.lock
             !${{ runner.temp }}/gate-cache/active-users
             ~/.cargo/registry/index/
@@ -630,9 +636,9 @@ jobs:
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
           restore-cache: ${{ github.event_name == 'workflow_dispatch' }}
-      # The gate's own build store (compiled crates, stored passes) and the gate binary, from the newest run of this job's
-      # cache key: an unchanged crate is a stored pass, a changed one compiles incrementally. Every entry is content-keyed by
-      # the gate, so a stale restore can only cause a rebuild, never a wrong pass.
+      # The gate's compiled crates and the gate binary, from the newest run of this job's cache key, so a crate compiles
+      # incrementally. The gate's pass records (gate-home/cache) are never restored: every planned step runs and earns its
+      # own verdict here, and an unsigned record from a cache could otherwise stand in for one.
       - name: Restore the gate and its build store
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
@@ -643,6 +649,7 @@ jobs:
             !${{ runner.temp }}/gate-home/logs
             !${{ runner.temp }}/gate-home/jobs
             !${{ runner.temp }}/gate-home/runs
+            !${{ runner.temp }}/gate-home/cache
             !${{ runner.temp }}/gate-cache/*.lock
             !${{ runner.temp }}/gate-cache/active-users
             ~/.cargo/registry/index/
@@ -703,6 +710,7 @@ jobs:
             !${{ runner.temp }}/gate-home/logs
             !${{ runner.temp }}/gate-home/jobs
             !${{ runner.temp }}/gate-home/runs
+            !${{ runner.temp }}/gate-home/cache
             !${{ runner.temp }}/gate-cache/*.lock
             !${{ runner.temp }}/gate-cache/active-users
             ~/.cargo/registry/index/
