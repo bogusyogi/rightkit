@@ -29,7 +29,7 @@ const EXPECTED = { commit: COMMIT, to: "package", ...DIGESTS, entries: [{ worksp
 
 // The gate stand-in: `gate version` answers the pin (not counted); everything else is counted and answered with `stdout`.
 const standIn = (stdout, status = 0, calls = []) => (file, argv, options) => {
-  if (argv[0] === "version") return { status: 0, stdout: `simple-gate 0.6.0 ${GATE_COMMIT}\n`, stderr: "" };
+  if (argv[0] === "version") return { status: 0, stdout: `simple-gate 0.6.5 ${GATE_COMMIT}\n`, stderr: "" };
   calls.push({ file, argv, cwd: options?.cwd });
   return { status, stdout: typeof stdout === "string" ? stdout : JSON.stringify(stdout) };
 };
@@ -162,7 +162,7 @@ const doorIo = (repo, { run = pass("build"), stored = reply(), storedStatus = 0 
   const lines = []; const errors = [];
   const spawn = (cmd, argv, opts) => {
     if (cmd === "git") { calls.push([cmd, ...argv]); return { status: 0, stdout: `${COMMIT}\n` }; }
-    if (argv[0] === "version") return { status: 0, stdout: `simple-gate 0.6.0 ${GATE_COMMIT}\n`, stderr: "" };
+    if (argv[0] === "version") return { status: 0, stdout: `simple-gate 0.6.5 ${GATE_COMMIT}\n`, stderr: "" };
     calls.push([cmd, ...argv]);
     if (argv[0] === "preflight") return { status: run.status, stdout: JSON.stringify(run.stdout), stderr: "" };
     if (argv[0] === "build") return run.status === 0 ? { status: 0, stdout: JSON.stringify({ run_id: "r1", state: "running" }), stderr: "" } : { status: run.status, stdout: JSON.stringify(run.stdout), stderr: "" };

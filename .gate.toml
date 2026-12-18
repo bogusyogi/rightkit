@@ -1,4 +1,6 @@
 include_go = false
+# Every crate is its own gate workspace (gate 0.6.5); each library crate also runs its doc tests.
+doc_tests = true
 exclude = [
   "ci/consumers",
   "crates/rightkit-mesh-ffi",
@@ -73,16 +75,6 @@ id = "gate-admission-stored"
 kind = "node"
 cmd = "node --test packages/release/gate-admission-stored.test.mjs packages/release/gate-admission-fill.test.mjs packages/release/door-admission.test.mjs"
 reads = ["packages/release", "scripts/ci", ".gate.toml"]
-
-[workspace.root]
-extra_reads = ["right-release.standard.json", "vendor/citationberg"]
-b = [
-  "cargo clippy --workspace --all-targets --no-deps --locked --release -- -D warnings",
-  "cargo test --workspace --locked --release --no-run --lib --bins --tests",
-  "cargo test --workspace --locked --release --doc",
-]
-build = ["cargo build --workspace --locked --release"]
-tests = ["cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests"]
 
 [workspace.host-tools]
 dir = "."

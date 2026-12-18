@@ -112,14 +112,15 @@ test("hosted CI calls the verb directly (no detach, no wait) and needs its own G
   assert.equal(locateManagedGate({ env: { RK_GATE: "/x" }, exists: () => true }).gate, undefined);
 });
 
-test("a gate older than 0.6.0 or one that cannot say its version is 2 with nothing else asked", () => {
-  for (const version of ["simple-gate 0.5.0 " + SHA_A, "simple-gate 0.5.9", "nonsense", ""]) {
+test("a gate older than 0.6.5 or one that cannot say its version is 2 with nothing else asked", () => {
+  // 0.6.5: every crate is its own workspace and RightKit's .gate.toml says doc_tests, which an older gate refuses.
+  for (const version of ["simple-gate 0.5.0 " + SHA_A, "simple-gate 0.5.9", "simple-gate 0.6.4 " + SHA_A, "nonsense", ""]) {
     const r = door(["--to", "preflight"], { version });
     assert.equal(r.code, 2, version);
     assert.deepEqual(r.calls.map((c) => c[1]), ["version"]);
   }
-  assert.equal(door(["--to", "preflight"], { version: "simple-gate 0.6.0" }).code, 0);
-  assert.equal(MIN_GATE_VERSION, "0.6.0");
+  assert.equal(door(["--to", "preflight"], { version: "simple-gate 0.6.5" }).code, 0);
+  assert.equal(MIN_GATE_VERSION, "0.6.5");
 });
 
 test("the door takes only the flags it acts on; anything else is 2 with nothing started", () => {

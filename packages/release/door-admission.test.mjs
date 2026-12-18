@@ -22,7 +22,7 @@ const built = (to = "build") => reply({ to, workspaces: { app: { not_stored: [],
 ] } } });
 const gateAnswering = (stdout, { status = 0, pinned = GATE_COMMIT, calls = [] } = {}) => ({
   managedGate: () => ({ gate: "gate" }), readFile: () => Buffer.from("gate"),
-  spawn: (file, argv) => { if (argv[0] === "version") return { status: 0, stdout: `simple-gate 0.6.0 ${pinned}\n`, stderr: "" }; calls.push(argv); return { status, stdout: JSON.stringify(stdout) }; },
+  spawn: (file, argv) => { if (argv[0] === "version") return { status: 0, stdout: `simple-gate 0.6.5 ${pinned}\n`, stderr: "" }; calls.push(argv); return { status, stdout: JSON.stringify(stdout) }; },
 });
 const ask = (over, gate, stage = "compile") => doorRefusal({ cwd: "/repo", command: "right-release web-build", stage, run: git(over), ...gate });
 
