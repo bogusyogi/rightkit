@@ -85,10 +85,11 @@ function agentCopies({ io, run, home, roots }) {
   let folder;
   const directory = () => {
     if (folder) return folder;
-    const temp = io.realpathSync(os.tmpdir());
-    if (!roots.some((root) => within(root, temp) || within(io.realpathSync(root), temp))) {
-      throw new MacSigningSessionError("MAC_SIGNING_AGENT_STAGING", `Code on another disk needs a signing root on the home disk; ${temp} is not one`);
-    }
+    // $TMPDIR may itself be on the other disk (a gate step points it there), so the folder is the first
+    // signing root on the home disk, trying $TMPDIR first.
+    const temp = [os.tmpdir(), ...roots].map((dir) => { try { return io.realpathSync(dir); } catch { return null; } })
+      .find((dir) => dir && !offHomeDisk(io, home, dir) && roots.some((root) => within(root, dir) || within(io.realpathSync(root), dir)));
+    if (!temp) throw new MacSigningSessionError("MAC_SIGNING_AGENT_STAGING", `Code on another disk needs a signing root on the home disk; none of ${roots.join(", ")} is one`);
     folder = io.mkdtempSync(path.join(temp, "rk-sign-"));
     io.chmodSync(folder, 0o700);
     return folder;
