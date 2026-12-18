@@ -56,7 +56,80 @@ export function codesignAgentItems(commands) {
     return item;
   });
 }
-export function runMacGuiSigning({ kind, commands, files, cwd = process.cwd(), env = process.env,
+// The agent's node is its own macOS program: a volume it holds no privacy grant for (an external disk) refuses it
+// with "Operation not permitted", and a grant lapses whenever node is updated. Code off the home disk is therefore
+// copied into the agent's private request folder, signed there and moved back by this process, which can reach it.
+const copyTimeout = { encoding: "utf8", stdio: "pipe", timeout: 600000, shell: false };
+function ditto(run, from, to) {
+  const r = run("/usr/bin/ditto", [from, to], copyTimeout);
+  if (r.error || r.status !== 0) throw new MacSigningSessionError("MAC_SIGNING_AGENT_STAGING", `Copy ${from} -> ${to} failed (exit ${r.status ?? "none"}): ${String(r.stderr ?? r.error?.message ?? "").trim()}`);
+}
+function offHomeDisk(io, home, file) {
+  try { return io.statSync(file).dev !== io.statSync(home).dev; } catch { return false; }
+}
+// codesign signs a bundle's main executable as part of its bundle (Info.plist bound, resources sealed), so that
+// executable is copied with the bundle around it; any other file is copied alone.
+const BUNDLE = /\.(app|appex|xpc|framework|bundle|plugin|systemextension)$/i;
+export function bundleOwning(file) {
+  const parent = path.dirname(file);
+  if (path.basename(parent) === "MacOS" && path.basename(path.dirname(parent)) === "Contents" && BUNDLE.test(path.dirname(path.dirname(parent)))) return path.dirname(path.dirname(parent));
+  const framework = path.dirname(path.dirname(parent));
+  if (path.basename(path.dirname(parent)) === "Versions" && /\.framework$/i.test(framework) && path.basename(framework, path.extname(framework)) === path.basename(file)) return framework;
+  return file;
+}
+
+// The copies live in a private temp folder on the home disk that the installed signing roots already cover;
+// the agent's own request folder holds entitlements only and refuses code.
+function agentCopies({ io, run, home, roots }) {
+  const copies = [];
+  let folder;
+  const directory = () => {
+    if (folder) return folder;
+    const temp = io.realpathSync(os.tmpdir());
+    if (!roots.some((root) => within(root, temp) || within(io.realpathSync(root), temp))) {
+      throw new MacSigningSessionError("MAC_SIGNING_AGENT_STAGING", `Code on another disk needs a signing root on the home disk; ${temp} is not one`);
+    }
+    folder = io.mkdtempSync(path.join(temp, "rk-sign-"));
+    io.chmodSync(folder, 0o700);
+    return folder;
+  };
+  return {
+    copies,
+    cleanup() { if (folder) io.rmSync(folder, { recursive: true, force: true }); },
+    stage(source) {
+      if (!offHomeDisk(io, home, source)) return source;
+      const unit = bundleOwning(source);
+      const target = path.join(directory(), `copy-${copies.length}`, path.basename(unit));
+      ditto(run, unit, target);
+      copies.push({ source: unit, target });
+      return path.join(target, path.relative(unit, source));
+    },
+    // Swap the signed copy in beside the original, so a failed copy never leaves a half-written file in place.
+    putBack(from, to) {
+      const temp = `${to}.rk-signed-${process.pid}`;
+      io.rmSync(temp, { recursive: true, force: true });
+      ditto(run, from, temp);
+      if (!io.existsSync(to) || !io.statSync(to).isDirectory()) { io.renameSync(temp, to); return; }
+      const old = `${to}.rk-unsigned-${process.pid}`;
+      io.renameSync(to, old);
+      io.renameSync(temp, to);
+      io.rmSync(old, { recursive: true, force: true });
+    },
+    unstage(text) { return copies.reduce((out, { source, target }) => out.split(target).join(source), String(text)); },
+  };
+}
+
+// Inside-out signing needs each nested item back in place before its bundle is signed, so staged items go one per request.
+export function runMacGuiSigning(options = {}) {
+  const { kind, commands, io = fs, home = os.userInfo().homedir } = options;
+  if (kind === "codesign" && Array.isArray(commands) && commands.length > 1
+    && commands.some((args) => Array.isArray(args) && typeof args.at(-1) === "string" && offHomeDisk(io, home, args.at(-1)))) {
+    return commands.flatMap((args) => runMacGuiSigningRequest({ ...options, commands: [args] }));
+  }
+  return runMacGuiSigningRequest(options);
+}
+
+function runMacGuiSigningRequest({ kind, commands, files, cwd = process.cwd(), env = process.env,
   run = spawnSync, io = fs, timeoutMs = 180000, home = os.userInfo().homedir,
   uid = process.getuid?.(), username = os.userInfo().username, allowedRoots,
   request = requestSigningAgentSync, install = installSigningAgent } = {}) {
@@ -71,26 +144,32 @@ export function runMacGuiSigning({ kind, commands, files, cwd = process.cwd(), e
   roots = roots.filter((root) => io.existsSync(root));
   const plan = { schema: 1, type: kind, allowedRoots: roots, cwd: path.resolve(cwd), timeoutMs };
   let staging;
+  const stagingDirectory = () => {
+    if (!staging) {
+      ensurePrivateDirectory(paths.directory, { io, uid });
+      ensurePrivateDirectory(path.join(paths.directory, "requests"), { io, uid });
+      staging = io.mkdtempSync(path.join(paths.directory, "requests/request-"));
+      io.chmodSync(staging, 0o700);
+      plan.allowedRoots = [...roots, staging];
+    }
+    return staging;
+  };
+  const copies = agentCopies({ io, run, home, roots });
   try {
     if (kind === "codesign") {
       plan.items = codesignAgentItems(commands);
       if (plan.items.some((item) => item.identifier !== undefined)) plan.schema = CODESIGN_IDENTIFIER_SCHEMA;
       for (const item of plan.items) {
-        if (!item.entitlements || roots.some((root) => within(root, item.entitlements) && within(io.realpathSync(root), io.realpathSync(item.entitlements)))) continue;
-        if (!staging) {
-          ensurePrivateDirectory(paths.directory, { io, uid });
-          ensurePrivateDirectory(path.join(paths.directory, "requests"), { io, uid });
-          staging = io.mkdtempSync(path.join(paths.directory, "requests/request-"));
-          io.chmodSync(staging, 0o700);
-          plan.allowedRoots = [...roots, staging];
-        }
-        const target = path.join(staging, `${plan.items.indexOf(item)}.plist`);
+        if (!item.entitlements || (!offHomeDisk(io, home, item.entitlements)
+          && roots.some((root) => within(root, item.entitlements) && within(io.realpathSync(root), io.realpathSync(item.entitlements))))) continue;
+        const target = path.join(stagingDirectory(), `${plan.items.indexOf(item)}.plist`);
         io.writeFileSync(target, io.readFileSync(item.entitlements), { mode: 0o600, flag: "wx" });
         item.entitlements = target;
       }
+      for (const item of plan.items) item.path = copies.stage(item.path);
     } else {
       if (!Array.isArray(files) || !files.length || files.some((file) => typeof file !== "string" || !path.isAbsolute(file))) throw new TypeError("Updater artifacts must be absolute paths");
-      plan.files = files;
+      plan.files = files.map((file) => copies.stage(file));
     }
     const clientOptions = { home, timeoutMs: timeoutMs + 5000 };
     let report;
@@ -101,7 +180,7 @@ export function runMacGuiSigning({ kind, commands, files, cwd = process.cwd(), e
         const health = request({ schema: 1, type: "health" }, { home, timeoutMs: 1500 });
         missing = !health.capabilities?.includes("codesign-identifier");
       }
-      if (!missing) throw error;
+      if (!missing) { if (copies.copies.length) error.message = copies.unstage(error.message); throw error; }
       requireMacGuiSession({ run, uid });
       install({ home, username, uid, run, io, managedRoot: env.RIGHTKIT_MANAGED_ROOT });
       report = request(plan, clientOptions);
@@ -112,8 +191,12 @@ export function runMacGuiSigning({ kind, commands, files, cwd = process.cwd(), e
       || (kind === "updater" && report.results.some((r) => r.stdout || r.stderr))) {
       throw new MacSigningSessionError("MAC_SIGNING_AGENT_PROTOCOL", "Signing agent returned invalid results");
     }
-    return report.results;
-  } finally { if (staging) io.rmSync(staging, { recursive: true, force: true }); }
+    for (const { source, target } of copies.copies) {
+      if (kind === "codesign") copies.putBack(target, source);
+      else copies.putBack(`${target}.sig`, `${source}.sig`);
+    }
+    return report.results.map((r) => ({ ...r, stdout: copies.unstage(r.stdout), stderr: copies.unstage(r.stderr) }));
+  } finally { if (staging) io.rmSync(staging, { recursive: true, force: true }); copies.cleanup(); }
 }
 
 export function runMacCodesignCommands(commands, options = {}) {
@@ -145,6 +228,15 @@ export function runMacGuiNotarization({ kind = "notarize", file, profile = "appl
   const plan = { schema: 1, type: kind, path: path.resolve(file), cwd: path.resolve(cwd),
     allowedRoots: roots.filter((root) => io.existsSync(root)), timeoutMs,
     ...(kind === "notarize" ? { profile, staple: true, ...(app ? { app: path.resolve(app) } : {}) } : { validateOnly: validateOnly === true }) };
+  const copies = agentCopies({ io, run, home, roots: plan.allowedRoots });
+  try {
+    plan.path = copies.stage(plan.path);
+    if (plan.app) plan.app = copies.stage(plan.app);
+    return notarizeThroughAgent({ kind, plan, copies, home, username, uid, run, io, env, request, install, timeoutMs });
+  } finally { copies.cleanup(); }
+}
+
+function notarizeThroughAgent({ kind, plan, copies, home, username, uid, run, io, env, request, install, timeoutMs }) {
   const options = { home, timeoutMs: timeoutMs + 5000 };
   let report;
   try { report = request(plan, options); }
@@ -169,7 +261,13 @@ export function runMacGuiNotarization({ kind = "notarize", file, profile = "appl
     || report.steps.some((step) => step.step !== "probe" && step.exitCode !== 0)) {
     throw new MacSigningSessionError("MAC_SIGNING_AGENT_PROTOCOL", "Signing agent returned incomplete notarization or stapling evidence");
   }
-  return report;
+  if (!copies.copies.length) return report;
+  // Stapling wrote the ticket into the copies: move them back, and report the originals' paths.
+  const back = new Map(copies.copies.map(({ source, target }) => [canonical(target), canonical(source)]));
+  for (const { source, target } of copies.copies) if (!plan.validateOnly && targets.includes(target)) copies.putBack(target, source);
+  const original = (file) => back.get(file) ?? file;
+  return { ...report, stapling: report.stapling.map((item) => ({ ...item, file: original(item.file) })),
+    steps: report.steps.map((step) => (step.file ? { ...step, file: original(step.file) } : step)) };
 }
 
 export function signMacUpdaterFiles(files, options = {}) {
