@@ -80,6 +80,14 @@ jobs:
       # the .evidence folder that the artifact already uploads. A hosted runner has only the software MFT.
       - uses: dtolnay/rust-toolchain@f8be11a05b1d4f3fcebe6410cc16743212b999b0
         if: ${{ inputs.tool == 'ffprobe' || (inputs.tool == 'ffmpeg' && inputs.variant == 'export-ass-zimg') }}
+      # The evidence test compiles rightkit-ffmpeg into the root target/; keep it between runs.
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        if: ${{ inputs.tool == 'ffprobe' || (inputs.tool == 'ffmpeg' && inputs.variant == 'export-ass-zimg') }}
+        with:
+          shared-key: ffmpeg-evidence
+          workspaces: ". -> target"
+          # A failed or stopped job saves nothing (item 137).
+          cache-on-failure: false
       - name: Promotion evidence on the built binary
         if: ${{ inputs.tool == 'ffprobe' || (inputs.tool == 'ffmpeg' && inputs.variant == 'export-ass-zimg') }}
         shell: pwsh

@@ -48,7 +48,7 @@ export function assertSwiftDoc(doc) {
   assert.deepEqual(tag.permissions, { contents: "write", actions: "read" }, "contents: write belongs to the tag job alone");
   assert.deepEqual(tag.needs, ["verify"]); assert.equal(tag.environment, "release");
   for (const job of [verify, tag]) assert.ok(Number(job["timeout-minutes"]) > 0);
-  assert.equal(verify.steps.length, 9); assert.equal(tag.steps.length, 4);
+  assert.equal(verify.steps.length, 10); assert.equal(tag.steps.length, 4);
   for (const job of [verify, tag]) {
     for (const step of job.steps) {
       if (step.run) assert.ok(!step.run.includes("${{"), "dispatch values cannot enter shell source");
@@ -66,12 +66,17 @@ export function assertSwiftDoc(doc) {
   assert.deepEqual(verify.steps[5], { name: "Check this workflow's own contract", run: "node scripts/ci/swift-workflow-contract.mjs" });
   keys(verify.steps[6], ["name", "env", "run"]); assert.deepEqual(verify.steps[6].env, SWIFT_ENV);
   assert.equal(verify.steps[6].run, "node scripts/ci/publish-swift.mjs verify");
-  keys(verify.steps[7], ["name", "run"]);
-  assert.equal(verify.steps[7].run, "node scripts/ci/publish-swift.mjs qualify", "the read-only compile is the verify job's, after preflight and the guards");
+  // The SwiftPM build folders are restored right before the compile; SwiftPM recompiles whatever changed.
+  keys(verify.steps[7], ["name", "uses", "with"]);
+  assert.match(verify.steps[7].uses, /^actions\/cache@[0-9a-f]{40}$/);
+  assert.deepEqual(verify.steps[7].with.path.trim().split("\n"), [".build", "swift/RightKitSwift/.build"]);
+  assert.ok(verify.steps[7].with.key.startsWith("publish-swift-swiftpm-") && verify.steps[7].with.key.endsWith("-${{ github.sha }}"));
   keys(verify.steps[8], ["name", "run"]);
-  assert.equal(verify.steps[8].run, 'swift package describe --type json > "$RUNNER_TEMP/describe.json"');
+  assert.equal(verify.steps[8].run, "node scripts/ci/publish-swift.mjs qualify", "the read-only compile is the verify job's, after preflight and the guards");
+  keys(verify.steps[9], ["name", "run"]);
+  assert.equal(verify.steps[9].run, 'swift package describe --type json > "$RUNNER_TEMP/describe.json"');
   const compiles = (step) => /(^|[\s;&|])(swift|xcodebuild)\s|publish-swift\.mjs qualify/.test(step.run ?? "");
-  assert.deepEqual(verify.steps.map((step, index) => (compiles(step) ? index : -1)).filter((index) => index >= 0), [7, 8], "only qualify and describe compile in verify, after preflight");
+  assert.deepEqual(verify.steps.map((step, index) => (compiles(step) ? index : -1)).filter((index) => index >= 0), [8, 9], "only qualify and describe compile in verify, after preflight");
   assert.ok(!tag.steps.some(compiles), "the write job compiles nothing");
   assert.ok(!("environment" in verify) && !("env" in verify) && !("secrets" in verify), "verify holds no environment, job env or secret");
   keys(tag.steps[2], ["name", "env", "run"]); assert.deepEqual(tag.steps[2].env, SWIFT_ENV);

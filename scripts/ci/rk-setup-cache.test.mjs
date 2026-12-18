@@ -51,6 +51,7 @@ test("item 137: the only rust-cache steps that can save a failed job's cache are
   const files = readdirSync(github, { recursive: true }).map((f) => String(f).split("\\").join("/")).filter((f) => /\.ya?ml$/.test(f)).sort();
   assert.deepEqual(rustCacheSteps(files.map((f) => [f, readFileSync(`${github}/${f}`, "utf8")])), [
     ["actions/rk-setup/action.yml", "false"],
+    ["workflows/ffmpeg-windows.yml", "false"],
     ["workflows/publish.yml", "${{ inputs.seed_rust_cache }}"],
     ["workflows/qualify-direct.yml", "${{ inputs.seed_rust_cache }}"],
   ]);

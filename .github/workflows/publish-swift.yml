@@ -62,6 +62,18 @@ jobs:
           PUBLISH_SWIFT_COMMIT: ${{ inputs.commit }}
           PUBLISH_DRY_RUN: ${{ inputs.dry_run }}
         run: node scripts/ci/publish-swift.mjs verify
+      # SwiftPM's build folders from the newest qualification; SwiftPM recompiles whatever changed, so a restore never
+      # stands in for a build. Caches are written only by this workflow's own runs.
+      - name: Restore the SwiftPM build folders
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            .build
+            swift/RightKitSwift/.build
+          key: publish-swift-swiftpm-${{ hashFiles('Package.swift', '**/Package.resolved', 'swift/**/Package.swift') }}-${{ github.sha }}
+          restore-keys: |
+            publish-swift-swiftpm-${{ hashFiles('Package.swift', '**/Package.resolved', 'swift/**/Package.swift') }}-
+            publish-swift-swiftpm-
       - name: Qualify the root package read-only (swift build, swift test, iOS and watchOS builds)
         run: node scripts/ci/publish-swift.mjs qualify
       - name: Confirm the root package that apps resolve describes at this commit
