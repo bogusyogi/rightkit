@@ -3,7 +3,6 @@
 // validation is plain JS so the package stays dependency-free (node builtins only).
 
 import fs from "node:fs";
-import { seedLocks } from "./seed-locks.mjs";
 import path from "node:path";
 import { validateCheckout } from "./checkout.mjs";
 import { validateWorkflows } from "./workflows.mjs";
@@ -2013,7 +2012,7 @@ const CLASS_A_TOOL_STEPS = Object.freeze([
 // dispatch the door reads; move it in one place, with the tests, when the gate moves.
 export const RUSTRIGHT_GATE = Object.freeze({
   repository: "bogusyogi/rustright",
-  commit: "06fc608bbb678e87dc094acdea0d0cf5dbe985d2",
+  commit: "2b27ad5eaf4f4f121ef7e0da36b5e36b7b9d01e9",
   setupGo: "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
   goVersion: "1.27.5",
 });
@@ -2039,11 +2038,10 @@ export function gateOnRunnerSteps(checkout) {
     "          exe=\"\"; if [ \"$RUNNER_OS\" = Windows ]; then exe=.exe; fi",
     // The door needs the gate's version line to say the pinned commit; a build in a checkout with no .git reads none, so it is named here.
     `          (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=${RUSTRIGHT_GATE.commit}" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)`,
-    "          node --input-type=commonjs <<'CARGO_SEED'",
-    ...("("+seedLocks.toString()+")();").split("\n").map((line) => "          " + line),
-    "          CARGO_SEED",
     // The gate's source is not the repository's: it is gone before the door reads the tree.
     "          rm -rf .rustright-gate",
+    "          # The gate fetches every Cargo.lock it discovers, once each, so its offline lock check finds the packages.",
+    "          GATE_HOME=\"$RUNNER_TEMP/gate-home\" \"$RUNNER_TEMP/gate-bin/gate$exe\" fetch .",
     "          echo \"RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe\" >> \"$GITHUB_ENV\"",
     "          echo \"GATE_HOME=$RUNNER_TEMP/gate-home\" >> \"$GITHUB_ENV\"",
   ];
