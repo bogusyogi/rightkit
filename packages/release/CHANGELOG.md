@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.108
+
+- The shipped ownership trust lists name Pulse's repository by its current identity, `https://github.com/bogusyogi/prana` (renamed from `bogusyogi/pulse`); a Prana checkout's preflight was refused as "not registered in protected trust".
+
 ## 0.6.107
 
 - `publish-local cargo` publishes a crate on the gate's own record of its build: `gate stored --to build --workspace <crate>` for the commit must answer Class A pass with every required test passed, on the commit's tree. The `--compile-report` option and the three report formats of the retired `rightkit-gate` (unit-gate report, unit-list compile, unit result) are gone; gate 0.6.6 writes none of them, so every crate publish was refused. Run `gate build . --commit <sha> --workspace <crate>`, then `right-release publish-local cargo --crate <crate> --commit <sha>`.

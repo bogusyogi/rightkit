@@ -1044,7 +1044,7 @@
       ]
     },
     {
-      "repositoryIdentity": "https://github.com/bogusyogi/pulse",
+      "repositoryIdentity": "https://github.com/bogusyogi/prana",
       "dependencies": [
         "cargo:chrono",
         "cargo:dirs",
