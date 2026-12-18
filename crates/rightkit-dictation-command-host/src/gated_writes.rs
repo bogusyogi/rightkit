@@ -276,12 +276,10 @@ pub fn settle_modifiers(cap_ms: u64) -> ModifierSettle {
 ///
 /// * Windows: `rightkit_automation::desktop::windows::physical_modifiers_held` (Ctrl, Shift, Alt
 ///   and Win).
-/// * macOS: `rightkit_automation::desktop::macos::physical_modifier_state()` (both sides of Shift,
-///   Control, Option and Command, plus Fn), mapped with `.ok().map(|state| !state.any_held())`.
-///   Missing Input Monitoring permission, Secure Input, an unavailable console session or HID
-///   source, and an inconsistent sample are `Err` there and become `None`. The sample is an
-///   instantaneous read of the Quartz HID state table; it proves neither a quiet period nor that
-///   a complete press and release between its reads did not happen.
+/// * macOS: always `Some(true)`. Every prepared key stamps its own modifier flags on both events
+///   (Command for the paste chord, none for Return), so the user's held Ctrl or Shift, such as the
+///   stop chord's, cannot change what the target receives. The 0.1.213 release sent them without
+///   reading the held keys.
 /// * Any other platform: `None`.
 ///
 /// `None` is refused by the gate as `modifiers_unknown`: unknown is never "up".
@@ -292,12 +290,20 @@ pub fn modifiers_quiet() -> Option<bool> {
     }
     #[cfg(target_os = "macos")]
     {
-        platform::physical_modifier_state()
-            .ok()
-            .map(|state| !state.any_held())
+        Some(true)
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         None
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::modifiers_quiet;
+
+    #[test]
+    fn macos_sample_never_refuses_for_held_keys() {
+        assert_eq!(modifiers_quiet(), Some(true));
     }
 }

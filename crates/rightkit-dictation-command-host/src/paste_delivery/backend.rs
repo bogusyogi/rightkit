@@ -1006,7 +1006,7 @@ pub fn insert_transcript_tracked(
                     retained_pin,
                 )
             },
-            // The real physical-modifier sample (`physical_modifier_state`); unknown refuses.
+            // Cmd+V stamps its own flags, so held keys never refuse it on macOS.
             gated_writes::modifiers_quiet,
         ) {
             Ok(permit) => permit,
@@ -1303,7 +1303,7 @@ pub fn insert_transcript_tracked(
                         retained_pin,
                     )
                 },
-                // The real physical-modifier sample, read again for Return; unknown refuses.
+                // Return stamps empty flags, so held keys never refuse it on macOS.
                 gated_writes::modifiers_quiet,
             );
             // The permit is redeemed and the prepared Return sent first; every timing and log
