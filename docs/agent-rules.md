@@ -17,12 +17,11 @@ RightKit holds the shared packages, crates, QA, licensing, logging, & release to
 - Read signing, distribution, & licensing runbooks before publication.
 
 ## Commands
-- Fetch locked dependencies, run preflight, and compile/test locally through the Go `gate` (`gate fetch .`, `gate run . --to preflight`, `gate run . --to compile`); only explicit dispatch starts CI (`docs/CI.md`).
-- Run preflight on the exact commit before every push (`node scripts/preflight.mjs`: seconds, files only); CI's plan job runs it again and is never the first check.
-- Run `node scripts/ci/gate.mjs --plan --base <sha>` to preview the units a gate dispatch will verify.
-- Batch merges to `main`, then qualify the exact commit through gate dispatch and read the `ci` run. Apply its `fmt.patch` or `Cargo.lock.patch`, never hand-format.
+- Fetch locked dependencies, run preflight, and compile/test locally through the Go `gate` (`gate fetch .`, `gate build . --workspace <crate>`), naming every crate built; CI runs only after that local compile, or directly when the machine is busy with other builds (`docs/CI.md`).
+- Run preflight on the exact commit before every push (`node scripts/preflight.mjs`: seconds, files only).
+- Qualify each named package locally before merge or publish: `gate build` for crates, its own pnpm build & tests for each @rightkit package; never hand-format.
 - Record a red unit in `ci/known-red.json` with its reason; never publish a unit listed there.
-- RightKit publishes automatically from git through CI after CI qualification; never from the Mac or Dell; see `docs/CI.md` "Publishing".
+- Publish each named package directly from the Mac or Dell after its local qualification with `right-release publish-local`, `--package <name> --commit <sha>` (npm, cargo; `docs/CI.md` "Publishing"); a green `main` or CI run is never required.
 
 ## Locked invariants
 - Keep shared source only under `rightkit/`.
