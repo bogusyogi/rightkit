@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { CommandSpecError, loadAppConfig, relativeInside } from "./command-spec.mjs";
@@ -124,11 +125,20 @@ export function generateCargoNotices({ appRoot, config, flags = {}, check = fals
   const outputs = options.manifests.map((entry) => {
     const absolute = { ...options, template: path.resolve(appRoot, options.template) };
     const absoluteEntry = { ...entry, ...(entry.config !== undefined ? { config: path.resolve(appRoot, entry.config) } : {}), ...(entry.manifestPath !== undefined ? { manifestPath: path.resolve(appRoot, entry.manifestPath) } : {}) };
-    const result = run(cargoAboutArgs(absolute, absoluteEntry), { cwd: appRoot, env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+    // cargo about refuses to write to a pipe under PowerShell (Windows, and any SSH session whose shell is PowerShell) and asks
+    // for --output-file, so it always writes to a private file that is read back.
+    const outDir = mkdtempSync(path.join(os.tmpdir(), "rk-cargo-about-"));
+    const outFile = path.join(outDir, "notices.html");
+    let result, written = null;
+    try {
+      const args = cargoAboutArgs(absolute, absoluteEntry);
+      result = run([...args.slice(0, -1), "--output-file", outFile, args.at(-1)], { cwd: appRoot, env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+      if (existsSync(outFile)) written = readFileSync(outFile, "utf8");
+    } finally { rmSync(outDir, { recursive: true, force: true }); }
     const where = entry.label ? ` for ${entry.label}` : "";
     if (result?.error) fail(`cargo about could not start${where} (${result.error.message}); install cargo-about on the build host`);
     if (result?.status !== 0) fail(`cargo about${where} exited ${result?.status ?? "without status"}${result?.stderr ? `:\n${String(result.stderr).trim()}` : ""}`);
-    const text = normalise(result.stdout ?? "");
+    const text = normalise(written ?? result.stdout ?? "");
     if (text.trim() === "") fail(`cargo about produced no output${where}`);
     return { label: entry.label, text };
   });
