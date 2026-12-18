@@ -39,7 +39,7 @@ function packArchive(dir, name, pkg) {
 // The stand-in prints what the plan file says and exits as it says; it logs every start with its arguments.
 const STAND_IN = `const fs = require("node:fs");
 // The pin check (gate version) is answered first and is not a start of gate stored.
-if (require("node:path").basename(process.argv[1]) === "version") { fs.writeSync(1, "simple-gate " + (process.env.RK_TEST_GATE_VERSION || "0.6.0") + " " + process.env.RK_TEST_GATE_VERSION_COMMIT + "\\n"); process.exit(0); }
+if (require("node:path").basename(process.argv[1]) === "version") { fs.writeSync(1, "simple-gate " + (process.env.RK_TEST_GATE_VERSION || "0.6.5") + " " + process.env.RK_TEST_GATE_VERSION_COMMIT + "\\n"); process.exit(0); }
 fs.appendFileSync(process.env.RK_TEST_GATE_LOG, JSON.stringify({ argv: process.argv.slice(1), cwd: process.cwd() }) + "\\n");
 const plan = JSON.parse(fs.readFileSync(process.env.RK_TEST_GATE_PLAN, "utf8"));
 fs.writeSync(1, plan.stdout);
@@ -231,7 +231,7 @@ test("no gate, or a gate that cannot answer, admits nothing and starts no other 
   refused(admitWithLocator({ archiveFile, commit: COMMIT, repo, env: { ...env, ...bare, RK_GATE: process.execPath }, version: VERSION, treeOf: () => TREE, homedir: () => dir }), /RK_GATE is not honoured on a managed host/);
   refused(admitWithLocator({ archiveFile, commit: COMMIT, repo, env: { ...env, ...bare, PATH: path.dirname(process.execPath) }, version: VERSION, treeOf: () => TREE, homedir: () => dir, exists: (p) => path.basename(p).startsWith("node") }), /the RustRight gate is not installed on this host/);
   assert.equal(starts().length, 0, "a gate that is not the managed one was started");
-  const pinned = (answer) => (c, a, o) => (a[0] === "version" ? { status: 0, stdout: `simple-gate 0.6.0 ${GATE_COMMIT}\n`, stderr: "" } : answer(c, a, o));
+  const pinned = (answer) => (c, a, o) => (a[0] === "version" ? { status: 0, stdout: `simple-gate 0.6.5 ${GATE_COMMIT}\n`, stderr: "" } : answer(c, a, o));
   const broke = (error, status = null) => admit({ exists: () => true, spawn: pinned(() => ({ error, status, stdout: "", stderr: "" })) });
   refused(broke(Object.assign(new Error("spawn gate ENOENT"), { code: "ENOENT" })), /could not be run \(ENOENT\)/);
   refused(broke(Object.assign(new Error("spawnSync gate ETIMEDOUT"), { code: "ETIMEDOUT" })), /could not be run \(ETIMEDOUT\)/);
@@ -267,7 +267,7 @@ test("a selected workspace whose package step declares no outputs in the commit'
 }));
 
 test("a managed-folder gate that is not the pinned one is never asked `stored`: admission is refused before the reply is read", () => withScene(({ repo, archiveFile, env, starts, admit }) => {
-  refused(admit({ env: { ...env, RK_TEST_GATE_VERSION: "0.4.9" } }), /not the pinned one: the installed gate is 0\.4\.9, the door needs 0\.6\.0 or later/);
+  refused(admit({ env: { ...env, RK_TEST_GATE_VERSION: "0.6.4" } }), /not the pinned one: the installed gate is 0\.6\.4, the door needs 0\.6\.5 or later/);
   refused(admit({ env: { ...env, RK_TEST_GATE_VERSION_COMMIT: `${GATE_COMMIT} with changes not committed` } }), /not the pinned one/);
   assert.equal(starts().length, 0, "`gate stored` was asked of a gate that is not the pinned one");
   assert.ok(archiveFile && repo);

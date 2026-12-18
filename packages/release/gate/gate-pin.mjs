@@ -1,5 +1,5 @@
 // The oldest RustRight gate the door runs: `gate version` must report this version or a later one. No commit and no
 // file digest is compared (gate v0.6 migration S4).
-export const MIN_GATE_VERSION = "0.6.0";
+export const MIN_GATE_VERSION = "0.6.5";
 // The gate commit the hosted workflow generators fetch (packages/ci/manifest.mjs and the Go CLI policy). The door no longer reads it.
-export const GATE_COMMIT = "02c6c93c9667efd08f4c65f928be26bd586b3cb2";
+export const GATE_COMMIT = "06fc608bbb678e87dc094acdea0d0cf5dbe985d2";

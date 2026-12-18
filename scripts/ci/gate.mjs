@@ -436,9 +436,9 @@ function validatedConsumerRows(selection) {
 /** True when the crate's own Cargo.toml declares `[workspace]`: it keeps its own root and lock (crates/rightkit-mesh-ffi). */
 const ownsWorkspace = (name) => /^\s*\[workspace([.][^\]]*)?\]/m.test(fs.readFileSync(path.join(crateCwd(name), "Cargo.toml"), "utf8"));
 /**
- * One Cargo invocation per workspace, never per crate. The root workspace is gate.json's `root` workspace: `gate build` runs its
- * committed lint, build and test steps at the checked-out commit and its exit code is the verdict (0.6.0 exit codes). A crate that
- * owns its own workspace has none in gate.json, so its workspace gets one `cargo test` from its own directory.
+ * One `gate build` naming each selected crate of the root Cargo workspace: every crate is its own gate workspace (gate 0.6.5),
+ * so only the crates named are linted, built and tested, and its exit code is the verdict. A crate that owns its own workspace
+ * is no gate workspace, so it gets one `cargo test` from its own directory.
  */
 async function gateBuildPerWorkspace(selection, consumers, applies) {
   const names = [...new Set([...(STEPS.has("test") ? selection.rust.test : []), ...(STEPS.has("closure") ? selection.rust.check : [])])].filter(applies).sort();
@@ -447,8 +447,9 @@ async function gateBuildPerWorkspace(selection, consumers, applies) {
   if (names.length > own.length) {
     const gate = process.env.RK_GATE;
     const commit = git("rev-parse", "HEAD").stdout.trim();
+    const named = names.filter((name) => !ownsWorkspace(name)).flatMap((name) => ["--workspace", name]);
     if (!gate) results.push({ unit: "gate:root", command: "gate build (RK_GATE is unset: the job must build the pinned gate first)", ok: false, code: 1, seconds: 0 });
-    else await run("gate:root", gate, ["build", ROOT, "--commit", commit, "--workspace", "root"], { timeoutMinutes: 60 });
+    else await run("gate:root", gate, ["build", ROOT, "--commit", commit, ...named], { timeoutMinutes: 60 });
   }
   for (const name of own) await run(`rust:${name}`, "cargo", ["test", "--locked", "--release", "--no-fail-fast", "--", "--show-output"], { cwd: crateCwd(name), timeoutMinutes: 30, env: assetEnv(selection, name) });
   for (const name of names) {
