@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { realpathSync } from 'node:fs';
+import { pnpmLaunch } from './recipe-build.mjs';
 import { createHash } from 'node:crypto';
 import { execFileSync } from './background-process.mjs';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -55,7 +56,8 @@ function runPnpm(args, options = {}) {
   if (typeof npmExecPath !== 'string' || !npmExecPath.trim()) {
     throw new Error('registry parity must run through the pnpm package script');
   }
-  return execFileSync(process.execPath, [npmExecPath, ...args], options);
+  const launch = pnpmLaunch(npmExecPath, args);
+  return execFileSync(launch.command, launch.args, options);
 }
 
 async function extract(archive, destination) {
