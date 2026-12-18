@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.109
+
+- A Mac package no longer stops after signing with `ReferenceError: Cannot access 'macPreSealRan' before initialization`: the flag `runMacPreSealBeforeNotarize` reads was declared after the top-level Mac path that calls it. It is now declared before its first use, and a test holds that order (HR, gate package run 01797616372771496000-a84668).
+
 ## 0.6.108
 
 - The shipped ownership trust lists name Pulse's repository by its current identity, `https://github.com/bogusyogi/prana` (renamed from `bogusyogi/pulse`); a Prana checkout's preflight was refused as "not registered in protected trust".
