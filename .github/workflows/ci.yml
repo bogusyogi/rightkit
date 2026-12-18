@@ -217,7 +217,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bogusyogi/rustright
-          ref: 06fc608bbb678e87dc094acdea0d0cf5dbe985d2
+          ref: 2b27ad5eaf4f4f121ef7e0da36b5e36b7b9d01e9
           persist-credentials: false
           path: .rustright-gate
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -229,7 +229,7 @@ jobs:
         run: |
           set -euo pipefail
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
-          (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=06fc608bbb678e87dc094acdea0d0cf5dbe985d2" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
+          (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=2b27ad5eaf4f4f121ef7e0da36b5e36b7b9d01e9" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
           rm -rf .rustright-gate
           # The gate fetches every Cargo.lock it discovers, once each, so its offline lock check finds the packages.
           GATE_HOME="$RUNNER_TEMP/gate-home" "$RUNNER_TEMP/gate-bin/gate$exe" fetch .
@@ -319,7 +319,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bogusyogi/rustright
-          ref: 06fc608bbb678e87dc094acdea0d0cf5dbe985d2
+          ref: 2b27ad5eaf4f4f121ef7e0da36b5e36b7b9d01e9
           persist-credentials: false
           path: .rustright-gate
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -331,7 +331,7 @@ jobs:
         run: |
           set -euo pipefail
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
-          (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=06fc608bbb678e87dc094acdea0d0cf5dbe985d2" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
+          (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=2b27ad5eaf4f4f121ef7e0da36b5e36b7b9d01e9" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
           rm -rf .rustright-gate
           # The gate fetches every Cargo.lock it discovers, once each, so its offline lock check finds the packages.
           GATE_HOME="$RUNNER_TEMP/gate-home" "$RUNNER_TEMP/gate-bin/gate$exe" fetch .
@@ -416,7 +416,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bogusyogi/rustright
-          ref: 06fc608bbb678e87dc094acdea0d0cf5dbe985d2
+          ref: 2b27ad5eaf4f4f121ef7e0da36b5e36b7b9d01e9
           persist-credentials: false
           path: .rustright-gate
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -428,7 +428,7 @@ jobs:
         run: |
           set -euo pipefail
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
-          (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=06fc608bbb678e87dc094acdea0d0cf5dbe985d2" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
+          (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=2b27ad5eaf4f4f121ef7e0da36b5e36b7b9d01e9" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
           rm -rf .rustright-gate
           # The gate fetches every Cargo.lock it discovers, once each, so its offline lock check finds the packages.
           GATE_HOME="$RUNNER_TEMP/gate-home" "$RUNNER_TEMP/gate-bin/gate$exe" fetch .
@@ -511,7 +511,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bogusyogi/rustright
-          ref: 06fc608bbb678e87dc094acdea0d0cf5dbe985d2
+          ref: 2b27ad5eaf4f4f121ef7e0da36b5e36b7b9d01e9
           persist-credentials: false
           path: .rustright-gate
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -523,7 +523,7 @@ jobs:
         run: |
           set -euo pipefail
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
-          (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=06fc608bbb678e87dc094acdea0d0cf5dbe985d2" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
+          (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=2b27ad5eaf4f4f121ef7e0da36b5e36b7b9d01e9" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
           rm -rf .rustright-gate
           # The gate fetches every Cargo.lock it discovers, once each, so its offline lock check finds the packages.
           GATE_HOME="$RUNNER_TEMP/gate-home" "$RUNNER_TEMP/gate-bin/gate$exe" fetch .
