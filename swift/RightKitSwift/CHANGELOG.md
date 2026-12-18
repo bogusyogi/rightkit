@@ -1,10 +1,12 @@
 # RightKitSwift changelog
 
-## Unreleased
+## 0.10.0 - 2026-12-19
+
+The first tag since 0.9.7: it carries the untagged 0.9.8 notes below and one breaking change, so the minor moves (pre-1.0).
 
 Breaking (pre-1.0 minor). RightKitDictationPill's `Host` drops the no-argument `dismissClipboard` callback; it was never called when `dismissClipboardGeneration` is set, and the only host (HeardRight) passed an empty closure. `dismissClipboard(generation:)` now reports through `dismissClipboardGeneration` only and does nothing when it is unset or no generation is given. Hosts delete the `dismissClipboard:` argument from `Host.init`. The Rust and C ABI are unchanged. (bogusyogi/heardright#605)
 
-## 0.9.8 - 2026-12-04
+From the untagged 0.9.8 (2026-12-04):
 
 Additive. No existing target, signature or dependency changes.
 

@@ -847,7 +847,7 @@
   "stagedSwift": {
     "rightkit-swift": {
       "url": "https://github.com/Orthic-Labs/rightkit",
-      "version": "0.9.8"
+      "version": "0.10.0"
     }
   },
   "registry": {

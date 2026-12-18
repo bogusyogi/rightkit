@@ -1366,6 +1366,14 @@
       "sha256": "93cb2e44520f14cd5b0d34f10c2d28c4d6469c946ddfdc306395d78952ab5877",
       "reviewer": "CodeRight chat (claude-opus-5-5) read-only compile trace; gate chat (Claude B, Dell) traced the release-switch-names scan only; RightKitCardPresence watchOS fix reviewed by HRRR (Claude, HeardRight chat on the Dell; review message relayed through a Dell Pulse terminal, sender unverified), author of the modifier; watchOS/iOS/macOS build and swift test proven only by the publish-swift dry run; Neon GO msgs 104-108",
       "reviewRef": "agent-review:/Volumes/D/scratch/rightkitswift-097-pack.md; publish-swift dry run 46214530112 (watchOS failure fixed in fb5901d5e)"
+    },
+    {
+      "registry": "swift",
+      "name": "RightKitSwift",
+      "version": "0.10.0",
+      "sha256": "0bb38bbd19e3839a28f75fbe36d32c7dfe048dd76926737229aa88f259ef68d0",
+      "reviewer": "Independent Oracle source review (legion:oracle, claude-opus-5-5): manifests match, RightKitDesign guarded and app-neutral, DictationPill Host break has no in-package callers, VERSION/CHANGELOG 0.10.0; native/Cargo.toml strip=symbols (2a85de778) noted, not in changelog, non-blocking; compile and swift test proven only by publish-swift.yml",
+      "reviewRef": "agent-review:oracle-rks-0.10.0-aeca1e45c-APPROVE-2026-12-19"
     }
   ]
 }
