@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.110
+
+- `license-notices cargo` works on Windows over SSH: cargo-about refuses to write its output to a pipe when a PowerShell process is its ancestor (every `win` session) and asks for `--output-file`. It now always writes to a private file that is read back, then removed (HR notices on the Dell).
+
 ## 0.6.109
 
 - `sign-windows` signs over SSH. Windows encrypts the Azure CLI token cache to the desktop logon session, which an SSH session lacks (az: `0x80070520`), so signing driven from the Mac always failed and told the user to `az login` again. Over SSH each signing command (`az`, `signtool`) now runs as a one-off hidden scheduled task in the signed-in desktop session, and the task is deleted afterwards; a missing logon session is reported as such.

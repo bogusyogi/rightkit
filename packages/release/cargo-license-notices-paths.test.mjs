@@ -20,3 +20,21 @@ test("cargo about gets absolute --config, --manifest-path and template paths, wh
   assert.equal(args.at(-1), path.join(appRoot, "legal", "rust-licenses.hbs"));
   assert.ok(args.filter((a) => /\.(toml|hbs)$/.test(a)).every((a) => path.isAbsolute(a)), args.join(" "));
 });
+
+test("cargo about writes to --output-file, which is read back, so PowerShell's pipe guard never trips", async () => {
+  const fs = await import("node:fs");
+  const appRoot = path.resolve("/repo/apps/coderight-tauri");
+  const config = { app: "CodeRight", legal: { cargoNotices: { output: "legal/THIRD_PARTY_RUST_LICENSES.html", template: "legal/rust-licenses.hbs", manifestPath: "src-tauri/Cargo.toml" } } };
+  let seen;
+  const result = generateCargoNotices({
+    appRoot, config, check: true,
+    run: (args) => { seen = args; fs.writeFileSync(args[args.indexOf("--output-file") + 1], "<html><body><p>from file</p></body></html>"); return { status: 0, stdout: "" }; },
+    exists: (file) => String(file).includes("rk-cargo-about-") ? fs.existsSync(file) : !String(file).endsWith(`${path.sep}.git`) || path.dirname(file) === path.resolve("/repo"),
+    readText: (file) => (String(file).endsWith("package.json") ? '{"version":"1.0.0"}' : ""), readBytes: () => Buffer.from("lock"),
+  });
+  const out = seen[seen.indexOf("--output-file") + 1];
+  assert.ok(path.isAbsolute(out));
+  assert.equal(fs.existsSync(path.dirname(out)), false, "the private output folder is removed");
+  // stdout was empty: without reading the file back this would fail with "cargo about produced no output".
+  assert.ok(result.bytes > 0);
+});
