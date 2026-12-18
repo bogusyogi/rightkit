@@ -352,10 +352,9 @@ impl StreamIo for OsIo<'_> {
         }
         #[cfg(not(target_os = "windows"))]
         {
-            // No modifier wait exists off Windows. On macOS the gate's own sample
-            // (`modifiers_quiet`, the HID modifier state) refuses a held key or an unobservable
-            // state (no Input Monitoring permission, Secure Input) before anything is sent; on
-            // other platforms it is `None` and refuses.
+            // No modifier wait exists off Windows. On macOS every prepared key stamps its own
+            // flags, so held keys never need a wait and the gate's sample is always quiet
+            // (`modifiers_quiet`); on other platforms it is `None` and refuses.
             true
         }
     }
