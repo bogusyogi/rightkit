@@ -168,6 +168,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # gate build's preflight reads the commit's first parent (repository-preflight).
+          fetch-depth: 2
       # Each selected workspace contributes one cache path, including the root workspace shared by its member crates.
       - name: Name the crate workspaces of the job
         id: crate-workspaces
@@ -197,7 +199,8 @@ jobs:
       - uses: ./.github/actions/rk-setup
         with:
           node-version: ${{ env.NODE_VERSION }}
-          install-dependencies: ${{ matrix.kind == 'npm' || matrix.kind == 'root' }}
+          # gate build's preflight runs the repository's node checks, which import packages/release's dependencies.
+          install-dependencies: "true"
           rust: ${{ matrix.rust }}
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
@@ -227,32 +230,9 @@ jobs:
           set -euo pipefail
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
           (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=06fc608bbb678e87dc094acdea0d0cf5dbe985d2" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
-          node --input-type=commonjs <<'CARGO_SEED'
-          (function seedLocks() {
-            const fs = require("node:fs");
-            const path = require("node:path");
-            const root = fs.realpathSync(".");
-            const system = { win32: "windows", darwin: "macos", linux: "linux" }[process.platform];
-            if (!fs.existsSync("gate.json")) return;
-            const seen = new Set();
-            for (const check of JSON.parse(fs.readFileSync("gate.json", "utf8")).checks ?? []) {
-              if (check.systems?.length && !check.systems.includes(system)) continue;
-              const match = /^cargo metadata --locked --offline --format-version 1(?: --manifest-path (.+))?$/.exec(check.cmd);
-              if (!match) continue;
-              const cwd = fs.realpathSync(path.resolve(check.dir ?? "."));
-              const manifest = fs.realpathSync(path.resolve(cwd, match[1] ?? "Cargo.toml"));
-              for (const file of [cwd, manifest]) {
-                const rel = path.relative(root, file);
-                if (rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel)) throw new Error("Cargo input outside checkout");
-              }
-              const key = JSON.stringify([cwd, manifest]);
-              if (seen.has(key)) continue;
-              seen.add(key);
-              require("node:child_process").execFileSync("cargo", ["fetch", "--locked", "--manifest-path", manifest], { cwd, stdio: "inherit" });
-            }
-          })();
-          CARGO_SEED
           rm -rf .rustright-gate
+          # The gate fetches every Cargo.lock it discovers, once each, so its offline lock check finds the packages.
+          GATE_HOME="$RUNNER_TEMP/gate-home" "$RUNNER_TEMP/gate-bin/gate$exe" fetch .
           echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe" >> "$GITHUB_ENV"
           echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"
       - name: Gate shard
@@ -291,6 +271,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # gate build's preflight reads the commit's first parent (repository-preflight).
+          fetch-depth: 2
       # Each selected workspace contributes one cache path, including the root workspace shared by its member crates.
       - name: Name the crate workspaces of the job
         id: crate-workspaces
@@ -320,7 +302,8 @@ jobs:
       - uses: ./.github/actions/rk-setup
         with:
           node-version: ${{ env.NODE_VERSION }}
-          install-dependencies: ${{ matrix.kind == 'npm' || matrix.kind == 'root' }}
+          # gate build's preflight runs the repository's node checks, which import packages/release's dependencies.
+          install-dependencies: "true"
           rust: ${{ matrix.rust }}
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
@@ -349,32 +332,9 @@ jobs:
           set -euo pipefail
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
           (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=06fc608bbb678e87dc094acdea0d0cf5dbe985d2" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
-          node --input-type=commonjs <<'CARGO_SEED'
-          (function seedLocks() {
-            const fs = require("node:fs");
-            const path = require("node:path");
-            const root = fs.realpathSync(".");
-            const system = { win32: "windows", darwin: "macos", linux: "linux" }[process.platform];
-            if (!fs.existsSync("gate.json")) return;
-            const seen = new Set();
-            for (const check of JSON.parse(fs.readFileSync("gate.json", "utf8")).checks ?? []) {
-              if (check.systems?.length && !check.systems.includes(system)) continue;
-              const match = /^cargo metadata --locked --offline --format-version 1(?: --manifest-path (.+))?$/.exec(check.cmd);
-              if (!match) continue;
-              const cwd = fs.realpathSync(path.resolve(check.dir ?? "."));
-              const manifest = fs.realpathSync(path.resolve(cwd, match[1] ?? "Cargo.toml"));
-              for (const file of [cwd, manifest]) {
-                const rel = path.relative(root, file);
-                if (rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel)) throw new Error("Cargo input outside checkout");
-              }
-              const key = JSON.stringify([cwd, manifest]);
-              if (seen.has(key)) continue;
-              seen.add(key);
-              require("node:child_process").execFileSync("cargo", ["fetch", "--locked", "--manifest-path", manifest], { cwd, stdio: "inherit" });
-            }
-          })();
-          CARGO_SEED
           rm -rf .rustright-gate
+          # The gate fetches every Cargo.lock it discovers, once each, so its offline lock check finds the packages.
+          GATE_HOME="$RUNNER_TEMP/gate-home" "$RUNNER_TEMP/gate-bin/gate$exe" fetch .
           echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe" >> "$GITHUB_ENV"
           echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"
       - name: Gate shard
@@ -414,6 +374,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # gate build's preflight reads the commit's first parent (repository-preflight).
+          fetch-depth: 2
       # Each selected workspace contributes one cache path, including the root workspace shared by its member crates.
       - name: Name the crate workspaces of the job
         id: crate-workspaces
@@ -443,7 +405,8 @@ jobs:
       - uses: ./.github/actions/rk-setup
         with:
           node-version: ${{ env.NODE_VERSION }}
-          install-dependencies: "false"
+          # gate build's preflight runs the repository's node checks, which import packages/release's dependencies.
+          install-dependencies: "true"
           rust: "true"
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
@@ -466,32 +429,9 @@ jobs:
           set -euo pipefail
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
           (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=06fc608bbb678e87dc094acdea0d0cf5dbe985d2" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
-          node --input-type=commonjs <<'CARGO_SEED'
-          (function seedLocks() {
-            const fs = require("node:fs");
-            const path = require("node:path");
-            const root = fs.realpathSync(".");
-            const system = { win32: "windows", darwin: "macos", linux: "linux" }[process.platform];
-            if (!fs.existsSync("gate.json")) return;
-            const seen = new Set();
-            for (const check of JSON.parse(fs.readFileSync("gate.json", "utf8")).checks ?? []) {
-              if (check.systems?.length && !check.systems.includes(system)) continue;
-              const match = /^cargo metadata --locked --offline --format-version 1(?: --manifest-path (.+))?$/.exec(check.cmd);
-              if (!match) continue;
-              const cwd = fs.realpathSync(path.resolve(check.dir ?? "."));
-              const manifest = fs.realpathSync(path.resolve(cwd, match[1] ?? "Cargo.toml"));
-              for (const file of [cwd, manifest]) {
-                const rel = path.relative(root, file);
-                if (rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel)) throw new Error("Cargo input outside checkout");
-              }
-              const key = JSON.stringify([cwd, manifest]);
-              if (seen.has(key)) continue;
-              seen.add(key);
-              require("node:child_process").execFileSync("cargo", ["fetch", "--locked", "--manifest-path", manifest], { cwd, stdio: "inherit" });
-            }
-          })();
-          CARGO_SEED
           rm -rf .rustright-gate
+          # The gate fetches every Cargo.lock it discovers, once each, so its offline lock check finds the packages.
+          GATE_HOME="$RUNNER_TEMP/gate-home" "$RUNNER_TEMP/gate-bin/gate$exe" fetch .
           echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe" >> "$GITHUB_ENV"
           echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"
       - name: Dependent closure check
@@ -529,6 +469,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # gate build's preflight reads the commit's first parent (repository-preflight).
+          fetch-depth: 2
       # Each selected workspace contributes one cache path, including the root workspace shared by its member crates.
       - name: Name the crate workspaces of the job
         id: crate-workspaces
@@ -558,7 +500,8 @@ jobs:
       - uses: ./.github/actions/rk-setup
         with:
           node-version: ${{ env.NODE_VERSION }}
-          install-dependencies: "false"
+          # gate build's preflight runs the repository's node checks, which import packages/release's dependencies.
+          install-dependencies: "true"
           rust: "true"
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
@@ -581,32 +524,9 @@ jobs:
           set -euo pipefail
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
           (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=06fc608bbb678e87dc094acdea0d0cf5dbe985d2" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
-          node --input-type=commonjs <<'CARGO_SEED'
-          (function seedLocks() {
-            const fs = require("node:fs");
-            const path = require("node:path");
-            const root = fs.realpathSync(".");
-            const system = { win32: "windows", darwin: "macos", linux: "linux" }[process.platform];
-            if (!fs.existsSync("gate.json")) return;
-            const seen = new Set();
-            for (const check of JSON.parse(fs.readFileSync("gate.json", "utf8")).checks ?? []) {
-              if (check.systems?.length && !check.systems.includes(system)) continue;
-              const match = /^cargo metadata --locked --offline --format-version 1(?: --manifest-path (.+))?$/.exec(check.cmd);
-              if (!match) continue;
-              const cwd = fs.realpathSync(path.resolve(check.dir ?? "."));
-              const manifest = fs.realpathSync(path.resolve(cwd, match[1] ?? "Cargo.toml"));
-              for (const file of [cwd, manifest]) {
-                const rel = path.relative(root, file);
-                if (rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel)) throw new Error("Cargo input outside checkout");
-              }
-              const key = JSON.stringify([cwd, manifest]);
-              if (seen.has(key)) continue;
-              seen.add(key);
-              require("node:child_process").execFileSync("cargo", ["fetch", "--locked", "--manifest-path", manifest], { cwd, stdio: "inherit" });
-            }
-          })();
-          CARGO_SEED
           rm -rf .rustright-gate
+          # The gate fetches every Cargo.lock it discovers, once each, so its offline lock check finds the packages.
+          GATE_HOME="$RUNNER_TEMP/gate-home" "$RUNNER_TEMP/gate-bin/gate$exe" fetch .
           echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe" >> "$GITHUB_ENV"
           echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"
       - name: Dependent closure check

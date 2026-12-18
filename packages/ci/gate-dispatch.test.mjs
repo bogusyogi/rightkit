@@ -331,7 +331,10 @@ test("every job that calls the door carries the pinned gate, RK_GATE and GATE_HO
       assert.ok(steps[setupGo].includes(`\n          go-version: ${JSON.stringify(RUSTRIGHT_GATE.goVersion)}\n`), `${where}: the Go version is named`);
       const run = steps[build];
       assert.ok(!run.includes("./standard") && !run.includes("FLOOR") && !run.includes("floor.json"), `${where}: 0.6.0 is one gate binary: no ./standard build and no floor.json`);
-      assert.ok(run.includes('execFileSync("cargo", ["fetch", "--locked", "--manifest-path", manifest]'), where);
+      // The gate fetches its own locks after its source is gone (gate.json, which the old inline seed read, is retired).
+      assert.ok(run.includes('GATE_HOME="$RUNNER_TEMP/gate-home" "$RUNNER_TEMP/gate-bin/gate$exe" fetch .'), `${where}: the gate fetches the locks`);
+      assert.ok(run.indexOf("rm -rf .rustright-gate") < run.indexOf("gate$exe\" fetch ."), `${where}: after the gate's source is gone`);
+      assert.ok(!run.includes("gate.json") && !run.includes("CARGO_SEED"), `${where}: no seed from the retired gate.json`);
       assert.ok(!/if:/.test(run) && !/if:/.test(steps[checkout]) && !/if:/.test(steps[setupGo]), `${where}: the gate steps have no condition`);
       assert.ok(run.includes(`go build -trimpath -buildvcs=false -ldflags "-X main.commit=${RUSTRIGHT_GATE.commit}" -o "$RUNNER_TEMP/gate-bin/gate$exe" .`), `${where}: built from the pinned source and told its own commit (gate version must report the pin)`);
       assert.ok(run.includes('echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe" >> "$GITHUB_ENV"'), `${where}: RK_GATE names the built gate`);
