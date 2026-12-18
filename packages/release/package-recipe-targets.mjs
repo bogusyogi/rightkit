@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { resolveTargetRoot as cargoResolveTargetRoot } from "./cargo-target.mjs";
 import { ArtifactPathError, SPLIT_TARGET_UNRESOLVED_CODE, isSplitArtifactEnv } from "./release-artifact-path.mjs";
 import { defaultManagedRoots, isUnderManagedRoot } from "./managed-target-stage.mjs";
+import { resolveSharedCacheRoot } from "./cache-policy.mjs";
 import { NativeHelpersError, nativeHelperNestedCode, validateNativeHelpers } from "./native-helpers.mjs";
 import { validateWinPackage, WinPackageConfigError } from "./win-package-recipe.mjs";
 import { IOS_SIGNING_CONTRACT, IosPackageError, validateIosPackageConfig } from "./ios-package-recipe.mjs";
@@ -80,7 +81,15 @@ function recipeBuildCommand({ extras, build, env, cleanup, stability, stage, tim
 const DEFAULT_WIN_TIMEOUT_MS = 20 * 60 * 1000;
 const positiveInt = (value) => Number.isInteger(value) && value > 0;
 
-function targetRootMapper({ spec, appRoot, cwd, env, resolveTargetRoot, label, managedRoots = defaultManagedRoots(env), deferSplitTarget = false }) {
+// The shared release cache's target folders are RightKit's own, like the managed roots: a package built
+// outside the gate on a Mac has its Cargo target there (cache-policy.mjs resolveCacheLayout).
+function sharedCacheTargetRoots(env) {
+  let root;
+  try { root = resolveSharedCacheRoot({ env }); } catch { return []; }
+  return [path.join(root, "targets"), path.join(root, "test-targets")];
+}
+
+function targetRootMapper({ spec, appRoot, cwd, env, resolveTargetRoot, label, managedRoots = [...defaultManagedRoots(env), ...sharedCacheTargetRoots(env)], deferSplitTarget = false }) {
   const staged = new Map();
   const mapper = buildTargetRootMapper({ spec, appRoot, cwd, env, resolveTargetRoot, label, managedRoots, staged, deferSplitTarget });
   mapper.staged = staged;
