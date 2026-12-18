@@ -28,6 +28,18 @@ export function signingAgentPlist({ paths, node = process.execPath, home }) {
 <key>StandardErrorPath</key><string>/dev/null</string>
 </dict></plist>\n`;
 }
+export const SIGNING_AGENT_RUNTIME_FILES = Object.freeze(["rightkit-signing-agent.mjs", "background-process.mjs", "codesign-argv.mjs", "managed-roots.mjs"]);
+// The runtime files of an installed agent that differ from this package's copies. A stale agent (Prana, 18 December 2026: a
+// 29 November copy) refuses newer clients in ways that look like protocol errors, so admission names it before a build.
+export function staleSigningAgentFiles({ home = os.userInfo().homedir, io = fs } = {}) {
+  const { runtime } = signingAgentPaths(home);
+  if (!io.existsSync(runtime)) return [];
+  return SIGNING_AGENT_RUNTIME_FILES.filter((name) => {
+    const installed = path.join(runtime, name);
+    if (!io.existsSync(installed)) return true;
+    return !io.readFileSync(installed).equals(io.readFileSync(new URL(`./${name}`, import.meta.url)));
+  });
+}
 export function installSigningAgent({ home = os.userInfo().homedir, username = os.userInfo().username,
   uid = process.getuid?.(), platform = process.platform, run = spawnSync, io = fs, node = process.execPath,
   managedRoot = resolveManagedRoots({ home }).gateRoot, cargoTargetDirs = [], health = requestSigningAgentSync,
@@ -46,7 +58,7 @@ export function installSigningAgent({ home = os.userInfo().homedir, username = o
   for (const root of cargoTargetDirs) {
     if (typeof root !== "string" || !path.isAbsolute(root) || ["/", home, "/Volumes", "/Volumes/D"].includes(path.resolve(root))) throw new SigningAgentError("MAC_SIGNING_AGENT_PATH_DENIED", "Cargo target root must be a dedicated absolute directory");
   }
-  for (const name of ["rightkit-signing-agent.mjs", "background-process.mjs", "codesign-argv.mjs", "managed-roots.mjs"]) {
+  for (const name of SIGNING_AGENT_RUNTIME_FILES) {
     const target = path.join(paths.runtime, name);
     if (io.existsSync(target)) privatePath(target, 0o600, { io, uid });
     io.writeFileSync(target, io.readFileSync(new URL(`./${name}`, import.meta.url)), { mode: 0o600 });

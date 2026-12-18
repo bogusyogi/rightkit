@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.111
+
+- Admission refuses a package run on a machine without the leak scan's private blocklist (`host-hardening-blocklist`) before anything builds. The scan is mandatory and needs `<build control root>/hardening-blocklist.json` (orthic#35), so a machine without it failed only at the very end of a full build and sign (HR).
+- Mac signing admission names a stale signing agent: an installed agent whose runtime files differ from this package's copies (`staleSigningAgentFiles`) is reported with the reinstall command, instead of surfacing later as a protocol error (Prana's agent was a 29 November copy).
+- A test holds that release admission and the local publish routes never read the retired `gate.json` again (rightkit#2435).
+
 ## 0.6.110
 
 - `license-notices cargo` works on Windows over SSH: cargo-about refuses to write its output to a pipe when a PowerShell process is its ancestor (every `win` session) and asks for `--output-file`. It now always writes to a private file that is read back, then removed (HR notices on the Dell).

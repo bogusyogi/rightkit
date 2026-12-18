@@ -8,6 +8,8 @@ import { ManagedHostEnvSecretError, isManagedHost } from "./managed-host-secrets
 import { resolveMacosDeveloperIdIdentity } from "./macos-signing-identity.mjs";
 import { detectMacSigningSession } from "./macos-signing-session.mjs";
 import { requestSigningAgentSync } from "./signing-agent-client.mjs";
+import { staleSigningAgentFiles } from "./signing-agent-install.mjs";
+import { defaultHardeningBlocklistPath, loadHardeningBlocklist } from "./hardening-blocklist.mjs";
 import { notarytoolAuthArgs } from "./notary-auth.mjs";
 import { requiredBuildExecutables } from "./project-type.mjs";
 import { resolveReleaseCacheMode } from "./release-cache-mode.mjs";
@@ -271,6 +273,18 @@ export const HOST_ROWS = Object.freeze([
     },
   },
   {
+    // The leak scan is mandatory and needs this machine's private blocklist (orthic#35, K7). Without it every package run
+    // failed only at the end, after the whole build and signing (HR, 18 December 2026); admission names it first.
+    id: "host-hardening-blocklist",
+    tier: "host",
+    run(ctx) {
+      if (atCompileStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
+      try { (ctx.loadHardeningBlocklist ?? loadHardeningBlocklist)(ctx.hardeningBlocklistPath ?? defaultHardeningBlocklistPath()); }
+      catch (error) { return [error.message]; }
+      return undefined;
+    },
+  },
+  {
     id: "host-signing-mac",
     tier: "host",
     run(ctx) {
@@ -293,6 +307,8 @@ export const HOST_ROWS = Object.freeze([
         } catch (error) { if (!(error instanceof ManagedHostEnvSecretError)) found.push(error.message); }
       }
       if (onMac && session.guiRunner) {
+        const stale = (ctx.staleSigningAgentFiles ?? staleSigningAgentFiles)();
+        if (stale.length) found.push(`the Aqua signing agent runs older copies of ${stale.join(", ")} than this @rightkit/release; reinstall it once from the Mac desktop: right-release signing-agent install`);
         try {
           const probe = (ctx.probeSigningAgent ?? ((req) => requestSigningAgentSync(req)))({ schema: 1, type: "probe", ...(profile ? { profile } : {}) });
           if (probe?.hasDeveloperId === false) found.push("Developer ID Application signing identity is missing from the Aqua login keychain");
