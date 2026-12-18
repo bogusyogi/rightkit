@@ -332,7 +332,7 @@ test("every job that calls the door carries the pinned gate, RK_GATE and GATE_HO
       const run = steps[build];
       assert.ok(!run.includes("./standard") && !run.includes("FLOOR") && !run.includes("floor.json"), `${where}: 0.6.0 is one gate binary: no ./standard build and no floor.json`);
       // The gate fetches its own locks after its source is gone (gate.json, which the old inline seed read, is retired).
-      assert.ok(run.includes('GATE_HOME="$RUNNER_TEMP/gate-home" "$RUNNER_TEMP/gate-bin/gate$exe" fetch .'), `${where}: the gate fetches the locks`);
+      assert.ok(run.includes('if rustup which cargo >/dev/null 2>&1; then GATE_HOME="$RUNNER_TEMP/gate-home" "$RUNNER_TEMP/gate-bin/gate$exe" fetch .; fi'), `${where}: the gate fetches the locks wherever the pinned toolchain is installed`);
       assert.ok(run.indexOf("rm -rf .rustright-gate") < run.indexOf("gate$exe\" fetch ."), `${where}: after the gate's source is gone`);
       assert.ok(!run.includes("gate.json") && !run.includes("CARGO_SEED"), `${where}: no seed from the retired gate.json`);
       assert.ok(!/if:/.test(run) && !/if:/.test(steps[checkout]) && !/if:/.test(steps[setupGo]), `${where}: the gate steps have no condition`);
