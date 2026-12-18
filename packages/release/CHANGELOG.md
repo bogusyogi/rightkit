@@ -3,6 +3,7 @@
 ## 0.6.106
 
 - A recipe step that runs `pnpm` launches pnpm the way `npm_execpath` names it: a JavaScript entry (`pnpm.cjs`) under node, a native executable (pnpm 12's standalone build) directly. Node read the native binary as source, so HeardRight's `pnpm exec tauri build` failed with "Invalid or unexpected token". `registry-parity` launches pnpm the same way.
+- Admitting the `@rightkit/release` archive for `publish-local` no longer reads the commit's `gate.json`, which is retired everywhere; every commit since lacks it, so every publish was refused. A package step that keeps no output is still refused, by the gate's own `gate stored` reply (`not_stored`).
 
 ## 0.6.105
 
