@@ -2037,14 +2037,20 @@ export function gateOnRunnerSteps(checkout) {
     // Git Bash on Windows: the door looks for the file it is given, so the name carries .exe there.
     "          exe=\"\"; if [ \"$RUNNER_OS\" = Windows ]; then exe=.exe; fi",
     // The door needs the gate's version line to say the pinned commit; a build in a checkout with no .git reads none, so it is named here.
-    `          (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=${RUSTRIGHT_GATE.commit}" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)`,
+    "          # A gate restored from the cache is reused only when it is the pinned commit's.",
+    `          if [[ "$("$RUNNER_TEMP/gate-bin/gate$exe" version 2>/dev/null || true)" != *"${RUSTRIGHT_GATE.commit}"* ]]; then`,
+    `            (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=${RUSTRIGHT_GATE.commit}" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)`,
+    "          fi",
     // The gate's source is not the repository's: it is gone before the door reads the tree.
     "          rm -rf .rustright-gate",
     "          # The gate fetches every Cargo.lock it discovers, once each, so its offline lock check finds the packages. Only a job",
     "          # that installed the pinned toolchain runs a Rust step; a job without it (npm) has nothing to fetch for.",
-    "          if rustup which cargo >/dev/null 2>&1; then GATE_HOME=\"$RUNNER_TEMP/gate-home\" \"$RUNNER_TEMP/gate-bin/gate$exe\" fetch .; fi",
-    "          echo \"RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe\" >> \"$GITHUB_ENV\"",
-    "          echo \"GATE_HOME=$RUNNER_TEMP/gate-home\" >> \"$GITHUB_ENV\"",
+    "          if rustup which cargo >/dev/null 2>&1; then GATE_HOME=\"$RUNNER_TEMP/gate-home\" GATE_CACHE_DIR=\"$RUNNER_TEMP/gate-cache\" \"$RUNNER_TEMP/gate-bin/gate$exe\" fetch .; fi",
+    "          {",
+    "            echo \"RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe\"",
+    "            echo \"GATE_HOME=$RUNNER_TEMP/gate-home\"",
+    "            echo \"GATE_CACHE_DIR=$RUNNER_TEMP/gate-cache\"",
+    "          } >> \"$GITHUB_ENV\"",
   ];
 }
 
