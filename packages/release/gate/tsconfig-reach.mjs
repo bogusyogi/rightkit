@@ -1,5 +1,5 @@
-// The reach of a tsconfig chain and the files a type check opens beyond what it names: what `right-release typecheck` and
-// app-sync read to place a frontend's paths. Kept from the retired read-set synthesis (gate v0.6 S31, #2382).
+// The reach of a tsconfig chain and the files a type check opens beyond what it names: what `right-release typecheck`
+// reads to place a frontend's paths. Kept from the retired read-set synthesis (gate v0.6 S31, #2382).
 import fs from "node:fs";
 import path from "node:path";
 

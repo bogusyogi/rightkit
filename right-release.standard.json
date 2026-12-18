@@ -1,12 +1,4 @@
 {
-  "excludeWorkspaces": [
-    "swift/RightKitSwift/native",
-    "crates/rightkit-mesh-ffi",
-    "crates/rightkit-tauri-shell/example-app",
-    "desktop-app-template",
-    "desktop-app-template/qa-e2e",
-    "e2e-app"
-  ],
   "env": [
     "BLA_VENDOR",
     "CMAKE",

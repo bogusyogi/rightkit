@@ -267,7 +267,7 @@ export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => cons
   return 0;
 }
 
-// An app frontend's type check (app-sync.mjs writes it): `right-release typecheck --read=<path>...` in the frontend's
+// An app frontend's type check: `right-release typecheck --read=<path>...` in the frontend's
 // folder. The gate keeps the pass until a path the check names changes, so the check is held to them where it runs:
 // its tsconfig chain and every repository file tsc opens must be under one of them. 0 pass, 1 fail, 2 could not run.
 export const TYPECHECK_PATH = /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/;
@@ -282,7 +282,7 @@ export async function typecheckCommand(argv, { cwd = process.cwd(), out = (l) =>
   catch { err("right-release typecheck: could not run: the folder is not in a git checkout"); return 2; }
   const here = path.relative(root, fs.realpathSync(cwd)).split(path.sep).join("/");
   // A frontend at the repository's root is the repository: its folder cannot be one of the paths it names, so what it names is
-  // what its tsconfig lists (app-sync.mjs frontendTypecheck), and the check below holds tsc to exactly that.
+  // what its tsconfig lists, and the check below holds tsc to exactly that.
   const dir = here || ".";
   const inside = (f) => reads.some((r) => f === r || f.startsWith(`${r}/`));
   if (here.startsWith("..") || (here && !reads.includes(here)) || (!here && reads.includes("."))) { err(`FAIL typecheck ${dir}: the frontend's folder is not one of the paths it names`); return 1; }
