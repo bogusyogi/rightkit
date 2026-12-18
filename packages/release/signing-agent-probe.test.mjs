@@ -4,7 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { startSigningAgent } from "./rightkit-signing-agent.mjs";
+import { executeSigningRequest, startSigningAgent } from "./rightkit-signing-agent.mjs";
 
 // A probe has no timeoutMs. The queue must not add one before re-validating it (Prana, 18 December 2026:
 // request.accepted then request.failed MAC_SIGNING_AGENT_PROTOCOL "Unknown request fields or invalid object").
@@ -44,4 +44,20 @@ test("the agent's default roots include the Go gate's home, so a gate package st
   const unset = defaultSigningRoots(home, "/Volumes/D/.rightkit-managed", [], {});
   assert.ok(unset.includes("/Volumes/D/RustRight/home") && unset.includes("/Users/someone/.simple-gate"));
   assert.ok(!unset.some((r) => r === "" || r === "/"), JSON.stringify(unset));
+});
+
+// Prana, 19 December 2026: "Codesign failed (exit 1): ...pulse-hub: replacing existing signature", and nothing else. A
+// codesign that was killed or never started has no exit status; the report must say so instead of a bare first line.
+test("a codesign that is killed reports the signal, not only the stderr line it left", () => {
+  const request = { schema: 1, type: "codesign", cwd: "/tmp", timeoutMs: 60000, items: [{ path: "/tmp/x", identity: "ABC", force: true }] };
+  const run = () => ({ status: null, signal: "SIGKILL", stdout: "", stderr: "/tmp/x: replacing existing signature\n" });
+  assert.throws(() => executeSigningRequest(request, { run, home: "/Users/test", environmentPath: "/usr/bin:/bin" }), (error) => {
+    assert.match(error.message, /exit none; killed by SIGKILL/);
+    assert.match(error.message, /replacing existing signature/);
+    return true;
+  });
+  const spawnFailed = () => ({ status: null, error: Object.assign(new Error("spawn EACCES"), { code: "EACCES" }), stdout: "", stderr: "" });
+  assert.throws(() => executeSigningRequest(request, { run: spawnFailed, home: "/Users/test", environmentPath: "/usr/bin:/bin" }), /spawn error: EACCES/);
+  const plainFail = () => ({ status: 1, stdout: "", stderr: "/tmp/x: errSecInternalComponent\n" });
+  assert.throws(() => executeSigningRequest(request, { run: plainFail, home: "/Users/test", environmentPath: "/usr/bin:/bin" }), /Codesign failed \(exit 1\): \/tmp\/x: errSecInternalComponent/);
 });

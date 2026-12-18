@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.115
+
+- Windows signing over SSH no longer flashes windows on the desktop. The desktop-session task now runs under `conhost.exe --headless`. Before, its program was `powershell.exe`, a console program, so Windows (and Windows Terminal, as the default terminal) opened a window before `-WindowStyle Hidden` applied: one window per call, several calls per signed file, a few hundred for Legion's 41 programs. Measured on the Dell with a desktop window watcher: three calls opened three Windows Terminal windows before, none after.
+- `assemble-app` prepare runs a `pnpm` step on Windows as pnpm itself does (`npm_execpath`), or through a shell that finds `pnpm.cmd`, never as a bare `pnpm` without a shell (`spawnSync pnpm ENOENT`, Prana).
+- The Mac signing agent reports why codesign failed: exit status, a kill signal, a spawn error and stdout, not only the stderr it left. A killed codesign showed only "replacing existing signature" (Prana). Reinstall the agent with `right-release signing-agent install`.
+
 ## 0.6.114
 
 - `right-release assemble-app` accepts a payload row for every kind of file `stage-sidecar` records: `cargo-bin`, `ffmpeg`, `onnxruntime`, `native-library`, `resource`, `command`, `remote`, `cmake`, `prebuilt` and `runtime-manifest`. Before, only four were accepted, so a staged ffmpeg (receipt kind `ffmpeg`) could not be reached by any payload row and Prana's Windows assembly refused `{"stage":"ffmpeg","kind":"ffmpeg"}`. A test now holds the accepted list to the kinds staging writes.

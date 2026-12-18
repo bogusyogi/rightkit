@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { assembleMacBundle, assembleWindowsPayload, AssembledAppError, loadStageReceipt, resolveAssembly, resolveNestedApp, verifyMacBundle, verifyReleaseBinding, verifyWindowsPayload, writeReleaseBinding } from "./assembled-app.mjs";
 import { buildOuterApp, outerProductPath, resolveAssemblyStorage } from "./install-assembled-app.mjs";
 import { nodeHostTriple } from "./stage-sidecar-command.mjs";
+import { resolveLaunch } from "./recipe-build.mjs";
 
 const SIGN_WINDOWS = fileURLToPath(new URL("./sign-windows.mjs", import.meta.url));
 const OWN_RIGHT_RELEASE = fileURLToPath(new URL("./cli/right-release.mjs", import.meta.url));
@@ -79,7 +80,7 @@ export function gateStagedSkip({ command, args, cwd, env, real = realPath, hostT
   return wanted === env.RK_GATE_SIDECARS_TARGET ? "stage-sidecar" : null;
 }
 
-export function runPrepare({ root, spec, env, run, resolveCommand, log, door = buildLaunch, exists = existsSync, real = realPath, hostTriple = nodeHostTriple }) {
+export function runPrepare({ root, spec, env, run, resolveCommand, log, door = buildLaunch, exists = existsSync, real = realPath, platform = process.platform, hostTriple = nodeHostTriple }) {
   for (const command of spec.prepare.release) {
     const args = (command.args ?? []).map(String);
     const cwd = path.resolve(root, command.cwd ?? ".");
@@ -93,9 +94,12 @@ export function runPrepare({ root, spec, env, run, resolveCommand, log, door = b
       try { launch = { ...resolved, ...door(command.cmd === "pnpm" ? "pnpm" : resolved.command, command.cmd === "pnpm" ? args : resolved.args, { env: resolved.env ?? env, stepEnv: command.env, cwd, exists }) }; }
       catch (error) { if (error?.code === BUILD_LAUNCH_REFUSED) refuse("ASSEMBLY_BUILD_REFUSED", `prepare command refused before it started: ${error.message}`); throw error; }
     }
+    // Windows has no pnpm.exe on PATH, only pnpm.cmd and pnpm.ps1: a bare "pnpm" spawned without a shell is ENOENT (Prana
+    // 0.6.114). It runs as pnpm itself does (npm_execpath), or through a shell that resolves pnpm.cmd.
+    if (platform === "win32" && launch.command === "pnpm") launch = { ...launch, ...resolveLaunch({ cmd: "pnpm", args: launch.args, platform, env: launch.env ? { ...env, ...launch.env } : env }) };
     log(`assemble-app: prepare ${command.cmd} ${args.join(" ")}`);
     const baseEnv = launch.env && launch.env !== resolved.env ? { ...(resolved.env ?? env), ...launch.env } : (launch.env ?? env);
-    const result = run(launch.command, launch.args, { cwd, env: { ...baseEnv, ...(command.env ?? {}) }, stdio: "inherit", windowsHide: true, shell: false, timeout: command.timeoutMs });
+    const result = run(launch.command, launch.args, { cwd, env: { ...baseEnv, ...(command.env ?? {}) }, stdio: "inherit", windowsHide: true, shell: launch.shell === true, timeout: command.timeoutMs });
     if (result.error || result.status !== 0) refuse("ASSEMBLY_BUILD_FAILED", `prepare command failed (${result.status ?? result.error?.message}): ${command.cmd} ${args.join(" ")}`);
   }
 }

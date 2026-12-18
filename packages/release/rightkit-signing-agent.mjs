@@ -214,7 +214,9 @@ export function executeSigningRequest(request, { run = spawnSync, home = os.user
       timeout: remaining, killSignal: "SIGKILL", maxBuffer: MAX_FRAME });
     const result = { status: r.error ? 1 : r.status ?? 1, stdout: sensitive ? "" : String(r.stdout ?? "").slice(-outputLimit),
       stderr: sensitive ? "" : String(r.stderr ?? "").slice(-outputLimit) };
-    if (result.status !== 0) fail("MAC_SIGNING_AGENT_JOB_FAILED", sensitive ? "Updater signing failed" : `Codesign failed (exit ${result.status}): ${result.stderr}`);
+    // Everything that explains a failure: a killed or unstarted codesign has no exit status and may leave one stderr line.
+    const why = [r.signal ? `killed by ${r.signal}` : "", r.error ? `spawn error: ${r.error.code ?? r.error.message}` : "", result.stdout.trim() ? `stdout: ${result.stdout.trim()}` : ""].filter(Boolean).join("; ");
+    if (result.status !== 0) fail("MAC_SIGNING_AGENT_JOB_FAILED", sensitive ? "Updater signing failed" : `Codesign failed (exit ${r.status ?? "none"}${why ? `; ${why}` : ""}): ${result.stderr}`);
     return { r, result };
   };
   try {
