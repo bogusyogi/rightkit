@@ -13,7 +13,8 @@ import { hostTarget, oneOutput } from "../../packages/release/cross-targets.mjs"
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SHA = "a".repeat(40);
 const NATIVE = { windows: { platform: "win32", arch: "x64" }, macos: { platform: "darwin", arch: "arm64" } };
-const TOKENS = "rust:rightkit-chat-bridge rust-check:rightkit-hooks";
+// rightkit-mesh-ffi owns its workspace, so its shard runs a cargo test that oneOutput rewrites; the other two are gate workspaces.
+const TOKENS = "rust:rightkit-chat-bridge rust-check:rightkit-hooks rust:rightkit-mesh-ffi";
 
 /** What gate.mjs run() executes and reports for a planned (bare) cargo command on this host: the label is `cargo <oneOutput args>`. */
 const asRun = (host, { unit, command }) => {
@@ -47,6 +48,19 @@ for (const host of Object.keys(NATIVE)) {
     assert.match(verdict.failures.join("\n"), /command coverage differs from plan/);
   });
 }
+
+test("root-workspace crates are proven by the one gate build the shard records, naming each selected crate", () => {
+  const planned = requiredShardCommands("rust-check:rightkit-web-session rust-check:rightkit-remote-gateway", { nativePublication: NATIVE.macos });
+  assert.deepEqual(planned, [{ unit: "gate:root", command: "gate build . --workspace rightkit-remote-gateway --workspace rightkit-web-session" }]);
+  const job = { artifact: "qa-evidence-xcode-27-closure-1", host: "macos", tokens: "rust-check:rightkit-web-session rust-check:rightkit-remote-gateway", steps: "closure", commands: planned };
+  assert.deepEqual(evidenceVerdict([job], { [job.artifact]: reportFor("macos", job, planned) }, SHA), { ok: true, failures: [] });
+  // A gate build that left a selected crate out does not prove it.
+  const partial = [{ unit: "gate:root", command: "gate build . --workspace rightkit-web-session" }];
+  assert.match(evidenceVerdict([job], { [job.artifact]: reportFor("macos", job, partial) }, SHA).failures.join("\n"), /command coverage differs from plan/);
+  // gate.mjs records the gate build under exactly this form (its real path and commit stay in the log).
+  const runner = fs.readFileSync(path.join(ROOT, "scripts/ci/gate.mjs"), "utf8");
+  assert.match(runner, /recordAs: gateBuildCommand\(workspaces\)/);
+});
 
 test("ci-plan freezes each runner's commands for that runner's own platform; so does the dependent-closure check", () => {
   const plan = fs.readFileSync(path.join(ROOT, "scripts/ci/ci-plan.mjs"), "utf8");
