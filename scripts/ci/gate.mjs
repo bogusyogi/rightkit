@@ -50,7 +50,7 @@ import { dependentClosureEvidence } from "./gate-evidence.mjs";
 import { resolveDispatchRequest } from "./shards.mjs";
 import { needsChrome, provisionForTests } from "./provision-chrome.mjs";
 import { parseSelectTokens, parseSteps, requiredConsumerLockCommands, swiftXcodebuilds } from "./shards.mjs";
-import { changedConfigCrates, parseLock, pnpmBuildClosureArgs, selectByPaths, selectNpm, selectRust, selectUnits } from "./select.mjs";
+import { changedConfigCrates, changedPnpmImporters, parseLock, pnpmBuildClosureArgs, selectByPaths, selectNpm, selectRust, selectUnits } from "./select.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const WIN = process.platform === "win32";
@@ -217,10 +217,17 @@ function plan() {
     configChanged = changedConfigCrates(previous.status === 0 ? JSON.parse(previous.stdout) : {}, config);
   }
   const packages = npmPackages();
+  // pnpm-lock.yaml at both ends selects the packages whose locked closure changed (select.mjs changedPnpmImporters).
+  let lockImporters = null;
+  if (!all && changedPaths.includes("pnpm-lock.yaml")) {
+    const before = git("show", `${base}:pnpm-lock.yaml`);
+    const after = git("show", "HEAD:pnpm-lock.yaml");
+    if (before.status === 0 && after.status === 0) lockImporters = changedPnpmImporters(before.stdout, after.stdout);
+  }
   return {
     host: HOST, base, all, changedPaths: changedPaths.length, config, packages,
     rust: selectRust({ changedPaths, members: rustMembers(config), dependents: crateDependents(), configChanged, all }),
-    npm: selectNpm({ changedPaths, packages, all }),
+    npm: selectNpm({ changedPaths, packages, all, lockImporters }),
     root: selectByPaths({ changedPaths, suites: ROOT_SUITES, all }),
     swift: HOST === "macos" ? selectByPaths({ changedPaths, suites: SWIFT_PACKAGES, all }) : [],
   };

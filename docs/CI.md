@@ -179,6 +179,12 @@ and exercise the split on both hosts. When #2366 accompanies this change, both p
 of Git blobs must match. The CI and release packages and their dependents also run.
 All units selected by other changes still run. Other global inputs still stop planning.
 
+A `pnpm-lock.yaml` change is not a global input when it can be traced: the planner reads the lock at both ends
+(`changedPnpmImporters` in `scripts/ci/select.mjs`) and selects each package whose importer entry, or any locked package
+it reaches, changed, then their dependents. A change to the lock's configDependencies document (pnpm itself), or to an
+importer that is no package unit (the root, a consumer fixture), still stops planning, as do `package.json` and
+`pnpm-workspace.yaml`.
+
 Static validation and native shard and closure jobs run together in one dispatch.
 Both `ci.yml` & `publish.yml` require `request_id` & full `expected_sha`; first guard checks ID syntax
 & SHA equality before planning or native work. Run names carry request correlation. These inputs
