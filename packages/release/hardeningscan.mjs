@@ -85,13 +85,16 @@ function add(kind, file, message, detail = "") {
   findings.push({ kind, file: path.relative(root, file) || file, message, detail });
 }
 
-async function walk(target) {
+// Path rules judge what ships: the path from the scanned artifact's own folder down, never the folders it was built in. A gate
+// step's snapshot is `<gate home>/builds/<key>/src/...`, so the absolute path made every artifact look like a shipped source
+// tree (HR, 18 December 2026).
+async function walk(target, base = path.dirname(target)) {
   const st = await lstat(target);
-  const normalized = target.split(path.sep).join("/");
+  const normalized = `/${path.relative(base, target).split(path.sep).join("/")}`;
   for (const [rule, message] of fileNameRules) if (rule.test(normalized)) add("path", target, message);
   if (st.isDirectory()) {
     const entries = await readdir(target);
-    await Promise.all(entries.map((name) => walk(path.join(target, name))));
+    await Promise.all(entries.map((name) => walk(path.join(target, name), base)));
     return;
   }
   if (st.isFile()) await scanFile(target);

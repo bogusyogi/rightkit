@@ -55,3 +55,19 @@ test("the published package carries no private pattern", () => {
     assert.doesNotMatch(text, /\/Users\/\w|C:\\\\Users\\\\\w|\w_prompt\b|\w_PROMPT|tdt_w|Qwen|Nemotron|dqlstm/, `${file} names a private pattern`);
   }
 });
+
+test("path rules judge the artifact from its own folder down, not the folders it was built in (a gate snapshot's src/)", (t) => {
+  const dir = tmp(t);
+  const list = path.join(dir, "blocklist.json");
+  fs.writeFileSync(list, doc(RULES));
+  const built = path.join(dir, "home", "builds", "9d12ce3e", "src", "app");
+  fs.mkdirSync(path.join(built, "Product.app", "Contents", "tests"), { recursive: true });
+  fs.writeFileSync(path.join(built, "Product.dmg"), "plain bytes");
+  fs.writeFileSync(path.join(built, "Product.app", "Contents", "tests", "case.txt"), "x");
+  const clean = scan(dir, "--blocklist", list, path.join(built, "Product.dmg"));
+  assert.equal(clean.status, 0, clean.stderr);
+  const shipped = scan(dir, "--blocklist", list, path.join(built, "Product.app"));
+  assert.equal(shipped.status, 1);
+  assert.match(shipped.stderr, /Product\.app\/Contents\/tests: source\/test tree shipped/);
+  assert.doesNotMatch(shipped.stderr, /Product\.app: source\/test tree shipped/);
+});

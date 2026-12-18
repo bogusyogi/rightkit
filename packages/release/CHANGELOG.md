@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.112
+
+- The leak scan judges paths from the scanned artifact's own folder down. It tested the absolute path, so an artifact built in a gate step (`<gate home>/builds/<key>/src/...`) was always reported as "source/test tree shipped" (HeardRight's DMG and updater archive). A source or test folder inside the artifact is still refused.
+
 ## 0.6.111
 
 - Admission refuses a package run on a machine without the leak scan's private blocklist (`host-hardening-blocklist`) before anything builds. The scan is mandatory and needs `<build control root>/hardening-blocklist.json` (orthic#35), so a machine without it failed only at the very end of a full build and sign (HR).
