@@ -9,7 +9,7 @@ import { NPM_KEYCHAIN_SERVICE, readKeychainToken } from "./publication-gate.mjs"
 import { GATE_PACKAGE, gateReleaseGuard } from "./gate-release-admission.mjs";
 
 const REGISTRY = "https://registry.npmjs.org/";
-// The workspace of gate.json whose `package` step packs @rightkit/release: its output is the only archive the guard admits.
+// The workspace of .gate.toml whose `package` step packs @rightkit/release: its output is the only archive the guard admits.
 export const RELEASE_PACKAGE_WORKSPACE = "release-package";
 const GATE = fileURLToPath(new URL("./bin/rightkit-gate.mjs", import.meta.url));
 
