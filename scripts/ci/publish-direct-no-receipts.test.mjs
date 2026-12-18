@@ -17,10 +17,10 @@ export function assertJoinedGateRoute(doc) {
   assert.equal(inputs.source_profile, undefined, "one source: publish.yml");
   assert.equal(doc.on.workflow_run, undefined, "publish-direct runs by manual dispatch only (#2393)");
   assert.equal(doc.jobs["gate-admission"], undefined, "qualification is not repeated during publication");
-  assert.deepEqual(Object.keys(doc.jobs).sort(), ["main-green", "upload"]);
-  assert.equal(doc.jobs.upload.needs, "main-green");
-  assert.equal(doc.jobs["main-green"].if, undefined, "every publication needs the green ci run");
-  assert.match(doc.jobs.upload.if, /needs\.main-green\.result == 'success'/);
+  assert.deepEqual(Object.keys(doc.jobs).sort(), ["upload"]);
+  assert.equal(doc.jobs.upload.needs, undefined, "no green ci run gates a publication (GC-T23a)");
+  assert.doesNotMatch(TEXT, /main-green/, "no main-green job or gate in the workflow");
+  assert.doesNotMatch(doc.jobs.upload.if, /needs\./, "the publish condition reads no other job");
   assert.doesNotMatch(doc.jobs.upload.if, /skipped/);
   assert.match(doc.jobs.upload.if, /github\.ref == 'refs\/heads\/main'/);
   assert.equal(doc.jobs.upload.env.PUBLISH_QUALIFIED_SOURCE_DIR, "${{ github.workspace }}/qualified-source");

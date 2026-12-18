@@ -40,29 +40,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # A publish is judged on the commit it publishes (GC-T23, GC-A03), never on main's tip: the qualified run's own head_sha must have a green gate-dispatched ci run.
-  main-green:
-    # Publication needs the qualified commit's own green ci run.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          sparse-checkout: scripts/ci/main-green.mjs
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-      - name: The qualified commit has a green gate-dispatched ci run
-        env:
-          GH_TOKEN: ${{ github.token }}
-          COMMIT: ${{ github.event.workflow_run.head_sha || inputs.head_sha }}
-        run: node scripts/ci/main-green.mjs --commit "$COMMIT"
-
   upload:
-    needs: main-green
-    if: ${{ !cancelled() && needs.main-green.result == 'success' && ((github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == 'bogusyogi/rightkit' && github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit')) }}
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == 'bogusyogi/rightkit' && github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit')) }}
     environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 30

@@ -21,7 +21,7 @@ export const PUBLISH_ROUTE_SUITES = Object.freeze([
   // a pull request or a push either (rightkit#2261: two failures stood on main unseen). It needs node and pnpm
   // only (pack-smoke packs the package), and takes about a second.
   ["node", ["--test", "packages/ci/*.test.mjs"]],
-  // The route's own scripts: plan, shards, dispatch, main-green, merge-batch. No job ran these tests either; they
+  // The route's own scripts: plan, shards, dispatch, relay, merge-batch. No job ran these tests either; they
   // need node and git only and take about two seconds.
   ["node", ["--test", "scripts/ci/*.test.mjs"]],
 ]);

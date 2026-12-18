@@ -18,33 +18,7 @@ concurrency:
   group: publish
   cancel-in-progress: false
 jobs:
-  # A publish is judged on the commit it publishes (GC-T23, GC-A03), never on main's tip: the approval's source commit must have a green gate-dispatched ci run.
-  main-green:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          sparse-checkout: |
-            scripts/ci/main-green.mjs
-            ci/owner-approvals/*.json
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-      - name: The approved source commit has a green gate-dispatched ci run
-        env:
-          GH_TOKEN: ${{ github.token }}
-          APPROVAL: ${{ inputs.approval }}
-        run: |
-          set -euo pipefail
-          [[ "$APPROVAL" =~ ^ci/owner-approvals/[A-Za-z0-9._-]+\.json$ && -f "$APPROVAL" ]] || { echo "::error::no approval file $APPROVAL"; exit 1; }
-          COMMIT=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).sourceSha ?? ""' "$APPROVAL")
-          node scripts/ci/main-green.mjs --commit "$COMMIT"
-
   verify:
-    needs: main-green
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

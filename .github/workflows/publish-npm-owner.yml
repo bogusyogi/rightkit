@@ -1,8 +1,7 @@
 # Owner-run npm publication with provenance (Adrian, 2026-10-31: "isn't there a way to go via path, to git and publish that i can run?").
 # The owner starts it by hand for one package directory and one commit on main; it publishes exactly that commit's package with
-# `npm publish --provenance`, so the version carries the signed GitHub build attestation pnpm's trust policy expects. It needs a
-# green ci run (a gate dispatch; a push run never qualifies) on that exact commit alone, never on main's tip (main-green --commit); that run qualified the commit
-# repo-wide, not the package alone. Starting it is still the owner's decision (rightkit#1326).
+# `npm publish --provenance`, so the version carries the signed GitHub build attestation pnpm's trust policy expects. No green ci run is required (GC-T23a); starting it is still
+# the owner's decision (rightkit#1326).
 #   gh workflow run publish-npm-owner.yml --repo bogusyogi/rightkit --ref main -f package=packages/release -f commit=<sha>
 name: publish-npm-owner
 run-name: publish-npm-owner ${{ inputs.package }} @ ${{ inputs.commit }}
@@ -23,31 +22,7 @@ concurrency:
   group: publish
   cancel-in-progress: false
 jobs:
-  # A publish is judged on the commit it publishes (GC-T23, GC-A03): none unless the selected commit has its own green
-  # gate-dispatched ci run (--commit); main's tip, red or ahead, does not matter.
-  main-green:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          sparse-checkout: scripts/ci/main-green.mjs
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-      - name: The selected commit has a green gate-dispatched ci run
-        env:
-          GH_TOKEN: ${{ github.token }}
-          COMMIT: ${{ inputs.commit }}
-        run: |
-          set -euo pipefail
-          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }
-          node scripts/ci/main-green.mjs --commit "$COMMIT"
-
   publish:
-    needs: main-green
     runs-on: ubuntu-24.04
     environment: release
     timeout-minutes: 15

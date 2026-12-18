@@ -29,27 +29,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # A publish is judged on the commit it publishes (GC-T23, GC-A03), never on main's tip: the commit this run qualifies (the one it runs on) must have a green gate-dispatched ci run.
-  main-green:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          sparse-checkout: scripts/ci/main-green.mjs
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-      - name: The commit being qualified has a green gate-dispatched ci run
-        env:
-          GH_TOKEN: ${{ github.token }}
-          COMMIT: ${{ github.sha }}
-        run: node scripts/ci/main-green.mjs --commit "$COMMIT"
-
   plan:
-    needs: main-green
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
