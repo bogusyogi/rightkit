@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.118
+
+- Release journeys build under the Go gate again. A journeys manifest's build (`rustright cargo test ... --no-run`) had no broker since rustright was retired, and the prebuilt-input producer was deleted with the old gate receipts, so `right-release qa --stage installed` could not build a journey. New `right-release journeys-build --manifest <journeys.toml> --id <J>` runs as an app's gate step (`extra_build` on the qa-e2e workspace, `outputs = ["journeys/<id>"]`) and keeps the cargo listing and the adapter executables. `right-release qa` with `qa.journeys.prebuilt = { workspace }` reads them back through `gate stored`, verifies every digest, refuses unless Class A passed and the gate's build copy holds the sealed commit's guard files, and hands rightkit-qa `--from-cargo-json` and `--prebuilt-attestation` (rightkit-qa 0.10.26 already accepts them).
+- L18 reads the sealed installed QA receipt. The unsealed `--qa-receipt` file had no writer; `publish-update`, `upload-release` and `github-release` now derive the package digest, journey-list digest and session from `.right-release/qa/<id>/<platform>/installed.receipt.json` after `admitInstalledQa` has verified it, and refuse `--qa-receipt` as retired.
+
 ## 0.6.117
 
 - Agent signing of code on another disk no longer assumes $TMPDIR is on the home disk. Inside a gate step $TMPDIR points at the build volume, so 0.6.116 refused ("Code on another disk needs a signing root on the home disk", Prana's Mac package). The private copy now goes to the first installed signing root on the home disk, $TMPDIR first. Proven through the real agent with TMPDIR on /Volumes/D.

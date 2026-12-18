@@ -417,7 +417,7 @@ test("P0-3 wiring: publish-update enforces gateAdmissionRefusal on non-dry-run a
   const here = path.dirname(fileURLToPath(import.meta.url));
   const publishUpdate = fs.readFileSync(path.join(here, "publish-update.mjs"), "utf8");
   assert.match(publishUpdate, /gateAdmissionRefusal\(/);
-  assert.ok(publishUpdate.indexOf("gateAdmissionRefusal(") < publishUpdate.indexOf("qaReceiptFileProblem(qaReceipt"));
+  assert.ok(publishUpdate.indexOf("gateAdmissionRefusal(") < publishUpdate.indexOf("sealedL18Problem({"));
 
   const s = signedSealedRepo();
   try {

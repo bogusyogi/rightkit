@@ -33,13 +33,35 @@ export function qaReceiptProblem(r, { sealedPackageSha256 } = {}) {
   }
   return null;
 }
-// Publishing entry points (upload-release, publish-update): refuse a missing, unreadable or unbound receipt.
-// Independent of qa-admission-policy.json; that policy only governs the installed-QA warn/refuse mode.
-export function qaReceiptFileProblem(file, { sealedPackageSha256 } = {}) {
-  if (!file) return "L18: no QA receipt (pass --qa-receipt <file>: package SHA-256 + journey-list SHA-256 + session record)";
-  let receipt = null;
-  try { receipt = JSON.parse(fs.readFileSync(file, "utf8")); } catch (error) { return `L18: QA receipt ${file} is unreadable or not JSON (${error.message})`; }
-  return qaReceiptProblem(receipt, { sealedPackageSha256 });
+// L18 reads the sealed installed QA receipt (`.right-release/qa/<id>/<platform>/installed.receipt.json`), never an unsealed file.
+// The caller has already verified it (`admitInstalledQa`: MAC, digest, floor, artifacts, commit); these helpers only derive L18's
+// three values from it: packageSha256 = the sealed artifact digests the receipt covers, journeyListSha256 = the sha256 of the
+// journeys run receipt that lists every journey result, session = the journeys run's id, host OS and start/end.
+export const QA_RECEIPT_RETIRED = "--qa-receipt is retired: L18 reads the sealed installed receipt";
+export function qaReceiptFromSealed(sealedReceipt) {
+  if (!sealedReceipt || typeof sealedReceipt !== "object") return null;
+  const journeys = sealedReceipt.journeys ?? {};
+  const artifacts = (Array.isArray(sealedReceipt.artifacts) ? sealedReceipt.artifacts : []).map((a) => a?.sha256).filter((d) => SHA.test(d ?? ""));
+  const execution = sealedReceipt.execution ?? {};
+  const session = {
+    runId: String(journeys.runId || sealedReceipt.evidence?.runId || ""), hostOs: String(journeys.hostOs || sealedReceipt.platform || ""),
+    startedAt: String(journeys.startedAt || execution.startedAt || ""), endedAt: String(journeys.endedAt || execution.finishedAt || ""),
+  };
+  return { packageSha256: artifacts, journeyListSha256: journeys.receiptSha256, session };
+}
+export function sealedQaReceiptProblem(sealedReceipt, { sealedPackageSha256 } = {}) {
+  if (!sealedReceipt) return "L18: no sealed installed QA receipt (run `right-release qa --stage installed` on the sealed package)";
+  if (sealedReceipt.status !== "passed") return `L18: the sealed installed QA receipt is ${sealedReceipt.status ?? "unknown"}, not passed`;
+  const derived = qaReceiptFromSealed(sealedReceipt);
+  const wanted = [sealedPackageSha256].flat().filter((d) => SHA.test(d ?? ""));
+  if (sealedPackageSha256 !== undefined && !wanted.length) return "L18: the sealed package digest is unknown, so the QA receipt cannot be bound to it";
+  const covered = derived.packageSha256;
+  if (!covered.length) return "L18: QA receipt package SHA-256 missing/invalid";
+  const bound = sealedPackageSha256 === undefined ? covered[0] : covered.find((d) => wanted.includes(d));
+  if (!bound) return `L18: QA receipt package SHA-256 ${covered[0].slice(0, 12)} is not the sealed package (${wanted.map((d) => d.slice(0, 12)).join(", ")})`;
+  if (!SHA.test(derived.journeyListSha256 ?? "")) return "L18: QA receipt journey-list SHA-256 missing/invalid (the sealed receipt carries no journeys receipt)";
+  if (!derived.session.runId || !derived.session.startedAt || !derived.session.endedAt) return "L18: QA receipt session record missing or empty";
+  return qaReceiptProblem({ ...derived, packageSha256: bound }, { sealedPackageSha256 });
 }
 export function gateLockFileEnv(lockFile) {
   if (!lockFile) return {};

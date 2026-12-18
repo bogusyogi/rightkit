@@ -16,11 +16,11 @@ import { verifyPublicationRelease, PublicationError, assertArtifactUnchanged, di
 import { putVerifiedR2Artifact } from "./r2-verified-upload.mjs";
 import { verifyPlatformTrust } from "./github-release.mjs";
 import { gateAdmissionRefusal, readGateStored } from "./gate-release-admission.mjs";
-import { admitInstalledQa } from "./release-qa-audit.mjs";
+import { admitInstalledQa, sealedL18Problem } from "./release-qa-audit.mjs";
 import { RIGHT_SUITE_API_ORIGIN, RIGHT_SUITE_GATED_ARTIFACT_HOST, RIGHT_SUITE_PUBLIC_INSTALLER_BASE } from "./suite-api.generated.mjs";
 import { assertAssetName, assertGitHubRepository, assertUpdaterKeyId, assertUpdaterPlatform, assertUpdaterSignature, buildLatestJson, githubAssetUrl, githubTag, publishGitHubUpdaterRelease, resolveUpdaterTrust } from "./github-updater-release.mjs";
 import { platformDirOf } from "./platform-dir.mjs";
-import { qaReceiptFileProblem } from "./step1c.mjs";
+import { QA_RECEIPT_RETIRED } from "./step1c.mjs";
 
 const TOOL_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const API_BASE = process.env.RIGHTAPPS_API_URL || RIGHT_SUITE_API_ORIGIN;
@@ -33,7 +33,6 @@ let configName = defaultReleaseConfigFile();
 let platform = process.platform === "win32" ? "win" : "mac";
 let dryRun = false;
 let releaseId = "";
-let qaReceipt = "";
 
 for (let i = 0; i < args.length; i++) {
   const arg = args[i];
@@ -42,8 +41,7 @@ for (let i = 0; i < args.length; i++) {
   else if (arg === "--tier") tier = args[++i];
   else if (arg.startsWith("--tier=")) tier = arg.slice("--tier=".length);
   else if (arg === "--release") releaseId = args[++i];
-  else if (arg === "--qa-receipt") qaReceipt = args[++i];
-  else if (arg.startsWith("--qa-receipt=")) qaReceipt = arg.slice("--qa-receipt=".length);
+  else if (arg === "--qa-receipt" || arg.startsWith("--qa-receipt=")) fail(QA_RECEIPT_RETIRED);
   else if (arg === "--dry-run") dryRun = true;
   else fail(`unknown argument: ${arg}`);
 }
@@ -100,9 +98,9 @@ if (!dryRun || releaseId) {
     });
     if (admissionRefusal) fail(`gate admission refused: ${admissionRefusal}`);
     const sealedDigests = [digestBytes(readFileSync(sealed.manifestPath)), ...(sealed.manifest.files ?? []).map((item) => item.sha256)];
-    const receiptProblem = qaReceiptFileProblem(qaReceipt, { sealedPackageSha256: sealedDigests });
-    if (receiptProblem) fail(`${receiptProblem}; publish of ${releaseId} refused`);
     admitInstalledQa({ repoRoot, manifest: sealed.manifest, platform, configName: path.relative(process.cwd(), configPath) || configName, releaseConfigSha256: digestBytes(readFileSync(configPath)) }, { provider: githubLane ? "github-releases" : "r2" });
+    const receiptProblem = sealedL18Problem({ repoRoot, manifest: sealed.manifest, platform, sealedPackageSha256: sealedDigests });
+    if (receiptProblem) fail(`${receiptProblem}; publish of ${releaseId} refused`);
   }
 }
 const artifactFile = (declared) => {

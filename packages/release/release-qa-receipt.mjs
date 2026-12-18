@@ -77,7 +77,12 @@ export function validateAppQaConfig(qa, floor, stage) {
   if (typeof qa.config !== "string" || !qa.config) problems.push("qa.config (rightkit-qa.toml path) is required");
   for (const id of floor.stages[stage].required) {
     if (floor.journeys?.floorId === id && qa.journeys) {
-      if (typeof qa.journeys !== "object" || Array.isArray(qa.journeys)) problems.push("qa.journeys must be an object { manifest?, receipt?, args? }");
+      if (typeof qa.journeys !== "object" || Array.isArray(qa.journeys)) problems.push("qa.journeys must be an object { manifest?, receipt?, args?, prebuilt? }");
+      else if (qa.journeys.prebuilt !== undefined) {
+        const prebuilt = qa.journeys.prebuilt;
+        if (!prebuilt || typeof prebuilt !== "object" || Array.isArray(prebuilt) || typeof prebuilt.workspace !== "string" || !prebuilt.workspace || Object.keys(prebuilt).some((k) => k !== "workspace" && k !== "guard") || (prebuilt.guard !== undefined && (!Array.isArray(prebuilt.guard) || prebuilt.guard.length === 0 || prebuilt.guard.some((g) => typeof g !== "string" || !g || g.startsWith("/") || g.split(/[\\/]/).includes(".."))))) problems.push("qa.journeys.prebuilt must be { workspace: \"<gate workspace id>\", guard?: [\"<app-relative file or folder the run reads from the build copy>\"] }");
+        else if (qa.journeys.receipt) problems.push("qa.journeys.prebuilt cannot be combined with qa.journeys.receipt: a prebuilt input is for a run, a receipt is for none");
+      }
       continue;
     }
     const patterns = qa.checks?.[id];
