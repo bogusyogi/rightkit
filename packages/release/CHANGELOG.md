@@ -2,6 +2,10 @@
 
 ## 0.6.109
 
+- `sign-windows` signs over SSH. Windows encrypts the Azure CLI token cache to the desktop logon session, which an SSH session lacks (az: `0x80070520`), so signing driven from the Mac always failed and told the user to `az login` again. Over SSH each signing command (`az`, `signtool`) now runs as a one-off hidden scheduled task in the signed-in desktop session, and the task is deleted afterwards; a missing logon session is reported as such.
+- The Mac signing agent answers a keychain probe: its queue subtracted waiting time from the absent `timeoutMs` of a probe, adding a field the probe's own shape refuses, so every probe failed with `MAC_SIGNING_AGENT_PROTOCOL` (Prana packaging).
+- The signing agent's default roots include the Go gate's home (`GATE_HOME`, `/Volumes/D/RustRight/home` and `~/.simple-gate`), where gate package steps write the files they sign.
+- 0.6.108 (Pulse's renamed repository in the ownership trust lists) did not reach npm; its change ships here.
 - A Mac package no longer stops after signing with `ReferenceError: Cannot access 'macPreSealRan' before initialization`: the flag `runMacPreSealBeforeNotarize` reads was declared after the top-level Mac path that calls it. It is now declared before its first use, and a test holds that order (HR, gate package run 01797616372771496000-a84668).
 
 ## 0.6.108
