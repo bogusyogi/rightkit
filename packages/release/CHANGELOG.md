@@ -1,8 +1,12 @@
 # Changelog
 
+## 0.6.120-rc.9
+
+- **RightKit registers no hook, and an app that still commits one fails its checks.** The retired agent hook (`rightkit-agent-hook`, `door-policy.mjs`) is removed; the bin stays as an allow-all stub so a stale registration cannot block anything. The new compile-tier rule `rightkit-hooks-retired` fails every app check (doctor, preflight, build, package, ship) while a committed `.claude`, `.codex`, `.commandcode`, `.gemini` or `.cursor` config registers a RightKit hook, or a `.githooks` file is one `rightkit-gate install-hook` once wrote, and names the command that removes it. Agents are never blocked from `package` or `qa --stage installed` by RightKit.
+
 ## 0.6.120-rc.8
 
-- **The app's agent may sign and install on its own machine.** The agent door (`door-policy.mjs`, `build-control-policy`) now admits `right-release package --platform mac|win` and `right-release qa --stage installed`. Since 0.6.120 `package` is the sign half: it starts no compiler (the tripwire is armed) and signs only what `gate stored` holds for the commit; installed QA opens only a release that half sealed. Both refuse by themselves without that input. `package` without a platform, for ios or android, every other `qa` stage, `build`, `upload` and `publish` stay behind the door. The runner form (`pnpm exec right-release package --platform mac`) keeps its options when the door reads it.
+- Admitted `package --platform mac|win` and `qa --stage installed` through the agent door. Superseded by rc.9, which removes the door.
 
 ## 0.6.120-rc.7
 
