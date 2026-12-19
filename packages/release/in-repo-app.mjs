@@ -5,20 +5,39 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readSourceSplit } from "./source-split.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const IN_REPO_APP_DIR = "e2e-app";
 const realOf = (file) => { try { return fs.realpathSync(file); } catch { return path.resolve(file); } };
 
+// Inside a gate step this file runs from the gate's snapshot of the commit, while some checks read the checkout the snapshot was taken
+// from: both trees are the same RightKit at the same commit. Asked once per process.
+let splitMemo;
+function ownSplit() {
+  if (splitMemo === undefined) { try { splitMemo = readSourceSplit() ?? null; } catch { splitMemo = null; } }
+  return splitMemo;
+}
+const answers = new Map();
+
 /**
- * The RightKit checkout `root` is the test app of, or null. It is one only when this very file runs from `<checkout>/packages/release`
- * (so an installed, published @rightkit/release never qualifies) and `root` is `<checkout>/e2e-app`.
+ * The RightKit tree `root` is the test app of, or null. It is one only when this very file runs from `<tree>/packages/release` (so an
+ * installed, published @rightkit/release never qualifies) and `root` is `e2e-app` of that tree, or of the checkout that tree is the
+ * gate's snapshot of. The tree returned is the one `root` is in.
  */
-export function inRepoCheckout(root, { here = HERE, exists = fs.existsSync, real = realOf } = {}) {
-  if (path.basename(here) !== "release" || path.basename(path.dirname(here)) !== "packages") return null;
-  const checkout = path.resolve(here, "..", "..");
-  if (!exists(path.join(checkout, "scripts", "preflight.mjs")) || !exists(path.join(checkout, "crates"))) return null;
-  return real(root) === real(path.join(checkout, IN_REPO_APP_DIR)) ? checkout : null;
+export function inRepoCheckout(root, { here = HERE, exists = fs.existsSync, real = realOf, split } = {}) {
+  const plain = here === HERE && exists === fs.existsSync && real === realOf && split === undefined;
+  if (plain && answers.has(root)) return answers.get(root);
+  const answer = (() => {
+    if (path.basename(here) !== "release" || path.basename(path.dirname(here)) !== "packages") return null;
+    const own = path.resolve(here, "..", "..");
+    if (!exists(path.join(own, "scripts", "preflight.mjs")) || !exists(path.join(own, "crates"))) return null;
+    const source = split === undefined ? ownSplit() : split;
+    const trees = [own, ...(source && typeof source.checkout === "string" && typeof source.snapshot === "string" && real(source.snapshot) === real(own) ? [source.checkout] : [])];
+    return trees.find((tree) => real(root) === real(path.join(tree, IN_REPO_APP_DIR))) ?? null;
+  })();
+  if (plain) answers.set(root, answer);
+  return answer;
 }
 
 /** The crates a checkout holds, as Map(name -> version), read from `crates/<dir>/Cargo.toml`. */

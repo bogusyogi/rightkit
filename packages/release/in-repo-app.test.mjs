@@ -39,6 +39,13 @@ test("only e2e-app of the checkout this package runs from is the test app; an in
     assert.equal(inRepoCheckout(s.at("e2e-app"), { here: path.join(s.dir, "e2e-app", "node_modules", "@rightkit", "release") }), null, "a published package in node_modules never qualifies");
     assert.equal(inRepoCheckout(s.at("e2e-app"), { here: path.join(s.dir, "elsewhere", "packages", "release") }), null, "a packages/release folder without the checkout's own files does not qualify");
     assert.deepEqual([...inRepoCrateVersions(s.dir)], [["rightkit-a", "1.2.3"]]);
+    // Inside a gate step the package runs from the gate's snapshot; the checkout the snapshot was taken from is the same RightKit.
+    const origin = path.join(s.dir, "origin");
+    assert.equal(inRepoCheckout(path.join(origin, "e2e-app"), { here: s.here, split: { snapshot: s.dir, checkout: origin } }), origin);
+    assert.equal(inRepoCheckout(s.at("e2e-app"), { here: s.here, split: { snapshot: s.dir, checkout: origin } }), s.dir);
+    assert.equal(inRepoCheckout(path.join(origin, "other-app"), { here: s.here, split: { snapshot: s.dir, checkout: origin } }), null);
+    assert.equal(inRepoCheckout(path.join(origin, "e2e-app"), { here: s.here, split: { snapshot: path.join(s.dir, "elsewhere"), checkout: origin } }), null, "a snapshot that is not the tree this package runs from names no checkout");
+    assert.equal(inRepoCheckout(path.join(origin, "e2e-app"), { here: s.here, split: null }), null);
     assert.equal(inRepoSourcesFor(s.at("other-app"), { here: s.here }), null);
     // The real thing: this repository's own test app is one, and an app outside the repository is not.
     assert.equal(inRepoCheckout(path.join(checkout, "e2e-app")), checkout);
