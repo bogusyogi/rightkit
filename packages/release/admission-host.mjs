@@ -136,6 +136,8 @@ export const COMPILE_STAGE_DEFER = "signing hosts are checked where the build si
 const atCompileStage = (ctx) => ctx.env?.RK_ADMISSION_STAGE === "compile";
 // `right-release package` (the sign half) starts no compiler: it asks for no cargo, no rustc and no sccache.
 const atSignStage = (ctx) => ctx.env?.RK_ADMISSION_STAGE === "sign";
+// `right-release build-app` (the build half) stops before any signing or upload: it reads no distribution credential.
+const atBuildStage = (ctx) => ctx.env?.RK_ADMISSION_STAGE === "build";
 
 const compareSemver = (a, b) => {
   const pa = String(a ?? "").split(".").map(Number);
@@ -172,7 +174,7 @@ const AT_HOST_R2 = {
   run(ctx) {
     if (ctx.config?.distribution?.provider !== "r2-rightapps") return { na: "distribution.provider is not r2-rightapps" };
     if (atCompileStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
-    if (ctx.mode !== "doctor" && atSignStage(ctx)) return { notRun: "R2 credentials are checked by doctor and upload" };
+    if (ctx.mode !== "doctor" && (atSignStage(ctx) || atBuildStage(ctx))) return { notRun: "R2 credentials are checked by doctor and upload" };
     const store = ctx.credentialStore ?? createCredentialStore({ env: ctx.env, platform: ctx.hostPlatform });
     try {
       store.read("cloudflare-api-token");

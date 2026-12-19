@@ -38,6 +38,11 @@ test("host-r2 checks credential presence without exposing secret values", () => 
     credentialStore: { read: () => "super-secret-never-printed" },
   });
   assert.equal(present, undefined);
+  const buildApp = row("host-r2").run({
+    config: { distribution: { provider: "r2-rightapps" } }, env: { RK_ADMISSION_STAGE: "build" }, mode: "build",
+    credentialStore: { read: () => { throw new Error("must not be read at build-app"); } },
+  });
+  assert.match(buildApp.notRun, /checked by doctor and upload/);
 });
 
 test("host-dell probes SSH reachability in doctor mode on macOS with targets.win", () => {

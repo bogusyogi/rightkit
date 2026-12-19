@@ -718,6 +718,7 @@ function enterHalf(loaded) {
   if (buildApp) {
     if (!isSplitTarget(platform, loaded)) fail(`right-release build-app builds a mac or win target the standard knows: a Tauri recipe (targets.${platform}.${platform === "win" ? "winPackage" : "macPackage"}) or an assembled app (assembly.${platform} with targets.${platform}.prePackage). This config has neither for ${platform}`);
     if (resumeFrom) fail(RESUME_REFUSED);
+    process.env.RK_ADMISSION_STAGE = "build";
     return;
   }
   if (!isSplitTarget(platform, loaded)) {
