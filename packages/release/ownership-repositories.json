@@ -17,6 +17,7 @@
     { "repositoryIdentity": "https://github.com/orthic-labs/playright", "roots": ["."], "visibility": "public" },
     { "repositoryIdentity": "https://github.com/orthic-labs/sellright", "roots": ["."], "visibility": "public" },
     { "repositoryIdentity": "https://github.com/bogusyogi/prana", "roots": ["."], "visibility": "private" },
-    { "repositoryIdentity": "https://github.com/bogusyogi/swiftright", "roots": ["."], "visibility": "private" }
+    { "repositoryIdentity": "https://github.com/bogusyogi/swiftright", "roots": ["."], "visibility": "private" },
+    { "repositoryIdentity": "https://github.com/bogusyogi/rightkit", "roots": ["e2e-app"], "visibility": "private" }
   ]
 }

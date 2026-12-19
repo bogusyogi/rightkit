@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { inRepoSourcesFor } from "./in-repo-app.mjs";
 import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
 const parseToml = (text) => loadTomlParse()(text);
 import { isExcludedScanDirectory } from "./cargo-contract.mjs";
@@ -119,17 +120,24 @@ function pnpmLockEntries(file) {
   return entries;
 }
 
-export function collectLockedRightKit(root, owned, { extraLocks = [] } = {}) {
+// A path crate is accepted in one place: RightKit's own test app, for a crate its checkout holds at that version (in-repo-app.mjs).
+const isInRepoSource = (inRepo, entry) => Boolean(inRepo) && entry.ecosystem === "cargo" && entry.source === null && inRepo.get(entry.name) === entry.version;
+export function collectLockedRightKit(root, owned, { extraLocks = [], inRepo = inRepoSourcesFor(root) } = {}) {
   const lockFiles = [...new Set([...scanFiles(root, new Set(["Cargo.lock", "pnpm-lock.yaml"])), ...extraLocks.map((f) => path.resolve(f)).filter((f) => existsSync(f) && /^(?:Cargo\.lock|pnpm-lock\.yaml)$/.test(path.basename(f)))])];
   const entries = [];
+  const inRepoSources = new Map();
   for (const file of lockFiles) {
     const all = path.basename(file) === "Cargo.lock" ? cargoLockEntries(file) : pnpmLockEntries(file);
     for (const entry of all) {
-      if (owned[entry.ecosystem].has(entry.name)) { entries.push(entry); continue; }
+      if (owned[entry.ecosystem].has(entry.name)) {
+        if (isInRepoSource(inRepo, entry)) inRepoSources.set(`${entry.name}\0${entry.version}`, { ecosystem: "cargo", name: entry.name, version: entry.version });
+        else entries.push(entry);
+        continue;
+      }
       if (prefixed(entry.ecosystem, entry.name) && entry.source !== null) entries.push(entry);
     }
   }
-  return { lockFiles, entries };
+  return { lockFiles, entries, inRepoSources: [...inRepoSources.values()].sort((a, b) => `${a.name}@${a.version}`.localeCompare(`${b.name}@${b.version}`)) };
 }
 
 const MANIFEST_DEP_TABLES = ["dependencies", "dev-dependencies", "build-dependencies"];
@@ -144,9 +152,11 @@ function manifestRoots(root, extraLocks) {
   return roots;
 }
 
-export function declaredRightKitDependencies(root, owned, extraLocks = []) {
+export function declaredRightKitDependencies(root, owned, extraLocks = [], { inRepo = inRepoSourcesFor(root) } = {}) {
   const found = [];
   const take = (ecosystem, name, file, local = false, requirement = null) => {
+    // The test app declares its checkout's own crates by path: they are sources, not pins, and the lock proves none of them.
+    if (inRepo && ecosystem === "cargo" && local && owned.cargo.has(name) && inRepo.has(name)) return;
     if (owned[ecosystem].has(name)) found.push({ ecosystem, name, file, requirement });
     else if (prefixed(ecosystem, name) && !local) found.push({ ecosystem, name, file, requirement });
   };
@@ -280,7 +290,8 @@ export async function resolveRightKitPins({
   warn = (message) => console.error(`right-release: ${message}`),
 }) {
   const owned = ownedRightKitNames(versions, ownership);
-  const { lockFiles, entries: locked } = collectLockedRightKit(root, owned, { extraLocks });
+  const { lockFiles, entries: locked, inRepoSources } = collectLockedRightKit(root, owned, { extraLocks });
+  if (inRepoSources.length) warn(`TEST SEAL: ${inRepoSources.length} RightKit crate(s) come from this checkout by path (RightKit's own test app); a release sealed from them is never uploaded`);
   const problems = [...locked.flatMap((entry) => lockProblems(entry, owned, versions)), ...coverageProblems(declaredRightKitDependencies(root, owned, extraLocks), locked)];
   if (problems.length) throw new RightKitRegistryError("refused", `RightKit pins refused:\n${[...new Set(problems)].map((p) => `- ${p}`).join("\n")}`, { problems });
 
@@ -408,6 +419,7 @@ export async function resolveRightKitPins({
     lockFiles: lockFiles.map((file) => path.relative(root, file).replaceAll("\\", "/")),
     entries: sort(verified.map((e) => ({ ...e, lockFiles: e.lockFiles.map((file) => path.relative(root, file).replaceAll("\\", "/")) }))),
     latest: sort(latest),
+    ...(inRepoSources.length ? { inRepoSources } : {}),
   };
   snapshot.digest = snapshotDigest(snapshot);
   return snapshot;
@@ -480,9 +492,11 @@ export function assertAdmissionSnapshot(snapshot) {
 
 export function assertSnapshotCoversLocks(snapshot, { root, versions, ownership, extraLocks = [] }) {
   const owned = ownedRightKitNames(versions, ownership);
-  const { entries } = collectLockedRightKit(root, owned, { extraLocks });
+  const { entries, inRepoSources } = collectLockedRightKit(root, owned, { extraLocks });
   const bound = new Map(snapshot.entries.map((e) => [key3(e), e]));
   const problems = [...coverageProblems(declaredRightKitDependencies(root, owned, extraLocks), entries)];
+  const sources = (rows) => JSON.stringify((rows ?? []).map((row) => `${row.name}@${row.version}`).sort());
+  if (sources(snapshot.inRepoSources) !== sources(inRepoSources)) problems.push("the in-repo RightKit sources are not the ones in the bound registry snapshot");
   const current = new Set();
   for (const entry of entries) {
     problems.push(...lockProblems(entry, owned, versions));
