@@ -282,7 +282,7 @@ Commands:
                                                       Runs prepare, sidecar staging, the Tauri build, helper embedding and the universal lipo; signs nothing and reads no credential; writes the
                                                       unsigned app and unsigned-app.json (rightkit.unsigned-app/1) to $GATE_TARGET_DIR/app, which the gate stores
   package --platform mac|win [--skip-checks] [--resume-from <phase>]
-                                                      The sign half. Never starts a compiler (a spawn allow-list enforces it). Takes the unsigned app from `gate stored --to build` (exactly one
+                                                      The sign half. Never starts a compiler (a spawn allow-list enforces it). Takes the unsigned app from "gate stored --to build" (exactly one
                                                       stored step holding app/unsigned-app.json; class A and tests pass), verifies every file against the gate's SHA-256 map, then signs, notarizes,
                                                       staples, builds the DMG, makes the updater archive and seals with a producer binding. Refuses inside a gate step. Windows keeps its one-command flow for now
   build [--platform mac|win] [--skip-checks] [--resume-from <phase>]

@@ -259,7 +259,8 @@ export function admitStoredGateRelease({ archiveFile, commit, repo = process.cwd
   if (stored.early) return refuse(...stored.problems);
   const { problems, entries } = stored;
   const root = path.resolve(repo);
-  const matches = entries.filter((e) => e.digest === facts.archiveSha256);
+  // A link is never the archive: its digest stands for its text, not for file bytes.
+  const matches = entries.filter((e) => !e.link && e.digest === facts.archiveSha256);
   if (!matches.length) problems.push(`stale or foreign archive: no output the gate stored for ${commit} has the SHA-256 ${facts.archiveSha256}`);
   else if (matches.length > 1) problems.push(`the archive's SHA-256 ${facts.archiveSha256} is stored more than once (${matches.map((m) => `${m.workspace}/${m.step}/${m.rel}`).join(", ")}): the output it came from is not one`);
   if (problems.length) return refuse(...problems);
