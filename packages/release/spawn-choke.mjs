@@ -24,7 +24,7 @@ export class SpawnRefusedError extends Error {
   constructor(message) { super(message); this.name = "SpawnRefusedError"; this.code = SPAWN_REFUSED; }
 }
 
-export const REFUSED_COMPILERS = Object.freeze(["cargo", "rustc", "xcodebuild", "swiftc", "cargo-tauri"]);
+export const REFUSED_COMPILERS = Object.freeze(["cargo", "rustc", "rustup", "xcodebuild", "swiftc", "cargo-tauri", "clang", "clang++", "cc", "c++", "gcc", "g++", "cl", "msbuild", "make", "gmake", "cmake", "ninja", "zig"]);
 // Programs that run another program named in their arguments: the arguments are searched for a compiler too.
 const WRAPPERS = new Set(["pnpm", "npm", "npx", "yarn", "corepack", "sh", "bash", "zsh", "cmd", "powershell", "pwsh", "env", "xcrun", "arch", "time", "nice", "sudo", "start"]);
 const SHELLS = new Set(["sh", "bash", "zsh", "cmd", "powershell", "pwsh"]);
@@ -43,7 +43,8 @@ export const PACKAGE_ALLOWLIST = Object.freeze([
 
 const STRIP = /\.(?:exe|cmd|bat|com|ps1)$/i;
 export const programName = (value) => path.win32.basename(String(value ?? "")).replace(STRIP, "").toLowerCase();
-const words = (text) => String(text).split(/[\s;&|()`"'<>]+/).filter(Boolean);
+// Quotes and backslashes are dropped before the split, so `c""argo` and `car\go` read as the name the shell will run.
+const words = (text) => String(text).replace(/["'\\]/g, "").split(/[\s;&|()`<>]+/).filter(Boolean);
 
 /** The program and arguments a spawn-like call will really run: a cmd.exe /c shim is unwrapped, an exec command string is split. */
 export function logicalCall(kind, first, second, third) {
@@ -124,9 +125,13 @@ export function installSpawnChokeFromEnvironment(env = process.env, entry = proc
   return true;
 }
 
-/** The environment a package process hands to everything it starts: the choke follows into node children. */
-export function chokeEnvironment(env = process.env) {
+const TOOLCHAIN_DIR = /[\\/]\.cargo[\\/]bin[\\/]?$|[\\/]\.rustup[\\/]|[\\/]rustup[\\/]toolchains[\\/]/i;
+/** A PATH without the Rust toolchain folders, so a script the sign half starts (a shell is not followed by the choke) finds no cargo by name. */
+export const pathWithoutToolchains = (value, delimiter = path.delimiter) => String(value ?? "").split(delimiter).filter((dir) => dir && !TOOLCHAIN_DIR.test(dir)).join(delimiter);
+/** The environment a package process hands to everything it starts: the choke follows into node children, and PATH names no Rust toolchain. */
+export function chokeEnvironment(env = process.env, delimiter = path.delimiter) {
   const preload = `--import=${pathToFileURL(path.join(TOOL_ROOT, "spawn-choke-preload.mjs")).href}`;
   const options = String(env.NODE_OPTIONS ?? "");
-  return { [CHOKE_ENV]: "1", NODE_OPTIONS: options.includes("spawn-choke-preload.mjs") ? options : `${options} ${preload}`.trim() };
+  const pathKeys = Object.keys(env).filter((key) => key.toUpperCase() === "PATH");
+  return { [CHOKE_ENV]: "1", NODE_OPTIONS: options.includes("spawn-choke-preload.mjs") ? options : `${options} ${preload}`.trim(), ...Object.fromEntries(pathKeys.map((key) => [key, pathWithoutToolchains(env[key], delimiter)])) };
 }

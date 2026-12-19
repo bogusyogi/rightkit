@@ -61,7 +61,7 @@ import { assertUpdaterKeyId, assertUpdaterSignature, isSuiteUpdaterApp, resolveU
 import { platformDirOf } from "./platform-dir.mjs";
 import { chokeEnvironment, installSpawnChoke } from "./spawn-choke.mjs";
 import { acquireStoredApp } from "./stored-app-input.mjs";
-import { assertBuildAppInGateStep, assertPackageOutsideGate, isRecipeTarget, writeStoredAppReceipt, STORED_APP_ENV } from "./sign-half.mjs";
+import { assertBuildAppInGateStep, assertPackageOutsideGate, isRecipeTarget, writeStoredAppReceipt, RESUME_REFUSED, STORED_APP_ENV } from "./sign-half.mjs";
 
 // The gate's rebuild of a commit (RK_GATE_IGNORE_SEALED=1) must not reuse an earlier seal of the same release id.
 const ignoreSealed = process.env.RK_GATE_IGNORE_SEALED === "1";
@@ -201,7 +201,7 @@ try {
   const shortCommit = commit.slice(0, 8);
   const dirtyConfig = sourceProblems({ include: [relativeConfig], required: [relativeConfig] }, commit);
   if (dirtyConfig.length > 0) fail(`dirty release config cannot be executed:\n${dirtyConfig.map((file) => `- ${file}`).join("\n")}`);
-  const config = await importReleaseConfig(configPath, { query: `commit=${commit}` });
+  const config = await loadReleaseConfig(commit);
   if (!config?.app || !config?.version) fail("release config must expose app and version");
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(config.app) || !/^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(config.version)) {
     fail("app and version must be safe release-id components");
@@ -591,10 +591,17 @@ try {
   lock?.release();
 }
 
+// The config is the app's own code. Outside the build half it is imported with the compiler rule on, so its top-level code cannot
+// start a compiler before this run knows which half it is. The sign half's full allow-list, once on, stays on.
+async function loadReleaseConfig(commit) {
+  const lift = buildApp || signOnly ? null : installSpawnChoke({ allowList: false });
+  try { return await importReleaseConfig(configPath, { query: `commit=${commit}` }); } finally { lift?.(); }
+}
+
 async function registryAdmissionOnly() {
   const commit = releaseSource.commit;
   let config;
-  try { config = await importReleaseConfig(configPath, { query: `commit=${commit}` }); }
+  try { config = await loadReleaseConfig(commit); }
   catch (error) { console.error(`right-release build: release config could not be loaded (${configPath}): ${error instanceof Error ? error.message : String(error)}`); process.exit(1); }
   let secretEnv = [];
   try {
@@ -647,7 +654,7 @@ async function admit() {
     commit = releaseSource.commit;
     const dirtyConfig = sourceProblems({ include: [relativeConfig], required: [relativeConfig] }, commit);
     if (dirtyConfig.length > 0) fail(`dirty release config cannot be executed:\n${dirtyConfig.map((file) => `- ${file}`).join("\n")}`);
-    try { config = await importReleaseConfig(configPath, { query: `commit=${commit}` }); } catch (error) { fail(`release config could not be loaded (${configPath}): ${error instanceof Error ? error.message : String(error)}`); }
+    try { config = await loadReleaseConfig(commit); } catch (error) { fail(`release config could not be loaded (${configPath}): ${error instanceof Error ? error.message : String(error)}`); }
   } catch (error) {
     if (error?.reported) process.exit(1);
     throw error;
@@ -707,9 +714,12 @@ function enterHalf(loaded) {
   const raw = loaded?.targets?.[platform];
   if (buildApp) {
     if (!isRecipeTarget(platform, raw)) fail(`right-release build-app needs a Tauri recipe target (targets.${platform}.${platform === "win" ? "winPackage" : "macPackage"}); ${platform === "win" ? "the Windows split is not available yet: " : ""}this target keeps the one-command flow`);
+    if (resumeFrom) fail(RESUME_REFUSED);
     return;
   }
   if (!isRecipeTarget(platform, raw)) return;
+  // A resumed run would skip the restore and sign whatever sits in the checkout: the sign half always starts from the stored app.
+  if (resumeFrom) fail(RESUME_REFUSED);
   try { assertPackageOutsideGate(process.env); } catch (error) { fail(error.message); }
   signOnly = true;
   process.env.RK_ADMISSION_STAGE = "sign";

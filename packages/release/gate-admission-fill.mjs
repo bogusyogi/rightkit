@@ -3,8 +3,8 @@
 // Unsigned seals bind every file in manifest.files directly to `gate stored` (`--to package`, non-empty stored outputs).
 // Signed desktop/app seals (`hasSignedSealEvidence(manifest)`) split unsigned gate-built producer outputs (`producer.files[]`)
 // from post-gate signed/notarized final artifacts (`final.files[]`, admitted via signing/notarization receipts + installed QA):
-// `gate stored --to compile` (or `--to package`) binds producer outputs when stored. A commit with no stored output gets no record:
-// the commit-qualified binding is no longer written (old seals that carry it are still read at publication).
+// `gate stored --to compile` (or `--to package`) binds producer outputs when stored, or records `binding: "commit-qualified"`
+// over the exact passing workspaces when `.gate.toml` steps declare no `outputs`.
 // A reply that is not a clean pass writes nothing. An existing gateAdmission is never rewritten, and sealed files are untouched.
 import fs from "node:fs";
 import path from "node:path";
@@ -83,8 +83,7 @@ export function fillGateAdmission({ repo = process.cwd(), commit, to = null, rea
     const stored = readStored({ commit, repo: root, to: requestedStage, requireOutputs: false });
     const record = gateAdmissionRecord({ commit, stored, to: requestedStage, allowEmptyOutputs: true });
     if (!record) {
-      const clean = stored?.ok === true && !stored.problems?.length;
-      for (const p of (stored?.problems?.length ? stored.problems : [clean ? `\`gate stored --to ${requestedStage}\` lists no stored output: a signed seal binds only to the unsigned files the gate stored (right-release package seals them itself), and a commit-qualified binding is no longer written` : `\`gate stored --to ${requestedStage}\` gave no clean pass`])) {
+      for (const p of (stored?.problems?.length ? stored.problems : [`\`gate stored --to ${requestedStage}\` gave no clean pass`])) {
         problems.push(`gate admission not written: ${p}`);
       }
     } else {

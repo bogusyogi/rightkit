@@ -10,6 +10,8 @@ import { STORE_OUTPUT, insideRelative } from "./unsigned-app.mjs";
 export const STORED_APP_ENV = "RIGHT_RELEASE_STORED_APP";
 export const STORED_APP_RECEIPT = "stored-app.json";
 export const STORED_APP_RECEIPT_SCHEMA = "rightkit.stored-app-input/1";
+export const RESUME_REFUSED = "--resume-from is not available for a Tauri recipe target: `right-release package` always starts from the unsigned app the gate stored and verifies it before it signs, and `right-release build-app` always builds from the commit";
+export const MIN_GATE_FOR_STORED_APP = "0.6.7";
 export const BUILD_APP_COMMAND = "pnpm exec right-release build-app --platform mac|win";
 const TREE_ROOT = "\u0000rightkit-root\u0000";
 

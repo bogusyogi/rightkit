@@ -4,13 +4,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { readGateStored } from "./gate-release-admission.mjs";
-import { UNSIGNED_APP_KEY, STORE_OUTPUT, UNSIGNED_APP_FILE, UnsignedAppError, compareDigests, describeDiff, digestsAgree, treeDigests, validateUnsignedApp } from "./unsigned-app.mjs";
+import { MIN_GATE_FOR_STORED_APP } from "./sign-half.mjs";
+import { UNSIGNED_APP_KEY, STORE_OUTPUT, UNSIGNED_APP_FILE, UnsignedAppError, isLinkValue, compareDigests, describeDiff, digestsAgree, treeDigests, validateUnsignedApp } from "./unsigned-app.mjs";
 
 export class StoredAppError extends Error {
   constructor(message) { super(message); this.name = "StoredAppError"; this.code = "RK_STORED_APP"; }
 }
 const fail = (message) => { throw new StoredAppError(message); };
-export const STORED_APP_NEXT = "run `gate build` for this commit so its build-app step stores the unsigned app, then run `right-release package` again";
+export const STORED_APP_NEXT = `run \`gate build\` for this commit with gate ${MIN_GATE_FOR_STORED_APP} or later (it derives the build-app step that stores the unsigned app; an older gate stores none, and \`gate version\` says which is installed), then run \`right-release package\` again`;
 
 /** The one stored step whose files include app/unsigned-app.json. A step the gate marked kind "app" is accepted; the file is what identifies it. */
 export function selectStoredApp(stored, { commit } = {}) {
@@ -24,6 +25,12 @@ export function selectStoredApp(stored, { commit } = {}) {
   if (step.kind !== null && step.kind !== undefined && step.kind !== STORE_OUTPUT) fail(`the stored step ${step.workspace}/${step.step} is kind ${JSON.stringify(step.kind)}, not "app"`);
   const outside = Object.keys(step.files).filter((rel) => !rel.startsWith(`${STORE_OUTPUT}/`));
   if (outside.length) fail(`the stored step ${step.workspace}/${step.step} keeps files outside ${STORE_OUTPUT}/ (${outside.slice(0, 3).join(", ")}); an unsigned app step stores ${STORE_OUTPUT}/ only`);
+  for (const [rel, value] of Object.entries(step.files)) {
+    if (!isLinkValue(value)) continue;
+    const target = value.slice("link to ".length).replaceAll("\\", "/");
+    const landed = path.posix.normalize(path.posix.join(path.posix.dirname(rel), target));
+    if (!target || path.posix.isAbsolute(target) || /^[A-Za-z]:/.test(target) || !(landed === STORE_OUTPUT || landed.startsWith(`${STORE_OUTPUT}/`))) fail(`the stored step ${step.workspace}/${step.step} keeps a link that leaves the app (${rel} -> ${target}); nothing was signed`);
+  }
   return { workspace: step.workspace, step: step.step, kind: step.kind ?? null, folder: step.folder, files: step.files };
 }
 

@@ -99,9 +99,9 @@ export function readGateStored({ commit, to = "package", requireOutputs = true, 
 
 // An app's sealed release names what the gate stored for its commit (orthic#36 RK-03, "bind admitted inputs to final bytes"): the manifest's
 // gateAdmission is { commit, to, entries: [{ workspace, step, rel, sha256 }] } for direct gate-stored outputs, or with
-// `binding: "producer"` + `workspaces` for post-gate signed desktop releases whose final signed .dmg/.exe/.sig files
+// `binding: "producer" | "commit-qualified"` + `workspaces` for post-gate signed desktop releases whose final signed .dmg/.exe/.sig files
 // are verified via signing/notarization receipts + installed QA rather than stored inside the build gate (OD-10 / S15).
-// `"commit-qualified"` is read from seals already on disk and is never written (gateAdmissionRecord).
+// A mac Tauri recipe target is sealed by the sign half and is always "producer" (build-release.mjs).
 // A reply that is not a clean pass has no record: a seal made then carries none.
 const entryKey = (e) => `${e.workspace}/${e.step}/${e.rel}`;
 const byKey = (a, b) => (entryKey(a) < entryKey(b) ? -1 : entryKey(a) > entryKey(b) ? 1 : 0);
@@ -131,13 +131,12 @@ export function gateAdmissionRecord({ commit, stored, to = null, allowEmptyOutpu
   if (!SEAL_ADMISSION_STAGES.has(stage)) return null;
   const workspaces = normalizedWorkspaces(stored);
   if (!workspaces.length) return null;
-  // A seal is bound to the unsigned files the gate stored. A reply with none writes no record: the old "commit-qualified" binding is
-  // still read from seals already on disk (gateAdmissionRefusal) but is never written again.
-  if (!entries.length) return null;
+  // A target the two halves handle (sign-half.mjs SPLIT_PLATFORMS) seals only with "producer": build-release refuses anything else.
+  // A target not split yet (Windows, a hand-written prePackage) still stores no output, and keeps "commit-qualified" until it is split.
   return {
     commit,
     to: stage,
-    binding: "producer",
+    binding: entries.length > 0 ? "producer" : "commit-qualified",
     workspaces,
     entries,
     ...recordDigests(stored),

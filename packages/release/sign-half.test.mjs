@@ -146,11 +146,12 @@ test("the seal made from a stored input binds as producer, producer.files are th
   assert.match(gateAdmissionRefusal({ gateAdmission: record, commit: COMMIT, readStored: (opts) => changed.readStored({ ...opts, repo: os.tmpdir() }), files: manifest.files, manifest }), /changed digest: app\/build-app\/app\/Demo\.app\/Contents\/MacOS\/demo/);
 });
 
-test("nothing writes a commit-qualified binding: an empty reply yields no record, and no writer names the binding", () => {
+test("the sign half never seals commit-qualified: an empty reply is refused there, and only a target not split yet still gets that record", () => {
   const { readStored } = storedReply({ workspaces: { app: { not_stored: [], stored: [] } } });
   const stored = readStored({ commit: COMMIT, to: "compile", requireOutputs: false, repo: os.tmpdir() });
-  assert.equal(gateAdmissionRecord({ commit: COMMIT, stored, to: "compile", allowEmptyOutputs: true }), null);
-  for (const file of ["gate-release-admission.mjs", "build-release.mjs", "gate-admission-fill.mjs", "release.mjs"]) {
+  // Windows and hand-written targets are not split yet and still store nothing: they keep the record until they are split.
+  assert.equal(gateAdmissionRecord({ commit: COMMIT, stored, to: "compile", allowEmptyOutputs: true })?.binding, "commit-qualified");
+  for (const file of ["build-release.mjs", "release.mjs", "sign-half.mjs", "stored-app-input.mjs"]) {
     assert.doesNotMatch(fs.readFileSync(path.join(here, file), "utf8"), /binding:\s*["']commit-qualified["']/, `${file} writes no commit-qualified binding`);
   }
   const buildRelease = fs.readFileSync(path.join(here, "build-release.mjs"), "utf8");
@@ -160,7 +161,7 @@ test("nothing writes a commit-qualified binding: an empty reply yields no record
 
 test("the sign half never runs the build: the worker restores the stored app where it used to run prePackage", () => {
   const worker = fs.readFileSync(path.join(here, "release.mjs"), "utf8");
-  assert.match(worker, /if \(signStored\) restoreStoredApp\(storedInput\);\s+else await runCommand\(target\.prePackage, root\);/);
+  assert.match(worker, /if \(signStored\) restoreStoredApp\(storedInput\);\s+(?:\/\/[^\n]*\n\s+)?else if \(!opts\.buildApp && !opts\.dryRun && isRecipeTarget\([^\n]*\) fail\([^\n]*\n\s+else await runCommand\(target\.prePackage, root\);/);
   assert.match(worker, /if \(opts\.buildApp\) \{[^}]*await finishBuildApp\(\{ sidecarPlan, externalPlan \}\);[^}]*process\.exit\(0\);\s+\}\s+if \(runMacPhase\("sign"\)\)/s, "the build half stops before the first signing action");
   assert.match(worker, /skipChecks: opts\.skipChecks \|\| signStored/);
   assert.match(worker, /recordedClosure: \{ treeText: denormalizeTree/);

@@ -129,5 +129,5 @@ test("build-release.mjs decides the half and installs the choke before admission
   assert.ok(admit.indexOf("enterHalf(config)") > 0 && admit.indexOf("enterHalf(config)") < admit.indexOf("runAdmission({"), "enterHalf runs before runAdmission");
   assert.match(source, /installSpawnChoke\(\);/);
   assert.match(source, /signOnly \? null : swiftPlan/, "the sign half resolves no Cargo target");
-  assert.match(source, /!isRecipeTarget\(platform, raw\)\) return;\s+try \{ assertPackageOutsideGate/, "a recipe target's package refuses inside a gate step before the choke is installed");
+  assert.match(source, /!isRecipeTarget\(platform, raw\)\) return;\s+(?:\/\/[^\n]*\n\s+)?if \(resumeFrom\) fail\(RESUME_REFUSED\);\s+try \{ assertPackageOutsideGate/, "a recipe target's package refuses a resume, then a gate step, before the choke is installed");
 });

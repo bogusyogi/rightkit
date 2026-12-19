@@ -69,7 +69,9 @@ import { runIosPackageRecipe } from "./ios-package-recipe.mjs";
 import { releaseSwitchInputs } from "./ios-build-context.mjs";
 import { productionBuildEnv, productionModeProblems } from "./production-mode.mjs";
 import { evaluatePrebuildGates } from "./prebuild-gates.mjs";
-import { STORED_APP_ENV, assertBuildAppInGateStep, buildAppOutDir, collectPayload, denormalizeTree, normalizeTree, readStoredAppReceipt } from "./sign-half.mjs";
+import { RESUME_REFUSED, STORED_APP_ENV, assertBuildAppInGateStep, buildAppOutDir, collectPayload, denormalizeTree, isRecipeTarget, normalizeTree, readStoredAppReceipt } from "./sign-half.mjs";
+import { selectStoredApp } from "./stored-app-input.mjs";
+import { readGateStored } from "./gate-release-admission.mjs";
 import { UNSIGNED_APP_FILE, STORE_OUTPUT, compareDigests, describeDiff, digestsAgree, restoreUnsignedApp, treeDigests, unsignedAppDocument, validateUnsignedApp, writeUnsignedApp } from "./unsigned-app.mjs";
 import { PARKED_LINE, RELEASED_LINE, START_BARRIER_ENV, START_BARRIER_PID_ENV, awaitStartBarrier as awaitStartBarrierFile, startBarrierOf } from "./start-barrier.mjs";
 import { UNBOUND_ADVICE_CHECKS, UNBOUND_ADVICE_GATES, unboundRepository } from "./unbound-repository.mjs";
@@ -224,6 +226,8 @@ if (opts.tier && !TIERS.has(opts.tier)) usage(2, `invalid --tier: ${opts.tier} (
 // app; a worker handed RIGHT_RELEASE_STORED_APP (the sign half, started by `right-release package`) never runs the build.
 const signStored = Boolean(process.env[STORED_APP_ENV]) && !opts.buildApp;
 if (opts.buildApp) { try { assertBuildAppInGateStep(process.env); } catch (error) { fail(error.message); } }
+// A resumed run would skip the restore (or the build) and work on whatever sits in the checkout.
+if ((signStored || opts.buildApp) && opts.resumeFrom) fail(RESUME_REFUSED);
 let releaseTreeText;
 const MAC_RESUME_PHASES = ["prepackage", "sign", "package", "post-sign", "harden"];
 if (opts.resumeFrom && !MAC_RESUME_PHASES.includes(opts.resumeFrom)) usage(2, `invalid --resume-from: ${opts.resumeFrom}`);
@@ -729,6 +733,8 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
   if (runMacPhase("prepackage")) {
     // The sign half never runs the build: the verified unsigned app is put where the build would have left it.
     if (signStored) restoreStoredApp(storedInput);
+    // Run by hand on a split target, the worker would build: only `right-release build-app` (a gate step) builds one.
+    else if (!opts.buildApp && !opts.dryRun && isRecipeTarget(opts.platform, config.targets?.[opts.platform])) fail("this target is built by the gate's `right-release build-app` step and signed by `right-release package`; the worker does not build it");
     else await runCommand(target.prePackage, root);
   }
   const signingEntries = macSigning.entries.map((entry) => ({ ...entry, file: resolveReleaseArtifactPath(root, entry.file) }));
@@ -1178,6 +1184,13 @@ function loadStoredInput() {
   let document;
   try {
     receipt = readStoredAppReceipt(process.env[STORED_APP_ENV]);
+    // The receipt does not vouch for itself: it must be for this checkout's commit, and the gate is asked again for what it stored.
+    const commit = workerSource ? workerSource.commit : git(root, ["rev-parse", "HEAD"]);
+    if (receipt.commit !== commit) throw new Error(`the receipt is for ${receipt.commit}, not this checkout's commit ${commit}`);
+    const again = selectStoredApp(readGateStored({ commit, to: "build", repo: git(root, ["rev-parse", "--show-toplevel"]) }), { commit });
+    const listed = Object.fromEntries(Object.entries(again.files).map(([rel, value]) => [rel.slice(STORE_OUTPUT.length + 1), value]));
+    const drift = compareDigests(listed, receipt.expected);
+    if (!digestsAgree(drift)) throw new Error(`the receipt does not list what the gate stored for ${commit} (${describeDiff(drift)})`);
     document = validateUnsignedApp(JSON.parse(readFileSync(path.join(receipt.workDir, STORE_OUTPUT, UNSIGNED_APP_FILE), "utf8")), { commit: receipt.commit, platform: opts.platform, app: config.app, version: config.version });
   } catch (error) { fail(`the stored unsigned app cannot be read (${error.message}); run it through \`right-release package\`, which takes it from the gate's store`); }
   return { receipt, document };

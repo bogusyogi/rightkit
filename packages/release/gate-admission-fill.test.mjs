@@ -296,7 +296,7 @@ const flexReader = (stdout, status = 0) => {
   };
 };
 
-test("a commit with no stored output gets no gateAdmission from admit-seal: commit-qualified is never written (retargeted from P0-3)", () => {
+test("P0-3: signed desktop seal admits via commit-qualified binding when .gate.toml build/package declares no outputs (HeardRight shape)", () => {
   const s = signedSealedRepo();
   try {
     const noOutputsBuild = {
@@ -308,41 +308,24 @@ test("a commit with no stored output gets no gateAdmission from admit-seal: comm
         "tauri-app-next-qa-e2e": { not_stored: [], stored: [] },
       },
     };
-    const before = s.text();
     const r = flexReader(noOutputsBuild);
     const got = fillGateAdmission({ repo: s.repo, commit: COMMIT, readStored: r.read });
-    assert.deepEqual(got.filled, []);
-    assert.match(got.problems.join("\n"), /lists no stored output/);
-    assert.match(got.problems.join("\n"), /commit-qualified binding is no longer written/);
+    assert.deepEqual(got, { filled: [s.sealedDir], problems: [] });
     assert.equal(r.calls.length, 1);
     assert.deepEqual(r.calls[0].argv, ["stored", path.resolve(s.repo), "--commit", COMMIT, "--to", "build"]);
-    assert.equal(s.read().gateAdmission, undefined, "nothing was written into the seal");
-    assert.equal(s.text(), before, "the sealed manifest is byte for byte what it was");
-    assert.doesNotThrow(() => verifySealedRelease(s.sealedDir));
-  } finally { s.done(); }
-});
 
-test("P0-3: a seal already on disk with a commit-qualified binding is still read at publication (old seals only; never written)", () => {
-  const s = signedSealedRepo();
-  try {
-    const noOutputsBuild = {
-      class_a: "pass", build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass",
+    const written = s.read();
+    assert.deepEqual(written.gateAdmission, {
       commit: COMMIT,
-      to: "build",
-      workspaces: {
-        "tauri-app-next": { not_stored: [], stored: [] },
-        "tauri-app-next-qa-e2e": { not_stored: [], stored: [] },
-      },
-    };
-    // The record an earlier release wrote, put on disk by hand.
-    const written = {
-      ...s.read(),
-      gateAdmission: { commit: COMMIT, to: "compile", binding: "commit-qualified", workspaces: ["tauri-app-next", "tauri-app-next-qa-e2e"], entries: [], ...DIGESTS },
-      producer: { files: [] },
-      final: { files: s.manifest.files },
-    };
+      to: "compile",
+      binding: "commit-qualified",
+      workspaces: ["tauri-app-next", "tauri-app-next-qa-e2e"],
+      entries: [],
+      ...DIGESTS,
+    });
     assert.deepEqual(written.producer, { files: [] });
     assert.deepEqual(written.final, { files: s.manifest.files });
+    assert.doesNotThrow(() => verifySealedRelease(s.sealedDir));
 
     // Upload/publish gate admits signed final artifacts against commit-qualified gate stored reply.
     const check = (fresh, status = 0, manifestOverride = written) => {
@@ -441,10 +424,9 @@ test("P0-3 wiring: publish-update enforces gateAdmissionRefusal on non-dry-run a
     const pkgNoOutputs = { build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass", class_a: "pass", commit: COMMIT, to: "package", workspaces: { "tauri-app-next": { not_stored: [], stored: [] } } };
     const r = flexReader(pkgNoOutputs);
     const got = fillGateAdmission({ repo: s.repo, commit: COMMIT, to: "package", readStored: r.read });
-    // Retargeted: admit-seal --to package still asks the gate, but a reply with no stored output now writes nothing (no commit-qualified binding).
-    assert.deepEqual(got.filled, []);
-    assert.match(got.problems.join("\n"), /lists no stored output/);
+    assert.deepEqual(got, { filled: [s.sealedDir], problems: [] });
     assert.deepEqual(r.calls[0].argv, ["stored", path.resolve(s.repo), "--commit", COMMIT, "--to", "package"]);
-    assert.equal(s.read().gateAdmission, undefined);
+    assert.equal(s.read().gateAdmission.to, "package");
+    assert.equal(s.read().gateAdmission.binding, "commit-qualified");
   } finally { s.done(); }
 });
