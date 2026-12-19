@@ -6,7 +6,10 @@ import { assertReleaseExecutionAllowed } from "../execution-policy.mjs";
 import { installSpawnLedger } from "../spawn-ledger.mjs";
 import { hostUploadRefusalMessage } from "../host-upload-refusal.mjs";
 
+import { armCompilerTripwire } from "../compiler-tripwire.mjs";
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+// Uploading and publishing an update start no compiler: the tripwire is armed for the script and everything it starts.
+const SIGN_SIDE_SCRIPTS = new Set(["upload-release.mjs", "publish-update.mjs"]);
 const commands = new Map([
   ["release", "build-release.mjs"],
   ["build", "build-release.mjs"],
@@ -223,6 +226,7 @@ if (first === "--version" || first === "-v") {
 }
 
 function run(script, scriptArgs, { cwd = process.cwd() } = {}) {
+  if (SIGN_SIDE_SCRIPTS.has(script)) armCompilerTripwire();
   const child = spawn(process.execPath, [path.join(packageRoot, script), ...scriptArgs], {
     cwd,
     env: process.env,

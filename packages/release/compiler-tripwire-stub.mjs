@@ -1,0 +1,63 @@
+#!/usr/bin/env node
+// What a tripwire launcher runs (compiler-tripwire.mjs): `node compiler-tripwire-stub.mjs <name> <the arguments the caller gave>`.
+// A version or metadata question goes to the real tool; anything else is a compile, and exits 126 with one line saying why.
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const EXIT = 126;
+const ENV = "RIGHT_RELEASE_COMPILER_TRIPWIRE";
+const CARGO_QUESTIONS = new Set(["metadata", "--version", "-V", "-vV", "locate-project", "pkgid"]);
+
+/** rustc asked only about itself or its target: -vV, --version, or --print with no crate (Cargo's probe names the crate ___). A link question still links. */
+export function rustcQuestion(args) {
+  let question = false;
+  let crate = "";
+  args.forEach((arg, index) => {
+    const printed = arg === "--print" ? args[index + 1] : arg.startsWith("--print=") ? arg.slice("--print=".length) : null;
+    if (arg === "--crate-name") crate = args[index + 1] ?? "";
+    else if (arg === "-vV" || arg === "-V" || arg === "--version") question = true;
+    else if (printed !== null) { if (printed === "link-args" || printed === "native-static-libs") crate = "link"; else question = true; }
+  });
+  return question && (crate === "" || crate === "___");
+}
+
+/** What to do for a launcher called as `name` with `args`: { pass: true, tool, args } to answer with the real tool, or { pass: false }. */
+export function tripwireDecision(name, args) {
+  if (name === "rustc-wrapper") return args.length > 1 && rustcQuestion(args.slice(1)) ? { pass: true, program: args[0], args: args.slice(1) } : { pass: false };
+  if (name === "rustc") return rustcQuestion(args) ? { pass: true, tool: "rustc", args } : { pass: false };
+  if (name === "cargo") {
+    const rest = args[0]?.startsWith("+") ? args.slice(1) : args;
+    return CARGO_QUESTIONS.has(rest[0]) ? { pass: true, tool: "cargo", args } : { pass: false };
+  }
+  return { pass: false };
+}
+
+/** The first program of that name on PATH outside the tripwire folder. */
+export function realTool(name, { env = process.env, platform = process.platform, exists = fs.existsSync } = {}) {
+  const wire = env[ENV] ? path.resolve(env[ENV]) : null;
+  const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+  const suffixes = platform === "win32" ? [".exe", ".cmd", ".bat"] : [""];
+  for (const dir of String(env[key] ?? "").split(platform === "win32" ? ";" : ":")) {
+    if (!dir || (wire && path.resolve(dir) === wire)) continue;
+    for (const suffix of suffixes) { const file = path.join(dir, `${name}${suffix}`); if (exists(file)) return file; }
+  }
+  return null;
+}
+
+export function main(argv = process.argv.slice(2), { env = process.env, platform = process.platform, run = spawnSync, err = (line) => console.error(line) } = {}) {
+  const [name = "", ...args] = argv;
+  const decision = tripwireDecision(name, args);
+  const program = decision.pass ? decision.program ?? realTool(decision.tool, { env, platform }) : null;
+  if (!program) {
+    const shown = name === "rustc-wrapper" ? "rustc" : name;
+    err(`right-release: ${shown} was started while signing or uploading (${[shown, ...args].slice(0, 4).join(" ")}). Nothing compiles here: the build is the gate's \`right-release build-app\` step, and \`right-release package\` signs what the gate stored. Exit ${EXIT}.`);
+    return EXIT;
+  }
+  const result = run(program, decision.args, { stdio: "inherit", env, windowsHide: true, shell: platform === "win32" && /\.(cmd|bat)$/i.test(program) });
+  if (result.error) { err(`right-release: ${program} could not be started (${result.error.code ?? result.error.message})`); return EXIT; }
+  return result.status ?? EXIT;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exit(main());

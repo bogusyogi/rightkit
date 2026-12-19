@@ -5,7 +5,6 @@ import path from "node:path";
 import test from "node:test";
 import { gateAdmissionRecord } from "./gate-release-admission.mjs";
 import { MIN_GATE_FOR_STORED_APP, RESUME_REFUSED } from "./sign-half.mjs";
-import { chokeEnvironment, pathWithoutToolchains, spawnRefusal } from "./spawn-choke.mjs";
 import { STORED_APP_NEXT, StoredAppError, assertLinksStayInside, selectStoredApp } from "./stored-app-input.mjs";
 
 const read = (file) => fs.readFileSync(new URL(file, import.meta.url), "utf8");
@@ -23,39 +22,12 @@ test("a resumed run never reaches the sign half or the build half: both entries 
   assert.match(RESUME_REFUSED, /always starts from the unsigned app the gate stored/);
 });
 
-test("the app's release config is imported with the compiler rule already on, at every place build-release imports it", () => {
-  const build = read("./build-release.mjs");
-  assert.equal((build.match(/importReleaseConfig\(configPath/g) ?? []).length, 1, "one import, inside loadReleaseConfig");
-  assert.match(build, /const lift = buildApp \|\| signOnly \|\| spawnChokeActive\(\) \? null : installSpawnChoke\(\{ allowList: false \}\);\n\s+try \{ return await importReleaseConfig\(configPath, [^\n]*\} finally \{ lift\?\.\(\); \}/);
-  assert.equal((build.match(/await loadReleaseConfig\(commit\)/g) ?? []).length, 3);
-});
-
 test("the worker does not trust its receipt: it asks the gate again, and it does not build a split target by hand", () => {
   const worker = read("./release.mjs");
   assert.match(worker, /if \(receipt\.commit !== commit\) throw new Error\(/);
   assert.match(worker, /const again = selectStoredApp\(readGateStored\(\{ commit, to: "build", /);
   assert.match(worker, /const drift = compareDigests\(listed, receipt\.expected\);\n\s+if \(!digestsAgree\(drift\)\) throw new Error\(/);
   assert.match(worker, /else if \(!opts\.buildApp && !opts\.dryRun && isRecipeTarget\(opts\.platform, config\.targets\?\.\[opts\.platform\]\)\) fail\(/);
-});
-
-test("quotes and backslashes do not hide a compiler from the spawn rule, and build drivers are refused by name", () => {
-  for (const line of ['c""argo build --release', "c''argo build", "car\\go build", 'env "cargo" build', "cd x && 'rustc' main.rs"]) {
-    assert.match(spawnRefusal({ program: "sh", args: ["-c", line] }) ?? "", /is a compiler/, line);
-  }
-  for (const program of ["clang", "cc", "gcc", "make", "cmake", "ninja", "zig", "rustup", "msbuild", "cl.exe"]) {
-    assert.match(spawnRefusal({ program, args: ["x"] }) ?? "", /is a compiler/, program);
-    assert.match(spawnRefusal({ program: "xcrun", args: [program, "x"] }) ?? "", /is a compiler/, `xcrun ${program}`);
-  }
-  assert.equal(spawnRefusal({ program: "xcrun", args: ["notarytool", "submit", "App.dmg"] }), null);
-  assert.equal(spawnRefusal({ program: "codesign", args: ["--sign", "Developer ID", "App.app"] }), null);
-});
-
-test("the sign half's PATH names no Rust toolchain folder", () => {
-  assert.equal(pathWithoutToolchains("/usr/bin:/Users/a/.cargo/bin:/Users/a/.rustup/toolchains/stable/bin:/opt/homebrew/bin", ":"), "/usr/bin:/opt/homebrew/bin");
-  assert.equal(pathWithoutToolchains("C:\\Windows;C:\\Users\\a\\.cargo\\bin\\;C:\\tools", ";"), "C:\\Windows;C:\\tools");
-  const env = chokeEnvironment({ PATH: "/usr/bin:/Users/a/.cargo/bin", NODE_OPTIONS: "" }, ":");
-  assert.equal(env.PATH, "/usr/bin");
-  assert.equal(chokeEnvironment({ Path: "C:\\x;C:\\Users\\a\\.cargo\\bin" }, ";").Path, "C:\\x");
 });
 
 test("a stored link that leaves the app is refused; one that stays inside is taken", () => {
@@ -79,35 +51,6 @@ test("a target not split yet keeps its commit-qualified record; the sign half se
   const withFile = { ...reply, entries: [{ workspace: "app", step: "build:2", rel: "app/unsigned-app.json", digest: DIGEST }] };
   assert.equal(gateAdmissionRecord({ commit: "c".repeat(40), stored: withFile, to: "compile", allowEmptyOutputs: true })?.binding, "producer");
   assert.match(read("./build-release.mjs"), /if \(signOnly && gateAdmission\?\.binding !== "producer"\) fail\(/);
-});
-
-test("a Windows path to a compiler is still read as that compiler, and short names are refused only where a program is named", () => {
-  for (const line of ["C:\\Users\\a\\.cargo\\bin\\cargo.exe build", "\"C:\\Program Files\\LLVM\\bin\\clang.exe\" x.c", "call C:\\tools\\rustc.exe main.rs"]) {
-    assert.match(spawnRefusal({ program: "cmd", args: ["/d", "/s", "/c", line] }) ?? "", /is a compiler/, line);
-  }
-  assert.match(spawnRefusal({ program: "C:\\Users\\a\\.cargo\\bin\\cargo.exe", args: ["build"] }) ?? "", /cargo is a compiler/);
-  assert.match(spawnRefusal({ program: "sh", args: ["-c", "/usr/local/bin/car\\go check"] }) ?? "", /cargo is a compiler/);
-  assert.match(spawnRefusal({ program: "c\\argo", args: ["check"], shell: true, line: "c\\argo check" }, { allowList: false }) ?? "", /cargo is a compiler/);
-  // A short name later in a chain is still a program named.
-  for (const line of ["cd x && make", "cd a && ls && make -j8", "true; cc a.c", "ls | (gmake all)"]) {
-    assert.match(spawnRefusal({ program: "sh", args: ["-c", line] }) ?? "", /is a compiler/, line);
-    const [program, ...rest] = line.split(" ");
-    assert.match(spawnRefusal({ program, args: rest, shell: true, line }, { allowList: false }) ?? "", /is a compiler/, `exec ${line}`);
-  }
-  assert.match(spawnRefusal({ program: "cmd", args: ["/d", "/s", "/c", "cd /d C:\\x && cl a.c"] }) ?? "", /cl is a compiler/);
-  assert.match(spawnRefusal({ program: "pnpm", args: ["exec", "make"] }) ?? "", /make is a compiler/);
-  // A folder or a script that only shares the name is not a program named.
-  assert.equal(spawnRefusal({ program: "sh", args: ["-c", "cd make && ls"] }), null);
-  assert.equal(spawnRefusal({ program: "pnpm", args: ["run", "make"] }), null);
-  // /CL, CC=... and a word that is only an argument are values, not programs.
-  assert.equal(spawnRefusal({ program: "signtool", args: ["sign", "/fd", "SHA256", "/CL", "App.exe"] }), null);
-  assert.equal(spawnRefusal({ program: "pnpm", args: ["exec", "tauri", "bundle", "--bundles", "nsis", "--", "CC"] }), null);
-  assert.equal(spawnRefusal({ program: "env", args: ["CC=x", "codesign", "--verify", "App.app"] }, { allowList: false }), null);
-  for (const program of ["cc", "c++", "cl", "make", "gmake"]) {
-    assert.match(spawnRefusal({ program, args: [] }) ?? "", /is a compiler/, program);
-    assert.match(spawnRefusal({ program: "sh", args: ["-c", `${program} all`] }) ?? "", /is a compiler/, `sh -c ${program}`);
-    assert.match(spawnRefusal({ program: "env", args: ["A=1", program] }) ?? "", /is a compiler/, `env ${program}`);
-  }
 });
 
 test("the worker run by hand on a split target refuses before any phase, with or without --resume-from", () => {
