@@ -84,3 +84,18 @@ export function tripwireForRun({ arm = armCompilerTripwire } = {}) {
     get armed() { return disarm !== null; },
   };
 }
+
+// `gate stored` runs nothing: it reads the store, and it keys that read by the toolchain it finds on PATH. With the compiler tripwire's folder first on
+// PATH it finds a launcher script instead of rustc, computes another key, and reports nothing stored for a commit that is stored. Ask it with the tripwire taken out.
+export function withoutTripwire(env, platform = process.platform) {
+  const wire = env[TRIPWIRE_ENV];
+  if (!wire) return env;
+  const real = (dir) => { try { return fs.realpathSync(dir); } catch { return path.resolve(dir); } };
+  const gone = real(wire);
+  const out = { ...env };
+  delete out[TRIPWIRE_ENV];
+  const key = Object.keys(out).find((k) => k.toUpperCase() === "PATH");
+  if (key) out[key] = String(out[key]).split(platform === "win32" ? ";" : ":").filter((dir) => dir && real(dir) !== gone).join(platform === "win32" ? ";" : ":");
+  if (out.RUSTC_WRAPPER && real(path.dirname(out.RUSTC_WRAPPER)) === gone) delete out.RUSTC_WRAPPER;
+  return out;
+}

@@ -46,14 +46,27 @@ export function tripwireDecision(name, args) {
   return { pass: false };
 }
 
-/** The first program of that name on PATH outside the tripwire folder. */
-export function realTool(name, { env = process.env, platform = process.platform, exists = fs.existsSync } = {}) {
-  const wire = env[ENV] ? path.resolve(env[ENV]) : null;
+/** Whether a file is a tripwire launcher: a short script that runs this stub. The gate strips the folder's environment name from the
+ * children it starts, so the file itself is the only evidence a launcher can rely on to avoid starting itself without end. */
+export function isLauncher(file) {
+  try {
+    const fd = fs.openSync(file, "r");
+    try {
+      const buffer = Buffer.alloc(1024);
+      const read = fs.readSync(fd, buffer, 0, buffer.length, 0);
+      return buffer.toString("latin1", 0, read).includes("compiler-tripwire-stub");
+    } finally { fs.closeSync(fd); }
+  } catch { return false; }
+}
+
+/** The first program of that name on PATH that is neither in the tripwire folder nor a tripwire launcher. */
+export function realTool(name, { env = process.env, platform = process.platform, exists = fs.existsSync, launcher = isLauncher, real = (dir) => { try { return fs.realpathSync(dir); } catch { return path.resolve(dir); } } } = {}) {
+  const wire = env[ENV] ? real(env[ENV]) : null;
   const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
   const suffixes = platform === "win32" ? [".exe", ".cmd", ".bat"] : [""];
   for (const dir of String(env[key] ?? "").split(platform === "win32" ? ";" : ":")) {
-    if (!dir || (wire && path.resolve(dir) === wire)) continue;
-    for (const suffix of suffixes) { const file = path.join(dir, `${name}${suffix}`); if (exists(file)) return file; }
+    if (!dir || (wire && real(dir) === wire)) continue;
+    for (const suffix of suffixes) { const file = path.join(dir, `${name}${suffix}`); if (exists(file) && !launcher(file)) return file; }
   }
   return null;
 }
