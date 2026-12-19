@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.120-rc.7
+
+- **One app check names every finding.** A commit that lacks the issue and the `Contract:` line now reports both (`commit-citations`, G28), where it reported the issue only and the contract on the next run. `right-release doctor` judges the commits the checkout already holds, as `package` does (it checked a tree and skipped G28), and prints the app check's findings together with its own in one report, failing once. Four HeardRight ship runs on 2026-12-19 each found one fast metadata problem; one doctor run now finds all of them.
+- **A Cargo pin finding says what it drags with it.** A `rightkit-*` crate that is behind its feed now carries "updating Cargo.lock also changes its sha256: regenerate the cargo licence notices (CA-14)", the rule `notice-lock-digest` then enforces.
+- `commit-citations` and `notice-lock-digest` were already compile-tier rules; the 38 release-tier rules (shell contracts, Legion, workflows, ownership) are unchanged and still run only for the release commands.
+
+## 0.6.120-rc.2 to rc.6
+
+- **`build-app` reads no credential and signs nothing.** It sets `RK_ADMISSION_STAGE=build`: `host-r2`, `host-updater-credential`, `host-signing-win`, `host-signing-mac` and `host-hardening-blocklist` report not-run there and are enforced by `package` and `doctor`. `windows-identity` builds the identity MSIX unsigned at that stage and `package` signs the restored file before the installer bundles it (rc.2, rc.3, rc.4).
+- **Host paths leave a `ClaudeProfiles` redirection** (`realHostPaths`, `managed-roots.mjs`): `HOME`, `USERPROFILE`, `LOCALAPPDATA`, `APPDATA` or `TEMP` under a `ClaudeProfiles` folder resolve to the real account for managed roots, the managed gate, protected credentials, runner approvals, the QA key and installed-QA scratch (rc.3).
+- **The gate's install skip understands `pnpm --dir <app> install`** (rc.5). It stays inert until the gate exports `RK_GATE_DEPS_INSTALLED` (gate 0.6.9).
+- **`SIGN_WINDOWS_TOKEN_UNAVAILABLE` never tells anyone to run `az login`** and strips az's own hint; it lists the real causes (redirected profile, raw SSH logon, stale host checkout) (rc.6).
+
 ## 0.6.120-rc.1
 
 - **The Tauri desktop release is two commands, and only one of them compiles (mac).** `right-release build-app --platform mac` is the build half. It runs only inside a gate step (`gate build`); anywhere else it refuses and names that command. It does prepare, sidecar staging, the app's own `prePackage` build, helper embedding and the universal lipo, stops before the first signing action, and writes `$GATE_TARGET_DIR/app/`: the unsigned payload plus `unsigned-app.json` (schema `rightkit.unsigned-app/1`: app, version, platform, triples, `GATE_COMMIT`, payload roots, the tool versions and the Cargo feature tree it built with). It does no signing or notarization and reads no credential.

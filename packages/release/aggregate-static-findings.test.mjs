@@ -1,0 +1,64 @@
+// One fixture commit breaks four static rules at once (the HeardRight ship, 2026-12-19: four runs for four fast metadata checks).
+// A single app check must name every finding, and `right-release doctor` must judge the commits as `package` does.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import test from "node:test";
+import { RULES, commitMessageProblems, runAppCheck } from "./app-check.mjs";
+import { withCargoNoticeHint } from "./rightkit-registry-resolver.mjs";
+
+const git = (cwd, ...args) => {
+  const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim();
+};
+const sha = (text) => createHash("sha256").update(text).digest("hex");
+
+function fixture(t) {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "rk-aggregate-"));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  git(repo, "init", "-q", "-b", "main");
+  fs.writeFileSync(path.join(repo, "README.md"), "base\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "base (#1)");
+  git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+  // The one commit: a code change with no issue, no Contract line, and a notice that records an old Cargo.lock digest.
+  const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true }); fs.writeFileSync(path.join(repo, rel), text); };
+  put("sites/hr/legal-snapshot.config.json", JSON.stringify({ legalDir: "public/legal-bundle", notices: { template: "t.md", path: "THIRD_PARTY_NOTICES.md", hashes: { cargo: "legal-sources/src-tauri/Cargo.lock" } } }));
+  put("sites/hr/public/legal-bundle/THIRD_PARTY_NOTICES.md", `# Notices\nGenerated from src-tauri/Cargo.lock sha256=${sha("lock v0\n")}\n`);
+  put("sites/hr/legal-sources/src-tauri/Cargo.lock", "lock v1\n");
+  put("src/a.mjs", "export const a = 1;\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "Move the pin and touch the lock");
+  return repo;
+}
+
+test("one app check over a commit that breaks G28 twice and CA-14 prints all three findings, in worktree mode as doctor runs it", (t) => {
+  const repo = fixture(t);
+  const rules = RULES.filter((r) => r.id === "commit-citations" || r.id === "notice-lock-digest");
+  assert.equal(rules.length, 2);
+  const result = runAppCheck({ repo, mode: "worktree", rules });
+  const text = result.lines.join("\n");
+  assert.equal(result.exitCode, 1);
+  assert.match(text, /commit-citations \(G28\): commit [0-9a-f]{12} \(Move the pin and touch the lock\) cites no issue/, "(a) the missing issue");
+  assert.match(text, /commit-citations \(G28\): commit [0-9a-f]{12} \(Move the pin and touch the lock\) changes code or behaviour but has no `Contract:/, "(b) the missing Contract line, in the same pass");
+  assert.match(text, /notice-lock-digest \(CA-14\)/, "(d) the stale notice digest, in the same pass");
+});
+
+test("a commit message missing the issue and the contract line reports both problems", () => {
+  const found = commitMessageProblems({ message: "A code change", files: ["src/a.mjs"], readContract: () => null });
+  assert.equal(found.length, 2);
+  assert.match(found[0].problem, /cites no issue/);
+  assert.match(found[1].problem, /no `Contract:/);
+  assert.equal(commitMessageProblems({ message: "Docs only", files: ["README.md"], readContract: () => null }).length, 1, "a docs-only commit still owes the issue");
+});
+
+test("a behind-floor Cargo pin carries the CA-14 hint; an npm pin does not", () => {
+  const declared = new Map([["cargo\0rightkit-control", ["=0.6.4"]], ["npm\0@rightkit/qa", ["0.7.0"]]]);
+  const [cargo, npm] = withCargoNoticeHint(["rightkit-control pinned 0.6.4 -> latest 0.6.5: run update", "@rightkit/qa pinned 0.7.0 -> latest 0.7.1: run update"], declared);
+  assert.match(cargo, /updating Cargo\.lock also changes its sha256: regenerate the cargo licence notices .* CA-14/);
+  assert.doesNotMatch(npm, /CA-14/);
+});

@@ -97,6 +97,8 @@ async function requireGreenCheck() {
   void WORKTREE_COMPILES;
   const refused = guardCommand({ args });
   if (!refused) return;
+  // doctor reports every finding in one pass: the app check's findings travel to doctor, which prints them with its own and fails once.
+  if (first === "doctor" && refused.exitCode === 1) { process.env.RK_APP_CHECK_FINDINGS = JSON.stringify(refused.lines); return; }
   for (const line of refused.lines) console.error(line);
   process.exit(refused.exitCode);
 }
