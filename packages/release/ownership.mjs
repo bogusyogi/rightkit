@@ -6,6 +6,7 @@ const parseToml = (text) => loadTomlParse()(text);
 import { sourceNonCode } from "./ownership-source.mjs";
 import { OWNERSHIP_LOCKFILES, transitiveDependencies } from "./ownership-lockfiles.mjs";
 import { ALLOWLIST_FILE, ALLOWLIST_FINDING_ID, evaluateDependency, sourceKind, validateAllowlist } from "./ownership-dependency-allowlist.mjs";
+import { inRepoCheckout } from "./in-repo-app.mjs";
 import { fileURLToPath } from "node:url";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -134,8 +135,17 @@ function addDependency(out, ecosystem, name, file, details = {}) {
 }
 
 function cargoWorkspace(parsed) { return parsed.workspace?.dependencies ?? {}; }
+// RightKit's own test app depends on the crates and packages of its checkout by path. They are RightKit's source, the owner of every
+// capability, not an unscanned part of the app (in-repo-app.mjs); for every other app the checkout is null and nothing changes.
+function inOwnCheckout(root, sourceFile, pathValue) {
+  const checkout = inRepoCheckout(root);
+  if (!checkout || path.isAbsolute(pathValue) || path.win32.isAbsolute(pathValue)) return false;
+  const target = path.resolve(root, path.posix.dirname(sourceFile), pathValue);
+  return ["crates", "packages"].some((dir) => { const rel = path.relative(path.join(checkout, dir), target); return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel); });
+}
 function resolveLocalPath(root, sourceFile, pathValue, coverage, display, inventory, reasonPrefix = "local-dependency", detail = "") {
   if (!pathValue) return;
+  if (inOwnCheckout(root, sourceFile, pathValue)) return;
   if (inventory?.committed) {
     if (path.posix.isAbsolute(pathValue) || path.win32.isAbsolute(pathValue) || pathValue.includes("\\")) { coverage.push({ path: display, status: "unscanned", reason: `${reasonPrefix}-outside-repository${detail ? `:${detail}` : ""}` }); return; }
     const relative = path.posix.normalize(path.posix.join(path.posix.dirname(sourceFile), pathValue));
