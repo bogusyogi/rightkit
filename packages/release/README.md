@@ -99,7 +99,7 @@ On desktop (non-iOS) targets the source walk covers the whole app root, so app t
 
 | Group | Subcommands |
 |---|---|
-| Build | `release`, `build`, `package`, `build --web` / `web-build` (web frontend only) |
+| Build | `release`, `build`, `package`, `build-app`, `build --web` / `web-build` (web frontend only); for a Tauri desktop recipe target (mac) see "Build half and sign half" below |
 | Build (SwiftPM apps) | `swift-package` (`windows-stage`, `msix`, `mac-app`) (config schema 1: `windows.{exe,out,searchDirs,include,dependencies,publisher,assets}`, `mac.{executable,bundleId,out,frameworks,resources,entitlements}`) |
 | Install | `install-app` |
 | Publish | `publish`, `upload`, `publish-update`, `github`, `mirror-root-artifact` |
@@ -113,6 +113,15 @@ On desktop (non-iOS) targets the source walk covers the whole app root, so app t
 | Test | `test` (the app's declared suites) |
 | Legal | `license-notices npm`, `license-notices cargo`, `license-notices binaries` |
 | Other | `dev`, `doctor`, `suite-doctor`, `qa`, `dmg`, `cache`, `disk` (see "Disk hygiene on the agent volume"), `apple`, `inventory`, `model`, `addon`, `hooks`, `lsclean`, `generate-dmg-background`, `publish cargo`, `publish npm`, `publish swift` |
+
+### Build half and sign half (Tauri desktop, mac recipe targets)
+
+`right-release` never invokes compilers outside a gate step. For a target built from `targets.mac.macPackage` the release is two commands:
+
+- **`right-release build-app --platform mac`** is the build half and the only one that may start a compiler. It runs only as a gate step (`gate build`); elsewhere it refuses and names that command. It does prepare, sidecar staging, the app's `prePackage` build, helper embedding and the universal lipo, stops before the first signing action, and writes `$GATE_TARGET_DIR/app/`: the unsigned payload and `unsigned-app.json` (schema `rightkit.unsigned-app/1`: app, version, platform, triples, commit from `GATE_COMMIT`, payload roots, tool versions, Cargo feature tree). It signs nothing and reads no credential.
+- **`right-release package --platform mac`** is the sign half. Its only input is `gate stored --commit <HEAD> --to build`; there is no path flag around the store. It takes the one stored build step that holds `app/unsigned-app.json`, requires class A and `tests_status` to be `pass`, copies the stored folder to a work area and verifies every file against the reply's SHA-256 map (a missing, extra or changed file refuses), validates `unsigned-app.json` (schema, commit, platform, app, version), then signs, notarizes, staples, makes the DMG and seals. One spawn choke point (`spawn-choke.mjs`) refuses `cargo`, `rustc`, `xcodebuild`, `swiftc`, `cargo-tauri`, `tauri build|dev`, `swift build|run|test` and `go build|install|run|test`, and allows only a named list of other programs. `package` inside a gate step is retired and says so.
+- The seal binds as `gateAdmission.binding = "producer"` (commit, workspace, step) and `producer.files` is the stored unsigned map. A symlink's digest is the SHA-256 of the gate's text `link to <target>`. `commit-qualified` is no longer written; seals that carry it are still read at publish time.
+- Windows (`winPackage`) and targets that hand-write `prePackage` keep the one-command flow for now: `package` still compiles for them. `macPackage.prebuilt` is subsumed by the stored input for recipe targets.
 
 ## The app check: deterministic first, no flag skips it
 

@@ -18,6 +18,10 @@ const ALLOWLIST = [
     reason: "Patches node:child_process to record launches; it does not start a process window itself.",
   },
   {
+    file: "spawn-choke.mjs",
+    reason: "Patches node:child_process to refuse compilers and non-allow-listed programs in `right-release package`; it does not start a process window itself.",
+  },
+  {
     file: "class-a-launch-guard.mjs",
     reason: "Patches node:child_process to refuse Class A launches; it does not start a process window itself.",
   },

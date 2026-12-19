@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { expandPackageRecipeTarget } from "./package-recipe-targets.mjs";
+import { expandPackageRecipeTarget, macPackageTriple } from "./package-recipe-targets.mjs";
 import { packageHookBinaries, writePackageHookSignedReceipt } from "./package-hook-signed.mjs";
 import { winPackageUpdaterDisabled } from "./win-package-recipe.mjs";
 import { access, readFile, readdir } from "node:fs/promises";
@@ -69,6 +69,8 @@ import { runIosPackageRecipe } from "./ios-package-recipe.mjs";
 import { releaseSwitchInputs } from "./ios-build-context.mjs";
 import { productionBuildEnv, productionModeProblems } from "./production-mode.mjs";
 import { evaluatePrebuildGates } from "./prebuild-gates.mjs";
+import { STORED_APP_ENV, assertBuildAppInGateStep, buildAppOutDir, collectPayload, denormalizeTree, normalizeTree, readStoredAppReceipt } from "./sign-half.mjs";
+import { UNSIGNED_APP_FILE, STORE_OUTPUT, compareDigests, describeDiff, digestsAgree, restoreUnsignedApp, treeDigests, unsignedAppDocument, validateUnsignedApp, writeUnsignedApp } from "./unsigned-app.mjs";
 import { PARKED_LINE, RELEASED_LINE, START_BARRIER_ENV, START_BARRIER_PID_ENV, awaitStartBarrier as awaitStartBarrierFile, startBarrierOf } from "./start-barrier.mjs";
 import { UNBOUND_ADVICE_CHECKS, UNBOUND_ADVICE_GATES, unboundRepository } from "./unbound-repository.mjs";
 import { defaultReleaseConfigFile, importReleaseConfig, releaseConfigFieldProblems } from "./release-config.mjs";
@@ -200,6 +202,7 @@ for (let i = 0; i < args.length; i++) {
   else if (arg === "--admission") opts.admission = true;
   else if (arg === "--inspect") opts.inspect = true;
   else if (arg === "--strict") opts.strict = true;
+  else if (arg === "--build-app") opts.buildApp = true;
   else if (arg === "--resume") opts.resume = true;
   else if (arg === "--resume-from") { opts.resume = true; opts.resumeFrom = args[++i]; }
   else if (arg === "--tier") opts.tier = args[++i];
@@ -217,6 +220,11 @@ if ((opts.inspect || opts.strict) && !opts.doctor) usage(2, `${opts.inspect ? "-
 if (opts.inspect && opts.admission) usage(2, "--inspect and --admission contradict each other: --inspect lists newer RightKit versions as information, --admission refuses them");
 if (opts.upload) fail("combined build+upload was removed; run right-release build, then right-release upload --release <id> --tier patch|update");
 if (opts.tier && !TIERS.has(opts.tier)) usage(2, `invalid --tier: ${opts.tier} (expected patch|update)`);
+// The two halves of a Tauri release: --build-app (the gate's build step) stops before the first signing action and writes the unsigned
+// app; a worker handed RIGHT_RELEASE_STORED_APP (the sign half, started by `right-release package`) never runs the build.
+const signStored = Boolean(process.env[STORED_APP_ENV]) && !opts.buildApp;
+if (opts.buildApp) { try { assertBuildAppInGateStep(process.env); } catch (error) { fail(error.message); } }
+let releaseTreeText;
 const MAC_RESUME_PHASES = ["prepackage", "sign", "package", "post-sign", "harden"];
 if (opts.resumeFrom && !MAC_RESUME_PHASES.includes(opts.resumeFrom)) usage(2, `invalid --resume-from: ${opts.resumeFrom}`);
 const sccacheVersion = assertSharedSccachePrerequisite();
@@ -591,9 +599,14 @@ if (opts.doctor) {
 
 let prePackScanned = false;
 const prebuildBlocker = ["target", ...(opts.platform === "ios" ? ["ios-target"] : [])].find((name) => failedChecks.has(name));
-const { findings: allPrebuildFindings, devtoolsAllowance, inventoryText: releaseSwitchInventoryText, presenceAccepted: releasePresenceAccepted } = prebuildBlocker
+// The sign half starts no compiler, so it does not ask cargo for the feature closure: it reads back the one the build half computed
+// from this same source and stored with the app (unsigned-app.json), with the checkout's own root put back in.
+const storedInput = signStored ? loadStoredInput() : null;
+const sourceTop = () => (workerSource ? sourceRootOf(workerSource) : git(root, ["rev-parse", "--show-toplevel"]));
+const { findings: allPrebuildFindings, devtoolsAllowance, inventoryText: releaseSwitchInventoryText, presenceAccepted: releasePresenceAccepted, treeText: evaluatedTreeText } = prebuildBlocker
   ? { findings: [{ name: "prebuild-gates", detail: `BLOCKED by ${prebuildBlocker}` }], devtoolsAllowance: { mode: "denied" }, inventoryText: null }
-  : evaluatePrebuildGates({ root, config, target, platform: opts.platform, iosSpec, nativeIos, nativeAssembly, nativeFinalizer, strict: !opts.dryRun });
+  : evaluatePrebuildGates({ root, config, target, platform: opts.platform, iosSpec, nativeIos, nativeAssembly, nativeFinalizer, strict: !opts.dryRun, ...(storedInput ? { recordedClosure: { treeText: denormalizeTree(storedInput.document.featureTree, sourceTop()) } } : {}) });
+releaseTreeText = evaluatedTreeText;
 const prebuildAdvice = unbound() ? allPrebuildFindings.filter((finding) => UNBOUND_ADVICE_GATES.has(finding.name)) : [];
 const prebuildFindings = allPrebuildFindings.filter((finding) => !prebuildAdvice.includes(finding));
 for (const finding of prebuildAdvice) console.error(adviceLine(`gate ${finding.name}`, finding.detail));
@@ -649,7 +662,8 @@ await runConfiguredChecks({
   packageManager: config.packageManager,
   checks: config.checks,
   workdir,
-  skipChecks: opts.skipChecks,
+  // The sign half signs what the gate already built and checked; the app's own check scripts run in the build half.
+  skipChecks: opts.skipChecks || signStored,
   run: runPackageScript,
 });
 
@@ -710,9 +724,13 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
     });
   }
 } else if (opts.platform === "mac") {
-  const sidecarPlan = await prepareMediaSidecar(root, { stage: runMacPhase("prepackage") });
-  const externalPlan = await prepareExternalBin(root, { stage: runMacPhase("prepackage") });
-  if (runMacPhase("prepackage")) await runCommand(target.prePackage, root);
+  const sidecarPlan = await prepareMediaSidecar(root, { stage: runMacPhase("prepackage") && !signStored });
+  const externalPlan = await prepareExternalBin(root, { stage: runMacPhase("prepackage") && !signStored });
+  if (runMacPhase("prepackage")) {
+    // The sign half never runs the build: the verified unsigned app is put where the build would have left it.
+    if (signStored) restoreStoredApp(storedInput);
+    else await runCommand(target.prePackage, root);
+  }
   const signingEntries = macSigning.entries.map((entry) => ({ ...entry, file: resolveReleaseArtifactPath(root, entry.file) }));
   for (const { file } of signingEntries) await mustExist(file, `missing macOS Developer ID signing artifact: ${file}`);
   if (target.sign?.stageReceipt && !opts.dryRun) { try { assertStageReceiptGuard({ root, config: target.sign.stageReceipt, mode: "release" }); } catch (error) { fail(error.message); } }
@@ -721,6 +739,12 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
     const stagedApp = resolveReleaseArtifactPath(root, target.notarize.app);
     await mustExist(stagedApp, `missing macOS app to be packed into the DMG: ${stagedApp}`);
     assertNoQaControlBinaries("macOS app staged for the DMG", [stagedApp], { requireBinary: true, prePack: true });
+  }
+  if (opts.buildApp) {
+    // The build half ends here, before the first signing action: what it built is stored unsigned and nothing is signed or notarized.
+    await finishBuildApp({ sidecarPlan, externalPlan });
+    releaseLock.release();
+    process.exit(0);
   }
   if (runMacPhase("sign")) {
     await signMacos(signingEntries, root, "signing", macSigning.nestedCode, macSigning.nestedSigning);
@@ -866,7 +890,9 @@ if (opts.upload && !target.publish) {
   }
 }
 
-if (underGateStep(process.env)) {
+if (signStored) {
+  console.log("right-release: no stale-artifact sweep in the sign half: it has no Cargo target and starts no cargo");
+} else if (underGateStep(process.env)) {
   // `cargo sweep` deletes build output of toolchains that are no longer installed. Under a gate step the checkout's
   // `target` is a link into the gate's target folder, and what is kept there is the gate's to decide.
   console.log("right-release: no stale-artifact sweep under a gate step: the target folder is the gate's");
@@ -1143,6 +1169,52 @@ function hasNativeTargetSpecificPrePackage(target, packageHook) {
   if (!target?.prePackage || !packageHook || target.prePackage.cmd !== packageHook.cmd) return false;
   const args = target.prePackage.args ?? [];
   return args.some((arg) => ["--platform", "--architecture", "--target", "--out"].includes(arg));
+}
+
+// The sign half's input: the receipt `right-release package` wrote after it copied the stored app out of the gate's store and checked
+// every file against the gate's reply, and the unsigned-app.json inside that verified copy.
+function loadStoredInput() {
+  let receipt;
+  let document;
+  try {
+    receipt = readStoredAppReceipt(process.env[STORED_APP_ENV]);
+    document = validateUnsignedApp(JSON.parse(readFileSync(path.join(receipt.workDir, STORE_OUTPUT, UNSIGNED_APP_FILE), "utf8")), { commit: receipt.commit, platform: opts.platform, app: config.app, version: config.version });
+  } catch (error) { fail(`the stored unsigned app cannot be read (${error.message}); run it through \`right-release package\`, which takes it from the gate's store`); }
+  return { receipt, document };
+}
+
+function restoreStoredApp({ receipt, document }) {
+  // The copy was verified when it was made; it is checked again here so nothing between that moment and the first signature can change it.
+  const diff = compareDigests(receipt.expected, treeDigests(path.join(receipt.workDir, STORE_OUTPUT)));
+  if (!digestsAgree(diff)) fail(`the verified copy of the stored app changed before it was signed (${describeDiff(diff)}); nothing was signed`);
+  try {
+    const restored = restoreUnsignedApp({ workDir: receipt.workDir, document, expected: receipt.expected, resolve: (declared) => resolveReleaseArtifactPath(root, declared) });
+    for (const item of restored) console.log(`right-release: restored the gate's unsigned ${item.role} to ${item.restoreTo}`);
+  } catch (error) { fail(error.message); }
+}
+
+function toolOutput(cmd, runArgs) {
+  const result = spawnSync(cmd, runArgs, { cwd: root, encoding: "utf8", windowsHide: true, shell: process.platform === "win32" });
+  return result.status === 0 ? String(result.stdout ?? "").trim() : null;
+}
+
+// The build half's last act: copy the unsigned payload into `$GATE_TARGET_DIR/app` with unsigned-app.json. The gate stores that folder.
+async function finishBuildApp({ sidecarPlan, externalPlan }) {
+  if (opts.dryRun) { console.log("dry-run: would write the unsigned app and unsigned-app.json to $GATE_TARGET_DIR/app"); return; }
+  const declaredTarget = config.targets?.[opts.platform];
+  const payload = collectPayload({
+    platform: opts.platform, root, declared: declaredTarget, expanded: target, resolve: (declared) => resolveReleaseArtifactPath(root, declared),
+    plans: [{ kind: "sidecar", files: sidecarPlan?.files }, { kind: "externalBin", files: externalPlan?.files }],
+  });
+  const triples = [macPackageTriple(declaredTarget.macPackage)];
+  const commit = process.env.GATE_COMMIT;
+  const document = unsignedAppDocument({
+    app: config.app, version: config.version, platform: opts.platform, triples, commit, payload,
+    tools: { node: process.version, packageManager: toolOutput(config.packageManager ?? "pnpm", ["--version"]), cargo: toolOutput("cargo", ["--version"]), rustc: toolOutput("rustc", ["-vV"]) },
+    featureTree: normalizeTree(releaseTreeText, [sourceTop()]),
+  });
+  const written = writeUnsignedApp({ outDir: buildAppOutDir(process.env), document, sources: new Map(payload.map((entry) => [entry.store, entry.source])) });
+  console.log(`right-release: build-app wrote the unsigned ${opts.platform} app (${payload.map((entry) => `${entry.role} ${entry.store}`).join(", ")}) and ${written}`);
 }
 
 function runMacPreSealBeforeNotarize(root) {

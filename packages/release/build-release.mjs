@@ -52,13 +52,16 @@ import { acquireRunHeavySlot, heavyCommandEnvironment, summarizePreBrokerWaits, 
 import { processGroupCpuSeconds } from "./process-liveness.mjs";
 import { cancelAndReapManagedRequest, firstManagedRequestId, progressClock, releaseProgressLimits } from "./progress-control.mjs";
 import { beginArtifactLease, completeArtifactLease, managedArtifactCandidate, markerPath, materializeArtifacts, readArtifactMarker, retainArtifacts, resolveArtifactDir, resolveManagedRoot } from "./artifact-storage.mjs";
-import { gateAdmissionRecord, readGateStored } from "./gate-release-admission.mjs";
+import { gateAdmissionRecord, producerFilesOf, readGateStored } from "./gate-release-admission.mjs";
 import { macosCodesignEnvironment } from "./codesign-environment.mjs";
 import { ANDROID_RECEIPT_NAME, androidSealEntry, validateAndroidTarget, verifyAndroidReceipt } from "./android-release.mjs";
 import { IOS_RECEIPT_NAME, iosSealEntry, verifyIosReceipt } from "./ios-package-recipe.mjs";
 import { expandIosPackageTarget } from "./package-recipe-targets.mjs";
 import { assertUpdaterKeyId, assertUpdaterSignature, isSuiteUpdaterApp, resolveUpdaterTrust } from "./github-updater-release.mjs";
 import { platformDirOf } from "./platform-dir.mjs";
+import { chokeEnvironment, installSpawnChoke } from "./spawn-choke.mjs";
+import { acquireStoredApp } from "./stored-app-input.mjs";
+import { assertBuildAppInGateStep, assertPackageOutsideGate, isRecipeTarget, writeStoredAppReceipt, STORED_APP_ENV } from "./sign-half.mjs";
 
 // The gate's rebuild of a commit (RK_GATE_IGNORE_SEALED=1) must not reuse an earlier seal of the same release id.
 const ignoreSealed = process.env.RK_GATE_IGNORE_SEALED === "1";
@@ -117,12 +120,19 @@ let dryRun = false;
 let skipChecks = false;
 let resumeFrom = null;
 let registryAdmissionOut = null;
+// `build-app` is the build half (a gate step, the one command that compiles). Every other command here on a Tauri recipe target is the
+// sign half: it takes the unsigned app out of the gate's store, signs and seals it, and starts no compiler (sign-half.mjs, spawn-choke.mjs).
+let buildApp = false;
+let signOnly = false;
+let storedApp = null;
+const CARGO_NAMES = ["CARGO_TARGET_DIR", "CARGO_HOME", "RUSTC_WRAPPER", "RUSTC", "CARGO", "SCCACHE_DIR", "SCCACHE_CACHE_SIZE", "SCCACHE_BASEDIRS", "SCCACHE_IGNORE_SERVER_IO_ERROR", "RIGHT_RELEASE_CACHE_OWNER"];
 
 for (let i = 0; i < args.length; i += 1) {
   const arg = args[i];
   if (arg === "--config") configName = args[++i];
   else if (arg === "--platform") platform = args[++i];
   else if (arg === "--dry-run") dryRun = true;
+  else if (arg === "--build-app") buildApp = true;
   else if (arg === "--skip-checks") skipChecks = true;
   else if (arg === "--resume-from") resumeFrom = args[++i];
   else if (arg === "--registry-admission-out") registryAdmissionOut = args[++i];
@@ -131,6 +141,7 @@ for (let i = 0; i < args.length; i += 1) {
   else fail(`unknown argument: ${arg}`);
 }
 if (platform !== "win" && platform !== "mac" && platform !== "android" && platform !== "ios") fail("--platform must be win, mac, android or ios");
+if (buildApp) { try { assertBuildAppInGateStep(process.env); } catch (error) { fail(error.message); } }
 if (resumeFrom && !["prepackage", "sign", "package", "post-sign", "harden"].includes(resumeFrom)) fail("--resume-from must be prepackage, sign, package, post-sign, or harden");
 
 const nativeReal = (file) => { try { return realpathSync.native(file); } catch { return file; } };
@@ -236,13 +247,28 @@ try {
   const dirtyInputs = sourceProblems(buildInputs, commit);
   if (dirtyInputs.length > 0) fail(`dirty files can change the packaged app; resolve them before release:\n${dirtyInputs.map((file) => `- ${file}`).join("\n")}`);
   const hasPackageJson = existsSync(path.join(appRoot, "package.json"));
-  const toolVersions = isSwiftBuild ? collectSwiftToolVersions({ packageManager: config.packageManager, exec: commandOutput })
-    : iosContext ? iosContext.toolVersions
-    : collectToolVersions(config.packageManager ?? "pnpm", appRoot, projectType);
-  const inputHashes = hashInputs(requiredInputs);
   const releaseId = `${config.app}-${config.version}-${shortCommit}`;
   const platformDir = platformDirOf(platform);
   const stateRoot = path.join(vaultRoot, "state", releaseId, platformDir);
+  if (signOnly) {
+    // The one input: the unsigned app the gate stored for this commit, copied out and checked against the gate's reply before any signing.
+    try {
+      storedApp = acquireStoredApp({ commit, repo: repoRoot, workDir: path.join(stateRoot, "stored-app"), expect: { platform, app: config.app, version: config.version } });
+    } catch (error) { fail(error.message); }
+    console.error(`[right-release] stored unsigned app verified: ${storedApp.selected.workspace}/${storedApp.selected.step}, ${Object.keys(storedApp.expected).length} file(s) match the gate's SHA-256 map`);
+  }
+  // The sign half records the tools the build half recorded; it asks no cargo or rustc for a version.
+  const recordedTools = () => {
+    const tools = { ...storedApp.document.tools, packageNode: process.version };
+    if (!/^host:\s*\S+/m.test(String(tools.rustc ?? ""))) tools.rustc = `${tools.rustc ?? "rustc (not recorded by the build half)"}\nhost: ${storedApp.document.triples[0]}`;
+    tools.rustHost = /^host:\s*(\S+)/m.exec(tools.rustc)?.[1];
+    return tools;
+  };
+  const toolVersions = signOnly ? recordedTools()
+    : isSwiftBuild ? collectSwiftToolVersions({ packageManager: config.packageManager, exec: commandOutput })
+    : iosContext ? iosContext.toolVersions
+    : collectToolVersions(config.packageManager ?? "pnpm", appRoot, projectType);
+  const inputHashes = hashInputs(requiredInputs);
   const signingIdentity = platform === "win" ? {
     contract: target.signingContract ?? "<missing>",
     pipeline: WIN_PIPELINE_FINGERPRINT,
@@ -279,7 +305,8 @@ try {
   // A build the gate started early learns the broker's Cargo target only when its barrier opens: the carrier map then
   // names the output directory the compile stage proved. Until then nothing is resolved or created for it.
   const targetDeferred = splitDeferred && !swiftPlan && brokerManagedHost(process.env);
-  let managedCargoTarget = swiftPlan ? swiftPlan.managedCargoTarget : brokerManagedHost(process.env) && !targetDeferred ? resolveTargetRoot(cargoToml) : null;
+  // The sign half has no Cargo target and asks cargo nothing (not even `cargo metadata`): the stored app is put at its declared paths.
+  let managedCargoTarget = signOnly ? null : swiftPlan ? swiftPlan.managedCargoTarget : brokerManagedHost(process.env) && !targetDeferred ? resolveTargetRoot(cargoToml) : null;
   const brokerTarget = Boolean(managedCargoTarget) || targetDeferred;
   const cacheIdentity = swiftPlan ? swiftPlan.identity : resolveSharedCacheIdentity({ cargoLockPath: cargoLock, cargoTomlPath: cargoToml, rustcVerbose: toolVersions.rustc, targetTriple: target.cargoTarget ?? target.targetTriple ?? target.rustTarget ?? toolVersions.rustHost, profile: target.profile ?? "release" });
   const cacheKey = hashFileText(JSON.stringify({ cache: cacheIdentity.fingerprint, signingIdentity })).slice(0, 16);
@@ -321,7 +348,11 @@ try {
   });
   // Under a gate step the gate's RUSTC_WRAPPER, CARGO_TARGET_DIR and CARGO_HOME stand, in every cache mode and for the Swift
   // and iOS plans, and no SCCACHE_* name is set (orthic#36 item 140; gate-step-env.mjs). Outside one the rule is unchanged.
-  const env = settleBuildEnvironment(swiftPlan ? swiftPlan.sanitizeEnv(baseEnv) : baseEnv, { hostEnv: process.env, brokerTarget, splitSource, cacheMode, sccacheInstalled: () => commandExists("sccache"), isAbsolute: path.isAbsolute });
+  const env = settleBuildEnvironment(swiftPlan ? swiftPlan.sanitizeEnv(baseEnv) : baseEnv, { hostEnv: process.env, brokerTarget, splitSource, cacheMode, sccacheInstalled: () => (signOnly ? false : commandExists("sccache")), isAbsolute: path.isAbsolute });
+  if (signOnly) {
+    for (const name of CARGO_NAMES) delete env[name];
+    Object.assign(env, chokeEnvironment(process.env), { RIGHT_RELEASE_CACHE_MODE: "legacy" });
+  }
   if (cacheMode === "shared" && env.RIGHT_RELEASE_CACHE_OWNER !== "rightkit-v2") fail("shared cache ownership token was not configured");
   const { decision: heavyDecision, slot: runSlot } = acquireRunHeavySlot({ env: process.env, brokerHost: brokerManagedHost(process.env) });
   heavyDecisionOfRun = heavyDecision;
@@ -406,7 +437,7 @@ try {
   };
   const targetLink = nativeLayout?.targetLink;
   // A split never bridges its target (prepare below); a deferred one has no target to name yet.
-  const targetBridge = swiftPlan ? swiftPlan.targetBridge : targetDeferred ? { run: (operation) => operation() } : createTargetBridge({
+  const targetBridge = swiftPlan ? swiftPlan.targetBridge : targetDeferred || signOnly ? { run: (operation) => operation() } : createTargetBridge({
     link: targetLink,
     target: managedCargoTarget ?? env.CARGO_TARGET_DIR,
     ownedRoot: path.dirname(managedCargoTarget ?? env.CARGO_TARGET_DIR),
@@ -434,7 +465,7 @@ try {
           const volumes = inspectWriteVolumes({ repoRoot, vaultRoot, cacheRoot: sharedCacheRoot });
           assertWriteVolumeFloors({ volumes, policy, configuredRepoMinimumBytes: Math.max(Number(target.preflight?.minFreeGb ?? 25), 25) * 1024 ** 3 });
         } else assertDiskSpace(repoRoot, target.preflight?.minFreeGb ?? 20);
-        assertExecutables([...requiredBuildExecutables({ projectType, packageManager: config.packageManager ?? "pnpm", usesPackageManager: nativeIos ? hasPackageJson : Boolean(config.packageManager) || hasPackageJson, usesCargo: !nativeIos && !isGoBuild }), ...(iosContext?.prepareExecutables ?? []), ...(target.preflight?.executables ?? [])]);
+        assertExecutables([...requiredBuildExecutables({ projectType, packageManager: config.packageManager ?? "pnpm", usesPackageManager: nativeIos ? hasPackageJson : Boolean(config.packageManager) || hasPackageJson, usesCargo: !nativeIos && !isGoBuild && !signOnly }), ...(iosContext?.prepareExecutables ?? []), ...(target.preflight?.executables ?? [])]);
         for (const name of target.preflight?.env ?? []) if (!process.env[name]) fail(`missing required environment variable: ${name}`);
         for (const command of target.preflight?.commands ?? []) runChecked(command.cmd, command.args ?? [], path.resolve(appRoot, command.cwd ?? "."), env);
         if (buildRoot) mkdirSync(buildRoot, { recursive: true });
@@ -447,9 +478,9 @@ try {
       },
       prepare: async () => {
         throwIfInterrupted();
-        const cacheTarget = swiftPlan ? swiftPlan.buildDir : managedCargoTarget ?? env.CARGO_TARGET_DIR;
+        const cacheTarget = signOnly ? stateRoot : swiftPlan ? swiftPlan.buildDir : managedCargoTarget ?? env.CARGO_TARGET_DIR;
         if (!targetDeferred) mkdirSync(cacheTarget, { recursive: true });
-        if (swiftPlan) {  }
+        if (swiftPlan || signOnly) {  }
         else if (splitSource) {  }
         else if (cacheMode === "shared" || managedCargoTarget) targetBridge.ensure();
         else {
@@ -488,12 +519,14 @@ try {
             return error;
           }
         }) : null;
+        // The worker is told where the verified copy of the stored app is by a receipt in the state folder; it has no other way to find an app to sign.
+        if (signOnly) env[STORED_APP_ENV] = writeStoredAppReceipt({ stateRoot, commit, selected: storedApp.selected, expected: storedApp.expected, workDir: storedApp.workDir });
         const worker = runProgress(
           process.execPath,
-          [WORKER, "--config", configPath, "--platform", platform, "--no-upload", "--resume", ...(resumeFrom ? ["--resume-from", resumeFrom] : []), ...(skipChecks ? ["--skip-checks"] : [])],
+          [WORKER, "--config", configPath, "--platform", platform, "--no-upload", "--resume", ...(buildApp ? ["--build-app"] : []), ...(resumeFrom ? ["--resume-from", resumeFrom] : []), ...(skipChecks ? ["--skip-checks"] : [])],
           appRoot,
           env,
-          swiftPlan ? swiftPlan.watchDirs : [managedCargoTarget ?? env.CARGO_TARGET_DIR, path.join(appRoot, ".cache")].filter(Boolean),
+          swiftPlan ? swiftPlan.watchDirs : signOnly ? [stateRoot] : [managedCargoTarget ?? env.CARGO_TARGET_DIR, path.join(appRoot, ".cache")].filter(Boolean),
           path.join(stateRoot, "stall-build.log"),
           { livenessOwnerTimeoutMs: target.package?.livenessOwnerTimeoutMs ?? null },
         );
@@ -503,11 +536,12 @@ try {
         if (lateFailure) fail(lateFailure.message);
         if (workerFailure) throw workerFailure;
         checkpoint(stateRoot, "build_complete");
+        if (buildApp) return;
         checkpoint(stateRoot, "signed");
         if (hardeningScanTargets(target).length > 0) checkpoint(stateRoot, "hardened");
       },
       preSeal: async ({ sealedDir }) => {
-        if (!target.preSeal || platform === "mac") return;
+        if (buildApp || !target.preSeal || platform === "mac") return;
         await runConfiguredReleaseCheck(target.preSeal, {
           root: appRoot,
           env: {
@@ -518,6 +552,8 @@ try {
         });
       },
       seal: async ({ sealedDir }) => {
+        // The build half seals nothing: the gate stores what it wrote, and the sign half seals what it signs.
+        if (buildApp) return;
         if (ignoreSealed && existsSync(sealedDir)) {
           const aside = path.join(repoRoot, ".right-release", "superseded", releaseId, `${platformDir}-${Date.now()}`);
           mkdirSync(path.dirname(aside), { recursive: true });
@@ -525,7 +561,11 @@ try {
         }
         // What the gate stored for this commit, when it can say: the upload gate (github-upload-gate.mjs) asks again and compares. A seal made where the gate has
         // nothing stored yet (inside the gate's own package step) carries none, and its upload is refused for want of it.
-        const gateAdmission = gateAdmissionRecord({ commit, stored: readGateStored({ commit, repo: repoRoot }) });
+        // The sign half binds the seal to the very reply it took the app from: producer.files are the stored unsigned files, with the gate's own SHA-256.
+        const gateAdmission = signOnly
+          ? gateAdmissionRecord({ commit, stored: storedApp.stored, to: "compile", allowEmptyOutputs: true })
+          : gateAdmissionRecord({ commit, stored: readGateStored({ commit, repo: repoRoot }) });
+        if (signOnly && gateAdmission?.binding !== "producer") fail("the stored unsigned app produced no producer admission record; nothing was sealed");
         sealRelease({ gateAdmission, repoRoot, configRoot: appRoot, managedCargoTarget, artifactPaths, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields: rightKitResolution ? registryManifestFields(rightKitResolution.snapshot, RELEASE_TOOL_VERSION) : undefined, splitSealSource: splitSource ? { commit: releaseSource.commit, tree: releaseSource.tree, snapshotAppRoot: appRoot, checkoutAppRoot: releaseSource.checkoutAppRoot } : null });
         verifySealedRelease(sealedDir);
         if (cacheMode === "shared") markCacheEntrySuccessful({ layout: sharedLayout });
@@ -538,8 +578,12 @@ try {
     const plan = planCachePrune({ snapshot, policy: readCachePolicy(process.env), protectedEntryIds: new Set([sharedLayout.id]) });
     applyCachePrune({ plan, cacheRoot: sharedCacheRoot, dryRun: false });
   }
-  console.log(`right-release build: ${result.resumed ? "resumed" : "sealed"} ${result.releaseId}`);
-  console.log(`sealed: ${result.sealedDir}`);
+  if (buildApp) {
+    console.log(`right-release build-app: ${result.releaseId} wrote the unsigned ${platform} app to $GATE_TARGET_DIR/app; the gate stores it`);
+  } else {
+    console.log(`right-release ${signOnly ? "package" : "build"}: ${result.resumed ? "resumed" : "sealed"} ${result.releaseId}`);
+    console.log(`sealed: ${result.sealedDir}`);
+  }
 } finally {
   cacheLease?.release();
   suiteSlot?.release();
@@ -608,6 +652,10 @@ async function admit() {
     if (error?.reported) process.exit(1);
     throw error;
   }
+  try { enterHalf(config); } catch (error) {
+    if (error?.reported) process.exit(1);
+    throw error;
+  }
   const platformName = platformDirOf(platform);
   const sealed = !ignoreSealed && config?.app && config?.version
     && existsSync(path.join(repoRoot, ".right-release", "sealed", `${config.app}-${config.version}-${commit.slice(0, 8)}`, platformName, "release-manifest.json"));
@@ -650,6 +698,25 @@ async function admit() {
     process.exit(1);
   }
   return { config, commit, result, registry: result.out.registry ?? null };
+}
+
+// Decide which half this run is, before anything else starts a program. The sign half refuses to run inside a gate step, drops every
+// Cargo name from its environment and from here on lets only allow-listed programs start (spawn-choke.mjs), in this process and in
+// every node process it starts.
+function enterHalf(loaded) {
+  const raw = loaded?.targets?.[platform];
+  if (buildApp) {
+    if (!isRecipeTarget(platform, raw)) fail(`right-release build-app needs a Tauri recipe target (targets.${platform}.${platform === "win" ? "winPackage" : "macPackage"}); ${platform === "win" ? "the Windows split is not available yet: " : ""}this target keeps the one-command flow`);
+    return;
+  }
+  if (!isRecipeTarget(platform, raw)) return;
+  try { assertPackageOutsideGate(process.env); } catch (error) { fail(error.message); }
+  signOnly = true;
+  process.env.RK_ADMISSION_STAGE = "sign";
+  process.env.RIGHT_RELEASE_CACHE_MODE = "legacy";
+  for (const name of CARGO_NAMES) delete process.env[name];
+  Object.assign(process.env, chokeEnvironment(process.env));
+  installSpawnChoke();
 }
 
 function hashInputs(files) {
@@ -832,9 +899,7 @@ function sealRelease({ gateAdmission = null, repoRoot = null, configRoot, manage
     const compiled = readGateStored({ commit, to: "compile", requireOutputs: false, repo: repoRoot });
     gateAdmission = gateAdmissionRecord({ commit, stored: compiled, to: "compile", allowEmptyOutputs: true });
   }
-  const producerFiles = gateAdmission?.binding === "producer"
-    ? gateAdmission.entries.map((e) => ({ workspace: e.workspace, step: e.step, rel: e.rel, name: path.basename(e.rel), sha256: e.sha256 }))
-    : signing?.receipts?.length > 0 ? [] : null;
+  const producerFiles = producerFilesOf(gateAdmission) ?? (signing?.receipts?.length > 0 ? [] : null);
   const manifest = {
     schema: 1,
     releaseId,

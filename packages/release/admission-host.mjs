@@ -131,6 +131,8 @@ function windowsEnv(ctx) {
 // demanding signing material on a host that does not sign, such as a GitHub-hosted compile runner (bogusyogi/rightkit#2053).
 export const COMPILE_STAGE_DEFER = "signing hosts are checked where the build signs (--to package, or the release-candidate lane in CI), never at compile";
 const atCompileStage = (ctx) => ctx.env?.RK_ADMISSION_STAGE === "compile";
+// `right-release package` (the sign half) starts no compiler: it asks for no cargo, no rustc and no sccache.
+const atSignStage = (ctx) => ctx.env?.RK_ADMISSION_STAGE === "sign";
 
 export const HOST_ROWS = Object.freeze([
   {
@@ -143,7 +145,7 @@ export const HOST_ROWS = Object.freeze([
       const hasPackageJson = ctx.exists(path.join(root, "package.json"));
       const nativeIos = ctx.nativeIos();
       const projectType = ctx.projectType();
-      const required = requiredBuildExecutables({ projectType, packageManager, usesPackageManager: nativeIos ? hasPackageJson : Boolean(config.packageManager) || hasPackageJson, usesCargo: !nativeIos && projectType !== "go" });
+      const required = requiredBuildExecutables({ projectType, packageManager, usesPackageManager: nativeIos ? hasPackageJson : Boolean(config.packageManager) || hasPackageJson, usesCargo: !nativeIos && projectType !== "go" && !atSignStage(ctx) });
       const present = new Set();
       for (const name of required) {
         if (name === "git") continue;
@@ -358,6 +360,7 @@ export const HOST_ROWS = Object.freeze([
     id: "host-cache-mode",
     tier: "host",
     run(ctx) {
+      if (atSignStage(ctx)) return { na: "the sign half has no build cache" };
       if (ctx.projectType() === "go") return { na: "Go builds use the Go toolchain cache" };
       if (ctx.projectType() === "swiftpm" || ctx.nativeIos()) return { na: "SwiftPM and native iOS builds plan their own cache" };
       let mode;
@@ -376,6 +379,7 @@ export const HOST_ROWS = Object.freeze([
     after: ["build-inputs", "media-sidecar-plan"],
     run(ctx) {
       if (ctx.target.mediaSidecar === undefined || (ctx.platform !== "mac" && ctx.platform !== "win")) return { na: "the target declares no mediaSidecar" };
+      if (atSignStage(ctx)) return { na: "the build half read the sidecar catalog (it needs cargo metadata, which the sign half never starts)" };
       let sidecar;
       try { sidecar = validateMediaSidecarConfig(ctx.target.mediaSidecar, { platform: ctx.platform }); } catch { return { skipped: "an invalid mediaSidecar configuration is reported by the media-sidecar rule" }; }
       if (sidecar.catalog) return { na: "the config names the catalog; the media-sidecar-plan row reads it" };
