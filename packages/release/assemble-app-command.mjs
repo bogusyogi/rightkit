@@ -64,8 +64,12 @@ const optionValue = (args, name) => { const i = args.indexOf(name); return i < 0
 // contains the step's cwd, since one workspace install covers every app under it) and, for sidecars, the
 // requested target resolves to the staged triple. Anything else runs as before.
 export function gateStagedSkip({ command, args, cwd, env, real = realPath, hostTriple = nodeHostTriple }) {
-  if (command.cmd === "pnpm" && (args[0] === "install" || args[0] === "i")) {
-    return withinRoot(env.RK_GATE_DEPS_INSTALLED, cwd, real) ? "install" : null;
+  if (command.cmd === "pnpm") {
+    // `pnpm --dir <app> install ...` (also -C, --prefix) installs in <app>: the root that must sit inside the gate's install is that one.
+    let at = cwd;
+    let rest = args;
+    while (rest.length >= 2 && (rest[0] === "--dir" || rest[0] === "-C" || rest[0] === "--prefix")) { at = path.resolve(at, rest[1]); rest = rest.slice(2); }
+    if (rest[0] === "install" || rest[0] === "i") return withinRoot(env.RK_GATE_DEPS_INSTALLED, at, real) ? "install" : null;
   }
   const sub = releaseSubcommand(command, args);
   if (!sub || (sub.name !== "web-build" && sub.name !== "stage-sidecar")) return null;

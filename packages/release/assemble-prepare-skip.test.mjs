@@ -63,6 +63,10 @@ test("gateStagedSkip: explicit target, host and package; install covers a worksp
   const sub = path.join(root, "apps", "x");
   assert.equal(gateStagedSkip({ command: { cmd: "pnpm", args: ["install"] }, args: ["install"], cwd: sub, env: { RK_GATE_DEPS_INSTALLED: root }, real }), "install");
   assert.equal(gateStagedSkip({ command: { cmd: "pnpm", args: ["install"] }, args: ["install"], cwd: root, env: { RK_GATE_DEPS_INSTALLED: sub }, real }), null);
+  const dirForm = ["--dir", path.basename(sub), "install", "--frozen-lockfile"];
+  assert.equal(gateStagedSkip({ command: { cmd: "pnpm", args: dirForm }, args: dirForm, cwd: root, env: { RK_GATE_DEPS_INSTALLED: root }, real }), "install", "pnpm --dir <app> install is the same install");
+  assert.equal(gateStagedSkip({ command: { cmd: "pnpm", args: dirForm }, args: dirForm, cwd: root, env: {}, real }), null, "and still runs when the gate installed nothing");
+  assert.equal(gateStagedSkip({ command: { cmd: "pnpm", args: ["--dir", "elsewhere", "install"] }, args: ["--dir", "elsewhere", "install"], cwd: root, env: { RK_GATE_DEPS_INSTALLED: sub }, real }), null, "a different directory is not covered by an install of the subfolder");
 });
 
 // Prana 0.6.114 on the Dell: "prepare command failed (spawnSync pnpm ENOENT)". Windows has pnpm.cmd, not pnpm.exe, and the
