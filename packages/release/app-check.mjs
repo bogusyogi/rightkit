@@ -17,6 +17,7 @@ import { CONSUMER_POLICY_RULES } from "./consumer-policy.mjs";
 import { engineRecordStore, suiteKeyLiteral, suiteUpdaterKey } from "./suite-trust-roots.mjs";
 import { EARLY_CHECK_RULES } from "./early-checks.mjs";
 import { guardVerdict } from "./guard-verdict.mjs";
+import { hookKind } from "./hook-retirement.mjs";
 import { sourceSwitchFindings } from "./release-switch-scan.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -1207,6 +1208,25 @@ function trustPolicyExclude({ root, files }) {
   return out;
 }
 
+// Adrian, 2026-12-20: "remove every RightKit hook". The one-door agent hook and the git hooks `rightkit-gate install-hook` once wrote were retired on 2026-12-17
+// (Legion owns agent enforcement) but stayed committed in apps, so they came back on every checkout. A committed file that registers or is one of them fails here, in
+// doctor, preflight, build, package and ship alike, with the one command that removes it.
+const RK_AGENT_HOOK_FILE = /(^|\/)(?:\.claude\/settings(?:\.local)?\.json|\.codex\/(?:hooks\.json|config\.toml)|\.commandcode\/settings\.json|\.gemini\/settings\.json|\.cursor\/hooks\.json)$/;
+const RK_AGENT_HOOK_TEXT = /rightkit-agent-hook|rightkit-hooks|@rightkit\/hooks|build-control-policy|ownership-(?:write|session)-hook|agent-heavy-write-guard|managed-build-hook/;
+export function rightkitHooksRetired({ root, files }) {
+  const out = [];
+  for (const file of files) {
+    const agent = RK_AGENT_HOOK_FILE.test(file);
+    const git = /(^|\/)\.githooks\/[^/]+$/.test(file);
+    if (!agent && !git) continue;
+    const text = readText(root, file);
+    if (text === null) continue;
+    if (agent && RK_AGENT_HOOK_TEXT.test(text)) out.push({ file, problem: `${file} registers a RightKit agent hook; RightKit hooks are retired (Legion owns agent enforcement)`, fix: "run `pnpm exec rightkit-gate install-hook` in this repository (it removes the entry and keeps every other hook) and commit the result" });
+    if (git && hookKind(path.posix.basename(file), text) !== null) out.push({ file, problem: `${file} is a git hook an earlier RightKit release wrote; RightKit writes and runs no git hook now`, fix: "run `pnpm exec rightkit-gate install-hook` in this repository (it retires these hooks and restores a displaced pre-commit) and commit the result" });
+  }
+  return out;
+}
+
 function qaStashIgnored({ root, files }) {
   const out = [];
   const configDirs = new Set(configFiles(files).map(dirOf));
@@ -1289,6 +1309,7 @@ export const RULES = Object.freeze([
   { id: "sidecar-config", gap: "G33", run: sidecarConfig },
   { id: "eol-policy", gap: "G04", run: eolPolicy },
   { id: "qa-stash-ignored", gap: "G29", run: qaStashIgnored },
+  { id: "rightkit-hooks-retired", gap: "H1", run: rightkitHooksRetired },
   { id: "file-url", gap: "G12", run: fileUrls },
   { id: "retired-alias", gap: "P11", run: retiredAlias },
   { id: "qa-platform", gap: "G13", run: qaPlatform },
@@ -1326,7 +1347,7 @@ export const COMPILE_TIER_IDS = Object.freeze(new Set([
   "scratch-checkout",
   "lint-waiver-added",
   "qa-runner-pin-mismatch", "lint-table-not-adopted", "rightkit-pin-behind-feed", "preseal-script-missing",
-  "commit-citations", "version-already-sealed", "sign-receipt-in-snapshot", "notice-lock-digest",
+  "rightkit-hooks-retired", "commit-citations", "version-already-sealed", "sign-receipt-in-snapshot", "notice-lock-digest",
   "sidecar-config",
 ]));
 export const tierOf = (rule) => (COMPILE_TIER_IDS.has(rule.id) ? "compile" : "release");
