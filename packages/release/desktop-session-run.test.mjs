@@ -74,8 +74,11 @@ test("over SSH on Windows the signing context runs its tools in the desktop sess
 test("a missing logon session is reported as such, not as an expired sign-in", () => {
   const e = new WindowsSigningTokenError("az account get-access-token exit 1: ERROR: ... Error code: -2147023888");
   assert.match(e.message, /no Windows desktop logon session/);
-  assert.doesNotMatch(e.message, /interactive `az login`/);
-  assert.match(new WindowsSigningTokenError("token expired").message, /interactive `az login`/);
+  assert.doesNotMatch(e.message, /az login/);
+  const other = new WindowsSigningTokenError("az account get-access-token exit 1: ERROR: Please run 'az login' to setup account.");
+  assert.doesNotMatch(other.message, /az login/, "az's own hint is stripped and the message never tells anyone to sign in");
+  assert.match(other.message, /almost never the cause/);
+  assert.match(other.message, /ClaudeProfiles/);
 });
 test("the caller's environment changes reach the task, except SSH variables", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rk-desk-test-"));
