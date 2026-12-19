@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.120-rc.8
+
+- **The app's agent may sign and install on its own machine.** The agent door (`door-policy.mjs`, `build-control-policy`) now admits `right-release package --platform mac|win` and `right-release qa --stage installed`. Since 0.6.120 `package` is the sign half: it starts no compiler (the tripwire is armed) and signs only what `gate stored` holds for the commit; installed QA opens only a release that half sealed. Both refuse by themselves without that input. `package` without a platform, for ios or android, every other `qa` stage, `build`, `upload` and `publish` stay behind the door. The runner form (`pnpm exec right-release package --platform mac`) keeps its options when the door reads it.
+
 ## 0.6.120-rc.7
 
 - **One app check names every finding.** A commit that lacks the issue and the `Contract:` line now reports both (`commit-citations`, G28), where it reported the issue only and the contract on the next run. `right-release doctor` judges the commits the checkout already holds, as `package` does (it checked a tree and skipped G28), and prints the app check's findings together with its own in one report, failing once. Four HeardRight ship runs on 2026-12-19 each found one fast metadata problem; one doctor run now finds all of them.
