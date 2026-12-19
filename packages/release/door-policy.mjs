@@ -107,7 +107,8 @@ function argvViolation(argv, depth = 0, stdin = null) {
     const script = rest[0] === "run" || rest[0] === "run-script";
     if (script) rest = rest.slice(1);
     if (!rest.length) return null;
-    if (!script && DOOR_TOOLS.has(base(rest[0]))) { a = rest; tool = base(a[0]); }
+    // The command keeps its own options (`--platform mac`): the filter above only finds which tool the runner starts.
+    if (!script && DOOR_TOOLS.has(base(rest[0]))) { const at = a.indexOf(rest[0], 1); a = at > 0 ? a.slice(at) : rest; tool = base(a[0]); }
     else if (SCRIPT_BUILDS.test(rest[0])) return `${tool} ${rest[0]}`;
     else if (script) return null;
     else { a = rest; tool = base(a[0]); }
@@ -147,6 +148,7 @@ function argvViolation(argv, depth = 0, stdin = null) {
   const releaseArgs = tool === "right-release" ? a.slice(1) : tool === "node" && a[1] && /right-release(\.mjs)?$/.test(a[1]) ? a.slice(2) : null;
   if (releaseArgs) {
     if (releaseArgs[0]?.startsWith("-") && !["-h", "--help", "-v", "--version"].includes(releaseArgs[0])) return "right-release build";
+    if (signHalfOnly(releaseArgs)) return null;
     if (RELEASE_COMMANDS.has(releaseArgs[0])) return `right-release ${releaseArgs[0]}`;
     if (releaseArgs[0] === "cargo-target") return "right-release cargo-target";
     if (["dmg", "addon"].includes(releaseArgs[0]) && releaseArgs[1] === "build") return `right-release ${releaseArgs[0]} build`;
@@ -213,6 +215,17 @@ export function doorViolation(command, depth = 0) {
 }
 
 // Clippy is compilation work. Preflight never promises a compiler invocation.
+// Adrian's standing rule (AGENTS.md, "Build, test & publish locally on the Mac or Dell" and "Sign every locally installed binary"): the app's agent signs
+// and installs on the machine it runs on. Since 0.6.120 `package --platform mac|win` is the sign half: it starts no compiler (the tripwire is armed) and its only
+// input is what `gate stored` holds for the commit, so it cannot route around the gate; `qa --stage installed` opens only a sealed release that sign half made.
+// Both refuse by themselves without that input. Every other form of both commands, and every other release command, stays behind the door.
+const optionValue = (args, name) => { const i = args.findIndex((x) => x === name || x.startsWith(`${name}=`)); return i < 0 ? null : args[i].includes("=") ? args[i].split("=").slice(1).join("=") : (args[i + 1] ?? null); };
+export function signHalfOnly(args) {
+  if (args[0] === "package") return ["mac", "win"].includes(optionValue(args, "--platform"));
+  if (args[0] === "qa") return optionValue(args, "--stage") === "installed";
+  return false;
+}
+
 export const CLIPPY_ROUTE = "rightkit-gate --to compile";
 
 export function doorDenial(violation) {

@@ -120,3 +120,16 @@ test("plain cargo passes the hook in a Linux cloud container and nowhere else (O
   }
   assert.equal(ask("cargo test && cargo tauri build", cloud), "deny", "a refused command beside an allowed one stays refused");
 });
+
+test("the sign half is admitted for the app's agent: package for mac|win and installed QA; every other form and release command stays behind the door", () => {
+  const allowed = ["pnpm exec right-release package --platform mac --config right-release.config.mjs", "pnpm --dir app exec right-release package --platform=win", "right-release qa --stage installed --platform mac"];
+  for (const command of allowed) {
+    assert.equal(agentDoorViolation(command, {}), null, command);
+    assert.deepEqual(claudeDoorDecision({ tool_input: { command } }), {}, command);
+  }
+  const refused = ["pnpm exec right-release package", "pnpm exec right-release package --platform ios", "pnpm exec right-release package --platform android", "pnpm exec right-release build --platform mac"];
+  for (const command of refused) assert.equal(claudeDoorDecision({ tool_input: { command } }).hookSpecificOutput?.permissionDecision, "deny", command);
+  for (const command of ["pnpm exec right-release qa --stage e2e", "pnpm exec right-release qa", "pnpm exec right-release upload --platform mac", "pnpm exec right-release publish cargo"]) {
+    assert.equal(claudeDoorDecision({ tool_input: { command } }).hookSpecificOutput?.permissionDecision, "deny", command);
+  }
+});

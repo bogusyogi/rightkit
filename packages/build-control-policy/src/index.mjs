@@ -268,6 +268,11 @@ function dynamicInvocation(argv) {
     const operation = argv[1]?.toLowerCase();
     if (operation === 'addon' && argv[2] === 'build') return 'addon-build';
     if (operation === 'publish' && ['cargo', 'swift'].includes(argv[2])) return `publish-${argv[2]}`;
+    // The sign half (AGENTS.md: the app's agent signs and installs on the machine it runs on): `package --platform mac|win` starts no compiler and signs only what
+    // `gate stored` holds for the commit; `qa --stage installed` opens only the release that half sealed. Both refuse by themselves without it.
+    const optionOf = (name) => { const at = argv.findIndex((word) => word === name || word.startsWith(`${name}=`)); return at < 0 ? null : argv[at].includes('=') ? argv[at].split('=').slice(1).join('=') : (argv[at + 1] ?? null); };
+    if (operation === 'package' && ['mac', 'win'].includes(optionOf('--platform'))) return null;
+    if (operation === 'qa' && optionOf('--stage') === 'installed') return null;
     return operation && (dynamicOperation.test(operation) || ['release', 'sign-windows', 'sign-updater', 'create-mac-updater', 'cargo-target'].includes(operation)) ? operation : null;
   }
   if (['node', 'nodejs', 'python', 'python3'].includes(name)) {
