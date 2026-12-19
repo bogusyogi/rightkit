@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { realHostPaths } from "./managed-roots.mjs";
 import { spawnSync } from "./background-process.mjs";
 import { isManagedHost, refuseManagedEnvSecrets } from "./managed-host-secrets.mjs";
 import { CREDENTIAL_PROVIDER_INSTALL, updaterCredentialProvider } from "./credential-provider.mjs";
@@ -59,7 +60,7 @@ function readProtectedFile(file) {
   }
 }
 
-export const darwinKeyFile = (env, spec) => path.join(env.HOME || os.homedir(), "Library", "Application Support", "RightKit", spec.file);
+export const darwinKeyFile = (env, spec) => path.join(realHostPaths({ env, platform: "darwin" }).home, "Library", "Application Support", "RightKit", spec.file);
 
 export function createCredentialStore({
   env = process.env,
@@ -77,7 +78,7 @@ export function createCredentialStore({
       if (platform === "darwin") {
         value = spec.darwinFile ? readFile(darwinKeyFile(env, spec)) : readKeychain({ service: spec.keychain, account: env.USER || os.userInfo().username });
       } else if (platform === "win32") {
-        const appData = env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
+        const appData = realHostPaths({ env, platform }).appData;
         value = readFile(path.win32.join(appData, "RightKit", spec.file));
       }
       const trimmed = typeof value === "string" ? value.trim() : "";

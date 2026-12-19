@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { realHostPaths } from "./managed-roots.mjs";
 import { spawnSync as defaultSpawnSync } from "./background-process.mjs";
 import { detachWithRetrySync } from "./hdiutil-detach.mjs";
 import { mountPointsFromAttach } from "./install-app.mjs";
@@ -159,7 +159,8 @@ function prepareWindows({ sealedDir, name, tmpdir, spawn, log, env, installDir, 
 }
 
 export function prepareInstalledArtifacts({ sealedDir, manifest, platform, installDir = null, mainExe = null, deps = {} }) {
-  const { spawn = defaultSpawnSync, tmpdir = os.tmpdir(), env = process.env, log = () => {}, hostPlatform = process.platform } = deps;
+  const { spawn = defaultSpawnSync, env = process.env, log = () => {}, hostPlatform = process.platform } = deps;
+  const tmpdir = deps.tmpdir ?? realHostPaths({ env, platform: hostPlatform }).tmpdir;
   if (platform === "mac" && hostPlatform !== "darwin") throw new InstalledQaError("INSTALLED_QA_HOST", "mounting the sealed DMG needs macOS");
   if (platform === "win" && hostPlatform !== "win32") throw new InstalledQaError("INSTALLED_QA_HOST", "running the sealed NSIS installer needs Windows");
   const name = selectSealedInstaller({ files: manifest.files, platform });

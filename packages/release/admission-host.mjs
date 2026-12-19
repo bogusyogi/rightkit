@@ -282,7 +282,7 @@ export const HOST_ROWS = Object.freeze([
     tier: "host",
     run(ctx) {
       if (!signsUpdater(ctx)) return { na: "the target does not sign updater artifacts" };
-      if (atCompileStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
+      if (atCompileStage(ctx) || atBuildStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
       if (providerPlatformOf(ctx.hostPlatform) !== ctx.platform) return { notRun: `the updater credential provider is resolved on the ${ctx.platform === "win" ? "Windows" : "Mac"} host that signs` };
       let provider;
       try { provider = updaterCredentialProvider({ env: ctx.env, hostPlatform: ctx.hostPlatform }).file; } catch (error) {
@@ -307,7 +307,7 @@ export const HOST_ROWS = Object.freeze([
       const { platform, target } = ctx;
       const contracts = [WINDOWS_NSIS_SIGNING_CONTRACT, WINDOWS_PAYLOAD_SIGNING_CONTRACT, WINDOWS_PORTABLE_SIGNING_CONTRACT, MSIX_SIGNING_CONTRACT];
       if (platform !== "win" || !contracts.includes(target?.signingContract)) return { na: "not a Windows target signed through sign-windows.mjs" };
-      if (atCompileStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
+      if (atCompileStage(ctx) || atBuildStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
       if (ctx.hostPlatform !== "win32") return { notRun: "the Windows signing prerequisites (signtool, Azure Artifact Signing) are probed on the Windows host that signs" };
       const env = windowsEnv(ctx);
       const join = path.win32.join;
@@ -349,7 +349,7 @@ export const HOST_ROWS = Object.freeze([
     id: "host-hardening-blocklist",
     tier: "host",
     run(ctx) {
-      if (atCompileStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
+      if (atCompileStage(ctx) || atBuildStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
       try { (ctx.loadHardeningBlocklist ?? loadHardeningBlocklist)(ctx.hardeningBlocklistPath ?? defaultHardeningBlocklistPath()); }
       catch (error) { return [error.message]; }
       return undefined;
@@ -361,7 +361,7 @@ export const HOST_ROWS = Object.freeze([
     run(ctx) {
       const { platform, target, env } = ctx;
       if (platform !== "mac") return { na: "not a macOS target" };
-      if (atCompileStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
+      if (atCompileStage(ctx) || atBuildStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
       const found = [];
       const onMac = ctx.hostPlatform === "darwin";
       let session = { guiRunner: false, reason: "direct" };

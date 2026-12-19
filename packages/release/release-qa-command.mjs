@@ -5,8 +5,8 @@ import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
 import { locateManagedGate } from "./gate/go-door.mjs";
 import { journeyIdsOf, prepareJourneyInput, verifyBuildCopy } from "./qa-journeys-prebuilt.mjs";
 import { criticalJourneyIds } from "./qa-journeys-build.mjs";
-import os from "node:os";
 import path from "node:path";
+import { realHostPaths } from "./managed-roots.mjs";
 import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 import { spawnSync } from "./background-process.mjs";
@@ -36,7 +36,7 @@ function provisionKeyOnHost(value, platform = process.platform) {
   const spec = PROTECTED_SECRETS["qa-receipt-key"];
   let file;
   if (platform === "darwin") file = darwinKeyFile(process.env, spec);
-  else if (platform === "win32") file = path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "RightKit", spec.file);
+  else if (platform === "win32") file = path.join(realHostPaths({ env: process.env, platform }).appData, "RightKit", spec.file);
   else throw new Error("no protected credential store on this platform; set RIGHTKIT_QA_RECEIPT_KEY in hosted CI");
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, value, { mode: 0o600, flag: "wx" });

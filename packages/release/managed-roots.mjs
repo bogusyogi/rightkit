@@ -1,16 +1,51 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { homedir, userInfo } from 'node:os';
+import { homedir, tmpdir as osTmpdir, userInfo } from 'node:os';
 import { posix, win32 } from 'node:path';
 import path from 'node:path';
 
+const REDIRECTED_PROFILE = /[\\/]ClaudeProfiles(?:[\\/]|$)/i;
+// An agent session runs with HOME, USERPROFILE, LOCALAPPDATA, APPDATA and TEMP redirected under ClaudeProfiles\<profile>. Machine-level host
+// paths (managed roots, the gate, protected credentials, runner approvals, installed-QA scratch) belong to the real account, so when any of
+// those values sits in a ClaudeProfiles tree they come from the account itself. An ordinary custom HOME or LOCALAPPDATA is left as given.
+export function realHostPaths({ env = process.env, platform = process.platform, home, tmp = osTmpdir(), userInfoFn = userInfo, exists = existsSync } = {}) {
+  const win = platform === 'win32';
+  const paths = win ? win32 : posix;
+  const given = home ?? (env.HOME || env.USERPROFILE || homedir());
+  const observed = [given, env.HOME, env.USERPROFILE, env.LOCALAPPDATA, env.APPDATA, env.TEMP, env.TMP, env.TMPDIR, tmp];
+  const asGiven = () => ({
+    redirected: false,
+    home: given,
+    localAppData: env.LOCALAPPDATA || paths.join(given, 'AppData', 'Local'),
+    appData: env.APPDATA || paths.join(given, 'AppData', 'Roaming'),
+    tmpdir: tmp,
+  });
+  if (!observed.some((value) => typeof value === 'string' && REDIRECTED_PROFILE.test(value))) return asGiven();
+  let real;
+  try {
+    if (platform === 'darwin') real = userInfoFn().homedir;
+    else if (win) {
+      const candidate = win32.join(env.SystemDrive || 'C:', 'Users', userInfoFn().username);
+      real = exists(candidate) ? candidate : undefined;
+    }
+  } catch { real = undefined; }
+  if (!real) return asGiven();
+  return {
+    redirected: true,
+    home: real,
+    localAppData: win ? win32.join(real, 'AppData', 'Local') : paths.join(real, 'Library'),
+    appData: win ? win32.join(real, 'AppData', 'Roaming') : paths.join(real, 'Library', 'Application Support'),
+    tmpdir: win ? win32.join(real, 'AppData', 'Local', 'Temp') : '/tmp',
+  };
+}
 export const envNamed = (env, name) => {
   for (const key of [`RUSTRIGHT_${name}`, `RIGHTKIT_${name}`]) if (typeof env?.[key] === 'string' && env[key] !== '') return env[key];
   return undefined;
 };
 
-export function resolveManagedRoots({ env = process.env, platform = process.platform, home = homedir(), controlRoot, dataRoot, gateRoot, runtimeRoot, layout, windowsControlDefault = 'localappdata', isDir } = {}) {
+export function resolveManagedRoots({ env = process.env, platform = process.platform, home = homedir(), host = realHostPaths({ env, platform, home }), controlRoot, dataRoot, gateRoot, runtimeRoot, layout, windowsControlDefault = 'localappdata', isDir } = {}) {
   const paths = platform === 'win32' ? win32 : posix;
+  home = host.home;
   layout ??= platform === process.platform ? detectLayout({ env, platform, home, controlRoot, dataRoot, gateRoot, runtimeRoot, windowsControlDefault, isDir }) : 'rustright';
   if (layout !== 'rustright' && layout !== 'legacy') throw new Error(`managed roots layout must be rustright or legacy, not ${String(layout)}`);
   const legacyLayout = layout === 'legacy';
@@ -24,7 +59,7 @@ export function resolveManagedRoots({ env = process.env, platform = process.plat
   gateRoot = legacyLayout ? dataRoot : gateRoot ?? (envNamed(env, 'GATE_ROOT') || namedDataRoot) ?? previousDataRoot;
   const buildLeaf = legacyLayout ? LEGACY_BUILD_DIR : BUILD_DIR;
   const product = legacyLayout ? 'RightKit' : 'RustRight';
-  const localAppData = () => env.LOCALAPPDATA || paths.join(home, 'AppData', 'Local');
+  const localAppData = () => host.localAppData;
   controlRoot ??= envNamed(env, 'CONTROL_ROOT') || (platform === 'darwin'
     ? paths.join(home, 'Library', 'Application Support', product, 'build-control')
     : platform === 'win32' && windowsControlDefault === 'localappdata' ? paths.join(localAppData(), product, 'build-control') : dataRoot);
@@ -118,7 +153,7 @@ export function managedRuntimeClient(env = process.env, platform = process.platf
   if (platform !== 'darwin' && platform !== 'win32') return declaredLinuxBrokerClient(env, exists, ops);
   const paths = platform === 'win32' ? path.win32 : path.posix;
   const exe = platform === 'win32' ? 'rustright.exe' : 'rustright';
-  const home = env.HOME || env.USERPROFILE || homedir();
+  const home = realHostPaths({ env, platform }).home;
   const roots = managedControlCandidates({ env, platform, home });
   const configured = resolveManagedRoots({ env, platform, home });
   const ordered = [paths.join(configured.liveRuntime, exe)];
