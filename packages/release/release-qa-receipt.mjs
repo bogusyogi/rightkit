@@ -162,12 +162,56 @@ export function receiptDigest(receipt) {
   return digestOf(body);
 }
 
+/**
+ * Why the app a QA run tested is not the sealed release, or null when it is. `tested` is what `right-release qa` recorded: the sealed
+ * installer it opened (`artifact`, `artifactSha256`), the executables inside it (`sealed`), the ones at the path the runner launched,
+ * hashed before and after the run (`installed`, `after`), and the ones the runner's own evidence names (`launched`). Every raw entry
+ * must match the sealed bytes (so duplicate basenames cannot mask a mismatched hash), and `installed` and `after` must cover every
+ * executable in `sealed` (`launched` stays a non-empty subset of `sealed`).
+ */
+export function testedAppProblem(tested, artifacts) {
+  if (!tested || typeof tested !== "object") return "receipt does not record the app it tested; run installed QA again so it installs the sealed build and binds its hash";
+  if (!(artifacts ?? []).some((item) => item.name === tested.artifact && item.sha256 === tested.artifactSha256)) return `the tested installer ${JSON.stringify(tested.artifact ?? null)} is not a sealed artifact of this release`;
+  if (!Array.isArray(tested.sealed) || !tested.sealed.length) return "receipt records no executable of the sealed app";
+  const sealed = new Map();
+  for (const item of tested.sealed) {
+    const name = typeof item?.name === "string" ? item.name : "";
+    const sha = item?.sha256;
+    if (!name || !HEX64.test(sha ?? "")) return "receipt records no executable of the sealed app";
+    if (sealed.has(name) && sealed.get(name) !== sha) return `sealed app lists ${name} with conflicting sha256 values`;
+    sealed.set(name, sha);
+  }
+  for (const [label, list, requireAll] of [
+    ["installed before the run", tested.installed, true],
+    ["installed after the run", tested.after, true],
+    ["launched by the runner", tested.launched, false],
+  ]) {
+    if (!Array.isArray(list) || !list.length) return `receipt records no executable ${label}`;
+    const seen = new Set();
+    for (const item of list) {
+      const name = typeof item?.name === "string" ? item.name : "";
+      const sha = item?.sha256;
+      if (!name || !HEX64.test(sha ?? "")) return `receipt records a malformed executable entry ${label}`;
+      if (!sealed.has(name)) return `${name} (${label}) is not an executable of the sealed app`;
+      if (sealed.get(name) !== sha) return `${name} (${label}) is not the sealed build: sha256 ${sha.slice(0, 16)}, sealed ${sealed.get(name).slice(0, 16)}`;
+      seen.add(name);
+    }
+    if (requireAll) {
+      for (const name of sealed.keys()) {
+        if (!seen.has(name)) return `${name} (${label}) is missing from the checked executables of the sealed app`;
+      }
+    }
+  }
+  return null;
+}
+
 export function buildQaReceipt({
   stage, app, platform, releaseId, source, closure, releaseConfigSha256, qa, floor, floorDigest, policyBundleDigest,
-  runner, evidence, evidenceSha256, required, artifacts = [], now = new Date(), journeys = null, execution = null,
+  runner, evidence, evidenceSha256, required, artifacts = [], now = new Date(), journeys = null, execution = null, tested = null,
 }) {
   const evidenceOk = evidence?.status === "passed" && Boolean(evidence?.finishedAt);
-  const status = evidenceOk && required.every((item) => item.status === "passed") ? "passed" : "failed";
+  const testedOk = stage !== "installed" || testedAppProblem(tested, artifacts) === null;
+  const status = evidenceOk && testedOk && required.every((item) => item.status === "passed") ? "passed" : "failed";
   return {
     schema: QA_RECEIPT_SCHEMA, stage, app, platform, releaseId,
     repositoryIdentity: source.repositoryIdentity, commit: source.commit, tree: source.tree,
@@ -182,6 +226,7 @@ export function buildQaReceipt({
     artifacts, status, createdAt: now.toISOString(),
     ...(journeys ? { journeys } : {}),
     ...(execution ? { execution } : {}),
+    ...(tested ? { tested } : {}),
   };
 }
 
@@ -220,6 +265,8 @@ export function verifyQaReceipt(receipt, { key, stage, repoRoot, releaseConfigSh
     const wanted = [...(artifacts ?? [])].map((item) => `${item.name}:${item.sha256}`).sort();
     const have = (receipt.artifacts ?? []).map((item) => `${item.name}:${item.sha256}`).sort();
     if (!wanted.length || JSON.stringify(wanted) !== JSON.stringify(have)) return refuse("receipt artifact hashes do not match the sealed artifacts");
+    const problem = testedAppProblem(receipt.tested, artifacts);
+    if (problem) return refuse(problem);
   }
   return { ok: true, receipt };
 }

@@ -16,7 +16,7 @@ import { NO_REPOSITORY_CODE, assertBindsSource, assertInsideSource, assertReleas
 import { verifySealedRelease } from "./release-state.mjs";
 import { auditMain } from "./release-qa-audit.mjs";
 import { journeyRequiredItem, QA_RUN_ENV, relativePosix, validateJourneysReceipt } from "./release-qa-hardening.mjs";
-import { prepareInstalledArtifacts } from "./release-qa-installed.mjs";
+import { launchedExecutablesFromEvidence, prepareInstalledArtifacts } from "./release-qa-installed.mjs";
 import { CLASS_A_ENV } from "./gate-seam.mjs";
 import { verdictForCwd } from "./seam-broker.mjs";
 import { QA_SOURCE_LISTING_ENV, writeQaSourceListing } from "./qa-source-listing.mjs";
@@ -150,14 +150,17 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
   if (!existsSync(qaConfig)) throw new Error(`qa.config does not exist: ${qaConfig}`);
   if (journeysConfig) assertSnapshotConfigured(qaConfig);
   let installedQa = null;
+  let installedBefore = null;
+  let installedAfter = null;
   let installedStep = null, installedMs = 0;
-  if (stage === "installed" && config.qa.installed && config.qa.installed !== false) {
+  if (stage === "installed" && config.qa.installed !== false) {
     const prepareStart = clock();
     installedQa = (deps.prepareInstalled ?? prepareInstalledArtifacts)({
       sealedDir: sealed.sealedDir, manifest: sealed.manifest, platform,
       installDir: typeof config.qa.installed === "object" ? config.qa.installed.installDir ?? null : null,
       deps: { log: (event) => { if (!deps.quiet) console.error(`[qa] ${JSON.stringify(event)}`); } },
     });
+    installedBefore = typeof installedQa?.hashExecutables === "function" ? installedQa.hashExecutables() : (installedQa?.installed ?? installedQa?.sealed ?? null);
     installedStep = platform === "win" ? "install" : "mount";
     installedMs = msSince(prepareStart);
   }
@@ -185,7 +188,7 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
     };
     const args = ["run", "--config", qaConfig, ...((config.qa.args?.[stage] ?? []).map(expand))];
     const installedApp = installedQa?.env?.RIGHT_RELEASE_QA_INSTALLED_APP;
-    const envApp = runEnv.RIGHTKIT_QA_APP_BINARY;
+    const envApp = installedQa?.env?.RIGHTKIT_QA_APP_BINARY ?? runEnv.RIGHTKIT_QA_APP_BINARY;
     const binarySource = installedApp ? "installed" : envApp ? "env" : "runner-default";
     if (!deps.quiet) console.error(`[qa] binary ${installedApp || envApp ? path.resolve(String(installedApp || envApp)) : "not set"} source=${binarySource}`);
     const useAqua = (deps.shouldUseAquaQaRunner ?? shouldUseAquaQaRunner)({ platform: deps.hostPlatform ?? process.platform, env: stageEnv });
@@ -234,6 +237,9 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
       // The gate's build copy is read again after the run: a gate build that moved it during the run would leave the journeys reading other files, so nothing is sealed.
       if (journeysBuildCopy) verifyBuildCopy({ listing: journeysBuildCopy.listing, repoRoot, commit: source.commit, appSubpath: journeysBuildCopy.appSubpath, guard: journeysBuildCopy.guard });
     }
+    if (installedQa) {
+      installedAfter = typeof installedQa.hashExecutables === "function" ? installedQa.hashExecutables() : (installedQa.after ?? installedQa.sealed ?? null);
+    }
   } finally {
     const cleanupStart = clock();
     installedQa?.cleanup();
@@ -258,12 +264,20 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
   timingsMs.total = msSince(timingStart);
   if (!deps.quiet) console.error(`[qa] timing total ms=${timingsMs.total}`);
   if (run.status !== 0 && evidence) evidence = { ...evidence, status: "failed" };
+  const tested = installedQa ? {
+    artifact: installedQa.artifact ?? null,
+    artifactSha256: installedQa.artifactSha256 ?? null,
+    sealed: installedQa.sealed ?? [],
+    installed: installedBefore ?? [],
+    after: installedAfter ?? [],
+    launched: launchedExecutablesFromEvidence(evidence),
+  } : null;
   const receipt = sealQaReceipt(buildQaReceipt({
     stage, app: config.app, platform, releaseId, source, closure: dependencyClosure(repoRoot, source.commit, gitRunner),
     releaseConfigSha256: sha256File(configPath), qa: config.qa, floor, floorDigest,
     policyBundleDigest: deps.policyBundleDigest ?? currentPolicyBundleDigest(deps.floorDir),
     runner: { basename: path.basename(runnerFile).replace(/\.exe$/i, ""), path: runnerFile, sha256: runnerSha, ...(managedRunner ? { version: managedRunner.version, source: "managed" } : {}) },
-    evidence, evidenceSha256, required, artifacts, journeys,
+    evidence, evidenceSha256, required, artifacts, journeys, tested,
     execution: {
       startedAt: executionStartedAt.toISOString(), finishedAt: executionFinishedAt.toISOString(),
       runnerPids: [run.pid, journeysRun?.pid].filter((pid) => Number.isInteger(pid) && pid > 0), sealerPid: process.pid,

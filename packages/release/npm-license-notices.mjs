@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "./background-process.mjs";
 import { CommandSpecError, loadAppConfig, relativeInside } from "./command-spec.mjs";
 import { defaultReleaseConfigFile } from "./release-config.mjs";
+import { thirdPartyPnpmDepsDigest } from "./license-notice-deps.mjs";
 
 const fail = (message) => { throw new CommandSpecError(message); };
 
@@ -61,7 +61,7 @@ export function completeProductionGroups(groups, closure, loadAll, exclude = ["@
   return completed;
 }
 
-export function renderNpmNotices({ productName, version, lockHash, packages, readNames = (dir) => readdirSync(dir), readText = (file) => readFileSync(file, "utf8") }) {
+export function renderNpmNotices({ productName, depsHash, lockHash, packages, readNames = (dir) => readdirSync(dir), readText = (file) => readFileSync(file, "utf8") }) {
   let fallbackCount = 0;
   const sections = packages.map((entry) => {
     const packageRoot = entry.paths[0];
@@ -82,7 +82,7 @@ export function renderNpmNotices({ productName, version, lockHash, packages, rea
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(productName)} npm third-party licenses</title></head><body>
 <h1>${escapeHtml(productName)} npm third-party licenses</h1>
-<p>Build provenance: ${escapeHtml(productName)} ${escapeHtml(version)}; inputs: pnpm-lock.yaml sha256=${lockHash}; generated-by=right-release license-notices npm</p>
+<p>Build provenance: ${escapeHtml(productName)}; inputs: pnpm-lock.yaml ${depsHash ? `deps-sha256=${depsHash}` : `sha256=${lockHash}`}; generated-by=right-release license-notices npm</p>
 ${sections.join("\n")}
 </body></html>\n`;
   return { html, packageCount: packages.length, fallbackCount };
@@ -106,7 +106,6 @@ export function resolveNoticeOptions(config, flags = {}) {
 
 export function generateNpmNotices({ appRoot, config, flags = {}, check = false, spawnSyncFn = spawnSync }) {
   const { output, productName, exclude } = resolveNoticeOptions(config, flags);
-  const version = JSON.parse(readFileSync(path.join(appRoot, "package.json"), "utf8")).version;
   const result = spawnSyncFn("pnpm", ["licenses", "list", "--prod", "--json"], {
     cwd: appRoot,
     encoding: "utf8",
@@ -124,8 +123,8 @@ export function generateNpmNotices({ appRoot, config, flags = {}, check = false,
   const closure = productionClosure(run(["list", "--json", "--depth", "Infinity"]));
   const groups = completeProductionGroups(JSON.parse(result.stdout), closure, () => run(["licenses", "list", "--json"]), exclude);
   const packages = collectNpmPackages(groups, exclude);
-  const lockHash = createHash("sha256").update(readFileSync(path.join(appRoot, "pnpm-lock.yaml"))).digest("hex");
-  const { html, packageCount, fallbackCount } = renderNpmNotices({ productName, version, lockHash, packages });
+  const depsHash = thirdPartyPnpmDepsDigest(readFileSync(path.join(appRoot, "pnpm-lock.yaml"), "utf8"));
+  const { html, packageCount, fallbackCount } = renderNpmNotices({ productName, depsHash, packages });
   const target = path.join(appRoot, output);
   if (check) {
     const current = existsSync(target) ? readFileSync(target, "utf8") : null;

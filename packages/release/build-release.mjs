@@ -713,13 +713,19 @@ async function admit() {
 
 // Decide which half this run is, before anything else starts a program. The sign half refuses to run inside a gate step, drops every
 // Cargo name from its environment and keeps the compiler tripwire armed (compiler-tripwire.mjs) for itself and everything it starts.
+function notGateBuilt(target) { return `right-release package signs the ${target} app the gate built and stored; it builds nothing. This config has no ${target} target the gate can build: give it a Tauri recipe (targets.${target}.${target === "win" ? "winPackage" : "macPackage"}) or declare an assembled app (assembly.${target} with targets.${target}.prePackage). A release is no longer admitted on its commit alone`; }
 function enterHalf(loaded) {
   if (buildApp) {
     if (!isSplitTarget(platform, loaded)) fail(`right-release build-app builds a mac or win target the standard knows: a Tauri recipe (targets.${platform}.${platform === "win" ? "winPackage" : "macPackage"}) or an assembled app (assembly.${platform} with targets.${platform}.prePackage). This config has neither for ${platform}`);
     if (resumeFrom) fail(RESUME_REFUSED);
     return;
   }
-  if (!isSplitTarget(platform, loaded)) { runTripwire.drop(); return; }
+  if (!isSplitTarget(platform, loaded)) {
+    // A mac or win release is signed only from the app the gate stored. A target the gate cannot build that way has no other route.
+    if (SPLIT_PLATFORMS.includes(platform)) fail(notGateBuilt(platform));
+    runTripwire.drop();
+    return;
+  }
   // A resumed run would skip the restore and sign whatever sits in the checkout: the sign half always starts from the stored app.
   if (resumeFrom) fail(RESUME_REFUSED);
   try { assertPackageOutsideGate(process.env); } catch (error) { fail(error.message); }

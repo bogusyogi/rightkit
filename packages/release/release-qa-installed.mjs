@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync as defaultSpawnSync } from "./background-process.mjs";
@@ -16,6 +17,58 @@ export class InstalledQaError extends Error {
 }
 
 const lower = (name) => String(name).toLowerCase();
+const sha256File = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+const baseName = (value) => path.win32.basename(String(value ?? ""));
+
+export function hashAppExecutables({ installedApp, installedDir, platform }) {
+  if (platform === "mac") {
+    const macOsDir = installedApp ? path.join(installedApp, "Contents", "MacOS") : null;
+    if (!macOsDir || !existsSync(macOsDir)) return [];
+    const out = [];
+    for (const entry of readdirSync(macOsDir).sort()) {
+      const full = path.join(macOsDir, entry);
+      if (lstatSync(full).isFile()) out.push({ name: entry, sha256: sha256File(full) });
+    }
+    return out;
+  }
+  if (installedApp && existsSync(installedApp) && lstatSync(installedApp).isFile()) {
+    return [{ name: path.basename(installedApp), sha256: sha256File(installedApp) }];
+  }
+  if (!installedDir || !existsSync(installedDir)) return [];
+  const out = [];
+  for (const entry of readdirSync(installedDir).sort()) {
+    if (!lower(entry).endsWith(".exe") || lower(entry) === "uninstall.exe") continue;
+    const full = path.join(installedDir, entry);
+    if (lstatSync(full).isFile()) out.push({ name: entry, sha256: sha256File(full) });
+  }
+  return out;
+}
+
+function entriesFromBoundBinary(node) {
+  if (!node || typeof node !== "object") return [];
+  if (Array.isArray(node.executables)) {
+    return node.executables.map((item) => ({ name: baseName(item?.name ?? item?.path), sha256: item?.sha256 }));
+  }
+  if (typeof node.sha256 === "string" && (node.name || node.path)) {
+    return [{ name: baseName(node.name ?? node.path), sha256: node.sha256 }];
+  }
+  return [];
+}
+
+/**
+ * Extracts launched executable entries from rightkit-qa evidence.identity without collapsing
+ * duplicate basenames, so testedAppProblem checks every single raw entry.
+ */
+export function launchedExecutablesFromEvidence(evidence) {
+  const identity = evidence?.identity;
+  if (!identity || typeof identity !== "object") return [];
+  if (Array.isArray(identity.launched) && identity.launched.length) {
+    return identity.launched.map((item) => ({ name: baseName(item?.name ?? item?.path), sha256: item?.sha256 }));
+  }
+  const ui = entriesFromBoundBinary(identity.ui);
+  if (ui.length) return ui;
+  return entriesFromBoundBinary(identity.engine);
+}
 
 export function selectSealedInstaller({ files, platform }) {
   const names = (files ?? []).map((file) => file.name);
@@ -92,18 +145,22 @@ export function prepareInstalledArtifacts({ sealedDir, manifest, platform, insta
   if (platform === "mac" && hostPlatform !== "darwin") throw new InstalledQaError("INSTALLED_QA_HOST", "mounting the sealed DMG needs macOS");
   if (platform === "win" && hostPlatform !== "win32") throw new InstalledQaError("INSTALLED_QA_HOST", "running the sealed NSIS installer needs Windows");
   const name = selectSealedInstaller({ files: manifest.files, platform });
+  const artifactSha256 = (manifest.files ?? []).find((file) => file.name === name)?.sha256 ?? null;
   const opened = platform === "win"
     ? prepareWindows({ sealedDir, name, tmpdir, spawn, log, env, installDir })
     : prepareMac({ sealedDir, name, tmpdir, spawn, log });
+  const hashExecutables = () => hashAppExecutables({ installedApp: opened.installedApp, installedDir: opened.installedDir, platform });
+  const sealed = hashExecutables();
   const qaRoot = mkdtempSync(path.join(tmpdir, "right-qa-root-"));
   const cleanup = () => { opened.cleanup(); try { rmSync(qaRoot, { recursive: true, force: true }); } catch {  } };
   return {
-    kind: opened.kind, installedApp: opened.installedApp, installedDir: opened.installedDir, qaRoot, cleanup,
+    kind: opened.kind, artifact: name, artifactSha256, sealed, hashExecutables,
+    installedApp: opened.installedApp, installedDir: opened.installedDir, qaRoot, cleanup,
     env: {
       RIGHT_RELEASE_QA_INSTALLED_KIND: opened.kind,
       RIGHT_RELEASE_QA_INSTALLED_ARTIFACT: name,
       RIGHT_RELEASE_QA_INSTALLED_DIR: opened.installedDir,
-      ...(opened.installedApp ? { RIGHT_RELEASE_QA_INSTALLED_APP: opened.installedApp } : {}),
+      ...(opened.installedApp ? { RIGHT_RELEASE_QA_INSTALLED_APP: opened.installedApp, RIGHTKIT_QA_APP_BINARY: opened.installedApp } : {}),
       RIGHT_RELEASE_QA_ROOT: qaRoot,
     },
   };

@@ -87,6 +87,18 @@ test("build-app runs only as a gate step and only for a target the standard buil
   } finally { a.done(); plain.done(); }
 });
 
+test("package refuses up front when a mac or win target is not gate-built (commit-only admission is retired)", () => {
+  const plain = app({ mac: {}, win: {} });
+  try {
+    for (const platform of ["mac", "win"]) {
+      const r = plain.run("build-release.mjs", ["--platform", platform]);
+      assert.notEqual(r.status, 0);
+      assert.match(r.said, new RegExp(`signs the ${platform} app the gate built and stored`), platform);
+      assert.match(r.said, /no longer admitted on its commit alone/, platform);
+    }
+  } finally { plain.done(); }
+});
+
 test("a stored link that leaves the app is refused; one that stays inside is taken", () => {
   const base = { "app/unsigned-app.json": DIGEST, "app/X.app/Contents/MacOS/x": DIGEST };
   assert.equal(selectStoredApp(stored({ ...base, "app/X.app/Contents/Frameworks/F.framework/Versions/Current": "link to A" }), { commit: "c" }).step, "build:2");
@@ -102,9 +114,9 @@ test("with no stored unsigned app the refusal names the gate version that stores
   assert.throws(() => selectStoredApp(stored({ "release/app.exe": DIGEST }), { commit: "c" }), (error) => /gate 0\.6\.7 or later/.test(error.message));
 });
 
-test("a target not split yet keeps its commit-qualified record; the sign half seals only with producer", () => {
+test("a commit the gate passed without storing the app gets no admission record; a stored file gets a producer record", () => {
   const reply = { ok: true, entries: [], workspaces: ["app"], digests: {}, reply: { to: "build", workspaces: { app: { stored: [], not_stored: [] } } } };
-  assert.equal(gateAdmissionRecord({ commit: "c".repeat(40), stored: reply, to: "compile", allowEmptyOutputs: true })?.binding, "commit-qualified");
+  assert.equal(gateAdmissionRecord({ commit: "c".repeat(40), stored: reply, to: "compile", allowEmptyOutputs: true }), null);
   const withFile = { ...reply, entries: [{ workspace: "app", step: "build:2", rel: "app/unsigned-app.json", digest: DIGEST }] };
   assert.equal(gateAdmissionRecord({ commit: "c".repeat(40), stored: withFile, to: "compile", allowEmptyOutputs: true })?.binding, "producer");
 });

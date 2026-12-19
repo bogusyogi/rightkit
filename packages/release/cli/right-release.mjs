@@ -12,6 +12,7 @@ const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 const SIGN_SIDE_SCRIPTS = new Set(["upload-release.mjs", "publish-update.mjs", "github-release.mjs", "linux-publish.mjs"]);
 const commands = new Map([
   ["release", "build-release.mjs"],
+  ["ship", "ship-command.mjs"],
   ["build", "build-release.mjs"],
   ["package", "build-release.mjs"],
   ["publish", "upload-release.mjs"],
@@ -286,9 +287,11 @@ Commands:
                                                       Runs prepare, sidecar staging, the Tauri build, helper embedding and the universal lipo; signs nothing and reads no credential; writes the
                                                       unsigned app and unsigned-app.json (rightkit.unsigned-app/1) to $GATE_TARGET_DIR/app, which the gate stores
   package --platform mac|win [--skip-checks] [--resume-from <phase>]
-                                                      The sign half. Never starts a compiler (a spawn allow-list enforces it). Takes the unsigned app from "gate stored --to build" (exactly one
-                                                      stored step holding app/unsigned-app.json; class A and tests pass), verifies every file against the gate's SHA-256 map, then signs, notarizes,
-                                                      staples, builds the DMG, makes the updater archive and seals with a producer binding. Refuses inside a gate step. Windows keeps its one-command flow for now
+                                                      The sign half (Mac and Windows). Never starts a compiler (PATH tripwire enforces it). Takes the unsigned app from "gate stored --to build" (exactly one
+                                                      stored step holding app/unsigned-app.json; class A and tests pass), verifies every file against the gate's SHA-256 map, then signs, notarizes/bundles,
+                                                      makes the updater archive and seals with a producer binding. Refuses inside a gate step.
+  ship --platform mac|win [--tier patch|update] [--config <file>] [--dry-run] [--no-upload]
+                                                      Single resumable release command: runs up-front doctor checks, then build, package, installed QA, and upload, skipping steps whose current-commit receipts already passed
   build [--platform mac|win] [--skip-checks] [--resume-from <phase>]
                                                       Resume macOS at prepackage, sign, package, post-sign, or harden
   build --web [--config <file>] [--dry-run]            Web frontend build only (config web.build steps); no Tauri, signing or packaging (alias: web-build)

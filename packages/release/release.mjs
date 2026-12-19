@@ -702,7 +702,10 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
   if (target.sign?.stageReceipt && !opts.dryRun) { try { assertStageReceiptGuard({ root, config: target.sign.stageReceipt, mode: "release" }); } catch (error) { fail(error.message); } }
   const sidecarPre = sidecarPlan && !opts.dryRun ? verifyStagedSidecars(sidecarPlan) : [];
   const externalPre = externalPlan && !opts.dryRun ? verifyExternalBins(externalPlan) : [];
-  const sidecarFiles = [...sidecarPre, ...externalPre].map((file) => file.stagedPath);
+  const storedSidecarFiles = signStored && storedInput?.document?.payload
+    ? storedInput.document.payload.filter((entry) => entry.role === "sidecar" || entry.role === "externalBin").map((entry) => resolveReleaseArtifactPath(root, entry.restoreTo))
+    : [];
+  const sidecarFiles = [...new Set([...sidecarPre, ...externalPre].map((file) => file.stagedPath).concat(storedSidecarFiles))];
   assertNoQaControlBinaries("windows media sidecar and externalBin", sidecarFiles, { prePack: true });
   assertNoQaControlBinaries("windows raw EXE", rawFiles, { requireBinary: true, prePack: true });
   // The build half ends here, before the bundle marker is patched and before the first signature: the raw EXE is stored as built.
@@ -1789,6 +1792,7 @@ function expandEnv(value) {
 
 async function prepareMediaSidecar(root, { stage = true } = {}) {
   if (!mediaSidecarConfig) return null;
+  if (signStored && !mediaSidecarConfig.catalog) return null;
   if (!nativeLayout) fail(`${config.app ?? "app"} ${opts.platform} mediaSidecar needs a native Cargo manifest to read the sidecar catalog, and this app has none`);
   let plan;
   try {

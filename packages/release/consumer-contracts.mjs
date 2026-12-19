@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { thirdPartyCargoDepsDigest, thirdPartyPnpmDepsDigest } from "./license-notice-deps.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
@@ -433,6 +434,7 @@ const NOTICE_FILE = /(^|\/)[^/]*(notice|licen[cs]e|third[-_ ]?party)[^/]*\.(html
 export const isJudgedNotice = (file) => NOTICE_FILE.test(file) && !SKIPPED_TREE.test(file) && !HISTORY_TREE.test(file);
 const LOCK_NAME = String.raw`(?:[\w.-]+\/)*(?:pnpm-lock\.yaml|Cargo\.lock|package-lock\.json|yarn\.lock|bun\.lock)`;
 export const LOCK_DIGEST = new RegExp(String.raw`` + "`?(" + LOCK_NAME + ")`?" + String.raw`\s+sha256(?:=|[ \t]+)` + "`?" + String.raw`([0-9a-f]{64})\b`, "g");
+export const LOCK_DEPS_DIGEST = new RegExp(String.raw`` + "`?(" + LOCK_NAME + ")`?" + String.raw`\s+deps-sha256(?:=|[ \t]+)` + "`?" + String.raw`([0-9a-f]{64})\b`, "g");
 const LOCK_LINE = new RegExp(`(${LOCK_NAME})`);
 const HEX64 = /\b[0-9a-fA-F]{64}\b/g;
 
@@ -457,9 +459,20 @@ function noticeLockDigest({ root, files }) {
   const set = new Set(files);
   const out = [];
   const digests = new Map();
+  const depsDigests = new Map();
   const digest = (file) => {
     if (!digests.has(file)) { const bytes = readBytes(root, file); digests.set(file, bytes && createHash("sha256").update(bytes).digest("hex")); }
     return digests.get(file);
+  };
+  const depsDigest = (file) => {
+    if (!depsDigests.has(file)) {
+      const bytes = readBytes(root, file);
+      if (!bytes) depsDigests.set(file, null);
+      else if (file.endsWith("Cargo.lock")) depsDigests.set(file, thirdPartyCargoDepsDigest(bytes.toString("utf8")));
+      else if (file.endsWith("pnpm-lock.yaml")) depsDigests.set(file, thirdPartyPnpmDepsDigest(bytes.toString("utf8")));
+      else depsDigests.set(file, createHash("sha256").update(bytes).digest("hex"));
+    }
+    return depsDigests.get(file);
   };
   for (const file of files.filter(isJudgedNotice)) {
     const text = readText(root, file);
@@ -467,25 +480,27 @@ function noticeLockDigest({ root, files }) {
     const declared = snapshotHashFiles(root, set, file);
     const seen = new Set();
     const consumed = new Set();
-    for (const m of text.matchAll(LOCK_DIGEST)) {
-      const [, ref, recorded] = m;
-      consumed.add(m.index + m[0].lastIndexOf(recorded));
-      const line = lineOf(text, m.index);
-      const lock = declared.includes(ref) ? ref
-        : declared.find((f) => f.endsWith(`/${ref}`)) ?? upward(dirOf(file)).map((d) => join(d, ref)).find((f) => set.has(f));
-      if (!lock || !set.has(lock)) {
-        out.push({ file, subject: `${ref}:unresolved`, problem: `${file}:${line} UNSUPPORTED: records ${ref} sha256 ${recorded}, but no committed ${ref} at or above ${dirOf(file) || "."} (nor in a legal-snapshot notices.hashes entry) can be compared, so its freshness is not proven`, fix: `commit the lock the notice was generated from beside the app, or regenerate the notice from the lock that is committed` });
-        continue;
+    for (const [pattern, mode] of [[LOCK_DIGEST, "raw"], [LOCK_DEPS_DIGEST, "deps"]]) {
+      for (const m of text.matchAll(pattern)) {
+        const [, ref, recorded] = m;
+        consumed.add(m.index + m[0].lastIndexOf(recorded));
+        const line = lineOf(text, m.index);
+        const lock = declared.includes(ref) ? ref
+          : declared.find((f) => f.endsWith(`/${ref}`)) ?? upward(dirOf(file)).map((d) => join(d, ref)).find((f) => set.has(f));
+        if (!lock || !set.has(lock)) {
+          out.push({ file, subject: `${ref}:unresolved`, problem: `${file}:${line} UNSUPPORTED: records ${ref} ${mode === "deps" ? "deps-sha256" : "sha256"} ${recorded}, but no committed ${ref} at or above ${dirOf(file) || "."} (nor in a legal-snapshot notices.hashes entry) can be compared, so its freshness is not proven`, fix: `commit the lock the notice was generated from beside the app, or regenerate the notice from the lock that is committed` });
+          continue;
+        }
+        if (seen.has(`${mode}|${lock}|${recorded}`)) continue;
+        seen.add(`${mode}|${lock}|${recorded}`);
+        const actual = mode === "deps" ? depsDigest(lock) : digest(lock);
+        if (actual === recorded) continue;
+        out.push({
+          file, subject: lock,
+          problem: `${file}:${line} records ${ref} ${mode === "deps" ? "deps-sha256" : "sha256"} ${recorded}, but the committed ${lock} hashes to ${actual}: the notice was generated from another ${mode === "deps" ? "third-party dependency set" : "lockfile"}`,
+          fix: `regenerate the notice from the committed ${lock} (the app's notice generator) and commit both together`,
+        });
       }
-      if (seen.has(`${lock}|${recorded}`)) continue;
-      seen.add(`${lock}|${recorded}`);
-      const actual = digest(lock);
-      if (actual === recorded) continue;
-      out.push({
-        file, subject: lock,
-        problem: `${file}:${line} records ${ref} sha256 ${recorded}, but the committed ${lock} hashes to ${actual}: the notice was generated from another lockfile`,
-        fix: `regenerate the notice from the committed ${lock} (the app's notice generator) and commit both together`,
-      });
     }
     const lines = text.split("\n");
     let offset = 0;

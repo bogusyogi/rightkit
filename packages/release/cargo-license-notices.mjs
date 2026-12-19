@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,6 +7,7 @@ import { CommandSpecError, loadAppConfig, relativeInside } from "./command-spec.
 import { defaultReleaseConfigFile } from "./release-config.mjs";
 import { runCargoSync } from "./managed-cargo.mjs";
 import { escapeHtml } from "./npm-license-notices.mjs";
+import { thirdPartyCargoDepsDigest } from "./license-notice-deps.mjs";
 
 const fail = (message) => { throw new CommandSpecError(message); };
 const KEYS = ["output", "template", "config", "manifestPath", "manifests", "features", "allFeatures", "productName", "version"];
@@ -106,9 +106,9 @@ function lockFor({ appRoot, repoRoot, manifestPath, exists }) {
   }
 }
 
-export function withCargoProvenance(html, { productName, version, locks }) {
-  const inputs = locks.map(({ ref, sha256 }) => `${ref} sha256=${sha256}`).join(", ");
-  const line = `<p>Build provenance: ${escapeHtml(productName)} ${escapeHtml(version)}; inputs: ${escapeHtml(inputs)}; generated-by=right-release license-notices cargo</p>\n`;
+export function withCargoProvenance(html, { productName, locks }) {
+  const inputs = locks.map(({ ref, depsSha256, sha256 }) => (depsSha256 ? `${ref} deps-sha256=${depsSha256}` : `${ref} sha256=${sha256}`)).join(", ");
+  const line = `<p>Build provenance: ${escapeHtml(productName)}; inputs: ${escapeHtml(inputs)}; generated-by=right-release license-notices cargo</p>\n`;
   const close = html.search(/<\/body>/i);
   return normalise(close === -1 ? `${html.replace(/\s+$/, "")}\n${line}` : `${html.slice(0, close)}${line}${html.slice(close)}`);
 }
@@ -147,17 +147,11 @@ export function generateCargoNotices({ appRoot, config, flags = {}, check = fals
     const lockFile = lockFor({ appRoot, repoRoot, manifestPath: entry.manifestPath, exists });
     if (!lockFile) fail(`no Cargo.lock at or above ${entry.manifestPath ?? "the app root"}${entry.label ? ` (${entry.label})` : ""}: the appendix is generated with --frozen from a committed lock`);
     const ref = path.relative(repoRoot, lockFile).replaceAll("\\", "/");
-    if (!locks.some((lock) => lock.ref === ref)) locks.push({ ref, sha256: createHash("sha256").update(readBytes(lockFile)).digest("hex") });
+    if (!locks.some((lock) => lock.ref === ref)) locks.push({ ref, depsSha256: thirdPartyCargoDepsDigest(readBytes(lockFile).toString("utf8")) });
   }
   const productName = options.productName ?? config?.productName ?? config?.app;
-  let version = options.version;
-  if (version === undefined) {
-    const packageJson = path.join(appRoot, "package.json");
-    if (exists(packageJson)) version = JSON.parse(readText(packageJson)).version;
-  }
   if (typeof productName !== "string" || !productName.trim()) fail("no product name: set legal.cargoNotices.productName or the config app name");
-  if (typeof version !== "string" || !version.trim()) fail("no product version: set legal.cargoNotices.version or give the app a package.json version");
-  const text = withCargoProvenance(mergeCargoAboutOutputs(outputs), { productName, version, locks });
+  const text = withCargoProvenance(mergeCargoAboutOutputs(outputs), { productName, locks });
   const target = path.join(appRoot, options.output);
   if (check) {
     const current = exists(target) ? normalise(readText(target)) : null;

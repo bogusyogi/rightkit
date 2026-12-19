@@ -88,7 +88,7 @@ const evidence = () => ({ schemaVersion: 4, runId: "r1", status: "passed", finis
 
 export function writeHardenedReceipt(root, {
   stage = "installed", platform = "mac", releaseId, receiptPlatform = platform, receiptReleaseId = releaseId, statuses = {}, runnerSha = RUNNER_SHA,
-  spawn = accepting, execution, tweakBlock, nowMs = Date.now(), artifacts = ARTIFACTS,
+  spawn = accepting, execution, tweakBlock, nowMs = Date.now(), artifacts = ARTIFACTS, tested,
 } = {}) {
   const at = (offsetSec) => new Date(nowMs + offsetSec * 1000).toISOString();
   const dir = mkdtempSync(path.join(tmpdir(), "rk-qa-jr-"));
@@ -100,11 +100,20 @@ export function writeHardenedReceipt(root, {
   const source = sourceIdentity(root);
   const block = tweakBlock ? tweakBlock(validation.block) : validation.block;
   const required = evaluateRequiredChecks({ floor, stage, qa, evidence: evidence() }).map((item) => (item.id === floor.journeys.floorId ? journeyRequiredItem({ floorId: item.id, validation }) : item));
+  const defaultTested = artifacts?.length ? {
+    artifact: artifacts[0].name,
+    artifactSha256: artifacts[0].sha256,
+    sealed: [{ name: receiptPlatform === "win" ? "demo.exe" : "demo", sha256: SHA("1") }],
+    installed: [{ name: receiptPlatform === "win" ? "demo.exe" : "demo", sha256: SHA("1") }],
+    after: [{ name: receiptPlatform === "win" ? "demo.exe" : "demo", sha256: SHA("1") }],
+    launched: [{ name: receiptPlatform === "win" ? "demo.exe" : "demo", sha256: SHA("1") }],
+  } : null;
   const receipt = sealQaReceipt(buildQaReceipt({
     stage, app: "demo", platform: receiptPlatform, releaseId: receiptReleaseId, source, closure: dependencyClosure(root, source.commit), releaseConfigSha256: SHA("d"),
     qa, floor, floorDigest: digest, policyBundleDigest: BUNDLE, runner: { basename: "rightkit-qa", path: "/x/rightkit-qa", sha256: runnerSha },
     evidence: evidence(), evidenceSha256: SHA("f"), required, artifacts, journeys: block, now: new Date(nowMs - 5000),
     execution: execution === false ? null : (execution ?? { startedAt: at(-120), finishedAt: at(-10), runnerPids: [4242], sealerPid: 4343 }),
+    tested: tested === undefined ? defaultTested : tested,
   }), KEY);
   writeQaReceipt(qaReceiptPath({ repoRoot: root, releaseId, platform, stage }), receipt);
   return { receipt, validation };

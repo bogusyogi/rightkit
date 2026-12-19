@@ -179,9 +179,8 @@ test("the seal made from a stored input binds as producer, producer.files are th
   assert.match(gateAdmissionRefusal({ gateAdmission: record, commit: COMMIT, readStored: (opts) => changed.readStored({ ...opts, repo: os.tmpdir() }), files: manifest.files, manifest }), /changed digest: app\/build-app\/app\/Demo\.app\/Contents\/MacOS\/demo/);
 });
 
-test("the sign half never seals commit-qualified: an empty reply is refused there, and only a target not split yet still gets that record", () => {
+test("an empty gate reply gives no admission record: nothing is admitted on the commit alone", () => {
   const { readStored } = storedReply({ workspaces: { app: { not_stored: [], stored: [] } } });
   const stored = readStored({ commit: COMMIT, to: "compile", requireOutputs: false, repo: os.tmpdir() });
-  // Windows and hand-written targets are not split yet and still store nothing: they keep the record until they are split.
-  assert.equal(gateAdmissionRecord({ commit: COMMIT, stored, to: "compile", allowEmptyOutputs: true })?.binding, "commit-qualified");
+  assert.equal(gateAdmissionRecord({ commit: COMMIT, stored, to: "compile", allowEmptyOutputs: true }), null);
 });
