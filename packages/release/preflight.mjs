@@ -1,4 +1,5 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { inRepoCheckout, isOwnTree } from "./in-repo-app.mjs";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
 import { brokerManagedHost } from "./cargo-contract.mjs";
@@ -289,6 +290,11 @@ export function collectPreflight({
     if (adoption) checks.push(adoption);
   }
 
+  if (repoRoot) {
+    const gateToml = gateTomlCheck(releaseSource?.mode === "snapshot" ? releaseSource.snapshot : repoRoot);
+    if (gateToml) checks.push(gateToml);
+  }
+
   if (repoRoot && ownership && ownershipScopeError) {
     checks.push(fail("ownership", `ownership scope refused: ${ownershipScopeError}`, "fix the target's ownership scope configuration; the build refuses it too"));
   } else if (repoRoot && ownership) {
@@ -296,10 +302,29 @@ export function collectPreflight({
     const split = releaseSource?.mode === "snapshot" ? releaseSource : null;
     const gitRoot = split ? split.checkout : repoRoot;
     const workspace = existsSync(path.join(split ? split.snapshot : repoRoot, "tools", "rightkit", "packages", "release"));
-    checks.push(ownershipCheck(gitRoot, { scanRoot: workspace && appRoot ? appRoot : gitRoot, scope: ownershipScope, evidenceFactory: ownershipEvidenceFactory, ...(split ? { releaseSource: split } : {}) }));
+    // RightKit's own test app is one folder of RightKit's repository: its ownership scan covers that folder, not RightKit's own crates.
+    const ownFolder = workspace || Boolean(appRoot && inRepoCheckout(appRoot));
+    checks.push(ownershipCheck(gitRoot, { scanRoot: ownFolder && appRoot ? appRoot : gitRoot, scope: ownershipScope, evidenceFactory: ownershipEvidenceFactory, ...(split ? { releaseSource: split } : {}) }));
   }
 
   return checks;
+}
+
+// RightKit-owned steps an app must not hand-write in its .gate.toml: the gate derives packaging from right-release.config.* and the
+// journeys build from journeys.toml (gate R5). Matched per line, so app-specific keys and comments mentioning them in prose pass.
+const GATE_OWNED_STEP = /^\s*(?:extra_)?package\s*=|^[^#\n]*\b(?:right-release|journeys-build)\b/m;
+/** Is an app's .gate.toml hand-writing RightKit's package or journeys steps? Warn in 0.6.119 (apps migrate), refuse from 0.6.120. */
+export function gateTomlCheck(repoRoot, { read = (file) => readFileSync(file, "utf8"), exists = existsSync, refuse = false, ownTree = isOwnTree } = {}) {
+  const file = path.join(repoRoot, ".gate.toml");
+  if (!exists(file)) return null;
+  // RightKit's own repository is where these steps are defined (the gate exempts it too, standard.go R5). It is recognised as the tree
+  // this package runs from, never by a file an app could add.
+  if (ownTree(repoRoot)) return null;
+  const hit = String(read(file)).split(/\r?\n/).find((line) => GATE_OWNED_STEP.test(line));
+  if (!hit) return ok("gate-toml", ".gate.toml declares no RightKit-owned step");
+  const detail = `.gate.toml hand-writes a RightKit-owned step (${hit.trim().slice(0, 120)}): the gate derives packaging from right-release.config and the journeys build from journeys.toml`;
+  const fix = "delete from .gate.toml only the steps that run right-release (package, journeys-build) and the extra_reads naming right-release.config or journeys.toml; gate v0.6.7 derives them";
+  return refuse ? fail("gate-toml", detail, fix) : warn("gate-toml", detail, fix);
 }
 
 export function ownershipCheck(repoRoot, options = {}) {

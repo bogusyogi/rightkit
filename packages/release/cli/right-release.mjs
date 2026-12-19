@@ -6,9 +6,13 @@ import { assertReleaseExecutionAllowed } from "../execution-policy.mjs";
 import { installSpawnLedger } from "../spawn-ledger.mjs";
 import { hostUploadRefusalMessage } from "../host-upload-refusal.mjs";
 
+import { armCompilerTripwire } from "../compiler-tripwire.mjs";
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+// Uploading and publishing an update start no compiler: the tripwire is armed for the script and everything it starts.
+const SIGN_SIDE_SCRIPTS = new Set(["upload-release.mjs", "publish-update.mjs", "github-release.mjs", "linux-publish.mjs"]);
 const commands = new Map([
   ["release", "build-release.mjs"],
+  ["ship", "ship-command.mjs"],
   ["build", "build-release.mjs"],
   ["package", "build-release.mjs"],
   ["publish", "upload-release.mjs"],
@@ -72,7 +76,7 @@ installSpawnLedger();
 const args = process.argv.slice(2);
 const first = args[0];
 const WORKTREE_COMPILES = new Set(["stage-sidecar", "stage-xcframework"]);
-const SPLIT_COMMANDS = new Set(["test", "stage-sidecar", "stage-xcframework", "web-build", "build", "package", "release", "qa", "journeys-build", "windows-identity", "assemble-app", "create-mac-updater"]);
+const SPLIT_COMMANDS = new Set(["test", "stage-sidecar", "stage-xcframework", "web-build", "build", "build-app", "package", "release", "qa", "journeys-build", "windows-identity", "assemble-app", "create-mac-updater"]);
 const MOBILE_UPLOAD = (argv) => argv.some((a, i) => (a === "--platform" && ["ios", "android"].includes(argv[i + 1])) || a === "--platform=ios" || a === "--platform=android");
 async function requireGreenCheck() {
   const { guardCommand, checkedCommandOf, checkModeFor, appDirectory } = await import("../app-check.mjs");
@@ -104,7 +108,7 @@ if (!first || first === "-h" || first === "--help") {
 if (first === "--version" || first === "-v") {
   run("release.mjs", ["--version"]);
 }
-const githubBuildCommands = new Set(["release", "build", "package", "swift-package", "sign-windows", "sign-updater", "create-mac-updater", "cargo-target", "web-build", "test"]);
+const githubBuildCommands = new Set(["release", "build", "build-app", "package", "swift-package", "sign-windows", "sign-updater", "create-mac-updater", "cargo-target", "web-build", "test"]);
 
 try {
   if (!helpOrVersion && (githubBuildCommands.has(first)
@@ -209,6 +213,9 @@ if (first === "--version" || first === "-v") {
   run("web-build.mjs", args.slice(1).filter((arg) => arg !== "--web"));
 } else if (first === "license-notices" && (args[1] === "cargo" || args[1] === "binaries")) {
   run(args[1] === "cargo" ? "cargo-license-notices.mjs" : "binary-license-notices.mjs", args.slice(2));
+} else if (first === "build-app") {
+  // The build half: a gate step; build-release.mjs refuses it anywhere else and writes the unsigned app into $GATE_TARGET_DIR/app.
+  run("build-release.mjs", ["--build-app", ...args.slice(1)]);
 } else if (commands.has(first)) {
   run(commands.get(first), args.slice(1));
 } else if (first.startsWith("-")) {
@@ -220,6 +227,7 @@ if (first === "--version" || first === "-v") {
 }
 
 function run(script, scriptArgs, { cwd = process.cwd() } = {}) {
+  if (SIGN_SIDE_SCRIPTS.has(script)) armCompilerTripwire();
   const child = spawn(process.execPath, [path.join(packageRoot, script), ...scriptArgs], {
     cwd,
     env: process.env,
@@ -275,6 +283,15 @@ Commands:
                                                       A release install keeps the replaced app beside the fixed path as <App>.app.previous; --dev keeps NO old copy
   install-app --installer <Setup.exe> --dest <fixed install folder> --exe <App.exe> [--payload <file>]... [--payload-manifest <json>] [--json]
                                                       Windows: run the installer in place at the fixed folder; payload-only rollback (never the whole folder, user data beside the app is never copied)
+  build-app --platform mac|win                       The build half, and the only command that starts a compiler. A gate step (the gate derives it for a Tauri crate or a workspace marked release_app): refuses anywhere else.
+                                                      Runs prepare, sidecar staging, the Tauri build, helper embedding and the universal lipo; signs nothing and reads no credential; writes the
+                                                      unsigned app and unsigned-app.json (rightkit.unsigned-app/1) to $GATE_TARGET_DIR/app, which the gate stores
+  package --platform mac|win [--skip-checks] [--resume-from <phase>]
+                                                      The sign half (Mac and Windows). Never starts a compiler (PATH tripwire enforces it). Takes the unsigned app from "gate stored --to build" (exactly one
+                                                      stored step holding app/unsigned-app.json; class A and tests pass), verifies every file against the gate's SHA-256 map, then signs, notarizes/bundles,
+                                                      makes the updater archive and seals with a producer binding. Refuses inside a gate step.
+  ship --platform mac|win [--tier patch|update] [--config <file>] [--dry-run] [--no-upload]
+                                                      Single resumable release command: runs up-front doctor checks, then build, package, installed QA, and upload, skipping steps whose current-commit receipts already passed
   build [--platform mac|win] [--skip-checks] [--resume-from <phase>]
                                                       Resume macOS at prepackage, sign, package, post-sign, or harden
   build --web [--config <file>] [--dry-run]            Web frontend build only (config web.build steps); no Tauri, signing or packaging (alias: web-build)
@@ -310,7 +327,7 @@ Commands:
   steps --qualification-plan --host <os> [--root <repo>] [--verify <file>]   Generate or verify source-bound gate and installed-QA obligations
   qa --stage installed --platform mac|win --release <id> [--qualification-plan <file>]   Run rightkit-qa (and the journeys lane when the config sets qa.journeys) and write the sealed QA receipt. Refused inside a QA run. The receipt must match the platform and release id, come from an approved runner digest, and show every release-critical journey passed
                                                       Admission is per app (installed = upload and publish; there is no source stage, GATE-CONTRACT GC-A07), in qa-admission-policy.json: warn (default) records a refusal and continues; refuse blocks the publication. Only adrian moves an app from refuse back to warn, or approves a runner
-  journeys-build --manifest <journeys.toml> --id <journey id>...   Gate step: build the named adapter journeys (manifest build argv without rustright) and keep each listing + executables under $CARGO_TARGET_DIR/journeys/<id> for qa.journeys.prebuilt
+  journeys-build [--manifest <journeys.toml>] --id <journey id>...   The gate's derived step (gate v0.6.7+; never written in an app .gate.toml): build the named adapter journeys (manifest build argv without rustright) and keep each listing + executables under $CARGO_TARGET_DIR/journeys/<id> for right-release qa
   windows-identity [--config <file>] [--dry-run] [--json]   Recipe prepare row (Windows): build, stamp and sign the identity MSIX the release config declares in windows.identity
   qa audit [--app <dir>] [--json] [--since <YYYY-MM-DD>]            List installed QA status per release; exit 1 if an uploaded build lacks passing QA
   qa policy show | set --app <app> --mode warn|refuse --set-by <name> [--stage installed]
@@ -328,7 +345,7 @@ Commands:
                                                       (gate build . --commit <sha> --workspace <crate>, either host);
                                                       packages and publishes --no-verify from the commit, verifies the
                                                       crates.io index checksum
-  publish-local npm --package @rightkit/<name> --commit <sha>
+  publish-local npm --package @rightkit/<name> --commit <sha> [--tag <dist-tag>]
                                                       Mac: Class A on the pushed commit, pack it, publish with the
                                                       Keychain token (npm-rightkit-publish), verify the registry shasum
   publish npm --package @rightkit/<name> [--dry-run]  Gate preflight for npm publish

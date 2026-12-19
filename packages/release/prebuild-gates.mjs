@@ -53,7 +53,7 @@ function thrownText(name, error) {
  * source proved, #937) for the later binary scans.
  * @returns {{ findings: { name: string, detail: string }[], treeText: string | undefined, devtoolsAllowance: object, inventoryText: string | null }}
  */
-export function evaluatePrebuildGates({ root, config, target, platform, iosSpec, nativeIos, nativeAssembly, nativeFinalizer, strict = true }) {
+export function evaluatePrebuildGates({ root, config, target, platform, iosSpec, nativeIos, nativeAssembly, nativeFinalizer, strict = true, recordedClosure }) {
   const state = { devtoolsAllowance: { mode: "denied" }, inventoryText: null, presenceAccepted: [] };
   const findings = [];
   const failed = new Set();
@@ -115,6 +115,8 @@ export function evaluatePrebuildGates({ root, config, target, platform, iosSpec,
   });
   let treeText;
   gate("feature-closure", ["closure-commands"], () => {
+    // `recordedClosure` is the sign half: it runs no cargo, so the closure the build half computed for this commit stands in (it may be none: skipped).
+    if (recordedClosure) { treeText = recordedClosure.treeText; return; }
     try {
       const closure = resolveFeatureClosure({
         root,

@@ -1,5 +1,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { underGateStep } from "./gate-step-env.mjs";
+import { isGoGateSnapshotCwd } from "./source-split.mjs";
 
 export const GITHUB_ACTIONS_ONLY = "github-actions-only";
 export const GITHUB_ACTIONS_ONLY_ERROR = "RK_GITHUB_ACTIONS_ONLY";
@@ -51,9 +53,21 @@ export function localBuildGranted(root) {
   } catch { return false; }
 }
 
+/**
+ * Inside a gate step the checkout is the gate's own copy of the commit (GATE_HOME/builds/<key>/src): it has no origin to compare, so
+ * the grant is the commit's own tracked file. Outside a gate step this answers false and the origin check above stands.
+ */
+export function gateStepBuildGranted(root, { cwd = process.cwd(), environment = process.env } = {}) {
+  if (!root || !underGateStep(environment) || !isGoGateSnapshotCwd(cwd, environment)) return false;
+  try {
+    const grant = JSON.parse(readFileSync(path.join(root, LOCAL_BUILD_FILE), "utf8"));
+    return grant?.allow === "build-test-publish" && typeof grant.repository === "string" && grant.repository !== "";
+  } catch { return false; }
+}
+
 export function assertReleaseExecutionAllowed({ cwd = process.cwd(), environment = process.env, command = "build" } = {}) {
   const policy = releaseExecutionPolicy(cwd);
-  if (policy.compile === GITHUB_ACTIONS_ONLY && environment.GITHUB_ACTIONS !== "true" && !localBuildGranted(policy.root)) {
+  if (policy.compile === GITHUB_ACTIONS_ONLY && environment.GITHUB_ACTIONS !== "true" && !localBuildGranted(policy.root) && !gateStepBuildGranted(policy.root, { cwd, environment })) {
     throw Object.assign(new Error(`${command} is GitHub Actions only for ${policy.root}; push changes & use managed CI`), { code: GITHUB_ACTIONS_ONLY_ERROR });
   }
   return policy;

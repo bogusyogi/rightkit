@@ -9,7 +9,7 @@ export function unboundSealedFiles(files, digests) {
 
 /**
  * True only when a sealed release manifest carries real post-gate signing receipts and the "signed" checkpoint.
- * Unsigned seals can never use producer-only or commit-qualified gate admission to bypass manifest.files binding.
+ * Unsigned seals can never use producer-only gate admission to bypass manifest.files binding.
  */
 export function hasSignedSealEvidence(manifest) {
   return Boolean(

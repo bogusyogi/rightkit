@@ -45,6 +45,20 @@ test("the agent's default roots include the Go gate's home, so a gate package st
   assert.ok(unset.includes("/Volumes/D/RustRight/home") && unset.includes("/Users/someone/.simple-gate"));
   assert.ok(!unset.some((r) => r === "" || r === "/"), JSON.stringify(unset));
 });
+test("GATE_HOME that is the filesystem root, the home, or a volume root is never a signing root", async () => {
+  const { gateHomeRoots, defaultSigningRoots } = await import("./rightkit-signing-agent.mjs");
+  const home = "/Users/someone";
+  for (const bad of ["/", home, `${home}/`, "/Volumes", "/Volumes/D", "relative/gate", ""]) {
+    const roots = gateHomeRoots(home, { GATE_HOME: bad });
+    assert.ok(!roots.includes(path.resolve(bad || ".")) || bad === "", `${JSON.stringify(bad)} -> ${JSON.stringify(roots)}`);
+    assert.deepEqual(roots, ["/Volumes/D/RustRight/home", "/Users/someone/.simple-gate"], JSON.stringify(bad));
+    const set = defaultSigningRoots(home, "/Volumes/D/.rightkit-managed", [], { GATE_HOME: bad });
+    for (const root of ["/", home, "/Volumes", "/Volumes/D"]) assert.ok(!set.includes(root), `${JSON.stringify(bad)} leaked ${root}`);
+  }
+  const dedicated = gateHomeRoots(home, { GATE_HOME: "/Volumes/D/RustRight/home" });
+  assert.ok(dedicated.includes("/Volumes/D/RustRight/home"));
+  assert.ok(gateHomeRoots(home, { GATE_HOME: "/Volumes/X/gate-home" }).includes("/Volumes/X/gate-home"));
+});
 
 // Prana, 19 December 2026: "Codesign failed (exit 1): ...pulse-hub: replacing existing signature", and nothing else. A
 // codesign that was killed or never started has no exit status; the report must say so instead of a bare first line.

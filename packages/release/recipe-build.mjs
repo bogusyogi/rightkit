@@ -220,7 +220,8 @@ export function validateRecipePlan(plan) {
 }
 
 export const OWN_RIGHT_RELEASE = fileURLToPath(new URL("./cli/right-release.mjs", import.meta.url));
-const SHELL_UNSAFE = /[&|<>^%"!\r\n]/;
+// cmd.exe splits a shell command line on whitespace, ; , and =, and reinterprets & | < > ^ % " ! as operators or quoting.
+const SHELL_UNSAFE = /[&|<>^%"!;,=\s]/;
 
 // pnpm sets npm_execpath to the program it runs as: a JavaScript entry (pnpm.cjs) that node must load, or, from pnpm 12's
 // standalone build, a native executable that node would read as source ("Invalid or unexpected token").
@@ -231,7 +232,11 @@ export function pnpmLaunch(npmExecPath, args, execPath = process.execPath) {
 export function resolveLaunch({ cmd, args = [], platform = process.platform, env = process.env, execPath = process.execPath, ownRightRelease = OWN_RIGHT_RELEASE }) {
   if (cmd === "right-release") return { command: execPath, args: [ownRightRelease, ...args], shell: false };
   if (cmd === "pnpm" && ((args[0] === "exec" && args[1] === "right-release") || args[0] === "right-release")) return { command: execPath, args: [ownRightRelease, ...args.slice(args[0] === "exec" ? 2 : 1)], shell: false };
-  if (cmd === "pnpm" && env.npm_execpath) return { ...pnpmLaunch(env.npm_execpath, args, execPath), shell: false };
+  if (cmd === "pnpm" && env.npm_execpath) {
+    const absolute = platform === "win32" ? path.win32.isAbsolute(env.npm_execpath) : path.isAbsolute(env.npm_execpath);
+    if (!absolute) fail("RECIPE_BUILD_LAUNCH_UNSAFE", `npm_execpath must be an absolute path (got ${JSON.stringify(env.npm_execpath)}); a relative value would be resolved through PATH and the current directory`, { cmd });
+    return { ...pnpmLaunch(env.npm_execpath, args, execPath), shell: false };
+  }
   if (platform === "win32" && !/\.(?:exe|com)$/i.test(cmd)) {
     if ([cmd, ...args].some((value) => SHELL_UNSAFE.test(value))) fail("RECIPE_BUILD_LAUNCH_UNSAFE", `${cmd} needs a shell on Windows and its arguments contain characters a shell would reinterpret; run the release under pnpm (npm_execpath) or name an .exe`, { cmd });
     return { command: cmd, args, shell: true };
@@ -430,7 +435,9 @@ export function runRecipeBuild(rawPlan, { appRoot, env = process.env, platform =
     if (routed?.signingEnvDropped?.length) log(`recipe-build: ${routed.signingEnvDropped.join(", ")} suppresses signing in a direct session and is not forwarded to the broker (GB-06: signing material never rides an adapter request); this carried step runs unsigned and the seal is made outside the broker`);
     const passthrough = !routed || (routed.command === step.cmd && routed.args.length === stepArgs.length && routed.args.every((a, i) => a === stepArgs[i]));
     const run = passthrough ? launch : { command: routed.command, args: routed.args, shell: false };
-    const result = spawnSync(run.command, run.args, { cwd, env: { ...stepEnv, ...(!passthrough && routed.env ? routed.env : {}) }, stdio: "inherit", shell: run.shell, windowsHide: true });
+    // A shell launch on Windows lets cmd.exe search the step's cwd before PATH; this variable stops that search.
+    const noCwdSearch = run.shell && platform === "win32" ? { NoDefaultCurrentDirectoryInExePath: "1" } : {};
+    const result = spawnSync(run.command, run.args, { cwd, env: { ...stepEnv, ...noCwdSearch, ...(!passthrough && routed.env ? routed.env : {}) }, stdio: "inherit", shell: run.shell, windowsHide: true });
     if (result?.error || result?.status !== 0) {
       fail("RECIPE_BUILD_STEP_FAILED", `recipe-build ${step.phase} step ${index} (${step.cmd}) failed (${result?.error?.message ?? `exit ${result?.status ?? result?.signal ?? "unknown"}`}); later steps were not run`, { phase: step.phase, index, cmd: step.cmd, status: result?.status ?? null });
     }

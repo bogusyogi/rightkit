@@ -8,6 +8,7 @@ import { bufferQaFindings } from "./qa-control-scan.mjs";
 import { sealedManifestAllowsContentDevtools } from "./devtools-policy.mjs";
 import { assertManifestRegistryEvidence } from "./rightkit-registry-resolver.mjs";
 import { platformDirOf } from "./platform-dir.mjs";
+import { TEST_SEAL_REFUSED, testSealSources } from "./in-repo-app.mjs";
 
 export function cacheFingerprint({ cargoLockSha256, rustc, target, architecture, features = [] }) {
   const payload = JSON.stringify({
@@ -123,6 +124,8 @@ export function verifySealedRelease(sealedDir, options = {}) {
   if (manifest.kind != null && typeof manifest.kind !== "string") throw new Error("sealed manifest kind must be a string when present");
   if (!manifest.checkpoints?.includes("sealed")) throw new Error("release is not sealed");
   assertManifestRegistryEvidence(manifest, options.legacyReleaseIds ? { legacyReleaseIds: options.legacyReleaseIds } : undefined);
+  // A test seal is read where it is made and where it is install-tested; every other reader (upload, publication) refuses it.
+  if (options.allowTestSeal !== true && testSealSources(manifest).length) throw new Error(`${TEST_SEAL_REFUSED} (${sealedDir})`);
   for (const item of manifest.files ?? []) {
     if (typeof item.name !== "string" || path.basename(item.name) !== item.name || item.name === "." || item.name === "..") throw new Error("unsafe sealed artifact name");
     const file = path.join(sealedDir, item.name);
@@ -171,7 +174,7 @@ export async function runBuildStateMachine({
     }
   }
   if (!ignoreSealed && existsSync(path.join(sealedDir, "release-manifest.json"))) {
-    const sealed = verifySealedRelease(sealedDir);
+    const sealed = verifySealedRelease(sealedDir, { allowTestSeal: true });
     if (sealed.manifest.app !== app || sealed.manifest.version !== version || sealed.manifest.commit !== commit) {
       throw new Error(`sealed release identity mismatch: ${releaseId}`);
     }

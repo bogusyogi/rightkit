@@ -646,7 +646,7 @@ test("install.sh end-to-end: signed manifest verification, healthAssertions, rol
   }
 });
 
-test("install.sh on macOS refuses both unsigned and unnotarized Developer ID binaries under developer-id-notarized policy", { skip: process.platform !== "darwin" }, () => {
+test("install.sh on macOS refuses an unsigned binary and a Developer ID binary without the hardened runtime under developer-id-notarized policy", { skip: process.platform !== "darwin" }, () => {
   const dir = makeTempDir("rk-macos-sig-");
   try {
     const repoDir = join(dir, "repo");
@@ -683,16 +683,27 @@ test("install.sh on macOS refuses both unsigned and unnotarized Developer ID bin
     assert.notEqual(run.status, 0);
     assert.match(run.stderr, /Native macOS signature is invalid|Ad-hoc macOS signature is refused|Developer ID Application/);
 
-    // 2. Developer ID signed but UNNOTARIZED binary (/Users/adrdsouza/Library/RustRight/bin/gate) is also refused by spctl notarization check
-    const localSignedBin = "/Users/adrdsouza/Library/RustRight/bin/gate";
-    if (existsSync(localSignedBin)) {
-      const signedStage = join(dir, "signed-stage");
-      mkdirSync(join(signedStage, "bin"), { recursive: true });
-      copyFileSync(localSignedBin, join(signedStage, "bin", "gate"));
-      const signedOut = join(repoDir, "dist-out-mac-unnotarized");
+    // 2. A Developer ID signature without the hardened runtime is refused. The binary is made here (a temp copy of /usr/bin/true signed
+    // without `--options runtime`), never read from an installed tool whose signature changes over time. With no Developer ID identity
+    // on the host, or one that cannot sign here, this case is skipped.
+    const identities = spawnSync("security", ["find-identity", "-v", "-p", "codesigning"], { encoding: "utf8", timeout: 20000 });
+    const identity = /^\s*\d+\)\s+([0-9A-F]{40})\s+"Developer ID Application:/m.exec(String(identities.stdout ?? ""))?.[1] ?? null;
+    const signedStage = join(dir, "signed-stage");
+    mkdirSync(join(signedStage, "bin"), { recursive: true });
+    const noRuntimeBin = join(signedStage, "bin", "tool");
+    let signedWithoutRuntime = false;
+    if (identity && existsSync("/usr/bin/true")) {
+      copyFileSync("/usr/bin/true", noRuntimeBin);
+      const signed = spawnSync("codesign", ["--force", "--sign", identity, "--timestamp=none", noRuntimeBin], { encoding: "utf8", timeout: 60000 });
+      const shown = spawnSync("codesign", ["--display", "--verbose=2", noRuntimeBin], { encoding: "utf8", timeout: 20000 });
+      const info = `${shown.stdout}${shown.stderr}`;
+      signedWithoutRuntime = signed.status === 0 && info.includes("Authority=Developer ID Application:") && !info.includes("(runtime)");
+    }
+    if (signedWithoutRuntime) {
+      const signedOut = join(repoDir, "dist-out-mac-no-runtime");
       mkdirSync(signedOut, { recursive: true });
-      const signedName = `gate-test-1.0.6-${target}.tar.gz`;
-      createPortableArchive({ sourceDir: signedStage, outputPath: join(signedOut, signedName), executablePaths: ["bin/gate"] });
+      const signedName = `no-runtime-test-1.0.6-${target}.tar.gz`;
+      createPortableArchive({ sourceDir: signedStage, outputPath: join(signedOut, signedName), executablePaths: ["bin/tool"] });
       const signedOutcome = finalizeDirectRelease({
         appRoot: repoDir,
         repoRoot: repoDir,
@@ -700,19 +711,20 @@ test("install.sh on macOS refuses both unsigned and unnotarized Developer ID bin
         config: {
           version: "1.0.6",
           directRelease: {
-            product: "gate-test",
+            product: "no-runtime-test",
             repository: "Orthic-Labs/legion",
             minimumBootstrapVersion: "1.0.0",
             bootstrapVersion: "1.0.6",
-            outputDir: "dist-out-mac-unnotarized",
-            assets: [{ target, name: signedName, archive: `dist-out-mac-unnotarized/${signedName}`, executablePath: "bin/gate", nativeSignaturePolicy: "developer-id-notarized" }],
-            bootstrap: { installRootSubdir: "Orthic Labs/GateTest", executablePath: "bin/gate", acceptedPosixManifestSigners: [TEST_POSIX_SIGNER], allowLocalReleaseRoot: true },
+            outputDir: "dist-out-mac-no-runtime",
+            assets: [{ target, name: signedName, archive: `dist-out-mac-no-runtime/${signedName}`, executablePath: "bin/tool", nativeSignaturePolicy: "developer-id-notarized" }],
+            bootstrap: { installRootSubdir: "Orthic Labs/NoRuntimeTest", executablePath: "bin/tool", acceptedPosixManifestSigners: [TEST_POSIX_SIGNER], allowLocalReleaseRoot: true },
           },
         },
       });
-      const unnotRun = spawnSync("sh", [signedOutcome.posixScriptPath, "--release-root", signedOut, "--root", join(dir, "mac-unnot-install")], { encoding: "utf8" });
-      assert.notEqual(unnotRun.status, 0, "unnotarized Developer ID binary must be refused under developer-id-notarized policy");
-      assert.match(unnotRun.stderr, /hardened runtime|Native macOS notarization check failed|not notarized by Apple/);
+      const noRuntimeRun = spawnSync("sh", [signedOutcome.posixScriptPath, "--release-root", signedOut, "--root", join(dir, "mac-no-runtime-install")], { encoding: "utf8" });
+      assert.notEqual(noRuntimeRun.status, 0, "a Developer ID binary without the hardened runtime must be refused under developer-id-notarized policy");
+      assert.match(noRuntimeRun.stderr, /macOS binary lacks hardened runtime flag/);
+      assert.equal(existsSync(join(dir, "mac-no-runtime-install", "current")), false, "nothing is installed");
     }
 
     // 3. Real notarized bare Mach-O CLI (current node binary) passes with matching TeamIdentifier and fails with wrong TeamIdentifier

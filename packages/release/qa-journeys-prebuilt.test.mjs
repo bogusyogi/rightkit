@@ -128,7 +128,42 @@ test("qa.journeys.prebuilt is validated and the QA command passes the produced i
   const src = readFileSync(new URL("./release-qa-command.mjs", import.meta.url), "utf8");
   assert.match(src, /journeysArgs\.push\("--from-cargo-json", input\.listing, "--prebuilt-attestation", input\.attestation\)/);
   assert.ok(src.indexOf("prepareJourneyInput)(") < src.indexOf("execJourneys(runnerFile"), "the input is produced before `journeys run`");
-  assert.ok(src.indexOf("qa.journeys needs prebuilt") < src.indexOf("execJourneys(runnerFile"), "journeys without a prebuilt input are refused: the rustright build has no broker");
+  const derive = src.indexOf("criticalJourneyIds(loadTomlParse()");
+  assert.ok(derive > 0 && derive < src.indexOf("execJourneys(runnerFile"), "with no --id, QA derives the release-critical ids from the manifest before the run");
+  assert.ok(!/qa\.journeys needs prebuilt/.test(src), "qa.journeys alone is enough: no prebuilt workspace is required");
+});
+test("the build copy is checked again after `journeys run` and before any receipt is read or sealed", () => {
+  const src = readFileSync(new URL("./release-qa-command.mjs", import.meta.url), "utf8");
+  const run = src.indexOf("journeysRun = execJourneys(runnerFile");
+  const recheck = src.indexOf("if (journeysBuildCopy) verifyBuildCopy(");
+  assert.ok(run > 0 && recheck > run, "the recheck follows the journeys run");
+  assert.ok(!/\bcatch\b/.test(src.slice(run, recheck)), "no catch between the run and the recheck can swallow its refusal");
+  const call = src.slice(recheck, src.indexOf("\n", recheck));
+  assert.match(call, /listing: journeysBuildCopy\.listing, repoRoot, commit: source\.commit, appSubpath: journeysBuildCopy\.appSubpath, guard: journeysBuildCopy\.guard/, "the recheck reads the listing captured before the run, at the sealed commit");
+  assert.ok(recheck < src.indexOf("journeysReceiptFromOutput(journeysRun?.stdout)"), "the recheck runs before the receipt is located");
+  assert.ok(recheck < src.indexOf("validateJourneysReceipt({ runnerFile"), "the recheck runs before the receipt is validated");
+  assert.ok(recheck < src.indexOf("sealQaReceipt(buildQaReceipt("), "the recheck runs before anything is sealed");
+});
+test("a gate build that moves the copy during the journeys run fails the recheck with the same refusal as the prepare check", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "rk-jr-"));
+  try {
+    const listingFile = path.join(dir, "listing.json");
+    const listing = `${JSON.stringify({ reason: "compiler-artifact", executable: "/gate/x", manifest_path: "/gate/src/app/qa-e2e/Cargo.toml" })}\n`;
+    writeFileSync(listingFile, listing);
+    const blobs = { "app/rightkit-qa.toml": "a=1\n", "app/package.json": "{}", "app/qa-e2e/helpers/h.ps1": "h" };
+    const spawn = (_bin, argv) => {
+      if (argv[0] === "ls-tree") { const rel = argv.at(-1); return { status: 0, stdout: Buffer.from(Object.keys(blobs).filter((n) => n === rel || n.startsWith(`${rel}/`)).map((n) => `${n}\0`).join("")) }; }
+      return { status: 0, stdout: Buffer.from(blobs[argv[2].split(":")[1]]) };
+    };
+    const copy = { "/gate/src/app/rightkit-qa.toml": "a=1\n", "/gate/src/app/package.json": "{}", "/gate/src/app/qa-e2e/helpers/h.ps1": "h" };
+    const readFile = (file) => { const v = copy[file.split(path.sep).join("/")]; if (v === undefined) throw new Error("ENOENT"); return Buffer.from(v); };
+    const check = () => verifyBuildCopy({ listing: readFileSync(listingFile, "utf8"), repoRoot: "/repo", commit: COMMIT, appSubpath: "app", spawn, readFile });
+    assert.equal(check().checked, 3, "before the run the copy matches the sealed commit");
+    copy["/gate/src/app/qa-e2e/helpers/h.ps1"] = "moved to another commit during the run";
+    assert.throws(check, /build copy at \/gate\/src\/app holds a different qa-e2e\/helpers\/h\.ps1/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("the build copy the run reads must still equal the sealed commit: a moved copy is refused, matching files pass", () => {
@@ -152,4 +187,17 @@ test("the build copy the run reads must still equal the sealed commit: a moved c
   assert.throws(() => verifyBuildCopy({ ...base, guard: ["helpers"] }), /guard entry helpers matches no file/, "a guard that matches nothing is refused, never skipped");
   assert.throws(() => verifyBuildCopy({ ...base, listing: "{}\n" }), /cannot be located/);
   assert.throws(() => verifyBuildCopy({ ...base, spawn: () => ({ status: 1, stderr: "bad" }) }), /git ls-tree failed/);
+});
+
+test("with no workspace named, QA finds the one gate workspace that kept the journey; none or two is refused", () => {
+  const sums = { "journeys/J-017/listing.json": "a".repeat(64) };
+  const step = { folder: "/gate/out/0123456789abcdef", sha256: sums };
+  const base = { class_a: "pass", commit: COMMIT, to: "build", build_digest: "b".repeat(64) };
+  const one = { ...base, workspaces: { app: { stored: [] }, "app-qa-e2e": { stored: [step] } } };
+  assert.equal(storedJourney(one, { commit: COMMIT, id: "J-017" }).folder, step.folder);
+  assert.throws(() => storedJourney({ ...base, workspaces: { app: { stored: [] } } }, { commit: COMMIT, id: "J-017" }), /0 gate workspaces keep journeys\/J-017/);
+  assert.throws(() => storedJourney({ ...base, workspaces: { a: { stored: [step] }, b: { stored: [step] } } }, { commit: COMMIT, id: "J-017" }), /2 gate workspaces keep/);
+  const argv = [];
+  gateStored({ gateBin: "/g", repoRoot: "/r", commit: COMMIT, workspace: null, spawn: (_bin, args) => { argv.push(...args); return { status: 0, stdout: "{}" }; } });
+  assert.ok(!argv.includes("--workspace"), "no workspace is named to the gate when none is configured");
 });

@@ -405,8 +405,8 @@ if (process.argv[1] && realOrSelf(process.argv[1]) === realOrSelf(fileURLToPath(
     options.repo = authority.repo;
     if (!options.dryRun) {
       const sealedDigests = [sha256(authority.sealed.manifestPath), ...(authority.sealed.manifest.files ?? []).map((item) => item.sha256)];
-      admitInstalledQa({ repoRoot: authority.repoRoot, manifest: authority.sealed.manifest, platform: options.platform, configName: path.relative(process.cwd(), authority.configPath) || configName, releaseConfigSha256: sha256(authority.configPath) }, { provider: "github-releases" });
-      const receiptProblem = sealedL18Problem({ repoRoot: authority.repoRoot, manifest: authority.sealed.manifest, platform: options.platform, sealedPackageSha256: sealedDigests });
+      const admitted = admitInstalledQa({ repoRoot: authority.repoRoot, manifest: authority.sealed.manifest, platform: options.platform, configName: path.relative(process.cwd(), authority.configPath) || configName, releaseConfigSha256: sha256(authority.configPath) }, { provider: "github-releases" });
+      const receiptProblem = sealedL18Problem({ verifiedReceipt: admitted.verifiedReceipt, platform: options.platform, sealedPackageSha256: sealedDigests });
       if (receiptProblem) {
         console.error(`right-release github: ${receiptProblem}; publish of ${options.releaseId} refused`);
         process.exit(1);

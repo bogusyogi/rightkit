@@ -166,3 +166,24 @@ test("a TMPDIR on the other disk is passed over for a signing root on the home d
     assert.equal(fs.readFileSync(exe, "utf8"), "signed");
   } finally { if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved; }
 });
+
+test("a failed swap-back of a bundle on another disk restores the original and leaves no swap folders", () => {
+  const w = world();
+  const app = path.join(w.external, "Hub.app");
+  fs.mkdirSync(path.join(app, "Contents/MacOS"), { recursive: true });
+  fs.writeFileSync(path.join(app, "Contents/MacOS/hub"), "unsigned");
+  let renames = 0;
+  const io = { ...w.io, renameSync(from, to) {
+    if (++renames === 2) throw new Error("injected rename failure");
+    return fs.renameSync(from, to);
+  } };
+  const request = (plan) => {
+    fs.writeFileSync(path.join(plan.items[0].path, "Contents/MacOS/hub"), "signed");
+    return { schema: 1, ok: true, results: [{ status: 0, stdout: "", stderr: "" }] };
+  };
+  assert.throws(() => runMacGuiSigning({ ...w.options, io, kind: "codesign", commands: [codesign(app)], request }),
+    (error) => error.code === "MAC_SIGNING_AGENT_STAGING");
+  assert.equal(renames, 3, "the swap-back restored the original after the failed second rename");
+  assert.equal(fs.readFileSync(path.join(app, "Contents/MacOS/hub"), "utf8"), "unsigned");
+  assert.deepEqual(fs.readdirSync(w.external), ["Hub.app"], "no .rk-unsigned-* or .rk-signed-* siblings");
+});

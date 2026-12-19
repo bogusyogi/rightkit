@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import test from "node:test";
 import { installAppWindows } from "./install-app-windows.mjs";
+import { previousPathOf } from "./in-place-install.mjs";
 
 // An in-memory Windows file system: enough for the installer mode's backup, run and checks.
 function memfs(files) {
@@ -45,6 +46,22 @@ test("an installer that writes the exe is reported with the old and new digests"
   const replaced = events.find((e) => e.name === "replaced");
   assert.equal(replaced.sha256, sha("new"));
   assert.equal(replaced.previousSha256, sha("old"));
+});
+
+test("an installer that rewrites a payload file but leaves the exe untouched is refused and the payload is rolled back", () => {
+  const dll = `${opts.dest}\\resources.dll`;
+  const previous = previousPathOf(opts.dest);
+  const fs = memfs({
+    [opts.installer]: { data: Buffer.from("setup"), mtimeMs: 1 },
+    [exe]: { data: Buffer.from("old-exe"), mtimeMs: 100, ctimeMs: 100 },
+    [dll]: { data: Buffer.from("resources-v1"), mtimeMs: 100 },
+  });
+  const run = () => { fs.map.set(fs.key(dll), { data: Buffer.from("resources-v2"), mtimeMs: 200 }); return { status: 0 }; };
+  assert.throws(() => installAppWindows({ ...opts, payload: ["resources.dll"] }, { platform: "win32", fs, run }),
+    (error) => error.code === "installer-noop" && /restored the 2 payload file/.test(error.message));
+  assert.equal(fs.map.get(fs.key(dll)).data.toString(), "resources-v1");
+  assert.equal(fs.map.get(fs.key(exe)).data.toString(), "old-exe");
+  assert.ok(![...fs.map.keys()].some((k) => k.startsWith(`${fs.key(previous)}\\`) || k === fs.key(previous)));
 });
 
 test("reinstalling the same build still counts: NSIS keeps the mtime, but the rewrite moves the NTFS change time", () => {

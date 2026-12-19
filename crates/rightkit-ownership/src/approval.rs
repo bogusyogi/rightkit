@@ -996,3 +996,15 @@ pub fn object(pairs: Vec<(&str, Value)>) -> Value {
     }
     Value::Object(map)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::shipped_registration;
+
+    #[test]
+    fn shipped_list_registers_prana_and_playright_and_not_pulse() {
+        assert!(shipped_registration("https://github.com/bogusyogi/prana").is_some());
+        assert!(shipped_registration("https://github.com/orthic-labs/playright").is_some());
+        assert!(shipped_registration("https://github.com/bogusyogi/pulse").is_none());
+    }
+}

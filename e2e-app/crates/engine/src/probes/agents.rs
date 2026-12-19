@@ -7,7 +7,7 @@
 //! Needs: engine dependency on `rightkit-agents` with features `["claude", "codex"]` (default features are empty and the
 //! `claude`/`codex` modules do not exist without them). The `session` feature's `Session::spawn` is not exercised: it needs a
 //! vendor-CLI stand-in executable, and a stand-in would not be the vendor CLI; add one only as an engine fake-CLI mode.
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -165,6 +165,9 @@ fn claude_part() -> Result<Value, String> {
     Ok(json!({"events": events.len(), "denials": 1, "argv": args.len()}))
 }
 
+/// The longest line the in-probe server accepts from the client under test.
+const FAKE_SERVER_LINE_LIMIT: usize = 1 << 20;
+
 /// The in-probe `codex app-server`: JSON lines over a socket, one approval-bearing turn. Returns the decisions it received.
 fn codex_server(stream: TcpStream) -> Result<Vec<String>, String> {
     stream
@@ -178,17 +181,18 @@ fn codex_server(stream: TcpStream) -> Result<Vec<String>, String> {
             .map_err(|e| format!("server write: {e}"))
     };
     let mut decisions = Vec::new();
+    // The fake server reads with RightKit's own bounded JSON-line reader, like the real ones.
+    let mut frame = Vec::new();
     loop {
-        let mut line = String::new();
-        if reader
-            .read_line(&mut line)
-            .map_err(|e| format!("server read: {e}"))?
-            == 0
-        {
+        let Some(msg) = rightkit_sidecar::read_json_line::<_, Value>(
+            &mut reader,
+            &mut frame,
+            FAKE_SERVER_LINE_LIMIT,
+        )
+        .map_err(|e| format!("server read: {e}"))?
+        else {
             return Ok(decisions);
-        }
-        let msg: Value =
-            serde_json::from_str(line.trim()).map_err(|e| format!("client sent non-json: {e}"))?;
+        };
         let (id, method) = (
             msg.get("id").cloned(),
             msg["method"].as_str().unwrap_or("").to_string(),
@@ -232,16 +236,13 @@ fn codex_server(stream: TcpStream) -> Result<Vec<String>, String> {
                     ),
                 ] {
                     send(json!({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}))?;
-                    let mut answer = String::new();
-                    if reader
-                        .read_line(&mut answer)
-                        .map_err(|e| format!("server read answer: {e}"))?
-                        == 0
-                    {
-                        return Err("client hung up before answering an approval".into());
-                    }
-                    let a: Value =
-                        serde_json::from_str(answer.trim()).map_err(|e| e.to_string())?;
+                    let a: Value = rightkit_sidecar::read_json_line(
+                        &mut reader,
+                        &mut frame,
+                        FAKE_SERVER_LINE_LIMIT,
+                    )
+                    .map_err(|e| format!("server read answer: {e}"))?
+                    .ok_or("client hung up before answering an approval")?;
                     if a["id"] != rid {
                         return Err(format!("approval answered for the wrong id: {a}"));
                     }

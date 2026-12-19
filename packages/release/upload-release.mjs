@@ -55,8 +55,8 @@ repo = authority.repo;
 
 if (!dryRun) {
   const sealedDigests = [createHash("sha256").update(readFileSync(sealed.manifestPath)).digest("hex"), ...(sealed.manifest.files ?? []).map((item) => item.sha256)];
-  admitInstalledQa({ repoRoot, manifest: sealed.manifest, platform, configName: path.relative(process.cwd(), configPath) || configName, releaseConfigSha256: createHash("sha256").update(readFileSync(configPath)).digest("hex") }, { provider: "github-releases" });
-  const receiptProblem = sealedL18Problem({ repoRoot, manifest: sealed.manifest, platform, sealedPackageSha256: sealedDigests });
+  const admitted = admitInstalledQa({ repoRoot, manifest: sealed.manifest, platform, configName: path.relative(process.cwd(), configPath) || configName, releaseConfigSha256: createHash("sha256").update(readFileSync(configPath)).digest("hex") }, { provider: "github-releases" });
+  const receiptProblem = sealedL18Problem({ verifiedReceipt: admitted.verifiedReceipt, platform, sealedPackageSha256: sealedDigests });
   if (receiptProblem) fail(`${receiptProblem}; upload of ${releaseId} refused`);
 }
 const stateRoot = path.join(repoRoot, ".right-release", "state", releaseId, platformDir);

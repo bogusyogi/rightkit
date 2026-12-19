@@ -103,7 +103,8 @@ test("the wiring: the upload gate asks after the commit check and before the con
   assert.match(gate, /throw new Error\(`gate admission refused: \$\{admissionRefusal\}`\)/);
   const release = src("./build-release.mjs");
   assert.match(release, /\.\.\.\(gateAdmission \? \{ gateAdmission \} : \{\}\),\n\s+tools: toolVersions,/, "the manifest carries gateAdmission");
-  assert.match(release, /gateAdmissionRecord\(\{ commit, stored: readGateStored\(\{ commit, repo: repoRoot \}\) \}\);\n\s+sealRelease\(\{ gateAdmission,/);
+  assert.match(release, /: gateAdmissionRecord\(\{ commit, stored: readGateStored\(\{ commit, repo: repoRoot \}\) \}\);\n\s+if \(signOnly && gateAdmission\?\.binding !== "producer"\) fail\([^\n]*\n\s+sealRelease\(\{ gateAdmission,/);
+  assert.match(release, /\? gateAdmissionRecord\(\{ commit, stored: storedApp\.stored, /, "the sign half seals with the reply it took the app from, not a second one");
   assert.doesNotMatch(release, /const managedCandidate = path\.join\(managed, path\.basename\(file\)\);/, "the undated basename fallback is gone");
   assert.match(release, /managedArtifactCandidate\(\{ managedDir: managed, file, since \}\)/);
 });

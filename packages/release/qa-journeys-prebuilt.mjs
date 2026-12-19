@@ -1,6 +1,6 @@
 // The journeys' prebuilt input, read back out of the gate's stored build. `right-release journeys-build` (a gate step) kept each
-// journey's listing and executables as step outputs; this asks `gate stored <repo> --commit <sha> --to build --workspace <id>`
-// for that stored step, checks every kept file against the gate's own sha256 map and the bytes on disk, rewrites the listing's
+// journey's listing and executables as step outputs; this asks `gate stored <repo> --commit <sha> --to build` for the one
+// workspace whose stored step kept them (a configured legacy workspace id narrows it), checks every kept file against the gate's own sha256 map and the bytes on disk, rewrites the listing's
 // executable paths to the stored copies, and writes the attestation `rightkit-qa journeys run --from-cargo-json <listing>
 // --prebuilt-attestation <file>` consumes (rightkit.journeys.prebuilt-input/1). Nothing is compiled here.
 //
@@ -20,7 +20,7 @@ const refuse = (message) => new Error(`journeys prebuilt input refused: ${messag
 
 /** Ask the gate what it stored for the build stage of `commit`. Returns the parsed JSON; a non-JSON answer is a refusal. */
 export function gateStored({ gateBin, repoRoot, commit, workspace, spawn = spawnSync }) {
-  const result = spawn(gateBin, ["stored", repoRoot, "--commit", commit, "--to", "build", "--workspace", workspace], { cwd: repoRoot, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  const result = spawn(gateBin, ["stored", repoRoot, "--commit", commit, "--to", "build", ...(workspace ? ["--workspace", workspace] : [])], { cwd: repoRoot, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
   if (result.error) throw refuse(`the gate did not start (${result.error.message})`);
   let stored = null;
   try { stored = JSON.parse(String(result.stdout ?? "")); } catch { /* reported below */ }
@@ -29,7 +29,7 @@ export function gateStored({ gateBin, repoRoot, commit, workspace, spawn = spawn
 }
 
 /** The stored build step that kept `journeys/<id>/listing.json`: { folder, sums }. Throws unless exactly one step holds it. */
-export function storedJourney(stored, { commit, workspace, id }) {
+export function storedJourney(stored, { commit, workspace = null, id }) {
   if (!ID.test(id)) throw refuse(`journey id ${JSON.stringify(id)} is not a plain id`);
   if (stored.class_a !== "pass") throw refuse(`the gate's Class A for ${String(stored.commit ?? commit).slice(0, 12)} is ${JSON.stringify(stored.class_a ?? null)}, not pass`);
   if (String(stored.commit ?? "").toLowerCase() !== String(commit).toLowerCase()) {
@@ -37,12 +37,19 @@ export function storedJourney(stored, { commit, workspace, id }) {
   }
   if (stored.to !== "build") throw refuse(`the gate answered for stage ${JSON.stringify(stored.to ?? null)}, not build`);
   if (!HEX64.test(stored.build_digest ?? "")) throw refuse("the gate gave no valid build_digest");
+  const key = `journeys/${id}/listing.json`;
+  const keeps = (ws) => (Array.isArray(ws?.stored) ? ws.stored : []).some((entry) => entry?.sha256 && Object.hasOwn(entry.sha256, key));
+  if (!workspace) {
+    // The gate derives the journeys step from journeys.toml, so the workspace that kept the journey is found, never configured.
+    const found = Object.entries(stored.workspaces ?? {}).filter(([, ws]) => keeps(ws)).map(([name]) => name);
+    if (found.length !== 1) throw refuse(`${found.length} gate workspaces keep ${key} for this commit (need exactly 1): the gate build must run the journeys step it derives from journeys.toml`);
+    [workspace] = found;
+  }
   const space = stored.workspaces?.[workspace];
   if (!space) throw refuse(`the gate has no workspace ${JSON.stringify(workspace)} for this commit`);
   if (Array.isArray(space.not_stored) && space.not_stored.length > 0) throw refuse(`workspace ${workspace} has steps not stored for this commit (${space.not_stored.join(", ")}): the gate build must pass first`);
-  const key = `journeys/${id}/listing.json`;
   const holders = (Array.isArray(space.stored) ? space.stored : []).filter((entry) => entry?.sha256 && Object.hasOwn(entry.sha256, key));
-  if (holders.length !== 1) throw refuse(`${holders.length} stored steps of workspace ${workspace} keep ${key} (need exactly 1): the gate build step must run \`right-release journeys-build --id ${id}\``);
+  if (holders.length !== 1) throw refuse(`${holders.length} stored steps of workspace ${workspace} keep ${key} (need exactly 1): the gate build step must build ${id}`);
   const [step] = holders;
   if (typeof step.folder !== "string" || !path.isAbsolute(step.folder)) throw refuse(`the stored folder ${JSON.stringify(step.folder)} is not an absolute path`);
   const sums = {};
@@ -181,7 +188,7 @@ export function mergeJourneyInputs(inputs) {
 /** The full producer: ask the gate, verify, write `<outDir>/listing.json` and `<outDir>/attestation.json`. Returns their paths. */
 export function prepareJourneyInput({ repoRoot, commit, workspace, ids, gateBin, outDir, appSubpath, guard, spawn = spawnSync, readFile, readCopyFile }) {
   if (!gateBin) throw refuse("no gate binary was located");
-  if (!Array.isArray(ids) || ids.length === 0) throw refuse("no journey id was selected (pass --id <journey id> in qa.journeys.args)");
+  if (!Array.isArray(ids) || ids.length === 0) throw refuse("no journey id was selected: the manifest declares no release-critical journey for this platform");
   if (!/^[0-9a-f]{40}$/i.test(String(commit))) throw refuse(`commit ${JSON.stringify(commit)} is not a full sha`);
   const stored = gateStored({ gateBin, repoRoot, commit, workspace, spawn });
   const merged = mergeJourneyInputs(ids.map((id) => buildJourneyInput({ stored, commit, workspace, id, ...(readFile ? { readFile } : {}) })));

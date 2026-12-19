@@ -3,7 +3,7 @@
 // Unsigned seals bind every file in manifest.files directly to `gate stored` (`--to package`, non-empty stored outputs).
 // Signed desktop/app seals (`hasSignedSealEvidence(manifest)`) split unsigned gate-built producer outputs (`producer.files[]`)
 // from post-gate signed/notarized final artifacts (`final.files[]`, admitted via signing/notarization receipts + installed QA):
-// `gate stored --to compile` (or `--to package`) binds producer outputs when stored, or records `binding: "commit-qualified"`
+// `gate stored --to compile` (or `--to package`) binds producer outputs when stored; with nothing stored there is no record (admission on the commit alone is retired)
 // over the exact passing workspaces when `.gate.toml` steps declare no `outputs`.
 // A reply that is not a clean pass writes nothing. An existing gateAdmission is never rewritten, and sealed files are untouched.
 import fs from "node:fs";
@@ -83,7 +83,8 @@ export function fillGateAdmission({ repo = process.cwd(), commit, to = null, rea
     const stored = readStored({ commit, repo: root, to: requestedStage, requireOutputs: false });
     const record = gateAdmissionRecord({ commit, stored, to: requestedStage, allowEmptyOutputs: true });
     if (!record) {
-      for (const p of (stored?.problems?.length ? stored.problems : [`\`gate stored --to ${requestedStage}\` gave no clean pass`])) {
+      const nothingStored = stored?.ok === true ? [`the gate stored no app output for ${commit}: a signed release is admitted only on the files the gate stored. Build the app in the gate (\`right-release build-app\`, the step the gate derives) and run \`right-release package\` again`] : null;
+      for (const p of (stored?.problems?.length ? stored.problems : nothingStored ?? [`\`gate stored --to ${requestedStage}\` gave no clean pass`])) {
         problems.push(`gate admission not written: ${p}`);
       }
     } else {

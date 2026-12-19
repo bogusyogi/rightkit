@@ -113,7 +113,12 @@ function agentCopies({ io, run, home, roots }) {
       if (!io.existsSync(to) || !io.statSync(to).isDirectory()) { io.renameSync(temp, to); return; }
       const old = `${to}.rk-unsigned-${process.pid}`;
       io.renameSync(to, old);
-      io.renameSync(temp, to);
+      try { io.renameSync(temp, to); }
+      catch (error) {
+        io.renameSync(old, to);
+        io.rmSync(temp, { recursive: true, force: true });
+        throw new MacSigningSessionError("MAC_SIGNING_AGENT_STAGING", `Could not put the signed copy back at ${to}: ${error.message}`);
+      }
       io.rmSync(old, { recursive: true, force: true });
     },
     unstage(text) { return copies.reduce((out, { source, target }) => out.split(target).join(source), String(text)); },

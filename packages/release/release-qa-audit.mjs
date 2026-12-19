@@ -54,7 +54,12 @@ export function admitInstalledQa(opts, { provider, now = () => new Date(), ...ho
     return record;
   }
   const { loaded, app, mode } = policyContext(opts, hooks, "installed");
-  const result = admitInstalled(() => assertInstalledQaAdmission({ ...opts, afterVerify: hardening("installed", opts, loaded, { ...hooks, now }) }), { mode, app });
+  const harden = hardening("installed", opts, loaded, { ...hooks, now });
+  let verifiedReceipt = null;
+  const result = admitInstalled(() => assertInstalledQaAdmission({
+    ...opts,
+    afterVerify: (receipt) => { verifiedReceipt = receipt; return harden(receipt); },
+  }), { mode, app });
   const record = {
     status: "passed",
     receiptDigest: result.digest,
@@ -68,14 +73,15 @@ export function admitInstalledQa(opts, { provider, now = () => new Date(), ...ho
   } catch (error) {
     (hooks.warn ?? ((line) => console.error(line)))(`[right-release] QA warning: could not record installed QA status at ${file} (${error.message}); release continues.`);
   }
-  return record;
+  // The verified receipt object is returned for L18 only; it is never written to qa-installed.json.
+  return { ...record, verifiedReceipt };
 }
 
-// L18 after admitInstalledQa has verified the sealed installed receipt: its values are derived from that receipt. A mobile platform
-// has no installed QA lane and no receipt, so there is nothing to derive.
-export function sealedL18Problem({ repoRoot, manifest, platform, sealedPackageSha256 }) {
+// L18 evaluates the receipt object that admitInstalledQa verified, never a second read of the file on disk.
+// A mobile platform has no installed QA lane and no receipt, so there is nothing to derive.
+export function sealedL18Problem({ verifiedReceipt, platform, sealedPackageSha256 }) {
   if (MOBILE_PLATFORMS.has(platform)) return null;
-  return sealedQaReceiptProblem(readQaReceipt(qaReceiptPath({ repoRoot, releaseId: manifest.releaseId, platform, stage: "installed" })), { sealedPackageSha256 });
+  return sealedQaReceiptProblem(verifiedReceipt ?? null, { sealedPackageSha256 });
 }
 const readJson = (file) => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; } };
 const subdirs = (dir) => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name) : []);

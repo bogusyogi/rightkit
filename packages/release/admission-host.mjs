@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { PROTECTED_SECRETS, protectedSecretStoreCommand } from "./protected-credentials.mjs";
+import { PROTECTED_SECRETS, createCredentialStore, protectedSecretStoreCommand } from "./protected-credentials.mjs";
+import { locateManagedGate, verifyManagedGate } from "./gate/go-door.mjs";
+import { underGateStep } from "./gate-step-env.mjs";
+import { MIN_GATE_FOR_STORED_APP, isSplitTarget } from "./sign-half.mjs";
 import { brokerManagedHost } from "./cargo-contract.mjs";
 import { CredentialProviderError, providerPlatformOf, updaterCredentialProvider } from "./credential-provider.mjs";
 import { ManagedHostEnvSecretError, isManagedHost } from "./managed-host-secrets.mjs";
@@ -131,8 +134,74 @@ function windowsEnv(ctx) {
 // demanding signing material on a host that does not sign, such as a GitHub-hosted compile runner (bogusyogi/rightkit#2053).
 export const COMPILE_STAGE_DEFER = "signing hosts are checked where the build signs (--to package, or the release-candidate lane in CI), never at compile";
 const atCompileStage = (ctx) => ctx.env?.RK_ADMISSION_STAGE === "compile";
+// `right-release package` (the sign half) starts no compiler: it asks for no cargo, no rustc and no sccache.
+const atSignStage = (ctx) => ctx.env?.RK_ADMISSION_STAGE === "sign";
+
+const compareSemver = (a, b) => {
+  const pa = String(a ?? "").split(".").map(Number);
+  const pb = String(b ?? "").split(".").map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+};
+
+const AT_HOST_GATE = {
+  id: "host-gate",
+  tier: "host",
+  run(ctx) {
+    if (underGateStep(ctx.env)) return { na: "running inside a gate step" };
+    if (atCompileStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
+    const located = (ctx.locateManagedGate ?? locateManagedGate)({ env: ctx.env, platform: ctx.hostPlatform, exists: ctx.exists });
+    if (!located?.gate) return [located?.problem ?? "the RustRight gate is not installed on this host"];
+    const identity = (ctx.verifyManagedGate ?? verifyManagedGate)(located.gate, {
+      spawn: ctx.spawn, env: ctx.env, readFile: (file) => ctx.fs.readFileSync(file),
+    });
+    if (identity?.problem) return [identity.problem];
+    if (isSplitTarget(ctx.platform, ctx.config) && compareSemver(identity.version, MIN_GATE_FOR_STORED_APP) < 0) {
+      return [`the installed gate is ${identity.version}; split build-app/package requires gate ${MIN_GATE_FOR_STORED_APP} or later`];
+    }
+    return undefined;
+  },
+};
+
+const AT_HOST_R2 = {
+  id: "host-r2",
+  tier: "host",
+  run(ctx) {
+    if (ctx.config?.distribution?.provider !== "r2-rightapps") return { na: "distribution.provider is not r2-rightapps" };
+    if (atCompileStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
+    if (ctx.mode !== "doctor" && atSignStage(ctx)) return { notRun: "R2 credentials are checked by doctor and upload" };
+    const store = ctx.credentialStore ?? createCredentialStore({ env: ctx.env, platform: ctx.hostPlatform });
+    try {
+      store.read("cloudflare-api-token");
+      return undefined;
+    } catch (error) {
+      if (!isManagedHost(ctx.env) && filled(ctx.env?.CLOUDFLARE_API_TOKEN)) return undefined;
+      return [error.message];
+    }
+  },
+};
+
+const AT_HOST_DELL = {
+  id: "host-dell",
+  tier: "host",
+  run(ctx) {
+    const wantsDell = (ctx.hostPlatform === "darwin" && Boolean(ctx.config?.targets?.win)) || ctx.env?.RIGHT_RELEASE_CHECK_DELL === "1";
+    if (!wantsDell) return { na: "Windows peer check applies on macOS when targets.win is declared" };
+    if (ctx.mode !== "doctor") return { notRun: "Dell SSH reachability is probed by right-release doctor and ship" };
+    const host = filled(ctx.env?.RIGHT_RELEASE_DELL_HOST) ? String(ctx.env.RIGHT_RELEASE_DELL_HOST).trim() : "dell";
+    const result = ctx.spawn("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host, "echo ok"], { encoding: "utf8", windowsHide: true, timeout: 10_000 });
+    if (result?.status === 0) return undefined;
+    return { notRun: `Dell host ${host} is unreachable over SSH (${why(result) || `exit ${result?.status ?? "none"}`}); verify Tailscale/OpenSSH before running Windows release steps` };
+  },
+};
 
 export const HOST_ROWS = Object.freeze([
+  AT_HOST_GATE,
+  AT_HOST_R2,
+  AT_HOST_DELL,
   {
     id: "host-tools",
     tier: "host",
@@ -143,7 +212,7 @@ export const HOST_ROWS = Object.freeze([
       const hasPackageJson = ctx.exists(path.join(root, "package.json"));
       const nativeIos = ctx.nativeIos();
       const projectType = ctx.projectType();
-      const required = requiredBuildExecutables({ projectType, packageManager, usesPackageManager: nativeIos ? hasPackageJson : Boolean(config.packageManager) || hasPackageJson, usesCargo: !nativeIos && projectType !== "go" });
+      const required = requiredBuildExecutables({ projectType, packageManager, usesPackageManager: nativeIos ? hasPackageJson : Boolean(config.packageManager) || hasPackageJson, usesCargo: !nativeIos && projectType !== "go" && !atSignStage(ctx) });
       const present = new Set();
       for (const name of required) {
         if (name === "git") continue;
@@ -358,6 +427,7 @@ export const HOST_ROWS = Object.freeze([
     id: "host-cache-mode",
     tier: "host",
     run(ctx) {
+      if (atSignStage(ctx)) return { na: "the sign half has no build cache" };
       if (ctx.projectType() === "go") return { na: "Go builds use the Go toolchain cache" };
       if (ctx.projectType() === "swiftpm" || ctx.nativeIos()) return { na: "SwiftPM and native iOS builds plan their own cache" };
       let mode;
@@ -376,6 +446,7 @@ export const HOST_ROWS = Object.freeze([
     after: ["build-inputs", "media-sidecar-plan"],
     run(ctx) {
       if (ctx.target.mediaSidecar === undefined || (ctx.platform !== "mac" && ctx.platform !== "win")) return { na: "the target declares no mediaSidecar" };
+      if (atSignStage(ctx)) return { na: "the build half read the sidecar catalog (it needs cargo metadata, which the sign half never starts)" };
       let sidecar;
       try { sidecar = validateMediaSidecarConfig(ctx.target.mediaSidecar, { platform: ctx.platform }); } catch { return { skipped: "an invalid mediaSidecar configuration is reported by the media-sidecar rule" }; }
       if (sidecar.catalog) return { na: "the config names the catalog; the media-sidecar-plan row reads it" };

@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { GO_STAGES, locateManagedGate, verifyManagedGate } from "./gate/go-door.mjs";
 import { finalFilesMismatch, hasSignedSealEvidence, unboundSealedFiles } from "./sealed-file-binding.mjs";
+import { isLinkValue, linkDigest } from "./unsigned-app.mjs";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -75,6 +76,7 @@ export function readGateStored({ commit, to = "package", requireOutputs = true, 
   if (!spaces || Object.keys(spaces).length === 0) return { ...early(...problems, "`gate stored` lists no workspace"), reply };
   const selected = workspace ? [workspace] : Object.keys(spaces);
   const entries = [];
+  const steps = [];
   for (const id of selected) {
     const space = spaces[id];
     if (!isObject(space)) { problems.push(`\`gate stored\` lists no workspace ${JSON.stringify(id)}`); continue; }
@@ -82,20 +84,25 @@ export function readGateStored({ commit, to = "package", requireOutputs = true, 
     if (space.not_stored.length) problems.push(`workspace ${id}: the gate keeps no output for step(s) ${space.not_stored.map(String).join(", ")}`);
     for (const s of space.stored) {
       if (!isObject(s) || typeof s.step !== "string" || typeof s.folder !== "string" || !path.isAbsolute(s.folder) || !isObject(s.sha256)) { problems.push(`workspace ${id}: a stored entry is not {step, folder (absolute), sha256}`); continue; }
+      steps.push({ workspace: id, step: s.step, kind: typeof s.kind === "string" ? s.kind : null, class: s.class ?? null, folder: s.folder, files: { ...s.sha256 } });
       for (const [rel, digest] of Object.entries(s.sha256)) {
+        // The gate records a link as "link to <target>" and keeps its mode and bytes out of it: a link's digest is the SHA-256 of that text.
+        if (isLinkValue(digest)) { entries.push({ workspace: id, step: s.step, rel, folder: s.folder, digest: linkDigest(digest), link: digest.slice("link to ".length) }); continue; }
         if (typeof digest !== "string" || !HEX64.test(digest)) { problems.push(`workspace ${id}, step ${s.step}: ${rel} has no SHA-256 (${JSON.stringify(digest)})`); continue; }
         entries.push({ workspace: id, step: s.step, rel, folder: s.folder, digest });
       }
     }
   }
   if (requireOutputs && !entries.length) problems.push("`gate stored` lists no stored output at all: a passing Class A with nothing stored admits no archive");
-  return { ok: problems.length === 0, early: false, problems, entries, workspaces: selected.slice().sort(), digests, reply };
+  return { ok: problems.length === 0, early: false, problems, entries, steps, workspaces: selected.slice().sort(), digests, reply };
 }
 
 // An app's sealed release names what the gate stored for its commit (orthic#36 RK-03, "bind admitted inputs to final bytes"): the manifest's
 // gateAdmission is { commit, to, entries: [{ workspace, step, rel, sha256 }] } for direct gate-stored outputs, or with
-// `binding: "producer" | "commit-qualified"` + `workspaces` for post-gate signed desktop releases whose final signed .dmg/.exe/.sig files
+// `binding: "producer"` + `workspaces` for post-gate signed desktop releases whose final signed .dmg/.exe/.sig files
 // are verified via signing/notarization receipts + installed QA rather than stored inside the build gate (OD-10 / S15).
+// A signed release is admitted only on the unsigned files the gate stored, each with the gate's own SHA-256 and the build.json digest
+// the gate reported. There is no admission on the commit alone ("commit-qualified" is retired and refused).
 // A reply that is not a clean pass has no record: a seal made then carries none.
 const entryKey = (e) => `${e.workspace}/${e.step}/${e.rel}`;
 const byKey = (a, b) => (entryKey(a) < entryKey(b) ? -1 : entryKey(a) > entryKey(b) ? 1 : 0);
@@ -113,6 +120,7 @@ const digestRefusal = (sealed, fresh) => {
   }
   return sealed.tests_status !== undefined && sealed.tests_status !== "pass" ? `the sealed release's gateAdmission has tests_status ${JSON.stringify(sealed.tests_status)}, not "pass"` : null;
 };
+const COMMIT_QUALIFIED_RETIRED = "the sealed release was admitted on its commit alone (binding \"commit-qualified\"), which is retired: a release is admitted only on the files the gate stored. Build the app in the gate (`right-release build-app`, the step the gate derives) and run `right-release package` again";
 export function gateAdmissionRecord({ commit, stored, to = null, allowEmptyOutputs = false } = {}) {
   if (!stored || stored.ok !== true) return null;
   const rawEntries = Array.isArray(stored.entries) ? stored.entries : [];
@@ -125,28 +133,35 @@ export function gateAdmissionRecord({ commit, stored, to = null, allowEmptyOutpu
   if (!SEAL_ADMISSION_STAGES.has(stage)) return null;
   const workspaces = normalizedWorkspaces(stored);
   if (!workspaces.length) return null;
+  // No stored output, no record: a commit the gate passed without storing the app admits nothing.
+  if (!entries.length) return null;
   return {
     commit,
     to: stage,
-    binding: entries.length > 0 ? "producer" : "commit-qualified",
+    binding: "producer",
     workspaces,
     entries,
     ...recordDigests(stored),
   };
 }
 
+/** The manifest's producer.files for a producer-bound record: the unsigned files the gate stored, each with the gate's own SHA-256. */
+export const producerFilesOf = (gateAdmission) => (gateAdmission?.binding === "producer"
+  ? gateAdmission.entries.map((e) => ({ workspace: e.workspace, step: e.step, rel: e.rel, name: path.basename(e.rel), sha256: e.sha256 }))
+  : null);
+
 // The refusal (a sentence) when a sealed manifest's gateAdmission does not hold, or null. `readStored` is asked only after the manifest's own claim is
 // well formed and names `commit`, and only once: it is `gate stored` and nothing else.
 // - Default / legacy (`binding` omitted or `"stored-outputs"`): requires `to === "package"`, non-empty `entries`, and binds every `files` digest.
 // - `"producer"`: requires signed seal evidence (`hasSignedSealEvidence(manifest)`), `to` in `"compile"|"package"`, exact workspaces + stored
 //   producer digests, and binds `manifest.producer.files` (never expecting final signed .dmg/.exe/.sig to appear in `gate stored`).
-// - `"commit-qualified"`: requires signed seal evidence (`hasSignedSealEvidence(manifest)`), `to` in `"compile"|"package"`, exact workspaces with
-//   `class_a === "pass"` and zero `not_stored` steps, and zero stored outputs (when `.gate.toml` build/package steps declare no `outputs`).
+// - `"commit-qualified"` (retired): refused. It admitted a release on its commit alone, with no stored file to compare.
 export function gateAdmissionRefusal({ gateAdmission, commit, readStored, files, manifest } = {}) {
   if (!isObject(gateAdmission)) return "the sealed release carries no gateAdmission, so nothing ties its bytes to what the gate stored for a qualified commit; run `right-release admit-seal` after the gate run for this commit has passed";
   if (gateAdmission.commit !== commit) return `the sealed release's gateAdmission is for commit ${JSON.stringify(gateAdmission.commit ?? null)}, the checkout is at ${commit}`;
   const binding = gateAdmission.binding ?? "stored-outputs";
-  if (!["stored-outputs", "producer", "commit-qualified"].includes(binding)) {
+  if (binding === "commit-qualified") return COMMIT_QUALIFIED_RETIRED;
+  if (!["stored-outputs", "producer"].includes(binding)) {
     return `the sealed release's gateAdmission has unsupported binding ${JSON.stringify(binding)}`;
   }
   const finalProblem = finalFilesMismatch(manifest);
@@ -186,21 +201,16 @@ export function gateAdmissionRefusal({ gateAdmission, commit, readStored, files,
   }
   const sealed = gateAdmission.entries;
   if (!Array.isArray(sealed)) return "the sealed release's gateAdmission entries must be an array";
-  if (binding === "producer") {
+  {
     if (sealed.length === 0) return "the sealed release's producer gateAdmission lists no stored entry";
     for (const e of sealed) if (!isObject(e) || typeof e.workspace !== "string" || typeof e.step !== "string" || typeof e.rel !== "string" || typeof e.sha256 !== "string" || !HEX64.test(e.sha256)) return "the sealed release's gateAdmission has an entry that is not { workspace, step, rel, sha256 (64-hex) }";
     const producerFiles = manifest?.producer?.files;
     if (!Array.isArray(producerFiles) || producerFiles.length === 0) {
       return "the sealed release carries producer gateAdmission but lists no producer.files to bind";
     }
-  } else {
-    if (sealed.length !== 0) return "commit-qualified gateAdmission must carry empty entries (use binding \"producer\" when gate stored outputs exist)";
-    if (Array.isArray(manifest?.producer?.files) && manifest.producer.files.length > 0) {
-      return "the sealed release lists producer.files under commit-qualified admission without stored producer digests; re-run `right-release admit-seal`";
-    }
   }
 
-  const fresh = readStored({ commit, to: gateAdmission.to, requireOutputs: binding === "producer" });
+  const fresh = readStored({ commit, to: gateAdmission.to, requireOutputs: true });
   if (!fresh || fresh.ok !== true) return `the gate does not report ${commit} qualified at stage ${gateAdmission.to} now: ${(fresh?.problems ?? ["no answer"]).slice(0, 4).join("; ")}`;
   const staleDigest = digestRefusal(gateAdmission, fresh);
   if (staleDigest) return staleDigest;
@@ -214,13 +224,6 @@ export function gateAdmissionRefusal({ gateAdmission, commit, readStored, files,
   }
 
   const freshEntries = Array.isArray(fresh.entries) ? fresh.entries : [];
-  if (binding === "commit-qualified") {
-    if (freshEntries.length > 0) {
-      return `the gate now stores producer output for ${commit} (${freshEntries.map((e) => `${e.workspace}/${e.step}/${e.rel}`).join(", ")}); commit-qualified admission is stale, re-run \`right-release admit-seal\``;
-    }
-    return null;
-  }
-
   const now = new Map(freshEntries.map((e) => [entryKey(e), e.digest]));
   const then = new Map(sealed.map((e) => [entryKey(e), e.sha256]));
   const changed = [...then].filter(([k, d]) => now.has(k) && now.get(k) !== d).map(([k]) => k);
@@ -245,7 +248,8 @@ export function admitStoredGateRelease({ archiveFile, commit, repo = process.cwd
   if (stored.early) return refuse(...stored.problems);
   const { problems, entries } = stored;
   const root = path.resolve(repo);
-  const matches = entries.filter((e) => e.digest === facts.archiveSha256);
+  // A link is never the archive: its digest stands for its text, not for file bytes.
+  const matches = entries.filter((e) => !e.link && e.digest === facts.archiveSha256);
   if (!matches.length) problems.push(`stale or foreign archive: no output the gate stored for ${commit} has the SHA-256 ${facts.archiveSha256}`);
   else if (matches.length > 1) problems.push(`the archive's SHA-256 ${facts.archiveSha256} is stored more than once (${matches.map((m) => `${m.workspace}/${m.step}/${m.rel}`).join(", ")}): the output it came from is not one`);
   if (problems.length) return refuse(...problems);

@@ -24,7 +24,7 @@ test("start barrier: build-release and the worker resolve, create and check the 
     assert.ok(at > late || /!splitDeferred\) artifactPaths = resolveSplitArtifacts\(\)/.test(line), `split artifact paths before the barrier are guarded: ${line.trim()}`);
   }
   assert.match(build, /if \(!targetDeferred\) mkdirSync\(cacheTarget, \{ recursive: true \}\);/);
-  assert.match(build, /targetDeferred \? \{ run: \(operation\) => operation\(\) \} : createTargetBridge\(/);
+  assert.match(build, /targetDeferred \|\| signOnly \? \{ run: \(operation\) => operation\(\) \} : createTargetBridge\(/);
   assert.match(worker, /if \(!workerSource \|\| splitPathsAfterBarrier\) return;/);
   const parked = worker.indexOf("await awaitStartBarrier();");
   const checkedAfter = worker.indexOf("if (splitPathsAfterBarrier) {");

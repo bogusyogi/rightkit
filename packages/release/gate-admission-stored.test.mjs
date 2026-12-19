@@ -155,9 +155,15 @@ test("a tampered archive or store is refused: a changed byte, a changed store co
   refused(admit(), /stored copy .* has the SHA-256 .* not the .* the gate recorded/);
 }));
 
-test("a digest that is not a SHA-256 (a link), and a stored path that leaves the step's folder, are refused", () => withScene(({ dir, bytes, say, reply, entry, admit }) => {
+test("a link is never the archive, a digest that is neither a SHA-256 nor a link is refused, and so is a stored path that leaves the step's folder", () => withScene(({ dir, bytes, say, reply, entry, admit, archiveFile }) => {
+  // A stored app holds links, so the reader takes "link to <target>"; the archive check never matches one, even when the archive's bytes are that text.
   say(reply({ workspaces: { root: { not_stored: [], stored: [entry({ sha256: { "release.tgz": "link to elsewhere" } })] } } }));
-  refused(admit(), /release\.tgz has no SHA-256 \("link to elsewhere"\)/);
+  refused(admit(), /stale or foreign archive: no output the gate stored/);
+  fs.writeFileSync(archiveFile, "link to elsewhere");
+  refused(admit(), /stale or foreign archive: no output the gate stored/);
+  fs.writeFileSync(archiveFile, bytes);
+  say(reply({ workspaces: { root: { not_stored: [], stored: [entry({ sha256: { "release.tgz": "not a digest" } })] } } }));
+  refused(admit(), /release\.tgz has no SHA-256 \("not a digest"\)/);
   fs.writeFileSync(path.join(dir, "gate-home", "escape.tgz"), bytes);
   say(reply({ workspaces: { root: { not_stored: [], stored: [entry({ sha256: { "../../escape.tgz": sha(bytes) } })] } } }));
   refused(admit(), /is not a file inside the gate's folder for the step/);

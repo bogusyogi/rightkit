@@ -66,7 +66,12 @@ test("the producer stamps the version, packs, round-trips, checks the PRI index 
   assert.deepEqual(signed, ["App.Identity.msix"]);
   assert.ok(calls.some(([, a]) => a === "pack") && calls.some(([, a]) => a === "dump"), "packed and the PRI index was checked");
   assert.ok(fs.existsSync(path.join(appRoot, identity.out, "external-assets/Assets/AppStoreLogo.png")));
-  assert.equal(buildWindowsIdentity({ plan, appRoot }, { platform: "win32", run, findTool: tool, env: {}, sign: () => {}, log: () => {} }).skipped, "present");
+  const packsBefore = calls.filter(([, a]) => a === "pack").length;
+  const signedAgain = [];
+  const second = buildWindowsIdentity({ plan: planWindowsIdentity({ version: "1.2.4", windows: { identity } }).plan, appRoot }, { platform: "win32", run, findTool: tool, env: {}, sign: (file) => signedAgain.push(path.basename(file)), log: () => {} });
+  assert.equal(second.skipped, null, "an existing package is rebuilt, never reused");
+  assert.equal(calls.filter(([, a]) => a === "pack").length, packsBefore + 1, "a second build with a new msixVersion packs again");
+  assert.deepEqual(signedAgain, ["App.Identity.msix"], "and signs the new package");
   fs.rmSync(path.join(appRoot, identity.out), { recursive: true, force: true });
   const unsigned = () => buildWindowsIdentity({ plan, appRoot }, { platform: "win32", run, findTool: tool, env: {}, sign: () => { throw new Error("signing refused"); }, log: () => {} });
   assert.throws(unsigned, /signing refused/);

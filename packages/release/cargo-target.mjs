@@ -3,6 +3,7 @@ import { realpathSync } from "node:fs";
 import { execFileSync } from "./background-process.mjs";
 import { carriedOutputDir } from "./stage-seam.mjs";
 import { runCargoSync } from "./managed-cargo.mjs";
+import { TRIPWIRE_ENV } from "./compiler-tripwire.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -10,6 +11,13 @@ export function resolveTargetRoot(manifestPath, options = {}) {
   if (!manifestPath) throw new Error("resolveTargetRoot requires a Cargo.toml manifest path");
   const execute = options.execFileSync ?? execFileSync;
   if (!options.execFileSync) { const receipt = carriedOutputDir(options.env ?? process.env, manifestPath); if (receipt) return path.resolve(receipt); }
+  // The sign half (`right-release package`) starts no cargo, not even `cargo metadata`: it has no build, so a manifest's target is the folder
+  // next to it unless CARGO_TARGET_DIR names one. The stored app is put at the declared paths under it.
+  const environment = options.env ?? process.env;
+  if (!options.execFileSync && Boolean(environment[TRIPWIRE_ENV])) {
+    const named = environment.CARGO_TARGET_DIR;
+    return path.resolve(typeof named === "string" && path.isAbsolute(named) ? named : path.join(path.dirname(manifestPath), "target"));
+  }
   let output;
   try {
     const args = ["metadata", "--offline", "--format-version", "1", "--no-deps", "--manifest-path", manifestPath];

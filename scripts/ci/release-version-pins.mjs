@@ -20,12 +20,15 @@ const readJson = (root, rel) => { const bytes = read(root, rel); if (!bytes) ret
 const triple = (v) => { const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(v).trim()); return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null; };
 const cmp = (a, b) => { for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1; return 0; };
 
+const PRERELEASE = /^\d+\.\d+\.\d+-[0-9A-Za-z.-]+$/;
 /** Does an exact x.y.z satisfy an npm range? Supports ||, ^, ~, comparators, x/* wildcards and `workspace:` prefixes.
- * Anything it cannot read is NOT satisfied (fail closed). */
+ * A pre-release (x.y.z-rc.1) is satisfied only by an alternative that names it exactly, as in npm: no ^, ~ or comparator of another
+ * version reaches it. Anything it cannot read is NOT satisfied (fail closed). */
 export function satisfiesNpm(version, range) {
+  const text = String(range).trim().replace(/^workspace:/, "").replace(/(\^|~|>=|<=|>|<|=)\s+/g, "$1");
+  if (PRERELEASE.test(String(version).trim())) return text.split("||").some((alt) => alt.trim().replace(/^=/, "") === String(version).trim());
   const v = triple(version);
   if (!v) return false;
-  const text = String(range).trim().replace(/^workspace:/, "").replace(/(\^|~|>=|<=|>|<|=)\s+/g, "$1");
   if (text === "" || text === "*" || text === "x" || text === "X" || text === "^" || text === "~") return true;
   return text.split("||").some((alt) => alt.trim().split(/\s+/).filter(Boolean).every((token) => token === "*" || satisfiesToken(v, token)));
 }

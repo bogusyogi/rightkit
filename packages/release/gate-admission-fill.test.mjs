@@ -296,71 +296,26 @@ const flexReader = (stdout, status = 0) => {
   };
 };
 
-test("P0-3: signed desktop seal admits via commit-qualified binding when .gate.toml build/package declares no outputs (HeardRight shape)", () => {
+test("a signed seal is never admitted on its commit alone: nothing stored writes no record, and an old commit-only record is refused", () => {
   const s = signedSealedRepo();
   try {
-    const noOutputsBuild = {
-      class_a: "pass", build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass",
-      commit: COMMIT,
-      to: "build",
-      workspaces: {
-        "tauri-app-next": { not_stored: [], stored: [] },
-        "tauri-app-next-qa-e2e": { not_stored: [], stored: [] },
-      },
+    const nothingStored = {
+      class_a: "pass", build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass", commit: COMMIT, to: "build",
+      workspaces: { "tauri-app-next": { not_stored: [], stored: [] }, "tauri-app-next-qa-e2e": { not_stored: [], stored: [] } },
     };
-    const r = flexReader(noOutputsBuild);
+    const r = flexReader(nothingStored);
     const got = fillGateAdmission({ repo: s.repo, commit: COMMIT, readStored: r.read });
-    assert.deepEqual(got, { filled: [s.sealedDir], problems: [] });
-    assert.equal(r.calls.length, 1);
-    assert.deepEqual(r.calls[0].argv, ["stored", path.resolve(s.repo), "--commit", COMMIT, "--to", "build"]);
+    assert.deepEqual(got.filled, []);
+    assert.equal(got.problems.length, 1);
+    assert.match(got.problems[0], /the gate stored no app output for .*admitted only on the files the gate stored.*right-release build-app/);
+    assert.equal(s.read().gateAdmission, undefined, "the passing commit alone writes no admission");
 
-    const written = s.read();
-    assert.deepEqual(written.gateAdmission, {
-      commit: COMMIT,
-      to: "compile",
-      binding: "commit-qualified",
-      workspaces: ["tauri-app-next", "tauri-app-next-qa-e2e"],
-      entries: [],
-      ...DIGESTS,
-    });
-    assert.deepEqual(written.producer, { files: [] });
-    assert.deepEqual(written.final, { files: s.manifest.files });
-    assert.doesNotThrow(() => verifySealedRelease(s.sealedDir));
-
-    // Upload/publish gate admits signed final artifacts against commit-qualified gate stored reply.
-    const check = (fresh, status = 0, manifestOverride = written) => {
-      const fr = flexReader(fresh, status);
-      return {
-        out: gateAdmissionRefusal({
-          gateAdmission: manifestOverride.gateAdmission,
-          commit: COMMIT,
-          readStored: ({ commit, to, requireOutputs }) => fr.read({ commit, repo: s.repo, to, requireOutputs }),
-          files: manifestOverride.files,
-          manifest: manifestOverride,
-        }),
-        calls: fr.calls,
-      };
-    };
-    assert.equal(check(noOutputsBuild).out, null, "positive control: signed commit-qualified seal admits");
-    // Workspace dropped or added -> refused.
-    assert.match(check({ ...noOutputsBuild, workspaces: { "tauri-app-next": { not_stored: [], stored: [] } } }).out, /no longer present: tauri-app-next-qa-e2e/);
-    // Pending or failed step in not_stored -> refused.
-    assert.match(check({ ...noOutputsBuild, workspaces: { "tauri-app-next": { not_stored: ["test:1"], stored: [] }, "tauri-app-next-qa-e2e": { not_stored: [], stored: [] } } }, 1).out, /keeps no output for step\(s\) test:1/);
-    // Gate later starts storing producer outputs -> stale commit-qualified refused.
-    assert.match(check({ ...noOutputsBuild, workspaces: { "tauri-app-next": { not_stored: [], stored: [{ step: "build", class: "build", folder: FOLDER, sha256: { "heardright_next_bin": D2 } }] }, "tauri-app-next-qa-e2e": { not_stored: [], stored: [] } } }).out, /commit-qualified admission is stale/);
-    // Tampered final.files -> refused before calling gate.
-    const tamperedFinal = { ...written, final: { files: [{ name: "evil.dmg", sha256: D3 }] } };
-    const noCall = check(noOutputsBuild, 0, tamperedFinal);
-    assert.match(noCall.out, /final\.files/);
-    assert.equal(noCall.calls.length, 0);
-    // Unsigned seal trying to spoof commit-qualified -> refused before calling gate.
-    const unsignedSpoof = { ...written, signing: null, checkpoints: ["preflight_complete", "sealed"] };
-    const spoofed = check(noOutputsBuild, 0, unsignedSpoof);
-    assert.match(spoofed.out, /valid only for a signed sealed release/);
-    assert.equal(spoofed.calls.length, 0);
-    // Preflight stage trying to bypass build -> refused before calling gate.
-    const preflightSpoof = { ...written, gateAdmission: { ...written.gateAdmission, to: "preflight" } };
-    assert.match(check(noOutputsBuild, 0, preflightSpoof).out, /not "compile" or "package"/);
+    // A release sealed by an older version on its commit alone is refused by name, before the gate is asked.
+    const old = { ...s.read(), gateAdmission: { commit: COMMIT, to: "compile", binding: "commit-qualified", workspaces: ["tauri-app-next"], entries: [], ...DIGESTS }, producer: { files: [] }, final: { files: s.manifest.files } };
+    const fr = flexReader(nothingStored);
+    const refusal = gateAdmissionRefusal({ gateAdmission: old.gateAdmission, commit: COMMIT, readStored: ({ commit, to, requireOutputs }) => fr.read({ commit, repo: s.repo, to, requireOutputs }), files: old.files, manifest: old });
+    assert.match(refusal, /admitted on its commit alone .*is retired.*right-release build-app/);
+    assert.equal(fr.calls.length, 0);
   } finally { s.done(); }
 });
 
@@ -421,12 +376,12 @@ test("P0-3 wiring: publish-update enforces gateAdmissionRefusal on non-dry-run a
 
   const s = signedSealedRepo();
   try {
-    const pkgNoOutputs = { build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass", class_a: "pass", commit: COMMIT, to: "package", workspaces: { "tauri-app-next": { not_stored: [], stored: [] } } };
-    const r = flexReader(pkgNoOutputs);
+    const pkgStored = { build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass", class_a: "pass", commit: COMMIT, to: "package", workspaces: { "tauri-app-next": { not_stored: [], stored: [{ step: "build", class: "build", folder: FOLDER, sha256: { "heardright_next_bin": D2 } }] } } };
+    const r = flexReader(pkgStored);
     const got = fillGateAdmission({ repo: s.repo, commit: COMMIT, to: "package", readStored: r.read });
     assert.deepEqual(got, { filled: [s.sealedDir], problems: [] });
     assert.deepEqual(r.calls[0].argv, ["stored", path.resolve(s.repo), "--commit", COMMIT, "--to", "package"]);
     assert.equal(s.read().gateAdmission.to, "package");
-    assert.equal(s.read().gateAdmission.binding, "commit-qualified");
+    assert.equal(s.read().gateAdmission.binding, "producer");
   } finally { s.done(); }
 });

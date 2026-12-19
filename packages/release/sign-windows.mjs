@@ -52,7 +52,8 @@ export function windowsSigningContext({ processEnv = process.env, run: given, ex
   const userEnvCache = new Map();
   const readUserEnv = userEnvReader ?? ((name) => {
     const quoted = name.replace(/'/g, "''");
-    const result = run("powershell", ["-NoProfile", "-Command", `[Environment]::GetEnvironmentVariable('${quoted}','User')`], { encoding: "utf8", windowsHide: true });
+    // Reading the user's registry environment needs no logon session, so this never goes through the desktop-session task.
+    const result = spawnSync("powershell", ["-NoProfile", "-Command", `[Environment]::GetEnvironmentVariable('${quoted}','User')`], { encoding: "utf8", windowsHide: true });
     return result.status === 0 ? String(result.stdout ?? "").trim() : "";
   });
   const userEnv = (name) => {

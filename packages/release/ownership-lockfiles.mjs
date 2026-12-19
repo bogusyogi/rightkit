@@ -1,5 +1,6 @@
 import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
 const parseToml = (text) => loadTomlParse()(text);
+import { inRepoCheckout } from "./in-repo-app.mjs";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { sha256 } from "./ownership-approval.mjs";
@@ -238,7 +239,7 @@ export function pnpmProjectDocument(text) {
   if (!/^lockfileVersion:/m.test(last)) fail("pnpm multi-document lockfile does not end with the project document");
   return last;
 }
-function pnpmGraph(text, manifests, lockDir, workspaceBytes) {
+function pnpmGraph(text, manifests, lockDir, workspaceBytes, ownLink = () => false) {
   const lock = parsePnpmYaml(pnpmProjectDocument(text)), version = String(lock.lockfileVersion), g = graph();
   if (!/^(?:9|6)(?:\.\d+)?$/.test(version) || !object(lock.importers) || !object(lock.packages ?? {})) throw new LockError("lockfile-unsupported-format", "pnpm requires v6/v9 importers");
   const v9 = version.startsWith("9"), packages = lock.packages ?? {}, snapshots = v9 ? lock.snapshots ?? {} : packages;
@@ -267,7 +268,8 @@ function pnpmGraph(text, manifests, lockDir, workspaceBytes) {
       const found = g.nodes.get(`importer:${target}`);
       if (found) return found;
       const repoRel = path.posix.normalize(path.posix.join(lockDir, target));
-      if (repoRel === ".." || repoRel.startsWith("../") || path.posix.isAbsolute(repoRel)) return undefined;
+      // RightKit's own test app links the packages of its checkout: they are RightKit's source, not an unresolved dependency.
+      if ((repoRel === ".." || repoRel.startsWith("../") || path.posix.isAbsolute(repoRel)) && !ownLink(repoRel)) return undefined;
       return g.nodes.get(`linked:${repoRel}`) ?? g.add(`linked:${repoRel}`, name, "0.0.0", `path:${repoRel}`, true);
     }
     const candidates = [ref, `${name}@${ref}`, `/${name}@${ref}`];
@@ -300,6 +302,8 @@ function pnpmGraph(text, manifests, lockDir, workspaceBytes) {
 }
 
 export function transitiveDependencies(appRoot, inventory, manifests, catalogOwners, coverage, contentDigests, targets) {
+  const checkout = inRepoCheckout(appRoot);
+  const ownLink = (repoRel) => { if (!checkout) return false; const rel = path.relative(path.join(checkout, "packages"), path.resolve(appRoot, repoRel)); return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel); };
   const result = [], info = [], cache = new Map(), groups = new Map(), files = new Map(inventory.files.map((file) => [file.rel, file])), targetNames = new Set(targets);
   const diagnostic = (rel, reason, detail) => coverage.push({ path: rel, status: "unscanned", reason, ...(detail ? { detail } : {}) });
   const read = (rel) => {
@@ -354,7 +358,7 @@ export function transitiveDependencies(appRoot, inventory, manifests, catalogOwn
     try {
       const text = read(rel).toString("utf8"), base = path.posix.basename(rel), dir = path.posix.dirname(rel);
       if (base === "yarn.lock") throw new LockError("lockfile-unsupported-format", "yarn transitive graph");
-      const g = group.ecosystem === "cargo" ? cargoGraph(text, group.manifests, dir) : base === "pnpm-lock.yaml" ? pnpmGraph(text, group.manifests, dir, read(path.posix.join(dir, "pnpm-workspace.yaml"))) : packageLockGraph(text, group.manifests, dir);
+      const g = group.ecosystem === "cargo" ? cargoGraph(text, group.manifests, dir) : base === "pnpm-lock.yaml" ? pnpmGraph(text, group.manifests, dir, read(path.posix.join(dir, "pnpm-workspace.yaml")), ownLink) : packageLockGraph(text, group.manifests, dir);
       for (const entry of g.diagnostics) diagnostic(rel, entry.reason, entry.detail);
       for (const entry of g.info) info.push({ path: rel, status: "info", reason: entry.reason, detail: entry.detail });
       for (const node of g.nodes.values()) for (const detail of node.unresolved ?? []) diagnostic(rel, "lockfile-unresolved-dependency", detail);

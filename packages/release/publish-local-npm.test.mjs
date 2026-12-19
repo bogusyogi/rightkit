@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { publishLocalNpm, toolCommand } from "./publish-local-npm.mjs";
+import { assertDistTag, distTagFor, parseArgs, publishLocalNpm, toolCommand } from "./publish-local-npm.mjs";
 
 const SHA = "a".repeat(40);
 const manifest = { name: "@rightkit/ci", version: "9.9.9" };
@@ -133,4 +133,55 @@ test("a package other than the gate package still publishes without asking the g
   const host = fakeHost();
   const out = publishLocalNpm(["npm", "--package", "@rightkit/ci", "--commit", SHA, "--archive", archive()], { ...win(host.run), admit: () => { throw new Error("the gate must not be asked"); } });
   assert.equal(out.name, "@rightkit/ci");
+});
+
+test("a pre-release publishes only under a named dist-tag that is not latest; the origin/main and gate admission checks are unchanged", () => {
+  const rc = { name: "@rightkit/release", version: "0.6.120-rc.1" };
+  const rcHost = () => {
+    const host = fakeHost({ packedManifest: rc });
+    const run = (command, args, options) => (command === "git" && args[0] === "show" ? { status: 0, stdout: JSON.stringify(rc) } : host.run(command, args, options));
+    return { host, run };
+  };
+  const argvOf = (host) => host.calls.map((c) => (c.command.endsWith("cmd.exe") ? c.args.slice(3) : [c.command, ...c.args]));
+  const admitted = [];
+  const admit = (asked) => { admitted.push(asked); return { ok: true, problems: [], facts: { archiveSha256: sha256Of(fs.readFileSync(asked.archiveFile)), storedFile: "release.tgz" } }; };
+
+  // No tag, or latest: refused before the registry, the gate or npm is asked.
+  for (const [extra, why] of [[[], /is a pre-release: name its dist-tag with --tag/], [["--tag", "latest"], /cannot be published as `latest`/]]) {
+    const { host, run } = rcHost();
+    assert.throws(() => publishLocalNpm([...GATE_ARGS(archive()), ...extra], { ...win(run), admit }), why);
+    assert.ok(!argvOf(host).some((a) => a[0] === "curl" || a[1] === "publish"), "nothing was asked or published");
+  }
+  assert.equal(admitted.length, 0);
+
+  // --tag rc: published under rc, after the same ancestor check and the same gate admission.
+  const { host, run } = rcHost();
+  const logged = [];
+  const out = publishLocalNpm([...GATE_ARGS(archive()), "--tag", "rc"], { ...win(run), log: (m) => logged.push(m), admit });
+  assert.deepEqual([out.version, out.tag], ["0.6.120-rc.1", "rc"]);
+  const argvs = argvOf(host);
+  const pub = argvs.find((a) => a[0] === "npm" && a[1] === "publish");
+  assert.equal(pub[pub.indexOf("--tag") + 1], "rc");
+  const ancestor = argvs.findIndex((a) => a[0] === "git" && a[1] === "merge-base" && a.includes("origin/main"));
+  assert.ok(ancestor >= 0 && ancestor < argvs.indexOf(pub), "the commit is checked against origin/main before the publish");
+  assert.equal(admitted.length, 1);
+  assert.equal(admitted[0].workspace, "release-package");
+  assert.equal(admitted[0].version, "0.6.120-rc.1");
+  assert.ok(logged.some((m) => m.includes("under dist-tag rc")));
+
+  // A full release publishes with no --tag unless one is named, and a named one is passed through.
+  const plain = fakeHost();
+  publishLocalNpm(["npm", "--package", "@rightkit/ci", "--commit", SHA, "--archive", archive()], win(plain.run));
+  assert.ok(!argvOf(plain).find((a) => a[1] === "publish").includes("--tag"));
+  const next = fakeHost();
+  publishLocalNpm(["npm", "--package", "@rightkit/ci", "--commit", SHA, "--archive", archive(), "--tag", "next"], win(next.run));
+  const nextPub = argvOf(next).find((a) => a[1] === "publish");
+  assert.equal(nextPub[nextPub.indexOf("--tag") + 1], "next");
+
+  // The tag is one safe word: nothing that reads as a version, an option or a shell fragment.
+  for (const bad of ["1.2.3", "v1", "RC", "-rc", "rc;rm", "rc tag", "", undefined, "a".repeat(33)]) assert.throws(() => assertDistTag(bad), /--tag <dist-tag> must be/, String(bad));
+  assert.throws(() => parseArgs(["npm", "--package", "@rightkit/ci", "--commit", SHA, "--tag"]), /--tag <dist-tag> must be/);
+  assert.equal(assertDistTag("rc"), "rc");
+  assert.equal(distTagFor("1.0.0", null), null);
+  assert.equal(distTagFor("1.0.0-beta.2", "beta"), "beta");
 });

@@ -26,9 +26,10 @@ export function desktopSessionRun(cmd, args = [], opts = {}, { run = spawnSync, 
   const request = path.join(dir, "request.json");
   const out = path.join(dir, "result.json");
   const script = path.join(dir, "run.ps1");
-  const pathKey = Object.keys(opts.env ?? {}).find((key) => key.toLowerCase() === "path");
+  // The caller's environment changes (added or changed keys) travel to the task; SSH_* variables describe the SSH session and stay behind.
+  const env = Object.fromEntries(Object.entries(opts.env ?? {}).filter(([key, value]) => !/^SSH_/i.test(key) && process.env[key] !== value));
   try {
-    io.writeFileSync(request, JSON.stringify({ cmd, args, cwd: opts.cwd ?? null, path: pathKey ? opts.env[pathKey] : null, timeout, out }));
+    io.writeFileSync(request, JSON.stringify({ cmd, args, cwd: opts.cwd ?? null, env, timeout, out }));
     io.writeFileSync(script, `& ${ps(node)} ${ps(fileURLToPath(import.meta.url))} ${ps(request)}\n`);
     const schtasks = (taskArgs) => run("schtasks.exe", taskArgs, { encoding: "utf8", windowsHide: true, timeout: 60000 });
     const created = schtasks(["/create", "/tn", task, "/tr", TASK_COMMAND(script), "/sc", "once", "/st", "23:59", "/it", "/f"]);
@@ -38,6 +39,7 @@ export function desktopSessionRun(cmd, args = [], opts = {}, { run = spawnSync, 
     const deadline = now() + timeout + 30000;
     while (!io.existsSync(out)) {
       if (now() > deadline) {
+        schtasks(["/end", "/tn", task]);
         const error = new Error("the desktop-session task gave no result: nobody may be signed in at the Windows desktop (signing needs that session)");
         error.code = "ETIMEDOUT";
         return { status: null, stdout: "", stderr: "", error };
@@ -56,7 +58,10 @@ export function desktopSessionRun(cmd, args = [], opts = {}, { run = spawnSync, 
 export function runRequest(requestFile, { run = spawnSync, io = fs } = {}) {
   const req = JSON.parse(io.readFileSync(requestFile, "utf8"));
   const env = { ...process.env };
-  if (req.path) env[Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "Path"] = req.path;
+  for (const [key, value] of Object.entries(req.env ?? {})) {
+    for (const existing of Object.keys(env)) if (existing.toLowerCase() === key.toLowerCase()) delete env[existing];
+    env[key] = value;
+  }
   let r;
   try { r = run(req.cmd, req.args, { env, cwd: req.cwd ?? undefined, encoding: "utf8", windowsHide: true, timeout: req.timeout, maxBuffer: 1 << 26 }); }
   catch (error) { r = { status: null, error }; }

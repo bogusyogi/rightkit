@@ -820,13 +820,16 @@ export function publishRouteContract({ root, repo = REPO, commit = "HEAD", range
   return out;
 }
 
+const CRATE_REGISTRY_COPY = "crates/rightkit-ownership/src/ownership-repositories.json";
+
 /** G38: the byte copies packages/release keeps under packages/build-control-policy/src (rightkit-sync.mjs syncConsumerCopies: the
  * ownership catalog, fingerprints, repository registry, version feed and their helpers) equal their sources. They fell about 1,000
  * lines behind the catalog regenerated in dd6659e20 and lost the playright repository row, and nothing noticed (rightkit#2122;
  * orthic#36 proposal 107). The list of copies is syncConsumerCopies' own: it runs against a scratch copy of the two folders, and
  * any file it would rewrite is stale. */
 export function consumerCopies({ root, files, sync = syncConsumerCopies }) {
-  if (!files.includes("packages/release/rightkit-sync.mjs")) return [];
+  const triggers = ["packages/release/rightkit-sync.mjs", "packages/release/ownership-repositories.json", CRATE_REGISTRY_COPY];
+  if (!files.some((file) => triggers.includes(file))) return [];
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "rk-consumer-copies-"));
   try {
     const release = path.join(root, "packages", "release");
@@ -837,6 +840,10 @@ export function consumerCopies({ root, files, sync = syncConsumerCopies }) {
     const policy = path.join(root, "packages", "build-control-policy", "src");
     fs.mkdirSync(path.join(scratch, "packages", "build-control-policy"), { recursive: true });
     if (fs.existsSync(policy)) fs.cpSync(policy, path.join(scratch, "packages", "build-control-policy", "src"), { recursive: true });
+    const crateSrc = path.join(root, "crates", "rightkit-ownership", "src");
+    fs.mkdirSync(path.join(scratch, "crates", "rightkit-ownership", "src"), { recursive: true });
+    const crateCopy = path.join(crateSrc, "ownership-repositories.json");
+    if (fs.existsSync(crateCopy)) fs.copyFileSync(crateCopy, path.join(scratch, "crates", "rightkit-ownership", "src", "ownership-repositories.json"));
     return sync(scratch).map((file) => ({ subject: file, problem: `${file} is not a byte copy of its source in packages/release`, fix: "node packages/release/cli/right-release.mjs ownership --write-manifest (or node packages/release/rightkit-sync.mjs for the version feed alone), then commit the copies; never edit a copy by hand" }));
   } catch (error) {
     return [{ problem: `the consumer copies could not be compared: ${error.message}`, fix: "packages/release must hold every source syncConsumerCopies names" }];

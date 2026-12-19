@@ -27,9 +27,14 @@ export function signingAgentPaths(home = os.userInfo().homedir) {
 }
 // The Go gate builds and packages in snapshots under its home (GATE_HOME, else ~/.simple-gate; this workspace sets
 // /Volumes/D/RustRight/home), so a package step's files are signable only when that home is a root.
+// A root must be a dedicated absolute directory: never the filesystem root, the home directory, or a volume root.
+export function isDedicatedRoot(root, home = os.userInfo().homedir) {
+  if (typeof root !== "string" || !path.isAbsolute(root) || root.includes("\0")) return false;
+  return !["/", path.resolve(home), "/Volumes", "/Volumes/D"].includes(path.resolve(root));
+}
 export function gateHomeRoots(home = os.userInfo().homedir, env = process.env) {
   const set = String(env.GATE_HOME ?? "").trim();
-  return [...(path.isAbsolute(set) ? [path.resolve(set)] : []), "/Volumes/D/RustRight/home", path.join(home, ".simple-gate")];
+  return [...(isDedicatedRoot(set, home) ? [path.resolve(set)] : []), "/Volumes/D/RustRight/home", path.join(home, ".simple-gate")];
 }
 export function defaultSigningRoots(home = os.userInfo().homedir, managedRoot = resolveManagedRoots({ home }).gateRoot, cargoTargetDirs = [], env = process.env) {
   return [...new Set(["/Volumes/D/claude", managedRoot, resolveManagedRoots({ home }).dataRoot, "/Volumes/D/rightkit-build-control",

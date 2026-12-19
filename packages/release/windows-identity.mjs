@@ -26,7 +26,6 @@ export function buildWindowsIdentity({ plan, appRoot }, deps = {}) {
   const msix = path.join(outDir, plan.package);
   const steps = windowsIdentitySteps(plan);
   if (platform !== "win32") return { skipped: "not-windows", steps, out: plan.out, package: plan.package, files: [] };
-  if (existsSync(msix)) return { skipped: "present", steps, out: plan.out, package: plan.package, files: [] };
   const tool = (name, envName) => { const p = env[envName] || findTool(name)?.toolPath; if (!p || !existsSync(p)) fail(`${name} not found; install the Windows SDK or set ${envName}`); return p; };
   const makeappx = tool("makeappx.exe", "MAKEAPPX_PATH");
   const makepri = tool("makepri.exe", "MAKEPRI_PATH");
