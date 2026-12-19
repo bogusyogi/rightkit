@@ -77,8 +77,12 @@ export function buildWindowsIdentity({ plan, appRoot }, deps = {}) {
     const dumpXml = readFileSync(dump, "utf8");
     const unindexed = expectedPriUris(plan, stamped.name).filter((uri) => !dumpXml.includes(uri));
     if (unindexed.length) fail(`packaged resources.pri does not index: ${unindexed.join(", ")}`);
-    (deps.sign ?? ((file) => checked(process.execPath, [SIGN_WINDOWS, file], "sign-windows")))(msix);
-    log(`signed ${plan.package}`);
+    // right-release build-app signs nothing and reads no credential: the sign half signs the stored MSIX before the installer bundles it.
+    if (env.RK_ADMISSION_STAGE === "build") log(`left ${plan.package} unsigned for the sign half`);
+    else {
+      (deps.sign ?? ((file) => checked(process.execPath, [SIGN_WINDOWS, file], "sign-windows")))(msix);
+      log(`signed ${plan.package}`);
+    }
   } catch (error) {
     rmSync(msix, { force: true });
     throw error;

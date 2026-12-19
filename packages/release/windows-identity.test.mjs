@@ -64,6 +64,10 @@ test("the producer stamps the version, packs, round-trips, checks the PRI index 
   const result = buildWindowsIdentity({ plan, appRoot }, { platform: "win32", run, findTool: tool, env: {}, sign: (file) => signed.push(path.basename(file)), log: () => {} });
   assert.equal(result.skipped, null);
   assert.deepEqual(signed, ["App.Identity.msix"]);
+  const buildHalf = [];
+  const unsignedResult = buildWindowsIdentity({ plan, appRoot }, { platform: "win32", run, findTool: tool, env: { RK_ADMISSION_STAGE: "build" }, sign: (file) => buildHalf.push(file), log: () => {} });
+  assert.deepEqual(buildHalf, [], "build-app signs nothing: the sign half signs the stored MSIX");
+  assert.ok(unsignedResult.files.some((f) => f.endsWith("App.Identity.msix")), "and still produces the package");
   assert.ok(calls.some(([, a]) => a === "pack") && calls.some(([, a]) => a === "dump"), "packed and the PRI index was checked");
   assert.ok(fs.existsSync(path.join(appRoot, identity.out, "external-assets/Assets/AppStoreLogo.png")));
   const packsBefore = calls.filter(([, a]) => a === "pack").length;

@@ -716,6 +716,10 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
     console.log(`right-release: bundle marker ${receipt.bundle} ${receipt.alreadyPatched ? "already applied" : "applied"} at offset ${receipt.offset} in ${path.basename(receipt.file)}`);
   }
   await signWindows([...rawFiles, ...sidecarFiles], "raw-exe", root);
+  // The build half left the declared windows.identity MSIX unsigned (it signs nothing); sign the restored one before the installer bundles it.
+  const identityPlan = signStored && config.windows?.identity ? planWindowsIdentity(config).plan : null;
+  const identityMsix = identityPlan ? resolveDeclaredPath(root, `${identityPlan.out}/${identityPlan.package}`) : null;
+  if (identityMsix && (opts.dryRun || existsSync(identityMsix))) await signWindows([identityMsix], "identity", root);
   if (runtimeManifests.length && !opts.dryRun) {
     try { refreshRuntimeManifests({ base: root, manifests: runtimeManifests, log: (line) => console.log(line) }); } catch (error) { fail(error.message); }
   }
