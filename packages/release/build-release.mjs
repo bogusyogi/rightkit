@@ -59,7 +59,7 @@ import { IOS_RECEIPT_NAME, iosSealEntry, verifyIosReceipt } from "./ios-package-
 import { expandIosPackageTarget } from "./package-recipe-targets.mjs";
 import { assertUpdaterKeyId, assertUpdaterSignature, isSuiteUpdaterApp, resolveUpdaterTrust } from "./github-updater-release.mjs";
 import { platformDirOf } from "./platform-dir.mjs";
-import { chokeEnvironment, installSpawnChoke } from "./spawn-choke.mjs";
+import { chokeEnvironment, installSpawnChoke, spawnChokeActive } from "./spawn-choke.mjs";
 import { acquireStoredApp } from "./stored-app-input.mjs";
 import { assertBuildAppInGateStep, assertPackageOutsideGate, isRecipeTarget, writeStoredAppReceipt, RESUME_REFUSED, STORED_APP_ENV } from "./sign-half.mjs";
 
@@ -386,6 +386,8 @@ try {
   try {
     if (sealedExists) {
       const sealedManifest = JSON.parse(readFileSync(sealedManifestPath, "utf8"));
+      // The sign half reuses only a seal it made itself: one bound to the unsigned files the gate stored.
+      if (signOnly && sealedManifest.gateAdmission?.binding !== "producer") fail(`the sealed release at ${path.dirname(sealedManifestPath)} was not made from the gate's stored app (gateAdmission.binding is ${JSON.stringify(sealedManifest.gateAdmission?.binding ?? null)}); set RK_GATE_IGNORE_SEALED=1 to move it aside and seal again`);
       legacySealed = assertManifestRegistryEvidence(sealedManifest).legacy;
       boundSnapshot = legacySealed ? null : sealedManifest.rightkitRegistry.snapshot;
     } else if (resumeFrom) {
@@ -594,7 +596,7 @@ try {
 // The config is the app's own code. Outside the build half it is imported with the compiler rule on, so its top-level code cannot
 // start a compiler before this run knows which half it is. The sign half's full allow-list, once on, stays on.
 async function loadReleaseConfig(commit) {
-  const lift = buildApp || signOnly ? null : installSpawnChoke({ allowList: false });
+  const lift = buildApp || signOnly || spawnChokeActive() ? null : installSpawnChoke({ allowList: false });
   try { return await importReleaseConfig(configPath, { query: `commit=${commit}` }); } finally { lift?.(); }
 }
 

@@ -34,6 +34,26 @@ export function selectStoredApp(stored, { commit } = {}) {
   return { workspace: step.workspace, step: step.step, kind: step.kind ?? null, folder: step.folder, files: step.files };
 }
 
+/**
+ * Every link among `files` must, followed for real in the verified copy, end inside the copy. The text check in selectStoredApp cannot
+ * see a link that goes through another link (up -> . then esc -> up/..); the file system can. `resolve` is the real-path lookup and
+ * throws for a path that does not exist. A link whose end does not exist is judged by the last folder that does.
+ */
+export function assertLinksStayInside(files, { workDir, copy, resolve }) {
+  const top = resolve(copy);
+  for (const [rel, value] of Object.entries(files)) {
+    if (!isLinkValue(value)) continue;
+    let landed = resolve(path.dirname(path.join(workDir, rel)));
+    for (const part of value.slice("link to ".length).replaceAll("\\", "/").split("/")) {
+      if (part === "" || part === ".") continue;
+      if (part === "..") { landed = path.dirname(landed); continue; }
+      try { landed = resolve(path.join(landed, part)); } catch { break; }
+    }
+    const inside = path.relative(top, landed);
+    if (inside.startsWith("..") || path.isAbsolute(inside)) fail(`the stored link ${rel} leads outside the app (${landed}); nothing was signed`);
+  }
+}
+
 /** Copy the stored `app/` into `workDir` and require the copy to hold exactly the reply's files: no missing, extra or changed one. */
 export function copyAndVerifyStored(selected, { workDir, fsImpl = fs } = {}) {
   const source = path.join(selected.folder, STORE_OUTPUT);
@@ -44,6 +64,7 @@ export function copyAndVerifyStored(selected, { workDir, fsImpl = fs } = {}) {
   fsImpl.cpSync(source, copy, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
   const diff = compareDigests(selected.files, treeDigests(copy, { prefix: `${STORE_OUTPUT}/`, fsImpl }));
   if (!digestsAgree(diff)) fail(`the stored app is not what the gate's reply lists (${describeDiff(diff)}); nothing was signed`);
+  assertLinksStayInside(selected.files, { workDir, copy, resolve: (file) => fsImpl.realpathSync(file) });
   return copy;
 }
 

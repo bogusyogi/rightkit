@@ -1,11 +1,12 @@
 // What the independent review of the two halves found (19 Dec 2026), each pinned by a test that fails if it comes back.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import { gateAdmissionRecord } from "./gate-release-admission.mjs";
 import { MIN_GATE_FOR_STORED_APP, RESUME_REFUSED } from "./sign-half.mjs";
 import { chokeEnvironment, pathWithoutToolchains, spawnRefusal } from "./spawn-choke.mjs";
-import { STORED_APP_NEXT, StoredAppError, selectStoredApp } from "./stored-app-input.mjs";
+import { STORED_APP_NEXT, StoredAppError, assertLinksStayInside, selectStoredApp } from "./stored-app-input.mjs";
 
 const read = (file) => fs.readFileSync(new URL(file, import.meta.url), "utf8");
 const DIGEST = "a".repeat(64);
@@ -25,7 +26,7 @@ test("a resumed run never reaches the sign half or the build half: both entries 
 test("the app's release config is imported with the compiler rule already on, at every place build-release imports it", () => {
   const build = read("./build-release.mjs");
   assert.equal((build.match(/importReleaseConfig\(configPath/g) ?? []).length, 1, "one import, inside loadReleaseConfig");
-  assert.match(build, /const lift = buildApp \|\| signOnly \? null : installSpawnChoke\(\{ allowList: false \}\);\n\s+try \{ return await importReleaseConfig\(configPath, [^\n]*\} finally \{ lift\?\.\(\); \}/);
+  assert.match(build, /const lift = buildApp \|\| signOnly \|\| spawnChokeActive\(\) \? null : installSpawnChoke\(\{ allowList: false \}\);\n\s+try \{ return await importReleaseConfig\(configPath, [^\n]*\} finally \{ lift\?\.\(\); \}/);
   assert.equal((build.match(/await loadReleaseConfig\(commit\)/g) ?? []).length, 3);
 });
 
@@ -78,4 +79,54 @@ test("a target not split yet keeps its commit-qualified record; the sign half se
   const withFile = { ...reply, entries: [{ workspace: "app", step: "build:2", rel: "app/unsigned-app.json", digest: DIGEST }] };
   assert.equal(gateAdmissionRecord({ commit: "c".repeat(40), stored: withFile, to: "compile", allowEmptyOutputs: true })?.binding, "producer");
   assert.match(read("./build-release.mjs"), /if \(signOnly && gateAdmission\?\.binding !== "producer"\) fail\(/);
+});
+
+test("a Windows path to a compiler is still read as that compiler, and short names are refused only where a program is named", () => {
+  for (const line of ["C:\\Users\\a\\.cargo\\bin\\cargo.exe build", "\"C:\\Program Files\\LLVM\\bin\\clang.exe\" x.c", "call C:\\tools\\rustc.exe main.rs"]) {
+    assert.match(spawnRefusal({ program: "cmd", args: ["/d", "/s", "/c", line] }) ?? "", /is a compiler/, line);
+  }
+  assert.match(spawnRefusal({ program: "C:\\Users\\a\\.cargo\\bin\\cargo.exe", args: ["build"] }) ?? "", /cargo is a compiler/);
+  assert.match(spawnRefusal({ program: "sh", args: ["-c", "/usr/local/bin/car\\go build"] }) ?? "", /is a compiler/);
+  // /CL, CC=... and a word that is only an argument are values, not programs.
+  assert.equal(spawnRefusal({ program: "signtool", args: ["sign", "/fd", "SHA256", "/CL", "App.exe"] }), null);
+  assert.equal(spawnRefusal({ program: "pnpm", args: ["exec", "tauri", "bundle", "--bundles", "nsis", "--", "CC"] }), null);
+  assert.equal(spawnRefusal({ program: "env", args: ["CC=x", "codesign", "--verify", "App.app"] }, { allowList: false }), null);
+  for (const program of ["cc", "c++", "cl", "make", "gmake"]) {
+    assert.match(spawnRefusal({ program, args: [] }) ?? "", /is a compiler/, program);
+    assert.match(spawnRefusal({ program: "sh", args: ["-c", `${program} all`] }) ?? "", /is a compiler/, `sh -c ${program}`);
+    assert.match(spawnRefusal({ program: "env", args: ["A=1", program] }) ?? "", /is a compiler/, `env ${program}`);
+  }
+});
+
+test("the worker run by hand on a split target refuses before any phase, with or without --resume-from", () => {
+  const worker = read("./release.mjs");
+  const guard = worker.indexOf("if (!opts.doctor && !opts.dryRun && !opts.buildApp && !signStored && isRecipeTarget(opts.platform, config.targets?.[opts.platform])) {");
+  assert.ok(guard > worker.indexOf("config = await importReleaseConfig(configPath)") && guard < worker.indexOf("const runMacPhase ="), "the refusal sits after the config is read and before the phases are decided");
+});
+
+test("a stored link is judged by where it really ends: through another link and out of the app is refused", () => {
+  const workDir = path.resolve("/work");
+  const copy = path.join(workDir, "app");
+  // The file system of the verified copy, as real paths: `up` is a link to the app folder itself; everything else is where it is.
+  const real = (links, missing = []) => (file) => {
+    const rel = path.relative(workDir, file).replaceAll("\\", "/");
+    if (missing.includes(rel)) throw Object.assign(new Error("gone"), { code: "ENOENT" });
+    return rel in links ? path.resolve(workDir, links[rel]) : file;
+  };
+  const framework = { "app/unsigned-app.json": DIGEST, "app/F.framework/Versions/Current": "link to A", "app/F.framework/F": "link to Versions/Current/F" };
+  assert.doesNotThrow(() => assertLinksStayInside(framework, { workDir, copy, resolve: real({ "app/F.framework/Versions/Current": "app/F.framework/Versions/A" }) }), "a framework's link through a link stays inside");
+  // up -> . and esc -> up/.. both read as inside by their text (selectStoredApp takes them); followed, esc is the folder above the app.
+  const escape = { ...framework, "app/up": "link to .", "app/esc": "link to up/.." };
+  assert.equal(selectStoredApp(stored(escape), { commit: "c" }).step, "build:2");
+  assert.throws(() => assertLinksStayInside(escape, { workDir, copy, resolve: real({ "app/F.framework/Versions/Current": "app/F.framework/Versions/A", "app/up": "app" }) }),
+    (error) => error instanceof StoredAppError && /app\/esc leads outside the app/.test(error.message));
+  // A link whose end does not exist is judged by the last folder that does: inside stays, outside is refused.
+  assert.doesNotThrow(() => assertLinksStayInside({ "app/X.app/Contents/link": "link to Versions/A/Demo" }, { workDir, copy, resolve: real({}, ["app/X.app/Contents/Versions"]) }));
+  assert.throws(() => assertLinksStayInside({ "app/up": "link to .", "app/esc": "link to up/../missing/x" }, { workDir, copy, resolve: real({ "app/up": "app" }, ["missing"]) }),
+    (error) => /app\/esc leads outside the app/.test(error.message));
+  assert.match(read("./stored-app-input.mjs"), /assertLinksStayInside\(selected\.files, \{ workDir, copy, resolve: \(file\) => fsImpl\.realpathSync\(file\) \}\);\n\s+return copy;/, "the copy is checked with the real file system before it is returned");
+});
+
+test("the sign half reuses only a seal bound to the gate's stored files", () => {
+  assert.match(read("./build-release.mjs"), /if \(signOnly && sealedManifest\.gateAdmission\?\.binding !== "producer"\) fail\(/);
 });

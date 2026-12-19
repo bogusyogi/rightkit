@@ -24,7 +24,11 @@ export class SpawnRefusedError extends Error {
   constructor(message) { super(message); this.name = "SpawnRefusedError"; this.code = SPAWN_REFUSED; }
 }
 
-export const REFUSED_COMPILERS = Object.freeze(["cargo", "rustc", "rustup", "xcodebuild", "swiftc", "cargo-tauri", "clang", "clang++", "cc", "c++", "gcc", "g++", "cl", "msbuild", "make", "gmake", "cmake", "ninja", "zig"]);
+export const REFUSED_COMPILERS = Object.freeze(["cargo", "rustc", "rustup", "xcodebuild", "swiftc", "cargo-tauri", "clang", "clang++", "gcc", "g++", "msbuild", "cmake", "ninja", "zig"]);
+// Short names that are also ordinary argument values (/CL, CC=..., a script called make): refused where a program is named (the
+// program itself, or the command a wrapper runs), not anywhere in an argument list.
+export const REFUSED_AS_COMMAND = Object.freeze(["cc", "c++", "cl", "make", "gmake"]);
+const isFlag = (token) => token.startsWith("-") || /^\/[a-z?]{1,3}$/i.test(token) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(token);
 // Programs that run another program named in their arguments: the arguments are searched for a compiler too.
 const WRAPPERS = new Set(["pnpm", "npm", "npx", "yarn", "corepack", "sh", "bash", "zsh", "cmd", "powershell", "pwsh", "env", "xcrun", "arch", "time", "nice", "sudo", "start"]);
 const SHELLS = new Set(["sh", "bash", "zsh", "cmd", "powershell", "pwsh"]);
@@ -43,8 +47,9 @@ export const PACKAGE_ALLOWLIST = Object.freeze([
 
 const STRIP = /\.(?:exe|cmd|bat|com|ps1)$/i;
 export const programName = (value) => path.win32.basename(String(value ?? "")).replace(STRIP, "").toLowerCase();
-// Quotes and backslashes are dropped before the split, so `c""argo` and `car\go` read as the name the shell will run.
-const words = (text) => String(text).replace(/["'\\]/g, "").split(/[\s;&|()`<>]+/).filter(Boolean);
+// Quotes are dropped before the split, so `c""argo` reads as the name the shell will run. Backslashes stay: a Windows path keeps its
+// last part (C:\\x\\cargo.exe is cargo), and spawnRefusal also judges each word with them removed (a POSIX shell reads car\\go as cargo).
+const words = (text) => String(text).replace(/["']/g, "").split(/[\s;&|()`<>]+/).filter(Boolean);
 
 /** The program and arguments a spawn-like call will really run: a cmd.exe /c shim is unwrapped, an exec command string is split. */
 export function logicalCall(kind, first, second, third) {
@@ -61,8 +66,13 @@ export function spawnRefusal({ program, args = [], shell = false }, { allowList 
   const name = programName(program);
   const raw = args.map(String);
   const wrapper = WRAPPERS.has(name) || shell;
-  const expanded = shell || SHELLS.has(name) ? raw.flatMap((arg) => words(arg)) : raw;
-  const names = [name, ...(wrapper ? expanded : raw)].map((token) => (token.startsWith("-") ? token : programName(token)));
+  const split = shell || SHELLS.has(name) ? raw.flatMap((arg) => words(arg)) : raw;
+  // Each word is judged as written and, when it holds a backslash, with the backslashes removed.
+  const expanded = split.flatMap((token) => (shell || SHELLS.has(name)) && token.includes("\\") ? [token, token.replaceAll("\\", "")] : [token]);
+  const rest = wrapper ? expanded : raw;
+  const names = [name, ...rest].map((token) => (token.startsWith("-") ? token : programName(token)));
+  const command = wrapper ? rest.filter((token) => !isFlag(token)).slice(0, 2).map(programName) : [];
+  if ([name, ...command].some((word) => REFUSED_AS_COMMAND.includes(word))) return `${[name, ...command].find((word) => REFUSED_AS_COMMAND.includes(word))} is a compiler`;
   // A wrapper's every token may be the program it runs; any other program is judged by itself and its first subcommand.
   for (const index of wrapper ? names.keys() : [0]) {
     const word = names[index];
@@ -84,6 +94,7 @@ export function assertSpawnAllowed(call, options) {
 const SYNC = ["spawnSync", "execFileSync", "execSync"];
 const ASYNC = ["spawn", "execFile", "exec", "fork"];
 let installed = null;
+export const spawnChokeActive = () => installed !== null;
 
 /** Wrap node:child_process. Returns the uninstall function; a second install while one is active does nothing. */
 export function installSpawnChoke({ target = childProcess, allowList = true, sync = true } = {}) {

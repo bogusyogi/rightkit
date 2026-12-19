@@ -251,6 +251,11 @@ let config;
 try { config = await importReleaseConfig(configPath); } catch (error) { fail(`release config could not be loaded (${configPath}): ${error instanceof Error ? error.message : String(error)}`); }
 if (!config) usage(2, `config did not export default: ${configPath}`);
 if (config.schema !== 1) fail(`unsupported config schema: ${config.schema ?? "<missing>"} (expected 1)`);
+// A split target is built by the gate's build-app step and signed from the gate's store. Run any other way (by hand, with or without
+// --resume-from) the worker would build it or sign whatever sits in the checkout, so it refuses before any phase.
+if (!opts.doctor && !opts.dryRun && !opts.buildApp && !signStored && isRecipeTarget(opts.platform, config.targets?.[opts.platform])) {
+  fail("this target is built by the gate's `right-release build-app` step and signed by `right-release package`, which takes the unsigned app from the gate's store; the worker does not run it by hand");
+}
 for (const refusal of releaseConfigFieldProblems(config)) reject(refusal.name, refusal.detail);
 
 const SIGN_EXISTING_SECRETS = new Set(["APPLE_CERTIFICATE_BASE64", "APPLE_CERTIFICATE_PASSWORD", "APPLE_KEYCHAIN_PASSWORD"]);
