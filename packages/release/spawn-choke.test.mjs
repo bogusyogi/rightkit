@@ -61,7 +61,7 @@ test("choke point: a program that is not on the allow-list is refused, and the l
 });
 
 test("logicalCall reads exec strings, cmd.exe shims and fork the way the process will run them", () => {
-  assert.deepEqual(logicalCall("exec", "cargo build --release"), { program: "cargo", args: ["build", "--release"], shell: true });
+  assert.deepEqual(logicalCall("exec", "cargo build --release"), { program: "cargo", args: ["build", "--release"], shell: true, line: "cargo build --release" });
   assert.equal(logicalCall("spawnSync", "cmd.exe", ["/d", "/s", "/c", "\"cargo.cmd\" build"]).program.replace(/\.cmd$/, ""), "cargo");
   assert.equal(logicalCall("fork", "script.mjs", []).program, process.execPath);
   assert.deepEqual(logicalCall("spawn", "pnpm", { shell: true }), { program: "pnpm", args: [], shell: true });

@@ -50,7 +50,7 @@ export function assertLinksStayInside(files, { workDir, copy, resolve }) {
       try { landed = resolve(path.join(landed, part)); } catch { break; }
     }
     const inside = path.relative(top, landed);
-    if (inside.startsWith("..") || path.isAbsolute(inside)) fail(`the stored link ${rel} leads outside the app (${landed}); nothing was signed`);
+    if (inside === ".." || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) fail(`the stored link ${rel} leads outside the app (${landed}); nothing was signed`);
   }
 }
 

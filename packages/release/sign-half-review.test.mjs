@@ -86,7 +86,19 @@ test("a Windows path to a compiler is still read as that compiler, and short nam
     assert.match(spawnRefusal({ program: "cmd", args: ["/d", "/s", "/c", line] }) ?? "", /is a compiler/, line);
   }
   assert.match(spawnRefusal({ program: "C:\\Users\\a\\.cargo\\bin\\cargo.exe", args: ["build"] }) ?? "", /cargo is a compiler/);
-  assert.match(spawnRefusal({ program: "sh", args: ["-c", "/usr/local/bin/car\\go build"] }) ?? "", /is a compiler/);
+  assert.match(spawnRefusal({ program: "sh", args: ["-c", "/usr/local/bin/car\\go check"] }) ?? "", /cargo is a compiler/);
+  assert.match(spawnRefusal({ program: "c\\argo", args: ["check"], shell: true, line: "c\\argo check" }, { allowList: false }) ?? "", /cargo is a compiler/);
+  // A short name later in a chain is still a program named.
+  for (const line of ["cd x && make", "cd a && ls && make -j8", "true; cc a.c", "ls | (gmake all)"]) {
+    assert.match(spawnRefusal({ program: "sh", args: ["-c", line] }) ?? "", /is a compiler/, line);
+    const [program, ...rest] = line.split(" ");
+    assert.match(spawnRefusal({ program, args: rest, shell: true, line }, { allowList: false }) ?? "", /is a compiler/, `exec ${line}`);
+  }
+  assert.match(spawnRefusal({ program: "cmd", args: ["/d", "/s", "/c", "cd /d C:\\x && cl a.c"] }) ?? "", /cl is a compiler/);
+  assert.match(spawnRefusal({ program: "pnpm", args: ["exec", "make"] }) ?? "", /make is a compiler/);
+  // A folder or a script that only shares the name is not a program named.
+  assert.equal(spawnRefusal({ program: "sh", args: ["-c", "cd make && ls"] }), null);
+  assert.equal(spawnRefusal({ program: "pnpm", args: ["run", "make"] }), null);
   // /CL, CC=... and a word that is only an argument are values, not programs.
   assert.equal(spawnRefusal({ program: "signtool", args: ["sign", "/fd", "SHA256", "/CL", "App.exe"] }), null);
   assert.equal(spawnRefusal({ program: "pnpm", args: ["exec", "tauri", "bundle", "--bundles", "nsis", "--", "CC"] }), null);

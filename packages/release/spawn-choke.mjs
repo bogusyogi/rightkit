@@ -47,13 +47,20 @@ export const PACKAGE_ALLOWLIST = Object.freeze([
 
 const STRIP = /\.(?:exe|cmd|bat|com|ps1)$/i;
 export const programName = (value) => path.win32.basename(String(value ?? "")).replace(STRIP, "").toLowerCase();
-// Quotes are dropped before the split, so `c""argo` reads as the name the shell will run. Backslashes stay: a Windows path keeps its
-// last part (C:\\x\\cargo.exe is cargo), and spawnRefusal also judges each word with them removed (a POSIX shell reads car\\go as cargo).
-const words = (text) => String(text).replace(/["']/g, "").split(/[\s;&|()`<>]+/).filter(Boolean);
-
+// How a command line is read. Quotes are dropped first, so `c""argo` is the name the shell will run. A line is cut into segments at
+// ; & | ( ) and backticks: each segment starts a program of its own. Backslashes stay in a word, so a Windows path keeps its last
+// part (C:\x\cargo.exe is cargo); every word is also judged with them removed (a POSIX shell reads car\go as cargo).
+const unquote = (text) => String(text).replace(/["']/g, "");
+const segmentsOf = (text) => unquote(text).split(/[;&|()`\r\n]+/).map((segment) => segment.split(/[\s<>]+/).filter(Boolean)).filter((segment) => segment.length);
+const words = (text) => segmentsOf(text).flat();
+const readings = (token) => (token.includes("\\") ? [token, token.replaceAll("\\", "")] : [token]);
+// Words that only introduce the program that follows them.
+const LEADERS = new Set([...WRAPPERS, "exec", "call", "command", "dlx", "then", "do", "else"]);
+/** The program a list of words starts: the first word that is neither a flag, an assignment nor a word that introduces another program. */
+const commandOf = (tokens) => tokens.find((token) => !isFlag(token) && !readings(token).some((reading) => LEADERS.has(programName(reading))));
 /** The program and arguments a spawn-like call will really run: a cmd.exe /c shim is unwrapped, an exec command string is split. */
 export function logicalCall(kind, first, second, third) {
-  if (kind === "exec" || kind === "execSync") { const [program, ...rest] = words(first); return { program: program ?? "", args: rest, shell: true }; }
+  if (kind === "exec" || kind === "execSync") { const [program, ...rest] = words(first); return { program: program ?? "", args: rest, shell: true, line: String(first) }; }
   if (kind === "fork") return { program: process.execPath, args: [String(first), ...(Array.isArray(second) ? second.map(String) : [])], shell: false };
   const args = Array.isArray(second) ? second.map(String) : [];
   const options = Array.isArray(second) ? third : second;
@@ -61,20 +68,27 @@ export function logicalCall(kind, first, second, third) {
   return { program: String(unwrapped.cmd), args: unwrapped.args ?? args, shell: Boolean(options?.shell) };
 }
 
-/** The refusal sentence for a call, or null when it may run. `allowList` false applies the compiler rule only. */
-export function spawnRefusal({ program, args = [], shell = false }, { allowList = true } = {}) {
+/**
+ * The refusal sentence for a call, or null when it may run. `allowList` false applies the compiler rule only. `line` is the whole
+ * command string of an exec call, so its segments are known.
+ */
+export function spawnRefusal({ program, args = [], shell = false, line }, { allowList = true } = {}) {
   const name = programName(program);
+  const programs = readings(String(program ?? "")).map(programName);
   const raw = args.map(String);
+  const shellLine = shell || SHELLS.has(name);
   const wrapper = WRAPPERS.has(name) || shell;
-  const split = shell || SHELLS.has(name) ? raw.flatMap((arg) => words(arg)) : raw;
-  // Each word is judged as written and, when it holds a backslash, with the backslashes removed.
-  const expanded = split.flatMap((token) => (shell || SHELLS.has(name)) && token.includes("\\") ? [token, token.replaceAll("\\", "")] : [token]);
-  const rest = wrapper ? expanded : raw;
+  // The word lists that may each start a program: every segment of a shell line, or the arguments of a wrapper.
+  const segments = line !== undefined ? segmentsOf(line) : shellLine ? raw.flatMap((arg) => segmentsOf(arg)) : wrapper ? [raw] : [];
+  const commands = [...programs, ...segments.map(commandOf).filter(Boolean).flatMap(readings).map(programName)];
+  const short = commands.find((word) => REFUSED_AS_COMMAND.includes(word));
+  if (short) return `${short} is a compiler`;
+  const named = programs.find((word) => REFUSED_COMPILERS.includes(word));
+  if (named) return `${named} is a compiler`;
+  const rest = wrapper || shellLine ? segments.flat().flatMap(readings) : raw;
   const names = [name, ...rest].map((token) => (token.startsWith("-") ? token : programName(token)));
-  const command = wrapper ? rest.filter((token) => !isFlag(token)).slice(0, 2).map(programName) : [];
-  if ([name, ...command].some((word) => REFUSED_AS_COMMAND.includes(word))) return `${[name, ...command].find((word) => REFUSED_AS_COMMAND.includes(word))} is a compiler`;
   // A wrapper's every token may be the program it runs; any other program is judged by itself and its first subcommand.
-  for (const index of wrapper ? names.keys() : [0]) {
+  for (const index of wrapper || shellLine ? names.keys() : [0]) {
     const word = names[index];
     const sub = names.slice(index + 1).find((token) => !token.startsWith("-"));
     if (REFUSED_COMPILERS.includes(word)) return `${word} is a compiler`;
