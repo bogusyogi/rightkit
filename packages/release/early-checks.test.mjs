@@ -283,6 +283,16 @@ test("rightkit-pin-behind-feed: flags stale @rightkit/* and rightkit-* pins, pas
   const renamedFeed = { registry: { npm: {}, cargo: { "rightkit-memory": "0.3.1", "rightkit-memory-client": "0.1.2", "rightkit-daemon": "0.9.5" } } };
   const renamed = checkout({ "Cargo.toml": '[workspace]\n[workspace.dependencies]\nrightkit-memory = { package = "rightkit-memory-client", version = "=0.1.2" }\nhost-daemon = { package = "rightkit-daemon", version = "=0.9.4" }\n' });
   assert.deepEqual(rightkitPinBehindFeed({ ...renamed, feed: renamedFeed }).map((f) => f.subject), ["workspace.dependencies:rightkit-daemon"]);
+  // A floor, not the latest: a pin RightKit still accepts is left alone when a newer version is published; one below the floor, or on a
+  // revoked version's side of it, is flagged.
+  const floored = { registry: { npm: { "@rightkit/release": "0.6.120" }, cargo: { "rightkit-daemon": "0.9.5" } }, legacyNpm: { "@rightkit/release": ["0.6.118", "0.6.119"] }, legacyCargo: { "rightkit-daemon": ["0.9.3", "0.9.4"] } };
+  const behind = (release, daemon, feedIn = floored) => rightkitPinBehindFeed({ ...checkout({ "package.json": `{"devDependencies":{"@rightkit/release":"${release}"}}`, "Cargo.toml": `[dependencies]\nrightkit-daemon = "${daemon}"\n` }), feed: feedIn });
+  assert.deepEqual(behind("0.6.119", "0.9.4"), [], "one behind the latest is accepted");
+  assert.deepEqual(behind("0.6.118", "0.9.3"), [], "the floor itself is accepted");
+  const below = behind("0.6.117", "0.9.2");
+  assert.deepEqual(below.map((f) => f.subject).sort(), ["dependencies:rightkit-daemon", "devDependencies:@rightkit/release"]);
+  assert.match(below.find((f) => f.subject.includes("release")).problem, /below 0\.6\.118, the lowest version RightKit still accepts \(latest 0\.6\.120\)/);
+  assert.deepEqual(behind("0.6.118", "0.9.4", { ...floored, revoked: { npm: { "@rightkit/release": ["0.6.118"] } } }).map((f) => f.subject), ["devDependencies:@rightkit/release"], "a revoked version is no floor");
   const rkRepo = checkout({
     "packages/release/rightkit-versions.json": JSON.stringify(feed),
     "package.json": '{"devDependencies":{"@rightkit/release":"0.1.0"}}',

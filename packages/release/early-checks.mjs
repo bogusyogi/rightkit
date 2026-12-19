@@ -514,6 +514,14 @@ export function rightkitPinBehindFeed({ root, files, feed = null }) {
   const versions = feed ?? loadDefaultFeed();
   const registryNpm = versions?.registry?.npm ?? {};
   const registryCargo = versions?.registry?.cargo ?? {};
+  // A pin is refused only below the floor: the lowest version RightKit still accepts (the feed's legacy list, less anything revoked),
+  // or the latest when no older one is accepted. A new RightKit version alone asks no app to change its pin.
+  const floorOf = (ecosystem, name, latest) => {
+    const legacy = versions?.[ecosystem === "npm" ? "legacyNpm" : "legacyCargo"]?.[name];
+    const revoked = versions?.revoked?.[ecosystem]?.[name];
+    const gone = new Set(Array.isArray(revoked) ? revoked : revoked === undefined ? [] : [revoked]);
+    return [...(Array.isArray(legacy) ? legacy : []), latest].filter((v) => semverParts(v) && !gone.has(v)).reduce((low, v) => (semverLt(v, low) ? v : low), latest);
+  };
   const out = [];
 
   for (const file of normFiles) {
@@ -531,12 +539,13 @@ export function rightkitPinBehindFeed({ root, files, feed = null }) {
         if (!semverParts(latest) || SKIP_NPM_SPEC.test(spec.trim())) continue;
         const m = SIMPLE_PIN.exec(spec);
         if (!m) continue;
-        if (semverLt(m[1], latest)) {
+        const floor = floorOf("npm", pkg, latest);
+        if (semverLt(m[1], floor)) {
           out.push({
             file,
             subject: `${section}:${pkg}`,
-            problem: `${file}: ${section} pins ${pkg} at ${spec} (${m[1]}), behind the bundled feed latest ${latest}`,
-            fix: `update ${pkg} in ${file} to ${latest} (run the dependency refresh before compiling)`,
+            problem: `${file}: ${section} pins ${pkg} at ${spec} (${m[1]}), below ${floor}, the lowest version RightKit still accepts (latest ${latest})`,
+            fix: `update ${pkg} in ${file} to ${floor} or later; ${latest} is the latest (run the dependency refresh before compiling)`,
           });
         }
       }
@@ -561,12 +570,13 @@ export function rightkitPinBehindFeed({ root, files, feed = null }) {
         if (!req) continue;
         const m = SIMPLE_PIN.exec(req);
         if (!m) continue;
-        if (semverLt(m[1], latest)) {
+        const floor = floorOf("cargo", crate, latest);
+        if (semverLt(m[1], floor)) {
           out.push({
             file,
             subject: `${section}:${crate}`,
-            problem: `${file}: [${section}] pins ${crate} at "${req}" (${m[1]}), behind the bundled feed latest ${latest}`,
-            fix: `update ${crate} in ${file} to ${latest}`,
+            problem: `${file}: [${section}] pins ${crate} at "${req}" (${m[1]}), below ${floor}, the lowest version RightKit still accepts (latest ${latest})`,
+            fix: `update ${crate} in ${file} to ${floor} or later; ${latest} is the latest`,
           });
         }
       }
