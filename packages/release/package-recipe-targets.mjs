@@ -171,6 +171,8 @@ export function expandWinPackageTarget(target, { appRoot, config = {}, env = pro
   if (killProcesses !== undefined && (!Array.isArray(killProcesses) || !killProcesses.length)) fail("targets.win.winPackage.killProcesses must be a non-empty list of app-relative directories");
   const killDirs = killProcesses === undefined ? undefined : killProcesses.map((dir, index) => relativeInside(dir, `targets.win.winPackage.killProcesses[${index}]`));
   const extras = buildExtras(target.winPackage, "targets.win.winPackage", { postBuild: false });
+  // A declared windows.identity is a resource the Tauri build bundles: produce it first (right-release windows-identity).
+  if (isObject(config?.windows?.identity)) extras.prepare = [{ cmd: "right-release", args: ["windows-identity"] }, ...extras.prepare];
   let plan;
   try { plan = validateWinPackage({ appRoot, config, env, ...(managedRoots ? { managedRoots } : {}), target: { ...target, winPackage: coreSpec } }); } catch (error) {
     if (error instanceof WinPackageConfigError) fail(`targets.win.winPackage: ${(error.issues ?? [error.message]).join("; ")}`);

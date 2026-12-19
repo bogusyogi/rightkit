@@ -5,6 +5,7 @@ import { hardenQaReceipt } from "./release-qa-hardening.mjs";
 import { admissionModeFor, loadAdmissionPolicy } from "./release-qa-policy.mjs";
 import { assertInstalledQaAdmission, loadQaFloor, QaAdmissionError, qaReceiptPath, readQaReceipt } from "./release-qa-receipt.mjs";
 import { platformDirOf, platformOfDir } from "./platform-dir.mjs";
+import { sealedQaReceiptProblem } from "./step1c.mjs";
 
 
 const MOBILE_PLATFORMS = new Set(["ios", "android"]);
@@ -70,6 +71,12 @@ export function admitInstalledQa(opts, { provider, now = () => new Date(), ...ho
   return record;
 }
 
+// L18 after admitInstalledQa has verified the sealed installed receipt: its values are derived from that receipt. A mobile platform
+// has no installed QA lane and no receipt, so there is nothing to derive.
+export function sealedL18Problem({ repoRoot, manifest, platform, sealedPackageSha256 }) {
+  if (MOBILE_PLATFORMS.has(platform)) return null;
+  return sealedQaReceiptProblem(readQaReceipt(qaReceiptPath({ repoRoot, releaseId: manifest.releaseId, platform, stage: "installed" })), { sealedPackageSha256 });
+}
 const readJson = (file) => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; } };
 const subdirs = (dir) => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name) : []);
 

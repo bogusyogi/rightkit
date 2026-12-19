@@ -26,7 +26,7 @@ export const hasShellMeta = (text) => SHELL_META.test(String(text));
 export const OWNER_SUBCOMMANDS = Object.freeze(new Set([
   "release", "build", "package", "publish", "upload", "deps", "publish-update", "hardening", "harden", "hardeningscan", "sign-windows",
   "sign-updater", "sign-mac-files", "sign-candidate", "engine-locate", "stage-sidecar", "init", "pe", "icons", "recipe-build",
-  "signing-agent", "create-mac-updater", "mirror-root-artifact", "test", "web-build", "license-notices", "toolchain", "github",
+  "signing-agent", "create-mac-updater", "mirror-root-artifact", "test", "web-build", "journeys-build", "windows-identity", "license-notices", "toolchain", "github",
   "cargo-target", "qa", "ownership", "ownership-approval", "ownership-report", "ownership-mandatory", "adoption-evidence", "swift-package", "bundle-scan",
   "check-release-dependencies", "dist-scan", "identity-scan", "apple-profile-create", "ios-credentials", "dev", "doctor", "hooks",
   "suite-doctor", "cache", "disk", "install-app", "dmg", "apple", "inventory", "model", "addon", "lsclean", "generate-dmg-background",

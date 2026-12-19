@@ -121,6 +121,10 @@ export function installAppWindows(opts, { platform = process.platform, fs = node
   };
   const failureNote = () => (restoreFailures.length ? `; ROLLBACK INCOMPLETE, ${restoreFailures.length} file(s) failed: ${restoreFailures.join(" | ")}` : "");
   const noRollback = "nothing was installed before, so nothing was rolled back and no other file in the install folder was touched";
+  // The exe as it was, so an installer that exits 0 yet replaced nothing is refused instead of reported as "replaced".
+  // NSIS keeps the build-time mtime, so a same-build reinstall leaves bytes and mtime equal; NTFS change time (ctime) still moves on any write.
+  const stamp = () => { const st = fs.statSync(installed); return { sha256: sha256(fs, installed), mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs }; };
+  const before = fs.existsSync(installed) ? stamp() : null;
   const result = run(installer, windowsInstallArguments(dest), { stdio: "inherit", windowsHide: true, shell: false });
   if (result.status !== 0) {
     const restored = restore();
@@ -132,7 +136,12 @@ export function installAppWindows(opts, { platform = process.platform, fs = node
     cleanupPrevious();
     throw new InstallAppWindowsError("path-changed", `the installer did not place ${exe} at the fixed path ${installed}; ${restored ? `restored the ${backedUp.length} payload file(s) from the transient backup (now deleted); no other file was touched` : noRollback}${failureNote()}; reinstall from the release installer if the app does not launch`);
   }
+  const after = stamp();
+  if (before && before.sha256 === after.sha256 && before.mtimeMs === after.mtimeMs && before.ctimeMs === after.ctimeMs) {
+    cleanupPrevious();
+    throw new InstallAppWindowsError("installer-noop", `the installer exited 0 but left ${installed} untouched (same bytes, modified and change times): nothing was installed. A running ${exe} holding its files, or an installer that relaunched itself and returned early, does this; close the app and rerun`);
+  }
   cleanupPrevious();
-  event("replaced", { installed, previous: null, sha256: sha256(fs, installed) });
+  event("replaced", { installed, previous: null, sha256: after.sha256, ...(before ? { previousSha256: before.sha256 } : {}) });
   return { ok: true, installed, previous: null };
 }

@@ -6,9 +6,9 @@ import { prepareGitHubRelease, publishGitHubRelease } from "./github-release.mjs
 import { defaultReleaseConfigFile } from "./release-config.mjs";
 import { authorizeGitHubUpload } from "./github-upload-gate.mjs";
 import { recordPublishedVersion } from "./artifact-storage.mjs";
-import { admitInstalledQa } from "./release-qa-audit.mjs";
+import { admitInstalledQa, sealedL18Problem } from "./release-qa-audit.mjs";
 import { retainAfterPublish } from "./publish-retention.mjs";
-import { qaReceiptFileProblem } from "./step1c.mjs";
+import { QA_RECEIPT_RETIRED } from "./step1c.mjs";
 
 const args = process.argv.slice(2);
 let platform = process.platform === "win32" ? "win" : process.platform === "darwin" ? "mac" : process.platform;
@@ -18,7 +18,6 @@ let repo = "";
 let configName = defaultReleaseConfigFile();
 let dryRun = false;
 let apply = false;
-let qaReceipt = "";
 
 for (let index = 0; index < args.length; index += 1) {
   const arg = args[index];
@@ -29,8 +28,7 @@ for (let index = 0; index < args.length; index += 1) {
   else if (arg === "--repo") repo = args[++index];
   else if (arg === "--config") configName = args[++index];
   else if (arg === "--dry-run") dryRun = true;
-  else if (arg === "--qa-receipt") qaReceipt = args[++index];
-  else if (arg.startsWith("--qa-receipt=")) qaReceipt = arg.slice("--qa-receipt=".length);
+  else if (arg === "--qa-receipt" || arg.startsWith("--qa-receipt=")) fail(QA_RECEIPT_RETIRED);
   else if (arg === "--apply") apply = true;
   else if (arg === "-h" || arg === "--help") usage(0);
   else fail(`unknown argument: ${arg}`);
@@ -57,9 +55,9 @@ repo = authority.repo;
 
 if (!dryRun) {
   const sealedDigests = [createHash("sha256").update(readFileSync(sealed.manifestPath)).digest("hex"), ...(sealed.manifest.files ?? []).map((item) => item.sha256)];
-  const receiptProblem = qaReceiptFileProblem(qaReceipt, { sealedPackageSha256: sealedDigests });
-  if (receiptProblem) fail(`${receiptProblem}; upload of ${releaseId} refused`);
   admitInstalledQa({ repoRoot, manifest: sealed.manifest, platform, configName: path.relative(process.cwd(), configPath) || configName, releaseConfigSha256: createHash("sha256").update(readFileSync(configPath)).digest("hex") }, { provider: "github-releases" });
+  const receiptProblem = sealedL18Problem({ repoRoot, manifest: sealed.manifest, platform, sealedPackageSha256: sealedDigests });
+  if (receiptProblem) fail(`${receiptProblem}; upload of ${releaseId} refused`);
 }
 const stateRoot = path.join(repoRoot, ".right-release", "state", releaseId, platformDir);
 const verifiedMarker = path.join(stateRoot, `verified-${tier}-github-releases.json`);
@@ -92,7 +90,7 @@ function writeJson(file, value) {
 }
 
 function usage(code) {
-  console.log("usage: right-release upload --release <sealed-id> --platform win|mac --tier patch|update [--config right-release.config.json] [--repo owner/repo] [--qa-receipt <file>] [--dry-run]   (--qa-receipt is required unless --dry-run)\n       right-release upload --platform android --release <sealed-id> [--config right-release.config.json] [--apply]   (Play internal track; dry run unless --apply)\n       right-release upload --platform ios --release <sealed-id> [--config right-release.config.json] [--apply]   (TestFlight; dry run unless --apply)");
+  console.log("usage: right-release upload --release <sealed-id> --platform win|mac --tier patch|update [--config right-release.config.json] [--repo owner/repo] [--dry-run]\n       right-release upload --platform android --release <sealed-id> [--config right-release.config.json] [--apply]   (Play internal track; dry run unless --apply)\n       right-release upload --platform ios --release <sealed-id> [--config right-release.config.json] [--apply]   (TestFlight; dry run unless --apply)");
   process.exit(code);
 }
 
