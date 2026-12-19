@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { TRIPWIRE_ENV, TRIPWIRE_EXIT, armCompilerTripwire, createCompilerTripwire, tripwireActive, tripwireEnvironment, tripwireNames } from "./compiler-tripwire.mjs";
+import { TRIPWIRE_ENV, TRIPWIRE_EXIT, armCompilerTripwire, createCompilerTripwire, tripwireActive, tripwireEnvironment, tripwireForRun, tripwireNames } from "./compiler-tripwire.mjs";
 import { main, realTool, rustcQuestion, tripwireDecision } from "./compiler-tripwire-stub.mjs";
 
 const posix = process.platform !== "win32";
@@ -83,6 +83,12 @@ test("what counts as a question: version and target probes pass, a crate, a link
   assert.equal(rustcQuestion(["--crate-name", "app", "--print=file-names", "src/main.rs"]), false);
   assert.equal(rustcQuestion(["-", "--crate-name", "___", "--print=native-static-libs"]), false);
   assert.equal(rustcQuestion([]), false);
+  // A question word does not turn a compile into a question: an input file or an output makes it a compile.
+  assert.equal(rustcQuestion(["main.rs", "-o", "--version"]), false, "--version here is the output file's name");
+  assert.equal(rustcQuestion(["--version", "main.rs"]), false);
+  assert.equal(rustcQuestion(["-vV", "--out-dir", "out"]), false);
+  assert.equal(rustcQuestion(["--crate-name=app", "--print=cfg"]), false);
+  assert.equal(rustcQuestion(["--print", "cfg", "--target", "aarch64-apple-darwin"]), true, "a flag's value is not an input file");
   for (const args of [["build"], ["+stable", "build"], ["check"], ["test"], ["run"], ["install", "x"], ["tauri", "build"], ["rustc"], []]) assert.equal(tripwireDecision("cargo", args).pass, false, args.join(" "));
   for (const args of [["metadata", "--no-deps"], ["+stable", "metadata"], ["--version"], ["locate-project"]]) assert.equal(tripwireDecision("cargo", args).pass, true, args.join(" "));
   for (const name of ["rustdoc", "swiftc", "cl", "link", "anything"]) assert.equal(tripwireDecision(name, ["--version"]).pass, false, name);
@@ -126,4 +132,29 @@ test("the launchers are the named compilers of the system: MSVC's cl and link on
     assert.equal(wire.env.Path, `${wire.dir};C:\\Windows`);
     assert.match(fs.readFileSync(path.join(wire.dir, "cl.cmd"), "utf8"), /^@echo off\r\n"C:\\node\\node\.exe" "C:\\rk\\compiler-tripwire-stub\.mjs" cl %\*\r\nexit \/b %errorlevel%\r\n$/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("once a run knows its half the decision stands: a target that still builds the old way is never re-armed by a later config load", () => {
+  let armed = 0;
+  let live = 0;
+  const arm = () => { armed += 1; live += 1; return () => { live -= 1; }; };
+  // A target that keeps the one-command flow: armed for the config import, dropped, and not armed again when the config loads again.
+  const old = tripwireForRun({ arm });
+  old.beforeDecision();
+  assert.equal(old.armed, true);
+  old.beforeDecision();
+  assert.equal(armed, 1, "one arm while undecided");
+  old.drop();
+  old.beforeDecision();
+  old.beforeDecision();
+  assert.deepEqual([old.armed, live, armed], [false, 0, 1], "its build can start its compiler");
+  // The sign half: re-armed on the cleaned environment, and it stays armed however often the config loads again.
+  armed = 0; live = 0;
+  const order = [];
+  const sign = tripwireForRun({ arm: () => { order.push("arm"); return arm(); } });
+  sign.beforeDecision();
+  sign.keep(() => order.push("reset"));
+  sign.beforeDecision();
+  assert.deepEqual(order, ["arm", "reset", "arm"], "the environment is cleaned between the two arms");
+  assert.deepEqual([sign.armed, live], [true, 1]);
 });

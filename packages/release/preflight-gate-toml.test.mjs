@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+import path from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { gateTomlCheck } from "./preflight.mjs";
@@ -32,5 +34,8 @@ test("an app .gate.toml hand-writing RightKit's package or journeys steps is rep
   assert.equal(gateTomlCheck("/r", { ...at(HR), refuse: true }).status, "fail", "0.6.120 refuses");
   assert.equal(gateTomlCheck("/r", at(CLEAN)).status, "ok", "a comment that mentions right-release is prose, not a step");
   assert.equal(gateTomlCheck("/r", { read: () => "", exists: () => false }), null, "no .gate.toml, no row");
-  assert.equal(gateTomlCheck("/r", { read: () => HR, exists: () => true }), null, "RightKit's own repository (packages/release/release.mjs) defines these steps and gets no row");
+  // RightKit's own repository defines these steps and gets no row. It is the tree the package runs from; a file an app adds does not make it one.
+  const own = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+  assert.equal(gateTomlCheck(own, { read: () => HR, exists: () => true }), null);
+  assert.equal(gateTomlCheck("/r", { read: () => HR, exists: () => true }).status, "warn", "an app holding packages/release/release.mjs is still checked");
 });

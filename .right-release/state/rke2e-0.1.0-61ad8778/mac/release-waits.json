@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "recordedAt": "2026-12-19T13:09:08.356Z",
+  "layers": [
+    {
+      "layer": "heavy-work-slot",
+      "ms": 0,
+      "skipped": "a step of the RustRight gate: the gate admitted this work and schedules the machine; no second slot and no memory or CPU wait"
+    },
+    {
+      "layer": "suite-build-slot",
+      "ms": 0,
+      "skipped": "inactive (non-shared cache mode)"
+    }
+  ],
+  "totalMs": 0,
+  "summary": "heavy-work-slot=0ms (a step of the RustRight gate: the gate admitted this work and schedules the machine; no second slot and no memory or CPU wait); suite-build-slot=0ms (inactive (non-shared cache mode)); total=0ms",
+  "brokerQueue": "see broker receipt waits.brokerQueue (queueMs + blockers)"
+}

@@ -96,7 +96,7 @@ test("a link or path is the checkout's own package or crate only when it really 
   } finally { s.done(); }
 });
 
-test("a test seal is read by the build and by installed QA, and refused by every other reader", () => {
+test("a sealed release that names in-repo sources is refused unless the reader says it takes a test seal", () => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-test-seal-")));
   try {
     const snapshot = { schema: 1, mode: "admission", observedAt: "2026-12-19T00:00:00.000Z", registries: {}, policyRevision: "p", lockFiles: [], entries: [], latest: [], inRepoSources: [{ ecosystem: "cargo", name: "rightkit-a", version: "1.2.3" }] };

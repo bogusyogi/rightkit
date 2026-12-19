@@ -59,7 +59,7 @@ import { IOS_RECEIPT_NAME, iosSealEntry, verifyIosReceipt } from "./ios-package-
 import { expandIosPackageTarget } from "./package-recipe-targets.mjs";
 import { assertUpdaterKeyId, assertUpdaterSignature, isSuiteUpdaterApp, resolveUpdaterTrust } from "./github-updater-release.mjs";
 import { platformDirOf } from "./platform-dir.mjs";
-import { armCompilerTripwire, tripwireEnvironment } from "./compiler-tripwire.mjs";
+import { tripwireEnvironment, tripwireForRun } from "./compiler-tripwire.mjs";
 import { acquireStoredApp } from "./stored-app-input.mjs";
 import { assertBuildAppInGateStep, assertPackageOutsideGate, assertReusableSeal, isSplitTarget, writeStoredAppReceipt, RESUME_REFUSED, SPLIT_PLATFORMS, STORED_APP_ENV } from "./sign-half.mjs";
 
@@ -125,7 +125,7 @@ let registryAdmissionOut = null;
 let buildApp = false;
 let signOnly = false;
 let storedApp = null;
-let disarmTripwire = null;
+const runTripwire = tripwireForRun();
 const CARGO_NAMES = ["CARGO_TARGET_DIR", "CARGO_HOME", "RUSTC_WRAPPER", "RUSTC", "CARGO", "SCCACHE_DIR", "SCCACHE_CACHE_SIZE", "SCCACHE_BASEDIRS", "SCCACHE_IGNORE_SERVER_IO_ERROR", "RIGHT_RELEASE_CACHE_OWNER"];
 
 for (let i = 0; i < args.length; i += 1) {
@@ -598,7 +598,7 @@ try {
 // top-level code cannot compile before this run knows which half it is. enterHalf keeps the tripwire for the sign half and disarms it
 // for a target the two halves do not handle.
 async function loadReleaseConfig(commit) {
-  if (!buildApp && !disarmTripwire && SPLIT_PLATFORMS.includes(platform)) disarmTripwire = armCompilerTripwire();
+  if (!buildApp && SPLIT_PLATFORMS.includes(platform)) runTripwire.beforeDecision();
   return importReleaseConfig(configPath, { query: `commit=${commit}` });
 }
 
@@ -719,7 +719,7 @@ function enterHalf(loaded) {
     if (resumeFrom) fail(RESUME_REFUSED);
     return;
   }
-  if (!isSplitTarget(platform, loaded)) { disarmTripwire?.(); disarmTripwire = null; return; }
+  if (!isSplitTarget(platform, loaded)) { runTripwire.drop(); return; }
   // A resumed run would skip the restore and sign whatever sits in the checkout: the sign half always starts from the stored app.
   if (resumeFrom) fail(RESUME_REFUSED);
   try { assertPackageOutsideGate(process.env); } catch (error) { fail(error.message); }
@@ -727,9 +727,7 @@ function enterHalf(loaded) {
   process.env.RK_ADMISSION_STAGE = "sign";
   process.env.RIGHT_RELEASE_CACHE_MODE = "legacy";
   // The sign half carries no Cargo setting of its caller, and the tripwire is armed on what is left.
-  disarmTripwire?.();
-  for (const name of CARGO_NAMES) delete process.env[name];
-  disarmTripwire = armCompilerTripwire();
+  runTripwire.keep(() => { for (const name of CARGO_NAMES) delete process.env[name]; });
 }
 
 function hashInputs(files) {

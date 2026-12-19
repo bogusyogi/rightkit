@@ -9,7 +9,7 @@ import { hostUploadRefusalMessage } from "../host-upload-refusal.mjs";
 import { armCompilerTripwire } from "../compiler-tripwire.mjs";
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // Uploading and publishing an update start no compiler: the tripwire is armed for the script and everything it starts.
-const SIGN_SIDE_SCRIPTS = new Set(["upload-release.mjs", "publish-update.mjs"]);
+const SIGN_SIDE_SCRIPTS = new Set(["upload-release.mjs", "publish-update.mjs", "github-release.mjs", "linux-publish.mjs"]);
 const commands = new Map([
   ["release", "build-release.mjs"],
   ["build", "build-release.mjs"],

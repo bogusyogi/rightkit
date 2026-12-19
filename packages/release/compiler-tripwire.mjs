@@ -68,3 +68,19 @@ export function armCompilerTripwire({ env = process.env, platform = process.plat
   process.once("exit", () => { if (armed) wire.remove(); });
   return disarm;
 }
+
+/**
+ * The tripwire across one `package` run. The app's config is imported before the run knows which half it is, so the tripwire is armed
+ * for that import; once the half is decided the decision stands, however often the config is loaded again: `keep` re-arms it for the
+ * sign half (after `reset` has cleaned the environment), `drop` takes it away for a target that still builds in the one-command flow.
+ */
+export function tripwireForRun({ arm = armCompilerTripwire } = {}) {
+  let disarm = null;
+  let decided = false;
+  return {
+    beforeDecision() { if (!decided && !disarm) disarm = arm(); },
+    keep(reset = () => {}) { decided = true; disarm?.(); reset(); disarm = arm(); },
+    drop() { decided = true; disarm?.(); disarm = null; },
+    get armed() { return disarm !== null; },
+  };
+}

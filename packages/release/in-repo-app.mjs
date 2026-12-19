@@ -40,6 +40,13 @@ export function inRepoCheckout(root, { here = HERE, exists = fs.existsSync, real
   return answer;
 }
 
+/** Whether `repoRoot` is the RightKit tree this very file runs from (never true for an installed, published package). */
+export function isOwnTree(repoRoot, { here = HERE, exists = fs.existsSync, real = realOf } = {}) {
+  if (path.basename(here) !== "release" || path.basename(path.dirname(here)) !== "packages") return false;
+  const own = path.resolve(here, "..", "..");
+  return exists(path.join(own, "scripts", "preflight.mjs")) && real(repoRoot) === real(own);
+}
+
 /** The crates a checkout holds, as Map(name -> version), read from `crates/<dir>/Cargo.toml`. */
 export function inRepoCrateVersions(checkout, { readdir = (dir) => fs.readdirSync(dir), readFile = (file) => fs.readFileSync(file, "utf8") } = {}) {
   const found = new Map();

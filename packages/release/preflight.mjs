@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { inRepoCheckout } from "./in-repo-app.mjs";
+import { inRepoCheckout, isOwnTree } from "./in-repo-app.mjs";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
 import { brokerManagedHost } from "./cargo-contract.mjs";
@@ -314,11 +314,12 @@ export function collectPreflight({
 // journeys build from journeys.toml (gate R5). Matched per line, so app-specific keys and comments mentioning them in prose pass.
 const GATE_OWNED_STEP = /^\s*(?:extra_)?package\s*=|^[^#\n]*\b(?:right-release|journeys-build)\b/m;
 /** Is an app's .gate.toml hand-writing RightKit's package or journeys steps? Warn in 0.6.119 (apps migrate), refuse from 0.6.120. */
-export function gateTomlCheck(repoRoot, { read = (file) => readFileSync(file, "utf8"), exists = existsSync, refuse = false } = {}) {
+export function gateTomlCheck(repoRoot, { read = (file) => readFileSync(file, "utf8"), exists = existsSync, refuse = false, ownTree = isOwnTree } = {}) {
   const file = path.join(repoRoot, ".gate.toml");
   if (!exists(file)) return null;
-  // RightKit's own repository is where these steps are defined: the gate exempts it by the same file (standard.go R5).
-  if (exists(path.join(repoRoot, "packages", "release", "release.mjs"))) return null;
+  // RightKit's own repository is where these steps are defined (the gate exempts it too, standard.go R5). It is recognised as the tree
+  // this package runs from, never by a file an app could add.
+  if (ownTree(repoRoot)) return null;
   const hit = String(read(file)).split(/\r?\n/).find((line) => GATE_OWNED_STEP.test(line));
   if (!hit) return ok("gate-toml", ".gate.toml declares no RightKit-owned step");
   const detail = `.gate.toml hand-writes a RightKit-owned step (${hit.trim().slice(0, 120)}): the gate derives packaging from right-release.config and the journeys build from journeys.toml`;

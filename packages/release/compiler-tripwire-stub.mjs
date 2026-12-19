@@ -10,17 +10,29 @@ const EXIT = 126;
 const ENV = "RIGHT_RELEASE_COMPILER_TRIPWIRE";
 const CARGO_QUESTIONS = new Set(["metadata", "tree", "--version", "-V", "-vV", "locate-project", "pkgid"]);
 
-/** rustc asked only about itself or its target: -vV, --version, or --print with no crate (Cargo's probe names the crate ___). A link question still links. */
+// rustc options that take the next argument as their value: that value is never read as a question or as an input file.
+const RUSTC_VALUE_FLAGS = new Set(["--print", "--crate-name", "--crate-type", "--edition", "--emit", "--target", "--cfg", "--check-cfg", "--cap-lints", "--color", "--error-format", "--json", "--extern", "--sysroot", "--out-dir", "--explain", "--remap-path-prefix", "--env-set", "-C", "-Z", "-L", "-l", "-o", "-A", "-W", "-D", "-F"]);
+/**
+ * rustc asked only about itself or its target: -vV, --version, or --print with no crate (Cargo's probe names the crate ___ and reads
+ * stdin). An input file, an output (-o, --out-dir) or a link question makes it a compile, wherever a question word also appears.
+ */
 export function rustcQuestion(args) {
   let question = false;
   let crate = "";
-  args.forEach((arg, index) => {
-    const printed = arg === "--print" ? args[index + 1] : arg.startsWith("--print=") ? arg.slice("--print=".length) : null;
-    if (arg === "--crate-name") crate = args[index + 1] ?? "";
+  let compiles = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    const value = RUSTC_VALUE_FLAGS.has(arg) ? args[index + 1] : undefined;
+    const printed = arg === "--print" ? value : arg.startsWith("--print=") ? arg.slice("--print=".length) : null;
+    if (arg === "--crate-name") crate = value ?? "";
+    else if (arg.startsWith("--crate-name=")) crate = arg.slice("--crate-name=".length);
+    else if (arg === "-o" || arg === "--out-dir" || arg.startsWith("--out-dir=") || (arg.startsWith("-o") && !arg.startsWith("--") && arg.length > 2)) compiles = true;
     else if (arg === "-vV" || arg === "-V" || arg === "--version") question = true;
-    else if (printed !== null) { if (printed === "link-args" || printed === "native-static-libs") crate = "link"; else question = true; }
-  });
-  return question && (crate === "" || crate === "___");
+    else if (printed !== null) { if (printed === "link-args" || printed === "native-static-libs") compiles = true; else question = true; }
+    else if (!arg.startsWith("-")) compiles = true;
+    if (value !== undefined) index += 1;
+  }
+  return question && !compiles && (crate === "" || crate === "___");
 }
 
 /** What to do for a launcher called as `name` with `args`: { pass: true, tool, args } to answer with the real tool, or { pass: false }. */
