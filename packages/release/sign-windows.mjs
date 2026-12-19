@@ -35,11 +35,13 @@ const fail = (message) => { throw new WindowsSigningError(message); };
 
 export const TOKEN_UNAVAILABLE_CODE = "SIGN_WINDOWS_TOKEN_UNAVAILABLE";
 export class WindowsSigningTokenError extends WindowsSigningError {
-  constructor(detail) {
-    const noSession = /0x80070520|-2147023888|token that does not exist/i.test(String(detail));
+  constructor(rawDetail) {
+    // az prints its own "run az login" hints; they are noise here, because a missing sign-in is the rare cause (docs/rules/release-signing.md).
+    const detail = String(rawDetail).replace(/[^\r\n.]*\baz\s+login\b[^\r\n]*/gi, "[az sign-in hint removed]");
+    const noSession = /0x80070520|-2147023888|token that does not exist/i.test(detail);
     super(noSession
       ? `${TOKEN_UNAVAILABLE_CODE}: this process has no Windows desktop logon session, so the Azure CLI token cache cannot be read (${detail}). The sign-in itself is fine: run signing in the desktop session (it does so by itself over SSH), and keep the signing user signed in at the Windows desktop`
-      : `${TOKEN_UNAVAILABLE_CODE}: the Azure signer has no silent token (${detail}). Fix: sign in to the Windows desktop session as the signing user (interactive \`az login\` there, so AzureCliCredential finds a token in the MSAL cache); \`az account show\` passing is not enough`);
+      : `${TOKEN_UNAVAILABLE_CODE}: the Azure signer has no silent token (${detail}). The owner's sign-in is almost never the cause and nobody is to ask for one. Check, in order: the run uses the real profile (AZURE_CONFIG_DIR=C:\\Users\\<user>\\.azure, not a ClaudeProfiles redirect), it runs in the desktop session and not a raw SSH logon, and this host's RightKit checkout is at the Mac release commit; see docs/rules/release-signing.md`);
     this.code = TOKEN_UNAVAILABLE_CODE;
   }
 }
