@@ -1,4 +1,5 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { inRepoCheckout } from "./in-repo-app.mjs";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
 import { brokerManagedHost } from "./cargo-contract.mjs";
@@ -301,7 +302,9 @@ export function collectPreflight({
     const split = releaseSource?.mode === "snapshot" ? releaseSource : null;
     const gitRoot = split ? split.checkout : repoRoot;
     const workspace = existsSync(path.join(split ? split.snapshot : repoRoot, "tools", "rightkit", "packages", "release"));
-    checks.push(ownershipCheck(gitRoot, { scanRoot: workspace && appRoot ? appRoot : gitRoot, scope: ownershipScope, evidenceFactory: ownershipEvidenceFactory, ...(split ? { releaseSource: split } : {}) }));
+    // RightKit's own test app is one folder of RightKit's repository: its ownership scan covers that folder, not RightKit's own crates.
+    const ownFolder = workspace || Boolean(appRoot && inRepoCheckout(appRoot));
+    checks.push(ownershipCheck(gitRoot, { scanRoot: ownFolder && appRoot ? appRoot : gitRoot, scope: ownershipScope, evidenceFactory: ownershipEvidenceFactory, ...(split ? { releaseSource: split } : {}) }));
   }
 
   return checks;
@@ -314,6 +317,8 @@ const GATE_OWNED_STEP = /^\s*(?:extra_)?package\s*=|^[^#\n]*\b(?:right-release|j
 export function gateTomlCheck(repoRoot, { read = (file) => readFileSync(file, "utf8"), exists = existsSync, refuse = false } = {}) {
   const file = path.join(repoRoot, ".gate.toml");
   if (!exists(file)) return null;
+  // RightKit's own repository is where these steps are defined: the gate exempts it by the same file (standard.go R5).
+  if (exists(path.join(repoRoot, "packages", "release", "release.mjs"))) return null;
   const hit = String(read(file)).split(/\r?\n/).find((line) => GATE_OWNED_STEP.test(line));
   if (!hit) return ok("gate-toml", ".gate.toml declares no RightKit-owned step");
   const detail = `.gate.toml hand-writes a RightKit-owned step (${hit.trim().slice(0, 120)}): the gate derives packaging from right-release.config and the journeys build from journeys.toml`;

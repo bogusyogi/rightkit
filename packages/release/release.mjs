@@ -71,6 +71,7 @@ import { productionBuildEnv, productionModeProblems } from "./production-mode.mj
 import { evaluatePrebuildGates } from "./prebuild-gates.mjs";
 import { RESUME_REFUSED, STORED_APP_ENV, assertBuildAppInGateStep, buildAppOutDir, bundleTargetDir, collectPayload, denormalizeTree, isSplitTarget, normalizeTree, readStoredAppReceipt, splitTriples } from "./sign-half.mjs";
 import { planWindowsIdentity } from "./windows-identity-plan.mjs";
+import { inRepoSourcesFor, isInRepoPackageLink } from "./in-repo-app.mjs";
 import { selectStoredApp } from "./stored-app-input.mjs";
 import { readGateStored } from "./gate-release-admission.mjs";
 import { UNSIGNED_APP_FILE, STORE_OUTPUT, compareDigests, describeDiff, digestsAgree, restoreUnsignedApp, treeDigests, unsignedAppDocument, validateUnsignedApp, writeUnsignedApp } from "./unsigned-app.mjs";
@@ -268,6 +269,8 @@ const SIGN_EXISTING_JOB_HEAD = /^(?:    #[^\n]*\n)*    needs: \[private-repo-gua
 const SUPERSEDE_JOB_HEAD = /^\n  supersede:\n    needs: \[private-repo-guard\]\n    if: \$\{\{ github\.event_name == '(?:push|workflow_dispatch)' && github\.ref_name == github\.event\.repository\.default_branch \}\}\n    runs-on: ubuntu-[0-9.]+\n    timeout-minutes: \d+\n    permissions:\n      contents: read\n      actions: write\n    steps:\n/;
 
 const root = path.dirname(configPath);
+// RightKit's own test app is built from its checkout's sources; every other app gets null and every rule as before (in-repo-app.mjs).
+const inRepoSources = inRepoSourcesFor(root);
 const workdir = path.resolve(root, config.workdir ?? ".");
 const nativeIos = opts.platform === "ios" && !hasDefaultTauriManifest({ appRoot: root });
 const goBuild = resolveProjectType({ appRoot: root, config, target: config.targets?.[opts.platform] }) === "go";
@@ -340,7 +343,7 @@ if (!((nativeIos || resolveProjectType({ appRoot: root, config, target: config.t
   await check("rightkit-release-supported", ["package-json", "rightkit-registry"], () => validateRightKitReleaseSupported(packageJson.value, packageLabel()));
 }
 await check("rightkit-cargo-contract", ["rightkit-registry"], () => {
-  validateRightKitCargoContract(root, mergeVerifiedVersions(RIGHTKIT_CARGO_ALLOWED, rightKitResolution.verified.cargo), config.app ?? path.basename(root));
+  validateRightKitCargoContract(root, mergeVerifiedVersions(RIGHTKIT_CARGO_ALLOWED, rightKitResolution.verified.cargo), config.app ?? path.basename(root), { inRepo: inRepoSources });
 });
 await check("cargo-profile-contract", [], () => assertCargoProfileContract(root, config.app ?? path.basename(root)));
 await check("qa-adoption", [], () => assertQaAdoption({ appRoot: root, app: config.app }));
@@ -1390,6 +1393,8 @@ function validateRightKitPinSpecs(pkg, appName) {
   const found = [];
   const rightKitDeps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
   for (const [name, specifier] of Object.entries(rightKitDeps).filter(([name]) => name.startsWith("@rightkit/"))) {
+    // RightKit's own test app links the packages of its checkout (in-repo-app.mjs); a seal made from them is a test seal.
+    if (isInRepoPackageLink(inRepoSources, { appRoot: root, name, specifier })) continue;
     if (FORBIDDEN_RIGHTKIT_SPEC.test(String(specifier))) {
       found.push(`${appName} ${name} must come from the published npm package, not ${specifier}`);
       continue;
@@ -1405,6 +1410,7 @@ function validateRightKitPinSpecs(pkg, appName) {
 function validateRightKitReleaseSupported(pkg, appName) {
   const releaseAllowed = RIGHTKIT_ALLOWED.get("@rightkit/release");
   const releaseSpecifier = pkg.devDependencies?.["@rightkit/release"];
+  if (isInRepoPackageLink(inRepoSources, { appRoot: root, name: "@rightkit/release", specifier: releaseSpecifier })) return;
   if (!releaseAllowed || !(rightKitVerifiedNpm.get("@rightkit/release")?.has(releaseSpecifier) || rightKitVersionAllowed(releaseAllowed, releaseSpecifier))) {
     throw new ReleaseRefusal(`${appName} must depend on a supported @rightkit/release version in devDependencies`, "rightkit-release-supported");
   }

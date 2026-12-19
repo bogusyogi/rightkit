@@ -137,6 +137,8 @@ export function collectLockedRightKit(root, owned, { extraLocks = [], inRepo = i
       if (prefixed(entry.ecosystem, entry.name) && entry.source !== null) entries.push(entry);
     }
   }
+  // Every build of the test app is a test seal, whatever it links: the checkout's own release tool is always one of its sources.
+  if (inRepo) inRepoSources.set("@rightkit/release", { ecosystem: "npm", name: "@rightkit/release", version: inRepo.releaseVersion ?? "in-repo" });
   return { lockFiles, entries, inRepoSources: [...inRepoSources.values()].sort((a, b) => `${a.name}@${a.version}`.localeCompare(`${b.name}@${b.version}`)) };
 }
 
@@ -291,7 +293,7 @@ export async function resolveRightKitPins({
 }) {
   const owned = ownedRightKitNames(versions, ownership);
   const { lockFiles, entries: locked, inRepoSources } = collectLockedRightKit(root, owned, { extraLocks });
-  if (inRepoSources.length) warn(`TEST SEAL: ${inRepoSources.length} RightKit crate(s) come from this checkout by path (RightKit's own test app); a release sealed from them is never uploaded`);
+  if (inRepoSources.length) warn(`TEST SEAL: ${inRepoSources.length} RightKit source(s) come from this checkout by path (RightKit's own test app); a release sealed from them is never uploaded`);
   const problems = [...locked.flatMap((entry) => lockProblems(entry, owned, versions)), ...coverageProblems(declaredRightKitDependencies(root, owned, extraLocks), locked)];
   if (problems.length) throw new RightKitRegistryError("refused", `RightKit pins refused:\n${[...new Set(problems)].map((p) => `- ${p}`).join("\n")}`, { problems });
 

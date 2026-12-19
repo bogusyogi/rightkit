@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { TEST_SEAL_REFUSED, inRepoCheckout, inRepoCrateVersions, inRepoSourcesFor, testSealSources } from "./in-repo-app.mjs";
+import { TEST_SEAL_REFUSED, inRepoCheckout, inRepoCrateVersions, inRepoSourcesFor, isInRepoCratePath, isInRepoPackageLink, testSealSources } from "./in-repo-app.mjs";
+import { assertPublishedRightKitCargoDependencies } from "./cargo-contract.mjs";
 import { collectLockedRightKit, coverageProblems, declaredRightKitDependencies, registryManifestFields, snapshotDigest } from "./rightkit-registry-resolver.mjs";
 import { verifySealedRelease } from "./release-state.mjs";
 
@@ -16,6 +17,9 @@ function scene() {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-in-repo-")));
   const write = (rel, text) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); };
   write("scripts/preflight.mjs", "");
+  write("packages/release/package.json", '{ "name": "@rightkit/release", "version": "0.0.1" }');
+  write("packages/theme/package.json", '{ "name": "@rightkit/theme", "version": "1.0.0" }');
+  write("outside/theme/package.json", '{ "name": "@rightkit/theme", "version": "1.0.0" }');
   write("crates/rightkit-a/Cargo.toml", '[package]\nname = "rightkit-a"\nversion = "1.2.3"\n\n[dependencies]\nname = "x"\n');
   const lock = (version) => `version = 4\n\n[[package]]\nname = "rightkit-a"\nversion = "${version}"\n\n[[package]]\nname = "app"\nversion = "0.1.0"\ndependencies = ["rightkit-a"]\n`;
   const manifest = '[package]\nname = "app"\nversion = "0.1.0"\n\n[dependencies]\nrightkit-a = { path = "../crates/rightkit-a" }\n';
@@ -48,7 +52,7 @@ test("the test app's path crate is a source, not a refused pin; the same files i
     const inRepo = inRepoSourcesFor(s.at("e2e-app"), { here: s.here });
     const testApp = collectLockedRightKit(s.at("e2e-app"), owned, { inRepo });
     assert.deepEqual(testApp.entries, []);
-    assert.deepEqual(testApp.inRepoSources, [{ ecosystem: "cargo", name: "rightkit-a", version: "1.2.3" }]);
+    assert.deepEqual(testApp.inRepoSources, [{ ecosystem: "npm", name: "@rightkit/release", version: "0.0.1" }, { ecosystem: "cargo", name: "rightkit-a", version: "1.2.3" }]);
     assert.deepEqual(coverageProblems(declaredRightKitDependencies(s.at("e2e-app"), owned, [], { inRepo }), testApp.entries), []);
     const other = collectLockedRightKit(s.at("other-app"), owned, { inRepo: inRepoSourcesFor(s.at("other-app"), { here: s.here }) });
     assert.deepEqual(other.inRepoSources, []);
@@ -56,8 +60,32 @@ test("the test app's path crate is a source, not a refused pin; the same files i
     // A lock that names a version the checkout does not hold is not the checkout's crate: it stays a refused pin.
     s.write("e2e-app/Cargo.lock", s.lock("9.9.9"));
     const stale = collectLockedRightKit(s.at("e2e-app"), owned, { inRepo });
-    assert.deepEqual(stale.inRepoSources, []);
+    assert.deepEqual(stale.inRepoSources.map((row) => row.name), ["@rightkit/release"], "the build is still a test seal; the stale crate is not one of its sources");
     assert.deepEqual(stale.entries.map((e) => [e.name, e.version, e.source]), [["rightkit-a", "9.9.9", null]]);
+  } finally { s.done(); }
+});
+
+test("a link or path is the checkout's own package or crate only when it really lands there under the same name", () => {
+  const s = scene();
+  try {
+    const inRepo = inRepoSourcesFor(s.at("e2e-app"), { here: s.here });
+    const link = (name, specifier, from = inRepo) => isInRepoPackageLink(from, { appRoot: s.at("e2e-app"), name, specifier });
+    assert.equal(link("@rightkit/theme", "link:../packages/theme"), true);
+    assert.equal(link("@rightkit/other", "link:../packages/theme"), false, "the folder holds another package");
+    assert.equal(link("@rightkit/theme", "link:../outside/theme"), false, "outside packages/");
+    assert.equal(link("@rightkit/theme", "link:../packages/../outside/theme"), false);
+    assert.equal(link("@rightkit/theme", "file:../packages/theme"), false);
+    assert.equal(link("@rightkit/theme", "1.0.0"), false);
+    assert.equal(link("@rightkit/theme", "link:../packages/theme", null), false, "any other app");
+    assert.equal(isInRepoCratePath(inRepo, { name: "rightkit-a", cratePath: s.at("crates/rightkit-a") }), true);
+    assert.equal(isInRepoCratePath(inRepo, { name: "rightkit-a", cratePath: s.at("outside/theme") }), false);
+    assert.equal(isInRepoCratePath(inRepo, { name: "rightkit-zzz", cratePath: s.at("crates/rightkit-a") }), false);
+    assert.equal(isInRepoCratePath(null, { name: "rightkit-a", cratePath: s.at("crates/rightkit-a") }), false);
+    // The cargo rule itself: the test app's path crate passes, the same dependency in any other app is refused as before.
+    const dependency = { name: "rightkit-a", req: "*", source: null, path: s.at("crates/rightkit-a") };
+    const published = new Map([["rightkit-a", new Set(["1.2.3"])]]);
+    assert.equal(assertPublishedRightKitCargoDependencies([dependency], published, "app", { inRepo }), 0);
+    assert.throws(() => assertPublishedRightKitCargoDependencies([dependency], published, "app"), /rightkit-a must use exact crates\.io versions/);
   } finally { s.done(); }
 });
 

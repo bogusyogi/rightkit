@@ -1,4 +1,5 @@
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { isInRepoCratePath } from "./in-repo-app.mjs";
 import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -50,7 +51,7 @@ export function cargoArguments(args, platform = process.platform) {
   return args;
 }
 
-export function validateRightKitCargoContract(root, publishedVersions, label = path.basename(root)) {
+export function validateRightKitCargoContract(root, publishedVersions, label = path.basename(root), { inRepo = null } = {}) {
   const scanRoot = path.resolve(root);
   const boundary = findRepositoryRoot(scanRoot);
   const published = publishedVersions instanceof Map
@@ -63,7 +64,7 @@ export function validateRightKitCargoContract(root, publishedVersions, label = p
       const manifestLabel = path.relative(boundary, manifestPath) || "Cargo.toml";
       assertNoRightKitCargoOverrides(manifestPath, boundary, `${label}/${manifestLabel}`);
       const dependencies = readCargoManifestDependencies(manifestPath, cargoHome, `${label}/${manifestLabel}`);
-      assertPublishedRightKitCargoDependencies(dependencies, published, `${label}/${manifestLabel}`);
+      assertPublishedRightKitCargoDependencies(dependencies, published, `${label}/${manifestLabel}`, { inRepo, manifestDir: path.dirname(manifestPath) });
     }
   } finally {
     rmSync(cargoHome, { recursive: true, force: true });
@@ -71,10 +72,12 @@ export function validateRightKitCargoContract(root, publishedVersions, label = p
   return manifests.length;
 }
 
-export function assertPublishedRightKitCargoDependencies(dependencies, published, label) {
+export function assertPublishedRightKitCargoDependencies(dependencies, published, label, { inRepo = null, manifestDir = null } = {}) {
   let checked = 0;
   for (const dependency of dependencies.filter(({ name }) => name.startsWith("rightkit-"))) {
     if (dependency.path && !published.has(dependency.name)) continue;
+    // RightKit's own test app takes the crates of its checkout by path (in-repo-app.mjs); a seal made from them is a test seal.
+    if (dependency.path && isInRepoCratePath(inRepo, { name: dependency.name, cratePath: manifestDir ? path.resolve(manifestDir, dependency.path) : dependency.path })) continue;
     checked += 1;
     const configured = published.get(dependency.name);
     if (!configured) throw new Error(`${label} ${dependency.name} is not a published RightKit crate`);
