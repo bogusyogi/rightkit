@@ -184,8 +184,12 @@ fn codex_server(stream: TcpStream) -> Result<Vec<String>, String> {
     // The fake server reads with RightKit's own bounded JSON-line reader, like the real ones.
     let mut frame = Vec::new();
     loop {
-        let Some(msg) = rightkit_sidecar::read_json_line::<_, Value>(&mut reader, &mut frame, FAKE_SERVER_LINE_LIMIT)
-            .map_err(|e| format!("server read: {e}"))?
+        let Some(msg) = rightkit_sidecar::read_json_line::<_, Value>(
+            &mut reader,
+            &mut frame,
+            FAKE_SERVER_LINE_LIMIT,
+        )
+        .map_err(|e| format!("server read: {e}"))?
         else {
             return Ok(decisions);
         };
@@ -232,9 +236,13 @@ fn codex_server(stream: TcpStream) -> Result<Vec<String>, String> {
                     ),
                 ] {
                     send(json!({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}))?;
-                    let a: Value = rightkit_sidecar::read_json_line(&mut reader, &mut frame, FAKE_SERVER_LINE_LIMIT)
-                        .map_err(|e| format!("server read answer: {e}"))?
-                        .ok_or("client hung up before answering an approval")?;
+                    let a: Value = rightkit_sidecar::read_json_line(
+                        &mut reader,
+                        &mut frame,
+                        FAKE_SERVER_LINE_LIMIT,
+                    )
+                    .map_err(|e| format!("server read answer: {e}"))?
+                    .ok_or("client hung up before answering an approval")?;
                     if a["id"] != rid {
                         return Err(format!("approval answered for the wrong id: {a}"));
                     }
