@@ -4,8 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { QA_RECEIPT_RETIRED, qaReceiptFromSealed, qaReceiptProblem, sealedQaReceiptProblem } from "./step1c.mjs";
-import { sealedL18Problem } from "./release-qa-audit.mjs";
-import { gitFixture, manifestOf, releaseIdOf, SHA, writeHardenedReceipt } from "./release-qa-fixtures.mjs";
+import { admitInstalledQa, installedQaRecordPath, sealedL18Problem } from "./release-qa-audit.mjs";
+import { qaReceiptPath, readQaReceipt } from "./release-qa-receipt.mjs";
+import { gateOpts, gitFixture, manifestOf, policyWith, releaseIdOf, SHA, writeHardenedReceipt } from "./release-qa-fixtures.mjs";
 import { COMPILE_TIER_IDS, RULES, tierOf } from "./app-check.mjs";
 
 const sha = (c) => c.repeat(64);
@@ -36,15 +37,35 @@ test("L18: the values derive from the verified sealed installed receipt and bind
   assert.match(sealedQaReceiptProblem(sealed({ artifacts: [] })), /package SHA-256 missing/);
 });
 
-test("L18: sealedL18Problem reads the sealed receipt written by `right-release qa` and skips mobile", () => {
+test("L18: sealedL18Problem derives from the receipt admitInstalledQa verified and skips mobile", () => {
   const fx = gitFixture();
   try {
     const releaseId = releaseIdOf(fx);
-    assert.match(sealedL18Problem({ repoRoot: fx, manifest: manifestOf(fx, releaseId), platform: "mac", sealedPackageSha256: [SHA("a")] }), /no sealed installed QA receipt/);
+    const manifest = manifestOf(fx, releaseId);
+    assert.match(sealedL18Problem({ verifiedReceipt: null, platform: "mac", sealedPackageSha256: [SHA("a")] }), /no sealed installed QA receipt/);
     writeHardenedReceipt(fx, { releaseId });
-    assert.equal(sealedL18Problem({ repoRoot: fx, manifest: manifestOf(fx, releaseId), platform: "mac", sealedPackageSha256: [SHA("a")] }), null);
-    assert.match(sealedL18Problem({ repoRoot: fx, manifest: manifestOf(fx, releaseId), platform: "mac", sealedPackageSha256: [SHA("9")] }), /not the sealed package/);
-    assert.equal(sealedL18Problem({ repoRoot: fx, manifest: manifestOf(fx, releaseId), platform: "android", sealedPackageSha256: [SHA("9")] }), null);
+    const admitted = admitInstalledQa(gateOpts(fx, releaseId, "mac", { manifest }), { policy: policyWith(), pid: 1111, provider: "github-releases" });
+    assert.equal(sealedL18Problem({ verifiedReceipt: admitted.verifiedReceipt, platform: "mac", sealedPackageSha256: [SHA("a")] }), null);
+    assert.match(sealedL18Problem({ verifiedReceipt: admitted.verifiedReceipt, platform: "mac", sealedPackageSha256: [SHA("9")] }), /not the sealed package/);
+    assert.equal(sealedL18Problem({ verifiedReceipt: null, platform: "android", sealedPackageSha256: [SHA("9")] }), null);
+  } finally { fs.rmSync(fx, { recursive: true, force: true }); }
+});
+
+test("L18: a receipt file swapped after admission does not change what L18 evaluates", () => {
+  const fx = gitFixture();
+  try {
+    const releaseId = releaseIdOf(fx);
+    const manifest = manifestOf(fx, releaseId);
+    const { receipt: signed } = writeHardenedReceipt(fx, { releaseId });
+    const admitted = admitInstalledQa(gateOpts(fx, releaseId, "mac", { manifest }), { policy: policyWith(), pid: 1111, provider: "github-releases" });
+    assert.equal(admitted.status, "passed");
+    assert.equal(admitted.receiptDigest, signed.digest);
+    assert.equal("verifiedReceipt" in JSON.parse(fs.readFileSync(installedQaRecordPath({ repoRoot: fx, releaseId, platform: "mac" }), "utf8")), false, "the verified receipt is not written to qa-installed.json");
+    // Swap the on-disk receipt for an unsigned one that carries the sealed digest and a failed status.
+    const forged = { ...JSON.parse(JSON.stringify(signed)), status: "failed", signature: undefined };
+    fs.writeFileSync(qaReceiptPath({ repoRoot: fx, releaseId, platform: "mac", stage: "installed" }), `${JSON.stringify(forged, null, 2)}\n`);
+    assert.equal(sealedQaReceiptProblem(readQaReceipt(qaReceiptPath({ repoRoot: fx, releaseId, platform: "mac", stage: "installed" }))) !== null, true, "the disk copy is now refused");
+    assert.equal(sealedL18Problem({ verifiedReceipt: admitted.verifiedReceipt, platform: "mac", sealedPackageSha256: [SHA("a")] }), null, "L18 uses the verified object, not the swapped file");
   } finally { fs.rmSync(fx, { recursive: true, force: true }); }
 });
 
@@ -52,7 +73,7 @@ test("L18: upload-release, publish-update and github-release refuse --qa-receipt
   for (const file of ["upload-release.mjs", "publish-update.mjs", "github-release.mjs"]) {
     const src = fs.readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
     assert.match(src, /--qa-receipt.*QA_RECEIPT_RETIRED/, `${file} refuses --qa-receipt`);
-    assert.match(src, /sealedL18Problem\(\{[^}]*sealedPackageSha256: sealedDigests \}\)/, `${file} binds the sealed receipt to the sealed digests`);
+    assert.match(src, /sealedL18Problem\(\{ verifiedReceipt: admitted\.verifiedReceipt,[^}]*sealedPackageSha256: sealedDigests \}\)/, `${file} binds the sealed receipt to the sealed digests`);
     assert.ok(src.indexOf("admitInstalledQa({") < src.indexOf("sealedL18Problem({"), `${file} derives L18 from the receipt admitInstalledQa verified`);
     assert.doesNotMatch(src, /qaReceiptFileProblem/, `${file} no longer reads an unsealed receipt file`);
   }

@@ -138,10 +138,11 @@ export function installAppWindows(opts, { platform = process.platform, fs = node
   }
   const after = stamp();
   if (before && before.sha256 === after.sha256 && before.mtimeMs === after.mtimeMs && before.ctimeMs === after.ctimeMs) {
+    const restored = restore();
     cleanupPrevious();
-    throw new InstallAppWindowsError("installer-noop", `the installer exited 0 but left ${installed} untouched (same bytes, modified and change times): nothing was installed. A running ${exe} holding its files, or an installer that relaunched itself and returned early, does this; close the app and rerun`);
+    throw new InstallAppWindowsError("installer-noop", `the installer exited 0 but left ${installed} untouched (same bytes, modified and change times): nothing was installed. A running ${exe} holding its files, or an installer that relaunched itself and returned early, does this; ${restored ? `restored the ${backedUp.length} payload file(s) from the transient backup (now deleted)` : noRollback}${failureNote()}; close the app and rerun`);
   }
   cleanupPrevious();
-  event("replaced", { installed, previous: null, sha256: after.sha256, ...(before ? { previousSha256: before.sha256 } : {}) });
+  event("replaced", { installed, previous: null, sha256: after.sha256, ...(before ? { previousSha256: before.sha256 } : {}), ...(before && before.sha256 === after.sha256 ? { sameBytes: true } : {}) });
   return { ok: true, installed, previous: null };
 }

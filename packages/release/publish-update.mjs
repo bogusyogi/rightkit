@@ -98,8 +98,8 @@ if (!dryRun || releaseId) {
     });
     if (admissionRefusal) fail(`gate admission refused: ${admissionRefusal}`);
     const sealedDigests = [digestBytes(readFileSync(sealed.manifestPath)), ...(sealed.manifest.files ?? []).map((item) => item.sha256)];
-    admitInstalledQa({ repoRoot, manifest: sealed.manifest, platform, configName: path.relative(process.cwd(), configPath) || configName, releaseConfigSha256: digestBytes(readFileSync(configPath)) }, { provider: githubLane ? "github-releases" : "r2" });
-    const receiptProblem = sealedL18Problem({ repoRoot, manifest: sealed.manifest, platform, sealedPackageSha256: sealedDigests });
+    const admitted = admitInstalledQa({ repoRoot, manifest: sealed.manifest, platform, configName: path.relative(process.cwd(), configPath) || configName, releaseConfigSha256: digestBytes(readFileSync(configPath)) }, { provider: githubLane ? "github-releases" : "r2" });
+    const receiptProblem = sealedL18Problem({ verifiedReceipt: admitted.verifiedReceipt, platform, sealedPackageSha256: sealedDigests });
     if (receiptProblem) fail(`${receiptProblem}; publish of ${releaseId} refused`);
   }
 }

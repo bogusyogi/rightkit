@@ -20,7 +20,7 @@ test("a command runs as a one-off /IT task in the desktop session and returns it
     if (args[0] === "/run") {
       const dir = fs.readdirSync(tmp).map((d) => path.join(tmp, d))[0];
       const req = JSON.parse(fs.readFileSync(path.join(dir, "request.json"), "utf8"));
-      assert.deepEqual([req.cmd, req.args, req.path], ["signtool.exe", ["sign", "a.exe"], "C:\\az;C:\\bin"]);
+      assert.deepEqual([req.cmd, req.args, req.env], ["signtool.exe", ["sign", "a.exe"], { Path: "C:\\az;C:\\bin" }]);
       fs.writeFileSync(req.out, JSON.stringify({ status: 0, stdout: "Successfully signed", stderr: "" }));
     }
     return { status: 0, stdout: "", stderr: "" };
@@ -76,4 +76,50 @@ test("a missing logon session is reported as such, not as an expired sign-in", (
   assert.match(e.message, /no Windows desktop logon session/);
   assert.doesNotMatch(e.message, /interactive `az login`/);
   assert.match(new WindowsSigningTokenError("token expired").message, /interactive `az login`/);
+});
+test("the caller's environment changes reach the task, except SSH variables", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rk-desk-test-"));
+  let sent;
+  const run = (cmd, args) => {
+    if (args[0] === "/run") {
+      const dir = fs.readdirSync(tmp).map((d) => path.join(tmp, d))[0];
+      const req = JSON.parse(fs.readFileSync(path.join(dir, "request.json"), "utf8"));
+      sent = req.env;
+      fs.writeFileSync(req.out, JSON.stringify({ status: 0, stdout: "", stderr: "" }));
+    }
+    return { status: 0, stdout: "", stderr: "" };
+  };
+  desktopSessionRun("az", [], { env: { PATH: "C:\\az", AZURE_CONFIG_DIR: "C:\\cfg", SSH_CONNECTION: "a b c d" }, timeout: 1000 }, { run, tmp, sleep: () => {} });
+  assert.equal(sent.AZURE_CONFIG_DIR, "C:\\cfg");
+  assert.equal(sent.PATH, "C:\\az");
+  assert.equal("SSH_CONNECTION" in sent, false);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+test("runRequest runs the command with the request's environment over its own", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-desk-test-"));
+  const req = path.join(dir, "request.json");
+  const out = path.join(dir, "result.json");
+  fs.writeFileSync(req, JSON.stringify({ cmd: "az", args: [], env: { AZURE_CONFIG_DIR: "x" }, timeout: 1000, out }));
+  let seen;
+  runRequest(req, { run: (cmd, args, opts) => { seen = opts.env; return { status: 0, stdout: "", stderr: "" }; } });
+  assert.equal(seen.AZURE_CONFIG_DIR, "x");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+test("on the deadline the task is ended before it is deleted", () => {
+  let t = 0;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rk-desk-test-"));
+  const calls = [];
+  desktopSessionRun("az", [], { timeout: 10 }, { run: (cmd, args) => { calls.push(args); return { status: 0, stdout: "", stderr: "" }; }, tmp, sleep: () => { t += 100000; }, now: () => t });
+  const end = calls.findIndex((args) => args[0] === "/end");
+  const del = calls.findIndex((args) => args[0] === "/delete");
+  assert.ok(end >= 0 && end < del, "/end precedes /delete");
+  assert.deepEqual(calls[end], ["/end", "/tn", calls[del][2]]);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+test("reading the user environment never runs through the desktop-session task", () => {
+  const used = [];
+  const desktopRun = (cmd) => { used.push(cmd); return { status: 1, stdout: "", stderr: "" }; };
+  const ctx = windowsSigningContext({ processEnv: { SSH_CONNECTION: "a b c d", PATH: "C:\\bin" }, platform: "win32", desktopRun, exists: () => false, quiet: true });
+  ctx.env("LOCALAPPDATA");
+  assert.equal(used.includes("powershell"), false);
 });

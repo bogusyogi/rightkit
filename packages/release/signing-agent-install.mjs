@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
-import { AGENT_LABEL, signingAgentPaths, defaultSigningRoots, ensurePrivateDirectory, privatePath, SigningAgentError } from "./rightkit-signing-agent.mjs";
+import { AGENT_LABEL, signingAgentPaths, defaultSigningRoots, ensurePrivateDirectory, privatePath, isDedicatedRoot, SigningAgentError } from "./rightkit-signing-agent.mjs";
 import { requestSigningAgentSync } from "./signing-agent-client.mjs";
 
 const capture = { encoding: "utf8", stdio: "pipe", shell: false, timeout: 10000 };
@@ -51,12 +51,12 @@ export function installSigningAgent({ home = os.userInfo().homedir, username = o
   ensurePrivateDirectory(paths.runtime, { io, uid });
   ensurePrivateDirectory(path.join(paths.directory, "requests"), { io, uid });
   ensurePrivateDirectory(path.join(paths.directory, "tmp"), { io, uid });
-  if (!path.isAbsolute(managedRoot) || ["/", home, "/Volumes", "/Volumes/D"].includes(path.resolve(managedRoot))) throw new SigningAgentError("MAC_SIGNING_AGENT_PATH_DENIED", "Managed signing root must be a dedicated absolute directory");
+  if (!isDedicatedRoot(managedRoot, home)) throw new SigningAgentError("MAC_SIGNING_AGENT_PATH_DENIED", "Managed signing root must be a dedicated absolute directory");
   const found = run("/usr/bin/which", ["pnpm"], capture);
   const pnpm = String(found.stdout ?? "").trim();
   if (found.error || found.status !== 0 || !path.isAbsolute(pnpm) || pnpm.includes("\n")) throw new SigningAgentError("MAC_SIGNING_AGENT_INSTALL_FAILED", "Provisioned pnpm executable is unavailable");
   for (const root of cargoTargetDirs) {
-    if (typeof root !== "string" || !path.isAbsolute(root) || ["/", home, "/Volumes", "/Volumes/D"].includes(path.resolve(root))) throw new SigningAgentError("MAC_SIGNING_AGENT_PATH_DENIED", "Cargo target root must be a dedicated absolute directory");
+    if (!isDedicatedRoot(root, home)) throw new SigningAgentError("MAC_SIGNING_AGENT_PATH_DENIED", "Cargo target root must be a dedicated absolute directory");
   }
   for (const name of SIGNING_AGENT_RUNTIME_FILES) {
     const target = path.join(paths.runtime, name);

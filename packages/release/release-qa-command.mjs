@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
 import { locateManagedGate } from "./gate/go-door.mjs";
-import { journeyIdsOf, prepareJourneyInput } from "./qa-journeys-prebuilt.mjs";
+import { journeyIdsOf, prepareJourneyInput, verifyBuildCopy } from "./qa-journeys-prebuilt.mjs";
 import { criticalJourneyIds } from "./qa-journeys-build.mjs";
 import os from "node:os";
 import path from "node:path";
@@ -161,7 +161,7 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
     installedStep = platform === "win" ? "install" : "mount";
     installedMs = msSince(prepareStart);
   }
-  let run, journeysRun = null;
+  let run, journeysRun = null, journeysBuildCopy = null;
   let evidenceFile = null, evidence = null, evidenceSha256 = null;
   try {
     const expand = (value) => String(value).replaceAll("{sealedDir}", sealed?.sealedDir ?? "").replaceAll("{releaseId}", releaseId)
@@ -225,11 +225,14 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
           outDir: path.join(repoRoot, ".right-release", "qa-journeys", releaseId, platform),
         });
         journeysArgs.push("--from-cargo-json", input.listing, "--prebuilt-attestation", input.attestation);
+        journeysBuildCopy = { listing: readFileSync(input.listing, "utf8"), appSubpath: path.relative(repoRoot, appRoot).split(path.sep).join("/"), guard: prebuilt.guard ? journeysConfig.prebuilt.guard : undefined };
       }
       journeysRun = execJourneys(runnerFile, ["journeys", "run", "--root", runCwd, ...journeysArgs], {
         cwd: runCwd, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: runEnv,
       });
       reportTiming("journeys", msSince(journeysStart));
+      // The gate's build copy is read again after the run: a gate build that moved it during the run would leave the journeys reading other files, so nothing is sealed.
+      if (journeysBuildCopy) verifyBuildCopy({ listing: journeysBuildCopy.listing, repoRoot, commit: source.commit, appSubpath: journeysBuildCopy.appSubpath, guard: journeysBuildCopy.guard });
     }
   } finally {
     const cleanupStart = clock();
