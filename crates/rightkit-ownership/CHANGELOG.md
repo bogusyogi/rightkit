@@ -1,7 +1,9 @@
 # Changelog
 
-## 0.4.7 (unpublished)
+## 0.4.8 (unpublished)
 - Fixed: the embedded shipped list `src/ownership-repositories.json` is again a byte copy of `packages/release/ownership-repositories.json`. It had kept `bogusyogi/pulse` and lacked `bogusyogi/prana` and `orthic-labs/playright`, so Prana and PlayRight were refused by the Rust fallback while `@rightkit/release` admitted them. RightKit's `syncConsumerCopies` now writes this copy and preflight `consumer-copies` refuses drift.
+
+## 0.4.7
 
 - Fixed (#1775): `verify_repository_registration` falls back to the gate's shipped repository list when the host's protected registry does not have the identity, as `@rightkit/release` does since PR #1777. The shipped list is embedded as `src/ownership-repositories.json`, a byte copy of `packages/release/ownership-repositories.json` at a52db27fa (`include_str!` cannot reach a file outside the crate in the published package; `src/**` already ships it). An entry counts only with non-empty exact roots and `public` or `private` visibility; a shipped hit returns `Ok` with the warning `repository registration for <identity> comes from this gate's shipped list; this host's protected registry does not have it (warning only)`, and an identity in neither list is still refused as `repository is not registered in protected trust`. The function now returns `Ok((registration, warnings))` instead of the roots; the verdict adds the warnings to its own and still requires the scanned roots to equal the registration's roots, and the evidence adds them to its diagnostics and keeps the shipped entry as its registration. `keylog.rs` is unchanged: no `rsa` use is added.
 ## 0.4.6 (unpublished)

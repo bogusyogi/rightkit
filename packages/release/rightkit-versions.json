@@ -770,6 +770,7 @@
     "rightkit-overlay-win": "0.1.7",
     "rightkit-owner-approvals": "0.1.5",
     "rightkit-ownership": "0.4.7",
+    "rightkit-ownership": "0.4.8",
     "rightkit-passkeys": "0.2.0",
     "rightkit-password-vault": "0.2.4",
     "rightkit-pdf": "0.3.6",
@@ -2070,7 +2071,8 @@
       "0.4.0",
       "0.4.1",
       "0.4.2",
-      "0.4.6"
+      "0.4.6",
+      "0.4.7"
     ],
     "rightkit-passkeys": [
       "0.1.0"
