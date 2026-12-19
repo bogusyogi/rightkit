@@ -289,6 +289,11 @@ export function collectPreflight({
     if (adoption) checks.push(adoption);
   }
 
+  if (repoRoot) {
+    const gateToml = gateTomlCheck(releaseSource?.mode === "snapshot" ? releaseSource.snapshot : repoRoot);
+    if (gateToml) checks.push(gateToml);
+  }
+
   if (repoRoot && ownership && ownershipScopeError) {
     checks.push(fail("ownership", `ownership scope refused: ${ownershipScopeError}`, "fix the target's ownership scope configuration; the build refuses it too"));
   } else if (repoRoot && ownership) {
@@ -300,6 +305,20 @@ export function collectPreflight({
   }
 
   return checks;
+}
+
+// RightKit-owned steps an app must not hand-write in its .gate.toml: the gate derives packaging from right-release.config.* and the
+// journeys build from journeys.toml (gate R5). Matched per line, so app-specific keys and comments mentioning them in prose pass.
+const GATE_OWNED_STEP = /^\s*(?:extra_)?package\s*=|^[^#\n]*\b(?:right-release|journeys-build)\b/m;
+/** Is an app's .gate.toml hand-writing RightKit's package or journeys steps? Warn in 0.6.119 (apps migrate), refuse from 0.6.120. */
+export function gateTomlCheck(repoRoot, { read = (file) => readFileSync(file, "utf8"), exists = existsSync, refuse = false } = {}) {
+  const file = path.join(repoRoot, ".gate.toml");
+  if (!exists(file)) return null;
+  const hit = String(read(file)).split(/\r?\n/).find((line) => GATE_OWNED_STEP.test(line));
+  if (!hit) return ok("gate-toml", ".gate.toml declares no RightKit-owned step");
+  const detail = `.gate.toml hand-writes a RightKit-owned step (${hit.trim().slice(0, 120)}): the gate derives packaging from right-release.config and the journeys build from journeys.toml`;
+  const fix = "delete from .gate.toml only the steps that run right-release (package, journeys-build) and the extra_reads naming right-release.config or journeys.toml; gate v0.6.7 derives them";
+  return refuse ? fail("gate-toml", detail, fix) : warn("gate-toml", detail, fix);
 }
 
 export function ownershipCheck(repoRoot, options = {}) {

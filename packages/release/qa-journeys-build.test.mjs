@@ -85,8 +85,25 @@ test("main reads the manifest relative to cwd, needs CARGO_TARGET_DIR and --id",
     main(["--manifest", "journeys.toml", "--id", "J-017"], { env: { CARGO_TARGET_DIR: "tgt" }, cwd: dir, spawn, out: (m) => lines.push(m) });
     assert.equal(readFileSync(path.join(dir, "tgt", "journeys", "J-017", "bin", "bin1"), "utf8"), "x");
     assert.match(lines[0], /J-017/);
-    assert.throws(() => parseArgs(["--manifest", "m"]), /--id/);
-    assert.throws(() => parseArgs(["--id", "J-1"]), /--manifest/);
+    assert.throws(() => parseArgs(["--manifest", "m"]), /at least one --id/);
+    assert.equal(parseArgs(["--id", "J-1"]).manifest, "journeys.toml", "the manifest defaults to journeys.toml in the step's folder");
+    assert.throws(() => parseArgs(["--platform", "mac"]), /unknown argument: --platform/, "the gate names ids; there is no --platform mode");
     assert.throws(() => parseArgs(["--nope"]), /unknown argument/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("QA selects each platform's release-critical journeys, the set the gate builds; none is refused", async () => {
+  const { criticalJourneyIds, manifestPlatform } = await import("./qa-journeys-build.mjs");
+  const doc = { journey: [
+    { id: "J-016", platforms: ["windows"], release_critical: true },
+    { id: "J-017", platforms: ["macos"], release_critical: true },
+    { id: "J-010", platforms: ["macos"], release_critical: false },
+    { id: "J-020", platforms: ["macos", "windows"], release_critical: true },
+  ] };
+  assert.deepEqual(criticalJourneyIds(doc, "mac"), ["J-017", "J-020"]);
+  assert.deepEqual(criticalJourneyIds(doc, "win"), ["J-016", "J-020"]);
+  assert.deepEqual(criticalJourneyIds(doc, "windows"), ["J-016", "J-020"]);
+  assert.equal(manifestPlatform("ios"), null);
+  assert.throws(() => criticalJourneyIds(doc, "linux"), /no release_critical journey for linux/);
+  assert.throws(() => criticalJourneyIds(doc, "ios"), /not mac, win or linux/);
 });

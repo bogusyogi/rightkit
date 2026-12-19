@@ -1,5 +1,6 @@
 // `right-release journeys-build`: the gate step that compiles an app's adapter journeys and keeps the result as step outputs.
-// Run by an app's .gate.toml step (cwd = the workspace folder, CARGO_TARGET_DIR set). For each --id it runs the journey's
+// Run as the gate step the gate (v0.6.7+) derives from the app's journeys.toml: cwd the manifest's folder, CARGO_TARGET_DIR set, and
+// one --id per release-critical journey whose adapter builds that crate. No app writes this step. For each journey it runs the
 // manifest build argv without its leading `rustright` (no shell), and writes under $CARGO_TARGET_DIR/journeys/<id>/:
 //   listing.json   the compiler's JSON messages, byte for byte
 //   bin/<name>     a copy of each executable the listing names (mode kept)
@@ -71,8 +72,23 @@ export function buildJourney({ id, doc, appRoot, targetDir, env, spawn = spawnSy
   return { id, dir, command, executables: [...names.keys()] };
 }
 
+const MANIFEST_PLATFORMS = { mac: "macos", macos: "macos", win: "windows", windows: "windows", linux: "linux" };
+/** The manifest platform name (`macos` | `windows` | `linux`) for a right-release or manifest spelling, or null. */
+export const manifestPlatform = (platform) => MANIFEST_PLATFORMS[String(platform ?? "").toLowerCase()] ?? null;
+
+/** The release-critical journeys a platform's release must pass, in manifest order: what QA runs when qa.journeys names no --id (the gate builds the same set). */
+export function criticalJourneyIds(doc, platform) {
+  const want = manifestPlatform(platform);
+  if (!want) throw new Error(`platform ${JSON.stringify(platform)} is not mac, win or linux`);
+  const ids = (Array.isArray(doc?.journey) ? doc.journey : [])
+    .filter((j) => j?.release_critical === true && Array.isArray(j.platforms) && j.platforms.map(String).includes(want))
+    .map((j) => String(j.id));
+  if (ids.length === 0) throw new Error(`the manifest declares no release_critical journey for ${want}: zero critical journeys is never a pass`);
+  return ids;
+}
+
 export function parseArgs(args) {
-  const out = { manifest: "", ids: [] };
+  const out = { manifest: "journeys.toml", ids: [] };
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     if (arg === "--manifest") out.manifest = args[++i] ?? "";
@@ -81,8 +97,8 @@ export function parseArgs(args) {
     else if (arg.startsWith("--id=")) out.ids.push(arg.slice("--id=".length));
     else throw new Error(`unknown argument: ${arg}`);
   }
-  if (!out.manifest) throw new Error("--manifest <journeys.toml> is required");
-  if (out.ids.length === 0 || out.ids.some((id) => !id)) throw new Error("at least one --id <journey id> is required");
+  if (!out.manifest) throw new Error("--manifest needs a value");
+  if (out.ids.length === 0 || out.ids.some((id) => !id)) throw new Error("at least one --id <journey id> is required (the gate names the crate's release-critical journeys)");
   return out;
 }
 

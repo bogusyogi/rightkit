@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.119
+
+- **Apps no longer write RightKit's journeys build in `.gate.toml`.** 0.6.118 made each app hand-declare a `right-release journeys-build --id ...` step in its own `.gate.toml`, which broke the rule that the gate is standard (native discovery, minimal overrides) and put RightKit machinery in apps. From gate v0.6.7 the gate derives that step from `journeys.toml`: for each crate a release-critical journey's adapter builds, it runs `journeys-build --manifest journeys.toml --id <J>...` per system. `journeys-build` keeps its `--id` interface (0.6.118 already runs the derived step); `--manifest` now defaults to `journeys.toml`.
+- **`right-release qa` needs only `qa.journeys`.** With no `--id` in `qa.journeys.args` it selects the platform's release-critical journeys (`criticalJourneyIds`, the set the gate builds); with no `prebuilt.workspace` it finds the one gate workspace that kept them (`gate stored` without `--workspace`). Both are optional, not retired: an app names `--id` to run a subset (Prana runs J-001, since one QA run takes one build command).
+- **New preflight row `gate-toml`.** It reports an app `.gate.toml` that hand-writes a RightKit-owned step (`package`, `extra_package`, `right-release`, `journeys-build`). It warns in 0.6.119 while apps migrate to gate v0.6.7, whose rule R5 refuses the same lines.
+- **The registry record follows the registries.** `scripts/refresh-registry-record.mjs` sets `registry` in `rightkit-versions.json` (and its copy) from npm and crates.io. The record had been edited by hand and said `@rightkit/release` 0.6.104 while npm had 0.6.118.
+- **P10 states the publishing route in force.** `docs/PIPELINE-ARCHITECTURE.md` P10 said a local npm publish is never a route, which contradicted the current route (`right-release publish-local`, Adrian 2026-11-03, rightkit#1471) and `rightkit/AGENTS.md`.
+
 ## 0.6.118
 
 - Release journeys build under the Go gate again. A journeys manifest's build (`rustright cargo test ... --no-run`) had no broker since rustright was retired, and the prebuilt-input producer was deleted with the old gate receipts, so `right-release qa --stage installed` could not build a journey. New `right-release journeys-build --manifest <journeys.toml> --id <J>` runs as an app's gate step (`extra_build` on the qa-e2e workspace, `outputs = ["journeys/<id>"]`) and keeps the cargo listing and the adapter executables. `right-release qa` with `qa.journeys.prebuilt = { workspace }` reads them back through `gate stored`, verifies every digest, refuses unless Class A passed and the gate's build copy holds the sealed commit's guard files, and hands rightkit-qa `--from-cargo-json` and `--prebuilt-attestation` (rightkit-qa 0.10.26 already accepts them).

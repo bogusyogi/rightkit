@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
 import { locateManagedGate } from "./gate/go-door.mjs";
 import { journeyIdsOf, prepareJourneyInput } from "./qa-journeys-prebuilt.mjs";
+import { criticalJourneyIds } from "./qa-journeys-build.mjs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -206,16 +207,21 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
     if (journeysConfig && !journeysConfig.receipt) {
       const journeysStart = clock();
       const journeysArgs = (journeysConfig.args?.[stage] ?? []).map(expand);
-      // The manifest's own build (`rustright cargo test --no-run`) has no broker under the Go gate: journeys run only from the gate's stored build.
-      if (!journeysConfig.prebuilt) throw new Error("qa.journeys needs prebuilt: { workspace: \"<gate workspace>\" }: journeys build in an app gate step (`right-release journeys-build`), since the manifest's rustright build has no broker under the Go gate");
-      if (journeysConfig.prebuilt) {
-        // The gate built the journey binaries (`right-release journeys-build` in an app gate step); QA consumes that stored build and compiles nothing.
+      // Journeys run only from the gate's stored build: the gate derives their build step from journeys.toml (the manifest's own
+      // `rustright` build has no broker under the Go gate). QA finds the workspace that kept them and compiles nothing.
+      {
+        const prebuilt = journeysConfig.prebuilt && typeof journeysConfig.prebuilt === "object" ? journeysConfig.prebuilt : {};
         if (journeysArgs.some((arg) => arg === "--from-cargo-json" || arg.startsWith("--from-cargo-json=") || arg === "--prebuilt-attestation" || arg.startsWith("--prebuilt-attestation="))) throw new Error("qa.journeys.args must not carry --from-cargo-json or --prebuilt-attestation: qa.journeys.prebuilt produces them");
         const located = deps.gateBin ? { gate: deps.gateBin } : locateManagedGate({ env: stageEnv });
-        if (!located.gate) throw new Error(`qa.journeys.prebuilt needs the gate to read the stored build: ${located.problem ?? "no gate binary was located"}`);
+        if (!located.gate) throw new Error(`qa.journeys needs the gate to read the stored build: ${located.problem ?? "no gate binary was located"}`);
         const gate = located.gate;
+        let ids = journeyIdsOf(journeysArgs);
+        if (ids.length === 0) {
+          ids = criticalJourneyIds(loadTomlParse()(readFileSync(path.resolve(appRoot, journeysConfig.manifest ?? "journeys.toml"), "utf8")), platform);
+          for (const id of ids) journeysArgs.push("--id", id);
+        }
         const input = (deps.prepareJourneyInput ?? prepareJourneyInput)({
-          repoRoot, commit: source.commit, workspace: String(journeysConfig.prebuilt.workspace), ids: journeyIdsOf(journeysArgs), gateBin: gate, appSubpath: path.relative(repoRoot, appRoot).split(path.sep).join("/"), ...(journeysConfig.prebuilt.guard ? { guard: journeysConfig.prebuilt.guard } : {}),
+          repoRoot, commit: source.commit, workspace: prebuilt.workspace ? String(prebuilt.workspace) : null, ids, gateBin: gate, appSubpath: path.relative(repoRoot, appRoot).split(path.sep).join("/"), ...(prebuilt.guard ? { guard: journeysConfig.prebuilt.guard } : {}),
           outDir: path.join(repoRoot, ".right-release", "qa-journeys", releaseId, platform),
         });
         journeysArgs.push("--from-cargo-json", input.listing, "--prebuilt-attestation", input.attestation);

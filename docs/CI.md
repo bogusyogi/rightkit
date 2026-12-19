@@ -307,6 +307,10 @@ gate report names it under "Now green" for removal in next commit.
 
 ## Publishing
 
+After a publish, refresh the record of what the registries serve and commit it: `node scripts/refresh-registry-record.mjs`
+(`--check` reports drift without writing). It sets `registry` in `packages/release/rightkit-versions.json` and its byte copy
+from npm and crates.io; the record had been edited by hand and had fallen behind (it said `@rightkit/release` 0.6.104 at 0.6.118).
+
 **Current route (Adrian, 2026-11-03, rightkit#1471; either host since 2026-11-10, rightkit#1559): local, from the Mac or the Dell with that host's warm cache, no CI.** `right-release publish-local npm --package
 @rightkit/<name> --commit <sha>` publishes a pushed commit's package after the gate's Class A passes on that commit, with npm
 provenance off (rightkit#1472): on the Mac with the Keychain token `npm-rightkit-publish`, on the Dell (gate 0.6.80 or later,
