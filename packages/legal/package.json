@@ -36,7 +36,7 @@
   ],
   "sideEffects": false,
   "peerDependencies": {
-    "@rightkit/release": "^0.4.1 || ^0.5.0 || ^0.6.0 || 0.6.120-rc.1"
+    "@rightkit/release": "^0.4.1 || ^0.5.0 || ^0.6.0 || 0.6.120-rc.1 || 0.6.120-rc.2"
   },
   "peerDependenciesMeta": {
     "@rightkit/release": {
