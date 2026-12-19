@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { withoutTripwire } from "./compiler-tripwire.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { GO_STAGES, locateManagedGate, verifyManagedGate } from "./gate/go-door.mjs";
 import { finalFilesMismatch, hasSignedSealEvidence, unboundSealedFiles } from "./sealed-file-binding.mjs";
@@ -53,7 +54,7 @@ export function readGateStored({ commit, to = "package", requireOutputs = true, 
   const identity = verifyManagedGate(gate, { spawn, env, readFile });
   if (identity.problem) return early(`the gate is not the pinned one: ${identity.problem}`);
   const root = path.resolve(repo);
-  const r = spawn(gate, ["stored", root, "--commit", commit, "--to", target, ...(workspace ? ["--workspace", workspace] : [])], { cwd: root, env, encoding: "utf8", maxBuffer: 1 << 26, timeout: timeoutMs, windowsHide: true });
+  const r = spawn(gate, ["stored", root, "--commit", commit, "--to", target, ...(workspace ? ["--workspace", workspace] : [])], { cwd: root, env: withoutTripwire(env, platform), encoding: "utf8", maxBuffer: 1 << 26, timeout: timeoutMs, windowsHide: true });
   if (r.error) return early(`\`gate stored\` could not be run (${r.error.code ?? r.error.message})`);
   let reply = null;
   try { reply = JSON.parse(String(r.stdout ?? "").trim()); } catch { reply = null; }

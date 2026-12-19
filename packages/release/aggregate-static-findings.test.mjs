@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { RULES, commitMessageProblems, runAppCheck } from "./app-check.mjs";
 import { withCargoNoticeHint } from "./rightkit-registry-resolver.mjs";
+import { withoutTripwire } from "./compiler-tripwire.mjs";
 
 const git = (cwd, ...args) => {
   const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" });
@@ -61,4 +62,14 @@ test("a behind-floor Cargo pin carries the CA-14 hint; an npm pin does not", () 
   const [cargo, npm] = withCargoNoticeHint(["rightkit-control pinned 0.6.4 -> latest 0.6.5: run update", "@rightkit/qa pinned 0.7.0 -> latest 0.7.1: run update"], declared);
   assert.match(cargo, /updating Cargo\.lock also changes its sha256: regenerate the cargo licence notices .* CA-14/);
   assert.doesNotMatch(npm, /CA-14/);
+});
+
+test("the gate's store read is asked with the compiler tripwire taken out: its launcher folder on PATH would change the key it looks the commit up by", { skip: process.platform === "win32" }, () => {
+  const wire = fs.mkdtempSync(path.join(os.tmpdir(), "rk-no-compiler-"));
+  try {
+    const env = { PATH: `${wire}:/usr/bin:/bin`, RUSTC_WRAPPER: path.join(wire, "rustc-wrapper"), RIGHT_RELEASE_COMPILER_TRIPWIRE: wire, HOME: "/h" };
+    assert.deepEqual(withoutTripwire(env, "linux"), { PATH: "/usr/bin:/bin", HOME: "/h" });
+    const plain = { PATH: "/usr/bin" };
+    assert.equal(withoutTripwire(plain, "linux"), plain, "an environment with no tripwire is passed through");
+  } finally { fs.rmSync(wire, { recursive: true, force: true }); }
 });

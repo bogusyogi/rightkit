@@ -158,3 +158,11 @@ test("once a run knows its half the decision stands: a target that still builds 
   assert.deepEqual(order, ["arm", "reset", "arm"], "the environment is cleaned between the two arms");
   assert.deepEqual([sign.armed, live], [true, 1]);
 });
+
+test("with the folder's environment name stripped (the gate does), a launcher on PATH is still never taken for the real tool", { skip: !posix }, () => {
+  const s = scene();
+  try {
+    const { [TRIPWIRE_ENV]: _gone, ...stripped } = s.env;
+    assert.equal(realTool("cargo", { env: stripped }), path.join(s.real, "cargo"), "the launcher folder is first on PATH and is skipped by its content");
+  } finally { s.done(); }
+});
