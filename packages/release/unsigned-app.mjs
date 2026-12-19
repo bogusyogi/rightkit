@@ -9,7 +9,7 @@ export const UNSIGNED_APP_SCHEMA = "rightkit.unsigned-app/1";
 export const UNSIGNED_APP_FILE = "unsigned-app.json";
 export const STORE_OUTPUT = "app";
 export const UNSIGNED_APP_KEY = `${STORE_OUTPUT}/${UNSIGNED_APP_FILE}`;
-const ROLES = new Set(["app", "exe", "sidecar", "externalBin", "receipt", "identity", "file"]);
+const ROLES = new Set(["app", "exe", "staging", "sidecar", "externalBin", "receipt", "identity", "file"]);
 const PLATFORMS = new Set(["mac", "win"]);
 const FULL_COMMIT = /^[0-9a-f]{40}$/;
 const LINK_PREFIX = "link to ";
@@ -49,7 +49,7 @@ export function validateUnsignedApp(doc, expect = {}) {
     if (seen.has(entry.restoreTo)) fail(`unsigned-app.json payload restores ${entry.restoreTo} twice`);
     seen.add(entry.restoreTo);
   }
-  if (!doc.payload.some((entry) => entry.role === "app" || entry.role === "exe")) fail("unsigned-app.json payload has no app or exe root");
+  if (!doc.payload.some((entry) => entry.role === "app" || entry.role === "exe" || entry.role === "staging")) fail("unsigned-app.json payload has no app, exe or staging root");
   for (const [key, label] of [["commit", "commit"], ["platform", "platform"], ["app", "app"], ["version", "version"]]) {
     if (expect[key] !== undefined && doc[key] !== expect[key]) fail(`unsigned-app.json ${label} is ${JSON.stringify(doc[key])}, not ${JSON.stringify(expect[key])}`);
   }

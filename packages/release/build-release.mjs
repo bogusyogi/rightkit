@@ -61,7 +61,7 @@ import { assertUpdaterKeyId, assertUpdaterSignature, isSuiteUpdaterApp, resolveU
 import { platformDirOf } from "./platform-dir.mjs";
 import { armCompilerTripwire, tripwireEnvironment } from "./compiler-tripwire.mjs";
 import { acquireStoredApp } from "./stored-app-input.mjs";
-import { assertBuildAppInGateStep, assertPackageOutsideGate, isRecipeTarget, writeStoredAppReceipt, RESUME_REFUSED, SPLIT_PLATFORMS, STORED_APP_ENV } from "./sign-half.mjs";
+import { assertBuildAppInGateStep, assertPackageOutsideGate, assertReusableSeal, isSplitTarget, writeStoredAppReceipt, RESUME_REFUSED, SPLIT_PLATFORMS, STORED_APP_ENV } from "./sign-half.mjs";
 
 // The gate's rebuild of a commit (RK_GATE_IGNORE_SEALED=1) must not reuse an earlier seal of the same release id.
 const ignoreSealed = process.env.RK_GATE_IGNORE_SEALED === "1";
@@ -120,7 +120,7 @@ let dryRun = false;
 let skipChecks = false;
 let resumeFrom = null;
 let registryAdmissionOut = null;
-// `build-app` is the build half (a gate step, the one command that compiles). Every other command here on a Tauri recipe target is the
+// `build-app` is the build half (a gate step, the one command that compiles). Every other command here on a split target is the
 // sign half: it takes the unsigned app out of the gate's store, signs and seals it, and starts no compiler (sign-half.mjs, compiler-tripwire.mjs).
 let buildApp = false;
 let signOnly = false;
@@ -388,7 +388,7 @@ try {
     if (sealedExists) {
       const sealedManifest = JSON.parse(readFileSync(sealedManifestPath, "utf8"));
       // The sign half reuses only a seal it made itself: one bound to the unsigned files the gate stored.
-      if (signOnly && sealedManifest.gateAdmission?.binding !== "producer") fail(`the sealed release at ${path.dirname(sealedManifestPath)} was not made from the gate's stored app (gateAdmission.binding is ${JSON.stringify(sealedManifest.gateAdmission?.binding ?? null)}); set RK_GATE_IGNORE_SEALED=1 to move it aside and seal again`);
+      if (signOnly) { try { assertReusableSeal(sealedManifest, path.dirname(sealedManifestPath)); } catch (error) { fail(error.message); } }
       legacySealed = assertManifestRegistryEvidence(sealedManifest).legacy;
       boundSnapshot = legacySealed ? null : sealedManifest.rightkitRegistry.snapshot;
     } else if (resumeFrom) {
@@ -712,16 +712,14 @@ async function admit() {
 }
 
 // Decide which half this run is, before anything else starts a program. The sign half refuses to run inside a gate step, drops every
-// Cargo name from its environment and from here on lets only allow-listed programs start (spawn-choke.mjs), in this process and in
-// every node process it starts.
+// Cargo name from its environment and keeps the compiler tripwire armed (compiler-tripwire.mjs) for itself and everything it starts.
 function enterHalf(loaded) {
-  const raw = loaded?.targets?.[platform];
   if (buildApp) {
-    if (!isRecipeTarget(platform, raw)) fail(`right-release build-app needs a Tauri recipe target (targets.${platform}.${platform === "win" ? "winPackage" : "macPackage"}); ${platform === "win" ? "the Windows split is not available yet: " : ""}this target keeps the one-command flow`);
+    if (!isSplitTarget(platform, loaded)) fail(`right-release build-app builds a mac or win target the standard knows: a Tauri recipe (targets.${platform}.${platform === "win" ? "winPackage" : "macPackage"}) or an assembled app (assembly.${platform} with targets.${platform}.prePackage). This config has neither for ${platform}`);
     if (resumeFrom) fail(RESUME_REFUSED);
     return;
   }
-  if (!isRecipeTarget(platform, raw)) { disarmTripwire?.(); disarmTripwire = null; return; }
+  if (!isSplitTarget(platform, loaded)) { disarmTripwire?.(); disarmTripwire = null; return; }
   // A resumed run would skip the restore and sign whatever sits in the checkout: the sign half always starts from the stored app.
   if (resumeFrom) fail(RESUME_REFUSED);
   try { assertPackageOutsideGate(process.env); } catch (error) { fail(error.message); }

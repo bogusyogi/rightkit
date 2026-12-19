@@ -101,7 +101,7 @@ export function readGateStored({ commit, to = "package", requireOutputs = true, 
 // gateAdmission is { commit, to, entries: [{ workspace, step, rel, sha256 }] } for direct gate-stored outputs, or with
 // `binding: "producer" | "commit-qualified"` + `workspaces` for post-gate signed desktop releases whose final signed .dmg/.exe/.sig files
 // are verified via signing/notarization receipts + installed QA rather than stored inside the build gate (OD-10 / S15).
-// A mac Tauri recipe target is sealed by the sign half and is always "producer" (build-release.mjs).
+// A target the two halves handle (sign-half.mjs isSplitTarget) is sealed by the sign half and is always "producer" (build-release.mjs).
 // A reply that is not a clean pass has no record: a seal made then carries none.
 const entryKey = (e) => `${e.workspace}/${e.step}/${e.rel}`;
 const byKey = (a, b) => (entryKey(a) < entryKey(b) ? -1 : entryKey(a) > entryKey(b) ? 1 : 0);
@@ -132,7 +132,8 @@ export function gateAdmissionRecord({ commit, stored, to = null, allowEmptyOutpu
   const workspaces = normalizedWorkspaces(stored);
   if (!workspaces.length) return null;
   // A target the two halves handle (sign-half.mjs SPLIT_PLATFORMS) seals only with "producer": build-release refuses anything else.
-  // A target not split yet (Windows, a hand-written prePackage) still stores no output, and keeps "commit-qualified" until it is split.
+  // A target not split yet (a hand-written prePackage that is no assembled app, a Swift target) still stores no output, and keeps
+  // "commit-qualified" until it is split.
   return {
     commit,
     to: stage,

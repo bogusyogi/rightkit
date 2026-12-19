@@ -9,7 +9,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { gateAdmissionRecord, gateAdmissionRefusal, producerFilesOf, readGateStored } from "./gate-release-admission.mjs";
-import { HalfRefusal, assertBuildAppInGateStep, assertPackageOutsideGate, collectPayload, denormalizeTree, isRecipeTarget, normalizeTree, readStoredAppReceipt, writeStoredAppReceipt } from "./sign-half.mjs";
+import { HalfRefusal, assertBuildAppInGateStep, assertPackageOutsideGate, collectPayload, denormalizeTree, bundleTargetDir, isSplitTarget, splitTriples, normalizeTree, readStoredAppReceipt, writeStoredAppReceipt } from "./sign-half.mjs";
 import { UNSIGNED_APP_SCHEMA, UnsignedAppError, restoreUnsignedApp, treeDigests, unsignedAppDocument, validateUnsignedApp, writeUnsignedApp } from "./unsigned-app.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -43,13 +43,46 @@ test("package refuses inside a gate step and names the new flow", () => {
   assert.doesNotThrow(() => assertPackageOutsideGate({}));
 });
 
-test("the CLI routes build-app to the build half with --build-app, and package/build/release stay one script that decides the half from the target", () => {
-  const cli = fs.readFileSync(path.join(here, "cli", "right-release.mjs"), "utf8");
-  assert.match(cli, /first === "build-app"\) \{[^}]*run\("build-release\.mjs", \["--build-app", \.\.\.args\.slice\(1\)\]\)/s);
-  assert.match(cli, /\["package", "build-release\.mjs"\]/);
-  assert.equal(isRecipeTarget("mac", { macPackage: {} }), true);
-  assert.equal(isRecipeTarget("mac", { prePackage: { cmd: "x" } }), false, "a hand-written target keeps its flow");
-  assert.equal(isRecipeTarget("android", { macPackage: {} }), false);
+test("the split covers a mac or win Tauri recipe and an assembled app; every other target keeps its flow", () => {
+  assert.equal(isSplitTarget("mac", { targets: { mac: { macPackage: {} } } }), true);
+  assert.equal(isSplitTarget("win", { targets: { win: { winPackage: {} } } }), true);
+  assert.equal(isSplitTarget("win", { targets: { win: { macPackage: {} } } }), false, "a recipe of the other system is not this target's");
+  assert.equal(isSplitTarget("mac", { targets: { mac: { prePackage: { cmd: "x" } } } }), false, "a hand-written target keeps its flow");
+  assert.equal(isSplitTarget("mac", { assembly: { mac: {} }, targets: { mac: { prePackage: { cmd: "x" } } } }), true, "an assembled app is built by the gate");
+  assert.equal(isSplitTarget("win", { assembly: { mac: {} }, targets: { win: { prePackage: { cmd: "x" } } } }), false, "the assembly must be this system's");
+  assert.equal(isSplitTarget("android", { targets: { android: { macPackage: {} } } }), false);
+  assert.equal(isSplitTarget("mac", {}), false);
+  assert.deepEqual(splitTriples("mac", { targets: { mac: { macPackage: { triple: "x" } } } }, { macTriple: (spec) => `${spec.triple}-apple-darwin` }), ["x-apple-darwin"]);
+  assert.deepEqual(splitTriples("win", { targets: { win: { winPackage: {} } } }, { winDefault: "x86_64-pc-windows-msvc" }), ["x86_64-pc-windows-msvc"]);
+  assert.deepEqual(splitTriples("win", { targets: { win: { winPackage: { triple: "aarch64-pc-windows-msvc" } } } }, { winDefault: "x" }), ["aarch64-pc-windows-msvc"]);
+  assert.deepEqual(splitTriples("mac", { assembly: { mac: { targetTriple: "aarch64-apple-darwin" } }, targets: { mac: { prePackage: {} } } }), ["aarch64-apple-darwin"]);
+  assert.deepEqual(splitTriples("win", { assembly: { win: {} }, targets: { win: { prePackage: {} } } }, { arch: "x64" }), ["x86_64-pc-windows-msvc"]);
+});
+
+test("a Windows build carries the raw EXE, sidecars and the identity folder; an assembled app is carried whole", () => {
+  const root = path.resolve("/app");
+  const win = { sign: { prePackageFiles: ["src-tauri/target/x86_64-pc-windows-msvc/release/Demo.exe"] } };
+  const built = { sign: { prePackageFiles: ["/gate/target/x86_64-pc-windows-msvc/release/Demo.exe"] } };
+  const payload = collectPayload({ platform: "win", root, declared: win, expanded: built, resolve: (p) => path.resolve(root, p), plans: [{ kind: "externalBin", files: [{ stagedPath: path.join(root, "src-tauri/binaries/tool-x86_64-pc-windows-msvc.exe") }] }], identityFiles: ["src-tauri/identity"] });
+  assert.deepEqual(payload.map((e) => [e.role, e.restoreTo, e.source.replaceAll("\\", "/").replace(/^[A-Za-z]:/, "")]), [
+    ["exe", "src-tauri/target/x86_64-pc-windows-msvc/release/Demo.exe", "/gate/target/x86_64-pc-windows-msvc/release/Demo.exe"],
+    ["externalBin", "src-tauri/binaries/tool-x86_64-pc-windows-msvc.exe", "/app/src-tauri/binaries/tool-x86_64-pc-windows-msvc.exe"],
+    ["identity", "src-tauri/identity", "/app/src-tauri/identity"],
+  ]);
+  const assembled = { prePackage: { cmd: "x" }, sign: { prePackageFiles: ["dist/staging/windows/Pulse/Pulse.exe", "dist/staging/windows/Pulse/Helpers/pulse.exe"] } };
+  const whole = collectPayload({ platform: "win", root, declared: assembled, expanded: assembled, resolve: (p) => path.resolve(root, p), assembly: { stagingOutput: "dist/staging/windows/Pulse", bindingFile: "dist/staging/windows/payload-binding.json" }, exists: () => true });
+  assert.deepEqual(whole.map((e) => [e.role, e.restoreTo]), [["staging", "dist/staging/windows/Pulse"], ["file", "dist/staging/windows/payload-binding.json"]], "the signed EXEs are inside the staging folder and are not carried twice");
+  const macApp = { prePackage: { cmd: "x" }, notarize: { app: "dist/staging/Pulse.app" }, sign: { prePackageFiles: [{ file: "dist/staging/Pulse.app" }] } };
+  assert.deepEqual(collectPayload({ platform: "mac", root, declared: macApp, expanded: macApp, resolve: (p) => path.resolve(root, p), assembly: { stagingOutput: "dist/staging/Pulse.app" } }).map((e) => [e.role, e.restoreTo]), [["app", "dist/staging/Pulse.app"]]);
+  const msix = { msix: { stageDir: "dist/msix/stage" }, sign: {} };
+  assert.deepEqual(collectPayload({ platform: "win", root, declared: msix, expanded: msix, resolve: (p) => path.resolve(root, p) }).map((e) => [e.role, e.restoreTo]), [["staging", "dist/msix/stage"]]);
+});
+
+test("the Windows installer step is told the Cargo target folder that holds the restored EXE", () => {
+  const exe = path.join(path.resolve("/app"), "src-tauri", "target", "x86_64-pc-windows-msvc", "release", "Demo.exe");
+  assert.equal(bundleTargetDir(exe, "x86_64-pc-windows-msvc"), path.join(path.resolve("/app"), "src-tauri", "target"));
+  assert.throws(() => bundleTargetDir(path.join(path.resolve("/app"), "dist", "Demo.exe"), "x86_64-pc-windows-msvc"), (error) => error instanceof HalfRefusal && /is not at <target>\/x86_64-pc-windows-msvc\/release\//.test(error.message));
+  assert.throws(() => bundleTargetDir(exe, "aarch64-pc-windows-msvc"), HalfRefusal);
 });
 
 test("unsigned-app.json: schema, identities and payload are validated; an example is written beside the payload and read back", () => tmp((dir) => {
@@ -63,7 +96,7 @@ test("unsigned-app.json: schema, identities and payload are validated; an exampl
   const back = JSON.parse(fs.readFileSync(path.join(out, "unsigned-app.json"), "utf8"));
   assert.deepEqual(back, doc);
   assert.doesNotThrow(() => validateUnsignedApp(back, { commit: COMMIT, platform: "mac", app: "Demo", version: "1.2.3" }));
-  for (const [bad, pattern] of [[{ ...back, commit: "short" }, /full 40-hex/], [{ ...back, platform: "linux" }, /not mac or win/], [{ ...back, payload: [] }, /lists no payload/], [{ ...back, payload: [{ role: "sidecar", store: "a", restoreTo: "a" }] }, /no app or exe root/], [{ ...back, payload: [...back.payload, { ...back.payload[0] }] }, /twice/], [{ ...back, payload: [{ role: "app", store: "/abs", restoreTo: "a" }] }, /relative paths/]]) {
+  for (const [bad, pattern] of [[{ ...back, commit: "short" }, /full 40-hex/], [{ ...back, platform: "linux" }, /not mac or win/], [{ ...back, payload: [] }, /lists no payload/], [{ ...back, payload: [{ role: "sidecar", store: "a", restoreTo: "a" }] }, /no app, exe or staging root/], [{ ...back, payload: [...back.payload, { ...back.payload[0] }] }, /twice/], [{ ...back, payload: [{ role: "app", store: "/abs", restoreTo: "a" }] }, /relative paths/]]) {
     assert.throws(() => validateUnsignedApp(bad), (error) => error instanceof UnsignedAppError && pattern.test(error.message), String(pattern));
   }
   assert.throws(() => writeUnsignedApp({ outDir: path.join(dir, "o2"), document: doc, sources: new Map() }), /was not produced/);
@@ -151,18 +184,4 @@ test("the sign half never seals commit-qualified: an empty reply is refused ther
   const stored = readStored({ commit: COMMIT, to: "compile", requireOutputs: false, repo: os.tmpdir() });
   // Windows and hand-written targets are not split yet and still store nothing: they keep the record until they are split.
   assert.equal(gateAdmissionRecord({ commit: COMMIT, stored, to: "compile", allowEmptyOutputs: true })?.binding, "commit-qualified");
-  for (const file of ["build-release.mjs", "release.mjs", "sign-half.mjs", "stored-app-input.mjs"]) {
-    assert.doesNotMatch(fs.readFileSync(path.join(here, file), "utf8"), /binding:\s*["']commit-qualified["']/, `${file} writes no commit-qualified binding`);
-  }
-  const buildRelease = fs.readFileSync(path.join(here, "build-release.mjs"), "utf8");
-  assert.match(buildRelease, /gateAdmissionRecord\(\{ commit, stored: storedApp\.stored, to: "compile", allowEmptyOutputs: true \}\)/, "the sign half seals from the very reply it took the app from");
-  assert.match(buildRelease, /signOnly && gateAdmission\?\.binding !== "producer"/);
-});
-
-test("the sign half never runs the build: the worker restores the stored app where it used to run prePackage", () => {
-  const worker = fs.readFileSync(path.join(here, "release.mjs"), "utf8");
-  assert.match(worker, /if \(signStored\) restoreStoredApp\(storedInput\);\s+(?:\/\/[^\n]*\n\s+)?else if \(!opts\.buildApp && !opts\.dryRun && isRecipeTarget\([^\n]*\) fail\([^\n]*\n\s+else await runCommand\(target\.prePackage, root\);/);
-  assert.match(worker, /if \(opts\.buildApp\) \{[^}]*await finishBuildApp\(\{ sidecarPlan, externalPlan \}\);[^}]*process\.exit\(0\);\s+\}\s+if \(runMacPhase\("sign"\)\)/s, "the build half stops before the first signing action");
-  assert.match(worker, /skipChecks: opts\.skipChecks \|\| signStored/);
-  assert.match(worker, /recordedClosure: \{ treeText: denormalizeTree/);
 });

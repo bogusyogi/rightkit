@@ -10,15 +10,43 @@ import { STORE_OUTPUT, insideRelative } from "./unsigned-app.mjs";
 export const STORED_APP_ENV = "RIGHT_RELEASE_STORED_APP";
 export const STORED_APP_RECEIPT = "stored-app.json";
 export const STORED_APP_RECEIPT_SCHEMA = "rightkit.stored-app-input/1";
-export const RESUME_REFUSED = "--resume-from is not available for a Tauri recipe target: `right-release package` always starts from the unsigned app the gate stored and verifies it before it signs, and `right-release build-app` always builds from the commit";
+export const RESUME_REFUSED = "--resume-from is not available for a target the gate builds: `right-release package` always starts from the unsigned app the gate stored and verifies it before it signs, and `right-release build-app` always builds from the commit";
 export const MIN_GATE_FOR_STORED_APP = "0.6.7";
 export const BUILD_APP_COMMAND = "pnpm exec right-release build-app --platform mac|win";
 const TREE_ROOT = "\u0000rightkit-root\u0000";
 
-/** A Tauri recipe target is the one the two halves handle. Any other target keeps the one-command flow it has always had. */
-export const SPLIT_PLATFORMS = Object.freeze(["mac"]);
-export const isRecipeTarget = (platform, target) => SPLIT_PLATFORMS.includes(platform) && ((platform === "mac" && Boolean(target?.macPackage)) || (platform === "win" && Boolean(target?.winPackage)));
-
+/**
+ * The targets the two halves handle: a mac or win target the standard builds, which is a Tauri recipe (macPackage, winPackage) or an
+ * assembled app (assembly.<platform> with a prePackage). The gate builds it (`right-release build-app`) and `right-release package`
+ * signs what the gate stored. Any other target keeps the one-command flow it has always had.
+ */
+export const SPLIT_PLATFORMS = Object.freeze(["mac", "win"]);
+export function isSplitTarget(platform, config) {
+  if (!SPLIT_PLATFORMS.includes(platform)) return false;
+  const target = config?.targets?.[platform];
+  if (!target || typeof target !== "object") return false;
+  if (platform === "mac" ? Boolean(target.macPackage) : Boolean(target.winPackage)) return true;
+  return Boolean(config?.assembly?.[platform]) && target.prePackage !== undefined;
+}
+/** The target triples an unsigned app was built for: the recipe's, the assembly's, or the host's own. */
+export function splitTriples(platform, config, { macTriple, winDefault, arch = process.arch } = {}) {
+  const target = config?.targets?.[platform] ?? {};
+  if (platform === "mac" && target.macPackage) return [macTriple(target.macPackage)];
+  if (platform === "win" && target.winPackage) return [target.winPackage.triple ?? winDefault];
+  const declared = config?.assembly?.[platform]?.targetTriple;
+  if (typeof declared === "string" && declared) return [declared];
+  return [`${arch === "arm64" ? "aarch64" : "x86_64"}-${platform === "mac" ? "apple-darwin" : "pc-windows-msvc"}`];
+}
+/**
+ * Where `tauri bundle` must look for the EXE the sign half restored: the Cargo target folder is the one that holds
+ * `<triple>/release/<name>.exe`. Returned as the absolute folder; a raw EXE anywhere else throws.
+ */
+export function bundleTargetDir(rawExe, triple) {
+  const release = path.dirname(rawExe);
+  const tripleDir = path.dirname(release);
+  if (path.basename(release) !== "release" || path.basename(tripleDir) !== triple) throw new HalfRefusal(`the restored EXE ${rawExe} is not at <target>/${triple}/release/, so the installer step cannot be told where it is`);
+  return path.dirname(tripleDir);
+}
 export class HalfRefusal extends Error {
   constructor(message) { super(message); this.name = "HalfRefusal"; this.code = "RK_HALF"; }
 }
@@ -38,6 +66,12 @@ export function assertPackageOutsideGate(env = process.env) {
   }
 }
 
+/** The sign half reuses a sealed release only when it was sealed from the gate's stored files (binding "producer"). */
+export function assertReusableSeal(manifest, releaseDir) {
+  const binding = manifest?.gateAdmission?.binding ?? null;
+  if (binding !== "producer") throw new HalfRefusal(`the sealed release at ${releaseDir} was not made from the gate's stored app (gateAdmission.binding is ${JSON.stringify(binding)}); set RK_GATE_IGNORE_SEALED=1 to move it aside and seal again`);
+}
+
 export const buildAppOutDir = (env = process.env) => path.join(env.GATE_TARGET_DIR, STORE_OUTPUT);
 
 const posix = (value) => String(value).replaceAll("\\", "/");
@@ -46,11 +80,12 @@ const isUnder = (child, parent) => { const rel = path.relative(parent, child); r
 
 /**
  * What the build half carries into the store, as { role, source (absolute), restoreTo (app-relative, as the config declares it), store }.
- * `declared` is the raw target, `expanded` the target after the recipe expanded it (same order of sign.prePackageFiles); `resolve` turns a
+ * `declared` is the target with its paths as a plain checkout has them (a recipe expanded with no Cargo target setting), `expanded` the
+ * target as this build expanded it (same order of sign.prePackageFiles); `assembly` is assembly.<platform> of an assembled app; `resolve` turns a
  * declared or expanded path into the file the build wrote; `plans` are the planned sidecar and externalBin files; `identityOut` is the
  * windows.identity output folder. Every payload root must exist. Nothing is signed or read from a credential store here.
  */
-export function collectPayload({ platform, root, declared, expanded, resolve, plans = [], identityFiles = [], readFile = (file) => fs.readFileSync(file, "utf8"), exists = fs.existsSync }) {
+export function collectPayload({ platform, root, declared, expanded, resolve, plans = [], identityFiles = [], assembly = null, readFile = (file) => fs.readFileSync(file, "utf8"), exists = fs.existsSync }) {
   const payload = [];
   const names = new Set();
   const add = ({ role, source, restoreTo, store }) => {
@@ -63,9 +98,13 @@ export function collectPayload({ platform, root, declared, expanded, resolve, pl
     names.add(name);
     payload.push({ role, source, restoreTo: target, store: name });
   };
-  if (platform === "mac") {
+  // An assembled app is carried whole: its staging folder holds more than the files that get signed.
+  if (assembly?.stagingOutput) add({ role: platform === "mac" ? "app" : "staging", source: path.resolve(root, assembly.stagingOutput), restoreTo: assembly.stagingOutput });
+  if (assembly?.bindingFile && exists(path.resolve(root, assembly.bindingFile))) add({ role: "file", source: path.resolve(root, assembly.bindingFile), restoreTo: assembly.bindingFile });
+  if (platform === "mac" && declared.notarize?.app) {
     add({ role: "app", source: resolve(expanded.notarize.app), restoreTo: declared.notarize.app });
   }
+  if (platform === "win" && declared.msix?.stageDir) add({ role: "staging", source: resolve(expanded.msix.stageDir), restoreTo: declared.msix.stageDir });
   const rawFiles = declared.sign?.prePackageFiles ?? [];
   const resolved = expanded.sign?.prePackageFiles ?? [];
   rawFiles.forEach((entry, index) => {

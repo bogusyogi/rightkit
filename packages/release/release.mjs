@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { expandPackageRecipeTarget, macPackageTriple } from "./package-recipe-targets.mjs";
 import { packageHookBinaries, writePackageHookSignedReceipt } from "./package-hook-signed.mjs";
-import { winPackageUpdaterDisabled } from "./win-package-recipe.mjs";
+import { WIN_PACKAGE_DEFAULT_TRIPLE, winPackageUpdaterDisabled } from "./win-package-recipe.mjs";
 import { access, readFile, readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -69,7 +69,8 @@ import { runIosPackageRecipe } from "./ios-package-recipe.mjs";
 import { releaseSwitchInputs } from "./ios-build-context.mjs";
 import { productionBuildEnv, productionModeProblems } from "./production-mode.mjs";
 import { evaluatePrebuildGates } from "./prebuild-gates.mjs";
-import { RESUME_REFUSED, STORED_APP_ENV, assertBuildAppInGateStep, buildAppOutDir, collectPayload, denormalizeTree, isRecipeTarget, normalizeTree, readStoredAppReceipt } from "./sign-half.mjs";
+import { RESUME_REFUSED, STORED_APP_ENV, assertBuildAppInGateStep, buildAppOutDir, bundleTargetDir, collectPayload, denormalizeTree, isSplitTarget, normalizeTree, readStoredAppReceipt, splitTriples } from "./sign-half.mjs";
+import { planWindowsIdentity } from "./windows-identity-plan.mjs";
 import { selectStoredApp } from "./stored-app-input.mjs";
 import { readGateStored } from "./gate-release-admission.mjs";
 import { UNSIGNED_APP_FILE, STORE_OUTPUT, compareDigests, describeDiff, digestsAgree, restoreUnsignedApp, treeDigests, unsignedAppDocument, validateUnsignedApp, writeUnsignedApp } from "./unsigned-app.mjs";
@@ -253,7 +254,7 @@ if (!config) usage(2, `config did not export default: ${configPath}`);
 if (config.schema !== 1) fail(`unsupported config schema: ${config.schema ?? "<missing>"} (expected 1)`);
 // A split target is built by the gate's build-app step and signed from the gate's store. Run any other way (by hand, with or without
 // --resume-from) the worker would build it or sign whatever sits in the checkout, so it refuses before any phase.
-if (!opts.doctor && !opts.dryRun && !opts.buildApp && !signStored && isRecipeTarget(opts.platform, config.targets?.[opts.platform])) {
+if (!opts.doctor && !opts.dryRun && !opts.buildApp && !signStored && isSplitTarget(opts.platform, config)) {
   fail("this target is built by the gate's `right-release build-app` step and signed by `right-release package`, which takes the unsigned app from the gate's store; the worker does not run it by hand");
 }
 for (const refusal of releaseConfigFieldProblems(config)) reject(refusal.name, refusal.detail);
@@ -680,8 +681,9 @@ let nativeFinalization = null;
 let bundleMarkerReceipts = [];
 let windowsExternalBins = null;
 if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT) {
-  await runCommand(target.prePackage, root);
+  await buildOrRestore();
   assertNoQaControlBinaries("msix staged payload", [resolveDeclaredPath(root, target.msix.stageDir)], { requireBinary: true, prePack: true });
+  if (opts.buildApp) await endBuildHalf({});
   const options = msixBuildOptions({ root, target, app: config.app, dryRun: opts.dryRun, receipts: {
     pe: windowsReceiptPath(root, "raw-exe"), msix: windowsReceiptPath(root, "installer"),
     dir: path.dirname(windowsReceiptPath(root, "raw-exe")) } });
@@ -690,9 +692,9 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
   if (!built.dryRun) assertNoQaControlBinaries("msix package", [options.out], { requireBinary: true });
 } else if (opts.platform === "win") {
   const rawFiles = target.sign.prePackageFiles.map((p) => resolveDeclaredPath(root, p));
-  const sidecarPlan = await prepareMediaSidecar(root);
-  const externalPlan = await prepareExternalBin(root);
-  await runCommand(target.prePackage, root);
+  const sidecarPlan = await prepareMediaSidecar(root, { stage: !signStored });
+  const externalPlan = await prepareExternalBin(root, { stage: !signStored });
+  await buildOrRestore();
   for (const file of rawFiles) await mustExist(file, `missing raw EXE signing artifact: ${file}`);
   if (target.sign?.stageReceipt && !opts.dryRun) { try { assertStageReceiptGuard({ root, config: target.sign.stageReceipt, mode: "release" }); } catch (error) { fail(error.message); } }
   const sidecarPre = sidecarPlan && !opts.dryRun ? verifyStagedSidecars(sidecarPlan) : [];
@@ -700,6 +702,8 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
   const sidecarFiles = [...sidecarPre, ...externalPre].map((file) => file.stagedPath);
   assertNoQaControlBinaries("windows media sidecar and externalBin", sidecarFiles, { prePack: true });
   assertNoQaControlBinaries("windows raw EXE", rawFiles, { requireBinary: true, prePack: true });
+  // The build half ends here, before the bundle marker is patched and before the first signature: the raw EXE is stored as built.
+  if (opts.buildApp) await endBuildHalf({ sidecarPlan, externalPlan });
   const isNsis = target.signingContract === WINDOWS_NSIS_SIGNING_CONTRACT;
   bundleMarkerReceipts = !isNsis || opts.dryRun ? [] : rawFiles.map((file) => patchTauriBundleType(file, { bundle: target.bundleMarker ?? "nsis" }));
   for (const receipt of bundleMarkerReceipts) {
@@ -735,13 +739,7 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
 } else if (opts.platform === "mac") {
   const sidecarPlan = await prepareMediaSidecar(root, { stage: runMacPhase("prepackage") && !signStored });
   const externalPlan = await prepareExternalBin(root, { stage: runMacPhase("prepackage") && !signStored });
-  if (runMacPhase("prepackage")) {
-    // The sign half never runs the build: the verified unsigned app is put where the build would have left it.
-    if (signStored) restoreStoredApp(storedInput);
-    // Run by hand on a split target, the worker would build: only `right-release build-app` (a gate step) builds one.
-    else if (!opts.buildApp && !opts.dryRun && isRecipeTarget(opts.platform, config.targets?.[opts.platform])) fail("this target is built by the gate's `right-release build-app` step and signed by `right-release package`; the worker does not build it");
-    else await runCommand(target.prePackage, root);
-  }
+  if (runMacPhase("prepackage")) await buildOrRestore();
   const signingEntries = macSigning.entries.map((entry) => ({ ...entry, file: resolveReleaseArtifactPath(root, entry.file) }));
   for (const { file } of signingEntries) await mustExist(file, `missing macOS Developer ID signing artifact: ${file}`);
   if (target.sign?.stageReceipt && !opts.dryRun) { try { assertStageReceiptGuard({ root, config: target.sign.stageReceipt, mode: "release" }); } catch (error) { fail(error.message); } }
@@ -751,12 +749,8 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
     await mustExist(stagedApp, `missing macOS app to be packed into the DMG: ${stagedApp}`);
     assertNoQaControlBinaries("macOS app staged for the DMG", [stagedApp], { requireBinary: true, prePack: true });
   }
-  if (opts.buildApp) {
-    // The build half ends here, before the first signing action: what it built is stored unsigned and nothing is signed or notarized.
-    await finishBuildApp({ sidecarPlan, externalPlan });
-    releaseLock.release();
-    process.exit(0);
-  }
+  // The build half ends here, before the first signing action: what it built is stored unsigned and nothing is signed or notarized.
+  if (opts.buildApp) await endBuildHalf({ sidecarPlan, externalPlan });
   if (runMacPhase("sign")) {
     await signMacos(signingEntries, root, "signing", macSigning.nestedCode, macSigning.nestedSigning);
     if (sidecarPlan && !opts.dryRun) {
@@ -814,7 +808,7 @@ if (opts.platform === "mac" && runMacPhase("package")) {
     else await buildStapledSwiftMacDmg(swiftDmg, { remove: (file) => rmSync(file, { force: true }), signDmg: (dmg) => signMacos([{ file: dmg, options: [] }], root, "dmg-signing") });
   }
 }
-if (command && (opts.platform !== "mac" || runMacPhase("package"))) await runCommand(command, root);
+if (command && (opts.platform !== "mac" || runMacPhase("package"))) await runCommand(signStored ? installerCommand(command) : command, root);
 assertNoWebBundleMocksInFrontend("post-package", { required: !opts.dryRun });
 
 for (const rel of target.artifacts ?? []) {
@@ -1216,15 +1210,44 @@ function toolOutput(cmd, runArgs) {
   return result.status === 0 ? String(result.stdout ?? "").trim() : null;
 }
 
+// The build of a split target happens in one place: the sign half puts the verified unsigned app where the build would have left it,
+// the build half (a gate step) runs the build, and the worker run any other way refuses.
+async function buildOrRestore() {
+  if (signStored) restoreStoredApp(storedInput);
+  else if (!opts.buildApp && !opts.dryRun && isSplitTarget(opts.platform, config)) fail("this target is built by the gate's `right-release build-app` step and signed by `right-release package`; the worker does not build it");
+  else await runCommand(target.prePackage, root);
+}
+
+// In the sign half the Windows installer step (`tauri bundle`) is told where the restored EXE is, whatever Cargo setting the host has.
+function installerCommand(command) {
+  if (opts.platform !== "win" || target.recipe?.kind !== "winPackage" || !command || typeof command !== "object") return command;
+  const triple = splitTriples("win", config, { winDefault: WIN_PACKAGE_DEFAULT_TRIPLE })[0];
+  let dir;
+  try { dir = bundleTargetDir(resolveReleaseArtifactPath(root, target.sign.prePackageFiles[0]), triple); } catch (error) { fail(error.message); }
+  return { ...command, env: { ...(command.env ?? {}), CARGO_TARGET_DIR: dir } };
+}
+
+async function endBuildHalf(plans) {
+  await finishBuildApp(plans);
+  releaseLock.release();
+  process.exit(0);
+}
+
 // The build half's last act: copy the unsigned payload into `$GATE_TARGET_DIR/app` with unsigned-app.json. The gate stores that folder.
 async function finishBuildApp({ sidecarPlan, externalPlan }) {
   if (opts.dryRun) { console.log("dry-run: would write the unsigned app and unsigned-app.json to $GATE_TARGET_DIR/app"); return; }
-  const declaredTarget = config.targets?.[opts.platform];
+  // The paths the sign half will have: the same target expanded as a plain checkout expands it, with no Cargo target setting.
+  let declaredTarget;
+  try { declaredTarget = expandPackageRecipeTarget(config.targets[opts.platform], { platform: opts.platform, appRoot: root, config, env: {}, resolveTargetRoot: (manifest) => path.join(path.dirname(manifest), "target") }); } catch (error) { fail(`${config.app ?? "app"} ${opts.platform} ${error.message}`); }
+  // A declared windows.identity is built by the build (right-release windows-identity) and bundled by the installer step: it is carried too.
+  const identityOut = opts.platform === "win" && config.windows?.identity ? planWindowsIdentity(config).plan?.out : null;
   const payload = collectPayload({
     platform: opts.platform, root, declared: declaredTarget, expanded: target, resolve: (declared) => resolveReleaseArtifactPath(root, declared),
     plans: [{ kind: "sidecar", files: sidecarPlan?.files }, { kind: "externalBin", files: externalPlan?.files }],
+    assembly: config.assembly?.[opts.platform] ?? null,
+    identityFiles: identityOut && existsSync(path.resolve(root, identityOut)) ? [identityOut] : [],
   });
-  const triples = [macPackageTriple(declaredTarget.macPackage)];
+  const triples = splitTriples(opts.platform, config, { macTriple: macPackageTriple, winDefault: WIN_PACKAGE_DEFAULT_TRIPLE });
   const commit = process.env.GATE_COMMIT;
   const document = unsignedAppDocument({
     app: config.app, version: config.version, platform: opts.platform, triples, commit, payload,

@@ -282,7 +282,7 @@ Commands:
                                                       A release install keeps the replaced app beside the fixed path as <App>.app.previous; --dev keeps NO old copy
   install-app --installer <Setup.exe> --dest <fixed install folder> --exe <App.exe> [--payload <file>]... [--payload-manifest <json>] [--json]
                                                       Windows: run the installer in place at the fixed folder; payload-only rollback (never the whole folder, user data beside the app is never copied)
-  build-app --platform mac|win                       The build half, and the only command that starts a compiler. A gate step (the gate derives it for a Tauri crate): refuses anywhere else.
+  build-app --platform mac|win                       The build half, and the only command that starts a compiler. A gate step (the gate derives it for a Tauri crate or a workspace marked release_app): refuses anywhere else.
                                                       Runs prepare, sidecar staging, the Tauri build, helper embedding and the universal lipo; signs nothing and reads no credential; writes the
                                                       unsigned app and unsigned-app.json (rightkit.unsigned-app/1) to $GATE_TARGET_DIR/app, which the gate stores
   package --platform mac|win [--skip-checks] [--resume-from <phase>]

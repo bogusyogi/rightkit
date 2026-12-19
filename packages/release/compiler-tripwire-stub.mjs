@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 
 const EXIT = 126;
 const ENV = "RIGHT_RELEASE_COMPILER_TRIPWIRE";
-const CARGO_QUESTIONS = new Set(["metadata", "--version", "-V", "-vV", "locate-project", "pkgid"]);
+const CARGO_QUESTIONS = new Set(["metadata", "tree", "--version", "-V", "-vV", "locate-project", "pkgid"]);
 
 /** rustc asked only about itself or its target: -vV, --version, or --print with no crate (Cargo's probe names the crate ___). A link question still links. */
 export function rustcQuestion(args) {
