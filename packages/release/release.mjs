@@ -602,7 +602,11 @@ if (opts.doctor) {
     console.log(gateFindings.map((finding) => `  [FAIL] gate:${finding.name}: ${finding.detail}`).join("\n"));
   }
   for (const line of formatNotRun({ notRun })) console.error(`right-release: ${line}`);
-  const total = failures.length + gateFindings.length + configProblems + (opts.strict ? notRun.length : 0);
+  let appCheckLines = [];
+  try { appCheckLines = JSON.parse(process.env.RK_APP_CHECK_FINDINGS ?? "[]").filter((line) => !/: the app check found problems in /.test(line)); } catch { appCheckLines = []; }
+  for (const line of appCheckLines) console.error(line);
+  const appCheckFindings = appCheckLines.filter((line) => line.startsWith("FAIL ")).length;
+  const total = failures.length + gateFindings.length + configProblems + appCheckFindings + (opts.strict ? notRun.length : 0);
   if (total > 0) {
     console.error(`right-release: preflight found ${total} blocking problem(s); the build would fail on these`);
     process.exit(1);

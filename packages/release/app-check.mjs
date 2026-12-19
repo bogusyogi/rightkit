@@ -1042,7 +1042,11 @@ const NOT_CODE = /(?:\.(?:md|mdx|txt|lock|svg|png|jpe?g|gif|ico|webp|pdf)$|(?:^|
 
 function pendingCommits(repo, commit, env = process.env) {
   try {
-    if (gitLookup(["cat-file", "-t", commit], { cwd: repo }).trim() !== "commit") return [];
+    if (gitLookup(["cat-file", "-t", commit], { cwd: repo }).trim() !== "commit") {
+      // A worktree check (right-release doctor) names a tree, not a commit: judge the commits the checkout already holds, as package will.
+      commit = gitLookup(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { cwd: repo }).trim();
+      if (!commit) return [];
+    }
     const named = String(env.RK_PUSH_BEFORE ?? "").trim();
     let base = null;
     // The previous tip counts only when it is an ancestor: a force-pushed branch (or a pull request's synchronize event,
@@ -1087,7 +1091,8 @@ function issueMissing(ref, repoFallback, env) {
 export function commitMessageProblems({ message, files, readContract }) {
   const out = [];
   const add = (problem, fix) => out.push({ problem, fix });
-  if (!CITES_ISSUE.test(message)) { add("cites no issue", "add the issue it serves to the message: `#N` (this repository) or `owner/repo#N`; file the issue first if none exists"); return out; }
+  if (!CITES_ISSUE.test(message)) { add("cites no issue", "add the issue it serves to the message: `#N` (this repository) or `owner/repo#N`; file the issue first if none exists"); }
+  // Each citation rule is judged on its own: a code commit that lacks the issue AND the contract line reports both in one pass.
   if (!files.some((f) => !NOT_CODE.test(f))) return out;
   const cite = CONTRACT_LINE.exec(message);
   if (!cite) { add("changes code or behaviour but has no `Contract: <file>#<section>` line", "add a line `Contract: docs/<CONTRACT>.md#<clause id or heading>` naming the contract section the change serves"); return out; }

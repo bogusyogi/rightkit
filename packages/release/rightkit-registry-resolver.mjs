@@ -654,6 +654,12 @@ export function formatAge(ms) {
   return hours < 72 ? `${hours} hours` : `${Math.round(hours / 24)} days`;
 }
 
+// Moving a crate pin rewrites Cargo.lock, and CA-14 binds the cargo licence notices to that file's sha256: say so on the finding.
+export function withCargoNoticeHint(refusals, declared) {
+  const cargoNames = [...(declared?.keys() ?? [])].filter((key) => key.startsWith("cargo\0")).map((key) => key.slice(6));
+  return refusals.map((p) => (cargoNames.some((name) => p.startsWith(`${name} `)) ? `${p} (updating Cargo.lock also changes its sha256: regenerate the cargo licence notices if this app declares legal.cargoNotices, rule CA-14)` : p));
+}
+
 export async function prepareRightKitResolution({ root, snapshotFile = null, boundSnapshot = null, reuse = false, write = false, admission = false, env = process.env, ...options }) {
   const { versions, ownership } = options;
   let snapshot;
@@ -680,7 +686,7 @@ export async function prepareRightKitResolution({ root, snapshotFile = null, bou
   } catch { declared = null; }
   const freshness = evaluateRightKitFreshness(snapshot, readUpdateHolds(root), { enforce, declared });
   if (freshness.refusals.length) {
-    throw new RightKitRegistryError("stale-pin", `RightKit pins are behind the latest published version (build admission refused):\n${freshness.refusals.map((p) => `- ${p}`).join("\n")}`, { problems: freshness.refusals });
+    throw new RightKitRegistryError("stale-pin", `RightKit pins are behind the latest published version (build admission refused):\n${withCargoNoticeHint(freshness.refusals, declared).map((p) => `- ${p}`).join("\n")}`, { problems: freshness.refusals });
   }
   if (source === "resolved" && snapshotFile && write) writeSnapshot(snapshotFile, snapshot);
   return { snapshot, source, freshness, verified: verifiedVersionMaps(snapshot), summary: summarizeSnapshot(snapshot, source) };
