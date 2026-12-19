@@ -345,7 +345,7 @@ Commands:
                                                       (gate build . --commit <sha> --workspace <crate>, either host);
                                                       packages and publishes --no-verify from the commit, verifies the
                                                       crates.io index checksum
-  publish-local npm --package @rightkit/<name> --commit <sha>
+  publish-local npm --package @rightkit/<name> --commit <sha> [--tag <dist-tag>]
                                                       Mac: Class A on the pushed commit, pack it, publish with the
                                                       Keychain token (npm-rightkit-publish), verify the registry shasum
   publish npm --package @rightkit/<name> [--dry-run]  Gate preflight for npm publish

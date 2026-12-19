@@ -54,6 +54,12 @@ const WIN_ABSOLUTE = /^(?:[A-Za-z]:[\\/]|\\\\)/;
 const pathParts = (value) => String(value).split(/[\\/]+/).filter(Boolean);
 const productDirOk = (name) => name.length <= 255 && ![".", ".."].includes(name) && !/[\u0000-\u001f\u007f;:]/.test(name);
 
+/** File names the app's own Windows executable may carry, best first: where the dev install puts it, the recipe's raw EXE, the app id. */
+export function windowsMainExeHints(config) {
+  const base = (value) => (typeof value === "string" && value.trim() ? path.win32.basename(value.trim()) : null);
+  return [base(config?.development?.targets?.win?.install?.expectedInstalledPath), base(config?.targets?.win?.winPackage?.rawExe), config?.app ? `${config.app}.exe` : null].filter(Boolean);
+}
+
 export function installedDirNames(config, env = process.env) {
   const localAppData = Object.entries(env ?? {}).find(([key]) => key.toLowerCase() === "localappdata")?.[1];
   const installed = config?.development?.targets?.win?.install?.expectedInstalledPath;
@@ -158,6 +164,7 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
     installedQa = (deps.prepareInstalled ?? prepareInstalledArtifacts)({
       sealedDir: sealed.sealedDir, manifest: sealed.manifest, platform,
       installDir: typeof config.qa.installed === "object" ? config.qa.installed.installDir ?? null : null,
+      mainExe: windowsMainExeHints(config),
       deps: { log: (event) => { if (!deps.quiet) console.error(`[qa] ${JSON.stringify(event)}`); } },
     });
     installedBefore = typeof installedQa?.hashExecutables === "function" ? installedQa.hashExecutables() : (installedQa?.installed ?? installedQa?.sealed ?? null);

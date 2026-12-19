@@ -6,7 +6,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { canonicalJson } from "./ownership-approval.mjs";
-import { launchedExecutablesFromEvidence } from "./release-qa-installed.mjs";
+import { windowsMainExeHints } from "./release-qa-command.mjs";
+import { hashAppExecutables, launchedExecutablesFromEvidence, pickMainExe, prepareInstalledArtifacts } from "./release-qa-installed.mjs";
 import { HOST_RUNNER_APPROVALS_FILE, loadAdmissionPolicy } from "./release-qa-policy.mjs";
 import { testedAppProblem } from "./release-qa-receipt.mjs";
 
@@ -84,4 +85,50 @@ test("launchedExecutablesFromEvidence extracts ui bundle executables and engine 
     [{ name: "demo.exe", sha256: sha("2") }],
   );
   assert.deepEqual(launchedExecutablesFromEvidence({}), []);
+});
+
+test("a Windows app with sidecars: the main exe is launched, every packaged exe is hashed, the uninstaller is neither", () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-qa-nsis-")));
+  try {
+    const sealedDir = path.join(tmp, "sealed");
+    fs.mkdirSync(sealedDir);
+    fs.writeFileSync(path.join(sealedDir, "Demo_1.0.0_x64-setup.exe"), "installer");
+    const manifest = { files: [{ name: "Demo_1.0.0_x64-setup.exe", sha256: "d".repeat(64) }] };
+    // The sealed installer, faked: it writes the app, a sidecar and its uninstaller into the folder it is told (/D=).
+    const spawn = (file, args) => {
+      const dest = args.find((arg) => arg.startsWith("/D="))?.slice(3);
+      if (dest) for (const [name, body] of [["Main.exe", "app"], ["sidecar.exe", "helper"], ["uninstall.exe", "remove"], ["readme.txt", "text"]]) fs.writeFileSync(path.join(dest, name), body);
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    const deps = { spawn, tmpdir: tmp, env: { RIGHT_RELEASE_QA_ALLOW_INSTALL: "1" }, hostPlatform: "win32" };
+    const config = { app: "demo", development: { targets: { win: { install: { expectedInstalledPath: "C:\\Users\\u\\AppData\\Local\\Demo\\main.exe" } } } }, targets: { win: { winPackage: { rawExe: "src-tauri/target/release/main.exe" } } } };
+    assert.deepEqual(windowsMainExeHints(config), ["main.exe", "main.exe", "demo.exe"]);
+    assert.deepEqual(windowsMainExeHints({ app: "demo" }), ["demo.exe"]);
+
+    const opened = prepareInstalledArtifacts({ sealedDir, manifest, platform: "win", mainExe: windowsMainExeHints(config), deps });
+    try {
+      assert.equal(path.basename(opened.installedApp), "Main.exe", "the hint picks the app whatever its case");
+      assert.equal(opened.env.RIGHTKIT_QA_APP_BINARY, opened.installedApp, "the runner is pointed at the installed app, not at an older install");
+      assert.deepEqual(opened.sealed.map((item) => item.name), ["Main.exe", "sidecar.exe"], "the app and its sidecar, never the uninstaller");
+      assert.deepEqual(opened.hashExecutables(), opened.sealed);
+      // A sidecar that changes during the run shows in the second hash, though the runner only launches the app.
+      fs.writeFileSync(path.join(opened.installedDir, "sidecar.exe"), "swapped");
+      assert.notEqual(opened.hashExecutables()[1].sha256, opened.sealed[1].sha256);
+    } finally { opened.cleanup(); }
+
+    // No hint that names one of several executables: no app is guessed, and the runner variable stays unset.
+    const unknown = prepareInstalledArtifacts({ sealedDir, manifest, platform: "win", mainExe: ["other.exe"], deps });
+    try {
+      assert.equal(unknown.installedApp, null);
+      assert.equal("RIGHTKIT_QA_APP_BINARY" in unknown.env, false);
+      assert.deepEqual(unknown.sealed.map((item) => item.name), ["Main.exe", "sidecar.exe"]);
+    } finally { unknown.cleanup(); }
+
+    assert.equal(pickMainExe(["only.exe"]), "only.exe");
+    assert.equal(pickMainExe(["a.exe", "b.exe"]), null);
+    assert.equal(pickMainExe(["a.exe", "b.exe"], [null, "C:\\x\\B.EXE"]), "b.exe");
+    // With no install folder the one file is still hashed.
+    const lone = path.join(tmp, "lone.exe"); fs.writeFileSync(lone, "x");
+    assert.deepEqual(hashAppExecutables({ installedApp: lone, installedDir: null, platform: "win" }).map((item) => item.name), ["lone.exe"]);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });

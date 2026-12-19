@@ -31,10 +31,12 @@ export function hashAppExecutables({ installedApp, installedDir, platform }) {
     }
     return out;
   }
-  if (installedApp && existsSync(installedApp) && lstatSync(installedApp).isFile()) {
-    return [{ name: path.basename(installedApp), sha256: sha256File(installedApp) }];
+  // Windows: every packaged executable in the install folder (the app and its sidecars), so the receipt covers all of them. The one
+  // file is the fallback only when there is no install folder to walk.
+  if (!installedDir || !existsSync(installedDir)) {
+    if (installedApp && existsSync(installedApp) && lstatSync(installedApp).isFile()) return [{ name: path.basename(installedApp), sha256: sha256File(installedApp) }];
+    return [];
   }
-  if (!installedDir || !existsSync(installedDir)) return [];
   const out = [];
   for (const entry of readdirSync(installedDir).sort()) {
     if (!lower(entry).endsWith(".exe") || lower(entry) === "uninstall.exe") continue;
@@ -114,7 +116,22 @@ function prepareMac({ sealedDir, name, tmpdir, spawn, log }) {
   return { kind: "dmg", installedApp: apps[0], installedDir: mountPoint, cleanup };
 }
 
-function prepareWindows({ sealedDir, name, tmpdir, spawn, log, env, installDir }) {
+/**
+ * The app's own executable among the installed ones. One executable is the app. With sidecars beside it (Tauri externalBin), the app is
+ * the first `mainExe` hint (a file name or path; case ignored) that names exactly one of them; with no match there is none.
+ */
+export function pickMainExe(exes, mainExe = null) {
+  if (exes.length === 1) return exes[0];
+  for (const hint of (Array.isArray(mainExe) ? mainExe : [mainExe])) {
+    const want = lower(baseName(hint));
+    if (!want) continue;
+    const hits = exes.filter((entry) => lower(entry) === want);
+    if (hits.length === 1) return hits[0];
+  }
+  return null;
+}
+
+function prepareWindows({ sealedDir, name, tmpdir, spawn, log, env, installDir, mainExe }) {
   assertWindowsInstallAllowed(env);
   const installer = path.join(sealedDir, name);
   const root = mkdtempSync(path.join(tmpdir, "right-qa-nsis-"));
@@ -136,18 +153,19 @@ function prepareWindows({ sealedDir, name, tmpdir, spawn, log, env, installDir }
   const result = spawn(installer, ["/S", `/D=${target}`], { encoding: "utf8", windowsHide: true, shell: false });
   if (result.status !== 0) { cleanup(); throw new InstalledQaError("INSTALLED_QA_INSTALL", `sealed installer ${name} failed: ${describe(result)}`); }
   const exes = existsSync(target) ? readdirSync(target).filter((entry) => lower(entry).endsWith(".exe") && lower(entry) !== "uninstall.exe") : [];
-  log({ event: "installed-qa-installed", installer: name, dir: target, executables: exes });
-  return { kind: "nsis", installedApp: exes.length === 1 ? path.join(target, exes[0]) : null, installedDir: target, cleanup };
+  const main = pickMainExe(exes, mainExe);
+  log({ event: "installed-qa-installed", installer: name, dir: target, executables: exes, main });
+  return { kind: "nsis", installedApp: main ? path.join(target, main) : null, installedDir: target, cleanup };
 }
 
-export function prepareInstalledArtifacts({ sealedDir, manifest, platform, installDir = null, deps = {} }) {
+export function prepareInstalledArtifacts({ sealedDir, manifest, platform, installDir = null, mainExe = null, deps = {} }) {
   const { spawn = defaultSpawnSync, tmpdir = os.tmpdir(), env = process.env, log = () => {}, hostPlatform = process.platform } = deps;
   if (platform === "mac" && hostPlatform !== "darwin") throw new InstalledQaError("INSTALLED_QA_HOST", "mounting the sealed DMG needs macOS");
   if (platform === "win" && hostPlatform !== "win32") throw new InstalledQaError("INSTALLED_QA_HOST", "running the sealed NSIS installer needs Windows");
   const name = selectSealedInstaller({ files: manifest.files, platform });
   const artifactSha256 = (manifest.files ?? []).find((file) => file.name === name)?.sha256 ?? null;
   const opened = platform === "win"
-    ? prepareWindows({ sealedDir, name, tmpdir, spawn, log, env, installDir })
+    ? prepareWindows({ sealedDir, name, tmpdir, spawn, log, env, installDir, mainExe })
     : prepareMac({ sealedDir, name, tmpdir, spawn, log });
   const hashExecutables = () => hashAppExecutables({ installedApp: opened.installedApp, installedDir: opened.installedDir, platform });
   const sealed = hashExecutables();

@@ -45,13 +45,28 @@ export function checkoutStoreDir(repo, readFile = (f) => fs.readFileSync(f, "utf
   return /^v\d+$/.test(path.basename(storeDir)) ? path.dirname(storeDir) : storeDir;
 }
 
+// An npm dist-tag: a short lowercase word. A tag that reads as a version (`1.2`, `v1`) is refused, as npm refuses it.
+const DIST_TAG = /^[a-z][a-z0-9._-]{0,31}$/;
+export function assertDistTag(tag) {
+  if (typeof tag !== "string" || !DIST_TAG.test(tag) || /^v\d/.test(tag)) fail(`--tag <dist-tag> must be a short lowercase word such as rc or next, received ${JSON.stringify(tag ?? null)}`);
+  return tag;
+}
+/** The dist-tag a version is published under: a pre-release (`1.2.3-rc.1`) must name one, and never `latest`. */
+export function distTagFor(version, tag) {
+  if (!String(version).includes("-")) return tag;
+  if (!tag) fail(`${version} is a pre-release: name its dist-tag with --tag <tag> (for example --tag rc), so \`latest\` keeps pointing at the last full release`);
+  if (tag === "latest") fail(`${version} is a pre-release and cannot be published as \`latest\`: give --tag another name (for example --tag rc)`);
+  return tag;
+}
+
 export function parseArgs(argv) {
-  const out = { kind: argv[0], pkg: null, commit: null, repo: process.cwd(), archive: null };
+  const out = { kind: argv[0], pkg: null, commit: null, repo: process.cwd(), archive: null, tag: null };
   for (let i = 1; i < argv.length; i += 1) {
     if (argv[i] === "--package") out.pkg = argv[++i];
     else if (argv[i] === "--archive") out.archive = path.resolve(argv[++i] ?? fail("--archive <packed .tgz> needs a file"));
     else if (argv[i] === "--commit") out.commit = argv[++i];
     else if (argv[i] === "--repo") out.repo = path.resolve(argv[++i]);
+    else if (argv[i] === "--tag") out.tag = assertDistTag(argv[++i]);
     else fail(`unknown option ${argv[i]}`);
   }
   if (out.kind !== "npm") fail("publish-local supports npm; crates publish with publish-local cargo once it lands");
@@ -87,6 +102,7 @@ export function publishLocalNpm(argv, { run = (cmd, args, opts) => spawnSync(cmd
   const manifest = JSON.parse(git(["show", `${commit}:${dir}/package.json`]));
   if (manifest.name !== o.pkg) fail(`${dir}/package.json at ${commit} names ${manifest.name}, not ${o.pkg}`);
   const version = manifest.version;
+  const distTag = distTagFor(version, o.tag);
 
   const already = fetchVersionDocument(run, o.pkg, version);
   if (already.status === 200 && already.body?.version === version) fail(`${o.pkg}@${version} is already on npm; bump the version`);
@@ -140,7 +156,7 @@ export function publishLocalNpm(argv, { run = (cmd, args, opts) => spawnSync(cmd
       if (now !== admitted.facts.archiveSha256) fail(`${path.basename(tgzFile)} changed between the gate's admission (sha256 ${admitted.facts.archiveSha256}) and the publish (sha256 ${now}); nothing published`);
       log(`publish-local: admitted ${admitted.facts.storedFile} sha256 ${now}`);
     }
-    const publishArgs = ["publish", tgzFile, "--access", "public", "--provenance=false", "--registry", REGISTRY];
+    const publishArgs = ["publish", tgzFile, "--access", "public", "--provenance=false", "--registry", REGISTRY, ...(distTag ? ["--tag", distTag] : [])];
     let pub;
     if (userNpmrc) {
       pub = tool("npm", [...publishArgs, "--userconfig", userNpmrc], { encoding: "utf8" });
@@ -167,8 +183,8 @@ export function publishLocalNpm(argv, { run = (cmd, args, opts) => spawnSync(cmd
     }
     if (!shasum) fail(`registry never served ${o.pkg}@${version} after ${verifyTries} tries ${verifyDelaySeconds}s apart (last: ${last}); the publish itself succeeded, so check ${REGISTRY}${o.pkg.replace("/", "%2f")}/${version} before publishing again`);
     if (shasum !== sha1) fail(`registry shasum ${shasum} != packed ${sha1} for ${o.pkg}@${version}`);
-    log(`publish-local: ${o.pkg}@${version} published from ${commit.slice(0, 12)}; registry shasum ${shasum} matches`);
-    return { name: o.pkg, version, commit, shasum };
+    log(`publish-local: ${o.pkg}@${version} published${distTag ? ` under dist-tag ${distTag}` : ""} from ${commit.slice(0, 12)}; registry shasum ${shasum} matches`);
+    return { name: o.pkg, version, commit, shasum, ...(distTag ? { tag: distTag } : {}) };
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }

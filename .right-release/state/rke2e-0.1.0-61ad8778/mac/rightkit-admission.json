@@ -1,8 +1,0 @@
-{
-  "schema": 1,
-  "releaseId": "rke2e-0.1.0-61ad8778",
-  "commit": "61ad8778c7bb310b6efb1220deebfa10bd1efa65",
-  "platform": "mac",
-  "snapshotDigest": "a3982a9ba8080503617033f5d172edf1c3b57849353431fe0d7c78c305c2fdd9",
-  "lockPayloadSha256": "1fe05d706c151a1dd2c8afb9675aaa51261ff162ddd970ec50989421ccdfdf81"
-}
