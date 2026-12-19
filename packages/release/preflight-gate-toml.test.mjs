@@ -22,7 +22,7 @@ env = ["SWIFT_EXEC"]
 [workspace.coderight_core]
 one_pass = true
 `;
-const at = (text) => ({ read: () => text, exists: () => true });
+const at = (text) => ({ read: () => text, exists: (file) => String(file).replaceAll("\\", "/").endsWith("/.gate.toml") });
 
 test("an app .gate.toml hand-writing RightKit's package or journeys steps is reported; app-specific keys pass", () => {
   assert.equal(gateTomlCheck("/r", at(HR)).status, "warn");
@@ -32,4 +32,5 @@ test("an app .gate.toml hand-writing RightKit's package or journeys steps is rep
   assert.equal(gateTomlCheck("/r", { ...at(HR), refuse: true }).status, "fail", "0.6.120 refuses");
   assert.equal(gateTomlCheck("/r", at(CLEAN)).status, "ok", "a comment that mentions right-release is prose, not a step");
   assert.equal(gateTomlCheck("/r", { read: () => "", exists: () => false }), null, "no .gate.toml, no row");
+  assert.equal(gateTomlCheck("/r", { read: () => HR, exists: () => true }), null, "RightKit's own repository (packages/release/release.mjs) defines these steps and gets no row");
 });
