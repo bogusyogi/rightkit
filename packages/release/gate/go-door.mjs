@@ -12,6 +12,7 @@ import { spawnSync } from "node:child_process";
 import { MIN_GATE_VERSION } from "./gate-pin.mjs";
 import { fillGateAdmission, unfilledSealedReleases } from "../gate-admission-fill.mjs";
 import { readGateStored } from "../gate-release-admission.mjs";
+import { realHostPaths } from "../managed-roots.mjs";
 
 export const GO_STAGES = Object.freeze({ preflight: "preflight", compile: "build", ci: "ci", "ci-only": "remote" });
 export const SWITCHED_STAGES = Object.freeze(Object.keys(GO_STAGES));
@@ -48,8 +49,8 @@ export function locateManagedGate({ env = process.env, platform = process.platfo
   const name = MANAGED_NAME[platform];
   if (!name) return { problem: `${NOT_INSTALLED} (${platform} has no managed gate folder: only Windows and macOS do); nothing ran, and the old gate is not used in its place` };
   const candidate = platform === "win32"
-    ? path.win32.join(env.LOCALAPPDATA || path.win32.join(homedir(), "AppData", "Local"), "RustRight", "bin", name)
-    : path.posix.join(homedir(), "Library", "RustRight", "bin", name);
+    ? path.win32.join(realHostPaths({ env, platform, home: homedir() }).localAppData, "RustRight", "bin", name)
+    : path.posix.join(realHostPaths({ env, platform, home: homedir() }).home, "Library", "RustRight", "bin", name);
   return exists(candidate) ? { gate: candidate } : { problem: `${NOT_INSTALLED} (looked for ${candidate}; ${INSTALL_HINT})` };
 }
 

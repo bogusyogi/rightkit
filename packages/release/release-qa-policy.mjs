@@ -1,7 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { realHostPaths } from "./managed-roots.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "./background-process.mjs";
 import { canonicalJson } from "./ownership-approval.mjs";
@@ -138,8 +138,8 @@ const realOrResolve = (target) => { try { return realpathSync(target); } catch {
  * here needs no new package, pin, lockfile or commit, so the release that passed QA is the release that publishes.
  */
 export function hostRunnerApprovalsPath({ env = process.env, platform = process.platform } = {}) {
-  if (platform === "win32") return path.win32.join(env.APPDATA || path.win32.join(os.homedir(), "AppData", "Roaming"), "RightKit", HOST_RUNNER_APPROVALS_FILE);
-  return path.join(env.HOME || os.homedir(), "Library", "Application Support", "RightKit", HOST_RUNNER_APPROVALS_FILE);
+  if (platform === "win32") return path.win32.join(realHostPaths({ env, platform }).appData, "RightKit", HOST_RUNNER_APPROVALS_FILE);
+  return path.join(realHostPaths({ env, platform }).home, "Library", "Application Support", "RightKit", HOST_RUNNER_APPROVALS_FILE);
 }
 
 const hostKey = (env) => () => createCredentialStore({ env }).read("qa-receipt-key");

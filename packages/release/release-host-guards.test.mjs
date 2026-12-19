@@ -15,6 +15,15 @@ test("admission refuses a package run on a machine without the leak scan's priva
   assert.ok(row("host-hardening-blocklist").run({ env: { RK_ADMISSION_STAGE: "compile" } }).notRun, "not asked at compile");
 });
 
+test("build-app, which stops before signing and the leak scan, is not asked for signing hosts or the blocklist; package and doctor still are", () => {
+  const build = { RK_ADMISSION_STAGE: "build" };
+  assert.ok(row("host-hardening-blocklist").run({ env: build }).notRun, "blocklist not asked at build-app");
+  assert.ok(row("host-signing-mac").run({ platform: "mac", hostPlatform: "darwin", env: build, target: {} })?.notRun, "mac signing host not asked at build-app");
+  assert.ok(row("host-signing-win").run({ platform: "win", hostPlatform: "win32", env: build, target: { signingContract: "windows-raw-exe-authenticode-before-nsis-v1" } })?.notRun, "win signing host not asked at build-app");
+  const sign = row("host-hardening-blocklist").run({ env: { RK_ADMISSION_STAGE: "sign" }, hardeningBlocklistPath: "/nonexistent/hardening-blocklist.json" });
+  assert.ok(Array.isArray(sign), "the sign half still enforces the blocklist");
+});
+
 test("an installed signing agent whose runtime differs from this package is named stale; a current one is not", () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "rk-agent-home-"));
   const runtime = path.join(home, "Library", "Application Support", "Orthic Labs", "shared", "signing-agent", "runtime");
