@@ -6,17 +6,20 @@ import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
 import { pathToFileURL } from "node:url";
 import { azureCliCandidates, signingEnv } from "./signing-env.mjs";
-import { desktopSessionRun, overSsh } from "./desktop-session-run.mjs";
+import { checkSignerCredential, SIGNER_ENV, SIGNER_NAME } from "./signer-credential.mjs";
 import { WINDOWS_SIGNER_SUBJECT } from "./signing-identity.mjs";
 
 
 export { WINDOWS_SIGNER_SUBJECT };
 
+// Only EnvironmentCredential (the service principal's certificate) may answer: every other source is excluded, so the Dlib fails at once with the real HTTP or auth status.
 const EXCLUDE_CREDENTIALS = [
   "ManagedIdentityCredential",
+  "WorkloadIdentityCredential",
   "SharedTokenCacheCredential",
   "VisualStudioCredential",
   "VisualStudioCodeCredential",
+  "AzureCliCredential",
   "AzurePowerShellCredential",
   "AzureDeveloperCliCredential",
   "InteractiveBrowserCredential",
@@ -33,24 +36,17 @@ export class WindowsSigningError extends Error {
 }
 const fail = (message) => { throw new WindowsSigningError(message); };
 
-export const TOKEN_UNAVAILABLE_CODE = "SIGN_WINDOWS_TOKEN_UNAVAILABLE";
-export class WindowsSigningTokenError extends WindowsSigningError {
-  constructor(rawDetail) {
-    // az prints its own "run az login" hints; they are noise here, because a missing sign-in is the rare cause (docs/rules/release-signing.md).
-    const detail = String(rawDetail).replace(/[^\r\n.]*\baz\s+login\b[^\r\n]*/gi, "[az sign-in hint removed]");
-    const noSession = /0x80070520|-2147023888|token that does not exist/i.test(detail);
-    super(noSession
-      ? `${TOKEN_UNAVAILABLE_CODE}: this process has no Windows desktop logon session, so the Azure CLI token cache cannot be read (${detail}). The sign-in itself is fine: run signing in the desktop session (it does so by itself over SSH), and keep the signing user signed in at the Windows desktop`
-      : `${TOKEN_UNAVAILABLE_CODE}: the Azure signer has no silent token (${detail}). The owner's sign-in is almost never the cause and nobody is to ask for one. Check, in order: the run uses the real profile (AZURE_CONFIG_DIR=C:\\Users\\<user>\\.azure, not a ClaudeProfiles redirect), it runs in the desktop session and not a raw SSH logon, and this host's RightKit checkout is at the Mac release commit; see docs/rules/release-signing.md`);
-    this.code = TOKEN_UNAVAILABLE_CODE;
+export const CREDENTIAL_UNAVAILABLE_CODE = "SIGN_WINDOWS_CREDENTIAL_UNAVAILABLE";
+export class WindowsSigningCredentialError extends WindowsSigningError {
+  constructor(problems) {
+    super(`${CREDENTIAL_UNAVAILABLE_CODE}: ${problems.join("; ")}. Windows signing authenticates as ${SIGNER_NAME} (${SIGNER_ENV.join(", ")}); nobody signs in for it`);
+    this.code = CREDENTIAL_UNAVAILABLE_CODE;
   }
 }
-const CODESIGNING_RESOURCE = "https://codesigning.azure.net";
-const EXPIRY = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d+)?$/;
 
-export function windowsSigningContext({ processEnv = process.env, run: given, exists = existsSync, platform = process.platform, userEnvReader, quiet = false, desktopRun = desktopSessionRun } = {}) {
-  // Over SSH there is no desktop logon session, so the Azure token cache cannot be read: run az and signtool in that session instead.
-  const run = given ?? (platform === "win32" && overSsh(processEnv) ? desktopRun : spawnSync);
+export function windowsSigningContext({ processEnv = process.env, run: given, exists = existsSync, platform = process.platform, userEnvReader, quiet = false } = {}) {
+  // The signer is a service principal read from the environment: plain SSH, a redirected profile and the desktop all sign the same way, so nothing is run elsewhere.
+  const run = given ?? spawnSync;
   const userEnvCache = new Map();
   const readUserEnv = userEnvReader ?? ((name) => {
     const quoted = name.replace(/'/g, "''");
@@ -72,7 +68,8 @@ export function windowsSigningContext({ processEnv = process.env, run: given, ex
     ...windowsKitCandidates(path.join(env("LOCALAPPDATA") || "", "AzureArtifactSigningTools", "Microsoft.Windows.SDK.BuildTools", "bin")),
     ...windowsKitCandidates(path.join(env("ProgramFiles(x86)") || "C:\\Program Files (x86)", "Windows Kits", "10", "bin")),
   ];
-  const childEnv = signingEnv(processEnv, env);
+  // The signer variables reach signtool even when this process was started where the user registry environment was not loaded (a redirected profile).
+  const childEnv = { ...signingEnv(processEnv, env), ...Object.fromEntries(SIGNER_ENV.map((name) => [name, env(name)]).filter(([, value]) => value)) };
   const runTool = (cmd, runArgs) => {
     const result = run(cmd, runArgs, { env: childEnv, encoding: "utf8", windowsHide: true });
     if (!quiet) {
@@ -82,34 +79,15 @@ export function windowsSigningContext({ processEnv = process.env, run: given, ex
     if (result.status !== 0) throw new WindowsSigningError(`${path.basename(cmd)} ${runArgs[0]} failed (exit ${result.status ?? "unavailable"})${quiet ? `: ${String(result.stderr || result.stdout || result.error?.message || "").trim()}` : ""}`, { exitCode: result.status ?? 1, silent: !quiet });
     return `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
   };
-  const checkToken = ({ now = Date.now(), minMinutes = 10, timeoutMs = 120000 } = {}) => {
-    const command = `az account get-access-token --resource ${CODESIGNING_RESOURCE} --query expiresOn -o tsv`;
-    const result = run(process.env.ComSpec || "cmd.exe", ["/d", "/c", command], { env: childEnv, encoding: "utf8", windowsHide: true, timeout: timeoutMs, cwd: env("SystemRoot") ? path.win32.join(env("SystemRoot"), "System32") : undefined });
-    const redact = (text) => String(text ?? "").replace(/(eyJ[A-Za-z0-9_-]+\.)+[A-Za-z0-9_-]*/g, "<redacted>").trim();
-    if (result?.error) return { ok: false, detail: `az could not be run: ${redact(result.error.message)}` };
-    if (result?.status !== 0) return { ok: false, detail: `az account get-access-token exit ${result?.status ?? "unavailable"}: ${redact(result?.stderr) || "no output"}` };
-    const stdout = String(result.stdout ?? "").trim();
-    if (!EXPIRY.test(stdout)) return { ok: false, detail: `az printed something other than an expiry (not shown, ${stdout.length} chars)` };
-    const expires = new Date(stdout.replace(" ", "T")).getTime();
-    if (!Number.isFinite(expires)) return { ok: false, detail: `the token expiry ${stdout} (local) cannot be read` };
-    if (expires < now + minMinutes * 60000) return { ok: false, detail: `the token expires at ${stdout} (local), under ${minMinutes} minutes from now`, expires };
-    return { ok: true, detail: stdout };
-  };
-  return { env, platform, exists, findFirst, signtoolCandidates, run: runTool, checkToken };
+  const checkCredential = ({ now = Date.now() } = {}) => checkSignerCredential({ env, exists, readFile: (file) => readFileSync(file, "utf8"), now });
+  return { env, platform, exists, findFirst, signtoolCandidates, run: runTool, checkCredential };
 }
 
-export const MSAL_REFRESH_WINDOW_MS = 4.5 * 60000;
-const sleepSync = (ms) => { if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
-export function requireSignerToken(ctx = windowsSigningContext({ quiet: true }), { now = () => Date.now(), sleep = sleepSync, log = (line) => process.stderr.write(`${line}
-`) } = {}) {
-  let state = ctx.checkToken();
-  if (!state.ok && Number.isFinite(state.expires) && state.expires > now()) {
-    const wait = Math.max(0, state.expires - MSAL_REFRESH_WINDOW_MS - now());
-    log(`[sign-windows] ${state.detail}; az refreshes a cached token only near its expiry, so waiting ${Math.ceil(wait / 1000)} s and asking again`);
-    sleep(wait);
-    state = ctx.checkToken();
-  }
-  if (!state.ok) throw new WindowsSigningTokenError(state.detail);
+export function requireSignerCredential(ctx = windowsSigningContext({ quiet: true }), { log = (line) => process.stderr.write(`${line}\n`) } = {}) {
+  const state = ctx.checkCredential();
+  for (const warning of state.warnings) log(`[sign-windows] ${warning}`);
+  if (!state.ok) throw new WindowsSigningCredentialError(state.problems);
+  return state;
 }
 
 function assertVerification(file, output) {
@@ -172,7 +150,7 @@ export function verifyWindowsFiles(files, { ctx = windowsSigningContext() } = {}
 export function signWindowsFiles(files, { ctx = windowsSigningContext(), receiptPath = null } = {}) {
   const absolute = files.map((file) => path.resolve(file));
   requireWindowsHost(ctx, absolute);
-  requireSignerToken(ctx);
+  requireSignerCredential(ctx);
   const signtool = requireSigntool(ctx);
   const dlib = ctx.findFirst([
     ctx.env("AZURE_CODESIGN_DLIB_PATH"),

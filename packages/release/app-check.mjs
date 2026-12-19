@@ -1340,16 +1340,14 @@ export const RULES = Object.freeze([
   ...OWNERSHIP_CLASS_RULES,
 ]);
 
+
+// GC-A15 "one build": a rule that reads only committed files, commits, lockfiles or config runs in preflight, doctor, check, build, package and ship alike, so no static
+// violation can pass one and fail a later one. Only a rule that must open a built thing is deferred, and it must say which: `requiresArtifact`. No rule does today;
+// an entry here is the one way to put a rule at the release tier, and the reflection test in aggregate-static-findings.test.mjs fails on any other.
+export const ARTIFACT_KINDS = Object.freeze(["unsigned-app", "signed-bundle", "installed-app"]);
+export const REQUIRES_ARTIFACT = Object.freeze({});
 export const TIERS = Object.freeze(["compile", "release"]);
-export const COMPILE_TIER_IDS = Object.freeze(new Set([
-  "eol-policy", "file-url", "retired-alias", "qa-platform", "test-harness", "scenario-skip", "release-config", "skip-checks",
-  "qa-dev-server", "ffmpeg-release-escape", "switches-inventory", "speech-link", "e2e-under-cargo-test",
-  "scratch-checkout",
-  "lint-waiver-added",
-  "qa-runner-pin-mismatch", "lint-table-not-adopted", "rightkit-pin-behind-feed", "preseal-script-missing",
-  "rightkit-hooks-retired", "commit-citations", "version-already-sealed", "sign-receipt-in-snapshot", "notice-lock-digest",
-  "sidecar-config",
-]));
+export const COMPILE_TIER_IDS = Object.freeze(new Set(RULES.filter((rule) => !Object.hasOwn(REQUIRES_ARTIFACT, rule.id)).map((rule) => rule.id)));
 export const tierOf = (rule) => (COMPILE_TIER_IDS.has(rule.id) ? "compile" : "release");
 export function rulesForTier(tier, rules = RULES) {
   if (!TIERS.includes(tier)) throw new Error(`tier must be compile or release, not ${JSON.stringify(tier)}`);

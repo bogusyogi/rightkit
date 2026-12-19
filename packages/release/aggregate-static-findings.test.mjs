@@ -73,3 +73,28 @@ test("the gate's store read is asked with the compiler tripwire taken out: its l
     assert.equal(withoutTripwire(plain, "linux"), plain, "an environment with no tripwire is passed through");
   } finally { fs.rmSync(wire, { recursive: true, force: true }); }
 });
+
+test("reflection: every registered rule is a preflight rule or names the built thing it must open (GC-A15 one build; no rule hides behind the release tier)", async () => {
+  const { ARTIFACT_KINDS, COMPILE_TIER_IDS, REQUIRES_ARTIFACT, TIERS, rulesForTier, tierOf } = await import("./app-check.mjs");
+  assert.ok(RULES.length >= 60, `the registry is read whole (${RULES.length} rules)`);
+  assert.equal(new Set(RULES.map((r) => r.id)).size, RULES.length, "rule ids are unique");
+  assert.deepEqual([...TIERS], ["compile", "release"], "--rule-tier stays accepted");
+  const outsidePreflight = RULES.filter((r) => !COMPILE_TIER_IDS.has(r.id));
+  for (const rule of outsidePreflight) assert.ok(ARTIFACT_KINDS.includes(REQUIRES_ARTIFACT[rule.id]), `${rule.id} runs after preflight, so it must declare requiresArtifact: ${ARTIFACT_KINDS.join(" | ")}`);
+  for (const id of Object.keys(REQUIRES_ARTIFACT)) assert.ok(RULES.some((r) => r.id === id) && ARTIFACT_KINDS.includes(REQUIRES_ARTIFACT[id]), `${id} in REQUIRES_ARTIFACT is a registered rule with a valid artifact`);
+  assert.equal(rulesForTier("compile").length + outsidePreflight.length, RULES.length);
+  assert.equal(RULES.filter((r) => tierOf(r) === "compile").length, COMPILE_TIER_IDS.size);
+  for (const id of ["commit-citations", "notice-lock-digest", "qa-stash-ignored", "source-switch-inventory", "trust-policy-exclude", "release-age", "pnpm-node-floor", "shell-csp", "legion-authority-body", "source-closure", "ownership-exceptions", "rightkit-pin-behind-feed"]) assert.ok(COMPILE_TIER_IDS.has(id), `${id} is a preflight rule`);
+  console.log(`rules covered by reflection: ${RULES.length} registered, ${COMPILE_TIER_IDS.size} in preflight, ${outsidePreflight.length} artifact-gated`);
+});
+
+test("one run over a multi-fault repository returns G28, CA-14 and a moved release-tier rule together, with no early exit masking", (t) => {
+  const repo = fixture(t);
+  fs.mkdirSync(path.join(repo, ".claude"), { recursive: true });
+  fs.writeFileSync(path.join(repo, ".claude", "settings.json"), JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "node node_modules/@rightkit/release/bin/rightkit-agent-hook.mjs" }] }] } }));
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "A later change");
+  const rules = RULES.filter((r) => ["commit-citations", "notice-lock-digest", "rightkit-hooks-retired"].includes(r.id));
+  const text = runAppCheck({ repo, mode: "worktree", rules }).lines.join("\n");
+  for (const id of ["commit-citations (G28)", "notice-lock-digest (CA-14)", "rightkit-hooks-retired"]) assert.match(text, new RegExp(id.replace(/[()]/g, "\\$&")), `${id} is in the one report`);
+});

@@ -222,7 +222,7 @@ test("wiring: the upload gate checks the manifest's gateAdmission, the CLI has a
   const here = path.dirname(fileURLToPath(import.meta.url));
   const upload = fs.readFileSync(path.join(here, "github-upload-gate.mjs"), "utf8");
   assert.match(upload, /gateAdmissionRefusal\(\{ gateAdmission: sealed\.manifest\.gateAdmission, commit: candidateCommit/);
-  assert.match(fs.readFileSync(path.join(here, "cli", "right-release.mjs"), "utf8"), /\["admit-seal", "gate-admission-fill\.mjs"\]/);
+  assert.match(fs.readFileSync(path.join(here, "command-table.mjs"), "utf8"), /"admit-seal": \["gate-admission-fill\.mjs"/);
   const pkg = JSON.parse(fs.readFileSync(path.join(here, "package.json"), "utf8"));
   assert.ok(pkg.scripts.test.split(/\s+/).includes("gate-admission-fill.test.mjs"));
   const toml = fs.readFileSync(path.join(here, "..", "..", ".gate.toml"), "utf8");

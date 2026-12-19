@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { PROTECTED_SECRETS, createCredentialStore, protectedSecretStoreCommand } from "./protected-credentials.mjs";
 import { locateManagedGate, verifyManagedGate } from "./gate/go-door.mjs";
+import { checkSignerCredential } from "./signer-credential.mjs";
 import { underGateStep } from "./gate-step-env.mjs";
 import { MIN_GATE_FOR_STORED_APP, isSplitTarget } from "./sign-half.mjs";
 import { brokerManagedHost } from "./cargo-contract.mjs";
@@ -340,7 +341,10 @@ export const HOST_ROWS = Object.freeze([
         const profile = env("AZURE_ARTIFACT_SIGNING_PROFILE") || env("AZURE_CERTIFICATE_PROFILE_NAME") || env("AZURE_PROFILE");
         if (!endpoint || !account || !profile) found.push("set AZURE_ARTIFACT_SIGNING_ENDPOINT, AZURE_ARTIFACT_SIGNING_ACCOUNT, and AZURE_ARTIFACT_SIGNING_PROFILE");
       }
-      return found;
+      // The signer is one service principal read offline: three variables, a PEM and its expiry (a warning under 30 days, a failure once expired).
+      const credential = checkSignerCredential({ env, exists: ctx.exists, readFile: (file) => ctx.fs.readFileSync(file, "utf8"), now: ctx.now ?? Date.now() });
+      found.push(...credential.problems);
+      return credential.warnings.length ? { findings: found, warn: credential.warnings.join("; ") } : found;
     },
   },
   {

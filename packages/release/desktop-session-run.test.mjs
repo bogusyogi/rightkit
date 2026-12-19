@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { desktopSessionRun, overSsh, runRequest } from "./desktop-session-run.mjs";
-import { windowsSigningContext, WindowsSigningTokenError } from "./sign-windows.mjs";
+import { windowsSigningContext, WindowsSigningCredentialError } from "./sign-windows.mjs";
 
 test("an SSH session is recognised by its OpenSSH variables", () => {
   assert.equal(overSsh({ SSH_CONNECTION: "10.0.0.2 5 10.0.0.3 22" }), true);
@@ -61,24 +61,22 @@ test("the task side writes the command's result, even when the command cannot st
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("over SSH on Windows the signing context runs its tools in the desktop session; otherwise directly", () => {
+test("the signing context never runs its tools in the desktop session: SSH, a redirected profile and the desktop all sign the same way", () => {
   const used = [];
-  const desktopRun = () => { used.push("desktop"); return { status: 1, stdout: "", stderr: "x" }; };
+  const run = () => { used.push("direct"); return { status: 0, stdout: "", stderr: "" }; };
   const env = { SSH_CONNECTION: "a b c d", PATH: "C:\\bin", LOCALAPPDATA: "C:\\L" };
-  windowsSigningContext({ processEnv: env, platform: "win32", desktopRun, userEnvReader: () => null, quiet: true }).checkToken();
-  assert.deepEqual(used, ["desktop"]);
-  windowsSigningContext({ processEnv: { PATH: "C:\\bin" }, platform: "win32", desktopRun, run: () => { used.push("direct"); return { status: 1 }; }, userEnvReader: () => null, quiet: true }).checkToken();
-  assert.deepEqual(used, ["desktop", "direct"]);
+  windowsSigningContext({ processEnv: env, platform: "win32", run, userEnvReader: () => null, quiet: true }).run("signtool.exe", ["verify"]);
+  assert.deepEqual(used, ["direct"]);
+  assert.equal(typeof windowsSigningContext({ processEnv: env, platform: "win32", userEnvReader: () => null, quiet: true }).checkToken, "undefined", "no az token check is left");
 });
 
-test("a missing logon session is reported as such, not as an expired sign-in", () => {
-  const e = new WindowsSigningTokenError("az account get-access-token exit 1: ERROR: ... Error code: -2147023888");
-  assert.match(e.message, /no Windows desktop logon session/);
+test("a missing or expired signer credential is named as it is, with no sign-in asked for", () => {
+  const e = new WindowsSigningCredentialError(["AZURE_TENANT_ID is not set (x)", "the orthic-dell-artifact-signer certificate expired on 2026-01-01 (3 day(s) ago): create a new one"]);
+  assert.equal(e.code, "SIGN_WINDOWS_CREDENTIAL_UNAVAILABLE");
+  assert.match(e.message, /AZURE_TENANT_ID is not set/);
+  assert.match(e.message, /expired on 2026-01-01/);
   assert.doesNotMatch(e.message, /az login/);
-  const other = new WindowsSigningTokenError("az account get-access-token exit 1: ERROR: Please run 'az login' to setup account.");
-  assert.doesNotMatch(other.message, /az login/, "az's own hint is stripped and the message never tells anyone to sign in");
-  assert.match(other.message, /almost never the cause/);
-  assert.match(other.message, /ClaudeProfiles/);
+  assert.match(e.message, /nobody signs in for it/);
 });
 test("the caller's environment changes reach the task, except SSH variables", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rk-desk-test-"));

@@ -5,72 +5,15 @@ import { fileURLToPath } from "node:url";
 import { assertReleaseExecutionAllowed } from "../execution-policy.mjs";
 import { installSpawnLedger } from "../spawn-ledger.mjs";
 import { hostUploadRefusalMessage } from "../host-upload-refusal.mjs";
+import { DISPATCH_SCRIPTS } from "../command-table.mjs";
+import { classifyCommand, conflictingFlags } from "../command-policy.mjs";
+import { POLICY_TIERS } from "../command-table.mjs";
 
 import { armCompilerTripwire } from "../compiler-tripwire.mjs";
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // Uploading and publishing an update start no compiler: the tripwire is armed for the script and everything it starts.
 const SIGN_SIDE_SCRIPTS = new Set(["upload-release.mjs", "publish-update.mjs", "github-release.mjs", "linux-publish.mjs"]);
-const commands = new Map([
-  ["release", "build-release.mjs"],
-  ["ship", "ship-command.mjs"],
-  ["build", "build-release.mjs"],
-  ["package", "build-release.mjs"],
-  ["publish", "upload-release.mjs"],
-  ["upload", "upload-release.mjs"],
-  ["admit-seal", "gate-admission-fill.mjs"],
-  ["deps", "deps.mjs"],
-  ["update", "outdated-command.mjs"],
-  ["publish-update", "publish-update.mjs"],
-  ["hardening", "hardeningscan.mjs"],
-  ["harden", "hardeningscan.mjs"],
-  ["hardeningscan", "hardeningscan.mjs"],
-  ["sign-windows", "sign-windows.mjs"],
-  ["sign-updater", "sign-updater.mjs"],
-  ["sign-mac-files", "sign-mac-files.mjs"],
-  ["sign-candidate", "sign-candidate.mjs"],
-  ["engine-locate", "engine-locator.mjs"],
-  ["stage-sidecar", "stage-sidecar-command.mjs"],
-  ["nsis-template", "nsis-upgrade-template.mjs"],
-  ["nsis-pack", "nsis-pack.mjs"],
-  ["rustright-stage", "rustright-stage.mjs"],
-  ["plugin-install", "plugin-delivery.mjs"],
-  ["linux-publish", "linux-publish.mjs"],
-  ["install-channels", "install-channels.mjs"],
-  ["stage-xcframework", "stage-xcframework.mjs"],
-  ["session-run", "interactive-session-run.mjs"],
-  ["assemble-app", "assemble-app-command.mjs"],
-  ["init", "init-command.mjs"],
-  ["pe", "pe-content.mjs"],
-  ["icons", "icon-pack.mjs"],
-  ["recipe-build", "recipe-build.mjs"],
-  ["signing-agent", "signing-agent-command.mjs"],
-  ["create-mac-updater", "create-mac-updater.mjs"],
-  ["mirror-root-artifact", "mirror-root-artifact.mjs"],
-  ["test", "test-command.mjs"],
-  ["web-build", "web-build.mjs"],
-  ["build-helpers", "build-helpers-command.mjs"],
-  ["license-notices", "npm-license-notices.mjs"],
-  ["provision-model", "provision-model-bundle.mjs"],
-  ["toolchain", "toolchain-swift.mjs"],
-  ["github", "github-release.mjs"],
-  ["cargo-target", "cargo-target.mjs"],
-  ["qa", "release-qa-command.mjs"],
-  ["journeys-build", "qa-journeys-build.mjs"],
-  ["windows-identity", "windows-identity.mjs"],
-  ["ownership", "ownership-command.mjs"],
-  ["ownership-approval", "ownership-approval-command.mjs"],
-  ["ownership-report", "ownership-report-command.mjs"],
-  ["ownership-mandatory", "ownership-mandatory-set.mjs"],
-  ["adoption-evidence", "adoption-evidence.mjs"],
-  ["swift-package", "swift-package-command.mjs"],
-  ["bundle-scan", "runtime-bundle-scan.mjs"],
-  ["check-release-dependencies", "release-dependencies-command.mjs"],
-  ["dist-scan", "dist-scan.mjs"],
-  ["identity-scan", "packaged-app-identity.mjs"],
-  ["apple-profile-create", "apple-profile-create.mjs"],
-  ["ios-credentials", "ios-credentials-command.mjs"],
-  ["sync", "app-sync-command.mjs"],
-]);
+const commands = DISPATCH_SCRIPTS;
 
 installSpawnLedger();
 const args = process.argv.slice(2);
@@ -101,6 +44,13 @@ async function requireGreenCheck() {
   if (first === "doctor" && refused.exitCode === 1) { process.env.RK_APP_CHECK_FINDINGS = JSON.stringify(refused.lines); return; }
   for (const line of refused.lines) console.error(line);
   process.exit(refused.exitCode);
+}
+// One parse for the door and the run: a single-value option given twice with two values is refused here, and a live upload is refused before any step starts.
+{
+  const conflict = conflictingFlags(args);
+  if (conflict) { console.error(`right-release: ${conflict}`); process.exit(2); }
+  const verdict = classifyCommand(args);
+  if (first === "ship" && verdict.tier === POLICY_TIERS.hostRefusedLiveUpload) { console.error(hostUploadRefusalMessage("right-release ship without --no-upload")); process.exit(2); }
 }
 const helpOrVersion = args.includes("-h") || args.includes("--help") || args.includes("-v") || args.includes("--version");
 if (!first || first === "-h" || first === "--help") {

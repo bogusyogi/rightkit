@@ -1,0 +1,78 @@
+// What a right-release command line may do on a host, read from the one command table (command-table.mjs). Nothing here is a hook: the CLI calls it before it
+// dispatches, and tests call it with a real `gate stored` reply. The same parse serves both, so what is judged is what runs (last flag cannot differ from first).
+import { COMMAND_TABLE, POLICY_TIERS } from "./command-table.mjs";
+
+// Options that name one value. Given twice with two values, the command line says two things; the CLI refuses it rather than let a reader take the first
+// and a parser the last.
+export const SINGLE_VALUE_FLAGS = Object.freeze(["--platform", "--stage", "--tier", "--config", "--release", "--commit", "--target", "--workspace", "--app"]);
+
+export function flagValues(argv, name) {
+  const values = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === name) { values.push(argv[i + 1] ?? ""); i += 1; }
+    else if (argv[i].startsWith(`${name}=`)) values.push(argv[i].slice(name.length + 1));
+  }
+  return values;
+}
+
+/** A message when a single-value option is given with different values, else null. */
+export function conflictingFlags(argv) {
+  for (const name of SINGLE_VALUE_FLAGS) {
+    const values = flagValues(argv, name);
+    if (new Set(values).size > 1) return `${name} is given ${values.length} times with different values (${values.map((v) => JSON.stringify(v)).join(", ")}); name it once`;
+  }
+  return null;
+}
+
+const platformOf = (argv) => flagValues(argv, "--platform")[0] ?? null;
+const isDesktop = (argv) => ["mac", "win"].includes(platformOf(argv));
+
+/** { command, tier, reason } for a command line, or tier null with a problem when the command is not in the table. */
+export function classifyCommand(argv) {
+  const [first] = argv;
+  if (!first) return { command: null, tier: POLICY_TIERS.readOnly, reason: "no command: help" };
+  if (first.startsWith("-")) return ["-h", "--help", "-v", "--version"].includes(first)
+    ? { command: first, tier: POLICY_TIERS.readOnly, reason: "help or version" }
+    : { command: first, tier: POLICY_TIERS.gateOnly, reason: "option-first form is the build" };
+  const entry = COMMAND_TABLE[first];
+  if (!entry) return { command: first, tier: null, problem: `${first} is not in the command table` };
+  const tier = entry[1];
+  const hold = (t, reason) => ({ command: first, tier: t, reason });
+  switch (first) {
+    case "ship":
+      if (!argv.includes("--no-upload") && !argv.includes("--dry-run")) return hold(POLICY_TIERS.hostRefusedLiveUpload, "ship without --no-upload ends in an upload, and host uploads are retired");
+      return isDesktop(argv) ? hold(POLICY_TIERS.hostAdmitted, "ship --no-upload on mac|win signs only what the gate stored") : hold(POLICY_TIERS.gateOnly, "ship for another platform builds");
+    case "package":
+      return isDesktop(argv) ? hold(POLICY_TIERS.hostAdmitted, "the sign half: no compiler, input is gate stored") : hold(POLICY_TIERS.gateOnly, "package for this platform still builds");
+    case "qa":
+      return flagValues(argv, "--stage")[0] === "installed" ? hold(POLICY_TIERS.hostAdmitted, "installed QA opens only the sealed release") : hold(POLICY_TIERS.gateOnly, "this QA stage runs the build");
+    case "build":
+      return argv.includes("--web") ? hold(POLICY_TIERS.gateOnly, "web build") : hold(tier, "table");
+    case "publish": {
+      const rest = argv.slice(1);
+      if ((rest[0] === "cargo" || rest[0] === "npm") && (rest.includes("--dry-run") || rest.includes("--qualify-only"))) return hold(POLICY_TIERS.readOnly, "a dry run uploads nothing");
+      return hold(POLICY_TIERS.hostRefusedLiveUpload, "publish uploads");
+    }
+    case "hooks":
+      return hold(POLICY_TIERS.hostLocalUtility, "hooks retire what an earlier release wrote and write none");
+    default:
+      return hold(tier, "table");
+  }
+}
+
+/**
+ * Whether a host may run this command line now. `stored` is the answer of readGateStored for the commit (a real `gate stored`): a host-admitted command
+ * needs class A to pass and the tests to pass; a live upload is refused whatever the store says; a gate-only command is not a host command.
+ */
+export function commandAdmission(argv, { stored = null } = {}) {
+  const conflict = conflictingFlags(argv);
+  if (conflict) return { allowed: false, tier: null, why: conflict };
+  const verdict = classifyCommand(argv);
+  if (!verdict.tier) return { allowed: false, tier: null, why: verdict.problem };
+  const { tier } = verdict;
+  if (tier === POLICY_TIERS.readOnly || tier === POLICY_TIERS.hostLocalUtility) return { allowed: true, tier, why: verdict.reason };
+  if (tier === POLICY_TIERS.hostRefusedLiveUpload) return { allowed: false, tier, why: verdict.reason };
+  if (tier === POLICY_TIERS.gateOnly) return { allowed: false, tier, why: `${verdict.reason}: it runs inside a gate step, never directly on a host` };
+  const ok = stored?.ok === true && stored.reply?.class_a === "pass" && stored.reply?.tests_status === "pass";
+  return ok ? { allowed: true, tier, why: verdict.reason } : { allowed: false, tier, why: `the gate holds no passing class A and tests for this commit (${(stored?.problems ?? ["no gate answer"]).slice(0, 2).join("; ")})` };
+}
