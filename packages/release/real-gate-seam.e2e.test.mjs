@@ -155,3 +155,26 @@ test("the real 0.6.120 split: static pass, a real gate build using RightKit unsi
   console.log("real gate " + version + ": split walked in " + elapsed + " ms");
   assert.ok(elapsed < 15_000, "the walk took " + elapsed + " ms, over the 15 s budget");
 });
+
+test("FROZEN_V2: real CLI resolves --config repository and HEAD when invoked from an outside non-git working directory", { skip: SKIP, timeout: 120_000 }, (t) => {
+  const { root } = fixture(t);
+  const cfgFile = path.join(root, "app", "right-release.config.json");
+  put(root, "app/right-release.config.json", JSON.stringify({ schema: 1, app: "fx", version: "1.2.3", targets: { mac: { signed: true, macPackage: {} } } }) + "\n");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "Add app config (#1)\n\nContract: docs/CONTRACT.md#seam");
+  const head2 = git(root, "rev-parse", "HEAD");
+  const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-outside-cwd-"));
+  const gateHome = fs.mkdtempSync(path.join(os.tmpdir(), "rk-gate-home-cfg-"));
+  t.after(() => { fs.rmSync(outsideDir, { recursive: true, force: true }); fs.rmSync(gateHome, { recursive: true, force: true }); });
+  const hostEnv = Object.fromEntries(Object.entries({ ...process.env, GATE_HOME: gateHome }).filter(([k]) => !["GATE_COMMIT", "GATE_WORKSPACE", "GATE_LANE", "GATE_TARGET_DIR"].includes(k)));
+  const cliOut = (...args) => spawnSync(process.execPath, [CLI, ...args], { cwd: outsideDir, encoding: "utf8", env: hostEnv, timeout: 30_000 });
+  const beforeRun = cliOut("package", "--platform", "mac", "--config", cfgFile);
+  assert.equal(beforeRun.status, 2);
+  assert.match(beforeRun.stderr, /refused at entry:/);
+  assert.doesNotMatch(beforeRun.stderr, /not null/, "CLI must resolve the 40-hex HEAD of --config repo, never null from outside cwd");
+  const gateRun = (...args) => spawnSync(gate, args, { cwd: root, encoding: "utf8", env: { ...process.env, GATE_HOME: gateHome }, timeout: 60_000 });
+  assert.equal(gateRun("preflight", ".", "--commit", head2).status, 0);
+  assert.equal(gateRun("build", ".", "--commit", head2, "--workspace", "app", "--to", "package").status, 0);
+  const afterRun = cliOut("package", "--platform", "mac", "--config", cfgFile);
+  assert.doesNotMatch(afterRun.stderr, /refused at entry:/, "stored --config repo must pass CLI entry admission when invoked from outside git");
+});
