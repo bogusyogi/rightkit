@@ -63,6 +63,18 @@ impl Dispatch<'_> {
                 output.display().to_string(),
             ),
         ]);
+        let app = match crate::signing::app_binary() {
+            Some(path) if path.is_absolute() => {
+                let path = path.canonicalize()?;
+                let digest = super::ArtifactDigest::of("app", &path)?;
+                Some((path, digest))
+            }
+            Some(_) => return err("expected an absolute app executable path"),
+            None if std::env::var_os("RIGHT_RELEASE_QA_INSTALLED_KIND").is_some() => {
+                return err("installed journey requires the sealed app executable")
+            }
+            None => None,
+        };
         let raw = exec(&Invocation {
             program: self.binary.path.display().to_string(),
             args: vec![],
@@ -85,6 +97,19 @@ impl Dispatch<'_> {
         else {
             return err("expected exactly start, journey and end from adapter");
         };
+        if let Some((path, expected)) = app {
+            let mut apps = start.artifacts.iter().filter(|item| item.role == "app");
+            let Some(actual) = apps.next() else {
+                return err("adapter omitted app identity");
+            };
+            if apps.next().is_some()
+                || actual.sha256 != expected.sha256
+                || Path::new(&actual.path).canonicalize()? != path
+                || super::ArtifactDigest::of("app", &path)? != expected
+            {
+                return err("adapter did not exercise the selected app executable");
+            }
+        }
         if !problems.is_empty()
             || start.protocol != PROTOCOL
             || start.adapter != self.adapter
