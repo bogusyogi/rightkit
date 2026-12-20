@@ -235,6 +235,11 @@ const PLATFORM_KEYS = {
   android: ["gradle", "ndk", "aab", "signing", "task", "distribution"],
 };
 
+function validateTopLevelKeys(config, file) {
+  const unknown = Object.keys(config).filter((key) => !TOP_LEVEL_KEYS.includes(key));
+  if (unknown.length) fail("RELEASE_CONFIG_KEY", `${file}: unknown top-level key(s): ${unknown.join(", ")}. The config schema is finite (allowed: ${TOP_LEVEL_KEYS.filter((key) => !key.startsWith("$")).join(", ")}); a new capability is a RightKit change.`, { file, unknown });
+}
+
 function validateReleaseSections(config, file) {
   const section = (value, name, keys) => {
     if (value === undefined) return;
@@ -269,8 +274,7 @@ function validateReleaseSections(config, file) {
 export function validateReleaseConfigShape(config, { file = RELEASE_CONFIG_FILE, phase = "final" } = {}) {
   if (!isObject(config)) fail("RELEASE_CONFIG_SCHEMA", `${file} must be a JSON object`, { file });
   if (config.schema !== RELEASE_CONFIG_SCHEMA) fail("RELEASE_CONFIG_SCHEMA", `${file}: unsupported config schema ${JSON.stringify(config.schema ?? null)} (expected ${RELEASE_CONFIG_SCHEMA})`, { file });
-  const unknown = Object.keys(config).filter((key) => !TOP_LEVEL_KEYS.includes(key));
-  if (unknown.length) fail("RELEASE_CONFIG_KEY", `${file}: unknown top-level key(s): ${unknown.join(", ")}. The config schema is finite (allowed: ${TOP_LEVEL_KEYS.filter((key) => !key.startsWith("$")).join(", ")}); a new capability is a RightKit change.`, { file, unknown });
+  validateTopLevelKeys(config, file);
   if (typeof config.app !== "string" || !SAFE_APP.test(config.app)) fail("RELEASE_CONFIG_SCHEMA", `${file}: app must be a safe name (letters, digits, . _ -)`, { file });
   const versionIsTemplate = phase === "raw" && (isObject(config.version) || (typeof config.version === "string" && config.version.includes("{{")));
   if (config.version !== undefined && !versionIsTemplate && (typeof config.version !== "string" || !SAFE_VERSION.test(config.version))) fail("RELEASE_CONFIG_SCHEMA", `${file}: version must be a safe version string`, { file });
@@ -402,7 +406,10 @@ export async function importReleaseConfig(file, { query, lenient = false, ...loa
   const config = lenient ? loaded.default ?? loaded.config ?? loaded : loaded.default;
   if (isObject(config)) {
     if (config.schema !== undefined) validateReleaseConfigShape(config, { file: absolute });
-    else validateReleaseSections(config, absolute);
+    else {
+      validateTopLevelKeys(config, absolute);
+      validateReleaseSections(config, absolute);
+    }
   }
   return config;
 }
