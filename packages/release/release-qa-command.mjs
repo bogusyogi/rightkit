@@ -17,6 +17,7 @@ import { verifySealedRelease } from "./release-state.mjs";
 import { auditMain } from "./release-qa-audit.mjs";
 import { journeyRequiredItem, QA_RUN_ENV, relativePosix, validateJourneysReceipt } from "./release-qa-hardening.mjs";
 import { launchedExecutablesFromEvidence, prepareInstalledArtifacts } from "./release-qa-installed.mjs";
+import { parsePayloadCopyConfig } from "./qa-payload-copy.mjs";
 import { CLASS_A_ENV } from "./gate-seam.mjs";
 import { verdictForCwd } from "./seam-broker.mjs";
 import { QA_SOURCE_LISTING_ENV, writeQaSourceListing } from "./qa-source-listing.mjs";
@@ -160,11 +161,13 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
   let installedAfter = null;
   let installedStep = null, installedMs = 0;
   if (stage === "installed" && config.qa.installed !== false) {
+    const payloadCopy = parsePayloadCopyConfig(config.qa.installed);
     const prepareStart = clock();
     installedQa = (deps.prepareInstalled ?? prepareInstalledArtifacts)({
       sealedDir: sealed.sealedDir, manifest: sealed.manifest, platform,
       installDir: typeof config.qa.installed === "object" ? config.qa.installed.installDir ?? null : null,
       mainExe: windowsMainExeHints(config),
+      ...(payloadCopy ? { payloadCopy } : {}),
       deps: { log: (event) => { if (!deps.quiet) console.error(`[qa] ${JSON.stringify(event)}`); } },
     });
     installedBefore = typeof installedQa?.hashExecutables === "function" ? installedQa.hashExecutables() : (installedQa?.installed ?? installedQa?.sealed ?? null);
@@ -197,7 +200,8 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
     const installedApp = installedQa?.env?.RIGHT_RELEASE_QA_INSTALLED_APP;
     const envApp = installedQa?.env?.RIGHTKIT_QA_APP_BINARY ?? runEnv.RIGHTKIT_QA_APP_BINARY;
     const binarySource = installedApp ? "installed" : envApp ? "env" : "runner-default";
-    if (!deps.quiet) console.error(`[qa] binary ${installedApp || envApp ? path.resolve(String(installedApp || envApp)) : "not set"} source=${binarySource}`);
+    const loggedBinary = installedQa?.env?.RIGHTKIT_QA_APP_BINARY ?? installedApp ?? envApp;
+    if (!deps.quiet) console.error(`[qa] binary ${loggedBinary ? path.resolve(String(loggedBinary)) : "not set"} source=${binarySource}`);
     const useAqua = (deps.shouldUseAquaQaRunner ?? shouldUseAquaQaRunner)({ platform: deps.hostPlatform ?? process.platform, env: stageEnv });
     const runViaAqua = (cmd, argv, opts) => (deps.runInAqua ?? runInMacAquaSession)({ command: cmd, args: argv, cwd: opts?.cwd, env: opts?.env });
     const execRunner = deps.spawnRunner ?? (useAqua ? runViaAqua : spawnSync);
