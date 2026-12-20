@@ -11,8 +11,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const FILE: &str = "nearby-shelf.json";
 const MAX_ITEMS: usize = 20;
 const MAX_BYTES: usize = 1024 * 1024;
-/// A kept message is cut to this many bytes.
-const TEXT_CAP: usize = 4 * 1024;
+/// Keep up to 64 KiB at a UTF-8 boundary and mark partial copies.
+const TEXT_CAP: usize = 64 * 1024;
 
 static GUARD: Mutex<()> = Mutex::new(());
 
@@ -89,31 +89,38 @@ fn read() -> Vec<Entry> {
     out
 }
 
-fn write(items: &[Entry]) {
+fn write(items: &mut Vec<Entry>) {
     let Some(dir) = crate::host::data_dir() else {
         return;
     };
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
-    let rows: Vec<String> = items
-        .iter()
-        .map(|e| {
-            let text = e
-                .text
-                .as_ref()
-                .map(|t| format!(",\"text\":{}", json_text(t)))
-                .unwrap_or_default();
-            format!(
-                "{{\"path\":{},\"sender\":{},\"at\":{}{}}}",
-                json_text(&e.path),
-                json_text(&e.sender),
-                e.at_ms,
-                text
-            )
-        })
-        .collect();
-    let body = format!("{{\"items\":[{}]}}", rows.join(","));
+    // Count escaped JSON bytes, including separators and the closing suffix. A full
+    // shelf of messages can exceed the reader's limit before reaching MAX_ITEMS.
+    let mut body = String::from("{\"items\":[");
+    let mut kept = 0;
+    for e in items.iter() {
+        let text = e
+            .text
+            .as_ref()
+            .map(|t| format!(",\"text\":{}", json_text(t)))
+            .unwrap_or_default();
+        let separator = if kept == 0 { "" } else { "," };
+        let row = format!(
+            "{separator}{{\"path\":{},\"sender\":{},\"at\":{}{text}}}",
+            json_text(&e.path),
+            json_text(&e.sender),
+            e.at_ms,
+        );
+        if body.len() + row.len() + 2 > MAX_BYTES {
+            break;
+        }
+        body.push_str(&row);
+        kept += 1;
+    }
+    items.truncate(kept);
+    body.push_str("]}");
     let _ = rightkit_fs::atomic_write(&dir.join(FILE), body.as_bytes());
 }
 
@@ -129,9 +136,9 @@ fn alive(items: Vec<Entry>) -> Vec<Entry> {
 pub fn list() -> Vec<Entry> {
     let _lock = GUARD.lock().unwrap_or_else(|p| p.into_inner());
     let stored = read();
-    let kept = alive(stored.clone());
+    let mut kept = alive(stored.clone());
     if kept.len() != stored.len() {
-        write(&kept);
+        write(&mut kept);
     }
     kept
 }
@@ -159,20 +166,20 @@ pub fn record(files: &[String], sender: &str) -> Vec<Entry> {
     }
     let mut kept = alive(items);
     kept.truncate(MAX_ITEMS);
-    write(&kept);
+    write(&mut kept);
     kept
 }
 
-/// Adds a received message from `sender` now, newest first (#467). Only a short head of the
-/// text is kept: the tile shows a preview and a click copies what is kept.
+/// Adds a message from `sender` now, newest first. A click copies the stored message,
+/// including a visible marker whenever its UTF-8 payload exceeded 64 KiB.
 pub fn record_text(text: &str, sender: &str) {
     if text.trim().is_empty() {
         return;
     }
     let _lock = GUARD.lock().unwrap_or_else(|p| p.into_inner());
-    let mut end = text.len().min(TEXT_CAP);
-    while !text.is_char_boundary(end) {
-        end -= 1;
+    let mut payload = text[..text.floor_char_boundary(TEXT_CAP)].to_owned();
+    if text.len() > TEXT_CAP {
+        payload.push_str("\n… (truncated)");
     }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -181,7 +188,7 @@ pub fn record_text(text: &str, sender: &str) {
         path: String::new(),
         sender: sender.to_string(),
         at_ms: now,
-        text: Some(text[..end].to_string()),
+        text: Some(payload),
     }];
     for old in read() {
         if old.text.is_none() || old.text != items[0].text {
@@ -190,5 +197,5 @@ pub fn record_text(text: &str, sender: &str) {
     }
     let mut kept = alive(items);
     kept.truncate(MAX_ITEMS);
-    write(&kept);
+    write(&mut kept);
 }

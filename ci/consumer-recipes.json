@@ -4052,7 +4052,7 @@
       "pkId": "PK175",
       "id": "ci/consumers/rightkit-clipboard-history/src/main.rs",
       "files": {
-        "Cargo.toml": "fd66b62d33d5ef8ae5427c1c2250c0bc9f37170ffe7a2fd82a267eb02a4849b8",
+        "Cargo.toml": "5fff86d230c7059a4b2fb251fa444be1c2403ba41d54cedffe93e7e306e22138",
         "README.md": "03fc640729ef18cb032a0e1790f1360b99befaec06eb8ce01e1598950d18e3ce",
         "src/main.rs": "da06ffd0a22109dcf4f41e19b7ffb750eda055e2e5766a835fcc8509a8fe22b9"
       }
