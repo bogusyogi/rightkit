@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.120-rc.11
+
+- **Installed QA can check a build before installation (opt-in).** With `qa.installed.payloadCopy` (rightkit#1978), `right-release qa --stage installed` extracts the Windows installer payload or copies the app from the mounted Mac DMG into a temporary folder under the user’s installed apps. The runner targets that copy and checks launched executable hashes against the sealed build. No installer runs in this mode. Existing configurations keep their current behavior.
+
 ## 0.6.120-rc.10
 
 - Use the Windows child process search path when both Path and PATH are present, so signing blocks compiler launches consistently.

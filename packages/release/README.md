@@ -524,6 +524,25 @@ Hardening, applied in both modes (a failure is a warning in `warn` and a refusal
 - Installed stage: written to `.right-release/state/<releaseId>/<platformDir>/qa-installed.json` as `{ status, reason?, receiptDigest?, checkedAt, provider }`. It is written when publication starts, so a later upload failure still leaves a record.
 
 Audit ad hoc or on a weekly schedule with `right-release qa audit [--app <dir>] [--json] [--since <YYYY-MM-DD>]`. It reads the app repo's sealed manifests and state and lists installed QA status per release and platform (passed, missing, rejected, not-uploaded). It exits 0 when every uploaded build has passing QA and 1 when any uploaded build lacks it.
+
+### `qa.installed.payloadCopy`: installed QA without installing (opt-in, rightkit#1978)
+
+By default `right-release qa --stage installed` runs the sealed NSIS installer on Windows (refused outside a VM or throwaway host unless `RIGHT_RELEASE_QA_ALLOW_INSTALL=1`) and mounts the sealed DMG on macOS, where `rightkit-qa` refuses an app that is not in an installed-apps location. An app whose QA must run on a real workstation opts in with one object in the release config; nothing else in `qa.installed` may sit beside it, and it cannot be combined with `installDir`:
+
+```json
+{ "qa": { "installed": { "payloadCopy": {
+    "winPrefix": "$INSTDIR.new", "winExecutable": "pulse-hub.exe",
+    "macExecutable": "Contents/Helpers/Pulse.app/Contents/MacOS/pulse-hub" } } } }
+```
+
+`winPrefix` is the NSIS member prefix (`$INSTDIR` or `$INSTDIR.<suffix>`, plus optional folders; matched on whole segments), `winExecutable` the one `.exe` directly under it that QA launches, `macExecutable` a path inside the app bundle starting at `Contents/` (HeardRight: `Contents/MacOS/heardright_next_bin`). Windows needs the first two, macOS the third.
+
+- **Input.** Only the sealed installer named in the manifest, hashed against its sealed sha256 first. No custom target and no environment override.
+- **Windows.** The installer and uninstaller never run. The members under `winPrefix` are read through `listNsisPayload` and `extractNsisEntry` (exact member names) and written into a fresh `right-qa-payload-*` folder created with `mkdtempSync` inside `%LOCALAPPDATA%\Programs`. Every member name is checked first, on every host: mixed or traversal separators, absolute or drive paths, `:` streams, 7-Zip wildcards and `@` list files, control and bidirectional characters, device names, trailing dots and spaces, duplicates and case or Unicode collisions, and file/folder clashes. One bad member refuses the whole payload before anything is extracted.
+- **macOS.** The DMG is mounted read-only by the existing mount step, `/usr/bin/codesign --verify --deep --strict` must pass on the mounted app, `/usr/bin/ditto` copies it into a fresh `right-qa-payload-*` folder inside `~/Applications`, the mount is detached, and the copy is verified again. The entry must be a regular Mach-O file reached through real folders only. No app binary runs.
+- **Hashes.** `tested.sealed` comes from the sealed bytes (the extracted members, or the mounted app); `tested.installed` and `tested.after` come from the copy through the same `hashExecutables` the receipt already uses, and must match one for one. The explicitly launched nested macOS executable is added under its own file name; a name that collides with a `Contents/MacOS` executable is refused.
+- **Runner.** `RIGHTKIT_QA_APP_BINARY` and `RIGHTKIT_QA_UI_BINARY` are both the exact candidate executable. `{installedApp}` stays the app bundle on macOS and the candidate on Windows; `{installedDir}` is the Windows candidate folder (macOS: the per-run folder holding the `.app`).
+- **Cleanup.** Only the run's own folder (and the mount) is removed, on success and on every error path; other installs, shortcuts and registrations are never touched. macOS Launch Services and Spotlight may still index a bundle that sits in `~/Applications` while the run lasts.
 ## `right-release sync`: the app's toolchain and release profile
 
 `right-release sync [--plan | --check] [--repo <dir>] [--sync-doors] [--json]` writes an app's root `rust-toolchain.toml` and K7 `[profile.release]` from its Cargo workspaces; `--check` exits 1 on any drift or blocker, and a second sync writes nothing. Sync never invokes the Rust toolchain, so the output is the same on every machine.

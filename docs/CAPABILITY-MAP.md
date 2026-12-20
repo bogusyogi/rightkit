@@ -253,7 +253,7 @@ Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners 
 | research | `rightkit-research` | none | declaration-only | 0 | rightkit-research: published 0.1.2 (crates.io) |
 | right-suite-api | `rightkit-license` | none | declaration-only | 0 | rightkit-license: published 0.3.6 (crates.io) |
 | rightkit-agent-engine | `rightkit-agent-engine` | none | declaration-only | 0 | rightkit-agent-engine: published 0.2.0 (crates.io) |
-| safe-filesystem | `rightkit-fs` | advise | fingerprinted | 3 (0 block, 3 advise) | rightkit-fs: published 0.5.3 (crates.io) |
+| safe-filesystem | `rightkit-fs` | advise | fingerprinted | 3 (0 block, 3 advise) | rightkit-fs: published 0.5.4 (crates.io) |
 | scenario-runtime | `rightkit-workflow` | none | declaration-only | 0 | rightkit-workflow: published 0.2.4 (crates.io) |
 | scheduler | `rightkit-scheduler` | none | declaration-only | 0 | rightkit-scheduler: published 0.3.2 (crates.io) |
 | screen-recording | `rightkit-record` | none | declaration-only | 0 | rightkit-record: published 0.4.1 (crates.io) |

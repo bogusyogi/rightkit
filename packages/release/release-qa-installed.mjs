@@ -5,6 +5,7 @@ import { realHostPaths } from "./managed-roots.mjs";
 import { spawnSync as defaultSpawnSync } from "./background-process.mjs";
 import { detachWithRetrySync } from "./hdiutil-detach.mjs";
 import { mountPointsFromAttach } from "./install-app.mjs";
+import { preparePayloadCopy } from "./qa-payload-copy.mjs";
 
 export const QA_ALLOW_INSTALL_ENV = "RIGHT_RELEASE_QA_ALLOW_INSTALL";
 
@@ -158,13 +159,45 @@ function prepareWindows({ sealedDir, name, tmpdir, spawn, log, env, installDir, 
   return { kind: "nsis", installedApp: main ? path.join(target, main) : null, installedDir: target, cleanup };
 }
 
-export function prepareInstalledArtifacts({ sealedDir, manifest, platform, installDir = null, mainExe = null, deps = {} }) {
+/**
+ * Opt-in `qa.installed.payloadCopy` (see qa-payload-copy.mjs): the sealed payload is copied into a per-run folder in the per-user
+ * installed root and never installed. The runner is bound to the exact candidate executable; `sealed` is hashed from the sealed
+ * bytes, independently of the copy that `hashExecutables` hashes before and after the run.
+ */
+function preparePayloadCopyArtifacts({ sealedDir, name, artifactSha256, payloadCopy, platform, tmpdir, hostPlatform, env, spawn, log, nsis }) {
+  const qaRoot = mkdtempSync(path.join(tmpdir, "right-qa-root-"));
+  const removeQaRoot = () => { try { rmSync(qaRoot, { recursive: true, force: true }); } catch {  } };
+  let copy;
+  try {
+    copy = preparePayloadCopy({ sealedDir, name, artifactSha256, payloadCopy, platform, hostPlatform, tmpdir, env, spawn, log, host: { hashAppExecutables, mountDmg: prepareMac }, ...(nsis ? { nsis } : {}) });
+  } catch (error) { removeQaRoot(); throw error; }
+  return {
+    kind: copy.kind, artifact: name, artifactSha256, sealed: copy.sealed, hashExecutables: copy.hashExecutables,
+    installedApp: copy.installedApp, installedDir: copy.installedDir, qaRoot,
+    cleanup: () => { try { copy.cleanup(); } finally { removeQaRoot(); } },
+    env: {
+      RIGHT_RELEASE_QA_INSTALLED_KIND: copy.kind,
+      RIGHT_RELEASE_QA_INSTALLED_ARTIFACT: name,
+      RIGHT_RELEASE_QA_INSTALLED_DIR: copy.installedDir,
+      RIGHT_RELEASE_QA_INSTALLED_APP: copy.installedApp,
+      RIGHTKIT_QA_APP_BINARY: copy.binary,
+      RIGHTKIT_QA_UI_BINARY: copy.binary,
+      RIGHT_RELEASE_QA_ROOT: qaRoot,
+    },
+  };
+}
+
+export function prepareInstalledArtifacts({ sealedDir, manifest, platform, installDir = null, mainExe = null, payloadCopy = null, deps = {} }) {
   const { spawn = defaultSpawnSync, env = process.env, log = () => {}, hostPlatform = process.platform } = deps;
   const tmpdir = deps.tmpdir ?? realHostPaths({ env, platform: hostPlatform }).tmpdir;
   if (platform === "mac" && hostPlatform !== "darwin") throw new InstalledQaError("INSTALLED_QA_HOST", "mounting the sealed DMG needs macOS");
   if (platform === "win" && hostPlatform !== "win32") throw new InstalledQaError("INSTALLED_QA_HOST", "running the sealed NSIS installer needs Windows");
   const name = selectSealedInstaller({ files: manifest.files, platform });
   const artifactSha256 = (manifest.files ?? []).find((file) => file.name === name)?.sha256 ?? null;
+  if (payloadCopy) {
+    if (installDir) throw new InstalledQaError("INSTALLED_QA_INSTALL_DIR", "qa.installed.payloadCopy cannot be combined with an install directory");
+    return preparePayloadCopyArtifacts({ sealedDir, name, artifactSha256, payloadCopy, platform, tmpdir, hostPlatform, env, spawn, log, nsis: deps.nsis });
+  }
   const opened = platform === "win"
     ? prepareWindows({ sealedDir, name, tmpdir, spawn, log, env, installDir, mainExe })
     : prepareMac({ sealedDir, name, tmpdir, spawn, log });
