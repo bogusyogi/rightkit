@@ -414,6 +414,12 @@ pub struct SnapshotConfig {
     /// file when its last component has an extension; end it with `/` to make it a folder.
     #[serde(default)]
     pub extra_paths: Vec<String>,
+    /// App-owned UserDefaults domains, captured through the Mac preferences service.
+    #[serde(default)]
+    pub user_defaults_domains: Vec<String>,
+    /// Explicit app-owned startup value names, never the shared Windows Run key.
+    #[serde(default)]
+    pub windows_startup_values: Vec<String>,
     /// Paths inside a snapshotted folder that the run neither copies nor restores: absolute, or
     /// `~/...` like `extra_paths`. For live state other processes keep writing during a run (a
     /// chat transport's routes and traces); the receipt makes no claim about them. An entry under

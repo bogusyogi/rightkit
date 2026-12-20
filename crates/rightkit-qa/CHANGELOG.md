@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.28
+
+- Capture declared Mac UserDefaults domains and individual Windows startup values. Verify restoration before clearing the recovery marker.
+
 ## 0.10.27
 
 - Windows file URIs for `OwnerApp::drop_files` (`os_drop`) preserve the path separators and the drive colon (`file:///C:/...`), support UNC paths (`file://server/share/...`) and canonical paths, and escape spaces (`%20`) and other reserved bytes.

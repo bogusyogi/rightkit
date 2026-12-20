@@ -2470,7 +2470,7 @@
     "rightkit-qa": {
       "pkId": "PK14",
       "id": "ci/consumers/rightkit-qa/src/main.rs",
-      "dependency": "rightkit-qa = { version = \"=0.10.27\", features = [\"credential-owner\", \"in-app-shot\"] }",
+      "dependency": "rightkit-qa = { version = \"=0.10.28\", features = [\"credential-owner\", \"in-app-shot\"] }",
       "extraDependencies": [
         "serde_json = \"1\"",
         "linux only: rightkit-control = { version = \"=0.6.7\" }",
@@ -2483,7 +2483,7 @@
       "consumes": "PK14-4 named QA glue consumers per 01-packages.md: MailRight tauri_run.rs:109 QA registration, HeardRight and ScrapeRight journey runners; exercised modules: scenario, config, settings, check, storage, util, os_drop (drop_on, uri_list, fixture_names), owner_launch and owner (OwnerApp::storage), pass_mint and control::token (crates/rightkit-qa/src/lib.rs); rightkit-daemon Client and Suite for the raw owner-door storage order (crates/rightkit-daemon/src/lib.rs); rightkit-control builder and Control::readable_storage_keys (crates/rightkit-control/src/lib.rs)",
       "files": {
         "build.rs": "bb13195871dc367753606877c17d9247afa70c22661309c2b322f9c99e056f57",
-        "Cargo.toml": "6d6b9900a6ac63cb25407448699260d2a227233255464bac0eb389bb4dfa2e24",
+        "Cargo.toml": "70c6c95b5499a70964b5b661b904adcd67eba4c4d796167d2a9776d7792b2f94",
         "README.md": "e110ad68992df3364747eeb3e081e31685e03cc2fc967f1372b254880571650a",
         "src/door.rs": "c85e97248c8611f72664227ad42ff07080cfa3e19b9fc3ac2c3133b6b07d1ead",
         "src/main.rs": "2c0a9f559f60d6d17dd7e0364c656ba5f49d532468dda05b52e2971d30d7f85a",
