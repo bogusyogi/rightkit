@@ -311,8 +311,9 @@ func launchFileText(token string, hidden, mute bool, label *string) (string, err
 }
 
 // ReadTokenFile is token::read_file: the first non-empty line of an absolute path without . or
-// .. components, which must be a 64-character lowercase hex token. The owner-only check of the
-// Rust reader is not made here.
+// .. components, which must be a 64-character lowercase hex token. Fails closed as the Rust
+// reader does: the file is opened once without following a link and is read only if that same
+// handle is a regular file owned by this account that no other principal can reach.
 func ReadTokenFile(path string) (string, error) {
 	bad := !filepath.IsAbs(path)
 	for _, part := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
@@ -323,9 +324,9 @@ func ReadTokenFile(path string) (string, error) {
 	if bad {
 		return "", errf("the control token file must be an absolute path without . or .. components: %s", path)
 	}
-	text, err := os.ReadFile(path)
+	text, err := readPrivateFile(path)
 	if err != nil {
-		return "", errf("cannot read the control token file %s: %v", path, err)
+		return "", errf("the control token file %s is not usable: %v", path, err)
 	}
 	first := ""
 	for _, line := range strings.Split(string(text), "\n") {

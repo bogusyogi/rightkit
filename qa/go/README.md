@@ -6,4 +6,6 @@ Use the pinned `qa-owner-go` gate workspace for compilation and vetting. Gate do
 
 Use `owner.DefaultGuards()` with hidden launches. A failed snapshot, location or pass check stops the launch. On macOS, supply the executable path inside the bundle to the owner API. The owner launcher resolves its containing app and uses Launch Services. On Windows, supply the installed executable. Keep the foreground watch active through teardown and review the quit report before recording a pass.
 
+On macOS the owner's private token file check reads ACLs through libc, so the module needs cgo (`CGO_ENABLED=1` with the Xcode command line tools). A macOS build without cgo compiles but refuses to read or write the token file.
+
 Track shared QA migration in #2320. Existing journeys remain until the Go programs match their observed results on the same signed releases.

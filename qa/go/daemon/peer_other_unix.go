@@ -1,4 +1,4 @@
-//go:build unix && !linux
+//go:build unix && !linux && !darwin
 
 package daemon
 
@@ -10,7 +10,7 @@ import (
 	"syscall"
 )
 
-// verifyServerIsCurrentUser on a Unix system without a stdlib peer-credential call: the socket
+// verifyServerIsCurrentUser on a Unix system other than Linux and macOS (no stdlib peer-credential call): the socket
 // file must be a socket owned by the current user (the host binds it 0600). Weaker than the Rust
 // getpeereid check: it proves who made the path, not who accepted the connection.
 func verifyServerIsCurrentUser(_ *net.UnixConn, endpoint string) error {
