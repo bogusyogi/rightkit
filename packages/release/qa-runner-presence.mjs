@@ -9,7 +9,8 @@ ObjC.import('Foundation')
 function run(args) {
   const context = $.LAContext.alloc.init
   let finished = false, approved = false
-  context.evaluatePolicyLocalizedReasonReply(1, args[0], function(ok, error) {
+  // LAPolicyDeviceOwnerAuthentication permits the native account-password fallback.
+  context.evaluatePolicyLocalizedReasonReply(2, args[0], function(ok, error) {
     approved = ok === true || ok === 1
     finished = true
   })
