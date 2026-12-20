@@ -686,40 +686,42 @@ fn path_is_transient(path: &str) -> bool {
         .is_some_and(is_editor_transient_file)
 }
 
-/// Chokidar's atomic fold: a rename out of a transient name is the save of its target, so it
-/// becomes a change to a file already known, or a creation of one that is new. A creation of a
-/// file already known (delete then create within the settle window) is likewise a change.
-fn fold_atomic_saves(snapshot: &Snapshot, events: Vec<WatchEvent>) -> Vec<WatchEvent> {
-    let known = |path: &str| {
-        snapshot
-            .entries
-            .iter()
-            .any(|entry| entry.path == path && entry.kind == EntryKind::File)
-    };
-    let mut folded: Vec<WatchEvent> = Vec::with_capacity(events.len());
-    for mut event in events {
-        if let (EventKind::Rename, Some(to)) = (event.kind, event.rename_to.clone()) {
-            if path_is_transient(&event.path) {
-                event.kind = if known(&to) {
-                    EventKind::Modify
-                } else {
-                    EventKind::Create
-                };
-                event.path = to;
-                event.rename_to = None;
-            }
-        } else if event.kind == EventKind::Create && known(&event.path) {
+/// Chokidar's atomic fold: a creation of a file already known (a delete or scratch rename
+/// replacing it, merged into one `Create` by the queue) is a change to that file. A save through
+/// a scratch name is queued as `Create(target)` (see `enqueue_backend_event`), so the queue's
+/// same-path merge already folds a replacement delete into it, while a delete queued after the
+/// save stays a genuine delete.
+fn fold_atomic_saves(snapshot: &Snapshot, mut events: Vec<WatchEvent>) -> Vec<WatchEvent> {
+    for event in &mut events {
+        if event.kind == EventKind::Create
+            && event.rename_to.is_none()
+            && snapshot
+                .entries
+                .iter()
+                .any(|entry| entry.path == event.path && entry.kind == EntryKind::File)
+        {
             event.kind = EventKind::Modify;
         }
-        let duplicate = event.rename_to.is_none()
-            && folded.iter().any(|seen| {
-                seen.rename_to.is_none() && seen.path == event.path && seen.kind == event.kind
-            });
-        if !duplicate {
-            folded.push(event);
+    }
+    events
+}
+
+/// A scratch rename can reach the queue before the backend reports the deletion of the file it
+/// replaced, and the queue's same-path merge lets that later `Delete` win over the `Create`. Events
+/// reaching here have settled, so a `Delete` whose path is still a regular file is that stale
+/// replacement delete: report it as a creation (folded to a change when the file is known). A
+/// genuine delete leaves the path absent and stays a delete, as does anything whose metadata
+/// cannot be read. `symlink_metadata` never follows a link, so a symlink or directory is left alone.
+fn restore_replaced_targets(root: &Path, mut events: Vec<WatchEvent>) -> Vec<WatchEvent> {
+    for event in &mut events {
+        if event.kind == EventKind::Delete
+            && event.rename_to.is_none()
+            && fs::symlink_metadata(root.join(&event.path)).is_ok_and(|meta| meta.is_file())
+        {
+            event.kind = EventKind::Create;
         }
     }
-    folded
+    events
 }
 
 fn enqueue_backend_event(
@@ -767,6 +769,10 @@ fn enqueue_backend_event(
                 if !from_transient {
                     enqueue(EventKind::Delete, &from, None);
                 }
+            } else if from_transient {
+                // A scratch file renamed onto its target is the save of that target. Queue it as
+                // a creation so it merges with any replacement delete already queued for it.
+                enqueue(EventKind::Create, &to, None);
             } else {
                 enqueue(EventKind::Rename, &from, to_relative);
             }
@@ -1258,6 +1264,7 @@ impl NativeWatcher {
         queue.touched.retain(|path, _| held_paths.contains(path));
         queue.events = held;
         drop(queue);
+        let events = restore_replaced_targets(&self.config.root, events);
         let events = fold_atomic_saves(&self.previous, events);
         let observed = !events.is_empty();
         if events.iter().any(|event| {
