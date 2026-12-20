@@ -243,7 +243,7 @@ try {
     contract: target.signingContract ?? "<missing>",
     pipeline: WIN_PIPELINE_FINGERPRINT,
     configSha256: hashFile(configPath),
-    receiptInputs: ["raw-exe", "installer", "embedding"].map((phase) => signingReceiptPath({ appRoot, target, platform, phase, stateRoot })),
+    receiptInputs: ["raw-exe", "installer", "embedding", ...(signOnly && config.windows?.identity ? ["identity"] : [])].map((phase) => signingReceiptPath({ appRoot, target, platform, phase, stateRoot })),
   } : platform === "mac" ? {
     contract: target.signingContract ?? "<missing>",
     pipeline: MAC_PIPELINE_FINGERPRINT,
@@ -856,6 +856,9 @@ function sealRelease({ gateAdmission = null, repoRoot = null, configRoot, manage
   const signing = signingIdentity ? { ...signingIdentity, receipts: (() => {
     const present = signingIdentity.receiptInputs.filter((file) => existsSync(file));
     if (present.length === 0) fail(`no signing receipts found to seal; expected at least ${signingIdentity.receiptInputs[0]}`);
+    if (platform === "win" && target.signingContract === "windows-raw-exe-authenticode-before-nsis-v1" && present.length !== signingIdentity.receiptInputs.length) {
+      fail("missing current-build Windows signing or embedding receipt");
+    }
     if (platform === "mac") {
       if (present.length !== signingIdentity.receiptInputs.length) fail("missing current-build macOS signing or notarization receipt");
       validateNotarizationReceipt({ receiptPath: signingIdentity.receiptInputs[1], archive: resolveArtifactPath(target.notarize.file) });

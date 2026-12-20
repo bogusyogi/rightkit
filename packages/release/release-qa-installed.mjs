@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { realHostPaths } from "./managed-roots.mjs";
 import { spawnSync as defaultSpawnSync } from "./background-process.mjs";
@@ -132,31 +132,55 @@ export function pickMainExe(exes, mainExe = null) {
   return null;
 }
 
-function prepareWindows({ sealedDir, name, tmpdir, spawn, log, env, installDir, mainExe }) {
+export function checkWindowsQaInstall({ env, tmpdir, installDir }) {
   assertWindowsInstallAllowed(env);
+  if (installDir == null) return;
+  if (typeof installDir !== "string" || !path.isAbsolute(installDir)) throw new InstalledQaError("INSTALLED_QA_INSTALL_DIR", "install directory must be absolute");
+  if (!path.resolve(installDir).toLowerCase().startsWith(path.resolve(tmpdir).toLowerCase() + path.sep) && env[QA_ALLOW_INSTALL_ENV] !== "1") {
+    throw new InstalledQaError("INSTALLED_QA_INSTALL_DIR", `install directory ${installDir} is outside the throwaway root and ${QA_ALLOW_INSTALL_ENV}=1 is not set`);
+  }
+  if (lstatSync(installDir, { throwIfNoEntry: false })) {
+    throw new InstalledQaError("INSTALLED_QA_INSTALL_DIR", `refusing to install over or clean up an existing path: ${installDir}. Use a fresh QA directory`);
+  }
+}
+
+function prepareWindows({ sealedDir, name, tmpdir, spawn, log, env, installDir, mainExe }) {
+  checkWindowsQaInstall({ env, tmpdir, installDir });
   const installer = path.join(sealedDir, name);
   const root = mkdtempSync(path.join(tmpdir, "right-qa-nsis-"));
   const target = installDir ?? path.join(root, "app");
-  if (!path.isAbsolute(target)) { rmSync(root, { recursive: true, force: true }); throw new InstalledQaError("INSTALLED_QA_INSTALL_DIR", `install directory must be absolute: ${target}`); }
-  if (installDir && !path.resolve(installDir).toLowerCase().startsWith(path.resolve(tmpdir).toLowerCase() + path.sep) && env[QA_ALLOW_INSTALL_ENV] !== "1") {
+  let created;
+  try {
+    // Reserve the leaf exclusively. Only a directory created here can be
+    // removed by cleanup, even if another installer races this run.
+    if (installDir) mkdirSync(path.dirname(target), { recursive: true });
+    mkdirSync(target);
+    created = lstatSync(target, { bigint: true });
+  } catch (error) {
     rmSync(root, { recursive: true, force: true });
-    throw new InstalledQaError("INSTALLED_QA_INSTALL_DIR", `install directory ${installDir} is outside the throwaway root and ${QA_ALLOW_INSTALL_ENV}=1 is not set`);
+    throw new InstalledQaError("INSTALLED_QA_INSTALL_DIR", `cannot reserve a fresh installation directory: ${target} (${error.code})`);
   }
+  const owned = () => {
+    const info = lstatSync(target, { bigint: true, throwIfNoEntry: false });
+    return info?.isDirectory() && info.dev === created.dev && info.ino === created.ino;
+  };
   const cleanup = () => {
     try {
       const uninstaller = path.join(target, "uninstall.exe");
-      if (existsSync(uninstaller)) spawn(uninstaller, ["/S", `_?=${target}`], { encoding: "utf8", windowsHide: true, shell: false });
+      if (owned() && lstatSync(uninstaller, { throwIfNoEntry: false })?.isFile()) spawn(uninstaller, ["/S", `_?=${target}`], { encoding: "utf8", windowsHide: true, shell: false });
     } catch {  }
-    try { rmSync(root, { recursive: true, force: true }); } catch {  }
-    if (installDir) { try { rmSync(target, { recursive: true, force: true }); } catch {  } }
+    try { if (owned()) rmSync(target, { recursive: true, force: true }); } catch {  }
+    try { rmdirSync(root); } catch {  }
   };
-  mkdirSync(target, { recursive: true });
-  const result = spawn(installer, ["/S", `/D=${target}`], { encoding: "utf8", windowsHide: true, shell: false });
-  if (result.status !== 0) { cleanup(); throw new InstalledQaError("INSTALLED_QA_INSTALL", `sealed installer ${name} failed: ${describe(result)}`); }
-  const exes = existsSync(target) ? readdirSync(target).filter((entry) => lower(entry).endsWith(".exe") && lower(entry) !== "uninstall.exe") : [];
-  const main = pickMainExe(exes, mainExe);
-  log({ event: "installed-qa-installed", installer: name, dir: target, executables: exes, main });
-  return { kind: "nsis", installedApp: main ? path.join(target, main) : null, installedDir: target, cleanup };
+  try {
+    const result = spawn(installer, ["/S", `/D=${target}`], { encoding: "utf8", windowsHide: true, shell: false });
+    if (result.status !== 0) throw new InstalledQaError("INSTALLED_QA_INSTALL", `sealed installer ${name} failed: ${describe(result)}`);
+    if (!owned()) throw new InstalledQaError("INSTALLED_QA_INSTALL_DIR", "the QA installation directory changed during installation");
+    const exes = readdirSync(target).filter((entry) => lower(entry).endsWith(".exe") && lower(entry) !== "uninstall.exe" && lstatSync(path.join(target, entry)).isFile());
+    const main = pickMainExe(exes, mainExe);
+    log({ event: "installed-qa-installed", installer: name, dir: target, executables: exes, main });
+    return { kind: "nsis", installedApp: main ? path.join(target, main) : null, installedDir: target, cleanup };
+  } catch (error) { cleanup(); throw error; }
 }
 
 /**
@@ -202,8 +226,11 @@ export function prepareInstalledArtifacts({ sealedDir, manifest, platform, insta
     ? prepareWindows({ sealedDir, name, tmpdir, spawn, log, env, installDir, mainExe })
     : prepareMac({ sealedDir, name, tmpdir, spawn, log });
   const hashExecutables = () => hashAppExecutables({ installedApp: opened.installedApp, installedDir: opened.installedDir, platform });
-  const sealed = hashExecutables();
-  const qaRoot = mkdtempSync(path.join(tmpdir, "right-qa-root-"));
+  let sealed, qaRoot;
+  try {
+    sealed = hashExecutables();
+    qaRoot = mkdtempSync(path.join(tmpdir, "right-qa-root-"));
+  } catch (error) { opened.cleanup(); throw error; }
   const cleanup = () => { opened.cleanup(); try { rmSync(qaRoot, { recursive: true, force: true }); } catch {  } };
   return {
     kind: opened.kind, artifact: name, artifactSha256, sealed, hashExecutables,

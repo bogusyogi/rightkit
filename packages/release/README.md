@@ -757,6 +757,10 @@ Supported: `title`, `icon` (`.icns` volume icon), `background` (PNG or TIFF), `i
 
 Before signing, `doctor` & the desktop sign half resolve the same app root, native layout, current version, QA config, critical journeys & runner digest. A Tauri updater's public key must match the client config, including platform overrides. An unapproved QA runner blocks signing. Only the owner can approve its exact digest for the host. No app package pin needs to change for that approval.
 
+For Windows NSIS builds with `windows.identity`, Gate must store the declared MSIX with the unsigned app. The sign half checks its digest before signing, then checks the signed copy inside each installer. The seal must include the MSIX signing receipt & matching installer evidence.
+
+Run Windows installed QA on a disposable host. Outside GitHub-hosted runners it requires `RIGHT_RELEASE_QA_ALLOW_INSTALL=1`. NSIS registers the app for the current user. Use a fresh destination. QA refuses existing directories before starting the installer & only removes the directory it reserved.
+
 Run on the native signing host from the clean commit that produced the seal. Use the same config throughout. A host `ship --no-upload` can prepare the release. Select its ID explicitly for publication.
 
 ```sh

@@ -50,7 +50,7 @@ export async function publishUpdate(source, { tier, dryRun = false }) {
   const target = config.targets?.[platform];
   const githubLane = config.distribution.provider === "github-releases";
   const githubRepo = githubLane ? assertGitHubRepository(config.distribution.repository) : null;
-  const sealed = verifyPublicationRelease({ sealedDir, repoRoot, appRoot: root, commit, app: config.app, version: config.version, platform, configPath, releaseId, target });
+  const sealed = verifyPublicationRelease({ sealedDir, repoRoot, appRoot: root, commit, app: config.app, version: config.version, platform, configPath, releaseId, target, config });
   if (digestBytes(JSON.stringify(sealed.manifest)) !== source.manifestSha256) throw new Error("sealed manifest changed during publication admission");
   const { artifacts, routes } = desktopRoutes({ config, platform, tier, manifest: sealed.manifest });
   const installers = sealed.manifest.files.filter((item) => item.role.split("+").includes("installer"));

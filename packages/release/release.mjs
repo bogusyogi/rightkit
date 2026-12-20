@@ -70,7 +70,7 @@ import { releaseSwitchInputs } from "./ios-build-context.mjs";
 import { productionBuildEnv, productionModeProblems } from "./production-mode.mjs";
 import { evaluatePrebuildGates } from "./prebuild-gates.mjs";
 import { RESUME_REFUSED, STORED_APP_ENV, assertBuildAppInGateStep, buildAppOutDir, bundleTargetDir, collectBuildAppTools, collectPayload, denormalizeTree, isSplitTarget, normalizeTree, readStoredAppReceipt, splitTriples } from "./sign-half.mjs";
-import { planWindowsIdentity } from "./windows-identity-plan.mjs";
+import { declaredWindowsIdentity, storedIdentityDigest } from "./windows-identity-plan.mjs";
 import { inRepoSourcesFor, isInRepoPackageLink } from "./in-repo-app.mjs";
 import { selectStoredApp } from "./stored-app-input.mjs";
 import { readGateStored } from "./gate-release-admission.mjs";
@@ -654,6 +654,7 @@ await runConfiguredChecks({
 let nativeFinalization = null;
 let bundleMarkerReceipts = [];
 let windowsExternalBins = null;
+let windowsIdentityFile = null;
 if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT) {
   await buildOrRestore();
   assertNoQaControlBinaries("msix staged payload", [resolveDeclaredPath(root, target.msix.stageDir)], { requireBinary: true, prePack: true });
@@ -682,15 +683,22 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
   // The build half ends here, before the bundle marker is patched and before the first signature: the raw EXE is stored as built.
   if (opts.buildApp) await endBuildHalf({ sidecarPlan, externalPlan });
   const isNsis = target.signingContract === WINDOWS_NSIS_SIGNING_CONTRACT;
+  const identityPlan = signStored ? declaredWindowsIdentity(config) : null;
+  if (identityPlan) {
+    windowsIdentityFile = resolveDeclaredPath(root, `${identityPlan.out}/${identityPlan.package}`);
+    if (!opts.dryRun) {
+      const expected = storedIdentityDigest(identityPlan, storedInput);
+      await mustExist(windowsIdentityFile, "missing declared windows.identity MSIX");
+      if (createHash("sha256").update(readFileSync(windowsIdentityFile)).digest("hex") !== expected) fail("restored windows.identity MSIX differs from the stored producer");
+    }
+  }
   bundleMarkerReceipts = !isNsis || opts.dryRun ? [] : rawFiles.map((file) => patchTauriBundleType(file, { bundle: target.bundleMarker ?? "nsis" }));
   for (const receipt of bundleMarkerReceipts) {
     console.log(`right-release: bundle marker ${receipt.bundle} ${receipt.alreadyPatched ? "already applied" : "applied"} at offset ${receipt.offset} in ${path.basename(receipt.file)}`);
   }
   await signWindows([...rawFiles, ...sidecarFiles], "raw-exe", root);
   // The build half left the declared windows.identity MSIX unsigned (it signs nothing); sign the restored one before the installer bundles it.
-  const identityPlan = signStored && config.windows?.identity ? planWindowsIdentity(config).plan : null;
-  const identityMsix = identityPlan ? resolveDeclaredPath(root, `${identityPlan.out}/${identityPlan.package}`) : null;
-  if (identityMsix && (opts.dryRun || existsSync(identityMsix))) await signWindows([identityMsix], "identity", root);
+  if (windowsIdentityFile) await signWindows([windowsIdentityFile], "identity", root);
   if (runtimeManifests.length && !opts.dryRun) {
     try { refreshRuntimeManifests({ base: root, manifests: runtimeManifests, log: (line) => console.log(line) }); } catch (error) { fail(error.message); }
   }
@@ -813,7 +821,7 @@ if (opts.platform === "win" && target.signingContract === WINDOWS_PAYLOAD_SIGNIN
 if (opts.platform === "win" && target.signingContract === WINDOWS_NSIS_SIGNING_CONTRACT) {
   const files = target.sign.files.map((p) => resolveReleaseArtifactPath(root, p));
   for (const file of files) await mustExist(file, `missing signing artifact: ${file}`);
-  await verifyWindowsEmbedding({ root, target, files, markers: bundleMarkerReceipts, externalBins: windowsExternalBins });
+  await verifyWindowsEmbedding({ root, target, files, markers: bundleMarkerReceipts, externalBins: windowsExternalBins, identityFile: windowsIdentityFile });
   await signWindows(files, "installer", root);
   if (target.postSign) await runCommands(target.postSign, root);
   const updaterFiles = [...new Set((target.updater?.artifacts ?? []).map((artifact) => resolveReleaseArtifactPath(root, artifact.file)))];
@@ -1221,12 +1229,16 @@ async function finishBuildApp({ sidecarPlan, externalPlan }) {
   let declaredTarget;
   try { declaredTarget = expandPackageRecipeTarget(config.targets[opts.platform], { platform: opts.platform, appRoot: root, config, env: {}, resolveTargetRoot: (manifest) => path.join(path.dirname(manifest), "target") }); } catch (error) { fail(`${config.app ?? "app"} ${opts.platform} ${error.message}`); }
   // A declared windows.identity is built by the build (right-release windows-identity) and bundled by the installer step: it is carried too.
-  const identityOut = opts.platform === "win" && config.windows?.identity ? planWindowsIdentity(config).plan?.out : null;
+  const identity = opts.platform === "win" ? declaredWindowsIdentity(config) : null;
+  if (identity) {
+    const msix = path.join(root, identity.out, identity.package);
+    if (!existsSync(msix) || !statSync(msix).isFile() || !statSync(msix).size) fail(`windows.identity produced no MSIX: ${msix}`);
+  }
   const payload = collectPayload({
     platform: opts.platform, root, declared: declaredTarget, expanded: target, resolve: (declared) => resolveReleaseArtifactPath(root, declared),
     plans: [{ kind: "sidecar", files: sidecarPlan?.files }, { kind: "externalBin", files: externalPlan?.files }],
     assembly: config.assembly?.[opts.platform] ?? null,
-    identityFiles: identityOut && existsSync(path.resolve(root, identityOut)) ? [identityOut] : [],
+    identityFiles: identity ? [identity.out] : [],
   });
   const triples = splitTriples(opts.platform, config, { macTriple: macPackageTriple, winDefault: WIN_PACKAGE_DEFAULT_TRIPLE });
   const commit = process.env.GATE_COMMIT;
@@ -1970,7 +1982,7 @@ function verifyMacosNotarizationReceipt(receipt, archive) {
   catch (error) { fail(error.message); }
 }
 
-async function verifyWindowsEmbedding({ root, target, files, markers, externalBins }) {
+async function verifyWindowsEmbedding({ root, target, files, markers, externalBins, identityFile }) {
   if (opts.dryRun) {
     console.log("dry-run: verify installer embeds the signed raw EXE and external binaries");
     return;
@@ -1979,6 +1991,7 @@ async function verifyWindowsEmbedding({ root, target, files, markers, externalBi
   const payload = [
     { file: rawFile, entry: path.basename(rawFile) },
     ...(externalBins?.files ?? []).map(({ stagedPath, bundledName }) => ({ file: stagedPath, entry: bundledName, exactMember: true })),
+    ...(identityFile ? [{ file: identityFile, entry: path.basename(identityFile), exactMember: true }] : []),
   ];
   if (new Set(payload.map(({ entry }) => entry.toLowerCase())).size !== payload.length) {
     fail("NSIS signed payload entries must have distinct bundled names");
@@ -1989,8 +2002,9 @@ async function verifyWindowsEmbedding({ root, target, files, markers, externalBi
 
   const signedPayload = [];
   for (const { file, entry, exactMember } of payload) {
-    const signedSha256 = rawReceipt.files?.find((item) => path.resolve(item.file) === file)?.after?.sha256;
-    if (!signedSha256) fail(`raw EXE signing receipt does not record a signed digest for ${file}`);
+    const receipt = file === identityFile ? JSON.parse(readFileSync(windowsReceiptPath(root, "identity"), "utf8")) : rawReceipt;
+    const signedSha256 = receipt.files?.find((item) => path.resolve(item.file) === file)?.after?.sha256;
+    if (!signedSha256) fail(`Windows signing receipt does not record a signed digest for ${file}`);
     await mustExist(file, `signed executable disappeared before packaging completed: ${file}`);
     const verifiedSha256 = createHash("sha256").update(readFileSync(file)).digest("hex");
     if (verifiedSha256 !== signedSha256) {
@@ -2018,12 +2032,14 @@ async function verifyWindowsEmbedding({ root, target, files, markers, externalBi
     verified.push({ file, entry, signedSha256, verifiedSha256, embedded });
   }
 
+  const identity = identityFile ? verified.pop() : null;
   const [{ embedded, entry: _rawEntry, ...rawExe }, ...sidecars] = verified;
   const receiptPath = windowsReceiptPath(root, "embedding");
   mkdirSync(path.dirname(receiptPath), { recursive: true });
   writeFileSync(receiptPath, `${JSON.stringify({
     schema: 1,
     rawExe,
+    ...(identity ? { identity } : {}),
     ...(sidecars.length ? { sidecars, externalBinArch: externalBins.arch } : {}),
     bundleMarkers: markers ?? [],
     embedded,

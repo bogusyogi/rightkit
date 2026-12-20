@@ -3,7 +3,8 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
 import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
-import { resolveManagedRoots } from "./managed-roots.mjs";
+import { realHostPaths, resolveManagedRoots } from "./managed-roots.mjs";
+import { checkWindowsQaInstall } from "./release-qa-installed.mjs";
 import { isRunnerVersion, resolveManagedQaRunner } from "./qa-runner.mjs";
 import { assertInsideSource } from "./release-source-identity.mjs";
 import { loadQaFloor, validateAppQaConfig } from "./release-qa-receipt.mjs";
@@ -69,11 +70,20 @@ export function qaExecutionInputs({ qa, appRoot, platform, release, deps = {} })
 export function checkInstalledQaInputs({ qa, appRoot, platform, release, env = process.env }) {
   qaPlan(qa, "installed");
   if (qa.installed === false || !qa.journeys) throw new Error("installed QA requires a real installation and qa.journeys before publication");
-  const { runnerSha, journeysConfig } = qaExecutionInputs({ qa, appRoot, platform, release, deps: { env } });
-  const manifest = path.resolve(appRoot, journeysConfig.manifest ?? "journeys.toml");
-  const problems = criticalJourneySelectionProblems(readFileSync(manifest, "utf8"), platform);
-  const refusal = runnerApprovalProblem(loadAdmissionPolicy({ env }).policy, runnerSha, platform);
-  if (refusal) problems.push(refusal);
+  const problems = [];
+  if (platform === "win" && process.platform === "win32") {
+    try { checkWindowsQaInstall({ env, tmpdir: realHostPaths({ env }).tmpdir, installDir: qa.installed?.installDir }); }
+    catch (error) { problems.push(error.message); }
+  }
+  let runnerSha;
+  try {
+    const input = qaExecutionInputs({ qa, appRoot, platform, release, deps: { env } });
+    runnerSha = input.runnerSha;
+    const manifest = path.resolve(appRoot, input.journeysConfig.manifest ?? "journeys.toml");
+    problems.push(...criticalJourneySelectionProblems(readFileSync(manifest, "utf8"), platform));
+    const refusal = runnerApprovalProblem(loadAdmissionPolicy({ env }).policy, runnerSha, platform);
+    if (refusal) problems.push(refusal);
+  } catch (error) { problems.push(error.message); }
   if (problems.length) throw new Error(problems.join("; "));
   return `approved rightkit-qa ${runnerSha.slice(0, 16)} and critical journeys for ${platform}`;
 }

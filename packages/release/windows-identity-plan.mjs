@@ -75,6 +75,26 @@ export const assetNames = (plan) => [...plan.files.map((f) => f.to), ...scaledNa
 export const expectedPackageFiles = (plan) => ["AppxManifest.xml", "resources.pri", ...assetNames(plan).map((n) => `Assets/${n}`)];
 export const expectedPriUris = (plan, identityName) => plan.files.map((f) => `ms-resource://${identityName}/Files/Assets/${f.to}`);
 
+export function declaredWindowsIdentity(config) {
+  if (config?.windows?.identity === undefined) return null;
+  const { plan, problems } = planWindowsIdentity(config);
+  if (!plan) throw new Error(problems.join("; "));
+  return plan;
+}
+
+// Resolve the exact member in Gate's verified copy. A leftover file in the
+// checkout cannot supply a missing identity package.
+export function storedIdentityDigest(plan, { document, receipt }) {
+  const file = `${plan.out}/${plan.package}`;
+  const sources = document.payload.filter(({ restoreTo }) => file === restoreTo || file.startsWith(restoreTo + "/"));
+  if (sources.length === 1 && ["identity", "staging"].includes(sources[0].role)) {
+    const [{ store, restoreTo }] = sources;
+    const digest = receipt.expected[store + file.slice(restoreTo.length)];
+    if (/^[a-f0-9]{64}$/.test(digest ?? "")) return digest;
+  }
+  throw new Error(`Gate's unsigned app must contain exactly one declared windows.identity package: ${file}`);
+}
+
 export const windowsIdentitySteps = (plan) => WINDOWS_IDENTITY_STEPS.filter((s) => s !== "render-scaled" || plan.scaled);
 
 export function identityOutputProblems({ before, after, out, declared, packageFile }) {

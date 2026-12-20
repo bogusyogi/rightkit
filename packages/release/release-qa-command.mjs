@@ -117,6 +117,12 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
 
   const key = ensureQaReceiptKey({ env: deps.env ?? process.env, credentialStore: deps.credentialStore, provision: deps.provision ?? provisionKeyOnHost });
   const { journeysConfig, qaConfig, managedRunner, runnerFile, runnerSha } = qaExecutionInputs({ qa: config.qa, appRoot, platform, release, deps });
+  const stageEnv = deps.env ?? process.env;
+  const useAqua = (deps.shouldUseAquaQaRunner ?? shouldUseAquaQaRunner)({ platform: deps.hostPlatform ?? process.platform, env: stageEnv });
+  const runViaAqua = (cmd, argv, opts) => (deps.runInAqua ?? runInMacAquaSession)({ command: cmd, args: argv, cwd: opts?.cwd, env: opts?.env });
+  const useDesktop = !useAqua && (deps.shouldUseWindowsDesktopQaRunner ?? shouldUseWindowsDesktopQaRunner)({ platform: deps.hostPlatform ?? process.platform, env: stageEnv });
+  const runViaDesktop = (cmd, argv, opts) => (deps.desktopSessionRun ?? desktopSessionRun)(cmd, argv, opts);
+  const defaultExec = useAqua ? runViaAqua : useDesktop ? runViaDesktop : spawnSync;
   let installedQa = null;
   let installedBefore = null;
   let installedAfter = null;
@@ -129,15 +135,20 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
       installDir: typeof config.qa.installed === "object" ? config.qa.installed.installDir ?? null : null,
       mainExe: windowsMainExeHints(config),
       ...(payloadCopy ? { payloadCopy } : {}),
-      deps: { log: (event) => { if (!deps.quiet) console.error(`[qa] ${JSON.stringify(event)}`); } },
+      deps: {
+        env: stageEnv, hostPlatform: deps.hostPlatform ?? process.platform,
+        ...(useDesktop ? { spawn: runViaDesktop } : {}),
+        log: (event) => { if (!deps.quiet) console.error(`[qa] ${JSON.stringify(event)}`); },
+      },
     });
-    installedBefore = typeof installedQa?.hashExecutables === "function" ? installedQa.hashExecutables() : (installedQa?.installed ?? installedQa?.sealed ?? null);
     installedStep = platform === "win" ? "install" : "mount";
     installedMs = msSince(prepareStart);
   }
   let run, journeysRun = null, journeysBuildCopy = null;
   let evidenceFile = null, evidence = null, evidenceSha256 = null;
   try {
+    if (installedQa?.kind === "nsis" && !installedQa.installedApp) throw new Error("the sealed NSIS install did not identify its main executable, refusing to launch another installation");
+    installedBefore = typeof installedQa?.hashExecutables === "function" ? installedQa.hashExecutables() : (installedQa?.installed ?? installedQa?.sealed ?? null);
     const expand = (value) => String(value).replaceAll("{sealedDir}", sealed?.sealedDir ?? "").replaceAll("{releaseId}", releaseId)
       .replaceAll("{installedApp}", installedQa?.installedApp ?? "").replaceAll("{installedDir}", installedQa?.installedDir ?? "").replaceAll("{qaRoot}", installedQa?.qaRoot ?? "");
     const installedDirs = installedDirNames(config, deps.env ?? process.env);
@@ -145,9 +156,8 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
       ? (deps.writeSourceListing ?? writeQaSourceListing)({ source: release, dir: path.join(repoRoot, ".right-release", "qa-source"), git: gitRunner })
       : null;
     const runCwd = appRoot;
-    const stageEnv = deps.env ?? process.env;
     const classAForRoot = sourceListing && stageEnv[CLASS_A_ENV] ? (deps.verdictForCwd ?? verdictForCwd)(stageEnv, journeysBuildWorkspace({ manifestFile: path.resolve(appRoot, journeysConfig.manifest ?? "journeys.toml"), appRoot, args: (journeysConfig.args?.[stage] ?? []).map(String) })) : null;
-    const baseEnv = { ...process.env };
+    const baseEnv = { ...stageEnv };
     if (!split) {
       for (const k of Object.keys(baseEnv)) {
         if (/^(RK_GATE_|RUSTRIGHT_|RIGHTKIT_(BUILD_|CARGO_|CARRIED_|MANAGED_AGENT_))/.test(k)) delete baseEnv[k];
@@ -163,11 +173,6 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
     const binarySource = installedApp ? "installed" : envApp ? "env" : "runner-default";
     const loggedBinary = installedQa?.env?.RIGHTKIT_QA_APP_BINARY ?? installedApp ?? envApp;
     if (!deps.quiet) console.error(`[qa] binary ${loggedBinary ? path.resolve(String(loggedBinary)) : "not set"} source=${binarySource}`);
-    const useAqua = (deps.shouldUseAquaQaRunner ?? shouldUseAquaQaRunner)({ platform: deps.hostPlatform ?? process.platform, env: stageEnv });
-    const runViaAqua = (cmd, argv, opts) => (deps.runInAqua ?? runInMacAquaSession)({ command: cmd, args: argv, cwd: opts?.cwd, env: opts?.env });
-    const useDesktop = !useAqua && (deps.shouldUseWindowsDesktopQaRunner ?? shouldUseWindowsDesktopQaRunner)({ platform: deps.hostPlatform ?? process.platform, env: stageEnv });
-    const runViaDesktop = (cmd, argv, opts) => (deps.desktopSessionRun ?? desktopSessionRun)(cmd, argv, opts);
-    const defaultExec = useAqua ? runViaAqua : useDesktop ? runViaDesktop : spawnSync;
     const execRunner = deps.spawnRunner ?? defaultExec;
     const execJourneys = deps.spawnJourneys ?? deps.spawnRunner ?? defaultExec;
     const runStart = clock();

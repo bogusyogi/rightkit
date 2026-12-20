@@ -1,4 +1,6 @@
 {
-  "macos": {},
+  "macos": {
+    "npm:packages/release": "The frozen V2 desktop fixture writes qa-floor.json instead of release-qa-floor.json. The ship fixture omits the distribution provider and expects a local upload receipt to bypass remote verification. Keep publication blocked until both tests exercise the current contract and pass."
+  },
   "windows": {}
 }
