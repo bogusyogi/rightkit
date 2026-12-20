@@ -28,6 +28,20 @@
 //! - Embeddings are not carried. Imported rows have no vector (`embedding_q` and `embed_model`
 //!   are NULL); re-embedding is the caller's job. The `cortex_fts5` lexical projection is
 //!   written for each inserted row, inside the same transaction.
+//! - Agent sources (`cortex_agent_memory_source_v1`) travel with their memory. A source's immutable
+//!   body is the memory's `content` unless the source was deduplicated onto an existing canonical
+//!   memory with a different input; then export carries that body as `raw_body` (exact UTF-8
+//!   text), and only then. Export omits `raw_body` for every other row and for a source table
+//!   without that column, so those lines are unchanged and old lines still read. A source whose
+//!   `raw_body` is NULL, not text or not UTF-8 stops the export. Import checks `raw_sha256`
+//!   (bare hex or one literal `sha256:` prefix, ASCII case-insensitive) against the exact UTF-8
+//!   bytes of `raw_body` when the line names one, else of `content`; a mismatch rejects the line
+//!   (`agent_source_mismatch`). Those verified bytes and the original `raw_sha256` spelling are
+//!   what is inserted, in the line's own transaction. `raw_body` is wire-only: the public types
+//!   have no such field, and private code adds it to a line's JSON and reads it back by source
+//!   index. A line with a distinct body may list its keys in a different order. A supplied `raw_body` that is `null`, not text or repeated in
+//!   its source rejects the line as `bad_json`. `caller_input_json` is never exported;
+//!   an imported source gets `'{}'`.
 //! - The `links` table (wikilink edges derived from a body) is not written here: it is derived
 //!   from content by the runtime and is rebuilt by the caller's reindex.
 //!
@@ -36,6 +50,7 @@
 //! build that wrote it. The v27 layout's extra `embedding` column is only counted, never read.
 
 use crate::fts5::{Fts5Document, Fts5Projection};
+use rightkit_db::rusqlite::types::{Type, ValueRef};
 use rightkit_db::rusqlite::{self, params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -96,8 +111,13 @@ pub struct NeutralIdentity {
     pub created_at: String,
 }
 
-/// One `cortex_agent_memory_source_v1` row without its body: the body of those rows equals the
-/// memory's `content` byte for byte, and `raw_sha256` proves it.
+/// One `cortex_agent_memory_source_v1` row. The immutable `raw_body` of a canonical row equals the
+/// memory's `content` byte for byte, so it is not carried and `raw_sha256` proves `content`. A
+/// source deduplicated onto an existing canonical memory keeps its own, different body: this
+/// public type is unchanged for that case, and the optional distinct `raw_body` travels on the
+/// wire through private helpers (see the module docs), so `export_neutral` writes it and
+/// `import_neutral` reads it without a change to this struct. Serialized or deserialized on its
+/// own, this type reads and writes the six v1 fields only.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NeutralAgentSource {
     pub request_id: String,
@@ -106,6 +126,89 @@ pub struct NeutralAgentSource {
     pub caller_id: String,
     pub raw_sha256: String,
     pub recorded_at_ms: i64,
+}
+
+// ─── Private wire companions for a distinct agent-source body ────────────────
+//
+// The public neutral types stay exactly as 0.2.4 shipped them. A source's optional distinct
+// `raw_body` is carried beside them: on import a second, private read of the same line extracts
+// it per source index; on export `neutral_line_json` adds it to the line's `Value` form by the
+// same index. Neither is exported.
+
+/// A supplied `raw_body` must be text. `null` and every other type are rejected; absence is
+/// handled by `#[serde(default)]`.
+fn deserialize_present_body<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(Some)
+}
+
+/// The only field of an agent source this read looks at. As a derived struct it refuses a
+/// repeated `raw_body` key; every other key is read (and refused when repeated) by
+/// `NeutralAgentSource` itself.
+#[derive(Deserialize)]
+struct AgentSourceBodyWire {
+    #[serde(default, deserialize_with = "deserialize_present_body")]
+    raw_body: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct ProvenanceBodiesWire {
+    #[serde(default)]
+    agent_sources: Vec<AgentSourceBodyWire>,
+}
+
+#[derive(Default, Deserialize)]
+struct MemoryBodiesWire {
+    #[serde(default)]
+    provenance: ProvenanceBodiesWire,
+}
+
+/// The distinct source bodies of one import line, by agent-source index.
+fn read_agent_source_bodies(text: &str) -> Result<Vec<Option<String>>, serde_json::Error> {
+    let wire: MemoryBodiesWire = serde_json::from_str(text)?;
+    Ok(wire
+        .provenance
+        .agent_sources
+        .into_iter()
+        .map(|source| source.raw_body)
+        .collect())
+}
+
+/// One export line. When no source carries a distinct body the line is the public type's own
+/// serialization, byte for byte what 0.2.4 wrote. Otherwise the line's own `Value` form gains
+/// `raw_body` on each source that has one, by exact index, so a field added to the public types
+/// is carried without a second copy of them. That one line's keys come out in `serde_json`'s map
+/// order rather than the struct order. A shape or length that does not match is an error, never a
+/// dropped body.
+fn neutral_line_json(
+    line: &NeutralMemory,
+    raw_bodies: &[Option<String>],
+) -> Result<String, serde_json::Error> {
+    if raw_bodies.iter().all(Option::is_none) {
+        return serde_json::to_string(line);
+    }
+    let mismatch = || {
+        <serde_json::Error as serde::ser::Error>::custom(
+            "agent_sources do not match the distinct source bodies",
+        )
+    };
+    let mut value = serde_json::to_value(line)?;
+    let sources = value
+        .pointer_mut("/provenance/agent_sources")
+        .and_then(Value::as_array_mut)
+        .filter(|sources| sources.len() == raw_bodies.len())
+        .ok_or_else(mismatch)?;
+    for (source, raw_body) in sources.iter_mut().zip(raw_bodies) {
+        if let Some(raw_body) = raw_body {
+            source
+                .as_object_mut()
+                .ok_or_else(mismatch)?
+                .insert("raw_body".to_string(), Value::String(raw_body.clone()));
+        }
+    }
+    serde_json::to_string(&value)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -246,6 +349,17 @@ fn sha256_hex(text: &str) -> String {
     rightkit_fs::digest::sha256_bytes(text.as_bytes())
 }
 
+/// An agent source's `raw_sha256` proves its body when, after dropping at most one literal
+/// `sha256:` prefix (the tagged digest spelling Prana writes), it equals the recomputed hex of the
+/// body's exact bytes under the existing ASCII case-insensitive comparison. Nothing else is
+/// trimmed or normalised.
+fn raw_sha256_matches_body(raw_sha256: &str, body_sha: &str) -> bool {
+    raw_sha256
+        .strip_prefix("sha256:")
+        .unwrap_or(raw_sha256)
+        .eq_ignore_ascii_case(body_sha)
+}
+
 fn table_present(conn: &Connection, table: &str) -> rusqlite::Result<bool> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
@@ -258,6 +372,37 @@ fn table_columns(conn: &Connection, table: &str) -> rusqlite::Result<BTreeSet<St
     let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
     let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
     rows.collect()
+}
+
+/// The `raw_body` of one source row as the neutral form carries it: `None` when it equals the
+/// memory's `content` byte for byte, else the exact UTF-8 text. A NULL, a non-text value or bytes
+/// that are not UTF-8 are an error: the export stops rather than write a body it cannot carry.
+fn agent_source_raw_body(
+    row: &rusqlite::Row<'_>,
+    index: usize,
+    content: &str,
+) -> rusqlite::Result<Option<String>> {
+    let bytes = match row.get_ref(index)? {
+        ValueRef::Blob(bytes) | ValueRef::Text(bytes) => bytes,
+        other => {
+            return Err(rusqlite::Error::InvalidColumnType(
+                index,
+                "raw_body".to_string(),
+                other.data_type(),
+            ))
+        }
+    };
+    if bytes == content.as_bytes() {
+        return Ok(None);
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(text) => Ok(Some(text.to_string())),
+        Err(error) => Err(rusqlite::Error::FromSqlConversionFailure(
+            index,
+            Type::Blob,
+            Box::new(error),
+        )),
+    }
 }
 
 fn decode_tier(raw: &str) -> String {
@@ -367,11 +512,16 @@ pub fn export_neutral(
     } else {
         None
     };
+    // A source table from before `raw_body` existed has no body to compare: its sources read as
+    // canonical (no `raw_body` carried), exactly as before.
+    let sources_have_raw_body = sources_present
+        && table_columns(conn, "cortex_agent_memory_source_v1")?.contains("raw_body");
     let mut sources_stmt = if sources_present {
-        Some(conn.prepare(
-            "SELECT request_id, repository_id, scope_id, caller_id, raw_sha256, recorded_at_ms
+        Some(conn.prepare(&format!(
+            "SELECT request_id, repository_id, scope_id, caller_id, raw_sha256, recorded_at_ms, {raw_body}
                FROM cortex_agent_memory_source_v1 WHERE memory_id = ?1 ORDER BY scope_id, request_id",
-        )?)
+            raw_body = if sources_have_raw_body { "raw_body" } else { "NULL" },
+        ))?)
     } else {
         None
     };
@@ -412,22 +562,33 @@ pub fn export_neutral(
                 .optional()?,
             None => None,
         };
-        let agent_sources = match sources_stmt.as_mut() {
-            Some(stmt) => {
-                let found = stmt.query_map([&id], |r| {
-                    Ok(NeutralAgentSource {
-                        request_id: r.get(0)?,
-                        repository_id: r.get(1)?,
-                        scope_id: r.get(2)?,
-                        caller_id: r.get(3)?,
-                        raw_sha256: r.get(4)?,
-                        recorded_at_ms: r.get(5)?,
-                    })
-                })?;
-                found.collect::<rusqlite::Result<Vec<_>>>()?
-            }
-            None => Vec::new(),
-        };
+        let (agent_sources, raw_bodies): (Vec<NeutralAgentSource>, Vec<Option<String>>) =
+            match sources_stmt.as_mut() {
+                Some(stmt) => {
+                    let found = stmt.query_map([&id], |r| {
+                        Ok((
+                            NeutralAgentSource {
+                                request_id: r.get(0)?,
+                                repository_id: r.get(1)?,
+                                scope_id: r.get(2)?,
+                                caller_id: r.get(3)?,
+                                raw_sha256: r.get(4)?,
+                                recorded_at_ms: r.get(5)?,
+                            },
+                            if sources_have_raw_body {
+                                agent_source_raw_body(r, 6, &content)?
+                            } else {
+                                None
+                            },
+                        ))
+                    })?;
+                    found
+                        .collect::<rusqlite::Result<Vec<_>>>()?
+                        .into_iter()
+                        .unzip()
+                }
+                None => (Vec::new(), Vec::new()),
+            };
         let embedding_q_bytes: Option<i64> = row.get(28)?;
         let legacy_embedding_bytes: Option<i64> = row.get(29)?;
         let line = NeutralMemory {
@@ -480,7 +641,7 @@ pub fn export_neutral(
             },
             source_store: Some(source_store.clone()),
         };
-        let mut text = serde_json::to_string(&line)?;
+        let mut text = neutral_line_json(&line, &raw_bodies)?;
         text.push('\n');
         out.write_all(text.as_bytes())?;
         count += 1;
@@ -580,8 +741,31 @@ pub fn import_neutral(
                 continue;
             }
         };
+        // A second, private read of the same line takes each source's optional distinct body. A
+        // null or non-text `raw_body`, or a repeated `raw_body` key, fails it like any bad line.
+        let raw_bodies = match read_agent_source_bodies(text) {
+            Ok(bodies) if bodies.len() == record.provenance.agent_sources.len() => bodies,
+            Ok(_) => {
+                outcomes.push(NeutralLineOutcome {
+                    line: line_no,
+                    id: None,
+                    outcome: reject("bad_json", "agent_sources could not be read consistently"),
+                    notes: Vec::new(),
+                });
+                continue;
+            }
+            Err(error) => {
+                outcomes.push(NeutralLineOutcome {
+                    line: line_no,
+                    id: None,
+                    outcome: reject("bad_json", error.to_string()),
+                    notes: Vec::new(),
+                });
+                continue;
+            }
+        };
         let mut notes = Vec::new();
-        let outcome = match import_one(conn, &record, &mut notes) {
+        let outcome = match import_one(conn, &record, &raw_bodies, &mut notes) {
             Ok(outcome) => outcome,
             Err(error) => reject("storage_error", error.to_string()),
         };
@@ -655,6 +839,7 @@ fn import_tombstone(
 fn import_one(
     conn: &mut Connection,
     rec: &NeutralMemory,
+    raw_bodies: &[Option<String>],
     notes: &mut Vec<String>,
 ) -> rusqlite::Result<NeutralOutcome> {
     if rec.format != NEUTRAL_FORMAT && rec.format != NEUTRAL_FORMAT_DRAFT {
@@ -761,12 +946,22 @@ fn import_one(
     }
 
     let sources_table = table_present(&tx, "cortex_agent_memory_source_v1")?;
-    for source in &rec.provenance.agent_sources {
-        if !source.raw_sha256.eq_ignore_ascii_case(&body_sha) {
+    for (source, raw_body) in rec.provenance.agent_sources.iter().zip(raw_bodies) {
+        // The source's immutable body is its explicit `raw_body` when the line names one (a
+        // source deduplicated onto this memory), else the memory body. Its digest is over those
+        // exact UTF-8 bytes.
+        let (source_bytes, source_body) = match raw_body.as_deref() {
+            Some(raw) => (raw.as_bytes(), "its raw_body"),
+            None => (rec.content.as_bytes(), "the body"),
+        };
+        if !raw_sha256_matches_body(
+            &source.raw_sha256,
+            &rightkit_fs::digest::sha256_bytes(source_bytes),
+        ) {
             return Ok(reject(
                 "agent_source_mismatch",
                 format!(
-                    "agent source {} does not hash to the body",
+                    "agent source {} does not hash to {source_body}",
                     source.request_id
                 ),
             ));
@@ -858,9 +1053,16 @@ fn import_one(
     }
     if !rec.provenance.agent_sources.is_empty() {
         if sources_table {
-            for source in &rec.provenance.agent_sources {
-                // The body of an agent source equals the memory body (checked above against
-                // raw_sha256). The caller's original input JSON is not in the neutral form.
+            for (source, raw_body) in rec.provenance.agent_sources.iter().zip(raw_bodies) {
+                // The body of an agent source is its explicit `raw_body`, else the memory body;
+                // exactly those bytes were checked above against raw_sha256, which keeps its
+                // original spelling, tagged or bare, because the producer compares duplicates
+                // against that spelling. The caller's original input JSON is not in the neutral
+                // form.
+                let source_bytes = raw_body
+                    .as_deref()
+                    .unwrap_or(&rec.content)
+                    .as_bytes();
                 tx.execute(
                     "INSERT INTO cortex_agent_memory_source_v1
                          (memory_id, request_id, repository_id, scope_id, caller_id, raw_body,
@@ -872,8 +1074,8 @@ fn import_one(
                         source.repository_id,
                         source.scope_id,
                         source.caller_id,
-                        rec.content.as_bytes(),
-                        body_sha,
+                        source_bytes,
+                        source.raw_sha256,
                         source.recorded_at_ms,
                     ],
                 )?;
