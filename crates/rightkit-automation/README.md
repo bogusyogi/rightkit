@@ -73,6 +73,8 @@ let automation = Automation::new(platform, policy); // platform: NativePlatform
 let snap = automation.snapshot(Target::app(pid), Limits { max_depth: 14, max_nodes: 900 })?;
 ```
 
+`snapshot` first asks the target to build its accessibility tree (`Platform::wake`, which on macOS sets `AXManualAccessibility`). For a read that must change nothing in the target, use `snapshot_passive` (or `screenshot_report_passive` for a redacted capture): the same policy, admission, secure-field and redaction rules, no wake, and so possibly a sparser tree for a Chromium, Electron or WebKit app. On macOS a passive node's `description` is its `AXDescription` followed, on new lines, by each distinct non-empty `AXHelp` line (the help alone when there is no `AXDescription`); `AXHelp` is never read on a secure node, and interactive snapshots do not read it.
+
 `policy` is a `Policy` (allowlist and deny list). `NativePlatform` is `macos::MacPlatform` on macOS and `win::WinPlatform` on Windows. See `examples/mac_proof.rs` for how the platform value is built and for an `act` call.
 
 ## Platform support

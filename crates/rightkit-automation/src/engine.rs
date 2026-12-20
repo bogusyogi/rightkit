@@ -451,6 +451,19 @@ impl<P: Platform> Automation<P> {
 
     /// Read the tree of `target` into a snapshot with stable element ids.
     pub fn snapshot(&self, target: Target, limits: Limits) -> Result<Snapshot> {
+        self.snapshot_inner(target, limits, true)
+    }
+
+    /// [`Automation::snapshot`] for a passive read: the same kill switch, allowlist, admission,
+    /// secure-field handling and id scheme, but it never calls [`Platform::wake`], so on macOS
+    /// it does not set `AXManualAccessibility` or change anything else in the target. A
+    /// Chromium, Electron or WebKit app may therefore return a sparser tree than
+    /// [`Automation::snapshot`] would.
+    pub fn snapshot_passive(&self, target: Target, limits: Limits) -> Result<Snapshot> {
+        self.snapshot_inner(target, limits, false)
+    }
+
+    fn snapshot_inner(&self, target: Target, limits: Limits, wake: bool) -> Result<Snapshot> {
         if killed() {
             return Err(Error::Blocked("kill switch engaged".into()));
         }
@@ -465,7 +478,9 @@ impl<P: Platform> Automation<P> {
             );
             self.admit_effect(&eff)?;
         }
-        self.p.wake(target.pid);
+        if wake {
+            self.p.wake(target.pid);
+        }
         let root = self.p.root(&target)?;
         let window_id = target.window_id.or_else(|| self.p.window_of(&root));
         let focused_el = self.p.focused(target.pid).ok().flatten();
@@ -484,6 +499,7 @@ impl<P: Platform> Automation<P> {
             "",
             0,
             &limits,
+            !wake,
             &mut budget,
             &mut truncated,
             &mut used,
@@ -521,6 +537,16 @@ impl<P: Platform> Automation<P> {
         Ok(snap)
     }
 
+    /// One node read of a snapshot walk: [`Platform::read_passive`] for a passive snapshot,
+    /// [`Platform::read`] otherwise.
+    fn read_for(&self, el: &P::El, passive: bool) -> Option<RawNode> {
+        if passive {
+            self.p.read_passive(el)
+        } else {
+            self.p.read(el)
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn walk(
         &self,
@@ -528,6 +554,7 @@ impl<P: Platform> Automation<P> {
         parent_id: &str,
         depth: usize,
         limits: &Limits,
+        passive: bool,
         budget: &mut usize,
         truncated: &mut bool,
         used: &mut std::collections::HashSet<String>,
@@ -539,14 +566,13 @@ impl<P: Platform> Automation<P> {
         fp: &mut u64,
     ) -> Result<Node> {
         let raw = self
-            .p
-            .read(el)
+            .read_for(el, passive)
             .ok_or_else(|| Error::NotFound("element vanished while reading".into()))?;
         *budget = budget.saturating_sub(1);
         let id = self.alloc_id(parent_id, &raw, 0, used);
         self.finish_node(
-            el, raw, id, depth, limits, budget, truncated, used, els, labels, frames, focused,
-            focused_id, fp,
+            el, raw, id, depth, limits, passive, budget, truncated, used, els, labels, frames,
+            focused, focused_id, fp,
         )
     }
 
@@ -558,6 +584,7 @@ impl<P: Platform> Automation<P> {
         id: String,
         depth: usize,
         limits: &Limits,
+        passive: bool,
         budget: &mut usize,
         truncated: &mut bool,
         used: &mut std::collections::HashSet<String>,
@@ -609,6 +636,11 @@ impl<P: Platform> Automation<P> {
             children: vec![],
         };
         if depth >= limits.max_depth {
+            // A passive snapshot is trusted to be complete (it feeds redaction), so children
+            // left unread at the depth limit make it truncated.
+            if passive && !self.p.children(el).is_empty() {
+                *truncated = true;
+            }
             return Ok(node);
         }
         let mut ordinals: HashMap<(String, String), usize> = HashMap::new();
@@ -617,7 +649,11 @@ impl<P: Platform> Automation<P> {
                 *truncated = true;
                 break;
             }
-            let Some(craw) = self.p.read(&child) else {
+            let Some(craw) = self.read_for(&child, passive) else {
+                // A passive child that cannot be read is a gap in the tree, not an absent node.
+                if passive {
+                    *truncated = true;
+                }
                 continue;
             };
             *budget -= 1;
@@ -632,6 +668,7 @@ impl<P: Platform> Automation<P> {
                 cid,
                 depth + 1,
                 limits,
+                passive,
                 budget,
                 truncated,
                 used,
@@ -680,6 +717,17 @@ impl<P: Platform> Automation<P> {
     /// Fails closed: when a region must be masked and the capture cannot be
     /// rewritten, the file is deleted and an error is returned.
     pub fn screenshot_report(&self, target: &Target, path: &Path) -> Result<ShotReport> {
+        self.screenshot_inner(target, path, true)
+    }
+
+    /// [`Automation::screenshot_report`] for a passive read: identical policy, admission,
+    /// redaction and fail-closed behaviour, but the tree it reads to find regions to mask is
+    /// taken with [`Automation::snapshot_passive`], so nothing is woken or changed in the target.
+    pub fn screenshot_report_passive(&self, target: &Target, path: &Path) -> Result<ShotReport> {
+        self.screenshot_inner(target, path, false)
+    }
+
+    fn screenshot_inner(&self, target: &Target, path: &Path, wake: bool) -> Result<ShotReport> {
         // Allowlist first: a refused target reports Blocked whatever the path.
         let app = self.checked_app(target.pid)?;
         if !path.is_absolute() {
@@ -713,12 +761,13 @@ impl<P: Platform> Automation<P> {
                 .ok_or_else(|| Error::NotFound(format!("window of pid {}", target.pid)))?,
         };
         // Read the tree first (fail closed if it cannot be read in full), then capture.
-        let snap = self.snapshot(
+        let snap = self.snapshot_inner(
             Target::window(target.pid, wid),
             Limits {
                 max_depth: 40,
                 max_nodes: 6000,
             },
+            wake,
         )?;
         self.store.lock().unwrap().retain(|s| s.snap.id != snap.id);
         if snap.truncated {

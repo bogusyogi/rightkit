@@ -792,6 +792,35 @@ pub(super) fn read_node(el: &El) -> Option<RawNode> {
     })
 }
 
+/// [`read_node`] for a passive snapshot. SwiftUI sets a human label (`AXDescription`) and
+/// `accessibilityHint` (`AXHelp`, `key=value` lines) together, so `AXDescription` is kept and
+/// each distinct non-empty `AXHelp` line is appended as a new line; with no `AXDescription`
+/// the help is the description. `AXHelp` is never read on a secure node.
+pub(super) fn read_node_passive(el: &El) -> Option<RawNode> {
+    let mut node = read_node(el)?;
+    if node.secure {
+        return Some(node);
+    }
+    if let Some(help) = el.str_attr("AXHelp").filter(|h| !h.is_empty()) {
+        node.description = merge_help(node.description.take(), &help);
+    }
+    Some(node)
+}
+
+/// `description` followed by each non-blank line of `help` it does not already contain.
+fn merge_help(description: Option<String>, help: &str) -> Option<String> {
+    let mut merged = description.unwrap_or_default();
+    for line in help.lines().filter(|l| !l.trim().is_empty()) {
+        if !merged.lines().any(|have| have.trim() == line.trim()) {
+            if !merged.is_empty() {
+                merged.push('\n');
+            }
+            merged.push_str(line);
+        }
+    }
+    (!merged.is_empty()).then_some(merged)
+}
+
 /// The window element for a target: explicit window id, else focused, main, first.
 pub(super) fn window_root(app: &El, window_id: Option<u64>) -> Option<El> {
     let by_id = |id: u64| {

@@ -8,9 +8,9 @@ mod native_input;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[path = "native_input_other.rs"]
 mod native_input;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod native_window;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(target_os = "linux")]
 #[path = "native_window_other.rs"]
 mod native_window;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -26,7 +26,7 @@ mod token;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod viewport;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use native_window::Finder;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 use native_window::NativeTarget;
@@ -137,7 +137,13 @@ impl<R: Runtime> Control<R> {
         self
     }
 
-    #[cfg(windows)]
+    /// Registers a window of another process of the same app. On macOS it is read-only: the
+    /// owner door's `ax` and `screenshot` read it and `native_input` is refused. `find` must
+    /// return a positive process id and a positive `CGWindowID`, taken from an application
+    /// that has already validated the process as its own signed target; the service proves
+    /// that this process owns that window and that the application is unchanged, before and
+    /// after every read, but it cannot tell whether the target is the right one.
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn native_window_in(
         mut self,
         label: &'static str,
@@ -150,7 +156,7 @@ impl<R: Runtime> Control<R> {
         self
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     pub fn native_window_in(
         self,
         _label: &'static str,

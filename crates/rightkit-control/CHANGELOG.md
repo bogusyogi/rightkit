@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.7
+
+- `native_window_in(label, find)` now registers a window on macOS (RightKit#1978, Prana#791); before, the finder was discarded and every native label answered `no_such_target`. The owner door's `ax` and `screenshot` read it, with the same redaction as on Windows: secure fields are withheld from `ax`, and `screenshot` masks them and fails closed when it cannot.
+- `find` returns `(pid, CGWindowID)`. Both must be positive and fit (`i32`, `u32`); anything else is refused. Before reading, the service looks the application up by that pid (`Platform::app`, so an accessory application, activation policy 1, which the application list leaves out, is found) and proves that it has a bundle path, a bundle identity and a start time, and that exactly one window has that id and is owned by that pid. After the reads it asks `find` again and proves the same pid, window, bundle identity, start time and path; a swapped window, a reused pid or a restarted application returns an error and no evidence (a screenshot is deleted unread).
+- macOS reads change nothing: `ax` and `screenshot` use `rightkit-automation` 0.7.10's `snapshot_passive` and `screenshot_report_passive`, which do not wake the target, set `AXManualAccessibility` or write any attribute. `native_input` on a native window answers `bad_request`. Nothing is posted and no window is focused or raised. A Chromium, Electron or WebKit application that builds its tree only when asked may therefore show a sparser tree. A node's `description` keeps `AXDescription` and appends each distinct non-empty `AXHelp` line as a new line (the help alone when there is no `AXDescription`); `AXHelp` is never read on a secure node. The window's application may be a regular or an accessory application and must be on the Accessibility and Screen Recording grants of the host; otherwise the read fails closed.
+- Requires `rightkit-automation` 0.7.10.
+- Windows behaviour is unchanged. Linux still answers `no_such_target` for every native label.
+
 ## 0.6.6
 
 - Replaced the owner's macOS Secure Enclave public key in `OWNER_KEYS`: the previous QA key handle is missing on the owner's Mac. The Dell TPM key, the Linux development keys and all verification code are unchanged.
