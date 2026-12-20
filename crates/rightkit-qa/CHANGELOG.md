@@ -2,6 +2,8 @@
 
 ## 0.10.28
 
+- Run protocol 2 adapters under the existing snapshot. Check the selected installed executable, adapter reports, Gate source identity & lockfile digests without starting Cargo on the installed QA path.
+
 - Capture declared Mac UserDefaults domains and individual Windows startup values. Verify restoration before clearing the recovery marker.
 
 ## 0.10.27
