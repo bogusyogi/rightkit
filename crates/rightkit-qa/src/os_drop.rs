@@ -156,14 +156,15 @@ fn path_bytes(p: &Path) -> std::borrow::Cow<'_, [u8]> {
     std::borrow::Cow::Borrowed(p.as_os_str().as_bytes())
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn path_bytes(p: &Path) -> std::borrow::Cow<'_, [u8]> {
     std::borrow::Cow::Owned(p.to_string_lossy().into_owned().into_bytes())
 }
 
-fn percent_encode_path(p: &Path) -> String {
+/// Percent-encodes `bytes`, keeping unreserved bytes and `/` literal.
+fn percent_encode_bytes(bytes: &[u8]) -> String {
     let mut s = String::new();
-    for &b in path_bytes(p).iter() {
+    for &b in bytes {
         if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
             s.push(b as char);
         } else {
@@ -171,6 +172,52 @@ fn percent_encode_path(p: &Path) -> String {
         }
     }
     s
+}
+
+/// What follows `file://` in the URI of `p`.
+#[cfg(not(windows))]
+fn percent_encode_path(p: &Path) -> String {
+    percent_encode_bytes(&path_bytes(p))
+}
+
+/// What follows `file://` in the URI of `p`: `/D:/dir/a%20b` for a drive path, `server/share/dir`
+/// for a UNC path. `\\?\` and `\\?\UNC\` prefixes are dropped; `.` and `..` components stay.
+#[cfg(windows)]
+fn percent_encode_path(p: &Path) -> String {
+    windows_uri_path(&p.to_string_lossy())
+}
+
+#[cfg(windows)]
+fn windows_uri_path(path: &str) -> String {
+    let slashed = path.replace('\\', "/");
+    let plain = slashed.strip_prefix("//?/").unwrap_or(&slashed);
+    let unc = if slashed.len() != plain.len() {
+        plain
+            .get(..4)
+            .filter(|head| head.eq_ignore_ascii_case("UNC/"))
+            .map(|_| &plain[4..])
+    } else {
+        plain.strip_prefix("//")
+    };
+    if let Some(rest) = unc {
+        let (server, tail) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        return format!(
+            "{}{}",
+            percent_encode_bytes(server.as_bytes()),
+            percent_encode_bytes(tail.as_bytes())
+        );
+    }
+    let bytes = plain.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let (drive, tail) = plain.split_at(2);
+        return format!("/{drive}{}", percent_encode_bytes(tail.as_bytes()));
+    }
+    let encoded = percent_encode_bytes(plain.as_bytes());
+    if encoded.starts_with('/') {
+        encoded
+    } else {
+        format!("/{encoded}")
+    }
 }
 
 /// Drags `payload` from a window of this process onto `at`, and returns what the system answered.
