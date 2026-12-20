@@ -11,7 +11,7 @@ import { assertDesktopSeal, desktopPublisher } from "./desktop-publication.mjs";
 import { admitInstalledQa, sealedL18Problem } from "./release-qa-audit.mjs";
 import { digestBytes } from "./publication-artifacts.mjs";
 import { verifySealedRelease } from "./release-state.mjs";
-import { selectStoredApp } from "./stored-app-input.mjs";
+import { readStoredAppDocument, selectStoredApp } from "./stored-app-input.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(here, "cli", "right-release.mjs");
@@ -94,12 +94,11 @@ export async function runShip({ platform, tier = null, configPath, dryRun = fals
 
   // 2. Build (skip when gate stored already holds the unsigned app for this commit).
   const stored = readStored({ commit, to: "build", repo: repoRoot });
-  let buildReady = false;
-  if (stored?.ok === true) {
-    // A store that holds no unsigned app is rebuilt; a store that holds two, or one that is malformed, is a refusal, not a rebuild.
-    try { selectStoredApp(stored, { commit }); buildReady = true; } catch (error) { if (!/no stored build step .*unsigned-app\.json/.test(String(error?.message))) throw error; }
-  }
-  if (buildReady) {
+  // A cold commit has a workspace report. A timeout or unreadable reply tells us nothing about whether a build is needed.
+  if (!stored || stored.early) throw new Error(`ship stopped before build: ${stored?.problems?.join("; ") || "gate stored returned no build report"}`);
+  const selected = stored.ok === true ? selectStoredApp(stored, { commit, allowMissing: true }) : null;
+  if (selected) {
+    readStoredAppDocument(selected, { commit, platform, app: config.app, version: config.version });
     steps.push({ step: "build", status: "skipped", reason: `stored unsigned app already present for ${commit.slice(0, 12)}` });
     log(`[ship] build: skipped (stored unsigned app already present for ${commit.slice(0, 12)})`);
   } else {
@@ -121,9 +120,9 @@ export async function runShip({ platform, tier = null, configPath, dryRun = fals
       }
       steps.push({ step: "preflight", status: "passed", reason: "completed" });
       const record = readStored({ commit, to: "preflight", repo: repoRoot, requireOutputs: false });
-      const workspaces = !record?.early && Array.isArray(record?.workspaces) ? record.workspaces : [];
+      const workspaces = record?.ok === true && Array.isArray(record.workspaces) ? record.workspaces : [];
       if (!workspaces.length) {
-        const reason = `the gate's preflight record for ${commit.slice(0, 12)} names no workspace to build`;
+        const reason = record?.problems?.join("; ") || `the gate's preflight record for ${commit.slice(0, 12)} names no workspace to build`;
         steps.push({ step: "build", status: "failed", reason });
         throw new Error(`ship stopped at build: ${reason}`);
       }

@@ -73,9 +73,9 @@ import { evaluatePrebuildGates } from "./prebuild-gates.mjs";
 import { RESUME_REFUSED, STORED_APP_ENV, assertBuildAppInGateStep, buildAppOutDir, bundleTargetDir, collectBuildAppTools, collectPayload, denormalizeTree, isSplitTarget, normalizeTree, readStoredAppReceipt, splitTriples } from "./sign-half.mjs";
 import { declaredWindowsIdentity, storedIdentityDigest } from "./windows-identity-plan.mjs";
 import { inRepoSourcesFor, isInRepoPackageLink } from "./in-repo-app.mjs";
-import { selectStoredApp } from "./stored-app-input.mjs";
+import { readStoredAppDocument, selectStoredApp } from "./stored-app-input.mjs";
 import { readGateStored } from "./gate-release-admission.mjs";
-import { UNSIGNED_APP_FILE, STORE_OUTPUT, compareDigests, describeDiff, digestsAgree, restoreUnsignedApp, treeDigests, unsignedAppDocument, validateUnsignedApp, writeUnsignedApp } from "./unsigned-app.mjs";
+import { STORE_OUTPUT, compareDigests, describeDiff, digestsAgree, restoreUnsignedApp, treeDigests, unsignedAppDocument, writeUnsignedApp } from "./unsigned-app.mjs";
 import { PARKED_LINE, RELEASED_LINE, START_BARRIER_ENV, START_BARRIER_PID_ENV, awaitStartBarrier as awaitStartBarrierFile, startBarrierOf } from "./start-barrier.mjs";
 import { UNBOUND_ADVICE_CHECKS, UNBOUND_ADVICE_GATES, unboundRepository } from "./unbound-repository.mjs";
 import { defaultReleaseConfigFile, importReleaseConfig, releaseConfigFieldProblems } from "./release-config.mjs";
@@ -1180,7 +1180,7 @@ function loadStoredInput() {
     const listed = Object.fromEntries(Object.entries(again.files).map(([rel, value]) => [rel.slice(STORE_OUTPUT.length + 1), value]));
     const drift = compareDigests(listed, receipt.expected);
     if (!digestsAgree(drift)) throw new Error(`the receipt does not list what the gate stored for ${commit} (${describeDiff(drift)})`);
-    document = validateUnsignedApp(JSON.parse(readFileSync(path.join(receipt.workDir, STORE_OUTPUT, UNSIGNED_APP_FILE), "utf8")), { commit: receipt.commit, platform: opts.platform, app: config.app, version: config.version });
+    document = readStoredAppDocument(again, { commit, platform: opts.platform, app: config.app, version: config.version }, { root: receipt.workDir });
   } catch (error) { fail(`the stored unsigned app cannot be read (${error.message}); run it through \`right-release package\`, which takes it from the gate's store`); }
   return { receipt, document };
 }
