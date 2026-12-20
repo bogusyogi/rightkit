@@ -1,4 +1,4 @@
-//! Registry consumer for rightkit-system-monitor 0.3.1: builds against the published API only.
+//! Registry consumer for rightkit-system-monitor 0.3.4: builds against the published API only.
 use rightkit_system_monitor::{processes, procs, set_state_directory, system_status};
 
 fn check(ok: bool, what: &str) {

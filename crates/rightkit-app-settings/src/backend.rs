@@ -25,6 +25,9 @@ const ENVELOPE_VALUES: &str = "values";
 const ENVELOPE_REVISION: &str = "revision";
 const LOCK_WAIT: Duration = Duration::from_secs(10);
 
+mod snapshot;
+pub use snapshot::{read_rebuildable_snapshot, replace_rebuildable_snapshot};
+
 /// The edit [`SettingsBackend::patch_ordered`] runs, returning the layout of what it commits.
 type OrderedEdit<'a> = dyn FnMut(Option<&Stored>) -> Result<(Edit, KeyLayout), Error> + 'a;
 

@@ -647,7 +647,7 @@
     "rightkit-app-icon": "0.1.2",
     "rightkit-app-lock": "0.1.2",
     "rightkit-app-manager": "0.2.5",
-    "rightkit-app-settings": "0.4.5",
+    "rightkit-app-settings": "0.4.6",
     "rightkit-app-update": "0.2.1",
     "rightkit-apple-ops": "0.2.0",
     "rightkit-approvals": "0.2.4",
@@ -817,7 +817,7 @@
     "rightkit-sync": "0.4.5",
     "rightkit-sync-keys": "0.1.0",
     "rightkit-sysmem": "0.1.0",
-    "rightkit-system-monitor": "0.3.3",
+    "rightkit-system-monitor": "0.3.4",
     "rightkit-tauri-shell": "0.8.15",
     "rightkit-terminal-ui": "0.3.0",
     "rightkit-text-polish": "0.1.4",
@@ -1370,7 +1370,8 @@
       "0.4.1",
       "0.4.2",
       "0.4.3",
-      "0.4.4"
+      "0.4.4",
+      "0.4.5"
     ],
     "rightkit-app-update": [
       "0.2.0"
@@ -2342,7 +2343,8 @@
     "rightkit-system-monitor": [
       "0.3.0",
       "0.3.1",
-      "0.3.2"
+      "0.3.2",
+      "0.3.3"
     ],
     "rightkit-tauri": [
       "0.1.1"

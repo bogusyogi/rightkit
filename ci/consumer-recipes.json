@@ -2260,9 +2260,9 @@
       "pkId": "PK04",
       "id": "ci/consumers/rightkit-app-settings/src/main.rs",
       "files": {
-        "Cargo.toml": "5d9ceed176230c65813bc20d3c54024f5854f715604a65d598562497d20a8647",
-        "README.md": "d04715c60bc17f93254375ddff629e2acc170cd7ad46241f325943ed688152b5",
-        "src/main.rs": "acb605e873cb4d2d819eee90e4047cebfbd3ac1d7f9a3095053658c522e9fcfa"
+        "Cargo.toml": "30ab1b31ce634fd4751da1b40dac1e7896f9ba4c3e5e29d7fa419018b4816a22",
+        "README.md": "ed9469dc9b44d7ad84fac2d146116e9013f3a9b0721ee72d0dc7729357e9d26e",
+        "src/main.rs": "0664545c7512a8a68896ec174a7f498b082deb86f849afb0bcd8acd5d82350dd"
       }
     },
     "rightkit-crash": {
@@ -3562,9 +3562,9 @@
       "pkId": "PK118",
       "id": "ci/consumers/rightkit-system-monitor/src/main.rs",
       "files": {
-        "Cargo.toml": "51a5f36600cd37c36a1f688427f76659a12989f55738b8afa88beb0a20387056",
-        "README.md": "1550b98c41d0c68b1bc44e4c91024eec4491a4e37fd8793d9bbf5d415616f341",
-        "src/main.rs": "f800184518433a1c4558b84669a4998565ac73996159562f44e11d34e4cf901e"
+        "Cargo.toml": "949d918b51cffdd5e4af6c7b500d5036fd58da3d6b8fbb089cfc58e1b41d2945",
+        "README.md": "8028c86f4018db59ccfef640ecb317565e24e17e133d978adfe4f6c9ec008ea1",
+        "src/main.rs": "0c96ff7d8ad5a13ab9301b1087923e3f159b9ba3b169b2d5a234d0ec6c2e1957"
       }
     },
     "rightkit-terminal-ui": {

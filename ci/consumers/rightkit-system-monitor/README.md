@@ -1,6 +1,6 @@
-# rightkit-system-monitor 0.3.1 registry consumer
+# rightkit-system-monitor 0.3.4 registry consumer
 
-Standalone consumer, outside the workspace, pinning `rightkit-system-monitor =0.3.1` exactly. It installs the crate from the sealed archive through the offline directory registry and runs `src/main.rs`, which exits non-zero on the first failed check.
+Standalone consumer, outside the workspace, pinning `rightkit-system-monitor =0.3.4` exactly. It installs the crate from the sealed archive through the offline directory registry and runs `src/main.rs`, which exits non-zero on the first failed check.
 
 ## What it proves
 
