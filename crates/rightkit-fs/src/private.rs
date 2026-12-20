@@ -1255,8 +1255,16 @@ fn native_restrict_owner_only(file: &std::fs::File, path: &Path) -> crate::error
         .map_err(|error| FsError::io(path, error))?
         .is_dir();
     let token_info = current_process_token_user(path)?;
+    // SAFETY: TOKEN_USER starts with a SID pointer inside the retained allocation.
+    let token_sid = unsafe { *(token_info.as_ptr().cast::<*mut c_void>()) };
+    // Already owner-only and owned by the token user: write nothing. SetSecurityInfo on a folder
+    // rewrites every inheriting descendant even when the DACL is unchanged, so an unconditional
+    // write walks the whole subtree on each call (bogusyogi/prana#856).
+    if is_owner_only_handle(file, path)? && handle_owner_is(file, token_sid, path)? {
+        return Ok(());
+    }
     unsafe {
-        let sid = *(token_info.as_ptr().cast::<*mut c_void>());
+        let sid = token_sid;
         let mut owner = std::ptr::null_mut();
         let mut descriptor = std::ptr::null_mut();
         let owner_result = GetSecurityInfo(
