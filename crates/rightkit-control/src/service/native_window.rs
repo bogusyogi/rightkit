@@ -1,6 +1,6 @@
 use rightkit_automation::{native, Limits, Node, Policy, Target, WindowInfo};
 #[cfg(target_os = "macos")]
-use rightkit_automation::{AppInfo, Automation, NativePlatform, Platform};
+use rightkit_automation::{AppInfo, Automation, NativePlatform};
 use rightkit_daemon::ServiceError;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -121,17 +121,17 @@ fn locate(t: &NativeTarget) -> Result<(i32, u64), Box<ServiceError>> {
 /// apart from a later process with the same id (bundle path, bundle identity and start
 /// time), and that exactly one window has `window` and is owned by that process. The
 /// application is looked up by process id, not listed, so an accessory application
-/// (activation policy 1), which `apps()` leaves out, is found too.
+/// (activation policy 1), which `apps()` leaves out, is found too. It must have a real
+/// bundle identifier; the localized-name fallback of `Platform::app` is not accepted.
 #[cfg(target_os = "macos")]
 fn prove(
     automation: &Automation<NativePlatform>,
     pid: i32,
     window: u64,
 ) -> Result<(AppInfo, WindowInfo), Box<ServiceError>> {
-    let app = automation
-        .platform()
-        .app(pid)
-        .ok_or_else(|| failed("this process is not a running application"))?;
+    let app = automation.platform().bundle_app(pid).ok_or_else(|| {
+        failed("this process is not a running application with a bundle identifier")
+    })?;
     if app.pid != pid {
         return Err(failed("the lookup returned a different process"));
     }

@@ -58,6 +58,13 @@ impl MacPlatform {
     pub fn new() -> Self {
         MacPlatform
     }
+
+    /// The running application with `pid`, found by process id like [`Platform::app`] (so
+    /// accessory applications are included), but only if that application has a real,
+    /// nonempty bundle identifier. Never falls back to the localized name.
+    pub fn bundle_app(&self, pid: i32) -> Option<AppInfo> {
+        appkit::bundle_app(pid)
+    }
 }
 
 /// Post one press and release of a system-defined aux key (`NX_KEYTYPE_*`, see
