@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.120-rc.13
+
+- Installed QA can run several release-critical journeys built by one Cargo command. The producer verifies each stored copy and keeps one executable per original path. A difference in bytes or Cargo identity blocks the run (rightkit#1978, Prana#888).
+
 ## 0.6.120-rc.12
 
 - **A nested journey crate can be named in `qa.journeys.prebuilt.guard` (rightkit#1978, Prana#863).** Name it by its exact relative path below the app root, for example `hub/qa-e2e`, and keep the defaults `rightkit-qa.toml` and `package.json` in the list. Two guard entries that end the same crate folder are refused.
