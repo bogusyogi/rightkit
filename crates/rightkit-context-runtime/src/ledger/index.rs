@@ -56,7 +56,7 @@ impl FtsDocumentSummary {
         let mut documents = HashMap::<String, FtsDocumentRows>::new();
         let mut visited = 0usize;
         while let Some(row) = cursor.next().map_err(|error| error.to_string())? {
-            if visited % FTS_SCAN_CHECK_INTERVAL == 0 {
+            if visited.is_multiple_of(FTS_SCAN_CHECK_INTERVAL) {
                 budget.check()?;
             }
             visited = visited.saturating_add(1);
