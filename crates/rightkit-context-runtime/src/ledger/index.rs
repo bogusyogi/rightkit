@@ -1,10 +1,10 @@
 //! Generation-bound structural nodes, safe Unicode query processing, and Ledger-local FTS.
 
-use super::{outline::build_outline_from_ast, LedgerDb};
+use super::{limits::WorkBudget, outline::build_outline_from_ast, LedgerDb};
 use comrak::{nodes::NodeValue, parse_document, Arena, Options};
 use rightkit_db::rusqlite::{self, Transaction};
 use rightkit_fs::digest::sha256_bytes;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use unicode_normalization::UnicodeNormalization;
 
 pub const PROJECTION_SCHEMA_VERSION: &str = "ledger.projection.v5";
@@ -24,6 +24,195 @@ pub(crate) struct IndexDocumentInput<'a> {
     pub parser_version: &'a str,
 }
 
+/// Exact `ledger_node_fts` rows of one document.
+#[derive(Clone, Copy, Debug)]
+struct FtsDocumentRows {
+    count: i64,
+    min_rowid: i64,
+    max_rowid: i64,
+}
+
+/// Rows between budget checks while streaming `ledger_node_fts`.
+const FTS_SCAN_CHECK_INTERVAL: usize = 1024;
+
+/// Exact FTS row count and rowid bounds per document, aggregated in Rust from
+/// one streaming scan. `doc_id` is UNINDEXED, so every per-document FTS lookup
+/// is a full virtual-table scan; this pays that scan once. The scan checks the
+/// work budget between rows, and memory is charged per distinct document, never
+/// per node.
+#[derive(Debug)]
+pub(crate) struct FtsDocumentSummary {
+    documents: HashMap<String, FtsDocumentRows>,
+}
+
+impl FtsDocumentSummary {
+    fn load(tx: &Transaction<'_>, budget: &WorkBudget) -> Result<Self, String> {
+        // Key, value, and a conservative allowance for hash table growth.
+        let entry_overhead = 2 * std::mem::size_of::<(String, FtsDocumentRows)>() + 1;
+        let mut statement = tx
+            .prepare("SELECT doc_id, rowid FROM ledger_node_fts")
+            .map_err(|error| error.to_string())?;
+        let mut cursor = statement.query([]).map_err(|error| error.to_string())?;
+        let mut documents = HashMap::<String, FtsDocumentRows>::new();
+        let mut visited = 0usize;
+        while let Some(row) = cursor.next().map_err(|error| error.to_string())? {
+            if visited.is_multiple_of(FTS_SCAN_CHECK_INTERVAL) {
+                budget.check()?;
+            }
+            visited = visited.saturating_add(1);
+            // A NULL doc_id can never match `doc_id=?`, so it has no owner.
+            let value = row.get_ref(0).map_err(|error| error.to_string())?;
+            let Some(doc_id) = value.as_str_or_null().map_err(|error| error.to_string())? else {
+                continue;
+            };
+            let rowid: i64 = row.get(1).map_err(|error| error.to_string())?;
+            if let Some(rows) = documents.get_mut(doc_id) {
+                rows.count = rows.count.saturating_add(1);
+                rows.min_rowid = rows.min_rowid.min(rowid);
+                rows.max_rowid = rows.max_rowid.max(rowid);
+                continue;
+            }
+            budget.charge_bytes(doc_id.len().saturating_add(entry_overhead))?;
+            let exhausted = || "ledger_source_byte_budget_exhausted".to_owned();
+            documents.try_reserve(1).map_err(|_| exhausted())?;
+            let mut owned = String::new();
+            owned
+                .try_reserve_exact(doc_id.len())
+                .map_err(|_| exhausted())?;
+            owned.push_str(doc_id);
+            documents.insert(
+                owned,
+                FtsDocumentRows {
+                    count: 1,
+                    min_rowid: rowid,
+                    max_rowid: rowid,
+                },
+            );
+        }
+        Ok(Self { documents })
+    }
+}
+
+/// A summary kept on one writer connection between clean syncs. It is only
+/// reusable while no other connection has committed (`data_version`) and this
+/// connection has changed no row (`total_changes`) since it was published.
+#[derive(Debug)]
+pub(crate) struct FtsSummaryCache {
+    data_version: i64,
+    total_changes: i64,
+    summary: FtsDocumentSummary,
+}
+
+fn connection_stamp(tx: &Transaction<'_>) -> rusqlite::Result<(i64, i64)> {
+    let data_version = tx.query_row("PRAGMA main.data_version", [], |row| row.get(0))?;
+    let total_changes = tx.query_row("SELECT total_changes()", [], |row| row.get(0))?;
+    Ok((data_version, total_changes))
+}
+
+/// FTS knowledge of one sync transaction. The summary is loaded by
+/// `ensure_summary` before the first FTS mutation, and a document replaced by
+/// this sync is tracked as dirty: its summary row is stale, so later visits use
+/// direct exact SQL, as does any visit while no summary is loaded.
+#[derive(Debug)]
+pub(crate) struct FtsSyncState {
+    data_version: i64,
+    summary: Option<FtsDocumentSummary>,
+    dirty: BTreeSet<String>,
+}
+
+impl FtsSyncState {
+    /// Call inside the sync transaction after its first read and before any
+    /// write. A previous summary is kept only when both stamps still match.
+    pub(crate) fn begin(
+        tx: &Transaction<'_>,
+        previous: Option<FtsSummaryCache>,
+    ) -> rusqlite::Result<Self> {
+        let (data_version, total_changes) = connection_stamp(tx)?;
+        let summary = previous
+            .filter(|cache| {
+                cache.data_version == data_version && cache.total_changes == total_changes
+            })
+            .map(|cache| cache.summary);
+        Ok(Self {
+            data_version,
+            summary,
+            dirty: BTreeSet::new(),
+        })
+    }
+
+    /// Call after the sync's last write, immediately before commit. Yields a
+    /// cache to publish after a successful commit, only when this sync left
+    /// every FTS row untouched and no other connection committed meanwhile.
+    pub(crate) fn finish(self, tx: &Transaction<'_>) -> rusqlite::Result<Option<FtsSummaryCache>> {
+        let Some(summary) = self.summary else {
+            return Ok(None);
+        };
+        if !self.dirty.is_empty() {
+            return Ok(None);
+        }
+        let (data_version, total_changes) = connection_stamp(tx)?;
+        Ok(
+            (data_version == self.data_version).then_some(FtsSummaryCache {
+                data_version,
+                total_changes,
+                summary,
+            }),
+        )
+    }
+
+    /// Loads the summary unless a still-valid cached one is present. Call after
+    /// `begin` and before any write, only when the sync visits documents.
+    /// Budget errors (`ledger_*`) are returned unchanged.
+    pub(crate) fn ensure_summary(
+        &mut self,
+        tx: &Transaction<'_>,
+        budget: &WorkBudget,
+    ) -> Result<(), String> {
+        if self.summary.is_none() {
+            self.summary = Some(FtsDocumentSummary::load(tx, budget)?);
+        }
+        Ok(())
+    }
+
+    fn document_row_count(&mut self, tx: &Transaction<'_>, doc_id: &str) -> rusqlite::Result<i64> {
+        if !self.dirty.contains(doc_id) {
+            if let Some(summary) = &self.summary {
+                return Ok(summary.documents.get(doc_id).map_or(0, |rows| rows.count));
+            }
+        }
+        tx.query_row(
+            "SELECT COUNT(*) FROM ledger_node_fts WHERE doc_id=?1",
+            [doc_id],
+            |row| row.get(0),
+        )
+    }
+
+    fn delete_document_rows(&mut self, tx: &Transaction<'_>, doc_id: &str) -> rusqlite::Result<()> {
+        let summarized = match &self.summary {
+            Some(summary) if !self.dirty.contains(doc_id) => {
+                Some(summary.documents.get(doc_id).copied())
+            }
+            _ => None,
+        };
+        match summarized {
+            // Rowids need not be contiguous; the doc_id predicate keeps any
+            // neighbouring document's rows and the bounds cover stale extras.
+            Some(Some(rows)) => {
+                tx.execute(
+                    "DELETE FROM ledger_node_fts WHERE rowid BETWEEN ?1 AND ?2 AND doc_id=?3",
+                    rusqlite::params![rows.min_rowid, rows.max_rowid, doc_id],
+                )?;
+            }
+            Some(None) => {}
+            None => {
+                tx.execute("DELETE FROM ledger_node_fts WHERE doc_id=?1", [doc_id])?;
+            }
+        }
+        self.dirty.insert(doc_id.to_owned());
+        Ok(())
+    }
+}
+
 /// Returns whether the bounded manifest record was stored for this
 /// publication — `Ok(false)` means the document's nodes exceeded the manifest
 /// byte budget, so the index is published without manifest history.
@@ -31,14 +220,36 @@ pub(crate) fn replace_document_index_tx(
     tx: &Transaction<'_>,
     input: &IndexDocumentInput<'_>,
 ) -> rusqlite::Result<bool> {
+    replace_document_index_inner(tx, input, None)
+}
+
+/// Sync-path replacement: FTS rows are found through the sync's exact summary.
+pub(crate) fn replace_synced_document_index_tx(
+    tx: &Transaction<'_>,
+    input: &IndexDocumentInput<'_>,
+    fts: &mut FtsSyncState,
+) -> rusqlite::Result<bool> {
+    replace_document_index_inner(tx, input, Some(fts))
+}
+
+fn replace_document_index_inner(
+    tx: &Transaction<'_>,
+    input: &IndexDocumentInput<'_>,
+    fts: Option<&mut FtsSyncState>,
+) -> rusqlite::Result<bool> {
     tx.execute(
         "DELETE FROM ledger_index_publications WHERE doc_id=?1",
         [input.doc_id],
     )?;
-    tx.execute(
-        "DELETE FROM ledger_node_fts WHERE doc_id=?1",
-        [input.doc_id],
-    )?;
+    match fts {
+        Some(fts) => fts.delete_document_rows(tx, input.doc_id)?,
+        None => {
+            tx.execute(
+                "DELETE FROM ledger_node_fts WHERE doc_id=?1",
+                [input.doc_id],
+            )?;
+        }
+    }
     tx.execute(
         "DELETE FROM ledger_query_alias_evidence WHERE doc_id=?1",
         [input.doc_id],
@@ -338,7 +549,11 @@ pub(crate) fn document_index_is_current_tx(
     doc_id: &str,
     parser_version: &str,
     content_hash: &str,
+    fts: &mut FtsSyncState,
 ) -> rusqlite::Result<bool> {
+    // Exact FTS rows of this document; the summary replaces a per-document scan
+    // of the whole UNINDEXED-doc_id FTS table.
+    let fts_rows = fts.document_row_count(tx, doc_id)?;
     tx.query_row(
         "SELECT EXISTS(
              SELECT 1 FROM ledger_index_publications publication
@@ -353,9 +568,7 @@ pub(crate) fn document_index_is_current_tx(
                AND publication.node_count=(
                    SELECT COUNT(*) FROM ledger_nodes node WHERE node.doc_id=?1
                )
-               AND publication.node_count=(
-                   SELECT COUNT(*) FROM ledger_node_fts fts WHERE fts.doc_id=?1
-               )
+               AND publication.node_count=?8
          )",
         rusqlite::params![
             doc_id,
@@ -365,6 +578,7 @@ pub(crate) fn document_index_is_current_tx(
             TOKENIZER_ID,
             QUERY_NORMALIZER_VERSION,
             content_hash,
+            fts_rows,
         ],
         |row| row.get(0),
     )

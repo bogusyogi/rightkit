@@ -4,6 +4,7 @@
 //! rows are projections of the current worktree and may be discarded and
 //! rebuilt at any time.
 
+use super::index::FtsSummaryCache;
 use rightkit_db::rusqlite::{self, Connection};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -36,6 +37,8 @@ CREATE TABLE IF NOT EXISTS ledger_doc_artifacts (
 );
 CREATE INDEX IF NOT EXISTS idx_ledger_doc_artifacts_root_state
   ON ledger_doc_artifacts(repository_root, lifecycle_state, index_generation);
+CREATE INDEX IF NOT EXISTS idx_ledger_doc_artifacts_root_superseded
+  ON ledger_doc_artifacts(repository_root, superseded_by);
 CREATE TABLE IF NOT EXISTS ledger_doc_projections (
     parent_doc_id TEXT NOT NULL,
     kind TEXT NOT NULL,
@@ -168,6 +171,9 @@ const LEDGER_INDEX_FILE_NAME: &str = "ledger-index.sqlite3";
 pub struct LedgerDb {
     connection: Mutex<Connection>,
     path: Option<PathBuf>,
+    /// Exact per-document FTS summary left by the last clean sync on this
+    /// connection. Touched only while the connection lock is held.
+    fts_summary: Mutex<Option<FtsSummaryCache>>,
 }
 
 impl LedgerDb {
@@ -201,6 +207,7 @@ impl LedgerDb {
         Ok(Self {
             connection: Mutex::new(connection),
             path: Some(path.to_path_buf()),
+            fts_summary: Mutex::new(None),
         })
     }
 
@@ -212,6 +219,7 @@ impl LedgerDb {
             "ledger_erasure_fences",
             "ledger_doc_artifacts",
             "idx_ledger_doc_artifacts_root_state",
+            "idx_ledger_doc_artifacts_root_superseded",
             "ledger_doc_projections",
             "idx_ledger_doc_projections_parent_generation",
             "ledger_nodes",
@@ -251,6 +259,7 @@ impl LedgerDb {
             // writable connection; rightkit's query_only reader would refuse them.
             connection: Mutex::new(Self::open_connection(path)?),
             path: Some(path.to_path_buf()),
+            fts_summary: Mutex::new(None),
         })
     }
 
@@ -280,6 +289,7 @@ impl LedgerDb {
         Self {
             connection: Mutex::new(connection),
             path: None,
+            fts_summary: Mutex::new(None),
         }
     }
 
@@ -291,5 +301,30 @@ impl LedgerDb {
         self.connection
             .lock()
             .unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Take the retained FTS summary out, leaving none. The connection guard is
+    /// the witness that the caller holds the writer, so the summary cannot be
+    /// taken or published beside a concurrent mutation of this connection.
+    pub(crate) fn take_fts_summary(
+        &self,
+        _held: &MutexGuard<'_, Connection>,
+    ) -> Option<FtsSummaryCache> {
+        self.fts_summary
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take()
+    }
+
+    /// Retain a summary for the next clean sync on this connection.
+    pub(crate) fn publish_fts_summary(
+        &self,
+        _held: &MutexGuard<'_, Connection>,
+        cache: FtsSummaryCache,
+    ) {
+        *self
+            .fts_summary
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(cache);
     }
 }
