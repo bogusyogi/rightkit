@@ -93,9 +93,34 @@ export function rewriteListing({ listingBytes, folder, sums, id, readFile }) {
 /** What the journey run reads from the gate's one shared build copy by path; overridable by `qa.journeys.prebuilt.guard`. */
 export const DEFAULT_GUARD = ["rightkit-qa.toml", "package.json"];
 const normalized = (bytes) => sha256(Buffer.from(bytes).toString("latin1").replaceAll("\r\n", "\n"));
-/** The build copy roots the test binaries read at run time: the parent of each artifact's package folder (the `app_root_from` rule). */
-export function copyRootsOf(listing) {
-  return [...new Set(packageDirsOf(listing).map((dir) => path.dirname(dir)))];
+/** One guard entry as a plain relative path below the app root. Absolute paths, drive letters, empty, `.` and `..` segments are refused. */
+function guardPath(entry) {
+  const rel = String(entry).replaceAll("\\", "/").replace(/\/+$/, "");
+  if (!rel || rel.startsWith("/") || /^[A-Za-z]:/.test(rel) || rel.split("/").some((part) => part === "" || part === "." || part === "..")) throw refuse(`guard entry ${JSON.stringify(String(entry))} is not a plain relative path below the app root`);
+  return rel;
+}
+/**
+ * Where each artifact's crate sits in the build copy: { dir, rel, root }. A crate directly under the app root is `rel` = its folder
+ * name, `root` = its parent (the `app_root_from` rule). A crate nested below the app root is named in `guard` by its exact relative
+ * path (`hub/qa-e2e`, `qa/steps`): the package folder must end with that path, and the app root is what remains. Two guard entries
+ * that both end the folder are ambiguous and refused.
+ */
+export function crateLocationsOf(listing, guard = []) {
+  const nestedEntries = [...new Set(guard.map(guardPath))].filter((entry) => entry.includes("/"));
+  return packageDirsOf(listing).map((dir) => {
+    const slashed = dir.replaceAll("\\", "/");
+    const named = nestedEntries.filter((entry) => slashed.endsWith(`/${entry}`));
+    if (named.length > 1) throw refuse(`the crate folder ${dir} matches several guard entries (${named.join(", ")}); name its exact path below the app root once`);
+    if (named.length === 0) return { dir, rel: path.basename(dir), root: path.dirname(dir) };
+    const cut = dir.length - named[0].length - 1;
+    let root = dir.slice(0, cut);
+    if (!root || /^[A-Za-z]:$/.test(root)) root = dir.slice(0, cut + 1);
+    return { dir, rel: named[0], root };
+  });
+}
+/** The build copy roots the test binaries read at run time: the app root of each artifact's package folder; `guard` names nested crates. */
+export function copyRootsOf(listing, guard = []) {
+  return [...new Set(crateLocationsOf(listing, guard).map((location) => location.root))];
 }
 /** Each artifact's package folder (its crate: helpers, sources), which the run also reads by path. */
 export function packageDirsOf(listing) {
@@ -114,7 +139,7 @@ export function packageDirsOf(listing) {
  * Refuses on any difference or missing file. Line endings are normalised so a Windows checkout does not read as a change.
  */
 export function verifyBuildCopy({ listing, repoRoot, commit, appSubpath, guard = DEFAULT_GUARD, spawn = spawnSync, readFile = (file) => readFileSync(file) }) {
-  const roots = copyRootsOf(listing);
+  const roots = copyRootsOf(listing, guard);
   if (roots.length === 0) throw refuse("the listing names no package manifest_path, so the build copy the run reads cannot be located");
   const sub = String(appSubpath ?? "").replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
   const git = (args) => {
@@ -123,12 +148,12 @@ export function verifyBuildCopy({ listing, repoRoot, commit, appSubpath, guard =
     return result.stdout;
   };
   const tracked = [];
-  // The crate folders are always guarded; every entry must match a tracked file, or the check would pass on nothing.
-  const crates = packageDirsOf(listing).map((dir) => path.basename(dir));
-  for (const entry of [...new Set([...guard, ...crates])]) {
-    const rel = [sub, String(entry).replaceAll("\\", "/")].filter(Boolean).join("/");
+  // The crate folders (by their exact path below the app root) are always guarded; every entry must match a tracked file, or the check would pass on nothing.
+  const crates = crateLocationsOf(listing, guard).map((location) => location.rel);
+  for (const entry of [...new Set([...guard.map(guardPath), ...crates])]) {
+    const rel = [sub, entry].filter(Boolean).join("/");
     const files = Buffer.from(git(["ls-tree", "-r", "--name-only", "-z", commit, "--", rel])).toString("utf8").split("\0").filter(Boolean);
-    if (!files.length) throw refuse(`guard entry ${entry} matches no file tracked at ${String(commit).slice(0, 12)} under ${sub || "the repository root"}; name what the journey run reads`);
+    if (!files.length) throw refuse(`guard entry ${entry} matches no file tracked at ${String(commit).slice(0, 12)} under ${sub || "the repository root"}; name what the journey run reads (a crate below the app root is named by its path, for example hub/qa-e2e)`);
     tracked.push(...files);
   }
   for (const root of roots) {
