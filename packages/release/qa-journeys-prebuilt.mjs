@@ -210,6 +210,18 @@ export function mergeJourneyInputs(inputs) {
   for (const other of inputs) {
     if (JSON.stringify(other.attestation.command) !== JSON.stringify(first.attestation.command)) throw refuse(`${first.id} and ${other.id} declare different build commands; \`journeys run\` takes one listing, so name one build per run with --id`);
     if (other.attestation.request_id !== first.attestation.request_id) throw refuse(`${first.id} and ${other.id} were kept by different gate build steps; build them in one step`);
+    if (other.attestation.schema !== PREBUILT_SCHEMA) throw refuse(`${other.id} carries attestation schema ${JSON.stringify(other.attestation.schema ?? null)}, not ${PREBUILT_SCHEMA}`);
+    if (!HEX64.test(other.attestation.request_sha256 ?? "")) throw refuse(`${other.id} carries no valid request_sha256`);
+    if (other.attestation.request_sha256 !== first.attestation.request_sha256) throw refuse(`${first.id} and ${other.id} carry different request_sha256 (${first.attestation.request_sha256} and ${other.attestation.request_sha256}); they were not built by one gate build`);
+  }
+  // Before any filtering: one attested output path may not carry two different digests, or the later would silently replace the earlier.
+  const digests = new Map();
+  for (const input of inputs) {
+    for (const output of input.attestation.outputs) {
+      const have = digests.get(output.path);
+      if (have && have.sha256 !== output.sha256) throw refuse(`${have.id} and ${input.id} attest different digests (${have.sha256} and ${output.sha256}) for the output ${output.path}`);
+      if (!have) digests.set(output.path, { id: input.id, sha256: output.sha256 });
+    }
   }
   const lines = [];
   const seen = new Set();
@@ -234,6 +246,7 @@ export function mergeJourneyInputs(inputs) {
           originals.set(artifact.original, { id: input.id, sha256: artifact.sha256, identity, stored: artifact.stored });
           kept.add(artifact.stored);
         } else {
+          if (!path.isAbsolute(artifact.original)) throw refuse(`${held.id} and ${input.id} name the executable ${JSON.stringify(artifact.original)} by a relative path, which does not identify one executable; only an absolute original path can be deduplicated`);
           if (held.sha256 !== artifact.sha256) throw refuse(`${held.id} and ${input.id} hold different bytes (${held.sha256} and ${artifact.sha256}) for the executable ${artifact.original}`);
           if (held.identity !== identity) throw refuse(`${held.id} and ${input.id} describe the executable ${artifact.original} as different package, target or profile`);
           if (artifact.stored !== held.stored) dropped.add(artifact.stored);
