@@ -412,6 +412,7 @@ impl KeyboardTiming {
 /// and call the setters before or after the hooks are installed.
 pub struct KeyboardState {
     recording_active: AtomicBool,
+    ctrl_escape_enabled: AtomicBool,
     onboarding_test_active: AtomicBool,
     onboarding_ptt_preview_active: AtomicBool,
     ctrl_down: AtomicBool,
@@ -473,6 +474,7 @@ impl KeyboardState {
     pub const fn new(event_sink: EventSink, timing: KeyboardTiming) -> Self {
         Self {
             recording_active: AtomicBool::new(false),
+            ctrl_escape_enabled: AtomicBool::new(true),
             onboarding_test_active: AtomicBool::new(false),
             onboarding_ptt_preview_active: AtomicBool::new(false),
             ctrl_down: AtomicBool::new(false),
@@ -1018,6 +1020,13 @@ impl KeyboardState {
         self.ptt_end(PttEvent::Cancel(no_key_cause()), None);
     }
 
+    /// Use the built-in Ctrl+Escape cancel guard (the default). Turn it off
+    /// when the host registers a different cancel chord. A key-up already
+    /// owed to this hook is still paired with its original key-down.
+    pub fn set_ctrl_escape_enabled(&self, enabled: bool) {
+        self.ctrl_escape_enabled.store(enabled, Ordering::Relaxed);
+    }
+
     /// The host's statement of its own state. `false` means the host's recording is over (manual
     /// stop, cancel, error, or any state change that is not "recording"): the gesture is cleared so
     /// the later release does not try to stop a finished capture, and NO end event is sent, because
@@ -1308,7 +1317,8 @@ impl KeyboardState {
         let is_keydown = event.down;
         let recording_active = self.recording_active.load(Ordering::Relaxed);
         let chord_test_active = self.onboarding_test_active.load(Ordering::Relaxed);
-        let hook_active = recording_active || chord_test_active;
+        let hook_active = (recording_active || chord_test_active)
+            && self.ctrl_escape_enabled.load(Ordering::Relaxed);
         let (next_ctrl_down, transition_should_cancel, transition_should_swallow) =
             ctrl_cancel_transition(
                 self.ctrl_down.load(Ordering::Relaxed),

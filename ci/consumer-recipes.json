@@ -2838,7 +2838,7 @@
       "pkId": "PK35",
       "id": "ci/consumers/rightkit-hotkeys/src/main.rs",
       "files": {
-        "Cargo.toml": "f10b83f8896c08ac2cce18f83112ac9f18faf6903e181b5c0f624675b627d9ca",
+        "Cargo.toml": "e45b979ff17cb7a2811e821fc42e4c84d4da218416508e5c5db4786c1ceacb62",
         "README.md": "5a1379416113cf7d191e32973e0c2c6c4b71877bc59f4fcfb2ee306e617f691c",
         "src/main.rs": "21803204b0792aca6ae78cc6e1928ec13fe8a9a6aea5c1f23ddd23f1ba350ecd"
       }

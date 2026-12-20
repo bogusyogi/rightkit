@@ -12036,7 +12036,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-hotkeys"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "rightkit-automation",
  "windows-sys 0.61.2",

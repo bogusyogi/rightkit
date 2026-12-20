@@ -1,6 +1,9 @@
 # Changelog
 
 
+## 0.1.9
+- Accept owned chord text for configurable tap and hold shortcuts. A host with its own cancel shortcut can release Ctrl+Escape without disabling push-to-talk.
+
 ## 0.1.8
 - Add `ConflictState` (`new`, `snapshot`, `publish`): the process-wide current registration conflict with a store, emit and show-on-conflict sequence. Additive.
 
