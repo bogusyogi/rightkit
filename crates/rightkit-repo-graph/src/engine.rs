@@ -4881,46 +4881,38 @@ fn status(
     db_path: &Path,
 ) -> Result<Value, BlueprintError> {
     context.check()?;
+    // Before the build's seed is committed no generation is readable: the store is absent, a
+    // file without schema, a readable schema without rows, or a partly written envelope. A live
+    // construction holder proves a build in flight through every one of those windows, so each
+    // answers `building` without invented metadata; with no live holder each answers as before.
     if !db_path.exists() {
-        return Ok(status_value(
-            request, root, db_path, "missing", None, None, None, None,
-        ));
+        return Ok(status_before_seed(request, root, db_path, "missing", None));
     }
     // Status is admission metadata, not a graph query. Reading every node,
     // edge, and file row made Pull freshness proportional to repository size.
     let connection = match store::open_store_read_only(db_path).map_err(store_error) {
         Ok(connection) => connection,
         Err(error) if error.code == "blueprint_store_corrupt" => {
-            return Ok(status_value(
+            return Ok(status_before_seed(
                 request,
                 root,
                 db_path,
                 "corrupt",
-                None,
-                None,
                 Some(error.message),
-                None,
             ));
         }
         Err(error) => return Err(error),
     };
     let envelope = match store::read_generation_envelope(&connection).map_err(store_error) {
         Ok(Some(envelope)) => envelope,
-        Ok(None) => {
-            return Ok(status_value(
-                request, root, db_path, "missing", None, None, None, None,
-            ))
-        }
+        Ok(None) => return Ok(status_before_seed(request, root, db_path, "missing", None)),
         Err(error) if error.code == "blueprint_store_corrupt" => {
-            return Ok(status_value(
+            return Ok(status_before_seed(
                 request,
                 root,
                 db_path,
                 "corrupt",
-                None,
-                None,
                 Some(error.message),
-                None,
             ));
         }
         Err(error) => return Err(error),
@@ -4928,15 +4920,12 @@ fn status(
     let (generation, source_observation) = match graph_metadata_from_envelope(envelope) {
         Ok(value) => value,
         Err(error) if error.code == "blueprint_store_corrupt" => {
-            return Ok(status_value(
+            return Ok(status_before_seed(
                 request,
                 root,
                 db_path,
                 "corrupt",
-                None,
-                None,
                 Some(error.message),
-                None,
             ));
         }
         Err(error) => return Err(error),
@@ -5005,6 +4994,25 @@ fn status(
         None,
         Some(freshness),
     ))
+}
+
+/// The status of a store with no readable generation: `building` while a live construction holder
+/// owns the lease, otherwise `state` (`missing` or `corrupt`) with its `detail`. Nothing but the
+/// state is reported for a build that has not sealed its seed. A lease that cannot be read never
+/// delays or fails the answer; it is treated as no live holder.
+fn status_before_seed(
+    request: &BlueprintRequest,
+    root: &Path,
+    db_path: &Path,
+    state: &str,
+    detail: Option<String>,
+) -> Value {
+    let building = matches!(live_construction_holder(db_path), Ok(Some(_)));
+    if building {
+        status_value(request, root, db_path, "building", None, None, None, None)
+    } else {
+        status_value(request, root, db_path, state, None, None, detail, None)
+    }
 }
 
 fn graph_metadata_from_envelope(
