@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.29
+
+- A single selected run binds both distinct bridges to one identical attested build (#2494): the two bridges must resolve to the same attested build, and a run in which they differ is refused instead of qualifying either.
+- Version 0.10.28 is a separately signed runner built on another branch, so this release deliberately skips it.
+
 ## 0.10.27
 
 - Windows file URIs for `OwnerApp::drop_files` (`os_drop`) preserve the path separators and the drive colon (`file:///C:/...`), support UNC paths (`file://server/share/...`) and canonical paths, and escape spaces (`%20`) and other reserved bytes.

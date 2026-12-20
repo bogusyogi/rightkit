@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.9
+
+- Windows: `native_window_in_with_hidden_png` (#2496, optional, additive) registers a native window like `native_window_in` and also takes a hidden-owner PNG reader. The owner door's `screenshot` answers pixels of that panel only in a hidden owner session, where the service verifies them; a visible session is refused, and no fallback to a desktop capture is added. `native_window_in` and every other registration behave as in 0.6.8.
+- The optional `rightkit-automation` dependency now requires 0.7.11 (was 0.7.10).
+- macOS and Linux are unchanged.
+
 ## 0.6.8
 
 - macOS only: `Control::native_child_window(label, find, read_ax, read_png)` registers a window of a child process of the same signed app that renders a hidden, offscreen, read-only panel of its own, for authenticated owner QA (RightKit#1978, Prana#791, Prana#888). The owner door's `ax` and `screenshot` ask the child's callbacks for the evidence instead of reading the desktop, so the host needs no Accessibility or Screen Recording grant for it, and nothing falls back to those grants when a callback answers nothing, panics or is refused.

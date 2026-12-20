@@ -60,6 +60,14 @@ The service calls a callback only for an authenticated owner `ax` or `screenshot
 
 **The child is trusted for its content.** Its view must show only non-sensitive controls and text, never an editable or secure field or any data of the user, and both callbacks must read that one view and nothing else. The service cannot verify this and does not mask or redact what the child returns. `native_window_in` is unchanged.
 
+### A hidden window's own PNG (Windows)
+
+`native_window_in_with_hidden_png(label, find, read_png)` (Windows only; the method does not exist on macOS or Linux) registers a never-shown, offscreen window of another process of the same signed app, such as a layered panel that `PrintWindow` cannot capture. `find` is as for `native_window_in`: `(pid, hwnd)`, both positive. `read_png(pid, hwnd)` returns a PNG of that window. In a normal session the registration is exactly `native_window_in` (`ax`, `screenshot` and `native_input` as there); no existing registration changes.
+
+Only in an authenticated hidden owner session, `ax` still reads through UI Automation, `screenshot` asks `read_png` instead of capturing the window, and `native_input` is refused with `bad_request`. Before and after each hidden read the service proves that the process is live with an executable name, path and start time, that it owns that live window, that the window is not visible, and that the window list does not list it twice, for another process or on screen; after the read `find` must name exactly the same pid and handle again with the same process identity, or the result is an error. Before it calls `read_png` the service reads the window's UI Automation tree and refuses a truncated tree (more than 6000 nodes or 40 levels) or any secure or editable (`set_value`, `insert_text`) node. A reader that answers nothing or panics, and an image that is over 8 MiB or not a whole PNG, return an error, and **nothing falls back to `PrintWindow`** or any other screen capture. `visible` and `frame` in `ax` come from the window list, which may not list a never-shown window; they are then `false` and `null`.
+
+**The app is trusted for the image.** Its view must show only non-sensitive, read-only controls, and `read_png` must read that one window. A read-only text control is accepted; the service does not mask or redact the image and cannot check that it matches the tree.
+
 ## The owner pass
 
 A small JSON record with a detached signature:

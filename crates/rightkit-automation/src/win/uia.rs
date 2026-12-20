@@ -274,6 +274,43 @@ impl El {
                 .collect()
         }
     }
+    /// Tri-state `children`: `Err(())` when the children cannot be listed (no automation
+    /// instance, a provider failure, or an element that cannot be fetched), which `children`
+    /// reports as an empty list and so cannot tell from a leaf. `Ok(vec![])` is a leaf.
+    pub(crate) fn children_checked(&self) -> std::result::Result<Vec<El>, ()> {
+        let a = automation().ok_or(())?;
+        unsafe {
+            let cond = a.ControlViewCondition().map_err(|_| ())?;
+            let arr = match self.0.FindAll(TreeScope_Children, &cond) {
+                Ok(arr) => arr,
+                // The empty interface result the `windows` crate reports for a NULL out pointer
+                // with a success code: nothing matched. A failure code is not that.
+                Err(e) if e.code().is_ok() => return Ok(vec![]),
+                Err(_) => return Err(()),
+            };
+            let n = arr.Length().map_err(|_| ())?;
+            (0..n)
+                .map(|i| arr.GetElement(i).map(El).map_err(|_| ()))
+                .collect()
+        }
+    }
+    /// Tri-state pattern fetch: `Ok(Some(p))` the element supports the pattern; `Ok(None)` UIA
+    /// answered with no pattern (the element does not support it, which is not a failure);
+    /// `Err(())` the call failed or the pattern could not be used, so support is unknown.
+    /// `pattern` reports the last two the same way. The no-pattern classification is the one
+    /// `parent_checked` uses for an empty interface result.
+    pub(crate) fn pattern_checked<T: Interface>(
+        &self,
+        id: UIA_PATTERN_ID,
+    ) -> std::result::Result<Option<T>, ()> {
+        match unsafe { self.0.GetCurrentPatternAs::<T>(id) } {
+            Ok(p) => Ok(Some(p)),
+            Err(e) if e.code().is_ok() || e.code() == windows::Win32::Foundation::E_POINTER => {
+                Ok(None)
+            }
+            Err(_) => Err(()),
+        }
+    }
     pub fn parent(&self) -> Option<El> {
         let a = automation()?;
         unsafe { a.ControlViewWalker().ok()?.GetParentElement(&self.0).ok() }.map(El)
@@ -827,13 +864,9 @@ pub fn same(a: &El, b: &El) -> bool {
         .is_some_and(|x| x.as_bool())
 }
 
-pub fn read_node(el: &El) -> Option<RawNode> {
-    let ct = unsafe { el.0.CurrentControlType() }.ok()?;
-    let native = control_name(ct.0);
-    let secure = el.is_password();
-    let mut caps: Vec<String> = vec![];
-    if el
-        .pattern::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+/// Whether the element supports a pattern that presses, toggles, selects or expands it.
+fn press_capable(el: &El) -> bool {
+    el.pattern::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
         .is_some()
         || el
             .pattern::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
@@ -844,7 +877,98 @@ pub fn read_node(el: &El) -> Option<RawNode> {
         || el
             .pattern::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId)
             .is_some()
+}
+
+/// Adds the scroll and focus capabilities to `caps` and builds the node. Shared by `read_node`
+/// and `read_node_passive`, so both report the remaining fields identically.
+fn raw_node(
+    el: &El,
+    native: &str,
+    secure: bool,
+    value: Option<String>,
+    mut caps: Vec<String>,
+) -> RawNode {
+    if el
+        .pattern::<IUIAutomationScrollPattern>(UIA_ScrollPatternId)
+        .is_some()
     {
+        caps.push("scroll".into());
+    }
+    if b(unsafe { el.0.CurrentIsKeyboardFocusable() }).unwrap_or(false) {
+        caps.push("focus".into());
+    }
+    RawNode {
+        role: normalize_role(native).into(),
+        native_role: format!("UIA_{native}"),
+        subrole: s(unsafe { el.0.CurrentClassName() }),
+        name: s(unsafe { el.0.CurrentName() }),
+        value,
+        description: s(unsafe { el.0.CurrentHelpText() }),
+        identifier: s(unsafe { el.0.CurrentAutomationId() }),
+        enabled: b(unsafe { el.0.CurrentIsEnabled() }),
+        secure,
+        frame: el.rect(),
+        caps,
+    }
+}
+
+/// [`read_node`] for a passive snapshot, which feeds a decision that a view holds nothing
+/// sensitive and nothing editable, so it fails closed: `None` (a gap the walk marks truncated,
+/// or an error for the root) when the password flag or a present `ValuePattern` read-only flag
+/// cannot be read, or when an Edit or Document control's focusability cannot be
+/// read. An element that legitimately has no `ValuePattern` is an ordinary read-only element,
+/// and a node is given `set_value` and `insert_text` whenever [`El::is_editable`]'s decision
+/// (the same `editable_decision`) says it is an editable target.
+pub fn read_node_passive(el: &El) -> Option<RawNode> {
+    let ct = unsafe { el.0.CurrentControlType() }.ok()?;
+    let native = control_name(ct.0);
+    let secure = el.password_state()?;
+    let mut caps: Vec<String> = vec![];
+    if press_capable(el) {
+        caps.push("press".into());
+    }
+    let mut value = None;
+    let mut value_read_only = None;
+    let value_pattern = el
+        .pattern_checked::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+        .ok()?;
+    if let Some(v) = value_pattern {
+        value_read_only = Some(b(unsafe { v.CurrentIsReadOnly() })?);
+        if !secure {
+            value = unsafe { v.CurrentValue() }
+                .ok()
+                .map(|x| x.to_string())
+                .filter(|x| !x.is_empty());
+        }
+    }
+    let has_text_edit = el
+        .pattern_checked::<IUIAutomationTextEditPattern>(UIA_TextEditPatternId)
+        .ok()?
+        .is_some();
+    let text_control = ct == UIA_EditControlTypeId || ct == UIA_DocumentControlTypeId;
+    let keyboard_focusable = match el.is_keyboard_focusable() {
+        Some(focusable) => focusable,
+        None if text_control => return None,
+        None => false,
+    };
+    if editable_decision(
+        text_control,
+        keyboard_focusable,
+        value_read_only,
+        has_text_edit,
+    ) {
+        caps.push("set_value".into());
+        caps.push("insert_text".into());
+    }
+    Some(raw_node(el, native, secure, value, caps))
+}
+
+pub fn read_node(el: &El) -> Option<RawNode> {
+    let ct = unsafe { el.0.CurrentControlType() }.ok()?;
+    let native = control_name(ct.0);
+    let secure = el.is_password();
+    let mut caps: Vec<String> = vec![];
+    if press_capable(el) {
         caps.push("press".into());
     }
     let mut value = None;
@@ -860,28 +984,7 @@ pub fn read_node(el: &El) -> Option<RawNode> {
             caps.push("insert_text".into());
         }
     }
-    if el
-        .pattern::<IUIAutomationScrollPattern>(UIA_ScrollPatternId)
-        .is_some()
-    {
-        caps.push("scroll".into());
-    }
-    if b(unsafe { el.0.CurrentIsKeyboardFocusable() }).unwrap_or(false) {
-        caps.push("focus".into());
-    }
-    Some(RawNode {
-        role: normalize_role(native).into(),
-        native_role: format!("UIA_{native}"),
-        subrole: s(unsafe { el.0.CurrentClassName() }),
-        name: s(unsafe { el.0.CurrentName() }),
-        value,
-        description: s(unsafe { el.0.CurrentHelpText() }),
-        identifier: s(unsafe { el.0.CurrentAutomationId() }),
-        enabled: b(unsafe { el.0.CurrentIsEnabled() }),
-        secure,
-        frame: el.rect(),
-        caps,
-    })
+    Some(raw_node(el, native, secure, value, caps))
 }
 
 fn is_text_role(role: &str) -> bool {

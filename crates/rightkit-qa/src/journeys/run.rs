@@ -44,7 +44,9 @@ use super::build_record::{
     self, ArtifactSpec, BuildPlan, BuildRecord, CurrentInputs, MarkerPolicy, RawBuild,
     RecordRequest, BUILD_RECORD_FILE, STORE_DIR,
 };
-use super::manifest::{self, Journey, Manifest, MANIFEST_FILE, PLATFORMS, TIERS};
+use super::manifest::{
+    self, AdapterDecl, ArtifactRef, Journey, Manifest, MANIFEST_FILE, PLATFORMS, TIERS,
+};
 use super::receipt::{
     self, validate_receipt, AdapterRun, BuildRecordRef, Counts, EngineStartCounts, EngineStarts,
     FileRef, Host, JourneyLaunch, LaunchFacts, Launched, Receipt, ReceiptJourney, ReceiptKind,
@@ -288,10 +290,17 @@ fn named(o: &Option<String>) -> Option<&str> {
     o.as_deref().filter(|s| !s.trim().is_empty())
 }
 
+/// The cargo target and package an artifact names: what identifies the binary it binds.
+fn binding_of(r: &ArtifactRef) -> (Option<&str>, Option<&str>) {
+    (named(&r.cargo_target), named(&r.cargo_package))
+}
+
 /// The one broker build a selection needs. One run builds once: either the manifest's `[build]`
-/// section (for `runner = "scenario"` journeys) or exactly one adapter's `build` (for
-/// `runner = "adapter"` journeys), never both. An artifact named only by `path` is refused: it is
-/// not produced by this build, so the record could not bind it.
+/// section (for `runner = "scenario"` journeys) or the `build` of the selected adapters (for
+/// `runner = "adapter"` journeys), never both. Several adapters share the build only when their
+/// normalized build argv is identical ([`plan_shared_adapters`]); different commands are refused.
+/// An artifact named only by `path` is refused: it is not produced by this build, so the record
+/// could not bind it.
 pub fn plan_build(m: &Manifest, selected: &Selected, app_root: &Path) -> Result<BuildPlan> {
     let scenario: Vec<&str> = selected
         .journeys
@@ -329,6 +338,7 @@ pub fn plan_build(m: &Manifest, selected: &Selected, app_root: &Path) -> Result<
                 } else {
                     MarkerPolicy::NotApplicable
                 },
+                adapter: None,
             });
         }
         return BuildPlan::new(&m.app, &b.command, app_root.to_path_buf(), specs);
@@ -338,37 +348,173 @@ pub fn plan_build(m: &Manifest, selected: &Selected, app_root: &Path) -> Result<
         .iter()
         .filter_map(|j| j.adapter.as_deref())
         .collect();
-    if names.len() != 1 {
+    if names.is_empty() {
+        return err("one run builds for at least one adapter, the selected journeys name none");
+    }
+    let mut decls: Vec<&AdapterDecl> = Vec::new();
+    for name in &names {
+        decls.push(
+            m.adapter
+                .iter()
+                .find(|a| a.name == *name)
+                .ok_or_else(|| Error(format!("adapter {name:?} is not declared")))?,
+        );
+    }
+    let [decl] = decls.as_slice() else {
+        return plan_shared_adapters(&decls, app_root);
+    };
+    let mut specs = Vec::new();
+    for (i, r) in std::iter::once(&decl.executable)
+        .chain(decl.artifacts.iter())
+        .enumerate()
+    {
+        specs.push(adapter_spec(decl, r, i == 0, r.role.clone())?);
+    }
+    BuildPlan::new(&decl.name, &decl.build, app_root.to_path_buf(), specs)
+}
+
+/// One adapter binary as a build spec under `role`. The marker policy follows the role the adapter
+/// DECLARED, never the (possibly derived) build-record role: the adapter's own test executable stays
+/// exempt from the QA marker and every other role keeps requiring it (and, from a prebuilt input,
+/// the gate's signature).
+fn adapter_spec(
+    decl: &AdapterDecl,
+    r: &ArtifactRef,
+    executable: bool,
+    role: String,
+) -> Result<ArtifactSpec> {
+    let (target, package) = (named(&r.cargo_target), named(&r.cargo_package));
+    if target.is_none() && package.is_none() {
         return err(format!(
-            "one run builds for exactly one adapter, the selected journeys name {}: {}",
-            names.len(),
-            names.iter().copied().collect::<Vec<_>>().join(", ")
+            "{}: adapter {:?} role {:?} names no cargo_target or cargo_package; a prebuilt path is not produced by this build and cannot be bound",
+            code::ARTIFACT_NOT_FROM_BUILD,
+            decl.name,
+            r.role
         ));
     }
-    let name = names.into_iter().next().unwrap_or_default();
-    let decl = m
-        .adapter
-        .iter()
-        .find(|a| a.name == name)
-        .ok_or_else(|| Error(format!("adapter {name:?} is not declared")))?;
-    let mut specs = Vec::new();
-    for r in std::iter::once(&decl.executable).chain(decl.artifacts.iter()) {
-        let (target, package) = (named(&r.cargo_target), named(&r.cargo_package));
-        if target.is_none() && package.is_none() {
+    Ok(ArtifactSpec {
+        role,
+        cargo_target: target.map(str::to_string),
+        cargo_package: package.map(str::to_string),
+        marker: MarkerPolicy::for_role(&r.role),
+        adapter: executable.then(|| decl.name.clone()),
+    })
+}
+
+/// The one build for several adapters. Allowed only when every adapter declares the SAME normalized
+/// compile-only build argv ([`build_record::validate_build_command`]): then that one build produces
+/// every adapter's own executable, and each adapter binds its own. Anything else is refused, never
+/// reduced to one adapter and never built twice.
+///
+/// Roles stay as declared unless two adapters declare the same one. A colliding role that is a
+/// non-executable binary declared with the same cargo target and package by every holder is one
+/// shared binary and one spec. Every other collision (in practice each adapter's generic `adapter`
+/// executable) becomes `<role>.<adapter name>` for every holder, so a derived role is a function of
+/// the manifest alone. Two adapter executables that name the same binary are an ambiguous binding
+/// and refused.
+fn plan_shared_adapters(decls: &[&AdapterDecl], app_root: &Path) -> Result<BuildPlan> {
+    let Some((first, rest)) = decls.split_first() else {
+        return err("one run builds for at least one adapter, the selected journeys name none");
+    };
+    let command = build_record::validate_build_command(&first.build)?;
+    for d in rest {
+        if build_record::validate_build_command(&d.build)? != command {
             return err(format!(
-                "{}: adapter {name:?} role {:?} names no cargo_target or cargo_package; a prebuilt path is not produced by this build and cannot be bound",
-                code::ARTIFACT_NOT_FROM_BUILD,
-                r.role
+                "one run builds once: adapters {:?} and {:?} declare different build commands; only adapters with an identical build argv can share a run",
+                first.name, d.name
             ));
         }
-        specs.push(ArtifactSpec {
-            role: r.role.clone(),
-            cargo_target: target.map(str::to_string),
-            cargo_package: package.map(str::to_string),
-            marker: MarkerPolicy::for_role(&r.role),
-        });
     }
-    BuildPlan::new(name, &decl.build, app_root.to_path_buf(), specs)
+    let refs: Vec<(&AdapterDecl, &ArtifactRef, bool)> = decls
+        .iter()
+        .flat_map(|d| {
+            std::iter::once(&d.executable)
+                .chain(d.artifacts.iter())
+                .enumerate()
+                .map(move |(i, r)| (*d, r, i == 0))
+        })
+        .collect();
+    let mut specs: Vec<ArtifactSpec> = Vec::new();
+    for (decl, r, executable) in &refs {
+        let holders: Vec<&(&AdapterDecl, &ArtifactRef, bool)> =
+            refs.iter().filter(|o| o.1.role == r.role).collect();
+        let role = if holders.len() < 2 {
+            r.role.clone()
+        } else if holders
+            .iter()
+            .all(|o| !o.2 && binding_of(o.1) == binding_of(r))
+        {
+            if specs.iter().any(|s| s.role == r.role) {
+                continue;
+            }
+            r.role.clone()
+        } else {
+            format!("{}.{}", r.role, decl.name)
+        };
+        specs.push(adapter_spec(decl, r, *executable, role)?);
+    }
+    // Two adapter executables overlap when one selector can pick what the other picks: each of
+    // target and package is equal or absent on either side. A target-only selector overlaps the same
+    // target with any package, so exact-pair equality alone would let both adapters bind one binary.
+    let compatible = |a: &Option<String>, b: &Option<String>| a.is_none() || b.is_none() || a == b;
+    let executables: Vec<&ArtifactSpec> = specs.iter().filter(|s| s.adapter.is_some()).collect();
+    for (i, s) in executables.iter().enumerate() {
+        if let Some(other) = executables[..i].iter().find(|o| {
+            compatible(&o.cargo_target, &s.cargo_target)
+                && compatible(&o.cargo_package, &s.cargo_package)
+        }) {
+            return err(format!(
+                "adapters {:?} and {:?} name the same or overlapping executables (cargo_target {:?}/{:?}, cargo_package {:?}/{:?}); one binary cannot be bound to two adapters",
+                other.adapter.as_deref().unwrap_or_default(),
+                s.adapter.as_deref().unwrap_or_default(),
+                other.cargo_target,
+                s.cargo_target,
+                other.cargo_package,
+                s.cargo_package
+            ));
+        }
+    }
+    let name = decls
+        .iter()
+        .map(|d| d.name.as_str())
+        .collect::<Vec<_>>()
+        .join("+");
+    BuildPlan::new(&name, &command, app_root.to_path_buf(), specs)
+}
+
+/// The role the one build binds adapter `name`'s own executable under when `decls` (the distinct
+/// adapters a run selected) share it: the declared role, or `<role>.<name>` when another selected
+/// adapter declares that role too. It is the rule [`plan_shared_adapters`] applies, a function of the
+/// manifest and the selection alone, so a receipt validator re-derives it instead of believing it.
+pub(super) fn adapter_executable_role(decls: &[&AdapterDecl], name: &str) -> Option<String> {
+    let decl = decls.iter().find(|d| d.name == name)?;
+    let role = &decl.executable.role;
+    let holders = decls
+        .iter()
+        .flat_map(|d| std::iter::once(&d.executable).chain(d.artifacts.iter()))
+        .filter(|r| r.role == *role)
+        .count();
+    Some(if decls.len() > 1 && holders > 1 {
+        format!("{role}.{name}")
+    } else {
+        role.clone()
+    })
+}
+
+/// The per-journey proof of which adapter, role and digest a journey ran against: the environment
+/// the bridged binary is given and the launch environment the receipt records for that journey.
+pub(super) fn adapter_binding(adapter: &str, role: &str, sha256: &str) -> Vec<(String, String)> {
+    vec![
+        (super::adapter::ENV_ADAPTER.to_string(), adapter.to_string()),
+        (
+            super::adapter::ENV_ARTIFACT_ROLE.to_string(),
+            role.to_string(),
+        ),
+        (
+            super::adapter::ENV_ARTIFACT_SHA256.to_string(),
+            sha256.to_string(),
+        ),
+    ]
 }
 
 // ---------------------------------------------------------------------------- run store cap
@@ -2023,6 +2169,7 @@ fn bridge_env(
     world: &World,
     tokens: &[Token],
     run_token: &str,
+    binding: &[(String, String)],
 ) -> (BridgeEnv, Vec<(String, String)>) {
     let mut extra: Vec<(String, String)> = pool::world_env(world, tokens)
         .into_iter()
@@ -2039,6 +2186,8 @@ fn bridge_env(
     if let Some(id) = crate::snapshot::armed_snapshot_id() {
         extra.push((super::adapter::ENV_SNAPSHOT_ID.to_string(), id));
     }
+    // Which adapter, role and digest this journey runs against: given to the process and recorded.
+    extra.extend(binding.iter().cloned());
     // What the receipt records: the world marker (each bridged process carries `<marker>-<n>`),
     // the run token's presence is not recorded, only its name.
     let mut recorded = extra.clone();
@@ -2099,8 +2248,18 @@ fn gather_bridge(
             .as_deref()
             .and_then(|t| m.bridge.iter().find(|b| b.binary == t))
             .cloned();
+        // The recorded binary is the one the build plan bound to THIS adapter's executable (its
+        // role is the declared one, or the derived one when adapters shared the build), never the
+        // first artifact that happens to carry the target name.
+        let bound = prepared
+            .plan
+            .artifacts
+            .iter()
+            .find(|s| s.adapter.as_deref() == Some(adapter.as_str()))
+            .and_then(|s| record.artifacts.iter().find(|a| a.role == s.role))
+            .filter(|a| target.as_deref() == Some(a.target.as_str()));
         match (decl, target) {
-            (Some(d), Some(t)) => match record.artifacts.iter().find(|a| a.target == t) {
+            (Some(d), Some(t)) => match bound {
                 Some(a) => {
                     p.role = Some(a.role.clone());
                     p.entry = Some(BridgeEntry {
@@ -2138,6 +2297,28 @@ fn gather_bridge(
         plans[i].error = Some(format!(
             "two selected journeys name the bridge entry for {app:?}; a bridge cannot split its tests between journeys"
         ));
+    }
+    // Two adapters that resolve to one recorded binary are an ambiguous binding: neither journey
+    // may run against a binary that is also the other's.
+    let same_binary: Vec<usize> = plans
+        .iter()
+        .enumerate()
+        .filter_map(|(i, a)| {
+            let e = a.entry.as_ref()?;
+            plans
+                .iter()
+                .enumerate()
+                .any(|(k, b)| k != i && b.entry.as_ref().is_some_and(|x| x.binary == e.binary))
+                .then_some(i)
+        })
+        .collect();
+    for i in same_binary {
+        if plans[i].error.is_none() {
+            plans[i].error = Some(format!(
+                "adapter {:?} resolves to a recorded binary another selected journey also runs; one binary cannot be bound to two journeys",
+                plans[i].adapter
+            ));
+        }
     }
     let runnable: Vec<usize> = (0..journeys.len())
         .filter(|i| plans[*i].error.is_none())
@@ -2193,7 +2374,11 @@ fn gather_bridge(
         if let Err(e) = &check {
             return finish(check.clone(), err(e.clone()), vec![]);
         }
-        let (env, _) = bridge_env(world, &grants_ref[i], &run_token);
+        let binding = check
+            .as_ref()
+            .map(|c| adapter_binding(&p.adapter, role, &c.sha256))
+            .unwrap_or_default();
+        let (env, _) = bridge_env(world, &grants_ref[i], &run_token, &binding);
         let tracker = Tracker::new();
         let seen: std::sync::Mutex<Vec<Survivor>> = std::sync::Mutex::new(vec![]);
         let wrapped = |inv: &bridge::Invocation| -> Result<bridge::RawRun> {
@@ -2252,7 +2437,8 @@ fn gather_bridge(
     let mut launched = BTreeMap::new();
     let mut any_error = false;
     let mut argv = vec![];
-    let mut adapter_name = String::new();
+    // Every distinct adapter the selection names, never the first or the last of them.
+    let mut adapter_names: BTreeSet<String> = BTreeSet::new();
     let mut pooled: Vec<Option<std::result::Result<BridgeRun, String>>> =
         (0..journeys.len()).map(|_| None).collect();
     for (k, res) in results.into_iter().enumerate() {
@@ -2260,9 +2446,10 @@ fn gather_bridge(
     }
     for (i, j) in journeys.iter().enumerate() {
         let p = &plans[i];
-        if adapter_name.is_empty() {
-            adapter_name = p.adapter.clone();
+        if !p.adapter.is_empty() {
+            adapter_names.insert(p.adapter.clone());
         }
+        let mut binding: Vec<(String, String)> = vec![];
         let world = runnable
             .iter()
             .position(|r| *r == i)
@@ -2309,8 +2496,14 @@ fn gather_bridge(
                                     c.size
                                 );
                                 launched.insert(role.clone(), c.clone());
+                                binding = adapter_binding(&p.adapter, role, &c.sha256);
                             }
-                            argv = vec![c.path.to_string_lossy().into_owned()];
+                            // Every distinct binary the run launched, once, so a run that bound
+                            // several adapters records each of them (one adapter: one entry).
+                            let launched_path = c.path.to_string_lossy().into_owned();
+                            if !argv.contains(&launched_path) {
+                                argv.push(launched_path);
+                            }
                             rows = rs
                                 .iter()
                                 .map(|r| {
@@ -2342,7 +2535,7 @@ fn gather_bridge(
             any_error = true;
         }
         let jlaunch = world.as_ref().map(|w| {
-            let (_, recorded) = bridge_env(w, &grants[i], "recorded");
+            let (_, recorded) = bridge_env(w, &grants[i], "recorded", &binding);
             let recorded: Vec<(String, String)> = recorded
                 .into_iter()
                 .filter(|(k, _)| k != RUN_TOKEN_ENV)
@@ -2378,7 +2571,7 @@ fn gather_bridge(
     Ok(Gathered {
         journeys: out,
         launched,
-        adapter_name,
+        adapter_name: adapter_names.into_iter().collect::<Vec<_>>().join("+"),
         adapter_argv: argv,
         adapter_exit: i64::from(any_error),
         problems: vec![],

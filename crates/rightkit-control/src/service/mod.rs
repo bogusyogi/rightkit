@@ -156,6 +156,41 @@ impl<R: Runtime> Control<R> {
         self
     }
 
+    /// Windows only. Registers a never-shown, offscreen window of another process of the same
+    /// signed app, such as a layered notch panel that `PrintWindow` cannot capture. In a normal
+    /// session it is `native_window_in`: `ax`, `screenshot` and `native_input` work as they do
+    /// there. In an authenticated hidden owner session `ax` is read through UI Automation as
+    /// usual, `screenshot` asks `read_png(pid, hwnd)` for a PNG of the window instead of
+    /// capturing it, and `native_input` is refused. Nothing falls back to `PrintWindow` or any
+    /// other screen capture when the reader answers nothing.
+    ///
+    /// `find` is the same as for `native_window_in`: a positive process id and a positive window
+    /// handle, taken from an application that has already validated the process as its own
+    /// signed target. For a hidden read the service proves, before and after it, that the
+    /// process is live with an executable name, path and start time, that it owns that live,
+    /// non-visible window, and that `find` names exactly the same process id and handle again,
+    /// so an ambiguous or swapped window or a reused process id returns an error and no
+    /// evidence. Before it calls `read_png` it reads the window's UI Automation tree and refuses
+    /// a truncated one, or one with a secure or editable node. An image that is not a whole PNG
+    /// of at most 8 MiB, and a reader that panics, are refused.
+    ///
+    /// The app is trusted for the image: its view must show only non-sensitive, read-only
+    /// controls, and `read_png` must read that one window. The service does not mask or redact
+    /// it.
+    #[cfg(windows)]
+    pub fn native_window_in_with_hidden_png(
+        mut self,
+        label: &'static str,
+        find: fn() -> Option<(u32, isize)>,
+        read_png: fn(u32, isize) -> Option<Vec<u8>>,
+    ) -> Self {
+        self.natives.push(NativeTarget {
+            label,
+            find: Finder::HiddenPng(native_window::HiddenPng { find, read_png }),
+        });
+        self
+    }
+
     /// macOS only. Registers the window of a child process of the same signed app that renders
     /// a hidden, offscreen, read-only panel of its own, for authenticated owner QA. The owner
     /// door's `ax` and `screenshot` ask the child's own code for the evidence instead of
