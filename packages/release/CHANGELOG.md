@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.120-rc.10
+
+- Use the Windows child process search path when both Path and PATH are present, so signing blocks compiler launches consistently.
+- Record Swift and Go toolchains in the unsigned app so signing can restore the build identity (#2468).
+- Pass Windows NSIS bundle configuration unchanged to the app’s local Tauri CLI (#2473).
+- Match the existing Pulse ownership approvals for the RightKit port, with the same February 2027 expiry (#2466).
+
 ## 0.6.120-rc.9
 
 - **RightKit registers no hook, and an app that still commits one fails its checks.** The retired agent hook (`rightkit-agent-hook`, `door-policy.mjs`) is removed; the bin stays as an allow-all stub so a stale registration cannot block anything. The new compile-tier rule `rightkit-hooks-retired` fails every app check (doctor, preflight, build, package, ship) while a committed `.claude`, `.codex`, `.commandcode`, `.gemini` or `.cursor` config registers a RightKit hook, or a `.githooks` file is one `rightkit-gate install-hook` once wrote, and names the command that removes it. Agents are never blocked from `package` or `qa --stage installed` by RightKit.

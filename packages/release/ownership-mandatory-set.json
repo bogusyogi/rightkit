@@ -691,8 +691,24 @@
       "issue": "bogusyogi/pulse#643",
       "source": "Pulse's .rightkit/ownership-exceptions.json entries that still apply after the RightKit port (bogusyogi/pulse#643), each tracked by its RightKit issue and approved by Adrian 2026-11-07",
       "profile": "desktop",
-      "note": "Expiring ownership exceptions ratified for Pulse. Each was renewed to 2027-02-28 on 2026-12-01 for Step 1D under bogusyogi/pulse#643 and bogusyogi/rightkit#1514; the code moves into RightKit through the named issue or the entry is renewed again with a fresh approval.",
+      "note": "Pulse exceptions renewed to 2027-02-28 for Step 1D (bogusyogi/pulse#643, bogusyogi/rightkit#1514). The two mesh manifests now track #846. The 2026-12-19 exemptions for the RightKit port are recorded in bogusyogi/prana#876 (a3f3153ad) and bogusyogi/rightkit#2466. No expiry changes.",
       "exceptions": [
+        {
+          "capability": "dependency-allowlist",
+          "package": "RightKit dependency allowlist",
+          "path": "core/Cargo.toml",
+          "issue": "bogusyogi/rightkit#2465",
+          "expires": "2027-02-28",
+          "approvedBy": "Adrian D'Souza, 2026-12-19: \"exempt for now since we're doing a full rk port and refresh soon\""
+        },
+        {
+          "capability": "dependency-allowlist",
+          "package": "RightKit dependency allowlist",
+          "path": "crates/pulse-wait/Cargo.toml",
+          "issue": "bogusyogi/rightkit#846",
+          "expires": "2027-02-28",
+          "approvedBy": "Adrian D'Souza, 2026-12-19: \"exempt for now since we're doing a full rk port and refresh soon\""
+        },
         {
           "capability": "dependency-allowlist",
           "package": "RightKit dependency allowlist",
@@ -700,6 +716,14 @@
           "issue": "bogusyogi/rightkit#846",
           "expires": "2027-02-28",
           "approvedBy": "Adrian D'Souza, 2026-11-07: \"for now, you can test with ownership exception but eventually we do the whole port\""
+        },
+        {
+          "capability": "dependency-allowlist",
+          "package": "RightKit dependency allowlist",
+          "path": "hub/qa-e2e/Cargo.toml",
+          "issue": "bogusyogi/rightkit#846",
+          "expires": "2027-02-28",
+          "approvedBy": "Adrian D'Souza, 2026-12-19: \"exempt for now since we're doing a full rk port and refresh soon\""
         },
         {
           "capability": "os-credential-store",
@@ -718,6 +742,14 @@
           "approvedBy": "Adrian D'Souza, 2026-11-07: \"for now, you can test with ownership exception but eventually we do the whole port\""
         },
         {
+          "capability": "desktop-overlay",
+          "package": "rightkit-overlay",
+          "path": "mac/Notch/Sources/Agent/LeaseOverlay.swift",
+          "issue": "bogusyogi/rightkit#2464",
+          "expires": "2027-02-28",
+          "approvedBy": "Adrian D'Souza, 2026-12-19: \"exempt for now since we're doing a full rk port and refresh soon\""
+        },
+        {
           "capability": "theme-ui",
           "package": "@rightkit/theme",
           "path": "mac/Notch/Sources/Launcher/ClipboardStripView.swift",
@@ -734,17 +766,17 @@
           "approvedBy": "Adrian D'Souza, 2026-11-07: \"for now, you can test with ownership exception but eventually we do the whole port\""
         },
         {
-          "capability": "search",
-          "package": "rightkit-search",
-          "path": "membrane/engine/crates/membrane-runtime/src/ledger/query.rs",
-          "issue": "bogusyogi/rightkit#851",
+          "capability": "dependency-allowlist",
+          "package": "RightKit dependency allowlist",
+          "path": "membrane/engine/crates/membrane/Cargo.toml",
+          "issue": "bogusyogi/rightkit#846",
           "expires": "2027-02-28",
-          "approvedBy": "Adrian D'Souza, 2026-11-07: \"for now, you can test with ownership exception but eventually we do the whole port\""
+          "approvedBy": "Adrian D'Souza, 2026-12-19: \"exempt for now since we're doing a full rk port and refresh soon\""
         },
         {
           "capability": "dependency-allowlist",
           "package": "RightKit dependency allowlist",
-          "path": "membrane/engine/crates/membrane/Cargo.toml",
+          "path": "rightkit-mesh-ffi/Cargo.toml",
           "issue": "bogusyogi/rightkit#846",
           "expires": "2027-02-28",
           "approvedBy": "Adrian D'Souza, 2026-11-07: \"for now, you can test with ownership exception but eventually we do the whole port\""
@@ -752,34 +784,18 @@
         {
           "capability": "dependency-allowlist",
           "package": "RightKit dependency allowlist",
-          "path": "rightkit-mesh-ffi/Cargo.toml",
-          "issue": "bogusyogi/rightkit#849",
+          "path": "rightkit-mesh-ffi/ios-netwatch/Cargo.toml",
+          "issue": "bogusyogi/rightkit#846",
           "expires": "2027-02-28",
           "approvedBy": "Adrian D'Souza, 2026-11-07: \"for now, you can test with ownership exception but eventually we do the whole port\""
         },
         {
           "capability": "dependency-allowlist",
           "package": "RightKit dependency allowlist",
-          "path": "rightkit-mesh-ffi/ios-netwatch/Cargo.toml",
-          "issue": "bogusyogi/rightkit#849",
+          "path": "windows/Cargo.toml",
+          "issue": "bogusyogi/rightkit#2465",
           "expires": "2027-02-28",
-          "approvedBy": "Adrian D'Souza, 2026-11-07: \"for now, you can test with ownership exception but eventually we do the whole port\""
-        },
-        {
-          "capability": "qa-evidence",
-          "package": "@rightkit/qa",
-          "path": "scripts/qa/win-installed/link-uia.mjs",
-          "issue": "bogusyogi/rightkit#1046",
-          "expires": "2027-02-28",
-          "approvedBy": "Adrian D'Souza, 2026-11-07: \"for now, you can test with ownership exception but eventually we do the whole port\""
-        },
-        {
-          "capability": "local-services",
-          "package": "rightkit-daemon",
-          "path": "swift/RightKitHub/Sources/RightKitEngineClient/AttachedTransport.swift",
-          "issue": "bogusyogi/rightkit#852",
-          "expires": "2027-02-28",
-          "approvedBy": "Adrian D'Souza, 2026-11-07: \"for now, you can test with ownership exception but eventually we do the whole port\""
+          "approvedBy": "Adrian D'Souza, 2026-12-19: \"exempt for now since we're doing a full rk port and refresh soon\""
         },
         {
           "capability": "windows-native-overlay-renderer",
@@ -796,6 +812,14 @@
           "issue": "bogusyogi/rightkit#847",
           "expires": "2027-02-28",
           "approvedBy": "Adrian D'Souza, 2026-11-07: \"for now, you can test with ownership exception but eventually we do the whole port\""
+        },
+        {
+          "capability": "desktop-automation",
+          "package": "rightkit-automation",
+          "path": "windows/src/phone_typing.rs",
+          "issue": "bogusyogi/rightkit#2463",
+          "expires": "2027-02-28",
+          "approvedBy": "Adrian D'Souza, 2026-12-19: \"exempt for now since we're doing a full rk port and refresh soon\""
         },
         {
           "capability": "windows-native-overlay-renderer",

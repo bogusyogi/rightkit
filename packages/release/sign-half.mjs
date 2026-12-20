@@ -152,3 +152,22 @@ export function readStoredAppReceipt(file, { readFile = fs.readFileSync } = {}) 
 }
 
 export const isInside = isUnder;
+
+// The tools the build half records in unsigned-app.json. A Swift app records its swift, a Go app its go; only a Rust app asks cargo and rustc.
+export function collectBuildAppTools({ projectType, packageManager = "pnpm", nodeVersion = process.version, toolOutput }) {
+  const tools = { node: nodeVersion, packageManager: toolOutput(packageManager, ["--version"]) };
+  if (projectType === "swiftpm") tools.swift = toolOutput("swift", ["--version"]);
+  else if (projectType === "go") tools.go = toolOutput("go", ["version"]);
+  else { tools.cargo = toolOutput("cargo", ["--version"]); tools.rustc = toolOutput("rustc", ["-vV"]); }
+  return tools;
+}
+
+// The sign half records the tools the build half recorded and asks no cargo or rustc. A store written before swift or go was recorded is read-only probed once for the missing one.
+export function resolveSignOnlyTools({ recorded, triples, projectType, packageNode = process.version, toolOutput }) {
+  const tools = { ...recorded, packageNode };
+  if (!/^host:\s*\S+/m.test(String(tools.rustc ?? ""))) tools.rustc = `${tools.rustc ?? "rustc (not recorded by the build half)"}\nhost: ${triples[0]}`;
+  tools.rustHost = /^host:\s*(\S+)/m.exec(tools.rustc)?.[1];
+  if (projectType === "swiftpm" && !tools.swift) tools.swift = String(toolOutput("swift", ["--version"]) ?? "").trim() || undefined;
+  if (projectType === "go" && !tools.go) tools.go = String(toolOutput("go", ["version"]) ?? "").trim() || undefined;
+  return tools;
+}

@@ -60,7 +60,7 @@ import { macosCodesignEnvironment } from "./codesign-environment.mjs";
 import { assertNoQaControl, assertNoWebBundleMocks } from "./qa-control-scan.mjs";
 import { assertReleaseDependencies } from "./release-dependencies.mjs";
 import { assertNoForbiddenBuildFeatures } from "./qa-build-features.mjs";
-import { expandRecipeBuildCommands } from "./recipe-build.mjs";
+import { expandRecipeBuildCommands, windowsTauriBundle } from "./recipe-build.mjs";
 import { assertNoReleaseSwitches, commandTokens, localCrateDirsFromTree, resolveFeatureClosure, shippedRustTriples, validateNonShipped } from "./release-switch-scan.mjs";
 import { iosOwnershipScope, preflightOwnershipScope } from "./ownership-scope.mjs";
 import { devtoolsEvidence, resolveDevtoolsAllowance } from "./devtools-policy.mjs";
@@ -69,7 +69,7 @@ import { runIosPackageRecipe } from "./ios-package-recipe.mjs";
 import { releaseSwitchInputs } from "./ios-build-context.mjs";
 import { productionBuildEnv, productionModeProblems } from "./production-mode.mjs";
 import { evaluatePrebuildGates } from "./prebuild-gates.mjs";
-import { RESUME_REFUSED, STORED_APP_ENV, assertBuildAppInGateStep, buildAppOutDir, bundleTargetDir, collectPayload, denormalizeTree, isSplitTarget, normalizeTree, readStoredAppReceipt, splitTriples } from "./sign-half.mjs";
+import { RESUME_REFUSED, STORED_APP_ENV, assertBuildAppInGateStep, buildAppOutDir, bundleTargetDir, collectBuildAppTools, collectPayload, denormalizeTree, isSplitTarget, normalizeTree, readStoredAppReceipt, splitTriples } from "./sign-half.mjs";
 import { planWindowsIdentity } from "./windows-identity-plan.mjs";
 import { inRepoSourcesFor, isInRepoPackageLink } from "./in-repo-app.mjs";
 import { selectStoredApp } from "./stored-app-input.mjs";
@@ -1265,7 +1265,7 @@ async function finishBuildApp({ sidecarPlan, externalPlan }) {
   const commit = process.env.GATE_COMMIT;
   const document = unsignedAppDocument({
     app: config.app, version: config.version, platform: opts.platform, triples, commit, payload,
-    tools: { node: process.version, packageManager: toolOutput(config.packageManager ?? "pnpm", ["--version"]), cargo: toolOutput("cargo", ["--version"]), rustc: toolOutput("rustc", ["-vV"]) },
+    tools: collectBuildAppTools({ projectType: resolveProjectType({ appRoot: root, config, target }), packageManager: config.packageManager ?? "pnpm", toolOutput }),
     featureTree: normalizeTree(releaseTreeText, [sourceTop()]),
   });
   const written = writeUnsignedApp({ outDir: buildAppOutDir(process.env), document, sources: new Map(payload.map((entry) => [entry.store, entry.source])) });
@@ -2117,12 +2117,14 @@ function run(cmd, runArgs, cwd, env = {}, options = {}) {
   }
   const started = Date.now();
   return new Promise((resolve) => {
-    const useShell = process.platform === "win32" && !/\.(?:exe|com)$/i.test(cmd);
-    const child = spawn(cmd, runArgs, {
+    const launch = windowsTauriBundle(cmd, runArgs, cwd) ?? {
+      command: cmd, args: runArgs, shell: process.platform === "win32" && !/\.(?:exe|com)$/i.test(cmd),
+    };
+    const child = spawn(launch.command, launch.args, {
       cwd,
       env: macosCodesignEnvironment(options.install ? { ...process.env, ...releaseEnv, ...env } : productionBuildEnv({ ...process.env, ...releaseEnv, ...env })),
       stdio: options.captureStdout ? ["inherit", "pipe", "inherit"] : "inherit",
-      shell: useShell,
+      shell: launch.shell,
       windowsHide: true,
     });
     let stdout = "";

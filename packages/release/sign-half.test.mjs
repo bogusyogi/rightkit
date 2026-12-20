@@ -9,7 +9,8 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { gateAdmissionRecord, gateAdmissionRefusal, producerFilesOf, readGateStored } from "./gate-release-admission.mjs";
-import { HalfRefusal, assertBuildAppInGateStep, assertPackageOutsideGate, collectPayload, denormalizeTree, bundleTargetDir, isSplitTarget, splitTriples, normalizeTree, readStoredAppReceipt, writeStoredAppReceipt } from "./sign-half.mjs";
+import { HalfRefusal, assertBuildAppInGateStep, assertPackageOutsideGate, collectBuildAppTools, collectPayload, denormalizeTree, bundleTargetDir, isSplitTarget, resolveSignOnlyTools, splitTriples, normalizeTree, readStoredAppReceipt, writeStoredAppReceipt } from "./sign-half.mjs";
+import { planSwiftBuild } from "./swift-build-context.mjs";
 import { UNSIGNED_APP_SCHEMA, UnsignedAppError, restoreUnsignedApp, treeDigests, unsignedAppDocument, validateUnsignedApp, writeUnsignedApp } from "./unsigned-app.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -183,4 +184,75 @@ test("an empty gate reply gives no admission record: nothing is admitted on the 
   const { readStored } = storedReply({ workspaces: { app: { not_stored: [], stored: [] } } });
   const stored = readStored({ commit: COMMIT, to: "compile", requireOutputs: false, repo: os.tmpdir() });
   assert.equal(gateAdmissionRecord({ commit: COMMIT, stored, to: "compile", allowEmptyOutputs: true }), null);
+});
+
+test("build-app records swift and go toolchains when applicable, and sign-only resolves Swift cache identity for both fresh and legacy stored unsigned-app.json", () => tmp((dir) => {
+  const probe = (table) => (cmd, args) => {
+    const key = cmd + " " + args.join(" ");
+    if (!Object.hasOwn(table, key)) throw new Error("unexpected tool probe: " + key);
+    return table[key];
+  };
+  const swiftTools = collectBuildAppTools({
+    projectType: "swiftpm",
+    packageManager: "pnpm",
+    nodeVersion: "v22.11.0",
+    toolOutput: probe({ "pnpm --version": "12.29.0", "swift --version": "Apple Swift version 6.4.4 (swiftlang-6.4.4)" }),
+  });
+  assert.equal(swiftTools.swift, "Apple Swift version 6.4.4 (swiftlang-6.4.4)");
+  assert.equal(swiftTools.packageManager, "12.29.0");
+
+  const goTools = collectBuildAppTools({
+    projectType: "go",
+    packageManager: "pnpm",
+    nodeVersion: "v22.11.0",
+    toolOutput: probe({ "pnpm --version": "12.29.0", "go version": "go version go1.24.1 darwin/arm64" }),
+  });
+  assert.equal(goTools.go, "go version go1.24.1 darwin/arm64");
+
+  const freshSignTools = resolveSignOnlyTools({
+    recorded: swiftTools,
+    triples: ["aarch64-apple-darwin"],
+    projectType: "swiftpm",
+    packageNode: "v22.12.0",
+    toolOutput: () => { throw new Error("swift must not be re-probed when unsigned-app.json already recorded tools.swift"); },
+  });
+  assert.equal(freshSignTools.swift, "Apple Swift version 6.4.4 (swiftlang-6.4.4)");
+  assert.equal(freshSignTools.packageNode, "v22.12.0");
+  assert.equal(freshSignTools.rustHost, "aarch64-apple-darwin");
+  const freshPlan = planSwiftBuild({ appRoot: dir, vaultRoot: dir, platform: "mac", target: {}, toolVersions: freshSignTools, hostArch: "arm64" });
+  assert.match(freshPlan.identity.fingerprint, /^[0-9a-f]{16}$/);
+
+  let swiftProbes = 0;
+  const legacySignTools = resolveSignOnlyTools({
+    recorded: { node: "v22.11.0", packageManager: "12.29.0", cargo: "cargo 1.90.0", rustc: "rustc 1.90.0\nhost: aarch64-apple-darwin" },
+    triples: ["aarch64-apple-darwin"],
+    projectType: "swiftpm",
+    packageNode: "v22.12.0",
+    toolOutput: (cmd, args) => {
+      assert.deepEqual([cmd, args], ["swift", ["--version"]]);
+      swiftProbes += 1;
+      return "Apple Swift version 6.4.4 (swiftlang-6.4.4)";
+    },
+  });
+  assert.equal(swiftProbes, 1);
+  assert.equal(legacySignTools.swift, "Apple Swift version 6.4.4 (swiftlang-6.4.4)");
+  const legacyPlan = planSwiftBuild({ appRoot: dir, vaultRoot: dir, platform: "mac", target: {}, toolVersions: legacySignTools, hostArch: "arm64" });
+  assert.equal(legacyPlan.identity.fingerprint, freshPlan.identity.fingerprint);
+
+  const legacyGoTools = resolveSignOnlyTools({
+    recorded: { node: "v22.11.0", packageManager: "12.29.0" },
+    triples: ["aarch64-apple-darwin"],
+    projectType: "go",
+    packageNode: "v22.12.0",
+    toolOutput: probe({ "go version": "go version go1.24.1 darwin/arm64" }),
+  });
+  assert.equal(legacyGoTools.go, "go version go1.24.1 darwin/arm64");
+}));
+
+test("release.mjs finishBuildApp and build-release.mjs signOnly wire collectBuildAppTools and resolveSignOnlyTools", () => {
+  const stripComments = (text) => text.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
+  const releaseCode = stripComments(fs.readFileSync(path.join(here, "release.mjs"), "utf8"));
+  const buildReleaseCode = stripComments(fs.readFileSync(path.join(here, "build-release.mjs"), "utf8"));
+  assert.match(releaseCode, /\bcollectBuildAppTools\s*\(/, "release.mjs finishBuildApp must call collectBuildAppTools");
+  assert.match(buildReleaseCode, /\bresolveSignOnlyTools\s*\(/, "build-release.mjs signOnly must call resolveSignOnlyTools");
 });

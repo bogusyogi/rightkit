@@ -2838,7 +2838,7 @@
       "pkId": "PK35",
       "id": "ci/consumers/rightkit-hotkeys/src/main.rs",
       "files": {
-        "Cargo.toml": "f10b83f8896c08ac2cce18f83112ac9f18faf6903e181b5c0f624675b627d9ca",
+        "Cargo.toml": "e45b979ff17cb7a2811e821fc42e4c84d4da218416508e5c5db4786c1ceacb62",
         "README.md": "5a1379416113cf7d191e32973e0c2c6c4b71877bc59f4fcfb2ee306e617f691c",
         "src/main.rs": "21803204b0792aca6ae78cc6e1928ec13fe8a9a6aea5c1f23ddd23f1ba350ecd"
       }
@@ -4052,7 +4052,7 @@
       "pkId": "PK175",
       "id": "ci/consumers/rightkit-clipboard-history/src/main.rs",
       "files": {
-        "Cargo.toml": "fd66b62d33d5ef8ae5427c1c2250c0bc9f37170ffe7a2fd82a267eb02a4849b8",
+        "Cargo.toml": "5fff86d230c7059a4b2fb251fa444be1c2403ba41d54cedffe93e7e306e22138",
         "README.md": "03fc640729ef18cb032a0e1790f1360b99befaec06eb8ce01e1598950d18e3ce",
         "src/main.rs": "da06ffd0a22109dcf4f41e19b7ffb750eda055e2e5766a835fcc8509a8fe22b9"
       }

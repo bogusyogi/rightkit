@@ -18,6 +18,17 @@ function world() {
     const stat = fs.statSync(file, ...rest);
     return path.resolve(file).startsWith(external) ? Object.assign(Object.create(Object.getPrototypeOf(stat)), stat, { dev: stat.dev + 1 }) : stat;
   } };
+  if (process.platform === "win32") {
+    // NTFS has no POSIX mode bits. Remember the modes this fixture actually
+    // requests, so a missing chmod still fails the private-directory check.
+    const modes = new Map();
+    io.chmodSync = (file, mode) => { fs.chmodSync(file, mode); modes.set(path.resolve(file), mode); };
+    io.lstatSync = (file, ...rest) => {
+      const stat = fs.lstatSync(file, ...rest);
+      stat.mode = (stat.mode & ~0o777) | (modes.get(path.resolve(file)) ?? 0o755);
+      return stat;
+    };
+  }
   const run = (command, args) => {
     assert.equal(command, "/usr/bin/ditto");
     fs.mkdirSync(path.dirname(args[1]), { recursive: true });
@@ -26,7 +37,7 @@ function world() {
   };
   const temp = fs.realpathSync(os.tmpdir());
   const copyOf = (file) => assert.ok(file.startsWith(path.join(temp, "rk-sign-")) && !file.startsWith(external), `agent works on its own copy, not ${file}`);
-  return { root, home, external, io, run, copyOf, options: { io, run, home, uid: process.getuid(), allowedRoots: [temp] } };
+  return { root, home, external, io, run, copyOf, options: { io, run, home, uid: fs.statSync(home).uid, allowedRoots: [temp] } };
 }
 const codesign = (file) => ["--force", "--options", "runtime", "--timestamp", "--sign", IDENTITY, file];
 
@@ -45,7 +56,7 @@ test("agent codesign of code on another disk signs a private copy, inside out, a
     assert.ok(plan.allowedRoots.some((root) => file.startsWith(root)));
     if (file.endsWith("hub")) {
       assert.equal(fs.readFileSync(exe, "utf8"), "unsigned");
-      assert.ok(file.endsWith("Hub.app/Contents/MacOS/hub"), "a main executable is signed inside its bundle copy");
+      assert.ok(file.endsWith(path.join("Hub.app", "Contents", "MacOS", "hub")), "a main executable is signed inside its bundle copy");
       assert.ok(fs.existsSync(path.join(file, "../../Info.plist")));
       fs.writeFileSync(file, "signed exe");
     }
@@ -156,15 +167,16 @@ test("a TMPDIR on the other disk is passed over for a signing root on the home d
   const w = world();
   const exe = path.join(w.external, "tool");
   fs.writeFileSync(exe, "unsigned");
-  const saved = process.env.TMPDIR;
-  process.env.TMPDIR = w.external;
+  const variable = process.platform === "win32" ? "TEMP" : "TMPDIR";
+  const saved = process.env[variable];
+  process.env[variable] = w.external;
   try {
     let staged;
     const request = (plan) => { staged = plan.items[0].path; fs.writeFileSync(staged, "signed"); return { schema: 1, ok: true, results: [{ status: 0, stdout: "", stderr: "" }] }; };
     runMacGuiSigning({ ...w.options, allowedRoots: [w.external, w.home], kind: "codesign", commands: [codesign(exe)], request });
     assert.ok(staged.startsWith(path.join(w.home, "rk-sign-")), `copy went to ${staged}`);
     assert.equal(fs.readFileSync(exe, "utf8"), "signed");
-  } finally { if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved; }
+  } finally { if (saved === undefined) delete process.env[variable]; else process.env[variable] = saved; }
 });
 
 test("a failed swap-back of a bundle on another disk restores the original and leaves no swap folders", () => {

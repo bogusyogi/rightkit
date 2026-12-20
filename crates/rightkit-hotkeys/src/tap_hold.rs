@@ -103,11 +103,11 @@ pub enum Action {
 }
 
 #[derive(Clone)]
-pub struct Binding {
+pub struct Binding<S = &'static str> {
     /// Name used in failure messages (`register <label> failed: ...`).
-    pub label: &'static str,
+    pub label: S,
     /// Chord text parsed by [`parse_chord`].
-    pub chord: &'static str,
+    pub chord: S,
     /// `Some(event)`: a failed registration is logged to the sink under `event` with the message
     /// `optional_chord_unavailable` and skipped instead of failing the set.
     pub optional_warning_event: Option<&'static str>,
@@ -603,17 +603,17 @@ fn end_install(installed: Installed) {
     reporter.close();
 }
 
-fn register_all(
+fn register_all<S: AsRef<str>>(
     holder: &mut os::Holder,
-    bindings: &[Binding],
+    bindings: &[Binding<S>],
     slots: &[Arc<Slot>],
     table: &Table,
     reporter: &Reporter,
 ) -> Result<(), String> {
     for (binding, slot) in bindings.iter().zip(slots) {
-        let label = binding.label;
-        let chord =
-            parse_chord(binding.chord).map_err(|e| format!("register {label} failed: {e}"))?;
+        let label = binding.label.as_ref();
+        let chord = parse_chord(binding.chord.as_ref())
+            .map_err(|e| format!("register {label} failed: {e}"))?;
         match os::register(holder, &chord) {
             Ok(id) => lock(table).push((id, slot.clone())),
             Err(_) if binding.optional_warning_event.is_some() => {
@@ -644,7 +644,7 @@ fn on_main_thread() -> bool {
     unsafe { pthread_main_np() != 0 }
 }
 
-fn install(bindings: Vec<Binding>, event_sink: EventSink) -> Result<(), String> {
+fn install<S: AsRef<str>>(bindings: Vec<Binding<S>>, event_sink: EventSink) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     if !on_main_thread() {
         return Err("hotkey registration requires main thread".into());
@@ -722,6 +722,19 @@ fn install(bindings: Vec<Binding>, event_sink: EventSink) -> Result<(), String> 
 
 /// Register the chord set. Pressed and Released both arrive; see the module notes.
 pub fn register(bindings: Vec<Binding>, host: ChordHost) -> Result<(), String> {
+    register_set(bindings, host)
+}
+
+/// Register a user-configurable set without leaking chord text. Only the actions
+/// are retained after registration. Replacing a set releases its held actions.
+pub fn register_owned(bindings: Vec<Binding<String>>, host: ChordHost) -> Result<(), String> {
+    register_set(bindings, host)
+}
+
+fn register_set<S: AsRef<str> + Send + 'static>(
+    bindings: Vec<Binding<S>>,
+    host: ChordHost,
+) -> Result<(), String> {
     let ChordHost {
         event_sink,
         run_on_main,

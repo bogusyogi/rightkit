@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- The nearby shelf keeps up to 64 KiB of text per message and marks longer copies as truncated (#2467). It accounts for JSON escaping when dropping old entries to keep the file readable within 1 MiB.
+
 ## 0.4.1
 
 - Fix (bogusyogi/pulse#743): a paste whose target window has not taken the foreground within the 300 ms wait no longer sends Ctrl+V (it went to whichever window was in front); the item stays on the clipboard and the host's note says "Copied. Press Ctrl V".
