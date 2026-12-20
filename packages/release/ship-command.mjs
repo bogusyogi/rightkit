@@ -11,7 +11,8 @@ import { assertDesktopSeal, desktopPublisher } from "./desktop-publication.mjs";
 import { admitInstalledQa, sealedL18Problem } from "./release-qa-audit.mjs";
 import { digestBytes } from "./publication-artifacts.mjs";
 import { verifySealedRelease } from "./release-state.mjs";
-import { readStoredAppDocument, selectStoredApp } from "./stored-app-input.mjs";
+import { selectStoredApp } from "./stored-app-input.mjs";
+import { validateUnsignedApp } from "./unsigned-app.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(here, "cli", "right-release.mjs");
@@ -96,9 +97,9 @@ export async function runShip({ platform, tier = null, configPath, dryRun = fals
   const stored = readStored({ commit, to: "build", repo: repoRoot });
   // A cold commit has a workspace report. A timeout or unreadable reply tells us nothing about whether a build is needed.
   if (!stored || stored.early) throw new Error(`ship stopped before build: ${stored?.problems?.join("; ") || "gate stored returned no build report"}`);
-  const selected = stored.ok === true ? selectStoredApp(stored, { commit, allowMissing: true }) : null;
+  const selected = stored.ok === true ? selectStoredApp(stored, { commit, platform, allowMissing: true }) : null;
   if (selected) {
-    readStoredAppDocument(selected, { commit, platform, app: config.app, version: config.version });
+    validateUnsignedApp(selected.metadata, { commit, platform, app: config.app, version: config.version });
     steps.push({ step: "build", status: "skipped", reason: `stored unsigned app already present for ${commit.slice(0, 12)}` });
     log(`[ship] build: skipped (stored unsigned app already present for ${commit.slice(0, 12)})`);
   } else {

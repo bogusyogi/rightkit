@@ -15,9 +15,9 @@ const fail = (message) => { throw new StoredAppError(message); };
 export const STORED_APP_NEXT = `run \`gate build\` for this commit with gate ${MIN_GATE_FOR_STORED_APP} or later (it derives the build-app step that stores the unsigned app; an older gate stores none, and \`gate version\` says which is installed), then run \`right-release package\` again`;
 
 /** The one stored step whose files include app/unsigned-app.json. A step the gate marked kind "app" is accepted; the file is what identifies it. */
-export function selectStoredApp(stored, { commit, allowMissing = false } = {}) {
+export function selectStoredApp(stored, { commit, platform, allowMissing = false } = {}) {
   if (!stored || stored.early) fail(`the gate could not say what it stored for ${commit ?? "the commit"}: ${(stored?.problems ?? ["no answer"]).join("; ")}`);
-  if (stored.ok !== true) fail(`the gate does not report ${commit ?? "the commit"} as built and tested (class A pass, tests pass, every output kept): ${stored.problems.slice(0, 6).join("; ")}; ${STORED_APP_NEXT}`);
+  if (stored.ok !== true) fail(`the gate does not report ${commit ?? "the commit"} as built and tested (class A pass, tests pass, every output kept): ${(stored.problems ?? []).slice(0, 6).join("; ")}; ${STORED_APP_NEXT}`);
   const steps = Array.isArray(stored.steps) ? stored.steps : [];
   const found = steps.filter((step) => Object.hasOwn(step.files ?? {}, UNSIGNED_APP_KEY));
   if (found.length === 0 && allowMissing) return null;
@@ -33,22 +33,38 @@ export function selectStoredApp(stored, { commit, allowMissing = false } = {}) {
     const landed = path.posix.normalize(path.posix.join(path.posix.dirname(rel), target));
     if (!target || path.posix.isAbsolute(target) || /^[A-Za-z]:/.test(target) || !(landed === STORE_OUTPUT || landed.startsWith(`${STORE_OUTPUT}/`))) fail(`the stored step ${step.workspace}/${step.step} keeps a link that leaves the app (${rel} -> ${target}); nothing was signed`);
   }
-  return { workspace: step.workspace, step: step.step, kind: step.kind ?? null, folder: step.folder, files: step.files };
+  const selected = { workspace: step.workspace, step: step.step, kind: step.kind ?? null, folder: step.folder, files: step.files };
+  if (platform !== undefined) {
+    const metadata = readStoredMetadata(selected);
+    if (platform !== "mac" && platform !== "win") fail("stored app platform must be mac or win");
+    if (metadata?.platform !== platform) fail(`unsigned-app.json platform is ${JSON.stringify(metadata?.platform ?? null)}, not ${JSON.stringify(platform)}`);
+    if (commit !== undefined && metadata.commit !== commit) fail(`unsigned-app.json commit is ${JSON.stringify(metadata.commit ?? null)}, not ${JSON.stringify(commit)}`);
+    selected.metadata = metadata;
+  }
+  return selected;
 }
 
-/** Ship reads only the manifest to decide whether it can skip the build. Package and its worker also verify the entire copied tree. */
-export function readStoredAppDocument(selected, expect, { root = selected.folder, fsImpl = fs } = {}) {
-  const dir = path.join(root, STORE_OUTPUT);
-  const file = path.join(dir, UNSIGNED_APP_FILE);
+// Selection needs the producer's identity. A consumer must also validate the payload contract before trusting it.
+function readStoredMetadata(selected, { root = selected.folder, fsImpl = fs } = {}) {
   try {
+    const dir = path.join(root, STORE_OUTPUT);
+    const file = path.join(dir, UNSIGNED_APP_FILE);
     if (!fsImpl.lstatSync(dir).isDirectory() || !fsImpl.lstatSync(file).isFile()) fail(`expected a regular file at ${UNSIGNED_APP_KEY} in the stored app`);
     const bytes = fsImpl.readFileSync(file);
     if (createHash("sha256").update(bytes).digest("hex") !== selected.files[UNSIGNED_APP_KEY]) fail(`${UNSIGNED_APP_KEY} differs from the gate's SHA-256`);
-    return validateUnsignedApp(JSON.parse(bytes.toString("utf8")), expect);
+    return JSON.parse(bytes.toString("utf8"));
   } catch (error) {
     if (error instanceof StoredAppError) throw error;
-    if (error instanceof UnsignedAppError) fail(error.message);
     fail(`cannot read ${UNSIGNED_APP_KEY} (${error.message})`);
+  }
+}
+
+/** Package and its worker always verify a fresh read of the copied tree. */
+export function readStoredAppDocument(selected, expect, options) {
+  const metadata = readStoredMetadata(selected, options);
+  try { return validateUnsignedApp(metadata, expect); } catch (error) {
+    if (error instanceof UnsignedAppError) fail(error.message);
+    throw error;
   }
 }
 
