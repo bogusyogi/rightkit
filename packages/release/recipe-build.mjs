@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { existsSync as nodeExistsSync, readFileSync, readdirSync as nodeReaddirSync, readlinkSync as nodeReadlinkSync, realpathSync as nodeRealpathSync, rmSync as nodeRmSync, statSync as nodeStatSync } from "node:fs";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync as nodeSpawnSync } from "./background-process.mjs";
 import { buildLaunch } from "./build-launch.mjs";
@@ -229,6 +230,15 @@ export function pnpmLaunch(npmExecPath, args, execPath = process.execPath) {
   return /\.[cm]?js$/i.test(npmExecPath) ? { command: execPath, args: [npmExecPath, ...args] } : { command: npmExecPath, args: [...args] };
 }
 
+// The bundle step already has a signed executable. It must forward the JSON
+// override verbatim: either pnpm.cmd or tauri.cmd can remove its quotes.
+// Resolve the same CLI installed by the app, including for a nested tauriCwd.
+export function windowsTauriBundle(cmd, args, cwd, platform = process.platform) {
+  if (platform !== "win32" || cmd !== "pnpm" || args[0] !== "exec" || args[1] !== "tauri" || args[2] !== "bundle") return null;
+  const cli = createRequire(path.resolve(cwd, "package.json")).resolve("@tauri-apps/cli/tauri.js");
+  return { command: process.execPath, args: [cli, ...args.slice(2)], shell: false };
+}
+
 export function resolveLaunch({ cmd, args = [], platform = process.platform, env = process.env, execPath = process.execPath, ownRightRelease = OWN_RIGHT_RELEASE }) {
   if (cmd === "right-release") return { command: execPath, args: [ownRightRelease, ...args], shell: false };
   if (cmd === "pnpm" && ((args[0] === "exec" && args[1] === "right-release") || args[0] === "right-release")) return { command: execPath, args: [ownRightRelease, ...args.slice(args[0] === "exec" ? 2 : 1)], shell: false };
@@ -426,8 +436,8 @@ export function runRecipeBuild(rawPlan, { appRoot, env = process.env, platform =
       if (same) { log(`recipe-build: [prepare] ${prepareKind} skipped; the gate already staged it for this run`); done.push({ phase: step.phase, cmd: step.cmd, status: 0, skipped: "gate-staged" }); continue; }
     }
     const stepArgs = lockedTauriArgs(step.args, env);
-    const launch = resolveLaunch({ cmd: step.cmd, args: stepArgs, platform, env });
     const cwd = path.resolve(appRoot, step.cwd ?? ".");
+    const launch = windowsTauriBundle(step.cmd, stepArgs, cwd, platform) ?? resolveLaunch({ cmd: step.cmd, args: stepArgs, platform, env });
     const stepEnv = { ...env, ...(step.env ?? {}) };
     log(`recipe-build: [${step.phase}] ${step.cmd} ${step.args.join(" ")}`.trimEnd());
     const own = launch.command === process.execPath && launch.args[0] === OWN_RIGHT_RELEASE;

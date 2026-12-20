@@ -61,7 +61,7 @@ import { assertUpdaterKeyId, assertUpdaterSignature, isSuiteUpdaterApp, resolveU
 import { platformDirOf } from "./platform-dir.mjs";
 import { tripwireEnvironment, tripwireForRun } from "./compiler-tripwire.mjs";
 import { acquireStoredApp } from "./stored-app-input.mjs";
-import { assertBuildAppInGateStep, assertPackageOutsideGate, assertReusableSeal, isSplitTarget, writeStoredAppReceipt, RESUME_REFUSED, SPLIT_PLATFORMS, STORED_APP_ENV } from "./sign-half.mjs";
+import { assertBuildAppInGateStep, assertPackageOutsideGate, assertReusableSeal, isSplitTarget, resolveSignOnlyTools, writeStoredAppReceipt, RESUME_REFUSED, SPLIT_PLATFORMS, STORED_APP_ENV } from "./sign-half.mjs";
 
 // The gate's rebuild of a commit (RK_GATE_IGNORE_SEALED=1) must not reuse an earlier seal of the same release id.
 const ignoreSealed = process.env.RK_GATE_IGNORE_SEALED === "1";
@@ -259,13 +259,7 @@ try {
     console.error(`[right-release] stored unsigned app verified: ${storedApp.selected.workspace}/${storedApp.selected.step}, ${Object.keys(storedApp.expected).length} file(s) match the gate's SHA-256 map`);
   }
   // The sign half records the tools the build half recorded; it asks no cargo or rustc for a version.
-  const recordedTools = () => {
-    const tools = { ...storedApp.document.tools, packageNode: process.version };
-    if (!/^host:\s*\S+/m.test(String(tools.rustc ?? ""))) tools.rustc = `${tools.rustc ?? "rustc (not recorded by the build half)"}\nhost: ${storedApp.document.triples[0]}`;
-    tools.rustHost = /^host:\s*(\S+)/m.exec(tools.rustc)?.[1];
-    return tools;
-  };
-  const toolVersions = signOnly ? recordedTools()
+  const toolVersions = signOnly ? resolveSignOnlyTools({ recorded: storedApp.document.tools, triples: storedApp.document.triples, projectType, toolOutput: commandOutput })
     : isSwiftBuild ? collectSwiftToolVersions({ packageManager: config.packageManager, exec: commandOutput })
     : iosContext ? iosContext.toolVersions
     : collectToolVersions(config.packageManager ?? "pnpm", appRoot, projectType);
