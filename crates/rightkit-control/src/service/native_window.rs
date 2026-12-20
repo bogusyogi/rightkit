@@ -136,7 +136,7 @@ fn prove(
         return Err(failed("the lookup returned a different process"));
     }
     if app.app_id.is_empty()
-        || app.started.is_none()
+        || app.started.is_none_or(|started| started == 0)
         || app.path.as_deref().is_none_or(str::is_empty)
     {
         return Err(failed(

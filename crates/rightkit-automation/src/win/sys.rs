@@ -678,16 +678,20 @@ fn write_unicode(text: &str) -> bool {
         let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2) else {
             return false;
         };
+        // SAFETY: `g` is ours until `SetClipboardData` succeeds, which transfers ownership to the
+        // clipboard (never free it afterwards). Every earlier failure path must free it.
         let p = GlobalLock(g) as *mut u16;
         if p.is_null() {
+            let _ = GlobalFree(Some(g));
             return false;
         }
         std::ptr::copy_nonoverlapping(units.as_ptr(), p, units.len());
         let _ = GlobalUnlock(g);
-        if SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(g.0))).is_err() {
-            return false;
+        let stored = SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(g.0))).is_ok();
+        if !stored {
+            let _ = GlobalFree(Some(g));
         }
-        true
+        stored
     }
 }
 
