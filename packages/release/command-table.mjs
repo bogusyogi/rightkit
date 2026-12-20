@@ -189,5 +189,6 @@ export const SCRIPT_TABLE = Object.freeze({
 });
 
 // Commands the CLI answers in its own branches (several scripts, or no node script); every other entry runs its one script from the dispatch table.
-export const INLINE_COMMANDS = Object.freeze(new Set(["doctor", "check", "scan", "steps", "typecheck", "hooks", "cache", "disk", "install-app", "dmg", "apple", "qualify", "publish-local", "publish", "inventory", "model", "addon", "direct-release", "lsclean", "generate-dmg-background", "build-app", "license-notices"]));
+// Only cargo and binaries have inline license-notices branches. npm uses the table.
+export const INLINE_COMMANDS = Object.freeze(new Set(["doctor", "check", "scan", "steps", "typecheck", "hooks", "cache", "disk", "install-app", "dmg", "apple", "qualify", "publish-local", "publish", "inventory", "model", "addon", "direct-release", "lsclean", "generate-dmg-background", "build-app"]));
 export const DISPATCH_SCRIPTS = new Map(Object.entries(COMMAND_TABLE).filter(([name, [script]]) => script && !INLINE_COMMANDS.has(name)).map(([name, [script]]) => [name, script]));

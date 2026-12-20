@@ -33,12 +33,24 @@ export function collectNpmPackages(groups, exclude = ["@rightkit/"]) {
     .sort((a, b) => `${a.name}@${a.versions.join(",")}`.localeCompare(`${b.name}@${b.versions.join(",")}`));
 }
 
-export function productionClosure(tree) {
+// pnpm 12 includes unavailable platform variants in the dependency graph.
+// Only the current install's explicit skipped list can excuse an absent node.
+function skippedAtInstall(appRoot) {
+  const file = path.join(appRoot, "node_modules", ".modules.yaml");
+  if (!existsSync(file)) return new Set();
+  const raw = readFileSync(file, "utf8").trimStart();
+  if (!raw.startsWith("{")) return new Set(); // Older YAML layouts stay strict.
+  const { skipped } = JSON.parse(raw);
+  return new Set(Array.isArray(skipped) ? skipped.filter((id) => typeof id === "string") : []);
+}
+
+export function productionClosure(tree, skipped = new Set()) {
   if (!Array.isArray(tree)) fail("pnpm list --json did not return a project array");
   const closure = new Map(), seen = new Set();
   const visit = (name, node) => {
     if (!node || typeof node !== "object" || typeof node.version !== "string" || node.version.startsWith("link:")) return;
     const id = `${name}@${node.version}`, at = `${id}|${node.path ?? ""}`;
+    if (skipped.has(id) && typeof node.path === "string" && path.isAbsolute(node.path) && !existsSync(node.path)) return;
     if (seen.has(at)) return;
     seen.add(at);
     if (!closure.has(id)) closure.set(id, { name, version: node.version, path: node.path });
@@ -50,11 +62,18 @@ export function productionClosure(tree) {
 
 export function completeProductionGroups(groups, closure, loadAll, exclude = ["@rightkit/"]) {
   const listed = new Set(Object.values(groups).flatMap((entries) => entries.flatMap((entry) => entry.versions.map((v) => `${entry.name}@${v}`))));
-  const missing = [...closure].filter(([id, item]) => !listed.has(id) && !exclude.some((prefix) => item.name.startsWith(prefix)));
+  // A file dependency's graph version can include its peer suffix. Require
+  // the same package name, file spec and installation path in the licence list.
+  const fileMatch = (entry, item) => item.version.startsWith("file:") &&
+    entry.name === item.name && typeof item.path === "string" && entry.paths?.includes(item.path) &&
+    entry.versions.some((v) => item.version.startsWith(`${v}(`) && item.version.endsWith(")"));
+  const entries = Object.values(groups).flat();
+  const missing = [...closure].filter(([id, item]) => !listed.has(id) && !exclude.some((prefix) => item.name.startsWith(prefix))
+    && !(item.version.startsWith("file:") && entries.some((entry) => fileMatch(entry, item))));
   if (!missing.length) return groups;
   const all = loadAll(), completed = Object.fromEntries(Object.entries(groups).map(([license, entries]) => [license, [...entries]]));
   for (const [id, item] of missing) {
-    const hit = Object.entries(all).find(([, entries]) => entries.some((entry) => entry.name === item.name && entry.versions.includes(item.version)));
+    const hit = Object.entries(all).find(([, entries]) => entries.some((entry) => entry.name === item.name && (entry.versions.includes(item.version) || fileMatch(entry, item))));
     if (!hit || typeof item.path !== "string") fail(`${id} is in the production closure (pnpm list) but not in pnpm licenses list: its notice cannot be produced`);
     (completed[hit[0]] ??= []).push({ name: item.name, versions: [item.version], paths: [item.path] });
   }
@@ -120,7 +139,7 @@ export function generateNpmNotices({ appRoot, config, flags = {}, check = false,
     if (out.status !== 0) fail(out.stderr || `pnpm ${args.join(" ")} failed`);
     return JSON.parse(out.stdout);
   };
-  const closure = productionClosure(run(["list", "--json", "--depth", "Infinity"]));
+  const closure = productionClosure(run(["list", "--prod", "--json", "--depth", "Infinity"]), skippedAtInstall(appRoot));
   const groups = completeProductionGroups(JSON.parse(result.stdout), closure, () => run(["licenses", "list", "--json"]), exclude);
   const packages = collectNpmPackages(groups, exclude);
   const depsHash = thirdPartyPnpmDepsDigest(readFileSync(path.join(appRoot, "pnpm-lock.yaml"), "utf8"));
