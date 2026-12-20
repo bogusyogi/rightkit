@@ -56,6 +56,7 @@ import { macosCodesignEnvironment } from "./codesign-environment.mjs";
 import { ANDROID_RECEIPT_NAME, androidSealEntry, validateAndroidTarget, verifyAndroidReceipt } from "./android-release.mjs";
 import { IOS_RECEIPT_NAME, iosSealEntry, verifyIosReceipt } from "./ios-package-recipe.mjs";
 import { expandIosPackageTarget } from "./package-recipe-targets.mjs";
+import { sealedArtifactRoutes } from "./desktop-routes.mjs";
 import { assertUpdaterKeyId, assertUpdaterSignature, isSuiteUpdaterApp, resolveUpdaterTrust } from "./github-updater-release.mjs";
 import { platformDirOf } from "./platform-dir.mjs";
 import { tripwireEnvironment, tripwireForRun } from "./compiler-tripwire.mjs";
@@ -458,10 +459,9 @@ try {
           if (linked.action === "refused") fail(linked.reason);
           if (linked.action === "moved-aside") console.error(`[right-release] hosted CI: moved existing ${targetLink} aside to ${linked.aside}`);
         }
-        const needsNodeInstall = nativeIos ? hasPackageJson : resolveProjectType({ appRoot, config, target }) !== "swiftpm" || config.packageManager;
-        if (needsNodeInstall && signOnly) {
-          if (hasPackageJson && !existsSync(path.join(appRoot, "node_modules"))) fail("the sign half requires the app's locked dependencies to be installed before packaging; package never installs or builds them");
-        } else if (needsNodeInstall && splitSource && startBarrierOf(process.env)) {
+        // The sign half consumes the gate's stored product. Dependency identity was checked at admission.
+        const needsNodeInstall = !signOnly && (nativeIos ? hasPackageJson : resolveProjectType({ appRoot, config, target }) !== "swiftpm" || config.packageManager);
+        if (needsNodeInstall && splitSource && startBarrierOf(process.env)) {
           // Started early by the gate: its compile stage installs node_modules while this build is parked, so the worker checks them when released.
           env.RIGHT_RELEASE_NODE_MODULES_OWED = appRoot;
         } else if (needsNodeInstall && splitSource) {
@@ -850,20 +850,7 @@ function sealRelease({ gateAdmission = null, repoRoot = null, configRoot, manage
       : { role: [...roles].sort().join("+"), name, sha256: hashFile(source), sizeBytes: statSync(source).size });
     artifactInputs.push({ source, name });
   }
-  const routes = { patch: [], update: [] };
-  for (const artifact of target.installer?.artifacts ?? []) {
-    const source = resolveArtifactPath(artifact.file);
-    routes.patch.push({ role: "installer", name: sourceNames.get(source), bucket: "public", key: artifact.key });
-  }
-  for (const artifact of target.updater?.artifacts ?? []) {
-    const source = resolveArtifactPath(artifact.file);
-    const signatureSource = target.updater?.kind === "appinstaller" ? null : resolveArtifactPath(artifact.signature);
-    const githubUpdater = config.distribution?.provider === "github-releases";
-    const routeKey = artifact.key ?? (githubUpdater ? path.basename(artifact.file) : undefined);
-    const patchKey = artifact.patchKey ?? routeKey.replace("/updates/", "/installers/");
-    routes.patch.push({ role: "updater", name: sourceNames.get(source), signature: signatureSource ? sourceNames.get(signatureSource) : undefined, bucket: "public", key: patchKey, platform: artifact.platform });
-    routes.update.push({ role: "updater", name: sourceNames.get(source), signature: signatureSource ? sourceNames.get(signatureSource) : undefined, bucket: "private", key: routeKey, platform: artifact.platform });
-  }
+  const routes = sealedArtifactRoutes({ target, config, sourceNames, resolveArtifactPath });
   const hardeningTargets = hardeningScanTargets(target);
   const hardeningScanned = hardeningTargets.length > 0;
   writeJson(path.join(temp, "hardening.json"), { schema: 1, status: hardeningScanned ? "passed" : "skipped", passed: hardeningScanned, checkedAt: new Date().toISOString(), targets: hardeningTargets.length, files: hardeningScanned ? files.map((file) => file.sha256) : [] });

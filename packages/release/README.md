@@ -753,9 +753,19 @@ Nested code that the map does not name (frameworks, other helpers) is signed fir
 
 Supported: `title`, `icon` (`.icns` volume icon), `background` (PNG or TIFF), `icon-size`, `window.size`, `window.position`, `format: "UDZO"`, `filesystem: "HFS+"`, and `contents` limited to the `.app` (`file`, its name must match `--app`) and a `link` to `/Applications`, where `x`/`y` are icon centres. Unsupported fields (`background-color`, `code-sign`, `license`, other formats or filesystems, extra files or links, `position` entries, anything unknown) fail with `DMG_SPEC_UNSUPPORTED` instead of being ignored. `code-sign` is refused because the release pipeline signs the DMG in its own step (receipt `macos-dmg-signing.json`).
 
-## One gate for GitHub uploads
+## Desktop upload from a selected seal
 
-`right-release upload` and `right-release github --release` share one gate (`github-upload-gate.mjs`): both require `--tier patch|update`, a sealed release built from the selected commit with matching ownership evidence, and a release config that declares `distribution.provider: "github-releases"` and `distribution.repository` (`--repo` may only repeat it; the `origin` remote is never consulted). The gate makes no network call and also runs on `--dry-run`. Private products publish with `publish-update` and `distribution.provider: "r2-rightapps"`. `github --addon` publishes headless add-ons and takes no tier. Not gated the same way: `github --addon` (no tier), `addon upload` (no provider requirement), and the direct R2 uploaders `upload-large.mjs` and `pub-upload.mjs` (no tier, provider or clean-tree check).
+Run on the native signing host from the clean commit that produced the seal. Use the same config throughout. A host `ship --no-upload` can prepare the release. Select its ID explicitly for publication.
+
+```sh
+right-release upload --config <file> --platform <mac|win> --release <sealed-id> --tier <patch|update> --dry-run
+```
+
+Remove `--dry-run` to publish. The command checks the stored Gate result, producer binding, sealed bytes, native trust, ownership & installed QA. A missing provider, a mismatch with the sealed provider or a test seal stops publication. `github-releases` requires the configured repository. `--repo` can only repeat it. `r2-rightapps` uses the same publisher as `publish-update`. Host `ship` with a live upload remains refused.
+
+R2 preview reads remote state and requires read access. It leaves objects, registration & local publication records untouched. A write snapshots the old bytes, uses conditional writes, verifies object hashes, registers with RightSites & checks the public response for each target. A definite registration rejection restores replaced objects where the previous bytes are available. New objects may remain unregistered. A lost response keeps the operation pending. Retry the same seal, config & tier. A different pending release or changed remote state stops the operation. A previous receipt alone never skips remote checks.
+
+A public patch verifies customer downloads & updater signatures. A private update verifies stored bytes, registration acknowledgement, the published update version & the free feed. Checking the entitled download requires a separate Pro client. Publishing a tier does not prune either bucket.
 
 ## GitHub Releases updater lane (`publish-update`, `github-releases`)
 

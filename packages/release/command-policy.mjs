@@ -4,7 +4,7 @@ import { COMMAND_TABLE, POLICY_TIERS } from "./command-table.mjs";
 
 // Options that name one value. Given twice with two values, the command line says two things; the CLI refuses it rather than let a reader take the first
 // and a parser the last.
-export const SINGLE_VALUE_FLAGS = Object.freeze(["--platform", "--stage", "--tier", "--config", "--release", "--commit", "--target", "--workspace", "--app"]);
+export const SINGLE_VALUE_FLAGS = Object.freeze(["--platform", "--stage", "--tier", "--config", "--release", "--commit", "--target", "--workspace", "--app", "--app-root", "--repo"]);
 
 export function flagValues(argv, name) {
   const values = [];
@@ -27,6 +27,15 @@ export function conflictingFlags(argv) {
 const platformOf = (argv) => flagValues(argv, "--platform")[0] ?? null;
 const isDesktop = (argv) => ["mac", "win"].includes(platformOf(argv));
 
+// Host publication is only defined for a selected desktop seal. This is a
+// request shape, never authority to upload without a current gate answer.
+export function desktopPublication(argv) {
+  const release = flagValues(argv, "--release")[0];
+  return ["upload", "publish-update"].includes(argv[0]) && isDesktop(argv)
+    && ["patch", "update"].includes(flagValues(argv, "--tier")[0])
+    && /^[A-Za-z0-9][A-Za-z0-9._+-]{0,150}-[a-f0-9]{8}$/.test(release ?? "");
+}
+
 /** { command, tier, reason } for a command line, or tier null with a problem when the command is not in the table. */
 export function classifyCommand(argv) {
   const [first] = argv;
@@ -38,9 +47,10 @@ export function classifyCommand(argv) {
   if (!entry) return { command: first, tier: null, problem: `${first} is not in the command table` };
   const tier = entry[1];
   const hold = (t, reason) => ({ command: first, tier: t, reason });
+  if (desktopPublication(argv)) return hold(POLICY_TIERS.hostAdmitted, "selected desktop seal requires gate, signing and installed QA verification");
   switch (first) {
     case "ship":
-      if (!argv.includes("--no-upload") && !argv.includes("--dry-run")) return hold(POLICY_TIERS.hostRefusedLiveUpload, "ship without --no-upload ends in an upload, and host uploads are retired");
+      if (!argv.includes("--no-upload") && !argv.includes("--dry-run")) return hold(POLICY_TIERS.hostRefusedLiveUpload, "ship --no-upload first, then upload the selected desktop seal with an explicit tier");
       return isDesktop(argv) ? hold(POLICY_TIERS.hostAdmitted, "ship --no-upload on mac|win signs only what the gate stored") : hold(POLICY_TIERS.gateOnly, "ship for another platform builds");
     case "package":
       return isDesktop(argv) ? hold(POLICY_TIERS.hostAdmitted, "the sign half: no compiler, input is gate stored") : hold(POLICY_TIERS.gateOnly, "package for this platform still builds");
@@ -66,7 +76,7 @@ export function classifyCommand(argv) {
 
 /**
  * Whether a host may run this command line now. `stored` is the answer of readGateStored for the commit (a real `gate stored`): a host-admitted command
- * needs class A to pass and the tests to pass; a live upload is refused whatever the store says; a gate-only command is not a host command.
+ * needs passing class A and tests. Desktop upload also requires a matching commit and stored producer outputs.
  */
 export function commandAdmission(argv, { stored = null } = {}) {
   const conflict = conflictingFlags(argv);
@@ -78,5 +88,14 @@ export function commandAdmission(argv, { stored = null } = {}) {
   if (tier === POLICY_TIERS.hostRefusedLiveUpload) return { allowed: false, tier, why: verdict.reason };
   if (tier === POLICY_TIERS.gateOnly) return { allowed: false, tier, why: `${verdict.reason}: it runs inside a gate step, never directly on a host` };
   const ok = stored?.ok === true && stored.reply?.class_a === "pass" && stored.reply?.tests_status === "pass";
+  if (ok && desktopPublication(argv)) {
+    const { commit, build_digest, test_digest } = stored.reply;
+    const release = flagValues(argv, "--release")[0];
+    if (!/^[a-f0-9]{40}$/.test(commit ?? "") || !release.endsWith("-" + commit.slice(0, 8))
+      || ![build_digest, test_digest].every((digest) => /^[a-f0-9]{64}$/.test(digest ?? ""))
+      || !stored.entries?.length) {
+      return { allowed: false, tier, why: "desktop publication needs the selected commit's stored outputs, build and test digests" };
+    }
+  }
   return ok ? { allowed: true, tier, why: verdict.reason } : { allowed: false, tier, why: `the gate holds no passing class A and tests for this commit (${(stored?.problems ?? ["no gate answer"]).slice(0, 2).join("; ")})` };
 }

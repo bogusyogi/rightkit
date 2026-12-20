@@ -11,6 +11,7 @@ export const PROTECTED_SECRET_MISSING = "PROTECTED_SECRET_MISSING";
 
 export const PROTECTED_SECRETS = Object.freeze({
   "cloudflare-api-token": { label: "Cloudflare API token", keychain: "rightkit-cloudflare-api-token", file: "cloudflare-api-token.token" },
+  "rightapps-release-token": { label: "RightApps release token", keychain: "rightkit-rightapps-release-token", file: "rightapps-release.token" },
   "qa-receipt-key": { label: "RightKit QA receipt key", keychain: null, file: "qa-receipt-key.token", darwinFile: true },
   "updater-signing-key": { label: "RightKit updater signing key", keychain: "rightsuite-updater-key", providerExec: true },
 });

@@ -41,9 +41,10 @@ function hardening(stage, opts, loaded, hooks) {
 export const installedQaRecordPath = ({ repoRoot, releaseId, platform }) =>
   path.join(repoRoot, ".right-release", "state", releaseId, platformDirOf(platform), "qa-installed.json");
 
-export function admitInstalledQa(opts, { provider, now = () => new Date(), ...hooks } = {}) {
+export function admitInstalledQa(opts, { provider, recordResult = true, now = () => new Date(), ...hooks } = {}) {
   if (MOBILE_PLATFORMS.has(opts.platform)) {
     const record = { status: "not-applicable", reason: `${opts.platform} has no installed QA lane; qualification is the store test track`, checkedAt: now().toISOString(), provider };
+    if (!recordResult) return record;
     const file = installedQaRecordPath({ repoRoot: opts.repoRoot, releaseId: opts.manifest.releaseId, platform: opts.platform });
     try {
       mkdirSync(path.dirname(file), { recursive: true });
@@ -66,6 +67,7 @@ export function admitInstalledQa(opts, { provider, now = () => new Date(), ...ho
     checkedAt: now().toISOString(),
     provider,
   };
+  if (!recordResult) return { ...record, verifiedReceipt };
   const file = installedQaRecordPath({ repoRoot: opts.repoRoot, releaseId: opts.manifest.releaseId, platform: opts.platform });
   try {
     mkdirSync(path.dirname(file), { recursive: true });

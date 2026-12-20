@@ -6,7 +6,7 @@ import { assertReleaseExecutionAllowed } from "../execution-policy.mjs";
 import { installSpawnLedger } from "../spawn-ledger.mjs";
 import { hostUploadRefusalMessage } from "../host-upload-refusal.mjs";
 import { DISPATCH_SCRIPTS } from "../command-table.mjs";
-import { classifyCommand, commandAdmission, conflictingFlags } from "../command-policy.mjs";
+import { classifyCommand, commandAdmission, conflictingFlags, desktopPublication } from "../command-policy.mjs";
 import { POLICY_TIERS } from "../command-table.mjs";
 
 import { armCompilerTripwire } from "../compiler-tripwire.mjs";
@@ -46,19 +46,20 @@ async function requireGreenCheck() {
   process.exit(refused.exitCode);
 }
 const helpOrVersion = args.includes("-h") || args.includes("--help") || args.includes("-v") || args.includes("--version");
-// One parse for the door and the run: a single-value option given twice with two values is refused here, a live upload is refused before any app check or step
-// starts, and the sign half and installed QA run only for a commit the gate has stored with class A and tests passing.
+// Refuse ambiguous flags and unqualified uploads before the app check.
+// Desktop publication, including a seal rehearsal, needs the selected gate result.
 {
   const conflict = conflictingFlags(args);
   if (conflict) { console.error(`right-release: ${conflict}`); process.exit(2); }
   const verdict = classifyCommand(args);
   const dryRun = args.includes("--dry-run") || args.includes("--check") || args.includes("--qualify-only");
   if (!helpOrVersion && !dryRun && verdict.tier === POLICY_TIERS.hostRefusedLiveUpload) {
-    console.error(hostUploadRefusalMessage(first === "ship" ? "right-release ship without --no-upload" : `right-release ${args.slice(0, first === "addon" ? 2 : 1).join(" ")}`));
+    if (first === "ship" || first === "upload" || first === "publish-update") console.error("right-release: use ship --no-upload, then upload --release <sealed-id> --platform mac|win --tier patch|update");
+    else console.error(hostUploadRefusalMessage(`right-release ${args.slice(0, first === "addon" ? 2 : 1).join(" ")}`));
     process.exit(2);
   }
   const signHalf = verdict.tier === POLICY_TIERS.hostAdmitted && (first === "package" || (first === "qa" && !["audit", "policy", "runner"].includes(args[1])));
-  if (!helpOrVersion && !dryRun && signHalf) {
+  if (!helpOrVersion && ((!dryRun && signHalf) || desktopPublication(args))) {
     const { spawnSync } = await import("node:child_process");
     const { readGateStored } = await import("../gate-release-admission.mjs");
     const { readSourceSplit } = await import("../source-split.mjs");

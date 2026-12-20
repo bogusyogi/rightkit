@@ -89,7 +89,7 @@
   ],
   "sideEffects": false,
   "scripts": {
-    "test": "rustup toolchain install && node scripts/run-tests.mjs gate-admission-fill.test.mjs",
+    "test": "node scripts/run-tests.mjs gate-admission-fill.test.mjs",
     "test:registry-parity": "node registry-parity.mjs --allow-unpublished",
     "test:signer:windows": "node sign-release-manifest.integration.mjs",
     "prepublishOnly": "pnpm test:signer:windows && pnpm test:registry-parity",

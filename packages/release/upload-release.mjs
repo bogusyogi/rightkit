@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { prepareGitHubRelease, publishGitHubRelease } from "./github-release.mjs";
 import { defaultReleaseConfigFile } from "./release-config.mjs";
-import { authorizeGitHubUpload } from "./github-upload-gate.mjs";
+import { authorizeGitHubUpload, desktopPublicationSource } from "./github-upload-gate.mjs";
 import { recordPublishedVersion } from "./artifact-storage.mjs";
 import { admitInstalledQa, sealedL18Problem } from "./release-qa-audit.mjs";
 import { retainAfterPublish } from "./publish-retention.mjs";
@@ -46,26 +46,29 @@ if (apply) fail("--apply is Android and iOS only; win and mac preview with --dry
 
 let authority;
 try {
-  authority = await authorizeGitHubUpload({ command: "right-release upload", tier, releaseId, platform, configName, repo });
+  const source = await desktopPublicationSource({ configName, releaseId, platform, tier });
+  if (source.publisher === "publish-update") {
+    if (repo) fail("--repo is only valid for github-releases");
+    const { publishUpdate } = await import("./publish-update.mjs");
+    await publishUpdate(source, { tier, dryRun });
+    process.exit(process.exitCode ?? 0);
+  }
+  authority = await authorizeGitHubUpload({ source, tier, releaseId, platform, configName, repo });
 } catch (error) {
   fail(error.message);
 }
 const { repoRoot, platformDir, sealed, configPath } = authority;
 repo = authority.repo;
 
-if (!dryRun) {
+{
   const sealedDigests = [createHash("sha256").update(readFileSync(sealed.manifestPath)).digest("hex"), ...(sealed.manifest.files ?? []).map((item) => item.sha256)];
-  const admitted = admitInstalledQa({ repoRoot, manifest: sealed.manifest, platform, configName: path.relative(process.cwd(), configPath) || configName, releaseConfigSha256: createHash("sha256").update(readFileSync(configPath)).digest("hex") }, { provider: "github-releases" });
+  const admitted = admitInstalledQa({ repoRoot, manifest: sealed.manifest, platform, configName: path.relative(process.cwd(), configPath) || configName, releaseConfigSha256: createHash("sha256").update(readFileSync(configPath)).digest("hex") }, { provider: "github-releases", recordResult: !dryRun });
   const receiptProblem = sealedL18Problem({ verifiedReceipt: admitted.verifiedReceipt, platform, sealedPackageSha256: sealedDigests });
   if (receiptProblem) fail(`${receiptProblem}; upload of ${releaseId} refused`);
 }
 const stateRoot = path.join(repoRoot, ".right-release", "state", releaseId, platformDir);
 const verifiedMarker = path.join(stateRoot, `verified-${tier}-github-releases.json`);
-if (existsSync(verifiedMarker)) {
-  console.log(`right-release upload: already verified ${releaseId} tier=${tier} provider=github-releases`);
-  process.exit(0);
-}
-const plan = prepareGitHubRelease({ repoRoot, releaseId, platform, repo });
+const plan = prepareGitHubRelease({ repoRoot, releaseId, platform, repo, dryRun, verifiedSeal: sealed });
 const result = publishGitHubRelease(plan, { repo, dryRun });
 if (!dryRun) writeJson(verifiedMarker, {
   schema: 1,
