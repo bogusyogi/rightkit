@@ -105,16 +105,34 @@ impl NativeBlueprintOperation {
         if crate::answer_label::labelled(request.method) {
             crate::answer_label::note_scope(crate::analysis_scope::scope_value(&root, &db_path));
         }
-        match request.method {
-            Operation::Doctor => doctor(request, &root),
-            Operation::Repair => repair(request, &root),
-            Operation::Build | Operation::Refresh => {
-                refresh_publish(request, context, &root, &db_path)
+        // A read that finds no readable generation while a build holds the lease is answered as
+        // that build in flight, as `status` does, whichever window of the build it lands in.
+        match self.route(request, context, &root, &db_path) {
+            Err(error) if reads_stored_generation(request.method) => {
+                Err(report_build_in_flight(&db_path, error))
             }
-            Operation::Status | Operation::DbStatus => status(request, context, &root, &db_path)
+            outcome => outcome,
+        }
+    }
+
+    /// Dispatches one confined, validated request to the operation that answers it.
+    fn route(
+        &self,
+        request: &BlueprintRequest,
+        context: &RequestContext,
+        root: &Path,
+        db_path: &Path,
+    ) -> Result<Value, BlueprintError> {
+        match request.method {
+            Operation::Doctor => doctor(request, root),
+            Operation::Repair => repair(request, root),
+            Operation::Build | Operation::Refresh => {
+                refresh_publish(request, context, root, db_path)
+            }
+            Operation::Status | Operation::DbStatus => status(request, context, root, db_path)
                 .and_then(|value| bounded_status_response(request, value)),
             Operation::Embed => {
-                let (generation, _) = load_current_shared(&db_path)?;
+                let (generation, _) = load_current_shared(db_path)?;
                 ensure_generation(request, &generation)?;
                 let dense =
                     crate::hybrid_task::request_dense(Arc::clone(&generation), None, 0, context);
@@ -134,8 +152,8 @@ impl NativeBlueprintOperation {
                 // generation used by query operations. Keep this dispatch in
                 // the native owner so installed CLI callers cannot fall back
                 // to a second JS detector or an unpinned live scan.
-                let generation = load_stored_generation_bounded(&db_path)?;
-                let state_dir = crate::graph_dir::findings_baselines_dir(&root);
+                let generation = load_stored_generation_bounded(db_path)?;
+                let state_dir = crate::graph_dir::findings_baselines_dir(root);
                 crate::findings::execute_findings(&generation, request, context, &state_dir)
             }
             Operation::DocumentTruth => {
@@ -144,11 +162,11 @@ impl NativeBlueprintOperation {
                 // relational store rows the GraphGeneration query path does
                 // not carry, so this reads store::Generation directly, the
                 // same pattern FindingsGet uses above.
-                let generation = load_stored_generation_bounded(&db_path)?;
+                let generation = load_stored_generation_bounded(db_path)?;
                 crate::lib_application_document_truth::execute_document_truth(&generation, request)
             }
             Operation::SnapshotGet => {
-                let connection = store::open_store_read_only(&db_path).map_err(store_error)?;
+                let connection = store::open_store_read_only(db_path).map_err(store_error)?;
                 let name = request
                     .input
                     .get("snapshot")
@@ -173,7 +191,7 @@ impl NativeBlueprintOperation {
                 Ok(json!({"schemaVersion": 1, "generationId": generation_id, "snapshot": snapshot}))
             }
             Operation::SnapshotList => {
-                let connection = store::open_store_read_only(&db_path).map_err(store_error)?;
+                let connection = store::open_store_read_only(db_path).map_err(store_error)?;
                 // Only the generation id is needed: read the envelope, never the rows (#635).
                 let generation = store::read_generation_envelope(&connection)
                     .map_err(store_error)?
@@ -190,7 +208,7 @@ impl NativeBlueprintOperation {
                 )
             }
             Operation::Changes => {
-                let connection = store::open_store_read_only(&db_path).map_err(store_error)?;
+                let connection = store::open_store_read_only(db_path).map_err(store_error)?;
                 // Only the generation id is needed: read the envelope, never the rows (#635).
                 let generation = store::read_generation_envelope(&connection)
                     .map_err(store_error)?
@@ -232,7 +250,7 @@ impl NativeBlueprintOperation {
                 };
                 let mut result = crate::lib_application_snapshots::changes_since_reference(
                     &connection,
-                    &root,
+                    root,
                     snapshot,
                     since_generation,
                     treeish_pair,
@@ -251,7 +269,7 @@ impl NativeBlueprintOperation {
             Operation::Architecture
                 if request.input.get("view").and_then(Value::as_str) == Some("changes") =>
             {
-                architecture_changes(request, context, &root, &db_path)
+                architecture_changes(request, context, root, db_path)
             }
             Operation::Search
             | Operation::Resolve
@@ -262,8 +280,8 @@ impl NativeBlueprintOperation {
             | Operation::Architecture
             | Operation::Neighborhood
             | Operation::Traverse => {
-                let indexed = crate::indexed_read::load(&db_path, request, context)?;
-                refuse_build_seed(&db_path, indexed.observation.as_ref())?;
+                let indexed = crate::indexed_read::load(db_path, request, context)?;
+                refuse_build_seed(db_path, indexed.observation.as_ref())?;
                 let indexed_note = crate::indexed_read::note(&indexed);
                 let source_observation = indexed.observation.clone();
                 let indexed_paths = indexed.indexed_paths;
@@ -279,7 +297,7 @@ impl NativeBlueprintOperation {
                 // bounded live VCS observation; stale paths are confined to
                 // files this generation actually indexed.
                 let receipt = generation_freshness_receipt(
-                    &root,
+                    root,
                     &generation.generation_id,
                     source_observation.as_ref(),
                     Some(&indexed_paths),
@@ -307,7 +325,7 @@ impl NativeBlueprintOperation {
                         == Some("changed_since_generation")
                     && request.input.get("overlay").and_then(Value::as_bool) != Some(false)
                     && !matches!(request.method, Operation::Traverse))
-                .then(|| crate::live_overlay::query_overlay(&root));
+                .then(|| crate::live_overlay::query_overlay(root));
                 let mut effective_request = request.clone();
                 apply_freshness_suppression(&mut effective_request, &receipt);
                 let attach_reserve = if matches!(
@@ -319,7 +337,7 @@ impl NativeBlueprintOperation {
                         .get("maxBytes")
                         .and_then(Value::as_u64)
                         .map_or(context.bounds.max_response_bytes, |bytes| bytes as usize);
-                    let scope = crate::analysis_scope::scope_value(&root, &db_path);
+                    let scope = crate::analysis_scope::scope_value(root, db_path);
                     // What the engine attaches after the fit: the scope, plus the label, timing
                     // and inventory receipts, measured at about 900 bytes together.
                     (serde_json::to_vec(&scope).map_or(0, |bytes| bytes.len()) + 1024)
@@ -398,7 +416,7 @@ impl NativeBlueprintOperation {
                     dense,
                 )?;
                 if request.method == Operation::Architecture {
-                    fill_orientation_sections(&mut result, &generation, &root, &db_path);
+                    fill_orientation_sections(&mut result, &generation, root, db_path);
                 }
                 if request.method == Operation::Neighborhood && !fresh {
                     if let Value::Object(object) = &mut result {
@@ -441,15 +459,15 @@ impl NativeBlueprintOperation {
             | Operation::FreshnessBarrier
             | Operation::FreshnessReconcile
             | Operation::FreshnessOverlay => {
-                crate::freshness_barrier::execute(request, context, &root, &db_path)
+                crate::freshness_barrier::execute(request, context, root, db_path)
             }
             Operation::Phase2Plan | Operation::Phase2Verify | Operation::Phase2Seal => {
-                crate::incremental_phase2::execute(request, context, &root, &db_path)
+                crate::incremental_phase2::execute(request, context, root, db_path)
             }
             Operation::DbOpen | Operation::DbMigrate => {
-                crate::store_ops::execute(request, context, &root, &db_path)
+                crate::store_ops::execute(request, context, root, db_path)
             }
-            Operation::Export => export_html_map(request, context, &db_path),
+            Operation::Export => export_html_map(request, context, db_path),
         }
     }
 }
@@ -4275,6 +4293,68 @@ fn live_construction_holder(
     rightkit_fs::Lease::peek(&db_path.with_file_name(CONSTRUCTION_LEASE_FILE))
         .map(|record| record.filter(|holder| !holder.staleness().is_stale()))
         .map_err(lease_failed)
+}
+
+/// Whether a request of this method reads the stored generation, so that an absent or unreadable
+/// store may be a build that has not yet published its seed.
+fn reads_stored_generation(method: Operation) -> bool {
+    matches!(
+        method,
+        Operation::Embed
+            | Operation::FindingsGet
+            | Operation::FindingsExplain
+            | Operation::FindingsEvidencePack
+            | Operation::FindingsBaselineCapture
+            | Operation::FindingsBaselineList
+            | Operation::FindingsSarif
+            | Operation::DocumentTruth
+            | Operation::SnapshotGet
+            | Operation::SnapshotList
+            | Operation::Changes
+            | Operation::Search
+            | Operation::Resolve
+            | Operation::Recall
+            | Operation::Expand
+            | Operation::Impact
+            | Operation::Path
+            | Operation::Architecture
+            | Operation::Neighborhood
+            | Operation::Traverse
+            | Operation::FreshnessObserve
+            | Operation::FreshnessBarrier
+            | Operation::FreshnessReconcile
+            | Operation::FreshnessOverlay
+            | Operation::Export
+    )
+}
+
+/// Whether the store at `db_path` holds a committed generation whose envelope can be read: the
+/// same test `status` applies before it reports a generation. A store that is absent, has no
+/// schema, has no envelope row, or holds a partly written envelope is not readable.
+fn committed_generation_readable(db_path: &Path) -> bool {
+    db_path.exists()
+        && store::open_store_read_only(db_path)
+            .ok()
+            .and_then(|connection| store::read_generation_envelope(&connection).ok().flatten())
+            .is_some_and(|envelope| graph_metadata_from_envelope(envelope).is_ok())
+}
+
+/// A read that failed for want of a readable generation, while a live holder owns the construction
+/// lease, is answered as that build in flight (`blueprint_construction_in_progress`), as `status`
+/// answers `building`. Every other failure is returned unchanged: a readable committed generation
+/// (an earlier one included) keeps its own answer, and with no live holder, or a lease that cannot
+/// be read, the missing or corrupt refusal stands. Nothing is written.
+fn report_build_in_flight(db_path: &Path, error: BlueprintError) -> BlueprintError {
+    if error.code != "blueprint_store_missing" && error.code != "blueprint_store_corrupt" {
+        return error;
+    }
+    if committed_generation_readable(db_path) {
+        return error;
+    }
+    match live_construction_holder(db_path) {
+        Ok(Some(holder)) => construction_in_progress(&holder),
+        _ => error,
+    }
 }
 
 /// Whether a sealed source observation is the one a batched build seals on its empty seed, before
