@@ -688,7 +688,7 @@
     "rightkit-context-runtime": "0.1.10",
     "rightkit-contracts": "0.1.11",
     "rightkit-contrast": "0.1.0",
-    "rightkit-control": "0.6.5",
+    "rightkit-control": "0.6.6",
     "rightkit-crash": "0.4.4",
     "rightkit-credentials": "0.5.14",
     "rightkit-crypto": "0.1.4",
@@ -1563,7 +1563,8 @@
       "0.6.1",
       "0.6.2",
       "0.6.3",
-      "0.6.4"
+      "0.6.4",
+      "0.6.5"
     ],
     "rightkit-crash": [
       "0.1.0",
