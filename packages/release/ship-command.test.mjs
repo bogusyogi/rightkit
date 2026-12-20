@@ -64,35 +64,54 @@ test("runShip runs doctor first, skips steps whose current-commit receipts alrea
   try {
     const configPath = path.join(dir, "right-release.config.json");
     fs.writeFileSync(configPath, "{}");
+    const manifestPath = path.join(dir, ".right-release", "sealed", `demo-1.0.0-${COMMIT.slice(0, 8)}`, "mac", "release-manifest.json");
     const releaseId = `demo-1.0.0-${COMMIT.slice(0, 8)}`;
     const sealedDir = path.join(dir, ".right-release", "sealed", releaseId, "mac");
     fs.mkdirSync(sealedDir, { recursive: true });
-    const manifest = { releaseId, commit: COMMIT, files: [{ name: "Demo.dmg", sha256: SHA("a") }], gateAdmission: { binding: "producer" } };
-    fs.writeFileSync(path.join(sealedDir, "release-manifest.json"), JSON.stringify(manifest));
+    const makeManifest = (provider) => ({
+      releaseId, app: "demo", version: "1.0.0", platform: "mac", commit: COMMIT,
+      distribution: { provider },
+      files: [{ name: "Demo.dmg", sha256: SHA("a") }],
+      gateAdmission: { binding: "producer" },
+    });
+    const r2Manifest = makeManifest("r2-rightapps");
+    fs.writeFileSync(manifestPath, JSON.stringify(r2Manifest));
 
     // First run: doctor fails -> nothing else runs
     const calledFail = [];
     await assert.rejects(() => runShip({
       platform: "mac", tier: "patch", configPath,
       deps: {
-        repoRoot: dir, commit: COMMIT, config: { app: "demo", version: "1.0.0" }, log: () => {},
+        repoRoot: dir, commit: COMMIT, config: { app: "demo", version: "1.0.0", distribution: { provider: "r2-rightapps" } }, log: () => {},
         run: (_cmd, args) => { calledFail.push(args[1]); return { status: 1 }; },
         readGateStored: () => ({ ok: false }),
       },
     }), /ship stopped at doctor/);
     assert.deepEqual(calledFail, ["doctor"]);
 
-    // Second run: build and package already passed; qa and upload run
+    // Missing provider stops with zero publication writes
+    const calledNoProvider = [];
+    await assert.rejects(() => runShip({
+      platform: "mac", tier: "patch", configPath,
+      deps: {
+        repoRoot: dir, commit: COMMIT, config: { app: "demo", version: "1.0.0" }, log: () => {},
+        run: (_cmd, args) => { calledNoProvider.push(args[1]); return { status: 0 }; },
+        readGateStored: () => ({ ok: false }),
+      },
+    }), /distribution\.provider must be r2-rightapps or github-releases/);
+    assert.deepEqual(calledNoProvider, ["doctor"]);
+
+    // R2 provider routes to publish-update (not upload); local receipt never suppresses provider check on retry
     const called = [];
     const storedOk = { ok: true, early: false, problems: [], steps: [{ workspace: "app", step: "build-app", kind: "app", folder: dir, files: { "app/unsigned-app.json": SHA("1"), "app/Demo.app/Contents/MacOS/demo": SHA("2") } }] };
     const r1 = await runShip({
       platform: "mac", tier: "patch", configPath,
       deps: {
-        repoRoot: dir, commit: COMMIT, config: { app: "demo", version: "1.0.0" }, log: () => {},
+        repoRoot: dir, commit: COMMIT, config: { app: "demo", version: "1.0.0", distribution: { provider: "r2-rightapps" } }, log: () => {},
         readGateStored: () => storedOk,
-        verifySealedRelease: () => ({ manifest, sealedDir }),
+        verifySealedRelease: () => ({ manifest: r2Manifest, manifestPath, sealedDir }),
         gateAdmissionRefusal: () => null,
-        readQaReceipt: () => null,
+        admitInstalledQa: () => { throw new Error("missing qa"); },
         run: (_cmd, args) => { called.push(args[1]); return { status: 0 }; },
       },
     });
@@ -103,37 +122,45 @@ test("runShip runs doctor first, skips steps whose current-commit receipts alrea
       ["qa", "passed"],
       ["upload", "passed"],
     ]);
-    assert.deepEqual(called, ["doctor", "qa", "upload"]);
+    assert.deepEqual(called, ["doctor", "qa", "publish-update"]);
     const uploadFile = uploadReceiptPath({ repoRoot: dir, releaseId, platform: "mac" });
-    assert.equal(uploadReceiptValid(JSON.parse(fs.readFileSync(uploadFile, "utf8")), { commit: COMMIT, platform: "mac", tier: "patch", files: manifest.files }), true);
+    assert.equal(uploadReceiptValid(JSON.parse(fs.readFileSync(uploadFile, "utf8")), { commit: COMMIT, platform: "mac", tier: "patch", files: r2Manifest.files }), true);
 
-    // Third run: resume with all receipts valid -> only doctor runs
+    // Retry with local upload receipt present still invokes publish-update (local receipt never suppresses remote verification)
     const calledAgain = [];
     const r2 = await runShip({
       platform: "mac", tier: "patch", configPath,
       deps: {
-        repoRoot: dir, commit: COMMIT, config: { app: "demo", version: "1.0.0" }, log: () => {},
+        repoRoot: dir, commit: COMMIT, config: { app: "demo", version: "1.0.0", distribution: { provider: "r2-rightapps" } }, log: () => {},
         readGateStored: () => storedOk,
-        verifySealedRelease: () => ({ manifest, sealedDir }),
+        verifySealedRelease: () => ({ manifest: r2Manifest, manifestPath, sealedDir }),
         gateAdmissionRefusal: () => null,
-        readQaReceipt: () => ({ commit: COMMIT, status: "passed" }),
-        resolveQaReceiptKey: () => "k",
-        verifyQaReceipt: () => ({ ok: true }),
+        admitInstalledQa: () => ({ status: "passed", verifiedReceipt: { status: "passed", l18: { sealedPackageSha256: [SHA("a")] } } }),
         run: (_cmd, args) => { calledAgain.push(args[1]); return { status: 0 }; },
       },
     });
-    assert.deepEqual(r2.steps.map((s) => [s.step, s.status]), [
-      ["doctor", "passed"],
-      ["build", "skipped"],
-      ["package", "skipped"],
-      ["qa", "skipped"],
-      ["upload", "skipped"],
-    ]);
-    assert.deepEqual(calledAgain, ["doctor"]);
+    assert.equal(calledAgain.includes("publish-update"), true, "retry must re-verify remote state through publish-update");
+
+    // GitHub provider control still routes to upload
+    const ghManifest = makeManifest("github-releases");
+    fs.writeFileSync(manifestPath, JSON.stringify(ghManifest));
+    const calledGh = [];
+    await runShip({
+      platform: "mac", tier: "patch", configPath,
+      deps: {
+        repoRoot: dir, commit: COMMIT, config: { app: "demo", version: "1.0.0", distribution: { provider: "github-releases" } }, log: () => {},
+        readGateStored: () => storedOk,
+        verifySealedRelease: () => ({ manifest: ghManifest, manifestPath, sealedDir }),
+        gateAdmissionRefusal: () => null,
+        admitInstalledQa: () => { throw new Error("missing qa"); },
+        run: (_cmd, args) => { calledGh.push(args[1]); return { status: 0 }; },
+      },
+    });
+    assert.deepEqual(calledGh, ["doctor", "qa", "upload"]);
 
     // Tier mismatch invalidates upload receipt
-    writeUploadReceipt(uploadFile, { schema: "rightkit.upload-receipt/1", commit: COMMIT, platform: "mac", tier: "update", status: "passed", files: manifest.files });
-    assert.equal(uploadReceiptValid(JSON.parse(fs.readFileSync(uploadFile, "utf8")), { commit: COMMIT, platform: "mac", tier: "patch", files: manifest.files }), false);
+    writeUploadReceipt(uploadFile, { schema: "rightkit.upload-receipt/1", commit: COMMIT, platform: "mac", tier: "update", status: "passed", files: r2Manifest.files });
+    assert.equal(uploadReceiptValid(JSON.parse(fs.readFileSync(uploadFile, "utf8")), { commit: COMMIT, platform: "mac", tier: "patch", files: r2Manifest.files }), false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

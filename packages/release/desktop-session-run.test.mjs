@@ -201,7 +201,7 @@ test("FROZEN_V2: runQa forwards stageEnv (deps.env) to shouldUseWindowsDesktopQa
     const repo = path.join(tmp, "repo");
     fs.mkdirSync(aux, { recursive: true });
     fs.mkdirSync(repo, { recursive: true });
-    fs.writeFileSync(path.join(aux, "qa-floor.json"), JSON.stringify({ schema: 1, version: 1, runner: "rightkit-qa", stages: { installed: { required: ["smoke.launch"] } } }));
+    fs.writeFileSync(path.join(aux, "release-qa-floor.json"), JSON.stringify({ schema: 1, version: 1, runner: "rightkit-qa", stages: { installed: { required: ["smoke.launch"] } } }));
     const runnerFile = path.join(aux, "rightkit-qa.exe");
     fs.writeFileSync(runnerFile, "stub");
     const git = (...a) => { const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", ...a], { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
