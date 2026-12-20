@@ -54,9 +54,10 @@ test("positive control: the one stored step holding app/unsigned-app.json is cop
   assert.equal(got.selected.step, "build-app");
   assert.equal(got.document.app, "Demo");
   assert.equal(fs.readFileSync(path.join(dir, "work", "app", "Demo.app", "Contents", "MacOS", "demo"), "utf8"), before);
-  assert.equal(fs.readlinkSync(path.join(dir, "work", "app", "Demo.app", "Contents", "link")), "Versions/A/Demo", "a link stays a link");
+  const target = path.join("Versions", "A", "Demo");
+  assert.equal(fs.readlinkSync(path.join(dir, "work", "app", "Demo.app", "Contents", "link")), target, "a link stays a link");
   assert.ok(Object.hasOwn(got.expected, "Demo.app/Contents/MacOS/demo") && Object.hasOwn(got.expected, "unsigned-app.json"), "expected is the reply's map without the app/ prefix");
-  assert.equal(got.stored.entries.find((e) => e.rel === "app/Demo.app/Contents/link").digest, createHash("sha256").update("link to Versions/A/Demo").digest("hex"), "a link's digest is the SHA-256 of the gate's text for it");
+  assert.equal(got.stored.entries.find((e) => e.rel === "app/Demo.app/Contents/link").digest, createHash("sha256").update(`link to ${target}`).digest("hex"), "a link's digest is the SHA-256 of the gate's text for it");
 }));
 
 test("the gate's kind field is accepted but never required; a step of another kind is refused", () => {

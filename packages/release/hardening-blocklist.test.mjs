@@ -68,6 +68,6 @@ test("path rules judge the artifact from its own folder down, not the folders it
   assert.equal(clean.status, 0, clean.stderr);
   const shipped = scan(dir, "--blocklist", list, path.join(built, "Product.app"));
   assert.equal(shipped.status, 1);
-  assert.match(shipped.stderr, /Product\.app\/Contents\/tests: source\/test tree shipped/);
+  assert.match(shipped.stderr.split(path.sep).join("/"), /Product\.app\/Contents\/tests: source\/test tree shipped/);
   assert.doesNotMatch(shipped.stderr, /Product\.app: source\/test tree shipped/);
 });

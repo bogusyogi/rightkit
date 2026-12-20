@@ -29,12 +29,14 @@ export function signingAgentPaths(home = os.userInfo().homedir) {
 // /Volumes/D/RustRight/home), so a package step's files are signable only when that home is a root.
 // A root must be a dedicated absolute directory: never the filesystem root, the home directory, or a volume root.
 export function isDedicatedRoot(root, home = os.userInfo().homedir) {
-  if (typeof root !== "string" || !path.isAbsolute(root) || root.includes("\0")) return false;
-  return !["/", path.resolve(home), "/Volumes", "/Volumes/D"].includes(path.resolve(root));
+  // The signing agent always interprets these as paths on the Mac.
+  if (typeof root !== "string" || !path.posix.isAbsolute(root) || root.includes("\0")) return false;
+  const resolved = path.posix.resolve(root);
+  return resolved !== "/" && resolved !== path.posix.resolve(home) && !/^\/Volumes(?:\/[^/]+)?$/i.test(resolved);
 }
 export function gateHomeRoots(home = os.userInfo().homedir, env = process.env) {
   const set = String(env.GATE_HOME ?? "").trim();
-  return [...(isDedicatedRoot(set, home) ? [path.resolve(set)] : []), "/Volumes/D/RustRight/home", path.join(home, ".simple-gate")];
+  return [...(isDedicatedRoot(set, home) ? [path.posix.resolve(set)] : []), "/Volumes/D/RustRight/home", path.posix.join(home, ".simple-gate")];
 }
 export function defaultSigningRoots(home = os.userInfo().homedir, managedRoot = resolveManagedRoots({ home }).gateRoot, cargoTargetDirs = [], env = process.env) {
   return [...new Set(["/Volumes/D/claude", managedRoot, resolveManagedRoots({ home }).dataRoot, "/Volumes/D/rightkit-build-control",
@@ -49,8 +51,9 @@ export function privatePath(file, mode, { io = fs, uid = process.getuid?.(), kin
   }
 }
 export function ensurePrivateDirectory(directory, { io = fs, uid = process.getuid?.() } = {}) {
-  const parts = path.resolve(directory).split(path.sep).filter(Boolean);
-  let current = path.parse(directory).root;
+  const absoluteDirectory = path.resolve(directory);
+  let current = path.parse(absoluteDirectory).root;
+  const parts = absoluteDirectory.slice(current.length).split(path.sep).filter(Boolean);
   for (const part of parts) {
     current = path.join(current, part);
     if (!io.existsSync(current)) io.mkdirSync(current, { mode: 0o700 });
