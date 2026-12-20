@@ -24,13 +24,19 @@ export function criticalJourneyIds(manifestText, platform) {
     .map((journey) => String(journey.id)).sort();
 }
 
-export function criticalJourneySelectionProblems(manifestText, platform) {
+export function criticalJourneySelectionProblems(manifestText, platform, selected = []) {
   const os = PLATFORM_OS[platform];
   if (!os) throw new Error(`unknown platform ${platform}`);
   const journeys = loadTomlParse()(manifestText).journey;
   const critical = (Array.isArray(journeys) ? journeys : []).filter((journey) => journey?.release_critical === true && Array.isArray(journey.platforms) && journey.platforms.includes(os));
   if (!critical.length) return [`the journeys manifest declares no release-critical journey for ${os}; zero is never a pass`];
   const problems = [];
+  // The runner defaults to every critical ID only when no --id was supplied.
+  // The receipt always requires the entire platform set, even after an explicit selection.
+  if (selected.length) {
+    const missing = critical.map((journey) => String(journey.id)).filter((id) => !selected.includes(id));
+    if (missing.length) problems.push(`qa.journeys.args.installed omits release-critical journeys for ${os}: ${missing.join(", ")}`);
+  }
   const adapterJourneys = critical.filter((journey) => journey.runner === "adapter");
   const scenarioJourneys = critical.filter((journey) => journey.runner !== "adapter");
   if (adapterJourneys.length && scenarioJourneys.length) {

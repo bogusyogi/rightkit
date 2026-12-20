@@ -7,31 +7,22 @@ The starting point of a Right Suite desktop app: a small, buildable skeleton of 
 every RightKit capability it uses is an exact pin from the published set (`packages/release/rightkit-versions.json` `registry`), and the app
 declares the whole desktop mandatory set (`packages/release/ownership-mandatory-set.json`, profile `desktop`) from its first commit.
 
-A freshly instantiated app passes, with an empty baseline: `rightkit-gate check` (the offline app rules, `pnpm check`; the published
-`@rightkit/release` has carried it since 0.6.5, bogusyogi/rightkit#1148), the files and host rows of `right-release doctor`, the pipeline scan,
-the release-switch scan, the Cargo, QA and legal contracts and `right-release ownership-mandatory --enforce`.
-`packages/release/template-contract.test.mjs` runs those evaluators on a fresh instance on every change to the template or to
-`right-release init`.
+## Build & release
 
-**Pin.** The pin is the latest published `@rightkit/release`, 0.6.13: the registry check refuses a pin the registry does not have,
-the build refuses one behind its latest, and `template-contract.test.mjs` requires every pin to equal the published set. The `check`
-command (`pnpm check`) ships from 0.6.6, and the JSON release config is loaded by every command from 0.6.6, so `pnpm release:*` and
-`pnpm dev:build:*` run from the pinned package.
+Keep the published `@rightkit/release` version pinned in `package.json` & the lockfile. Match `qa.version` in `right-release.config.json` to the exact `rightkit-qa` dependency in `qa-e2e/Cargo.toml`. Enrollment verifies the runner binary. Approval of its digest on each host is separate.
 
-**Pin sequencing.** This template pins `@rightkit/release` 0.6.13, the latest published release; RightKit's own tree is at 0.6.40 (unpublished). The template's
-commands wait for 0.6.40 only for what that release adds (the route probe, and Mac and Dell building the commit's snapshot through the broker carrier): everything the
-template itself runs is in 0.6.13. The pin moves to 0.6.40 in the commit after it is published, and this paragraph is deleted in that commit.
+Run these checks in the app’s own repository after committing the selected source.
 
-The template commits no git hook: commit and push run no gate and no local hook check (`docs/GATE-CONTRACT.md`). `prepare`
-runs `rightkit-gate install-hook`, which writes no hook; it removes a `.githooks/pre-push`, forwarder or ownership pre-commit hook that an
-earlier release wrote (matched by its own header only, never a foreign hook) and registers the one-door agent hook.
+```sh
+pnpm install --frozen-lockfile
+gate standard .
+gate preflight . --commit HEAD
+gate build . --commit HEAD --workspace rightapp
+```
 
-**Installing inside the RightKit repository.** This directory sits inside RightKit's own git repository, so `prepare`
-(`rightkit-gate install-hook`) acts on the repository at that root, not on the template: it would register the agent hook in RightKit's
-`.claude/settings.json` and edit RightKit's local git hook configuration. Install here with `pnpm install --ignore-scripts`, and never run
-`rightkit-gate install-hook` from this directory. `pnpm check` here likewise checks RightKit's
-committed files, not the template's; `template-contract.test.mjs` runs `rightkit-gate check` on a fresh instance instead. An app copied into its own
-repository installs normally; delete this paragraph there.
+After renaming the app, use its discovered workspace ID in place of `rightapp`. Repeat `--workspace` for each workspace needed. For an actual desktop release, `pnpm exec right-release ship --no-upload --platform mac` runs doctor, builds through Gate, signs & packages, then runs installed QA. Use `--platform win` on Windows. Add `--dry-run` to preview the plan. An installer still needs separate publication authority.
+
+Frontend development stays in the app. Keep the native build, packaging, QA admission & publication commands out of app scripts and install hooks.
 
 ## What is in it
 
@@ -41,11 +32,11 @@ repository installs normally; delete this paragraph there.
 | Shell (host) | `src-tauri/` | `rightkit-tauri-shell` hosts the window (hardened webview, window state, single instance, tray and menu hooks, renderer log commands) and registers the settings, legal-receipt and licence services under one caller policy (`src/services.rs`); `rightkit-device` keeps the device identity in the OS credential store; `rightkit-crash` installs the process hook first |
 | Supervisor | `src-tauri/src/lib.rs` (`engine_config`, `engine_call`) | `rightkit-job-queue` `EngineSupervisor` owns the engine sidecar: restart budget, per-call deadline, no replay of a timed-out call |
 | Engine + CLI | `crates/engine`, `crates/protocol` | the engine serves the `rightkit-job-queue` contract (one command table for `--stdio` frames and the one-shot CLI); `rightapp-protocol` holds the app id, method names and the data root |
-| Release | `right-release.config.json`, `package.json` scripts | JSON-only release config (M24): declarative `winPackage` / `macPackage` recipes, `sidecars` staging, dev installers, `legal`, `qa`. No script, no `.mjs` config |
+| Release | `right-release.config.json` | Shared Mac & Windows recipes declare sidecars, updater artifacts, signing & QA. |
 | Legal | `legal/`, `legal-snapshot.config.json`, `src/generated/legal-contract.json` | the six legal documents, the generated manifest and acceptance contract, passing the release legal contract (M12, M14) |
 | QA | `rightkit-qa.toml`, `journeys.toml`, `qa-e2e/`, `tests/scenarios/`, `src-tauri/tests/` | declared user journeys run against the installed app on the owner's real data under snapshot and restore, through the owner door of `rightkit-control` (M20, M25, ADR-0005); every Rust test is tagged `// rk-test: pure` or `contract` |
 | Switches | `switches.json` | the release switch inventory (M23): every environment read in the sources, with the build feature that compiles it out |
-| Gate | `prepare` and `check` scripts | `pnpm install` retires the git hooks an earlier release wrote and registers the agent hook (A-16); no git hook runs a gate; `pnpm check` runs the offline app rules on demand |
+| Gate | Native manifests & optional `.gate.toml` | Gate derives the desktop build & the release-critical adapters from committed inputs. |
 | Line endings | `.gitattributes` | LF in every checkout, Windows included: the legal documents are hashed byte for byte, `Cargo.lock` and `pnpm-lock.yaml` are held by `--locked`, and any shell script runs under `sh` |
 | Mandatory set | `rightkit-mandatory.json`, `.rightkit/ownership-exceptions.json` | the desktop profile declaration and an empty exception ledger |
 | Advisory policy | `deny.toml`, `.cargo/audit.toml` | cargo-deny and cargo-audit policy; the ignores mirror RightKit's `ci/advisory-exceptions.json` |
@@ -138,14 +129,10 @@ Work from the **primary checkout** of the new app's repository. Read `docs/rules
 9. **Updater and release.** Replace the endpoint and `pubkey` in `src-tauri/tauri.conf.json` (the suite updater public key, copied from
    a shipped app; never generate keys). In `right-release.config.json` set the artifact names and, if the app is public,
    `distribution.provider` to `github-releases`. Signing and notarization are provisioned: never run `az login` or browser auth.
-10. **Verify before the first commit.** `pnpm typecheck`, `pnpm build`, `rustright cargo test --manifest-path Cargo.toml`,
-    `pnpm test:e2e`, `pnpm release:doctor`, `pnpm dev:build:win` or `pnpm dev:build:mac` on the matching host.
+10. **Verify the app.** Run `pnpm typecheck`, `pnpm build` & `pnpm exec right-release doctor --platform mac` on Mac or `--platform win` on Windows. Run the Gate checks above on the exact commit. Require installed QA against the sealed artifact before delivery.
 
 `placeholders.json` lists what an app must still replace before it can ship.
 
 ## Gate and advisories
 
-Commit and push run no gate (the gate is for building: `rightkit-gate --to compile`); CI runs the checks on every push. `deny.toml` and `.cargo/audit.toml` are this workspace's
-advisory policy. The ignores in them (glib on Linux only; `zip` through `tauri-plugin-updater`) mirror RightKit's
-`ci/advisory-exceptions.json`, with the same review date: drop them when the dependency moves on, and add none without recording why
-the advisory does not apply. After a `cargo update`, re-check the lock against the advisory database.
+Keep advisory exceptions in `deny.toml` & `.cargo/audit.toml` aligned with RightKit’s `ci/advisory-exceptions.json`. Record the reason & review date for any exception. Recheck advisories when a dependency changes.

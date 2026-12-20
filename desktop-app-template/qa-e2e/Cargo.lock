@@ -536,6 +536,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gethostname"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
+dependencies = [
+ "rustix",
+ "windows-link 0.2.1",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -892,9 +902,9 @@ dependencies = [
 
 [[package]]
 name = "rightkit-control"
-version = "0.6.3"
+version = "0.6.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5273deb4acb15f1f7a613ae1c7e84ea07a6dfc76404608014672cc3b33632380"
+checksum = "1f433ba7b8d70f2410e90ace5150ffd6c360427e4e9a1c685352de70476a5f2e"
 dependencies = [
  "libc",
  "ring",
@@ -955,11 +965,12 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa"
-version = "0.10.22"
+version = "0.10.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9eaeb2b7c1ed4b6a1805db0437b1c32ccf1f8eff8515f1474a85f554719f5b4c"
+checksum = "394e7690b9106c16edf66029a79de2df181be087a619850022dd3b029b597116"
 dependencies = [
  "getrandom 0.4.3",
+ "libc",
  "png",
  "rightkit-automation",
  "rightkit-child-process",
@@ -969,11 +980,13 @@ dependencies = [
  "rightkit-fs",
  "rightkit-roots",
  "rightkit-sidecar",
+ "ring",
  "serde",
  "serde_json",
  "toml",
  "windows 0.61.3",
  "windows-sys 0.61.2",
+ "x11rb",
 ]
 
 [[package]]
@@ -1742,6 +1755,23 @@ checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
 ]
+
+[[package]]
+name = "x11rb"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9993aa5be5a26815fe2c3eacfc1fde061fc1a1f094bf1ad2a18bf9c495dd7414"
+dependencies = [
+ "gethostname",
+ "rustix",
+ "x11rb-protocol",
+]
+
+[[package]]
+name = "x11rb-protocol"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
 
 [[package]]
 name = "zbus"

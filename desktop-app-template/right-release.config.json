@@ -226,6 +226,12 @@
             "key": "rightapp/updates/mac/current/RightApp.app.tar.gz"
           }
         ]
+      },
+      "externalBin": {
+        "names": [
+          "rightapp-engine"
+        ],
+        "arch": "aarch64"
       }
     },
     "win": {
@@ -244,7 +250,8 @@
               "x86_64-pc-windows-msvc"
             ]
           }
-        ]
+        ],
+        "triple": "x86_64-pc-windows-msvc"
       },
       "sign": {
         "prePackageFiles": [
@@ -287,7 +294,14 @@
             "key": "rightapp/updates/windows/current/RightApp_x64-setup.exe"
           }
         ]
-      }
+      },
+      "externalBin": {
+        "names": [
+          "rightapp-engine"
+        ],
+        "arch": "x86_64"
+      },
+      "signingContract": "windows-raw-exe-authenticode-before-nsis-v1"
     }
   },
   "legal": {
@@ -302,7 +316,7 @@
     }
   },
   "qa": {
-    "version": "0.10.22",
+    "version": "0.10.27",
     "config": "rightkit-qa.toml",
     "checks": {
       "smoke.launch": [

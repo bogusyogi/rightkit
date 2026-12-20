@@ -545,6 +545,17 @@ By default `right-release qa --stage installed` runs the sealed NSIS installer o
 - **Hashes.** `tested.sealed` comes from the sealed bytes (the extracted members, or the mounted app); `tested.installed` and `tested.after` come from the copy through the same `hashExecutables` the receipt already uses, and must match one for one. The explicitly launched nested macOS executable is added under its own file name; a name that collides with a `Contents/MacOS` executable is refused.
 - **Runner.** `RIGHTKIT_QA_APP_BINARY` and `RIGHTKIT_QA_UI_BINARY` are both the exact candidate executable. `{installedApp}` stays the app bundle on macOS and the candidate on Windows; `{installedDir}` is the Windows candidate folder (macOS: the per-run folder holding the `.app`).
 - **Cleanup.** Only the run's own folder (and the mount) is removed, on success and on every error path; other installs, shortcuts and registrations are never touched. macOS Launch Services and Spotlight may still index a bundle that sits in `~/Applications` while the run lasts.
+## Adopt the desktop release commands
+
+Apps declare package recipes, sidecars, QA inputs & distribution policy. Gate builds the selected commit. RightKit owns signing, packaging, installed QA & publication.
+
+1. Preview with `pnpm exec right-release sync --desktop --plan --repo <repo>`. This looks for tracked package manifests next to release configs with a Tauri desktop target.
+2. Apply with `pnpm exec right-release sync --desktop --repo <repo>`. The command removes recognized standalone aliases. Compound commands or remaining calls to removed scripts block all desktop edits. Preserve any independent work before retiring a custom script.
+3. Run `pnpm exec right-release sync --desktop --check --repo <repo>` & `gate standard <repo>`. The first checks package scripts. The second checks the Gate contract. Commit the reviewed changes & run `gate preflight <repo> --commit HEAD`.
+4. Preview the host plan with `pnpm exec right-release ship --dry-run --no-upload --platform mac` or `--platform win`. Use `--config <path>` for a nested app. Dropping `--dry-run` can sign, install & run the sealed build. Publication is separate.
+
+The release producer records SHA-256 for every tracked `Cargo.lock` & `pnpm-lock.yaml` from the selected commit. Packaging, reuse, QA & publication verify the same files. Regenerate a legacy unsigned build through Gate when it lacks the lockfile evidence. Never add evidence by hand.
+
 ## `right-release sync`: the app's toolchain and release profile
 
 `right-release sync [--plan | --check] [--repo <dir>] [--sync-doors] [--json]` writes an app's root `rust-toolchain.toml` and K7 `[profile.release]` from its Cargo workspaces; `--check` exits 1 on any drift or blocker, and a second sync writes nothing. Sync never invokes the Rust toolchain, so the output is the same on every machine.
@@ -559,7 +570,7 @@ What the app owns goes in `right-release.standard.json` at the repository root (
 
 A toolchain profile rustup does not have, or a target name with other characters in it, is a blocker (`standard-overrides`): the value is left out of every file sync writes, and sync exits 1. The keys that only fed `gate.json` (`workspaces`, `fingerprints`, `extraReads`, `excludeWorkspaces`, `ciWorkflow`) are no longer read; one still present is reported under `standard-overrides` so it gets removed. The pinned `components` are `["rustfmt", "clippy"]`; a file that names the same two in another order is left alone.
 
-Sync also reports, without rewriting them, the manual blockers it finds: a compiler wrapper named in a workflow or Cargo config (`W1`), `rustflags` or `target-dir` in Cargo config, `build.rs` hazards, `target/release` hard-coded in a staging script, a workflow that triggers on push, and undeclared or secret-like build-time variables. `--sync-doors` migrates retired `rightkit-host-gate` package scripts to `rightkit-gate --to ...`, never widening a scoped request.
+Sync also reports, without rewriting them, the manual blockers it finds: a compiler wrapper named in a workflow or Cargo config (`W1`), `rustflags` or `target-dir` in Cargo config, `build.rs` hazards, `target/release` hard-coded in a staging script, a workflow that triggers on push, and undeclared or secret-like build-time variables. Use `--desktop` for desktop apps. `--sync-doors` preserves scoped requests in other workspaces.
 
 ## Gate consumer rows
 

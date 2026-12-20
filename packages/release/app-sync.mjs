@@ -389,6 +389,71 @@ function migratedGateCommand(command) {
   return `${prefix}rightkit-gate --to ${stage === "check" ? "preflight" : stage === "test" ? "compile" : stage}${options}`;
 }
 
+// Mobile apps can have release configs too. Identify desktop packages from
+// tracked paths without executing any app's JavaScript config.
+function desktopPackages(files) {
+  const tracked = new Set(files.filter((file) => !isFixture(file)));
+  const tauri = [...tracked].filter((file) => /(^|\/)src-tauri\/tauri\.conf\.json$/.test(file));
+  const manifests = new Set();
+  for (const file of tracked) {
+    if (!/(^|\/)right-release\.config\.(json|mjs)$/.test(file)) continue;
+    const dir = path.posix.dirname(file);
+    const manifest = path.posix.join(dir, "package.json");
+    if (tracked.has(manifest) && tauri.some((name) => dir === "." || name.startsWith(dir + "/"))) manifests.add(manifest);
+  }
+  return manifests;
+}
+
+// Only retire standalone aliases. A compound command or custom release
+// requires review before changing any file in the repo.
+export function planDesktopSync(repo) {
+  const root = path.resolve(repo);
+  const info = { repo: root, name: path.basename(root), capabilities: ["desktop"] };
+  const actions = [], blockers = [];
+  const block = (file, message) => blockers.push({ rule: "R5", file, message });
+  const manifests = desktopPackages(trackedFiles(root));
+  if (!manifests.size) block("package.json", "no tracked desktop package beside a release config");
+  for (const file of manifests) {
+    const dest = path.join(root, file);
+    if (!fs.lstatSync(dest, { throwIfNoEntry: false })?.isFile() || path.relative(fs.realpathSync(root), fs.realpathSync(dest)).split(path.sep).join("/") !== file) {
+      block(file, "expected a regular manifest inside the app");
+      continue;
+    }
+    const pkg = readJson(dest);
+    if (!pkg || typeof pkg !== "object" || Array.isArray(pkg) || ("scripts" in pkg && (!pkg.scripts || typeof pkg.scripts !== "object" || Array.isArray(pkg.scripts)))) {
+      block(file, "expected a JSON package with an optional scripts object");
+      continue;
+    }
+    const commands = Object.entries(pkg.scripts ?? {});
+    const removed = [];
+    for (const [key, value] of commands) {
+      if (typeof value !== "string") { block(file, `scripts.${key} must be a string`); continue; }
+      const command = value.trim().replace(/^pnpm\s+exec\s+/, "");
+      if (/^rightkit-(?:host-)?gate (?:install-hook|check|--to(?:=| )(?:check|preflight|test|compile|ci|ci-only))$/.test(command)
+        || /^rustright cargo test(?: --manifest-path Cargo\.toml)?$/.test(command)
+        || /^rightkit-(?:host-)?gate --to(?:=| )(?:package|qualify|release|dev) --platform (?:mac|win)(?: --tier (?:patch|update))?$/.test(command)
+        || /^right-release (?:qa --stage installed|build|upload(?: --config right-release\.config\.(?:mjs|json))?) --platform (?:mac|win)(?: --tier (?:patch|update))?$/.test(command)) {
+        removed.push(key);
+      } else if (/\brightkit-(?:host-)?gate\b|\brustright(?:\.exe)?\s+cargo\b|\bgate(?:\.exe)?\s+(?:build|ci|preflight|remote)\b|\bright-release(?:\.cmd|\.mjs)?\s+(?:build|build-app|package|qualify|ship|qa|release|upload|publish-update)(?=\s|$|[;&|])/i.test(command.replace(/["']/g, ""))) {
+        block(file, `scripts.${key} contains a custom release or gate command. Preserve its scope when retiring it.`);
+      }
+    }
+    // The retired template's aggregate only chained the two aliases. Keep the independent E2E command.
+    if (removed.includes("test:rust") && pkg.scripts.test === "pnpm run test:rust && pnpm run test:e2e" && pkg.scripts["test:e2e"]) removed.push("test");
+    for (const [key, value] of commands) {
+      if (removed.includes(key) || typeof value !== "string") continue;
+      for (const call of value.replace(/["']/g, "").matchAll(/\b(?:pnpm|npm|yarn)\s+(?:run(?:-script)?\s+)?([\w:.-]+)/g)) {
+        if (removed.includes(call[1])) block(file, `scripts.${key} still calls scripts.${call[1]}`);
+      }
+    }
+    if (!removed.length) continue;
+    for (const key of removed) delete pkg.scripts[key];
+    if (!Object.keys(pkg.scripts).length) delete pkg.scripts;
+    actions.push({ file, kind: "update", reason: `retire app aliases: ${removed.join(", ")}`, content: `${JSON.stringify(pkg, null, 2)}\n` });
+  }
+  return { info, actions: blockers.length ? [] : actions, blockers, clean: !actions.length && !blockers.length };
+}
+
 // Compute full sync plan without touching disk.
 export function planRepoSync(repo, { syncDoors = false } = {}) {
   const info = discoverRepo(repo);
@@ -425,6 +490,7 @@ export function planRepoSync(repo, { syncDoors = false } = {}) {
 
   // 4. Optional package.json door script sync (R1-R3)
   if (syncDoors && info.doorFindings.length > 0) {
+    const desktop = desktopPackages(info.files);
     const byFile = new Map();
     for (const d of info.doorFindings) {
       if (!byFile.has(d.file)) byFile.set(d.file, []);
@@ -433,6 +499,12 @@ export function planRepoSync(repo, { syncDoors = false } = {}) {
     for (const [rel, items] of byFile.entries()) {
       const pkg = readJson(path.join(info.repo, rel));
       if (!pkg?.scripts) continue;
+      // A generic workspace can own scoped CI commands. A desktop consumer
+      // with a release dependency must never regenerate app wrappers.
+      if (desktop.has(rel) && (pkg.dependencies?.["@rightkit/release"] || pkg.devDependencies?.["@rightkit/release"])) {
+        for (const item of items) blockers.push({ file: rel, rule: "R5", message: `scripts.${item.script} belongs to a desktop app. Review right-release sync --desktop --plan.` });
+        continue;
+      }
       let changed = false;
       for (const item of items) {
         const next = migratedGateCommand(item.cmd);

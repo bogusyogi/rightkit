@@ -10,7 +10,7 @@ description = "Native QA of the RightApp desktop app on rightkit-qa: drives the 
 members = ["crates/env"]
 
 [dependencies]
-rightkit-qa = { version = "=0.10.22", default-features = false }
+rightkit-qa = { version = "=0.10.27", default-features = false }
 rightapp-qa-env = { path = "crates/env" }
 serde_json = "1"
 
