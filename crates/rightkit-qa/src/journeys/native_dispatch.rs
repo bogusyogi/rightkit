@@ -50,6 +50,7 @@ impl Dispatch<'_> {
         let bytes = serde_json::to_vec(&selection)?;
         Selection::parse(&bytes)?;
         std::fs::write(&input, &bytes)?;
+        std::fs::File::create_new(&output)?;
         let mut vars = env.for_process("adapter");
         vars.extend([
             (adapter::ENV_PROTOCOL.to_string(), PROTOCOL.to_string()),
@@ -129,5 +130,93 @@ impl Dispatch<'_> {
             evidence,
             reason: j.reason.clone(),
         }])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::journeys::{
+        adapter::{Reporter, SelectedJourney, StartInfo, UnitOutcome},
+        ArtifactDigest,
+    };
+    use crate::process::Tracker;
+
+    // Exercise the same protocol writer the installed app adapters use, in another process.
+    #[test]
+    fn reporter_round_trip() -> Result<()> {
+        let path = std::env::current_exe()?;
+        let digest = ArtifactDigest::of("adapter", &path)?;
+        if std::env::var_os("RK_REPORTER_CHILD").is_some() {
+            let selected = Selection::read()?;
+            let mut writer = Reporter::from_env(&selected)?;
+            writer.start(StartInfo {
+                adapter: "roundtrip".into(),
+                adapter_version: "1".into(),
+                artifacts: vec![digest],
+                snapshot_id: adapter::snapshot_id_from_env()?,
+            })?;
+            writer.journey(&adapter::journey_from_units(
+                "J",
+                &[UnitOutcome::Passed, UnitOutcome::Failed("refusal".into())],
+            ))?;
+            return writer.end();
+        }
+        let root = std::env::temp_dir().join(super::super::run::new_nonce()?);
+        std::fs::create_dir(&root)?;
+        let selection = Selection {
+            protocol: PROTOCOL,
+            run_id: "roundtrip".into(),
+            nonce: super::super::run::new_nonce()?,
+            app: "test".into(),
+            platform: std::env::consts::OS.into(),
+            tier: "fast".into(),
+            manifest_sha256: digest.sha256.clone(),
+            journeys: vec![SelectedJourney {
+                id: "J".into(),
+                entry: "test".into(),
+            }],
+        };
+        let binary = LaunchCheck {
+            size: path.metadata()?.len(),
+            path,
+            sha256: digest.sha256,
+            qa_marker: false,
+        };
+        let request = Dispatch {
+            selection: &selection,
+            root: &root,
+            cwd: &root,
+            adapter: "roundtrip",
+            id: "J",
+            binary: &binary,
+        };
+        let env = BridgeEnv {
+            world_marker_name: "RK_WORLD".into(),
+            world_marker_value: "one".into(),
+            run_token_name: "RK_TEST_TOKEN".into(),
+            run_token_value: selection.nonce.clone(),
+            extra: vec![
+                (adapter::ENV_SNAPSHOT_ID.into(), "test-snapshot".into()),
+                ("RK_REPORTER_CHILD".into(), "1".into()),
+            ],
+        };
+        let exec = super::super::bridge::owned_exec(Tracker::new());
+        let run = |inv: &Invocation| {
+            let mut child = inv.clone();
+            child.args = vec![
+                "--exact".into(),
+                "journeys::native_dispatch::tests::reporter_round_trip".into(),
+            ];
+            exec(&child)
+        };
+        let result = request.execute(&env, &BridgeOptions::default(), &run);
+        std::fs::remove_dir_all(&root)?;
+        let rows = result?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].status, JourneyStatus::Failed);
+        assert_eq!(rows[0].units.total, 2);
+        assert_eq!(rows[0].units.failed, 1);
+        Ok(())
     }
 }
