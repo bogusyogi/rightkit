@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.27
+
+- Windows file URIs for `OwnerApp::drop_files` (`os_drop`) preserve the path separators and the drive colon (`file:///C:/...`), support UNC paths (`file://server/share/...`) and canonical paths, and escape spaces (`%20`) and other reserved bytes.
+
 ## 0.10.26
 
 - `OwnerApp::drop_files(paths, target, window)` and `OwnerApp::drop_text(text, target, window)`: a real system drag and drop onto the app, started outside it (`os_drop`, proposal 26b, verdict 36 §2 on orthic#36). On Linux (X11) this process is the drag source. It presses the real pointer in a window of its own, moves it onto the target's centre through XTest, releases it, and speaks XDND 5 with the target. The returned `DropReport` keeps the target's own `XdndStatus` (accept bit, action), whether the drop or a leave was sent, the data types the target read, and its `XdndFinished`. A report without a system status is never a drop (`system_answered`). Files are offered as `text/uri-list` and must be regular files under the system temp directory; reports and errors name them by file name only. Windows and macOS return an error and drag nothing until their native handoffs land. New Linux dependency: `x11rb` 0.13 (pure Rust, `xtest` feature).
