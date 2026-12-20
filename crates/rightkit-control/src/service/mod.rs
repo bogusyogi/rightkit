@@ -156,6 +156,50 @@ impl<R: Runtime> Control<R> {
         self
     }
 
+    /// macOS only. Registers the window of a child process of the same signed app that renders
+    /// a hidden, offscreen, read-only panel of its own, for authenticated owner QA. The owner
+    /// door's `ax` and `screenshot` ask the child's own code for the evidence instead of
+    /// reading the desktop, so the host needs no Accessibility or Screen Recording grant for
+    /// it, and nothing falls back to those grants when a reader answers nothing.
+    ///
+    /// `find` is the same as for `native_window_in`: a positive process id and a positive
+    /// `CGWindowID`. `read_ax(pid, window)` returns the root of the live native node tree of
+    /// the child's own AppKit view in the `ax` node schema; `read_png(pid, window)` returns a
+    /// PNG of that same view. Both get the pinned process id and window id.
+    ///
+    /// The service calls a reader only in a hidden owner session, only for an authenticated
+    /// owner `ax` or `screenshot` request, and only after proving that the finder's process
+    /// is a bundled application that owns exactly that window. It asks `find` again after the
+    /// read and proves the same process, window, bundle identity, start time and path, so a
+    /// swapped window or a reused process id returns an error and no evidence. A tree with a
+    /// secure or editable node, an unknown field, or more than 6000 nodes, 40 levels or 4 MiB
+    /// of text, and an image that is not a whole PNG of at most 8 MiB, are refused. Whether
+    /// the window is visible and where it is come from the window list, not from the child.
+    ///
+    /// The child is trusted for what it returns: its view must show only non-sensitive,
+    /// read-only controls, with no editable or secure field and no data of the user, and the
+    /// two readers must read that one view. The service cannot check that, and it does not
+    /// mask or redact the child's evidence. `native_input` is refused, as for every macOS
+    /// native window.
+    #[cfg(target_os = "macos")]
+    pub fn native_child_window(
+        mut self,
+        label: &'static str,
+        find: fn() -> Option<(u32, isize)>,
+        read_ax: fn(u32, u32) -> Option<Value>,
+        read_png: fn(u32, u32) -> Option<Vec<u8>>,
+    ) -> Self {
+        self.natives.push(NativeTarget {
+            label,
+            find: Finder::Child(native_window::ChildReaders {
+                find,
+                read_ax,
+                read_png,
+            }),
+        });
+        self
+    }
+
     #[cfg(not(any(windows, target_os = "macos")))]
     pub fn native_window_in(
         self,
