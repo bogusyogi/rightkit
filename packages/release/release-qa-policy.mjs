@@ -71,6 +71,10 @@ export function validateAdmissionPolicy(policy) {
       if (entry.mode !== undefined || entry.stages === undefined) validateModeEntry(entry, label, problems);
     }
   }
+  if (policy.revokedRunners !== undefined && (!Array.isArray(policy.revokedRunners)
+    || policy.revokedRunners.some((sha) => typeof sha !== "string" || !HEX64.test(sha)))) {
+    problems.push("revokedRunners must be an array of lowercase SHA-256 digests");
+  }
   if (!Array.isArray(policy.approvedRunners)) problems.push("policy approvedRunners must be an array");
   else {
     for (const runner of policy.approvedRunners) {
@@ -105,6 +109,9 @@ export function checkPolicyTransition(previous, next) {
     }
   }
   const problems = [...grouped.values()].map(({ app, body, stages }) => `${app} (${stages.join(", ")}): ${body}`);
+  for (const sha of previous?.revokedRunners ?? []) {
+    if (!next?.revokedRunners?.includes(sha)) problems.push("revoked runner removed from policy: " + sha);
+  }
   const known = new Set((previous?.approvedRunners ?? []).map(runnerKey));
   for (const runner of next?.approvedRunners ?? []) {
     if (known.has(runnerKey(runner)) || runner?.set_by === POLICY_OWNER) continue;
@@ -213,7 +220,8 @@ export function loadAdmissionPolicy({ dir = here, baseline, baselineRef, env = p
   const hostSource = host === undefined ? (realOrResolve(dir) === realOrResolve(here) ? {} : false) : host;
   const hostRunners = hostSource === false ? [] : loadHostRunnerApprovals({ file: hostSource.file ?? hostRunnerApprovalsPath({ env }), key: hostSource.key ?? hostKey(env) });
   const shipped = new Set(policy.approvedRunners.map(runnerKey));
-  const approvedRunners = [...policy.approvedRunners, ...hostRunners.filter((runner) => !shipped.has(runnerKey(runner)))];
+  const approvedRunners = [...policy.approvedRunners, ...hostRunners.filter((runner) => !shipped.has(runnerKey(runner)))]
+    .filter((runner) => !policy.revokedRunners?.includes(runner.sha256));
   return { policy: { ...policy, approvedRunners }, digest: digestOf(policy), baseline: source, hostApprovals: hostRunners.length };
 }
 
@@ -291,6 +299,9 @@ export function approveRunner({
   const file = path.resolve(String(runner));
   const sha256 = sha256Of(readRunnerBytes(file));
   if (sha256 !== expectedSha256) throw new QaPolicyError("runner SHA-256 differs from the reviewed binary");
+  const policyFile = path.join(dir, QA_ADMISSION_POLICY_FILE);
+  const current = parsePolicyText(readFileSync(policyFile, "utf8"), QA_ADMISSION_POLICY_FILE);
+  if (current.revokedRunners?.includes(sha256)) throw new QaPolicyError("Cannot approve a revoked runner");
   requireRunnerOwner({ platform, version, sha256 });
   if (sha256Of(readRunnerBytes(file)) !== sha256) throw new QaPolicyError("runner changed during approval");
   const run = spawn(file, ["--version"], { encoding: "utf8", windowsHide: true });
@@ -302,8 +313,9 @@ export function approveRunner({
   // On the host: the same owner, version and file checks, written beside the QA receipt key instead of into the package.
   if (host) return approveOnHost({ sha256, version, platform, set_by: setBy, since: now().toISOString().slice(0, 10), ...(note ? { note } : {}) }, host === true ? {} : host);
   assertWritablePolicyDir(dir);
-  const policyFile = path.join(dir, QA_ADMISSION_POLICY_FILE);
-  const current = parsePolicyText(readFileSync(policyFile, "utf8"), QA_ADMISSION_POLICY_FILE);
+  if (digestOf(parsePolicyText(readFileSync(policyFile, "utf8"), QA_ADMISSION_POLICY_FILE)) !== digestOf(current)) {
+    throw new QaPolicyError("Policy changed during approval");
+  }
   const present = current.approvedRunners.find((item) => item.sha256 === sha256 && (item.platform ?? null) === platform);
   if (present) return present;
   const entry = { sha256, version, platform, set_by: setBy, since: now().toISOString().slice(0, 10), ...(note ? { note } : {}) };

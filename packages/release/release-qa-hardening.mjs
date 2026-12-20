@@ -105,6 +105,7 @@ const readCommitted = ({ repoRoot, commit, file, gitRunner = spawnSync }) => {
 };
 
 export function runnerApprovalProblem(policy, digest, platform) {
+  if (policy.revokedRunners?.includes(digest)) return "rightkit-qa runner digest was revoked";
   const approved = approvedRunnerDigests(policy);
   if (!approved.length) return "no rightkit-qa runner digest is approved in qa-admission-policy.json";
   if (!approved.includes(digest)) return `rightkit-qa runner sha256 ${String(digest).slice(0, 16)} is not an approved runner`;
