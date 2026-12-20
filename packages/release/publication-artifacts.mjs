@@ -6,6 +6,7 @@ import { verifyOwnershipEvidence } from "./ownership-evidence.mjs";
 import { bundledFileName, stagedFileName, validateMediaSidecarReceipt } from "./media-sidecar.mjs";
 import { validateExternalBinConfig } from "./external-bin.mjs";
 import { declaredWindowsIdentity } from "./windows-identity-plan.mjs";
+import { assertMacPolicyReceipt } from "./mac-signed-policy.mjs";
 
 export class PublicationError extends Error {
   constructor(code, message) { super(`[${code}] ${message}`); this.name = "PublicationError"; this.code = code; }
@@ -84,6 +85,10 @@ export function verifyPublicationRelease({ sealedDir, repoRoot, appRoot, commit,
       if (!value.files.length || value.files.some((item) => !/^[a-f0-9]{64}$/.test(item.after?.sha256 ?? "") || item.timestampPresent !== true
         || (platform === "win" ? item.authenticode !== "Valid" || item.subject !== "CN=Damned Ventures LLC" : item.codesign !== "strict-valid" || item.identity !== value.identity))) throw new PublicationError("PUBLICATION_SIGNATURE_INVALID", "sealed signature verification evidence rejected");
       if (platform === "win") windowsSignatures.push(value.files);
+      if (platform === "mac") {
+        try { assertMacPolicyReceipt(value, target, appRoot); }
+        catch (cause) { throw new PublicationError("PUBLICATION_SIGNATURE_INVALID", cause.message); }
+      }
       signed = true;
     } else if (Array.isArray(value.embedded)) {
       if (!value.embedded.length || !/^[a-f0-9]{64}$/.test(value.rawExe?.signedSha256 ?? "") || value.rawExe.signedSha256 !== value.rawExe.verifiedSha256

@@ -118,7 +118,10 @@ export function validateNativeHelpers(list, { label = "nativeHelpers" } = {}) {
 }
 
 export function nativeHelperNestedCode(helpers) {
-  return Object.fromEntries(helpers.map((helper) => [helper.embed, helper.entitlements ? { entitlements: helper.entitlements } : {}]));
+  return Object.fromEntries(helpers.map((helper) => [helper.embed, {
+    ...(helper.kind === "app" ? { identifier: helper.info.bundleId } : {}),
+    ...(helper.entitlements ? { entitlements: helper.entitlements } : {}),
+  }]));
 }
 export function nativeHelperEntitlementMap(helpers) {
   return Object.fromEntries(helpers.filter((helper) => helper.entitlements).map((helper) => [helper.embed, helper.entitlements]));

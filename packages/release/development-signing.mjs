@@ -1,5 +1,6 @@
 import { createHash, X509Certificate } from "node:crypto";
 import { nativeHelperEntitlementMap, nativeHelpersFromConfig } from "./native-helpers.mjs";
+import { readBackMacPolicy } from "./mac-signed-policy.mjs";
 import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -303,6 +304,7 @@ export function signMacosDevelopmentBundle(options) {
     const ordered = targets.filter((target) => target.info || !bundleExecutables.has(realpathSync(target.file)))
       .sort((a, b) => b.file.split(path.sep).length - a.file.split(path.sep).length || a.file.localeCompare(b.file));
     const commands = [];
+    const policies = [];
     for (const target of ordered) {
       const relative = bundleRelativePath(bundle, target.file);
       let identifier;
@@ -315,14 +317,17 @@ export function signMacosDevelopmentBundle(options) {
       const profiledHelper = target.info && existsSync(path.join(target.file, "Contents/embedded.provisionprofile")) && target.info.CFBundleIdentifier === appInfo.CFBundleIdentifier;
       if (profiledHelper && !parent && provisioningProfile) copyFileSync(embedded, path.join(target.file, "Contents/embedded.provisionprofile"));
       const variant = !parent && entitlementVariants.find((item) => path.basename(target.file).replace(/\.(app|xpc|appex|bundle)$/, "").toLowerCase().endsWith(item.suffix));
-      if (mappedEntitlements) args.push("--entitlements", entitlementFile(mappedEntitlements));
-      else if (variant) args.push("--entitlements", entitlementFile(variant.file));
-      else if (entitlements && (parent || profiledHelper)) args.push("--entitlements", entitlementFile(entitlements));
+      let requested = mappedEntitlements ?? variant?.file ?? (parent || profiledHelper ? entitlements : undefined);
+      let preserved;
+      if (requested) requested = entitlementFile(requested);
       else {
-        const existing = run("codesign", ["--display", "--entitlements", ":-", target.file], captureOptions(root, env));
-        if (existing.status === 0 && /<plist|<dict/.test(String(existing.stdout ?? ""))) args.push("--preserve-metadata=entitlements");
-        else if (!target.info && (statSync(target.file).mode & 0o111) && !/\.(dylib|so)$/.test(target.file) && Object.keys(runtimeEntitlements).length) args.push("--entitlements", runtimeFile);
+        const existing = run("codesign", ["--display", "--xml", "--entitlements", "-", target.file], captureOptions(root, env));
+        if (existing.status === 0 && String(existing.stdout ?? "").trim()) preserved = existing.stdout;
+        else if (!target.info && (statSync(target.file).mode & 0o111) && !/\.(dylib|so)$/.test(target.file) && Object.keys(runtimeEntitlements).length) requested = runtimeFile;
       }
+      if (preserved) args.push("--preserve-metadata=entitlements");
+      if (requested) args.push("--entitlements", requested);
+      policies.push({ file: target.file, identifier, entitlements: requested, preserved });
       commands.push([...args, target.file]);
     }
     const sessionOptions = { ...options.sessionOptions, cwd: root, env, run };
@@ -343,6 +348,8 @@ export function signMacosDevelopmentBundle(options) {
     }
     for (const [index, args] of commands.entries()) checked("codesign", args, { ...context, run: () => signed[index] }, "DEV_MAC_SIGNING_FAILED", identity);
     checked("codesign", ["--verify", "--strict", "--deep", bundle], context, "DEV_MAC_SIGNATURE_INVALID", identity);
+    try { for (const policy of policies) readBackMacPolicy(policy); }
+    catch (cause) { throw new MacosDevelopmentSigningError("DEV_MAC_SIGNATURE_INVALID", cause.message, { cause }); }
     const details = output(checked("codesign", ["--display", "--verbose=4", bundle], context, "DEV_MAC_SIGNATURE_INVALID", identity));
     if (signing.adhoc) {
       if (!/^Signature=adhoc$/m.test(details)) throw new MacosDevelopmentSigningError("DEV_MAC_SIGNATURE_INVALID", `CI ad hoc signing: expected Signature=adhoc on ${bundle}. Refusing dev installation.`, { identity });

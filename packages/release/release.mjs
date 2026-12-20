@@ -50,6 +50,7 @@ import { EXTERNAL_BIN_RECEIPT_NAME, buildExternalBinReceipt, externalBinNestedCo
 import { notarizeAppBundle, validateNotarizationReceipt } from "./macos-notarization.mjs";
 import { MACOS_PORTABLE_SIGNING_CONTRACT } from "./macos-signing-contract.mjs";
 import { fileEvidence } from "./macos-file-evidence.mjs";
+import { assertMacPolicyReceipt } from "./mac-signed-policy.mjs";
 import { readDmgSpec } from "./dmg-spec.mjs";
 import { hasNonDefaultSettings, matrixReceiptProblems, planMacSigning, validateMacSigningConfig } from "./mac-signing-matrix.mjs";
 import { buildStapledSwiftMacDmg, swiftMacDmgConfigError, swiftMacDmgPlan } from "./swift-mac-dmg.mjs";
@@ -1896,6 +1897,7 @@ function macSignInvocation(items, receiptPath, extra = []) {
 
 async function signMacos(entries, root, phase = "signing", nestedCode = [], nestedSigning) {
   const files = entries.map((entry) => entry.file);
+  let nestedPolicies = [];
   const receipt = phase === "signing" ? macosReceiptPath(root, "signing") : path.resolve(process.env.RIGHT_RELEASE_STATE_ROOT ?? path.join(root, ".right-release", "receipts"), `macos-${phase}.json`);
   let nested = [];
   try { ({ nested } = opts.dryRun ? { nested: [] } : planMacSigning({ entries, nestedCode, nestedSigning, root })); } catch (error) { fail(error.message); }
@@ -1908,6 +1910,7 @@ async function signMacos(entries, root, phase = "signing", nestedCode = [], nest
     console.log(`right-release: signing ${nested.length} nested code item(s) inside-out`);
     await run("node", macSignInvocation(nested, nestedReceipt), root);
     verifyMacosSigningSettings(nestedReceipt, nested);
+    nestedPolicies = JSON.parse(readFileSync(nestedReceipt, "utf8")).files.filter((item) => item.codePolicy);
   }
   if (runtimeManifests.length && !opts.dryRun) {
     const apps = entries.filter((entry) => /\.app\/?$/.test(entry.file));
@@ -1918,7 +1921,18 @@ async function signMacos(entries, root, phase = "signing", nestedCode = [], nest
   if (!opts.dryRun && existsSync(receipt)) unlinkSync(receipt);
   console.log("right-release: signing macOS Developer ID files");
   await run("node", args, root);
-  if (!opts.dryRun) { verifyMacosSigningReceipt(receipt, files); verifyMacosSigningSettings(receipt, entries); }
+  if (!opts.dryRun) {
+    const evidence = verifyMacosSigningReceipt(receipt, files);
+    verifyMacosSigningSettings(receipt, entries);
+    if (phase === "signing") {
+      for (const item of nestedPolicies) {
+        if (item.after.sha256 !== fileEvidence(item.file).sha256) fail(`nested signed code changed during packaging: ${item.file}`);
+      }
+      if (nestedPolicies.length) evidence.nestedCode = nestedPolicies;
+      assertMacPolicyReceipt(evidence, config.targets.mac, root);
+      if (nestedPolicies.length) writeFileSync(receipt, `${JSON.stringify(evidence, null, 2)}\n`);
+    }
+  }
 }
 
 async function notarizeMacos(archive, root) {
@@ -1967,6 +1981,7 @@ function verifyMacosSigningReceipt(receipt, files) {
   if (evidence.schema !== 1 || evidence.signingContract !== MACOS_PORTABLE_SIGNING_CONTRACT || !expectedIdentity || evidence.identity !== expectedIdentity
     || JSON.stringify(expected) !== JSON.stringify(actual)
     || evidence.files.some((item) => item.codesign !== "strict-valid" || item.identity !== expectedIdentity || item.timestampPresent !== true || item.after?.sha256 !== hashes.get(path.resolve(item.file)))) fail(`invalid macOS Developer ID signing receipt evidence: ${receipt}`);
+  return evidence;
 }
 
 function verifyMacosSigningSettings(receipt, items) {
