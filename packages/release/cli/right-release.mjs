@@ -61,11 +61,21 @@ const helpOrVersion = args.includes("-h") || args.includes("--help") || args.inc
   if (!helpOrVersion && !dryRun && signHalf) {
     const { spawnSync } = await import("node:child_process");
     const { readGateStored } = await import("../gate-release-admission.mjs");
-    const git = (...a) => spawnSync("git", a, { cwd: process.cwd(), encoding: "utf8" });
-    const top = git("rev-parse", "--show-toplevel");
-    const head = git("rev-parse", "HEAD");
-    const commit = head.status === 0 ? head.stdout.trim() : null;
-    const stored = readGateStored({ commit, to: "build", repo: top.status === 0 ? top.stdout.trim() : process.cwd() });
+    const { readSourceSplit } = await import("../source-split.mjs");
+    const { appDirectory } = await import("../app-check.mjs");
+    // The commit and repository are the ones the command will build: the source split when one is set, else the repository of --config / --app-root, never the caller's working directory.
+    let split = null;
+    try { split = readSourceSplit(); } catch (error) { console.error(`right-release: ${error.code ?? "RK_SOURCE_SPLIT"}: ${error.message}; nothing was started`); process.exit(2); }
+    let repo; let commit;
+    if (split) { repo = split.checkout; commit = split.commit; } else {
+      const dir = appDirectory(args, process.cwd());
+      const git = (...a) => spawnSync("git", a, { cwd: dir, encoding: "utf8" });
+      const top = git("rev-parse", "--show-toplevel");
+      const head = git("rev-parse", "HEAD");
+      commit = head.status === 0 ? head.stdout.trim() : null;
+      repo = top.status === 0 ? top.stdout.trim() : dir;
+    }
+    const stored = readGateStored({ commit, to: "build", repo });
     const admitted = commandAdmission(args, { stored });
     if (!admitted.allowed) { console.error(`right-release ${first}: refused at entry: ${admitted.why}`); process.exit(2); }
   }

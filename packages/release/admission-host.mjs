@@ -294,14 +294,14 @@ export const HOST_ROWS = Object.freeze([
       if (atCompileStage(ctx) || atBuildStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
       if (providerPlatformOf(ctx.hostPlatform) !== ctx.platform) return { notRun: `the updater credential provider is resolved on the ${ctx.platform === "win" ? "Windows" : "Mac"} host that signs` };
       let provider;
-      try { provider = updaterCredentialProvider({ env: ctx.env, hostPlatform: ctx.hostPlatform }).file; } catch (error) {
+      try { provider = (ctx.updaterCredentialProvider ?? updaterCredentialProvider)({ env: ctx.env, hostPlatform: ctx.hostPlatform }).file; } catch (error) {
         if (error instanceof CredentialProviderError) return [error.message];
         throw error;
       }
       if (ctx.hostPlatform === "win32") {
         const account = os.userInfo().username;
         // Windows Credential Manager answers only inside a logon session (code 1312 over plain SSH): on a real Windows host reached over SSH the status read runs in the desktop session.
-        const overDesktop = process.platform === "win32" && overSsh(ctx.processEnv ?? process.env);
+        const overDesktop = ctx.hostPlatform === "win32" && overSsh(ctx.processEnv ?? ctx.env);
         const asked = (overDesktop ? (ctx.desktopRun ?? desktopSessionRun) : ctx.spawn)(provider, ["status", "--namespace", PROTECTED_SECRETS["updater-signing-key"].keychain, "--account", account], { encoding: "utf8", windowsHide: true, shell: false, timeout: PROBE_TIMEOUT_MS });
         let present = null;
         try { present = JSON.parse(String(asked.stdout ?? "")).present; } catch { present = null; }

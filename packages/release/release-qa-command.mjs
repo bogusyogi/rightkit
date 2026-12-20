@@ -208,7 +208,7 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
     if (!deps.quiet) console.error(`[qa] binary ${loggedBinary ? path.resolve(String(loggedBinary)) : "not set"} source=${binarySource}`);
     const useAqua = (deps.shouldUseAquaQaRunner ?? shouldUseAquaQaRunner)({ platform: deps.hostPlatform ?? process.platform, env: stageEnv });
     const runViaAqua = (cmd, argv, opts) => (deps.runInAqua ?? runInMacAquaSession)({ command: cmd, args: argv, cwd: opts?.cwd, env: opts?.env });
-    const useDesktop = !useAqua && (deps.shouldUseWindowsDesktopQaRunner ?? shouldUseWindowsDesktopQaRunner)({ platform: deps.hostPlatform ?? process.platform, env: process.env });
+    const useDesktop = !useAqua && (deps.shouldUseWindowsDesktopQaRunner ?? shouldUseWindowsDesktopQaRunner)({ platform: deps.hostPlatform ?? process.platform, env: stageEnv });
     const runViaDesktop = (cmd, argv, opts) => (deps.desktopSessionRun ?? desktopSessionRun)(cmd, argv, opts);
     const defaultExec = useAqua ? runViaAqua : useDesktop ? runViaDesktop : spawnSync;
     const execRunner = deps.spawnRunner ?? defaultExec;

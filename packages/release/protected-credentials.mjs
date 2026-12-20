@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { realHostPaths } from "./managed-roots.mjs";
 import { spawnSync } from "./background-process.mjs";
+import { desktopSessionRun, overSsh } from "./desktop-session-run.mjs";
 import { isManagedHost, refuseManagedEnvSecrets } from "./managed-host-secrets.mjs";
 import { CREDENTIAL_PROVIDER_INSTALL, updaterCredentialProvider } from "./credential-provider.mjs";
 
@@ -106,20 +107,31 @@ export function resolveEnvBackedSecret({ name, envName, env = process.env, crede
 }
 
 export function execWithUpdaterCredential(command, args, {
-  env = process.env, cwd = process.cwd(), run = spawnSync, hostPlatform = process.platform, dataRoot,
+  env = process.env, cwd = process.cwd(), run, hostPlatform = process.platform, dataRoot,
   provider,
   account = os.userInfo().username,
+  desktopRun = desktopSessionRun, stdout = process.stdout, stderr = process.stderr,
 } = {}) {
   for (const key of Object.keys(env)) {
     if (["TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"].includes(key.toUpperCase()) && env[key]) {
       throw new Error("updater signing key/password must come from the OS credential provider");
     }
   }
-  if (!path.isAbsolute(command)) throw new Error("credential provider child must be an absolute native executable");
+  if (!(hostPlatform === "win32" ? path.win32.isAbsolute(command) : path.isAbsolute(command))) throw new Error("credential provider child must be an absolute native executable");
   provider ??= updaterCredentialProvider({ env, hostPlatform, dataRoot }).file;
-  const result = run(provider, ["exec", "--namespace", PROTECTED_SECRETS["updater-signing-key"].keychain,
-    "--account", account, "--env", "TAURI_SIGNING_PRIVATE_KEY", "--", command, ...args],
-  { cwd, env: { ...env, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "" }, stdio: "inherit", shell: false, windowsHide: true });
+  const providerArgs = ["exec", "--namespace", PROTECTED_SECRETS["updater-signing-key"].keychain,
+    "--account", account, "--env", "TAURI_SIGNING_PRIVATE_KEY", "--", command, ...args];
+  const childEnv = { ...env, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "" };
+  // Windows Credential Manager answers only inside a logon session (code 1312 over plain SSH): there the child runs in the desktop session and its captured output is forwarded.
+  const overDesktop = !run && hostPlatform === "win32" && overSsh(env);
+  if (overDesktop) {
+    const captured = desktopRun(provider, providerArgs, { cwd, env: childEnv, encoding: "utf8", windowsHide: true, shell: false });
+    if (captured.stdout) stdout.write(captured.stdout);
+    if (captured.stderr) stderr.write(captured.stderr);
+    if (captured.error?.code === "ENOENT") throw new Error(`OS credential provider unavailable: install rightkit-credentials >=0.2.2 on PATH before updater signing (a Mac or Windows host installs it with \`${CREDENTIAL_PROVIDER_INSTALL}\`)`);
+    return captured;
+  }
+  const result = (run ?? spawnSync)(provider, providerArgs, { cwd, env: childEnv, stdio: "inherit", shell: false, windowsHide: true });
   if (result.error?.code === "ENOENT") throw new Error(`OS credential provider unavailable: install rightkit-credentials >=0.2.2 on PATH before updater signing (a Mac or Windows host installs it with \`${CREDENTIAL_PROVIDER_INSTALL}\`)`);
   return result;
 }
