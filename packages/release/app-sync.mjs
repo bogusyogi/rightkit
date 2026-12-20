@@ -14,6 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { loadTomlParse } from "./toml-parser.mjs";
+import { releaseStageAdvice } from "./gate/release-stage.mjs";
 import { CARGO_PROFILE_TEMPLATE, checkManifestProfiles, loadCargoProfileTemplate } from "./cargo-profile-contract.mjs";
 import { defaultReleaseConfigFile, isJsonReleaseConfig } from "./release-config.mjs";
 
@@ -261,8 +262,9 @@ export function discoverRepo(repo) {
     const pkg = readJson(path.join(absRepo, f));
     for (const [k, v] of Object.entries(pkg?.scripts ?? {})) {
       if (typeof v !== "string") continue;
-      if (/\brightkit-host-gate\b|\brustright\s+cargo\b|\brightkit-gate\s+(?:--to(?:=|\s+))?check(?=\s|$)(?!\s+--list\b)/.test(v)) {
-        doorFindings.push({ file: f, script: k, cmd: v, rule: "I1-dead-door" });
+      const advice = releaseStageAdvice(/\brightkit-(?:host-)?gate\s+--to(?:=|\s+)(\S+)/.exec(v)?.[1]);
+      if (advice || /\brightkit-host-gate\b|\brustright\s+cargo\b|\brightkit-gate\s+(?:--to(?:=|\s+))?check(?=\s|$)(?!\s+--list\b)/.test(v)) {
+        doorFindings.push({ file: f, script: k, cmd: v, rule: "I1-dead-door", ...(advice ? { advice } : {}) });
       }
     }
   }
@@ -435,7 +437,9 @@ export function planRepoSync(repo, { syncDoors = false } = {}) {
       for (const item of items) {
         const next = migratedGateCommand(item.cmd);
         if (!next) {
-          blockers.push({ file: rel, rule: item.rule, message: `scripts.${item.script} cannot be safely converted to rightkit-gate. Keep its scope and required actions when migrating it.` });
+          blockers.push({ file: rel, rule: item.rule, message: item.advice
+            ? `scripts.${item.script} selects a retired release stage. For this script, ${item.advice}.`
+            : `scripts.${item.script} cannot be safely converted to rightkit-gate. Keep its scope and required actions when migrating it.` });
           continue;
         }
         pkg.scripts[item.script] = next;
