@@ -12,6 +12,7 @@ import { admitInstalledQa, sealedL18Problem } from "./release-qa-audit.mjs";
 import { digestBytes } from "./publication-artifacts.mjs";
 import { verifySealedRelease } from "./release-state.mjs";
 import { selectStoredApp } from "./stored-app-input.mjs";
+import { verifyLockfileDigestForSeal } from "./sealed-file-binding.mjs";
 import { validateUnsignedApp } from "./unsigned-app.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -100,6 +101,7 @@ export async function runShip({ platform, tier = null, configPath, dryRun = fals
   const selected = stored.ok === true ? selectStoredApp(stored, { commit, platform, allowMissing: true }) : null;
   if (selected) {
     validateUnsignedApp(selected.metadata, { commit, platform, app: config.app, version: config.version });
+    verifyLockfileDigestForSeal({ repoRoot, commit, lockfiles: selected.metadata.lockfiles });
     steps.push({ step: "build", status: "skipped", reason: `stored unsigned app already present for ${commit.slice(0, 12)}` });
     log(`[ship] build: skipped (stored unsigned app already present for ${commit.slice(0, 12)})`);
   } else {
@@ -137,7 +139,7 @@ export async function runShip({ platform, tier = null, configPath, dryRun = fals
     try {
       const candidate = verifySealed(sealedDir, { allowTestSeal: noUpload });
       const refusal = candidate.manifest.commit === commit && candidate.manifest.gateAdmission?.binding === "producer"
-        ? checkAdmission({ gateAdmission: candidate.manifest.gateAdmission, commit, readStored: (opts) => readStored({ ...opts, repo: repoRoot }), files: candidate.manifest.files, manifest: candidate.manifest })
+        ? checkAdmission({ gateAdmission: candidate.manifest.gateAdmission, commit, repoRoot, readStored: (opts) => readStored({ ...opts, repo: repoRoot }), files: candidate.manifest.files, manifest: candidate.manifest })
         : "seal does not carry a producer admission for the current commit";
       if (!refusal) sealed = candidate;
     } catch { sealed = null; }

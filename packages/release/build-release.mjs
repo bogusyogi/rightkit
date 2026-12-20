@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { verifyLockfileDigestForSeal } from "./sealed-file-binding.mjs";
 import { recordLockChild } from "./snapshot.mjs";
 import { createHash } from "node:crypto";
 import {
@@ -230,6 +231,7 @@ try {
     // The one input: the unsigned app the gate stored for this commit, copied out and checked against the gate's reply before any signing.
     try {
       storedApp = acquireStoredApp({ commit, repo: repoRoot, workDir: path.join(stateRoot, "stored-app"), expect: { platform, app: config.app, version: config.version } });
+      verifyLockfileDigestForSeal({ repoRoot, sourceRoot, commit, lockfiles: storedApp.document.lockfiles });
     } catch (error) { fail(error.message); }
     console.error(`[right-release] stored unsigned app verified: ${storedApp.selected.workspace}/${storedApp.selected.step}, ${Object.keys(storedApp.expected).length} file(s) match the gate's SHA-256 map`);
   }
@@ -357,7 +359,12 @@ try {
     if (sealedExists) {
       const sealedManifest = JSON.parse(readFileSync(sealedManifestPath, "utf8"));
       // The sign half reuses only a seal it made itself: one bound to the unsigned files the gate stored.
-      if (signOnly) { try { assertReusableSeal(sealedManifest, path.dirname(sealedManifestPath)); } catch (error) { fail(error.message); } }
+      if (signOnly) {
+        try {
+          assertReusableSeal(sealedManifest, path.dirname(sealedManifestPath));
+          verifyLockfileDigestForSeal({ repoRoot, sourceRoot, commit, lockfiles: sealedManifest.producer?.lockfiles });
+        } catch (error) { fail(error.message); }
+      }
       legacySealed = assertManifestRegistryEvidence(sealedManifest).legacy;
       boundSnapshot = legacySealed ? null : sealedManifest.rightkitRegistry.snapshot;
     } else if (resumeFrom) {
@@ -527,6 +534,7 @@ try {
       seal: async ({ sealedDir }) => {
         // The build half seals nothing: the gate stores what it wrote, and the sign half seals what it signs.
         if (buildApp) return;
+        const lockfiles = signOnly ? verifyLockfileDigestForSeal({ repoRoot, sourceRoot, commit, lockfiles: storedApp.document.lockfiles }) : undefined;
         if (ignoreSealed && existsSync(sealedDir)) {
           const aside = path.join(repoRoot, ".right-release", "superseded", releaseId, `${platformDir}-${Date.now()}`);
           mkdirSync(path.dirname(aside), { recursive: true });
@@ -539,7 +547,7 @@ try {
           ? gateAdmissionRecord({ commit, stored: storedApp.stored, to: "compile", allowEmptyOutputs: true })
           : gateAdmissionRecord({ commit, stored: readGateStored({ commit, repo: repoRoot }) });
         if (signOnly && gateAdmission?.binding !== "producer") fail("the stored unsigned app produced no producer admission record; nothing was sealed");
-        sealRelease({ gateAdmission, repoRoot, configRoot: appRoot, managedCargoTarget, artifactPaths, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields: rightKitResolution ? registryManifestFields(rightKitResolution.snapshot, RELEASE_TOOL_VERSION) : undefined, splitSealSource: splitSource ? { commit: releaseSource.commit, tree: releaseSource.tree, snapshotAppRoot: appRoot, checkoutAppRoot: releaseSource.checkoutAppRoot } : null });
+        sealRelease({ gateAdmission, lockfiles, repoRoot, configRoot: appRoot, managedCargoTarget, artifactPaths, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields: rightKitResolution ? registryManifestFields(rightKitResolution.snapshot, RELEASE_TOOL_VERSION) : undefined, splitSealSource: splitSource ? { commit: releaseSource.commit, tree: releaseSource.tree, snapshotAppRoot: appRoot, checkoutAppRoot: releaseSource.checkoutAppRoot } : null });
         verifySealedRelease(sealedDir, { allowTestSeal: true });
         if (cacheMode === "shared") markCacheEntrySuccessful({ layout: sharedLayout });
         checkpoint(stateRoot, "sealed");
@@ -732,7 +740,7 @@ function sqlCipherFeatures(text) {
     .filter((value) => /sqlcipher|openssl/i.test(value));
 }
 
-function sealRelease({ gateAdmission = null, repoRoot = null, configRoot, managedCargoTarget, artifactPaths = null, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields, splitSealSource = null }) {
+function sealRelease({ gateAdmission = null, lockfiles, repoRoot = null, configRoot, managedCargoTarget, artifactPaths = null, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields, splitSealSource = null }) {
   const targetPrefix = "src-tauri/target/";
   const effectiveTargetPrefix = nativeLayout?.targetPrefix ?? targetPrefix;
   const resolveArtifactPath = artifactPaths?.mode === "split" ? (file) => {
@@ -894,7 +902,7 @@ function sealRelease({ gateAdmission = null, repoRoot = null, configRoot, manage
     signing,
     files,
     final: { files },
-    ...(producerFiles !== null ? { producer: { files: producerFiles } } : {}),
+    ...(producerFiles !== null ? { producer: { files: producerFiles, ...(lockfiles ? { lockfiles } : {}) } } : {}),
     routes,
     inputs: inputHashes,
     ...(gateAdmission ? { gateAdmission } : {}),

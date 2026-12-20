@@ -16,7 +16,8 @@ import { desktopSessionRun, overSsh } from "./desktop-session-run.mjs";
 // Over SSH there is no Windows desktop session, and GUI QA needs one: the runner goes through a one-off /IT task, as the Mac runner goes through Aqua.
 export const shouldUseWindowsDesktopQaRunner = ({ platform = process.platform, env = process.env } = {}) => platform === "win32" && overSsh(env);
 import { defaultReleaseConfigFile, importReleaseConfig } from "./release-config.mjs";
-import { NO_REPOSITORY_CODE, assertBindsSource, assertInsideSource, assertReleaseSource, gitRootOf, isSnapshotSource, resolveReleaseSource, snapshotSourceIdentity } from "./release-source-identity.mjs";
+import { verifyLockfileDigestForSeal } from "./sealed-file-binding.mjs";
+import { NO_REPOSITORY_CODE, assertBindsSource, assertInsideSource, assertReleaseSource, gitRootOf, isSnapshotSource, resolveReleaseSource, snapshotSourceIdentity, sourceRootOf } from "./release-source-identity.mjs";
 import { verifySealedRelease } from "./release-state.mjs";
 import { auditMain } from "./release-qa-audit.mjs";
 import { journeyRequiredItem, QA_RUN_ENV, relativePosix, validateJourneysReceipt } from "./release-qa-hardening.mjs";
@@ -112,6 +113,9 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
     sealed = (deps.verifySealedRelease ?? verifySealedRelease)(path.join(repoRoot, ".right-release", "sealed", releaseId, platformDirOf(platform)), { allowTestSeal: true });
     if (split) assertBindsSource(release, sealed.manifest, "the sealed release");
     else if (sealed.manifest.commit !== source.commit) throw new Error("sealed release was built from a different commit than the current checkout");
+    if (sealed.manifest.gateAdmission?.binding === "producer") {
+      verifyLockfileDigestForSeal({ repoRoot, sourceRoot: sourceRootOf(release), commit: source.commit, lockfiles: sealed.manifest.producer?.lockfiles });
+    }
     artifacts = sealed.manifest.files.map((file) => ({ name: file.name, sha256: file.sha256, sizeBytes: file.sizeBytes }));
   }
 

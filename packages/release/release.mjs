@@ -22,6 +22,7 @@ import { assertPluginMatchesApp } from "./plugin-delivery.mjs";
 import { DECLARED_UNRELATED_POLICY, declaredUnrelatedRefusal, releaseArtifactPaths } from "./hosted-workflow-policy.mjs";
 import { assertNativeIosPrepareHasManifest, assertPrimaryReleaseCheckout, dirtyBuildInputs, resolveReleaseBuildInputs } from "./release-invocation.mjs";
 import { gitRootOf, isSnapshotSource, resolveReleaseSource, sourceRootOf } from "./release-source-identity.mjs";
+import { lockfileDigestsForBuild, verifyLockfileDigestForSeal } from "./sealed-file-binding.mjs";
 import { hasGoGateSnapshotEnv } from "./source-split.mjs";
 import { ArtifactPathError, assertSplitCommandPaths, releaseCommandSteps, resolveArtifactPath, splitArtifactContext } from "./release-artifact-path.mjs";
 import { declaredCargoManifest, hasDefaultTauriManifest, resolveNativeCargoLayout } from "./native-cargo-layout.mjs";
@@ -586,8 +587,10 @@ let prePackScanned = false;
 const prebuildBlocker = ["target", ...(opts.platform === "ios" ? ["ios-target"] : [])].find((name) => failedChecks.has(name));
 // The sign half starts no compiler, so it does not ask cargo for the feature closure: it reads back the one the build half computed
 // from this same source and stored with the app (unsigned-app.json), with the checkout's own root put back in.
-const storedInput = signStored ? loadStoredInput() : null;
 const sourceTop = () => (workerSource ? sourceRootOf(workerSource) : git(root, ["rev-parse", "--show-toplevel"]));
+const lockSource = (commit) => ({ repoRoot: workerSource ? gitRootOf(workerSource) : sourceTop(), sourceRoot: sourceTop(), commit });
+const buildLocks = opts.buildApp ? lockfileDigestsForBuild(lockSource(process.env.GATE_COMMIT)) : undefined;
+const storedInput = signStored ? loadStoredInput() : null;
 const { findings: allPrebuildFindings, devtoolsAllowance, inventoryText: releaseSwitchInventoryText, presenceAccepted: releasePresenceAccepted, treeText: evaluatedTreeText } = prebuildBlocker
   ? { findings: [{ name: "prebuild-gates", detail: `BLOCKED by ${prebuildBlocker}` }], devtoolsAllowance: { mode: "denied" }, inventoryText: null }
   : evaluatePrebuildGates({ root, config, target, platform: opts.platform, iosSpec, nativeIos, nativeAssembly, nativeFinalizer, strict: !opts.dryRun, ...(storedInput ? { recordedClosure: { treeText: denormalizeTree(storedInput.document.featureTree, sourceTop()) } } : {}) });
@@ -1181,6 +1184,7 @@ function loadStoredInput() {
     const drift = compareDigests(listed, receipt.expected);
     if (!digestsAgree(drift)) throw new Error(`the receipt does not list what the gate stored for ${commit} (${describeDiff(drift)})`);
     document = readStoredAppDocument(again, { commit, platform: opts.platform, app: config.app, version: config.version }, { root: receipt.workDir });
+    verifyLockfileDigestForSeal({ ...lockSource(commit), lockfiles: document.lockfiles });
   } catch (error) { fail(`the stored unsigned app cannot be read (${error.message}); run it through \`right-release package\`, which takes it from the gate's store`); }
   return { receipt, document };
 }
@@ -1245,6 +1249,7 @@ async function finishBuildApp({ sidecarPlan, externalPlan }) {
   const commit = process.env.GATE_COMMIT;
   const document = unsignedAppDocument({
     app: config.app, version: config.version, platform: opts.platform, triples, commit, payload,
+    lockfiles: verifyLockfileDigestForSeal({ ...lockSource(commit), lockfiles: buildLocks }),
     tools: collectBuildAppTools({ projectType: resolveProjectType({ appRoot: root, config, target }), packageManager: config.packageManager ?? "pnpm", toolOutput }),
     featureTree: normalizeTree(releaseTreeText, [sourceTop()]),
   });

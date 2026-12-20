@@ -1,3 +1,4 @@
+import { verifyLockfileDigestForSeal } from "./sealed-file-binding.mjs";
 import { readFileSync } from "node:fs";
 import { verifySealedRelease } from "./release-state.mjs";
 import { defaultReleaseConfigFile, importReleaseConfig } from "./release-config.mjs";
@@ -33,11 +34,15 @@ export async function desktopPublicationSource({
   if (sealed.manifest.releaseId !== releaseId || sealed.manifest.platform !== platform || sealed.manifest.gateAdmission?.binding !== "producer") {
     throw new Error("the selected desktop seal requires a matching platform, release and producer");
   }
-  const admissionRefusal = gateAdmissionRefusal({ gateAdmission: sealed.manifest.gateAdmission, commit: candidateCommit, readStored: ({ commit, to, requireOutputs }) => readStored({ commit, repo: repoRoot, ...(to ? { to } : {}), ...(requireOutputs !== undefined ? { requireOutputs } : {}) }), files: sealed.manifest.files, manifest: sealed.manifest });
+  const admissionRefusal = gateAdmissionRefusal({ gateAdmission: sealed.manifest.gateAdmission, commit: candidateCommit, repoRoot, readStored: ({ commit, to, requireOutputs }) => readStored({ commit, repo: repoRoot, ...(to ? { to } : {}), ...(requireOutputs !== undefined ? { requireOutputs } : {}) }), files: sealed.manifest.files, manifest: sealed.manifest });
   if (admissionRefusal) throw new Error(`gate admission refused: ${admissionRefusal}`);
+  const proof = { repoRoot, commit: candidateCommit, lockfiles: sealed.manifest.producer?.lockfiles };
 
   if (digestBytes(readFileSync(configPath)) !== sealed.manifest.signing?.configSha256) throw new Error("release config differs from the sealed signing policy");
   const config = await importReleaseConfig(configPath, { query: "upload=" + candidateCommit });
+  verifyLockfileDigestForSeal(proof);
+  const after = desktopPublicationCheckout({ cwd, configName, releaseId, platform, tier });
+  if (after.commit !== candidateCommit || after.repoRoot !== repoRoot || after.configPath !== configPath) throw new Error("release source changed during publication admission");
   if (!config.app || !config.version || releaseId !== `${config.app}-${config.version}-${candidateCommit.slice(0, 8)}`) throw new Error("--release must identify the configured app, version and current commit");
   assertDesktopSeal({ ...checkout, config, manifest: sealed.manifest });
   return { ...checkout, config, publisher: desktopPublisher(config, sealed.manifest), manifestSha256: digestBytes(JSON.stringify(sealed.manifest)) };

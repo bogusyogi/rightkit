@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { withoutTripwire } from "./compiler-tripwire.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { GO_STAGES, locateManagedGate, verifyManagedGate } from "./gate/go-door.mjs";
-import { finalFilesMismatch, hasSignedSealEvidence, unboundSealedFiles } from "./sealed-file-binding.mjs";
+import { finalFilesMismatch, hasSignedSealEvidence, unboundSealedFiles, verifyLockfileDigestForSeal } from "./sealed-file-binding.mjs";
 import { isLinkValue, linkDigest } from "./unsigned-app.mjs";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -157,7 +157,7 @@ export const producerFilesOf = (gateAdmission) => (gateAdmission?.binding === "p
 // - `"producer"`: requires signed seal evidence (`hasSignedSealEvidence(manifest)`), `to` in `"compile"|"package"`, exact workspaces + stored
 //   producer digests, and binds `manifest.producer.files` (never expecting final signed .dmg/.exe/.sig to appear in `gate stored`).
 // - `"commit-qualified"` (retired): refused. It admitted a release on its commit alone, with no stored file to compare.
-export function gateAdmissionRefusal({ gateAdmission, commit, readStored, files, manifest } = {}) {
+export function gateAdmissionRefusal({ gateAdmission, commit, repoRoot, readStored, files, manifest } = {}) {
   if (!isObject(gateAdmission)) return "the sealed release carries no gateAdmission, so nothing ties its bytes to what the gate stored for a qualified commit; run `right-release admit-seal` after the gate run for this commit has passed";
   if (gateAdmission.commit !== commit) return `the sealed release's gateAdmission is for commit ${JSON.stringify(gateAdmission.commit ?? null)}, the checkout is at ${commit}`;
   const binding = gateAdmission.binding ?? "stored-outputs";
@@ -233,6 +233,10 @@ export function gateAdmissionRefusal({ gateAdmission, commit, readStored, files,
   if (changed.length || gone.length || added.length) return `the gate's stored producer output for ${commit} is not the one the release was sealed against (changed digest: ${changed.join(", ") || "none"}; no longer stored: ${gone.join(", ") || "none"}; newly stored: ${added.join(", ") || "none"})`;
   const looseProducer = unboundSealedFiles(manifest.producer.files, now.values());
   if (looseProducer.length) return `the sealed producer file(s) ${looseProducer.join(", ")} are not output the gate stored for ${commit}; unbound producer bytes are not admitted`;
+  if (repoRoot) {
+    try { verifyLockfileDigestForSeal({ repoRoot, commit, lockfiles: manifest.producer.lockfiles }); }
+    catch (error) { return error.message; }
+  }
   return null;
 }
 

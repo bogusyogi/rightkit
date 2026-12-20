@@ -79,6 +79,12 @@ const helpOrVersion = args.includes("-h") || args.includes("--help") || args.inc
     const stored = readGateStored({ commit, to: "build", repo });
     const admitted = commandAdmission(args, { stored });
     if (!admitted.allowed) { console.error(`right-release ${first}: refused at entry: ${admitted.why}`); process.exit(2); }
+    // Report the specific input before the generic dirty-checkout guard runs.
+    if (first === "package" || desktopPublication(args)) {
+      const { lockfileDigestsForBuild } = await import("../sealed-file-binding.mjs");
+      try { lockfileDigestsForBuild({ repoRoot: repo, sourceRoot: split?.snapshot ?? repo, commit }); }
+      catch (error) { console.error(`right-release ${first}: ${error.message}`); process.exit(2); }
+    }
   }
 }
 if (!first || first === "-h" || first === "--help") {

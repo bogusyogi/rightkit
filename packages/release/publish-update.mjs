@@ -59,6 +59,7 @@ export async function publishUpdate(source, { tier, dryRun = false }) {
   for (const artifact of sealed.artifacts.values()) assertArtifactUnchanged(artifact);
 
   const admissionRefusal = gateAdmissionRefusal({
+    repoRoot,
     gateAdmission: sealed.manifest.gateAdmission,
     commit,
     readStored: ({ commit: c, to, requireOutputs }) => readGateStored({ commit: c, repo: repoRoot, ...(to ? { to } : {}), ...(requireOutputs !== undefined ? { requireOutputs } : {}) }),

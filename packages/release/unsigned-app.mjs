@@ -27,8 +27,9 @@ const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 export const linkDigest = (value) => sha256(Buffer.from(String(value), "utf8"));
 export const isLinkValue = (value) => typeof value === "string" && value.startsWith(LINK_PREFIX);
 
-export function unsignedAppDocument({ app, version, platform, triples, commit, payload, tools = {}, featureTree = null }) {
+export function unsignedAppDocument({ app, version, platform, triples, commit, payload, tools = {}, featureTree = null, lockfiles }) {
   const doc = { schema: UNSIGNED_APP_SCHEMA, app, version, platform, triples: [...triples], commit, payload: payload.map((entry) => ({ role: entry.role, store: posix(entry.store), restoreTo: posix(entry.restoreTo) })), tools, ...(featureTree ? { featureTree } : {}) };
+  if (lockfiles !== undefined) doc.lockfiles = { ...lockfiles };
   validateUnsignedApp(doc);
   return doc;
 }
@@ -40,6 +41,10 @@ export function validateUnsignedApp(doc, expect = {}) {
   for (const key of ["app", "version"]) if (typeof doc[key] !== "string" || !doc[key]) fail(`unsigned-app.json has no ${key}`);
   if (!PLATFORMS.has(doc.platform)) fail(`unsigned-app.json platform ${JSON.stringify(doc.platform ?? null)} is not mac or win`);
   if (!FULL_COMMIT.test(doc.commit ?? "")) fail("unsigned-app.json commit is not a full 40-hex commit id");
+  if (doc.lockfiles !== undefined && (!isObject(doc.lockfiles) || Object.entries(doc.lockfiles).some(([name, digest]) =>
+    !insideRelative(name) || !["Cargo.lock", "pnpm-lock.yaml"].includes(path.posix.basename(name)) || typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest)))) {
+    fail("unsigned-app.json lockfiles must map relative lockfile paths to SHA-256 digests");
+  }
   if (!Array.isArray(doc.triples) || !doc.triples.length || doc.triples.some((t) => typeof t !== "string" || !t)) fail("unsigned-app.json triples must list at least one target triple");
   if (!Array.isArray(doc.payload) || !doc.payload.length) fail("unsigned-app.json lists no payload");
   const seen = new Set();
