@@ -404,6 +404,40 @@ function desktopPackages(files) {
   return manifests;
 }
 
+// The seal uses raw byte digests. A clean Git checkout with core.autocrlf
+// can otherwise give a Windows producer different bytes from the Git blob.
+function planLockfileAttributes(root, actions, blockers) {
+  const file = ".gitattributes";
+  const block = (name, message) => blockers.push({ rule: "R38", file: name, message });
+  const list = spawnSync("git", ["-C", root, "ls-files", "--eol", "-z", "--", ":(glob)**/Cargo.lock", ":(glob)**/pnpm-lock.yaml"], {
+    encoding: "utf8", windowsHide: true, maxBuffer: 1 << 24,
+  });
+  if (list.status !== 0) return block(file, "cannot read tracked lockfile attributes");
+  const missing = new Set();
+  for (const entry of list.stdout.split("\0").filter(Boolean)) {
+    const tab = entry.indexOf("\t");
+    const name = entry.slice(tab + 1);
+    const fields = entry.slice(0, tab).trim().split(/\s+/);
+    if (tab < 0 || !/^i\/(lf|none)$/.test(fields[0])) {
+      block(name, "expected a tracked LF lockfile. Check the source bytes before migration.");
+    } else if (fields.includes("attr/-text") || fields.includes("eol=lf") || fields.includes("attr/eol=lf")) {
+      if (fields[1] !== `w/${fields[0].slice(2)}`) block(name, "checkout differs from the selected line endings. Preserve local work and use a fresh checkout.");
+    } else if (fields.some((s) => s.endsWith("eol=crlf"))) {
+      block(name, "explicit CRLF rule conflicts with byte-identical release locks");
+    } else missing.add(path.posix.basename(name));
+  }
+  if (!missing.size) return;
+  const dest = path.join(root, file);
+  const st = fs.lstatSync(dest, { throwIfNoEntry: false });
+  if (st && !st.isFile()) return block(file, "expected a regular Git attributes file");
+  const before = st ? fs.readFileSync(dest, "utf8") : "";
+  const lines = [...missing].sort().map((name) => `${name} text eol=lf`);
+  if (lines.some((line) => before.split(/\r?\n/).includes(line))) return block(file, "a nested or local attribute overrides the root lockfile rule");
+  const prefix = before && !before.endsWith("\n") ? before + "\n" : before;
+  actions.push({ file, kind: st ? "update" : "create", reason: "preserve lockfile bytes across desktop checkouts",
+    content: prefix + lines.join("\n") + "\n" });
+}
+
 // Only retire standalone aliases. A compound command or custom release
 // requires review before changing any file in the repo.
 export function planDesktopSync(repo) {
@@ -413,6 +447,7 @@ export function planDesktopSync(repo) {
   const block = (file, message) => blockers.push({ rule: "R5", file, message });
   const manifests = desktopPackages(trackedFiles(root));
   if (!manifests.size) block("package.json", "no tracked desktop package beside a release config");
+  else planLockfileAttributes(root, actions, blockers);
   for (const file of manifests) {
     const dest = path.join(root, file);
     if (!fs.lstatSync(dest, { throwIfNoEntry: false })?.isFile() || path.relative(fs.realpathSync(root), fs.realpathSync(dest)).split(path.sep).join("/") !== file) {

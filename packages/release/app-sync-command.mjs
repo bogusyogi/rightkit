@@ -10,7 +10,7 @@ const RETIRED_FLAGS = ["--no-gate-json", "--include-standard-floor"];
 export function runSyncCli(argv = process.argv.slice(2), { out = console.log, err = console.error, cwd = process.cwd() } = {}) {
   if (argv.includes("-h") || argv.includes("--help")) {
     out("Usage: right-release sync [--plan | --check] [--repo <dir>] [--sync-doors | --desktop] [--json]");
-    out("--desktop migrates standalone package scripts only. Run right-release ship --no-upload --platform mac|win directly.");
+    out("--desktop retires standalone gate/release scripts and pins lockfile checkout bytes. Run right-release ship --no-upload --platform mac|win directly.");
     return 0;
   }
   for (const flag of RETIRED_FLAGS) {

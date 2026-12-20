@@ -550,7 +550,7 @@ By default `right-release qa --stage installed` runs the sealed NSIS installer o
 Apps declare package recipes, sidecars, QA inputs & distribution policy. Gate builds the selected commit. RightKit owns signing, packaging, installed QA & publication.
 
 1. Preview with `pnpm exec right-release sync --desktop --plan --repo <repo>`. This looks for tracked package manifests next to release configs with a Tauri desktop target.
-2. Apply with `pnpm exec right-release sync --desktop --repo <repo>`. The command removes recognized standalone aliases. Compound commands or remaining calls to removed scripts block all desktop edits. Preserve any independent work before retiring a custom script.
+2. Apply with `pnpm exec right-release sync --desktop --repo <repo>`. The command removes recognized standalone aliases and adds missing LF rules for tracked Cargo & pnpm lockfiles. It never rewrites the locks. Use a fresh checkout after committing the attributes if an existing Windows checkout still has CRLF locks. Compound commands or remaining calls to removed scripts block all desktop edits. Preserve any independent work before retiring a custom script.
 3. Run `pnpm exec right-release sync --desktop --check --repo <repo>` & `gate standard <repo>`. The first checks package scripts. The second checks the Gate contract. Commit the reviewed changes & run `gate preflight <repo> --commit HEAD`.
 4. Preview the host plan with `pnpm exec right-release ship --dry-run --no-upload --platform mac` or `--platform win`. Use `--config <path>` for a nested app. Dropping `--dry-run` can sign, install & run the sealed build. Publication is separate.
 
