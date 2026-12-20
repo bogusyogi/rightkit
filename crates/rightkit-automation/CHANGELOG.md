@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.11
+
+- macOS `bundle_app` (#2495): when a direct child of the host process has no `launchDate` from `NSRunningApplication`, the start time is read from the kernel's process record for that PID (its birth time) instead of being left empty. A direct child therefore still yields a bundle identity, path and start time, and the checks that compare the start time before and after a read can prove the same process. A PID the kernel does not report keeps the previous behaviour (no start time). Windows and Linux are unchanged.
+
 ## 0.7.10
 
 - Add `Automation::snapshot_passive` and `Automation::screenshot_report_passive` (additive): the same reads as `snapshot` and `screenshot_report`, with the same kill switch, allowlist, admission, secure-field handling, redaction and fail-closed behaviour, but they never call `Platform::wake`, so on macOS they do not set `AXManualAccessibility` or change anything else in the target. A Chromium, Electron or WebKit app may return a sparser tree than `snapshot` would. `snapshot`, `screenshot` and `screenshot_report` are unchanged and still wake the target.

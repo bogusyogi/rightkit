@@ -1,6 +1,6 @@
-# rightkit-qa 0.10.26 registry consumer (PK14)
+# rightkit-qa 0.10.29 registry consumer (PK14)
 
-Standalone consumer, outside the workspace, pinning `rightkit-qa =0.10.26` exactly with
+Standalone consumer, outside the workspace, pinning `rightkit-qa =0.10.29` exactly with
 `credential-owner` and `in-app-shot`. It exercises run-kind parsing and the scenario capture and
 tier rules, `QaConfig::parse` on a committed sample, `Settings` parsing and typed reads, `check`
 over a JSON result, the digest, base64 and secret-leak helpers, screenshot argument validation,
@@ -13,7 +13,7 @@ and 26b): scenarios that start processes, open windows and write temporary files
 `PASS` or `FAIL` line, the run ends with a summary, and any `FAIL` exits non-zero. A scenario that
 cannot run says why and fails (`NOT COVERED: ...`); none is skipped.
 
-On Linux the consumer also pins, exactly, rightkit-control =0.6.8, tauri =2.12.5 and x11rb =0.13.2 (the versions the root lock file holds),
+On Linux the consumer also pins, exactly, rightkit-control =0.6.9, tauri =2.12.5 and x11rb =0.13.2 (the versions the root lock file holds),
 and tauri-build =2.7.4 for the generated window context (the script file, tauri.conf.json and ui/).
 Windows and macOS take none of them. Linux also takes `rightkit-daemon` 0.9.2, the requirement `rightkit-qa` itself
 declares, so that one copy resolves, for the raw owner-door connection of 26a below (`Client` and `Suite` only).

@@ -658,7 +658,7 @@
     "rightkit-assist": "0.1.2",
     "rightkit-audio": "0.4.7",
     "rightkit-autoedit": "0.2.1",
-    "rightkit-automation": "0.7.10",
+    "rightkit-automation": "0.7.11",
     "rightkit-autostart": "0.1.1",
     "rightkit-bench": "0.2.1",
     "rightkit-bot-messaging": "0.3.3",
@@ -690,7 +690,7 @@
     "rightkit-context-runtime": "0.1.10",
     "rightkit-contracts": "0.1.11",
     "rightkit-contrast": "0.1.0",
-    "rightkit-control": "0.6.8",
+    "rightkit-control": "0.6.9",
     "rightkit-crash": "0.4.4",
     "rightkit-credentials": "0.5.14",
     "rightkit-crypto": "0.1.4",
@@ -795,7 +795,7 @@
     "rightkit-profile": "0.1.2",
     "rightkit-prompt-recipes": "0.2.1",
     "rightkit-pty": "0.1.3",
-    "rightkit-qa": "0.10.27",
+    "rightkit-qa": "0.10.29",
     "rightkit-record": "0.4.1",
     "rightkit-reframe": "0.2.1",
     "rightkit-remote-compute": "0.2.2",
@@ -1436,7 +1436,8 @@
       "0.7.6",
       "0.7.7",
       "0.7.8",
-      "0.7.9"
+      "0.7.9",
+      "0.7.10"
     ],
     "rightkit-autostart": [
       "0.1.0"
@@ -1569,7 +1570,8 @@
       "0.6.4",
       "0.6.5",
       "0.6.6",
-      "0.6.7"
+      "0.6.7",
+      "0.6.8"
     ],
     "rightkit-crash": [
       "0.1.0",
@@ -2181,7 +2183,8 @@
       "0.10.23",
       "0.10.24",
       "0.10.25",
-      "0.10.26"
+      "0.10.26",
+      "0.10.27"
     ],
     "rightkit-qa-driver": [
       "0.3.0",

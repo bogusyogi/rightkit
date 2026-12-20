@@ -26,6 +26,13 @@ pub const ENV_RESULTS: &str = "RIGHTKIT_JOURNEYS_RESULTS";
 /// `start.snapshot_id` must be this value (protocol 2, rightkit#1437).
 pub const ENV_SNAPSHOT_ID: &str = "RIGHTKIT_JOURNEYS_SNAPSHOT_ID";
 
+/// Set by the runner for each bridged journey: the adapter the journey is declared under, the role of
+/// the binary it ran against and that binary's digest measured at launch. The receipt records them in
+/// the journey's `launch.env`, so a receipt validator can bind every journey to its own artifact.
+pub const ENV_ADAPTER: &str = "RIGHTKIT_JOURNEYS_ADAPTER";
+pub const ENV_ARTIFACT_ROLE: &str = "RIGHTKIT_JOURNEYS_ARTIFACT_ROLE";
+pub const ENV_ARTIFACT_SHA256: &str = "RIGHTKIT_JOURNEYS_ARTIFACT_SHA256";
+
 /// One entry of `selection.json`'s `journeys`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelectedJourney {

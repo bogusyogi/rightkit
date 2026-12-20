@@ -178,6 +178,9 @@ pub struct ArtifactSpec {
     pub cargo_target: Option<String>,
     pub cargo_package: Option<String>,
     pub marker: MarkerPolicy,
+    /// The adapter whose test executable this spec is, `None` for every other binary. A run launches
+    /// an adapter's bridge through this binding, never by guessing from a role name or a target.
+    pub adapter: Option<String>,
 }
 
 /// A validated, compile-only broker build.
@@ -1484,8 +1487,37 @@ pub fn record_build(req: &RecordRequest) -> Result<BuildRecord> {
                 format!("{} named by cargo is not a regular file", exe.display()),
             ));
         }
+        // Distinct roles are distinct binaries. Two specs that select one cargo executable (for
+        // example a target-only and a target-plus-package spec) are refused before any copy is made:
+        // their distinct store directories would otherwise hide that one binary holds both roles.
+        let source = exe.to_string_lossy().into_owned();
+        if let Some(other) = artifacts
+            .iter()
+            .find(|a: &&RecordedArtifact| executable_key(&a.source_path) == executable_key(&source))
+        {
+            return Err(coded(
+                code::ARTIFACT_NOT_FROM_BUILD,
+                format!(
+                    "roles {:?} and {:?} select the same executable {source}; one binary cannot be bound to two roles",
+                    other.role, spec.role
+                ),
+            ));
+        }
         let dest = store.join(&spec.role).join(&file_name);
         let (sha256, size, marker) = copy_hashed(&exe, &dest)?;
+        if let Some(other) = artifacts
+            .iter()
+            .find(|a: &&RecordedArtifact| a.sha256 == sha256)
+        {
+            let _ = std::fs::remove_file(&dest);
+            return Err(coded(
+                code::ARTIFACT_NOT_FROM_BUILD,
+                format!(
+                    "roles {:?} and {:?} hold the same binary (sha256 {sha256}); one binary cannot be bound to two roles",
+                    other.role, spec.role
+                ),
+            ));
+        }
         if spec.marker.required() && !marker {
             let _ = std::fs::remove_file(&dest);
             return Err(coded(
@@ -1507,7 +1539,7 @@ pub fn record_build(req: &RecordRequest) -> Result<BuildRecord> {
             kind: found.kind.clone(),
             test_profile: found.test_profile,
             features: found.features.clone(),
-            source_path: exe.to_string_lossy().into_owned(),
+            source_path: source,
             store_path: format!("{STORE_DIR}/{}/{file_name}", spec.role),
             size,
             sha256,
@@ -1603,6 +1635,12 @@ impl From<RecordRefusal> for Error {
     }
 }
 
+/// A comparison key for the executable path cargo reported: separators and ASCII case folded, so
+/// the same file named two ways (a Windows path in either slash style) is one executable.
+fn executable_key(path: &str) -> String {
+    path.replace('\\', "/").to_ascii_lowercase()
+}
+
 fn list(v: &[String]) -> String {
     format!("[{}]", v.join(", "))
 }
@@ -1671,6 +1709,24 @@ impl BuildRecord {
                 || art.store_path.len() == prefix.len()
             {
                 return bad(&format!("artifact {:?}", art.role));
+            }
+        }
+        // Distinct roles never share a binary: not by the executable cargo named, and not by digest.
+        for (i, a) in self.artifacts.iter().enumerate() {
+            for b in &self.artifacts[i + 1..] {
+                let same_source = !a.source_path.is_empty()
+                    && executable_key(&a.source_path) == executable_key(&b.source_path);
+                if same_source || a.sha256 == b.sha256 {
+                    return Err(coded(
+                        code::ARTIFACT_NOT_FROM_BUILD,
+                        format!(
+                            "build record: roles {:?} and {:?} bind the same executable ({}); one binary cannot be bound to two roles",
+                            a.role,
+                            b.role,
+                            if same_source { "same source path" } else { "same sha256" }
+                        ),
+                    ));
+                }
             }
         }
         Ok(())

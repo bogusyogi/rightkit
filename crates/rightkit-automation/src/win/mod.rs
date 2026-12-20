@@ -155,6 +155,9 @@ impl Platform for WinPlatform {
     fn read(&self, el: &El) -> Option<RawNode> {
         uia::read_node(el)
     }
+    fn read_passive(&self, el: &El) -> Option<RawNode> {
+        uia::read_node_passive(el)
+    }
     fn children(&self, el: &El) -> Vec<El> {
         el.children()
     }

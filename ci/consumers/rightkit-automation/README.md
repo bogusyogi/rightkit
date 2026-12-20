@@ -1,6 +1,6 @@
-# rightkit-automation 0.7.10 registry consumer (`paths`, `desktop-context` features)
+# rightkit-automation 0.7.11 registry consumer (`paths`, `desktop-context` features)
 
-Standalone consumer, outside the workspace, pinning `rightkit-automation =0.7.10`
+Standalone consumer, outside the workspace, pinning `rightkit-automation =0.7.11`
 exactly with `paths` and `desktop-context`, and `rightkit-daemon =0.9.2` exactly so the
 returned `Suite` type can be named. No path, Git, workspace, patch, or
 test-seam dependency, and no `Cargo.lock` committed in this directory (the

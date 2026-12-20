@@ -21,9 +21,12 @@
 //! any section it does carry is checked too. A receipt carrying the `explore` marker is refused:
 //! an `explore` run records a scenario TOML ([`write_explore_scenario`]) and never a receipt
 //! ([`write_receipt`] refuses it too).
-use super::adapter::{JourneyRecord, Record, StartRecord};
+use super::adapter::{
+    JourneyRecord, Record, StartRecord, ENV_ADAPTER, ENV_ARTIFACT_ROLE, ENV_ARTIFACT_SHA256,
+};
 use super::build_record::{BuildRecord, BUILD_RECORD_SCHEMA};
-use super::manifest::Manifest;
+use super::manifest::{AdapterDecl, Manifest};
+use super::run::adapter_executable_role;
 use super::{
     code, is_hex_lower, is_rfc3339, is_safe_relative, Evidence, JourneyStatus, Problem, Units,
     PROTOCOL, RECEIPT_SCHEMA,
@@ -1027,6 +1030,7 @@ fn check_results(r: &Receipt, o: &ValidateOptions<'_>, counts: &Counts, p: &mut 
                 ),
             }
         }
+        check_adapter_bindings(r, o, s, p);
     }
 
     // journey records against the selection and against the receipt's journeys.
@@ -1209,16 +1213,214 @@ fn check_manifest_binding(
             }
         }
     }
-    if needs_adapter && !m.adapter.iter().any(|a| a.name == r.adapter.name) {
+    if needs_adapter {
+        // The receipt names every adapter the selected journeys run through (sorted, joined with
+        // `+` when several), never the first or the last of them.
+        let names: BTreeSet<&str> = adapter_runs(r, m).iter().map(|(_, a)| *a).collect();
+        if names.is_empty() {
+            if !m.adapter.iter().any(|a| a.name == r.adapter.name) {
+                add(
+                    p,
+                    code::SOURCE_MISMATCH,
+                    None,
+                    format!(
+                        "adapter {:?} is not declared in the manifest",
+                        r.adapter.name
+                    ),
+                );
+            }
+        } else {
+            for n in names
+                .iter()
+                .filter(|n| !m.adapter.iter().any(|a| a.name == **n))
+            {
+                add(
+                    p,
+                    code::SOURCE_MISMATCH,
+                    None,
+                    format!("adapter {n:?} is not declared in the manifest"),
+                );
+            }
+            let want = names.iter().copied().collect::<Vec<_>>().join("+");
+            if r.adapter.name != want {
+                add(
+                    p,
+                    code::SOURCE_MISMATCH,
+                    None,
+                    format!(
+                        "the receipt names adapter {:?} but the selected journeys run through {want:?}",
+                        r.adapter.name
+                    ),
+                );
+            }
+        }
+    }
+}
+
+/// The adapter-run journeys the receipt selected, each with the adapter the manifest declares for it.
+fn adapter_runs<'m>(r: &Receipt, m: &'m Manifest) -> Vec<(&'m str, &'m str)> {
+    r.selection
+        .ids
+        .iter()
+        .filter_map(|id| {
+            let j = m.journey.iter().find(|j| &j.id == id)?;
+            if j.runner != "adapter" {
+                return None;
+            }
+            Some((j.id.as_str(), j.adapter.as_deref()?))
+        })
+        .collect()
+}
+
+/// The adapter journeys and adapter declarations of a run that bound SEVERAL adapters, `None` for
+/// every other run (a single adapter keeps the receipt's original, singular binding) and when a
+/// journey names an adapter the manifest does not declare (the manifest binding reports that).
+fn multi_adapter<'m>(
+    r: &Receipt,
+    m: &'m Manifest,
+) -> Option<(Vec<(&'m str, &'m str)>, Vec<&'m AdapterDecl>)> {
+    let runs = adapter_runs(r, m);
+    let names: BTreeSet<&str> = runs.iter().map(|(_, a)| *a).collect();
+    if names.len() < 2 {
+        return None;
+    }
+    let decls: Vec<&AdapterDecl> = names
+        .iter()
+        .filter_map(|n| m.adapter.iter().find(|a| a.name == *n))
+        .collect();
+    (decls.len() == names.len()).then_some((runs, decls))
+}
+
+/// Several adapters in one run: every adapter journey is bound, by its manifest-declared adapter, to
+/// the executable the build bound for THAT adapter (role re-derived from the manifest), and that
+/// executable is cross-checked in the build, the launch, the adapter's start record and the
+/// journey's own recorded launch environment. A journey whose executable is missing, swapped or
+/// shared with another adapter is refused.
+fn check_adapter_bindings(
+    r: &Receipt,
+    o: &ValidateOptions<'_>,
+    start: &StartRecord,
+    p: &mut Vec<Problem>,
+) {
+    let Some((m, _)) = o.manifest else { return };
+    let Some((runs, decls)) = multi_adapter(r, m) else {
+        return;
+    };
+    let names: BTreeSet<&str> = runs.iter().map(|(_, a)| *a).collect();
+    let want = names.iter().copied().collect::<Vec<_>>().join("+");
+    if start.adapter != want {
         add(
             p,
-            code::SOURCE_MISMATCH,
+            code::ARTIFACT_MISMATCH,
             None,
             format!(
-                "adapter {:?} is not declared in the manifest",
-                r.adapter.name
+                "the adapter's start names {:?} but the selected journeys run through {want:?}",
+                start.adapter
             ),
         );
+    }
+    let mut bound: Vec<(&str, String, &Launched)> = vec![];
+    for (id, adapter) in &runs {
+        let ran = r.journeys.iter().find(|j| j.id == *id);
+        if ran.is_none_or(|j| j.status == JourneyStatus::Missing) {
+            continue;
+        }
+        let Some(role) = adapter_executable_role(&decls, adapter) else {
+            continue;
+        };
+        let Some(l) = r.launched.iter().find(|l| l.role == role) else {
+            add(
+                p,
+                code::ARTIFACT_MISMATCH,
+                oid(id),
+                format!("the executable of adapter {adapter:?} (role {role:?}) was not launched"),
+            );
+            continue;
+        };
+        match r.build.artifacts.iter().find(|a| a.role == role) {
+            Some(a) if a.sha256 == l.sha256 && (a.path == l.path || same_path(&a.path, &l.path)) => {}
+            _ => add(
+                p,
+                code::ARTIFACT_NOT_FROM_BUILD,
+                oid(id),
+                format!("the launched executable of adapter {adapter:?} is not the build artifact of role {role:?}"),
+            ),
+        }
+        match start.artifacts.iter().find(|a| a.role == role) {
+            Some(a) if a.sha256 == l.sha256 => {}
+            _ => add(
+                p,
+                code::ARTIFACT_MISMATCH,
+                oid(id),
+                format!("the adapter's start does not report the executable launched for adapter {adapter:?} (role {role:?})"),
+            ),
+        }
+        let env = ran.and_then(|j| j.launch.as_ref()).map(|w| &w.env);
+        for (key, value) in [
+            (ENV_ADAPTER, *adapter),
+            (ENV_ARTIFACT_ROLE, role.as_str()),
+            (ENV_ARTIFACT_SHA256, l.sha256.as_str()),
+        ] {
+            if env.and_then(|e| e.get(key)).map(String::as_str) != Some(value) {
+                add(
+                    p,
+                    code::ARTIFACT_MISMATCH,
+                    oid(id),
+                    format!("the journey's recorded launch does not bind {key} to {value:?}"),
+                );
+            }
+        }
+        bound.push((*adapter, role, l));
+    }
+    for (i, (a, role_a, la)) in bound.iter().enumerate() {
+        for (b, role_b, lb) in &bound[i + 1..] {
+            if a != b
+                && (role_a == role_b || la.sha256 == lb.sha256 || same_path(&la.path, &lb.path))
+            {
+                add(
+                    p,
+                    code::ARTIFACT_MISMATCH,
+                    None,
+                    format!("adapters {a:?} and {b:?} are bound to the same executable"),
+                );
+            }
+        }
+    }
+}
+
+/// The retained build record against the manifest for a run that bound several adapters: each
+/// adapter's executable role must hold the cargo target and package the manifest declares for it.
+fn check_adapter_record(
+    r: &Receipt,
+    o: &ValidateOptions<'_>,
+    rec: &BuildRecord,
+    p: &mut Vec<Problem>,
+) {
+    let Some((m, _)) = o.manifest else { return };
+    let Some((runs, decls)) = multi_adapter(r, m) else {
+        return;
+    };
+    for (id, adapter) in &runs {
+        let (Some(role), Some(decl)) = (
+            adapter_executable_role(&decls, adapter),
+            decls.iter().find(|d| d.name == *adapter),
+        ) else {
+            continue;
+        };
+        let Some(a) = rec.artifact(&role) else {
+            continue;
+        };
+        let x = &decl.executable;
+        if x.cargo_target.as_deref().is_some_and(|t| a.target != t)
+            || x.cargo_package.as_deref().is_some_and(|k| a.package != k)
+        {
+            add(
+                p,
+                code::ARTIFACT_NOT_FROM_BUILD,
+                oid(id),
+                format!("the build record's binary for role {role:?} is not the executable declared for adapter {adapter:?}"),
+            );
+        }
     }
 }
 
@@ -2197,6 +2399,7 @@ fn check_build_record(r: &Receipt, o: &ValidateOptions<'_>, p: &mut Vec<Problem>
                     "build_record differs from what the build record file says",
                 );
             }
+            check_adapter_record(r, o, &rec, p);
         }
     }
 }
