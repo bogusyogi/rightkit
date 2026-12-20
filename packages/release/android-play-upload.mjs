@@ -4,7 +4,7 @@ import path from "node:path";
 import { defaultReleaseConfigFile, importReleaseConfig } from "./release-config.mjs";
 import { describeAabProblems, scanAabBuffer } from "./android-aab-scan.mjs";
 import { sealedManifestAllowsContentDevtools } from "./devtools-policy.mjs";
-import { targetDistribution } from "./target-distribution.mjs";
+import { PLAY_DISTRIBUTION_KEYS as DISTRIBUTION_KEYS, targetDistribution } from "./target-distribution.mjs";
 import { AndroidReleaseError, createAndroidCredentialStore, resolveAndroidSecret, validateSecretSource } from "./android-release.mjs";
 import { assertArtifactUnchanged, digestBytes, verifyPublicationRelease } from "./publication-artifacts.mjs";
 import { assertBindsSource, assertInsideSource, assertReleaseSource, gitRootOf, isSnapshotSource, resolveReleaseSource } from "./release-source-identity.mjs";
@@ -21,7 +21,6 @@ export const PLAY_MARKER_NAME = "verified-play-internal.json";
 const PACKAGE_NAME = /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/;
 const TEST_SEGMENT = /^(?:dev|qa|test|debug)$/i;
 const RELEASE_ID = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,159}$/;
-const DISTRIBUTION_KEYS = ["provider", "packageName", "track", "releaseStatus", "releaseName", "serviceAccount"];
 
 export class PlayUploadError extends Error {
   constructor(code, message) { super(`[${code}] ${message}`); this.name = "PlayUploadError"; this.code = code; }

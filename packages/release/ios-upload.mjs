@@ -14,7 +14,7 @@ import { iosOwnershipScope } from "./ownership-scope.mjs";
 import { assertArtifactUnchanged, digestBytes, verifyPublicationRelease } from "./publication-artifacts.mjs";
 import { assertBindsSource, assertInsideSource, assertReleaseSource, gitRootOf, isSnapshotSource, resolveReleaseSource } from "./release-source-identity.mjs";
 import { verifyOwnershipEvidence } from "./ownership-evidence.mjs";
-import { targetDistribution } from "./target-distribution.mjs";
+import { IOS_DISTRIBUTION_KEYS as DISTRIBUTION_KEYS, targetDistribution } from "./target-distribution.mjs";
 
 export const IOS_PROVIDER = "app-store-connect";
 export const IOS_TRACK = "testflight";
@@ -24,7 +24,6 @@ export const IOS_EVIDENCE_NAME = "ios-testflight.json";
 
 const RELEASE_ID = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,159}$/;
 const TEST_SEGMENT = /^(?:dev|qa|test|debug)$/i;
-const DISTRIBUTION_KEYS = ["provider", "appId", "bundleId", "track", "groups", "submitExternalBetaReview", "waitTimeoutSeconds", "pollIntervalSeconds", "credentials"];
 const CREDENTIAL_LIKE = /key|issuer|p8|pem|secret|token|password|file|path|env/i;
 
 export class IosUploadError extends Error {
