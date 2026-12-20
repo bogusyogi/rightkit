@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { compilerPathKey } from "./compiler-tripwire-stub.mjs";
 
 export const TRIPWIRE_EXIT = 126;
 export const TRIPWIRE_ENV = "RIGHT_RELEASE_COMPILER_TRIPWIRE";
@@ -19,7 +20,6 @@ const launcherFile = (name, platform) => (platform === "win32" ? `${name}.cmd` :
 const launcherText = (name, platform, node, stub) => (platform === "win32"
   ? `@echo off\r\n"${node}" "${stub}" ${name} %*\r\nexit /b %errorlevel%\r\n`
   : `#!/bin/sh\nexec "${node}" "${stub}" ${name} "$@"\n`);
-const pathKeyOf = (env) => Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
 
 /** Whether this environment already carries a tripwire whose folder still exists. */
 export const tripwireActive = (env = process.env) => Boolean(env[TRIPWIRE_ENV]) && fs.existsSync(env[TRIPWIRE_ENV]);
@@ -35,7 +35,7 @@ export function createCompilerTripwire({ env = process.env, platform = process.p
     fs.writeFileSync(file, launcherText(name, platform, node, stub));
     if (platform !== "win32") fs.chmodSync(file, 0o755);
   }
-  const key = pathKeyOf(env);
+  const key = compilerPathKey(env, platform);
   const delimiter = platform === "win32" ? ";" : ":";
   return {
     dir,
@@ -46,7 +46,7 @@ export function createCompilerTripwire({ env = process.env, platform = process.p
 
 /** The three names an armed environment carries, to copy into a child environment built from another base. */
 export const tripwireEnvironment = (env = process.env) => (tripwireActive(env)
-  ? { [pathKeyOf(env)]: env[pathKeyOf(env)], RUSTC_WRAPPER: env.RUSTC_WRAPPER, [TRIPWIRE_ENV]: env[TRIPWIRE_ENV] }
+  ? { [compilerPathKey(env)]: env[compilerPathKey(env)], RUSTC_WRAPPER: env.RUSTC_WRAPPER, [TRIPWIRE_ENV]: env[TRIPWIRE_ENV] }
   : {});
 
 /**
@@ -94,8 +94,8 @@ export function withoutTripwire(env, platform = process.platform) {
   const gone = real(wire);
   const out = { ...env };
   delete out[TRIPWIRE_ENV];
-  const key = Object.keys(out).find((k) => k.toUpperCase() === "PATH");
-  if (key) out[key] = String(out[key]).split(platform === "win32" ? ";" : ":").filter((dir) => dir && real(dir) !== gone).join(platform === "win32" ? ";" : ":");
+  const key = compilerPathKey(out, platform);
+  if (key in out) out[key] = String(out[key]).split(platform === "win32" ? ";" : ":").filter((dir) => dir && real(dir) !== gone).join(platform === "win32" ? ";" : ":");
   if (out.RUSTC_WRAPPER && real(path.dirname(out.RUSTC_WRAPPER)) === gone) delete out.RUSTC_WRAPPER;
   return out;
 }

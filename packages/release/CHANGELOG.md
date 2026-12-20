@@ -2,6 +2,7 @@
 
 ## 0.6.120-rc.10
 
+- Use the Windows child process search path when both Path and PATH are present, so signing blocks compiler launches consistently.
 - Record Swift and Go toolchains in the unsigned app so signing can restore the build identity (#2468).
 - Pass Windows NSIS bundle configuration unchanged to the app’s local Tauri CLI (#2473).
 - Match the existing Pulse ownership approvals for the RightKit port, with the same February 2027 expiry (#2466).

@@ -59,10 +59,17 @@ export function isLauncher(file) {
   } catch { return false; }
 }
 
+// On Windows node:child_process sorts environment keys and passes only the
+// first spelling of each case-insensitive name. Use the same PATH at both ends.
+export function compilerPathKey(env, platform = process.platform) {
+  if (platform !== "win32") return "PATH";
+  return Object.keys(env).filter((k) => k.toUpperCase() === "PATH").sort()[0] ?? "PATH";
+}
+
 /** The first program of that name on PATH that is neither in the tripwire folder nor a tripwire launcher. */
 export function realTool(name, { env = process.env, platform = process.platform, exists = fs.existsSync, launcher = isLauncher, real = (dir) => { try { return fs.realpathSync(dir); } catch { return path.resolve(dir); } } } = {}) {
   const wire = env[ENV] ? real(env[ENV]) : null;
-  const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+  const key = compilerPathKey(env, platform);
   const suffixes = platform === "win32" ? [".exe", ".cmd", ".bat"] : [""];
   for (const dir of String(env[key] ?? "").split(platform === "win32" ? ";" : ":")) {
     if (!dir || (wire && real(dir) === wire)) continue;
