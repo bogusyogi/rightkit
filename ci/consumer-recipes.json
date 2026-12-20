@@ -2473,7 +2473,7 @@
       "dependency": "rightkit-qa = { version = \"=0.10.27\", features = [\"credential-owner\", \"in-app-shot\"] }",
       "extraDependencies": [
         "serde_json = \"1\"",
-        "linux only: rightkit-control = { version = \"=0.6.5\" }",
+        "linux only: rightkit-control = { version = \"=0.6.6\" }",
         "linux only: rightkit-daemon = { version = \"0.9.2\" }",
         "linux only: tauri = { version = \"=2.12.5\" }",
         "linux only: x11rb = { version = \"=0.13.2\", default-features = false }",
@@ -2483,8 +2483,8 @@
       "consumes": "PK14-4 named QA glue consumers per 01-packages.md: MailRight tauri_run.rs:109 QA registration, HeardRight and ScrapeRight journey runners; exercised modules: scenario, config, settings, check, storage, util, os_drop (drop_on, uri_list, fixture_names), owner_launch and owner (OwnerApp::storage), pass_mint and control::token (crates/rightkit-qa/src/lib.rs); rightkit-daemon Client and Suite for the raw owner-door storage order (crates/rightkit-daemon/src/lib.rs); rightkit-control builder and Control::readable_storage_keys (crates/rightkit-control/src/lib.rs)",
       "files": {
         "build.rs": "bb13195871dc367753606877c17d9247afa70c22661309c2b322f9c99e056f57",
-        "Cargo.toml": "db940ef6dc1996141d29118042bc66c34e39f10b61b2327cc879ee336ff5ca91",
-        "README.md": "d34a1bcd74c1da3ff16829c2624bef40275817ff0b3d21b3c655828ed128173a",
+        "Cargo.toml": "1bcfac9e3b71c6e1041ed4cb5795777b78ada87c9e79f4f656f0073243cf2722",
+        "README.md": "8b3292a8971de23ff61232c0e5ce658941dc71bffe7ab54bb51a6bab2ca63d84",
         "src/door.rs": "c85e97248c8611f72664227ad42ff07080cfa3e19b9fc3ac2c3133b6b07d1ead",
         "src/main.rs": "2c0a9f559f60d6d17dd7e0364c656ba5f49d532468dda05b52e2971d30d7f85a",
         "src/report.rs": "aa21f06a5aecbf906342e3450e6715fb69ec3e66ef37e5d5fbc6d2980c021384",
@@ -2494,7 +2494,7 @@
         "ui/icon.png": "6e0a8a0bdc83befa30783da9c5a8a6381180d83409f6c168990eba9173425fd5",
         "ui/index.html": "84d6fc8e72a161b0b6728befea3da9297759946bf739f49f6e38c3b375edfc21"
       },
-      "aggregateSha256": "838ffd74f72485fbb1fc4d6afbbb11e80f887e8b46d51786f9b2b645cf6713d8"
+      "aggregateSha256": "0a4357d08b13117f2d40f1542c6a91845ce320a23e20a288745f5d3290f2ce88"
     },
     "rightkit-sandbox": {
       "pkId": "PK12",
@@ -4242,8 +4242,8 @@
       "pkId": "PK262",
       "id": "ci/consumers/rightkit-control/src/main.rs",
       "files": {
-        "Cargo.toml": "73a6bbead46376df9be65d7732f2eab455f690d7a55c036880dc339b2d5e18cf",
-        "README.md": "16aff83c5a6278601be8e05ac2504d4ab9cb4f1b9ed6de23ce2f3a2fdf58aa70",
+        "Cargo.toml": "8b9568d623a1ec179ea3a9ef869c09d7ed9606b93db35d398ca8f06af39899a4",
+        "README.md": "8c1b9d1697defe52f2ae278eab65514e75ec88d97be954856473fffa6dea88f9",
         "src/main.rs": "0aa08909aa5749a37f6881bb51d4c2e8b82685aba66c1964681d34936344d575"
       }
     },

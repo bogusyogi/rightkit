@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.6
+
+- Replaced the owner's macOS Secure Enclave public key in `OWNER_KEYS`: the previous QA key handle is missing on the owner's Mac. The Dell TPM key, the Linux development keys and all verification code are unchanged.
+- A pass signed by the previous macOS key no longer verifies. The owner must issue a fresh pass with the new key, and an app must be rebuilt with rightkit-control 0.6.6 or later to accept it; builds on 0.6.5 or earlier refuse the new pass.
+
 ## 0.6.5
 
 - A `storage` order on the owner door reads one page `localStorage` key: `{"key": "<name>"}` answers `{"ok": true, "key", "value"}`, with `value` null when the key is unset. It reads only keys the app names with `Control::readable_storage_keys(&[...])`, which are to be keys whose values are not secret (a settings flag, never a token). Every other key, and every key on an app that names none, is refused with `not_allowed`. It is a read: no effect gate, no input lease (proposal 26, orthic#36).

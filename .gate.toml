@@ -86,6 +86,11 @@ build = [
   { systems = ["windows"], cmd = "cargo build --locked --release -p rightkit-credentials --bin rightkit-credentials", outputs = ["release/rightkit-credentials.exe"] },
 ]
 
+[workspace.rightkit-qa]
+extra_build = [
+  { systems = ["macos"], cmd = "xcrun swiftc -O crates/rightkit-qa/macos/owner-pass-key/main.swift -o \"$GATE_TARGET_DIR/release/owner-pass-key\"", outputs = ["release/owner-pass-key"] },
+]
+
 [workspace.qa-owner-go]
 dir = "qa/go"
 kind = "go"
