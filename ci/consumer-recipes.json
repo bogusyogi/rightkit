@@ -2473,7 +2473,7 @@
       "dependency": "rightkit-qa = { version = \"=0.10.27\", features = [\"credential-owner\", \"in-app-shot\"] }",
       "extraDependencies": [
         "serde_json = \"1\"",
-        "linux only: rightkit-control = { version = \"=0.6.7\" }",
+        "linux only: rightkit-control = { version = \"=0.6.8\" }",
         "linux only: rightkit-daemon = { version = \"0.9.2\" }",
         "linux only: tauri = { version = \"=2.12.5\" }",
         "linux only: x11rb = { version = \"=0.13.2\", default-features = false }",

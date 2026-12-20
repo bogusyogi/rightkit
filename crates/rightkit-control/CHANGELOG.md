@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.8
+
+- macOS only: `Control::native_child_window(label, find, read_ax, read_png)` registers a window of a child process of the same signed app that renders a hidden, offscreen, read-only panel of its own, for authenticated owner QA (RightKit#1978, Prana#791, Prana#888). The owner door's `ax` and `screenshot` ask the child's callbacks for the evidence instead of reading the desktop, so the host needs no Accessibility or Screen Recording grant for it, and nothing falls back to those grants when a callback answers nothing, panics or is refused.
+- `find` is `fn() -> Option<(u32, isize)>`, as for `native_window_in`. `read_ax: fn(u32, u32) -> Option<serde_json::Value>` returns the root of the live native node tree of the child's own AppKit view in the `ax` node schema; `read_png: fn(u32, u32) -> Option<Vec<u8>>` returns a PNG of that same view. Both get the pinned process id and `CGWindowID`.
+- A callback runs only in a hidden owner session (a visible one is refused), only for an authenticated owner `ax` or `screenshot` request, and only after the same proof as `native_window_in`: positive ids, a bundled application with a bundle identity, path and start time, and exactly one window with that id owned by that process. After the read the service asks `find` again and proves the same process, window, bundle identity, start time and path; otherwise it returns an error and no evidence. `visible` and `frame` still come from the window list.
+- Refused with a fixed message that repeats nothing the child sent: a tree with a secure node, an editable node (`set_value` or `insert_text`), a field outside the node schema (such as `truncated`), a wrong type, more than 6000 nodes, more than 40 levels, a text over 4096 bytes or more than 4 MiB of text in all; an image over 8 MiB, or without the PNG signature, the `IHDR` first chunk or the `IEND` last chunk.
+- The child is trusted for what it returns: its view must show only non-sensitive, read-only controls, with no editable or secure field and no data of the user, and both callbacks must read that one view. The service neither masks nor redacts it. `native_input` is still refused, and no command, entitlement, input or access to another window is added.
+- `native_window_in` and every other registration behave as in 0.6.7. Windows and Linux are unchanged; the method does not exist there.
+
 ## 0.6.7
 
 - `native_window_in(label, find)` now registers a window on macOS (RightKit#1978, Prana#791); before, the finder was discarded and every native label answered `no_such_target`. The owner door's `ax` and `screenshot` read it, with the same redaction as on Windows: secure fields are withheld from `ax`, and `screenshot` masks them and fails closed when it cannot.
