@@ -1059,10 +1059,7 @@ fn import_one(
                 // original spelling, tagged or bare, because the producer compares duplicates
                 // against that spelling. The caller's original input JSON is not in the neutral
                 // form.
-                let source_bytes = raw_body
-                    .as_deref()
-                    .unwrap_or(&rec.content)
-                    .as_bytes();
+                let source_bytes = raw_body.as_deref().unwrap_or(&rec.content).as_bytes();
                 tx.execute(
                     "INSERT INTO cortex_agent_memory_source_v1
                          (memory_id, request_id, repository_id, scope_id, caller_id, raw_body,
