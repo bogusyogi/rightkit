@@ -1,3 +1,4 @@
+import { requireRunnerOwner } from "./qa-runner-presence.mjs";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -275,9 +276,10 @@ function readRunnerBytes(file) {
 }
 
 export function approveRunner({
-  runner, version, platform, setBy, note, dir = here, now = () => new Date(), spawn = spawnSync, versionsFile = path.join(here, "rightkit-versions.json"), host = null,
+  runner, version, platform, expectedSha256, note, dir = here, now = () => new Date(), spawn = spawnSync, versionsFile = path.join(here, "rightkit-versions.json"), host = null,
 }) {
-  if (setBy !== POLICY_OWNER) throw new QaPolicyError(`approving a runner loosens QA admission; only ${POLICY_OWNER} may approve one (set_by ${JSON.stringify(setBy ?? null)})`);
+  const setBy = POLICY_OWNER;
+  if (!HEX64.test(expectedSha256 ?? "")) throw new QaPolicyError("runner approval requires --sha256 from the reviewed binary and local owner authentication");
   if (!RUNNER_PLATFORMS.includes(platform)) throw new QaPolicyError(`platform must be ${RUNNER_PLATFORMS.join(" or ")}`);
   if (!runner || !String(runner).trim()) throw new QaPolicyError("runner is required");
   if (!nonEmpty(version)) throw new QaPolicyError("version is required");
@@ -288,6 +290,9 @@ export function approveRunner({
   if (published !== version && staged !== version) throw new QaPolicyError(`rightkit-qa ${version} is not the published version (rightkit-versions.json registry.cargo has ${published ?? "no rightkit-qa"}); only the published runner can be approved`);
   const file = path.resolve(String(runner));
   const sha256 = sha256Of(readRunnerBytes(file));
+  if (sha256 !== expectedSha256) throw new QaPolicyError("runner SHA-256 differs from the reviewed binary");
+  requireRunnerOwner({ platform, version, sha256 });
+  if (sha256Of(readRunnerBytes(file)) !== sha256) throw new QaPolicyError("runner changed during approval");
   const run = spawn(file, ["--version"], { encoding: "utf8", windowsHide: true });
   const output = String(run?.stdout ?? "").trim();
   if (run?.status !== 0 || output !== `rightkit-qa ${version}`) {
@@ -331,11 +336,11 @@ export function main(args, {
       return 0;
     }
     if (args[0] === "approve-runner") {
-      const entry = approveRunner({ runner: value("--runner"), version: value("--version"), platform: value("--platform"), setBy: value("--set-by"), note: value("--note"), dir, now, spawn, versionsFile, host: onHost ? (injectedHost ?? { file: hostRunnerApprovalsPath({ env }), key: hostKey(env ?? process.env) }) : null });
+      const entry = approveRunner({ runner: value("--runner"), version: value("--version"), platform: value("--platform"), expectedSha256: value("--sha256"), note: value("--note"), dir, now, spawn, versionsFile, host: onHost ? (injectedHost ?? { file: hostRunnerApprovalsPath({ env }), key: hostKey(env ?? process.env) }) : null });
       stdout(`qa runner approved${onHost ? " on this host" : ""}: ${entry.sha256} rightkit-qa ${entry.version} (${entry.platform ?? "any platform"}, since ${entry.since}, set_by ${entry.set_by})`);
       return 0;
     }
-    stderr(`usage: ${program} show [--repo <checkout> | --dir <dir>]\n       ${program} set --repo <checkout> --app <app> --mode warn|refuse --set-by <name> [--stage installed]\n       ${program} approve-runner --repo <checkout> --runner <file> --version <v> --platform mac|win --set-by <name> [--note <text>]\n       ${program} approve-runner --host --runner <file> --version <v> --platform mac|win --set-by <name> [--note <text>]\n       (--dir <dir> names the directory holding ${QA_ADMISSION_POLICY_FILE} instead; a write inside node_modules or a trusted-gates root is refused)`);
+    stderr(`usage: ${program} show [--repo <checkout> | --dir <dir>]\n       ${program} set --repo <checkout> --app <app> --mode warn|refuse --set-by <name> [--stage installed]\n       ${program} approve-runner --repo <checkout> --runner <file> --version <v> --platform mac|win --sha256 <reviewed-digest> [--note <text>]\n       ${program} approve-runner --host --runner <file> --version <v> --platform mac|win --sha256 <reviewed-digest> [--note <text>]\n       (--dir <dir> names the directory holding ${QA_ADMISSION_POLICY_FILE} instead; a write inside node_modules or a trusted-gates root is refused)`);
     return 2;
   } catch (error) {
     stderr(`release-qa-policy: ${error.message}`);

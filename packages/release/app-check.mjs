@@ -1,3 +1,4 @@
+import { scanSnapshotEnforcement } from "./enforcement.mjs";
 import { validateSidecarManifest } from "./stage-sidecar.mjs";
 import fs from "node:fs";
 import os from "node:os";
@@ -1304,7 +1305,24 @@ function sidecarConfig({ root, files }) {
   return out;
 }
 
+// The Gate supplies the selected commit's file list. Scan it once for all seven rules.
+// Apply to desktop app repositories, including nested manifests, never the shared toolkit.
+function journeyEnforcement({ root, files, repo }) {
+  const manifests = files.filter((file) => /(?:^|\/)(?:journeys\.toml|rightkit-qa\.toml)$/.test(file));
+  if (!manifests.length) return [];
+  const toolkit = rightkitCheckout();
+  if (toolkit && sameDirectory(repo, toolkit)) return [];
+  const roots = manifests.map((file) => path.posix.dirname(file));
+  const selected = files.filter((file) => roots.some((dir) => dir === "." || file.startsWith(dir + "/")));
+  const scan = scanSnapshotEnforcement({ root, files: selected, mode: "blocking", appOwned: true });
+  return [
+    ...scan.findings.map(({ id, path: file, detail }) => ({ file, problem: id + " " + file + ": " + detail })),
+    ...scan.unreadable.map((file) => ({ file, problem: "EN1–EN7 could not read " + file })),
+  ];
+}
+
 export const RULES = Object.freeze([
+  { id: "journey-enforcement", gap: "EN1–EN7", run: journeyEnforcement },
   { id: "lint-waiver-added", gap: "G30", run: lintWaiversAdded },
   { id: "sidecar-config", gap: "G33", run: sidecarConfig },
   { id: "eol-policy", gap: "G04", run: eolPolicy },
