@@ -10635,7 +10635,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-app-settings"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "rightkit-credentials",
  "rightkit-db",
@@ -13282,7 +13282,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rightkit-system-monitor"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "libc 0.2.191",
  "rightkit-app-settings",

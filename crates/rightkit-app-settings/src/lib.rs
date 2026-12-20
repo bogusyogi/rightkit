@@ -20,7 +20,10 @@ mod store;
 pub use sql::{SqlError, SqlSettings};
 
 pub use atomic::{atomic_write, atomic_write_with};
-pub use backend::{Edit, FileBackend, KeyLayout, SettingsBackend, Stored};
+pub use backend::{
+    read_rebuildable_snapshot, replace_rebuildable_snapshot, Edit, FileBackend, KeyLayout,
+    SettingsBackend, Stored,
+};
 pub use document::{Document, DocumentState};
 pub use handle::{
     error_tag, parse_revision, EventSink, HandleConfig, RevisionedSnapshot, StoreHandle,

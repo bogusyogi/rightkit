@@ -126,6 +126,10 @@ if !store.writable() {
 - **Byte order mark**: `StoreOptions::utf8_bom(true)`, `ReadOptions::utf8_bom(true)` and `FileBackend::utf8_bom(true)` (default `false`). A leading `EF BB BF` is removed on read and written back on every write. With the default a BOM file is damaged JSON, as before.
 - **Formatting**: `trailing_newline(true)` ends every write with a newline without rewriting unchanged values. `key_order` is below.
 
+### Rebuildable snapshots
+
+`read_rebuildable_snapshot::<T>(path, version)` and `replace_rebuildable_snapshot(path, version, &data)` are for one narrow case: an owner-private flat `{"version": N, "data": ...}` file whose content a host can rebuild, such as a large history. They are not a `Store` and have no migration, diff, revision, change event or backup. A read borrows `data` from one byte buffer and deserialises it straight into `T`: `Ok(None)` for a missing, damaged, other-version or ill-typed file, nothing written, and a settings envelope or read failure is an `Err`. A replace serialises `&data` once to compact bytes before it takes the process writer lock, then under that lock refuses (`Err`, file untouched) a newer version (also one beyond `u32`), a duplicated or non-integer `version`, or a settings envelope; it moves a damaged file aside as a quarantined copy, and replaces atomically and owner-only. Other top-level keys of the old file are not kept. Neither builds a `serde_json::Value` of the file. Use a `Store` for anything a person edits.
+
 ### Key order
 
 `StoreOptions::key_order(KeyOrder::{Preserve, Sorted})` decides the order of object keys in what a write produces. Number formatting, string escaping and whitespace are the same in both.

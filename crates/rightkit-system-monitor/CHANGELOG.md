@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- `snapshot::load`/`save` (drive-health history and alerts) now delegate to `rightkit-app-settings` 0.4.6 `read_rebuildable_snapshot`/`replace_rebuildable_snapshot`, so the ten-minute refresh no longer materialises and clones the whole history as a JSON value tree (a `hub-drive-health` private-memory spike). The file keeps its `{"version","data"}` bytes and the same versioning, quarantine and owner-only rules; a save writes compact JSON.
+
 ## 0.3.3
 
 - Added `WindowsBattery` and `read_windows_battery()` (Windows): percent, charging (battery flag), minutes to empty, signed watts, temperature (kept within -20 to 100 C), health (full-charge over design capacity) and charge cycles, from `GetSystemPowerStatus` and the battery driver IOCTLs already used by `read_battery` (one 30-second device cache for both). `None` on a PC with no battery. Moved from Pulse's `windows/src/sensors.rs` (bogusyogi/pulse#643). `read_battery` is unchanged. Source only: not compiled or run here.
