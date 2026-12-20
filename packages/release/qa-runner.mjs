@@ -112,7 +112,7 @@ export function main(argv, { out = (m) => process.stdout.write(`${m}\n`), err = 
     const dataRoot = opt("--data-root") ?? resolveManagedRoots({ env }).gateRoot;
     if (command === "enroll") {
       const r = enrollQaRunner({ dataRoot, platform, runner: opt("--runner") && path.resolve(opt("--runner")), version: opt("--version"), rotate: rest.includes("--rotate"), ...(spawn ? { spawn } : {}) });
-      out(`enrolled rightkit-qa ${r.entry.version} for ${platform} (sha256 ${r.entry.sha256}) at ${r.runnerFile}${r.rotated ? " (rotation)" : ""}; approve it for admission with \`right-release qa policy approve-runner --runner ${r.runnerFile} --version ${r.entry.version} --platform ${platform} --sha256 <reviewed-digest>\``);
+      out(`enrolled rightkit-qa ${r.entry.version} for ${platform} (sha256 ${r.entry.sha256}) at ${r.runnerFile}${r.rotated ? " (rotation)" : ""}; approve it for admission with \`right-release qa policy approve-runner --host --runner ${r.runnerFile} --version ${r.entry.version} --platform ${platform} --sha256 <reviewed-digest>\``);
       return 0;
     }
     if (command === "show") {
