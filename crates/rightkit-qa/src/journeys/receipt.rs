@@ -1272,16 +1272,23 @@ fn adapter_runs<'m>(r: &Receipt, m: &'m Manifest) -> Vec<(&'m str, &'m str)> {
         .collect()
 }
 
+/// The (journey, adapter) runs and the adapter declarations of a multi-adapter run.
+type MultiAdapterBinding<'m> = (Vec<(&'m str, &'m str)>, Vec<&'m AdapterDecl>);
+
 /// The adapter journeys and adapter declarations of a run that bound SEVERAL adapters, `None` for
 /// every other run (a single adapter keeps the receipt's original, singular binding) and when a
 /// journey names an adapter the manifest does not declare (the manifest binding reports that).
-fn multi_adapter<'m>(
-    r: &Receipt,
-    m: &'m Manifest,
-) -> Option<(Vec<(&'m str, &'m str)>, Vec<&'m AdapterDecl>)> {
+fn multi_adapter<'m>(r: &Receipt, m: &'m Manifest) -> Option<MultiAdapterBinding<'m>> {
+    run_adapters(r, m).filter(|(_, decls)| decls.len() >= 2)
+}
+
+/// The adapter journeys and the distinct adapter declarations of a run that bound ONE OR MORE
+/// adapters, `None` when no adapter journey was selected or a journey names an adapter the manifest
+/// does not declare (the manifest binding reports that).
+fn run_adapters<'m>(r: &Receipt, m: &'m Manifest) -> Option<MultiAdapterBinding<'m>> {
     let runs = adapter_runs(r, m);
     let names: BTreeSet<&str> = runs.iter().map(|(_, a)| *a).collect();
-    if names.len() < 2 {
+    if names.is_empty() {
         return None;
     }
     let decls: Vec<&AdapterDecl> = names
@@ -1388,8 +1395,10 @@ fn check_adapter_bindings(
     }
 }
 
-/// The retained build record against the manifest for a run that bound several adapters: each
-/// adapter's executable role must hold the cargo target and package the manifest declares for it.
+/// The retained build record against the manifest for a run of one or several adapters: each
+/// adapter's executable role (the declared role for a single adapter, the role re-derived for the
+/// shared build when several run) must exist in the record and hold the cargo target and package the
+/// manifest declares for it. Journeys that do not run through an adapter are not examined.
 fn check_adapter_record(
     r: &Receipt,
     o: &ValidateOptions<'_>,
@@ -1397,7 +1406,7 @@ fn check_adapter_record(
     p: &mut Vec<Problem>,
 ) {
     let Some((m, _)) = o.manifest else { return };
-    let Some((runs, decls)) = multi_adapter(r, m) else {
+    let Some((runs, decls)) = run_adapters(r, m) else {
         return;
     };
     for (id, adapter) in &runs {
@@ -1408,6 +1417,12 @@ fn check_adapter_record(
             continue;
         };
         let Some(a) = rec.artifact(&role) else {
+            add(
+                p,
+                code::ARTIFACT_NOT_FROM_BUILD,
+                oid(id),
+                format!("the build record holds no binary for role {role:?}, the executable declared for adapter {adapter:?}"),
+            );
             continue;
         };
         let x = &decl.executable;

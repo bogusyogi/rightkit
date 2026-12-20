@@ -66,12 +66,18 @@ pub trait Platform: Send + Sync + 'static {
     /// `None` when the element no longer exists.
     fn read(&self, el: &Self::El) -> Option<RawNode>;
     /// [`Platform::read`] for a node of a passive snapshot (`Automation::snapshot_passive`,
-    /// `screenshot_report_passive`). The default is `read`; only macOS differs (it also surfaces
-    /// `AXHelp`, never for a secure node).
+    /// `screenshot_report_passive`). The default is `read`; macOS also surfaces `AXHelp` (never
+    /// for a secure node) and Windows fails closed on any unreadable property.
     fn read_passive(&self, el: &Self::El) -> Option<RawNode> {
         self.read(el)
     }
     fn children(&self, el: &Self::El) -> Vec<Self::El>;
+    /// [`Platform::children`] for the walk of a passive snapshot: `None` when the children
+    /// cannot be listed, which the walk reports as truncated rather than as a leaf. The default
+    /// is `children`, which cannot tell the two apart; Windows overrides it.
+    fn children_passive(&self, el: &Self::El) -> Option<Vec<Self::El>> {
+        Some(self.children(el))
+    }
     /// Deepest focused element of the app, resolved to an editable editor when
     /// the focus sits on a container.
     fn focused(&self, pid: i32) -> Result<Option<Self::El>>;

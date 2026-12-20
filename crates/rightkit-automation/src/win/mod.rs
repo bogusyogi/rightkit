@@ -161,6 +161,9 @@ impl Platform for WinPlatform {
     fn children(&self, el: &El) -> Vec<El> {
         el.children()
     }
+    fn children_passive(&self, el: &El) -> Option<Vec<El>> {
+        el.children_checked().ok()
+    }
     fn focused(&self, pid: i32) -> Result<Option<El>> {
         uia::ensure_com();
         let root = sys::main_window(pid, None).and_then(|h| uia::element_from_hwnd(h).ok());

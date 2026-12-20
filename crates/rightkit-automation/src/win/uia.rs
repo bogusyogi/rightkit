@@ -914,8 +914,8 @@ fn raw_node(
 
 /// [`read_node`] for a passive snapshot, which feeds a decision that a view holds nothing
 /// sensitive and nothing editable, so it fails closed: `None` (a gap the walk marks truncated,
-/// or an error for the root) when the password flag, the children, or a present `ValuePattern`
-/// read-only flag cannot be read, or when an Edit or Document control's focusability cannot be
+/// or an error for the root) when the password flag or a present `ValuePattern` read-only flag
+/// cannot be read, or when an Edit or Document control's focusability cannot be
 /// read. An element that legitimately has no `ValuePattern` is an ordinary read-only element,
 /// and a node is given `set_value` and `insert_text` whenever [`El::is_editable`]'s decision
 /// (the same `editable_decision`) says it is an editable target.
@@ -923,8 +923,6 @@ pub fn read_node_passive(el: &El) -> Option<RawNode> {
     let ct = unsafe { el.0.CurrentControlType() }.ok()?;
     let native = control_name(ct.0);
     let secure = el.password_state()?;
-    // The engine lists children again after this read; a failure here is a gap in the tree.
-    el.children_checked().ok()?;
     let mut caps: Vec<String> = vec![];
     if press_capable(el) {
         caps.push("press".into());
