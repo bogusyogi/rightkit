@@ -98,6 +98,17 @@ const readCommitted = ({ repoRoot, commit, file, gitRunner = spawnSync }) => {
   return String(result.stdout);
 };
 
+export function runnerApprovalProblem(policy, digest, platform) {
+  const approved = approvedRunnerDigests(policy);
+  if (!approved.length) return "no rightkit-qa runner digest is approved in qa-admission-policy.json";
+  if (!approved.includes(digest)) return `rightkit-qa runner sha256 ${String(digest).slice(0, 16)} is not an approved runner`;
+  const entries = policy.approvedRunners.filter((runner) => runner.sha256 === digest);
+  if (!entries.some((runner) => !runner.platform || runner.platform === platform)) {
+    return `rightkit-qa runner sha256 ${digest.slice(0, 16)} is approved only for ${[...new Set(entries.map((runner) => runner.platform))].sort().join(", ")}, this is ${platform}`;
+  }
+  return null;
+}
+
 export function hardenQaReceipt({
   receipt, stage, platform, releaseId, policy, floor, repoRoot, configName, gitRunner, env = process.env, now = () => new Date(), pid = process.pid, signingStartedAt,
 }) {
@@ -107,14 +118,8 @@ export function hardenQaReceipt({
   if (receipt.platform !== platform) refuse(`receipt is for platform ${receipt.platform}, this is ${platform}`);
   if (receipt.releaseId !== releaseId) refuse(`receipt is for release ${receipt.releaseId}, this is ${releaseId}`);
 
-  const approved = approvedRunnerDigests(policy);
-  if (!approved.length) refuse("no rightkit-qa runner digest is approved in qa-admission-policy.json");
-  const digest = receipt.runner?.sha256;
-  if (!approved.includes(digest)) refuse(`rightkit-qa runner sha256 ${String(digest).slice(0, 16)} is not an approved runner`);
-  const entries = policy.approvedRunners.filter((runner) => runner.sha256 === digest);
-  if (!entries.some((runner) => !runner.platform || runner.platform === platform)) {
-    refuse(`rightkit-qa runner sha256 ${digest.slice(0, 16)} is approved only for ${[...new Set(entries.map((runner) => runner.platform))].sort().join(", ")}, this is ${platform}`);
-  }
+  const problem = runnerApprovalProblem(policy, receipt.runner?.sha256, platform);
+  if (problem) refuse(problem);
 
   const mapping = floor?.journeys;
   if (!mapping?.floorId) refuse("the QA floor does not map the journey floor id to a journeys receipt");

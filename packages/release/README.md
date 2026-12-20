@@ -755,6 +755,8 @@ Supported: `title`, `icon` (`.icns` volume icon), `background` (PNG or TIFF), `i
 
 ## Desktop upload from a selected seal
 
+Before signing, `doctor` & the desktop sign half resolve the same app root, native layout, current version, QA config, critical journeys & runner digest. A Tauri updater's public key must match the client config, including platform overrides. An unapproved QA runner blocks signing. Only the owner can approve its exact digest for the host. No app package pin needs to change for that approval.
+
 Run on the native signing host from the clean commit that produced the seal. Use the same config throughout. A host `ship --no-upload` can prepare the release. Select its ID explicitly for publication.
 
 ```sh

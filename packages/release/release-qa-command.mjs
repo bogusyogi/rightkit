@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
+import { loadTomlParse } from "./toml-parser.mjs";
 import { locateManagedGate } from "./gate/go-door.mjs";
 import { journeyIdsOf, prepareJourneyInput, verifyBuildCopy } from "./qa-journeys-prebuilt.mjs";
 import { criticalJourneyIds } from "./qa-journeys-build.mjs";
@@ -28,14 +28,13 @@ import { QA_SOURCE_LISTING_ENV, writeQaSourceListing } from "./qa-source-listing
 import { main as policyMain } from "./release-qa-policy.mjs";
 import { darwinKeyFile, PROTECTED_SECRETS } from "./protected-credentials.mjs";
 import {
-  buildQaReceipt, currentPolicyBundleDigest, dependencyClosure, ensureQaReceiptKey, evaluateRequiredChecks, loadQaFloor,
-  qaReceiptPath, QA_STAGES, sealQaReceipt, sourceIdentity, validateAppQaConfig, writeQaReceipt,
+  buildQaReceipt, currentPolicyBundleDigest, dependencyClosure, ensureQaReceiptKey, evaluateRequiredChecks,
+  qaReceiptPath, QA_STAGES, sealQaReceipt, sourceIdentity, writeQaReceipt,
 } from "./release-qa-receipt.mjs";
 import { platformDirOf } from "./platform-dir.mjs";
-import { isRunnerVersion, main as runnerMain, resolveManagedQaRunner } from "./qa-runner.mjs";
-import { resolveManagedRoots } from "./managed-roots.mjs";
-
-const sha256File = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+import { main as runnerMain } from "./qa-runner.mjs";
+import { qaExecutionInputs, qaPlan, sha256File } from "./release-qa-inputs.mjs";
+export { assertSnapshotConfigured } from "./release-qa-inputs.mjs";
 
 function provisionKeyOnHost(value, platform = process.platform) {
   const spec = PROTECTED_SECRETS["qa-receipt-key"];
@@ -45,14 +44,6 @@ function provisionKeyOnHost(value, platform = process.platform) {
   else throw new Error("no protected credential store on this platform; set RIGHTKIT_QA_RECEIPT_KEY in hosted CI");
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, value, { mode: 0o600, flag: "wx" });
-}
-
-function resolveRunner({ qa, appRoot, platform = process.platform, runner = spawnSync }) {
-  if (qa.runner) { const file = path.resolve(appRoot, qa.runner); if (!existsSync(file)) throw new Error(`qa.runner does not exist: ${file}`); return realpathSync(file); }
-  const found = runner(platform === "win32" ? "where" : "which", ["rightkit-qa"], { encoding: "utf8", windowsHide: true });
-  const file = String(found.stdout ?? "").split(/\r?\n/)[0].trim();
-  if (found.status !== 0 || !file) throw new Error("rightkit-qa runner not found on PATH; install it (RightKit crates/rightkit-qa) or set qa.runner in the release config");
-  return realpathSync(file);
 }
 
 const WIN_ABSOLUTE = /^(?:[A-Za-z]:[\\/]|\\\\)/;
@@ -87,18 +78,6 @@ export function evidencePathFromOutput(stdout) {
   return line?.match(/evidence\s+(.+?)\s*$/)?.[1] ?? null;
 }
 
-export function assertSnapshotConfigured(qaConfigFile) {
-  let table;
-  try { table = loadTomlParse()(readFileSync(qaConfigFile, "utf8")); } catch (error) {
-    rethrowIfTomlLoadError(error);
-    throw new Error(`qa.config ${qaConfigFile} is not readable TOML: ${error.message}`);
-  }
-  const snapshot = table?.snapshot;
-  const named = snapshot && typeof snapshot === "object" && (
-    (typeof snapshot.app_name === "string" && snapshot.app_name.trim()) || (Array.isArray(snapshot.extra_paths) && snapshot.extra_paths.length) || snapshot.suite_shared === true || snapshot.android);
-  if (!named) throw new Error(`QA journeys run on the real app data under a snapshot and restore (GATE-CONTRACT GC-A10, rightkit#1437): ${qaConfigFile} has no usable [snapshot] table (app_name, extra_paths, suite_shared or android, plus process_names and the [[snapshot.credentials]] items a journey changes). Declare it; no memory backend, test-mode or dummy data stands in for it`);
-}
-
 export const SOURCE_QA_REMOVED = "source QA is removed (GATE-CONTRACT GC-A07): QA journeys run after the build against the installed dev copy";
 
 export async function runQa({ stage, platform, releaseIdArg, configPath, deps = {} }) {
@@ -123,9 +102,7 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
   const source = split ? snapshotSourceIdentity(release, gitRunner) : sourceIdentity(repoRoot, gitRunner);
   const config = await importReleaseConfig(configPath, { query: `qa=${source.commit}` });
   if (!config?.app || !config?.version) throw new Error("release config must expose app and version");
-  const { floor, digest: floorDigest } = loadQaFloor(deps.floorDir);
-  const problems = validateAppQaConfig(config.qa, floor, stage);
-  if (problems.length) throw new Error(`release config QA plan does not meet the protected QA floor:\n- ${problems.join("\n- ")}`);
+  const { floor, floorDigest } = qaPlan(config.qa, stage, deps.floorDir);
 
   let releaseId = releaseIdArg;
   let sealed = null;
@@ -139,27 +116,7 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
   }
 
   const key = ensureQaReceiptKey({ env: deps.env ?? process.env, credentialStore: deps.credentialStore, provision: deps.provision ?? provisionKeyOnHost });
-  const journeysDeclared = config.qa.journeys ?? null;
-  assertInsideSource(release, path.resolve(appRoot, config.qa.config), "qa.config");
-  if (journeysDeclared) {
-    assertInsideSource(release, path.resolve(appRoot, journeysDeclared.manifest ?? "journeys.toml"), "qa.journeys.manifest");
-    if (journeysDeclared.receipt) assertInsideSource(release, path.resolve(appRoot, String(journeysDeclared.receipt)), "qa.journeys.receipt");
-  }
-  if (config.qa.runner && !deps.runnerFile) assertInsideSource(release, path.resolve(appRoot, config.qa.runner), "qa.runner");
-  let managedRunner = null;
-  let runnerFile = deps.runnerFile;
-  if (!runnerFile) {
-    if (!config.qa.runner && isRunnerVersion(config.qa.version)) {
-      managedRunner = (deps.resolveManagedRunner ?? resolveManagedQaRunner)({ dataRoot: resolveManagedRoots({ env: deps.env ?? process.env }).gateRoot, platform, version: String(config.qa.version) });
-      runnerFile = managedRunner.file;
-    } else runnerFile = resolveRunner({ qa: config.qa, appRoot });
-  }
-  const runnerSha = sha256File(runnerFile);
-  if (managedRunner && managedRunner.sha256 !== runnerSha) throw new Error(`the managed rightkit-qa ${managedRunner.version} changed between its verification and its digest; refusing to seal`);
-  const journeysConfig = config.qa.journeys ?? null;
-  const qaConfig = path.resolve(appRoot, config.qa.config);
-  if (!existsSync(qaConfig)) throw new Error(`qa.config does not exist: ${qaConfig}`);
-  if (journeysConfig) assertSnapshotConfigured(qaConfig);
+  const { journeysConfig, qaConfig, managedRunner, runnerFile, runnerSha } = qaExecutionInputs({ qa: config.qa, appRoot, platform, release, deps });
   let installedQa = null;
   let installedBefore = null;
   let installedAfter = null;

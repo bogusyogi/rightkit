@@ -10,7 +10,8 @@ import { verifyPublicationRelease, PublicationError, assertArtifactUnchanged, di
 import { verifyPlatformTrust } from "./github-release.mjs";
 import { gateAdmissionRefusal, readGateStored } from "./gate-release-admission.mjs";
 import { admitInstalledQa, sealedL18Problem } from "./release-qa-audit.mjs";
-import { assertAssetName, assertGitHubRepository, assertUpdaterKeyId, assertUpdaterPlatform, assertUpdaterSignature, buildLatestJson, githubAssetUrl, githubTag, publishGitHubUpdaterRelease, resolveUpdaterTrust } from "./github-updater-release.mjs";
+import { desktopUpdaterTrust } from "./desktop-updater-trust.mjs";
+import { assertAssetName, assertGitHubRepository, assertUpdaterKeyId, assertUpdaterPlatform, assertUpdaterSignature, buildLatestJson, githubAssetUrl, githubTag, publishGitHubUpdaterRelease } from "./github-updater-release.mjs";
 import { QA_RECEIPT_RETIRED } from "./step1c.mjs";
 
 import { desktopPublicationSource } from "./github-upload-gate.mjs";
@@ -86,9 +87,8 @@ export async function publishUpdate(source, { tier, dryRun = false }) {
     return signature;
   };
 
-  const updaterPublicKey = config.distribution?.updaterPublicKey ?? config.distribution?.updaterPubkey ?? target?.updater?.pubkey ?? target?.updater?.publicKey;
   const trust = artifacts.length && !appInstallerKind
-    ? resolveUpdaterTrust({ app: config.app, configuredPublicKey: updaterPublicKey, configuredKeyId: config.distribution.updaterKeyId })
+    ? desktopUpdaterTrust({ config, target, appRoot: root, platform })
     : null;
   for (const artifact of artifacts) {
     const signature = signatureFor(artifact);

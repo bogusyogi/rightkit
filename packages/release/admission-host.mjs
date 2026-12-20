@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { PROTECTED_SECRETS, createCredentialStore, protectedSecretStoreCommand } from "./protected-credentials.mjs";
+import { PROTECTED_SECRETS, createCredentialStore, protectedSecretStoreCommand, resolveCloudflareApiToken } from "./protected-credentials.mjs";
+import { resolveReleaseToken } from "./release-token.mjs";
+import { assertPublicationDestinations } from "./r2-publication-store.mjs";
 import { locateManagedGate, verifyManagedGate } from "./gate/go-door.mjs";
 import { checkSignerCredential, SIGNER_ENV } from "./signer-credential.mjs";
 import { desktopSessionRun, overSsh } from "./desktop-session-run.mjs";
@@ -178,14 +180,15 @@ const AT_HOST_R2 = {
     if (ctx.config?.distribution?.provider !== "r2-rightapps") return { na: "distribution.provider is not r2-rightapps" };
     if (atCompileStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
     if (ctx.mode !== "doctor" && (atSignStage(ctx) || atBuildStage(ctx))) return { notRun: "R2 credentials are checked by doctor and upload" };
-    const store = ctx.credentialStore ?? createCredentialStore({ env: ctx.env, platform: ctx.hostPlatform });
-    try {
-      store.read("cloudflare-api-token");
-      return undefined;
-    } catch (error) {
-      if (!isManagedHost(ctx.env) && filled(ctx.env?.CLOUDFLARE_API_TOKEN)) return undefined;
-      return [error.message];
+    const credentialStore = ctx.credentialStore ?? createCredentialStore({ env: ctx.env, platform: ctx.hostPlatform });
+    const options = { env: ctx.env, platform: ctx.hostPlatform, credentialStore };
+    const problems = [];
+    try { assertPublicationDestinations(ctx.env); } catch (error) { problems.push(error.message); }
+    try { resolveCloudflareApiToken(options); } catch (error) { problems.push(error.message); }
+    if (asList(ctx.target?.updater?.artifacts).length) {
+      try { resolveReleaseToken(options); } catch (error) { problems.push(error.message); }
     }
+    return problems.length ? problems : undefined;
   },
 };
 

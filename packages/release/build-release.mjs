@@ -57,7 +57,8 @@ import { ANDROID_RECEIPT_NAME, androidSealEntry, validateAndroidTarget, verifyAn
 import { IOS_RECEIPT_NAME, iosSealEntry, verifyIosReceipt } from "./ios-package-recipe.mjs";
 import { expandIosPackageTarget } from "./package-recipe-targets.mjs";
 import { sealedArtifactRoutes } from "./desktop-routes.mjs";
-import { assertUpdaterKeyId, assertUpdaterSignature, isSuiteUpdaterApp, resolveUpdaterTrust } from "./github-updater-release.mjs";
+import { desktopUpdaterTrust } from "./desktop-updater-trust.mjs";
+import { assertUpdaterKeyId, assertUpdaterSignature } from "./github-updater-release.mjs";
 import { platformDirOf } from "./platform-dir.mjs";
 import { tripwireEnvironment, tripwireForRun } from "./compiler-tripwire.mjs";
 import { acquireStoredApp } from "./stored-app-input.mjs";
@@ -782,11 +783,9 @@ function sealRelease({ gateAdmission = null, repoRoot = null, configRoot, manage
   }
   if (sources.size === 0) fail(`nothing to seal: declare installer.artifacts, updater.artifacts or artifacts for the ${platform} target`);
   for (const file of sources.keys()) if (!existsSync(file)) fail(`cannot seal missing artifact: ${file}`);
-  const updaterPublicKey = config.distribution?.updaterPublicKey ?? config.distribution?.updaterPubkey ?? target?.updater?.pubkey ?? target?.updater?.publicKey;
   if ((target.updater?.artifacts?.length ?? 0) > 0 && target.updater?.kind !== "appinstaller") {
-    if (!isSuiteUpdaterApp(config.app) && (typeof updaterPublicKey !== "string" || !updaterPublicKey.trim())) fail("updater public key is required to verify updater artifacts before sealing");
     let trust;
-    try { trust = resolveUpdaterTrust({ app: config.app, configuredPublicKey: updaterPublicKey, configuredKeyId: config.distribution?.updaterKeyId }); }
+    try { trust = desktopUpdaterTrust({ config, target, appRoot: configRoot, platform }); }
     catch (error) { fail(`updater trust rejected at seal: ${error.message}`); }
     for (const artifact of target.updater?.artifacts ?? []) {
       const source = resolveArtifactPath(artifact.file);
