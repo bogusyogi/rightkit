@@ -69,9 +69,14 @@ function readVerified({ folder, sums, rel, readFile }) {
   return bytes;
 }
 
-/** Rewrite each compiler-artifact executable to the stored bin copy. Returns { listing, outputs } with every output hash-verified. */
+/**
+ * Rewrite each compiler-artifact executable to the stored bin copy. Returns { listing, outputs, artifacts } with every output
+ * hash-verified. `artifacts` is internal: one { original, stored, sha256 } per rewritten line, in line order, where `original` is the
+ * absolute executable path Cargo reported, so a merge can tell a copy of the same executable from a different one.
+ */
 export function rewriteListing({ listingBytes, folder, sums, id, readFile }) {
   const outputs = new Map();
+  const artifacts = [];
   const lines = [];
   for (const line of Buffer.from(listingBytes).toString("utf8").split(/\r?\n/)) {
     if (!line.trim()) continue;
@@ -83,12 +88,20 @@ export function rewriteListing({ listingBytes, folder, sums, id, readFile }) {
       const bytes = readVerified({ folder, sums, rel, readFile });
       const stored = path.join(folder, "journeys", id, "bin", name);
       outputs.set(stored, { path: stored, sha256: sha256(bytes) });
+      artifacts.push({ original: message.executable, stored, sha256: sha256(bytes) });
       lines.push(JSON.stringify({ ...message, executable: stored }));
     } else lines.push(line);
   }
   if (outputs.size === 0) throw refuse(`the stored listing of ${id} names no executable`);
-  return { listing: `${lines.join("\n")}\n`, outputs: [...outputs.values()] };
+  return { listing: `${lines.join("\n")}\n`, outputs: [...outputs.values()], artifacts };
 }
+
+/** Private to this module and not enumerable, so it never reaches the written listing, the attestation or a deep comparison. */
+const ARTIFACTS = Symbol("journeyArtifacts");
+const canonical = (value) => JSON.stringify(value ?? null, (_key, inner) => (inner && typeof inner === "object" && !Array.isArray(inner) ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : inner));
+/** What must agree for two stored copies to be the same Cargo executable besides its original path and digest. */
+const artifactIdentity = (message) => canonical([message.package_id, message.manifest_path, message.target, message.profile, message.features]);
+const isArtifactLine = (message) => message?.reason === "compiler-artifact" && typeof message.executable === "string" && message.executable !== "";
 
 /** What the journey run reads from the gate's one shared build copy by path; overridable by `qa.journeys.prebuilt.guard`. */
 export const DEFAULT_GUARD = ["rightkit-qa.toml", "package.json"];
@@ -174,14 +187,21 @@ export function buildJourneyInput({ stored, commit, workspace, id, readFile = (f
   let meta;
   try { meta = JSON.parse(readVerified({ folder, sums, rel: `journeys/${id}/meta.json`, readFile }).toString("utf8")); } catch (error) { if (/refused/.test(error.message)) throw error; throw refuse(`journeys/${id}/meta.json is not JSON`); }
   if (meta?.id !== id || !Array.isArray(meta.command) || meta.command.length === 0 || meta.command.some((arg) => typeof arg !== "string")) throw refuse(`journeys/${id}/meta.json does not carry the build command of ${id}`);
-  const { listing, outputs } = rewriteListing({ listingBytes, folder, sums, id, readFile });
+  const { listing, outputs, artifacts } = rewriteListing({ listingBytes, folder, sums, id, readFile });
   const attestation = { schema: PREBUILT_SCHEMA, request_id: requestId, request_sha256: buildDigest, listing_sha256: sha256(Buffer.from(listing)), command: meta.command, outputs };
-  return { id, listing, attestation };
+  const input = { id, listing, attestation };
+  Object.defineProperty(input, ARTIFACTS, { value: artifacts, enumerable: false });
+  return input;
 }
 
 /**
  * One listing per `journeys run`: several ids merge into one listing and one attestation, which needs one build command and one
  * gate build step. Ids that were built by different commands or different steps are refused, never blended.
+ *
+ * Ids kept by one build command can each hold a verified copy of the SAME Cargo executable (two journey ids, one command). The gate
+ * stores a copy per id, so their listings name different paths for one artifact. Copies whose ORIGINAL executable path, digest and
+ * package/target/profile identity all agree collapse to the first copy, in the listing and the attestation outputs alike; copies of
+ * distinct originals stay distinct, and any disagreement over one original is refused.
  */
 export function mergeJourneyInputs(inputs) {
   if (inputs.length === 0) throw refuse("no journey was selected");
@@ -193,20 +213,41 @@ export function mergeJourneyInputs(inputs) {
   }
   const lines = [];
   const seen = new Set();
+  const originals = new Map();
+  const kept = new Set();
+  const dropped = new Set();
   let finished = null;
   for (const input of inputs) {
+    const artifacts = input[ARTIFACTS] ?? null;
+    let next = 0;
     for (const line of input.listing.split("\n")) {
       if (!line) continue;
-      let reason = null;
-      try { reason = JSON.parse(line)?.reason; } catch { /* kept as is */ }
-      if (reason === "build-finished") { finished ??= line; continue; }
+      let message = null;
+      try { message = JSON.parse(line); } catch { /* kept as is */ }
+      if (message?.reason === "build-finished") { finished ??= line; continue; }
+      if (artifacts && isArtifactLine(message)) {
+        const artifact = artifacts[next++];
+        if (artifact?.stored !== message.executable) throw refuse(`the listing of ${input.id} and its verified executables disagree about ${JSON.stringify(message.executable)}`);
+        const identity = artifactIdentity(message);
+        const held = originals.get(artifact.original);
+        if (!held) {
+          originals.set(artifact.original, { id: input.id, sha256: artifact.sha256, identity, stored: artifact.stored });
+          kept.add(artifact.stored);
+        } else {
+          if (held.sha256 !== artifact.sha256) throw refuse(`${held.id} and ${input.id} hold different bytes (${held.sha256} and ${artifact.sha256}) for the executable ${artifact.original}`);
+          if (held.identity !== identity) throw refuse(`${held.id} and ${input.id} describe the executable ${artifact.original} as different package, target or profile`);
+          if (artifact.stored !== held.stored) dropped.add(artifact.stored);
+          continue;
+        }
+      }
       if (!seen.has(line)) { seen.add(line); lines.push(line); }
     }
+    if (artifacts && next !== artifacts.length) throw refuse(`the listing of ${input.id} and its verified executables disagree about how many there are`);
   }
   if (!finished) throw refuse("a merged listing has no build-finished message");
   const listing = `${[...lines, finished].join("\n")}\n`;
   const outputs = new Map();
-  for (const input of inputs) for (const output of input.attestation.outputs) outputs.set(output.path, output);
+  for (const input of inputs) for (const output of input.attestation.outputs) if (kept.has(output.path) || !dropped.has(output.path)) outputs.set(output.path, output);
   return { id: inputs.map((input) => input.id).join("+"), listing, attestation: { ...first.attestation, listing_sha256: sha256(Buffer.from(listing)), outputs: [...outputs.values()] } };
 }
 
