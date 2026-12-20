@@ -87,9 +87,39 @@ test("a single-value option given twice with two values is refused by the door's
   assert.equal(conflictingFlags(["package", "--platform", "mac", "--platform", "mac"]), null, "the same value twice says one thing");
 });
 
-test("the real CLI refuses bare ship before any step starts", () => {
-  const run = cli("ship", "--platform", "mac");
-  assert.equal(run.status, 2);
-  assert.match(run.stderr, /ship without --no-upload: host uploads are retired/);
-  assert.doesNotMatch(run.stdout + run.stderr, /\[ship\] doctor: running/);
+test("the real CLI refuses bare ship and every live upload command at entry before any app check or worker step starts", () => {
+  for (const argv of [
+    ["ship", "--platform", "mac"],
+    ["ship", "--platform", "win", "--tier", "patch"],
+    ["upload", "--platform", "mac", "--release", "demo-0.1.0-deadbeef", "--tier", "patch"],
+    ["publish", "--platform", "mac", "--release", "demo-0.1.0-deadbeef", "--tier", "patch"],
+    ["publish-update", "--release", "demo-0.1.0-deadbeef", "--platform", "mac", "--tier", "patch"],
+    ["github", "--release", "demo-0.1.0-deadbeef", "--platform", "mac", "--tier", "patch"],
+    ["linux-publish", "publish", "--app", "demo", "--out-dir", "/tmp/none", "--approve", "0".repeat(64)],
+    ["addon", "upload", "--config", "addon.json"],
+  ]) {
+    const run = cli(...argv);
+    assert.equal(run.status, 2, argv.join(" ") + ": expected exit 2, got " + run.status + " (" + run.stderr + ")");
+    assert.doesNotMatch(run.stdout + run.stderr, /\[ship\] doctor: running|the app check found problems/, argv.join(" ") + " must stop at CLI policy entry before app-check or steps");
+  }
+});
+
+test("every script cli/right-release.mjs can spawn exists, addon subcommands match their tiers, and cli/right-release.mjs calls commandAdmission in production", () => {
+  const spawned = [...cliSource.matchAll(/\brun\(\s*"([^"]+\.mjs)"/g)].map((m) => m[1]);
+  assert.ok(spawned.length >= 15, "expected inline run() targets in cli/right-release.mjs");
+  for (const script of spawned) {
+    const full = path.join(root, script);
+    assert.ok(fs.existsSync(full), "cli/right-release.mjs spawns missing script " + script);
+    if (fs.readFileSync(full, "utf8").startsWith("#!/usr/bin/env node")) {
+      assert.ok(TIER_VALUES.has(SCRIPT_TABLE[script]), "executable inline target " + script + " must be in SCRIPT_TABLE");
+    }
+  }
+  const stored = { ok: true, reply: { class_a: "pass", tests_status: "pass" } };
+  assert.equal(commandAdmission(["addon", "build", "--config", "a.json"], { stored }).tier, POLICY_TIERS.gateOnly);
+  assert.equal(commandAdmission(["addon", "upload", "--config", "a.json"], { stored }).tier, POLICY_TIERS.hostRefusedLiveUpload);
+  assert.equal(commandAdmission(["addon", "upload", "--config", "a.json"], { stored }).allowed, false);
+  assert.equal(commandAdmission(["addon", "doctor", "--config", "a.json"], { stored: null }).allowed, true);
+  assert.equal(COMMAND_TABLE["addon"][1], SCRIPT_TABLE["addon-command.mjs"], "addon default table tier and addon-command.mjs script tier must agree");
+  const strippedCli = cliSource.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
+  assert.match(strippedCli, /\bcommandAdmission\s*\(/, "cli/right-release.mjs must call commandAdmission() at runtime");
 });

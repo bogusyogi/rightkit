@@ -124,3 +124,12 @@ test("reading the user environment never runs through the desktop-session task",
   ctx.env("LOCALAPPDATA");
   assert.equal(used.includes("powershell"), false);
 });
+
+test("Windows installed QA over SSH routes the GUI rightkit-qa runner through desktopSessionRun (symmetric with macOS Aqua runner)", async () => {
+  const { shouldUseWindowsDesktopQaRunner } = await import("./release-qa-command.mjs");
+  assert.equal(shouldUseWindowsDesktopQaRunner({ platform: "win32", env: { SSH_CONNECTION: "10.0.0.2 5 10.0.0.3 22" } }), true);
+  assert.equal(shouldUseWindowsDesktopQaRunner({ platform: "win32", env: {} }), false);
+  assert.equal(shouldUseWindowsDesktopQaRunner({ platform: "darwin", env: { SSH_CONNECTION: "10.0.0.2 5 10.0.0.3 22" } }), false);
+  const qaSource = fs.readFileSync(new URL("./release-qa-command.mjs", import.meta.url), "utf8").split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
+  assert.match(qaSource, /\bdesktopSessionRun\b/, "release-qa-command.mjs must wire desktopSessionRun for Windows SSH GUI QA");
+});

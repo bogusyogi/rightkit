@@ -98,3 +98,34 @@ test("one run over a multi-fault repository returns G28, CA-14 and a moved relea
   const text = runAppCheck({ repo, mode: "worktree", rules }).lines.join("\n");
   for (const id of ["commit-citations (G28)", "notice-lock-digest (CA-14)", "rightkit-hooks-retired"]) assert.match(text, new RegExp(id.replace(/[()]/g, "\\$&")), `${id} is in the one report`);
 });
+
+test("guardCommand passes the target app into source-switch-inventory (G31) during doctor and package while keeping clean sibling apps unaffected", async (t) => {
+  const { guardCommand } = await import("./app-check.mjs");
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "rk-guard-g31-"));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  git(repo, "init", "-q", "-b", "main");
+  const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true }); fs.writeFileSync(path.join(repo, rel), text); };
+  put("docs/CONTRACT.md", "# Contract\n\n## Switches\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "base (#1)\n\nContract: docs/CONTRACT.md#switches");
+  git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+  const inv = JSON.stringify({ schema: 1, app: "demo", switches: [] });
+  put("apps/clean/right-release.config.json", JSON.stringify({ schema: 1, app: "clean", version: "0.1.0", targets: { mac: { signed: true } } }));
+  put("apps/clean/switches.json", inv);
+  put("apps/clean/src/lib.rs", "pub fn ok() -> u32 { 1 }\n");
+  put("apps/broken/right-release.config.json", JSON.stringify({ schema: 1, app: "broken", version: "0.1.0", targets: { mac: { signed: true } } }));
+  put("apps/broken/switches.json", inv);
+  put("apps/broken/src/lib.rs", "pub fn leak() { let _ = std::env::var(\"UNREGISTERED_G31_GUARD_SWITCH\"); }\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "Add clean and broken apps (#1)\n\nContract: docs/CONTRACT.md#switches");
+  const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GATE_") && !k.startsWith("RK_")));
+  const onlyG31 = (opts) => runAppCheck({ ...opts, only: ["source-switch-inventory"] });
+  const brokenDoctor = guardCommand({ args: ["doctor", "--platform", "mac", "--config", path.join(repo, "apps/broken/right-release.config.json")], cwd: repo, env: cleanEnv, run: onlyG31 });
+  assert.ok(brokenDoctor && brokenDoctor.exitCode !== 0, "doctor on an app with an unregistered switch must fail guardCommand");
+  assert.match(brokenDoctor.lines.join("\n"), /source-switch-inventory \(G31\).*UNREGISTERED_G31_GUARD_SWITCH/);
+  const brokenPackageFromCwd = guardCommand({ args: ["package", "--platform", "mac"], cwd: path.join(repo, "apps/broken"), env: cleanEnv, run: onlyG31 });
+  assert.ok(brokenPackageFromCwd && brokenPackageFromCwd.exitCode !== 0, "package run from the app directory must fail guardCommand on G31");
+  assert.match(brokenPackageFromCwd.lines.join("\n"), /source-switch-inventory \(G31\).*UNREGISTERED_G31_GUARD_SWITCH/);
+  const cleanDoctor = guardCommand({ args: ["doctor", "--platform", "mac", "--config", path.join(repo, "apps/clean/right-release.config.json")], cwd: repo, env: cleanEnv, run: onlyG31 });
+  assert.equal(cleanDoctor, null, "clean sibling app must pass guardCommand");
+});

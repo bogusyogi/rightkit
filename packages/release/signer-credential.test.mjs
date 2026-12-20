@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { checkSignerCredential, SIGNER_ENV, WARN_DAYS } from "./signer-credential.mjs";
+import { HOST_ROWS } from "./admission-host.mjs";
 
 const DAY = 86_400_000;
 function pemExpiring(days) {
@@ -57,4 +58,47 @@ test("a PEM with a certificate and no private key is refused", { skip: spawnSync
     const r = checkSignerCredential({ env: reader({ AZURE_TENANT_ID: "t", AZURE_CLIENT_ID: "c", AZURE_CLIENT_CERTIFICATE_PATH: certOnly }), exists: fs.existsSync, readFile: read });
     assert.match(r.problems.join(), /no private key/);
   } finally { p.done(); }
+});
+
+test("admission host-signing-win reads SIGNER_ENV from Windows User registry scope when absent from process.env", { skip: spawnSync("openssl", ["version"]).status !== 0 && "needs openssl" }, () => {
+  const fresh = pemExpiring(400);
+  const soon = pemExpiring(10);
+  try {
+    const hostSigningWin = HOST_ROWS.find((r) => r.id === "host-signing-win");
+    assert.ok(hostSigningWin, "host-signing-win row exists");
+    const makeCtx = (pemFile) => {
+      const userRegistry = {
+        AZURE_SIGNTOOL_PATH: "C:\\Tools\\signtool.exe",
+        AZURE_CODESIGN_DLIB_PATH: "C:\\Tools\\Azure.CodeSigning.Dlib.dll",
+        AZURE_ARTIFACT_SIGNING_ENDPOINT: "[https://eus.codesigning.azure.net](https://eus.codesigning.azure.net)",
+        AZURE_ARTIFACT_SIGNING_ACCOUNT: "rightapps",
+        AZURE_ARTIFACT_SIGNING_PROFILE: "rightapps",
+        AZURE_TENANT_ID: "tenant-guid",
+        AZURE_CLIENT_ID: "client-guid",
+        AZURE_CLIENT_CERTIFICATE_PATH: pemFile,
+      };
+      return {
+        platform: "win",
+        hostPlatform: "win32",
+        target: { signingContract: "windows-raw-exe-authenticode-before-nsis-v1" },
+        env: {},
+        exists: (candidate) => candidate === "C:\\Tools\\signtool.exe" || candidate === "C:\\Tools\\Azure.CodeSigning.Dlib.dll" || candidate === pemFile,
+        fs: { readFileSync: (file, enc) => fs.readFileSync(file, enc), readdirSync: () => [] },
+        spawn: (cmd, args) => {
+          assert.equal(cmd, "powershell");
+          const script = String(args.at(-1) ?? "");
+          const asked = [...script.matchAll(/'([^']+)'/g)].map((m) => m[1]).filter((k) => k !== "User" && k !== "=");
+          const stdout = asked.map((k) => k + "=" + (userRegistry[k] ?? "")).join("\r\n");
+          return { status: 0, stdout, stderr: "" };
+        },
+      };
+    };
+    assert.deepEqual(hostSigningWin.run(makeCtx(fresh.file)), []);
+    const warningOutcome = hostSigningWin.run(makeCtx(soon.file));
+    assert.deepEqual(warningOutcome.findings, []);
+    assert.match(warningOutcome.warn, /expires on .* renew it/);
+  } finally {
+    fresh.done();
+    soon.done();
+  }
 });
