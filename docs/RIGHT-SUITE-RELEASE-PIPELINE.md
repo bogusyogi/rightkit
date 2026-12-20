@@ -1,5 +1,8 @@
 # Right Suite release pipeline: target contract
 
+Read [desktop release decisions](DESKTOP-RELEASE-DECISIONS.md) before changing qualification or reuse.
+
+
 This file holds the bounded target contract that rightkit#397 ("dev hot-reload loop" and "linux target") needed. The command surface is in
 `packages/release/README.md`; the gate is in `docs/GATE-CONTRACT.md`; the pipeline stages are in `docs/PIPELINE-ARCHITECTURE.md`. Read them for
 everything else.
