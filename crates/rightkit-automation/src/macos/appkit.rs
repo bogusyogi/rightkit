@@ -47,21 +47,42 @@ unsafe fn info_of(a: Id) -> Option<AppInfo> {
     })
 }
 
+/// The `NSRunningApplication` for `pid`, or null. Must run inside a [`pool`].
+unsafe fn running(pid: i32) -> Id {
+    let f: unsafe extern "C" fn(Id, Sel, i32) -> Id =
+        std::mem::transmute(objc_msgSend as *const ());
+    f(
+        class(c"NSRunningApplication"),
+        sel(c"runningApplicationWithProcessIdentifier:"),
+        pid,
+    )
+}
+
 pub fn app(pid: i32) -> Option<AppInfo> {
     pump();
     pool(|| unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, i32) -> Id =
-            std::mem::transmute(objc_msgSend as *const ());
-        let a = f(
-            class(c"NSRunningApplication"),
-            sel(c"runningApplicationWithProcessIdentifier:"),
-            pid,
-        );
+        let a = running(pid);
         if a.is_null() || msg_bool(a, c"isTerminated") {
             None
         } else {
             info_of(a).filter(|i| alive(i.pid))
         }
+    })
+}
+
+/// Like [`app`], but the application must carry a real, nonempty `bundleIdentifier` on the
+/// very `NSRunningApplication` that was looked up. [`app`] falls back to the lowercased
+/// localized name when there is none; that fallback is never accepted here, so the returned
+/// `app_id` is always the application's bundle identity.
+pub fn bundle_app(pid: i32) -> Option<AppInfo> {
+    pump();
+    pool(|| unsafe {
+        let a = running(pid);
+        if a.is_null() || msg_bool(a, c"isTerminated") {
+            return None;
+        }
+        let bundle = ns_to_string(msg0(a, c"bundleIdentifier")).filter(|s| !s.is_empty())?;
+        info_of(a).filter(|i| i.pid == pid && alive(i.pid) && i.app_id == bundle)
     })
 }
 

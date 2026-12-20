@@ -10767,7 +10767,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-automation"
-version = "0.7.9"
+version = "0.7.10"
 dependencies = [
  "core-foundation 0.10.1",
  "core-graphics",
@@ -11232,7 +11232,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rightkit-control"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "cairo-rs",
  "gdk-sys",
