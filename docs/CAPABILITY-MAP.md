@@ -105,17 +105,17 @@ Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners 
 | context-protocol | `rightkit-context-protocol` | none | declaration-only | 0 | rightkit-context-protocol: published 0.2.2 (crates.io) |
 | context-provider-sdk | `rightkit-context-provider-sdk` | none | declaration-only | 0 | rightkit-context-provider-sdk: published 0.2.0 (crates.io) |
 | context-runtime | `rightkit-context-runtime` | none | declaration-only | 0 | rightkit-context-runtime: published 0.1.10 (crates.io) |
-| control | `rightkit-control` | none | declaration-only | 0 | rightkit-control: published 0.6.8 (crates.io) |
+| control | `rightkit-control` | none | declaration-only | 0 | rightkit-control: published 0.6.9 (crates.io) |
 | crash-reporting | `rightkit-crash` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-crash: published 0.4.4 (crates.io) |
 | crypto-primitives | `rightkit-crypto` | none | declaration-only | 0 | rightkit-crypto: published 0.1.4 (crates.io) |
 | daemon-remote | `rightkit-daemon-remote` | none | declaration-only | 0 | rightkit-daemon-remote: published 0.1.0 (crates.io) |
 | decimal-compare | `rightkit-decimal` | none | declaration-only | 0 | rightkit-decimal: published 0.1.0 (crates.io) |
 | deep-link | `rightkit-deep-link` | none | declaration-only | 0 | rightkit-deep-link: published 0.1.1 (crates.io) |
 | dependency-updates | `@rightkit/outdated` | none | declaration-only | 0 | @rightkit/outdated: published 0.3.1 (npm) |
-| desktop-automation | `rightkit-automation` | advise | fingerprinted | 4 (0 block, 4 advise) | rightkit-automation: published 0.7.10 (crates.io) |
+| desktop-automation | `rightkit-automation` | advise | fingerprinted | 4 (0 block, 4 advise) | rightkit-automation: published 0.7.11 (crates.io) |
 | desktop-control | `rightkit-qa-driver` | advise | fingerprinted | 6 (0 block, 6 advise) | rightkit-qa-driver: published 0.7.1 (crates.io) |
 | desktop-overlay | `rightkit-overlay` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-overlay: published 0.2.4 (crates.io) |
-| desktop-qa | `rightkit-qa` | advise | fingerprinted | 4 (0 block, 4 advise) | rightkit-qa: published 0.10.27 (crates.io) |
+| desktop-qa | `rightkit-qa` | advise | fingerprinted | 4 (0 block, 4 advise) | rightkit-qa: published 0.10.29 (crates.io) |
 | desktop-shell | `@rightkit/tauri-shell`, `rightkit-tauri-shell` | advise | declaration-only, fingerprinted | 6 (0 block, 6 advise) | @rightkit/tauri-shell: published 0.1.4 (npm); rightkit-tauri-shell: published 0.8.15 (crates.io) |
 | desktop-tweaks | `rightkit-desktop-tweaks` | none | declaration-only | 0 | rightkit-desktop-tweaks: published 0.3.1 (crates.io) |
 | device-link-core | `rightkit-device-link-core` | none | declaration-only | 0 | rightkit-device-link-core: published 0.1.4 (crates.io) |
