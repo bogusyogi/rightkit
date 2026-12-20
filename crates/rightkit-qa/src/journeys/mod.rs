@@ -262,3 +262,5 @@ pub(crate) fn is_safe_relative(p: &str) -> bool {
     }
     !p.split(['/', '\\']).any(|c| c == "..")
 }
+
+mod native_dispatch;

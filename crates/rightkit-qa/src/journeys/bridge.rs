@@ -134,7 +134,7 @@ impl BridgeEnv {
         Ok(())
     }
 
-    fn for_process(&self, suffix: &str) -> Vec<(String, String)> {
+    pub(super) fn for_process(&self, suffix: &str) -> Vec<(String, String)> {
         let mut env = vec![
             (
                 self.world_marker_name.clone(),
