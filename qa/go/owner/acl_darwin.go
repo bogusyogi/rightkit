@@ -1,66 +1,112 @@
-//go:build darwin && cgo
+//go:build darwin
 
 package owner
 
-/*
-#include <sys/acl.h>
-#include <errno.h>
-
-// rk_acl_has_allow reads the extended ACL of fd, as crates/rightkit-fs/src/acl.rs does.
-// It returns 1 when the ACL has an entry that is not a deny entry (an entry whose type cannot
-// be read counts as allow), 0 when there is no ACL or its filesystem cannot hold one, and the
-// negated errno on any other failure. Darwin's acl_get_entry returns 0 for an entry and
-// nonzero after the last one (not the POSIX/Linux 1 and 0).
-static int rk_acl_has_allow(int fd) {
-	acl_t acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED);
-	if (acl == NULL) {
-		int e = errno;
-		if (e == ENOENT || e == ENOTSUP || e == EOPNOTSUPP) {
-			return 0;
-		}
-		return e != 0 ? -e : -EIO;
-	}
-	int found = 0;
-	int which = ACL_FIRST_ENTRY;
-	acl_entry_t entry;
-	while (acl_get_entry(acl, which, &entry) == 0) {
-		acl_tag_t tag;
-		if (acl_get_tag_type(entry, &tag) != 0 || tag != ACL_EXTENDED_DENY) {
-			found = 1;
-			break;
-		}
-		which = ACL_NEXT_ENTRY;
-	}
-	acl_free(acl);
-	return found;
-}
-*/
-import "C"
-
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
 	"syscall"
+	"unsafe"
 )
 
-// checkPrivateACL refuses f when its ACL has any allow entry. macOS evaluates the ACL before the
-// mode bits, so an allow entry (set or inherited from the parent) defeats an owner-only 0600.
-// The check reads the already open descriptor; deny-only ACLs and files with no ACL pass.
+const (
+	attrBitmapCount         = 5          // ATTR_BIT_MAP_COUNT (sys/attr.h)
+	attrCmnExtendedSecurity = 0x00400000 // ATTR_CMN_EXTENDED_SECURITY (sys/attr.h)
+	fsoptReportFullsize     = 4          // FSOPT_REPORT_FULLSIZE (sys/attr.h)
+
+	filesecMagic    = 0x012cc16d // KAUTH_FILESEC_MAGIC (sys/kauth.h)
+	filesecHeader   = 44         // offsetof(struct kauth_filesec, fsec_acl.acl_ace)
+	filesecCountAt  = 36         // offsetof(struct kauth_filesec, fsec_acl.acl_entrycount)
+	filesecNoACL    = 0xffffffff // KAUTH_FILESEC_NOACL
+	aceSize         = 24         // sizeof(struct kauth_ace)
+	aceFlagsAt      = 16         // offsetof(struct kauth_ace, ace_flags)
+	aceKindMask     = 0xf        // KAUTH_ACE_KINDMASK
+	aceKindDeny     = 2          // KAUTH_ACE_DENY
+	filesecMaxACEs  = 128        // KAUTH_ACL_MAX_ENTRIES
+	attrReplyBuffer = 4096
+)
+
+// attrlist mirrors struct attrlist from sys/attr.h.
+type attrlist struct {
+	bitmapcount uint16
+	reserved    uint16
+	commonattr  uint32
+	volattr     uint32
+	dirattr     uint32
+	fileattr    uint32
+	forkattr    uint32
+}
+
+// checkPrivateACL refuses f when its ACL has any entry that is not a deny entry, as
+// crates/rightkit-fs/src/acl.rs does. macOS evaluates the ACL before the mode bits, so an allow
+// entry (set or inherited from the parent) defeats an owner-only 0600. The check reads the already
+// open descriptor with fgetattrlist, so it needs no cgo; deny-only ACLs and files with no ACL pass.
 func checkPrivateACL(f *os.File) error {
 	conn, err := f.SyscallConn()
 	if err != nil {
 		return err
 	}
-	var rc C.int
-	if err := conn.Control(func(fd uintptr) { rc = C.rk_acl_has_allow(C.int(fd)) }); err != nil {
+	req := attrlist{bitmapcount: attrBitmapCount, commonattr: attrCmnExtendedSecurity}
+	buf := make([]byte, attrReplyBuffer)
+	var errno syscall.Errno
+	if err := conn.Control(func(fd uintptr) {
+		_, _, errno = syscall.Syscall6(syscall.SYS_FGETATTRLIST, fd,
+			uintptr(unsafe.Pointer(&req)), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)),
+			fsoptReportFullsize, 0)
+	}); err != nil {
 		return err
 	}
-	switch {
-	case rc < 0:
-		return fmt.Errorf("the file's ACL cannot be read: %w", syscall.Errno(-int(rc)))
-	case rc > 0:
-		return errors.New("has an ACL allow entry (only deny entries keep it owner-only)")
+	switch errno {
+	case 0:
+	case syscall.ENOTSUP:
+		return nil // the filesystem cannot hold an ACL
+	default:
+		return fmt.Errorf("the file's ACL cannot be read: %w", errno)
+	}
+	return checkFilesec(buf)
+}
+
+// checkFilesec validates the fgetattrlist reply for ATTR_CMN_EXTENDED_SECURITY and refuses it
+// when it holds any ACL entry that is not a deny entry. The reply is a uint32 total length, then
+// an attrreference (int32 offset relative to its own position, uint32 size) to a kauth_filesec.
+func checkFilesec(buf []byte) error {
+	invalid := errors.New("the file's ACL reply is invalid")
+	if len(buf) < 12 {
+		return invalid
+	}
+	total := int64(binary.LittleEndian.Uint32(buf[0:]))
+	if total < 12 || total > int64(len(buf)) {
+		return invalid
+	}
+	start := 4 + int64(int32(binary.LittleEndian.Uint32(buf[4:])))
+	size := int64(binary.LittleEndian.Uint32(buf[8:]))
+	if start < 12 || start > total || size > total-start {
+		return invalid
+	}
+	if size == 0 {
+		return nil // no ACL
+	}
+	if size < filesecHeader {
+		return invalid
+	}
+	sec := buf[start : start+size]
+	if binary.LittleEndian.Uint32(sec[0:]) != filesecMagic {
+		return invalid
+	}
+	count := binary.LittleEndian.Uint32(sec[filesecCountAt:])
+	if count == filesecNoACL {
+		return nil
+	}
+	if count > filesecMaxACEs || size != filesecHeader+int64(count)*aceSize {
+		return invalid
+	}
+	for i := int64(0); i < int64(count); i++ {
+		flags := binary.LittleEndian.Uint32(sec[filesecHeader+i*aceSize+aceFlagsAt:])
+		if flags&aceKindMask != aceKindDeny {
+			return errors.New("has an ACL allow entry (only deny entries keep it owner-only)")
+		}
 	}
 	return nil
 }

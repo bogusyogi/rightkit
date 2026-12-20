@@ -42,7 +42,7 @@ func writePrivateFile(path string, data []byte) error {
 // final symlink (O_NOFOLLOW) and without blocking on a FIFO, and every check is made on that
 // open descriptor, so the file cannot be swapped between the check and the read: it must be a
 // regular file, owned by the effective user, with no group or other mode bits, and on macOS no
-// ACL allow entry (evaluated before the mode bits; see checkPrivateACL, which needs cgo).
+// ACL allow entry (macOS evaluates it before the mode bits, see checkPrivateACL).
 func readPrivateFile(path string) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
