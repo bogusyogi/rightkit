@@ -289,21 +289,9 @@ impl LedgerService {
         caller: &Caller,
         budget: &WorkBudget,
     ) -> Result<doc_spine::DocSyncReport, String> {
-        let report = doc_spine::sync_bounded(db, Path::new(&caller.root), budget)?;
-        db.lock()
-            .execute(
-                "INSERT INTO ledger_owner_roots VALUES (?1,?2,?3,?4)
-            ON CONFLICT(repository_root) DO UPDATE SET generation=excluded.generation,
-            policy_digest=excluded.policy_digest,synced_at_ms=excluded.synced_at_ms",
-                params![
-                    caller.root,
-                    report.index_generation,
-                    report.policy_digest,
-                    crate::time::now_millis() as i64
-                ],
-            )
-            .map_err(|e| e.to_string())?;
-        Ok(report)
+        // The owner row is published inside the sync transaction, so the index
+        // and its coverage record commit together.
+        doc_spine::sync_owner_bounded(db, &caller.root, budget)
     }
 
     /// Authorized maintenance: reconcile the caller's enrolled root into the

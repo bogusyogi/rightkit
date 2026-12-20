@@ -7,7 +7,7 @@ use crate::{
     },
     ledger::index::{
         advance_unchanged_generation_tx, document_index_is_current_tx, replace_document_index_tx,
-        IndexDocumentInput,
+        replace_synced_document_index_tx, FtsSyncState, IndexDocumentInput,
     },
     ledger::LedgerDb,
 };
@@ -760,6 +760,26 @@ pub fn sync_bounded(
     root: &Path,
     budget: &super::limits::WorkBudget,
 ) -> Result<DocSyncReport, String> {
+    sync_root(db, root, budget, None)
+}
+
+/// Sync an already-authorized owner root and publish its `ledger_owner_roots`
+/// row in the same transaction. `root` is written exactly as supplied, and the
+/// call fails closed when the owner table does not exist.
+pub fn sync_owner_bounded(
+    db: &LedgerDb,
+    root: &str,
+    budget: &super::limits::WorkBudget,
+) -> Result<DocSyncReport, String> {
+    sync_root(db, Path::new(root), budget, Some(root))
+}
+
+fn sync_root(
+    db: &LedgerDb,
+    root: &Path,
+    budget: &super::limits::WorkBudget,
+    owner_root: Option<&str>,
+) -> Result<DocSyncReport, String> {
     budget.check()?;
     let root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
     let root_s = root.to_string_lossy().replace('\\', "/");
@@ -770,7 +790,21 @@ pub fn sync_bounded(
         .unwrap_or_else(|| "worktree".into());
     let (files, excluded_health, mut policy) = super::policy::walk_markdown(&root, budget)?;
     let mut conn = db.lock();
+    // Taken out once: any error or rollback below leaves no retained summary.
+    let previous_fts = db.take_fts_summary(&conn);
     let tx = conn.transaction().map_err(|e| e.to_string())?;
+    if owner_root.is_some() {
+        let owner_table: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='ledger_owner_roots')",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if !owner_table {
+            return Err("ledger_owner_table_missing".to_owned());
+        }
+    }
     // Manifest retention is bounded history, so ensure the table exists before
     // the unchanged-path existence check below.
     tx.execute_batch(super::diagnostics::SCHEMA)
@@ -782,6 +816,13 @@ pub fn sync_bounded(
             |row| row.get(0),
         )
         .map_err(|error| error.to_string())?;
+    // The snapshot exists now, so the stamps describe exactly what this
+    // transaction reads; no write has happened yet.
+    let mut fts = FtsSyncState::begin(&tx, previous_fts).map_err(|e| e.to_string())?;
+    // An empty root visits no document, so it pays no FTS scan.
+    if !files.is_empty() {
+        fts.ensure_summary(&tx, budget)?;
+    }
     // A source-owner publication advances only the documents it actually
     // reconciles. Unrelated roots and converted/imported collections retain
     // their own last complete generation; a Markdown scan cannot invalidate
@@ -858,7 +899,7 @@ pub fn sync_bounded(
                     )
                     .map_err(|e| e.to_string())?;
             let has_current_index =
-                document_index_is_current_tx(&tx, id, DOC_PARSER_VERSION, &hash)
+                document_index_is_current_tx(&tx, id, DOC_PARSER_VERSION, &hash, &mut fts)
                     .map_err(|error| error.to_string())?;
             if old_hash == &hash
                 && parser_version == DOC_PARSER_VERSION
@@ -935,7 +976,7 @@ pub fn sync_bounded(
           VALUES (?1,?2,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,NULL,'catalogued',?12,?13,?14,?15,?16)
           ON CONFLICT(repository_root,path) DO UPDATE SET revision=excluded.revision, content_hash=excluded.content_hash, parser_version=excluded.parser_version, document_class=excluded.document_class, lifecycle_state=excluded.lifecycle_state, title=excluded.title, summary=excluded.summary, keywords_json=excluded.keywords_json, superseded_by=NULL, trust_label=excluded.trust_label, influence_class=excluded.influence_class, sensitivity=excluded.sensitivity, generated=excluded.generated, index_generation=excluded.index_generation, updated_at_ms=excluded.updated_at_ms",
           rusqlite::params![id, root_s, revision, relative, hash, DOC_PARSER_VERSION, class, lifecycle, title, frontmatter.summary.clone().unwrap_or_default(), keywords_json, influence, sensitivity, generated as i64, generation, now]).map_err(|e| e.to_string())?;
-        if !replace_document_index_tx(
+        if !replace_synced_document_index_tx(
             &tx,
             &IndexDocumentInput {
                 doc_id: &id,
@@ -947,6 +988,7 @@ pub fn sync_bounded(
                 generation,
                 parser_version: DOC_PARSER_VERSION,
             },
+            &mut fts,
         )
         .map_err(|e| e.to_string())?
         {
@@ -1005,7 +1047,27 @@ pub fn sync_bounded(
     }
     budget.check()?;
     policy.revalidate(budget)?;
+    let policy_digest = policy.digest();
+    if let Some(owner_root) = owner_root {
+        tx.execute(
+            "INSERT INTO ledger_owner_roots VALUES (?1,?2,?3,?4)
+            ON CONFLICT(repository_root) DO UPDATE SET generation=excluded.generation,
+            policy_digest=excluded.policy_digest,synced_at_ms=excluded.synced_at_ms",
+            rusqlite::params![
+                owner_root,
+                generation,
+                policy_digest,
+                crate::time::now_millis() as i64
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    // Stamped after the last write; published only once the commit succeeded.
+    let retained_fts = fts.finish(&tx).map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
+    if let Some(cache) = retained_fts {
+        db.publish_fts_summary(&conn, cache);
+    }
     Ok(DocSyncReport {
         registered,
         tombstoned,
@@ -1018,7 +1080,7 @@ pub fn sync_bounded(
         deleted: tombstoned,
         invalidated,
         manifests_oversized,
-        policy_digest: policy.digest(),
+        policy_digest,
         complete: true,
     })
 }

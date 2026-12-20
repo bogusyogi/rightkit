@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.10
+
+- Ledger maintenance (bogusyogi/prana#885): full-text index counts are exact per document and stay shared between unchanged root syncs, so a root sync no longer recounts documents it did not change. Index updates are bounded by rowid, touching only the rows of the documents being changed. Owner publication of the ledger is atomic: a publication either lands whole or leaves the previous state in place.
+
 ## 0.1.9
 
 - Transcript lane (pulse#431, MDP-062): provider `claude` is accepted in the manifest and its citations verify by byte range like Codex ones; `MAX_TOOL_BYTES` equals `MAX_TEXT_BYTES` (256 KB); `TxQuery.kind` filters by message kind; files whose source is deleted are marked `source_gone` (was `missing`) and reported as `files_source_gone` / `filesSourceGone`, with `source_gone` on `Citation` and `TxHit`. Written, not compiled.

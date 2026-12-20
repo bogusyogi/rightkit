@@ -1,4 +1,4 @@
-//! Registry consumer for rightkit-context-runtime 0.1.9: builds against the published API only.
+//! Registry consumer for rightkit-context-runtime 0.1.10: builds against the published API only.
 //! It does not start the resident; its stores live in a temp folder it removes.
 use rightkit_context_runtime::authorization::{
     default_registry_path, refuse_orphaning_registry_write,
