@@ -10,7 +10,7 @@ function run(args) {
   const context = $.LAContext.alloc.init
   let finished = false, approved = false
   context.evaluatePolicyLocalizedReasonReply(1, args[0], function(ok, error) {
-    approved = Boolean(ok)
+    approved = ok === true || ok === 1
     finished = true
   })
   const deadline = Date.now() + 90000
