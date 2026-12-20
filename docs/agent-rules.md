@@ -43,3 +43,6 @@ RightKit holds the shared packages, crates, QA, licensing, logging, & release to
 - Run focused package tests before the release contract suite.
 - Verify versions & standalone-install portability across all five desktop apps.
 - Compare every GitHub Release asset with sealed hashes after an explicitly requested publication.
+
+## Desktop qualification
+- Read [desktop release decisions](docs/DESKTOP-RELEASE-DECISIONS.md) before Gate integration, QA, runner approval, installation, updates or publication. Preserve standalone real-data QA, verified restoration, customer state through upgrades & indefinite PASS reuse for identical signed installers.
