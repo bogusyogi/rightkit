@@ -25,7 +25,8 @@ export function resolveProjectType({ appRoot, config = {}, target = {}, exists =
 
 export const isSwiftProject = (projectType) => projectType === "swiftpm";
 
-export function requiredBuildExecutables({ projectType, packageManager = "pnpm", usesPackageManager = true, usesCargo = true } = {}) {
+export function requiredBuildExecutables({ projectType, packageManager = "pnpm", usesPackageManager = true, usesCargo = true, signOnly = false } = {}) {
+  if (signOnly) return ["git", ...(usesPackageManager && packageManager ? [packageManager] : [])];
   if (projectType === "go") return ["git", "go", packageManager];
   if (!usesCargo && !isSwiftProject(projectType)) return ["git", ...(usesPackageManager && packageManager ? [packageManager] : [])];
   if (isSwiftProject(projectType)) return ["git", "swift", ...(usesPackageManager && packageManager ? [packageManager] : [])];

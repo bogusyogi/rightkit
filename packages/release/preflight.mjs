@@ -6,7 +6,9 @@ import { brokerManagedHost } from "./cargo-contract.mjs";
 import { createOwnershipEvidence } from "./ownership-evidence.mjs";
 import { isReleaseSource } from "./release-source-brand.mjs";
 import { appRuntimeBudgetAdoptionCheck } from "./runtime-budgets.mjs";
-import { isSwiftProject } from "./project-type.mjs";
+import { isSwiftProject, resolveProjectType, targetUsesMsix } from "./project-type.mjs";
+import { preflightOwnershipScope } from "./ownership-scope.mjs";
+import { assertVersionCommit } from "./release-version.mjs";
 
 export const PREFLIGHT_OK = "ok";
 export const PREFLIGHT_WARN = "warn";
@@ -135,6 +137,36 @@ function commandVersion(command, args = ["--version"]) {
   return String(result.stdout ?? result.stderr ?? "").trim().split("\n")[0] || null;
 }
 
+// Doctor and the package worker must check the same target. Restoring an
+// unsigned app under the compiler tripwire does not create a Cargo bridge.
+export function collectReleasePreflight({
+  config, configPath, appRoot, repoRoot, platform, nativeLayout, target = config.targets?.[platform],
+  pinnedCargoLocks = [], releaseSource = null, sourceRoot = repoRoot, artifactPaths = null,
+  signOnly = false, commit = releaseSource?.commit,
+}) {
+  let ownershipScope = null;
+  let ownershipScopeError = null;
+  try {
+    ownershipScope = preflightOwnershipScope({ repoRoot: sourceRoot, appRoot, platform, target, nativeAssembly: config.nativeAssembly });
+  } catch (error) {
+    ownershipScopeError = error instanceof Error ? error.message : String(error);
+  }
+  const cargoLockPaths = [...new Set([
+    ...(nativeLayout?.lockCandidates ?? []),
+    ...pinnedCargoLocks,
+    ...(config.cargoLocks ?? []).map((entry) => path.resolve(appRoot, entry)),
+  ])];
+  return collectPreflight({
+    platform, appRoot, repoRoot, releaseSource, configPath, commit, signOnly,
+    app: config.app, version: config.version, splitTargets: artifactPaths,
+    ownershipScope, ownershipScopeError, cargoLockPaths, nativeLayout, targetLink: nativeLayout?.targetLink,
+    projectType: resolveProjectType({ appRoot, config, target }),
+    rust: Boolean(nativeLayout) || cargoLockPaths.length > 0,
+    bridge: Boolean(nativeLayout) && !signOnly,
+    msix: targetUsesMsix(target) || (platform === "win" && Boolean(config.windows?.identity)),
+  });
+}
+
 export function collectPreflight({
   platform,
   appRoot,
@@ -142,6 +174,8 @@ export function collectPreflight({
   env = process.env,
   app,
   version,
+  commit,
+  signOnly = false,
   configPath,
   cargoLockPaths = [],
   nativeLayout,
@@ -167,9 +201,9 @@ export function collectPreflight({
   const windows = platform === "win" || platform === "win32";
   const swift = isSwiftProject(projectType);
   const noRust = swift || !rust;
-  const noBridge = noRust || !bridge;
+  const noBridge = noRust || !bridge || signOnly;
 
-  if (swift) {
+  if (swift && !signOnly) {
     const swiftVersion = versionProbe("swift");
     checks.push(
       swiftVersion
@@ -197,7 +231,7 @@ export function collectPreflight({
     checks.push(
       !entry || entry.isSymbolicLink()
         ? ok("target-bridge", entry ? `${targetLabel} is a symbolic link` : `${targetLabel} is ready for the shared cache bridge`)
-        : brokerManagedHost(env)
+        : isBrokerManagedHost(env)
           ? ok("target-bridge", `${target} is a real directory; broker-managed host, left untouched`)
           : fail(
               "target-bridge",
@@ -207,7 +241,14 @@ export function collectPreflight({
     );
   }
 
-  if (version && app && repoRoot) {
+  if (version && app && repoRoot && commit) {
+    try {
+      assertVersionCommit({ root: repoRoot, app, version, commit });
+      checks.push(ok("version", `${version} can be sealed or resumed at ${commit}`));
+    } catch (error) {
+      checks.push(fail("version", error.message, "inspect the existing seal before selecting a version"));
+    }
+  } else if (version && app && repoRoot) {
     const sealedDir = path.join(repoRoot, ".right-release", "sealed");
     const sealed = nextFreeVersion(sealedDir, app, version);
     checks.push(
@@ -223,7 +264,7 @@ export function collectPreflight({
 
   if (windows) {
     if (msix) {
-      const makeappx = process.env.MAKEAPPX_PATH ? { version: "MAKEAPPX_PATH" } : findSdkTool("makeappx.exe");
+      const makeappx = env.MAKEAPPX_PATH ? { version: "MAKEAPPX_PATH" } : findSdkTool("makeappx.exe");
       checks.push(
         makeappx
           ? ok("windows-sdk", `makeappx.exe from SDK ${makeappx.version}`)
@@ -241,7 +282,7 @@ export function collectPreflight({
     else if (msix) checks.push(fail("signtool", "msix target configured but no signtool.exe found under any installed Windows SDK", signtoolMissing));
     else checks.push(warn("signtool", "no signtool.exe found under any installed Windows SDK", signtoolMissing));
 
-    const vendorsOpenssl = !noRust && cargoLockPaths.some((lockPath) => graphVendorsOpenssl(lockPath));
+    const vendorsOpenssl = !signOnly && !noRust && cargoLockPaths.some((lockPath) => graphVendorsOpenssl(lockPath));
     if (vendorsOpenssl) {
       const perl = resolveWindowsPerl({ env });
       checks.push(
@@ -269,7 +310,7 @@ export function collectPreflight({
   }
 
   if (appRoot) {
-    const free = freeDisk(nearestExisting(nativeLayout?.targetDir ?? appRoot) ?? appRoot);
+    const free = freeDisk(nearestExisting(signOnly ? appRoot : nativeLayout?.targetDir ?? appRoot) ?? appRoot);
     if (free === null) {
       checks.push(warn("disk", "could not determine free disk space", null));
     } else {

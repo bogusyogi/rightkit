@@ -32,13 +32,13 @@ import {
   resolveNativeFinalizerConfig,
   validateNativeFinalizationOutput,
 } from "./native-release-finalization.mjs";
-import { packageCommandOptional, resolveProjectType, targetUsesMsix } from "./project-type.mjs";
+import { packageCommandOptional, resolveProjectType } from "./project-type.mjs";
 import { MSIX_SIGNING_CONTRACT, assertValidMsixTarget } from "./msix-config.mjs";
 import { buildMsix } from "./msix-build.mjs";
 import { msixBuildOptions } from "./msix-target.mjs";
 import { rightKitVersionAllowed } from "./rightkit-version-policy.mjs";
 import { RightKitRegistryError, SNAPSHOT_ENV, loadAdmittedSnapshot, prepareRightKitResolution, rightKitLockInventory, summarizeSnapshot, verifiedVersionMaps } from "./rightkit-registry-resolver.mjs";
-import { collectPreflight, formatPreflight, preflightFailures } from "./preflight.mjs";
+import { collectReleasePreflight, formatPreflight, preflightFailures } from "./preflight.mjs";
 import { patchTauriBundleType } from "./tauri-bundle-marker.mjs";
 import { verifyNsisEmbeddedBinary } from "./nsis-payload.mjs";
 import { terminateProcessTree } from "./heavy-command.mjs";
@@ -62,7 +62,7 @@ import { assertReleaseDependencies } from "./release-dependencies.mjs";
 import { assertNoForbiddenBuildFeatures } from "./qa-build-features.mjs";
 import { expandRecipeBuildCommands, windowsTauriBundle } from "./recipe-build.mjs";
 import { assertNoReleaseSwitches, commandTokens, localCrateDirsFromTree, resolveFeatureClosure, shippedRustTriples, validateNonShipped } from "./release-switch-scan.mjs";
-import { iosOwnershipScope, preflightOwnershipScope } from "./ownership-scope.mjs";
+import { iosOwnershipScope } from "./ownership-scope.mjs";
 import { devtoolsEvidence, resolveDevtoolsAllowance } from "./devtools-policy.mjs";
 import { runAndroidRelease, validateAndroidTarget } from "./android-release.mjs";
 import { runIosPackageRecipe } from "./ios-package-recipe.mjs";
@@ -233,7 +233,6 @@ if ((signStored || opts.buildApp) && opts.resumeFrom) fail(RESUME_REFUSED);
 let releaseTreeText;
 const MAC_RESUME_PHASES = ["prepackage", "sign", "package", "post-sign", "harden"];
 if (opts.resumeFrom && !MAC_RESUME_PHASES.includes(opts.resumeFrom)) usage(2, `invalid --resume-from: ${opts.resumeFrom}`);
-const sccacheVersion = assertSharedSccachePrerequisite();
 
 const requestedConfigPath = path.resolve(opts.config);
 const configPath = opts.doctor ? realpathSync.native(requestedConfigPath) : requestedConfigPath;
@@ -258,6 +257,8 @@ if (config.schema !== 1) fail(`unsupported config schema: ${config.schema ?? "<m
 if (!opts.doctor && !opts.dryRun && !opts.buildApp && !signStored && isSplitTarget(opts.platform, config)) {
   fail("this target is built by the gate's `right-release build-app` step and signed by `right-release package`, which takes the unsigned app from the gate's store; the worker does not run it by hand");
 }
+const signOnlyPreflight = signStored || (opts.doctor && isSplitTarget(opts.platform, config));
+const sccacheVersion = signOnlyPreflight ? null : assertSharedSccachePrerequisite();
 for (const refusal of releaseConfigFieldProblems(config)) reject(refusal.name, refusal.detail);
 
 const SIGN_EXISTING_SECRETS = new Set(["APPLE_CERTIFICATE_BASE64", "APPLE_CERTIFICATE_PASSWORD", "APPLE_KEYCHAIN_PASSWORD"]);
@@ -480,44 +481,6 @@ if (!rejectBlocked("target-checks", ["target"], "the target checks (signed, medi
   }
   if (opts.upload && target.publishBlocked) reject("publish-blocked", `${app} ${opts.platform} publish blocked: ${target.publishBlocked}`);
 }
-function releasePreflight({ config, configPath, root, repoRoot, platform, nativeLayout: suppliedNativeLayout = nativeLayout, projectTarget = config.targets?.[platform], pinnedCargoLocks = [] }) {
-  let version;
-  try {
-    version = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version;
-  } catch {
-    version = undefined;
-  }
-  const cargoLockPaths = [
-    ...(suppliedNativeLayout?.lockCandidates ?? []),
-    ...pinnedCargoLocks,
-    ...(config.cargoLocks ?? []).map((entry) => path.resolve(root, entry)),
-  ].filter((entry, index, entries) => entries.indexOf(entry) === index);
-  let ownershipScope = null;
-  let ownershipScopeError = null;
-  try {
-    ownershipScope = preflightOwnershipScope({ repoRoot, appRoot: root, platform, target: projectTarget, nativeAssembly: config.nativeAssembly });
-  } catch (error) {
-    ownershipScopeError = error instanceof Error ? error.message : String(error);
-  }
-  return collectPreflight({
-    platform,
-    ownershipScope,
-    ownershipScopeError,
-    appRoot: root,
-    repoRoot,
-    app: config.app,
-    version,
-    configPath,
-    cargoLockPaths,
-    nativeLayout: suppliedNativeLayout,
-    targetLink: suppliedNativeLayout?.targetLink,
-    projectType: resolveProjectType({ appRoot: root, config, target: projectTarget }),
-    rust: Boolean(suppliedNativeLayout) || pinnedCargoLocks.length > 0,
-    bridge: Boolean(suppliedNativeLayout),
-    msix: targetUsesMsix(projectTarget),
-  });
-}
-
 if (opts.doctor) {
   const inputs = await check("build-inputs", ["target"], () => resolveReleaseBuildInputs({
     repoRoot: doctorInvocation.repoRoot,
@@ -533,6 +496,7 @@ if (opts.doctor) {
   let notRun = [];
   const admission = await check("admission", ["target"], () => runAdmission({
     root, repoRoot: doctorInvocation.repoRoot, configPath, config, platform: opts.platform, target, tiers: ["files", "host"],
+    env: signOnlyPreflight ? { ...process.env, RK_ADMISSION_STAGE: "sign" } : process.env,
     mode: "doctor", skipDoctorOwned: true, skipChecks: opts.skipChecks, commit: doctorInvocation.commit,
   }));
   if (admission.ok) {
@@ -578,7 +542,10 @@ if (opts.doctor) {
   let failures = [];
   const machine = await check("preflight", ["target", "build-inputs"], () => {
     const { nativeLayout: resolvedNativeLayout, cargoLockPaths: pinnedCargoLocks } = inputs.value;
-    return releasePreflight({ config, configPath, root, repoRoot: doctorInvocation.repoRoot, platform: opts.platform, nativeLayout: resolvedNativeLayout, pinnedCargoLocks });
+    return collectReleasePreflight({
+      config, configPath, appRoot: root, repoRoot: doctorInvocation.repoRoot, platform: opts.platform,
+      nativeLayout: resolvedNativeLayout, pinnedCargoLocks, signOnly: signOnlyPreflight, commit: doctorInvocation.commit,
+    });
   });
   if (machine.ok) {
     console.log("preflight:");

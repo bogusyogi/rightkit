@@ -21,7 +21,6 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { awaitStartBarrier, startBarrierOf } from "./start-barrier.mjs";
-import { preflightOwnershipScope } from "./ownership-scope.mjs";
 import { spawn, spawnSync } from "./background-process.mjs";
 import { RightKitRegistryError, SNAPSHOT_ENV, SNAPSHOT_FILE, assertManifestRegistryEvidence, loadAdmittedSnapshot, prepareRightKitResolution, registryManifestFields, rightKitLockInventory, writeAdmissionRecord, writeSnapshot } from "./rightkit-registry-resolver.mjs";
 import { formatAdmission, formatNotRun, runAdmission } from "./admission.mjs";
@@ -46,8 +45,8 @@ import { resolveTargetRoot } from "./cargo-target.mjs";
 import { assertNsisInPlaceUpgradeContract } from "./nsis-upgrade-contract.mjs";
 import { collectSwiftToolVersions, planSwiftBuild } from "./swift-build-context.mjs";
 import { planIosNativeBuild, planNativeBuild, resolveIosBuildContext } from "./ios-build-context.mjs";
-import { packageCommandOptional, requiredBuildExecutables, resolveProjectType, targetUsesMsix } from "./project-type.mjs";
-import { buildPathPrefix, collectPreflight, formatPreflight, preflightFailures } from "./preflight.mjs";
+import { packageCommandOptional, requiredBuildExecutables, resolveProjectType } from "./project-type.mjs";
+import { buildPathPrefix, collectReleasePreflight, formatPreflight, preflightFailures } from "./preflight.mjs";
 import { acquireRunHeavySlot, heavyCommandEnvironment, summarizePreBrokerWaits, terminateProcessTree, withLocalHeavySlot } from "./heavy-command.mjs";
 import { processGroupCpuSeconds } from "./process-liveness.mjs";
 import { cancelAndReapManagedRequest, firstManagedRequestId, progressClock, releaseProgressLimits } from "./progress-control.mjs";
@@ -83,32 +82,6 @@ const digestPipelineSources = (sources, extra = "") => {
 const WIN_PIPELINE_FINGERPRINT = digestPipelineSources(WIN_PIPELINE_FINGERPRINT_SOURCES);
 const MAC_PIPELINE_FINGERPRINT = digestPipelineSources(MAC_PIPELINE_FINGERPRINT_SOURCES);
 const ANDROID_PIPELINE_FINGERPRINT = digestPipelineSources(["android-release.mjs", "android-aab-scan.mjs", "android-ndk.mjs", ...SHARED_PIPELINE_FINGERPRINT_SOURCES]);
-
-function buildPreflight({ config, configPath, appRoot, repoRoot, platform, nativeLayout, target, pinnedCargoLocks = [], releaseSource = null, sourceRoot = repoRoot, artifactPaths = null }) {
-  let version;
-  try {
-    version = JSON.parse(readFileSync(path.join(appRoot, "package.json"), "utf8")).version;
-  } catch {
-    version = undefined;
-  }
-  const ownershipScope = preflightOwnershipScope({ repoRoot: sourceRoot, appRoot, platform, target, nativeAssembly: config?.nativeAssembly });
-  return collectPreflight({
-    platform,
-    ownershipScope,
-    appRoot,
-    repoRoot,
-    releaseSource,
-    splitTargets: artifactPaths,
-    app: config.app,
-    configPath,
-    version: undefined,
-    cargoLockPaths: [...(nativeLayout?.lockCandidates ?? []), ...pinnedCargoLocks],
-    projectType: resolveProjectType({ appRoot, config, target }),
-    rust: Boolean(nativeLayout) || pinnedCargoLocks.length > 0,
-    bridge: Boolean(nativeLayout),
-    msix: targetUsesMsix(target),
-  });
-}
 
 const TOOL_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const WORKER = path.join(TOOL_ROOT, "release.mjs");
@@ -317,7 +290,7 @@ try {
   // A gate step compiles behind the gate's own stand-in, so it asks for no sccache (item 140).
   if (sccacheRequired(cacheMode, process.env)) assertSccacheVersion(toolVersions.sccache);
 
-  const preflight = buildPreflight({ config, configPath, appRoot, repoRoot: layout.repoRoot, platform, nativeLayout, target, pinnedCargoLocks, releaseSource, sourceRoot, artifactPaths: splitDeferred ? { mode: "split", boundTargets: [] } : artifactPaths });
+  const preflight = collectReleasePreflight({ config, configPath, signOnly, appRoot, repoRoot: layout.repoRoot, platform, nativeLayout, target, pinnedCargoLocks, releaseSource, sourceRoot, artifactPaths: splitDeferred ? { mode: "split", boundTargets: [] } : artifactPaths });
   const preflightBlockers = preflightFailures(preflight);
   if (preflightBlockers.length > 0) {
     fail(`preflight found ${preflightBlockers.length} blocking problem(s):\n${formatPreflight(preflightBlockers)}`);
@@ -330,7 +303,7 @@ try {
   for (const check of preflight) {
     if (check.status !== "ok") console.error(`[right-release] preflight ${check.name}: ${check.detail}`);
   }
-  const pathPrefix = buildPathPrefix({ platform });
+  const pathPrefix = signOnly ? "" : buildPathPrefix({ platform });
   const baseEnv = macosCodesignEnvironment({
     ...heavyCommandEnvironment(process.env),
     ...releaseEnvironment({ root: vaultRoot, cacheRoot: sharedCacheRoot, platform, architecture: cacheIdentity.architecture, app: config.app, cacheKey, kind: "release", appRoot, mode: cacheMode }),
@@ -462,7 +435,7 @@ try {
           const volumes = inspectWriteVolumes({ repoRoot, vaultRoot, cacheRoot: sharedCacheRoot });
           assertWriteVolumeFloors({ volumes, policy, configuredRepoMinimumBytes: Math.max(Number(target.preflight?.minFreeGb ?? 25), 25) * 1024 ** 3 });
         } else assertDiskSpace(repoRoot, target.preflight?.minFreeGb ?? 20);
-        assertExecutables([...requiredBuildExecutables({ projectType, packageManager: config.packageManager ?? "pnpm", usesPackageManager: nativeIos ? hasPackageJson : Boolean(config.packageManager) || hasPackageJson, usesCargo: !nativeIos && !isGoBuild && !signOnly }), ...(iosContext?.prepareExecutables ?? []), ...(target.preflight?.executables ?? [])]);
+        assertExecutables([...requiredBuildExecutables({ projectType, signOnly, packageManager: config.packageManager ?? "pnpm", usesPackageManager: nativeIos ? hasPackageJson : Boolean(config.packageManager) || hasPackageJson, usesCargo: !nativeIos && !isGoBuild && !signOnly }), ...(iosContext?.prepareExecutables ?? []), ...(target.preflight?.executables ?? [])]);
         for (const name of target.preflight?.env ?? []) if (!process.env[name]) fail(`missing required environment variable: ${name}`);
         for (const command of target.preflight?.commands ?? []) runChecked(command.cmd, command.args ?? [], path.resolve(appRoot, command.cwd ?? "."), env);
         if (buildRoot) mkdirSync(buildRoot, { recursive: true });
@@ -486,7 +459,9 @@ try {
           if (linked.action === "moved-aside") console.error(`[right-release] hosted CI: moved existing ${targetLink} aside to ${linked.aside}`);
         }
         const needsNodeInstall = nativeIos ? hasPackageJson : resolveProjectType({ appRoot, config, target }) !== "swiftpm" || config.packageManager;
-        if (needsNodeInstall && splitSource && startBarrierOf(process.env)) {
+        if (needsNodeInstall && signOnly) {
+          if (hasPackageJson && !existsSync(path.join(appRoot, "node_modules"))) fail("the sign half requires the app's locked dependencies to be installed before packaging; package never installs or builds them");
+        } else if (needsNodeInstall && splitSource && startBarrierOf(process.env)) {
           // Started early by the gate: its compile stage installs node_modules while this build is parked, so the worker checks them when released.
           env.RIGHT_RELEASE_NODE_MODULES_OWED = appRoot;
         } else if (needsNodeInstall && splitSource) {
