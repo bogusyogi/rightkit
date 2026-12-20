@@ -405,7 +405,9 @@ fn child_read<T>(
     read: impl FnOnce(u32, u32) -> Option<T> + std::panic::UnwindSafe,
 ) -> Result<(Opened, T), Box<ServiceError>> {
     if !super::session::current().is_some_and(|s| s.hidden) {
-        return Err(failed("a child window can be read only in a hidden owner session"));
+        return Err(failed(
+            "a child window can be read only in a hidden owner session",
+        ));
     }
     let o = open(t)?;
     let (Ok(pid), Ok(window)) = (u32::try_from(o.pid), u32::try_from(o.window)) else {
@@ -433,8 +435,7 @@ fn child_screenshot(
     readers: ChildReaders,
 ) -> Result<(Vec<u8>, u64), Box<ServiceError>> {
     let (o, png) = child_read(t, readers.read_png)?;
-    check_png(&png)
-        .map_err(|why| failed(format!("the application's image was refused: {why}")))?;
+    check_png(&png).map_err(|why| failed(format!("the application's image was refused: {why}")))?;
     o.finish(t)?;
     // Nothing is masked: the child renders only its own non-sensitive view.
     Ok((png, 0))
