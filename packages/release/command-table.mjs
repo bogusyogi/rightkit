@@ -11,7 +11,7 @@ export const POLICY_TIERS = Object.freeze({
 
 // name: [script (null when the CLI handles it inline or runs a non-node helper), tier]
 export const COMMAND_TABLE = Object.freeze({
-  "addon": ["addon-command.mjs", POLICY_TIERS.gateOnly],
+  "addon": ["addon-command.mjs", POLICY_TIERS.hostLocalUtility],
   "admit-seal": ["gate-admission-fill.mjs", POLICY_TIERS.hostAdmitted],
   "adoption-evidence": ["adoption-evidence.mjs", POLICY_TIERS.readOnly],
   "apple": ["apple-profile-renew.mjs", POLICY_TIERS.hostLocalUtility],

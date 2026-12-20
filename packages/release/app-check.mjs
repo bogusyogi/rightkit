@@ -1791,7 +1791,15 @@ export function guardCommand({ args, cwd = process.cwd(), run = runAppCheck, sou
   const inSnapshot = Boolean(source && typeof source.snapshot === "string" && source.snapshot);
   const kept = inSnapshot ? verdict({ commonDir: source.commonDir, tree: source.tree, tier, refuse: BUILD_REFUSES }) : null;
   if (kept?.passed()) return null;
-  const result = run({ repo, mode, ...(source ? { commit: source.commit } : {}), ...(inSnapshot ? { snapshot: source.snapshot } : {}), tier, label: "check", refuse: BUILD_REFUSES });
+  // G31 scans the configs of the app this command builds: its repo-relative directory, when it has a config (or --config/--app-root names one). A repo-wide check names none.
+  const appRel = (() => {
+    if (source) return null;
+    const named = args.some((a) => ["--config", "--app-root"].some((flag) => a === flag || a.startsWith(`${flag}=`)));
+    if (!named && !["right-release.config.json", "right-release.config.mjs"].some((file) => fs.existsSync(path.join(dir, file)))) return null;
+    const rel = path.relative(fs.realpathSync(repo), fs.realpathSync(dir)).split(path.sep).join("/");
+    return rel.startsWith("..") ? null : rel || ".";
+  })();
+  const result = run({ repo, mode, ...(appRel ? { releaseApps: [appRel] } : {}), ...(source ? { commit: source.commit } : {}), ...(inSnapshot ? { snapshot: source.snapshot } : {}), tier, label: "check", refuse: BUILD_REFUSES });
   if (result.exitCode === 0) { kept?.pass(); return null; }
   const why = result.exitCode === 2 ? "could not run" : "found problems";
   return { exitCode: 1, lines: [...result.lines, ...result.errLines, `right-release ${name}: the app check ${why} in ${repo}; nothing was started. Fix the above and commit, then run it again.`] };

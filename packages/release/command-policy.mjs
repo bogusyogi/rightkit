@@ -53,6 +53,10 @@ export function classifyCommand(argv) {
       if ((rest[0] === "cargo" || rest[0] === "npm") && (rest.includes("--dry-run") || rest.includes("--qualify-only"))) return hold(POLICY_TIERS.readOnly, "a dry run uploads nothing");
       return hold(POLICY_TIERS.hostRefusedLiveUpload, "publish uploads");
     }
+    case "addon":
+      if (argv[1] === "build") return hold(POLICY_TIERS.gateOnly, "addon build compiles");
+      if (argv[1] === "upload") return hold(POLICY_TIERS.hostRefusedLiveUpload, "addon upload uploads");
+      return hold(tier, "table");
     case "hooks":
       return hold(POLICY_TIERS.hostLocalUtility, "hooks retire what an earlier release wrote and write none");
     default:

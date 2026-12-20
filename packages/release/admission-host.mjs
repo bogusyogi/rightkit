@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { PROTECTED_SECRETS, createCredentialStore, protectedSecretStoreCommand } from "./protected-credentials.mjs";
 import { locateManagedGate, verifyManagedGate } from "./gate/go-door.mjs";
-import { checkSignerCredential } from "./signer-credential.mjs";
+import { checkSignerCredential, SIGNER_ENV } from "./signer-credential.mjs";
 import { underGateStep } from "./gate-step-env.mjs";
 import { MIN_GATE_FOR_STORED_APP, isSplitTarget } from "./sign-half.mjs";
 import { brokerManagedHost } from "./cargo-contract.mjs";
@@ -115,6 +115,7 @@ const SIGNING_ENV_NAMES = [
   "AZURE_SIGNTOOL_PATH", "SIGNTOOL_PATH", "LOCALAPPDATA", "ProgramFiles(x86)", "AZURE_CODESIGN_DLIB_PATH", "AZURE_ARTIFACT_SIGNING_DLIB_PATH",
   "AZURE_ARTIFACT_SIGNING_METADATA", "AZURE_SIGNING_METADATA", "AZURE_ARTIFACT_SIGNING_ENDPOINT", "AZURE_SIGNING_ENDPOINT", "AZURE_ENDPOINT",
   "AZURE_ARTIFACT_SIGNING_ACCOUNT", "AZURE_SIGNING_ACCOUNT_NAME", "AZURE_ACCOUNT", "AZURE_ARTIFACT_SIGNING_PROFILE", "AZURE_CERTIFICATE_PROFILE_NAME", "AZURE_PROFILE",
+  ...SIGNER_ENV,
 ];
 
 function windowsEnv(ctx) {
@@ -194,10 +195,16 @@ const AT_HOST_DELL = {
     const wantsDell = (ctx.hostPlatform === "darwin" && Boolean(ctx.config?.targets?.win)) || ctx.env?.RIGHT_RELEASE_CHECK_DELL === "1";
     if (!wantsDell) return { na: "Windows peer check applies on macOS when targets.win is declared" };
     if (ctx.mode !== "doctor") return { notRun: "Dell SSH reachability is probed by right-release doctor and ship" };
-    const host = filled(ctx.env?.RIGHT_RELEASE_DELL_HOST) ? String(ctx.env.RIGHT_RELEASE_DELL_HOST).trim() : "dell";
-    const result = ctx.spawn("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host, "echo ok"], { encoding: "utf8", windowsHide: true, timeout: 10_000 });
-    if (result?.status === 0) return undefined;
-    return { notRun: `Dell host ${host} is unreachable over SSH (${why(result) || `exit ${result?.status ?? "none"}`}); verify Tailscale/OpenSSH before running Windows release steps` };
+    // The host is named by RIGHT_RELEASE_DELL_HOST or RUSTRIGHT_DELL_HOST; unset, the alias `win` is tried and then `dell`.
+    const named = [ctx.env?.RIGHT_RELEASE_DELL_HOST, ctx.env?.RUSTRIGHT_DELL_HOST].find(filled);
+    const hosts = named ? [String(named).trim()] : ["win", "dell"];
+    let result;
+    let host = hosts[0];
+    for (host of hosts) {
+      result = ctx.spawn("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host, "echo ok"], { encoding: "utf8", windowsHide: true, timeout: 10_000 });
+      if (result?.status === 0) return undefined;
+    }
+    return { notRun: `Dell host ${host} is unreachable over SSH (tried ${hosts.join(", ")}; ${why(result) || `exit ${result?.status ?? "none"}`}); verify Tailscale/OpenSSH before running Windows release steps` };
   },
 };
 

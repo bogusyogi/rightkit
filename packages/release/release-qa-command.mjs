@@ -11,6 +11,10 @@ import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 import { spawnSync } from "./background-process.mjs";
 import { runInMacAquaSession, shouldUseAquaQaRunner } from "./macos-aqua-runner.mjs";
+import { desktopSessionRun, overSsh } from "./desktop-session-run.mjs";
+
+// Over SSH there is no Windows desktop session, and GUI QA needs one: the runner goes through a one-off /IT task, as the Mac runner goes through Aqua.
+export const shouldUseWindowsDesktopQaRunner = ({ platform = process.platform, env = process.env } = {}) => platform === "win32" && overSsh(env);
 import { defaultReleaseConfigFile, importReleaseConfig } from "./release-config.mjs";
 import { NO_REPOSITORY_CODE, assertBindsSource, assertInsideSource, assertReleaseSource, gitRootOf, isSnapshotSource, resolveReleaseSource, snapshotSourceIdentity } from "./release-source-identity.mjs";
 import { verifySealedRelease } from "./release-state.mjs";
@@ -204,8 +208,11 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
     if (!deps.quiet) console.error(`[qa] binary ${loggedBinary ? path.resolve(String(loggedBinary)) : "not set"} source=${binarySource}`);
     const useAqua = (deps.shouldUseAquaQaRunner ?? shouldUseAquaQaRunner)({ platform: deps.hostPlatform ?? process.platform, env: stageEnv });
     const runViaAqua = (cmd, argv, opts) => (deps.runInAqua ?? runInMacAquaSession)({ command: cmd, args: argv, cwd: opts?.cwd, env: opts?.env });
-    const execRunner = deps.spawnRunner ?? (useAqua ? runViaAqua : spawnSync);
-    const execJourneys = deps.spawnJourneys ?? deps.spawnRunner ?? (useAqua ? runViaAqua : spawnSync);
+    const useDesktop = !useAqua && (deps.shouldUseWindowsDesktopQaRunner ?? shouldUseWindowsDesktopQaRunner)({ platform: deps.hostPlatform ?? process.platform, env: process.env });
+    const runViaDesktop = (cmd, argv, opts) => (deps.desktopSessionRun ?? desktopSessionRun)(cmd, argv, opts);
+    const defaultExec = useAqua ? runViaAqua : useDesktop ? runViaDesktop : spawnSync;
+    const execRunner = deps.spawnRunner ?? defaultExec;
+    const execJourneys = deps.spawnJourneys ?? deps.spawnRunner ?? defaultExec;
     const runStart = clock();
     run = execRunner(runnerFile, args, {
       cwd: runCwd, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024,

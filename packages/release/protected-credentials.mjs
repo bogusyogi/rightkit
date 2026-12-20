@@ -77,6 +77,8 @@ export function createCredentialStore({
       let value;
       if (platform === "darwin") {
         value = spec.darwinFile ? readFile(darwinKeyFile(env, spec)) : readKeychain({ service: spec.keychain, account: env.USER || os.userInfo().username });
+        // Over SSH the login keychain is locked to the session: the protected key file the same secret is kept in answers instead.
+        if ((typeof value !== "string" || !value.trim()) && !spec.darwinFile && spec.file) value = readFile(darwinKeyFile(env, spec));
       } else if (platform === "win32") {
         const appData = realHostPaths({ env, platform }).appData;
         value = readFile(path.win32.join(appData, "RightKit", spec.file));
