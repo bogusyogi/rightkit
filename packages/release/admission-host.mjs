@@ -4,6 +4,7 @@ import path from "node:path";
 import { PROTECTED_SECRETS, createCredentialStore, protectedSecretStoreCommand } from "./protected-credentials.mjs";
 import { locateManagedGate, verifyManagedGate } from "./gate/go-door.mjs";
 import { checkSignerCredential, SIGNER_ENV } from "./signer-credential.mjs";
+import { desktopSessionRun, overSsh } from "./desktop-session-run.mjs";
 import { underGateStep } from "./gate-step-env.mjs";
 import { MIN_GATE_FOR_STORED_APP, isSplitTarget } from "./sign-half.mjs";
 import { brokerManagedHost } from "./cargo-contract.mjs";
@@ -299,7 +300,9 @@ export const HOST_ROWS = Object.freeze([
       }
       if (ctx.hostPlatform === "win32") {
         const account = os.userInfo().username;
-        const asked = ctx.spawn(provider, ["status", "--namespace", PROTECTED_SECRETS["updater-signing-key"].keychain, "--account", account], { encoding: "utf8", windowsHide: true, shell: false });
+        // Windows Credential Manager answers only inside a logon session (code 1312 over plain SSH): on a real Windows host reached over SSH the status read runs in the desktop session.
+        const overDesktop = process.platform === "win32" && overSsh(ctx.processEnv ?? process.env);
+        const asked = (overDesktop ? (ctx.desktopRun ?? desktopSessionRun) : ctx.spawn)(provider, ["status", "--namespace", PROTECTED_SECRETS["updater-signing-key"].keychain, "--account", account], { encoding: "utf8", windowsHide: true, shell: false, timeout: PROBE_TIMEOUT_MS });
         let present = null;
         try { present = JSON.parse(String(asked.stdout ?? "")).present; } catch { present = null; }
         if (present === false) return [`the updater signing key is not in this host's credential store (account ${account}); store it once with: ${protectedSecretStoreCommand("updater-signing-key", "win32", { provider, env: ctx.env })}`];
