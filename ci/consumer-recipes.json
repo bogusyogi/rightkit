@@ -2470,7 +2470,7 @@
     "rightkit-qa": {
       "pkId": "PK14",
       "id": "ci/consumers/rightkit-qa/src/main.rs",
-      "dependency": "rightkit-qa = { version = \"=0.10.26\", features = [\"credential-owner\", \"in-app-shot\"] }",
+      "dependency": "rightkit-qa = { version = \"=0.10.27\", features = [\"credential-owner\", \"in-app-shot\"] }",
       "extraDependencies": [
         "serde_json = \"1\"",
         "linux only: rightkit-control = { version = \"=0.6.5\" }",
