@@ -10488,6 +10488,7 @@ dependencies = [
  "object",
  "rightkit-automation",
  "rightkit-browser",
+ "rightkit-child-process",
  "rightkit-daemon",
  "rightkit-db",
  "rightkit-fs",

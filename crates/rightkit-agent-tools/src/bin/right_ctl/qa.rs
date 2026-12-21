@@ -5,10 +5,12 @@
 //! The dev app itself refuses to start while the live app runs or a recovery is pending, takes the
 //! snapshot before it opens anything, and restores it when it is started with [`RESTORE_FLAG`].
 use rightkit_agent_tools::ToolError;
-use rightkit_daemon::{read_live_record, stop_incumbent, Client, ServiceRecord, Suite};
+use rightkit_child_process::{AdoptedIdentity, StartToken};
+use rightkit_daemon::{read_live_record, stop_identity, Client, StopOptions, Suite};
 use rightkit_fs::private::write_private_text;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -35,7 +37,8 @@ const INPUT_ORDERS: &[&str] = &[
 
 #[derive(Serialize, Deserialize)]
 struct Session {
-    pid: u32,
+    pid: NonZeroU32,
+    started: (u64, u64),
     exe: PathBuf,
     token: String,
 }
@@ -104,9 +107,38 @@ fn read_session(dir: &Path) -> Result<Option<Session>, ToolError> {
     }
 }
 
-/// The dev app's live record, only when it is the process this session started.
-fn own_record(suite: &Suite, app: &str, pid: u32) -> Option<ServiceRecord> {
-    read_live_record(suite, &door(app)).filter(|record| record.pid == pid)
+impl Session {
+    fn process(&self) -> AdoptedIdentity {
+        let (major, minor) = self.started;
+        AdoptedIdentity::from_recorded(self.pid, StartToken { major, minor }, None)
+    }
+
+    /// Is the app's door open, and is it the process this session started?
+    fn door_is_open(&self, suite: &Suite, app: &str) -> bool {
+        read_live_record(suite, &door(app)).is_some_and(|record| record.pid == self.pid.get())
+    }
+
+    /// Stops the dev app whether or not its door ever opened.
+    fn stop(&self) -> Result<(), ToolError> {
+        let process = self.process();
+        let gone = || process.confirmed_gone().unwrap_or(false);
+        let options = StopOptions::new(STOP_GRACE).expected_exe(&self.exe);
+        if gone() {
+            return Ok(());
+        }
+        stop_identity(&process, &options, || Ok(()), gone)
+            .map(drop)
+            .map_err(|e| failed(format!("the dev app did not stop: {e}")))
+    }
+}
+
+/// One `open` or `close` at a time for an app.
+fn alone(dir: &Path) -> Result<std::fs::File, ToolError> {
+    let file = std::fs::File::create(dir.join("lock"))
+        .map_err(|e| failed(format!("cannot open the session lock: {e}")))?;
+    file.try_lock()
+        .map_err(|_| failed("another qa open or close is running for this app"))?;
+    Ok(file)
 }
 
 fn mint() -> Result<String, ToolError> {
@@ -156,6 +188,7 @@ fn open(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
         )));
     }
     let dir = session_dir(suite, &req.app)?;
+    let _alone = alone(&dir)?;
     if read_session(&dir)?.is_some() {
         return Err(failed(format!(
             "a session for {} is already recorded; run `right-ctl qa close --app {}` first",
@@ -184,8 +217,16 @@ fn open(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
         .stderr(sink)
         .spawn()
         .map_err(|e| failed(format!("cannot start {}: {e}", exe.display())))?;
+    let started = NonZeroU32::new(child.id())
+        .and_then(|pid| AdoptedIdentity::capture(pid).ok().flatten())
+        .map(|process| process.start_token());
+    let (Some(pid), Some(started)) = (NonZeroU32::new(child.id()), started) else {
+        let _ = child.kill();
+        return Err(failed("cannot identify the started dev app"));
+    };
     let session = Session {
-        pid: child.id(),
+        pid,
+        started: (started.major, started.minor),
         exe: exe.to_path_buf(),
         token,
     };
@@ -205,7 +246,7 @@ fn open(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
                 log_tail(&log)
             )));
         }
-        if own_record(suite, &req.app, session.pid).is_some() {
+        if session.door_is_open(suite, &req.app) {
             let health = connect(suite, &req.app)
                 .and_then(|c| order(&c, &session.token, "health", Value::Null));
             if let Ok(health) = health {
@@ -229,8 +270,9 @@ fn open(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
 fn drive(suite: &Suite, req: &Request, steps: &[Value]) -> Result<Value, ToolError> {
     let dir = session_dir(suite, &req.app)?;
     let session = read_session(&dir)?.ok_or_else(|| failed("no session is open"))?;
-    own_record(suite, &req.app, session.pid)
-        .ok_or_else(|| failed("the dev app of this session is not running"))?;
+    if !session.door_is_open(suite, &req.app) {
+        return Err(failed("the dev app of this session is not running"));
+    }
     let client = connect(suite, &req.app)?;
     let call = |method: &str, params: Value| order(&client, &session.token, method, params);
     let method_of = |step: &Value| step["method"].as_str().unwrap_or_default().to_string();
@@ -277,11 +319,9 @@ fn drive(suite: &Suite, req: &Request, steps: &[Value]) -> Result<Value, ToolErr
 
 fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     let dir = session_dir(suite, &req.app)?;
+    let _alone = alone(&dir)?;
     let session = read_session(&dir)?.ok_or_else(|| failed("no session is open"))?;
-    if let Some(record) = own_record(suite, &req.app, session.pid) {
-        stop_incumbent(&record, STOP_GRACE, || Ok(()))
-            .map_err(|e| failed(format!("the dev app did not stop: {e}")))?;
-    }
+    session.stop()?;
     let output = Command::new(&session.exe)
         .arg(RESTORE_FLAG)
         .env_remove(TOKEN_ENV)
@@ -362,6 +402,28 @@ mod tests {
             || None
         )
         .is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dev_app_whose_door_never_opened_is_stopped() {
+        let exe = PathBuf::from("/bin/sleep").canonicalize().unwrap();
+        let mut child = Command::new(&exe).arg("60").spawn().unwrap();
+        let pid = NonZeroU32::new(child.id()).unwrap();
+        let started = AdoptedIdentity::capture(pid)
+            .unwrap()
+            .unwrap()
+            .start_token();
+        let session = Session {
+            pid,
+            started: (started.major, started.minor),
+            exe,
+            token: String::new(),
+        };
+        let reaper = std::thread::spawn(move || child.wait().unwrap());
+        session.stop().unwrap();
+        assert!(!reaper.join().unwrap().success());
+        session.stop().unwrap();
     }
 
     #[cfg(unix)]

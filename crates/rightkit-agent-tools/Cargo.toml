@@ -26,6 +26,7 @@ grants-sqlite = ["dep:rightkit-db"]
 [dependencies]
 rightkit-logs = { version = "0.4.3", path = "../rightkit-logs", default-features = false }
 rightkit-daemon = { version = "0.9.1", path = "../rightkit-daemon" }
+rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
 rightkit-automation = { version = "0.7.0", path = "../rightkit-automation", optional = true }
 rightkit-browser = { version = "0.3.7", path = "../rightkit-browser", optional = true }
 rightkit-speech-client = { version = "0.5.3", path = "../rightkit-speech-client", optional = true }
