@@ -1521,6 +1521,10 @@ fn stage_batches(
     } else {
         HashMap::new()
     };
+    let manifest_only = !repair.is_empty() && {
+        let staged: Vec<&String> = batches.iter().flatten().collect();
+        manifest_content_edit_only(&stage.view(), files, &staged, repair)
+    };
     for (index, batch) in batches.into_iter().enumerate() {
         context.check()?;
         if let Some(run) = run {
@@ -1546,20 +1550,28 @@ fn stage_batches(
         if !reused {
             let view = stage.view();
             let stored = view.envelope()?;
-            incremental_partial(
-                request,
-                context,
-                root,
-                db_path,
-                view,
-                stored,
-                Change::Discovered {
-                    paths: batch,
-                    files: files.to_vec(),
-                    repair: repair.clone(),
-                },
-                RefreshMode::Staged(&stage),
-            )?;
+            // Only the files the batch must derive again are applied; a cleared repair keeps the
+            // rows it has. A batch left empty still counts, reports and publishes as planned.
+            let paths: Vec<String> = batch
+                .into_iter()
+                .filter(|path| !(manifest_only && manifest_blind_repair(&view, root, path, repair)))
+                .collect();
+            if !paths.is_empty() {
+                incremental_partial(
+                    request,
+                    context,
+                    root,
+                    db_path,
+                    view,
+                    stored,
+                    Change::Discovered {
+                        paths,
+                        files: files.to_vec(),
+                        repair: repair.clone(),
+                    },
+                    RefreshMode::Staged(&stage),
+                )?;
+            }
             if let (Some(resume), Some(identity), Some(output)) =
                 (resume.as_mut(), identity, stage.captured.take())
             {
@@ -1606,6 +1618,71 @@ fn stage_batches(
         reused: files.len().saturating_sub(invalidated.len()),
         invalidated,
     })
+}
+
+/// Whether the whole edit a staged refresh applies is the content of manifests it already holds,
+/// and every other path it stages is a repair of a file present before and after: no file is
+/// created, deleted or renamed, and no source or other configuration file changes.
+fn manifest_content_edit_only(
+    view: &RefreshView,
+    files: &[graph::FileRecord],
+    staged: &[&String],
+    repair: &HashSet<String>,
+) -> bool {
+    let after: HashSet<&str> = files.iter().map(|file| file.path.as_str()).collect();
+    let mut edited = false;
+    for path in staged {
+        let held = after.contains(path.as_str()) && matches!(view.file_hash(path), Ok(Some(_)));
+        let manifest = path.rsplit('/').next() == Some("Cargo.toml");
+        if !held || !(repair.contains(*path) || manifest) {
+            return false;
+        }
+        edited |= !repair.contains(*path);
+    }
+    edited
+}
+
+/// What a Rust file must spell before a manifest can change how it resolves: a `use`, `extern
+/// crate` or `mod` item (`resolve_rust_all` reads `RustCrates` only for the first two), a `crate`
+/// path, an `include` of another file, or a mention of Cargo. Matched on the raw bytes, so a
+/// comment or a longer word counts too: the check errs toward deriving again.
+const MANIFEST_NEEDLES: [&[u8]; 7] = [
+    b"use", b"extern", b"mod", b"crate", b"include", b"Cargo", b"CARGO",
+];
+
+/// Whether `path`, a forced repair of a refresh whose edit is manifest content only (see
+/// `manifest_content_edit_only`), derives the rows it already has. It must be a Rust file whose
+/// stored hash and surface hash exist and whose bytes, read now, hash to the stored hash and hold
+/// no `MANIFEST_NEEDLES`. Then no manifest content reaches it: its imports are never resolved
+/// through `RustCrates`, and the file-input and framework providers read only its own text and
+/// which paths exist, which this edit leaves as they were. A file that cannot be read in full,
+/// holds a NUL, or is in doubt in any way is derived again.
+fn manifest_blind_repair(
+    view: &RefreshView,
+    root: &Path,
+    path: &str,
+    repair: &HashSet<String>,
+) -> bool {
+    if !repair.contains(path)
+        || !path.ends_with(".rs")
+        || crate::static_provider::is_build_config_file(path)
+        || !matches!(view.surface_hash(path), Ok(Some(_)))
+    {
+        return false;
+    }
+    let Ok(Some(stored)) = view.file_hash(path) else {
+        return false;
+    };
+    let Ok(Some(file)) = stable_explicit_file(root, path) else {
+        return false;
+    };
+    normalize_digest(&stored) == normalize_digest(&file.content_hash)
+        && !file.bytes.contains(&0)
+        && !MANIFEST_NEEDLES.iter().any(|needle| {
+            file.bytes
+                .windows(needle.len())
+                .any(|window| window == *needle)
+        })
 }
 
 /// The answer to a partial refresh whose deltas are committed: repair the dependents it deferred
@@ -3584,7 +3661,19 @@ fn batched_full_build(
     db_path: &Path,
     verified_reason: VerifiedConstructionReason,
     trace: &ConstructionTrace,
-) -> Result<Option<Value>, BlueprintError> {
+) -> Result<BatchedBuild, BlueprintError> {
+    let whole_graph = |files: &[graph::FileRecord]| {
+        // Observed after the digest scan and before the graph scan, outside the whole-graph guard:
+        // the source hash is the identity of the files this observation sits beside.
+        let observation =
+            crate::git_source_observation::git_source_observation(&root.to_string_lossy());
+        context.check().map(|()| {
+            BatchedBuild::WholeGraph(PreGuardSeal {
+                observation,
+                source_hash: crate::refresh_view::SourceAggregate::from_files(files).hash(),
+            })
+        })
+    };
     let scan = graph::scan_repository_digests_with_cancellation(
         root,
         &graph::ScanOptions::default(),
@@ -3607,13 +3696,13 @@ fn batched_full_build(
                 && db_path.is_file(),
             &scan.truncation_reasons,
         )?;
-        return Ok(None);
+        return whole_graph(&scan.files);
     }
     if scan.files.is_empty()
         || (scan.files.len() < BATCHED_BUILD_MIN_FILES
             && crate::memory::full_graph_fits(estimated_rows))
     {
-        return Ok(None);
+        return whole_graph(&scan.files);
     }
     context.check()?;
     let carried_snapshots = if matches!(
@@ -3678,8 +3767,23 @@ fn batched_full_build(
         if let Some(object) = value.as_object_mut() {
             object.insert("buildMode".into(), json!("batched"));
         }
-        Some(value)
+        BatchedBuild::Published(value)
     })
+}
+
+/// How a build of a missing or unusable store went: published in batches, or left to the
+/// whole-graph build with what it observed before queueing for the whole-graph guard.
+enum BatchedBuild {
+    Published(Value),
+    WholeGraph(PreGuardSeal),
+}
+
+/// The canonical git observation a whole-graph build seals, and the source hash of the digest scan
+/// it was taken beside. The build compares that hash with the aggregate of the scan its graph is
+/// built from, and observes again when they differ.
+struct PreGuardSeal {
+    observation: Option<crate::git_source_observation::GitSourceObservation>,
+    source_hash: String,
 }
 
 /// Seal an empty, incomplete generation whose observation matches no repository state, holding the
@@ -3842,37 +3946,50 @@ fn construct_and_publish(
     verified_reason: VerifiedConstructionReason,
     trace: &ConstructionTrace,
 ) -> Result<Value, BlueprintError> {
-    if let Some(built) =
-        batched_full_build(request, context, root, db_path, verified_reason, trace)?
-    {
-        return Ok(built);
-    }
+    let seal = match batched_full_build(request, context, root, db_path, verified_reason, trace)? {
+        BatchedBuild::Published(built) => return Ok(built),
+        BatchedBuild::WholeGraph(seal) => seal,
+    };
     trace.stage("graph");
     // One whole-graph materialisation at a time (#635). Taken after any refresh guard, never
     // before one.
-    let _full_graph = crate::memory::try_full_graph_guard(crate::memory::OVER_BUDGET_COPY_WAIT)
+    let full_graph = crate::memory::try_full_graph_guard(crate::memory::OVER_BUDGET_COPY_WAIT)
         .map_err(generation_busy_error)?;
     // Keep graph construction synchronous so no detached worker can outlive
     // this call; its checkpoints observe request cancellation & deadline.
     // The scan is taken here (as `build_generation_with_cancellation` does) so the sealed source
     // identity is the aggregate a refresh updates by delta, from the files this build read.
     let options = GraphOptions::default();
+    // The git observation was taken before this build queued for the guard, after a digest scan of
+    // the same tree. It stays valid only while the scan the graph is built from reads that same
+    // source; otherwise the tree moved while queued, and the observation is taken again before a
+    // fresh scan. Either way it precedes the scan, so a later change reads as drift, never fresh.
+    let PreGuardSeal {
+        observation: mut git_identity,
+        source_hash: observed_source,
+    } = seal;
+    let mut validate = true;
     let built = fs::canonicalize(root)
         .map_err(|error| graph::GraphError::Root(error.to_string()))
-        .and_then(|canonical| {
+        .and_then(|canonical| loop {
             let scan = graph::scan_repository_with_cancellation(
                 &canonical,
                 &options.scan,
                 &context.cancellation,
             )?;
             let aggregate = crate::refresh_view::SourceAggregate::from_files(&scan.files);
-            graph::build_generation_from_files_with_cancellation(
+            if std::mem::take(&mut validate) && aggregate.hash() != observed_source {
+                git_identity =
+                    crate::git_source_observation::git_source_observation(&root.to_string_lossy());
+                continue;
+            }
+            break graph::build_generation_from_files_with_cancellation(
                 &canonical,
                 scan,
                 &options,
                 &context.cancellation,
             )
-            .map(|graph| (graph, aggregate))
+            .map(|graph| (graph, aggregate));
         });
     let (mut graph, source_aggregate) = match built {
         Ok(built) => built,
@@ -3919,12 +4036,11 @@ fn construct_and_publish(
     // the identical observer, so this now calls the canonical
     // `git_source_observation` port directly and also persists its
     // `statusDigest`, the bounded worktree fingerprint freshness comparisons
-    // are built on.
-    let git_identity =
-        crate::git_source_observation::git_source_observation(&root.to_string_lossy());
+    // are built on. It is taken before the guard and the scan (see `PreGuardSeal`), so the git
+    // subprocess pair never runs while other builds queue behind the whole-graph guard.
     // Nothing between the graph build and the store write observed
-    // cancellation; a shutdown firing during git observation or the SQLite
-    // write otherwise stays invisible until the next checkpoint.
+    // cancellation; a shutdown firing during the SQLite write otherwise
+    // stays invisible until the next checkpoint.
     context.check()?;
     let observation = json!({
         "sourceClock": request.input.get("sourceClock").cloned().unwrap_or(Value::Null),
@@ -3964,6 +4080,10 @@ fn construct_and_publish(
         observation,
     };
     drop(connection);
+    // The store is complete: nothing below reads the graph, so free it and let the next queued
+    // build start before this one records and answers.
+    drop((graph, source_aggregate));
+    drop(full_graph);
     trace.stage("publish");
     finish_build(
         request,
