@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.10
+
+- `admit_dev_entry()` opens the owner door for an app's private dev entry point started by `right-ctl qa open`, without an owner pass (rightkit#2472). Each order must carry the per-run token and come from the program that opened the session, checked with `CallContext::verify_peer_executable`. It links the text `RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT`, which `@rightkit/release` 0.6.120-rc.15 refuses at notarization, Windows signing and every upload. The owner pass is still required everywhere else.
+
 ## 0.6.9
 
 - Windows: `native_window_in_with_hidden_png` (#2496, optional, additive) registers a native window like `native_window_in` and also takes a hidden-owner PNG reader. The owner door's `screenshot` answers pixels of that panel only in a hidden owner session, where the service verifies them; a visible session is refused, and no fallback to a desktop capture is added. `native_window_in` and every other registration behave as in 0.6.8.

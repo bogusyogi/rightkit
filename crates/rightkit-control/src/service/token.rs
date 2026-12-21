@@ -1,6 +1,6 @@
 use rightkit_fs::private::verify_owner_only;
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const ENV_AUTH_FILE: &str = "RIGHTKIT_QA_CONTROL_TOKEN_FILE";
 pub const PARAM: &str = "rkAuth";
@@ -40,6 +40,8 @@ pub struct Launch {
     pub hidden: bool,
     pub mute: bool,
     pub window_label: Option<String>,
+    /// The only program that may send orders to a dev entry session.
+    pub tester: Option<PathBuf>,
 }
 
 fn switch(key: &str, value: &str) -> Result<bool, String> {
@@ -65,6 +67,7 @@ pub fn parse(text: &str) -> Result<Launch, String> {
         hidden: false,
         mute: false,
         window_label: None,
+        tester: None,
     };
     for line in lines {
         let (key, value) = line.split_once('=').ok_or_else(|| {
@@ -77,6 +80,7 @@ pub fn parse(text: &str) -> Result<Launch, String> {
                 return Err("the control token file sets an empty window label".to_string())
             }
             "label" => launch.window_label = Some(value.to_string()),
+            "tester" => launch.tester = Some(PathBuf::from(value)),
             _ => {
                 return Err(format!(
                     "the control token file sets an unknown launch option {key:?}"

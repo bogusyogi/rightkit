@@ -6120,8 +6120,9 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
+ "getrandom 0.4.3",
  "object",
  "rightkit-daemon",
  "rightkit-fs",
@@ -6307,7 +6308,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-control"
-version = "0.6.9"
+version = "0.6.10"
 dependencies = [
  "libc",
  "ring",

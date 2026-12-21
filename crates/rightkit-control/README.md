@@ -124,3 +124,7 @@ WebKitGTK lays out, paints and takes input only in a mapped view. When the run a
 ## Status
 
 The pass check is exercised by the registry consumer `ci/consumers/rightkit-control`. The service was ported from `rightkit-qa`'s embedded control server with `eval`, fixtures, the QA marker and the suite-root override removed; no journey has driven an app through it yet. No tests ship in the crate (E2E-TESTING-STANDARD D7).
+
+## Private dev entry point
+
+An app's `<app>-dev` binary calls `admit_dev_entry()` before `builder()` when `right-ctl qa open` started it. That opens the owner door for the session without an owner pass: each order needs the per-run token and must come from the program that opened the session. A shipped app must never call it. The function links the text `RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT`, and `@rightkit/release` refuses to notarize, sign or upload a binary that contains it.

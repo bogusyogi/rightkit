@@ -23,6 +23,15 @@
 //! ```
 //!
 //! ```text
+//!   right-ctl qa open --app <name> --exe <dev app executable> [--visible]
+//!                                                start one agent session on the app's private dev entry
+//!                                                point; it refuses while the live app runs
+//!   right-ctl qa do --app <name>                 JSON array [{"method","params"}] on stdin: click, type,
+//!                                                key, dom, wait, screenshot, ...
+//!   right-ctl qa close --app <name>              quit the dev app, restore its data and verify the hashes
+//! ```
+//!
+//! ```text
 //! Options: --suite-root <abs path> (else RIGHTKIT_SUITE_ROOT / per-user default, fail-closed),
 //!          --journal <file> (content-free JSONL of started/denied/settled).
 //! Exit: 0 ok, 1 tool error, 2 usage, 3 refused (exposure, allowlist, admission).
@@ -36,8 +45,11 @@ use std::io::Read;
 use std::process::ExitCode;
 use std::sync::Arc;
 
+#[path = "right_ctl/qa.rs"]
+mod qa;
+
 fn usage() -> ExitCode {
-    eprintln!("usage: right-ctl [--suite-root DIR] [--journal FILE] (--list | <app> --tools | <app> <command> [args] | run)");
+    eprintln!("usage: right-ctl [--suite-root DIR] [--journal FILE] (--list | <app> --tools | <app> <command> [args] | run | qa open|do|close --app <name>)");
     ExitCode::from(2)
 }
 
@@ -185,6 +197,16 @@ fn main() -> ExitCode {
         }
     }
 
+    if argv[0] == "qa" {
+        let steps = || serde_json::from_reader(std::io::stdin()).ok();
+        return match qa::run(&suite, &argv[1..], steps) {
+            Ok(v) => {
+                print(&v);
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(&e),
+        };
+    }
     if argv[0] == "--list" {
         let mut out = vec![];
         if let Ok(rd) = std::fs::read_dir(suite.root().join("runtime")) {
