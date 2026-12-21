@@ -1500,7 +1500,7 @@ fn reply(id: &str, text: &str, files: &[std::path::PathBuf], machine: bool) -> R
     let (store, me) = open()?;
     let trace_id = chat::new_trace_id();
     chat::trace::begin(&store, &trace_id);
-    let (from, to) = chat::trace_result(&store, &trace_id, "reply.lookup", || {
+    let (from, to, answered) = chat::trace_result(&store, &trace_id, "reply.lookup", || {
         let route = store
             .reply_route(id.trim())
             .ok_or("no route for that message id (routes are kept 24 h)")?;
@@ -1620,7 +1620,8 @@ fn reply(id: &str, text: &str, files: &[std::path::PathBuf], machine: bool) -> R
         // The sender's own device name may differ from this computer's name for the link.
         // The reply goes to the exact chat id the message came from, never to a chat found by title.
         let to = chat::reply_address(&store, &me, &route.from_device, &route.from_session)?;
-        Ok::<_, String>((from, to))
+        // The message this reply answers, verified above: the id the local send path re-checks.
+        Ok::<_, String>((from, to, route.msg_id.clone()))
     }).map_err(|e| trace_cli_error(&e, &trace_id, machine))?;
     if !files.is_empty() {
         // The files go to the exact chat the message came from, by its id (#592).
@@ -1649,7 +1650,7 @@ fn reply(id: &str, text: &str, files: &[std::path::PathBuf], machine: bool) -> R
         Some((device, session)) => {
             chat::send_reply_traced(&store, &me, &from, device, session, text, &trace_id)
         }
-        None => chat::send_text_traced(&store, &me, &from, &to, text, &trace_id),
+        None => chat::send_local_reply_traced(&store, &me, &from, &to, text, &trace_id, &answered),
     }
     .map_err(|e| e.to_string())?;
     finish(&outcome, machine)
