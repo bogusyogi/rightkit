@@ -5676,6 +5676,11 @@ mod forged_tests {
 
     #[test]
     fn a_file_send_s_receipt_names_the_files_through_the_send() {
+        // The send reads its sender's harness from a real roster sweep (`FromChat::read` ->
+        // `harness_of_chat` -> `roster::local_sessions`), which walks the Desktop folders over the
+        // process-wide memo that the roster's own tests swap; it takes their guard, so it never
+        // runs in the middle of one of them.
+        let _serial = roster::lock_tests::serial();
         let store = fresh("file-send");
         paired(&[("mesh-file-box", "FileBox")]);
         let file = std::env::temp_dir().join(format!("chat-file-send-{}.txt", std::process::id()));
