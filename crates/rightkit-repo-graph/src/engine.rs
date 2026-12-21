@@ -710,6 +710,68 @@ fn incremental_refresh_with_repair(
     root: &Path,
     db_path: &Path,
 ) -> Result<Value, BlueprintError> {
+    let log = PhaseLog::new(request);
+    // One refresh holds one bounded working set at a time, whichever repository it is for.
+    let refresh = crate::memory::refresh_guard();
+    let outcome = incremental_refresh_locked(request, context, root, db_path, &log);
+    drop(refresh);
+    match outcome {
+        // An event that changed and persisted nothing leaves its live Git observation for here,
+        // where no refresh working set is held, so it never queues unrelated refreshes behind Git.
+        Ok(response) if response.get(DEFERRED_OBSERVATION).is_some() => {
+            complete_deferred_observation(request, context, root, response)
+        }
+        other => other,
+    }
+}
+
+/// Marks the unbounded no-op response whose live Git observation is read after the refresh guard
+/// is released (see `complete_deferred_observation`).
+const DEFERRED_OBSERVATION: &str = "deferredSourceObservation";
+
+/// Fill the Git fields of a deferred no-op response with a fresh canonical observation, then bound
+/// it. Nothing was persisted for this event, so the stored generation is the answer and only the
+/// report of the live source state is read here. The deadline and cancellation are checked before
+/// the Git command, and the seal time is taken after it, as the in-guard no-op response does.
+fn complete_deferred_observation(
+    request: &BlueprintRequest,
+    context: &RequestContext,
+    root: &Path,
+    mut response: Value,
+) -> Result<Value, BlueprintError> {
+    context.check()?;
+    let observation =
+        crate::git_source_observation::git_source_observation(&root.to_string_lossy());
+    if let Value::Object(object) = &mut response {
+        object.remove(DEFERRED_OBSERVATION);
+        if let Some(Value::Object(sealed)) = object.get_mut("sourceObservation") {
+            sealed.insert(
+                "head".into(),
+                json!(observation.as_ref().map(|value| value.head.clone())),
+            );
+            sealed.insert(
+                "dirty".into(),
+                json!(observation.as_ref().map(|value| value.dirty)),
+            );
+            sealed.insert(
+                "statusDigest".into(),
+                json!(observation
+                    .as_ref()
+                    .map(|value| value.status_digest.clone())),
+            );
+            sealed.insert("sealedAtUnixMs".into(), json!(now_unix_ms()));
+        }
+    }
+    bounded_generation_response(request, response)
+}
+
+fn incremental_refresh_locked(
+    request: &BlueprintRequest,
+    context: &RequestContext,
+    root: &Path,
+    db_path: &Path,
+    log: &PhaseLog<'_>,
+) -> Result<Value, BlueprintError> {
     let mut pending = request
         .input
         .get("paths")
@@ -728,9 +790,6 @@ fn incremental_refresh_with_repair(
             Some(json!({"preservedGeneration": true, "pendingChanges": pending.clone()}));
         error
     };
-    let log = PhaseLog::new(request);
-    // One refresh holds one bounded working set at a time, whichever repository it is for.
-    let _refresh = crate::memory::refresh_guard();
     context.check()?;
     // Dependents an earlier batched refresh left pending are repaired before anything new is
     // applied, so an interrupted run finishes what it committed (bogusyogi/rightkit#2014).
@@ -2370,8 +2429,17 @@ fn incremental_partial(
         Some(aggregate) => (aggregate.hash(), Some(aggregate)),
         None => (stored.source_hash.clone(), None),
     };
-    let observation =
-        crate::git_source_observation::git_source_observation(&root.to_string_lossy());
+    // An explicit event whose every path vanished changes and persists nothing, so its live Git
+    // observation is only reported: the caller reads it after releasing the refresh guard.
+    let defer_observation = !discovered
+        && changed_paths.is_empty()
+        && noop_paths.is_empty()
+        && matches!(mode, RefreshMode::Whole);
+    let observation = if defer_observation {
+        None
+    } else {
+        crate::git_source_observation::git_source_observation(&root.to_string_lossy())
+    };
     let source_clock = request_source_clock(request);
     if changed_paths.is_empty() {
         let (stored_nodes, stored_edges, stored_files) = view.counts()?;
@@ -2403,20 +2471,23 @@ fn incremental_partial(
             )
             .map_err(|error| delta_error(context, error))?;
         }
-        return bounded_generation_response(
-            request,
-            json!({
-                "schemaVersion": 1, "operation": request.method.as_str(), "state": "fresh", "refreshMode": "incremental_noop",
-                "generationId": stored.generation_id, "repoRoot": root.to_string_lossy(), "storePath": db_path.to_string_lossy(),
-                "sourceHash": stored.source_hash, "complete": stored.complete, "truncationReasons": stored.truncation_reasons,
-                "counts": {"nodes": stored_nodes, "edges": stored_edges, "files": stored_files},
-                "invalidatedPaths": [], "reusedFiles": stored_files,
-                "sourceObservation": {"sourceClock": request.input.get("sourceClock"), "eventKind": request.input.get("eventKind"),
-                    "paths": request.input.get("paths"), "head": observation.as_ref().map(|value| value.head.clone()),
-                    "dirty": observation.as_ref().map(|value| value.dirty), "statusDigest": observation.as_ref().map(|value| value.status_digest.clone()),
-                    "sealedAtUnixMs": now_unix_ms()}
-            }),
-        );
+        let mut response = json!({
+            "schemaVersion": 1, "operation": request.method.as_str(), "state": "fresh", "refreshMode": "incremental_noop",
+            "generationId": stored.generation_id, "repoRoot": root.to_string_lossy(), "storePath": db_path.to_string_lossy(),
+            "sourceHash": stored.source_hash, "complete": stored.complete, "truncationReasons": stored.truncation_reasons,
+            "counts": {"nodes": stored_nodes, "edges": stored_edges, "files": stored_files},
+            "invalidatedPaths": [], "reusedFiles": stored_files,
+            "sourceObservation": {"sourceClock": request.input.get("sourceClock"), "eventKind": request.input.get("eventKind"),
+                "paths": request.input.get("paths"), "head": observation.as_ref().map(|value| value.head.clone()),
+                "dirty": observation.as_ref().map(|value| value.dirty), "statusDigest": observation.as_ref().map(|value| value.status_digest.clone()),
+                "sealedAtUnixMs": now_unix_ms()}
+        });
+        if defer_observation {
+            // The caller reads the Git fields once it has released the refresh guard.
+            response[DEFERRED_OBSERVATION] = json!(true);
+            return Ok(response);
+        }
+        return bounded_generation_response(request, response);
     }
 
     log.mark("detect", changed_paths.len() as u64);
