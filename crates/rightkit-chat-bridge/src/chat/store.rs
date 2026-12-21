@@ -55,6 +55,8 @@ const ROUTE_MAX_FILES: usize = 10_000;
 /// Reply route bytes kept at most (file lengths summed). A route is about 1 KB, so this binds
 /// near the count cap and only bounds a burst of unusually large routes; the oldest go first.
 const ROUTE_MAX_BYTES: u64 = 32 * 1024 * 1024;
+/// The most of `policy.json` the offline-reply proof reads (`Store::claude_homes_bounded`).
+const POLICY_HOMES_MAX_BYTES: u64 = 1024 * 1024;
 /// The reply-routes folder is scanned for expired routes at most this often.
 const ROUTE_PRUNE_EVERY: Duration = Duration::from_secs(10 * 60);
 /// Messages remembered per receiving chat in its delivery record (`begin_delivery`); the
@@ -180,6 +182,18 @@ pub struct ReplyRoute {
     /// for a route saved before this field.
     #[serde(default)]
     pub to_cwd: Option<String>,
+}
+
+/// The Claude process a local sender's chat ran in when it delivered a message: its pid and the
+/// start its registry file recorded, checked against the live process when it was read. Kept with
+/// the route of that message only (`Store::save_reply_route_from`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SenderProcess {
+    pub pid: u32,
+    pub start: String,
+    #[serde(default)]
+    pub domain: Option<String>,
 }
 
 /// A chat that is not discovered from disk (Codex, or Claude without a
@@ -1686,7 +1700,45 @@ impl Store {
 
     /// Remember where a reply to delivered message `route.msg_id` goes.
     pub fn save_reply_route(&self, route: &ReplyRoute) -> io::Result<()> {
-        write_json(&self.route_path(&route.msg_id), route)?;
+        self.save_reply_route_from(route, None)
+    }
+
+    /// `save_reply_route`, with the process the local sender ran in when it delivered the message
+    /// (`SenderProcess`), kept in the same route file as an extra field the route readers ignore.
+    /// With none given, the process an earlier save or `bind_reply_route_sender` already kept for
+    /// exactly this message and payload stays. The read and the write run under the lock every
+    /// bind takes, so a re-save never drops a process bound at the same moment.
+    pub(super) fn save_reply_route_from(
+        &self,
+        route: &ReplyRoute,
+        sender: Option<&SenderProcess>,
+    ) -> io::Result<()> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Stored<'a> {
+            #[serde(flatten)]
+            route: &'a ReplyRoute,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            from_process: Option<&'a SenderProcess>,
+        }
+        {
+            let _guard = self.lock(&self.root.join("reply-routes").join("sender-proof"))?;
+            let same_payload = self
+                .reply_route(&route.msg_id)
+                .is_some_and(|old| old.payload_hash == route.payload_hash);
+            let kept = if sender.is_none() && same_payload {
+                self.reply_route_sender(&route.msg_id)
+            } else {
+                None
+            };
+            write_json(
+                &self.route_path(&route.msg_id),
+                &Stored {
+                    route,
+                    from_process: sender.or(kept.as_ref()),
+                },
+            )?;
+        }
         // The folder scan runs at most once per `ROUTE_PRUNE_EVERY` in this process; a route
         // is only removed when its own age passes `ROUTE_TTL`, so an active route stays.
         static LAST_PRUNE: std::sync::Mutex<Option<std::time::Instant>> =
@@ -1732,6 +1784,68 @@ impl Store {
     /// The route saved for message `msg_id`, when there is one.
     pub fn reply_route(&self, msg_id: &str) -> Option<ReplyRoute> {
         read_json::<ReplyRoute>(&self.route_path(msg_id)).filter(|r| r.msg_id == msg_id)
+    }
+
+    /// The process the local sender of message `msg_id` ran in when it delivered it, as the route
+    /// saved for exactly that message keeps it (`save_reply_route_from`); `None` when the route
+    /// has none (an older route, a remote or unproven sender) or names no usable process.
+    pub(super) fn reply_route_sender(&self, msg_id: &str) -> Option<SenderProcess> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Stored {
+            msg_id: String,
+            #[serde(default)]
+            from_process: Option<SenderProcess>,
+        }
+        read_json::<Stored>(&self.route_path(msg_id))
+            .filter(|stored| stored.msg_id == msg_id)
+            .and_then(|stored| stored.from_process)
+            .filter(|p| p.pid != 0 && !p.start.is_empty())
+    }
+
+    /// Add the process a local sender ran in (`sender`) to the route already saved for exactly
+    /// `msg_id`, once. It never creates a route and never replaces one: the route must exist, read
+    /// as a route for `msg_id`, satisfy `is_routed` (the caller's exact message, chats and local
+    /// mark) and carry no process yet. The check and the rewrite run under one lock, so two
+    /// senders cannot both bind, and every other field of the file is kept as read. `Ok(true)`
+    /// when the process was bound; `Ok(false)` when the route did not qualify.
+    pub(super) fn bind_reply_route_sender(
+        &self,
+        msg_id: &str,
+        sender: &SenderProcess,
+        is_routed: impl Fn(&ReplyRoute) -> bool,
+    ) -> io::Result<bool> {
+        if sender.pid == 0 || sender.start.is_empty() {
+            return Ok(false);
+        }
+        let path = self.route_path(msg_id);
+        // No route, nothing to bind (and no folder or lock file made for it).
+        if fs::symlink_metadata(&path).is_err() {
+            return Ok(false);
+        }
+        // One lock for every bind: a lock file per route would never be pruned with its route.
+        let _guard = self.lock(&self.root.join("reply-routes").join("sender-proof"))?;
+        let Some(serde_json::Value::Object(mut stored)) = read_json::<serde_json::Value>(&path)
+        else {
+            return Ok(false);
+        };
+        let Ok(route) =
+            serde_json::from_value::<ReplyRoute>(serde_json::Value::Object(stored.clone()))
+        else {
+            return Ok(false);
+        };
+        if route.msg_id != msg_id || !is_routed(&route) {
+            return Ok(false);
+        }
+        if stored.get("fromProcess").is_some_and(|p| !p.is_null()) {
+            return Ok(false);
+        }
+        stored.insert(
+            "fromProcess".to_string(),
+            serde_json::to_value(sender).map_err(io::Error::other)?,
+        );
+        write_json(&path, &serde_json::Value::Object(stored))?;
+        Ok(true)
     }
 
     /// Every saved route created at or after `since_ms`.
@@ -1969,6 +2083,47 @@ impl Store {
             .filter(|s| !s.is_empty())
             .map(PathBuf::from)
             .collect()
+    }
+
+    /// `claude_homes` for a proof that must not trust an unbounded input: the policy file is opened
+    /// without following a link and read at most `POLICY_HOMES_MAX_BYTES` before it is parsed.
+    /// `Some` of the listed folders (none when the file or the key is absent); `None` when the file
+    /// is unreadable, not a regular file, longer than the limit, not a JSON object, when
+    /// `claudeHomes` is not a list, or when it lists more than `max` entries.
+    pub(super) fn claude_homes_bounded(&self, max: usize) -> Option<Vec<PathBuf>> {
+        let mut file = match open_read(&self.policy_path()) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Some(Vec::new()),
+            Err(_) => return None,
+        };
+        let meta = file.metadata().ok()?;
+        if !meta.is_file() || meta.len() > POLICY_HOMES_MAX_BYTES {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        file.by_ref()
+            .take(POLICY_HOMES_MAX_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        // One byte past the limit was allowed: reading it means the file grew or is oversized.
+        if u64::try_from(bytes.len()).ok()? > POLICY_HOMES_MAX_BYTES {
+            return None;
+        }
+        let serde_json::Value::Object(policy) = serde_json::from_slice(&bytes).ok()? else {
+            return None;
+        };
+        match policy.get("claudeHomes") {
+            None => Some(Vec::new()),
+            Some(serde_json::Value::Array(listed)) if listed.len() <= max => Some(
+                listed
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+                    .collect(),
+            ),
+            Some(_) => None,
+        }
     }
 
     /// Whether Muse chats are listed, read and reached, and the host app's Muse hook does anything

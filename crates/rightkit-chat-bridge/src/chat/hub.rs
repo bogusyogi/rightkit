@@ -1411,7 +1411,19 @@ fn handle_control_inner(request: &Request) -> Value {
             };
             let reply_socket = request.args["reply_socket"].as_str();
             let span = super::trace::start(store, &envelope.id, "hub_delivery");
-            let receipt = deliver_local_via(store, &session, &envelope, reply_socket);
+            // The sender process the CLI proved for this local send, bound to the route only once
+            // this worker has kept the message (`chat::proven`); a `receive` never carries one.
+            let proof = envelope
+                .verified
+                .then(|| super::request_sender_proof(request))
+                .flatten();
+            let receipt = super::deliver_local_via_proven(
+                store,
+                &session,
+                &envelope,
+                reply_socket,
+                proof.as_ref(),
+            );
             span.finish(receipt.state.as_str());
             json!({"ok": true, "status": receipt.state.as_str(), "detail": receipt.detail})
         }
