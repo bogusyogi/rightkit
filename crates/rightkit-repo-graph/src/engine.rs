@@ -183,6 +183,7 @@ impl NativeBlueprintOperation {
                                 "no persisted Blueprint generation exists",
                             )
                         })?;
+                    refuse_build_seed(db_path, generation.source_observation.as_ref())?;
                     (
                         generation.generation_id().unwrap_or("").to_owned(),
                         crate::lib_application_snapshots::get_snapshot(&connection, name)?,
@@ -201,6 +202,7 @@ impl NativeBlueprintOperation {
                             "no persisted Blueprint generation exists",
                         )
                     })?;
+                refuse_build_seed(db_path, generation.source_observation.as_ref())?;
                 let generation_id = generation.generation_id().unwrap_or("").to_owned();
                 let snapshots = crate::lib_application_snapshots::list_snapshots(&connection)?;
                 Ok(
@@ -218,6 +220,7 @@ impl NativeBlueprintOperation {
                             "no persisted Blueprint generation exists",
                         )
                     })?;
+                refuse_build_seed(db_path, generation.source_observation.as_ref())?;
                 let generation_id = generation.generation_id().unwrap_or("").to_owned();
                 let limit = request
                     .input
@@ -4368,7 +4371,10 @@ fn is_build_seed(observation: Option<&Value>) -> bool {
 
 /// No reader answers from a batched build's seed: `blueprint_construction_in_progress` while its
 /// builder holds the lease, `blueprint_store_missing` once it is gone, as before any build.
-fn refuse_build_seed(db_path: &Path, observation: Option<&Value>) -> Result<(), BlueprintError> {
+pub(crate) fn refuse_build_seed(
+    db_path: &Path,
+    observation: Option<&Value>,
+) -> Result<(), BlueprintError> {
     if !is_build_seed(observation) {
         return Ok(());
     }
@@ -5320,6 +5326,7 @@ fn architecture_changes(
                 "no persisted Blueprint generation exists",
             )
         })?;
+    refuse_build_seed(db_path, envelope.source_observation.as_ref())?;
     let (generation, source_observation) = graph_metadata_from_envelope(envelope)?;
     ensure_generation_id(request, &generation.generation_id)?;
     let limit = request
