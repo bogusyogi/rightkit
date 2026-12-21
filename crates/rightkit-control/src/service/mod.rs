@@ -55,6 +55,9 @@ pub struct OwnerSession {
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+pub use session::admit_dev_entry;
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub fn owner_session() -> Option<OwnerSession> {
     session::current()
 }

@@ -1,6 +1,8 @@
-import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { inflateRawSync } from "node:zlib";
+import { gunzipSync, inflateRawSync } from "node:zlib";
+import { spawnSync } from "./background-process.mjs";
 
 const WEB_QA = JSON.parse(readFileSync(new URL("./release-switch-registry.json", import.meta.url), "utf8")).webQa;
 export const WEB_QA_MARKER = WEB_QA.marker;
@@ -9,6 +11,8 @@ export const WEB_QA_RETIRED = Object.freeze([...WEB_QA.retired]);
 
 export const QA_CONTROL_MARKER = "RIGHTKIT-QA-CONTROL-SERVER-PRESENT";
 export const DEV_INSPECT_MARKER = "RIGHTKIT-SHELL-DEV-INSPECT-COMPILED";
+// An app's private dev entry point (<app>-dev) prints this text at start, so every build of it carries the text (rightkit#2472).
+export const PRIVATE_DEV_ENTRY_MARKER = "RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT";
 const MARKER = Buffer.from(QA_CONTROL_MARKER, "latin1");
 const CHUNK = 4 * 1024 * 1024;
 
@@ -17,6 +21,8 @@ export const QA_RULES = Object.freeze([
   // ships in every app; it is not refused here (qa-control-service.test.mjs).
   { id: "qa-control-server", min: 1, label: "legacy embedded RightKit QA control server (rightkit-qa control, or rightkit-qa-driver qa-control)",
     signatures: [{ id: "marker", text: QA_CONTROL_MARKER }] },
+  { id: "private-dev-entry", min: 1, label: "the app's private dev entry point (<app>-dev)",
+    signatures: [{ id: "marker", text: PRIVATE_DEV_ENTRY_MARKER }] },
   { id: "shell-dev-inspect", min: 1, marker: DEV_INSPECT_MARKER, label: "rightkit-tauri-shell developer inspection (rightkit-tauri-shell dev-inspect)",
     signatures: [{ id: "marker", text: DEV_INSPECT_MARKER }] },
   { id: "wdio-webdriver", min: 2, label: "tauri-plugin-wdio-webdriver test driver (app qa-native/dev-native)",
@@ -336,6 +342,60 @@ export function assertNoQaControl(paths, label = "release", { requireBinary = fa
   );
 }
 
+// Refuses the private dev entry point where bytes leave the machine: notarization, Windows production signing and every
+// upload. Items are paths (files or bundles) or Buffers; zip and gzip archives and, on a Mac, disk images are opened.
+// An NSIS installer cannot be opened: its EXE is scanned before it is packed. A missing path is the caller's own check.
+const DEV_ENTRY = Buffer.from(PRIVATE_DEV_ENTRY_MARKER, "latin1");
+const DEV_ENTRY_REASON = QA_RULES.find((rule) => rule.id === "private-dev-entry").label;
+function devEntryInBytes(bytes, name) {
+  if (bytes.includes(DEV_ENTRY)) return [{ file: name, reason: DEV_ENTRY_REASON }];
+  if (isZipHeader(bytes.subarray(0, 4))) return bufferQaFindings(bytes).filter((f) => f.rule === "private-dev-entry" || f.rule === "unscannable").map((f) => ({ file: name, reason: f.reason }));
+  if (bytes.length < 3 || bytes[0] !== 0x1f || bytes[1] !== 0x8b || bytes[2] !== 8) return [];
+  try { return devEntryInBytes(gunzipSync(bytes), name); }
+  catch (error) { return [{ file: name, reason: `the gzip archive cannot be inspected: ${error.code ?? error.message}` }]; }
+}
+function isDiskImage(fd, size) {
+  const tail = Buffer.alloc(4);
+  return size >= 512 && readSync(fd, tail, 0, 4, size - 512) === 4 && tail.toString("latin1") === "koly";
+}
+function devEntryInDiskImage(file, { run = spawnSync, platform = process.platform } = {}) {
+  if (platform !== "darwin") { console.log(`right-release: ${file}: a disk image is opened only on a Mac; its app was scanned before packing`); return []; }
+  const mount = mkdtempSync(path.join(tmpdir(), "rk-dev-entry-"));
+  try {
+    const attached = run("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-noautoopen", "-noverify", "-mountpoint", mount, file], { encoding: "utf8", input: "Y\n" });
+    if (attached.status !== 0) return [{ file, reason: `the disk image cannot be inspected: ${String(attached.stderr ?? attached.error?.message).trim()}` }];
+    try { return devEntryInPath(mount); }
+    finally { run("/usr/bin/hdiutil", ["detach", "-force", mount], { encoding: "utf8" }); }
+  } finally { rmdirSync(mount); }
+}
+function devEntryInPath(target) {
+  const stat = lstatSync(target);
+  if (stat.isDirectory()) return readdirSync(target).flatMap((name) => { try { return devEntryInPath(path.join(target, name)); } catch (error) { if (error.code === "EACCES" && name.startsWith(".")) return []; throw error; } });
+  if (!stat.isFile()) return [];
+  const fd = openSync(target, "r");
+  try {
+    const head = Buffer.alloc(4);
+    readSync(fd, head, 0, 4, 0);
+    if (isDiskImage(fd, stat.size)) return devEntryInDiskImage(target);
+    if (isZipHeader(head)) return scanForQaControl([target]).filter((f) => f.rule === "private-dev-entry" || f.rule === "unscannable");
+    if (head[0] === 0x1f && head[1] === 0x8b) return devEntryInBytes(readFileSync(target), target);
+    const chunk = Buffer.alloc(CHUNK);
+    let tail = Buffer.alloc(0), read;
+    while ((read = readSync(fd, chunk, 0, CHUNK, null)) > 0) {
+      const window = Buffer.concat([tail, chunk.subarray(0, read)]);
+      if (window.includes(DEV_ENTRY)) return [{ file: target, reason: DEV_ENTRY_REASON }];
+      tail = window.subarray(Math.max(0, window.length - DEV_ENTRY.length + 1));
+    }
+    return [];
+  } finally { closeSync(fd); }
+}
+export function assertNoPrivateDevEntry(items, label) {
+  const found = items.filter(Boolean).flatMap((item) => {
+    if (Buffer.isBuffer(item)) return devEntryInBytes(item, "<bytes>");
+    return existsSync(item) ? devEntryInPath(realpathSync(item)) : [];
+  });
+  if (found.length) throw new Error(`${label} refused: a build with the app's private dev entry point never leaves this machine, and neither does an archive that cannot be inspected for it:\n${found.map((f) => `- ${f.file}: ${f.reason}`).join("\n")}`);
+}
 export const WEB_MOCK_MARKERS = Object.freeze([
   { id: "platform-qa-selector", pattern: /__RIGHTKIT_QA_PLATFORM__/ },
   { id: "platform-qa-environment", pattern: /\bRIGHTKIT_QA_PLATFORM\b/ },

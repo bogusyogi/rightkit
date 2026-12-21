@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.9
+
+- Added to the `right-ctl` CLI: `qa open`, `qa do` and `qa close`, one agent session on an app's private dev entry point (rightkit#2472). The library is unchanged.
+
 ## 0.4.8
 
 - Additive, Breaking: none.

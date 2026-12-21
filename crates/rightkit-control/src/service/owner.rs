@@ -11,7 +11,9 @@ use rightkit_automation::control::lease::{
     ControlSession, InputError, InputLease, InputOutcome, LeaseError, LeaseSnapshot,
     UnacknowledgedInputDecision,
 };
-use rightkit_daemon::{host, Allowlist, CallContext, Emit, Handler, ServiceConfig, ServiceError};
+use rightkit_daemon::{
+    host, Allowlist, CallContext, Emit, Handler, HostExpectation, ServiceConfig, ServiceError,
+};
 use rightkit_roots::Suite;
 use serde_json::{json, Value};
 use std::borrow::Cow;
@@ -56,6 +58,7 @@ fn owner_orders() -> impl Iterator<Item = &'static str> {
 }
 
 struct OwnerDoor {
+    tester: Option<&'static HostExpectation>,
     token: String,
     default_label: String,
     shots: PathBuf,
@@ -255,7 +258,7 @@ impl<R: Runtime> Handler for OwnerService<R> {
                 format!("app '{}' may not call {method}", cx.app()),
             ));
         }
-        session::verify_pass(self.app)
+        session::verify_caller(self.app, self.owner.tester, cx)
             .map_err(|reason| ServiceError::new(token::REFUSED_CODE, reason))?;
         token::authorize(&self.owner.token, params)
             .map_err(|r| ServiceError::new(token::REFUSED_CODE, r.message()))?;
@@ -553,6 +556,7 @@ pub fn host_owner<R: Runtime>(
     );
     let allow = Allowlist::new().allow(QA_APP, owner_orders());
     let door = OwnerDoor {
+        tester: opened.tester.as_ref(),
         token: opened.token.clone(),
         default_label,
         shots: suite.private_service_subdir(&service, "shots")?,

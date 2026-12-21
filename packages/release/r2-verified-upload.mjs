@@ -1,3 +1,4 @@
+import { assertNoPrivateDevEntry } from "./qa-control-scan.mjs";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
 import { assertArtifactUnchanged, PublicationError, readVerifiedArtifact, verifyArtifactFile } from "./publication-artifacts.mjs";
@@ -28,16 +29,10 @@ async function inProcessUpload({ file, bytes, artifact, key, bucket, env, fetchI
   }
 }
 
-export async function putVerifiedR2Artifact(artifact, key, bucket, { env = process.env, fetchImpl, sleep } = {}) {
-  if (!validRoute(key, bucket)) throw new PublicationError("PUBLICATION_ROUTE_INVALID", "invalid R2 publication route");
-  const bytes = assertArtifactUnchanged(artifact);
-  await inProcessUpload({ file: artifact.file, bytes: bytes.length < R2_MULTIPART_THRESHOLD_BYTES ? bytes : null, artifact, key, bucket, env, fetchImpl, sleep });
-  return artifact;
-}
-
 export function uploadVerifiedR2Artifact(artifact, key, bucket, { run = spawnSync, env = process.env, cwd } = {}) {
   if (!["public", "private"].includes(bucket) || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(key ?? "") || key.includes("..")) throw new PublicationError("PUBLICATION_ROUTE_INVALID", "invalid R2 publication route");
   const input = assertArtifactUnchanged(artifact);
+  assertNoPrivateDevEntry([input], "R2 upload");
   const cleanEnv = { ...env, CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID || "03ae77ccd7a07bcbb2dcfde47fa7ba3a" };
   for (const name of ["CLOUDFLARE_API_KEY", "CLOUDFLARE_EMAIL", "CF_API_KEY", "CF_EMAIL"]) delete cleanEnv[name];
   const result = run("pnpm", ["dlx", "wrangler@4", "r2", "object", "put", `${bucket === "public" ? "rightapps-downloads" : "rightapps-updates"}/${key}`, "--pipe", "--remote"], {
@@ -49,6 +44,7 @@ export function uploadVerifiedR2Artifact(artifact, key, bucket, { run = spawnSyn
 export async function uploadVerifiedR2File(file, evidence, key, bucket, { run = spawnSync, env = process.env, cwd, dryRun = false, fetchImpl, sleep } = {}) {
   if (!["public", "private"].includes(bucket) || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(key ?? "") || key.includes("..")) throw new PublicationError("PUBLICATION_ROUTE_INVALID", "invalid R2 publication route");
   const artifact = verifyArtifactFile(file, evidence);
+  assertNoPrivateDevEntry([file], "R2 upload");
   if (dryRun) return artifact;
   const bytes = artifact.sizeBytes < R2_MULTIPART_THRESHOLD_BYTES ? readVerifiedArtifact(file, evidence).bytes : null;
   await inProcessUpload({ file, bytes, artifact, key, bucket, env, fetchImpl, sleep });

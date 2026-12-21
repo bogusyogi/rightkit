@@ -6,5 +6,10 @@ mod service;
 
 #[cfg(feature = "service")]
 pub use rightkit_daemon::{PeerPolicy, SigningIdentity};
+#[cfg(all(
+    feature = "service",
+    any(windows, target_os = "macos", target_os = "linux")
+))]
+pub use service::admit_dev_entry;
 #[cfg(feature = "service")]
 pub use service::{builder, owner_session, CommandError, Control, OwnerSession};

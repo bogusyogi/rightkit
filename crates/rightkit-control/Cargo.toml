@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-control"
-version = "0.6.9"
+version = "0.6.10"
 edition = "2021"
 rust-version = "1.98.0"
 license = "MIT OR Apache-2.0"
@@ -46,3 +46,6 @@ gdk-sys = { version = "0.18", optional = true }
 cairo-rs = { version = "0.18", features = ["png"], optional = true }
 javascriptcore-rs-sys = { version = "1.1", optional = true }
 webkit2gtk-sys = { version = "2.0.2", features = ["v2_22"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"
