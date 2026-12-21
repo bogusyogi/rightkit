@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.120-rc.15
+
+- `targets.mac.macPackage.devEntry` and `targets.win.winPackage.devEntry` (`{ package, bin }`) build an app's private dev entry point with the Cargo inputs of the app build, so the app library is compiled once. The build fails if that binary does not carry `RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT` (rightkit#2472).
+- macOS notarization, Windows production signing, R2 publication and GitHub uploads refuse any file or bundle that carries that marker.
+
 ## 0.6.120-rc.14
 
 - A new QA runner is approved only on the host, after native owner authentication (Touch ID or the Mac password, Windows Hello or PIN) and with the reviewed `--sha256`. A typed `set_by` in the shipped policy no longer admits a runner, and a revoked runner stays revoked over a host approval (rightkit#2472).
