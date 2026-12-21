@@ -548,10 +548,13 @@ impl RefreshView {
         Ok(readers)
     }
 
-    /// Stored rows a rebuild of `path` rewrites: its nodes and the edges leaving them.
+    /// Stored rows a rebuild of `path` rewrites: its nodes and the edges leaving them. A path with
+    /// no stored file row counts no file row, so an absent path costs 0 and callers can tell a new
+    /// file from a stored one.
     pub(crate) fn rows_for_path(&self, path: &str) -> Result<u64, BlueprintError> {
         let rows: i64 = db(self.conn.query_row(
-            "SELECT 1 + (SELECT COUNT(*) FROM symbols WHERE path = ?1) \
+            "SELECT EXISTS(SELECT 1 FROM files WHERE path = ?1) \
+             + (SELECT COUNT(*) FROM symbols WHERE path = ?1) \
              + (SELECT COUNT(*) FROM edges WHERE source IN (SELECT id FROM symbols WHERE path = ?1)) \
              + (SELECT COUNT(*) FROM edges WHERE source = 'file:' || ?1)",
             [path],

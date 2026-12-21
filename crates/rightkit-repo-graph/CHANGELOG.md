@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4
+
+- First builds now charge each new file the intended estimate of 100 rows. Previously an empty store counted one row per file, allowing up to 12,288 files into a batch. The existing budget now admits at most 122 new files per batch. Stored files keep their existing counts.
+
 ## 0.4.3
 
 Invariant B5, an incremental refresh equals a full build (rightkit#2170), found by Pulse journeys J-040 and J-041, which passed on Linux with the first refresh fixes (J-040 over 25 random edit sequences on real Pulse sources; J-041's same-size rewrite, rename storm, deleted directory, killed refresh and branch switch). Also Rust imports and file inputs in the graph, bounded memory and graph retention.
