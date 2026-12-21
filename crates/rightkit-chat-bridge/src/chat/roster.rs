@@ -1995,14 +1995,17 @@ fn resolve_exact(peers: &[Peer], query: &str) -> Result<(Peer, Option<String>), 
 }
 
 #[cfg(test)]
-mod lock_tests {
+pub(super) mod lock_tests {
     use super::*;
     use std::sync::mpsc;
 
-    /// The tests here that set the Desktop memo or the lookup count, one at a time.
+    /// The tests here that set the Desktop memo or the lookup count, one at a time. A test
+    /// elsewhere in the unit binary whose work runs a real roster sweep (`local_sessions`, which
+    /// walks the folders over the same process-wide memo) takes this guard too, so the sweep
+    /// never runs while one of these tests has the memo swapped for its own.
     static SERIAL: Mutex<()> = Mutex::new(());
 
-    fn serial() -> std::sync::MutexGuard<'static, ()> {
+    pub(in crate::chat) fn serial() -> std::sync::MutexGuard<'static, ()> {
         SERIAL.lock().unwrap_or_else(|p| p.into_inner())
     }
 
