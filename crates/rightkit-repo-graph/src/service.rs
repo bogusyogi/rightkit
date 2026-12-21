@@ -1040,11 +1040,21 @@ impl NativeService {
     }
 
     pub fn start(&self) -> Result<ServiceStatus, ServiceError> {
+        self.start_with_cancellation(CancellationToken::new())
+    }
+
+    /// Start the service, running pending-refresh replay and the initial
+    /// watcher snapshot under the caller's `cancellation` token so a host
+    /// can cancel startup work.
+    pub fn start_with_cancellation(
+        &self,
+        cancellation: CancellationToken,
+    ) -> Result<ServiceStatus, ServiceError> {
         let _operation = self
             .watcher_operation
             .lock()
             .map_err(|_| ServiceError::Watcher("service_state_unavailable".into()))?;
-        let (pending, operation, workspace_root, cancellation) = {
+        let (pending, operation, workspace_root) = {
             let mut inner = self
                 .inner
                 .lock()
@@ -1067,14 +1077,12 @@ impl NativeService {
             inner.state = None;
             inner.detail = None;
             inner.start_attempts = inner.start_attempts.saturating_add(1);
-            let cancellation = CancellationToken::new();
             inner.active_cancellation = Some(cancellation.clone());
             self.emit_locked(&mut inner, LifecycleEventKind::StartRequested, None);
             (
                 std::mem::take(&mut inner.pending_refreshes),
                 self.operation.clone(),
                 self.config.workspace_root.to_string_lossy().into_owned(),
-                cancellation,
             )
         };
 
