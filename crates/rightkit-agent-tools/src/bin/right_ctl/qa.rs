@@ -3,7 +3,8 @@
 //! passes orders to it and closes it. It judges nothing, and it reads no result as pass or fail.
 //!
 //! The dev app itself refuses to start while the live app runs or a recovery is pending, takes the
-//! snapshot before it opens anything, and restores it when it is started with [`RESTORE_FLAG`].
+//! snapshot before it opens anything when started with [`SESSION_FLAG`], and restores it once it has
+//! ended; started with [`RESTORE_FLAG`] it reports whether that restore is verified.
 use rightkit_agent_tools::ToolError;
 use rightkit_child_process::{AdoptedIdentity, StartToken};
 use rightkit_daemon::{read_live_record, stop_identity, Client, StopOptions, Suite};
@@ -18,6 +19,7 @@ use std::time::{Duration, Instant};
 const TOKEN_ENV: &str = "RIGHTKIT_QA_CONTROL_TOKEN_FILE";
 const TOKEN_PARAM: &str = "rkAuth";
 const TESTER: &str = "right-qa";
+const SESSION_FLAG: &str = "--qa-session";
 const RESTORE_FLAG: &str = "--qa-restore";
 const OPEN_WAIT: Duration = Duration::from_secs(120);
 const ORDER_WAIT: Duration = Duration::from_secs(60);
@@ -211,6 +213,7 @@ fn open(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     let sink =
         std::fs::File::create(&log).map_err(|e| failed(format!("cannot open the log: {e}")))?;
     let mut child = Command::new(exe)
+        .arg(SESSION_FLAG)
         .env(TOKEN_ENV, &token_file)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
