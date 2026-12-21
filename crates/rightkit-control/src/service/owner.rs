@@ -12,7 +12,8 @@ use rightkit_automation::control::lease::{
     UnacknowledgedInputDecision,
 };
 use rightkit_daemon::{
-    host, Allowlist, CallContext, Emit, Handler, HostExpectation, ServiceConfig, ServiceError};
+    host, Allowlist, CallContext, Emit, Handler, HostExpectation, ServiceConfig, ServiceError,
+};
 use rightkit_roots::Suite;
 use serde_json::{json, Value};
 use std::borrow::Cow;
