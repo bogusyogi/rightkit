@@ -215,7 +215,7 @@ export function expandWinPackageTarget(target, { appRoot, config = {}, env = pro
   };
 }
 
-const MAC_KEYS = new Set(["universal", "triple", "tauriCwd", "features", "profile", "tauriConfig", "prepare", "postBuild", "cleanup", "cargoTargetRoot", "updater", "stageSidecars", "nativeHelpers", "prebuilt"]);
+const MAC_KEYS = new Set(["universal", "triple", "tauriCwd", "features", "profile", "tauriConfig", "prepare", "postBuild", "cleanup", "cargoTargetRoot", "updater", "stageSidecars", "nativeHelpers", "prebuilt", "devEntry"]);
 const MAC_TAURI_ONLY_KEYS = ["features", "profile", "tauriConfig", "tauriCwd", "stageSidecars", "cargoTargetRoot", "universal", "triple"];
 const STAGE_SIDECARS_KEYS = new Set(["config", "receipt"]);
 const UNIVERSAL_PREBUILT = "prebuilt";
@@ -309,6 +309,15 @@ export function expandMacPackageTarget(target, { appRoot, config = {}, env = pro
   const args = ["exec", "tauri", "build", "--target", triple, "--bundles", "app", "--no-sign", ...configArgs(extras, appRoot, cwd), "--config", JSON.stringify(override)];
   if (spec.features?.length) args.push("--features", spec.features.join(","));
   args.push(...buildCargoArgs(extras));
+  if (spec.devEntry !== undefined) {
+    const dev = spec.devEntry;
+    const name = (value) => typeof value === "string" && /^[A-Za-z0-9_-]+$/.test(value);
+    if (!isObject(dev) || Object.keys(dev).some((key) => !["package", "bin"].includes(key)) || !name(dev.package) || !name(dev.bin)) fail("targets.mac.macPackage.devEntry must be { package, bin }: the Cargo package and binary of the app's private dev entry point");
+    if (prebuilt) fail("targets.mac.macPackage.devEntry is built by the Tauri build recipe; a prebuilt app builds its own");
+    if (extras.tauriConfig) fail("targets.mac.macPackage.devEntry does not support tauriConfig yet: the dev entry point must compile against the exact Tauri configuration of the app build");
+    const devTriple = triple === "universal-apple-darwin" ? (process.arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin") : triple;
+    extras.postBuild.push({ cmd: "cargo", args: ["build", "-p", dev.package, "--bin", dev.bin, "--target", devTriple, ...(extras.profile ? ["--profile", extras.profile] : ["--release"]), "--locked", "-vv"], cwd, env: { TAURI_CONFIG: JSON.stringify(override) } });
+  }
   const mapPath = targetRootMapper({ spec, appRoot, cwd, env, resolveTargetRoot, label: "targets.mac.macPackage", deferSplitTarget, ...(managedRoots ? { managedRoots } : {}) });
   const app = mapPath(target.notarize.app);
   const entryFile = (entry) => (typeof entry === "string" ? entry : entry?.file);
