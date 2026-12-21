@@ -3299,9 +3299,6 @@ impl ScanBudget {
 /// Whether `meta` (from `symlink_metadata`) describes something that is not a link: no symbolic
 /// link and, on Windows, no junction or other reparse point.
 fn not_a_link(meta: &std::fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return false;
-    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -3310,7 +3307,7 @@ fn not_a_link(meta: &std::fs::Metadata) -> bool {
             return false;
         }
     }
-    true
+    !meta.file_type().is_symlink()
 }
 
 /// How a folder named in the offline-reply proofs looks on disk: a plain folder, absent, or
