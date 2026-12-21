@@ -157,7 +157,8 @@ impl AppProfile {
     }
 
     /// The built-in profile for `app`: HeardRight is sensitive, dictation-protected and carries the
-    /// speech tools; everything else is standard.
+    /// speech tools. Every other app gets what its public door serves: `health` and any command.
+    /// The door refuses every other control method, so the profile does not advertise them.
     pub fn for_app(app: &str) -> Self {
         match app {
             "heardright" => Self::sensitive(
@@ -166,7 +167,7 @@ impl AppProfile {
             )
             .with_dictation_rules()
             .with_speech(),
-            _ => Self::standard(app),
+            _ => Self::standard(app).with_methods(&["health", "command"]),
         }
     }
 
@@ -205,7 +206,12 @@ impl AppProfile {
         {
             endpoint = endpoint.with_token_file(f);
         }
-        Ok(self.with_http(endpoint))
+        // The HTTP endpoint is the app's own control surface, not the public door: it keeps every control method.
+        let mut profile = self;
+        if !profile.sensitive && profile.app != LOCKED_APP {
+            profile = profile.with_methods(CONTROL_METHODS);
+        }
+        Ok(profile.with_http(endpoint))
     }
 
     pub fn with_methods(mut self, methods: &[&str]) -> Self {
