@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { invokedDirectly } from "./invoked-directly.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -87,4 +88,4 @@ export async function main(argv = process.argv.slice(2), { out = console.log } =
   return 0;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) process.exitCode = await main();
+if (invokedDirectly(import.meta.url)) process.exitCode = await main();

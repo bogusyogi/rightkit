@@ -1,6 +1,68 @@
+import { createHash } from "node:crypto";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import path from "node:path";
+import { spawnSync } from "./background-process.mjs";
+
 // The names of the sealed manifest's files whose SHA-256 is not one of `digests` (the digests the gate stored for the commit).
 // A sealed file the gate did not store is bytes the gate did not produce (orthic#36 RK-03, "bind admitted inputs to final bytes").
 const HEX64 = /^[0-9a-f]{64}$/;
+
+function lockFailure(name, reason) {
+  throw Object.assign(new Error(`release lockfile ${name}: ${reason}`), { code: "RK_LOCKFILE_DRIFT" });
+}
+
+function gitBytes(repoRoot, args, name) {
+  const result = spawnSync("git", ["--no-replace-objects", ...args], { cwd: repoRoot, maxBuffer: 64 * 1024 * 1024 });
+  if (result.status !== 0 || result.error) lockFailure(name, "cannot read selected Git object");
+  return result.stdout;
+}
+
+// Git owns the inventory, including nested workspaces. Gate snapshots have no .git,
+// so read objects in the checkout and compare bytes in the actual source tree.
+export function lockfileDigestsForBuild({ repoRoot, sourceRoot = repoRoot, commit }) {
+  if (!/^[0-9a-f]{40}$/.test(commit ?? "")) lockFailure("inventory", "requires a full commit id");
+  const root = realpathSync.native(sourceRoot);
+  const tree = gitBytes(repoRoot, ["ls-tree", "-rz", "--full-tree", commit], "inventory");
+  const digests = {};
+  const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  for (const record of tree.toString("utf8").split("\0")) {
+    if (!record) continue;
+    const tab = record.indexOf("\t");
+    const name = record.slice(tab + 1);
+    if (!/(^|\/)(Cargo\.lock|pnpm-lock\.yaml)$/.test(name)) continue;
+    const [mode, type, oid] = record.slice(0, tab).split(" ");
+    if (type !== "blob" || !/^100(644|755)$/.test(mode) || name.includes("\\") || name.split("/").some((p) => !p || p === ".." || p === ".")) {
+      lockFailure(name, "expected a regular tracked file");
+    }
+    const file = path.join(root, name);
+    let bytes;
+    try {
+      if (!lstatSync(file).isFile() || path.relative(file, realpathSync.native(file))) lockFailure(name, "source contains a link or non-file");
+      bytes = readFileSync(file);
+    } catch (error) {
+      if (error.code === "RK_LOCKFILE_DRIFT") throw error;
+      lockFailure(name, "missing or unreadable in the release source");
+    }
+    const expected = sha(gitBytes(repoRoot, ["cat-file", "blob", oid], name));
+    if (sha(bytes) !== expected) lockFailure(name, `source bytes differ from ${commit}`);
+    digests[name] = expected;
+  }
+  return digests;
+}
+
+/** Require exactly the producer's inventory. A missing map can never account for a tracked lock. */
+export function verifyLockfileDigestForSeal({ repoRoot, sourceRoot = repoRoot, commit, lockfiles }) {
+  const current = lockfileDigestsForBuild({ repoRoot, sourceRoot, commit });
+  if (lockfiles !== undefined && (!lockfiles || typeof lockfiles !== "object" || Array.isArray(lockfiles))) lockFailure("inventory", "invalid producer evidence");
+  for (const [name, digest] of Object.entries(current)) {
+    if (!lockfiles || !Object.hasOwn(lockfiles, name)) lockFailure(name, "missing build digest, rebuild the unsigned app");
+    if (lockfiles[name] !== digest) lockFailure(name, "build digest differs from the selected commit");
+  }
+  for (const name of Object.keys(lockfiles ?? {})) {
+    if (!Object.hasOwn(current, name)) lockFailure(name, "absent from the selected commit");
+  }
+  return current;
+}
 
 export function unboundSealedFiles(files, digests) {
   const known = new Set(digests);

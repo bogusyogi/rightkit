@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { invokedDirectly } from "./invoked-directly.mjs";
 // `right-release rustright-stage` (#1465) is the RightKit entry to RustRight's own stage scripts: tools/install/xps-stage.ps1 on Windows and
 // tools/install/mac-local-stage.sh on macOS. They take the four binaries (broker, client, watchdog, installer) from the gate's compile output
 // for HEAD through `rustright-install gate-output`, sign them, stage, approve, and write the cutover script that also rotates the gate's broker
@@ -90,4 +91,4 @@ export function main(argv = process.argv.slice(2)) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = main();
+if (invokedDirectly(import.meta.url)) process.exitCode = main();

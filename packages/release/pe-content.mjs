@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { invokedDirectly } from "./invoked-directly.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readPeImports } from "./pe-imports.mjs";
@@ -120,4 +121,4 @@ export function main(argv = process.argv.slice(2), out = console) {
   }
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) process.exit(main());
+if (invokedDirectly(import.meta.url)) process.exit(main());

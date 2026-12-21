@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { invokedDirectly } from "./invoked-directly.mjs";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -173,4 +174,4 @@ export function main(args = process.argv.slice(2), options = {}) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) main();
+if (invokedDirectly(import.meta.url)) main();

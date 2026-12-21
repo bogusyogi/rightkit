@@ -1,3 +1,4 @@
+import { invokedDirectly } from "./invoked-directly.mjs";
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -369,7 +370,7 @@ export function checkCrateAdvisoryExceptions({ root = process.cwd(), now = new D
   return problems;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (invokedDirectly(import.meta.url)) {
   const args = process.argv.slice(2);
   const root = path.resolve(import.meta.dirname, '..', '..');
   const problems = checkCrateAdvisoryExceptions({ root, allowPending: args.includes('--allow-pending') });

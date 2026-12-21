@@ -26,24 +26,8 @@ export const APP_CALLERS = Object.freeze({
       why: "the check job rendered into every consumer app's ci, qualification, package-smoke, release-candidate, swift-check and publish-npm lanes",
       repo: "app",
     }),
-    Object.freeze({
-      id: "desktop-app-template",
-      file: "desktop-app-template/package.json",
-      kind: "exit0",
-      marker: '"check": "rightkit-gate check"',
-      args: ["check"],
-      why: "the template's npm check script",
-      repo: "app",
-    }),
-    Object.freeze({
-      id: "e2e-app",
-      file: "e2e-app/package.json",
-      kind: "exit0",
-      marker: '"check": "rightkit-gate check"',
-      args: ["check"],
-      why: "the e2e app's npm check script",
-      repo: "app",
-    }),
+    // The desktop template now calls Gate directly from the documented CLI.
+    // Leave its manifest unlisted so filesNamingGate flags a restored alias.
     Object.freeze({
       id: "publish-admission",
       file: "scripts/ci/publish-admission.mjs",

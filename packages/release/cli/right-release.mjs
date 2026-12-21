@@ -5,72 +5,15 @@ import { fileURLToPath } from "node:url";
 import { assertReleaseExecutionAllowed } from "../execution-policy.mjs";
 import { installSpawnLedger } from "../spawn-ledger.mjs";
 import { hostUploadRefusalMessage } from "../host-upload-refusal.mjs";
+import { DISPATCH_SCRIPTS } from "../command-table.mjs";
+import { classifyCommand, commandAdmission, conflictingFlags, desktopPublication } from "../command-policy.mjs";
+import { POLICY_TIERS } from "../command-table.mjs";
 
 import { armCompilerTripwire } from "../compiler-tripwire.mjs";
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // Uploading and publishing an update start no compiler: the tripwire is armed for the script and everything it starts.
 const SIGN_SIDE_SCRIPTS = new Set(["upload-release.mjs", "publish-update.mjs", "github-release.mjs", "linux-publish.mjs"]);
-const commands = new Map([
-  ["release", "build-release.mjs"],
-  ["ship", "ship-command.mjs"],
-  ["build", "build-release.mjs"],
-  ["package", "build-release.mjs"],
-  ["publish", "upload-release.mjs"],
-  ["upload", "upload-release.mjs"],
-  ["admit-seal", "gate-admission-fill.mjs"],
-  ["deps", "deps.mjs"],
-  ["update", "outdated-command.mjs"],
-  ["publish-update", "publish-update.mjs"],
-  ["hardening", "hardeningscan.mjs"],
-  ["harden", "hardeningscan.mjs"],
-  ["hardeningscan", "hardeningscan.mjs"],
-  ["sign-windows", "sign-windows.mjs"],
-  ["sign-updater", "sign-updater.mjs"],
-  ["sign-mac-files", "sign-mac-files.mjs"],
-  ["sign-candidate", "sign-candidate.mjs"],
-  ["engine-locate", "engine-locator.mjs"],
-  ["stage-sidecar", "stage-sidecar-command.mjs"],
-  ["nsis-template", "nsis-upgrade-template.mjs"],
-  ["nsis-pack", "nsis-pack.mjs"],
-  ["rustright-stage", "rustright-stage.mjs"],
-  ["plugin-install", "plugin-delivery.mjs"],
-  ["linux-publish", "linux-publish.mjs"],
-  ["install-channels", "install-channels.mjs"],
-  ["stage-xcframework", "stage-xcframework.mjs"],
-  ["session-run", "interactive-session-run.mjs"],
-  ["assemble-app", "assemble-app-command.mjs"],
-  ["init", "init-command.mjs"],
-  ["pe", "pe-content.mjs"],
-  ["icons", "icon-pack.mjs"],
-  ["recipe-build", "recipe-build.mjs"],
-  ["signing-agent", "signing-agent-command.mjs"],
-  ["create-mac-updater", "create-mac-updater.mjs"],
-  ["mirror-root-artifact", "mirror-root-artifact.mjs"],
-  ["test", "test-command.mjs"],
-  ["web-build", "web-build.mjs"],
-  ["build-helpers", "build-helpers-command.mjs"],
-  ["license-notices", "npm-license-notices.mjs"],
-  ["provision-model", "provision-model-bundle.mjs"],
-  ["toolchain", "toolchain-swift.mjs"],
-  ["github", "github-release.mjs"],
-  ["cargo-target", "cargo-target.mjs"],
-  ["qa", "release-qa-command.mjs"],
-  ["journeys-build", "qa-journeys-build.mjs"],
-  ["windows-identity", "windows-identity.mjs"],
-  ["ownership", "ownership-command.mjs"],
-  ["ownership-approval", "ownership-approval-command.mjs"],
-  ["ownership-report", "ownership-report-command.mjs"],
-  ["ownership-mandatory", "ownership-mandatory-set.mjs"],
-  ["adoption-evidence", "adoption-evidence.mjs"],
-  ["swift-package", "swift-package-command.mjs"],
-  ["bundle-scan", "runtime-bundle-scan.mjs"],
-  ["check-release-dependencies", "release-dependencies-command.mjs"],
-  ["dist-scan", "dist-scan.mjs"],
-  ["identity-scan", "packaged-app-identity.mjs"],
-  ["apple-profile-create", "apple-profile-create.mjs"],
-  ["ios-credentials", "ios-credentials-command.mjs"],
-  ["sync", "app-sync-command.mjs"],
-]);
+const commands = DISPATCH_SCRIPTS;
 
 installSpawnLedger();
 const args = process.argv.slice(2);
@@ -103,6 +46,47 @@ async function requireGreenCheck() {
   process.exit(refused.exitCode);
 }
 const helpOrVersion = args.includes("-h") || args.includes("--help") || args.includes("-v") || args.includes("--version");
+// Refuse ambiguous flags and unqualified uploads before the app check.
+// Desktop publication, including a seal rehearsal, needs the selected gate result.
+{
+  const conflict = conflictingFlags(args);
+  if (conflict) { console.error(`right-release: ${conflict}`); process.exit(2); }
+  const verdict = classifyCommand(args);
+  const dryRun = args.includes("--dry-run") || args.includes("--check") || args.includes("--qualify-only");
+  if (!helpOrVersion && !dryRun && verdict.tier === POLICY_TIERS.hostRefusedLiveUpload) {
+    if (first === "ship" || first === "upload" || first === "publish-update") console.error("right-release: use ship --no-upload, then upload --release <sealed-id> --platform mac|win --tier patch|update");
+    else console.error(hostUploadRefusalMessage(`right-release ${args.slice(0, first === "addon" ? 2 : 1).join(" ")}`));
+    process.exit(2);
+  }
+  const signHalf = verdict.tier === POLICY_TIERS.hostAdmitted && (first === "package" || (first === "qa" && !["audit", "policy", "runner"].includes(args[1])));
+  if (!helpOrVersion && ((!dryRun && signHalf) || desktopPublication(args))) {
+    const { spawnSync } = await import("node:child_process");
+    const { readGateStored } = await import("../gate-release-admission.mjs");
+    const { readSourceSplit } = await import("../source-split.mjs");
+    const { appDirectory } = await import("../app-check.mjs");
+    // The commit and repository are the ones the command will build: the source split when one is set, else the repository of --config / --app-root, never the caller's working directory.
+    let split = null;
+    try { split = readSourceSplit(); } catch (error) { console.error(`right-release: ${error.code ?? "RK_SOURCE_SPLIT"}: ${error.message}; nothing was started`); process.exit(2); }
+    let repo; let commit;
+    if (split) { repo = split.checkout; commit = split.commit; } else {
+      const dir = appDirectory(args, process.cwd());
+      const git = (...a) => spawnSync("git", a, { cwd: dir, encoding: "utf8" });
+      const top = git("rev-parse", "--show-toplevel");
+      const head = git("rev-parse", "HEAD");
+      commit = head.status === 0 ? head.stdout.trim() : null;
+      repo = top.status === 0 ? top.stdout.trim() : dir;
+    }
+    const stored = readGateStored({ commit, to: "build", repo });
+    const admitted = commandAdmission(args, { stored });
+    if (!admitted.allowed) { console.error(`right-release ${first}: refused at entry: ${admitted.why}`); process.exit(2); }
+    // Report the specific input before the generic dirty-checkout guard runs.
+    if (first === "package" || desktopPublication(args)) {
+      const { lockfileDigestsForBuild } = await import("../sealed-file-binding.mjs");
+      try { lockfileDigestsForBuild({ repoRoot: repo, sourceRoot: split?.snapshot ?? repo, commit }); }
+      catch (error) { console.error(`right-release ${first}: ${error.message}`); process.exit(2); }
+    }
+  }
+}
 if (!first || first === "-h" || first === "--help") {
   printHelp();
   process.exit(0);
@@ -328,14 +312,14 @@ Commands:
                                                       Put the App Store Connect API key (stdin), key id and issuer into the login Keychain once, or check them; never a file (macOS)
   steps --qualification-plan --host <os> [--root <repo>] [--verify <file>]   Generate or verify source-bound gate and installed-QA obligations
   qa --stage installed --platform mac|win --release <id> [--qualification-plan <file>]   Run rightkit-qa (and the journeys lane when the config sets qa.journeys) and write the sealed QA receipt. Refused inside a QA run. The receipt must match the platform and release id, come from an approved runner digest, and show every release-critical journey passed
-                                                      Admission is per app (installed = upload and publish; there is no source stage, GATE-CONTRACT GC-A07), in qa-admission-policy.json: warn (default) records a refusal and continues; refuse blocks the publication. Only adrian moves an app from refuse back to warn, or approves a runner
+                                                      Admission is per app (installed = upload and publish; there is no source stage, GATE-CONTRACT GC-A07), in qa-admission-policy.json: a missing or invalid installed PASS blocks publication in either mode.
   journeys-build [--manifest <journeys.toml>] --id <journey id>...   The gate's derived step (gate v0.6.7+; never written in an app .gate.toml): build the named adapter journeys (manifest build argv without rustright) and keep each listing + executables under $CARGO_TARGET_DIR/journeys/<id> for right-release qa
   windows-identity [--config <file>] [--dry-run] [--json]   Recipe prepare row (Windows): build, stamp and sign the identity MSIX the release config declares in windows.identity
   qa audit [--app <dir>] [--json] [--since <YYYY-MM-DD>]            List installed QA status per release; exit 1 if an uploaded build lacks passing QA
   qa policy show | set --app <app> --mode warn|refuse --set-by <name> [--stage installed]
                                                       Show the QA admission policy, or set an app's mode (both stages, or one with --stage)
-  qa policy approve-runner --runner <file> --version <v> --platform mac|win --set-by adrian [--note <text>]
-                                                      Approve a rightkit-qa runner build for one platform: the file must report "rightkit-qa <v>" from --version and <v> must be the published version
+  qa policy approve-runner --host --runner <file> --version <v> --platform mac|win --sha256 <reviewed-digest> [--note <text>]
+                                                      Approve one reviewed runner locally with native owner authentication. The version must match the published or staged feed.
   admit-seal [--repo <dir>] [--commit <sha>] [--to compile|package]  After the gate build/package run passed: write gateAdmission into its sealed release (supports split producer/final signed seals)
   publish-update --release <id> --platform mac|win --tier patch|update
                                                       Upload sealed bytes to R2 & register RightApps

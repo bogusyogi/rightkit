@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { invokedDirectly } from "./invoked-directly.mjs";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -36,7 +37,7 @@ async function main() {
   }
 
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
+if (invokedDirectly(import.meta.url)) await main();
 
 function doctor({ config, configPath, root, repoRoot, options }) {
   validateAddonConfig(config, { root, platform: options.platform, allowMissingExecutables: true });

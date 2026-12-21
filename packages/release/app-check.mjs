@@ -1,3 +1,4 @@
+import { scanSnapshotEnforcement } from "./enforcement.mjs";
 import { validateSidecarManifest } from "./stage-sidecar.mjs";
 import fs from "node:fs";
 import os from "node:os";
@@ -1304,7 +1305,28 @@ function sidecarConfig({ root, files }) {
   return out;
 }
 
+// The Gate supplies the selected commit's file list. Scan it once for all seven rules.
+// Apply to desktop app repositories, including nested manifests, never the shared toolkit.
+function journeyEnforcement({ root, files, repo }) {
+  const manifests = files.filter((file) => /(?:^|\/)(?:journeys\.toml|rightkit-qa\.toml)$/.test(file));
+  // A release config with no journey manifest still names an app. With no manifest there is no journey scope, so only the
+  // zero-hit literal rule runs, on the native host sources where a debugging port is switched on.
+  const configs = manifests.length ? [] : files.filter((file) => /(?:^|\/)right-release\.config\.(?:mjs|json)$/.test(file));
+  if (!manifests.length && !configs.length) return [];
+  const toolkit = rightkitCheckout();
+  if (toolkit && sameDirectory(repo, toolkit)) return [];
+  const roots = [...manifests, ...configs].map((file) => path.posix.dirname(file));
+  const selected = files.filter((file) => roots.some((dir) => dir === "." || file.startsWith(dir + "/")) && (manifests.length || /\.(?:rs|swift|kt)$|(?:^|\/)tauri[^/]*\.conf\.json$/.test(file)));
+  const scan = scanSnapshotEnforcement({ root, files: selected, mode: "blocking", appOwned: true });
+  if (!manifests.length) scan.findings = scan.findings.filter((finding) => finding.id === "EN4");
+  return [
+    ...scan.findings.map(({ id, path: file, detail }) => ({ file, problem: id + " " + file + ": " + detail })),
+    ...scan.unreadable.map((file) => ({ file, problem: "EN1–EN7 could not read " + file })),
+  ];
+}
+
 export const RULES = Object.freeze([
+  { id: "journey-enforcement", gap: "EN1–EN7", run: journeyEnforcement },
   { id: "lint-waiver-added", gap: "G30", run: lintWaiversAdded },
   { id: "sidecar-config", gap: "G33", run: sidecarConfig },
   { id: "eol-policy", gap: "G04", run: eolPolicy },
@@ -1340,16 +1362,14 @@ export const RULES = Object.freeze([
   ...OWNERSHIP_CLASS_RULES,
 ]);
 
+
+// GC-A15 "one build": a rule that reads only committed files, commits, lockfiles or config runs in preflight, doctor, check, build, package and ship alike, so no static
+// violation can pass one and fail a later one. Only a rule that must open a built thing is deferred, and it must say which: `requiresArtifact`. No rule does today;
+// an entry here is the one way to put a rule at the release tier, and the reflection test in aggregate-static-findings.test.mjs fails on any other.
+export const ARTIFACT_KINDS = Object.freeze(["unsigned-app", "signed-bundle", "installed-app"]);
+export const REQUIRES_ARTIFACT = Object.freeze({});
 export const TIERS = Object.freeze(["compile", "release"]);
-export const COMPILE_TIER_IDS = Object.freeze(new Set([
-  "eol-policy", "file-url", "retired-alias", "qa-platform", "test-harness", "scenario-skip", "release-config", "skip-checks",
-  "qa-dev-server", "ffmpeg-release-escape", "switches-inventory", "speech-link", "e2e-under-cargo-test",
-  "scratch-checkout",
-  "lint-waiver-added",
-  "qa-runner-pin-mismatch", "lint-table-not-adopted", "rightkit-pin-behind-feed", "preseal-script-missing",
-  "rightkit-hooks-retired", "commit-citations", "version-already-sealed", "sign-receipt-in-snapshot", "notice-lock-digest",
-  "sidecar-config",
-]));
+export const COMPILE_TIER_IDS = Object.freeze(new Set(RULES.filter((rule) => !Object.hasOwn(REQUIRES_ARTIFACT, rule.id)).map((rule) => rule.id)));
 export const tierOf = (rule) => (COMPILE_TIER_IDS.has(rule.id) ? "compile" : "release");
 export function rulesForTier(tier, rules = RULES) {
   if (!TIERS.includes(tier)) throw new Error(`tier must be compile or release, not ${JSON.stringify(tier)}`);
@@ -1793,7 +1813,15 @@ export function guardCommand({ args, cwd = process.cwd(), run = runAppCheck, sou
   const inSnapshot = Boolean(source && typeof source.snapshot === "string" && source.snapshot);
   const kept = inSnapshot ? verdict({ commonDir: source.commonDir, tree: source.tree, tier, refuse: BUILD_REFUSES }) : null;
   if (kept?.passed()) return null;
-  const result = run({ repo, mode, ...(source ? { commit: source.commit } : {}), ...(inSnapshot ? { snapshot: source.snapshot } : {}), tier, label: "check", refuse: BUILD_REFUSES });
+  // G31 scans the configs of the app this command builds: its repo-relative directory, when it has a config (or --config/--app-root names one). A repo-wide check names none.
+  const appRel = (() => {
+    if (source) return null;
+    const named = args.some((a) => ["--config", "--app-root"].some((flag) => a === flag || a.startsWith(`${flag}=`)));
+    if (!named && !["right-release.config.json", "right-release.config.mjs"].some((file) => fs.existsSync(path.join(dir, file)))) return null;
+    const rel = path.relative(fs.realpathSync(repo), fs.realpathSync(dir)).split(path.sep).join("/");
+    return rel.startsWith("..") ? null : rel || ".";
+  })();
+  const result = run({ repo, mode, ...(appRel ? { releaseApps: [appRel] } : {}), ...(source ? { commit: source.commit } : {}), ...(inSnapshot ? { snapshot: source.snapshot } : {}), tier, label: "check", refuse: BUILD_REFUSES });
   if (result.exitCode === 0) { kept?.pass(); return null; }
   const why = result.exitCode === 2 ? "could not run" : "found problems";
   return { exitCode: 1, lines: [...result.lines, ...result.errLines, `right-release ${name}: the app check ${why} in ${repo}; nothing was started. Fix the above and commit, then run it again.`] };

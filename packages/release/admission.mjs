@@ -91,6 +91,7 @@ export async function runAdmission({
     } else if (outcome?.notRun) results.push({ id: row.id, tier: row.tier, status: "not-run", detail: outcome.notRun });
     else if (outcome?.na) results.push({ id: row.id, tier: row.tier, status: "n/a", detail: outcome.na });
     else if (outcome?.skipped) results.push({ id: row.id, tier: row.tier, status: "skipped", detail: outcome.skipped });
+    else if (outcome?.warn) results.push({ id: row.id, tier: row.tier, status: "warn", detail: outcome.warn });
     else results.push({ id: row.id, tier: row.tier, status: "ok", detail: "" });
   }
   const notRun = results.flatMap((row) => (row.status === "not-run" ? [{ id: row.id, reason: row.detail }] : row.alsoNotRun ? [{ id: row.id, reason: row.alsoNotRun }] : []));
@@ -105,7 +106,7 @@ function resolveBuildInputs(ctx) {
   }
 }
 
-const SYMBOL = { ok: "ok    ", fail: "FAIL  ", "not-run": "NOT RUN", "n/a": "n/a   ", skipped: "skipped", blocked: "BLOCKED" };
+const SYMBOL = { ok: "ok    ", fail: "FAIL  ", "not-run": "NOT RUN", "n/a": "n/a   ", skipped: "skipped", blocked: "BLOCKED", warn: "WARN   " };
 
 export function formatAdmission(result) {
   const counts = (status) => result.rows.filter((row) => row.status === status).length;

@@ -19,10 +19,10 @@ function tree(files) {
 }
 const run = (t, extra = {}) => rule.run({ releaseApps: ["."], ...t, ...extra });
 
-test("G31 is a release-tier rule", () => {
+test("G31 is a static rule: it runs in preflight and doctor with every other (GC-A15)", () => {
   assert.ok(rule, "source-switch-inventory is registered");
   assert.equal(rule.gap, "G31");
-  assert.equal(COMPILE_TIER_IDS.has("source-switch-inventory"), false);
+  assert.equal(COMPILE_TIER_IDS.has("source-switch-inventory"), true);
 });
 
 test("an unregistered read is a finding; a registered read and a nonShipped directory are not", () => {

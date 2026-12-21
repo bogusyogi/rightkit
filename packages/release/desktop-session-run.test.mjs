@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { desktopSessionRun, overSsh, runRequest } from "./desktop-session-run.mjs";
-import { windowsSigningContext, WindowsSigningTokenError } from "./sign-windows.mjs";
+import { windowsSigningContext, WindowsSigningCredentialError } from "./sign-windows.mjs";
 
 test("an SSH session is recognised by its OpenSSH variables", () => {
   assert.equal(overSsh({ SSH_CONNECTION: "10.0.0.2 5 10.0.0.3 22" }), true);
@@ -61,24 +61,22 @@ test("the task side writes the command's result, even when the command cannot st
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("over SSH on Windows the signing context runs its tools in the desktop session; otherwise directly", () => {
+test("the signing context never runs its tools in the desktop session: SSH, a redirected profile and the desktop all sign the same way", () => {
   const used = [];
-  const desktopRun = () => { used.push("desktop"); return { status: 1, stdout: "", stderr: "x" }; };
+  const run = () => { used.push("direct"); return { status: 0, stdout: "", stderr: "" }; };
   const env = { SSH_CONNECTION: "a b c d", PATH: "C:\\bin", LOCALAPPDATA: "C:\\L" };
-  windowsSigningContext({ processEnv: env, platform: "win32", desktopRun, userEnvReader: () => null, quiet: true }).checkToken();
-  assert.deepEqual(used, ["desktop"]);
-  windowsSigningContext({ processEnv: { PATH: "C:\\bin" }, platform: "win32", desktopRun, run: () => { used.push("direct"); return { status: 1 }; }, userEnvReader: () => null, quiet: true }).checkToken();
-  assert.deepEqual(used, ["desktop", "direct"]);
+  windowsSigningContext({ processEnv: env, platform: "win32", run, userEnvReader: () => null, quiet: true }).run("signtool.exe", ["verify"]);
+  assert.deepEqual(used, ["direct"]);
+  assert.equal(typeof windowsSigningContext({ processEnv: env, platform: "win32", userEnvReader: () => null, quiet: true }).checkToken, "undefined", "no az token check is left");
 });
 
-test("a missing logon session is reported as such, not as an expired sign-in", () => {
-  const e = new WindowsSigningTokenError("az account get-access-token exit 1: ERROR: ... Error code: -2147023888");
-  assert.match(e.message, /no Windows desktop logon session/);
+test("a missing or expired signer credential is named as it is, with no sign-in asked for", () => {
+  const e = new WindowsSigningCredentialError(["AZURE_TENANT_ID is not set (x)", "the orthic-dell-artifact-signer certificate expired on 2026-01-01 (3 day(s) ago): create a new one"]);
+  assert.equal(e.code, "SIGN_WINDOWS_CREDENTIAL_UNAVAILABLE");
+  assert.match(e.message, /AZURE_TENANT_ID is not set/);
+  assert.match(e.message, /expired on 2026-01-01/);
   assert.doesNotMatch(e.message, /az login/);
-  const other = new WindowsSigningTokenError("az account get-access-token exit 1: ERROR: Please run 'az login' to setup account.");
-  assert.doesNotMatch(other.message, /az login/, "az's own hint is stripped and the message never tells anyone to sign in");
-  assert.match(other.message, /almost never the cause/);
-  assert.match(other.message, /ClaudeProfiles/);
+  assert.match(e.message, /nobody signs in for it/);
 });
 test("the caller's environment changes reach the task, except SSH variables", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rk-desk-test-"));
@@ -125,4 +123,117 @@ test("reading the user environment never runs through the desktop-session task",
   const ctx = windowsSigningContext({ processEnv: { SSH_CONNECTION: "a b c d", PATH: "C:\\bin" }, platform: "win32", desktopRun, exists: () => false, quiet: true });
   ctx.env("LOCALAPPDATA");
   assert.equal(used.includes("powershell"), false);
+});
+
+test("Windows installed QA over SSH routes the GUI rightkit-qa runner through desktopSessionRun (symmetric with macOS Aqua runner)", async () => {
+  const { shouldUseWindowsDesktopQaRunner } = await import("./release-qa-command.mjs");
+  assert.equal(shouldUseWindowsDesktopQaRunner({ platform: "win32", env: { SSH_CONNECTION: "10.0.0.2 5 10.0.0.3 22" } }), true);
+  assert.equal(shouldUseWindowsDesktopQaRunner({ platform: "win32", env: {} }), false);
+  assert.equal(shouldUseWindowsDesktopQaRunner({ platform: "darwin", env: { SSH_CONNECTION: "10.0.0.2 5 10.0.0.3 22" } }), false);
+  const qaSource = fs.readFileSync(new URL("./release-qa-command.mjs", import.meta.url), "utf8").split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
+  assert.match(qaSource, /\bdesktopSessionRun\b/, "release-qa-command.mjs must wire desktopSessionRun for Windows SSH GUI QA");
+});
+
+test("FROZEN_V2: Windows SSH updater credential status and exec both route through desktopSessionRun and forward captured output", async () => {
+  const { HOST_ROWS } = await import("./admission-host.mjs");
+  const { execWithUpdaterCredential } = await import("./protected-credentials.mjs");
+  const row = HOST_ROWS.find((r) => r.id === "host-updater-credential");
+  const target = { updater: { artifacts: [{ file: "App.nsis.zip", signature: "App.nsis.zip.sig" }] } };
+  const providerFn = () => ({ file: "C:\\Tools\\rightkit-credentials.exe", managed: true });
+  const statusDesktop = [];
+  const sshRes = row.run({
+    platform: "win", hostPlatform: "win32", target, updaterCredentialProvider: providerFn,
+    env: { SSH_CONNECTION: "10.0.0.2 5 10.0.0.3 22" },
+    desktopRun: (cmd, args) => { statusDesktop.push([cmd, args[0], args[2]]); return { status: 0, stdout: JSON.stringify({ present: true }), stderr: "" }; },
+    spawn: () => { throw new Error("host-updater-credential must not spawn directly over Windows SSH"); },
+  });
+  assert.equal(sshRes, undefined);
+  assert.deepEqual(statusDesktop, [["C:\\Tools\\rightkit-credentials.exe", "status", "rightsuite-updater-key"]]);
+  const localSpawns = [];
+  const localRes = row.run({
+    platform: "win", hostPlatform: "win32", target, updaterCredentialProvider: providerFn,
+    env: {}, processEnv: {},
+    desktopRun: () => { throw new Error("must not use desktopRun outside SSH"); },
+    spawn: (cmd, args) => { localSpawns.push([cmd, args[0]]); return { status: 0, stdout: JSON.stringify({ present: true }), stderr: "" }; },
+  });
+  assert.equal(localRes, undefined);
+  assert.equal(localSpawns.length, 1);
+
+  const execDesktop = [];
+  const out = [];
+  const err = [];
+  const execRes = execWithUpdaterCredential(
+    "C:\\nodejs\\node.exe",
+    ["C:\\pnpm.cjs", "exec", "tauri", "signer", "sign", "C:\\app\\App.nsis.zip"],
+    {
+      hostPlatform: "win32", provider: "C:\\Tools\\rightkit-credentials.exe", account: "adrds", cwd: "C:\\app",
+      env: { SSH_CONNECTION: "10.0.0.2 5 10.0.0.3 22", PATH: "C:\\bin" },
+      desktopRun: (cmd, argv, opts) => { execDesktop.push({ cmd, head: argv.slice(0, 7), cwd: opts.cwd, pw: opts.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }); return { status: 0, stdout: "signed ok\n", stderr: "provider note\n" }; },
+      stdout: { write: (s) => out.push(s) }, stderr: { write: (s) => err.push(s) },
+    },
+  );
+  assert.equal(execRes.status, 0);
+  assert.deepEqual(execDesktop, [{
+    cmd: "C:\\Tools\\rightkit-credentials.exe",
+    head: ["exec", "--namespace", "rightsuite-updater-key", "--account", "adrds", "--env", "TAURI_SIGNING_PRIVATE_KEY"],
+    cwd: "C:\\app", pw: "",
+  }]);
+  assert.deepEqual(out, ["signed ok\n"]);
+  assert.deepEqual(err, ["provider note\n"]);
+
+  const directRuns = [];
+  execWithUpdaterCredential("C:\\nodejs\\node.exe", ["--version"], {
+    hostPlatform: "win32", provider: "C:\\Tools\\rightkit-credentials.exe", account: "adrds", cwd: "C:\\app",
+    env: { PATH: "C:\\bin" },
+    run: (cmd, argv) => { directRuns.push([cmd, argv[0]]); return { status: 0 }; },
+    desktopRun: () => { throw new Error("must not use desktopRun outside SSH"); },
+  });
+  assert.equal(directRuns.length, 1);
+});
+
+test("FROZEN_V2: runQa forwards stageEnv (deps.env) to shouldUseWindowsDesktopQaRunner rather than global process.env", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { runQa } = await import("./release-qa-command.mjs");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rk-win-qa-env-"));
+  const prevSsh = process.env.SSH_CONNECTION;
+  try {
+    const aux = path.join(tmp, "aux");
+    const repo = path.join(tmp, "repo");
+    fs.mkdirSync(aux, { recursive: true });
+    fs.mkdirSync(repo, { recursive: true });
+    fs.writeFileSync(path.join(aux, "release-qa-floor.json"), JSON.stringify({ schema: 1, version: 1, runner: "rightkit-qa", stages: { installed: { required: ["smoke.launch"] } } }));
+    const runnerFile = path.join(aux, "rightkit-qa.exe");
+    fs.writeFileSync(runnerFile, "stub");
+    const git = (...a) => { const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", ...a], { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+    git("init", "-q", "-b", "main");
+    git("remote", "add", "origin", "https://github.com/bogusyogi/example-app.git");
+    fs.writeFileSync(path.join(repo, ".gitignore"), ".right-release/\n");
+    fs.writeFileSync(path.join(repo, "rightkit-qa.toml"), "");
+    const configPath = path.join(repo, "right-release.config.json");
+    fs.writeFileSync(configPath, JSON.stringify({ schema: 1, app: "demo", version: "1.0.0", qa: { version: "1", config: "rightkit-qa.toml", installed: false, checks: { "smoke.launch": ["app.launch"] } } }));
+    git("add", "-A");
+    git("commit", "-q", "-m", "init (#1)");
+    const head = git("rev-parse", "HEAD");
+    const releaseId = "demo-1.0.0-" + head.slice(0, 8);
+    const baseDeps = {
+      quiet: true, hostPlatform: "win32", floorDir: aux, policyBundleDigest: "b".repeat(64),
+      credentialStore: { read: () => "unit-test-key" }, runnerFile,
+      verifySealedRelease: () => ({ sealedDir: aux, manifest: { commit: head, files: [{ name: "Demo.exe", sha256: "a".repeat(64), sizeBytes: 3 }] } }),
+    };
+    delete process.env.SSH_CONNECTION;
+    const desktopCalls = [];
+    await runQa({
+      stage: "installed", platform: "win", releaseIdArg: releaseId, configPath,
+      deps: { ...baseDeps, env: { SSH_CONNECTION: "10.0.0.2 5 10.0.0.3 22" }, desktopSessionRun: (cmd, argv) => { desktopCalls.push([cmd, argv[0]]); return { status: 0, stdout: "", stderr: "" }; } },
+    });
+    assert.equal(desktopCalls.length, 1, "deps.env SSH_CONNECTION must trigger desktopSessionRun even when process.env lacks SSH_CONNECTION");
+    process.env.SSH_CONNECTION = "10.0.0.9 1 10.0.0.10 22";
+    await runQa({
+      stage: "installed", platform: "win", releaseIdArg: releaseId, configPath,
+      deps: { ...baseDeps, env: {}, desktopSessionRun: () => { throw new Error("empty deps.env must not read SSH_CONNECTION from global process.env"); } },
+    });
+  } finally {
+    if (prevSsh === undefined) delete process.env.SSH_CONNECTION; else process.env.SSH_CONNECTION = prevSsh;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

@@ -503,14 +503,14 @@ app in `notarize.app`. Declare the file in `updater.artifacts` as before. See `d
   "approvedRunners": [ { "sha256": "<64 hex>", "version": "0.9.0", "platform": "mac", "set_by": "adrian", "since": "2026-10-24" } ] }
 ```
 
-**Policy writes target a checkout (#1235).** `qa policy set` and `approve-runner` write `qa-admission-policy.json`, so they take `--repo <RightKit checkout>` (its `packages/release`) or `--dir <directory holding the file>` and refuse without one; a write whose directory is inside `node_modules` or a trusted-gates root (`.rightkit-managed`, `trusted-gates`) is refused, so a pinned gate or an installed package is never modified. `show` still reads the package's own copy.
+**Checkout policy writes (#1235).** Except for host-local approval via `--host`, `qa policy set` and `approve-runner` write `qa-admission-policy.json`, so they take `--repo <RightKit checkout>` (its `packages/release`) or `--dir <directory holding the file>` and refuse without one; a write whose directory is inside `node_modules` or a trusted-gates root (`.rightkit-managed`, `trusted-gates`) is refused, so a pinned gate or an installed package is never modified. `show` still reads the package's own copy.
 
 **Per-stage modes.** An app entry is one mode, or carries `stages: { installed? }` that overrides it for the publication admission (`installed` is upload, publish-update and github; it is the only stage, GATE-CONTRACT GC-A07). `qa policy set --app <app> --stage installed --mode refuse --set-by <name>` writes the stage entry; without `--stage` the app-level mode is written and any `stages` object is dropped.
 
 - **`warn` (default; an app with no entry).** A missing or invalid receipt does not block. `build`, `upload`, `publish-update` and `github` print `[right-release] QA warning: ...` to stderr, continue, and record the outcome (below).
 - **`refuse`.** The same refusal throws `QA admission refused for <app> (policy refuse since ... by ...)`; nothing is sealed, uploaded or published. Switch an app on with `right-release qa policy set --app <app> --mode refuse --set-by <name> [--stage installed]` (or `node release-qa-policy.mjs set ...`). Moving an app back to `warn` (or deleting its entry) is refused unless `set_by` is `adrian`; a hand edit that does so is caught on every load by comparing with the copy committed at `RIGHT_RELEASE_QA_POLICY_BASELINE_REF` (default `HEAD`; CI should use `origin/main`). `set_by` is a recorded claim, not an authenticated identity: the file must be owner-protected in the repository (CODEOWNERS and branch protection), and a downgrade that was already committed becomes the new baseline. An unreadable or malformed policy file is a hard error, never a fall back to warn. When a baseline ref is requested (`RIGHT_RELEASE_QA_POLICY_BASELINE_REF` or the `baselineRef` argument) and git cannot show the policy at that ref, the load fails closed instead of running without a baseline; with nothing requested a checkout without that history (an app's `node_modules`) still loads with no baseline.
 
-**Approving a runner.** `right-release qa policy approve-runner --runner <file> --version <v> --platform mac|win --set-by adrian [--note <text>]` digests the file, runs `<file> --version` (the output must be exactly `rightkit-qa <v>`), requires `<v>` to be the published `rightkit-qa` in `rightkit-versions.json` (`registry.cargo`), re-digests the file to catch a swap while it ran, and appends `{ sha256, version, platform, set_by, since, note? }`. Only `adrian` may approve (a runner entry is new admission authority; a hand-added entry by anyone else is refused on load against the baseline). An approval is per platform because a runner's digest differs per host and OS; an entry with no `platform` (older files) approves the digest on either. Running the approved binary is the caller's job: set `qa.runner` in the release config to the managed path, since a bare `which rightkit-qa` can resolve to a different build.
+**Approving a runner.** Once per reviewed binary, use a local desktop terminal and `right-release qa policy approve-runner --host --runner <file> --version <v> --platform mac|win --sha256 <reviewed-digest>`. The policy command checks the supplied digest, asks the device owner for native authentication, verifies the version & rechecks bytes before recording approval. A typed name has no authority. A reviewed policy change can list compromised lowercase SHA-256 hashes in `revokedRunners`. Each revocation overrides shipped and host approvals, including prior results, when the updated policy is loaded. QA runs & uploads require no interactive approval.
 
 Hardening, applied in both modes (a failure is a warning in `warn` and a refusal in `refuse`):
 
@@ -547,6 +547,17 @@ By default `right-release qa --stage installed` runs the sealed NSIS installer o
 - **Hashes.** `tested.sealed` comes from the sealed bytes (the extracted members, or the mounted app); `tested.installed` and `tested.after` come from the copy through the same `hashExecutables` the receipt already uses, and must match one for one. The explicitly launched nested macOS executable is added under its own file name; a name that collides with a `Contents/MacOS` executable is refused.
 - **Runner.** `RIGHTKIT_QA_APP_BINARY` and `RIGHTKIT_QA_UI_BINARY` are both the exact candidate executable. `{installedApp}` stays the app bundle on macOS and the candidate on Windows; `{installedDir}` is the Windows candidate folder (macOS: the per-run folder holding the `.app`).
 - **Cleanup.** Only the run's own folder (and the mount) is removed, on success and on every error path; other installs, shortcuts and registrations are never touched. macOS Launch Services and Spotlight may still index a bundle that sits in `~/Applications` while the run lasts.
+## Adopt the desktop release commands
+
+Apps declare package recipes, sidecars, QA inputs & distribution policy. Gate builds the selected commit. RightKit owns signing, packaging, installed QA & publication.
+
+1. Preview with `pnpm exec right-release sync --desktop --plan --repo <repo>`. This looks for tracked package manifests next to release configs with a Tauri desktop target.
+2. Apply with `pnpm exec right-release sync --desktop --repo <repo>`. The command removes recognized standalone aliases and adds missing LF rules for tracked Cargo & pnpm lockfiles. It never rewrites the locks. Use a fresh checkout after committing the attributes if an existing Windows checkout still has CRLF locks. Compound commands or remaining calls to removed scripts block all desktop edits. Preserve any independent work before retiring a custom script.
+3. Run `pnpm exec right-release sync --desktop --check --repo <repo>` & `gate standard <repo>`. The first checks package scripts. The second checks the Gate contract. Commit the reviewed changes & run `gate preflight <repo> --commit HEAD`.
+4. Preview the host plan with `pnpm exec right-release ship --dry-run --no-upload --platform mac` or `--platform win`. Use `--config <path>` for a nested app. Dropping `--dry-run` can sign, install & run the sealed build. Publication is separate.
+
+The release producer records SHA-256 for every tracked `Cargo.lock` & `pnpm-lock.yaml` from the selected commit. Packaging, reuse, QA & publication verify the same files. Regenerate a legacy unsigned build through Gate when it lacks the lockfile evidence. Never add evidence by hand.
+
 ## `right-release sync`: the app's toolchain and release profile
 
 `right-release sync [--plan | --check] [--repo <dir>] [--sync-doors] [--json]` writes an app's root `rust-toolchain.toml` and K7 `[profile.release]` from its Cargo workspaces; `--check` exits 1 on any drift or blocker, and a second sync writes nothing. Sync never invokes the Rust toolchain, so the output is the same on every machine.
@@ -561,7 +572,7 @@ What the app owns goes in `right-release.standard.json` at the repository root (
 
 A toolchain profile rustup does not have, or a target name with other characters in it, is a blocker (`standard-overrides`): the value is left out of every file sync writes, and sync exits 1. The keys that only fed `gate.json` (`workspaces`, `fingerprints`, `extraReads`, `excludeWorkspaces`, `ciWorkflow`) are no longer read; one still present is reported under `standard-overrides` so it gets removed. The pinned `components` are `["rustfmt", "clippy"]`; a file that names the same two in another order is left alone.
 
-Sync also reports, without rewriting them, the manual blockers it finds: a compiler wrapper named in a workflow or Cargo config (`W1`), `rustflags` or `target-dir` in Cargo config, `build.rs` hazards, `target/release` hard-coded in a staging script, a workflow that triggers on push, and undeclared or secret-like build-time variables. `--sync-doors` migrates retired `rightkit-host-gate` package scripts to `rightkit-gate --to ...`, never widening a scoped request.
+Sync also reports, without rewriting them, the manual blockers it finds: a compiler wrapper named in a workflow or Cargo config (`W1`), `rustflags` or `target-dir` in Cargo config, `build.rs` hazards, `target/release` hard-coded in a staging script, a workflow that triggers on push, and undeclared or secret-like build-time variables. Use `--desktop` for desktop apps. `--sync-doors` preserves scoped requests in other workspaces.
 
 ## Gate consumer rows
 
@@ -755,9 +766,27 @@ Nested code that the map does not name (frameworks, other helpers) is signed fir
 
 Supported: `title`, `icon` (`.icns` volume icon), `background` (PNG or TIFF), `icon-size`, `window.size`, `window.position`, `format: "UDZO"`, `filesystem: "HFS+"`, and `contents` limited to the `.app` (`file`, its name must match `--app`) and a `link` to `/Applications`, where `x`/`y` are icon centres. Unsupported fields (`background-color`, `code-sign`, `license`, other formats or filesystems, extra files or links, `position` entries, anything unknown) fail with `DMG_SPEC_UNSUPPORTED` instead of being ignored. `code-sign` is refused because the release pipeline signs the DMG in its own step (receipt `macos-dmg-signing.json`).
 
-## One gate for GitHub uploads
+## Desktop upload from a selected seal
 
-`right-release upload` and `right-release github --release` share one gate (`github-upload-gate.mjs`): both require `--tier patch|update`, a sealed release built from the selected commit with matching ownership evidence, and a release config that declares `distribution.provider: "github-releases"` and `distribution.repository` (`--repo` may only repeat it; the `origin` remote is never consulted). The gate makes no network call and also runs on `--dry-run`. Private products publish with `publish-update` and `distribution.provider: "r2-rightapps"`. `github --addon` publishes headless add-ons and takes no tier. Not gated the same way: `github --addon` (no tier), `addon upload` (no provider requirement), and the direct R2 uploaders `upload-large.mjs` and `pub-upload.mjs` (no tier, provider or clean-tree check).
+Before signing, `doctor` & the desktop sign half resolve the same app root, native layout, current version, QA config, critical journeys & runner digest. A Tauri updater's public key must match the client config, including platform overrides. An unapproved QA runner blocks signing. Only the owner can approve its exact digest for the host. No app package pin needs to change for that approval.
+
+On macOS, the signer checks the identifier & entitlements in every architecture of each app and each executable with a declared signing policy. It compares parsed property lists. The main signing receipt carries the nested results, including native helpers. A valid signature with the wrong permissions fails before notarization.
+
+For Windows NSIS builds with `windows.identity`, Gate must store the declared MSIX with the unsigned app. The sign half checks its digest before signing, then checks the signed copy inside each installer. The seal must include the MSIX signing receipt & matching installer evidence.
+
+Run Windows installed QA on a disposable host. Outside GitHub-hosted runners it requires `RIGHT_RELEASE_QA_ALLOW_INSTALL=1`. NSIS registers the app for the current user. Use a fresh destination. QA refuses existing directories before starting the installer & only removes the directory it reserved.
+
+Run on the native signing host from the clean commit that produced the seal. Use the same config throughout. A host `ship --no-upload` can prepare the release. Select its ID explicitly for publication.
+
+```sh
+right-release upload --config <file> --platform <mac|win> --release <sealed-id> --tier <patch|update> --dry-run
+```
+
+Remove `--dry-run` to publish. The command checks the stored Gate result, producer binding, sealed bytes, native trust, ownership & installed QA. A missing provider, a mismatch with the sealed provider or a test seal stops publication. `github-releases` requires the configured repository. `--repo` can only repeat it. `r2-rightapps` uses the same publisher as `publish-update`. Host `ship` with a live upload remains refused.
+
+R2 preview reads remote state and requires read access. It leaves objects, registration & local publication records untouched. A write snapshots the old bytes, uses conditional writes, verifies object hashes, registers with RightSites & checks the public response for each target. A definite registration rejection restores replaced objects where the previous bytes are available. New objects may remain unregistered. A lost response keeps the operation pending. Retry the same seal, config & tier. A different pending release or changed remote state stops the operation. A previous receipt alone never skips remote checks.
+
+A public patch verifies customer downloads & updater signatures. A private update verifies stored bytes, registration acknowledgement, the published update version & the free feed. Checking the entitled download requires a separate Pro client. Publishing a tier does not prune either bucket.
 
 ## GitHub Releases updater lane (`publish-update`, `github-releases`)
 

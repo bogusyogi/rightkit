@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { invokedDirectly } from "./invoked-directly.mjs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import fs from "node:fs";
@@ -84,7 +85,7 @@ export async function main(argv = process.argv.slice(2), { env = process.env, re
   return runWebBuild(planWebBuild(config), { appRoot, env, dryRun: opts.dryRun, spawnSyncFn, requireDoor, log });
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (invokedDirectly(import.meta.url)) {
   main().then((code) => { process.exitCode = code; }, (error) => {
     console.error(`right-release web-build: ${error.code ? `[${error.code}] ` : ""}${error.message}`);
     process.exitCode = 1;

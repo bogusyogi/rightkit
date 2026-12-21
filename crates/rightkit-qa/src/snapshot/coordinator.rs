@@ -138,6 +138,8 @@ pub(super) fn restore(
         marker.owner_progress.android_verified = true;
         write_marker(marker_path, marker)?;
     }
+    ensure_stopped(marker)?;
+    preferences::verify(manifest, !marker.owner_progress.completion_requested)?;
     if !restores_verified(marker) {
         return err("schema-2 completion lacks persisted restore verification; marker retained");
     }

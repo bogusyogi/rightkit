@@ -22,6 +22,7 @@ import { assertPluginMatchesApp } from "./plugin-delivery.mjs";
 import { DECLARED_UNRELATED_POLICY, declaredUnrelatedRefusal, releaseArtifactPaths } from "./hosted-workflow-policy.mjs";
 import { assertNativeIosPrepareHasManifest, assertPrimaryReleaseCheckout, dirtyBuildInputs, resolveReleaseBuildInputs } from "./release-invocation.mjs";
 import { gitRootOf, isSnapshotSource, resolveReleaseSource, sourceRootOf } from "./release-source-identity.mjs";
+import { lockfileDigestsForBuild, verifyLockfileDigestForSeal } from "./sealed-file-binding.mjs";
 import { hasGoGateSnapshotEnv } from "./source-split.mjs";
 import { ArtifactPathError, assertSplitCommandPaths, releaseCommandSteps, resolveArtifactPath, splitArtifactContext } from "./release-artifact-path.mjs";
 import { declaredCargoManifest, hasDefaultTauriManifest, resolveNativeCargoLayout } from "./native-cargo-layout.mjs";
@@ -32,13 +33,13 @@ import {
   resolveNativeFinalizerConfig,
   validateNativeFinalizationOutput,
 } from "./native-release-finalization.mjs";
-import { packageCommandOptional, resolveProjectType, targetUsesMsix } from "./project-type.mjs";
+import { packageCommandOptional, resolveProjectType } from "./project-type.mjs";
 import { MSIX_SIGNING_CONTRACT, assertValidMsixTarget } from "./msix-config.mjs";
 import { buildMsix } from "./msix-build.mjs";
 import { msixBuildOptions } from "./msix-target.mjs";
 import { rightKitVersionAllowed } from "./rightkit-version-policy.mjs";
 import { RightKitRegistryError, SNAPSHOT_ENV, loadAdmittedSnapshot, prepareRightKitResolution, rightKitLockInventory, summarizeSnapshot, verifiedVersionMaps } from "./rightkit-registry-resolver.mjs";
-import { collectPreflight, formatPreflight, preflightFailures } from "./preflight.mjs";
+import { collectReleasePreflight, formatPreflight, preflightFailures } from "./preflight.mjs";
 import { patchTauriBundleType } from "./tauri-bundle-marker.mjs";
 import { verifyNsisEmbeddedBinary } from "./nsis-payload.mjs";
 import { terminateProcessTree } from "./heavy-command.mjs";
@@ -50,6 +51,7 @@ import { EXTERNAL_BIN_RECEIPT_NAME, buildExternalBinReceipt, externalBinNestedCo
 import { notarizeAppBundle, validateNotarizationReceipt } from "./macos-notarization.mjs";
 import { MACOS_PORTABLE_SIGNING_CONTRACT } from "./macos-signing-contract.mjs";
 import { fileEvidence } from "./macos-file-evidence.mjs";
+import { assertMacPolicyReceipt } from "./mac-signed-policy.mjs";
 import { readDmgSpec } from "./dmg-spec.mjs";
 import { hasNonDefaultSettings, matrixReceiptProblems, planMacSigning, validateMacSigningConfig } from "./mac-signing-matrix.mjs";
 import { buildStapledSwiftMacDmg, swiftMacDmgConfigError, swiftMacDmgPlan } from "./swift-mac-dmg.mjs";
@@ -62,7 +64,7 @@ import { assertReleaseDependencies } from "./release-dependencies.mjs";
 import { assertNoForbiddenBuildFeatures } from "./qa-build-features.mjs";
 import { expandRecipeBuildCommands, windowsTauriBundle } from "./recipe-build.mjs";
 import { assertNoReleaseSwitches, commandTokens, localCrateDirsFromTree, resolveFeatureClosure, shippedRustTriples, validateNonShipped } from "./release-switch-scan.mjs";
-import { iosOwnershipScope, preflightOwnershipScope } from "./ownership-scope.mjs";
+import { iosOwnershipScope } from "./ownership-scope.mjs";
 import { devtoolsEvidence, resolveDevtoolsAllowance } from "./devtools-policy.mjs";
 import { runAndroidRelease, validateAndroidTarget } from "./android-release.mjs";
 import { runIosPackageRecipe } from "./ios-package-recipe.mjs";
@@ -70,11 +72,11 @@ import { releaseSwitchInputs } from "./ios-build-context.mjs";
 import { productionBuildEnv, productionModeProblems } from "./production-mode.mjs";
 import { evaluatePrebuildGates } from "./prebuild-gates.mjs";
 import { RESUME_REFUSED, STORED_APP_ENV, assertBuildAppInGateStep, buildAppOutDir, bundleTargetDir, collectBuildAppTools, collectPayload, denormalizeTree, isSplitTarget, normalizeTree, readStoredAppReceipt, splitTriples } from "./sign-half.mjs";
-import { planWindowsIdentity } from "./windows-identity-plan.mjs";
+import { declaredWindowsIdentity, storedIdentityDigest } from "./windows-identity-plan.mjs";
 import { inRepoSourcesFor, isInRepoPackageLink } from "./in-repo-app.mjs";
-import { selectStoredApp } from "./stored-app-input.mjs";
+import { readStoredAppDocument, selectStoredApp } from "./stored-app-input.mjs";
 import { readGateStored } from "./gate-release-admission.mjs";
-import { UNSIGNED_APP_FILE, STORE_OUTPUT, compareDigests, describeDiff, digestsAgree, restoreUnsignedApp, treeDigests, unsignedAppDocument, validateUnsignedApp, writeUnsignedApp } from "./unsigned-app.mjs";
+import { STORE_OUTPUT, compareDigests, describeDiff, digestsAgree, restoreUnsignedApp, treeDigests, unsignedAppDocument, writeUnsignedApp } from "./unsigned-app.mjs";
 import { PARKED_LINE, RELEASED_LINE, START_BARRIER_ENV, START_BARRIER_PID_ENV, awaitStartBarrier as awaitStartBarrierFile, startBarrierOf } from "./start-barrier.mjs";
 import { UNBOUND_ADVICE_CHECKS, UNBOUND_ADVICE_GATES, unboundRepository } from "./unbound-repository.mjs";
 import { defaultReleaseConfigFile, importReleaseConfig, releaseConfigFieldProblems } from "./release-config.mjs";
@@ -233,7 +235,6 @@ if ((signStored || opts.buildApp) && opts.resumeFrom) fail(RESUME_REFUSED);
 let releaseTreeText;
 const MAC_RESUME_PHASES = ["prepackage", "sign", "package", "post-sign", "harden"];
 if (opts.resumeFrom && !MAC_RESUME_PHASES.includes(opts.resumeFrom)) usage(2, `invalid --resume-from: ${opts.resumeFrom}`);
-const sccacheVersion = assertSharedSccachePrerequisite();
 
 const requestedConfigPath = path.resolve(opts.config);
 const configPath = opts.doctor ? realpathSync.native(requestedConfigPath) : requestedConfigPath;
@@ -258,6 +259,8 @@ if (config.schema !== 1) fail(`unsupported config schema: ${config.schema ?? "<m
 if (!opts.doctor && !opts.dryRun && !opts.buildApp && !signStored && isSplitTarget(opts.platform, config)) {
   fail("this target is built by the gate's `right-release build-app` step and signed by `right-release package`, which takes the unsigned app from the gate's store; the worker does not run it by hand");
 }
+const signOnlyPreflight = signStored || (opts.doctor && isSplitTarget(opts.platform, config));
+const sccacheVersion = signOnlyPreflight ? null : assertSharedSccachePrerequisite();
 for (const refusal of releaseConfigFieldProblems(config)) reject(refusal.name, refusal.detail);
 
 const SIGN_EXISTING_SECRETS = new Set(["APPLE_CERTIFICATE_BASE64", "APPLE_CERTIFICATE_PASSWORD", "APPLE_KEYCHAIN_PASSWORD"]);
@@ -480,44 +483,6 @@ if (!rejectBlocked("target-checks", ["target"], "the target checks (signed, medi
   }
   if (opts.upload && target.publishBlocked) reject("publish-blocked", `${app} ${opts.platform} publish blocked: ${target.publishBlocked}`);
 }
-function releasePreflight({ config, configPath, root, repoRoot, platform, nativeLayout: suppliedNativeLayout = nativeLayout, projectTarget = config.targets?.[platform], pinnedCargoLocks = [] }) {
-  let version;
-  try {
-    version = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version;
-  } catch {
-    version = undefined;
-  }
-  const cargoLockPaths = [
-    ...(suppliedNativeLayout?.lockCandidates ?? []),
-    ...pinnedCargoLocks,
-    ...(config.cargoLocks ?? []).map((entry) => path.resolve(root, entry)),
-  ].filter((entry, index, entries) => entries.indexOf(entry) === index);
-  let ownershipScope = null;
-  let ownershipScopeError = null;
-  try {
-    ownershipScope = preflightOwnershipScope({ repoRoot, appRoot: root, platform, target: projectTarget, nativeAssembly: config.nativeAssembly });
-  } catch (error) {
-    ownershipScopeError = error instanceof Error ? error.message : String(error);
-  }
-  return collectPreflight({
-    platform,
-    ownershipScope,
-    ownershipScopeError,
-    appRoot: root,
-    repoRoot,
-    app: config.app,
-    version,
-    configPath,
-    cargoLockPaths,
-    nativeLayout: suppliedNativeLayout,
-    targetLink: suppliedNativeLayout?.targetLink,
-    projectType: resolveProjectType({ appRoot: root, config, target: projectTarget }),
-    rust: Boolean(suppliedNativeLayout) || pinnedCargoLocks.length > 0,
-    bridge: Boolean(suppliedNativeLayout),
-    msix: targetUsesMsix(projectTarget),
-  });
-}
-
 if (opts.doctor) {
   const inputs = await check("build-inputs", ["target"], () => resolveReleaseBuildInputs({
     repoRoot: doctorInvocation.repoRoot,
@@ -533,6 +498,7 @@ if (opts.doctor) {
   let notRun = [];
   const admission = await check("admission", ["target"], () => runAdmission({
     root, repoRoot: doctorInvocation.repoRoot, configPath, config, platform: opts.platform, target, tiers: ["files", "host"],
+    env: signOnlyPreflight ? { ...process.env, RK_ADMISSION_STAGE: "sign" } : process.env,
     mode: "doctor", skipDoctorOwned: true, skipChecks: opts.skipChecks, commit: doctorInvocation.commit,
   }));
   if (admission.ok) {
@@ -578,7 +544,10 @@ if (opts.doctor) {
   let failures = [];
   const machine = await check("preflight", ["target", "build-inputs"], () => {
     const { nativeLayout: resolvedNativeLayout, cargoLockPaths: pinnedCargoLocks } = inputs.value;
-    return releasePreflight({ config, configPath, root, repoRoot: doctorInvocation.repoRoot, platform: opts.platform, nativeLayout: resolvedNativeLayout, pinnedCargoLocks });
+    return collectReleasePreflight({
+      config, configPath, appRoot: root, repoRoot: doctorInvocation.repoRoot, platform: opts.platform,
+      nativeLayout: resolvedNativeLayout, pinnedCargoLocks, signOnly: signOnlyPreflight, commit: doctorInvocation.commit,
+    });
   });
   if (machine.ok) {
     console.log("preflight:");
@@ -618,8 +587,10 @@ let prePackScanned = false;
 const prebuildBlocker = ["target", ...(opts.platform === "ios" ? ["ios-target"] : [])].find((name) => failedChecks.has(name));
 // The sign half starts no compiler, so it does not ask cargo for the feature closure: it reads back the one the build half computed
 // from this same source and stored with the app (unsigned-app.json), with the checkout's own root put back in.
-const storedInput = signStored ? loadStoredInput() : null;
 const sourceTop = () => (workerSource ? sourceRootOf(workerSource) : git(root, ["rev-parse", "--show-toplevel"]));
+const lockSource = (commit) => ({ repoRoot: workerSource ? gitRootOf(workerSource) : sourceTop(), sourceRoot: sourceTop(), commit });
+const buildLocks = opts.buildApp ? lockfileDigestsForBuild(lockSource(process.env.GATE_COMMIT)) : undefined;
+const storedInput = signStored ? loadStoredInput() : null;
 const { findings: allPrebuildFindings, devtoolsAllowance, inventoryText: releaseSwitchInventoryText, presenceAccepted: releasePresenceAccepted, treeText: evaluatedTreeText } = prebuildBlocker
   ? { findings: [{ name: "prebuild-gates", detail: `BLOCKED by ${prebuildBlocker}` }], devtoolsAllowance: { mode: "denied" }, inventoryText: null }
   : evaluatePrebuildGates({ root, config, target, platform: opts.platform, iosSpec, nativeIos, nativeAssembly, nativeFinalizer, strict: !opts.dryRun, ...(storedInput ? { recordedClosure: { treeText: denormalizeTree(storedInput.document.featureTree, sourceTop()) } } : {}) });
@@ -687,6 +658,7 @@ await runConfiguredChecks({
 let nativeFinalization = null;
 let bundleMarkerReceipts = [];
 let windowsExternalBins = null;
+let windowsIdentityFile = null;
 if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT) {
   await buildOrRestore();
   assertNoQaControlBinaries("msix staged payload", [resolveDeclaredPath(root, target.msix.stageDir)], { requireBinary: true, prePack: true });
@@ -715,15 +687,22 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
   // The build half ends here, before the bundle marker is patched and before the first signature: the raw EXE is stored as built.
   if (opts.buildApp) await endBuildHalf({ sidecarPlan, externalPlan });
   const isNsis = target.signingContract === WINDOWS_NSIS_SIGNING_CONTRACT;
+  const identityPlan = signStored ? declaredWindowsIdentity(config) : null;
+  if (identityPlan) {
+    windowsIdentityFile = resolveDeclaredPath(root, `${identityPlan.out}/${identityPlan.package}`);
+    if (!opts.dryRun) {
+      const expected = storedIdentityDigest(identityPlan, storedInput);
+      await mustExist(windowsIdentityFile, "missing declared windows.identity MSIX");
+      if (createHash("sha256").update(readFileSync(windowsIdentityFile)).digest("hex") !== expected) fail("restored windows.identity MSIX differs from the stored producer");
+    }
+  }
   bundleMarkerReceipts = !isNsis || opts.dryRun ? [] : rawFiles.map((file) => patchTauriBundleType(file, { bundle: target.bundleMarker ?? "nsis" }));
   for (const receipt of bundleMarkerReceipts) {
     console.log(`right-release: bundle marker ${receipt.bundle} ${receipt.alreadyPatched ? "already applied" : "applied"} at offset ${receipt.offset} in ${path.basename(receipt.file)}`);
   }
   await signWindows([...rawFiles, ...sidecarFiles], "raw-exe", root);
   // The build half left the declared windows.identity MSIX unsigned (it signs nothing); sign the restored one before the installer bundles it.
-  const identityPlan = signStored && config.windows?.identity ? planWindowsIdentity(config).plan : null;
-  const identityMsix = identityPlan ? resolveDeclaredPath(root, `${identityPlan.out}/${identityPlan.package}`) : null;
-  if (identityMsix && (opts.dryRun || existsSync(identityMsix))) await signWindows([identityMsix], "identity", root);
+  if (windowsIdentityFile) await signWindows([windowsIdentityFile], "identity", root);
   if (runtimeManifests.length && !opts.dryRun) {
     try { refreshRuntimeManifests({ base: root, manifests: runtimeManifests, log: (line) => console.log(line) }); } catch (error) { fail(error.message); }
   }
@@ -846,7 +825,7 @@ if (opts.platform === "win" && target.signingContract === WINDOWS_PAYLOAD_SIGNIN
 if (opts.platform === "win" && target.signingContract === WINDOWS_NSIS_SIGNING_CONTRACT) {
   const files = target.sign.files.map((p) => resolveReleaseArtifactPath(root, p));
   for (const file of files) await mustExist(file, `missing signing artifact: ${file}`);
-  await verifyWindowsEmbedding({ root, target, files, markers: bundleMarkerReceipts, externalBins: windowsExternalBins });
+  await verifyWindowsEmbedding({ root, target, files, markers: bundleMarkerReceipts, externalBins: windowsExternalBins, identityFile: windowsIdentityFile });
   await signWindows(files, "installer", root);
   if (target.postSign) await runCommands(target.postSign, root);
   const updaterFiles = [...new Set((target.updater?.artifacts ?? []).map((artifact) => resolveReleaseArtifactPath(root, artifact.file)))];
@@ -1204,7 +1183,8 @@ function loadStoredInput() {
     const listed = Object.fromEntries(Object.entries(again.files).map(([rel, value]) => [rel.slice(STORE_OUTPUT.length + 1), value]));
     const drift = compareDigests(listed, receipt.expected);
     if (!digestsAgree(drift)) throw new Error(`the receipt does not list what the gate stored for ${commit} (${describeDiff(drift)})`);
-    document = validateUnsignedApp(JSON.parse(readFileSync(path.join(receipt.workDir, STORE_OUTPUT, UNSIGNED_APP_FILE), "utf8")), { commit: receipt.commit, platform: opts.platform, app: config.app, version: config.version });
+    document = readStoredAppDocument(again, { commit, platform: opts.platform, app: config.app, version: config.version }, { root: receipt.workDir });
+    verifyLockfileDigestForSeal({ ...lockSource(commit), lockfiles: document.lockfiles });
   } catch (error) { fail(`the stored unsigned app cannot be read (${error.message}); run it through \`right-release package\`, which takes it from the gate's store`); }
   return { receipt, document };
 }
@@ -1254,17 +1234,22 @@ async function finishBuildApp({ sidecarPlan, externalPlan }) {
   let declaredTarget;
   try { declaredTarget = expandPackageRecipeTarget(config.targets[opts.platform], { platform: opts.platform, appRoot: root, config, env: {}, resolveTargetRoot: (manifest) => path.join(path.dirname(manifest), "target") }); } catch (error) { fail(`${config.app ?? "app"} ${opts.platform} ${error.message}`); }
   // A declared windows.identity is built by the build (right-release windows-identity) and bundled by the installer step: it is carried too.
-  const identityOut = opts.platform === "win" && config.windows?.identity ? planWindowsIdentity(config).plan?.out : null;
+  const identity = opts.platform === "win" ? declaredWindowsIdentity(config) : null;
+  if (identity) {
+    const msix = path.join(root, identity.out, identity.package);
+    if (!existsSync(msix) || !statSync(msix).isFile() || !statSync(msix).size) fail(`windows.identity produced no MSIX: ${msix}`);
+  }
   const payload = collectPayload({
     platform: opts.platform, root, declared: declaredTarget, expanded: target, resolve: (declared) => resolveReleaseArtifactPath(root, declared),
     plans: [{ kind: "sidecar", files: sidecarPlan?.files }, { kind: "externalBin", files: externalPlan?.files }],
     assembly: config.assembly?.[opts.platform] ?? null,
-    identityFiles: identityOut && existsSync(path.resolve(root, identityOut)) ? [identityOut] : [],
+    identityFiles: identity ? [identity.out] : [],
   });
   const triples = splitTriples(opts.platform, config, { macTriple: macPackageTriple, winDefault: WIN_PACKAGE_DEFAULT_TRIPLE });
   const commit = process.env.GATE_COMMIT;
   const document = unsignedAppDocument({
     app: config.app, version: config.version, platform: opts.platform, triples, commit, payload,
+    lockfiles: verifyLockfileDigestForSeal({ ...lockSource(commit), lockfiles: buildLocks }),
     tools: collectBuildAppTools({ projectType: resolveProjectType({ appRoot: root, config, target }), packageManager: config.packageManager ?? "pnpm", toolOutput }),
     featureTree: normalizeTree(releaseTreeText, [sourceTop()]),
   });
@@ -1917,6 +1902,7 @@ function macSignInvocation(items, receiptPath, extra = []) {
 
 async function signMacos(entries, root, phase = "signing", nestedCode = [], nestedSigning) {
   const files = entries.map((entry) => entry.file);
+  let nestedPolicies = [];
   const receipt = phase === "signing" ? macosReceiptPath(root, "signing") : path.resolve(process.env.RIGHT_RELEASE_STATE_ROOT ?? path.join(root, ".right-release", "receipts"), `macos-${phase}.json`);
   let nested = [];
   try { ({ nested } = opts.dryRun ? { nested: [] } : planMacSigning({ entries, nestedCode, nestedSigning, root })); } catch (error) { fail(error.message); }
@@ -1929,6 +1915,7 @@ async function signMacos(entries, root, phase = "signing", nestedCode = [], nest
     console.log(`right-release: signing ${nested.length} nested code item(s) inside-out`);
     await run("node", macSignInvocation(nested, nestedReceipt), root);
     verifyMacosSigningSettings(nestedReceipt, nested);
+    nestedPolicies = JSON.parse(readFileSync(nestedReceipt, "utf8")).files.filter((item) => item.codePolicy);
   }
   if (runtimeManifests.length && !opts.dryRun) {
     const apps = entries.filter((entry) => /\.app\/?$/.test(entry.file));
@@ -1939,7 +1926,18 @@ async function signMacos(entries, root, phase = "signing", nestedCode = [], nest
   if (!opts.dryRun && existsSync(receipt)) unlinkSync(receipt);
   console.log("right-release: signing macOS Developer ID files");
   await run("node", args, root);
-  if (!opts.dryRun) { verifyMacosSigningReceipt(receipt, files); verifyMacosSigningSettings(receipt, entries); }
+  if (!opts.dryRun) {
+    const evidence = verifyMacosSigningReceipt(receipt, files);
+    verifyMacosSigningSettings(receipt, entries);
+    if (phase === "signing") {
+      for (const item of nestedPolicies) {
+        if (item.after.sha256 !== fileEvidence(item.file).sha256) fail(`nested signed code changed during packaging: ${item.file}`);
+      }
+      if (nestedPolicies.length) evidence.nestedCode = nestedPolicies;
+      assertMacPolicyReceipt(evidence, config.targets.mac, root);
+      if (nestedPolicies.length) writeFileSync(receipt, `${JSON.stringify(evidence, null, 2)}\n`);
+    }
+  }
 }
 
 async function notarizeMacos(archive, root) {
@@ -1988,6 +1986,7 @@ function verifyMacosSigningReceipt(receipt, files) {
   if (evidence.schema !== 1 || evidence.signingContract !== MACOS_PORTABLE_SIGNING_CONTRACT || !expectedIdentity || evidence.identity !== expectedIdentity
     || JSON.stringify(expected) !== JSON.stringify(actual)
     || evidence.files.some((item) => item.codesign !== "strict-valid" || item.identity !== expectedIdentity || item.timestampPresent !== true || item.after?.sha256 !== hashes.get(path.resolve(item.file)))) fail(`invalid macOS Developer ID signing receipt evidence: ${receipt}`);
+  return evidence;
 }
 
 function verifyMacosSigningSettings(receipt, items) {
@@ -2003,7 +2002,7 @@ function verifyMacosNotarizationReceipt(receipt, archive) {
   catch (error) { fail(error.message); }
 }
 
-async function verifyWindowsEmbedding({ root, target, files, markers, externalBins }) {
+async function verifyWindowsEmbedding({ root, target, files, markers, externalBins, identityFile }) {
   if (opts.dryRun) {
     console.log("dry-run: verify installer embeds the signed raw EXE and external binaries");
     return;
@@ -2012,6 +2011,7 @@ async function verifyWindowsEmbedding({ root, target, files, markers, externalBi
   const payload = [
     { file: rawFile, entry: path.basename(rawFile) },
     ...(externalBins?.files ?? []).map(({ stagedPath, bundledName }) => ({ file: stagedPath, entry: bundledName, exactMember: true })),
+    ...(identityFile ? [{ file: identityFile, entry: path.basename(identityFile), exactMember: true }] : []),
   ];
   if (new Set(payload.map(({ entry }) => entry.toLowerCase())).size !== payload.length) {
     fail("NSIS signed payload entries must have distinct bundled names");
@@ -2022,8 +2022,9 @@ async function verifyWindowsEmbedding({ root, target, files, markers, externalBi
 
   const signedPayload = [];
   for (const { file, entry, exactMember } of payload) {
-    const signedSha256 = rawReceipt.files?.find((item) => path.resolve(item.file) === file)?.after?.sha256;
-    if (!signedSha256) fail(`raw EXE signing receipt does not record a signed digest for ${file}`);
+    const receipt = file === identityFile ? JSON.parse(readFileSync(windowsReceiptPath(root, "identity"), "utf8")) : rawReceipt;
+    const signedSha256 = receipt.files?.find((item) => path.resolve(item.file) === file)?.after?.sha256;
+    if (!signedSha256) fail(`Windows signing receipt does not record a signed digest for ${file}`);
     await mustExist(file, `signed executable disappeared before packaging completed: ${file}`);
     const verifiedSha256 = createHash("sha256").update(readFileSync(file)).digest("hex");
     if (verifiedSha256 !== signedSha256) {
@@ -2051,12 +2052,14 @@ async function verifyWindowsEmbedding({ root, target, files, markers, externalBi
     verified.push({ file, entry, signedSha256, verifiedSha256, embedded });
   }
 
+  const identity = identityFile ? verified.pop() : null;
   const [{ embedded, entry: _rawEntry, ...rawExe }, ...sidecars] = verified;
   const receiptPath = windowsReceiptPath(root, "embedding");
   mkdirSync(path.dirname(receiptPath), { recursive: true });
   writeFileSync(receiptPath, `${JSON.stringify({
     schema: 1,
     rawExe,
+    ...(identity ? { identity } : {}),
     ...(sidecars.length ? { sidecars, externalBinArch: externalBins.arch } : {}),
     bundleMarkers: markers ?? [],
     embedded,

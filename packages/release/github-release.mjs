@@ -19,31 +19,35 @@ const RELEASE_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,159}$/;
 const STABLE_SEMVER_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 
-export function prepareGitHubRelease({ repoRoot, releaseId, platform, repo, stateRoot }) {
+export function prepareGitHubRelease({ repoRoot, releaseId, platform, repo, stateRoot, dryRun = false, verifiedSeal }) {
   if (!RELEASE_RE.test(releaseId)) throw new Error(`invalid release id: ${releaseId}`);
   if (platform !== "mac" && platform !== "win") throw new Error("platform must be mac or win");
   if (!REPO_RE.test(repo)) throw new Error(`invalid GitHub repository: ${repo}`);
   const platformDir = platformDirOf(platform);
-  const sealed = verifySealedRelease(path.join(repoRoot, ".right-release", "sealed", releaseId, platformDir));
+  const sealed = verifiedSeal ?? verifySealedRelease(path.join(repoRoot, ".right-release", "sealed", releaseId, platformDir));
   if (sealed.manifest.platform !== platform) throw new Error("sealed release platform mismatch");
-  const installers = sealed.manifest.files.filter((file) => file.role === "installer");
+  const installers = sealed.manifest.files.filter((file) => file.role.split("+").includes("installer"));
   if (installers.length !== 1) throw new Error(`sealed release must contain exactly one installer; found ${installers.length}`);
   const releaseState = stateRoot ?? path.join(repoRoot, ".right-release", "state", releaseId, platformDir, "github");
-  mkdirSync(releaseState, { recursive: true });
+  if (!dryRun) mkdirSync(releaseState, { recursive: true });
   const manifestAsset = path.join(releaseState, `${sealed.manifest.app}-${sealed.manifest.version}-${platform}-release-manifest.json`);
   const checksumsAsset = path.join(releaseState, `${sealed.manifest.app}-${sealed.manifest.version}-${platform}-SHA256SUMS.txt`);
   const manifestBytes = Buffer.from(`${JSON.stringify(sealed.manifest, null, 2)}\n`);
   const checksumsBytes = Buffer.from(`${sealed.manifest.files.map((file) => `${file.sha256}  ${file.name}`).join("\n")}\n`);
-  writeFileSync(manifestAsset, manifestBytes);
-  writeFileSync(checksumsAsset, checksumsBytes);
+  if (!dryRun) {
+    writeFileSync(manifestAsset, manifestBytes);
+    writeFileSync(checksumsAsset, checksumsBytes);
+  }
   const installer = path.join(sealed.sealedDir, installers[0].name);
   const assets = [...sealed.manifest.files.map((file) => path.join(sealed.sealedDir, file.name)), manifestAsset, checksumsAsset];
   const publicationArtifacts = new Map(sealed.manifest.files.map((entry) => {
     const file = path.join(sealed.sealedDir, entry.name);
     return [file, verifyArtifactFile(file, entry)];
   }));
-  publicationArtifacts.set(manifestAsset, readVerifiedArtifact(manifestAsset, { sha256: digestBytes(manifestBytes) }));
-  publicationArtifacts.set(checksumsAsset, readVerifiedArtifact(checksumsAsset, { sha256: digestBytes(checksumsBytes) }));
+  for (const [file, bytes] of [[manifestAsset, manifestBytes], [checksumsAsset, checksumsBytes]]) {
+    const sha256 = digestBytes(bytes);
+    publicationArtifacts.set(file, dryRun ? { preview: true, sha256, sizeBytes: bytes.length } : readVerifiedArtifact(file, { sha256 }));
+  }
   return {
     publicationArtifacts,
     sealed,
@@ -262,6 +266,10 @@ export function publishGitHubRelease(plan, { repo, dryRun = false, run = runComm
   if (plan.kind === "direct-release") plan = validateGitHubDirectReleasePlan(plan, { commandRunner: signatureCommandRunner ?? spawnSync, platform: signaturePlatform });
   if (!(plan.publicationArtifacts instanceof Map) || plan.assets.some((file) => !plan.publicationArtifacts.has(file))) throw new Error("GitHub publication requires sealed or signed hash evidence for every asset");
   for (const artifact of plan.publicationArtifacts.values()) {
+    if (artifact.preview) {
+      if (!dryRun) throw new Error("a preview cannot be uploaded");
+      continue;
+    }
     if (artifact.bytes) assertArtifactUnchanged(artifact);
     else verifyArtifactFile(artifact.file, artifact);
   }
@@ -269,11 +277,9 @@ export function publishGitHubRelease(plan, { repo, dryRun = false, run = runComm
   if (visibility.visibility !== "PUBLIC" && !(plan.kind !== "addon" && visibility.visibility === "PRIVATE")) {
     throw new Error(`GitHub releases require a public or private repository: ${repo}`);
   }
-  if (!dryRun && plan.kind === "direct-release") {
-  } else if (!dryRun) {
-    if (plan.kind === "addon") verifyAddonTrust(plan, trustCommandRunner);
-    else verifyPlatformTrust(plan, trustCommandRunner);
-  }
+  if (plan.kind === "addon") {
+    if (!dryRun) verifyAddonTrust(plan, trustCommandRunner);
+  } else if (plan.kind !== "direct-release") verifyPlatformTrust(plan, trustCommandRunner);
   const existing = run("gh", ["release", "view", plan.tag, "--repo", repo, "--json", "tagName"], { allowFailure: true });
   if (dryRun) return { status: existing.ok ? plan.kind === "addon" ? "would-verify" : "would-update" : "would-create", tag: plan.tag, assets: plan.assets };
   if (existing.ok) {
@@ -403,16 +409,16 @@ if (process.argv[1] && realOrSelf(process.argv[1]) === realOrSelf(fileURLToPath(
       process.exit(1);
     }
     options.repo = authority.repo;
-    if (!options.dryRun) {
+    {
       const sealedDigests = [sha256(authority.sealed.manifestPath), ...(authority.sealed.manifest.files ?? []).map((item) => item.sha256)];
-      const admitted = admitInstalledQa({ repoRoot: authority.repoRoot, manifest: authority.sealed.manifest, platform: options.platform, configName: path.relative(process.cwd(), authority.configPath) || configName, releaseConfigSha256: sha256(authority.configPath) }, { provider: "github-releases" });
+      const admitted = admitInstalledQa({ repoRoot: authority.repoRoot, manifest: authority.sealed.manifest, platform: options.platform, configName: path.relative(process.cwd(), authority.configPath) || configName, releaseConfigSha256: sha256(authority.configPath) }, { provider: "github-releases", recordResult: !options.dryRun });
       const receiptProblem = sealedL18Problem({ verifiedReceipt: admitted.verifiedReceipt, platform: options.platform, sealedPackageSha256: sealedDigests });
       if (receiptProblem) {
         console.error(`right-release github: ${receiptProblem}; publish of ${options.releaseId} refused`);
         process.exit(1);
       }
     }
-    plan = prepareGitHubRelease({ repoRoot: authority.repoRoot, releaseId: options.releaseId, platform: options.platform, repo: options.repo });
+    plan = prepareGitHubRelease({ repoRoot: authority.repoRoot, releaseId: options.releaseId, platform: options.platform, repo: options.repo, dryRun: options.dryRun, verifiedSeal: authority.sealed });
   }
   const result = publishGitHubRelease(plan, options);
   console.log(`right-release github: ${result.status} ${result.tag}`);

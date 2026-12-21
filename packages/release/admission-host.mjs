@@ -1,8 +1,12 @@
 import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { PROTECTED_SECRETS, createCredentialStore, protectedSecretStoreCommand } from "./protected-credentials.mjs";
+import { PROTECTED_SECRETS, createCredentialStore, protectedSecretStoreCommand, resolveCloudflareApiToken } from "./protected-credentials.mjs";
+import { resolveReleaseToken } from "./release-token.mjs";
+import { assertPublicationDestinations } from "./r2-publication-store.mjs";
 import { locateManagedGate, verifyManagedGate } from "./gate/go-door.mjs";
+import { checkSignerCredential, SIGNER_ENV } from "./signer-credential.mjs";
+import { desktopSessionRun, overSsh } from "./desktop-session-run.mjs";
 import { underGateStep } from "./gate-step-env.mjs";
 import { MIN_GATE_FOR_STORED_APP, isSplitTarget } from "./sign-half.mjs";
 import { brokerManagedHost } from "./cargo-contract.mjs";
@@ -114,6 +118,7 @@ const SIGNING_ENV_NAMES = [
   "AZURE_SIGNTOOL_PATH", "SIGNTOOL_PATH", "LOCALAPPDATA", "ProgramFiles(x86)", "AZURE_CODESIGN_DLIB_PATH", "AZURE_ARTIFACT_SIGNING_DLIB_PATH",
   "AZURE_ARTIFACT_SIGNING_METADATA", "AZURE_SIGNING_METADATA", "AZURE_ARTIFACT_SIGNING_ENDPOINT", "AZURE_SIGNING_ENDPOINT", "AZURE_ENDPOINT",
   "AZURE_ARTIFACT_SIGNING_ACCOUNT", "AZURE_SIGNING_ACCOUNT_NAME", "AZURE_ACCOUNT", "AZURE_ARTIFACT_SIGNING_PROFILE", "AZURE_CERTIFICATE_PROFILE_NAME", "AZURE_PROFILE",
+  ...SIGNER_ENV,
 ];
 
 function windowsEnv(ctx) {
@@ -175,14 +180,15 @@ const AT_HOST_R2 = {
     if (ctx.config?.distribution?.provider !== "r2-rightapps") return { na: "distribution.provider is not r2-rightapps" };
     if (atCompileStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
     if (ctx.mode !== "doctor" && (atSignStage(ctx) || atBuildStage(ctx))) return { notRun: "R2 credentials are checked by doctor and upload" };
-    const store = ctx.credentialStore ?? createCredentialStore({ env: ctx.env, platform: ctx.hostPlatform });
-    try {
-      store.read("cloudflare-api-token");
-      return undefined;
-    } catch (error) {
-      if (!isManagedHost(ctx.env) && filled(ctx.env?.CLOUDFLARE_API_TOKEN)) return undefined;
-      return [error.message];
+    const credentialStore = ctx.credentialStore ?? createCredentialStore({ env: ctx.env, platform: ctx.hostPlatform });
+    const options = { env: ctx.env, platform: ctx.hostPlatform, credentialStore };
+    const problems = [];
+    try { assertPublicationDestinations(ctx.env); } catch (error) { problems.push(error.message); }
+    try { resolveCloudflareApiToken(options); } catch (error) { problems.push(error.message); }
+    if (asList(ctx.target?.updater?.artifacts).length) {
+      try { resolveReleaseToken(options); } catch (error) { problems.push(error.message); }
     }
+    return problems.length ? problems : undefined;
   },
 };
 
@@ -193,10 +199,16 @@ const AT_HOST_DELL = {
     const wantsDell = (ctx.hostPlatform === "darwin" && Boolean(ctx.config?.targets?.win)) || ctx.env?.RIGHT_RELEASE_CHECK_DELL === "1";
     if (!wantsDell) return { na: "Windows peer check applies on macOS when targets.win is declared" };
     if (ctx.mode !== "doctor") return { notRun: "Dell SSH reachability is probed by right-release doctor and ship" };
-    const host = filled(ctx.env?.RIGHT_RELEASE_DELL_HOST) ? String(ctx.env.RIGHT_RELEASE_DELL_HOST).trim() : "dell";
-    const result = ctx.spawn("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host, "echo ok"], { encoding: "utf8", windowsHide: true, timeout: 10_000 });
-    if (result?.status === 0) return undefined;
-    return { notRun: `Dell host ${host} is unreachable over SSH (${why(result) || `exit ${result?.status ?? "none"}`}); verify Tailscale/OpenSSH before running Windows release steps` };
+    // The host is named by RIGHT_RELEASE_DELL_HOST or RUSTRIGHT_DELL_HOST; unset, the alias `win` is tried and then `dell`.
+    const named = [ctx.env?.RIGHT_RELEASE_DELL_HOST, ctx.env?.RUSTRIGHT_DELL_HOST].find(filled);
+    const hosts = named ? [String(named).trim()] : ["win", "dell"];
+    let result;
+    let host = hosts[0];
+    for (host of hosts) {
+      result = ctx.spawn("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host, "echo ok"], { encoding: "utf8", windowsHide: true, timeout: 10_000 });
+      if (result?.status === 0) return undefined;
+    }
+    return { notRun: `Dell host ${host} is unreachable over SSH (tried ${hosts.join(", ")}; ${why(result) || `exit ${result?.status ?? "none"}`}); verify Tailscale/OpenSSH before running Windows release steps` };
   },
 };
 
@@ -285,13 +297,15 @@ export const HOST_ROWS = Object.freeze([
       if (atCompileStage(ctx) || atBuildStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
       if (providerPlatformOf(ctx.hostPlatform) !== ctx.platform) return { notRun: `the updater credential provider is resolved on the ${ctx.platform === "win" ? "Windows" : "Mac"} host that signs` };
       let provider;
-      try { provider = updaterCredentialProvider({ env: ctx.env, hostPlatform: ctx.hostPlatform }).file; } catch (error) {
+      try { provider = (ctx.updaterCredentialProvider ?? updaterCredentialProvider)({ env: ctx.env, hostPlatform: ctx.hostPlatform }).file; } catch (error) {
         if (error instanceof CredentialProviderError) return [error.message];
         throw error;
       }
       if (ctx.hostPlatform === "win32") {
         const account = os.userInfo().username;
-        const asked = ctx.spawn(provider, ["status", "--namespace", PROTECTED_SECRETS["updater-signing-key"].keychain, "--account", account], { encoding: "utf8", windowsHide: true, shell: false });
+        // Windows Credential Manager answers only inside a logon session (code 1312 over plain SSH): on a real Windows host reached over SSH the status read runs in the desktop session.
+        const overDesktop = ctx.hostPlatform === "win32" && overSsh(ctx.processEnv ?? ctx.env);
+        const asked = (overDesktop ? (ctx.desktopRun ?? desktopSessionRun) : ctx.spawn)(provider, ["status", "--namespace", PROTECTED_SECRETS["updater-signing-key"].keychain, "--account", account], { encoding: "utf8", windowsHide: true, shell: false, timeout: PROBE_TIMEOUT_MS });
         let present = null;
         try { present = JSON.parse(String(asked.stdout ?? "")).present; } catch { present = null; }
         if (present === false) return [`the updater signing key is not in this host's credential store (account ${account}); store it once with: ${protectedSecretStoreCommand("updater-signing-key", "win32", { provider, env: ctx.env })}`];
@@ -340,7 +354,10 @@ export const HOST_ROWS = Object.freeze([
         const profile = env("AZURE_ARTIFACT_SIGNING_PROFILE") || env("AZURE_CERTIFICATE_PROFILE_NAME") || env("AZURE_PROFILE");
         if (!endpoint || !account || !profile) found.push("set AZURE_ARTIFACT_SIGNING_ENDPOINT, AZURE_ARTIFACT_SIGNING_ACCOUNT, and AZURE_ARTIFACT_SIGNING_PROFILE");
       }
-      return found;
+      // The signer is one service principal read offline: three variables, a PEM and its expiry (a warning under 30 days, a failure once expired).
+      const credential = checkSignerCredential({ env, exists: ctx.exists, readFile: (file) => ctx.fs.readFileSync(file, "utf8"), now: ctx.now ?? Date.now() });
+      found.push(...credential.problems);
+      return credential.warnings.length ? { findings: found, warn: credential.warnings.join("; ") } : found;
     },
   },
   {

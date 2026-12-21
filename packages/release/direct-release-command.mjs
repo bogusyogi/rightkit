@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { invokedDirectly } from "./invoked-directly.mjs";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -290,7 +291,7 @@ export async function main(argv = process.argv.slice(2)) {
   return 0;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (invokedDirectly(import.meta.url)) {
   main().then((code) => { process.exitCode = code; }, (error) => {
     console.error(`right-release direct-release: ${error.code ? `[${error.code}] ` : ""}${error.message}`);
     process.exitCode = 1;

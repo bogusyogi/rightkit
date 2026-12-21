@@ -393,7 +393,58 @@ fn parse_cargo_lock(path: &Path) -> Traced<Vec<LockPackage>> {
     Ok(out)
 }
 
+// A verified Gate listing already identifies the built adapter. Bind the whole
+// source tree and every recorded lock instead of starting Cargo during QA.
+fn carried_inputs(req: &DecideRequest<'_>, request: &str) -> Traced<CargoInputs> {
+    let record = req.record;
+    if !record.broker.attested
+        || record.source != record.source_after
+        || request.len() != 64
+        || !request.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err("unverified Gate journey inputs".into());
+    }
+    let root = super::build_record::git_top(req.app_root).map_err(|e| e.0)?;
+    let mut closure = vec![
+        InputEntry::valued("gate:source-tree", &record.source.tree),
+        InputEntry::valued("gate:source-head", &record.source.head),
+        InputEntry::valued("gate:request", request),
+        InputEntry::new("gate:manifest".to_string(), record.manifest.sha256.clone()),
+    ];
+    if let Some(diff) = &record.source.diff_sha256 {
+        closure.push(InputEntry::valued("gate:diff", diff));
+    } else if record.source.dirty {
+        return Err("dirty Gate source has no diff digest".into());
+    }
+    let mut lock = vec![];
+    for file in &record.lockfiles {
+        let path = root.join(&file.path);
+        if file_digest(&path)? != file.sha256 {
+            return Err(format!("recorded lockfile changed: {}", file.path));
+        }
+        closure.push(InputEntry::new(
+            format!("gate:lock:{}", file.path),
+            file.sha256.clone(),
+        ));
+        if path.file_name().is_some_and(|name| name == "Cargo.lock") {
+            lock.extend(parse_cargo_lock(&path)?);
+        }
+    }
+    if lock.is_empty() {
+        return Err("Gate journey has no Cargo lock entries".into());
+    }
+    Ok(CargoInputs { closure, lock })
+}
+
 fn cargo_inputs(req: &DecideRequest<'_>) -> Traced<CargoInputs> {
+    if let Some(request) = req
+        .record
+        .broker_path
+        .as_deref()
+        .and_then(|s| s.strip_prefix("carried:"))
+    {
+        return carried_inputs(req, request);
+    }
     let path_var = std::env::var_os("PATH").unwrap_or_default();
     let broker = super::build_record::resolve_broker(
         super::build_record::BROKER_PROGRAM,
@@ -628,6 +679,15 @@ fn artifact_entries(req: &DecideRequest<'_>) -> Traced<Vec<InputEntry>> {
         .filter(|a| !a.test_profile)
         .map(|a| InputEntry::new(format!("artifact:{}", a.role), a.sha256.clone()))
         .collect();
+    if let Some(app) = crate::signing::app_binary() {
+        if !app.is_absolute() || !app.is_file() {
+            return Err("installed executable is unavailable".into());
+        }
+        out.push(InputEntry::new(
+            "installed:executable".to_string(),
+            file_digest(&app)?,
+        ));
+    }
     if out.is_empty() {
         return Err("the build record has no installed artifact".to_string());
     }

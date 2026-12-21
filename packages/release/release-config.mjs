@@ -7,6 +7,8 @@ import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
 import { collectConfigCommands, formatFindings, validateConfigPipeline } from "./pipeline-config.mjs";
 import { loadGeneratorRegistry } from "./pipeline-generators.mjs";
 import { RIGHT_SUITE_APP_KEYS, RIGHT_SUITE_UPDATER_PUBLIC_KEYS } from "./suite-api.generated.mjs";
+import { DESKTOP_DISTRIBUTION_KEYS, IOS_DISTRIBUTION_KEYS, PLAY_DISTRIBUTION_KEYS } from "./target-distribution.mjs";
+import { assertAsrAdapter } from "./asr-artifact-adoption.mjs";
 
 export const RELEASE_CONFIG_FILE = "right-release.config.json";
 export const LEGACY_RELEASE_CONFIG_FILE = "right-release.config.mjs";
@@ -17,7 +19,7 @@ export const LEGACY_EXECUTABLE_EXTENSIONS = Object.freeze([".mjs", ".js", ".cjs"
 export const TOP_LEVEL_KEYS = Object.freeze([
   "$schema", "$comment", "schema", "app", "version", "channel", "distribution", "packageManager", "workdir", "targets", "development",
   "deps", "checks", "buildInputs", "hostedWorkflows", "devtools", "releaseSwitches", "qa", "nativeAssembly", "legal", "security", "web", "tests",
-  "sidecars", "directRelease", "modelBundles", "assembly", "releaseDependencies", "appStoreConnect", "storage", "cargoProfileExempt", "windows",
+  "sidecars", "directRelease", "modelBundles", "runtimeArtifacts", "assembly", "releaseDependencies", "appStoreConnect", "storage", "cargoProfileExempt", "windows",
 ]);
 export const TEMPLATE_TOKENS = Object.freeze(["app", "version", "home", "localAppData"]);
 
@@ -215,17 +217,71 @@ function expand(node, context, label) {
 const SAFE_APP = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SAFE_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 
+// Config sections shared by JSON readers, legacy modules, doctor and the producer.
+// Each recipe still validates its own options when it expands the target.
+const COMMON_TARGET_KEYS = [
+  "signed", "signingContract", "artifacts", "buildInputs", "ownershipScope", "cargoManifest", "preflight",
+  "projectType", "profile", "targetTriple", "cargoTarget", "rustTarget", "architecture", "publishBlocked",
+];
+const DESKTOP_TARGET_KEYS = [
+  "prePackage", "package", "postSign", "preSeal", "sign", "packageKind", "hardening", "hardeningAllowances",
+  "publish", "upload", "installer", "updater", "externalBin", "mediaSidecar", "mirror", "requiredFiles",
+  "qaControlScan", "webBundleScan", "plugin", "bundleMarker", "provenance",
+];
+const PLATFORM_KEYS = {
+  mac: [...DESKTOP_TARGET_KEYS, "macPackage", "dmg", "notarize", "archive", "archivePath"],
+  win: [...DESKTOP_TARGET_KEYS, "winPackage", "msix", "packageIdentity", "nsisUpgradeContract"],
+  ios: ["iosPackage", "distribution"],
+  android: ["gradle", "ndk", "aab", "signing", "task", "distribution"],
+};
+
+function validateTopLevelKeys(config, file) {
+  const unknown = Object.keys(config).filter((key) => !TOP_LEVEL_KEYS.includes(key));
+  if (unknown.length) fail("RELEASE_CONFIG_KEY", `${file}: unknown top-level key(s): ${unknown.join(", ")}. The config schema is finite (allowed: ${TOP_LEVEL_KEYS.filter((key) => !key.startsWith("$")).join(", ")}); a new capability is a RightKit change.`, { file, unknown });
+}
+
+function validateReleaseSections(config, file) {
+  const section = (value, name, keys) => {
+    if (value === undefined) return;
+    if (!isObject(value)) fail("RELEASE_CONFIG_SCHEMA", `${file}: ${name} must be an object`, { file });
+    const unknown = Object.keys(value).filter((key) => !keys.includes(key));
+    if (unknown.length) {
+      const pointers = unknown.map((key) => "/" + name.replaceAll(".", "/") + "/" + pointerKey(key));
+      fail("RELEASE_CONFIG_KEY", `${file}: unknown release key(s): ${unknown.map((key) => name + "." + key).join(", ")}`, { file, unknown, pointers });
+    }
+  };
+  const provider = config.distribution?.provider;
+  section(config.distribution, "distribution", provider === "app-store-connect" ? IOS_DISTRIBUTION_KEYS
+    : provider === "google-play" ? PLAY_DISTRIBUTION_KEYS : DESKTOP_DISTRIBUTION_KEYS);
+  section(config.targets, "targets", Object.keys(PLATFORM_KEYS));
+  for (const [os, target] of Object.entries(config.targets ?? {})) {
+    const name = `targets.${os}`;
+    section(target, name, [...COMMON_TARGET_KEYS, ...PLATFORM_KEYS[os]]);
+    if (os === "ios" || os === "android") section(target.distribution, name + ".distribution", os === "ios" ? IOS_DISTRIBUTION_KEYS : PLAY_DISTRIBUTION_KEYS);
+    const recipe = os + "Package";
+    if (Object.hasOwn(target, recipe) && !isObject(target[recipe])) {
+      fail("RELEASE_CONFIG_SCHEMA", `${file}: ${name}.${recipe} must declare a package producer`, { file });
+    }
+  }
+  section(config.runtimeArtifacts, "runtimeArtifacts", ["asr"]);
+  if (config.runtimeArtifacts?.asr !== undefined) {
+    section(config.runtimeArtifacts.asr, "runtimeArtifacts.asr", ["schema", "appKey", "role", "authorityAppKey", "artifactKind", "delivery", "entitlementTier"]);
+    try { assertAsrAdapter(config.runtimeArtifacts.asr, config.app); }
+    catch (error) { fail("RELEASE_CONFIG_SCHEMA", `${file}: runtimeArtifacts.asr: ${error.message}`, { file }); }
+  }
+}
+
 export function validateReleaseConfigShape(config, { file = RELEASE_CONFIG_FILE, phase = "final" } = {}) {
   if (!isObject(config)) fail("RELEASE_CONFIG_SCHEMA", `${file} must be a JSON object`, { file });
   if (config.schema !== RELEASE_CONFIG_SCHEMA) fail("RELEASE_CONFIG_SCHEMA", `${file}: unsupported config schema ${JSON.stringify(config.schema ?? null)} (expected ${RELEASE_CONFIG_SCHEMA})`, { file });
-  const unknown = Object.keys(config).filter((key) => !TOP_LEVEL_KEYS.includes(key));
-  if (unknown.length) fail("RELEASE_CONFIG_KEY", `${file}: unknown top-level key(s): ${unknown.join(", ")}. The config schema is finite (allowed: ${TOP_LEVEL_KEYS.filter((key) => !key.startsWith("$")).join(", ")}); a new capability is a RightKit change.`, { file, unknown });
+  validateTopLevelKeys(config, file);
   if (typeof config.app !== "string" || !SAFE_APP.test(config.app)) fail("RELEASE_CONFIG_SCHEMA", `${file}: app must be a safe name (letters, digits, . _ -)`, { file });
   const versionIsTemplate = phase === "raw" && (isObject(config.version) || (typeof config.version === "string" && config.version.includes("{{")));
   if (config.version !== undefined && !versionIsTemplate && (typeof config.version !== "string" || !SAFE_VERSION.test(config.version))) fail("RELEASE_CONFIG_SCHEMA", `${file}: version must be a safe version string`, { file });
-  for (const key of ["targets", "development", "buildInputs", "distribution"]) {
+  for (const key of ["development", "buildInputs"]) {
     if (config[key] !== undefined && !isObject(config[key])) fail("RELEASE_CONFIG_SCHEMA", `${file}: ${key} must be an object`, { file });
   }
+  validateReleaseSections(config, file);
   const fieldProblems = releaseConfigFieldProblems(config);
   if (fieldProblems.length) fail(fieldProblems[0].code, fieldProblems.map((problem) => `${file}: ${problem.detail}`).join("\n"), { file, pointers: fieldProblems.map((problem) => problem.pointer) });
   return config;
@@ -347,7 +403,15 @@ export async function importReleaseConfig(file, { query, lenient = false, ...loa
   const absolute = path.resolve(file);
   if (isJsonReleaseConfig(absolute)) return loadReleaseConfigSync(absolute, loadOptions).config;
   const loaded = await import(`${pathToFileURL(absolute).href}${query ? `?${query}` : ""}`);
-  return lenient ? loaded.default ?? loaded.config ?? loaded : loaded.default;
+  const config = lenient ? loaded.default ?? loaded.config ?? loaded : loaded.default;
+  if (isObject(config)) {
+    if (config.schema !== undefined) validateReleaseConfigShape(config, { file: absolute });
+    else {
+      validateTopLevelKeys(config, absolute);
+      validateReleaseSections(config, absolute);
+    }
+  }
+  return config;
 }
 
 export async function loadAppConfigFile(file = RELEASE_CONFIG_FILE, options) {

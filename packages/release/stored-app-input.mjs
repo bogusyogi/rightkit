@@ -1,6 +1,7 @@
 // The only input of `right-release package` for a Tauri recipe target: the unsigned app the gate's build step stored for the commit.
 // `gate stored --commit <sha> --to build` names it; this copies it out of the store, checks every file against the reply's SHA-256
 // map before anything is signed, and validates unsigned-app.json. There is no other source and no path to name one.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { readGateStored } from "./gate-release-admission.mjs";
@@ -14,11 +15,12 @@ const fail = (message) => { throw new StoredAppError(message); };
 export const STORED_APP_NEXT = `run \`gate build\` for this commit with gate ${MIN_GATE_FOR_STORED_APP} or later (it derives the build-app step that stores the unsigned app; an older gate stores none, and \`gate version\` says which is installed), then run \`right-release package\` again`;
 
 /** The one stored step whose files include app/unsigned-app.json. A step the gate marked kind "app" is accepted; the file is what identifies it. */
-export function selectStoredApp(stored, { commit } = {}) {
+export function selectStoredApp(stored, { commit, platform, allowMissing = false } = {}) {
   if (!stored || stored.early) fail(`the gate could not say what it stored for ${commit ?? "the commit"}: ${(stored?.problems ?? ["no answer"]).join("; ")}`);
-  if (stored.ok !== true) fail(`the gate does not report ${commit ?? "the commit"} as built and tested (class A pass, tests pass, every output kept): ${stored.problems.slice(0, 6).join("; ")}; ${STORED_APP_NEXT}`);
+  if (stored.ok !== true) fail(`the gate does not report ${commit ?? "the commit"} as built and tested (class A pass, tests pass, every output kept): ${(stored.problems ?? []).slice(0, 6).join("; ")}; ${STORED_APP_NEXT}`);
   const steps = Array.isArray(stored.steps) ? stored.steps : [];
   const found = steps.filter((step) => Object.hasOwn(step.files ?? {}, UNSIGNED_APP_KEY));
+  if (found.length === 0 && allowMissing) return null;
   if (found.length === 0) fail(`no stored build step of ${commit ?? "the commit"} keeps ${UNSIGNED_APP_KEY}: the gate has no unsigned app for it; ${STORED_APP_NEXT}`);
   if (found.length > 1) fail(`${found.length} stored build steps keep ${UNSIGNED_APP_KEY} (${found.map((step) => `${step.workspace}/${step.step}`).join(", ")}); exactly one unsigned app may be stored for a commit`);
   const [step] = found;
@@ -31,7 +33,39 @@ export function selectStoredApp(stored, { commit } = {}) {
     const landed = path.posix.normalize(path.posix.join(path.posix.dirname(rel), target));
     if (!target || path.posix.isAbsolute(target) || /^[A-Za-z]:/.test(target) || !(landed === STORE_OUTPUT || landed.startsWith(`${STORE_OUTPUT}/`))) fail(`the stored step ${step.workspace}/${step.step} keeps a link that leaves the app (${rel} -> ${target}); nothing was signed`);
   }
-  return { workspace: step.workspace, step: step.step, kind: step.kind ?? null, folder: step.folder, files: step.files };
+  const selected = { workspace: step.workspace, step: step.step, kind: step.kind ?? null, folder: step.folder, files: step.files };
+  if (platform !== undefined) {
+    const metadata = readStoredMetadata(selected);
+    if (platform !== "mac" && platform !== "win") fail("stored app platform must be mac or win");
+    if (metadata?.platform !== platform) fail(`unsigned-app.json platform is ${JSON.stringify(metadata?.platform ?? null)}, not ${JSON.stringify(platform)}`);
+    if (commit !== undefined && metadata.commit !== commit) fail(`unsigned-app.json commit is ${JSON.stringify(metadata.commit ?? null)}, not ${JSON.stringify(commit)}`);
+    selected.metadata = metadata;
+  }
+  return selected;
+}
+
+// Selection needs the producer's identity. A consumer must also validate the payload contract before trusting it.
+function readStoredMetadata(selected, { root = selected.folder, fsImpl = fs } = {}) {
+  try {
+    const dir = path.join(root, STORE_OUTPUT);
+    const file = path.join(dir, UNSIGNED_APP_FILE);
+    if (!fsImpl.lstatSync(dir).isDirectory() || !fsImpl.lstatSync(file).isFile()) fail(`expected a regular file at ${UNSIGNED_APP_KEY} in the stored app`);
+    const bytes = fsImpl.readFileSync(file);
+    if (createHash("sha256").update(bytes).digest("hex") !== selected.files[UNSIGNED_APP_KEY]) fail(`${UNSIGNED_APP_KEY} differs from the gate's SHA-256`);
+    return JSON.parse(bytes.toString("utf8"));
+  } catch (error) {
+    if (error instanceof StoredAppError) throw error;
+    fail(`cannot read ${UNSIGNED_APP_KEY} (${error.message})`);
+  }
+}
+
+/** Package and its worker always verify a fresh read of the copied tree. */
+export function readStoredAppDocument(selected, expect, options) {
+  const metadata = readStoredMetadata(selected, options);
+  try { return validateUnsignedApp(metadata, expect); } catch (error) {
+    if (error instanceof UnsignedAppError) fail(error.message);
+    throw error;
+  }
 }
 
 /**
@@ -76,9 +110,7 @@ export function acquireStoredApp({ commit, repo, workDir, expect, readStored = r
   const stored = readStored({ commit, to: "build", repo });
   const selected = selectStoredApp(stored, { commit });
   copyAndVerifyStored(selected, { workDir, fsImpl });
-  let document;
-  try { document = validateUnsignedApp(JSON.parse(fsImpl.readFileSync(path.join(workDir, STORE_OUTPUT, UNSIGNED_APP_FILE), "utf8")), { commit, ...expect }); }
-  catch (error) { if (error instanceof UnsignedAppError || error instanceof SyntaxError) fail(error.message); throw error; }
+  const document = readStoredAppDocument(selected, { ...expect, commit }, { root: workDir, fsImpl });
   const expected = Object.fromEntries(Object.entries(selected.files).map(([rel, value]) => [rel.slice(STORE_OUTPUT.length + 1), value]));
   return { stored, selected, document, expected, workDir };
 }

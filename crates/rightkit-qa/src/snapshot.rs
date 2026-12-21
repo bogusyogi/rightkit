@@ -59,6 +59,7 @@ mod coordinator;
 mod credman;
 mod keychain;
 mod owner;
+mod preferences;
 mod webview;
 pub use owner::OwnerConfig;
 
@@ -169,6 +170,8 @@ struct Marker {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Manifest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preferences: Option<preferences::Preferences>,
     /// Root index (decimal text) to its entries, sorted by `rel`.
     roots: BTreeMap<String, Vec<Entry>>,
     /// The hashes of the Android data copy, so the manifest's own hash binds it too.
@@ -1853,7 +1856,7 @@ fn arm_with_protocol(
     };
     // The marker comes first: nothing is copied or read from the OS store before it exists.
     claim_marker(&marker_path, &marker)?;
-    match build_snapshot(&marker_path, &snap_dir, &mut marker) {
+    match build_snapshot(&marker_path, &snap_dir, &mut marker, cfg) {
         Ok((manifest_sha, cred_sha)) => {
             ensure_stopped(&marker)?;
             marker.manifest_sha256 = Some(manifest_sha);
@@ -1886,6 +1889,7 @@ fn build_snapshot(
     marker_path: &Path,
     snap_dir: &Path,
     marker: &mut Marker,
+    cfg: &SnapshotConfig,
 ) -> Result<(String, Option<String>)> {
     fs_ctx(
         rightkit_fs::private::ensure_private_dir(snap_dir),
@@ -1893,6 +1897,7 @@ fn build_snapshot(
         snap_dir,
     )?;
     let mut manifest = Manifest {
+        preferences: preferences::capture(cfg)?,
         roots: BTreeMap::new(),
         android: None,
     };
@@ -2218,6 +2223,8 @@ fn restore_marker(marker_path: &Path, marker: &mut Marker) -> Result<RestoreRepo
         crate::snapshot_android::restore(rec, &snap_dir)?;
         report.android_restored = true;
     }
+    ensure_stopped(marker)?;
+    preferences::verify(&manifest, true)?;
     // Everything is verified: the marker goes first, then the snapshot (and its credential file).
     ctx(fs::remove_file(marker_path), "cannot remove", marker_path)?;
     let _ = fs::remove_file(snap_dir.join(CREDENTIALS_FILE));

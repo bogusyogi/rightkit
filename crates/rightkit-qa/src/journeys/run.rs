@@ -799,7 +799,7 @@ impl Prepared {
     }
 }
 
-fn new_nonce() -> Result<String> {
+pub(super) fn new_nonce() -> Result<String> {
     let mut b = [0u8; 16];
     getrandom::fill(&mut b).map_err(|e| Error(format!("random source unavailable: {e}")))?;
     Ok(rightkit_fs::digest::hex(&b))
@@ -1377,7 +1377,7 @@ pub fn aggregate(
 }
 
 /// Hash `path` (a file under `run_root`) as run evidence; `None` when it is absent or outside.
-fn evidence_of(run_root: &Path, path: &Path, kind: EvidenceKind) -> Option<Evidence> {
+pub(super) fn evidence_of(run_root: &Path, path: &Path, kind: EvidenceKind) -> Option<Evidence> {
     let bytes = std::fs::read(path).ok()?;
     let rel = plain_path(path)
         .strip_prefix(plain_path(run_root))
@@ -2271,13 +2271,17 @@ fn gather_bridge(
                     });
                     p.decl = Some(d);
                 }
-                None => p.error = Some(format!("the build record holds no binary for the bridge target {t:?}")),
+                None => {
+                    p.error = Some(format!(
+                        "the build record holds no binary for the bridge target {t:?}"
+                    ))
+                }
             },
-            _ => {
-                p.error = Some(format!(
-                    "adapter {adapter:?} has no [[bridge]] entry: `journeys run` runs an adapter journey only through the Harness bridge in this release"
-                ))
-            }
+            (None, Some(t)) => match record.artifacts.iter().find(|a| a.target == t) {
+                Some(a) => p.role = Some(a.role.clone()),
+                None => p.error = Some(format!("missing adapter target {t:?}")),
+            },
+            _ => p.error = Some(format!("no cargo target for adapter {adapter:?}")),
         }
         plans.push(p);
     }
@@ -2361,7 +2365,7 @@ fn gather_bridge(
             results,
             survivors,
         };
-        let (Some(entry), Some(role), Some(decl)) = (&p.entry, &p.role, &p.decl) else {
+        let Some(role) = &p.role else {
             return finish(
                 Err("internal: no bridge plan".into()),
                 err("no bridge plan"),
@@ -2404,11 +2408,11 @@ fn gather_bridge(
         };
         let opts = BridgeOptions {
             concurrency,
-            selected: if decl.tests.is_empty() {
-                None
-            } else {
-                Some(decl.tests.clone())
-            },
+            selected: p
+                .decl
+                .as_ref()
+                .filter(|d| !d.tests.is_empty())
+                .map(|d| d.tests.clone()),
             run_lock: Some((
                 lock_dir.clone(),
                 LockOptions {
@@ -2418,7 +2422,19 @@ fn gather_bridge(
             )),
             ..BridgeOptions::default()
         };
-        let results = bridge::run_entry(entry, &env, &opts, &wrapped);
+        let results = match (&p.entry, &check) {
+            (Some(entry), _) => bridge::run_entry(entry, &env, &opts, &wrapped),
+            (None, Ok(binary)) => super::native_dispatch::Dispatch {
+                selection: &prepared.selection,
+                root: &run.root,
+                cwd: app_root,
+                adapter: &p.adapter,
+                id: &journeys[i].id,
+                binary,
+            }
+            .execute(&env, &opts, &wrapped),
+            _ => err("adapter launch not verified"),
+        };
         let mut survivors = seen.into_inner().unwrap_or_default();
         for (pid, label) in tracker.alive() {
             survivors.push(Survivor {
@@ -2462,6 +2478,7 @@ fn gather_bridge(
             Vec<Survivor>,
             Vec<Evidence>,
         ) = (vec![], now_iso(), 0, vec![], vec![]);
+        let mut native_result = None;
         let mut empty = p
             .error
             .clone()
@@ -2504,12 +2521,20 @@ fn gather_bridge(
                             if !argv.contains(&launched_path) {
                                 argv.push(launched_path);
                             }
-                            rows = rs
-                                .iter()
-                                .map(|r| {
-                                    (r.id.clone(), r.status, r.reason.clone().unwrap_or_default())
-                                })
-                                .collect();
+                            if p.decl.is_none() {
+                                native_result = rs.first().cloned();
+                            } else {
+                                rows = rs
+                                    .iter()
+                                    .map(|r| {
+                                        (
+                                            r.id.clone(),
+                                            r.status,
+                                            r.reason.clone().unwrap_or_default(),
+                                        )
+                                    })
+                                    .collect();
+                            }
                         }
                         if !rows.is_empty() && world.is_some() {
                             let body: Vec<Value> = rs
@@ -2530,7 +2555,8 @@ fn gather_bridge(
                 }
             }
         }
-        let result = aggregate(&j.id, &rows, started, duration, evidence, &empty);
+        let result = native_result
+            .unwrap_or_else(|| aggregate(&j.id, &rows, started, duration, evidence, &empty));
         if result.status == JourneyStatus::Errored {
             any_error = true;
         }

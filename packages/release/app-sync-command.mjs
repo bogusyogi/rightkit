@@ -1,21 +1,17 @@
 #!/usr/bin/env node
-// CLI entry for `right-release sync [--plan | --check] [--repo <dir>] [--sync-doors] [--json]`.
+import { invokedDirectly } from "./invoked-directly.mjs";
+// CLI entry for `right-release sync [--plan | --check] [--repo <dir>] [--sync-doors | --desktop] [--json]`.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyRepoSync, planRepoSync } from "./app-sync.mjs";
+import { applyRepoSync, planDesktopSync, planRepoSync } from "./app-sync.mjs";
 
 // gate.json is retired (the Go gate reads .gate.toml), so the two flags that steered its generation are refused.
 const RETIRED_FLAGS = ["--no-gate-json", "--include-standard-floor"];
 
 export function runSyncCli(argv = process.argv.slice(2), { out = console.log, err = console.error, cwd = process.cwd() } = {}) {
-  const value = (flag) => {
-    const eq = argv.find((a) => a.startsWith(`${flag}=`));
-    if (eq) return eq.slice(flag.length + 1);
-    const i = argv.indexOf(flag);
-    return i >= 0 ? argv[i + 1] : undefined;
-  };
   if (argv.includes("-h") || argv.includes("--help")) {
-    out("Usage: right-release sync [--plan | --check] [--repo <dir>] [--sync-doors] [--json]");
+    out("Usage: right-release sync [--plan | --check] [--repo <dir>] [--sync-doors | --desktop] [--json]");
+    out("--desktop retires standalone gate/release scripts and pins lockfile checkout bytes. Run right-release ship --no-upload --platform mac|win directly.");
     return 0;
   }
   for (const flag of RETIRED_FLAGS) {
@@ -24,10 +20,24 @@ export function runSyncCli(argv = process.argv.slice(2), { out = console.log, er
       return 2;
     }
   }
+  let directory;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--repo" || arg.startsWith("--repo=")) {
+      if (directory) { err("right-release sync: specify --repo once"); return 2; }
+      directory = arg === "--repo" ? argv[++i] : arg.slice(7);
+      if (!directory || directory.startsWith("--")) { err("right-release sync: --repo requires a directory"); return 2; }
+    } else if (!["--check", "--plan", "--desktop", "--sync-doors", "--json"].includes(arg)) {
+      err("right-release sync: unknown option. See right-release sync --help.");
+      return 2;
+    }
+  }
   const mode = argv.includes("--check") ? "check" : argv.includes("--plan") ? "plan" : "sync";
-  const repo = path.resolve(value("--repo") ?? cwd);
+  const repo = path.resolve(cwd, directory ?? ".");
   const asJson = argv.includes("--json");
-  const plan = planRepoSync(repo, { syncDoors: argv.includes("--sync-doors") });
+  const desktop = argv.includes("--desktop");
+  if (desktop && argv.includes("--sync-doors")) { err("right-release sync: choose --desktop or --sync-doors"); return 2; }
+  const plan = desktop ? planDesktopSync(repo) : planRepoSync(repo, { syncDoors: argv.includes("--sync-doors") });
 
   if (mode === "sync") {
     const written = applyRepoSync(plan);
@@ -59,6 +69,6 @@ export function runSyncCli(argv = process.argv.slice(2), { out = console.log, er
   return mode === "check" && !plan.clean ? 1 : 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (invokedDirectly(import.meta.url)) {
   process.exit(runSyncCli());
 }

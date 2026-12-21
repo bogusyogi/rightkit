@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { invokedDirectly } from "./invoked-directly.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultReleaseConfigFile, importReleaseConfig } from "./release-config.mjs";
@@ -37,7 +38,7 @@ export async function main(argv, { cwd = process.cwd(), platform = process.platf
   return results;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+if (invokedDirectly(import.meta.url)) {
   main(process.argv.slice(2)).then((results) => console.log(JSON.stringify(results, null, 2))).catch((error) => {
     console.error(`right-release check-release-dependencies: ${error.message}`);
     process.exitCode = 1;

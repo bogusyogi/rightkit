@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { verifyLockfileDigestForSeal } from "./sealed-file-binding.mjs";
 import { recordLockChild } from "./snapshot.mjs";
 import { createHash } from "node:crypto";
 import {
@@ -21,7 +22,6 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { awaitStartBarrier, startBarrierOf } from "./start-barrier.mjs";
-import { preflightOwnershipScope } from "./ownership-scope.mjs";
 import { spawn, spawnSync } from "./background-process.mjs";
 import { RightKitRegistryError, SNAPSHOT_ENV, SNAPSHOT_FILE, assertManifestRegistryEvidence, loadAdmittedSnapshot, prepareRightKitResolution, registryManifestFields, rightKitLockInventory, writeAdmissionRecord, writeSnapshot } from "./rightkit-registry-resolver.mjs";
 import { formatAdmission, formatNotRun, runAdmission } from "./admission.mjs";
@@ -46,8 +46,8 @@ import { resolveTargetRoot } from "./cargo-target.mjs";
 import { assertNsisInPlaceUpgradeContract } from "./nsis-upgrade-contract.mjs";
 import { collectSwiftToolVersions, planSwiftBuild } from "./swift-build-context.mjs";
 import { planIosNativeBuild, planNativeBuild, resolveIosBuildContext } from "./ios-build-context.mjs";
-import { packageCommandOptional, requiredBuildExecutables, resolveProjectType, targetUsesMsix } from "./project-type.mjs";
-import { buildPathPrefix, collectPreflight, formatPreflight, preflightFailures } from "./preflight.mjs";
+import { packageCommandOptional, requiredBuildExecutables, resolveProjectType } from "./project-type.mjs";
+import { buildPathPrefix, collectReleasePreflight, formatPreflight, preflightFailures } from "./preflight.mjs";
 import { acquireRunHeavySlot, heavyCommandEnvironment, summarizePreBrokerWaits, terminateProcessTree, withLocalHeavySlot } from "./heavy-command.mjs";
 import { processGroupCpuSeconds } from "./process-liveness.mjs";
 import { cancelAndReapManagedRequest, firstManagedRequestId, progressClock, releaseProgressLimits } from "./progress-control.mjs";
@@ -57,7 +57,9 @@ import { macosCodesignEnvironment } from "./codesign-environment.mjs";
 import { ANDROID_RECEIPT_NAME, androidSealEntry, validateAndroidTarget, verifyAndroidReceipt } from "./android-release.mjs";
 import { IOS_RECEIPT_NAME, iosSealEntry, verifyIosReceipt } from "./ios-package-recipe.mjs";
 import { expandIosPackageTarget } from "./package-recipe-targets.mjs";
-import { assertUpdaterKeyId, assertUpdaterSignature, isSuiteUpdaterApp, resolveUpdaterTrust } from "./github-updater-release.mjs";
+import { sealedArtifactRoutes } from "./desktop-routes.mjs";
+import { desktopUpdaterTrust } from "./desktop-updater-trust.mjs";
+import { assertUpdaterKeyId, assertUpdaterSignature } from "./github-updater-release.mjs";
 import { platformDirOf } from "./platform-dir.mjs";
 import { tripwireEnvironment, tripwireForRun } from "./compiler-tripwire.mjs";
 import { acquireStoredApp } from "./stored-app-input.mjs";
@@ -73,7 +75,7 @@ const IOS_PIPELINE_FINGERPRINT = createHash("sha256")
 
 const SHARED_PIPELINE_FINGERPRINT_SOURCES = ["signing-receipts.mjs", "tauri-bundle-marker.mjs", "media-sidecar.mjs", "media-sidecar-catalog.mjs"];
 const WIN_PIPELINE_FINGERPRINT_SOURCES = [...SHARED_PIPELINE_FINGERPRINT_SOURCES, "sign-windows.mjs", "signing-env.mjs", "signing-identity.mjs", "nsis-payload.mjs", "msix-build.mjs", "msix-plan.mjs"];
-const MAC_PIPELINE_FINGERPRINT_SOURCES = [...SHARED_PIPELINE_FINGERPRINT_SOURCES, "sign-macos.mjs", "macos-signing-session.mjs", "codesign-environment.mjs", "codesign-shim.mjs", "codesign-argv.mjs", "osascript-guard.mjs", "dmg-build.mjs", "dmg-layout.mjs", "dmg-spec.mjs", "swift-mac-dmg.mjs", "mac-bundle-signing.mjs", "mac-signing-matrix.mjs", "mac-sign-core.mjs", "macos-file-evidence.mjs", "swift-mac-app.mjs", "rightkit-signing-agent.mjs", "notarize-macos.mjs", "macos-notarization.mjs"];
+const MAC_PIPELINE_FINGERPRINT_SOURCES = [...SHARED_PIPELINE_FINGERPRINT_SOURCES, "sign-macos.mjs", "macos-signing-session.mjs", "codesign-environment.mjs", "codesign-shim.mjs", "codesign-argv.mjs", "osascript-guard.mjs", "dmg-build.mjs", "dmg-layout.mjs", "dmg-spec.mjs", "swift-mac-dmg.mjs", "mac-bundle-signing.mjs", "mac-signing-matrix.mjs", "mac-sign-core.mjs", "mac-signed-policy.mjs", "macos-file-evidence.mjs", "swift-mac-app.mjs", "rightkit-signing-agent.mjs", "notarize-macos.mjs", "macos-notarization.mjs"];
 const digestPipelineSources = (sources, extra = "") => {
   const h = createHash("sha256");
   h.update(sources.map((file) => `${file}:${createHash("sha256").update(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), file))).digest("hex")}`).join("\n"));
@@ -83,32 +85,6 @@ const digestPipelineSources = (sources, extra = "") => {
 const WIN_PIPELINE_FINGERPRINT = digestPipelineSources(WIN_PIPELINE_FINGERPRINT_SOURCES);
 const MAC_PIPELINE_FINGERPRINT = digestPipelineSources(MAC_PIPELINE_FINGERPRINT_SOURCES);
 const ANDROID_PIPELINE_FINGERPRINT = digestPipelineSources(["android-release.mjs", "android-aab-scan.mjs", "android-ndk.mjs", ...SHARED_PIPELINE_FINGERPRINT_SOURCES]);
-
-function buildPreflight({ config, configPath, appRoot, repoRoot, platform, nativeLayout, target, pinnedCargoLocks = [], releaseSource = null, sourceRoot = repoRoot, artifactPaths = null }) {
-  let version;
-  try {
-    version = JSON.parse(readFileSync(path.join(appRoot, "package.json"), "utf8")).version;
-  } catch {
-    version = undefined;
-  }
-  const ownershipScope = preflightOwnershipScope({ repoRoot: sourceRoot, appRoot, platform, target, nativeAssembly: config?.nativeAssembly });
-  return collectPreflight({
-    platform,
-    ownershipScope,
-    appRoot,
-    repoRoot,
-    releaseSource,
-    splitTargets: artifactPaths,
-    app: config.app,
-    configPath,
-    version: undefined,
-    cargoLockPaths: [...(nativeLayout?.lockCandidates ?? []), ...pinnedCargoLocks],
-    projectType: resolveProjectType({ appRoot, config, target }),
-    rust: Boolean(nativeLayout) || pinnedCargoLocks.length > 0,
-    bridge: Boolean(nativeLayout),
-    msix: targetUsesMsix(target),
-  });
-}
 
 const TOOL_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const WORKER = path.join(TOOL_ROOT, "release.mjs");
@@ -255,6 +231,7 @@ try {
     // The one input: the unsigned app the gate stored for this commit, copied out and checked against the gate's reply before any signing.
     try {
       storedApp = acquireStoredApp({ commit, repo: repoRoot, workDir: path.join(stateRoot, "stored-app"), expect: { platform, app: config.app, version: config.version } });
+      verifyLockfileDigestForSeal({ repoRoot, sourceRoot, commit, lockfiles: storedApp.document.lockfiles });
     } catch (error) { fail(error.message); }
     console.error(`[right-release] stored unsigned app verified: ${storedApp.selected.workspace}/${storedApp.selected.step}, ${Object.keys(storedApp.expected).length} file(s) match the gate's SHA-256 map`);
   }
@@ -268,7 +245,7 @@ try {
     contract: target.signingContract ?? "<missing>",
     pipeline: WIN_PIPELINE_FINGERPRINT,
     configSha256: hashFile(configPath),
-    receiptInputs: ["raw-exe", "installer", "embedding"].map((phase) => signingReceiptPath({ appRoot, target, platform, phase, stateRoot })),
+    receiptInputs: ["raw-exe", "installer", "embedding", ...(signOnly && config.windows?.identity ? ["identity"] : [])].map((phase) => signingReceiptPath({ appRoot, target, platform, phase, stateRoot })),
   } : platform === "mac" ? {
     contract: target.signingContract ?? "<missing>",
     pipeline: MAC_PIPELINE_FINGERPRINT,
@@ -317,7 +294,7 @@ try {
   // A gate step compiles behind the gate's own stand-in, so it asks for no sccache (item 140).
   if (sccacheRequired(cacheMode, process.env)) assertSccacheVersion(toolVersions.sccache);
 
-  const preflight = buildPreflight({ config, configPath, appRoot, repoRoot: layout.repoRoot, platform, nativeLayout, target, pinnedCargoLocks, releaseSource, sourceRoot, artifactPaths: splitDeferred ? { mode: "split", boundTargets: [] } : artifactPaths });
+  const preflight = collectReleasePreflight({ config, configPath, signOnly, appRoot, repoRoot: layout.repoRoot, platform, nativeLayout, target, pinnedCargoLocks, releaseSource, sourceRoot, artifactPaths: splitDeferred ? { mode: "split", boundTargets: [] } : artifactPaths });
   const preflightBlockers = preflightFailures(preflight);
   if (preflightBlockers.length > 0) {
     fail(`preflight found ${preflightBlockers.length} blocking problem(s):\n${formatPreflight(preflightBlockers)}`);
@@ -330,7 +307,7 @@ try {
   for (const check of preflight) {
     if (check.status !== "ok") console.error(`[right-release] preflight ${check.name}: ${check.detail}`);
   }
-  const pathPrefix = buildPathPrefix({ platform });
+  const pathPrefix = signOnly ? "" : buildPathPrefix({ platform });
   const baseEnv = macosCodesignEnvironment({
     ...heavyCommandEnvironment(process.env),
     ...releaseEnvironment({ root: vaultRoot, cacheRoot: sharedCacheRoot, platform, architecture: cacheIdentity.architecture, app: config.app, cacheKey, kind: "release", appRoot, mode: cacheMode }),
@@ -382,7 +359,12 @@ try {
     if (sealedExists) {
       const sealedManifest = JSON.parse(readFileSync(sealedManifestPath, "utf8"));
       // The sign half reuses only a seal it made itself: one bound to the unsigned files the gate stored.
-      if (signOnly) { try { assertReusableSeal(sealedManifest, path.dirname(sealedManifestPath)); } catch (error) { fail(error.message); } }
+      if (signOnly) {
+        try {
+          assertReusableSeal(sealedManifest, path.dirname(sealedManifestPath));
+          verifyLockfileDigestForSeal({ repoRoot, sourceRoot, commit, lockfiles: sealedManifest.producer?.lockfiles });
+        } catch (error) { fail(error.message); }
+      }
       legacySealed = assertManifestRegistryEvidence(sealedManifest).legacy;
       boundSnapshot = legacySealed ? null : sealedManifest.rightkitRegistry.snapshot;
     } else if (resumeFrom) {
@@ -462,7 +444,7 @@ try {
           const volumes = inspectWriteVolumes({ repoRoot, vaultRoot, cacheRoot: sharedCacheRoot });
           assertWriteVolumeFloors({ volumes, policy, configuredRepoMinimumBytes: Math.max(Number(target.preflight?.minFreeGb ?? 25), 25) * 1024 ** 3 });
         } else assertDiskSpace(repoRoot, target.preflight?.minFreeGb ?? 20);
-        assertExecutables([...requiredBuildExecutables({ projectType, packageManager: config.packageManager ?? "pnpm", usesPackageManager: nativeIos ? hasPackageJson : Boolean(config.packageManager) || hasPackageJson, usesCargo: !nativeIos && !isGoBuild && !signOnly }), ...(iosContext?.prepareExecutables ?? []), ...(target.preflight?.executables ?? [])]);
+        assertExecutables([...requiredBuildExecutables({ projectType, signOnly, packageManager: config.packageManager ?? "pnpm", usesPackageManager: nativeIos ? hasPackageJson : Boolean(config.packageManager) || hasPackageJson, usesCargo: !nativeIos && !isGoBuild && !signOnly }), ...(iosContext?.prepareExecutables ?? []), ...(target.preflight?.executables ?? [])]);
         for (const name of target.preflight?.env ?? []) if (!process.env[name]) fail(`missing required environment variable: ${name}`);
         for (const command of target.preflight?.commands ?? []) runChecked(command.cmd, command.args ?? [], path.resolve(appRoot, command.cwd ?? "."), env);
         if (buildRoot) mkdirSync(buildRoot, { recursive: true });
@@ -485,7 +467,8 @@ try {
           if (linked.action === "refused") fail(linked.reason);
           if (linked.action === "moved-aside") console.error(`[right-release] hosted CI: moved existing ${targetLink} aside to ${linked.aside}`);
         }
-        const needsNodeInstall = nativeIos ? hasPackageJson : resolveProjectType({ appRoot, config, target }) !== "swiftpm" || config.packageManager;
+        // The sign half consumes the gate's stored product. Dependency identity was checked at admission.
+        const needsNodeInstall = !signOnly && (nativeIos ? hasPackageJson : resolveProjectType({ appRoot, config, target }) !== "swiftpm" || config.packageManager);
         if (needsNodeInstall && splitSource && startBarrierOf(process.env)) {
           // Started early by the gate: its compile stage installs node_modules while this build is parked, so the worker checks them when released.
           env.RIGHT_RELEASE_NODE_MODULES_OWED = appRoot;
@@ -551,6 +534,7 @@ try {
       seal: async ({ sealedDir }) => {
         // The build half seals nothing: the gate stores what it wrote, and the sign half seals what it signs.
         if (buildApp) return;
+        const lockfiles = signOnly ? verifyLockfileDigestForSeal({ repoRoot, sourceRoot, commit, lockfiles: storedApp.document.lockfiles }) : undefined;
         if (ignoreSealed && existsSync(sealedDir)) {
           const aside = path.join(repoRoot, ".right-release", "superseded", releaseId, `${platformDir}-${Date.now()}`);
           mkdirSync(path.dirname(aside), { recursive: true });
@@ -563,7 +547,7 @@ try {
           ? gateAdmissionRecord({ commit, stored: storedApp.stored, to: "compile", allowEmptyOutputs: true })
           : gateAdmissionRecord({ commit, stored: readGateStored({ commit, repo: repoRoot }) });
         if (signOnly && gateAdmission?.binding !== "producer") fail("the stored unsigned app produced no producer admission record; nothing was sealed");
-        sealRelease({ gateAdmission, repoRoot, configRoot: appRoot, managedCargoTarget, artifactPaths, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields: rightKitResolution ? registryManifestFields(rightKitResolution.snapshot, RELEASE_TOOL_VERSION) : undefined, splitSealSource: splitSource ? { commit: releaseSource.commit, tree: releaseSource.tree, snapshotAppRoot: appRoot, checkoutAppRoot: releaseSource.checkoutAppRoot } : null });
+        sealRelease({ gateAdmission, lockfiles, repoRoot, configRoot: appRoot, managedCargoTarget, artifactPaths, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields: rightKitResolution ? registryManifestFields(rightKitResolution.snapshot, RELEASE_TOOL_VERSION) : undefined, splitSealSource: splitSource ? { commit: releaseSource.commit, tree: releaseSource.tree, snapshotAppRoot: appRoot, checkoutAppRoot: releaseSource.checkoutAppRoot } : null });
         verifySealedRelease(sealedDir, { allowTestSeal: true });
         if (cacheMode === "shared") markCacheEntrySuccessful({ layout: sharedLayout });
         checkpoint(stateRoot, "sealed");
@@ -756,7 +740,7 @@ function sqlCipherFeatures(text) {
     .filter((value) => /sqlcipher|openssl/i.test(value));
 }
 
-function sealRelease({ gateAdmission = null, repoRoot = null, configRoot, managedCargoTarget, artifactPaths = null, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields, splitSealSource = null }) {
+function sealRelease({ gateAdmission = null, lockfiles, repoRoot = null, configRoot, managedCargoTarget, artifactPaths = null, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields, splitSealSource = null }) {
   const targetPrefix = "src-tauri/target/";
   const effectiveTargetPrefix = nativeLayout?.targetPrefix ?? targetPrefix;
   const resolveArtifactPath = artifactPaths?.mode === "split" ? (file) => {
@@ -807,11 +791,9 @@ function sealRelease({ gateAdmission = null, repoRoot = null, configRoot, manage
   }
   if (sources.size === 0) fail(`nothing to seal: declare installer.artifacts, updater.artifacts or artifacts for the ${platform} target`);
   for (const file of sources.keys()) if (!existsSync(file)) fail(`cannot seal missing artifact: ${file}`);
-  const updaterPublicKey = config.distribution?.updaterPublicKey ?? config.distribution?.updaterPubkey ?? target?.updater?.pubkey ?? target?.updater?.publicKey;
   if ((target.updater?.artifacts?.length ?? 0) > 0 && target.updater?.kind !== "appinstaller") {
-    if (!isSuiteUpdaterApp(config.app) && (typeof updaterPublicKey !== "string" || !updaterPublicKey.trim())) fail("updater public key is required to verify updater artifacts before sealing");
     let trust;
-    try { trust = resolveUpdaterTrust({ app: config.app, configuredPublicKey: updaterPublicKey, configuredKeyId: config.distribution?.updaterKeyId }); }
+    try { trust = desktopUpdaterTrust({ config, target, appRoot: configRoot, platform }); }
     catch (error) { fail(`updater trust rejected at seal: ${error.message}`); }
     for (const artifact of target.updater?.artifacts ?? []) {
       const source = resolveArtifactPath(artifact.file);
@@ -875,26 +857,16 @@ function sealRelease({ gateAdmission = null, repoRoot = null, configRoot, manage
       : { role: [...roles].sort().join("+"), name, sha256: hashFile(source), sizeBytes: statSync(source).size });
     artifactInputs.push({ source, name });
   }
-  const routes = { patch: [], update: [] };
-  for (const artifact of target.installer?.artifacts ?? []) {
-    const source = resolveArtifactPath(artifact.file);
-    routes.patch.push({ role: "installer", name: sourceNames.get(source), bucket: "public", key: artifact.key });
-  }
-  for (const artifact of target.updater?.artifacts ?? []) {
-    const source = resolveArtifactPath(artifact.file);
-    const signatureSource = target.updater?.kind === "appinstaller" ? null : resolveArtifactPath(artifact.signature);
-    const githubUpdater = config.distribution?.provider === "github-releases";
-    const routeKey = artifact.key ?? (githubUpdater ? path.basename(artifact.file) : undefined);
-    const patchKey = artifact.patchKey ?? routeKey.replace("/updates/", "/installers/");
-    routes.patch.push({ role: "updater", name: sourceNames.get(source), signature: signatureSource ? sourceNames.get(signatureSource) : undefined, bucket: "public", key: patchKey, platform: artifact.platform });
-    routes.update.push({ role: "updater", name: sourceNames.get(source), signature: signatureSource ? sourceNames.get(signatureSource) : undefined, bucket: "private", key: routeKey, platform: artifact.platform });
-  }
+  const routes = sealedArtifactRoutes({ target, config, sourceNames, resolveArtifactPath });
   const hardeningTargets = hardeningScanTargets(target);
   const hardeningScanned = hardeningTargets.length > 0;
   writeJson(path.join(temp, "hardening.json"), { schema: 1, status: hardeningScanned ? "passed" : "skipped", passed: hardeningScanned, checkedAt: new Date().toISOString(), targets: hardeningTargets.length, files: hardeningScanned ? files.map((file) => file.sha256) : [] });
   const signing = signingIdentity ? { ...signingIdentity, receipts: (() => {
     const present = signingIdentity.receiptInputs.filter((file) => existsSync(file));
     if (present.length === 0) fail(`no signing receipts found to seal; expected at least ${signingIdentity.receiptInputs[0]}`);
+    if (platform === "win" && target.signingContract === "windows-raw-exe-authenticode-before-nsis-v1" && present.length !== signingIdentity.receiptInputs.length) {
+      fail("missing current-build Windows signing or embedding receipt");
+    }
     if (platform === "mac") {
       if (present.length !== signingIdentity.receiptInputs.length) fail("missing current-build macOS signing or notarization receipt");
       validateNotarizationReceipt({ receiptPath: signingIdentity.receiptInputs[1], archive: resolveArtifactPath(target.notarize.file) });
@@ -930,7 +902,7 @@ function sealRelease({ gateAdmission = null, repoRoot = null, configRoot, manage
     signing,
     files,
     final: { files },
-    ...(producerFiles !== null ? { producer: { files: producerFiles } } : {}),
+    ...(producerFiles !== null ? { producer: { files: producerFiles, ...(lockfiles ? { lockfiles } : {}) } } : {}),
     routes,
     inputs: inputHashes,
     ...(gateAdmission ? { gateAdmission } : {}),

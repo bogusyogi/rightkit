@@ -34,16 +34,22 @@ export function assertAsrArtifactAdoption({ authorityEnvelope, consumerEnvelope,
 }
 
 export function assertAsrAdapterPair(authority, consumer) {
-  assertAdapter(authority, ASR_AUTHORITY, "authority");
-  assertAdapter(consumer, ASR_CONSUMER, "consumer");
+  assertAsrAdapter(authority, ASR_AUTHORITY);
+  assertAsrAdapter(consumer, ASR_CONSUMER);
+  return true;
+}
+
+export function assertAsrAdapter(adapter, appKey) {
+  const role = appKey === ASR_AUTHORITY ? "authority" : appKey === ASR_CONSUMER ? "consumer" : null;
+  if (!role) throw new Error("no ASR adapter for this app");
+  assertAdapter(adapter, appKey, role);
   for (const [field, expected] of [
     ["authorityAppKey", ASR_AUTHORITY],
     ["artifactKind", ASR_KIND],
     ["delivery", "private-r2"],
     ["entitlementTier", "pro"],
   ]) {
-    assertSame(authority[field], expected, `authority adapter ${field}`);
-    assertSame(consumer[field], expected, `consumer adapter ${field}`);
+    assertSame(adapter[field], expected, `${role} adapter ${field}`);
   }
   return true;
 }

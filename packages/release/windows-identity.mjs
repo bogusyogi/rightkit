@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { invokedDirectly } from "./invoked-directly.mjs";
 // right-release windows-identity: builds, version-stamps and signs the sparse identity MSIX a release config declares in windows.identity.
 // The Windows package recipe runs it as its first prepare row, so the Tauri build finds the resource it bundles.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -117,7 +118,7 @@ export async function main(argv = process.argv.slice(2), { env = process.env, pl
   return result(buildWindowsIdentity({ plan, appRoot }, { platform, env, ...deps }));
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (invokedDirectly(import.meta.url)) {
   main().then((code) => { process.exitCode = code; }, (error) => {
     console.error(`windows-identity: ${error.code ? `[${error.code}] ` : ""}${error.message}`);
     process.exitCode = 1;

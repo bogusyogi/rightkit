@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileEvidence } from "./macos-file-evidence.mjs";
+import { readBackMacPolicy } from "./mac-signed-policy.mjs";
 import { CODESIGN_OPTION_FLAGS } from "./mac-signing-matrix.mjs";
 
 export const SIGN_MANIFEST_SCHEMA = 1;
@@ -54,9 +55,10 @@ export function signMacosEntries(entries, { identity, signOne, inspect, evidence
   const records = [];
   for (const entry of planned) {
     const before = evidence(entry.file);
+    const entitlementsSha256 = entry.entitlements ? hashFile(entry.entitlements) : null;
     const signed = signOne(macCodesignArgs({ ...entry, identity }));
     if (!signed || signed.error || signed.status !== 0) throw new Error(`codesign failed: ${signed?.stderr ?? signed?.error?.message ?? signed?.status}`);
-    const verification = inspect("codesign", ["--verify", "--strict", "--verbose=4", entry.file]);
+    const verification = inspect("codesign", ["--verify", "--strict", "--all-architectures", ...(/\.app\/?$/.test(entry.file) ? ["--deep"] : []), "--verbose=4", entry.file]);
     const details = inspect("codesign", ["-dvv", entry.file]);
     if (!/valid on disk/i.test(verification) || !/satisfies its designated requirement/i.test(verification)) {
       throw new Error(`strict codesign verification failed for ${entry.file}`);
@@ -71,7 +73,12 @@ export function signMacosEntries(entries, { identity, signOne, inspect, evidence
       if (!details.includes(`Identifier=${entry.identifier}\n`)) throw new Error(`codesign identifier mismatch for ${entry.file}: expected ${entry.identifier}`);
       record.identifier = entry.identifier;
     }
-    if (entry.entitlements) record.entitlements = { file: path.resolve(entry.entitlements), sha256: hashFile(entry.entitlements) };
+    const policy = readBackMacPolicy(entry);
+    if (policy) {
+      if (policy.entitlementsSha256 !== entitlementsSha256) throw new Error(`entitlements file changed while signing ${entry.file}`);
+      record.codePolicy = policy;
+    }
+    if (entry.entitlements) record.entitlements = { file: path.resolve(entry.entitlements), sha256: entitlementsSha256 };
     records.push(record);
   }
   return records;

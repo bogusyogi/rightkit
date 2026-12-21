@@ -22,7 +22,7 @@ export async function deriveR2S3Credentials(token, { account = R2_ACCOUNT_ID, fe
   let lastStatus = "no response";
   for (const url of TOKEN_VERIFY_URLS(account)) {
     let response;
-    try { response = await fetchImpl(url, { headers: { authorization: `Bearer ${token}` } }); } catch (error) { lastStatus = `network error ${error.name}`; continue; }
+    try { response = await fetchImpl(url, { redirect: "error", headers: { authorization: `Bearer ${token}` } }); } catch (error) { lastStatus = `network error ${error.name}`; continue; }
     lastStatus = `HTTP ${response.status}`;
     if (!response.ok) continue;
     let body;
@@ -76,7 +76,7 @@ const escapeXml = (value) => String(value).replaceAll("&", "&amp;").replaceAll("
 function s3Client({ bucket, credentials, account = R2_ACCOUNT_ID, fetchImpl = fetch, retries = 3, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
   const host = `${account}.r2.cloudflarestorage.com`;
   const objectPath = (key) => `/${bucket}/${key.split("/").map(rfc3986).join("/")}`;
-  async function send(method, key, { query = [], body, payloadHash, headers = {}, stream = false }) {
+  async function send(method, key, { query = [], body, payloadHash, headers = {}, stream = false, allowMissing = false }) {
     let failure = "no response";
     for (let attempt = 1; attempt <= retries; attempt += 1) {
       const pathname = objectPath(key);
@@ -84,11 +84,12 @@ function s3Client({ bucket, credentials, account = R2_ACCOUNT_ID, fetchImpl = fe
       const { canonicalQuery, ...requestHeaders } = signed;
       let response;
       try {
-        response = await fetchImpl(`https://${host}${pathname}${canonicalQuery ? `?${canonicalQuery}` : ""}`, { method, headers: requestHeaders, body });
+        response = await fetchImpl(`https://${host}${pathname}${canonicalQuery ? `?${canonicalQuery}` : ""}`, { method, headers: requestHeaders, body, redirect: "error", signal: AbortSignal.timeout(300000) });
       } catch (error) { failure = `network error ${error.name}`; }
       if (response) {
         if (response.ok) return response;
         const text = await response.text().catch(() => "");
+        if (allowMissing && response.status === 404 && xmlText(text, "Code") === "NoSuchKey") return null;
         failure = `HTTP ${response.status}${xmlText(text, "Code") ? ` ${xmlText(text, "Code")}` : ""}`;
         if (response.status < 500 && response.status !== 429 && response.status !== 408) break;
       }
@@ -110,7 +111,7 @@ function readPart(fd, position, length) {
   return buffer;
 }
 
-export async function uploadMultipart({ file, evidence, bucket, key, credentials, partBytes = R2_PART_BYTES, account, fetchImpl, sleep }) {
+export async function uploadMultipart({ file, evidence, bucket, key, credentials, partBytes = R2_PART_BYTES, account, fetchImpl, sleep, conditions = {} }) {
   const client = s3Client({ bucket, credentials, account, fetchImpl, sleep });
   const fd = openSync(file, "r");
   let uploadId;
@@ -134,7 +135,7 @@ export async function uploadMultipart({ file, evidence, bucket, key, credentials
     if (whole.digest("hex") !== evidence.sha256) throw new PublicationError("PUBLICATION_HASH_MISMATCH", `artifact sha256 mismatch: ${file}`);
     const xml = `<CompleteMultipartUpload>${etags.map(({ number, etag }) => `<Part><PartNumber>${number}</PartNumber><ETag>${escapeXml(etag)}</ETag></Part>`).join("")}</CompleteMultipartUpload>`;
     const completeBody = Buffer.from(xml);
-    const completed = await client.send("POST", key, { query: [["uploadId", uploadId]], body: completeBody, payloadHash: sha256Hex(completeBody), headers: { "content-type": "application/xml" } });
+    const completed = await client.send("POST", key, { query: [["uploadId", uploadId]], body: completeBody, payloadHash: sha256Hex(completeBody), headers: { "content-type": "application/xml", ...conditions } });
     const text = await completed.text();
     if (/<Error>/.test(text)) throw new Error(`CompleteMultipartUpload failed (${xmlText(text, "Code") ?? "error"})`);
     uploadId = undefined;
@@ -145,20 +146,20 @@ export async function uploadMultipart({ file, evidence, bucket, key, credentials
   } finally { closeSync(fd); }
 }
 
-export async function putObject({ body, evidence, bucket, key, credentials, account, fetchImpl, sleep }) {
+export async function putObject({ body, evidence, bucket, key, credentials, account, fetchImpl, sleep, conditions = {} }) {
   if (!Buffer.isBuffer(body)) throw new PublicationError("PUBLICATION_ROUTE_INVALID", "putObject takes the verified bytes as a Buffer");
   if (body.length >= R2_MULTIPART_THRESHOLD_BYTES) throw new PublicationError("PUBLICATION_ROUTE_INVALID", `an object of ${body.length} bytes goes up as a multipart upload`);
   if (evidence.sizeBytes !== undefined && body.length !== evidence.sizeBytes) throw new PublicationError("PUBLICATION_SIZE_MISMATCH", `artifact size mismatch: ${key}`);
   const digest = sha256Hex(body);
   if (digest !== evidence.sha256) throw new PublicationError("PUBLICATION_HASH_MISMATCH", `artifact sha256 mismatch: ${key}`);
   const client = s3Client({ bucket, credentials, account, fetchImpl, sleep });
-  await client.send("PUT", key, { body, payloadHash: digest });
+  await client.send("PUT", key, { body, payloadHash: digest, headers: conditions });
   return { sizeBytes: body.length };
 }
 
-export async function getObject({ bucket, key, credentials, account, fetchImpl, sleep, range }) {
+export async function getObject({ bucket, key, credentials, account, fetchImpl, sleep, range, allowMissing = false }) {
   const client = s3Client({ bucket, credentials, account, fetchImpl, sleep });
-  return client.send("GET", key, { payloadHash: sha256Hex(""), stream: true, ...(range ? { headers: { range } } : {}) });
+  return client.send("GET", key, { payloadHash: sha256Hex(""), stream: true, allowMissing, ...(range ? { headers: { range } } : {}) });
 }
 
 export async function streamObjectDigest({ bucket, key, credentials, account, fetchImpl, sleep }) {

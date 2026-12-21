@@ -1,6 +1,6 @@
-# rightkit-qa 0.10.29 registry consumer (PK14)
+# rightkit-qa 0.10.30 registry consumer (PK14)
 
-Standalone consumer, outside the workspace, pinning `rightkit-qa =0.10.29` exactly with
+Standalone consumer, outside the workspace, pinning `rightkit-qa =0.10.30` exactly with
 `credential-owner` and `in-app-shot`. It exercises run-kind parsing and the scenario capture and
 tier rules, `QaConfig::parse` on a committed sample, `Settings` parsing and typed reads, `check`
 over a JSON result, the digest, base64 and secret-leak helpers, screenshot argument validation,

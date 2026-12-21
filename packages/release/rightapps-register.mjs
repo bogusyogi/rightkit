@@ -17,17 +17,22 @@ export async function registerRightAppsRelease(route, body, {
     throw new Error("RightApps registration route is not approved");
   }
   const apiBase = (env.RIGHTAPPS_API_URL || DEFAULT_API_BASE).replace(/\/$/, "");
+  if (apiBase !== DEFAULT_API_BASE) throw new Error("RightApps registration requires the suite API origin");
+  if (env.RIGHTAPPS_STORE_SLUG && env.RIGHTAPPS_STORE_SLUG !== "rightsites") throw new Error("RightApps registration requires the consolidated rightsites store");
   const response = await fetchImpl(`${apiBase}${route}`, {
-    method: "POST",
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(60000),
     headers: {
       authorization: `Bearer ${token.trim()}`,
       "content-type": "application/json",
-      "x-store-slug": env.RIGHTAPPS_STORE_SLUG || "rightapps",
+      ...(env.RIGHTAPPS_STORE_SLUG ? { "x-store-slug": env.RIGHTAPPS_STORE_SLUG } : {}),
     },
     body: JSON.stringify(body),
   });
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw Object.assign(new Error(`RightApps registration failed: HTTP ${response.status}`), { status: response.status });
+  }
   const text = await response.text();
-  if (!response.ok) throw new Error(`RightApps registration failed: ${response.status} ${text}`);
   if (!text) return null;
   try { return JSON.parse(text); } catch { return text; }
 }

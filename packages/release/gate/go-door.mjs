@@ -10,6 +10,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { MIN_GATE_VERSION } from "./gate-pin.mjs";
+import { releaseStageAdvice } from "./release-stage.mjs";
 import { fillGateAdmission, unfilledSealedReleases } from "../gate-admission-fill.mjs";
 import { readGateStored } from "../gate-release-admission.mjs";
 import { realHostPaths } from "../managed-roots.mjs";
@@ -135,7 +136,8 @@ function runGate(argv, { cwd = process.cwd(), env = process.env, platform = proc
   const stage = wantsGoGate(argv);
   if (!stage) {
     const requested = requestedStage(argv);
-    err(`rightkit-gate: unsupported stage${requested ? ` --to ${requested}` : ""}; use --to preflight, --to compile, --to ci, or --to ci-only (packaging runs via right-release)`);
+    const advice = releaseStageAdvice(requested);
+    err(`rightkit-gate: unsupported stage${requested ? ` --to ${requested}` : ""}; use --to preflight, --to compile, --to ci, or --to ci-only${advice ? `. For --to ${requested}, ${advice}` : ""}`);
     return 2;
   }
   const parsed = parseDoorArgs(argv);

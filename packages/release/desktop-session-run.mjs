@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { invokedDirectly } from "./invoked-directly.mjs";
 // Azure Artifact Signing reads the Azure CLI's token cache, which Windows encrypts to the signed-in desktop logon session.
 // A process started over SSH has no such session (az: 0x80070520, ERROR_NO_SUCH_LOGON_SESSION), so signing from the Mac
 // with `win "<cmd>"` always failed with a misleading "sign in again". Over SSH, each signing command runs instead as a
@@ -70,4 +71,4 @@ export function runRequest(requestFile, { run = spawnSync, io = fs } = {}) {
   io.renameSync(partial, req.out);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) runRequest(process.argv[2]);
+if (invokedDirectly(import.meta.url)) runRequest(process.argv[2]);

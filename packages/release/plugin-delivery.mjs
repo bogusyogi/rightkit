@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { invokedDirectly } from "./invoked-directly.mjs";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -116,4 +117,4 @@ export function main(argv = process.argv.slice(2)) {
   } catch (error) { console.error(`right-release plugin-install: ${error.message}`); return error instanceof PluginDeliveryError ? 1 : 2; }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = main();
+if (invokedDirectly(import.meta.url)) process.exitCode = main();

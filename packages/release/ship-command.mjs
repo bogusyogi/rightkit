@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { invokedDirectly } from "./invoked-directly.mjs";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -7,9 +8,13 @@ import { gateAdmissionRefusal, readGateStored } from "./gate-release-admission.m
 import { locateManagedGate } from "./gate/go-door.mjs";
 import { platformDirOf } from "./platform-dir.mjs";
 import { defaultReleaseConfigFile, importReleaseConfig } from "./release-config.mjs";
-import { qaReceiptPath, readQaReceipt, resolveQaReceiptKey, verifyQaReceipt } from "./release-qa-receipt.mjs";
+import { assertDesktopSeal, desktopPublisher } from "./desktop-publication.mjs";
+import { admitInstalledQa, sealedL18Problem } from "./release-qa-audit.mjs";
+import { digestBytes } from "./publication-artifacts.mjs";
 import { verifySealedRelease } from "./release-state.mjs";
 import { selectStoredApp } from "./stored-app-input.mjs";
+import { verifyLockfileDigestForSeal } from "./sealed-file-binding.mjs";
+import { validateUnsignedApp } from "./unsigned-app.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(here, "cli", "right-release.mjs");
@@ -56,14 +61,12 @@ export async function runShip({ platform, tier = null, configPath, dryRun = fals
   const config = deps.config ?? await importReleaseConfig(resolvedConfig, { query: `ship=${commit}` });
   if (!config?.app || !config?.version) throw new Error("release config must expose app and version");
   const releaseId = `${config.app}-${config.version}-${commit.slice(0, 8)}`;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._+-]{0,150}-[a-f0-9]{8}$/.test(releaseId)) throw new Error("invalid desktop release id");
   const sealedDir = path.join(repoRoot, ".right-release", "sealed", releaseId, platformDirOf(platform));
   const readStored = deps.readGateStored ?? readGateStored;
   const verifySealed = deps.verifySealedRelease ?? verifySealedRelease;
   const checkAdmission = deps.gateAdmissionRefusal ?? gateAdmissionRefusal;
-  const verifyQa = deps.verifyQaReceipt ?? verifyQaReceipt;
-  const resolveKey = deps.resolveQaReceiptKey ?? resolveQaReceiptKey;
-  const readQa = deps.readQaReceipt ?? readQaReceipt;
-  const readUpload = deps.readUploadReceipt ?? readUploadReceipt;
+  const admitQa = deps.admitInstalledQa ?? admitInstalledQa;
   const writeUpload = deps.writeUploadReceipt ?? writeUploadReceipt;
   const locateGate = deps.locateManagedGate ?? locateManagedGate;
   const run = deps.run ?? defaultRun;
@@ -90,14 +93,16 @@ export async function runShip({ platform, tier = null, configPath, dryRun = fals
   // 1. Up-front doctor checks (always run first).
   execStep("doctor", process.execPath, [CLI, "doctor", "--platform", platform, "--config", resolvedConfig]);
 
+  const publisher = noUpload ? null : desktopPublisher(config);
+
   // 2. Build (skip when gate stored already holds the unsigned app for this commit).
   const stored = readStored({ commit, to: "build", repo: repoRoot });
-  let buildReady = false;
-  if (stored?.ok === true) {
-    // A store that holds no unsigned app is rebuilt; a store that holds two, or one that is malformed, is a refusal, not a rebuild.
-    try { selectStoredApp(stored, { commit }); buildReady = true; } catch (error) { if (!/no stored build step .*unsigned-app\.json/.test(String(error?.message))) throw error; }
-  }
-  if (buildReady) {
+  // A cold commit has a workspace report. A timeout or unreadable reply tells us nothing about whether a build is needed.
+  if (!stored || stored.early) throw new Error(`ship stopped before build: ${stored?.problems?.join("; ") || "gate stored returned no build report"}`);
+  const selected = stored.ok === true ? selectStoredApp(stored, { commit, platform, allowMissing: true }) : null;
+  if (selected) {
+    validateUnsignedApp(selected.metadata, { commit, platform, app: config.app, version: config.version });
+    verifyLockfileDigestForSeal({ repoRoot, commit, lockfiles: selected.metadata.lockfiles });
     steps.push({ step: "build", status: "skipped", reason: `stored unsigned app already present for ${commit.slice(0, 12)}` });
     log(`[ship] build: skipped (stored unsigned app already present for ${commit.slice(0, 12)})`);
   } else {
@@ -119,9 +124,9 @@ export async function runShip({ platform, tier = null, configPath, dryRun = fals
       }
       steps.push({ step: "preflight", status: "passed", reason: "completed" });
       const record = readStored({ commit, to: "preflight", repo: repoRoot, requireOutputs: false });
-      const workspaces = !record?.early && Array.isArray(record?.workspaces) ? record.workspaces : [];
+      const workspaces = record?.ok === true && Array.isArray(record.workspaces) ? record.workspaces : [];
       if (!workspaces.length) {
-        const reason = `the gate's preflight record for ${commit.slice(0, 12)} names no workspace to build`;
+        const reason = record?.problems?.join("; ") || `the gate's preflight record for ${commit.slice(0, 12)} names no workspace to build`;
         steps.push({ step: "build", status: "failed", reason });
         throw new Error(`ship stopped at build: ${reason}`);
       }
@@ -133,9 +138,9 @@ export async function runShip({ platform, tier = null, configPath, dryRun = fals
   let sealed = null;
   if (existsSync(path.join(sealedDir, "release-manifest.json"))) {
     try {
-      const candidate = verifySealed(sealedDir, { allowTestSeal: true });
+      const candidate = verifySealed(sealedDir, { allowTestSeal: noUpload });
       const refusal = candidate.manifest.commit === commit && candidate.manifest.gateAdmission?.binding === "producer"
-        ? checkAdmission({ gateAdmission: candidate.manifest.gateAdmission, commit, readStored: (opts) => readStored({ ...opts, repo: repoRoot }), files: candidate.manifest.files, manifest: candidate.manifest })
+        ? checkAdmission({ gateAdmission: candidate.manifest.gateAdmission, commit, repoRoot, readStored: (opts) => readStored({ ...opts, repo: repoRoot }), files: candidate.manifest.files, manifest: candidate.manifest })
         : "seal does not carry a producer admission for the current commit";
       if (!refusal) sealed = candidate;
     } catch { sealed = null; }
@@ -145,21 +150,20 @@ export async function runShip({ platform, tier = null, configPath, dryRun = fals
     log(`[ship] package: skipped (sealed release ${releaseId} already verified)`);
   } else {
     execStep("package", process.execPath, [CLI, "package", "--platform", platform, "--config", resolvedConfig]);
-    if (!dryRun) sealed = verifySealed(sealedDir, { allowTestSeal: true });
+    if (!dryRun) sealed = verifySealed(sealedDir, { allowTestSeal: noUpload });
   }
 
   // 4. Installed QA (skip when a verified passing receipt exists for this commit and sealed artifacts).
-  const qaFile = qaReceiptPath({ repoRoot, releaseId, platform, stage: "installed" });
-  const existingQa = readQa(qaFile);
+  if (sealed && !noUpload) assertDesktopSeal({ config, manifest: sealed.manifest, releaseId, commit, platform });
   let qaReady = false;
-  if (existingQa && sealed) {
+  if (sealed) {
     try {
-      const key = resolveKey({ env: process.env });
-      const verdict = verifyQa(existingQa, {
-        key, stage: "installed", repoRoot,
-        artifacts: (sealed.manifest.files ?? []).map((f) => ({ name: f.name, sha256: f.sha256 })),
-      });
-      qaReady = verdict?.ok === true && existingQa.commit === commit;
+      const admitted = admitQa({
+        repoRoot, manifest: sealed.manifest, platform, configName: resolvedConfig,
+        releaseConfigSha256: digestBytes(readFileSync(resolvedConfig)),
+      }, { provider: config.distribution?.provider, recordResult: false });
+      const sealedDigests = [digestBytes(readFileSync(sealed.manifestPath)), ...sealed.manifest.files.map((file) => file.sha256)];
+      qaReady = admitted.status === "passed" && !sealedL18Problem({ verifiedReceipt: admitted.verifiedReceipt, platform, sealedPackageSha256: sealedDigests });
     } catch { qaReady = false; }
   }
   if (qaReady) {
@@ -169,28 +173,20 @@ export async function runShip({ platform, tier = null, configPath, dryRun = fals
     execStep("qa", process.execPath, [CLI, "qa", "--stage", "installed", "--platform", platform, "--release", releaseId, "--config", resolvedConfig]);
   }
 
-  // 5. Upload (skip when a matching upload receipt exists for this commit, platform, tier, and sealed files).
+  // A local receipt says what was uploaded previously. Only the provider can
+  // establish that the same bytes and manifest are still served now.
   if (noUpload) {
     steps.push({ step: "upload", status: "skipped", reason: "--no-upload" });
     log("[ship] upload: skipped (--no-upload)");
   } else {
-    const uploadFile = uploadReceiptPath({ repoRoot, releaseId, platform });
-    const files = (sealed?.manifest?.files ?? []).map((f) => ({ name: f.name, sha256: f.sha256 }));
-    const existingUpload = readUpload(uploadFile);
-    if (sealed && uploadReceiptValid(existingUpload, { commit, platform, tier, files })) {
-      steps.push({ step: "upload", status: "skipped", reason: `already uploaded ${releaseId} (${platform}, ${tier})` });
-      log(`[ship] upload: skipped (already uploaded ${releaseId}, ${tier})`);
-    } else {
-      execStep("upload", process.execPath, [CLI, "upload", "--release", releaseId, "--platform", platform, "--tier", tier, "--config", resolvedConfig]);
-      if (!dryRun) {
-        const finalSealed = sealed ?? verifySealed(sealedDir, { allowTestSeal: true });
-        writeUpload(uploadFile, {
-          schema: UPLOAD_RECEIPT_SCHEMA,
-          releaseId, commit, platform, tier, status: "passed",
-          files: (finalSealed.manifest.files ?? []).map((f) => ({ name: f.name, sha256: f.sha256 })),
-          uploadedAt: new Date().toISOString(),
-        });
-      }
+    execStep("upload", process.execPath, [CLI, publisher, "--release", releaseId, "--platform", platform, "--tier", tier, "--config", resolvedConfig]);
+    if (!dryRun) {
+      writeUpload(uploadReceiptPath({ repoRoot, releaseId, platform }), {
+        schema: UPLOAD_RECEIPT_SCHEMA, releaseId, commit, platform, tier, status: "passed",
+        provider: config.distribution.provider,
+        files: sealed.manifest.files.map(({ name, sha256 }) => ({ name, sha256 })),
+        uploadedAt: new Date().toISOString(),
+      });
     }
   }
 
@@ -228,6 +224,6 @@ export async function main(argv = process.argv.slice(2)) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (invokedDirectly(import.meta.url)) {
   main().then((code) => { process.exitCode = code; });
 }

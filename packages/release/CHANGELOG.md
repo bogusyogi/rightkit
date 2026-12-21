@@ -18,6 +18,13 @@
 - Record Swift and Go toolchains in the unsigned app so signing can restore the build identity (#2468).
 - Pass Windows NSIS bundle configuration unchanged to the app’s local Tauri CLI (#2473).
 - Match the existing Pulse ownership approvals for the RightKit port, with the same February 2027 expiry (#2466).
+## Unreleased (before 0.6.120; nothing published)
+
+- One command table (`command-table.mjs`, `command-policy.mjs`): every CLI subcommand and executable script is classified into a policy tier (`gate-only`, `host-admitted-on-stored-class-A`, `host-refused-live-upload`, `read-only-or-preflight`, plus `host-local-utility`), with no fall-open by omission. Bare `ship` without `--no-upload` is refused; a single-value option given twice with different values exits 2. `command-door-parity.test.mjs` reflects over the live CLI map and every `bin` and executable `*.mjs`.
+- All 38 release-tier static rules run in `preflight`, `check` and `doctor`: no registered rule is artifact-gated (`REQUIRES_ARTIFACT` is empty; a rule that must open a built thing has to say `unsigned-app`, `signed-bundle` or `installed-app`). A reflection test and a multi-fault fixture (G28, CA-14, hooks-retired in one report) guard it.
+- `real-gate-seam.e2e.test.mjs`: the real installed `gate` (0.6.9) builds a fixture crate, stores an unsigned app, and `gate stored` backs door admission and `package`'s read with the compiler tripwire armed. No fake spawn, no mock gate script.
+- build-app records `swift` (Swift app) or `go` (Go app) in unsigned-app.json tools; sign-only reads them and, for a store written earlier, probes the missing one read-only. The CLI refuses every live-upload command at entry and `package`/installed `qa` on a commit the gate has not stored; G31 is scoped to the target app; Windows installed QA over SSH runs in the desktop session; `host-signing-win` reads the signer variables from the User registry.
+- Windows signing authenticates as one dedicated service principal (`orthic-dell-artifact-signer`, certificate in `AZURE_CLIENT_CERTIFICATE_PATH`) through the Dlib's EnvironmentCredential. The SSH-to-desktop-session trampoline and the `az` token probe are gone; `doctor` checks the three `AZURE_*` variables, the PEM and its `notAfter` offline (warn under 30 days, fail once expired); metadata excludes every other credential source; errors name the missing or expired piece instead of censoring hints.
 
 ## 0.6.120-rc.9
 

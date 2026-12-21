@@ -5,6 +5,8 @@ import { verifySealedRelease } from "./release-state.mjs";
 import { verifyOwnershipEvidence } from "./ownership-evidence.mjs";
 import { bundledFileName, stagedFileName, validateMediaSidecarReceipt } from "./media-sidecar.mjs";
 import { validateExternalBinConfig } from "./external-bin.mjs";
+import { declaredWindowsIdentity } from "./windows-identity-plan.mjs";
+import { assertMacPolicyReceipt } from "./mac-signed-policy.mjs";
 
 export class PublicationError extends Error {
   constructor(code, message) { super(`[${code}] ${message}`); this.name = "PublicationError"; this.code = code; }
@@ -41,7 +43,7 @@ export function assertArtifactUnchanged(artifact) {
   return artifact.bytes;
 }
 
-export function verifyPublicationRelease({ sealedDir, repoRoot, appRoot, commit, app, version, platform, configPath, releaseId, streamRoles = [], ownershipScope = null, target }, deps = {}) {
+export function verifyPublicationRelease({ sealedDir, repoRoot, appRoot, commit, app, version, platform, configPath, releaseId, streamRoles = [], ownershipScope = null, target, config }, deps = {}) {
   let sealed;
   try { sealed = verifySealedRelease(sealedDir); }
   catch (error) {
@@ -83,6 +85,10 @@ export function verifyPublicationRelease({ sealedDir, repoRoot, appRoot, commit,
       if (!value.files.length || value.files.some((item) => !/^[a-f0-9]{64}$/.test(item.after?.sha256 ?? "") || item.timestampPresent !== true
         || (platform === "win" ? item.authenticode !== "Valid" || item.subject !== "CN=Damned Ventures LLC" : item.codesign !== "strict-valid" || item.identity !== value.identity))) throw new PublicationError("PUBLICATION_SIGNATURE_INVALID", "sealed signature verification evidence rejected");
       if (platform === "win") windowsSignatures.push(value.files);
+      if (platform === "mac") {
+        try { assertMacPolicyReceipt(value, target, appRoot); }
+        catch (cause) { throw new PublicationError("PUBLICATION_SIGNATURE_INVALID", cause.message); }
+      }
       signed = true;
     } else if (Array.isArray(value.embedded)) {
       if (!value.embedded.length || !/^[a-f0-9]{64}$/.test(value.rawExe?.signedSha256 ?? "") || value.rawExe.signedSha256 !== value.rawExe.verifiedSha256
@@ -97,8 +103,8 @@ export function verifyPublicationRelease({ sealedDir, repoRoot, appRoot, commit,
     }
   }
   if (!signed) throw new PublicationError("PUBLICATION_SIGNATURE_MISSING", "sealed native signing evidence is required");
-  if (platform === "win" && (target?.winPackage || target?.signingContract === "windows-raw-exe-authenticode-before-nsis-v1") && target.externalBin !== undefined) {
-    verifySidecarEmbedding(windowsEmbedding, windowsSignatures, manifest.files, target);
+  if (platform === "win" && (target?.winPackage || target?.signingContract === "windows-raw-exe-authenticode-before-nsis-v1")) {
+    verifyWindowsEmbedding(windowsEmbedding, windowsSignatures, manifest.files, target, declaredWindowsIdentity(config));
   }
   if (platform === "mac" && !notarized) throw new PublicationError("PUBLICATION_NOTARIZATION_MISSING", "sealed notarization evidence is required");
   if (platform === "android" && !androidVerified) throw new PublicationError("PUBLICATION_SIGNATURE_MISSING", "sealed android AAB upload-key receipt is required");
@@ -112,25 +118,31 @@ export function verifyPublicationRelease({ sealedDir, repoRoot, appRoot, commit,
   return { ...sealed, artifacts };
 }
 
-function verifySidecarEmbedding(receipts, signatures, files, target) {
-  const fail = () => { throw new PublicationError("PUBLICATION_SIGNATURE_INVALID", "sealed installer sidecar embedding evidence rejected"); };
-  if (receipts.length !== 1 || signatures.length !== 2) fail();
-  const [rawSignatures, installerSignatures] = signatures;
-  const { embedded, sidecars, rawExe, externalBinArch } = receipts[0];
-  if (typeof externalBinArch !== "string") fail();
-  let expected;
-  try {
-    const config = validateExternalBinConfig(target.externalBin, { platform: "win", hostArch: externalBinArch });
-    if (config.arch !== externalBinArch) fail();
-    expected = new Map(config.names.map((name) => [
-      bundledFileName(name, config.os).toLowerCase(),
-      path.win32.join(config.stageDir, stagedFileName(name, config.os, config.arch)).toLowerCase(),
-    ]));
-    if (expected.size !== config.names.length) fail();
-  } catch { fail(); }
+function verifyWindowsEmbedding(receipts, signatures, files, target, identityPlan) {
+  const fail = () => { throw new PublicationError("PUBLICATION_SIGNATURE_INVALID", "sealed installer sidecar or identity embedding evidence rejected"); };
+  if (receipts.length !== 1 || signatures.length !== (identityPlan ? 3 : 2)) fail();
+  const [rawSignatures, installerSignatures, identitySignatures] = signatures;
+  const { embedded, sidecars = [], rawExe, externalBinArch, identity } = receipts[0];
+  const expected = new Map();
+  if (target.externalBin !== undefined) {
+    if (typeof externalBinArch !== "string") fail();
+    try {
+      const config = validateExternalBinConfig(target.externalBin, { platform: "win", hostArch: externalBinArch });
+      if (config.arch !== externalBinArch) fail();
+      for (const name of config.names) {
+        const key = bundledFileName(name, config.os).toLowerCase();
+        expected.set(key, path.win32.join(config.stageDir, stagedFileName(name, config.os, config.arch)).toLowerCase());
+      }
+      if (expected.size !== config.names.length) fail();
+    } catch { fail(); }
+  }
   if (!Array.isArray(sidecars) || sidecars.length !== expected.size) fail();
-  const signedFile = ({ file, signedSha256 }) => typeof file === "string" && rawSignatures.some((item) => item.file === file && item.after.sha256 === signedSha256);
-  if (!signedFile(rawExe)) fail();
+  const signedFile = ({ file, signedSha256 }, group) => typeof file === "string" && group.some((item) => item.file === file && item.after.sha256 === signedSha256);
+  if (!signedFile(rawExe, rawSignatures)) fail();
+  if (identityPlan) {
+    if (identity?.entry !== identityPlan.package || identitySignatures.length !== 1) fail();
+    expected.set(identityPlan.package.toLowerCase(), path.win32.join(identityPlan.out, identityPlan.package).toLowerCase());
+  } else if (identity !== undefined) fail();
   const installers = new Map();
   for (const copy of embedded) {
     const signer = installerSignatures.find((item) => item.file === copy.installer && item.before?.sha256 === copy.installerSha256);
@@ -139,11 +151,11 @@ function verifySidecarEmbedding(receipts, signatures, files, target) {
   }
   const sealedInstallers = files.filter(({ role, name }) => /\.exe$/i.test(name) && role.split("+").some((label) => label === "installer" || label === "updater"));
   if (!sealedInstallers.length || sealedInstallers.some(({ sha256 }) => ![...installers.values()].some(({ after }) => after.sha256 === sha256))) fail();
-  for (const sidecar of sidecars) {
+  for (const sidecar of identityPlan ? [...sidecars, identity] : sidecars) {
     const { entry, signedSha256, verifiedSha256, embedded: copies } = sidecar ?? {};
     const key = typeof entry === "string" ? entry.toLowerCase() : null;
     const stagedPath = expected.get(key);
-    if (!stagedPath || !signedFile(sidecar) || sidecar.file === rawExe.file
+    if (!stagedPath || !signedFile(sidecar, sidecar === identity ? identitySignatures : rawSignatures) || sidecar.file === rawExe.file
       || !path.win32.normalize(sidecar.file).toLowerCase().endsWith(`\\${stagedPath}`)
       || signedSha256 !== verifiedSha256 || !Array.isArray(copies) || copies.length !== installers.size) fail();
     expected.delete(key);

@@ -16,7 +16,7 @@
       "publicUrl": "https://rightapp.example/legal/license/",
       "treatment": "agree",
       "material": true,
-      "sha256": "84f3adf874fe6be99018efb06d9955d178a7ba474f0aff270876040f1f6247dc"
+      "sha256": "74c91121939a3fc2c66d4471c5aa6d7a7b1d4d57caaf4419dd04c379119fa5b1"
     },
     {
       "id": "eula",
@@ -27,7 +27,7 @@
       "publicUrl": "https://rightapp.example/legal/eula/",
       "treatment": "agree",
       "material": true,
-      "sha256": "74a9f17a95d42260b0e30a79633bba835792ca0a622100d8a6c0511105d32667"
+      "sha256": "9a5ce62ae250ba9b4859b6831a74d38e2267007965af9ad12dd2c84ff5ed769e"
     },
     {
       "id": "acceptable-use",
@@ -38,7 +38,7 @@
       "publicUrl": "https://rightapp.example/legal/acceptable-use/",
       "treatment": "agree",
       "material": true,
-      "sha256": "7f63f06317398c4b360ec8e8d3ceddb2c2f10c0f64c1375d63be42fd4a1d86e3"
+      "sha256": "2fa8470434259ba4ef182999c8ca9212185424991a6dbae16ffd60471baa41c9"
     },
     {
       "id": "product-schedule",
@@ -71,7 +71,7 @@
       "publicUrl": "https://rightapp.example/legal/notices/",
       "treatment": "notice",
       "material": false,
-      "sha256": "8bc6d801b018959d74952ab91f69991d20dcff2bb8dfcfefd644b6811ba1b122"
+      "sha256": "2066e5ff1e840be11067608e1da01ef608be39893483bdf1299ae84b4c64ed59"
     }
   ],
   "appendices": [
@@ -79,7 +79,7 @@
       "id": "npm",
       "title": "RightApp npm third-party licenses",
       "path": "THIRD_PARTY_NPM_LICENSES.html",
-      "sha256": "8b205307d6ac85eff2d190bacc9236be0e1215c2746b3c79fa7c88ac9a98b4af"
+      "sha256": "c12fc0ff6cb7351106711330ddb776bc0b836afb050c21b6c1b2760d650f3ae3"
     }
   ]
 }

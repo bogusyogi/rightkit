@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { realHostPaths } from "./managed-roots.mjs";
 import { spawnSync } from "./background-process.mjs";
+import { desktopSessionRun, overSsh } from "./desktop-session-run.mjs";
 import { isManagedHost, refuseManagedEnvSecrets } from "./managed-host-secrets.mjs";
 import { CREDENTIAL_PROVIDER_INSTALL, updaterCredentialProvider } from "./credential-provider.mjs";
 
@@ -10,6 +11,7 @@ export const PROTECTED_SECRET_MISSING = "PROTECTED_SECRET_MISSING";
 
 export const PROTECTED_SECRETS = Object.freeze({
   "cloudflare-api-token": { label: "Cloudflare API token", keychain: "rightkit-cloudflare-api-token", file: "cloudflare-api-token.token" },
+  "rightapps-release-token": { label: "RightApps release token", keychain: "rightkit-rightapps-release-token", file: "rightapps-release.token" },
   "qa-receipt-key": { label: "RightKit QA receipt key", keychain: null, file: "qa-receipt-key.token", darwinFile: true },
   "updater-signing-key": { label: "RightKit updater signing key", keychain: "rightsuite-updater-key", providerExec: true },
 });
@@ -77,6 +79,8 @@ export function createCredentialStore({
       let value;
       if (platform === "darwin") {
         value = spec.darwinFile ? readFile(darwinKeyFile(env, spec)) : readKeychain({ service: spec.keychain, account: env.USER || os.userInfo().username });
+        // Over SSH the login keychain is locked to the session: the protected key file the same secret is kept in answers instead.
+        if ((typeof value !== "string" || !value.trim()) && !spec.darwinFile && spec.file) value = readFile(darwinKeyFile(env, spec));
       } else if (platform === "win32") {
         const appData = realHostPaths({ env, platform }).appData;
         value = readFile(path.win32.join(appData, "RightKit", spec.file));
@@ -104,20 +108,31 @@ export function resolveEnvBackedSecret({ name, envName, env = process.env, crede
 }
 
 export function execWithUpdaterCredential(command, args, {
-  env = process.env, cwd = process.cwd(), run = spawnSync, hostPlatform = process.platform, dataRoot,
+  env = process.env, cwd = process.cwd(), run, hostPlatform = process.platform, dataRoot,
   provider,
   account = os.userInfo().username,
+  desktopRun = desktopSessionRun, stdout = process.stdout, stderr = process.stderr,
 } = {}) {
   for (const key of Object.keys(env)) {
     if (["TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"].includes(key.toUpperCase()) && env[key]) {
       throw new Error("updater signing key/password must come from the OS credential provider");
     }
   }
-  if (!path.isAbsolute(command)) throw new Error("credential provider child must be an absolute native executable");
+  if (!(hostPlatform === "win32" ? path.win32.isAbsolute(command) : path.isAbsolute(command))) throw new Error("credential provider child must be an absolute native executable");
   provider ??= updaterCredentialProvider({ env, hostPlatform, dataRoot }).file;
-  const result = run(provider, ["exec", "--namespace", PROTECTED_SECRETS["updater-signing-key"].keychain,
-    "--account", account, "--env", "TAURI_SIGNING_PRIVATE_KEY", "--", command, ...args],
-  { cwd, env: { ...env, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "" }, stdio: "inherit", shell: false, windowsHide: true });
+  const providerArgs = ["exec", "--namespace", PROTECTED_SECRETS["updater-signing-key"].keychain,
+    "--account", account, "--env", "TAURI_SIGNING_PRIVATE_KEY", "--", command, ...args];
+  const childEnv = { ...env, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "" };
+  // Windows Credential Manager answers only inside a logon session (code 1312 over plain SSH): there the child runs in the desktop session and its captured output is forwarded.
+  const overDesktop = !run && hostPlatform === "win32" && overSsh(env);
+  if (overDesktop) {
+    const captured = desktopRun(provider, providerArgs, { cwd, env: childEnv, encoding: "utf8", windowsHide: true, shell: false });
+    if (captured.stdout) stdout.write(captured.stdout);
+    if (captured.stderr) stderr.write(captured.stderr);
+    if (captured.error?.code === "ENOENT") throw new Error(`OS credential provider unavailable: install rightkit-credentials >=0.2.2 on PATH before updater signing (a Mac or Windows host installs it with \`${CREDENTIAL_PROVIDER_INSTALL}\`)`);
+    return captured;
+  }
+  const result = (run ?? spawnSync)(provider, providerArgs, { cwd, env: childEnv, stdio: "inherit", shell: false, windowsHide: true });
   if (result.error?.code === "ENOENT") throw new Error(`OS credential provider unavailable: install rightkit-credentials >=0.2.2 on PATH before updater signing (a Mac or Windows host installs it with \`${CREDENTIAL_PROVIDER_INSTALL}\`)`);
   return result;
 }

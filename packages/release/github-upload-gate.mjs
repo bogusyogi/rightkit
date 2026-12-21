@@ -1,13 +1,10 @@
-import { existsSync } from "node:fs";
-import path from "node:path";
-import { spawnSync } from "./background-process.mjs";
-import { defaultReleaseConfigFile, importReleaseConfig } from "./release-config.mjs";
-import { verifyOwnershipEvidence } from "./ownership-evidence.mjs";
-import { assertPrimaryReleaseCheckout } from "./release-invocation.mjs";
+import { verifyLockfileDigestForSeal } from "./sealed-file-binding.mjs";
+import { readFileSync } from "node:fs";
 import { verifySealedRelease } from "./release-state.mjs";
+import { defaultReleaseConfigFile, importReleaseConfig } from "./release-config.mjs";
 import { gateAdmissionRefusal, readGateStored } from "./gate-release-admission.mjs";
-import { assertCleanSource } from "./source-gate.mjs";
-import { platformDirOf } from "./platform-dir.mjs";
+import { assertDesktopSeal, desktopPublicationCheckout, desktopPublisher } from "./desktop-publication.mjs";
+import { digestBytes, verifyPublicationRelease } from "./publication-artifacts.mjs";
 
 export function assertUploadTier(tier) {
   if (tier !== "patch" && tier !== "update") throw new Error("tier is required (patch|update)");
@@ -24,46 +21,38 @@ export function resolveGitHubDistribution(releaseConfig, requestedRepo = "") {
   return configuredRepo;
 }
 
-export async function authorizeGitHubUpload({
-  command = "right-release upload",
-  tier,
-  releaseId,
-  platform,
-  cwd = process.cwd(),
-  configName = defaultReleaseConfigFile(cwd),
-  repo = "",
-  readStored = readGateStored,
+// Both publication commands must admit the sealed producer before executing
+// the app's release config. Only a committed, hash-bound config chooses a provider.
+export async function desktopPublicationSource({
+  tier, releaseId, platform, cwd = process.cwd(), configName = defaultReleaseConfigFile(cwd), readStored = readGateStored,
 }) {
   assertUploadTier(tier);
-  if (!releaseId) throw new Error("--release is required");
-  if (platform !== "win" && platform !== "mac") throw new Error("--platform must be win or mac");
-
-  const repoRoot = git(cwd, ["rev-parse", "--show-toplevel"]);
-  assertPrimaryReleaseCheckout(repoRoot);
-  const candidateCommit = git(repoRoot, ["rev-parse", "HEAD"]);
-  assertCleanSource({
-    status: git(repoRoot, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
-    commandId: command,
-  });
-  const platformDir = platformDirOf(platform);
-  const sealed = verifySealedRelease(path.join(repoRoot, ".right-release", "sealed", releaseId, platformDir));
+  const checkout = desktopPublicationCheckout({ cwd, configName, releaseId, platform, tier });
+  const { configPath, repoRoot, commit: candidateCommit, sealedDir } = checkout;
+  const sealed = verifySealedRelease(sealedDir);
   if (sealed.manifest.commit !== candidateCommit) throw new Error("sealed release was built from a different commit than the current checkout");
-  // The seal must name what the gate stored for this commit, and the gate must still say so (orthic#36 RK-03). Asked once, `gate stored` only.
-  const admissionRefusal = gateAdmissionRefusal({ gateAdmission: sealed.manifest.gateAdmission, commit: candidateCommit, readStored: ({ commit, to, requireOutputs }) => readStored({ commit, repo: repoRoot, ...(to ? { to } : {}), ...(requireOutputs !== undefined ? { requireOutputs } : {}) }), files: sealed.manifest.files, manifest: sealed.manifest });
+  if (sealed.manifest.releaseId !== releaseId || sealed.manifest.platform !== platform || sealed.manifest.gateAdmission?.binding !== "producer") {
+    throw new Error("the selected desktop seal requires a matching platform, release and producer");
+  }
+  const admissionRefusal = gateAdmissionRefusal({ gateAdmission: sealed.manifest.gateAdmission, commit: candidateCommit, repoRoot, readStored: ({ commit, to, requireOutputs }) => readStored({ commit, repo: repoRoot, ...(to ? { to } : {}), ...(requireOutputs !== undefined ? { requireOutputs } : {}) }), files: sealed.manifest.files, manifest: sealed.manifest });
   if (admissionRefusal) throw new Error(`gate admission refused: ${admissionRefusal}`);
+  const proof = { repoRoot, commit: candidateCommit, lockfiles: sealed.manifest.producer?.lockfiles };
 
-  const configPath = path.resolve(cwd, configName);
-  if (!existsSync(configPath)) throw new Error(`release config is required: ${configName}`);
-  const releaseConfig = await importReleaseConfig(configPath, { query: `upload=${Date.now()}` });
-  const ownership = verifyOwnershipEvidence(sealed.manifest.ownershipEvidence, repoRoot, path.dirname(configPath));
-  if (!ownership.ok) throw new Error(`sealed ownership evidence rejected: ${ownership.reason}`);
-  const configuredRepo = resolveGitHubDistribution(releaseConfig, repo);
-
-  return { repoRoot, platformDir, sealed, configPath, releaseConfig, repo: configuredRepo };
+  if (digestBytes(readFileSync(configPath)) !== sealed.manifest.signing?.configSha256) throw new Error("release config differs from the sealed signing policy");
+  const config = await importReleaseConfig(configPath, { query: "upload=" + candidateCommit });
+  verifyLockfileDigestForSeal(proof);
+  const after = desktopPublicationCheckout({ cwd, configName, releaseId, platform, tier });
+  if (after.commit !== candidateCommit || after.repoRoot !== repoRoot || after.configPath !== configPath) throw new Error("release source changed during publication admission");
+  if (!config.app || !config.version || releaseId !== `${config.app}-${config.version}-${candidateCommit.slice(0, 8)}`) throw new Error("--release must identify the configured app, version and current commit");
+  assertDesktopSeal({ ...checkout, config, manifest: sealed.manifest });
+  return { ...checkout, config, publisher: desktopPublisher(config, sealed.manifest), manifestSha256: digestBytes(JSON.stringify(sealed.manifest)) };
 }
 
-function git(cwd, runArgs) {
-  const result = spawnSync("git", runArgs, { cwd, encoding: "utf8", windowsHide: true });
-  if (result.status !== 0) throw new Error(`git ${runArgs.join(" ")} failed: ${result.stderr}`);
-  return result.stdout.trim();
+export async function authorizeGitHubUpload({ source, repo = "", ...options }) {
+  source ??= await desktopPublicationSource(options);
+  const { repoRoot, root, configPath, config: releaseConfig, platformDir, platform } = source;
+  const configuredRepo = resolveGitHubDistribution(releaseConfig, repo);
+  const sealed = verifyPublicationRelease({ ...source, appRoot: root, app: releaseConfig.app, version: releaseConfig.version, target: releaseConfig.targets?.[platform] });
+  if (digestBytes(JSON.stringify(sealed.manifest)) !== source.manifestSha256) throw new Error("sealed manifest changed during publication admission");
+  return { repoRoot, platformDir, sealed, configPath, releaseConfig, repo: configuredRepo };
 }

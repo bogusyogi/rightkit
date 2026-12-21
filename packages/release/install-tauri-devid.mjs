@@ -87,7 +87,7 @@ export function resolveTauriDevIdDescriptor(config, { appRoot = "", readFile, re
   if (!Array.isArray(binaries) || binaries.some((item) => typeof item !== "string" || !item || P.isAbsolute(item) || item.split("/").includes(".."))) {
     throw new TauriDevIdError("TAURI_DEVID_CONFIG_INVALID", "install.verifyBinaries must be relative paths inside the app, for example Contents/MacOS/<name>");
   }
-  try { readDevSigningSettings(descriptor, config?.development ? config : {}); }
+  try { readDevSigningSettings(descriptor, release); }
   catch (error) { throw new TauriDevIdError("TAURI_DEVID_CONFIG_INVALID", error.message); }
   return { ...descriptor, destination, verifyBinaries: binaries, appRoot };
 }
@@ -122,7 +122,7 @@ function verifyInstalled({ appRoot, destination, staged, expectedRequirement, bi
   if (display.status !== 0 || actual !== expectedRequirement) {
     throw new TauriDevIdError("TAURI_DEVID_VERIFY_FAILED", `installed ${destination} designated requirement ${JSON.stringify(actual)} is not the signed ${JSON.stringify(expectedRequirement)}`, { installedRequirement: actual, designatedRequirement: expectedRequirement });
   }
-  const settings = readDevSigningSettings(descriptor, config?.development ? config : {});
+  const settings = readDevSigningSettings(descriptor, config);
   if (settings.assertions.length || settings.assertTeamSignedNested) {
     try {
       deps.assertIdentities({ root: appRoot, bundle: destination, settings, teamIdentifier: signing.teamIdentifier, identity: signing.identity, env, run: deps.run, join: P.join, label: "installed copy",
@@ -145,6 +145,8 @@ function verifyInstalled({ appRoot, destination, staged, expectedRequirement, bi
 export async function installTauriDevId({ appRoot, config, built, deps = {}, env = {}, releaseConfig }) {
   const d = { ...defaultDeps(), ...deps };
   const descriptor = resolveTauriDevIdDescriptor(config, { appRoot, readFile: d.readFile, releaseConfig });
+  // The descriptor alone has neither targets.mac.sign nor nativeHelpers.
+  const signingConfig = releaseConfig ?? (config?.development ? config : {});
   const destination = descriptor.destination;
   const source = builtPathOf(built, appRoot);
   if (!d.exists(source)) throw new TauriDevIdError("TAURI_DEVID_BUILT_INVALID", `built app not found: ${source}`);
@@ -154,13 +156,13 @@ export async function installTauriDevId({ appRoot, config, built, deps = {}, env
   const staged = P.join(tempRoot, name);
   try {
     d.copyApp(source, staged);
-    const signing = await d.sign({ root: appRoot, bundle: staged, descriptor, config, env, ...(d.listFiles ? { listFiles: d.listFiles } : {}), ...(d.isMachO ? { isMachO: d.isMachO } : {}) });
+    const signing = await d.sign({ root: appRoot, bundle: staged, descriptor, config: signingConfig, env, ...(d.listFiles ? { listFiles: d.listFiles } : {}), ...(d.isMachO ? { isMachO: d.isMachO } : {}) });
     if (signing.adhoc || !signing.designatedRequirement) throw new TauriDevIdError("TAURI_DEVID_SIGNING_UNSTABLE", `signing produced no stable Developer ID designated requirement for ${staged}; refusing to install`);
     if (d.exists(destination)) await d.assertRequirement({ root: appRoot, installed: destination, expected: signing.designatedRequirement, env, run: d.run });
     await d.installApp({ app: staged, dev: true, dest: P.dirname(destination), appName: name, bundleId: descriptor.bundleId ?? null, relaunch: null }, { env });
     d.remove(previousPathOf(destination));
     try {
-      verifyInstalled({ appRoot, destination, staged, expectedRequirement: signing.designatedRequirement, binaries: descriptor.verifyBinaries, env, deps: d, descriptor, config, signing });
+      verifyInstalled({ appRoot, destination, staged, expectedRequirement: signing.designatedRequirement, binaries: descriptor.verifyBinaries, env, deps: d, descriptor, config: signingConfig, signing });
     } catch (error) {
       d.remove(destination);
       error.rolledBack = "removed-failed-install";

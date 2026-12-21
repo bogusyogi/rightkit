@@ -53,6 +53,7 @@ export const CHECKER_CLOSURE_FILES = Object.freeze([
   "./gate-serve.mjs",
   "./ghsa-audit.mjs",
   "./gradle-lock.mjs",
+  "./invoked-directly.mjs",
   "./lock-graph.mjs",
   "./managed-root-guard.mjs",
   "./managed-roots.mjs",

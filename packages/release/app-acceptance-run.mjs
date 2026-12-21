@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { invokedDirectly } from "./invoked-directly.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -722,4 +723,4 @@ const verdict = judge({ phases, cfg, host: { hostTarget, windows: windowRecord, 
   process.exit(record.pass ? 0 : 1);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch((e) => { console.error(`app-acceptance-run: ${e?.stack ?? e}`); process.exit(2); });
+if (invokedDirectly(import.meta.url)) main().catch((e) => { console.error(`app-acceptance-run: ${e?.stack ?? e}`); process.exit(2); });

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { invokedDirectly } from "./invoked-directly.mjs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,7 +33,7 @@ export async function runLargeUpload(argv, { run = spawnSync, env = process.env,
   console.log("runner: pnpm dlx");
   return uploadVerifiedR2File(localFile, evidence, r2Key, bucketAlias, { run, env: uploadEnv, dryRun });
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (invokedDirectly(import.meta.url)) {
   try { await runLargeUpload(process.argv.slice(2)); }
   catch (error) { console.error(`upload-large: ${error.message}`); process.exitCode = 1; }
 }

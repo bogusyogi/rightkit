@@ -8,14 +8,12 @@ import { canonicalJson, canonicalRepositoryIdentity } from "./ownership-approval
 import { OWNERSHIP_LOCKFILES } from "./ownership-lockfiles.mjs";
 import { QA_FLOOR_FILE, runningPolicyBundle } from "./ownership-policy-bundle.mjs";
 import { createCredentialStore, ProtectedSecretMissingError } from "./protected-credentials.mjs";
-import { isManagedHost } from "./managed-host-secrets.mjs";
 import { SCANNER_VERSION } from "./ownership.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const HEX64 = /^[a-f0-9]{64}$/;
 export const QA_RECEIPT_SCHEMA = 1;
 export const QA_STAGES = Object.freeze(["installed"]);
-export const QA_KEY_ENV = "RIGHTKIT_QA_RECEIPT_KEY";
 const MAC_DOMAIN = "rightkit-qa-receipt-v1\0";
 
 export class QaAdmissionError extends Error {
@@ -132,13 +130,7 @@ export function currentPolicyBundleDigest(dir = here) {
 
 export function resolveQaReceiptKey({ env = process.env, credentialStore } = {}) {
   const store = credentialStore ?? createCredentialStore({ env });
-  try { return store.read("qa-receipt-key"); }
-  catch (error) {
-    if (!(error instanceof ProtectedSecretMissingError)) throw error;
-    const fallback = !isManagedHost(env) && env.GITHUB_ACTIONS === "true" ? String(env[QA_KEY_ENV] ?? "").trim() : "";
-    if (fallback) return fallback;
-    throw error;
-  }
+  return store.read("qa-receipt-key");
 }
 
 export function ensureQaReceiptKey({ env = process.env, credentialStore, platform = process.platform, provision } = {}) {

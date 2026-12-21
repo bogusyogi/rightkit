@@ -59,13 +59,15 @@ export function armCompilerTripwire({ env = process.env, platform = process.plat
   const before = Object.fromEntries(Object.keys(wire.env).map((key) => [key, env[key]]));
   Object.assign(env, wire.env);
   let armed = true;
+  const onExit = () => { if (armed) wire.remove(); };
   const disarm = () => {
     if (!armed) return;
     armed = false;
+    process.removeListener("exit", onExit);
     for (const [key, value] of Object.entries(before)) { if (value === undefined) delete env[key]; else env[key] = value; }
     wire.remove();
   };
-  process.once("exit", () => { if (armed) wire.remove(); });
+  process.once("exit", onExit);
   return disarm;
 }
 
