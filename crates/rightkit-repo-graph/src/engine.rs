@@ -3646,6 +3646,10 @@ fn rebuild_leaf_ledger(
 
 const BATCHED_BUILD_SEED_DIGEST: &str = "batched-build-in-progress";
 
+/// The status digest of the observation a whole-graph build stages until its observed seal
+/// replaces it in the commit that publishes the generation.
+const WHOLE_GRAPH_PENDING_DIGEST: &str = "whole-graph-build-pending";
+
 /// Files a tree needs before its build is applied in bounded batches instead of one whole graph.
 const BATCHED_BUILD_MIN_FILES: usize = 4_000;
 
@@ -3661,19 +3665,7 @@ fn batched_full_build(
     db_path: &Path,
     verified_reason: VerifiedConstructionReason,
     trace: &ConstructionTrace,
-) -> Result<BatchedBuild, BlueprintError> {
-    let whole_graph = |files: &[graph::FileRecord]| {
-        // Observed after the digest scan and before the graph scan, outside the whole-graph guard:
-        // the source hash is the identity of the files this observation sits beside.
-        let observation =
-            crate::git_source_observation::git_source_observation(&root.to_string_lossy());
-        context.check().map(|()| {
-            BatchedBuild::WholeGraph(PreGuardSeal {
-                observation,
-                source_hash: crate::refresh_view::SourceAggregate::from_files(files).hash(),
-            })
-        })
-    };
+) -> Result<Option<Value>, BlueprintError> {
     let scan = graph::scan_repository_digests_with_cancellation(
         root,
         &graph::ScanOptions::default(),
@@ -3696,13 +3688,13 @@ fn batched_full_build(
                 && db_path.is_file(),
             &scan.truncation_reasons,
         )?;
-        return whole_graph(&scan.files);
+        return Ok(None);
     }
     if scan.files.is_empty()
         || (scan.files.len() < BATCHED_BUILD_MIN_FILES
             && crate::memory::full_graph_fits(estimated_rows))
     {
-        return whole_graph(&scan.files);
+        return Ok(None);
     }
     context.check()?;
     let carried_snapshots = if matches!(
@@ -3767,23 +3759,8 @@ fn batched_full_build(
         if let Some(object) = value.as_object_mut() {
             object.insert("buildMode".into(), json!("batched"));
         }
-        BatchedBuild::Published(value)
+        Some(value)
     })
-}
-
-/// How a build of a missing or unusable store went: published in batches, or left to the
-/// whole-graph build with what it observed before queueing for the whole-graph guard.
-enum BatchedBuild {
-    Published(Value),
-    WholeGraph(PreGuardSeal),
-}
-
-/// The canonical git observation a whole-graph build seals, and the source hash of the digest scan
-/// it was taken beside. The build compares that hash with the aggregate of the scan its graph is
-/// built from, and observes again when they differ.
-struct PreGuardSeal {
-    observation: Option<crate::git_source_observation::GitSourceObservation>,
-    source_hash: String,
 }
 
 /// Seal an empty, incomplete generation whose observation matches no repository state, holding the
@@ -3946,10 +3923,11 @@ fn construct_and_publish(
     verified_reason: VerifiedConstructionReason,
     trace: &ConstructionTrace,
 ) -> Result<Value, BlueprintError> {
-    let seal = match batched_full_build(request, context, root, db_path, verified_reason, trace)? {
-        BatchedBuild::Published(built) => return Ok(built),
-        BatchedBuild::WholeGraph(seal) => seal,
-    };
+    if let Some(built) =
+        batched_full_build(request, context, root, db_path, verified_reason, trace)?
+    {
+        return Ok(built);
+    }
     trace.stage("graph");
     // One whole-graph materialisation at a time (#635). Taken after any refresh guard, never
     // before one.
@@ -3960,38 +3938,24 @@ fn construct_and_publish(
     // The scan is taken here (as `build_generation_with_cancellation` does) so the sealed source
     // identity is the aggregate a refresh updates by delta, from the files this build read.
     let options = GraphOptions::default();
-    // The git observation was taken before this build queued for the guard, after a digest scan of
-    // the same tree. It stays valid only while the scan the graph is built from reads that same
-    // source; otherwise the tree moved while queued, and the observation is taken again before a
-    // fresh scan. Either way it precedes the scan, so a later change reads as drift, never fresh.
-    let PreGuardSeal {
-        observation: mut git_identity,
-        source_hash: observed_source,
-    } = seal;
-    let mut validate = true;
     let built = fs::canonicalize(root)
         .map_err(|error| graph::GraphError::Root(error.to_string()))
-        .and_then(|canonical| loop {
+        .and_then(|canonical| {
             let scan = graph::scan_repository_with_cancellation(
                 &canonical,
                 &options.scan,
                 &context.cancellation,
             )?;
             let aggregate = crate::refresh_view::SourceAggregate::from_files(&scan.files);
-            if std::mem::take(&mut validate) && aggregate.hash() != observed_source {
-                git_identity =
-                    crate::git_source_observation::git_source_observation(&root.to_string_lossy());
-                continue;
-            }
-            break graph::build_generation_from_files_with_cancellation(
+            graph::build_generation_from_files_with_cancellation(
                 &canonical,
                 scan,
                 &options,
                 &context.cancellation,
             )
-            .map(|graph| (graph, aggregate));
+            .map(|graph| (graph, aggregate, canonical))
         });
-    let (mut graph, source_aggregate) = match built {
+    let (mut graph, source_aggregate, canonical) = match built {
         Ok(built) => built,
         Err(error) => {
             return Err(match error {
@@ -4007,22 +3971,6 @@ fn construct_and_publish(
     trace.stage("store");
     context.check()?;
     let generation_id = graph.generation_id.clone();
-    // Named snapshots are records, not derived rows: they are read before the old store is set
-    // aside and written back into the new one (01.1).
-    let carried_snapshots = if matches!(
-        verified_reason,
-        VerifiedConstructionReason::IncompatibleGeneration
-            | VerifiedConstructionReason::NewerSchema
-    ) && db_path.exists()
-    {
-        store::read_named_snapshots(db_path)
-    } else {
-        Vec::new()
-    };
-    let quarantined_to = quarantine_unusable_store(db_path, verified_reason)?;
-    trace.quarantined(quarantined_to.as_deref());
-    let mut connection = open_store(db_path)?;
-    context.check()?;
     // Gap 3 (lane STORE2): persist head/dirty with the generation at build
     // time, matching legacy `identityFromStore`'s `envelope.sourceObservation`
     // (`{ head, dirty }`), rather than leaving snapshot/changes callers to
@@ -4033,57 +3981,192 @@ fn construct_and_publish(
     // independently drifted git observer (different porcelain exclusion set,
     // no statusDigest) -- exactly the split the legacy module's header
     // comment warns against. Build time and freshness-receipt time must run
-    // the identical observer, so this now calls the canonical
+    // the identical observer, so this calls the canonical
     // `git_source_observation` port directly and also persists its
     // `statusDigest`, the bounded worktree fingerprint freshness comparisons
-    // are built on. It is taken before the guard and the scan (see `PreGuardSeal`), so the git
-    // subprocess pair never runs while other builds queue behind the whole-graph guard.
-    // Nothing between the graph build and the store write observed
-    // cancellation; a shutdown firing during the SQLite write otherwise
-    // stays invisible until the next checkpoint.
-    context.check()?;
-    let observation = json!({
-        "sourceClock": request.input.get("sourceClock").cloned().unwrap_or(Value::Null),
-        "eventKind": request.input.get("eventKind").cloned().unwrap_or(Value::Null),
-        "paths": request.input.get("paths").cloned().unwrap_or_else(|| json!([])),
-        "head": git_identity.as_ref().map(|observation| observation.head.clone()),
-        "dirty": git_identity.as_ref().map(|observation| observation.dirty),
-        "statusDigest": git_identity.as_ref().map(|observation| observation.status_digest.clone()),
-        "sealedAtUnixMs": now_unix_ms(),
-    });
-    store::save_generation_with(
-        &mut connection,
-        &to_store_generation(&graph, observation.clone(), &source_aggregate),
-        |transaction| write_surface_and_refs(transaction, root, &graph, context),
-    )
-    .map_err(store_error)?;
-    store::restore_named_snapshots(&connection, &carried_snapshots).map_err(store_error)?;
-    let _ = store::write_scope_skips_on(&connection, &generation_id, &graph.scope_skips);
-    // Gap 2 (lane STORE2): populate `generation_leaf` from the just-written
-    // `files` table so snapshot/changes leaf identity comes from the same
-    // table legacy's `identityFromStore` reads (`generation_leaf WHERE
-    // kind='file'`), instead of native callers reading `files` directly.
-    rebuild_leaf_ledger(&connection)?;
-    // The legacy build publishes generated human docs after its graph/store
-    // commit. Native builds have the same side effect through the Rust port;
-    // `lib_generated_docs` reads the just-published generation directly when
-    // retired JSON projection files are absent. A docs conflict is a typed
-    // successful result with fallback output, matching the legacy contract.
-    let summary = BuildSummary {
-        state: "fresh",
-        source_hash: graph.source_hash.clone(),
-        complete: graph.complete,
-        truncation_reasons: json!(graph.truncation_reasons),
-        nodes: graph.nodes.len() as u64,
-        edges: graph.edges.len() as u64,
-        files: graph.files.len() as u64,
-        observation,
+    // are built on.
+    //
+    // The observation is taken after the whole-graph guard and the whole graph build, so a HEAD,
+    // index or worktree change that landed while this build queued is seen by it. It runs in a
+    // scoped worker beside the store work, so its git subprocess pair is not waited for in series;
+    // the worker is joined only after the graph, its stored copy, the aggregate and the guard are
+    // released, and the scope joins it on every path out, so none outlives this call. The worker
+    // starts after the graph was read, so a source change made while it was read is not covered by
+    // the observation: the tree is digest-scanned again after the join and a different source hash
+    // refuses the seal. Any error before the commit puts a set-aside store back.
+    let root_text = root.to_string_lossy().into_owned();
+    let observation_for = |git: Option<&crate::git_source_observation::GitSourceObservation>| {
+        json!({
+            "sourceClock": request.input.get("sourceClock").cloned().unwrap_or(Value::Null),
+            "eventKind": request.input.get("eventKind").cloned().unwrap_or(Value::Null),
+            "paths": request.input.get("paths").cloned().unwrap_or_else(|| json!([])),
+            "head": git.map(|observation| observation.head.clone()),
+            "dirty": git.map(|observation| observation.dirty),
+            "statusDigest": git.map(|observation| observation.status_digest.clone()),
+            "sealedAtUnixMs": now_unix_ms(),
+        })
     };
-    drop(connection);
-    // The store is complete: nothing below reads the graph, so free it and let the next queued
-    // build start before this one records and answers.
-    drop((graph, source_aggregate));
-    drop(full_graph);
+    let (summary, quarantined_to) = std::thread::scope(
+        |scope| -> Result<(BuildSummary, Option<PathBuf>), BlueprintError> {
+            // A worker that cannot be launched is not an error: the same observation is taken in
+            // line at the join point, after the guard is released.
+            // A panic is caught at the worker boundary and reported through the join, so an early
+            // return that never joins the worker cannot make the scope itself panic.
+            let observer = std::thread::Builder::new()
+                .name("blueprint-git-observation".into())
+                .spawn_scoped(scope, || {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        crate::git_source_observation::git_source_observation(&root_text)
+                    }))
+                    .map_err(|_| ())
+                })
+                .ok();
+            // Named snapshots are records, not derived rows: they are read before the old store is
+            // set aside and written back into the new one (01.1).
+            let carried_snapshots = if matches!(
+                verified_reason,
+                VerifiedConstructionReason::IncompatibleGeneration
+                    | VerifiedConstructionReason::NewerSchema
+            ) && db_path.exists()
+            {
+                store::read_named_snapshots(db_path)
+            } else {
+                Vec::new()
+            };
+            let quarantined_to = quarantine_unusable_store(db_path, verified_reason)?;
+            trace.quarantined(quarantined_to.as_deref());
+            // Everything from here to the commit runs in one closure that owns the connection and
+            // the transaction, so both are dropped when it returns, error or not, before a
+            // set-aside store is put back over the file they held.
+            let staged = (|| -> Result<BuildSummary, BlueprintError> {
+                let mut connection = open_store(db_path)?;
+                // Nothing between the graph build and the store write observed
+                // cancellation; a shutdown firing during the SQLite write otherwise
+                // stays invisible until the next checkpoint.
+                context.check()?;
+                // The whole generation is staged in this one transaction with a placeholder
+                // observation no row, summary or reader depends on, and nothing is published
+                // until the commit below carries the observed seal with it.
+                let pending = json!({
+                    "sourceClock": Value::Null, "eventKind": Value::Null, "paths": [],
+                    "head": Value::Null, "dirty": true, "statusDigest": WHOLE_GRAPH_PENDING_DIGEST,
+                    "sealedAtUnixMs": now_unix_ms(),
+                });
+                let transaction = connection
+                    .transaction()
+                    .map_err(|error| store_error(error.into()))?;
+                let stored = to_store_generation(&graph, pending, &source_aggregate);
+                store::save_generation_in(&transaction, &stored, |transaction| {
+                    write_surface_and_refs(transaction, root, &graph, context)
+                })
+                .map_err(store_error)?;
+                drop(stored);
+                store::restore_named_snapshots(&transaction, &carried_snapshots)
+                    .map_err(store_error)?;
+                let _ =
+                    store::write_scope_skips_on(&transaction, &generation_id, &graph.scope_skips);
+                // Gap 2 (lane STORE2): populate `generation_leaf` from the just-written
+                // `files` table so snapshot/changes leaf identity comes from the same
+                // table legacy's `identityFromStore` reads (`generation_leaf WHERE
+                // kind='file'`), instead of native callers reading `files` directly.
+                rebuild_leaf_ledger(&transaction)?;
+                // The legacy build publishes generated human docs after its graph/store
+                // commit. Native builds have the same side effect through the Rust port;
+                // `lib_generated_docs` reads the just-published generation directly when
+                // retired JSON projection files are absent. A docs conflict is a typed
+                // successful result with fallback output, matching the legacy contract.
+                let mut summary = BuildSummary {
+                    state: "fresh",
+                    source_hash: graph.source_hash.clone(),
+                    complete: graph.complete,
+                    truncation_reasons: json!(graph.truncation_reasons),
+                    nodes: graph.nodes.len() as u64,
+                    edges: graph.edges.len() as u64,
+                    files: graph.files.len() as u64,
+                    observation: Value::Null,
+                };
+                // The rows are staged: nothing below reads the graph, so free it and let the next
+                // queued build start before this one joins its observation and commits.
+                drop((graph, source_aggregate));
+                drop(full_graph);
+                let git_identity = match observer {
+                    Some(worker) => {
+                        let panicked = || {
+                            BlueprintError::new(
+                                "blueprint_build_failed",
+                                "git source observation worker panicked",
+                            )
+                        };
+                        worker
+                            .join()
+                            .map_err(|_| panicked())?
+                            .map_err(|_| panicked())?
+                    }
+                    None => crate::git_source_observation::git_source_observation(&root_text),
+                };
+                // The observation was taken after the graph was read, so it cannot vouch for a
+                // source change made while the graph was read. The tree is digest-scanned again
+                // with the build's root and options, now that the observation is in hand, and a
+                // different source hash refuses the seal: the status it would carry describes a
+                // tree the staged graph is not of. Truncation is the build's own, as the same
+                // options bound both scans.
+                let rescanned = graph::scan_repository_digests_with_cancellation(
+                    &canonical,
+                    &options.scan,
+                    &context.cancellation,
+                )
+                .map_err(|error| match error {
+                    graph::GraphError::Cancelled if context.cancellation.deadline_expired() => {
+                        BlueprintError::deadline()
+                    }
+                    graph::GraphError::Cancelled => BlueprintError::cancelled(),
+                    error => BlueprintError::new("blueprint_build_failed", error.to_string()),
+                })?;
+                let observed_hash =
+                    crate::refresh_view::SourceAggregate::from_files(&rescanned.files).hash();
+                drop(rescanned);
+                if observed_hash != summary.source_hash {
+                    return Err(source_changed_during_build(
+                        &summary.source_hash,
+                        &observed_hash,
+                    ));
+                }
+                context.check()?;
+                let observation = observation_for(git_identity.as_ref());
+                store::replace_source_observation(&transaction, &observation)
+                    .map_err(store_error)?;
+                context.check()?;
+                // The last step that can fail: a commit that returns an error published nothing,
+                // and nothing after it returns one, so a restore never meets committed data.
+                transaction
+                    .commit()
+                    .map_err(|error| store_error(error.into()))?;
+                drop(connection);
+                summary.observation = observation;
+                Ok(summary)
+            })();
+            match staged {
+                Ok(summary) => Ok((summary, quarantined_to)),
+                Err(error) => {
+                    // The connection and transaction are gone, so the set-aside store goes back
+                    // as it does after a failed batched build; the named snapshots it holds
+                    // stay on disk and the next request rebuilds from it.
+                    if let Some(quarantined) = quarantined_to.as_deref() {
+                        restore_quarantined_store(quarantined, db_path).map_err(
+                            |mut restore| {
+                                restore.details = Some(json!({
+                                    "failedBuild": {"code": &error.code, "message": &error.message},
+                                }));
+                                restore
+                            },
+                        )?;
+                        trace.quarantined(None);
+                    }
+                    Err(error)
+                }
+            }
+        },
+    )?;
     trace.stage("publish");
     finish_build(
         request,
@@ -4098,6 +4181,18 @@ fn construct_and_publish(
         },
         trace,
     )
+}
+
+/// A build whose tree changed while its graph was read: its staged rows are of a tree that is no
+/// longer there, so nothing is sealed and the build can be asked for again.
+fn source_changed_during_build(expected: &str, observed: &str) -> BlueprintError {
+    let mut error = BlueprintError::new(
+        "blueprint_source_changed",
+        "repository source changed while the generation was built; retry the build",
+    );
+    error.retryable = true;
+    error.details = Some(json!({"expectedSourceHash": expected, "observedSourceHash": observed}));
+    error
 }
 
 /// What a published build reports about its generation.
