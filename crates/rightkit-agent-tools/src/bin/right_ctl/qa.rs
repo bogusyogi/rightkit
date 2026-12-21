@@ -23,6 +23,7 @@ const SESSION_FLAG: &str = "--qa-session";
 const RESTORE_FLAG: &str = "--qa-restore";
 const OPEN_WAIT: Duration = Duration::from_secs(120);
 const ORDER_WAIT: Duration = Duration::from_secs(60);
+const READY_WAIT: Duration = Duration::from_secs(20);
 const STOP_GRACE: Duration = Duration::from_secs(10);
 
 /// Orders the app applies under its input lease; each needs the lease epoch and the next sequence.
@@ -162,9 +163,10 @@ fn order(
         .as_object_mut()
         .ok_or_else(|| bad(format!("the params of {method} must be an object")))?;
     map.insert(TOKEN_PARAM.into(), json!(token));
-    client
-        .call(method, params)
-        .map_err(|e| failed(format!("{method}: {e}")))
+    client.call(method, params).map_err(|e| ToolError {
+        retryable: e.retryable,
+        ..failed(format!("{method}: {e}"))
+    })
 }
 
 fn connect(suite: &Suite, app: &str) -> Result<Client, ToolError> {
@@ -306,7 +308,17 @@ fn drive(suite: &Suite, req: &Request, steps: &[Value]) -> Result<Value, ToolErr
                 *next += 1;
             }
         }
-        match call(&method, params) {
+        let started = Instant::now();
+        let mut outcome = call(&method, params.clone());
+        // An input order is never sent twice: its sequence number may already be used.
+        while !INPUT_ORDERS.contains(&method.as_str())
+            && started.elapsed() < READY_WAIT
+            && matches!(&outcome, Err(e) if e.retryable)
+        {
+            std::thread::sleep(Duration::from_millis(200));
+            outcome = call(&method, params.clone());
+        }
+        match outcome {
             Ok(result) => results.push(json!({"ok": true, "result": result})),
             Err(e) => {
                 results.push(json!({"ok": false, "error": e.to_value()}));
