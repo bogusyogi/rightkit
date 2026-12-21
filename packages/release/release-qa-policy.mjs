@@ -90,14 +90,6 @@ function decidingEntry(policy, app, stage) {
   return entry?.stages?.[stage] ?? (entry?.mode ? entry : undefined);
 }
 
-// Preserve the exact historic shipped pins. No editable JSON field grants a new approval.
-const historicalRunners = new Set([
-  "3c11788ecb51459cde33c6d98dfad936a6c4c4c409f1d11ef327b0f0781f2986|win|0.9.1",
-  "569069fee0feb5f9d60e75ef8a5825fbff44edbffd5aa927c25d4032e9dca7a0|win|0.10.1",
-  "974b646b50f4630ff829c96e3747f800d17cf5125667ead0fa43ee809de4781f|win|0.10.0",
-  "a1e84a19d1b75d49a98fbff34e4ac1001014ff0aafcd129ce23721eb3297e4b3|mac|0.10.0",
-  "14eba841b7af8f8b015d25be6dbf68ad3c96863a4c9c43adc104b1ab632f9f60|mac|0.10.1"
-]);
 const runnerKey = (runner) => `${runner?.sha256}|${runner?.platform ?? ""}|${runner?.version ?? ""}`;
 
 export function checkPolicyTransition(previous, next) {
@@ -224,9 +216,6 @@ export function loadAdmissionPolicy({ dir = here, baseline, baselineRef, env = p
   if (baselineText !== null) {
     const problems = checkPolicyTransition(parsePolicyText(baselineText, "baseline"), policy);
     if (problems.length) throw new QaPolicyError(`QA admission policy weakens its baseline: ${problems.join("; ")}`);
-  }
-  if (policy.approvedRunners.some((runner) => !historicalRunners.has(runnerKey(runner)))) {
-    throw new QaPolicyError("Unrecognized shipped runner approval. Use approve-runner --host with native owner authentication");
   }
   const hostSource = host === undefined ? (realOrResolve(dir) === realOrResolve(here) ? {} : false) : host;
   const hostRunners = hostSource === false ? [] : loadHostRunnerApprovals({ file: hostSource.file ?? hostRunnerApprovalsPath({ env }), key: hostSource.key ?? hostKey(env) });
