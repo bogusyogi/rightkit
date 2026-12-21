@@ -410,6 +410,16 @@ pub fn refresh_dependencies(
         "DELETE FROM dependency_index WHERE source_path = ?1 OR dependent_path = ?1",
         params![path],
     )?;
+    insert_dependencies(tx, dependencies)
+}
+
+/// Adds `dependencies` to `dependency_index` without retracting anything first, for a caller that
+/// has already cleared the rows of the path they belong to (`dependent_path` has no index, so each
+/// retraction is a walk of the whole table).
+pub fn insert_dependencies(
+    tx: &Connection,
+    dependencies: &[(String, String, String)],
+) -> rusqlite::Result<()> {
     let mut insert = tx.prepare_cached(
         "INSERT OR REPLACE INTO dependency_index(source_path, dependent_path, reason) VALUES (?1, ?2, ?3)",
     )?;
