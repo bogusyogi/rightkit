@@ -3082,7 +3082,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-automation"
-version = "0.7.10"
+version = "0.7.11"
 dependencies = [
  "windows 0.62.2",
 ]
@@ -3117,7 +3117,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-control"
-version = "0.6.7"
+version = "0.6.9"
 dependencies = [
  "libc",
  "ring",
@@ -3233,7 +3233,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa"
-version = "0.10.28"
+version = "0.10.30"
 dependencies = [
  "getrandom 0.4.3",
  "libc",

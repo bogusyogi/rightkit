@@ -29,15 +29,10 @@ const MAX_DIRTY_FILE_HASH_BYTES: u64 = 32 * 1024 * 1024;
 /// Bytes read for one fingerprint. Past it the observation is incomplete, never clean.
 const MAX_DIRTY_HASH_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 
-/// Runs `git <args>` in `cwd` with a bounded wall-clock timeout, returning
+/// Runs `git <args>` in `cwd` with a caller-chosen wall-clock bound, returning
 /// stdout bytes on success (exit code 0), or `None` on any failure: git
 /// missing, non-zero exit, or timeout. Mirrors the legacy JS observer's
-/// blanket try/catch-to-null behavior.
-fn run_git_bounded(cwd: &str, args: &[&str]) -> Option<Vec<u8>> {
-    run_git_bounded_timeout(cwd, args, GIT_TIMEOUT)
-}
-
-/// `run_git_bounded` with a caller-chosen wall-clock bound. Short retrieval
+/// blanket try/catch-to-null behavior. Short retrieval
 /// paths (freshness reads under a request deadline) pass a fraction of their
 /// remaining budget instead of the full observation timeout, so an expensive
 /// or hung status read degrades to an honest incomplete observation instead
@@ -103,24 +98,9 @@ pub struct GitSourceObservation {
 /// porcelain status bytes and the content of each listed path, the bounded
 /// worktree fingerprint every freshness comparison in Blueprint is built on.
 pub fn git_source_observation(root: &str) -> Option<GitSourceObservation> {
-    let head = git_base_commit(root)?;
-    let status = run_git_bounded(
-        root,
-        &[
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--untracked-files=all",
-            "--",
-            ".",
-            ":(exclude).agent",
-            ":(exclude).agent/**",
-            ":(exclude)docs/product.md",
-            ":(exclude)docs/architecture.md",
-            ":(exclude)docs/product/README.md",
-            ":(exclude)docs/architecture/membrane.md",
-        ],
-    )?;
+    let (head, status) = observe_head_and_status(root);
+    let head = head?;
+    let status = status?;
     let digest = worktree_digest(root, &status)?;
     Some(GitSourceObservation {
         head,
@@ -135,7 +115,15 @@ pub fn git_source_observation(root: &str) -> Option<GitSourceObservation> {
 /// clean tree. Splitting this from `git_base_commit_bounded` lets freshness
 /// reads short-circuit on a HEAD drift before paying for `status`.
 pub fn git_worktree_fingerprint_bounded(root: &str, timeout: Duration) -> Option<(bool, String)> {
-    let status = run_git_bounded_timeout(
+    let status = git_status_bounded(root, timeout)?;
+    let digest = worktree_digest(root, &status)?;
+    Some((!status.is_empty(), format!("{digest:032x}")))
+}
+
+/// The one canonical porcelain status invocation, shared by the combined observation and the
+/// fingerprint-only read so their bytes cannot drift.
+fn git_status_bounded(root: &str, timeout: Duration) -> Option<Vec<u8>> {
+    run_git_bounded_timeout(
         root,
         &[
             "status",
@@ -152,9 +140,36 @@ pub fn git_worktree_fingerprint_bounded(root: &str, timeout: Duration) -> Option
             ":(exclude)docs/architecture/membrane.md",
         ],
         timeout,
-    )?;
-    let digest = worktree_digest(root, &status)?;
-    Some((!status.is_empty(), format!("{digest:032x}")))
+    )
+}
+
+/// HEAD and porcelain status, run one after the other. A missing HEAD skips the status read.
+#[cfg(not(windows))]
+fn observe_head_and_status(root: &str) -> (Option<String>, Option<Vec<u8>>) {
+    let head = git_base_commit(root);
+    let status = head
+        .as_ref()
+        .and_then(|_| git_status_bounded(root, GIT_TIMEOUT));
+    (head, status)
+}
+
+/// HEAD and porcelain status, overlapped. Process creation dominates each read on Windows, so
+/// the two independent read-only subprocesses run concurrently under their own bounds. They are
+/// not an atomic pair, exactly as when sequential. The scoped worker is always joined before
+/// return; if the OS cannot create the thread, or the worker panics, HEAD is read inline.
+#[cfg(windows)]
+fn observe_head_and_status(root: &str) -> (Option<String>, Option<Vec<u8>>) {
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new()
+            .name("git-head-observation".to_owned())
+            .spawn_scoped(scope, || git_base_commit(root));
+        let status = git_status_bounded(root, GIT_TIMEOUT);
+        let head = match worker {
+            Ok(worker) => worker.join().unwrap_or_else(|_| git_base_commit(root)),
+            Err(_) => git_base_commit(root),
+        };
+        (head, status)
+    })
 }
 
 /// xxh3-128 over the porcelain bytes and the content of every path they name. Porcelain lists a

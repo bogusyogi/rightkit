@@ -74,16 +74,132 @@ pub fn app(pid: i32) -> Option<AppInfo> {
 /// very `NSRunningApplication` that was looked up. [`app`] falls back to the lowercased
 /// localized name when there is none; that fallback is never accepted here, so the returned
 /// `app_id` is always the application's bundle identity.
+///
+/// AppKit's `launchDate` is legitimately nil for a direct child that was not started through
+/// LaunchServices. Only then, the kernel's own process birth time for that exact pid is used,
+/// in the same milliseconds-since-epoch unit. The exact kernel `(tvsec, tvusec)` instant is read
+/// before and after the AppKit lookup and must be identical; only then is it mapped to
+/// milliseconds, so a recycled pid or a vanished process yields `started: None` (fail closed).
+/// A positive AppKit launch date is always kept as is.
 pub fn bundle_app(pid: i32) -> Option<AppInfo> {
     pump();
     pool(|| unsafe {
+        let birth_before = kernel::birth(pid);
         let a = running(pid);
         if a.is_null() || msg_bool(a, c"isTerminated") {
             return None;
         }
         let bundle = ns_to_string(msg0(a, c"bundleIdentifier")).filter(|s| !s.is_empty())?;
-        info_of(a).filter(|i| i.pid == pid && alive(i.pid) && i.app_id == bundle)
+        let mut info = info_of(a).filter(|i| i.pid == pid && alive(i.pid) && i.app_id == bundle)?;
+        if info.started.is_none_or(|ms| ms == 0) {
+            let birth_after = kernel::birth(pid);
+            // Same live application still, and the same kernel process instance throughout.
+            let same = !msg_bool(a, c"isTerminated")
+                && msg_i64(a, c"processIdentifier") == i64::from(pid)
+                && ns_to_string(msg0(a, c"bundleIdentifier")).as_deref() == Some(bundle.as_str());
+            info.started = match (birth_before, birth_after) {
+                (Some(before), Some(after)) if before == after && same => after.millis(),
+                _ => None,
+            };
+        }
+        Some(info)
     })
+}
+
+/// Kernel process facts through the public `proc_pidinfo(PROC_PIDTBSDINFO)`; no permission,
+/// prompt, or Accessibility access is involved.
+mod kernel {
+    use std::ffi::c_void;
+    use std::mem::{size_of, MaybeUninit};
+
+    /// `struct proc_bsdinfo` from `<sys/proc_info.h>`: 136 bytes, `pbi_status` at offset 4,
+    /// `pbi_pid` at offset 12, `pbi_start_tvsec` at offset 120, `pbi_start_tvusec` at 128.
+    /// Fields this module never reads are opaque padding (`_`-prefixed), so no lint
+    /// suppression is needed; the asserts below pin every field that is read.
+    #[repr(C)]
+    struct ProcBsdInfo {
+        _pbi_flags: u32,
+        pbi_status: u32,
+        _pbi_xstatus: u32,
+        pbi_pid: u32,
+        /// `pbi_ppid` .. `rfu_1`: eight `u32` fields (offsets 16..48).
+        _ids: [u8; 32],
+        /// `pbi_comm[16]` and `pbi_name[32]` (offsets 48..96).
+        _names: [u8; 48],
+        /// `pbi_nfiles` .. `pbi_nice`: six 4-byte fields (offsets 96..120).
+        _tty_and_nice: [u8; 24],
+        pbi_start_tvsec: u64,
+        pbi_start_tvusec: u64,
+    }
+    const _: () = assert!(size_of::<ProcBsdInfo>() == 136);
+    const _: () = assert!(std::mem::offset_of!(ProcBsdInfo, pbi_pid) == 12);
+    const _: () = assert!(std::mem::offset_of!(ProcBsdInfo, pbi_start_tvsec) == 120);
+    const _: () = assert!(std::mem::offset_of!(ProcBsdInfo, pbi_start_tvusec) == 128);
+
+    const PROC_PIDTBSDINFO: i32 = 3;
+    /// `SZOMB` from `<sys/proc.h>`: exited, awaiting reap.
+    const SZOMB: u32 = 5;
+
+    extern "C" {
+        fn proc_pidinfo(
+            pid: i32,
+            flavor: i32,
+            arg: u64,
+            buffer: *mut c_void,
+            buffersize: i32,
+        ) -> i32;
+    }
+
+    /// Exact kernel birth instant of a process: `(pbi_start_tvsec, pbi_start_tvusec)`, never
+    /// truncated, so two readings are equal only when they are the same instant.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub struct Birth {
+        tvsec: u64,
+        tvusec: u64,
+    }
+
+    impl Birth {
+        /// Milliseconds since the Unix epoch, after the instants were compared exactly.
+        /// `None` on overflow or a zero result.
+        pub fn millis(self) -> Option<u64> {
+            self.tvsec
+                .checked_mul(1000)?
+                .checked_add(self.tvusec / 1000)
+                .filter(|ms| *ms > 0)
+        }
+    }
+
+    /// Exact birth instant of the live process `pid`. `None` when the pid is invalid, the call
+    /// fails or returns a short buffer, the kernel reports a different pid or a zombie, the
+    /// microseconds are out of range, or the instant is zero.
+    pub fn birth(pid: i32) -> Option<Birth> {
+        let want = u32::try_from(pid).ok().filter(|p| *p > 0)?;
+        let size = i32::try_from(size_of::<ProcBsdInfo>()).ok()?;
+        let mut info = MaybeUninit::<ProcBsdInfo>::zeroed();
+        // SAFETY: `info` is a writable buffer of exactly `size` bytes that the call fills.
+        let written = unsafe {
+            proc_pidinfo(
+                pid,
+                PROC_PIDTBSDINFO,
+                0,
+                info.as_mut_ptr().cast::<c_void>(),
+                size,
+            )
+        };
+        if written != size {
+            return None;
+        }
+        // SAFETY: the kernel filled the whole struct (`written == size`) and every field is a
+        // plain integer or byte array, so any bit pattern is valid.
+        let info = unsafe { info.assume_init() };
+        if info.pbi_pid != want || info.pbi_status == SZOMB || info.pbi_start_tvusec >= 1_000_000 {
+            return None;
+        }
+        (info.pbi_start_tvsec != 0 || info.pbi_start_tvusec != 0).then_some(Birth {
+            tvsec: info.pbi_start_tvsec,
+            tvusec: info.pbi_start_tvusec,
+        })
+    }
 }
 
 pub fn frontmost_pid() -> Option<i32> {

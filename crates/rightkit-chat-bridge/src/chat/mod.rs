@@ -500,8 +500,27 @@ pub fn deliver_local_via(
     env: &Envelope,
     reply_socket: Option<&str>,
 ) -> Receipt {
+    deliver_local_via_proven(store, session, env, reply_socket, None)
+}
+
+/// `deliver_local_via` for a message a local sender proved itself for: `proof` is the process
+/// that sender's command proved its Claude chat runs in (`local_sender_proof`). It is kept with the
+/// message's route once the delivery has been kept, by this process, at completion (`proven`).
+fn deliver_local_via_proven(
+    store: &Store,
+    session: &LocalSession,
+    env: &Envelope,
+    reply_socket: Option<&str>,
+    proof: Option<&store::SenderProcess>,
+) -> Receipt {
     deliver_once(store, &session.id, env, || {
-        deliver_local_push(store, session, env, reply_socket)
+        proven(
+            store,
+            session,
+            env,
+            proof,
+            deliver_local_push(store, session, env, reply_socket),
+        )
     })
 }
 
@@ -1047,23 +1066,110 @@ fn save_reply_route_for(
                 .to_string(),
         );
     }
+    // No sender process is stored here: the route is saved before the message is pushed, and a
+    // process proof is granted only once the delivery was kept (`bind_sender_proof`, from
+    // `proven`). A route saved again keeps the process already bound to it.
     store
-        .save_reply_route(&store::ReplyRoute {
-            msg_id: env.id.clone(),
-            from_device,
-            from_session: env.from.session.clone(),
-            to_session: session.id.clone(),
-            to_name: session.name.clone(),
-            created_ms: envelope::now_ms(),
-            mesh_device_id,
-            payload_hash: store::payload_hash(env),
-            to_pid: session.pid,
-            to_start: registry_start(&session.raw),
-            to_cwd: Some(session.cwd.clone()).filter(|c| !c.is_empty()),
-        })
+        .save_reply_route_from(
+            &store::ReplyRoute {
+                msg_id: env.id.clone(),
+                from_device,
+                from_session: env.from.session.clone(),
+                to_session: session.id.clone(),
+                to_name: session.name.clone(),
+                created_ms: envelope::now_ms(),
+                mesh_device_id,
+                payload_hash: store::payload_hash(env),
+                to_pid: session.pid,
+                to_start: registry_start(&session.raw),
+                to_cwd: Some(session.cwd.clone()).filter(|c| !c.is_empty()),
+            },
+            None,
+        )
         .map_err(|e| {
             format!("could not store the reply route ({e}), so the message was not delivered")
         })
+}
+
+/// The process a local sender's own command proved its Claude chat runs in (`sender_process_of`,
+/// from the `identify` this very command ran), for `env` only when it is a verified message from
+/// that chat. It is read where the sender is proved and travels with the delivery request
+/// (`PROOF_ARG`) to the process that completes the delivery. Nothing comes from the envelope's
+/// own words, the user or the environment, and a post received from another computer is never
+/// given one.
+fn local_sender_proof(env: &Envelope) -> Option<store::SenderProcess> {
+    if !env.verified {
+        return None;
+    }
+    sender_process_of(&env.from.session)
+}
+
+/// The request arg carrying the sender's `local_sender_proof` to the hub's `deliver` worker.
+const PROOF_ARG: &str = "sender_proof";
+
+/// The sender process a hub `deliver` request carries (`PROOF_ARG`); `None` when it carries none
+/// or an unusable one. It is only read for a request of the local control channel, which also
+/// carries the envelope as `decode_envelope_local` reads it; a post received from another
+/// computer (`receive`) never reaches it.
+fn request_sender_proof(request: &control::Request) -> Option<store::SenderProcess> {
+    serde_json::from_value::<store::SenderProcess>(request.args[PROOF_ARG].clone())
+        .ok()
+        .filter(|p| p.pid != 0 && !p.start.is_empty())
+}
+
+/// Hand `outcome`, the receipt of a delivery to `session` and whether the message was kept, on
+/// after granting the local sender's process proof (`proof`) to its route when, and only when,
+/// the delivery was kept: it reached the chat or its inbox (`delivered`, `queued`, `sent`,
+/// `held`). A refused, unknown or unkept delivery grants nothing, so the offline reply stays
+/// refused.
+fn proven(
+    store: &Store,
+    session: &LocalSession,
+    env: &Envelope,
+    proof: Option<&store::SenderProcess>,
+    outcome: (Receipt, bool),
+) -> (Receipt, bool) {
+    let (receipt, kept) = outcome;
+    if kept
+        && matches!(
+            receipt.state,
+            ReceiptState::Delivered
+                | ReceiptState::Queued
+                | ReceiptState::Sent
+                | ReceiptState::Held
+        )
+        && let Some(proof) = proof
+    {
+        bind_sender_proof(store, session, env, proof);
+    }
+    (receipt, kept)
+}
+
+/// Keep `sender`, the process the sending Claude chat was proved to run in, with the route of the
+/// message just delivered. It is only called once the delivery was kept (`proven`), by the process
+/// that completed it, after that same process saved the route (`save_reply_route_for`), so the
+/// route is there. Only a verified message is bound, and only on a route that already exists for
+/// exactly this message: same id and payload, from this sender's chat to `session`, marked as a
+/// local sender and carrying no process yet. Nothing is created or replaced, and a failure leaves
+/// the route as it was, so the offline reply stays refused. Best effort: it never changes the
+/// delivery or its receipt.
+fn bind_sender_proof(
+    store: &Store,
+    session: &LocalSession,
+    env: &Envelope,
+    sender: &store::SenderProcess,
+) {
+    if !env.verified {
+        return;
+    }
+    let payload_hash = store::payload_hash(env);
+    let _ = store.bind_reply_route_sender(&env.id, sender, |route| {
+        route.payload_hash == payload_hash
+            && route.to_session == session.id
+            && route.from_session == env.from.session
+            && route.from_device == env.from.device
+            && route.mesh_device_id.as_deref() == Some(confirm::LOCAL_SENDER)
+    });
 }
 
 /// The harness a chat on this computer runs in: "claude", "codex", "muse" or another hook harness, empty when it is not
@@ -1088,6 +1194,9 @@ fn harness_in(sessions: &[LocalSession], id: &str) -> String {
 struct FromChat {
     harness: String,
     stamp: Option<Vec<envelope::UserWords>>,
+    /// The process the calling command proved its chat runs in (`sender_process_of`), read where
+    /// the caller was proved: a group send delivers on other threads, which hold no proof.
+    sender: Option<store::SenderProcess>,
 }
 
 impl FromChat {
@@ -1106,10 +1215,15 @@ impl FromChat {
                 None => harness_of_chat(store, &from.id),
             }
         };
+        let sender = from.detected.then(|| sender_process_of(&from.id)).flatten();
         let stamp = from
             .detected
             .then(|| said::stamp_for(store, me, &harness, &from.id));
-        FromChat { harness, stamp }
+        FromChat {
+            harness,
+            stamp,
+            sender,
+        }
     }
 }
 
@@ -1570,6 +1684,31 @@ fn registry_read(
             return RegistryRead::Retry(format!("{}: start identity false: {why}", dir.display()));
         }
     }
+    // While `identify` proves this command's caller, keep the process proven here for the route of
+    // the message it sends (`SenderProcess`): only a start the live process matches counts.
+    if CAPTURING_SENDER.get()
+        && pid != 0
+        && let Some(start) = registry_start(&value)
+        && matches!(
+            start_check(pid, Some(start.as_str()), domain.as_deref()),
+            Some(Ok(gap)) if gap <= 2.0
+        )
+    {
+        SENDER_PROCESSES.with(|found| {
+            let mut found = found.borrow_mut();
+            let entry = (
+                id.clone(),
+                store::SenderProcess {
+                    pid,
+                    start,
+                    domain: domain.clone(),
+                },
+            );
+            if found.len() < ANCESTRY_DEPTH && !found.contains(&entry) {
+                found.push(entry);
+            }
+        });
+    }
     let listed = sessions.iter().find(|s| s.id == id);
     RegistryRead::Chat(Caller {
         name: listed.map_or_else(|| "Claude chat".to_string(), sender_name_of),
@@ -1816,6 +1955,7 @@ pub fn identify(
     env: &dyn Fn(&str) -> Option<String>,
     from: Option<&str>,
 ) -> Result<Caller, ChatError> {
+    SENDER_PROCESSES.with(|found| found.borrow_mut().clear());
     let caller_of = |s: &LocalSession| Caller {
         id: s.id.clone(),
         name: sender_name_of(s),
@@ -1861,10 +2001,12 @@ pub fn identify(
             .collect()
     });
     PROOF_NOTE.with(|kept| *kept.borrow_mut() = None);
-    let (caller, note) = prove_caller_noting(sessions, env, ancestors.as_deref(), &|ancestor| {
+    CAPTURING_SENDER.set(true);
+    let proved = prove_caller_noting(sessions, env, ancestors.as_deref(), &|ancestor| {
         chat_process(sessions, &registered, &claude_dirs, ancestor)
-    })
-    .map_err(|error| match error {
+    });
+    CAPTURING_SENDER.set(false);
+    let (caller, note) = proved.map_err(|error| match error {
         ChatError::Invalid(message) => ChatError::Invalid(format!(
             "{message}. Proof trace: {}",
             proof_trace(sessions, ancestry.as_ref(), &claude_dirs)
@@ -1906,6 +2048,23 @@ const CLAUDE_VARIABLES: [&str; 3] = [
 thread_local! {
     /// Why the last `identify` on this thread proved as it did, when it is worth a trace mark.
     static PROOF_NOTE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// Set only while `identify` proves the caller from its process.
+    static CAPTURING_SENDER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The Claude chats (session id) and the processes the last `identify` on this thread verified
+    /// from their own registry files: what `sender_process_of` offers a delivered message's route.
+    static SENDER_PROCESSES: std::cell::RefCell<Vec<(String, store::SenderProcess)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The one process the last `identify` on this thread verified the Claude chat `session` runs in;
+/// `None` when it verified none, or more than one differing process, for that chat.
+fn sender_process_of(session: &str) -> Option<store::SenderProcess> {
+    SENDER_PROCESSES.with(|found| {
+        let found = found.borrow();
+        let mut mine = found.iter().filter(|(id, _)| id == session).map(|(_, p)| p);
+        let first = mine.next()?;
+        mine.all(|p| p == first).then(|| first.clone())
+    })
 }
 
 /// Mark the send trace `id` with why the sender proof just made (`identify`) fell back to a plain
@@ -2118,18 +2277,29 @@ pub fn deliver_here(
     env: &Envelope,
     reply_socket: Option<&str>,
 ) -> Receipt {
-    deliver_here_within(store, session, env, reply_socket, HUB_VERDICT_WAIT)
+    let proof = local_sender_proof(env);
+    deliver_here_within(
+        store,
+        session,
+        env,
+        reply_socket,
+        HUB_VERDICT_WAIT,
+        proof.as_ref(),
+    )
 }
 
 /// `deliver_here`, waiting at most `verdict` for the chat's verdict once the hub has the message.
+/// `proof` is the sender process a local send proved (`local_sender_proof`); `None` for a message
+/// that is not a local sender's own send (a post received from another computer).
 fn deliver_here_within(
     store: &Store,
     session: &LocalSession,
     env: &Envelope,
     reply_socket: Option<&str>,
     verdict: Duration,
+    proof: Option<&store::SenderProcess>,
 ) -> Receipt {
-    let receipt = deliver_here_by_route(store, session, env, reply_socket, verdict);
+    let receipt = deliver_here_by_route(store, session, env, reply_socket, verdict, proof);
     if reached_chat(receipt.state) {
         store.note_chat_met(&session.id);
     }
@@ -2143,6 +2313,7 @@ fn deliver_here_by_route(
     env: &Envelope,
     reply_socket: Option<&str>,
     verdict: Duration,
+    proof: Option<&store::SenderProcess>,
 ) -> Receipt {
     if let Some(off) = chat_off(store, &env.id, &session.id) {
         return off;
@@ -2166,6 +2337,11 @@ fn deliver_here_by_route(
         let mut args = json!({"session": session.id, "envelope": links::encode_envelope(env)});
         if let Some(socket) = reply_socket {
             args["reply_socket"] = json!(socket);
+        }
+        // The hub completes this delivery, possibly after this command has its verdict: it binds
+        // the proof itself once the message is kept (`hub::handle_control_inner`).
+        if let Some(proof) = proof {
+            args[PROOF_ARG] = json!(proof);
         }
         let result = |state: ReceiptState, detail: String| Receipt {
             msg_id: env.id.clone(),
@@ -2217,7 +2393,7 @@ fn deliver_here_by_route(
         };
     }
     if needs_hub {
-        return deliver_once(store, &session.id, env, || {
+        let push = || {
             // No hub (the headless server while its chat service, `hub::headless`, is not running,
             // or Chat is off there, which is refused above): a busy chat is reached through the same route a
             // running hub takes, `deliver_claude::deliver_by_hook`: the message goes into the
@@ -2276,9 +2452,13 @@ fn deliver_here_by_route(
                     false,
                 ),
             }
+        };
+        // The proof is granted to the route only once the message was kept (`proven`).
+        return deliver_once(store, &session.id, env, || {
+            proven(store, session, env, proof, push())
         });
     }
-    deliver_local_via(store, session, env, reply_socket)
+    deliver_local_via_proven(store, session, env, reply_socket, proof)
 }
 
 /// Whether `text` names a chat exactly: `<kind>:<id>` or a bare 36-character uuid.
@@ -2729,9 +2909,11 @@ pub fn send_self_traced(
             from,
             peer,
             None,
-            text,
-            None,
-            id,
+            Outgoing {
+                text,
+                attachment: None,
+                id,
+            },
             Within::standard(),
         )
     })();
@@ -2817,6 +2999,7 @@ pub fn send_text_checked(
         Some(even_if_stale),
         None,
         &new_trace_id(),
+        None,
     )
 }
 
@@ -2839,6 +3022,7 @@ pub fn send_text_checked_from_roster(
         Some(even_if_stale),
         Some(sessions),
         &new_trace_id(),
+        None,
     )
 }
 
@@ -2915,6 +3099,7 @@ pub fn send_text_from_roster(
         None,
         Some(sessions),
         &new_trace_id(),
+        None,
     )
 }
 
@@ -2926,7 +3111,24 @@ pub fn send_text_traced(
     text: &str,
     id: &str,
 ) -> Result<SendOutcome, ChatError> {
-    send_text_routed(store, me, from, to, text, None, None, id)
+    send_text_routed(store, me, from, to, text, None, None, id, None)
+}
+
+/// The `reply` command's send to a chat on this computer, after the command proved the reply
+/// context (the route of the delivered message `answering`, and that the caller is the chat that
+/// received it). Only this entry may keep a reply for a chat that no process runs
+/// (`offline_claude_reply_target`), and it re-checks the route of exactly `answering`. A public
+/// helper, a file reply and an ordinary send never reach that fallback.
+fn send_local_reply_traced(
+    store: &Store,
+    me: &Identity,
+    from: &Caller,
+    to: &str,
+    text: &str,
+    id: &str,
+    answering: &str,
+) -> Result<SendOutcome, ChatError> {
+    send_text_routed(store, me, from, to, text, None, None, id, Some(answering))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2949,6 +3151,7 @@ pub fn send_text_checked_from_roster_traced(
         Some(even_if_stale),
         Some(sessions),
         id,
+        None,
     )
 }
 
@@ -2963,6 +3166,9 @@ fn send_text_routed(
     stale: Option<bool>,
     sessions: Option<&[LocalSession]>,
     id: &str,
+    // The id of the delivered message a `reply` answers, once the command proved its context; the
+    // only way to the offline fallback. None for every other send.
+    answering: Option<&str>,
 ) -> Result<SendOutcome, ChatError> {
     trace::begin(store, id);
     let sending = trace::start(store, id, "sender.send");
@@ -2975,9 +3181,25 @@ fn send_text_routed(
                 detail: off.detail,
             });
         }
-        let (peer, known, note) = trace_result(store, id, "recipient.lookup", || {
+        let resolved = trace_result(store, id, "recipient.lookup", || {
             resolve_target_routed(store, me, to, sessions, None)
-        })?;
+        });
+        let (peer, known, note) = match resolved {
+            Ok(found) => found,
+            // A `reply` command's answer (`answering`) to a Claude chat on this computer that is
+            // not running keeps the message in that chat's inbox when its identity and the absence
+            // of its process are proven (`offline_claude_reply_target`); anything else stays
+            // refused as before.
+            Err(error @ ChatError::NotFound(_)) if stale.is_none() && answering.is_some() => {
+                return match answering
+                    .and_then(|msg| offline_claude_reply_target(store, me, from, to, msg))
+                {
+                    Some(target) => send_offline_reply(store, me, from, &target, text, id),
+                    None => Err(error),
+                };
+            }
+            Err(error) => return Err(error),
+        };
         let now = envelope::now_ms();
         if stale == Some(false) && roster::is_stale_recipient(&peer, now) {
             // A chat whose process is alive but idle for hours (a server's terminal chat) is not a
@@ -3013,9 +3235,11 @@ fn send_text_routed(
             from,
             peer,
             known,
-            text,
-            None,
-            id,
+            Outgoing {
+                text,
+                attachment: None,
+                id,
+            },
             Within {
                 verdict: HUB_VERDICT_WAIT,
                 from_chat: from_chat.as_ref(),
@@ -3037,6 +3261,463 @@ fn send_text_routed(
         Err(error) => trace_error_code(error),
     });
     result
+}
+
+/// Most directory entries (registry files, project folders and transcript lookups together) the
+/// offline-reply proofs examine for one reply; one more refuses the reply.
+const OFFLINE_SCAN_ENTRIES: usize = 16_384;
+/// Longest the offline-reply proofs may run in all; a slow disk past it refuses the reply.
+const OFFLINE_SCAN_WAIT: Duration = Duration::from_secs(3);
+/// Largest Claude registry file the liveness proof reads; a bigger one proves nothing.
+const OFFLINE_REGISTRY_MAX_BYTES: u64 = 1024 * 1024;
+
+/// What one offline-reply proof may spend: a count of directory entries and an elapsed deadline.
+struct ScanBudget {
+    until: std::time::Instant,
+    left: usize,
+}
+
+impl ScanBudget {
+    fn new() -> ScanBudget {
+        ScanBudget {
+            until: std::time::Instant::now() + OFFLINE_SCAN_WAIT,
+            left: OFFLINE_SCAN_ENTRIES,
+        }
+    }
+
+    /// Account for one more entry; `false` once the cap is spent or the deadline has passed, and
+    /// the proof is then unavailable.
+    fn spend(&mut self) -> bool {
+        if self.left == 0 || std::time::Instant::now() >= self.until {
+            return false;
+        }
+        self.left -= 1;
+        true
+    }
+}
+
+/// Whether `meta` (from `symlink_metadata`) describes something that is not a link: no symbolic
+/// link and, on Windows, no junction or other reparse point.
+fn not_a_link(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return false;
+        }
+    }
+    !meta.file_type().is_symlink()
+}
+
+/// How a folder named in the offline-reply proofs looks on disk: a plain folder, absent, or
+/// anything else (a link, a file, an unreadable one), which proves nothing.
+enum PlainDir {
+    Plain,
+    Absent,
+    Unusable,
+}
+
+fn plain_dir(path: &std::path::Path) -> PlainDir {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() && not_a_link(&meta) => PlainDir::Plain,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => PlainDir::Absent,
+        _ => PlainDir::Unusable,
+    }
+}
+
+/// `plain_dir` for `path` and every folder above it: `Plain` only when each of them is a plain
+/// folder, so no link or junction anywhere in the path can lead a scan out of the folder it
+/// names. `Absent` when one is missing (nothing below it exists), and `Unusable` for a link, a
+/// file, an unreadable folder or a `..` component. The root and the drive prefix are not folders
+/// to read and are skipped.
+fn plain_ancestry(path: &std::path::Path) -> PlainDir {
+    use std::path::Component;
+    let mut walked = std::path::PathBuf::new();
+    for part in path.components() {
+        walked.push(part.as_os_str());
+        match part {
+            Component::Prefix(_) | Component::RootDir | Component::CurDir => {}
+            Component::ParentDir => return PlainDir::Unusable,
+            Component::Normal(_) => match plain_dir(&walked) {
+                PlainDir::Plain => {}
+                other => return other,
+            },
+        }
+    }
+    PlainDir::Plain
+}
+
+/// Whether the process `pid` is listed (running, or not shown to be gone) by the process table.
+/// A table that cannot be read says it is listed.
+fn process_listed(pid: u32) -> bool {
+    let Ok(mut system) = sysinfo::System::new() else {
+        return true;
+    };
+    let target = sysinfo::Pid::from_u32(pid);
+    system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target]), true);
+    system.process(target).is_some()
+}
+
+/// Most config folders (the account's, each profile's two and the hand-listed ones) the
+/// offline-reply proofs read.
+const OFFLINE_CONFIGS_MAX: usize = 64;
+
+/// The Claude config folders the offline-reply proofs read, and no others: the account's own
+/// `.claude`, and, while `claudeProfiles` is on, `<account home>/ClaudeProfiles/<profile>/.claude`
+/// and `.../claude-config` for each profile folder (a plain folder, never a link) and the folders
+/// the host app's policy lists in `claudeHomes`. Nothing comes from the environment or from a
+/// running process. `None` (the proof is unavailable) when the profiles folder or a profile
+/// folder is a link or unreadable, or more than `OFFLINE_CONFIGS_MAX` folders or `budget` are
+/// spent; each folder is checked again where it is read.
+fn offline_claude_configs(
+    store: &Store,
+    budget: &mut ScanBudget,
+) -> Option<Vec<std::path::PathBuf>> {
+    let account = rightkit_app_host::account_home();
+    let mut configs = vec![account.join(".claude")];
+    if store.claude_profiles() {
+        let profiles = account.join("ClaudeProfiles");
+        match plain_dir(&profiles) {
+            PlainDir::Plain => {
+                for entry in std::fs::read_dir(&profiles).ok()? {
+                    let folder = entry.ok()?.path();
+                    if !budget.spend() || configs.len() >= OFFLINE_CONFIGS_MAX {
+                        return None;
+                    }
+                    let meta = std::fs::symlink_metadata(&folder).ok()?;
+                    if !not_a_link(&meta) {
+                        return None;
+                    }
+                    if meta.is_dir() {
+                        configs.push(folder.join(".claude"));
+                        configs.push(folder.join("claude-config"));
+                    }
+                }
+            }
+            PlainDir::Absent => {}
+            PlainDir::Unusable => return None,
+        }
+        // A policy file that is unreadable, oversized or lists too many folders makes the proof
+        // unavailable; it is never read whole or cut short. A listed folder with a link or
+        // junction anywhere in its path (any ancestor, not only its last name) makes it
+        // unavailable too: a scan below it could otherwise leave the folder it names.
+        for home in store
+            .claude_homes_bounded(OFFLINE_CONFIGS_MAX)?
+            .into_iter()
+            .filter(|home| home.is_absolute())
+        {
+            if matches!(plain_ancestry(&home), PlainDir::Unusable) {
+                return None;
+            }
+            configs.push(home);
+        }
+    }
+    configs.sort();
+    configs.dedup();
+    (configs.len() <= OFFLINE_CONFIGS_MAX).then_some(configs)
+}
+
+/// Whether the process `pid` is proven gone: no such process, or the pid now has another start
+/// than `start` (compared as `deliver_claude::start_check` does). A pid of zero or one that is
+/// no process id, a process that runs, a start that cannot be compared (always on Linux) and a
+/// process table that cannot be read prove nothing (`false`).
+fn claude_process_gone(
+    pid: u32,
+    start: Option<&str>,
+    domain: Option<&str>,
+    running: &dyn Fn(u32) -> bool,
+) -> bool {
+    if pid == 0 || i32::try_from(pid).is_err() {
+        return false;
+    }
+    if !running(pid) && !process_listed(pid) {
+        return true;
+    }
+    // The pid now belongs to another process: the chat's own is gone.
+    matches!(
+        deliver_claude::start_check(pid, start, domain),
+        Some(Ok(gap)) if gap > 2.0
+    )
+}
+
+/// Whether no process runs the Claude session `id` for this account. It needs the positive proof
+/// first: `sender`, the process the chat ran in when it sent the delivered message (kept with that
+/// message's route), is gone (`claude_process_gone`). A missing registry file is never that proof:
+/// Claude deletes its file on exit, so only the route's own record can say which process ended.
+/// Then every registry file naming the session (`sessionId` or `hostSessionId`) in `configs`
+/// (`<config>/sessions/*.json`, the files a running Claude writes) must belong to a process that
+/// is gone as well, so a resumed session that runs under a new pid keeps the reply refused. A
+/// running process, a pid that is missing or zero, a start that cannot be compared, a registry
+/// folder or file that is a link, unreadable, unparsable or oversized, and a scan past `budget`
+/// all leave it unproven (`false`): the reply stays refused.
+fn no_live_claude_process(
+    id: &str,
+    sender: &store::SenderProcess,
+    configs: &[std::path::PathBuf],
+    budget: &mut ScanBudget,
+) -> bool {
+    use std::io::Read;
+    let running = roster::live_pids();
+    if !claude_process_gone(
+        sender.pid,
+        Some(sender.start.as_str()),
+        sender.domain.as_deref(),
+        &running,
+    ) {
+        return false;
+    }
+    for dir in configs.iter().map(|config| config.join("sessions")) {
+        match plain_dir(&dir) {
+            PlainDir::Plain => {}
+            PlainDir::Absent => continue,
+            PlainDir::Unusable => return false,
+        }
+        let Ok(listing) = std::fs::read_dir(&dir) else {
+            return false;
+        };
+        for entry in listing {
+            let Ok(entry) = entry else {
+                return false;
+            };
+            if !budget.spend() {
+                return false;
+            }
+            let path = entry.path();
+            if path.extension().is_none_or(|x| x != "json") {
+                continue;
+            }
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                return false;
+            };
+            if !meta.is_file() || !not_a_link(&meta) || meta.len() > OFFLINE_REGISTRY_MAX_BYTES {
+                return false;
+            }
+            let mut bytes = Vec::new();
+            let read = std::fs::File::open(&path).and_then(|file| {
+                file.take(OFFLINE_REGISTRY_MAX_BYTES + 1)
+                    .read_to_end(&mut bytes)
+            });
+            // One byte past the limit was allowed: reading it means the file is oversized.
+            if !read.is_ok_and(|n| u64::try_from(n).is_ok_and(|n| n <= OFFLINE_REGISTRY_MAX_BYTES))
+            {
+                return false;
+            }
+            let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+            let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
+                return false;
+            };
+            let names = ["sessionId", "hostSessionId"]
+                .iter()
+                .any(|key| value.get(*key).and_then(serde_json::Value::as_str) == Some(id));
+            if !names {
+                continue;
+            }
+            let Some(pid) = value
+                .get("pid")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|pid| u32::try_from(pid).ok())
+            else {
+                return false;
+            };
+            let recorded = registry_start(&value);
+            let domain = deliver_claude::text_of(&value["pidDomain"]);
+            if !claude_process_gone(pid, recorded.as_deref(), domain.as_deref(), &running) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Whether exactly one Claude transcript (`<config dir>/projects/<folder>/<id>.jsonl`, a regular
+/// non-empty file) exists for the session `id` across `configs` (`offline_claude_configs`): the
+/// proof that the session exists on this computer though no process runs it. `id` is a checked
+/// uuid (`offline_claude_reply_target`), so it carries no path component. A config folder, its
+/// `projects` folder, a project folder or the transcript that is a link (a symbolic link, or a
+/// junction on Windows), two copies (an ambiguous identity), an unreadable folder and a scan past
+/// `budget` all prove nothing.
+fn lone_claude_transcript(
+    id: &str,
+    configs: &[std::path::PathBuf],
+    budget: &mut ScanBudget,
+) -> bool {
+    let name = format!("{id}.jsonl");
+    let mut found: Vec<std::path::PathBuf> = Vec::new();
+    for config in configs {
+        match plain_dir(config) {
+            PlainDir::Plain => {}
+            PlainDir::Absent => continue,
+            PlainDir::Unusable => return false,
+        }
+        let projects = config.join("projects");
+        match plain_dir(&projects) {
+            PlainDir::Plain => {}
+            PlainDir::Absent => continue,
+            PlainDir::Unusable => return false,
+        }
+        let Ok(listing) = std::fs::read_dir(&projects) else {
+            return false;
+        };
+        for entry in listing {
+            let Ok(entry) = entry else {
+                return false;
+            };
+            if !budget.spend() {
+                return false;
+            }
+            let folder = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&folder) else {
+                return false;
+            };
+            if !not_a_link(&meta) {
+                return false;
+            }
+            if !meta.is_dir() {
+                continue;
+            }
+            let path = folder.join(&name);
+            match std::fs::symlink_metadata(&path) {
+                Ok(meta) if !not_a_link(&meta) => return false,
+                Ok(meta) if meta.is_file() && meta.len() > 0 => found.push(path),
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return false,
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    found.len() == 1
+}
+
+/// The id of the Claude chat a reply may be kept for while that chat is not running, or `None`
+/// (the send stays refused). `answering` is the id of the delivered message the `reply` command
+/// answers (`send_local_reply_traced`). All of these must hold: `to` is exactly that chat's id (a
+/// bare uuid or `claude:<uuid>`, never a name, device or other harness, and no path component);
+/// the caller is a chat proven from its own process (`detected`) and is not that chat; the route
+/// saved for exactly the message `answering`, not older than 24 hours, shows that message went to
+/// this caller from exactly that chat on this computer (this computer's name and the local sender
+/// mark, never a linked or guest computer) and keeps the process that chat ran in when it sent it
+/// (`SenderProcess`, proven from its own registry file by the command that sent it); that process
+/// has exited and no other process runs the chat (`no_live_claude_process`); and its one
+/// transcript is on this computer's disk (`lone_claude_transcript`). Both disk proofs read only
+/// the trusted config folders of `offline_claude_configs` and share one bounded budget, and any
+/// proof that is unavailable refuses. It widens no authorization: it answers only a chat that
+/// wrote to the caller, and a chat found nowhere, or only by its folder or name, gets nothing.
+fn offline_claude_reply_target(
+    store: &Store,
+    me: &Identity,
+    from: &Caller,
+    to: &str,
+    answering: &str,
+) -> Option<String> {
+    let wanted = to.trim();
+    let wanted = wanted.strip_prefix("claude:").unwrap_or(wanted);
+    // A bare uuid only: it is also what the transcript file name and the registry compare.
+    let uuid_only = wanted.len() == 36 && wanted.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    if !from.detected
+        || from.id == CLI_CALLER_ID
+        || from.id == wanted
+        || !uuid_only
+        || exact_local_id(wanted) != Some(wanted)
+    {
+        return None;
+    }
+    let route = store.reply_route(answering)?;
+    let since = envelope::now_ms().saturating_sub(ENVELOPE_MAX_AGE_MS);
+    let local_route = route.msg_id == answering
+        && route.created_ms >= since
+        && route.to_session == from.id
+        && route.from_session == wanted
+        && route.from_device == me.alias
+        && route.mesh_device_id.as_deref() == Some(confirm::LOCAL_SENDER);
+    if !local_route {
+        return None;
+    }
+    // No record of the sender's process is no proof that it exited.
+    let sender = store.reply_route_sender(answering)?;
+    let mut budget = ScanBudget::new();
+    let configs = offline_claude_configs(store, &mut budget)?;
+    (no_live_claude_process(wanted, &sender, &configs, &mut budget)
+        && lone_claude_transcript(wanted, &configs, &mut budget))
+    .then(|| wanted.to_string())
+}
+
+/// Keep a reply for the Claude chat `target` (`offline_claude_reply_target`) in that chat's own
+/// inbox, once: the envelope is built as every send builds it (`outgoing_envelope`), the message
+/// goes through the chat's delivery record (`deliver_once`) and the inbox write under its lock
+/// (`Store::append_inbox`), and the receipt is `held` only after that write. The chat reads it
+/// with `<cli> chat inbox` once it runs again; nothing is pushed to a process.
+fn send_offline_reply(
+    store: &Store,
+    me: &Identity,
+    from: &Caller,
+    target: &str,
+    text: &str,
+    id: &str,
+) -> Result<SendOutcome, ChatError> {
+    let peer = Peer {
+        id: target.to_string(),
+        session: target.to_string(),
+        kind: "claude".to_string(),
+        liveness: "stale".to_string(),
+        ..placeholder(target, &me.alias)
+    };
+    let env = outgoing_envelope(store, me, from, &peer, text, None, id, None)?;
+    // Only what the reply route stores is read from it: no name, folder or process is claimed.
+    let session = LocalSession {
+        id: target.to_string(),
+        kind: "claude".to_string(),
+        name: String::new(),
+        cwd: String::new(),
+        status: "unknown".to_string(),
+        updated_ms: None,
+        liveness: "stale".to_string(),
+        pid: None,
+        messaging_socket: None,
+        peer_protocol: None,
+        entrypoint: None,
+        raw: serde_json::Value::Null,
+    };
+    let delivery = trace::start(store, id, "delivery.local");
+    let receipt = deliver_once(store, target, &env, || {
+        // The route for `<cli> chat reply <id>` once the chat reads this; best effort, as for any
+        // message kept in an inbox, so a route that cannot be saved never loses the message.
+        let _ = save_reply_route_for(store, &session, &env);
+        match store.append_inbox(target, &env) {
+            Ok(_) => (
+                Receipt {
+                    msg_id: env.id.clone(),
+                    session: target.to_string(),
+                    ..Receipt::held(brand::branded(
+                        "No process runs that chat now, so the reply is kept in its own chat inbox: it reads it with `@cli@ chat inbox` once it is resumed with the same id.",
+                    ))
+                },
+                true,
+            ),
+            Err(e) => (
+                Receipt {
+                    msg_id: env.id.clone(),
+                    session: target.to_string(),
+                    ..Receipt::unknown(format!(
+                        "could not store the message in the chat inbox: {e}"
+                    ))
+                },
+                false,
+            ),
+        }
+    });
+    delivery.finish(receipt.state.as_str());
+    if receipt.state != ReceiptState::Refused {
+        store.note_sent(receipt.state.as_str());
+    }
+    Ok(SendOutcome {
+        msg_id: env.id,
+        to: peer,
+        status: receipt.state.as_str().to_string(),
+        detail: receipt.detail,
+    })
 }
 
 /// Answer the chat `session` on the computer `device`, named exactly by the id a message came
@@ -3094,9 +3775,11 @@ pub fn send_reply_traced(
             from,
             reply_peer(&link, session),
             None,
-            text,
-            None,
-            id,
+            Outgoing {
+                text,
+                attachment: None,
+                id,
+            },
             Within::standard(),
         )
     })();
@@ -3306,9 +3989,11 @@ pub fn send_with_files_traced(
             from,
             peer,
             None,
-            text,
-            Some(attachment),
-            id,
+            Outgoing {
+                text,
+                attachment: Some(attachment),
+                id,
+            },
             Within::standard(),
         )?;
         Ok(with_file_receipt(outcome, file_count, file_bytes))
@@ -3630,9 +4315,11 @@ pub fn broadcast_from_roster_traced(
             from,
             peer,
             known,
-            text,
-            None,
-            &child,
+            Outgoing {
+                text,
+                attachment: None,
+                id: &child,
+            },
             Within {
                 verdict,
                 from_chat: Some(from_chat),
@@ -3707,21 +4394,21 @@ impl Within<'static> {
     }
 }
 
-/// Send `text` to a chat already resolved to `peer` (with its local session when it is on this
-/// computer): one envelope, one receipt.
+/// The envelope of one send from `from` to `peer`, as every send builds it: the sender's name,
+/// harness and device, the stamped user words of a proven chat (#191) and the verified mark. A
+/// chat never sends to itself. `from_chat` is what the caller already read for the whole send
+/// (`None` reads it).
 #[allow(clippy::too_many_arguments)]
-fn send_to_peer(
+fn outgoing_envelope(
     store: &Store,
     me: &Identity,
     from: &Caller,
-    peer: Peer,
-    known: Option<LocalSession>,
+    peer: &Peer,
     text: &str,
     attachment: Option<Attachment>,
     id: &str,
-    within: Within<'_>,
-) -> Result<SendOutcome, ChatError> {
-    let Within { verdict, from_chat } = within;
+    from_chat: Option<&FromChat>,
+) -> Result<Envelope, ChatError> {
     if peer.local && peer.session == from.id {
         return Err(ChatError::Invalid(
             "that is this chat; pick another one".to_string(),
@@ -3760,6 +4447,34 @@ fn send_to_peer(
         None => env,
     };
     env.verified = from.detected;
+    Ok(env)
+}
+
+/// What one send carries: its text, its attachment if any, and its message id.
+struct Outgoing<'a> {
+    text: &'a str,
+    attachment: Option<Attachment>,
+    id: &'a str,
+}
+
+/// Send `outgoing` to a chat already resolved to `peer` (with its local session when it is on this
+/// computer): one envelope, one receipt.
+fn send_to_peer(
+    store: &Store,
+    me: &Identity,
+    from: &Caller,
+    peer: Peer,
+    known: Option<LocalSession>,
+    outgoing: Outgoing<'_>,
+    within: Within<'_>,
+) -> Result<SendOutcome, ChatError> {
+    let Outgoing {
+        text,
+        attachment,
+        id,
+    } = outgoing;
+    let Within { verdict, from_chat } = within;
+    let env = outgoing_envelope(store, me, from, &peer, text, attachment, id, from_chat)?;
     if is_self_peer(&peer) {
         let delivery = trace::start(store, id, "delivery.local");
         let receipt = deliver_self(store, &env);
@@ -3780,8 +4495,21 @@ fn send_to_peer(
                 .ok_or_else(|| ChatError::NotFound(peer.display.clone()))?,
         };
         let delivery = trace::start(store, id, "delivery.local");
-        let receipt =
-            deliver_here_within(store, &session, &env, from.reply_socket.as_deref(), verdict);
+        // This command's own proof of its sending chat goes with the delivery; whichever process
+        // completes it (the hub, for a Claude chat) binds it once the message is kept.
+        // A group send read the proof where the caller was proved (`FromChat`).
+        let proof = from_chat
+            .and_then(|chat| chat.sender.clone())
+            .filter(|_| env.verified && env.from.session == from.id)
+            .or_else(|| local_sender_proof(&env));
+        let receipt = deliver_here_within(
+            store,
+            &session,
+            &env,
+            from.reply_socket.as_deref(),
+            verdict,
+            proof.as_ref(),
+        );
         delivery.finish(receipt.state.as_str());
         if receipt.state != ReceiptState::Refused {
             store.note_sent(receipt.state.as_str());
@@ -4199,7 +4927,8 @@ fn receive_inner(
         }
     }
     let delivery = trace::start(store, &env.id, "receiver.delivery");
-    let mut receipt = deliver_here_within(store, session, env, None, verdict);
+    // A post received from another computer (or a repeat of one): never a local sender's proof.
+    let mut receipt = deliver_here_within(store, session, env, None, verdict, None);
     delivery.finish(receipt.state.as_str());
     // Two attempts at the same id that did not take turns (they ran in two processes, or the turn
     // wait ran out) can both look before either claimed the chat's delivery record (pulse#852):
@@ -4947,6 +5676,11 @@ mod forged_tests {
 
     #[test]
     fn a_file_send_s_receipt_names_the_files_through_the_send() {
+        // The send reads its sender's harness from a real roster sweep (`FromChat::read` ->
+        // `harness_of_chat` -> `roster::local_sessions`), which walks the Desktop folders over the
+        // process-wide memo that the roster's own tests swap; it takes their guard, so it never
+        // runs in the middle of one of them.
+        let _serial = roster::lock_tests::serial();
         let store = fresh("file-send");
         paired(&[("mesh-file-box", "FileBox")]);
         let file = std::env::temp_dir().join(format!("chat-file-send-{}.txt", std::process::id()));

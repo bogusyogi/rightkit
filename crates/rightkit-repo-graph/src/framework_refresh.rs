@@ -86,76 +86,85 @@ pub(crate) fn is_framework_edge(edge: &GraphEdge) -> bool {
         == Some(crate::framework_intelligence::FRAMEWORK_INTELLIGENCE_PROVIDER_ID)
 }
 
-/// The files, outside `scope`, whose stored framework edges use one of `domains`. A domain node's
-/// evidence lists every file that uses it, so recomputing it needs all of them.
-fn other_users(
-    connection: &Connection,
-    domains: &HashSet<String>,
-    scope: &HashSet<&str>,
-) -> Result<Vec<String>, BlueprintError> {
+/// A stored framework edge that touches a domain node: its two ends and the path its evidence
+/// names. Read once per refresh; the edges table has no index the `LIKE` terms can seek, so every
+/// read of it is a walk of the whole table.
+struct DomainEdge {
+    source: String,
+    target: Option<String>,
+    path: Option<String>,
+}
+
+fn stored_domain_edges(connection: &Connection) -> Result<Vec<DomainEdge>, BlueprintError> {
     let mut statement = db(connection.prepare(
         "SELECT source, target, evidence FROM edges WHERE id LIKE '%:blueprint-framework-intelligence:%' AND (source LIKE 'domain:%' OR target LIKE 'domain:%')",
     ))?;
     let mut rows = db(statement.query([]))?;
-    let mut users = std::collections::BTreeSet::new();
+    let mut found = Vec::new();
     while let Some(row) = db(rows.next())? {
-        let source: String = db(row.get(0))?;
-        let target: Option<String> = db(row.get(1))?;
-        let touches = domains.contains(&source)
-            || target
+        let evidence: String = db(row.get(2))?;
+        let path = serde_json::from_str::<Value>(&evidence)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get(0)
+                    .and_then(|first| first.get("path"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            });
+        found.push(DomainEdge {
+            source: db(row.get(0))?,
+            target: db(row.get(1))?,
+            path,
+        });
+    }
+    Ok(found)
+}
+
+/// The files, outside `scope`, whose stored framework edges use one of `domains`. A domain node's
+/// evidence lists every file that uses it, so recomputing it needs all of them.
+fn other_users(
+    edges: &[DomainEdge],
+    domains: &HashSet<String>,
+    scope: &HashSet<&str>,
+) -> Vec<String> {
+    let mut users = std::collections::BTreeSet::new();
+    for edge in edges {
+        let touches = domains.contains(&edge.source)
+            || edge
+                .target
                 .as_ref()
                 .is_some_and(|target| domains.contains(target));
         if !touches {
             continue;
         }
-        let evidence: String = db(row.get(2))?;
-        let path = serde_json::from_str::<Value>(&evidence)
-            .ok()
-            .and_then(|value| {
-                value
-                    .get(0)
-                    .and_then(|first| first.get("path"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            });
-        if let Some(path) = path.filter(|path| !scope.contains(path.as_str())) {
-            users.insert(path);
+        if let Some(path) = edge
+            .path
+            .as_ref()
+            .filter(|path| !scope.contains(path.as_str()))
+        {
+            users.insert(path.clone());
         }
     }
-    Ok(users.into_iter().collect())
+    users.into_iter().collect()
 }
 
-fn stored_domains_of(
-    connection: &Connection,
-    scope: &HashSet<&str>,
-) -> Result<HashSet<String>, BlueprintError> {
-    let mut statement = db(connection.prepare(
-        "SELECT source, target, evidence FROM edges WHERE id LIKE '%:blueprint-framework-intelligence:%' AND (source LIKE 'domain:%' OR target LIKE 'domain:%')",
-    ))?;
-    let mut rows = db(statement.query([]))?;
+fn stored_domains_of(edges: &[DomainEdge], scope: &HashSet<&str>) -> HashSet<String> {
     let mut domains = HashSet::new();
-    while let Some(row) = db(rows.next())? {
-        let source: String = db(row.get(0))?;
-        let target: Option<String> = db(row.get(1))?;
-        let evidence: String = db(row.get(2))?;
-        let path = serde_json::from_str::<Value>(&evidence)
-            .ok()
-            .and_then(|value| {
-                value
-                    .get(0)
-                    .and_then(|first| first.get("path"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            });
-        if path.is_some_and(|path| scope.contains(path.as_str())) {
-            for end in std::iter::once(source).chain(target) {
+    for edge in edges {
+        if edge
+            .path
+            .as_ref()
+            .is_some_and(|path| scope.contains(path.as_str()))
+        {
+            for end in std::iter::once(&edge.source).chain(edge.target.as_ref()) {
                 if end.starts_with("domain:") {
-                    domains.insert(end);
+                    domains.insert(end.clone());
                 }
             }
         }
     }
-    Ok(domains)
+    domains
 }
 
 fn evidence_path(edge: &GraphEdge) -> Option<&str> {
@@ -217,7 +226,8 @@ pub(crate) fn batches(
     let mut first = files.to_vec();
     first.sort_by(|left, right| left.path.cmp(&right.path));
     let mut generation = run(&first);
-    let mut domains = stored_domains_of(connection, &in_scope)?;
+    let domain_edges = stored_domain_edges(connection)?;
+    let mut domains = stored_domains_of(&domain_edges, &in_scope);
     domains.extend(
         generation
             .nodes
@@ -225,7 +235,7 @@ pub(crate) fn batches(
             .filter(|node| node.kind == "domain")
             .map(|node| node.id.clone()),
     );
-    let users = other_users(connection, &domains, &in_scope)?;
+    let users = other_users(&domain_edges, &domains, &in_scope);
     if !users.is_empty() {
         let mut all = files.to_vec();
         all.extend(users.iter().filter_map(|path| read(path)));

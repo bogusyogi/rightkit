@@ -156,6 +156,85 @@ impl<R: Runtime> Control<R> {
         self
     }
 
+    /// Windows only. Registers a never-shown, offscreen window of another process of the same
+    /// signed app, such as a layered notch panel that `PrintWindow` cannot capture. In a normal
+    /// session it is `native_window_in`: `ax`, `screenshot` and `native_input` work as they do
+    /// there. In an authenticated hidden owner session `ax` is read through UI Automation as
+    /// usual, `screenshot` asks `read_png(pid, hwnd)` for a PNG of the window instead of
+    /// capturing it, and `native_input` is refused. Nothing falls back to `PrintWindow` or any
+    /// other screen capture when the reader answers nothing.
+    ///
+    /// `find` is the same as for `native_window_in`: a positive process id and a positive window
+    /// handle, taken from an application that has already validated the process as its own
+    /// signed target. For a hidden read the service proves, before and after it, that the
+    /// process is live with an executable name, path and start time, that it owns that live,
+    /// non-visible window, and that `find` names exactly the same process id and handle again,
+    /// so an ambiguous or swapped window or a reused process id returns an error and no
+    /// evidence. Before it calls `read_png` it reads the window's UI Automation tree and refuses
+    /// a truncated one, or one with a secure or editable node. An image that is not a whole PNG
+    /// of at most 8 MiB, and a reader that panics, are refused.
+    ///
+    /// The app is trusted for the image: its view must show only non-sensitive, read-only
+    /// controls, and `read_png` must read that one window. The service does not mask or redact
+    /// it.
+    #[cfg(windows)]
+    pub fn native_window_in_with_hidden_png(
+        mut self,
+        label: &'static str,
+        find: fn() -> Option<(u32, isize)>,
+        read_png: fn(u32, isize) -> Option<Vec<u8>>,
+    ) -> Self {
+        self.natives.push(NativeTarget {
+            label,
+            find: Finder::HiddenPng(native_window::HiddenPng { find, read_png }),
+        });
+        self
+    }
+
+    /// macOS only. Registers the window of a child process of the same signed app that renders
+    /// a hidden, offscreen, read-only panel of its own, for authenticated owner QA. The owner
+    /// door's `ax` and `screenshot` ask the child's own code for the evidence instead of
+    /// reading the desktop, so the host needs no Accessibility or Screen Recording grant for
+    /// it, and nothing falls back to those grants when a reader answers nothing.
+    ///
+    /// `find` is the same as for `native_window_in`: a positive process id and a positive
+    /// `CGWindowID`. `read_ax(pid, window)` returns the root of the live native node tree of
+    /// the child's own AppKit view in the `ax` node schema; `read_png(pid, window)` returns a
+    /// PNG of that same view. Both get the pinned process id and window id.
+    ///
+    /// The service calls a reader only in a hidden owner session, only for an authenticated
+    /// owner `ax` or `screenshot` request, and only after proving that the finder's process
+    /// is a bundled application that owns exactly that window. It asks `find` again after the
+    /// read and proves the same process, window, bundle identity, start time and path, so a
+    /// swapped window or a reused process id returns an error and no evidence. A tree with a
+    /// secure or editable node, an unknown field, or more than 6000 nodes, 40 levels or 4 MiB
+    /// of text, and an image that is not a whole PNG of at most 8 MiB, are refused. Whether
+    /// the window is visible and where it is come from the window list, not from the child.
+    ///
+    /// The child is trusted for what it returns: its view must show only non-sensitive,
+    /// read-only controls, with no editable or secure field and no data of the user, and the
+    /// two readers must read that one view. The service cannot check that, and it does not
+    /// mask or redact the child's evidence. `native_input` is refused, as for every macOS
+    /// native window.
+    #[cfg(target_os = "macos")]
+    pub fn native_child_window(
+        mut self,
+        label: &'static str,
+        find: fn() -> Option<(u32, isize)>,
+        read_ax: fn(u32, u32) -> Option<Value>,
+        read_png: fn(u32, u32) -> Option<Vec<u8>>,
+    ) -> Self {
+        self.natives.push(NativeTarget {
+            label,
+            find: Finder::Child(native_window::ChildReaders {
+                find,
+                read_ax,
+                read_png,
+            }),
+        });
+        self
+    }
+
     #[cfg(not(any(windows, target_os = "macos")))]
     pub fn native_window_in(
         self,

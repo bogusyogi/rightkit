@@ -1,10 +1,15 @@
 # Changelog
 
-## 0.10.28
+## 0.10.30
 
 - Run protocol 2 adapters under the existing snapshot. Check the selected installed executable, adapter reports, Gate source identity & lockfile digests without starting Cargo on the installed QA path.
 
 - Capture declared Mac UserDefaults domains and individual Windows startup values. Verify restoration before clearing the recovery marker.
+
+## 0.10.29
+
+- A single selected run binds both distinct bridges to one identical attested build (#2494): the two bridges must resolve to the same attested build, and a run in which they differ is refused instead of qualifying either.
+- Version 0.10.28 is a separately signed runner built on another branch, so this release deliberately skips it.
 
 ## 0.10.27
 

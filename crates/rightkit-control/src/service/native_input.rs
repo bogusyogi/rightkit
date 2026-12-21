@@ -399,11 +399,21 @@ fn key_lparam(key: &Key, up: bool) -> isize {
 }
 
 pub fn run(t: &NativeTarget, params: &Value) -> Result<Value, Box<ServiceError>> {
-    if !matches!(t.find, Finder::Other(_)) {
-        return Err(bad(format!(
-            "native input is only for windows registered with native_window_in; '{}' is not",
-            t.label
-        )));
+    match t.find {
+        Finder::Other(_) => {}
+        Finder::HiddenPng(_) if !super::session::current().is_some_and(|s| s.hidden) => {}
+        Finder::HiddenPng(_) => {
+            return Err(bad(format!(
+                "native input is refused for hidden window '{}' in a hidden owner session",
+                t.label
+            )));
+        }
+        Finder::Own(_) => {
+            return Err(bad(format!(
+                "native input is only for windows registered with native_window_in; '{}' is not",
+                t.label
+            )));
+        }
     }
     let request = parse(params)?;
     let o = open(t)?;

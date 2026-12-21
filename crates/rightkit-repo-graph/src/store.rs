@@ -275,19 +275,35 @@ pub fn save_generation_with<F>(
 where
     F: FnOnce(&Connection) -> Result<(), StoreError>,
 {
+    let tx = conn.transaction()?;
+    save_generation_in(&tx, generation, extra)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// The stage of [`save_generation_with`] inside a caller-owned transaction: the same integrity
+/// checks, row clear and write, `extra` and envelope, with no commit. Nothing is published until the
+/// caller commits; dropping the transaction leaves the store as it was.
+pub(crate) fn save_generation_in<F>(
+    tx: &Transaction<'_>,
+    generation: &Generation,
+    extra: F,
+) -> Result<(), StoreError>
+where
+    F: FnOnce(&Connection) -> Result<(), StoreError>,
+{
     let generation_id = generation
         .generation_id()
         .ok_or_else(|| StoreError::InvalidGeneration("manifest.generationId is required".into()))?
         .to_owned();
     validate_generation(generation, &generation_id)?;
 
-    let tx = conn.transaction()?;
-    clear_generation_rows(&tx)?;
+    clear_generation_rows(tx)?;
     let file_reports = file_reports_by_path(&generation.file_reports)?;
     let mut provider_ranks = HashMap::<String, i64>::new();
     for (ordinal, node) in generation.nodes.iter().enumerate() {
         insert_node(
-            &tx,
+            tx,
             node,
             ordinal as i64,
             &generation_id,
@@ -297,12 +313,29 @@ where
         )?;
     }
     for edge in &generation.edges {
-        insert_edge(&tx, edge, &generation_id)?;
+        insert_edge(tx, edge, &generation_id)?;
     }
-    replace_document_rows(&tx, generation, &generation_id)?;
-    extra(&tx)?;
-    write_envelope(&tx, generation)?;
-    tx.commit()?;
+    replace_document_rows(tx, generation, &generation_id)?;
+    extra(tx)?;
+    write_envelope(tx, generation)?;
+    Ok(())
+}
+
+/// Replace the sealed `sourceObservation` of the generation staged in `conn`. It must replace
+/// exactly one row: a generation without an observed seal is refused, never given one.
+pub(crate) fn replace_source_observation(
+    conn: &Connection,
+    observation: &Value,
+) -> Result<(), StoreError> {
+    let updated = conn.execute(
+        "UPDATE generation SET value=?1 WHERE key='sourceObservation'",
+        params![serde_json::to_string(observation)?],
+    )?;
+    if updated != 1 {
+        return Err(StoreError::InvalidGeneration(format!(
+            "sourceObservation replaced {updated} rows, expected 1"
+        )));
+    }
     Ok(())
 }
 

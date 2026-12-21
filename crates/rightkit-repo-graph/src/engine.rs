@@ -105,16 +105,34 @@ impl NativeBlueprintOperation {
         if crate::answer_label::labelled(request.method) {
             crate::answer_label::note_scope(crate::analysis_scope::scope_value(&root, &db_path));
         }
-        match request.method {
-            Operation::Doctor => doctor(request, &root),
-            Operation::Repair => repair(request, &root),
-            Operation::Build | Operation::Refresh => {
-                refresh_publish(request, context, &root, &db_path)
+        // A read that finds no readable generation while a build holds the lease is answered as
+        // that build in flight, as `status` does, whichever window of the build it lands in.
+        match self.route(request, context, &root, &db_path) {
+            Err(error) if reads_stored_generation(request.method) => {
+                Err(report_build_in_flight(&db_path, error))
             }
-            Operation::Status | Operation::DbStatus => status(request, context, &root, &db_path)
+            outcome => outcome,
+        }
+    }
+
+    /// Dispatches one confined, validated request to the operation that answers it.
+    fn route(
+        &self,
+        request: &BlueprintRequest,
+        context: &RequestContext,
+        root: &Path,
+        db_path: &Path,
+    ) -> Result<Value, BlueprintError> {
+        match request.method {
+            Operation::Doctor => doctor(request, root),
+            Operation::Repair => repair(request, root),
+            Operation::Build | Operation::Refresh => {
+                refresh_publish(request, context, root, db_path)
+            }
+            Operation::Status | Operation::DbStatus => status(request, context, root, db_path)
                 .and_then(|value| bounded_status_response(request, value)),
             Operation::Embed => {
-                let (generation, _) = load_current_shared(&db_path)?;
+                let (generation, _) = load_current_shared(db_path)?;
                 ensure_generation(request, &generation)?;
                 let dense =
                     crate::hybrid_task::request_dense(Arc::clone(&generation), None, 0, context);
@@ -134,8 +152,8 @@ impl NativeBlueprintOperation {
                 // generation used by query operations. Keep this dispatch in
                 // the native owner so installed CLI callers cannot fall back
                 // to a second JS detector or an unpinned live scan.
-                let generation = load_stored_generation_bounded(&db_path)?;
-                let state_dir = crate::graph_dir::findings_baselines_dir(&root);
+                let generation = load_stored_generation_bounded(db_path)?;
+                let state_dir = crate::graph_dir::findings_baselines_dir(root);
                 crate::findings::execute_findings(&generation, request, context, &state_dir)
             }
             Operation::DocumentTruth => {
@@ -144,11 +162,11 @@ impl NativeBlueprintOperation {
                 // relational store rows the GraphGeneration query path does
                 // not carry, so this reads store::Generation directly, the
                 // same pattern FindingsGet uses above.
-                let generation = load_stored_generation_bounded(&db_path)?;
+                let generation = load_stored_generation_bounded(db_path)?;
                 crate::lib_application_document_truth::execute_document_truth(&generation, request)
             }
             Operation::SnapshotGet => {
-                let connection = store::open_store_read_only(&db_path).map_err(store_error)?;
+                let connection = store::open_store_read_only(db_path).map_err(store_error)?;
                 let name = request
                     .input
                     .get("snapshot")
@@ -165,6 +183,7 @@ impl NativeBlueprintOperation {
                                 "no persisted Blueprint generation exists",
                             )
                         })?;
+                    refuse_build_seed(db_path, generation.source_observation.as_ref())?;
                     (
                         generation.generation_id().unwrap_or("").to_owned(),
                         crate::lib_application_snapshots::get_snapshot(&connection, name)?,
@@ -173,7 +192,7 @@ impl NativeBlueprintOperation {
                 Ok(json!({"schemaVersion": 1, "generationId": generation_id, "snapshot": snapshot}))
             }
             Operation::SnapshotList => {
-                let connection = store::open_store_read_only(&db_path).map_err(store_error)?;
+                let connection = store::open_store_read_only(db_path).map_err(store_error)?;
                 // Only the generation id is needed: read the envelope, never the rows (#635).
                 let generation = store::read_generation_envelope(&connection)
                     .map_err(store_error)?
@@ -183,6 +202,7 @@ impl NativeBlueprintOperation {
                             "no persisted Blueprint generation exists",
                         )
                     })?;
+                refuse_build_seed(db_path, generation.source_observation.as_ref())?;
                 let generation_id = generation.generation_id().unwrap_or("").to_owned();
                 let snapshots = crate::lib_application_snapshots::list_snapshots(&connection)?;
                 Ok(
@@ -190,7 +210,7 @@ impl NativeBlueprintOperation {
                 )
             }
             Operation::Changes => {
-                let connection = store::open_store_read_only(&db_path).map_err(store_error)?;
+                let connection = store::open_store_read_only(db_path).map_err(store_error)?;
                 // Only the generation id is needed: read the envelope, never the rows (#635).
                 let generation = store::read_generation_envelope(&connection)
                     .map_err(store_error)?
@@ -200,6 +220,7 @@ impl NativeBlueprintOperation {
                             "no persisted Blueprint generation exists",
                         )
                     })?;
+                refuse_build_seed(db_path, generation.source_observation.as_ref())?;
                 let generation_id = generation.generation_id().unwrap_or("").to_owned();
                 let limit = request
                     .input
@@ -232,7 +253,7 @@ impl NativeBlueprintOperation {
                 };
                 let mut result = crate::lib_application_snapshots::changes_since_reference(
                     &connection,
-                    &root,
+                    root,
                     snapshot,
                     since_generation,
                     treeish_pair,
@@ -251,7 +272,7 @@ impl NativeBlueprintOperation {
             Operation::Architecture
                 if request.input.get("view").and_then(Value::as_str) == Some("changes") =>
             {
-                architecture_changes(request, context, &root, &db_path)
+                architecture_changes(request, context, root, db_path)
             }
             Operation::Search
             | Operation::Resolve
@@ -262,8 +283,8 @@ impl NativeBlueprintOperation {
             | Operation::Architecture
             | Operation::Neighborhood
             | Operation::Traverse => {
-                let indexed = crate::indexed_read::load(&db_path, request, context)?;
-                refuse_build_seed(&db_path, indexed.observation.as_ref())?;
+                let indexed = crate::indexed_read::load(db_path, request, context)?;
+                refuse_build_seed(db_path, indexed.observation.as_ref())?;
                 let indexed_note = crate::indexed_read::note(&indexed);
                 let source_observation = indexed.observation.clone();
                 let indexed_paths = indexed.indexed_paths;
@@ -279,7 +300,7 @@ impl NativeBlueprintOperation {
                 // bounded live VCS observation; stale paths are confined to
                 // files this generation actually indexed.
                 let receipt = generation_freshness_receipt(
-                    &root,
+                    root,
                     &generation.generation_id,
                     source_observation.as_ref(),
                     Some(&indexed_paths),
@@ -307,7 +328,7 @@ impl NativeBlueprintOperation {
                         == Some("changed_since_generation")
                     && request.input.get("overlay").and_then(Value::as_bool) != Some(false)
                     && !matches!(request.method, Operation::Traverse))
-                .then(|| crate::live_overlay::query_overlay(&root));
+                .then(|| crate::live_overlay::query_overlay(root));
                 let mut effective_request = request.clone();
                 apply_freshness_suppression(&mut effective_request, &receipt);
                 let attach_reserve = if matches!(
@@ -319,7 +340,7 @@ impl NativeBlueprintOperation {
                         .get("maxBytes")
                         .and_then(Value::as_u64)
                         .map_or(context.bounds.max_response_bytes, |bytes| bytes as usize);
-                    let scope = crate::analysis_scope::scope_value(&root, &db_path);
+                    let scope = crate::analysis_scope::scope_value(root, db_path);
                     // What the engine attaches after the fit: the scope, plus the label, timing
                     // and inventory receipts, measured at about 900 bytes together.
                     (serde_json::to_vec(&scope).map_or(0, |bytes| bytes.len()) + 1024)
@@ -398,7 +419,7 @@ impl NativeBlueprintOperation {
                     dense,
                 )?;
                 if request.method == Operation::Architecture {
-                    fill_orientation_sections(&mut result, &generation, &root, &db_path);
+                    fill_orientation_sections(&mut result, &generation, root, db_path);
                 }
                 if request.method == Operation::Neighborhood && !fresh {
                     if let Value::Object(object) = &mut result {
@@ -441,15 +462,15 @@ impl NativeBlueprintOperation {
             | Operation::FreshnessBarrier
             | Operation::FreshnessReconcile
             | Operation::FreshnessOverlay => {
-                crate::freshness_barrier::execute(request, context, &root, &db_path)
+                crate::freshness_barrier::execute(request, context, root, db_path)
             }
             Operation::Phase2Plan | Operation::Phase2Verify | Operation::Phase2Seal => {
-                crate::incremental_phase2::execute(request, context, &root, &db_path)
+                crate::incremental_phase2::execute(request, context, root, db_path)
             }
             Operation::DbOpen | Operation::DbMigrate => {
-                crate::store_ops::execute(request, context, &root, &db_path)
+                crate::store_ops::execute(request, context, root, db_path)
             }
-            Operation::Export => export_html_map(request, context, &db_path),
+            Operation::Export => export_html_map(request, context, db_path),
         }
     }
 }
@@ -689,6 +710,68 @@ fn incremental_refresh_with_repair(
     root: &Path,
     db_path: &Path,
 ) -> Result<Value, BlueprintError> {
+    let log = PhaseLog::new(request);
+    // One refresh holds one bounded working set at a time, whichever repository it is for.
+    let refresh = crate::memory::refresh_guard();
+    let outcome = incremental_refresh_locked(request, context, root, db_path, &log);
+    drop(refresh);
+    match outcome {
+        // An event that changed and persisted nothing leaves its live Git observation for here,
+        // where no refresh working set is held, so it never queues unrelated refreshes behind Git.
+        Ok(response) if response.get(DEFERRED_OBSERVATION).is_some() => {
+            complete_deferred_observation(request, context, root, response)
+        }
+        other => other,
+    }
+}
+
+/// Marks the unbounded no-op response whose live Git observation is read after the refresh guard
+/// is released (see `complete_deferred_observation`).
+const DEFERRED_OBSERVATION: &str = "deferredSourceObservation";
+
+/// Fill the Git fields of a deferred no-op response with a fresh canonical observation, then bound
+/// it. Nothing was persisted for this event, so the stored generation is the answer and only the
+/// report of the live source state is read here. The deadline and cancellation are checked before
+/// the Git command, and the seal time is taken after it, as the in-guard no-op response does.
+fn complete_deferred_observation(
+    request: &BlueprintRequest,
+    context: &RequestContext,
+    root: &Path,
+    mut response: Value,
+) -> Result<Value, BlueprintError> {
+    context.check()?;
+    let observation =
+        crate::git_source_observation::git_source_observation(&root.to_string_lossy());
+    if let Value::Object(object) = &mut response {
+        object.remove(DEFERRED_OBSERVATION);
+        if let Some(Value::Object(sealed)) = object.get_mut("sourceObservation") {
+            sealed.insert(
+                "head".into(),
+                json!(observation.as_ref().map(|value| value.head.clone())),
+            );
+            sealed.insert(
+                "dirty".into(),
+                json!(observation.as_ref().map(|value| value.dirty)),
+            );
+            sealed.insert(
+                "statusDigest".into(),
+                json!(observation
+                    .as_ref()
+                    .map(|value| value.status_digest.clone())),
+            );
+            sealed.insert("sealedAtUnixMs".into(), json!(now_unix_ms()));
+        }
+    }
+    bounded_generation_response(request, response)
+}
+
+fn incremental_refresh_locked(
+    request: &BlueprintRequest,
+    context: &RequestContext,
+    root: &Path,
+    db_path: &Path,
+    log: &PhaseLog<'_>,
+) -> Result<Value, BlueprintError> {
     let mut pending = request
         .input
         .get("paths")
@@ -707,9 +790,6 @@ fn incremental_refresh_with_repair(
             Some(json!({"preservedGeneration": true, "pendingChanges": pending.clone()}));
         error
     };
-    let log = PhaseLog::new(request);
-    // One refresh holds one bounded working set at a time, whichever repository it is for.
-    let _refresh = crate::memory::refresh_guard();
     context.check()?;
     // Dependents an earlier batched refresh left pending are repaired before anything new is
     // applied, so an interrupted run finishes what it committed (bogusyogi/rightkit#2014).
@@ -1500,6 +1580,10 @@ fn stage_batches(
     } else {
         HashMap::new()
     };
+    let manifest_only = !repair.is_empty() && {
+        let staged: Vec<&String> = batches.iter().flatten().collect();
+        manifest_content_edit_only(&stage.view(), files, &staged, repair)
+    };
     for (index, batch) in batches.into_iter().enumerate() {
         context.check()?;
         if let Some(run) = run {
@@ -1525,20 +1609,28 @@ fn stage_batches(
         if !reused {
             let view = stage.view();
             let stored = view.envelope()?;
-            incremental_partial(
-                request,
-                context,
-                root,
-                db_path,
-                view,
-                stored,
-                Change::Discovered {
-                    paths: batch,
-                    files: files.to_vec(),
-                    repair: repair.clone(),
-                },
-                RefreshMode::Staged(&stage),
-            )?;
+            // Only the files the batch must derive again are applied; a cleared repair keeps the
+            // rows it has. A batch left empty still counts, reports and publishes as planned.
+            let paths: Vec<String> = batch
+                .into_iter()
+                .filter(|path| !(manifest_only && manifest_blind_repair(&view, root, path, repair)))
+                .collect();
+            if !paths.is_empty() {
+                incremental_partial(
+                    request,
+                    context,
+                    root,
+                    db_path,
+                    view,
+                    stored,
+                    Change::Discovered {
+                        paths,
+                        files: files.to_vec(),
+                        repair: repair.clone(),
+                    },
+                    RefreshMode::Staged(&stage),
+                )?;
+            }
             if let (Some(resume), Some(identity), Some(output)) =
                 (resume.as_mut(), identity, stage.captured.take())
             {
@@ -1585,6 +1677,71 @@ fn stage_batches(
         reused: files.len().saturating_sub(invalidated.len()),
         invalidated,
     })
+}
+
+/// Whether the whole edit a staged refresh applies is the content of manifests it already holds,
+/// and every other path it stages is a repair of a file present before and after: no file is
+/// created, deleted or renamed, and no source or other configuration file changes.
+fn manifest_content_edit_only(
+    view: &RefreshView,
+    files: &[graph::FileRecord],
+    staged: &[&String],
+    repair: &HashSet<String>,
+) -> bool {
+    let after: HashSet<&str> = files.iter().map(|file| file.path.as_str()).collect();
+    let mut edited = false;
+    for path in staged {
+        let held = after.contains(path.as_str()) && matches!(view.file_hash(path), Ok(Some(_)));
+        let manifest = path.rsplit('/').next() == Some("Cargo.toml");
+        if !held || !(repair.contains(*path) || manifest) {
+            return false;
+        }
+        edited |= !repair.contains(*path);
+    }
+    edited
+}
+
+/// What a Rust file must spell before a manifest can change how it resolves: a `use`, `extern
+/// crate` or `mod` item (`resolve_rust_all` reads `RustCrates` only for the first two), a `crate`
+/// path, an `include` of another file, or a mention of Cargo. Matched on the raw bytes, so a
+/// comment or a longer word counts too: the check errs toward deriving again.
+const MANIFEST_NEEDLES: [&[u8]; 7] = [
+    b"use", b"extern", b"mod", b"crate", b"include", b"Cargo", b"CARGO",
+];
+
+/// Whether `path`, a forced repair of a refresh whose edit is manifest content only (see
+/// `manifest_content_edit_only`), derives the rows it already has. It must be a Rust file whose
+/// stored hash and surface hash exist and whose bytes, read now, hash to the stored hash and hold
+/// no `MANIFEST_NEEDLES`. Then no manifest content reaches it: its imports are never resolved
+/// through `RustCrates`, and the file-input and framework providers read only its own text and
+/// which paths exist, which this edit leaves as they were. A file that cannot be read in full,
+/// holds a NUL, or is in doubt in any way is derived again.
+fn manifest_blind_repair(
+    view: &RefreshView,
+    root: &Path,
+    path: &str,
+    repair: &HashSet<String>,
+) -> bool {
+    if !repair.contains(path)
+        || !path.ends_with(".rs")
+        || crate::static_provider::is_build_config_file(path)
+        || !matches!(view.surface_hash(path), Ok(Some(_)))
+    {
+        return false;
+    }
+    let Ok(Some(stored)) = view.file_hash(path) else {
+        return false;
+    };
+    let Ok(Some(file)) = stable_explicit_file(root, path) else {
+        return false;
+    };
+    normalize_digest(&stored) == normalize_digest(&file.content_hash)
+        && !file.bytes.contains(&0)
+        && !MANIFEST_NEEDLES.iter().any(|needle| {
+            file.bytes
+                .windows(needle.len())
+                .any(|window| window == *needle)
+        })
 }
 
 /// The answer to a partial refresh whose deltas are committed: repair the dependents it deferred
@@ -2272,8 +2429,17 @@ fn incremental_partial(
         Some(aggregate) => (aggregate.hash(), Some(aggregate)),
         None => (stored.source_hash.clone(), None),
     };
-    let observation =
-        crate::git_source_observation::git_source_observation(&root.to_string_lossy());
+    // An explicit event whose every path vanished changes and persists nothing, so its live Git
+    // observation is only reported: the caller reads it after releasing the refresh guard.
+    let defer_observation = !discovered
+        && changed_paths.is_empty()
+        && noop_paths.is_empty()
+        && matches!(mode, RefreshMode::Whole);
+    let observation = if defer_observation {
+        None
+    } else {
+        crate::git_source_observation::git_source_observation(&root.to_string_lossy())
+    };
     let source_clock = request_source_clock(request);
     if changed_paths.is_empty() {
         let (stored_nodes, stored_edges, stored_files) = view.counts()?;
@@ -2305,20 +2471,23 @@ fn incremental_partial(
             )
             .map_err(|error| delta_error(context, error))?;
         }
-        return bounded_generation_response(
-            request,
-            json!({
-                "schemaVersion": 1, "operation": request.method.as_str(), "state": "fresh", "refreshMode": "incremental_noop",
-                "generationId": stored.generation_id, "repoRoot": root.to_string_lossy(), "storePath": db_path.to_string_lossy(),
-                "sourceHash": stored.source_hash, "complete": stored.complete, "truncationReasons": stored.truncation_reasons,
-                "counts": {"nodes": stored_nodes, "edges": stored_edges, "files": stored_files},
-                "invalidatedPaths": [], "reusedFiles": stored_files,
-                "sourceObservation": {"sourceClock": request.input.get("sourceClock"), "eventKind": request.input.get("eventKind"),
-                    "paths": request.input.get("paths"), "head": observation.as_ref().map(|value| value.head.clone()),
-                    "dirty": observation.as_ref().map(|value| value.dirty), "statusDigest": observation.as_ref().map(|value| value.status_digest.clone()),
-                    "sealedAtUnixMs": now_unix_ms()}
-            }),
-        );
+        let mut response = json!({
+            "schemaVersion": 1, "operation": request.method.as_str(), "state": "fresh", "refreshMode": "incremental_noop",
+            "generationId": stored.generation_id, "repoRoot": root.to_string_lossy(), "storePath": db_path.to_string_lossy(),
+            "sourceHash": stored.source_hash, "complete": stored.complete, "truncationReasons": stored.truncation_reasons,
+            "counts": {"nodes": stored_nodes, "edges": stored_edges, "files": stored_files},
+            "invalidatedPaths": [], "reusedFiles": stored_files,
+            "sourceObservation": {"sourceClock": request.input.get("sourceClock"), "eventKind": request.input.get("eventKind"),
+                "paths": request.input.get("paths"), "head": observation.as_ref().map(|value| value.head.clone()),
+                "dirty": observation.as_ref().map(|value| value.dirty), "statusDigest": observation.as_ref().map(|value| value.status_digest.clone()),
+                "sealedAtUnixMs": now_unix_ms()}
+        });
+        if defer_observation {
+            // The caller reads the Git fields once it has released the refresh guard.
+            response[DEFERRED_OBSERVATION] = json!(true);
+            return Ok(response);
+        }
+        return bounded_generation_response(request, response);
     }
 
     log.mark("detect", changed_paths.len() as u64);
@@ -3548,6 +3717,10 @@ fn rebuild_leaf_ledger(
 
 const BATCHED_BUILD_SEED_DIGEST: &str = "batched-build-in-progress";
 
+/// The status digest of the observation a whole-graph build stages until its observed seal
+/// replaces it in the commit that publishes the generation.
+const WHOLE_GRAPH_PENDING_DIGEST: &str = "whole-graph-build-pending";
+
 /// Files a tree needs before its build is applied in bounded batches instead of one whole graph.
 const BATCHED_BUILD_MIN_FILES: usize = 4_000;
 
@@ -3829,7 +4002,7 @@ fn construct_and_publish(
     trace.stage("graph");
     // One whole-graph materialisation at a time (#635). Taken after any refresh guard, never
     // before one.
-    let _full_graph = crate::memory::try_full_graph_guard(crate::memory::OVER_BUDGET_COPY_WAIT)
+    let full_graph = crate::memory::try_full_graph_guard(crate::memory::OVER_BUDGET_COPY_WAIT)
         .map_err(generation_busy_error)?;
     // Keep graph construction synchronous so no detached worker can outlive
     // this call; its checkpoints observe request cancellation & deadline.
@@ -3851,9 +4024,9 @@ fn construct_and_publish(
                 &options,
                 &context.cancellation,
             )
-            .map(|graph| (graph, aggregate))
+            .map(|graph| (graph, aggregate, canonical))
         });
-    let (mut graph, source_aggregate) = match built {
+    let (mut graph, source_aggregate, canonical) = match built {
         Ok(built) => built,
         Err(error) => {
             return Err(match error {
@@ -3869,22 +4042,6 @@ fn construct_and_publish(
     trace.stage("store");
     context.check()?;
     let generation_id = graph.generation_id.clone();
-    // Named snapshots are records, not derived rows: they are read before the old store is set
-    // aside and written back into the new one (01.1).
-    let carried_snapshots = if matches!(
-        verified_reason,
-        VerifiedConstructionReason::IncompatibleGeneration
-            | VerifiedConstructionReason::NewerSchema
-    ) && db_path.exists()
-    {
-        store::read_named_snapshots(db_path)
-    } else {
-        Vec::new()
-    };
-    let quarantined_to = quarantine_unusable_store(db_path, verified_reason)?;
-    trace.quarantined(quarantined_to.as_deref());
-    let mut connection = open_store(db_path)?;
-    context.check()?;
     // Gap 3 (lane STORE2): persist head/dirty with the generation at build
     // time, matching legacy `identityFromStore`'s `envelope.sourceObservation`
     // (`{ head, dirty }`), rather than leaving snapshot/changes callers to
@@ -3895,54 +4052,192 @@ fn construct_and_publish(
     // independently drifted git observer (different porcelain exclusion set,
     // no statusDigest) -- exactly the split the legacy module's header
     // comment warns against. Build time and freshness-receipt time must run
-    // the identical observer, so this now calls the canonical
+    // the identical observer, so this calls the canonical
     // `git_source_observation` port directly and also persists its
     // `statusDigest`, the bounded worktree fingerprint freshness comparisons
     // are built on.
-    let git_identity =
-        crate::git_source_observation::git_source_observation(&root.to_string_lossy());
-    // Nothing between the graph build and the store write observed
-    // cancellation; a shutdown firing during git observation or the SQLite
-    // write otherwise stays invisible until the next checkpoint.
-    context.check()?;
-    let observation = json!({
-        "sourceClock": request.input.get("sourceClock").cloned().unwrap_or(Value::Null),
-        "eventKind": request.input.get("eventKind").cloned().unwrap_or(Value::Null),
-        "paths": request.input.get("paths").cloned().unwrap_or_else(|| json!([])),
-        "head": git_identity.as_ref().map(|observation| observation.head.clone()),
-        "dirty": git_identity.as_ref().map(|observation| observation.dirty),
-        "statusDigest": git_identity.as_ref().map(|observation| observation.status_digest.clone()),
-        "sealedAtUnixMs": now_unix_ms(),
-    });
-    store::save_generation_with(
-        &mut connection,
-        &to_store_generation(&graph, observation.clone(), &source_aggregate),
-        |transaction| write_surface_and_refs(transaction, root, &graph, context),
-    )
-    .map_err(store_error)?;
-    store::restore_named_snapshots(&connection, &carried_snapshots).map_err(store_error)?;
-    let _ = store::write_scope_skips_on(&connection, &generation_id, &graph.scope_skips);
-    // Gap 2 (lane STORE2): populate `generation_leaf` from the just-written
-    // `files` table so snapshot/changes leaf identity comes from the same
-    // table legacy's `identityFromStore` reads (`generation_leaf WHERE
-    // kind='file'`), instead of native callers reading `files` directly.
-    rebuild_leaf_ledger(&connection)?;
-    // The legacy build publishes generated human docs after its graph/store
-    // commit. Native builds have the same side effect through the Rust port;
-    // `lib_generated_docs` reads the just-published generation directly when
-    // retired JSON projection files are absent. A docs conflict is a typed
-    // successful result with fallback output, matching the legacy contract.
-    let summary = BuildSummary {
-        state: "fresh",
-        source_hash: graph.source_hash.clone(),
-        complete: graph.complete,
-        truncation_reasons: json!(graph.truncation_reasons),
-        nodes: graph.nodes.len() as u64,
-        edges: graph.edges.len() as u64,
-        files: graph.files.len() as u64,
-        observation,
+    //
+    // The observation is taken after the whole-graph guard and the whole graph build, so a HEAD,
+    // index or worktree change that landed while this build queued is seen by it. It runs in a
+    // scoped worker beside the store work, so its git subprocess pair is not waited for in series;
+    // the worker is joined only after the graph, its stored copy, the aggregate and the guard are
+    // released, and the scope joins it on every path out, so none outlives this call. The worker
+    // starts after the graph was read, so a source change made while it was read is not covered by
+    // the observation: the tree is digest-scanned again after the join and a different source hash
+    // refuses the seal. Any error before the commit puts a set-aside store back.
+    let root_text = root.to_string_lossy().into_owned();
+    let observation_for = |git: Option<&crate::git_source_observation::GitSourceObservation>| {
+        json!({
+            "sourceClock": request.input.get("sourceClock").cloned().unwrap_or(Value::Null),
+            "eventKind": request.input.get("eventKind").cloned().unwrap_or(Value::Null),
+            "paths": request.input.get("paths").cloned().unwrap_or_else(|| json!([])),
+            "head": git.map(|observation| observation.head.clone()),
+            "dirty": git.map(|observation| observation.dirty),
+            "statusDigest": git.map(|observation| observation.status_digest.clone()),
+            "sealedAtUnixMs": now_unix_ms(),
+        })
     };
-    drop(connection);
+    let (summary, quarantined_to) = std::thread::scope(
+        |scope| -> Result<(BuildSummary, Option<PathBuf>), BlueprintError> {
+            // A worker that cannot be launched is not an error: the same observation is taken in
+            // line at the join point, after the guard is released.
+            // A panic is caught at the worker boundary and reported through the join, so an early
+            // return that never joins the worker cannot make the scope itself panic.
+            let observer = std::thread::Builder::new()
+                .name("blueprint-git-observation".into())
+                .spawn_scoped(scope, || {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        crate::git_source_observation::git_source_observation(&root_text)
+                    }))
+                    .map_err(|_| ())
+                })
+                .ok();
+            // Named snapshots are records, not derived rows: they are read before the old store is
+            // set aside and written back into the new one (01.1).
+            let carried_snapshots = if matches!(
+                verified_reason,
+                VerifiedConstructionReason::IncompatibleGeneration
+                    | VerifiedConstructionReason::NewerSchema
+            ) && db_path.exists()
+            {
+                store::read_named_snapshots(db_path)
+            } else {
+                Vec::new()
+            };
+            let quarantined_to = quarantine_unusable_store(db_path, verified_reason)?;
+            trace.quarantined(quarantined_to.as_deref());
+            // Everything from here to the commit runs in one closure that owns the connection and
+            // the transaction, so both are dropped when it returns, error or not, before a
+            // set-aside store is put back over the file they held.
+            let staged = (|| -> Result<BuildSummary, BlueprintError> {
+                let mut connection = open_store(db_path)?;
+                // Nothing between the graph build and the store write observed
+                // cancellation; a shutdown firing during the SQLite write otherwise
+                // stays invisible until the next checkpoint.
+                context.check()?;
+                // The whole generation is staged in this one transaction with a placeholder
+                // observation no row, summary or reader depends on, and nothing is published
+                // until the commit below carries the observed seal with it.
+                let pending = json!({
+                    "sourceClock": Value::Null, "eventKind": Value::Null, "paths": [],
+                    "head": Value::Null, "dirty": true, "statusDigest": WHOLE_GRAPH_PENDING_DIGEST,
+                    "sealedAtUnixMs": now_unix_ms(),
+                });
+                let transaction = connection
+                    .transaction()
+                    .map_err(|error| store_error(error.into()))?;
+                let stored = to_store_generation(&graph, pending, &source_aggregate);
+                store::save_generation_in(&transaction, &stored, |transaction| {
+                    write_surface_and_refs(transaction, root, &graph, context)
+                })
+                .map_err(store_error)?;
+                drop(stored);
+                store::restore_named_snapshots(&transaction, &carried_snapshots)
+                    .map_err(store_error)?;
+                let _ =
+                    store::write_scope_skips_on(&transaction, &generation_id, &graph.scope_skips);
+                // Gap 2 (lane STORE2): populate `generation_leaf` from the just-written
+                // `files` table so snapshot/changes leaf identity comes from the same
+                // table legacy's `identityFromStore` reads (`generation_leaf WHERE
+                // kind='file'`), instead of native callers reading `files` directly.
+                rebuild_leaf_ledger(&transaction)?;
+                // The legacy build publishes generated human docs after its graph/store
+                // commit. Native builds have the same side effect through the Rust port;
+                // `lib_generated_docs` reads the just-published generation directly when
+                // retired JSON projection files are absent. A docs conflict is a typed
+                // successful result with fallback output, matching the legacy contract.
+                let mut summary = BuildSummary {
+                    state: "fresh",
+                    source_hash: graph.source_hash.clone(),
+                    complete: graph.complete,
+                    truncation_reasons: json!(graph.truncation_reasons),
+                    nodes: graph.nodes.len() as u64,
+                    edges: graph.edges.len() as u64,
+                    files: graph.files.len() as u64,
+                    observation: Value::Null,
+                };
+                // The rows are staged: nothing below reads the graph, so free it and let the next
+                // queued build start before this one joins its observation and commits.
+                drop((graph, source_aggregate));
+                drop(full_graph);
+                let git_identity = match observer {
+                    Some(worker) => {
+                        let panicked = || {
+                            BlueprintError::new(
+                                "blueprint_build_failed",
+                                "git source observation worker panicked",
+                            )
+                        };
+                        worker
+                            .join()
+                            .map_err(|_| panicked())?
+                            .map_err(|_| panicked())?
+                    }
+                    None => crate::git_source_observation::git_source_observation(&root_text),
+                };
+                // The observation was taken after the graph was read, so it cannot vouch for a
+                // source change made while the graph was read. The tree is digest-scanned again
+                // with the build's root and options, now that the observation is in hand, and a
+                // different source hash refuses the seal: the status it would carry describes a
+                // tree the staged graph is not of. Truncation is the build's own, as the same
+                // options bound both scans.
+                let rescanned = graph::scan_repository_digests_with_cancellation(
+                    &canonical,
+                    &options.scan,
+                    &context.cancellation,
+                )
+                .map_err(|error| match error {
+                    graph::GraphError::Cancelled if context.cancellation.deadline_expired() => {
+                        BlueprintError::deadline()
+                    }
+                    graph::GraphError::Cancelled => BlueprintError::cancelled(),
+                    error => BlueprintError::new("blueprint_build_failed", error.to_string()),
+                })?;
+                let observed_hash =
+                    crate::refresh_view::SourceAggregate::from_files(&rescanned.files).hash();
+                drop(rescanned);
+                if observed_hash != summary.source_hash {
+                    return Err(source_changed_during_build(
+                        &summary.source_hash,
+                        &observed_hash,
+                    ));
+                }
+                context.check()?;
+                let observation = observation_for(git_identity.as_ref());
+                store::replace_source_observation(&transaction, &observation)
+                    .map_err(store_error)?;
+                context.check()?;
+                // The last step that can fail: a commit that returns an error published nothing,
+                // and nothing after it returns one, so a restore never meets committed data.
+                transaction
+                    .commit()
+                    .map_err(|error| store_error(error.into()))?;
+                drop(connection);
+                summary.observation = observation;
+                Ok(summary)
+            })();
+            match staged {
+                Ok(summary) => Ok((summary, quarantined_to)),
+                Err(error) => {
+                    // The connection and transaction are gone, so the set-aside store goes back
+                    // as it does after a failed batched build; the named snapshots it holds
+                    // stay on disk and the next request rebuilds from it.
+                    if let Some(quarantined) = quarantined_to.as_deref() {
+                        restore_quarantined_store(quarantined, db_path).map_err(
+                            |mut restore| {
+                                restore.details = Some(json!({
+                                    "failedBuild": {"code": &error.code, "message": &error.message},
+                                }));
+                                restore
+                            },
+                        )?;
+                        trace.quarantined(None);
+                    }
+                    Err(error)
+                }
+            }
+        },
+    )?;
     trace.stage("publish");
     finish_build(
         request,
@@ -3957,6 +4252,18 @@ fn construct_and_publish(
         },
         trace,
     )
+}
+
+/// A build whose tree changed while its graph was read: its staged rows are of a tree that is no
+/// longer there, so nothing is sealed and the build can be asked for again.
+fn source_changed_during_build(expected: &str, observed: &str) -> BlueprintError {
+    let mut error = BlueprintError::new(
+        "blueprint_source_changed",
+        "repository source changed while the generation was built; retry the build",
+    );
+    error.retryable = true;
+    error.details = Some(json!({"expectedSourceHash": expected, "observedSourceHash": observed}));
+    error
 }
 
 /// What a published build reports about its generation.
@@ -4277,6 +4584,68 @@ fn live_construction_holder(
         .map_err(lease_failed)
 }
 
+/// Whether a request of this method reads the stored generation, so that an absent or unreadable
+/// store may be a build that has not yet published its seed.
+fn reads_stored_generation(method: Operation) -> bool {
+    matches!(
+        method,
+        Operation::Embed
+            | Operation::FindingsGet
+            | Operation::FindingsExplain
+            | Operation::FindingsEvidencePack
+            | Operation::FindingsBaselineCapture
+            | Operation::FindingsBaselineList
+            | Operation::FindingsSarif
+            | Operation::DocumentTruth
+            | Operation::SnapshotGet
+            | Operation::SnapshotList
+            | Operation::Changes
+            | Operation::Search
+            | Operation::Resolve
+            | Operation::Recall
+            | Operation::Expand
+            | Operation::Impact
+            | Operation::Path
+            | Operation::Architecture
+            | Operation::Neighborhood
+            | Operation::Traverse
+            | Operation::FreshnessObserve
+            | Operation::FreshnessBarrier
+            | Operation::FreshnessReconcile
+            | Operation::FreshnessOverlay
+            | Operation::Export
+    )
+}
+
+/// Whether the store at `db_path` holds a committed generation whose envelope can be read: the
+/// same test `status` applies before it reports a generation. A store that is absent, has no
+/// schema, has no envelope row, or holds a partly written envelope is not readable.
+fn committed_generation_readable(db_path: &Path) -> bool {
+    db_path.exists()
+        && store::open_store_read_only(db_path)
+            .ok()
+            .and_then(|connection| store::read_generation_envelope(&connection).ok().flatten())
+            .is_some_and(|envelope| graph_metadata_from_envelope(envelope).is_ok())
+}
+
+/// A read that failed for want of a readable generation, while a live holder owns the construction
+/// lease, is answered as that build in flight (`blueprint_construction_in_progress`), as `status`
+/// answers `building`. Every other failure is returned unchanged: a readable committed generation
+/// (an earlier one included) keeps its own answer, and with no live holder, or a lease that cannot
+/// be read, the missing or corrupt refusal stands. Nothing is written.
+fn report_build_in_flight(db_path: &Path, error: BlueprintError) -> BlueprintError {
+    if error.code != "blueprint_store_missing" && error.code != "blueprint_store_corrupt" {
+        return error;
+    }
+    if committed_generation_readable(db_path) {
+        return error;
+    }
+    match live_construction_holder(db_path) {
+        Ok(Some(holder)) => construction_in_progress(&holder),
+        _ => error,
+    }
+}
+
 /// Whether a sealed source observation is the one a batched build seals on its empty seed, before
 /// the single commit that publishes the build.
 fn is_build_seed(observation: Option<&Value>) -> bool {
@@ -4288,7 +4657,10 @@ fn is_build_seed(observation: Option<&Value>) -> bool {
 
 /// No reader answers from a batched build's seed: `blueprint_construction_in_progress` while its
 /// builder holds the lease, `blueprint_store_missing` once it is gone, as before any build.
-fn refuse_build_seed(db_path: &Path, observation: Option<&Value>) -> Result<(), BlueprintError> {
+pub(crate) fn refuse_build_seed(
+    db_path: &Path,
+    observation: Option<&Value>,
+) -> Result<(), BlueprintError> {
     if !is_build_seed(observation) {
         return Ok(());
     }
@@ -4881,46 +5253,38 @@ fn status(
     db_path: &Path,
 ) -> Result<Value, BlueprintError> {
     context.check()?;
+    // Before the build's seed is committed no generation is readable: the store is absent, a
+    // file without schema, a readable schema without rows, or a partly written envelope. A live
+    // construction holder proves a build in flight through every one of those windows, so each
+    // answers `building` without invented metadata; with no live holder each answers as before.
     if !db_path.exists() {
-        return Ok(status_value(
-            request, root, db_path, "missing", None, None, None, None,
-        ));
+        return Ok(status_before_seed(request, root, db_path, "missing", None));
     }
     // Status is admission metadata, not a graph query. Reading every node,
     // edge, and file row made Pull freshness proportional to repository size.
     let connection = match store::open_store_read_only(db_path).map_err(store_error) {
         Ok(connection) => connection,
         Err(error) if error.code == "blueprint_store_corrupt" => {
-            return Ok(status_value(
+            return Ok(status_before_seed(
                 request,
                 root,
                 db_path,
                 "corrupt",
-                None,
-                None,
                 Some(error.message),
-                None,
             ));
         }
         Err(error) => return Err(error),
     };
     let envelope = match store::read_generation_envelope(&connection).map_err(store_error) {
         Ok(Some(envelope)) => envelope,
-        Ok(None) => {
-            return Ok(status_value(
-                request, root, db_path, "missing", None, None, None, None,
-            ))
-        }
+        Ok(None) => return Ok(status_before_seed(request, root, db_path, "missing", None)),
         Err(error) if error.code == "blueprint_store_corrupt" => {
-            return Ok(status_value(
+            return Ok(status_before_seed(
                 request,
                 root,
                 db_path,
                 "corrupt",
-                None,
-                None,
                 Some(error.message),
-                None,
             ));
         }
         Err(error) => return Err(error),
@@ -4928,15 +5292,12 @@ fn status(
     let (generation, source_observation) = match graph_metadata_from_envelope(envelope) {
         Ok(value) => value,
         Err(error) if error.code == "blueprint_store_corrupt" => {
-            return Ok(status_value(
+            return Ok(status_before_seed(
                 request,
                 root,
                 db_path,
                 "corrupt",
-                None,
-                None,
                 Some(error.message),
-                None,
             ));
         }
         Err(error) => return Err(error),
@@ -5005,6 +5366,25 @@ fn status(
         None,
         Some(freshness),
     ))
+}
+
+/// The status of a store with no readable generation: `building` while a live construction holder
+/// owns the lease, otherwise `state` (`missing` or `corrupt`) with its `detail`. Nothing but the
+/// state is reported for a build that has not sealed its seed. A lease that cannot be read never
+/// delays or fails the answer; it is treated as no live holder.
+fn status_before_seed(
+    request: &BlueprintRequest,
+    root: &Path,
+    db_path: &Path,
+    state: &str,
+    detail: Option<String>,
+) -> Value {
+    let building = matches!(live_construction_holder(db_path), Ok(Some(_)));
+    if building {
+        status_value(request, root, db_path, "building", None, None, None, None)
+    } else {
+        status_value(request, root, db_path, state, None, None, detail, None)
+    }
 }
 
 fn graph_metadata_from_envelope(
@@ -5232,6 +5612,7 @@ fn architecture_changes(
                 "no persisted Blueprint generation exists",
             )
         })?;
+    refuse_build_seed(db_path, envelope.source_observation.as_ref())?;
     let (generation, source_observation) = graph_metadata_from_envelope(envelope)?;
     ensure_generation_id(request, &generation.generation_id)?;
     let limit = request
