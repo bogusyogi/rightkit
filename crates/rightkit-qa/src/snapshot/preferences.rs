@@ -38,9 +38,6 @@ pub(super) fn capture(cfg: &SnapshotConfig) -> Result<Option<Preferences>> {
         if cfg!(target_os = "macos") && (!name.contains('.') || name.starts_with("com.apple.")) {
             return err("only application UserDefaults domains may be snapshotted");
         }
-        if cfg!(windows) && cfg.app_name.as_deref() != Some(name.as_str()) {
-            return err("startup preference must name the declared application");
-        }
         let value = exchange(name, None)?;
         if value != exchange(name, None)? {
             return err("application preferences changed during snapshot");
