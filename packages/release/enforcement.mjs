@@ -138,7 +138,9 @@ export function scanEnforcement(files = [], { journeyCrates = new Set(), approve
     const p = String(f.path ?? ""), t = String(f.text ?? "");
     if (isExceptionFile(p)) {
       const { entries, errors } = parseEnforcementExceptions(t);
-      approved.push(...entries);
+      // An app cannot approve its own exceptions: in an app-owned snapshot they are reported and never applied.
+      if (f.appOwned) { if (entries.length) fails.push({ id: "EN2", path: p, detail: `app-authored exceptions are not applied (${entries.length}); an exception is approved in RightKit, not in the app` }); }
+      else approved.push(...entries);
       for (const e of errors) fails.push({ id: "EN2", path: p, detail: `exception file invalid: ${e}` });
     } else if (/EN-EXCEPTION/.test(t)) fails.push({ id: "EN2", path: p, detail: "exception outside exception file" });
   }
@@ -224,7 +226,16 @@ export function scanSnapshotEnforcement({
     let buf;
     try { buf = read(rel); } catch (e) { unreadable.push(`${rel} (${e.code ?? e.message})`); continue; }
     const bytes = Buffer.isBuffer(buf) ? buf : Buffer.from(String(buf));
-    if (bytes.length > maxBytes || bytes.includes(0)) { skipped.push(rel); continue; }
+    if (bytes.includes(0)) { skipped.push(rel); continue; }
+    if (bytes.length > maxBytes) {
+      // Advisory runs skip a large file. A blocking run never does: large data files get the literal rule, large code is scanned whole.
+      if (mode !== "blocking") { skipped.push(rel); continue; }
+      if (/\.(?:json|ya?ml|toml)$/i.test(rel) && !path.posix.basename(rel).endsWith(exceptionFile)) {
+        if (ZERO_HIT.test(bytes.toString("utf8"))) extra.push({ id: "EN4", path: rel, detail: "zero-hit literal" });
+        skipped.push(rel);
+        continue;
+      }
+    }
     scanFiles.push({ path: rel, text: bytes.toString("utf8"), appOwned: isApp(rel) });
   }
   const findings = [...scanEnforcement(scanFiles, { journeyCrates: crates, approvedTests, exceptionFile }), ...extra];

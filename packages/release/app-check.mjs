@@ -1309,12 +1309,16 @@ function sidecarConfig({ root, files }) {
 // Apply to desktop app repositories, including nested manifests, never the shared toolkit.
 function journeyEnforcement({ root, files, repo }) {
   const manifests = files.filter((file) => /(?:^|\/)(?:journeys\.toml|rightkit-qa\.toml)$/.test(file));
-  if (!manifests.length) return [];
+  // A release config with no journey manifest still names an app. With no manifest there is no journey scope, so only the
+  // zero-hit literal rule runs, on the native host sources where a debugging port is switched on.
+  const configs = manifests.length ? [] : files.filter((file) => /(?:^|\/)right-release\.config\.(?:mjs|json)$/.test(file));
+  if (!manifests.length && !configs.length) return [];
   const toolkit = rightkitCheckout();
   if (toolkit && sameDirectory(repo, toolkit)) return [];
-  const roots = manifests.map((file) => path.posix.dirname(file));
-  const selected = files.filter((file) => roots.some((dir) => dir === "." || file.startsWith(dir + "/")));
+  const roots = [...manifests, ...configs].map((file) => path.posix.dirname(file));
+  const selected = files.filter((file) => roots.some((dir) => dir === "." || file.startsWith(dir + "/")) && (manifests.length || /\.(?:rs|swift|kt)$|(?:^|\/)tauri[^/]*\.conf\.json$/.test(file)));
   const scan = scanSnapshotEnforcement({ root, files: selected, mode: "blocking", appOwned: true });
+  if (!manifests.length) scan.findings = scan.findings.filter((finding) => finding.id === "EN4");
   return [
     ...scan.findings.map(({ id, path: file, detail }) => ({ file, problem: id + " " + file + ": " + detail })),
     ...scan.unreadable.map((file) => ({ file, problem: "EN1–EN7 could not read " + file })),
