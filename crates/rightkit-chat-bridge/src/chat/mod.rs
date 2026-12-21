@@ -2909,9 +2909,11 @@ pub fn send_self_traced(
             from,
             peer,
             None,
-            text,
-            None,
-            id,
+            Outgoing {
+                text,
+                attachment: None,
+                id,
+            },
             Within::standard(),
         )
     })();
@@ -3233,9 +3235,11 @@ fn send_text_routed(
             from,
             peer,
             known,
-            text,
-            None,
-            id,
+            Outgoing {
+                text,
+                attachment: None,
+                id,
+            },
             Within {
                 verdict: HUB_VERDICT_WAIT,
                 from_chat: from_chat.as_ref(),
@@ -3774,9 +3778,11 @@ pub fn send_reply_traced(
             from,
             reply_peer(&link, session),
             None,
-            text,
-            None,
-            id,
+            Outgoing {
+                text,
+                attachment: None,
+                id,
+            },
             Within::standard(),
         )
     })();
@@ -3986,9 +3992,11 @@ pub fn send_with_files_traced(
             from,
             peer,
             None,
-            text,
-            Some(attachment),
-            id,
+            Outgoing {
+                text,
+                attachment: Some(attachment),
+                id,
+            },
             Within::standard(),
         )?;
         Ok(with_file_receipt(outcome, file_count, file_bytes))
@@ -4310,9 +4318,11 @@ pub fn broadcast_from_roster_traced(
             from,
             peer,
             known,
-            text,
-            None,
-            &child,
+            Outgoing {
+                text,
+                attachment: None,
+                id: &child,
+            },
             Within {
                 verdict,
                 from_chat: Some(from_chat),
@@ -4443,20 +4453,29 @@ fn outgoing_envelope(
     Ok(env)
 }
 
-/// Send `text` to a chat already resolved to `peer` (with its local session when it is on this
+/// What one send carries: its text, its attachment if any, and its message id.
+struct Outgoing<'a> {
+    text: &'a str,
+    attachment: Option<Attachment>,
+    id: &'a str,
+}
+
+/// Send `outgoing` to a chat already resolved to `peer` (with its local session when it is on this
 /// computer): one envelope, one receipt.
-#[allow(clippy::too_many_arguments)]
 fn send_to_peer(
     store: &Store,
     me: &Identity,
     from: &Caller,
     peer: Peer,
     known: Option<LocalSession>,
-    text: &str,
-    attachment: Option<Attachment>,
-    id: &str,
+    outgoing: Outgoing<'_>,
     within: Within<'_>,
 ) -> Result<SendOutcome, ChatError> {
+    let Outgoing {
+        text,
+        attachment,
+        id,
+    } = outgoing;
     let Within { verdict, from_chat } = within;
     let env = outgoing_envelope(store, me, from, &peer, text, attachment, id, from_chat)?;
     if is_self_peer(&peer) {
