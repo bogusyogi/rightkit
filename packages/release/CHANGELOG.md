@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.120-rc.14
+
+- A new QA runner is approved only on the host, after native owner authentication (Touch ID or the Mac password, Windows Hello or PIN) and with the reviewed `--sha256`. A typed `set_by` in the shipped policy no longer admits a runner, and a revoked runner stays revoked over a host approval (rightkit#2472).
+- A release CLI started through a symlink (pnpm's `node_modules` links) runs instead of exiting 0.
+- Installed QA on the Mac hashes nested helper executables (login items, helpers), and admission refuses a journey whose adapter drove an executable that is not the sealed build.
+- The app check no longer applies an app's own `enforcement-exceptions.json`, scans files over 1 MiB in a blocking run, and applies the debugging-port rule to a release config that has no journey manifest.
+
 ## 0.6.120-rc.13
 
 - Installed QA can run several release-critical journeys built by one Cargo command. The producer verifies each stored copy and keeps one executable per original path. A difference in bytes or Cargo identity blocks the run (rightkit#1978, Prana#888).
