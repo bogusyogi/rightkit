@@ -1,3 +1,4 @@
+import { invokedDirectly } from "./invoked-directly.mjs";
 import { requireRunnerOwner } from "./qa-runner-presence.mjs";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
@@ -350,4 +351,4 @@ export function main(args, {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exit(main(process.argv.slice(2)));
+if (invokedDirectly(import.meta.url)) process.exit(main(process.argv.slice(2)));

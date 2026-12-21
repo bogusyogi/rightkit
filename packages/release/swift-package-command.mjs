@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { invokedDirectly } from "./invoked-directly.mjs";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -73,7 +74,7 @@ export async function main(argv, deps = {}) {
 }
 
 const self = (file) => { try { return path.resolve(file) === fileURLToPath(import.meta.url); } catch { return false; } };
-if (process.argv[1] && self(process.argv[1])) {
+if (invokedDirectly(import.meta.url)) {
   main(process.argv.slice(2)).catch((error) => {
     console.error(`right-release swift-package: [${error.code ?? "SWIFT_PACKAGE_FAILED"}] ${error.message}`);
     process.exitCode = error.code === "SWIFT_PACKAGE_USAGE" ? 2 : 1;

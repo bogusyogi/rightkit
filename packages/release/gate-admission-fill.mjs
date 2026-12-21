@@ -1,3 +1,4 @@
+import { invokedDirectly } from "./invoked-directly.mjs";
 // bogusyogi/orthic#36 RK-03 & P0-3: fill the sealed app release's gateAdmission after the gate's run has passed.
 //
 // Unsigned seals bind every file in manifest.files directly to `gate stored` (`--to package`, non-empty stored outputs).
@@ -153,4 +154,4 @@ export function main(argv = process.argv.slice(2), { out = console.log, err = co
   return result.problems.length ? 1 : 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(main());
+if (invokedDirectly(import.meta.url)) process.exit(main());

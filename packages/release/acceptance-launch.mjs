@@ -1,3 +1,4 @@
+import { invokedDirectly } from "./invoked-directly.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -285,7 +286,7 @@ export async function launch({ out, commit, kind = null, receiptsDir, limits = n
   return code ?? (signal ? 128 + (os.constants.signals[signal] ?? 0) : 1);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (invokedDirectly(import.meta.url)) {
   const argv = process.argv.slice(2); const cut = argv.indexOf("--");
   const own = cut < 0 ? argv : argv.slice(0, cut); const gateArgs = cut < 0 ? [] : argv.slice(cut + 1);
   const opt = (name) => { const i = own.indexOf(name); return i < 0 ? null : own[i + 1]; };

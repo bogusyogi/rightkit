@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { invokedDirectly } from "./invoked-directly.mjs";
 // What a tripwire launcher runs (compiler-tripwire.mjs): `node compiler-tripwire-stub.mjs <name> <the arguments the caller gave>`.
 // A version or metadata question goes to the real tool; anything else is a compile, and exits 126 with one line saying why.
 import { spawnSync } from "node:child_process";
@@ -92,4 +93,4 @@ export function main(argv = process.argv.slice(2), { env = process.env, platform
   return result.status ?? EXIT;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exit(main());
+if (invokedDirectly(import.meta.url)) process.exit(main());

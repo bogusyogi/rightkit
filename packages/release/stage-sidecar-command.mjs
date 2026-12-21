@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { invokedDirectly } from "./invoked-directly.mjs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { defaultReleaseConfigFile, importReleaseConfig } from "./release-config.mjs";
@@ -71,7 +72,7 @@ async function main() {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (invokedDirectly(import.meta.url)) {
   main().catch((error) => {
     console.error(`right-release stage-sidecar: ${error.code ? `[${error.code}] ` : ""}${error.message}`);
     const tail = String(error.details?.stderr ?? "").trim().split(/\r?\n/).slice(-8).join("\n");

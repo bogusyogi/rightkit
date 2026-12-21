@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { invokedDirectly } from "./invoked-directly.mjs";
 import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -156,7 +157,7 @@ export async function publishUpdate(source, { tier, dryRun = false }) {
 
 function fail(message) { throw new Error(message); }
 
-if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+if (invokedDirectly(import.meta.url)) {
   try { await main(process.argv.slice(2)); }
   catch (error) { console.error("publish-update: " + error.message); process.exitCode = 1; }
 }

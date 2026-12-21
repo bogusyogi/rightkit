@@ -1,3 +1,4 @@
+import { invokedDirectly } from "./invoked-directly.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -307,7 +308,7 @@ export function main(argv = process.argv.slice(2), { out = console.log, env = pr
   return 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(main());
+if (invokedDirectly(import.meta.url)) process.exit(main());
 
 // R2.2 shadow: caller must supply the retained request and verified payload hash.
 // Does not satisfy the legacy release admission or authorize publication.

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { invokedDirectly } from "./invoked-directly.mjs";
 // CLI entry for `right-release sync [--plan | --check] [--repo <dir>] [--sync-doors | --desktop] [--json]`.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -68,6 +69,6 @@ export function runSyncCli(argv = process.argv.slice(2), { out = console.log, er
   return mode === "check" && !plan.clean ? 1 : 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (invokedDirectly(import.meta.url)) {
   process.exit(runSyncCli());
 }

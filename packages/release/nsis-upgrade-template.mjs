@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { invokedDirectly } from "./invoked-directly.mjs";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -77,4 +78,4 @@ export function main(argv = process.argv.slice(2)) {
   } catch (error) { console.error(`right-release nsis-template: ${error.message}`); return 1; }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = main();
+if (invokedDirectly(import.meta.url)) process.exitCode = main();
