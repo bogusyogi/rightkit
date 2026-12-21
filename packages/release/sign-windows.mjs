@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { assertNoPrivateDevEntry } from "./qa-control-scan.mjs";
 import { invokedDirectly } from "./invoked-directly.mjs";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -150,6 +151,7 @@ export function verifyWindowsFiles(files, { ctx = windowsSigningContext() } = {}
 
 export function signWindowsFiles(files, { ctx = windowsSigningContext(), receiptPath = null } = {}) {
   const absolute = files.map((file) => path.resolve(file));
+  assertNoPrivateDevEntry(absolute, "Windows production signing");
   requireWindowsHost(ctx, absolute);
   requireSignerCredential(ctx);
   const signtool = requireSigntool(ctx);

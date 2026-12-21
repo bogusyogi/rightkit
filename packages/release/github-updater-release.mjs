@@ -1,3 +1,4 @@
+import { assertNoPrivateDevEntry } from "./qa-control-scan.mjs";
 import { createHash, createPublicKey, verify as cryptoVerify } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -166,6 +167,7 @@ export function publishGitHubUpdaterRelease({ repo, tag, title, notes, assets, l
     if (byName.has(name) && byName.get(name).file !== asset.file) throw new PublicationError("PUBLICATION_ASSET_NAME_INVALID", `duplicate updater asset name: ${name}`);
     byName.set(name, asset);
   }
+  assertNoPrivateDevEntry([...byName.values()].map((asset) => asset.file), "GitHub updater release upload");
   if (dryRun) return { status: "would-publish", tag, assets: [...byName.keys(), LATEST_JSON_NAME] };
   const existing = run("gh", ["release", "view", tag, "--repo", repo, "--json", "tagName"], { allowFailure: true });
 

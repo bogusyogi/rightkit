@@ -1,3 +1,4 @@
+import { assertNoPrivateDevEntry } from "./qa-control-scan.mjs";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -46,6 +47,7 @@ export function notarizeMacosArtifact({ archive, receiptPath, authArgs, profile,
   } else if (!stapleTargets.length) {
     throw new Error("notarization archives require notarize.app (or --app) for stapling their app bundle, or notarize.staple: false for bare executables");
   }
+  assertNoPrivateDevEntry([archive, app && path.resolve(app)], "macOS notarization");
   let result, stapling;
   if (detectMacSigningSession({ env, run }).guiRunner) {
     const selectedProfile = profile ?? (authArgs?.[0] === "--keychain-profile" && authArgs.length === 2 ? authArgs[1] : undefined);

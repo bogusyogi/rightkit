@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveTargetRoot as cargoResolveTargetRoot } from "./cargo-target.mjs";
@@ -158,12 +158,24 @@ function winPrePackage({ extras, cwd, appRoot, triple, jobs, timeoutMs, cleanup,
   return recipeBuildCommand({ extras, build: { cmd: "pnpm", args, cwd }, env: QUIET_TAURI_ENV, cleanup, stability, stage, timeoutMs, boundTargets, requiredFiles });
 }
 
+// The app's private dev entry point: a second Cargo package that links the app library. Built with the inputs of the app
+// build it reuses that library instead of compiling it again (docs/design/SUITE-QA-ARCHITECTURE.md section 5).
+function devEntrySteps(dev, { label, spec, extras, triple, cwd, env }) {
+  const name = (value) => typeof value === "string" && /^[A-Za-z0-9_-]+$/.test(value);
+  if (!isObject(dev) || Object.keys(dev).some((key) => !["package", "bin"].includes(key)) || !name(dev.package) || !name(dev.bin)) fail(`${label} must be { package, bin }: the Cargo package and binary of the app's private dev entry point`);
+  for (const key of ["tauriConfig", "features"]) if (spec[key] !== undefined) fail(`${label} does not support ${key} yet: the dev entry point must compile against the exact inputs of the app build`);
+  const profile = extras.profile ?? "release";
+  return [
+    { cmd: "cargo", args: ["build", "-p", dev.package, "--bin", dev.bin, "--target", triple, "--profile", profile, "--locked", "-vv"], cwd, ...(env ? { env } : {}) },
+    { cmd: "node", args: [fileURLToPath(new URL("./dev-entry-check.mjs", import.meta.url)), dev.bin, triple, profile], cwd },
+  ];
+}
 export function expandWinPackageTarget(target, { appRoot, config = {}, env = process.env, resolveTargetRoot = cargoResolveTargetRoot, managedRoots, deferSplitTarget = false }) {
   if (!target?.winPackage) return withoutRecipe(target);
   if (target.prePackage !== undefined) fail("targets.win.winPackage replaces prePackage; remove the prePackage script");
   if (target.winPackage.sidecars !== undefined) fail("targets.win.winPackage.sidecars is not supported in a right-release target: declare sidecars through externalBin or mediaSidecar, which release.mjs signs with the raw EXE");
   if (!isObject(target.winPackage)) fail("targets.win.winPackage must be an object");
-  const { profile: _p, tauriConfig: _t, prepare: _pr, postBuild, jobs, timeoutMs, cleanStale, killProcesses, cargoTargetRoot: _c, ...coreSpec } = target.winPackage;
+  const { profile: _p, tauriConfig: _t, prepare: _pr, postBuild, jobs, timeoutMs, cleanStale, killProcesses, cargoTargetRoot: _c, devEntry, ...coreSpec } = target.winPackage;
   if (postBuild !== undefined) fail("targets.win.winPackage.postBuild is not supported: release.mjs signs the raw EXE between the build and the bundle; use prepare");
   if (jobs !== undefined && !positiveInt(jobs)) fail("targets.win.winPackage.jobs must be a positive integer (Cargo --jobs)");
   if (timeoutMs !== undefined && !positiveInt(timeoutMs)) fail("targets.win.winPackage.timeoutMs must be a positive integer (milliseconds)");
@@ -180,6 +192,8 @@ export function expandWinPackageTarget(target, { appRoot, config = {}, env = pro
   }
   if (target.signingContract !== undefined && target.signingContract !== "windows-raw-exe-authenticode-before-nsis-v1") fail(`targets.win.winPackage builds an NSIS installer; signingContract must be windows-raw-exe-authenticode-before-nsis-v1, got ${target.signingContract}`);
   const cwd = rel(plan.appRoot, plan.tauriCwd) || ".";
+  // Last prepare step: release.mjs signs the raw EXE between the build and the bundle, so nothing may run after the build.
+  if (devEntry !== undefined) extras.prepare = [...extras.prepare, ...devEntrySteps(devEntry, { label: "targets.win.winPackage.devEntry", spec: target.winPackage, extras, triple: plan.triple, cwd })];
   const override = { bundle: { createUpdaterArtifacts: false, windows: { nsis: { installMode: plan.perMachine ? "perMachine" : "currentUser" } } } };
   const mapPath = targetRootMapper({ spec: target.winPackage, appRoot: plan.appRoot, cwd, env, resolveTargetRoot, label: "targets.win.winPackage", deferSplitTarget, ...(managedRoots ? { managedRoots } : {}) });
   const managedCopy = (absolute) => {
@@ -310,13 +324,11 @@ export function expandMacPackageTarget(target, { appRoot, config = {}, env = pro
   if (spec.features?.length) args.push("--features", spec.features.join(","));
   args.push(...buildCargoArgs(extras));
   if (spec.devEntry !== undefined) {
-    const dev = spec.devEntry;
-    const name = (value) => typeof value === "string" && /^[A-Za-z0-9_-]+$/.test(value);
-    if (!isObject(dev) || Object.keys(dev).some((key) => !["package", "bin"].includes(key)) || !name(dev.package) || !name(dev.bin)) fail("targets.mac.macPackage.devEntry must be { package, bin }: the Cargo package and binary of the app's private dev entry point");
     if (prebuilt) fail("targets.mac.macPackage.devEntry is built by the Tauri build recipe; a prebuilt app builds its own");
-    if (extras.tauriConfig) fail("targets.mac.macPackage.devEntry does not support tauriConfig yet: the dev entry point must compile against the exact Tauri configuration of the app build");
+    // Tauri exports its merged minimum system version and --config to Cargo; both are inputs of the compiled library.
+    const minimum = JSON.parse(readFileSync(path.resolve(appRoot, cwd, "src-tauri", "tauri.conf.json"), "utf8")).bundle?.macOS?.minimumSystemVersion ?? "10.13";
     const devTriple = triple === "universal-apple-darwin" ? (process.arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin") : triple;
-    extras.postBuild.push({ cmd: "cargo", args: ["build", "-p", dev.package, "--bin", dev.bin, "--target", devTriple, ...(extras.profile ? ["--profile", extras.profile] : ["--release"]), "--locked", "-vv"], cwd, env: { TAURI_CONFIG: JSON.stringify(override) } });
+    extras.postBuild.push(...devEntrySteps(spec.devEntry, { label: "targets.mac.macPackage.devEntry", spec, extras, triple: devTriple, cwd, env: { MACOSX_DEPLOYMENT_TARGET: minimum, TAURI_CONFIG: JSON.stringify(override) } }));
   }
   const mapPath = targetRootMapper({ spec, appRoot, cwd, env, resolveTargetRoot, label: "targets.mac.macPackage", deferSplitTarget, ...(managedRoots ? { managedRoots } : {}) });
   const app = mapPath(target.notarize.app);

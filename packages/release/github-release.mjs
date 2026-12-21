@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { assertNoPrivateDevEntry } from "./qa-control-scan.mjs";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -272,6 +273,7 @@ export function publishGitHubRelease(plan, { repo, dryRun = false, run = runComm
     }
     if (artifact.bytes) assertArtifactUnchanged(artifact);
     else verifyArtifactFile(artifact.file, artifact);
+    assertNoPrivateDevEntry([artifact.bytes ?? artifact.file], "GitHub release upload");
   }
   const visibility = JSON.parse(run("gh", ["repo", "view", repo, "--json", "visibility"]));
   if (visibility.visibility !== "PUBLIC" && !(plan.kind !== "addon" && visibility.visibility === "PRIVATE")) {

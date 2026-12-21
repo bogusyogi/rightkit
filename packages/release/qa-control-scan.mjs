@@ -1,4 +1,4 @@
-import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { inflateRawSync } from "node:zlib";
 
@@ -9,6 +9,8 @@ export const WEB_QA_RETIRED = Object.freeze([...WEB_QA.retired]);
 
 export const QA_CONTROL_MARKER = "RIGHTKIT-QA-CONTROL-SERVER-PRESENT";
 export const DEV_INSPECT_MARKER = "RIGHTKIT-SHELL-DEV-INSPECT-COMPILED";
+// An app's private dev entry point (<app>-dev) prints this text at start, so every build of it carries the text (rightkit#2472).
+export const PRIVATE_DEV_ENTRY_MARKER = "RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT";
 const MARKER = Buffer.from(QA_CONTROL_MARKER, "latin1");
 const CHUNK = 4 * 1024 * 1024;
 
@@ -17,6 +19,8 @@ export const QA_RULES = Object.freeze([
   // ships in every app; it is not refused here (qa-control-service.test.mjs).
   { id: "qa-control-server", min: 1, label: "legacy embedded RightKit QA control server (rightkit-qa control, or rightkit-qa-driver qa-control)",
     signatures: [{ id: "marker", text: QA_CONTROL_MARKER }] },
+  { id: "private-dev-entry", min: 1, label: "the app's private dev entry point (<app>-dev)",
+    signatures: [{ id: "marker", text: PRIVATE_DEV_ENTRY_MARKER }] },
   { id: "shell-dev-inspect", min: 1, marker: DEV_INSPECT_MARKER, label: "rightkit-tauri-shell developer inspection (rightkit-tauri-shell dev-inspect)",
     signatures: [{ id: "marker", text: DEV_INSPECT_MARKER }] },
   { id: "wdio-webdriver", min: 2, label: "tauri-plugin-wdio-webdriver test driver (app qa-native/dev-native)",
@@ -336,6 +340,15 @@ export function assertNoQaControl(paths, label = "release", { requireBinary = fa
   );
 }
 
+// Refuses the private dev entry point where bytes leave the machine: notarization, Windows production signing and every
+// upload. Items are paths (files, bundles, zips) or Buffers. A path that does not exist is left to the caller's own check.
+export function assertNoPrivateDevEntry(items, label) {
+  const found = items.filter(Boolean).flatMap((item) => {
+    if (Buffer.isBuffer(item)) return bufferQaFindings(item).map((finding) => ({ file: "<bytes>", ...finding }));
+    return existsSync(item) ? scanForQaControl([item]) : [];
+  }).filter((finding) => finding.rule === "private-dev-entry" || finding.rule === "unscannable");
+  if (found.length) throw new Error(`${label} refused: a build with the app's private dev entry point never leaves this machine:\n${found.map((f) => `- ${f.file}: ${f.reason}`).join("\n")}`);
+}
 export const WEB_MOCK_MARKERS = Object.freeze([
   { id: "platform-qa-selector", pattern: /__RIGHTKIT_QA_PLATFORM__/ },
   { id: "platform-qa-environment", pattern: /\bRIGHTKIT_QA_PLATFORM\b/ },

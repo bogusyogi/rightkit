@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import { assertArtifactUnchanged, readVerifiedArtifact } from "./publication-artifacts.mjs";
+import { assertNoPrivateDevEntry } from "./qa-control-scan.mjs";
 import { resolveCloudflareApiToken } from "./protected-credentials.mjs";
 import { loadReleaseToken } from "./release-token.mjs";
 import { registerRightAppsRelease } from "./rightapps-register.mjs";
@@ -89,6 +90,7 @@ export function publicationStore(plan, { dryRun, credentials, releaseToken, fetc
     },
     async write(object, source, previous) {
       if (dryRun) throw new Error("dry run cannot write R2");
+      assertNoPrivateDevEntry([source.bytes ?? source.file], "R2 publication");
       const conditions = previous ? { "if-match": previous.etag } : { "if-none-match": "*" };
       const options = { ...location(object), conditions, evidence: source };
       if (source.sizeBytes >= R2_MULTIPART_THRESHOLD_BYTES) return uploadMultipart({ ...options, file: source.file });
