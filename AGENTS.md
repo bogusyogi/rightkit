@@ -30,13 +30,22 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Run Rust/Go locks, fetches, preflight, compiles & tests only via Go `gate` (`gate lock|fetch|preflight|build|ci|remote`), never raw `cargo` or retired wrappers.
 - Keep `gate standard` green via native discovery & minimal `.gate.toml` overrides (`gate.json` is retired everywhere).
 - Keep signing, notarization, SBOM, provenance, manifests & installers in `@rightkit/release` (`github-releases` public, `r2` private), adding new formats there & keeping release scripts out of apps.
-- Sign every locally installed binary with a stable identity (`6KLGD3LLKF` on Mac, `right-release sign-windows` on Windows) & verify its signature.
+- Sign every locally installed binary with a stable identity (`6KLGD3LLKF` on Mac, `right-release sign-windows` on Windows) & verify its signature; the Windows `<app>-dev` QA executable runs in place unsigned.
 - Build shared capabilities in `rightkit/` while keeping app-specific copy, theme, screens & composition in the app.
 - Execute needed `rightkit/` edits, tool enrollments, PRs & publishes directly by default unless an assigned RightKit coordinator on Pulse serializes concurrent `main` work.
 - Build, test & publish locally on the Mac or Dell, where npm & crates.io logins exist; run CI only when Adrian requests it.
 - Compile locally before any CI run; dispatch CI directly without a local compile only in exceptional cases when the machine is busy with other builds.
 - Build, test & publish only the packages named; nothing is built or published unless listed.
 - Trace failures to root cause without mocks or test weakening; report cache or gate bugs to the gate owner instead of re-architecting the gate mid-task.
+
+## QA
+- Follow `rightkit/docs/design/SUITE-QA-ARCHITECTURE.md` for desktop QA; each app keeps its current QA path until its `<app>-dev` entry point is qualified.
+- Test as an outside tester: drive the app through `right-ctl`, judge screenshots & observed effects yourself & keep journeys, expectations & verdicts out of the app.
+- Keep QA code out of shipped builds; it lives only in the app's `<app>-dev` entry point, which is never notarized, packaged or published.
+- Treat QA & release as independent: a QA report informs Adrian & never blocks, authorizes or replaces his explicit publish approval.
+- Use a disposable credential & scratch data until an app's dev entry is qualified & get Adrian's approval before any journey with irreversible external effects.
+- Report each journey as pass, fail, blocked or not run with ACTUAL versus EXPECTED & evidence, keeping raw secrets out of disk, logs & reports.
+- Delete shared legacy QA code only after its last consuming app migrates.
 
 ## Coding principles
 - Validate typed data across process boundaries, keeping arbitrary shell commands out of config & logs or Markdown out of control flow.
@@ -52,7 +61,7 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Base ETAs on measured comparable runs without padding, or state "unmeasured" with the first critical-path step.
 
 ## Evidence and reporting
-- Claim only what output from the real target shows this turn; report every check as pass, fail, blocked, or not run; run UI QA headless against the real installed build.
+- Claim only what output from the real target shows this turn; report every check as pass, fail, blocked, or not run; run UI QA headless under the QA rules.
 - Finish & verify requested work before reporting; resolve blockers within scope, complete everything unblocked & state exactly what still needs Adrian's input & why.
 - Lead with the answer briefly, include exact evidence, and end with the next step; show times as `HH:MM IST` and deliver reports as Markdown.
 
