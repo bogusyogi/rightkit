@@ -81,6 +81,8 @@ export function validateJourneysReceipt({ runnerFile, runnerSha256, receiptFile,
     else if (journey.status !== "passed") problems.push(`release-critical journey ${id} is ${journey.status}`);
     else if (journey.release_critical !== true) problems.push(`release-critical journey ${id} is not marked release_critical in the receipt`);
   }
+  const driven = (Array.isArray(receipt.launched) ? receipt.launched : []).filter((item) => item?.role === "app")
+    .map((item) => ({ name: path.win32.basename(String(item.path ?? "")), sha256: String(item.sha256 ?? "") }));
   const block = {
     schema: JOURNEYS_RECEIPT_SCHEMAS.has(receipt.schema) ? receipt.schema : JOURNEYS_RECEIPT_SCHEMA, receiptSha256: sha256Of(bytes), runId: String(receipt.run_id ?? ""), verdict: String(receipt.verdict ?? ""),
     hostOs: String(receipt.host?.os ?? ""), selectionPlatform: String(receipt.selection?.platform ?? ""), tree: String(receipt.source?.tree ?? ""),
@@ -88,6 +90,8 @@ export function validateJourneysReceipt({ runnerFile, runnerSha256, receiptFile,
     validator: { runnerSha256, exitCode: run?.status ?? null, accepted },
     manifest: { path: manifestRelPath, sha256: sha256Of(manifestBytes) },
     required, results: (receipt.journeys ?? []).map((journey) => ({ id: String(journey.id), status: String(journey.status), releaseCritical: journey.release_critical === true })),
+    // The app executable the adapter reported driving (role "app"); hardenQaReceipt refuses one that is not the sealed build.
+    ...(driven.length ? { drivenExecutables: driven } : {}),
   };
   return { ok: problems.length === 0, problems, block };
 }
@@ -149,6 +153,12 @@ export function hardenQaReceipt({
   const byId = new Map((journeys.results ?? []).map((result) => [result.id, result]));
   const notPassed = required.filter((id) => byId.get(id)?.status !== "passed" || byId.get(id)?.releaseCritical !== true);
   if (notPassed.length) refuse(`release-critical journeys not passed on ${os}: ${notPassed.map((id) => `${id} (${byId.get(id)?.status ?? "missing"})`).join(", ")}`);
+  if (stage === "installed") {
+    const sealed = new Set((receipt.tested?.sealed ?? []).map((entry) => entry?.sha256));
+    const driven = [...(journeys.drivenExecutables ?? []).map((entry) => entry?.sha256), ...(journeys.results ?? []).filter((result) => result.drivenExecutableSha256 !== undefined).map((result) => result.drivenExecutableSha256)];
+    const foreign = driven.find((sha) => !sealed.has(sha));
+    if (foreign !== undefined) refuse(`a journey drove an executable that is not the sealed build (sha256 ${String(foreign).slice(0, 16)})`);
+  }
   const item = (receipt.required ?? []).find((entry) => entry.id === mapping.floorId);
   if (item?.status !== "passed") refuse(`floor id ${mapping.floorId} is ${item?.status ?? "not recorded"}`);
 

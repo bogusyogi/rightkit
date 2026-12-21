@@ -30,6 +30,21 @@ export function hashAppExecutables({ installedApp, installedDir, platform }) {
       const full = path.join(macOsDir, entry);
       if (lstatSync(full).isFile()) out.push({ name: entry, sha256: sha256File(full) });
     }
+    // Nested bundles (login items, helpers, XPC services) ship executables too; each is named by its path under Contents.
+    const contents = path.dirname(macOsDir);
+    const walk = (dir) => {
+      for (const entry of readdirSync(dir).sort()) {
+        const full = path.join(dir, entry);
+        if (full === macOsDir || !lstatSync(full).isDirectory()) continue;
+        if (entry === "MacOS" && path.basename(dir) === "Contents") {
+          for (const file of readdirSync(full).sort()) {
+            const exe = path.join(full, file);
+            if (lstatSync(exe).isFile()) out.push({ name: path.relative(contents, exe).split(path.sep).join("/"), sha256: sha256File(exe) });
+          }
+        } else walk(full);
+      }
+    };
+    walk(contents);
     return out;
   }
   // Windows: every packaged executable in the install folder (the app and its sidecars), so the receipt covers all of them. The one
