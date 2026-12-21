@@ -1,5 +1,7 @@
 # ADR-0005: One build; QA drives the shipped app on real data, unlocked by an owner pass
 
+> **Superseded direction, 2026-12-21.** Adrian set a new QA architecture in [SUITE-QA-ARCHITECTURE.md](SUITE-QA-ARCHITECTURE.md). It replaces this record once the HeardRight pilot validates it. Start no new work from this record; each app keeps its current QA path until it migrates.
+
 - **Status:** accepted, revision 7 (Linux, K9, 2026-12-09); revision 6. Adrian, 2026-12-04 (rightpass chat, 09:25Z): "that doesn't need approval, that was already decided and closed. what makes you think it's open? HR, pulse, cr would've already built their qa etc on the new design." Recorded 2026-12-04 (bogusyogi/rightkit#2053). Was: proposed, revision 6, 2026-11-30 (the phone is out of the door; see "Revision 6"). Was: revision 5, 2026-11-30. Revision 4 was reviewed adversarially by the RR chat over 31 messages
   (`D:\scratch\rr-debate-2026-11-30\`); revision 5 records what that review changed. Adrian's go: see Status.
 - **Decision authority:** Adrian.

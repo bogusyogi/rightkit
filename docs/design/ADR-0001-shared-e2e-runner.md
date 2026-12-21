@@ -1,5 +1,7 @@
 # ADR-0001: One RightKit runner for end-to-end proof. Build in the broker, run outside it.
 
+> **Superseded direction, 2026-12-21.** Adrian set a new QA architecture in [SUITE-QA-ARCHITECTURE.md](SUITE-QA-ARCHITECTURE.md). It replaces this record once the HeardRight pilot validates it. Start no new work from this record; each app keeps its current QA path until it migrates.
+
 ```yaml
 schema: architecture-decision.v1
 decision_id: ADR-0001
