@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { gzipSync } from "node:zlib";
+import { spawnSync } from "./background-process.mjs";
 import { publishGitHubRelease } from "./github-release.mjs";
 import { publishGitHubUpdaterRelease } from "./github-updater-release.mjs";
 import { notarizeMacosArtifact } from "./macos-notarization.mjs";
@@ -40,6 +42,24 @@ test("only a build that carries the marker is refused", () => withApp(({ write }
   assert.throws(() => assertNoQaControl([write("dev2", true)]), /private dev entry point/);
 }));
 
+test("the dev entry point is found inside archives, and an unreadable archive is refused", () => withApp(({ tmp, write }) => {
+  write("in/App.app/app", true);
+  write("ok/App.app/app", false);
+  const tar = (folder, file) => { assert.equal(spawnSync("tar", ["-czf", path.join(tmp, file), "-C", path.join(tmp, folder), "."]).status, 0); return path.join(tmp, file); };
+  assert.throws(() => assertNoPrivateDevEntry([tar("in", "dev.app.tar.gz")], "here"), REFUSED);
+  assertNoPrivateDevEntry([tar("ok", "app.tar.gz")], "here");
+  assert.throws(() => assertNoPrivateDevEntry([gzipSync(binary(true))], "here"), REFUSED);
+  assert.throws(() => assertNoPrivateDevEntry([gzipSync(binary(false)).subarray(0, 20)], "here"), /cannot be inspected/);
+}));
+
+test("the dev entry point is found inside a disk image", { skip: process.platform !== "darwin" }, () => withApp(({ tmp, write }) => {
+  write("in/App.app/app", true);
+  write("ok/App.app/app", false);
+  const image = (folder) => { const file = path.join(tmp, `${folder}.dmg`); const made = spawnSync("/usr/bin/hdiutil", ["create", "-quiet", "-fs", "HFS+", "-format", "UDZO", "-srcfolder", path.join(tmp, folder), file], { encoding: "utf8" }); assert.equal(made.status, 0, made.stderr); return file; };
+  assert.throws(() => assertNoPrivateDevEntry([image("in")], "here"), REFUSED);
+  assertNoPrivateDevEntry([image("ok")], "here");
+}));
+
 test("macOS notarization refuses the dev entry point inside the app before any tool runs", () => withApp(({ tmp, write }) => {
   const archive = write("App.dmg", false);
   write("App.app/Contents/MacOS/app", true);
@@ -71,7 +91,31 @@ const stepsOf = (command) => JSON.stringify(command);
 test("macPackage.devEntry builds with the app build's own Cargo inputs, after the app", () => withApp(({ tmp }) => {
   macApp(tmp, "14.0");
   const text = stepsOf(expandMacPackageTarget(macTarget({ triple: "aarch64-apple-darwin", profile: "release", devEntry: DEV }), { appRoot: tmp, config: { app: "app", version: "1.0.0" }, env: {} }));
-  for (const part of ["app-dev", "--locked", "MACOSX_DEPLOYMENT_TARGET", "14.0", "TAURI_CONFIG", "dev-entry-check.mjs"]) assert.ok(text.includes(part), part);
+  for (const part of ["app-dev", "--locked", "MACOSX_DEPLOYMENT_TARGET", "14.0", "TAURI_CONFIG", "dev-entry-check.mjs", "aarch64-apple-darwin"]) assert.ok(text.includes(part), part);
+  assert.ok(text.indexOf("tauri") < text.indexOf("app-dev"), "the app is built first");
+}));
+
+test("the minimum macOS version follows Tauri: the macOS config wins and null sets none", () => withApp(({ tmp }) => {
+  macApp(tmp, "14.0");
+  const expand = () => stepsOf(expandMacPackageTarget(macTarget({ triple: "aarch64-apple-darwin", devEntry: DEV }), { appRoot: tmp, config: { app: "app", version: "1.0.0" }, env: {} }));
+  const macOnly = (minimumSystemVersion) => fs.writeFileSync(path.join(tmp, "src-tauri/tauri.macos.conf.json"), JSON.stringify({ bundle: { macOS: { minimumSystemVersion } } }));
+  macOnly("15.0");
+  assert.match(expand(), /MACOSX_DEPLOYMENT_TARGET[\\":]+15\.0/);
+  macOnly(null);
+  assert.doesNotMatch(expand(), /MACOSX_DEPLOYMENT_TARGET/);
+}));
+
+test("dev-entry-check fails a binary without the marker", () => withApp(({ tmp, write }) => {
+  const check = () => spawnSync(process.execPath, [path.join(import.meta.dirname, "dev-entry-check.mjs"), "app-dev", "t", "release"], { cwd: tmp, encoding: "utf8", env: { ...process.env, CARGO_TARGET_DIR: path.join(tmp, "target") } });
+  fs.mkdirSync(path.join(tmp, "src"));
+  fs.writeFileSync(path.join(tmp, "src/main.rs"), "fn main() {}\n");
+  fs.writeFileSync(path.join(tmp, "Cargo.toml"), "[package]\nname = \"app-dev\"\nversion = \"1.0.0\"\n[workspace]\n");
+  write("target/t/release/app-dev", false);
+  const plain = check();
+  assert.equal(plain.status, 1);
+  assert.match(plain.stderr, /does not carry/);
+  write("target/t/release/app-dev", true);
+  assert.equal(check().status, 0);
 }));
 
 test("devEntry refuses settings it cannot match", () => withApp(({ tmp }) => {
@@ -80,6 +124,8 @@ test("devEntry refuses settings it cannot match", () => withApp(({ tmp }) => {
   assert.throws(expand({ devEntry: DEV, features: ["x"] }), /does not support features/);
   assert.throws(expand({ devEntry: { package: "a b", bin: "x" } }), /must be \{ package, bin \}/);
   assert.throws(expand({ devEntry: { ...DEV, extra: 1 } }), /must be \{ package, bin \}/);
+  assert.throws(expand({ devEntry: { ...DEV, bin: "App.app" } }), /must be \{ package, bin \}/);
+  assert.throws(() => expandMacPackageTarget({ ...macTarget({ triple: "aarch64-apple-darwin", devEntry: DEV }), sign: { prePackageFiles: ["src-tauri/target/release/app-dev"] } }, { appRoot: tmp, config: { app: "app", version: "1.0.0" }, env: {} }), /listed among the files/);
 }));
 
 test("winPackage.devEntry is the last step before the app build", () => withApp(({ tmp }) => {

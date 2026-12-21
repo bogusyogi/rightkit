@@ -3,7 +3,7 @@
 ## 0.6.120-rc.15
 
 - `targets.mac.macPackage.devEntry` and `targets.win.winPackage.devEntry` (`{ package, bin }`) build an app's private dev entry point with the Cargo inputs of the app build, so the app library is compiled once. The build fails if that binary does not carry `RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT` (rightkit#2472).
-- macOS notarization, Windows production signing, R2 publication and GitHub uploads refuse any file or bundle that carries that marker.
+- macOS notarization, Windows production signing, R2 publication and GitHub uploads refuse any file or bundle that carries that marker. Zip and gzip archives, and disk images on a Mac, are opened first. An NSIS installer cannot be opened; its EXE is scanned before it is packed, as before.
 
 ## 0.6.120-rc.14
 

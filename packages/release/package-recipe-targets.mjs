@@ -158,13 +158,28 @@ function winPrePackage({ extras, cwd, appRoot, triple, jobs, timeoutMs, cleanup,
   return recipeBuildCommand({ extras, build: { cmd: "pnpm", args, cwd }, env: QUIET_TAURI_ENV, cleanup, stability, stage, timeoutMs, boundTargets, requiredFiles });
 }
 
+function tauriMinimumMacos(folder) {
+  let minimum = "10.13";
+  for (const name of ["tauri.conf.json", "tauri.macos.conf.json"]) {
+    const file = path.join(folder, name);
+    const macOS = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).bundle?.macOS : undefined;
+    if (macOS && "minimumSystemVersion" in macOS) minimum = macOS.minimumSystemVersion;
+  }
+  return minimum;
+}
 // The app's private dev entry point: a second Cargo package that links the app library. Built with the inputs of the app
 // build it reuses that library instead of compiling it again (docs/design/SUITE-QA-ARCHITECTURE.md section 5).
-function devEntrySteps(dev, { label, spec, extras, triple, cwd, env }) {
+function devEntrySteps(dev, { label, spec, extras, triple, cwd, env, appRoot, target }) {
   const name = (value) => typeof value === "string" && /^[A-Za-z0-9_-]+$/.test(value);
   if (!isObject(dev) || Object.keys(dev).some((key) => !["package", "bin"].includes(key)) || !name(dev.package) || !name(dev.bin)) fail(`${label} must be { package, bin }: the Cargo package and binary of the app's private dev entry point`);
   for (const key of ["tauriConfig", "features"]) if (spec[key] !== undefined) fail(`${label} does not support ${key} yet: the dev entry point must compile against the exact inputs of the app build`);
+  // Cargo already keeps the dev package out of the app's own graph (it depends on the app library, and Cargo refuses a
+  // cycle); this keeps its binary out of the list of shipped files.
+  const shipped = JSON.stringify([target.notarize, target.sign, target.installer, target.updater, target.hardening]).match(/[^"/\\]+(?=")/g) ?? [];
+  if (shipped.some((file) => file === dev.bin || file === `${dev.bin}.exe`)) fail(`${label}: ${dev.bin} is listed among the files this target signs or ships`);
   const profile = extras.profile ?? "release";
+  // Cargo runs where the workspace is: the app root, or src-tauri when the app root holds no Cargo.toml.
+  if (!existsSync(path.resolve(appRoot, cwd, "Cargo.toml"))) cwd = path.posix.join(cwd === "." ? "" : cwd, "src-tauri");
   return [
     { cmd: "cargo", args: ["build", "-p", dev.package, "--bin", dev.bin, "--target", triple, "--profile", profile, "--locked", "-vv"], cwd, ...(env ? { env } : {}) },
     { cmd: "node", args: [fileURLToPath(new URL("./dev-entry-check.mjs", import.meta.url)), dev.bin, triple, profile], cwd },
@@ -193,7 +208,7 @@ export function expandWinPackageTarget(target, { appRoot, config = {}, env = pro
   if (target.signingContract !== undefined && target.signingContract !== "windows-raw-exe-authenticode-before-nsis-v1") fail(`targets.win.winPackage builds an NSIS installer; signingContract must be windows-raw-exe-authenticode-before-nsis-v1, got ${target.signingContract}`);
   const cwd = rel(plan.appRoot, plan.tauriCwd) || ".";
   // Last prepare step: release.mjs signs the raw EXE between the build and the bundle, so nothing may run after the build.
-  if (devEntry !== undefined) extras.prepare = [...extras.prepare, ...devEntrySteps(devEntry, { label: "targets.win.winPackage.devEntry", spec: target.winPackage, extras, triple: plan.triple, cwd })];
+  if (devEntry !== undefined) extras.prepare = [...extras.prepare, ...devEntrySteps(devEntry, { label: "targets.win.winPackage.devEntry", spec: target.winPackage, extras, triple: plan.triple, cwd, appRoot: plan.appRoot, target })];
   const override = { bundle: { createUpdaterArtifacts: false, windows: { nsis: { installMode: plan.perMachine ? "perMachine" : "currentUser" } } } };
   const mapPath = targetRootMapper({ spec: target.winPackage, appRoot: plan.appRoot, cwd, env, resolveTargetRoot, label: "targets.win.winPackage", deferSplitTarget, ...(managedRoots ? { managedRoots } : {}) });
   const managedCopy = (absolute) => {
@@ -325,10 +340,10 @@ export function expandMacPackageTarget(target, { appRoot, config = {}, env = pro
   args.push(...buildCargoArgs(extras));
   if (spec.devEntry !== undefined) {
     if (prebuilt) fail("targets.mac.macPackage.devEntry is built by the Tauri build recipe; a prebuilt app builds its own");
-    // Tauri exports its merged minimum system version and --config to Cargo; both are inputs of the compiled library.
-    const minimum = JSON.parse(readFileSync(path.resolve(appRoot, cwd, "src-tauri", "tauri.conf.json"), "utf8")).bundle?.macOS?.minimumSystemVersion ?? "10.13";
+    // Tauri exports its merged minimum system version (when it has one) and --config to Cargo; both are inputs of the library.
+    const minimum = tauriMinimumMacos(path.resolve(appRoot, cwd, "src-tauri"));
     const devTriple = triple === "universal-apple-darwin" ? (process.arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin") : triple;
-    extras.postBuild.push(...devEntrySteps(spec.devEntry, { label: "targets.mac.macPackage.devEntry", spec, extras, triple: devTriple, cwd, env: { MACOSX_DEPLOYMENT_TARGET: minimum, TAURI_CONFIG: JSON.stringify(override) } }));
+    extras.postBuild.push(...devEntrySteps(spec.devEntry, { label: "targets.mac.macPackage.devEntry", spec, extras, triple: devTriple, cwd, appRoot, target, env: { ...(minimum === null ? {} : { MACOSX_DEPLOYMENT_TARGET: minimum }), TAURI_CONFIG: JSON.stringify(override) } }));
   }
   const mapPath = targetRootMapper({ spec, appRoot, cwd, env, resolveTargetRoot, label: "targets.mac.macPackage", deferSplitTarget, ...(managedRoots ? { managedRoots } : {}) });
   const app = mapPath(target.notarize.app);
