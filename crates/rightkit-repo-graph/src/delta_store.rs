@@ -951,19 +951,24 @@ fn apply_file_delta_tx(
                 )
                 .map_err(ApplyFileDeltaError::Store)?;
             }
+            // The first node carrying an id decides its path (a missing path stays missing), as
+            // the former per-edge linear search did; indexed once per batch.
+            let mut node_paths: std::collections::HashMap<&str, Option<&str>> =
+                std::collections::HashMap::with_capacity(batch.nodes.len());
+            if !batch.edges.is_empty() {
+                for node in &batch.nodes {
+                    if let Some(id) = node.get("id").and_then(Value::as_str) {
+                        node_paths
+                            .entry(id)
+                            .or_insert_with(|| node.get("path").and_then(Value::as_str));
+                    }
+                }
+            }
             for edge in &batch.edges {
-                let source_node_path =
-                    edge.get("source")
-                        .and_then(Value::as_str)
-                        .and_then(|source_id| {
-                            batch
-                                .nodes
-                                .iter()
-                                .find(|node| {
-                                    node.get("id").and_then(Value::as_str) == Some(source_id)
-                                })
-                                .and_then(|node| node.get("path").and_then(Value::as_str))
-                        });
+                let source_node_path = edge
+                    .get("source")
+                    .and_then(Value::as_str)
+                    .and_then(|source_id| node_paths.get(source_id).copied().flatten());
                 upsert_parsed_edge(
                     tx,
                     edge,
