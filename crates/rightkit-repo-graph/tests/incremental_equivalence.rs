@@ -126,6 +126,8 @@ fn git(root: &Path, args: &[&str]) {
         .arg("-C")
         .arg(root)
         .args(["-c", "user.name=eq", "-c", "user.email=eq@example.invalid"])
+        // Byte-exact fixtures: never let a host `core.autocrlf` rewrite line endings.
+        .args(["-c", "core.autocrlf=false"])
         .args(args)
         .status()
         .expect("run git");
@@ -289,7 +291,8 @@ fn refreshed_store_equals_a_fresh_build() {
         }
         let fresh = scratch(&format!("fresh-{seed}"));
         let status = std::process::Command::new("git")
-            .args(["clone", "-q"])
+            // Per-process override so the clone checks out the committed bytes unchanged.
+            .args(["-c", "core.autocrlf=false", "clone", "-q"])
             .arg(&live)
             .arg(&fresh)
             .status()

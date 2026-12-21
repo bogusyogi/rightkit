@@ -433,11 +433,11 @@ where
 use crate::merkle_ledger::update_leaf_chain;
 use crate::store_delta::{
     acknowledge_file_state, acknowledge_journal, delete_facts_by_owner, delete_file_row,
-    delete_file_state, ensure_watch_state, has_table, load_file_state, read_clock, read_manifest,
-    read_source_observation, refresh_dependencies, refresh_manifest_counts,
-    reseal_generation_identity_delta, root_digest_tx, select_fact_owners, set_clock,
-    unresolve_edges_targeting, update_file_state, upsert_parsed_edge, upsert_parsed_node,
-    FactOwnerRow,
+    delete_file_state, ensure_watch_state, has_table, insert_dependencies, load_file_state,
+    read_clock, read_manifest, read_source_observation, refresh_dependencies,
+    refresh_manifest_counts, reseal_generation_identity_delta, root_digest_tx, select_fact_owners,
+    set_clock, unresolve_edges_targeting, update_file_state, upsert_parsed_edge,
+    upsert_parsed_node, FactOwnerRow,
 };
 use rightkit_db::rusqlite::{self, params, Connection, OptionalExtension};
 use serde_json::{Map, Value};
@@ -679,15 +679,29 @@ pub fn apply_file_deltas_on(
                   AND NOT EXISTS (SELECT 1 FROM files WHERE edges.source LIKE 'file:%' AND files.path = substr(edges.source, 6))))",
             [],
         )?;
-        let orphan = "SELECT id FROM symbols WHERE kind = 'domain' \
-             AND NOT EXISTS (SELECT 1 FROM edges WHERE edges.target = symbols.id OR edges.source = symbols.id)";
-        for table in [
-            "DELETE FROM node_provider WHERE node_id IN (ORPHANS)",
-            "DELETE FROM annotation_nodes WHERE id IN (ORPHANS)",
-            "DELETE FROM fact_owner WHERE fact_kind = 'node' AND fact_id IN (ORPHANS)",
-            "DELETE FROM symbols WHERE id IN (ORPHANS)",
-        ] {
-            tx.execute(&table.replace("ORPHANS", orphan), [])?;
+        // The orphan set depends only on `symbols` and `edges`, and `symbols` is the last table
+        // cleared, so every statement sees the same set: it is read once (the `kind` walk of the
+        // symbol table is not indexed) and each table is cleared by id.
+        let orphans: Vec<String> = {
+            let mut statement = tx.prepare(
+                "SELECT id FROM symbols WHERE kind = 'domain' \
+                 AND NOT EXISTS (SELECT 1 FROM edges WHERE edges.target = symbols.id OR edges.source = symbols.id)",
+            )?;
+            let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        if !orphans.is_empty() {
+            for sql in [
+                "DELETE FROM node_provider WHERE node_id = ?1",
+                "DELETE FROM annotation_nodes WHERE id = ?1",
+                "DELETE FROM fact_owner WHERE fact_kind = 'node' AND fact_id = ?1",
+                "DELETE FROM symbols WHERE id = ?1",
+            ] {
+                let mut statement = tx.prepare_cached(sql)?;
+                for id in &orphans {
+                    statement.execute(params![id])?;
+                }
+            }
         }
         prune_deleted_domain_evidence(tx)?;
     }
@@ -951,19 +965,24 @@ fn apply_file_delta_tx(
                 )
                 .map_err(ApplyFileDeltaError::Store)?;
             }
+            // The first node carrying an id decides its path (a missing path stays missing), as
+            // the former per-edge linear search did; indexed once per batch.
+            let mut node_paths: std::collections::HashMap<&str, Option<&str>> =
+                std::collections::HashMap::with_capacity(batch.nodes.len());
+            if !batch.edges.is_empty() {
+                for node in &batch.nodes {
+                    if let Some(id) = node.get("id").and_then(Value::as_str) {
+                        node_paths
+                            .entry(id)
+                            .or_insert_with(|| node.get("path").and_then(Value::as_str));
+                    }
+                }
+            }
             for edge in &batch.edges {
-                let source_node_path =
-                    edge.get("source")
-                        .and_then(Value::as_str)
-                        .and_then(|source_id| {
-                            batch
-                                .nodes
-                                .iter()
-                                .find(|node| {
-                                    node.get("id").and_then(Value::as_str) == Some(source_id)
-                                })
-                                .and_then(|node| node.get("path").and_then(Value::as_str))
-                        });
+                let source_node_path = edge
+                    .get("source")
+                    .and_then(Value::as_str)
+                    .and_then(|source_id| node_paths.get(source_id).copied().flatten());
                 upsert_parsed_edge(
                     tx,
                     edge,
@@ -985,7 +1004,13 @@ fn apply_file_delta_tx(
             );
         }
         let unique_dependencies: Vec<(String, String, String)> = unique.into_values().collect();
-        refresh_dependencies(tx, &new_path, &unique_dependencies)?;
+        if new_path == path {
+            // The rows touching this path were retracted above and nothing between has added
+            // one, so a second retraction would only repeat the unindexed table walk.
+            insert_dependencies(tx, &unique_dependencies)?;
+        } else {
+            refresh_dependencies(tx, &new_path, &unique_dependencies)?;
+        }
         if let Some(hash) = delta.surface_hash.as_deref() {
             tx.prepare_cached("UPDATE files SET surface_hash = ?1 WHERE path = ?2")?
                 .execute(params![hash, new_path])?;

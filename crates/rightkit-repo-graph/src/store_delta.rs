@@ -410,7 +410,17 @@ pub fn refresh_dependencies(
         "DELETE FROM dependency_index WHERE source_path = ?1 OR dependent_path = ?1",
         params![path],
     )?;
-    let mut insert = tx.prepare(
+    insert_dependencies(tx, dependencies)
+}
+
+/// Adds `dependencies` to `dependency_index` without retracting anything first, for a caller that
+/// has already cleared the rows of the path they belong to (`dependent_path` has no index, so each
+/// retraction is a walk of the whole table).
+pub fn insert_dependencies(
+    tx: &Connection,
+    dependencies: &[(String, String, String)],
+) -> rusqlite::Result<()> {
+    let mut insert = tx.prepare_cached(
         "INSERT OR REPLACE INTO dependency_index(source_path, dependent_path, reason) VALUES (?1, ?2, ?3)",
     )?;
     for (source_path, dependent_path, reason) in dependencies {
@@ -486,13 +496,12 @@ pub fn select_fact_owners(
 /// generations record source files; the symbols and leaf checks retain
 /// recovery for older orphan-node/leaf stores without scanning `edges`.
 fn has_persisted_legacy_path(tx: &Connection, path: &str) -> rusqlite::Result<bool> {
-    tx.query_row(
+    tx.prepare_cached(
         "SELECT EXISTS(SELECT 1 FROM files WHERE path = ?1)
          OR EXISTS(SELECT 1 FROM symbols WHERE path = ?1)
          OR EXISTS(SELECT 1 FROM generation_leaf WHERE path = ?1)",
-        params![path],
-        |row| row.get(0),
-    )
+    )?
+    .query_row(params![path], |row| row.get(0))
 }
 
 /// Mirrors `deleteFactsByOwner(db, path, providerId)`: deletes the
@@ -511,31 +520,32 @@ pub fn delete_facts_by_owner(
             select_fact_owners(tx, path, Some(std::slice::from_ref(&provider.to_string())))?
         }
     };
-    for owner in &owners {
-        if owner.fact_kind == "node" {
-            tx.prepare_cached("DELETE FROM symbols WHERE id = ?1")?
-                .execute(params![owner.fact_id])?;
-            tx.prepare_cached("DELETE FROM annotation_nodes WHERE id = ?1")?
-                .execute(params![owner.fact_id])?;
-            tx.prepare_cached("DELETE FROM node_provider WHERE node_id = ?1")?
-                .execute(params![owner.fact_id])?;
-        } else {
-            tx.prepare_cached("DELETE FROM edges WHERE id = ?1")?
-                .execute(params![owner.fact_id])?;
+    if !owners.is_empty() {
+        // Each statement is compiled (or fetched from the cache) once per call, not once per row.
+        let mut delete_symbol = tx.prepare_cached("DELETE FROM symbols WHERE id = ?1")?;
+        let mut delete_annotation =
+            tx.prepare_cached("DELETE FROM annotation_nodes WHERE id = ?1")?;
+        let mut delete_provider =
+            tx.prepare_cached("DELETE FROM node_provider WHERE node_id = ?1")?;
+        let mut delete_edge = tx.prepare_cached("DELETE FROM edges WHERE id = ?1")?;
+        for owner in &owners {
+            if owner.fact_kind == "node" {
+                delete_symbol.execute(params![owner.fact_id])?;
+                delete_annotation.execute(params![owner.fact_id])?;
+                delete_provider.execute(params![owner.fact_id])?;
+            } else {
+                delete_edge.execute(params![owner.fact_id])?;
+            }
         }
     }
     match provider_id {
         None => {
-            tx.execute(
-                "DELETE FROM fact_owner WHERE source_path = ?1",
-                params![path],
-            )?;
+            tx.prepare_cached("DELETE FROM fact_owner WHERE source_path = ?1")?
+                .execute(params![path])?;
         }
         Some(provider) => {
-            tx.execute(
-                "DELETE FROM fact_owner WHERE source_path = ?1 AND provider_id = ?2",
-                params![path, provider],
-            )?;
+            let sql = "DELETE FROM fact_owner WHERE source_path = ?1 AND provider_id = ?2";
+            tx.prepare_cached(sql)?.execute(params![path, provider])?;
         }
     }
     if provider_id.is_none() && owners.is_empty() && has_persisted_legacy_path(tx, path)? {
@@ -547,8 +557,26 @@ pub fn delete_facts_by_owner(
         // it; otherwise each new file would rescan the entire edges table.
         let mut node_ids = Vec::new();
         {
-            let mut statement =
-                tx.prepare("SELECT node_id FROM node_provider WHERE source_path = ?1")?;
+            // `node_provider` only has the composite index (provider_id, source_path), so a bare
+            // `source_path = ?1` cannot seek it and scanned every provider row once per rebased
+            // file. Provider ids are few and heavily skewed (one provider owns most rows), so the
+            // CTE walks the distinct `provider_id` values with indexed next-min seeks (memory is
+            // bounded by the provider count, not the node count) and the outer query then does an
+            // exact (provider_id, source_path) lookup per provider. Every provider present in the
+            // table is visited, whether or not it appears elsewhere; an empty table yields no
+            // rows. `provider_id` is NOT NULL, so the NULL end-of-walk marker is unambiguous.
+            let mut statement = tx.prepare_cached(
+                "WITH RECURSIVE providers(id) AS (\
+                    SELECT min(provider_id) FROM node_provider \
+                    UNION ALL \
+                    SELECT (SELECT min(provider_id) FROM node_provider \
+                            WHERE provider_id > providers.id) \
+                    FROM providers WHERE providers.id IS NOT NULL\
+                ) \
+                SELECT node_id FROM node_provider \
+                WHERE provider_id IN (SELECT id FROM providers WHERE id IS NOT NULL) \
+                AND source_path = ?1",
+            )?;
             let rows = statement.query_map(params![path], |row| row.get::<_, String>(0))?;
             node_ids.extend(rows.collect::<Result<Vec<_>, _>>()?);
         }
@@ -562,41 +590,40 @@ pub fn delete_facts_by_owner(
             "SELECT id FROM symbols WHERE path = ?1",
             "SELECT node_id FROM files WHERE path = ?1 AND node_id IS NOT NULL",
         ] {
-            let mut statement = tx.prepare(sql)?;
+            let mut statement = tx.prepare_cached(sql)?;
             let rows = statement.query_map(params![path], |row| row.get::<_, String>(0))?;
             source_ids.extend(rows.collect::<Result<Vec<_>, _>>()?);
         }
         source_ids.sort();
         source_ids.dedup();
-        for node_id in &node_ids {
-            tx.execute("DELETE FROM symbols WHERE id = ?1", params![node_id])?;
-            tx.execute(
-                "DELETE FROM annotation_nodes WHERE id = ?1",
-                params![node_id],
-            )?;
-            tx.execute(
-                "DELETE FROM node_provider WHERE node_id = ?1",
-                params![node_id],
-            )?;
-        }
-        let mut edge_ids = Vec::new();
-        {
-            let mut statement = tx.prepare("SELECT id FROM edges WHERE source = ?1")?;
-            for source_id in &source_ids {
-                let rows =
-                    statement.query_map(params![source_id], |row| row.get::<_, String>(0))?;
-                edge_ids.extend(rows.collect::<Result<Vec<_>, _>>()?);
+        if !node_ids.is_empty() {
+            // Compiled once for the whole path, not once per node.
+            let mut delete_symbol = tx.prepare_cached("DELETE FROM symbols WHERE id = ?1")?;
+            let mut delete_annotation =
+                tx.prepare_cached("DELETE FROM annotation_nodes WHERE id = ?1")?;
+            let mut delete_provider =
+                tx.prepare_cached("DELETE FROM node_provider WHERE node_id = ?1")?;
+            for node_id in &node_ids {
+                delete_symbol.execute(params![node_id])?;
+                delete_annotation.execute(params![node_id])?;
+                delete_provider.execute(params![node_id])?;
             }
         }
-        for edge_id in edge_ids {
-            tx.execute("DELETE FROM edges WHERE id = ?1", params![edge_id])?;
+        // Edges leave through the source index directly: the same rows the former
+        // select-then-delete-by-id pair removed, without holding their ids.
+        {
+            let mut delete_edges = tx.prepare_cached("DELETE FROM edges WHERE source = ?1")?;
+            for source_id in &source_ids {
+                delete_edges.execute(params![source_id])?;
+            }
         }
-        tx.execute("DELETE FROM files WHERE path = ?1", params![path])?;
-        tx.execute("DELETE FROM symbols WHERE path = ?1", params![path])?;
-        tx.execute(
-            "DELETE FROM node_provider WHERE source_path = ?1",
-            params![path],
-        )?;
+        tx.prepare_cached("DELETE FROM files WHERE path = ?1")?
+            .execute(params![path])?;
+        tx.prepare_cached("DELETE FROM symbols WHERE path = ?1")?
+            .execute(params![path])?;
+        // Every node_provider row of this path was selected into `node_ids` above and deleted by
+        // its primary key, so the former `DELETE ... WHERE source_path = ?1` (which cannot use
+        // the (provider_id, source_path) index) matched nothing and is not repeated.
     }
     Ok(owners)
 }

@@ -157,6 +157,7 @@ fn observe_store(
                 "no persisted Blueprint generation exists",
             )
         })?;
+    engine::refuse_build_seed(db_path, envelope.source_observation.as_ref())?;
     let generation_id = envelope.generation_id().unwrap_or_default().to_owned();
     let state = read_watch_state(&connection)?;
     drop(connection);

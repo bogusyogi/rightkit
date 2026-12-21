@@ -2,6 +2,7 @@
 
 ## 0.2.5
 
+- Fixed (Prana M-J38, RightKit #2499, bogusyogi/prana#799): Prana agent sources now round-trip through the neutral form. `import_neutral` accepts `raw_sha256` as bare hex or one `sha256:` prefix and keeps its spelling. A source deduplicated onto another memory keeps a distinct body, carried as an optional wire-only `raw_body` that `export_neutral` writes only when it differs from `content`; import verifies `raw_sha256` against it, else `content`. Other lines and the public Rust API are unchanged.
 - Added (Prana MEM-1, bogusyogi/pulse#803, B-J18): tombstones travel through the neutral form. `export_neutral` writes one `NeutralTombstone` line (`rightkit.memory.neutral-tombstone.v1`: `id`, `deleted_at`) per `deletions` row after the memory lines, and its count includes them. `import_neutral` records a tombstone line on the target's `deletions` list (`Inserted`, or `AlreadyPresent` the second time), never deleting: a tombstone whose id is live in the target is rejected as `tombstone_conflict`, and a store with no `deletions` table as `no_tombstone_list`. A tombstone whose `deleted_at` is not the `YYYY-MM-DDTHH:MM:SSZ` UTC form the store writes (empty, not a date, an impossible date or time, lowercase, an offset, a fraction or trailing text) is rejected as `invalid_deleted_at` before anything is written, so its id is not recorded and cannot later block a live import of that id (orthic#36 review of #2374). Memory lines and their rules are unchanged. No unit tests, per the 2026-11-03 rule; the journey is Pulse's B-J18.
 
 ## 0.2.4

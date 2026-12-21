@@ -9,7 +9,9 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rightkit_repo_graph::graph::{build_generation, GraphGeneration, GraphOptions};
 
@@ -49,10 +51,20 @@ const FILES: &[(&str, &str)] = &[
 ];
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("rk-file-inputs-{}-{name}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("scratch dir");
-    dir
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "rk-file-inputs-{}-{sequence}-{name}",
+            std::process::id()
+        ));
+        let created = fs::create_dir(&dir);
+        if matches!(&created, Err(error) if error.kind() == ErrorKind::AlreadyExists) {
+            continue;
+        }
+        created.expect("scratch dir");
+        return dir;
+    }
 }
 
 fn write_all(root: &Path) {
