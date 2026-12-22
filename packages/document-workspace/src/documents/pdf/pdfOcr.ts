@@ -54,6 +54,10 @@ export async function isProbablyScannedPage(page: PDFPageProxy): Promise<boolean
   return operatorList.fnArray.some((operator) => IMAGE_OPERATOR_CODES.has(operator));
 }
 
+// The recognizer refuses an image over 40 million pixels or 32 MB. A scan often declares a page far
+// larger than paper, so a big page is drawn at a lower resolution. A3 still gets 249 DPI.
+const MAX_OCR_PIXELS = 12_000_000;
+
 /**
  * Rasterizes one PDF page at 300 DPI by default. 300 DPI is the standard floor for reliable text
  * recognition on scanned documents; pdf.js's default page space is 72 DPI, so the scale converts
@@ -69,9 +73,9 @@ export async function renderPageToPng(
   // than by wrapping the page: a derived or proxied page object breaks page.render(), which writes
   // private class fields on `this` and throws "Cannot write private member #pendingCleanup to an
   // object whose class did not declare it".
-  const viewport = page.getViewport(
-    rotation === undefined ? { scale: dpi / 72 } : { scale: dpi / 72, rotation },
-  );
+  const size = page.getViewport({ scale: 1 });
+  const scale = Math.min(dpi / 72, Math.sqrt(MAX_OCR_PIXELS / (size.width * size.height)));
+  const viewport = page.getViewport(rotation === undefined ? { scale } : { scale, rotation });
   const canvas = document.createElement("canvas");
   canvas.width = Math.ceil(viewport.width);
   canvas.height = Math.ceil(viewport.height);

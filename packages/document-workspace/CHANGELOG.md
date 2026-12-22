@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.14
+
+- Text recognition works on scans with a very large page. The page was always drawn at 300 DPI, so a page larger than about 21 by 21 inches was refused as over 40 million pixels.
+
 ## 0.3.13
 
 - An HTML page that froze the app while it was starting opens with scripts off the next time, with a button to turn them on. Before, restoring its tab froze every launch.
