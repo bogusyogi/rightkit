@@ -31,7 +31,7 @@ import { fileURLToPath } from "node:url";
 import { dirtyBuildInputs, resolveReleaseBuildInputs } from "./release-invocation.mjs";
 import { assertInsideSource, assertReleaseSource, gitRootOf, isSnapshotSource, resolveReleaseSource, sourceRootOf } from "./release-source-identity.mjs";
 import { resolveNativeCargoLayout } from "./native-cargo-layout.mjs";
-import { ArtifactPathError, assertSplitCommandPaths, boundTargetsEvidence, releaseCommandSteps, resolveArtifactPath as resolveSplitArtifactPath, splitArtifactContext } from "./release-artifact-path.mjs";
+import { ArtifactPathError, assertSplitCommandPaths, boundTargetsEvidence, plantedTargets, releaseCommandSteps, resolveArtifactPath as resolveSplitArtifactPath, splitArtifactContext } from "./release-artifact-path.mjs";
 import { devtoolsEvidence, resolveDevtoolsAllowance } from "./devtools-policy.mjs";
 import { commandOutputPortable, releaseEnvironment, resolveReleaseLayout, runBuildStateMachine, verifySealedRelease, watchProgress } from "./release-state.mjs";
 import { acquireCacheLease, acquireSuiteBuildSlot, applyCachePrune, assertWriteVolumeFloors, inspectCache, inspectWriteVolumes, markCacheEntrySuccessful, planCachePrune, readCachePolicy, resolveCacheLayout, resolveSharedCacheIdentity, resolveSharedCacheRoot } from "./cache-policy.mjs";
@@ -491,8 +491,8 @@ try {
               mkdirSync(managedCargoTarget, { recursive: true });
             }
             artifactPaths = resolveSplitArtifacts();
-            const planted = artifactPaths.boundTargets.map((bound) => path.join(appRoot, bound.prefix)).filter((dir) => { try { lstatSync(dir); return true; } catch { return false; } });
-            if (planted.length) throw new Error(`RK_SPLIT_TARGET_PATH: ${planted.join(", ")} exists in the snapshot; a split binds its target outside it and nothing may sit there`);
+            const planted = plantedTargets(appRoot, artifactPaths.boundTargets);
+            if (planted.length) throw new Error(`RK_SPLIT_TARGET_PATH: ${planted.join(", ")} is in the commit or not ignored; a split binds its target outside the checkout`);
             return null;
           } catch (error) {
             if (requestActiveRunStop) void requestActiveRunStop(error.message);

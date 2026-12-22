@@ -20,6 +20,7 @@ import { provisionModelBundle } from "./provision-model-bundle.mjs";
 import { publishLocalCargo, rateLimitWaitMs } from "./publish-local-cargo.mjs";
 import { installable, publishLocalNpm } from "./publish-local-npm.mjs";
 import { ensureLegacyTargetLink } from "./release-cache-mode.mjs";
+import { plantedTargets } from "./release-artifact-path.mjs";
 import { RightKitRegistryError } from "./rightkit-registry-resolver.mjs";
 import { assertCleanSource } from "./source-gate.mjs";
 import { sidecarsMissingFromApp } from "./stage-sidecar.mjs";
@@ -200,6 +201,21 @@ test("L267: a target folder's old link that points at nothing is passed over whe
   assert.equal(fs.realpathSync(link), cache);
 });
 
+test("L304: the target folder a local package left is no reason to refuse the next build; one in the commit is", () => {
+  const root = folder({ ".gitignore": "/target/\n", "Cargo.toml": "", "target/aarch64-apple-darwin/release/bundle/macos/Demo.app/demo": "app" });
+  const git = (...args) => execFileSync("git", ["-C", root, ...args]);
+  const planted = () => plantedTargets(root, [{ prefix: "target", dir: "/elsewhere" }]);
+  assert.deepEqual(planted(), [path.join(root, "target")], "a folder git cannot answer for is refused");
+  git("init", "-q");
+  assert.deepEqual(planted(), []);
+  git("add", "-f", "target");
+  assert.deepEqual(planted(), [path.join(root, "target")]);
+  git("rm", "-r", "-q", "--cached", "target");
+  fs.rmSync(path.join(root, ".gitignore"));
+  assert.deepEqual(planted(), [path.join(root, "target")]);
+  fs.rmSync(path.join(root, "target"), { recursive: true });
+  assert.deepEqual(planted(), []);
+});
 test("L274: a repository on the shipped list is admitted on a host whose own trust file does not know it", () => {
   const trust = { schema: 1, revokedKeyIds: [], verifiedTrackingEvidence: [], minimumScannerVersion: "1.0", minimumCatalogVersion: "1.0", repositories: [], hosts: {} };
   const shipped = [{ repositoryIdentity: canonicalRepositoryIdentity("https://github.com/bogusyogi/demo.git"), roots: ["."], visibility: "private" }];

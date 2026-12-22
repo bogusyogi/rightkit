@@ -7,6 +7,7 @@ import { createOwnershipEvidence } from "./ownership-evidence.mjs";
 import { isReleaseSource } from "./release-source-brand.mjs";
 import { appRuntimeBudgetAdoptionCheck } from "./runtime-budgets.mjs";
 import { isSwiftProject, resolveProjectType, targetUsesMsix } from "./project-type.mjs";
+import { plantedTargets } from "./release-artifact-path.mjs";
 import { preflightOwnershipScope } from "./ownership-scope.mjs";
 import { assertVersionCommit } from "./release-version.mjs";
 import { desktopUpdaterTrust } from "./desktop-updater-trust.mjs";
@@ -224,10 +225,10 @@ export function collectPreflight({
   }
 
   if (appRoot && !noBridge && splitTargets?.mode === "split") {
-    const planted = splitTargets.boundTargets.map((bound) => path.join(appRoot, bound.prefix)).filter((dir) => { try { lstatSync(dir); return true; } catch { return false; } });
+    const planted = plantedTargets(appRoot, splitTargets.boundTargets);
     checks.push(
       planted.length
-        ? fail("split-target", `RK_SPLIT_TARGET_PATH: ${planted.join(", ")} exists in the snapshot; a split binds its target outside it and nothing may sit there`, "remove it from the commit (it is build output) and add the directory to .gitignore")
+        ? fail("split-target", `RK_SPLIT_TARGET_PATH: ${planted.join(", ")} is in the commit or not ignored; a split binds its target outside the checkout`, "remove it from the commit (it is build output) and add the directory to .gitignore")
         : ok("split-target", splitTargets.boundTargets.length ? `target bound outside the snapshot: ${[...new Set(splitTargets.boundTargets.map((bound) => bound.dir))].join(", ")}` : "no target to bind"),
     );
   } else if (appRoot && !noBridge) {

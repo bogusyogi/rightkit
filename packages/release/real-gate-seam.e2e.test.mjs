@@ -68,7 +68,9 @@ function fixture(t) {
   return { root, head: git(root, "rev-parse", "HEAD"), projectType };
 }
 
-test("the real 0.6.120 split: static pass, a real gate build using RightKit unsigned-app writers, real CLI admission enforcement, and Swift/Rust sign-only restore under the armed tripwire", { skip: SKIP, timeout: 120_000 }, (t) => {
+// These builds compile a small crate, so they wait their turn in the machine's one compile line behind whatever app is building.
+const GATE_WAIT = 2_400_000;
+test("the real 0.6.120 split: static pass, a real gate build using RightKit unsigned-app writers, real CLI admission enforcement, and Swift/Rust sign-only restore under the armed tripwire", { skip: SKIP, timeout: GATE_WAIT }, (t) => {
   const started = Date.now();
   const { root, head, projectType } = fixture(t);
   const gateHome = fs.mkdtempSync(path.join(os.tmpdir(), "rk-gate-home-"));
@@ -77,7 +79,7 @@ test("the real 0.6.120 split: static pass, a real gate build using RightKit unsi
   Object.assign(process.env, home);
   t.after(() => { delete process.env.GATE_HOME; });
   const hostEnv = Object.fromEntries(Object.entries({ ...process.env, ...home }).filter(([k]) => !["GATE_COMMIT", "GATE_WORKSPACE", "GATE_LANE", "GATE_TARGET_DIR"].includes(k)));
-  const gateRun = (...args) => spawnSync(gate, args, { cwd: root, encoding: "utf8", env: { ...process.env, ...home }, timeout: 60_000 });
+  const gateRun = (...args) => spawnSync(gate, args, { cwd: root, encoding: "utf8", env: { ...process.env, ...home }, timeout: GATE_WAIT });
   const cliRun = (cwd, ...args) => spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: "utf8", env: hostEnv, timeout: 30_000 });
 
   const rules = RULES.filter((r) => ["commit-citations", "notice-lock-digest", "rightkit-hooks-retired", "eol-policy", "file-url", "skip-checks"].includes(r.id));
@@ -156,7 +158,7 @@ test("the real 0.6.120 split: static pass, a real gate build using RightKit unsi
   assert.ok(elapsed < 15_000, "the walk took " + elapsed + " ms, over the 15 s budget");
 });
 
-test("FROZEN_V2: real CLI resolves --config repository and HEAD when invoked from an outside non-git working directory", { skip: SKIP, timeout: 120_000 }, (t) => {
+test("FROZEN_V2: real CLI resolves --config repository and HEAD when invoked from an outside non-git working directory", { skip: SKIP, timeout: GATE_WAIT }, (t) => {
   const { root } = fixture(t);
   const cfgFile = path.join(root, "app", "right-release.config.json");
   put(root, "app/right-release.config.json", JSON.stringify({ schema: 1, app: "fx", version: "1.2.3", targets: { mac: { signed: true, macPackage: {} } } }) + "\n");
@@ -172,7 +174,7 @@ test("FROZEN_V2: real CLI resolves --config repository and HEAD when invoked fro
   assert.equal(beforeRun.status, 2);
   assert.match(beforeRun.stderr, /refused at entry:/);
   assert.doesNotMatch(beforeRun.stderr, /not null/, "CLI must resolve the 40-hex HEAD of --config repo, never null from outside cwd");
-  const gateRun = (...args) => spawnSync(gate, args, { cwd: root, encoding: "utf8", env: { ...process.env, GATE_HOME: gateHome, GATE_CACHE_DIR: `${gateHome}-cache` }, timeout: 60_000 });
+  const gateRun = (...args) => spawnSync(gate, args, { cwd: root, encoding: "utf8", env: { ...process.env, GATE_HOME: gateHome, GATE_CACHE_DIR: `${gateHome}-cache` }, timeout: GATE_WAIT });
   assert.equal(gateRun("preflight", ".", "--commit", head2).status, 0);
   assert.equal(gateRun("build", ".", "--commit", head2, "--workspace", "app", "--to", "package").status, 0);
   const afterRun = cliOut("package", "--platform", "mac", "--config", cfgFile);
