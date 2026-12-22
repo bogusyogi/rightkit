@@ -14,6 +14,7 @@ mod health;
 mod identity;
 mod journal;
 mod launch;
+mod liveness;
 pub mod login_shell;
 #[cfg(any(unix, windows))]
 mod native_capture;
@@ -58,7 +59,7 @@ pub use bundled_helper::{
 pub use capture::{read_bounded, CapturedOutput, OutputCapture};
 pub use child_usage::ChildUsage;
 #[cfg(unix)]
-pub use descriptors::SanitizeDescriptors;
+pub use descriptors::{jobserver_descriptors, SanitizeDescriptors};
 pub use foreign::{
     find_processes, process_group_exists, suspend_current_process, sweep, sweep_descendants,
     sweep_matching, wait_process_group_empty, AdoptedIdentity, AdoptedSignal, CloseRequest,
@@ -70,6 +71,7 @@ pub use foreign::{resume_session, signal_session, suspend_session};
 pub use health::{HealthOutcome, HealthPolicy, HealthProbe, HealthTracker};
 pub use journal::{recover as recover_journal, JournalRecovery, WorkerJournal};
 pub use launch::{launch_app, launch_bundle, open_url};
+pub use liveness::{pid_liveness, PidLiveness};
 #[cfg(any(unix, windows))]
 pub use native_capture::NativeOutputCapture;
 pub use no_window::{command_std, NoWindow, CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW};
@@ -101,7 +103,7 @@ pub use stall::{
     StallWatchdog,
 };
 pub use stderr_tail::StderrTail;
-pub use terminal::status_inherited_terminal;
+pub use terminal::{command_terminal, status_inherited_terminal};
 #[cfg(unix)]
 pub use unix_child::UnixChild;
 pub use usage::{

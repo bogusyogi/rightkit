@@ -752,6 +752,12 @@ mod streamed_backend {
             .map_err(map_pty_error)?;
 
         let pid = streamed.id();
+        // The same tie as the other PTY backends (see `finish_unix_spawn`): the streamed PTY child
+        // leads its own session. A failure drops `streamed`, which kills the child's tree.
+        #[cfg(unix)]
+        if crate::shell::anchor_children_to_parent() {
+            super::tie_pty_child(pid)?;
+        }
         let reader = streamed
             .take_reader()
             .map_err(|_| EffectExecutionError::SpawnFailed)?

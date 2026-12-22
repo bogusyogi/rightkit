@@ -6,6 +6,7 @@
 - Breaking: `cloud_workspace::ExecutionTargetDisclosure` has six new fields (`shell_tools`, `background`, `spend`, `retention`, `deletion`, `credentials`), filled by `disclosure_for` (bogusyogi/coderight#581).
 - With `shell::set_anchor_children_to_parent`, a managed PTY child (an operator terminal) has its process group tied to the host, so it no longer survives a killed daemon (CodeRight cr#500).
 - That tie now covers the terminal's whole session, so jobs an interactive shell put in their own process groups die with the host too (coderight#448). Needs the `rightkit-child-process` release with `tie_session_to_parent`.
+- The session tie also covers the streamed PTY backend (`shell::set_managed_pty_streamed`) on macOS and Linux, which was still left untied (coderight#448).
 - Requires `rightkit-agent-config` 0.2.0.
 - Requires `rightkit-agent-engine-protocol` 0.5.0.
 - Requires `rightkit-child-process` 0.5.19.

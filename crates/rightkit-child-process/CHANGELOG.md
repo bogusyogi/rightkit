@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.5.19
+- New `command_terminal` (and `tokio_support::command_terminal`): a command for a child that writes to the user's terminal. No Windows creation flag, so the console stays attached; on Unix only descriptors 0 to 2 stay open (rightkit#1849).
+- New `pid_liveness(pid) -> PidLiveness` (`Alive`, `Dead`, `Unknown`), so callers need not run `kill -0` or `tasklist` (rightkit#1849).
+- New on Unix: `jobserver_descriptors()` and `SanitizeDescriptors::keep_jobserver`, which keep the jobserver pair open in a sanitized child (rightkit#1849).
 
 - New (macOS and Linux): `tie_session_to_parent(leader_pid)` ties every process of a terminal session, including jobs in their own process groups, to this process (coderight#448).
 
