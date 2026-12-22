@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Requires `rightkit-password-vault` 0.3.0.
+
 ## 0.1.3
 
 - Fix-forward for 0.1.2 (Reviewer BLOCK 7677763704, patch 7677786309): `RecoveryKeys` keeps its redacted `Debug` impl, and `recovery.rs` rejects ids that `valid_id` rejects (such as `a@b`) before delegating to `rightkit_vault_sync::recovery`, as `session.rs` and `pairing.rs` do. Regression test added.

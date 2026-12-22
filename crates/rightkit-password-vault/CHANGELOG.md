@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0
+
+- **Breaking:** `ItemDraft` has `meta` (`None` keeps the stored details) and `keep_history` (`false` for a program's own state). `ItemSummary` has `meta`. `ItemKind` has `Password` and `Record`. `Error` has `Conflict`.
+- Record details: template, favourite, tags, folder, sections and custom fields.
+- Earlier versions of an item, sealed with it: list, reveal, restore, clear. `Vault::edit` changes part of an item and refuses a stale revision.
+- A recoverable trash. Trashed items are left out of every list, read and search until restored.
+- `rotate_root` replaces the secret key and every collection key and seals every item again.
+- A small record that stays on this device, sealed under the root and never synced.
+- Collections can be detached from the file and attached again (travel mode).
+- `add_collection` refuses a name already in use. A failed write leaves the open vault as it was.
+
 ## 0.2.4
 
 - Added RFC 6238 TOTP module (`totp`, `TotpCode`) supporting HMAC-SHA1, HMAC-SHA256 and HMAC-SHA512 from raw Base32 or `otpauth://totp/...` URIs with zeroized pads, exposed via `Vault::totp` and `vault.totp` with exact-origin enforcement on `Channel::Extension` (RightPass RP-C21).

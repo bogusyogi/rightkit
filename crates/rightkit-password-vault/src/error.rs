@@ -32,6 +32,9 @@ pub enum Error {
     /// No item or collection with that id.
     #[error("no such {0}")]
     Unknown(&'static str),
+    /// The item changed since the caller read it.
+    #[error("the item was changed since it was read")]
+    Conflict,
     /// The OS random source failed.
     #[error("random source failed")]
     Random,
