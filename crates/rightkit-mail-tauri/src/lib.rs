@@ -1,9 +1,10 @@
 //! The Tauri side of a desktop mail app built on `rightkit-mail-engine`: the command wrappers
 //! under their frozen names, one invoke handler for them and the shell's own, the event bridge,
 //! the approval announcement, the image protocol responder, the app-lock commands and the quit
-//! hand-off. The app keeps its own Tauri builder, shell plugin, host services, tray and menu.
+//! hand-off, and in [`shell`] the whole desktop start over them.
 //!
-//! The app's order: `host::install`, [`verify_at_startup`], `ipc::start`, then a builder with
+//! An app calls [`shell::run`] with its [`shell::ShellConfig`]. One that builds its own shell keeps
+//! this order: `host::install`, [`verify_at_startup`], `ipc::start`, then a builder with
 //! [`image_protocol`], [`setup`] inside its setup closure and [`invoke_handler`].
 
 mod app_lock;
@@ -13,6 +14,7 @@ mod commands;
 mod image;
 mod outside;
 mod quit;
+pub mod shell;
 
 use std::sync::Arc;
 
