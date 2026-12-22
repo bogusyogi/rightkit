@@ -161,7 +161,7 @@ func FindOld(spec HostSpec, env HostEnv) []OldFinding {
 	}
 	n := 0
 	if err == nil {
-		_, n, err = withoutHooks(raw, oldHookMatch(env.Product, spec.ID), false)
+		_, n, _, err = withoutHooks(raw, oldHookMatch(env.Product, spec.ID), false)
 	}
 	if err != nil {
 		return append(out, OldFinding{Kind: "unreadable", File: file, Reason: err.Error()})
@@ -319,15 +319,23 @@ func editOld(spec HostSpec, env HostEnv, old OldFinding, file string) error {
 		return err
 	}
 	var next []byte
+	var behind []string
 	if old.Kind != "plugin" {
-		next, _, err = withoutHooks(raw, oldHookMatch(env.Product, spec.ID), spec.ID == "codex")
+		var taken int
+		next, taken, behind, err = withoutHooks(raw, oldHookMatch(env.Product, spec.ID), spec.ID == "codex")
+		if err == nil && taken == 0 && len(behind) > 0 {
+			return fmt.Errorf("%s: %s", file, hooksBehind(behind))
+		}
 	} else {
 		next, err = dropClaudeEntries(raw, old.Name, func(e claudeStoreEntry) bool { return e.Scope == old.Scope && e.ProjectPath == old.Project })
 	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", file, err)
 	}
-	return hostWriteWithBackup(file, raw, next, env)
+	if err := hostWriteWithBackup(file, raw, next, env); err != nil || len(behind) == 0 {
+		return err
+	}
+	return fmt.Errorf("%s: %s", file, hooksBehind(behind))
 }
 
 func hostDirectory(path string) bool {

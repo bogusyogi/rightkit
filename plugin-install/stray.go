@@ -3,7 +3,6 @@ package plugininstall
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -44,9 +43,9 @@ func FindStray(spec HostSpec, env HostEnv) []StrayFinding {
 				out = append(out, StrayFinding{Kind: s.Kind, File: path, Detail: d})
 			}
 		case StrayCodexDeadHook:
-			_, dead, err := withoutHooks(raw, deadCodexHook(env), true)
-			if errors.Is(err, errHookBehind) {
-				out = append(out, StrayFinding{Kind: s.Kind, File: path, Detail: err.Error(), Blocked: true})
+			_, dead, behind, err := withoutHooks(raw, deadCodexHook(env), true)
+			if len(behind) > 0 {
+				out = append(out, StrayFinding{Kind: s.Kind, File: path, Detail: hooksBehind(behind), Blocked: true})
 			}
 			if err == nil && dead > 0 {
 				out = append(out, StrayFinding{Kind: s.Kind, File: path, Detail: fmt.Sprintf("%d hook(s) start %s from %s/%s, where no release keeps a program", dead, env.Product.DisplayName, filepath.ToSlash(env.Current), env.Product.DeadCodexHooks)})
@@ -136,7 +135,7 @@ func dropPiLegacyEntries(raw []byte, settingsPath, current string) ([]byte, erro
 	return hostIndentJSON(hostEncodeObject(root))
 }
 
-// RemoveStray deletes every finding FindStray reports, one file at a time,
+// RemoveStray deletes every finding FindStray reports and does not block, one file at a time,
 // keeping a backup beside each file it rewrites. It returns the files
 // changed. A file that changed between scan and write is left untouched.
 func RemoveStray(spec HostSpec, env HostEnv) ([]string, error) {
@@ -166,7 +165,7 @@ func RemoveStray(spec HostSpec, env HostEnv) ([]string, error) {
 			next, err = dropPiLegacyEntries(raw, path, env.Current)
 		case StrayCodexDeadHook:
 			var dead int
-			if next, dead, err = withoutHooks(raw, deadCodexHook(env), true); err == nil && dead == 0 || errors.Is(err, errHookBehind) {
+			if next, dead, _, err = withoutHooks(raw, deadCodexHook(env), true); err == nil && dead == 0 {
 				continue
 			}
 		default:
