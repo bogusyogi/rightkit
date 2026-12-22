@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.18
+
+- When a file with unsaved edits was moved or deleted, the app says so and offers Save as, instead of offering to reload it.
+
 ## 0.3.17
 
 - Crop and Adjust show their names beside the icon, not under it.
