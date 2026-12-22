@@ -41,11 +41,35 @@ pub fn claim_or_exit(
     sink: EventSink,
     refused_line: &str,
 ) -> Option<SingleInstanceGuard> {
+    claim_or_exit_with(identifier, move |_| on_forwarded(), sink, refused_line)
+}
+
+/// [`claim_or_exit`] whose callback also receives the second launch's arguments and folder.
+///
+/// The arguments come from another process: check them as untrusted input and never treat them as
+/// permission. The callback runs on a service thread, possibly before this function returns, and
+/// the second launch waits for it, so only queue the message and return.
+///
+/// Several launches can arrive before setup has the app handle. Append each to a bounded queue the
+/// app owns (for example `Mutex<Vec<InstanceMessage>>`) and drain it in order from setup.
+/// [`ForwardedLaunch`] keeps only the latest payload. URLs can go straight to
+/// [`open_url::deliver_second_instance`](crate::open_url::deliver_second_instance), which needs no
+/// app handle.
+///
+/// One limit: while an older plugin-based copy is running, two new copies started at once can lose
+/// one launch's arguments. That launch exits 0 after reaching the other new copy, which then exits
+/// too and forwards only its own arguments to the old copy.
+pub fn claim_or_exit_with(
+    identifier: &str,
+    on_forwarded: impl Fn(InstanceMessage) + Send + Sync + 'static,
+    sink: EventSink,
+    refused_line: &str,
+) -> Option<SingleInstanceGuard> {
     let outcome = SingleInstance::claim_with_options(
         identifier,
         ClaimOptions::with_legacy(identifier).holding_legacy(),
         InstanceMessage::from_process(),
-        move |_message| on_forwarded(),
+        on_forwarded,
     );
     match outcome {
         ClaimOutcome::Primary(guard) => Some(guard),

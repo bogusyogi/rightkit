@@ -57,6 +57,20 @@ Windows waits on a retained process handle; macOS polls parent PID. After timeou
 
 `is_login_launch(args, uptime, login_arg, boot_window)` & `consume_marker(path)` are available everywhere; `seconds_since_boot()` & `normalized_load_average()` are macOS-only. Markers are best-effort startup hints, never authorization. Pass only an app-owned marker path from trusted native code; successful deletion consumes it once. Helper arguments never supply marker paths.
 
+## Start-up order
+
+`boot::begin(options, before_claim, claim)` runs the DevTools process-start guard, applies `BootOptions::webview_profile` (Windows only), runs `before_claim`, then runs `claim`. Call it before the database, any webview and any thread that reads the environment; run a private worker before it. A refused guard returns an error and runs nothing else.
+
+`claim` is the app's own claim call (`instance::arbitrate`, `single_instance_host::claim_or_exit_with` or another), so its service name and failure policy are the app's. `claim_instance: false` (an automation build) skips only the claim. `Boot::claim` holds what the claim returned; keep it for the whole run. `Boot::webview_profile` reports whether the profile was applied, and the app decides if a failure matters.
+
+`begin` does not read launch arguments. The shell plugin delivers the first launch's arguments, so an app using the plugin must not also call `open_url::capture_launch_args`.
+
+The plugin also makes its own instance claim by default. An app that claims through `begin` must set `.single_instance(false)` on the shell builder in every build. Otherwise the second claim can find this process's own claim and exit the app. `claim_instance: false` does not turn the plugin's claim off.
+
+`single_instance_host::claim_or_exit_with` gives its callback the second launch's arguments and folder. They are untrusted input. The callback runs on a service thread, possibly before the claim returns, and the second launch waits for it, so only queue the message. Several launches can arrive during start-up: append each to a bounded app-owned queue and drain it in order once setup has the `AppHandle`. `ForwardedLaunch` keeps only the latest payload. URLs can go straight to `open_url::deliver_second_instance`.
+
+While an older plugin-based copy is running, two new copies started at once can lose one launch's arguments.
+
 ## Platform support
 
 - macOS: native notifications and presence through `objc2` and related crates; `cfg(target_os = "macos")` in `src/` (for example `notify.rs`, `presence.rs`, `frameless.rs`).

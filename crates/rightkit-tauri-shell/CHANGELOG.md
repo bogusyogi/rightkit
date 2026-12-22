@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.16
+
+- Add `boot::begin(BootOptions, before_claim, claim)`: the DevTools process-start guard, the WebView2 profile (Windows), the app's pre-claim step and the app's own instance claim, in that order; `claim_instance: false` skips only the claim. The profile's user data folder is given to the debug-port check.
+- Add `single_instance_host::claim_or_exit_with`: `claim_or_exit` whose callback receives the second launch's arguments and folder. `claim_or_exit` is unchanged.
+
 ## 0.8.15
 
 - F12 (audit R2 W2-05, bogusyogi/rightkit#2099): opening an external link from navigation, restoring a window's saved placement and showing the main window on ready no longer discard their errors; each failure is written to stderr with the window label. Behaviour is otherwise unchanged.

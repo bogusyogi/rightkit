@@ -28,6 +28,7 @@ pub use rightkit_signal as signal;
 pub mod b64;
 #[cfg(feature = "background-update")]
 pub mod background_update;
+pub mod boot;
 pub mod broker;
 pub mod caller_gate;
 pub mod clipboard;
