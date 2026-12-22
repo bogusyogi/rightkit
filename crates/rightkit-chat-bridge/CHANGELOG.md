@@ -5,8 +5,8 @@
 - Fix: every Claude hook run opened every saved reply route (up to 30 days of them) to find the last day's. `Store::reply_routes_since` now skips a file last written before the window without opening it. On the Dell on 2026-12-22, 164 of 4,002 files are now opened; Microsoft Defender scans each one opened.
 - New (bogusyogi/rightkit#2470): `chat inbox --id <message-id>` prints one message the calling chat's hook claimed or handed over; read only.
 - Fix (bogusyogi/rightkit#2470): the Codex wake line and the "nothing new is waiting" note name `chat inbox --id <message-id>`.
-- Change (bogusyogi/rightkit#2470): claim records are kept 24 hours from the claim (was 7 days from queueing).
-- Fix: pruning examines every claim record, not only the first 200, and never removes a message whose body is still unconfirmed.
+- Change (bogusyogi/rightkit#2470): claim records are kept 24 hours from the claim (was 7 days from queueing); refused and resent marks 24 hours from when they were made.
+- Fix: pruning is no longer limited to the first 200 claim records: it works for up to one second a run, continues on the next, and never removes a message whose body is still unconfirmed.
 - Fix (bogusyogi/rightkit#2469): the "no chat matches" error no longer quotes the name twice.
 - Fix (bogusyogi/rightkit#2469): a restarted named chat is matched by its listed title, profile label included, not the raw registry name. An unnamed chat is still refused: its title is only the folder name, which any other unnamed chat there shares.
 - Fix: `Store::reply_routes_since` returns nothing, instead of panicking, for a time the system cannot represent.

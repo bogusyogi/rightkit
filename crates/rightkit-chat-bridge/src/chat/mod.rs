@@ -4296,9 +4296,7 @@ pub fn broadcast_from_roster_traced(
     }
     let total = plan.len() + outcomes.len();
     if total == 0 {
-        return Err(ChatError::NotFound(brand::branded(
-            "no chat matches those targets; see `@cli@ chat peers`",
-        )));
+        return Err(ChatError::NotFound("those targets".into()));
     }
     if total > FANOUT_LIMIT {
         return Err(ChatError::Invalid(format!(

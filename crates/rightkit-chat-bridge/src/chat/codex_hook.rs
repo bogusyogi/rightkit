@@ -646,6 +646,7 @@ fn resend_unconfirmed(dir: &Path, claimed_dir: &Path, sent: &Path, now: u64) {
     {
         return;
     }
+    restamp(&claimed_dir.join(format!("{id}.resent")));
     if rightkit_fs::rename_exclusive(sent, &dir.join(format!("{id}.txt"))).is_ok()
         && let Some(root) = chat_root()
     {
@@ -856,9 +857,9 @@ fn claim(dir: &Path, judged: bool) -> Claims {
         }
         if size > MESSAGE_CAP {
             // Never handed over cut: set aside, and the sender is told.
-            if rightkit_fs::rename_exclusive(&path, &claimed_dir.join(format!("{id}.refused")))
-                .is_ok()
-            {
+            let refused = claimed_dir.join(format!("{id}.refused"));
+            if rightkit_fs::rename_exclusive(&path, &refused).is_ok() {
+                restamp(&refused);
                 out.refused.push(id);
             }
             continue;
@@ -917,6 +918,14 @@ fn release_claims(dir: &Path, held: &[Claimed]) {
             );
         }
     }
+}
+
+/// A rename keeps the old write time, and `prune` ages these marks by it: start the age now.
+fn restamp(mark: &Path) {
+    let _ = std::fs::File::options()
+        .write(true)
+        .open(mark)
+        .and_then(|file| file.set_modified(SystemTime::now()));
 }
 
 fn prune(claimed_dir: &Path) {
