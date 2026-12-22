@@ -1072,7 +1072,7 @@
       "rightkit-mail-agent-cli": "0.1.0",
       "rightkit-mail-engine": "0.1.0",
       "rightkit-mail-gateway": "0.2.0",
-      "rightkit-mail-store": "0.3.1",
+      "rightkit-mail-store": "0.3.2",
       "rightkit-mail-tauri": "0.1.0",
       "rightkit-mcp": "0.10.2",
       "rightkit-media": "0.2.6",
