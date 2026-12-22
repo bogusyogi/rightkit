@@ -147,6 +147,23 @@ pub async fn fetch_sync(
     .await
 }
 
+/// [`fetch_sync`] that also reports the pass's rate-limit replies, waits and peak parallel
+/// fetches, whether the pass succeeded or failed.
+pub async fn fetch_sync_reporting(
+    client_id: &str,
+    client_secret: &str,
+    refresh_token: &str,
+    start_history_id: Option<&str>,
+) -> (Result<SyncWork, String>, SyncStats) {
+    super::pass_stats::collect(fetch_sync(
+        client_id,
+        client_secret,
+        refresh_token,
+        start_history_id,
+    ))
+    .await
+}
+
 /// `fetch_sync` over a client the caller built (for example `Google::with_store`), so the
 /// refresh token stays in the caller's store. Same pass deadline and same result.
 pub async fn fetch_sync_with(

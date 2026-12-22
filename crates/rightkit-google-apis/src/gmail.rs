@@ -1,6 +1,9 @@
 mod sync_full;
 pub use sync_full::FullSyncApi;
-pub use sync_full::{fetch_sync, fetch_sync_with};
+pub use sync_full::{fetch_sync, fetch_sync_reporting, fetch_sync_with};
+mod pass_stats;
+pub(crate) use pass_stats::observe_attempt;
+pub use pass_stats::SyncStats;
 mod message_fetch;
 use message_fetch::{get_full, get_metadata};
 mod types;
