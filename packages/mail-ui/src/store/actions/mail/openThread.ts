@@ -20,6 +20,7 @@ export async function openThreadAction(get: StoreGet, t: Thread) {
       current?.thread_id === t.thread_id
     );
   };
+  void s.loadSendAs(t.account_id);
   s.setShowImages(s.imagePolicy);
   s.setMoreOpenIdx(null);
   s.setLabelPickerOpen(false);

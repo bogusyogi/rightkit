@@ -253,12 +253,22 @@ export function parseLocalDraft(text: string): ComposeState | null {
   }
 }
 
-/** The first entry of a recipient list that holds no usable address. A comma inside a quoted name
- *  or angle brackets does not split entries. The engine checks the same before a send. */
-export function invalidRecipient(list: string): string | null {
+/** The entries of a recipient list. A comma inside a quoted name or angle brackets does not split. */
+export function recipientEntries(list: string): string[] {
   const entries = list.match(/(?:"(?:\\.|[^"\\])*"|<[^>]*>|[^,"<]|["<])+/g) ?? [];
-  for (const entry of entries.map((e) => e.trim()).filter(Boolean)) {
-    const address = /<([^<>]*)>$/.exec(entry)?.[1] ?? entry;
+  return entries.map((e) => e.trim()).filter(Boolean);
+}
+
+/** The address of one recipient entry: what its angle brackets hold, else the whole entry. */
+export function entryAddress(entry: string): string {
+  return /<([^<>]*)>$/.exec(entry)?.[1] ?? entry;
+}
+
+/** The first entry of a recipient list that holds no usable address. The engine checks the same
+ *  before a send. */
+export function invalidRecipient(list: string): string | null {
+  for (const entry of recipientEntries(list)) {
+    const address = entryAddress(entry);
     if (!/^[^\s@<>(),;:"\\[\]]+@[^\s@<>(),;:"\\[\]]+\.[^\s@<>(),;:"\\[\].]+$/.test(address)) return entry;
   }
   return null;

@@ -171,6 +171,7 @@ export {
   useAiSettings,
 } from "./models/useAppSettings.js";
 export { createMailSecrets, createSemanticModelsBackend } from "./models/settingsBackends.js";
+export * from "./models/useLocalLogs.js";
 export { reportFailure, reportRenderError } from "./lib/reportFailure.js";
 export * from "./workspaceHost.js";
 export * from "./workspaceViews.js";

@@ -21,6 +21,8 @@ fn main() {
 
 Commands: `doctor`, `accounts`, `search`, `thread`, `labels`, `draft`, `send`, `forward`, `delete`, `label`, `archive`, `move`, `attachment`, `approval`. `--dry-run` prints the request and sends nothing. The app must be running.
 
+`contract(&CONFIG, &ContractApp { .. })` returns the client's app contract, for the app's read-only `contract` answer (`rightkit_agent_tools::contract_entry`). `ContractWording::default()` supplies the text.
+
 ## Why not an existing crate
 
 - `rightkit-agent-tools` is the calling side: it registers tools and gates the calls an agent makes. It is not the client binary of one app's service, with its pairing key and host check.

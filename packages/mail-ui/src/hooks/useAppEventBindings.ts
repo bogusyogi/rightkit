@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { createTrailingDebounce, type Debounced } from "../lib/debounce.js";
 import {
   isAutostart,
@@ -61,14 +61,31 @@ export function useAppEventBindings({
     })
       .then((u) => uns.push(u))
       .catch(() => {});
-    listen<string>(events.mailto, (e) => {
+    return () => uns.forEach((u) => u());
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- openCompose/setView are recreated every render; tracking them would tear down and resubscribe these Tauri listeners on every render instead of only on account/signature change.
+  }, [activeAccount, signature]);
+
+  // The shell holds mailto links until `<event>-ready`: said once the listener is up and there is
+  // an unlocked account to write from.
+  useEffect(() => {
+    let live = true;
+    let unlisten: (() => void) | undefined;
+    const { mailto } = mailHost().events;
+    listen<string>(mailto, (e) => {
       if (typeof e.payload === "string") handleMailto(e.payload);
     })
-      .then((u) => uns.push(u))
+      .then((u) => {
+        if (!live) return u();
+        unlisten = u;
+        if (activeAccount && appUnlocked) return emit(`${mailto}-ready`);
+      })
       .catch(() => {});
-    return () => uns.forEach((u) => u());
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- openCompose/setView/handleMailto are recreated every render; tracking them would tear down and resubscribe these Tauri listeners on every render instead of only on account/signature change.
-  }, [activeAccount, signature]);
+    return () => {
+      live = false;
+      unlisten?.();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- handleMailto reads the store when called; the listener changes only with the account or the lock.
+  }, [activeAccount, appUnlocked]);
 
   // At most one badge IPC per 500 ms, always carrying the latest count.
   const badgeCountRef = useRef(countsTotal);

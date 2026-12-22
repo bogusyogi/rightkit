@@ -8,6 +8,8 @@ export interface AttachmentMeta {
   size: number;
   /** Set when the body can reference the part as `cid:`. */
   content_id?: string | null;
+  /** The stored listing never recorded Content-IDs: `content_id` is unknown, not absent. */
+  content_id_unknown?: boolean;
 }
 
 export interface AttachmentPreview {

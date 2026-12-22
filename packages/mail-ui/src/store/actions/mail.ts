@@ -16,8 +16,6 @@ import {
   markThreadUnread,
   scanFile,
   bulkAction,
-  archiveThread,
-  trashThread,
   folderCount,
   appendDiag,
   deleteDrafts,
@@ -111,6 +109,14 @@ type MailActions = Pick<
   | "navTo"
   | "actOnOpen"
 >;
+
+/** The Gmail label of the rows on screen: over a search that is not the sidebar folder. */
+function rowsLabel(s: ReturnType<StoreGet>): string {
+  const acting = actionScope(s.folder, s.query, s.searchHere, s.activeLabel);
+  return s.activeLabel && (!s.query.trim() || (acting === "search" && s.searchHere))
+    ? s.activeLabel
+    : FOLDER_LABEL[acting === "search" ? "allmail" : acting];
+}
 
 /** Re-read the rows in view after a change. Unlike bumping reloadKey, this leaves the
  *  selection and keyboard focus alone. A search runs again. */
@@ -365,12 +371,7 @@ export function mailActions(get: StoreGet): MailActions {
     runBulk: async (action, refs) => {
       const s = get();
       if (refs.length === 0) return;
-      // The Gmail label of the rows on screen: over a search that is not the sidebar folder.
-      const acting = actionScope(s.folder, s.query, s.searchHere, s.activeLabel);
-      const scope =
-        s.activeLabel && (!s.query.trim() || (acting === "search" && s.searchHere))
-          ? s.activeLabel
-          : FOLDER_LABEL[acting === "search" ? "allmail" : acting];
+      const scope = rowsLabel(s);
       // Already in Trash: there is no further delete to do.
       if (action === "trash" && scope === "TRASH") return;
       const keys = new globalThis.Set(refs.map(keyOf));
@@ -413,7 +414,7 @@ export function mailActions(get: StoreGet): MailActions {
       const s = get();
       const refs = groups.flatMap((g) => g.refs);
       if (refs.length === 0) return;
-      const scope = s.activeLabel ?? FOLDER_LABEL[s.folder];
+      const scope = rowsLabel(s);
       const gone = new globalThis.Set(
         groups.filter((g) => g.remove.includes(scope)).flatMap((g) => g.refs.map(keyOf)),
       );
@@ -448,7 +449,7 @@ export function mailActions(get: StoreGet): MailActions {
       s.setListSnoozeOpen(false);
       if (refs.length === 0) return;
       const keys = new globalThis.Set(refs.map(keyOf));
-      if (bulkLeavesScope("snooze", s.activeLabel ?? FOLDER_LABEL[s.folder])) {
+      if (bulkLeavesScope("snooze", rowsLabel(s))) {
         const drop = (prev: Thread[]) => prev.filter((x) => !keys.has(keyOf(x)));
         s.setThreads(drop);
         s.setResults(drop);
@@ -474,7 +475,7 @@ export function mailActions(get: StoreGet): MailActions {
       const s = get();
       if (refs.length === 0) return;
       const keys = new globalThis.Set(refs.map(keyOf));
-      if (bulkLeavesScope("unsnooze", s.activeLabel ?? FOLDER_LABEL[s.folder])) {
+      if (bulkLeavesScope("unsnooze", rowsLabel(s))) {
         const drop = (prev: Thread[]) => prev.filter((x) => !keys.has(keyOf(x)));
         s.setThreads(drop);
         s.setResults(drop);
@@ -581,56 +582,42 @@ const refreshCounts = (s: ReturnType<StoreGet>) => {
     .catch(() => {});
 };
 
-const actArchive: ActOnOpenFn = (get, ref) => {
+/** Take the open thread out of the list, offering an Undo of exactly the labels that changed. */
+function moveOpen(get: StoreGet, ref: ThreadRef, action: "archive" | "trash" | "spam", done: string) {
   const s = get();
   const advance = nextThreadAfter(s, ref);
   s.setThreads((prev) => prev.filter((x) => !sameAsRef(ref)(x)));
   s.setResults((prev) => prev.filter((x) => !sameAsRef(ref)(x)));
-  archiveThread(ref.account_id, ref.thread_id)
-    .then(() => {
+  // Whether the toast on screen is still this move's.
+  const toasted = () => get().undo?.refs[0] === ref;
+  // Whether it is, or has timed out: a slow call still gets its Undo, never over another toast.
+  const free = () => !get().undo || toasted();
+  bulkAction([ref], action)
+    .then((changes) => {
+      if (free()) {
+        if (changes.length) s.showUndo(done, [ref], "revert", changes);
+        else s.clearUndo();
+      }
       refreshCounts(s);
       folderCount("DRAFT", s.activeAccount)
         .then(s.setDraftCount)
         .catch(() => {});
     })
-    .catch(() => {});
-  s.showUndo(mailLabels().threadArchived, [ref], "unarchive");
+    .catch((e) => {
+      // The thread is still there: report it and bring the row back.
+      if (toasted()) s.clearUndo();
+      s.setErr(String(e));
+      s.setReloadKey((k) => k + 1);
+      s.setSearchRun((n) => n + 1);
+    });
+  // A plain notice until the changes to reverse are known.
+  s.showUndo(done, [ref], "");
   advance();
-};
+}
 
-const actTrash: ActOnOpenFn = (get, ref) => {
-  const s = get();
-  const advance = nextThreadAfter(s, ref);
-  s.setThreads((prev) => prev.filter((x) => !sameAsRef(ref)(x)));
-  s.setResults((prev) => prev.filter((x) => !sameAsRef(ref)(x)));
-  trashThread(ref.account_id, ref.thread_id)
-    .then(() => {
-      refreshCounts(s);
-      folderCount("DRAFT", s.activeAccount)
-        .then(s.setDraftCount)
-        .catch(() => {});
-    })
-    .catch(() => {});
-  s.showUndo(mailLabels().threadTrashed, [ref], "untrash");
-  advance();
-};
-
-const actSpam: ActOnOpenFn = (get, ref) => {
-  const s = get();
-  const advance = nextThreadAfter(s, ref);
-  s.setThreads((prev) => prev.filter((x) => !sameAsRef(ref)(x)));
-  s.setResults((prev) => prev.filter((x) => !sameAsRef(ref)(x)));
-  bulkAction([ref], "spam")
-    .then(() => {
-      refreshCounts(s);
-      folderCount("DRAFT", s.activeAccount)
-        .then(s.setDraftCount)
-        .catch(() => {});
-    })
-    .catch(() => {});
-  s.showUndo(mailLabels().threadSpammed, [ref], "unspam");
-  advance();
-};
+const actArchive: ActOnOpenFn = (get, ref) => moveOpen(get, ref, "archive", mailLabels().threadArchived);
+const actTrash: ActOnOpenFn = (get, ref) => moveOpen(get, ref, "trash", mailLabels().threadTrashed);
+const actSpam: ActOnOpenFn = (get, ref) => moveOpen(get, ref, "spam", mailLabels().threadSpammed);
 
 const actRead: ActOnOpenFn = (get, ref) => {
   const s = get();

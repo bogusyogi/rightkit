@@ -304,10 +304,11 @@ export function useThreadView() {
   /** Snooze the open thread until `untilMs`, then return to the list. */
   function snoozeOpen(untilMs: number) {
     if (!openThread) return;
-    snoozeThread(openThread.account_id, openThread.thread_id, untilMs)
-      .then(() => {
+    const { account_id, thread_id } = openThread;
+    snoozeThread(account_id, thread_id, untilMs)
+      .then((before) => {
         setOpenThread(null);
-        showUndo(mailLabels().threadSnoozed, [], "");
+        showUndo(mailLabels().threadSnoozed, [{ account_id, thread_id, until_ms: before }], "unsnooze");
         setReloadKey((k) => k + 1);
         setSearchRun((n) => n + 1);
       })
@@ -365,6 +366,8 @@ export function useThreadView() {
       }
       const attachments = [];
       for (const a of m.has_attachments ? await listAttachments(account, m.message_id) : []) {
+        // With images in the body, a file of unknown Content-ID may be one of them.
+        if (inline.size && a.content_id_unknown) throw new Error(mailLabels().draftImagesUnreadable);
         // An image already embedded in the body must not also go as a file.
         if (a.content_id && inline.has(a.content_id)) continue;
         const file = await previewAttachment(account, m.message_id, a.attachment_id, a.filename, a.mime_type);

@@ -17,6 +17,7 @@ export function useComposeSettingsModel(useStore: <T>(selector: (state: AppState
   const setAliasSigs = useStore((s) => s.setAliasSigs);
   const snippets = useStore((s) => s.snippets);
   const setSnippets = useStore((s) => s.setSnippets);
+  const setAccountSigs = useStore((s) => s.setAccountSigs);
   const snipName = useStore((s) => s.snipName);
   const snipBody = useStore((s) => s.snipBody);
   const setSnipName = useStore((s) => s.setSnipName);
@@ -34,7 +35,9 @@ export function useComposeSettingsModel(useStore: <T>(selector: (state: AppState
       .catch((e) => setErr(String(e)));
   };
   const saveSignature = () => {
-    if (activeAccount) void setSignature(activeAccount, signature).catch((e) => setErr(String(e)));
+    if (!activeAccount) return;
+    setAccountSigs((prev) => ({ ...prev, [activeAccount]: signature }));
+    void setSignature(activeAccount, signature).catch((e) => setErr(String(e)));
   };
   const saveAliasSignature = (text: string) => {
     const next = { ...aliasSigs, [aliasKey]: text };

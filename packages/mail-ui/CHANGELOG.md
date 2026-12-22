@@ -1,6 +1,10 @@
 # Changelog
 
 ## 0.4.0
+- Fix: a reply opens without waiting for the send-as list (loaded on account activation, new store action `loadSendAs`); Reply all drops your own addresses and repeats; `mailto:` links held by the shell arrive (`<mailto event>-ready`); SVG `xlink:href` links open; Undo of archive, trash and spam on the open thread restores only the labels that changed, and a failure is reported; list relabel and snooze during a search use the rows on screen; single-thread snooze has Undo; an earlier draft can be edited and the forward shortcut skips drafts.
+- Fix: Undo of a slow archive, trash or spam is offered when its plain notice has already gone; a new message opened before the signature has loaded (`mailto:` at start-up) still gets it, and two opened at once are both kept.
+- Fix: a draft with images in its body does not reopen while the Content-IDs of its stored attachments are unknown, so no image is attached twice.
+- Add `useLocalLogs({ logs, supportAddress, labels })`, the headless model of the local-log screen (tail, copy, reveal, clear, support mail), and `LOCAL_LOG_MAX_BYTES`.
 - Fix: a failed send comes back as a draft only when nothing was queued; when that cannot be told yet (app locked), it is checked again after unlock, so a sent message is not offered for sending again.
 - Fix: Reply and Reply all to your own message, also from the message, its menu and the keyboard, address the people it was sent to, send-as aliases included; an unsent draft is never answered.
 - Fix: label views and searches take the toolbar, reader, message menu, banner, snooze shortcut and bulk scope of the rows on screen, not of the sidebar folder; the draft banner follows the message.

@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.3.0
+- Fix: a sync keeps the local `MUTED` marker, and a new message of a muted thread is stored muted and outside the inbox until the thread is unmuted. A muted thread moved back to the inbox in Gmail comes back here.
+- `db::list_message_attachments` marks rows whose Content-ID was never recorded (`content_id_unknown`).
+- New `db::newest_user_work_ms`: the newest queued message, label change or local draft change.
 - Schema 23: attachment rows keep their Content-ID, so a stored listing carries `content_id`; new `db::attachment_content_ids_unknown` reports rows stored before it, which `db::save_message_attachments` fills in.
 - Added `db::list_threads_page` / `db::ListPage` (keyset cursor, unread only, sort, limit) and `db::count_threads`; the Snoozed list is now newest first.
 

@@ -5,6 +5,7 @@
 //! refusal exits 1, bad usage exits 2.
 
 mod cli;
+mod contract;
 mod doctor;
 mod envelope;
 mod execute;
@@ -12,6 +13,7 @@ mod keystore;
 mod link;
 
 use cli::{Command, Parsed};
+pub use contract::{contract, ContractApp, ContractWording};
 use keystore::KeySource;
 use link::Link;
 use rightkit_roots::mode;
