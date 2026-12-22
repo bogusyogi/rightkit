@@ -41,6 +41,8 @@ struct Log {
     files: BTreeMap<String, Vec<u8>>,
     /// Another device's entries, which arrive just before the next one that is appended.
     late: Vec<RosterEntry>,
+    /// The code every new device list entry is refused with.
+    refuse_roster: Option<&'static str>,
 }
 
 impl Log {
@@ -76,6 +78,12 @@ impl SyncServer for MemServer {
     }
     fn roster_append(&self, entry: &RosterEntry) -> Answer<AppendOutcome> {
         let mut log = held(&self.0);
+        if let Some(code) = log.refuse_roster {
+            return Err(TransportError::Refused {
+                code: RefusalCode::Roster(code.into()),
+                message: "refused for the test".into(),
+            });
+        }
         let late = std::mem::take(&mut log.late);
         log.roster.extend(late);
         match log.roster.iter().find(|e| e.seq == entry.seq) {
@@ -454,6 +462,34 @@ fn join(approver: &Device, server: &MemServer) -> R<Device> {
     assert_eq!(joined["joined"], true);
     new.sync()?;
     Ok(new)
+}
+
+#[test]
+fn a_first_device_refused_for_another_account_says_so_and_syncs_once_that_is_put_right() -> R {
+    let server = MemServer::default();
+    held(&server.0).refuse_roster = Some("account_mismatch");
+    let first = Device::new("first", &server)?;
+    first.run("vault.create", json!({ "password": PASSPHRASE }))?;
+    first.save(None, &first.first_collection()?, "one")?;
+    let host = json!({ "host": "sync.example.com" });
+    first.run("vault.sync.configure", host)?;
+    for _ in 0..2 {
+        let status = first.run("vault.sync.now", json!({}))?;
+        assert_eq!(status["code"], "account_mismatch", "{status}");
+        assert_eq!(status["state"], "error");
+        assert_eq!(status["member"], false);
+        assert_eq!(status["last_sync_at"], Value::Null);
+        assert_eq!(status["refused_ops"], 0, "its own unsent change is not one");
+    }
+
+    held(&server.0).refuse_roster = None;
+    let status = first.sync()?;
+    assert_eq!(status["member"], true);
+    assert_eq!(status["pending_ops"], 0);
+    let second = join(&first, &server)?;
+    second.sync()?;
+    assert_eq!(second.titles()?, ["one"]);
+    Ok(())
 }
 
 #[test]
