@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Fixed: an MDX page follows the dark theme. Its light text was drawn on a white page.
+
 ## 0.3.1
 
 - Fixed: a page shown beside another one keeps its content while the other is active.

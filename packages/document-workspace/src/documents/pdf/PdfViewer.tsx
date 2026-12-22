@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { createShortcutRegistry } from "@rightkit/react-shell";
 import * as pdfjs from "pdfjs-dist";
 import type { PDFDocumentProxy, PageViewport } from "pdfjs-dist";
+import "@rightkit/pdf-ui/styles.css"; // the password prompt
 import "pdfjs-dist/web/pdf_viewer.css"; // .textLayer positioning + annotation styles
 import type { SearchProvider, ViewMeta } from "@rightkit/document-core/documents/types";
 import { boundedCanvasDpr, highlightSpan, viewportRotation } from "./pdfShared.js";
