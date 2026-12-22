@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Fixed: on a Mac with scripts off, a link to another local page loaded the app inside the page area. It opens the page now, and links to a section of the same page scroll to it.
+
 ## 0.3.1
 
 - Fixed: changing a paragraph to a quote, code block or container crashed the page view.

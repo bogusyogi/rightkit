@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.9
+
+- Fixed: Reset clears the edits at once. It asked a question whose answer was ignored; Undo brings the edits back.
+
 ## 0.3.8
 - Changed: moving text on an image is one undo step for the whole drag, drawn once per frame, and the editor keeps 200 undo steps.
 

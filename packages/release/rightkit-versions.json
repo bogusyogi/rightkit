@@ -26,11 +26,11 @@
     "@rightkit/ci": "0.5.4",
     "@rightkit/config": "0.1.1",
     "@rightkit/doc-render": "0.2.2",
-    "@rightkit/document-core": "0.3.3",
-    "@rightkit/document-workspace": "0.3.6",
+    "@rightkit/document-core": "0.3.4",
+    "@rightkit/document-workspace": "0.3.7",
     "@rightkit/docx-editor": "0.2.1",
     "@rightkit/hooks": "0.1.2",
-    "@rightkit/html-editor": "0.3.1",
+    "@rightkit/html-editor": "0.3.2",
     "@rightkit/i18n": "0.2.1",
     "@rightkit/issues-tracker": "0.1.0",
     "@rightkit/legal": "0.6.4",
@@ -42,7 +42,7 @@
     "@rightkit/mail-ui": "0.4.2",
     "@rightkit/markdown-editor": "0.3.3",
     "@rightkit/media-gen-ui": "0.2.1",
-    "@rightkit/media-ui": "0.3.8",
+    "@rightkit/media-ui": "0.3.9",
     "@rightkit/onboarding": "0.6.14",
     "@rightkit/outdated": "0.3.1",
     "@rightkit/pdf-ui": "0.3.1",
@@ -139,7 +139,8 @@
       "0.2.0",
       "0.3.0",
       "0.3.1",
-      "0.3.2"
+      "0.3.2",
+      "0.3.3"
     ],
     "@rightkit/document-workspace": [
       "0.2.1",
@@ -148,7 +149,8 @@
       "0.3.2",
       "0.3.3",
       "0.3.4",
-      "0.3.5"
+      "0.3.5",
+      "0.3.6"
     ],
     "@rightkit/docx-editor": [
       "0.1.2",
@@ -201,7 +203,8 @@
     ],
     "@rightkit/html-editor": [
       "0.2.0",
-      "0.3.0"
+      "0.3.0",
+      "0.3.1"
     ],
     "@rightkit/i18n": [
       "0.1.0",
@@ -283,7 +286,8 @@
       "0.3.3",
       "0.3.4",
       "0.3.6",
-      "0.3.7"
+      "0.3.7",
+      "0.3.8"
     ],
     "@rightkit/onboarding": [
       "0.1.0",
@@ -1221,12 +1225,12 @@
       "@rightkit/ci": "0.5.4",
       "@rightkit/config": "0.1.1",
       "@rightkit/doc-render": "0.2.2",
-      "@rightkit/document-core": "0.3.3",
-      "@rightkit/document-workspace": "0.3.6",
+      "@rightkit/document-core": "0.3.4",
+      "@rightkit/document-workspace": "0.3.7",
       "@rightkit/docx-editor": "0.2.1",
       "@rightkit/git": "0.2.42",
       "@rightkit/hooks": "0.1.2",
-      "@rightkit/html-editor": "0.3.1",
+      "@rightkit/html-editor": "0.3.2",
       "@rightkit/i18n": "0.2.1",
       "@rightkit/issues-tracker": "0.1.0",
       "@rightkit/legal": "0.6.4",
@@ -1238,7 +1242,7 @@
       "@rightkit/mail-ui": "0.4.2",
       "@rightkit/markdown-editor": "0.3.3",
       "@rightkit/media-gen-ui": "0.2.1",
-      "@rightkit/media-ui": "0.3.8",
+      "@rightkit/media-ui": "0.3.9",
       "@rightkit/onboarding": "0.6.14",
       "@rightkit/outdated": "0.3.1",
       "@rightkit/pdf-ui": "0.3.1",

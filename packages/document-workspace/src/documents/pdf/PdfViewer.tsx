@@ -399,6 +399,9 @@ export function PdfViewer({
     setRotation,
     setFitMode,
   });
+  // The panel choice carries over between files. A PDF without an outline shows no empty panel.
+  const hasOutline = !!outline && outline.length > 0;
+  const shownPanel = panel === "outline" && !hasOutline ? null : panel;
 
   useEffect(() => {
     if (!registerPrint) return;
@@ -1913,8 +1916,8 @@ export function PdfViewer({
           </div>
         )}
         <PdfToolbar
-          panel={panel}
-          hasOutline={!!outline && outline.length > 0}
+          panel={shownPanel}
+          hasOutline={hasOutline}
           current={current}
           numPages={numPages}
           pageDraft={pageDraft}
@@ -1963,7 +1966,7 @@ export function PdfViewer({
 
         <div className="flex min-h-0 flex-1">
         <PdfViewerBody
-          panel={panel}
+          panel={shownPanel}
           outline={outline}
           pdfDoc={pdfDoc}
           numPages={numPages}

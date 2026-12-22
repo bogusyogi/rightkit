@@ -90,8 +90,8 @@ export function FindBar({
   }, []);
 
   useEffect(() => {
-    setShowReplace(initialReplaceMode && !!provider?.canReplace);
-  }, [initialReplaceMode, provider]);
+    setShowReplace(initialReplaceMode);
+  }, [initialReplaceMode]);
 
   // Escape closes the bar. Bubble phase on the window, like the handler it replaces, so a modal
   // that takes Escape in the capture phase (the Link dialog) keeps Find open beneath it.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- Changed: the error dialog is titled “Something went wrong”. It also covers saving, not only opening.
+
 ## 0.3.3
 
 - Fixed: changing the theme after an upgrade keeps the reading column. It went back to the old full width.
