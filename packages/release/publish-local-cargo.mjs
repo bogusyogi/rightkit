@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { directCargoPath } from "./managed-cargo.mjs";
 import { readGateStored } from "./gate-release-admission.mjs";
+import { archiveTar } from "./stage-sidecar.mjs";
 
 export const CARGO_KEYCHAIN_SERVICE = "cargo-registry:https://github.com/rust-lang/crates.io-index";
 const KEYCHAIN_READ_MS = 60_000;
@@ -104,7 +105,7 @@ export async function publishLocalCargo(argv, { run = (cmd, args, opts) => spawn
     const archive = run("git", ["archive", "--format=tar", commit, "crates"], { cwd: o.repo, maxBuffer: 1 << 30 });
     if (archive.status !== 0) fail(`git archive ${commit} crates failed`);
     // Git Bash puts GNU tar first on PATH, and that one reads `C:\…` as a remote host.
-    const tar = platform === "win32" ? path.win32.join(env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
+    const tar = archiveTar({ platform, env });
     const unpacked = run(tar, ["-x", "-C", work], { input: archive.stdout });
     if (unpacked.status !== 0) fail(`unpacking the commit's crate folder failed (${tar}): ${String(unpacked.stderr ?? unpacked.error?.message ?? "").trim()}`);
     const manifestPath = path.join(work, dir, "Cargo.toml");

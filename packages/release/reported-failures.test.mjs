@@ -195,7 +195,7 @@ test("L266: npm publish says published only when an install can resolve the vers
   const said = [];
   const run = (command, args) => {
     if (command === "git") return { status: 0, stdout: args[0] === "rev-parse" ? `${"a".repeat(40)}\n` : args[0] !== "show" ? "" : args[1].endsWith(".gate.toml") ? "" : JSON.stringify(manifest) };
-    if (command === "tar") return { status: 0, stdout: JSON.stringify(manifest) };
+    if (/(^|\\)tar(\.exe)?$/.test(command)) return { status: 0, stdout: JSON.stringify(manifest) };
     if (command === "curl") return !published ? { status: 0, stdout: "{}\n404" } : args.at(-1).endsWith("/9.9.9") ? { status: 0, stdout: `${JSON.stringify({ version: "9.9.9", dist: { shasum } })}\n200` } : { status: 0, stdout: JSON.stringify({ versions: {}, "dist-tags": {} }) };
     if (args.includes("publish") || command === "npm") published = true;
     return { status: 0, stdout: "" };
@@ -375,4 +375,16 @@ test("L308: a host that cannot read the upload token still builds; the token is 
     credentialStore: createCredentialStore({ env: {}, platform: "darwin", readKeychain, readFile: () => undefined }) }).join("\n");
   assert.match(doctor(() => undefined), /Cloudflare API token is not in the protected credential store/);
   assert.match(doctor(() => "\n"), /Cloudflare API token is in the protected credential store but blank/);
+});
+
+test("L309: the check before a compile runs in any checkout, at any commit; the doctor still wants the main one on a branch", () => {
+  const root = checkout({ "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}", "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+    "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.0.0", buildInputs: { include: ["package.json", "pnpm-lock.yaml"] }, distribution: { provider: "r2-rightapps" }, targets: { mac: {} } }) });
+  // One rule refuses both a worktree and a detached commit; a second checkout is not made here (G23).
+  execFileSync("git", ["checkout", "-q", "--detach"], { cwd: root });
+  const ask = (flag) => { const r = spawnSync(process.execPath, [path.join(import.meta.dirname, "release.mjs"), flag, "--platform", "mac", "--config", path.join(root, "right-release.config.json")], { cwd: root, encoding: "utf8" }); return r.stdout + r.stderr; };
+  const before = ask("--before-compile");
+  assert.doesNotMatch(before, /primary Git/, before);
+  assert.match(before, /preflight found/, "the checks themselves were asked");
+  assert.match(ask("--doctor"), /detached HEAD is forbidden/);
 });

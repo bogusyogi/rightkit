@@ -1,4 +1,8 @@
 # Changelog
+## 0.6.120-rc.31
+- Fixed: `right-release before-compile` runs in a git worktree and at a detached commit. Since rc.28 it asked for the main checkout, which only a build or a release needs (CodeRight).
+- Fixed: `publish-local npm` on Windows unpacks with Windows' own `tar`, as `publish-local cargo` does. From Git Bash it took the shell's `tar`, which cannot read a `C:\` path (HeardRight, "unpacking the commit's tree failed").
+
 ## 0.6.120-rc.30
 - Fixed: `right-release before-compile` no longer asks for the R2 upload token or the other machine. Since rc.28 an app that uploads to R2 could not start a build on a host whose token was not readable (ScrapeRight, RightPass and ViewRight, all refused at `release-root`). Both rows now say NOT RUN there; `right-release doctor` and the upload still ask.
 - Changed: a stored secret that is blank is reported as blank, not as missing.

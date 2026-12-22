@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 import { NPM_KEYCHAIN_SERVICE, readKeychainToken } from "./publication-gate.mjs";
 import { GATE_PACKAGE, gateReleaseGuard } from "./gate-release-admission.mjs";
+import { archiveTar } from "./stage-sidecar.mjs";
 
 const REGISTRY = "https://registry.npmjs.org/";
 // The workspace of .gate.toml whose `package` step packs @rightkit/release: its output is the only archive the guard admits.
@@ -135,7 +136,7 @@ export function publishLocalNpm(argv, { run = (cmd, args, opts) => spawnSync(cmd
       if (!fs.existsSync(o.archive)) fail(`--archive ${o.archive} does not exist`);
       tgzFile = path.join(work, path.basename(o.archive));
       fs.copyFileSync(o.archive, tgzFile, fs.constants.COPYFILE_EXCL);
-      const inner = run("tar", ["-xzOf", path.basename(tgzFile), "package/package.json"], { cwd: work, encoding: "utf8", maxBuffer: 1 << 24 });
+      const inner = run(archiveTar({ platform }), ["-xzOf", path.basename(tgzFile), "package/package.json"], { cwd: work, encoding: "utf8", maxBuffer: 1 << 24 });
       let packedManifest = null;
       try { packedManifest = inner.status === 0 ? JSON.parse(String(inner.stdout ?? "")) : null; } catch { packedManifest = null; }
       if (!packedManifest) fail(`--archive ${o.archive} has no readable package/package.json`);
@@ -146,7 +147,7 @@ export function publishLocalNpm(argv, { run = (cmd, args, opts) => spawnSync(cmd
       fs.mkdirSync(tree);
       const archive = run("git", ["archive", "--format=tar", commit], { cwd: o.repo, maxBuffer: 1 << 30 });
       if (archive.status !== 0) fail(`git archive ${commit} failed`);
-      const tarIn = run("tar", ["-x", "-f", "-", "-C", tree], { input: archive.stdout });
+      const tarIn = run(archiveTar({ platform }), ["-x", "-f", "-", "-C", tree], { input: archive.stdout });
       if (tarIn.status !== 0) fail("unpacking the commit's tree failed");
       const install = tool("pnpm", ["install", "--frozen-lockfile", "--offline", "--ignore-scripts", "--ignore-pnpmfile", "--store-dir", checkoutStoreDir(o.repo), "--filter", `${o.pkg}...`], { cwd: tree, encoding: "utf8", maxBuffer: 1 << 28 });
       if (install.status !== 0) fail(`pnpm install (offline, frozen lockfile) for ${o.pkg} failed: ${String(install.stderr || install.stdout || "").trim().split(/\r?\n/).slice(-3).join(" | ")}`);

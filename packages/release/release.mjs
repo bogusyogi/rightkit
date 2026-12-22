@@ -244,7 +244,8 @@ let doctorInvocation;
 if (opts.doctor) {
   const invocationRoot = path.dirname(configPath);
   const repoRoot = git(invocationRoot, ["rev-parse", "--show-toplevel"]);
-  assertPrimaryReleaseCheckout(repoRoot);
+  // A preflight runs in any checkout: it builds and signs nothing. The main checkout is asked for by what does.
+  if (!opts.beforeCompile) assertPrimaryReleaseCheckout(repoRoot);
   const relativeConfig = path.relative(repoRoot, configPath).replaceAll("\\", "/");
   if (relativeConfig.startsWith("../")) fail("release config must live inside the Git repository");
   const commit = git(repoRoot, ["rev-parse", "HEAD"]);
