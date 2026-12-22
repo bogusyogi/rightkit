@@ -178,6 +178,17 @@ impl RuntimeApp {
         }
     }
 
+    /// [`Self::transcribe_file`] with the choice of a verbatim transcript (no text pipeline).
+    pub fn transcribe_file_options(
+        &mut self,
+        path: std::path::PathBuf,
+        verbatim: bool,
+    ) -> Result<rightkit_dictation_core::engine::FileTranscript, String> {
+        match self {
+            Self::Engine(runtime) => runtime.transcribe_file_options(path, verbatim),
+        }
+    }
+
     pub fn recent_history(&mut self) -> Result<&[DeliveryRecord], String> {
         match self {
             Self::Engine(runtime) => runtime.recent_history(),

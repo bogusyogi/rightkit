@@ -278,19 +278,6 @@ pub(crate) fn remove_file_at(path: &Path) -> Result<bool, &'static str> {
     }
 }
 
-/// Remove the directory tree at `path` through its pinned parent (see
-/// [`ConfinedDir::remove_dir_tree`]). An absent parent or entry is an empty [`Removal`].
-pub(crate) fn remove_tree_at(
-    path: &Path,
-    min_age: Option<Duration>,
-) -> Result<Removal, &'static str> {
-    let (parent, name) = split(path)?;
-    match ConfinedDir::open(parent)? {
-        Some(dir) => dir.remove_dir_tree(name, min_age),
-        None => Ok(Removal::default()),
-    }
-}
-
 /// Open the regular file at `path` for reading: one handle, the leaf not followed if it is a
 /// link, anything that is not a regular file refused. `Ok(None)` when absent.
 pub(crate) fn open_file_at(path: &Path) -> Result<Option<File>, &'static str> {

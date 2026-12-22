@@ -369,7 +369,7 @@ pub(crate) fn handle(
                 None,
             )
         }
-        Request::TranscribeFile { path } => {
+        Request::TranscribeFile { path, verbatim } => {
             // Clone the worker handle under a brief lock, then run the
             // (multi-second) transcription OUTSIDE the runtime lock so it doesn't
             // block prewarm / ptt / settings calls on the mutex.
@@ -380,7 +380,7 @@ pub(crate) fn handle(
             // The shell cancels by request id when its wait ends. The job is the app's own, so
             // it goes ahead of queued peer jobs.
             let pending = PendingFileTranscription::register(request_id);
-            match handle.transcribe_file_own(path, pending.cancel_flag()) {
+            match handle.transcribe_file_own_options(path, pending.cancel_flag(), verbatim) {
                 Ok(transcript) => EngineFrame::base(
                     EngineSchemaName::FileTranscriptionResult,
                     request_id,
