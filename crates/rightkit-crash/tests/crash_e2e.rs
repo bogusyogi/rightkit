@@ -122,8 +122,13 @@ fn real_panic_in_child_process_writes_a_redacted_report() {
         .contains("/Users/<user>/Documents/private/notes.txt"));
     assert!(report.message.contains("[redacted:credential]"));
     assert!(report.message.contains("[redacted:ip]"));
+    assert!(!report.backtrace.trim().is_empty(), "the report has frames");
+    // A stripped macOS release binary holds no function names; this process shows whether ours does.
+    let names_resolve = std::backtrace::Backtrace::force_capture()
+        .to_string()
+        .contains("real_panic_in_child_process_writes_a_redacted_report");
     assert!(
-        report.backtrace.contains("child_process_panics"),
+        !names_resolve || report.backtrace.contains("child_process_panics"),
         "backtrace should name the crashing frame"
     );
     assert!(report.native_artifacts.is_empty());

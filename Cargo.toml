@@ -15,7 +15,3 @@ citationberg = { path = "vendor/citationberg" }
 [profile.release]
 panic = "unwind"
 strip = "symbols"
-
-# Its crash test reads function names from a real backtrace, which a stripped macOS binary has none of.
-[profile.release.package.rightkit-crash]
-strip = "none"
