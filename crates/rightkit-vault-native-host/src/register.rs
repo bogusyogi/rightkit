@@ -96,9 +96,11 @@ pub enum Outcome {
     Present,
     /// Status or uninstall: nothing of ours is registered for this browser.
     Absent,
-    /// Status or uninstall: an entry of this name exists but is not ours, points elsewhere, or is a symbolic link.
-    /// It was left untouched.
+    /// An entry of this name exists but is not ours, points at another program that is still there, or is a symbolic
+    /// link. It was left untouched.
     Foreign,
+    /// Install: this browser's entry could not be written. The other browsers were still done.
+    Failed,
     /// macOS and Linux: the browser's profile folder is absent. Nothing was created.
     Skipped,
     /// Install: the bundle has no manifest for this browser's family.
@@ -114,6 +116,7 @@ impl Outcome {
             Outcome::Present => "present",
             Outcome::Absent => "absent",
             Outcome::Foreign => "foreign",
+            Outcome::Failed => "failed",
             Outcome::Skipped => "skipped",
             Outcome::NotBundled => "not_bundled",
         }
@@ -207,7 +210,8 @@ impl fmt::Display for RegisterError {
 impl std::error::Error for RegisterError {}
 
 /// Write the registration for every browser. `source` holds the bundled manifests, `host` is the absolute path of
-/// the host executable (an existing regular file). Every check runs before the first write.
+/// the host executable (an existing regular file). Every check runs before the first write. An entry that belongs to
+/// another program is left and reported, unless the program it names is gone (this app was moved).
 pub fn install(source: &Path, host: &Path, locations: &Locations) -> Result<Report, RegisterError> {
     let host_text = absolute_host(host)?;
     if !fs::metadata(host)
@@ -224,21 +228,24 @@ pub fn install(source: &Path, host: &Path, locations: &Locations) -> Result<Repo
             .manifest(&bundle)
             .map(|manifest| render(manifest, &host_text))
             .transpose()?;
+        let mut foreign = false;
         if body.is_some() && slot.present() {
             refuse_symlink(&slot.file)?;
+            foreign = status_entry(&slot, &host_text)? == Outcome::Foreign && !abandoned(&slot)?;
         }
-        jobs.push((target, slot, body));
+        jobs.push((target, slot, body, foreign));
     }
 
     let mut report: Report = Vec::with_capacity(jobs.len());
-    for (target, slot, body) in jobs {
+    for (target, slot, body, foreign) in jobs {
         let outcome = match body {
             None => Outcome::NotBundled,
             Some(_) if !slot.present() => Outcome::Skipped,
-            Some(bytes) => {
-                write_entry(&slot, &bytes)?;
-                Outcome::Written
-            }
+            Some(_) if foreign => Outcome::Foreign,
+            Some(bytes) => match write_entry(&slot, &bytes) {
+                Ok(()) => Outcome::Written,
+                Err(_) => Outcome::Failed,
+            },
         };
         report.push((target, outcome));
     }
@@ -612,6 +619,29 @@ fn refuse_symlink(path: &Path) -> Result<(), RegisterError> {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         Err(error) => Err(io(error)),
     }
+}
+
+/// Whether the entry in place names a program that no longer exists: what an app leaves behind when it is moved. The
+/// entry read is the one the browser would read, which on Windows is the file the registry names.
+fn abandoned(slot: &Slot) -> Result<bool, RegisterError> {
+    let entry = slot
+        .link()?
+        .map_or_else(|| slot.file.clone(), PathBuf::from);
+    let text = match read_optional(&entry) {
+        Ok(Some(text)) => text,
+        Ok(None) => return Ok(true),
+        Err(_) => return Ok(false),
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return Ok(false);
+    };
+    let named = value.get("name").and_then(Value::as_str) == Some(HOST_NAME);
+    let program = value.get("path").and_then(Value::as_str).map(Path::new);
+    Ok(named
+        && program.is_some_and(|program| {
+            program.is_absolute()
+                && matches!(fs::symlink_metadata(program), Err(error) if error.kind() == ErrorKind::NotFound)
+        }))
 }
 
 /// Whether `path` is our manifest: a regular file, not a link, whose `name` is the host name and whose `path` is
