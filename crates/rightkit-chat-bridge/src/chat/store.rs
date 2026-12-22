@@ -1851,7 +1851,9 @@ impl Store {
     /// Every saved route created at or after `since_ms`. A file last written before that is skipped
     /// unopened: a route is never written before it is created. An unknown time is read.
     pub fn reply_routes_since(&self, since_ms: u64) -> Vec<ReplyRoute> {
-        let since = std::time::UNIX_EPOCH + Duration::from_millis(since_ms);
+        let Some(since) = std::time::UNIX_EPOCH.checked_add(Duration::from_millis(since_ms)) else {
+            return Vec::new();
+        };
         let mut routes: Vec<ReplyRoute> = fs::read_dir(self.root.join("reply-routes"))
             .map(|listing| {
                 listing

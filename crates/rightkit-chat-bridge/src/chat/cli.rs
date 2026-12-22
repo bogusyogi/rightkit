@@ -290,7 +290,7 @@ fn dispatch(mut args: Vec<String>, machine: bool) -> Result<(), String> {
         "inbox" => {
             let p = Parsed::new(
                 args,
-                &["--from", "--session", "--refuse", "--reason"],
+                &["--from", "--session", "--refuse", "--reason", "--id"],
                 &["--all", "--ack", "--json", "--self"],
             )?;
             let machine = machine || p.flag("--json");
@@ -300,7 +300,22 @@ fn dispatch(mut args: Vec<String>, machine: bool) -> Result<(), String> {
             if p.flag("--self") && (p.value("--from").is_some() || p.value("--session").is_some()) {
                 return Err("--self is the QA inbox: give no --from or --session".into());
             }
-            inbox(&p, machine)
+            match p.value("--id") {
+                Some(id) => {
+                    let other = ["--from", "--session", "--refuse", "--reason"]
+                        .iter()
+                        .any(|name| p.value(name).is_some())
+                        || ["--self", "--all", "--ack"].iter().any(|name| p.flag(name));
+                    if other {
+                        return Err(
+                            "--id reads one message of the chat this command runs in: give no other option but --json"
+                                .into(),
+                        );
+                    }
+                    inbox_message(id.trim(), machine)
+                }
+                None => inbox(&p, machine),
+            }
         }
         "codex-hook" => std::process::exit(chat::codex_hook::run_hook()),
         "claude-hook" => std::process::exit(chat::codex_hook::run_claude_hook()),
@@ -612,6 +627,7 @@ example: @cli@ chat uninstall --dry-run"
         }
         "inbox" => {
             "usage: @cli@ chat inbox [--from CHAT|--session ID|--self] [--all] [--ack] [--refuse ID [--reason TEXT]] [--json]
+       @cli@ chat inbox --id ID [--json]
 
 Show messages kept for a chat, and receipts for messages it sent. Unread ones only,
 without marking them read. Acknowledged messages are released: their senders get a
@@ -628,6 +644,8 @@ the chat never showed in its transcript (the harness dropped it) is listed too, 
   --refuse ID    refuse one held message: it is no longer shown, and its sender
                  gets a refused receipt (with --reason TEXT, else a default reason)
   --json         print JSON
+  --id ID        print one message this chat's hook claimed or handed over, kept for 24 hours;
+                 only from inside that chat, with no other option but --json; marks nothing
 
 example: @cli@ chat inbox --ack"
         }
@@ -2530,6 +2548,22 @@ fn status(machine: bool) -> Result<(), String> {
                 });
             println!("{}: {seen}; last error: {error}", state.device);
         }
+    }
+    Ok(())
+}
+
+fn inbox_message(id: &str, machine: bool) -> Result<(), String> {
+    let store = Store::open_default().map_err(|e| e.to_string())?;
+    let me = caller(&store, None)?;
+    if me.id == chat::CLI_CALLER_ID {
+        return Err("--id reads the inbox of the chat it runs in; run it inside that chat".into());
+    }
+    let body = chat::codex_hook::kept(&me.id, id)
+        .ok_or_else(|| "no kept message with that id in this chat".to_string())?;
+    if machine {
+        println!("{}", json!({"id": id, "body": body}));
+    } else {
+        println!("{body}");
     }
     Ok(())
 }

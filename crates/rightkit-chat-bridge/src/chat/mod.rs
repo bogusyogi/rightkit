@@ -140,9 +140,12 @@ pub enum ChatError {
 
 /// What `ChatError::NotFound` says: the name, and the host's command that lists the chats.
 fn not_found_text(name: &str) -> String {
-    brand::branded(&format!(
-        "no chat matches \"{name}\"; see `@cli@ chat peers`"
-    ))
+    let named = if name.starts_with('"') {
+        name.to_string()
+    } else {
+        format!("\"{name}\"")
+    };
+    brand::branded(&format!("no chat matches {named}; see `@cli@ chat peers`"))
 }
 
 impl From<std::io::Error> for ChatError {
@@ -2166,7 +2169,12 @@ pub fn route_restarted(
     if !old_gone {
         return false;
     }
+    let labelled = deliver_claude::sessions_dirs();
     claude_dirs.iter().any(|dir| {
+        let label = labelled
+            .iter()
+            .find(|(known, _)| known == dir)
+            .and_then(|(_, label)| label.as_deref());
         let Ok(listing) = std::fs::read_dir(dir) else {
             return false;
         };
@@ -2183,9 +2191,16 @@ pub fn route_restarted(
                 e.starts_with(brand::brand().entrypoint_prefix.as_str()) || e == "cc-post"
             });
             let new_pid = value.get("pid").and_then(serde_json::Value::as_u64);
+            let named = text("name").map(|name| name.trim().to_string());
+            let title = named
+                .filter(|name| !name.is_empty())
+                .map(|name| match label {
+                    Some(label) => format!("{name} ({label})"),
+                    None => name,
+                });
             !own && text("sessionId").as_deref() == Some(proven.id.as_str())
                 && new_pid.is_some_and(|p| p != u64::from(pid))
-                && text("name").as_deref() == Some(route.to_name.as_str())
+                && title.as_deref() == Some(route.to_name.as_str())
                 && text("cwd").as_deref() == Some(cwd)
         })
     })

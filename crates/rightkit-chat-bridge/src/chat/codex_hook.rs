@@ -145,7 +145,8 @@ fn give_back_late(dir: &Path, seen: Option<&Path>, session: &str, event: &str, h
         write_heartbeat(seen, session, "StopEnded");
     }
 }
-const PRUNE_AFTER: Duration = Duration::from_secs(7 * 24 * 3600);
+const PRUNE_AFTER: Duration = Duration::from_secs(24 * 3600);
+const PRUNE_TIME: Duration = Duration::from_secs(1);
 const PRUNE_EXAMINE: usize = 200;
 /// Put in front of every delivery. The second sentence exists because neither tool draws
 /// hook-added context in the chat: without it the owner sees only the model's reaction and
@@ -762,6 +763,35 @@ fn unconfirmed_in(claimed: &Path, now: u64) -> Vec<Unconfirmed> {
     out
 }
 
+pub(super) fn kept(session: &str, id: &str) -> Option<String> {
+    if !safe_component(session) || !safe_component(id) {
+        return None;
+    }
+    let root = chat_root()?;
+    let prefix = format!("{id}.");
+    [root.join("codex-inbox"), root.join("claude-inbox")]
+        .into_iter()
+        .chain(
+            std::fs::read_dir(root.join("hook-inbox"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|harness| harness.path()),
+        )
+        .flat_map(|inbox| {
+            std::fs::read_dir(inbox.join(session).join("claimed"))
+                .into_iter()
+                .flatten()
+                .flatten()
+        })
+        .find(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with(&prefix) && (name.ends_with(".sent") || name.ends_with(".claimed"))
+        })
+        .and_then(|e| std::fs::read(e.path()).ok())
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// The chat read the body of message `id` from `unconfirmed` (`inbox --ack`): it is no longer
 /// pending, so it is not given back to the inbox, and its sender hears `picked-up`, as the chat
 /// has the body now (only when this call removed the mark, so a body just handed over again is
@@ -890,19 +920,44 @@ fn release_claims(dir: &Path, held: &[Claimed]) {
 }
 
 fn prune(claimed_dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(claimed_dir) else {
+    let Ok(listing) = std::fs::read_dir(claimed_dir) else {
         return;
     };
-    for entry in entries.flatten().take(PRUNE_EXAMINE) {
+    let entries: Vec<std::fs::DirEntry> = listing.flatten().collect();
+    let pending: std::collections::HashSet<String> = entries
+        .iter()
+        .map(std::fs::DirEntry::path)
+        .filter(|path| path.extension().is_some_and(|x| x == "pending"))
+        .filter_map(|path| path.file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .collect();
+    let now = now_secs();
+    let started = std::time::Instant::now();
+    for entry in entries {
+        if started.elapsed() > PRUNE_TIME {
+            break;
+        }
+        let path = entry.path();
         // An unemitted claim is recovered, never pruned.
-        if entry.path().extension().is_some_and(|x| x == "claimed") {
+        if path.extension().is_some_and(|x| x == "claimed") {
             continue;
         }
-        let old = SystemTime::now()
-            .duration_since(mtime(&entry.path()))
-            .is_ok_and(|age| age > PRUNE_AFTER);
-        if old {
-            let _ = std::fs::remove_file(entry.path());
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name
+            .split_once('.')
+            .is_some_and(|(id, _)| pending.contains(id))
+        {
+            continue;
+        }
+        let age = match id_and_secs(&path) {
+            Some((_, at)) => Some(Duration::from_secs(now.saturating_sub(at))),
+            None => entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|written| SystemTime::now().duration_since(written).ok()),
+        };
+        if age.is_some_and(|age| age > PRUNE_AFTER) {
+            let _ = std::fs::remove_file(path);
         }
     }
 }
@@ -1311,8 +1366,9 @@ fn hook_output(
                 || handed_to_chat(&claimed, id, false))
         {
             let note = format!(
-                "{}: message {id} was already handed to this chat earlier (or refused as too large); nothing new is waiting. Answer in one line that nothing new is waiting and do nothing else.",
-                super::brand::brand().chat_label()
+                "{}: message {id} was already handed to this chat earlier (or refused as too large); nothing new is waiting. If its text is missing, run `{} chat inbox --id {id}`; otherwise answer in one line that nothing new is waiting and do nothing else.",
+                super::brand::brand().chat_label(),
+                super::envelope::cli()
             );
             let reply = Reply::additional_context(&hook.kind, &note).ok()?;
             let reply = match (&notice, hook_harness) {
@@ -1480,7 +1536,8 @@ fn take_parked_in(root: &Path, thread: &str, id: &str) -> bool {
 }
 
 /// The message id of a prompt that is exactly a wake line
-/// (`envelope::wake_line`: `<product> Chat: message from <who>; id <id>`).
+/// (`envelope::wake_line`: `<product> Chat: message from <who>; id <id>`, then `;` and the
+/// command that reads it; a line queued by an older version ends at the id).
 fn stale_wake_id(prompt: &str) -> Option<&str> {
     let line = prompt.trim();
     if !line.starts_with(&format!(
@@ -1490,7 +1547,8 @@ fn stale_wake_id(prompt: &str) -> Option<&str> {
     {
         return None;
     }
-    let id = line.rsplit_once("; id ")?.1.trim();
+    let after = line.rsplit_once("; id ")?.1;
+    let id = after.split_once(';').map_or(after, |(id, _)| id).trim();
     safe_component(id).then_some(id)
 }
 
