@@ -149,3 +149,53 @@ test("a copied secret is cleared only while it still holds the copy", async () =
   assert.equal(await clip.clearIfOurs(), "cleared");
   assert.equal(value, "");
 });
+
+/** A host clipboard whose copy finishes only when the test says so. */
+function heldClipboard() {
+  const state = { board: "", ours: "", copies: 0 };
+  const waiting: (() => void)[] = [];
+  const concealed: ConcealedClipboard = {
+    copy: (value) => new Promise((done) => { waiting.push(() => { state.copies += 1; state.board = value; state.ours = value; done(); }); }),
+    clear: async () => { if (state.board !== state.ours) return false; state.board = ""; return true; },
+  };
+  const text: TextClipboard = { writeText: async () => undefined, readText: async () => "" };
+  return { state, concealed, text, finish: () => { for (const run of waiting.splice(0)) run(); } };
+}
+
+test("a lock while a copy is under way leaves no secret behind", async () => {
+  const held = heldClipboard();
+  const clip = createSecretClipboard({ text: held.text, concealed: held.concealed, clearMs: 60_000 });
+  const copy = clip.copySecret("synthetic");
+  assert.equal(await clip.clearIfOurs(), "nothing");
+  held.finish();
+  await assert.rejects(copy, /cleared before the copy finished/);
+  assert.equal(held.state.copies, 1);
+  assert.equal(held.state.board, "");
+});
+
+test("a lock while the secret is still being read stops the copy", async () => {
+  const held = heldClipboard();
+  const clip = createSecretClipboard({ text: held.text, concealed: held.concealed, clearMs: 60_000 });
+  let give: (value: string) => void = () => undefined;
+  const copy = clip.copySecret(() => new Promise((done) => { give = done; }));
+  await clip.clearIfOurs();
+  give("synthetic");
+  await assert.rejects(copy, /cleared before the copy finished/);
+  held.finish();
+  assert.equal(held.state.copies, 0);
+});
+
+test("the timer of an earlier copy does not undo one under way", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const held = heldClipboard();
+  const clip = createSecretClipboard({ text: held.text, concealed: held.concealed, clearMs: 1_000 });
+  const first = clip.copySecret("first"); held.finish(); await first;
+  const second = clip.copySecret("second");
+  t.mock.timers.tick(1_000);
+  held.finish();
+  await second;
+  assert.equal(held.state.board, "second");
+  t.mock.timers.tick(1_000);
+  await Promise.resolve();
+  assert.equal(held.state.board, "");
+});
