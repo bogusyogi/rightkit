@@ -39,7 +39,7 @@
     "@rightkit/license": "0.3.6",
     "@rightkit/lint": "0.2.3",
     "@rightkit/logs": "0.1.9",
-    "@rightkit/mail-ui": "0.3.1",
+    "@rightkit/mail-ui": "0.4.0",
     "@rightkit/markdown-editor": "0.2.0",
     "@rightkit/media-gen-ui": "0.2.1",
     "@rightkit/media-ui": "0.3.6",
@@ -61,7 +61,7 @@
     "@rightkit/theme": "0.3.5",
     "@rightkit/video-ui": "0.2.2",
     "@rightkit/waitlist-worker": "0.1.1",
-    "@rightkit/workspace-ui": "0.3.0"
+    "@rightkit/workspace-ui": "0.4.0"
   },
   "legacyNpm": {
     "@rightkit/agent-ui-approvals": [
@@ -231,7 +231,8 @@
     "@rightkit/mail-ui": [
       "0.2.1",
       "0.2.2",
-      "0.3.0"
+      "0.3.0",
+      "0.3.1"
     ],
     "@rightkit/media-ui": [
       "0.1.0",
@@ -600,7 +601,8 @@
       "0.1.0"
     ],
     "@rightkit/workspace-ui": [
-      "0.2.1"
+      "0.2.1",
+      "0.3.0"
     ]
   },
   "cargo": {

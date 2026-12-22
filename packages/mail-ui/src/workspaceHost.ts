@@ -1,7 +1,7 @@
-// MailRight's host for the @rightkit/workspace-ui views and navs: its Tauri commands as the WorkspaceClient, its
-// store as the workspace state, and its toast, dialog, preferences, compose and download flows as the host actions.
-import type { WorkspaceClient, WorkspaceHost } from "@rightkit/workspace-ui";
-import { AccountSwitcher } from "./components/AccountSwitcher.js";
+// The mail host for @rightkit/workspace-ui: the Tauri commands as the WorkspaceClient, the mail store as the
+// workspace state, and the toast, dialog, preferences, compose and download flows as the host actions.
+import type { WorkspaceClient } from "@rightkit/workspace-ui/client";
+import type { WorkspaceHost } from "@rightkit/workspace-ui/host";
 import { showDialog } from "./hooks/dialog.js";
 import {
   clearCompletedTasks,
@@ -106,5 +106,4 @@ export const mailWorkspaceHost: WorkspaceHost = {
   },
   saveDownload: (label, download) => store().saveAndScan(label, download),
   openView: (view) => store().setView(view),
-  AccountSwitcher,
 };

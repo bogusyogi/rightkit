@@ -2,24 +2,15 @@
 // Every module is also importable directly by subpath, e.g. `<package>/lib/foo`.
 
 export * from "./appName.js";
-export * from "./components/AccountSwitcher.js";
-export * from "./components/AttachmentPdfPreview.js";
-export * from "./components/AttachmentPreviewModal.js";
-export * from "./components/ComposeEditor.js";
 export * from "./components/EmailFrame.js";
-export * from "./components/FindBar.js";
-export * from "./components/HeldWorkBar.js";
-export * from "./components/HeldWorkDialog.js";
 export * from "./models/useHeldWork.js";
 export { useDialogModel } from "./models/useDialogModel.js";
 export type { DialogRequest } from "./models/useDialogModel.js";
 export { startPerfMonitor } from "./lib/perfMonitor.js";
 export type { PerfSink } from "./lib/perfMonitor.js";
-export * from "./components/RecipientField.js";
 export * from "./hooks/dialog.js";
 export * from "./hooks/useAppDataEffects.js";
 export * from "./hooks/useAppEventBindings.js";
-export * from "./hooks/useCompose.js";
 export * from "./hooks/useImageTrust.js";
 export * from "./hooks/useInboxAttachmentPreview.js";
 export * from "./hooks/useLabelActions.js";
@@ -98,7 +89,7 @@ export {
   COMPOSE_FONT_SIZES,
   COMPOSE_HEADING_LEVELS,
 } from "./models/useComposeEditor.js";
-export type { ComposeEditorOptions } from "./models/useComposeEditor.js";
+export type { ComposeEditorHandle, ComposeEditorOptions } from "./models/useComposeEditor.js";
 export { useAttachmentPreview } from "./models/useAttachmentPreview.js";
 export type { AttachmentPreviewKind, SheetPreview } from "./models/useAttachmentPreview.js";
 export { useAttachmentPdfPreview, AttachmentPdfViewer } from "./models/useAttachmentPdfPreview.js";
@@ -177,21 +168,5 @@ export {
 } from "./models/useAppSettings.js";
 export { createMailSecrets, createSemanticModelsBackend } from "./models/settingsBackends.js";
 export { reportFailure, reportRenderError } from "./lib/reportFailure.js";
-export * from "./views/BuildInfoLine.js";
-export * from "./views/ComposeView.js";
-export * from "./views/InboxCategoryTabs.js";
-export * from "./views/InboxEmptyState.js";
-export * from "./views/InboxFolderBanner.js";
-export * from "./views/InboxSearchChips.js";
-export * from "./views/InboxThreadRow.js";
-export * from "./views/InboxToolbar.js";
-export * from "./views/InboxView.js";
-export * from "./views/InboxVirtualList.js";
-export * from "./views/ReaderMessage.js";
-export * from "./views/ReaderMoreMenu.js";
-export * from "./views/ReaderToolbar.js";
-export * from "./views/ReaderView.js";
-export * from "./views/SearchCoverageBanner.js";
-export * from "./views/Sidebar.js";
 export * from "./workspaceHost.js";
 export * from "./workspaceViews.js";

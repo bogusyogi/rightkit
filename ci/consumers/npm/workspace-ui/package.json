@@ -9,7 +9,6 @@
   "dependencies": {
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "lucide-react": "1.66.0",
     "@rightkit/app-update": "0.4.10",
     "@rightkit/license": "0.3.6",
     "@rightkit/logs": "0.1.8",

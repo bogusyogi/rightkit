@@ -8,8 +8,8 @@ const recipeId = 'mail-ui-root-export-consumer';
 const result = { recipeId, schemaVersion: 1, ok: false, host: { platform: process.platform, arch: process.arch, node: process.version }, artifact: null, scenarios: [], errors: [], nativeHostQualified: false };
 const failure = error => ({ name: error?.name ?? 'Error', message: String(error?.message ?? error) });
 const required = name => { assert(process.env[name], `${name} is required`); return process.env[name]; };
-const surface = [".", "./components/AccountSwitcher", "./components/Icons", "./compose-settings", "./hooks/dialog", "./lib/ipc", "./lib/ipc/agentApprovals", "./lib/mail", "./lib/preferences", "./lib/visibleText", "./package.json", "./sidebar", "./storage-settings", "./store/index", "./store/types", "./styles.css"];
-const expected = ["setHostAppName", "hostAppName", "AccountSwitcher", "mailWorkspaceHost", "mailWorkspaceClient", "MailWorkspaceProvider", "CalendarView", "TasksView", "DriveView", "ContactsView", "MeetView", "normalizeAgentRow", "normalizeAgentAuditRow", "useInboxModel", "useComposeModel", "useHeldWork", "HeldWorkBar", "HeldWorkDialog"];
+const surface = [".", "./compose-settings", "./hooks/dialog", "./lib/ipc", "./lib/ipc/agentApprovals", "./lib/mail", "./lib/preferences", "./lib/visibleText", "./package.json", "./sidebar", "./storage-settings", "./store/index", "./store/types", "./styles.css"];
+const expected = ["setHostAppName", "hostAppName", "mailWorkspaceHost", "mailWorkspaceClient", "MailWorkspaceProvider", "EmailFrame", "useComposeEditor", "AttachmentPdfViewer","normalizeAgentRow", "normalizeAgentAuditRow", "useInboxModel", "useComposeModel", "useHeldWork"];
 
 try {
   const archive = path.resolve(required('RIGHTKIT_CONSUMER_ARTIFACT'));
@@ -60,8 +60,9 @@ try {
     for (const gone of ["useDrive", "CalendarNav", "DriveNav", "rangeFor"]) assert.ok(!(gone in mod), `${gone} must come from @rightkit/workspace-ui`);
     assert.equal(typeof mod.mailWorkspaceClient.listCalendars, 'function');
     assert.equal(typeof mod.mailWorkspaceHost.useState, 'function');
-    // The workspace views mail-ui exports are ready to mount: they carry their own provider over mailWorkspaceHost,
-    // where workspace-ui's bare views throw without one.
+    // Screens belong to the app.
+    for (const gone of ['AccountSwitcher', 'FindBar', 'InboxView', 'ReaderView', 'ComposeView', 'Sidebar', 'CalendarView']) assert.ok(!(gone in mod), `${gone} is an app screen`);
+    // MailWorkspaceProvider supplies mailWorkspaceHost, with the app's AccountSwitcher when it passes one.
     const { createElement } = await import('react');
     const { renderToString } = await import('react-dom/server');
     const workspace = await import('@rightkit/workspace-ui');
@@ -69,11 +70,10 @@ try {
     function Probe() { seen = workspace.useWorkspaceHost(); return null; }
     renderToString(createElement(mod.MailWorkspaceProvider, null, createElement(Probe)));
     assert.equal(seen, mod.mailWorkspaceHost);
-    // A ready view gets past the provider (it may still need the app's own startup, e.g. preferences, to render).
-    for (const view of ['CalendarView', 'TasksView', 'DriveView', 'ContactsView', 'MeetView']) {
-      try { renderToString(createElement(mod[view])); }
-      catch (error) { assert.notEqual(error.message, workspace.MISSING_WORKSPACE_HOST_PROVIDER, `${view} has no provider`); }
-    }
+    const Switcher = () => null;
+    renderToString(createElement(mod.MailWorkspaceProvider, { AccountSwitcher: Switcher }, createElement(Probe)));
+    assert.equal(seen.AccountSwitcher, Switcher);
+    assert.equal(seen.client, mod.mailWorkspaceClient);
     // The agent wire: gateway 0.3.0 says scopes/scope, older gateways accounts/account_id; both normalize alike.
     const agent = { id: 'a', name: 'A', profile: 'read_only', created_at: 1, revoked_at: null };
     for (const row of [mod.normalizeAgentRow({ ...agent, scopes: ['me@example.com'] }), mod.normalizeAgentRow({ ...agent, accounts: ['me@example.com'] })]) {
