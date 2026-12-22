@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePersistedState } from "@rightkit/react-shell/react";
 import {
+  getHealth,
   getProviderKeyStatus,
   isTauriHost,
   DAEMON_CONFIG_KEY,
-  daemonConfigFromEnv,
-  restartDaemon,
   saveProviderKey,
   removeProviderKey,
   startDaemon,
@@ -21,6 +20,8 @@ import { checkKeyFormat, SETTINGS_PROVIDER_PRESETS } from "@rightkit/agent-ui-co
 import type { KeyFormatCheck } from "@rightkit/agent-ui-core/lib/providerPresets";
 import { classifyStatusForToast } from "@rightkit/agent-ui-core/lib/statusToast";
 import { toast } from "@rightkit/react-shell";
+import { writeStored } from "@rightkit/agent-ui-core/lib/failures";
+import { setVisibleInterval } from "@rightkit/agent-ui-core/lib/visibleInterval";
 
 export const PROVIDER_OPTIONS = [
   {
@@ -48,21 +49,13 @@ export const FIRST_RUN_PROVIDER_IDS = new Set(["openrouter", "minimax"]);
 export const ONBOARDING_MODEL_KEY = "coderight.onboarding.preferredModel";
 export const CONDUCTOR_MODEL_KEY = "coderight.conductorModel";
 
-const STEADY_LABELS = new Set(["ready", "preview mode"]);
+const LOCAL_HEALTH_POLL_MS = 10_000;
+const LOCAL_HEALTH_TIMEOUT_MS = 5_000;
+const LOCAL_RELAUNCH_WINDOW_MS = 5 * 60_000;
+
+const STEADY_LABELS = new Set(["ready"]);
 function isSteadyLabel(label: string) {
   return STEADY_LABELS.has(label.trim().toLowerCase());
-}
-
-function isStaticPreview() {
-  return !isTauriHost() && new URLSearchParams(window.location.search).get("qa") === "1";
-}
-
-function staticPreviewStatus() {
-  const state = new URLSearchParams(window.location.search).get("qaState");
-  if (state === "disconnected") return "Local engine unavailable";
-  if (state === "loading") return "Starting local engine...";
-  if (state === "stale") return "Connection restored — data may be stale";
-  return "Preview mode";
 }
 
 export function hasProviderCredential(
@@ -82,13 +75,9 @@ interface UseDaemonConnectionOptions {
 }
 
 export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectionOptions) {
-  // The Tauri host issues its bearer token per launch and keeps it in memory only (no storage key);
-  // the browser host remembers the user-entered connection across reloads (RightKit usePersistedState).
-  // A build-time dev/QA connection wins and is never stored.
-  const [envConfig] = useState(() => (isTauriHost() || isStaticPreview() ? null : daemonConfigFromEnv()));
   const [config, setConfig] = usePersistedState<DaemonConfig | null>(
-    isTauriHost() || isStaticPreview() || envConfig ? null : DAEMON_CONFIG_KEY,
-    envConfig,
+    isTauriHost() ? null : DAEMON_CONFIG_KEY,
+    null,
   );
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [connectionProjection, setConnectionProjection] =
@@ -96,11 +85,7 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
   const [urlDraft, setUrlDraft] = useState(config?.url ?? "http://127.0.0.1:5057");
   const [tokenDraft, setTokenDraft] = useState(config?.token ?? "");
   const [status, setStatusRaw] = useState(
-    isStaticPreview()
-      ? staticPreviewStatus()
-      : config
-        ? "Connecting..."
-        : "Starting local engine...",
+    config ? "Connecting..." : "Starting local engine...",
   );
   const [providerKeyStatuses, setProviderKeyStatuses] = useState<ProviderKeyStatus[]>([]);
   const [providerKeyDrafts, setProviderKeyDrafts] = useState<Record<string, string>>({});
@@ -118,8 +103,41 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
   const [showAdvancedConnect, setShowAdvancedConnect] = useState(
     new URLSearchParams(window.location.search).get("advanced") === "1",
   );
+  const transientTimer = useRef<number | null>(null);
+  const lastStatusRef = useRef<string | null>(null);
+  const setStatus = useCallback((next: string) => {
+    if (lastStatusRef.current === next) return;
+    lastStatusRef.current = next;
+    setStatusRaw(next);
+    const toastVariant = classifyStatusForToast(next);
+    if (toastVariant) toast(next, toastVariant);
+    if (typeof window === "undefined") return;
+    if (transientTimer.current !== null) {
+      window.clearTimeout(transientTimer.current);
+      transientTimer.current = null;
+    }
+    if (isSteadyLabel(next)) return;
+    const lower = next.trim().toLowerCase();
+    if (
+      lower.includes("connecting") ||
+      lower.includes("starting") ||
+      lower.includes("reloading") ||
+      lower.includes("failed") ||
+      lower.includes("unavailable") ||
+      lower.includes("error") ||
+      lower.includes("choose a workspace") ||
+      lower.includes("add at least one provider")
+    ) {
+      return;
+    }
+    transientTimer.current = window.setTimeout(() => {
+      setStatusRaw("Ready");
+      transientTimer.current = null;
+    }, 5000);
+  }, []);
   const autoStartAttempted = useRef(false);
-  const connectionAttempts = useRef(createConnectionAttemptState<void, DaemonConfig | void>());
+  const latest = useRef({ config, refreshWithAttempt, launchDaemon, refreshProviderKeyStatus });
+  const connectionAttempts = useRef(createConnectionAttemptState<void, DaemonConfig | undefined>());
 
   function beginConnectionAttempt() {
     connectionAttempts.current.invalidate();
@@ -140,7 +158,9 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
 
   async function refreshWithAttempt(nextConfig: DaemonConfig) {
     const attempt = beginConnectionAttempt();
-    const refreshPromise = Promise.resolve().then(() => refresh(nextConfig));
+    const refreshPromise = Promise.resolve()
+      .then(() => refresh(nextConfig))
+      .then(() => undefined);
     if (!connectionAttempts.current.setPromise(attempt, refreshPromise)) return;
     try {
       await refreshPromise;
@@ -157,17 +177,12 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
     }
   }
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: initial daemon boot should run once; refresh is supplied by the app shell and reads current state.
-  useEffect(() => {
-    if (isStaticPreview()) {
-      setStatus(staticPreviewStatus());
-      return () => {
-        connectionAttempts.current.invalidate();
-      };
-    }
+  latest.current = { config, refreshWithAttempt, launchDaemon, refreshProviderKeyStatus };
 
-    if (config) {
-      void refreshWithAttempt(config);
+  useEffect(() => {
+    const current = latest.current;
+    if (current.config) {
+      void current.refreshWithAttempt(current.config);
       return () => {
         connectionAttempts.current.invalidate();
       };
@@ -177,21 +192,81 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
     autoStartAttempted.current = true;
 
     if (isTauriHost()) {
-      void launchDaemon();
+      void current.launchDaemon();
     } else {
-      setStatus(staticPreviewStatus());
+      setStatus("Local engine unavailable");
     }
     return () => {
       connectionAttempts.current.invalidate();
     };
-  }, []);
+  }, [setStatus]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: provider key refresh is derived only from the active daemon config.
   useEffect(() => {
     if (isTauriHost() && config) {
-      void refreshProviderKeyStatus(config);
+      void latest.current.refreshProviderKeyStatus(config);
     }
   }, [config]);
+
+  const lastAutoRelaunchAt = useRef<number | null>(null);
+  const connectionShownRef = useRef(false);
+  connectionShownRef.current = connectionProjection !== null;
+  const launchedUrlRef = useRef<string | null>(null);
+  const localConfig = config && config.url === launchedUrlRef.current ? config : null;
+
+  useEffect(() => {
+    if (!isTauriHost() || !localConfig) return;
+    const nextConfig = localConfig;
+    let cancelled = false;
+    let checking = false;
+    let failures = 0;
+    let checkTimer: number | undefined;
+
+    const recordFailure = (error: unknown) => {
+      failures += 1;
+      if (failures < 2) return;
+      failures = 0;
+      const now = performance.now();
+      const last = lastAutoRelaunchAt.current;
+      if (last === null || now - last >= LOCAL_RELAUNCH_WINDOW_MS) {
+        lastAutoRelaunchAt.current = now;
+        setStatus("The local engine stopped. Restarting it...");
+        void latest.current.launchDaemon();
+        return;
+      }
+      setHealth(null);
+      setConnectionProjection(projectConnectionError(error, "local"));
+    };
+
+    const check = () => {
+      if (cancelled || checking) return;
+      if (connectionAttempts.current.getPromise() !== null || connectionShownRef.current) return;
+      checking = true;
+      const deadline = new Promise<never>((_, reject) => {
+        checkTimer = window.setTimeout(() => {
+          reject(new Error("Local engine health check timed out"));
+        }, LOCAL_HEALTH_TIMEOUT_MS);
+      });
+      void Promise.race([getHealth(nextConfig), deadline]).then(
+        () => {
+          checking = false;
+          window.clearTimeout(checkTimer);
+          if (!cancelled) failures = 0;
+        },
+        (error: unknown) => {
+          checking = false;
+          window.clearTimeout(checkTimer);
+          if (!cancelled) recordFailure(error);
+        },
+      );
+    };
+
+    const stopPolling = setVisibleInterval(check, LOCAL_HEALTH_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(checkTimer);
+      stopPolling();
+    };
+  }, [localConfig, setStatus]);
 
   function applyConfig(next: DaemonConfig) {
     connectionAttempts.current.invalidate();
@@ -201,7 +276,18 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
     setTokenDraft(next.token);
   }
 
+  function applyLaunchedConfig(next: DaemonConfig) {
+    launchedUrlRef.current = next.url;
+    applyConfig(next);
+  }
+
+  function connectToLaunched(next: DaemonConfig) {
+    launchedUrlRef.current = next.url;
+    connectTo(next);
+  }
+
   function connectTo(next: DaemonConfig) {
+    if (next.url !== launchedUrlRef.current) launchedUrlRef.current = null;
     applyConfig(next);
     void refreshWithAttempt(next);
   }
@@ -218,7 +304,7 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
       if (!connectionAttempts.current.setPromise(attempt, startPromise)) return;
       const next = await startPromise;
       if (!connectionAttempts.current.isCurrentAttempt(attempt)) return;
-      applyConfig(next);
+      applyLaunchedConfig(next);
       void refreshProviderKeyStatus(next);
       await refreshWithAttempt(next);
     } catch (err) {
@@ -252,7 +338,6 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
     }
   }
 
-  /** Instant offline format check, run on every keystroke — no network call. */
   function validateProviderKeyDraft(providerId: string, value: string) {
     const preset = SETTINGS_PROVIDER_PRESETS.find((row) => row.id === providerId);
     if (!preset) return;
@@ -264,17 +349,10 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
 
   const setOnboardingModel = useCallback((modelId: string) => {
     setOnboardingModelDraft(modelId);
-    try {
-      localStorage.setItem(ONBOARDING_MODEL_KEY, modelId);
-      localStorage.setItem(CONDUCTOR_MODEL_KEY, modelId);
-    } catch {
-      // localStorage unavailable (private mode / static preview) — non-fatal, model
-      // preference just won't persist across reloads.
-    }
+    writeStored(ONBOARDING_MODEL_KEY, modelId);
+    writeStored(CONDUCTOR_MODEL_KEY, modelId);
   }, []);
 
-  /** Save whatever keys were entered on the "keys" step, then advance to model selection.
-   * Resolves true on success or when there is nothing to save, false when saving failed. */
   async function saveProviderKeysAndContinue(): Promise<boolean> {
     if (!config) {
       setStatus("Local engine unavailable");
@@ -287,7 +365,6 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
     })).filter(({ key }) => key.length > 0);
 
     if (providersToSave.length === 0) {
-      // Nothing new typed — either already configured (skip-through) or genuinely empty.
       return true;
     }
 
@@ -300,8 +377,6 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
         ...rows.filter((row) => !saved.some((savedRow) => savedRow.provider === row.provider)),
         ...saved,
       ]);
-      // Re-check format against the now-persisted value so the card reflects the saved
-      // state, not just the last keystroke.
       for (const { provider, key } of providersToSave) {
         validateProviderKeyDraft(provider, key);
       }
@@ -368,46 +443,6 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
     }
   }
 
-  // Transient event statuses ("Session deleted", "Conductor model set to …",
-  // "Session created", etc.) auto-clear back to the steady "Ready" label after
-  // <=5s. Steady labels (Ready, Preview mode, Connecting..., starting/error
-  // states) and the user's explicit typing are left alone. The pending timer
-  // is reset on every status write so a fresh event gets its own 5s window.
-  const transientTimer = useRef<number | null>(null);
-  // Guard against duplicate identical statuses to avoid toast/timer spam and
-  // unnecessary renders when a failing effect calls setStatus repeatedly.
-  const lastStatusRef = useRef<string | null>(null);
-  const setStatus = useCallback((next: string) => {
-    if (lastStatusRef.current === next) return;
-    lastStatusRef.current = next;
-    setStatusRaw(next);
-    const toastVariant = classifyStatusForToast(next);
-    if (toastVariant) toast(next, toastVariant);
-    if (typeof window === "undefined") return;
-    if (transientTimer.current !== null) {
-      window.clearTimeout(transientTimer.current);
-      transientTimer.current = null;
-    }
-    if (isSteadyLabel(next)) return;
-    // Don't auto-clear explicit in-progress / failure labels the boot path sets.
-    const lower = next.trim().toLowerCase();
-    if (
-      lower.includes("connecting") ||
-      lower.includes("starting") ||
-      lower.includes("reloading") ||
-      lower.includes("failed") ||
-      lower.includes("unavailable") ||
-      lower.includes("error") ||
-      lower.includes("choose a workspace") ||
-      lower.includes("add at least one provider")
-    ) {
-      return;
-    }
-    transientTimer.current = window.setTimeout(() => {
-      setStatusRaw("Ready");
-      transientTimer.current = null;
-    }, 5000);
-  }, []);
   useEffect(() => {
     return () => {
       if (transientTimer.current !== null && typeof window !== "undefined") {
@@ -418,7 +453,7 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
 
   return {
     config,
-    applyConfig,
+    applyLaunchedConfig,
     health,
     setHealth,
     connectionProjection,
@@ -440,6 +475,7 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
     setOnboardingModel,
     connect,
     connectTo,
+    connectToLaunched,
     launchDaemon,
     maybeLaunchAfterRefreshFailure,
     saveProviderKeysAndContinue,

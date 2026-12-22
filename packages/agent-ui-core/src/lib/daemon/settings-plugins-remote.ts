@@ -6,6 +6,8 @@ import type {
   NotificationListResponse,
   OrchestrationSettings,
   PluginInstallResponse,
+  PluginMarketplaceListResponse,
+  PluginMarketplaceSyncResponse,
   PluginListResponse,
   RemoteChannelFanoutRequest,
   RemoteChannelFanoutResponse,
@@ -259,4 +261,47 @@ export async function dismissNotification(
     pathParams: { id },
     query: { workspaceRoot: workspaceRoot.trim() || undefined },
   });
+}
+
+export async function listPluginMarketplace(
+  config: DaemonConfig,
+  query = "",
+): Promise<PluginMarketplaceListResponse> {
+  return requestDaemonApi<PluginMarketplaceListResponse>(config, "getPluginsMarketplace", {
+    query: { query: query.trim() || undefined },
+  });
+}
+
+export async function syncPluginMarketplace(
+  config: DaemonConfig,
+  body: {
+    catalogUrl: string;
+    expectedSha256: string;
+    trustAccepted: boolean;
+    requireSigned: boolean;
+    allowFileUrls: boolean;
+  },
+): Promise<PluginMarketplaceSyncResponse> {
+  return requestDaemonApi<PluginMarketplaceSyncResponse, typeof body>(
+    config,
+    "postPluginsMarketplaceSync",
+    { body },
+  );
+}
+
+export async function installMarketplacePlugin(
+  config: DaemonConfig,
+  pluginId: string,
+  body: {
+    trustAccepted: boolean;
+    expectedSha256?: string;
+    overwrite: boolean;
+    allowFileUrls: boolean;
+  },
+): Promise<PluginInstallResponse> {
+  return requestDaemonApi<PluginInstallResponse, typeof body>(
+    config,
+    "postPluginsMarketplaceByIdInstall",
+    { pathParams: { id: pluginId }, body },
+  );
 }

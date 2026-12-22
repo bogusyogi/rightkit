@@ -1,3 +1,4 @@
+import type { InferenceSelection } from "./inference.js";
 import type { MiddlewareEffect, MiddlewarePhase } from "./middleware-runtime.js";
 
 export interface DaemonConfig {
@@ -80,6 +81,8 @@ export interface OrchestrationSettings {
   workspaceRoot: string;
   defaultModel: string;
   primaryOrchestratorModelId: string;
+  primarySelection?: InferenceSelection | null;
+  roleSelections?: Record<string, InferenceSelection>;
   roleModelMode: "single" | "split";
   roleModelSplitAvailable: boolean;
   models: ModelCatalogEntry[];
@@ -196,4 +199,19 @@ export interface SessionPluginListResponse {
   plugins: PluginManifest[];
   enabledOverrides: string[];
   disabledOverrides: string[];
+}
+
+export interface PluginMarketplaceListResponse {
+  marketplacePath: string;
+  plugins: PluginMarketplaceEntry[];
+  categories?: { category: string; count: number }[];
+}
+
+export interface PluginMarketplaceSyncResponse {
+  synced: boolean;
+  marketplacePath: string;
+  catalogUrl: string;
+  checksumSha256: string;
+  pluginCount: number;
+  requireSigned: boolean;
 }

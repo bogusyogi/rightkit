@@ -1,5 +1,7 @@
 import type { SelectedStyle } from "./styles.js";
 import type { TemplateCategory } from "./templateCategories.js";
+export { TEMPLATE_CATEGORIES } from "./templateCategories.js";
+export type { TemplateCategory } from "./templateCategories.js";
 
 export interface PromptTemplate {
   id: string;

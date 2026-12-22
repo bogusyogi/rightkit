@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
+import { positional } from "@rightkit/agent-ui-core/lib/positional";
 
 export type DiffRow =
   | { kind: "hunk"; text: string }
@@ -37,8 +38,6 @@ export function looksLikeDiff(text: string): boolean {
   ) {
     return true;
   }
-  // Plain text with a stray bullet or a `--- head ---` divider is not a diff:
-  // require both added and removed lines before taking the diff path.
   const hasAdded = lines.some((l) => /^\+(?!\+\+)/.test(l));
   const hasRemoved = lines.some((l) => /^-(?!--)/.test(l));
   return hasAdded && hasRemoved;
@@ -172,10 +171,10 @@ export function buildStageDiffHunkPayload(
 
 function rowTone(row: DiffRow, side: "before" | "after"): string {
   if (row.kind === "del" && side === "before") {
-    return "bg-[color-mix(in_srgb,var(--color-danger)_13%,transparent)] text-text-2";
+    return "bg-rose text-danger";
   }
   if (row.kind === "add" && side === "after") {
-    return "bg-[color-mix(in_srgb,var(--color-accent-2)_13%,transparent)] text-text-2";
+    return "bg-tint text-accent";
   }
   if (row.kind === "ctx") return "text-text-2";
   return "text-text-3";
@@ -188,7 +187,7 @@ function renderSplitCell(row: DiffRow, side: "before" | "after") {
   const lineNumber = side === "before" ? row.oldN : row.newN;
   const sign =
     hidden || row.kind === "ctx" ? " " : side === "before" && row.kind === "del" ? "-" : "+";
-  const signCls = sign === "-" ? "text-danger" : sign === "+" ? "text-accent-2" : "text-text-3";
+  const signCls = sign === "-" ? "text-danger" : sign === "+" ? "text-accent" : "text-text-3";
 
   return (
     <div className={`grid min-h-6 grid-cols-[44px_18px_minmax(0,1fr)] ${rowTone(row, side)}`}>
@@ -202,13 +201,12 @@ function renderSplitCell(row: DiffRow, side: "before" | "after") {
 }
 
 function renderFlatRows(rows: DiffRow[]) {
-  return rows.map((r, i) => {
+  return positional(rows).map(({ position, value: r }) => {
     if (r.kind === "hunk") {
       return (
         <div
-          // biome-ignore lint/suspicious/noArrayIndexKey: diff rows have no stable id.
-          key={i}
-          className="select-none bg-panel-2 px-3 py-[1px] text-text-3"
+          key={position}
+          className="select-none bg-bg px-3 py-[1px] text-text-3"
         >
           {r.text}
         </div>
@@ -216,24 +214,22 @@ function renderFlatRows(rows: DiffRow[]) {
     }
     if (r.kind === "file") {
       return (
-        // biome-ignore lint/suspicious/noArrayIndexKey: diff rows have no stable id.
-        <div key={i} className="select-none px-3 py-[1px] text-text-3">
+        <div key={position} className="select-none px-3 py-[1px] text-text-3">
           {r.text || " "}
         </div>
       );
     }
     const rowBg =
       r.kind === "add"
-        ? "bg-[color-mix(in_srgb,var(--color-accent-2)_13%,transparent)]"
+        ? "bg-tint"
         : r.kind === "del"
-          ? "bg-[color-mix(in_srgb,var(--color-danger)_13%,transparent)]"
+          ? "bg-rose"
           : "";
     const sign = r.kind === "add" ? "+" : r.kind === "del" ? "-" : " ";
     const signCls =
-      r.kind === "add" ? "text-accent-2" : r.kind === "del" ? "text-danger" : "text-text-3";
+      r.kind === "add" ? "text-accent" : r.kind === "del" ? "text-danger" : "text-text-3";
     return (
-      // biome-ignore lint/suspicious/noArrayIndexKey: diff rows have no stable id.
-      <div key={i} className={`flex ${rowBg}`}>
+      <div key={position} className={`flex ${rowBg}`}>
         <span className="w-9 flex-none select-none px-1 text-right text-text-3 tabular-nums">
           {r.oldN ?? ""}
         </span>
@@ -241,15 +237,12 @@ function renderFlatRows(rows: DiffRow[]) {
           {r.newN ?? ""}
         </span>
         <span className={`w-4 flex-none select-none text-center ${signCls}`}>{sign}</span>
-        <span className="whitespace-pre-wrap break-words pr-3 text-text-2">{r.text || " "}</span>
+        <span className={`whitespace-pre-wrap break-words pr-3 ${r.kind === "add" ? "text-accent" : r.kind === "del" ? "text-danger" : "text-text-2"}`}>{r.text || " "}</span>
       </div>
     );
   });
 }
 
-// Header strip with a Copy button (raw diff text). Mirrors the
-// TranscriptBubble copy pattern: navigator.clipboard.writeText →
-// Copied! / Copy failed acknowledgement that self-clears after ~1.5s.
 function DiffHeader({ text, right }: { text: string; right?: React.ReactNode }) {
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
@@ -270,7 +263,7 @@ function DiffHeader({ text, right }: { text: string; right?: React.ReactNode }) 
   }
 
   return (
-    <div className="flex items-center gap-2 border-b border-line bg-panel-2 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-text-3">
+    <div className="flex items-center gap-2 border-y border-line bg-bg px-[19px] py-1 text-[12px] font-medium text-text-3">
       <span className="min-w-0 flex-1 truncate">Diff</span>
       {right}
       <button
@@ -278,7 +271,7 @@ function DiffHeader({ text, right }: { text: string; right?: React.ReactNode }) 
         title={copyFailed ? "Copy failed" : copied ? "Copied" : "Copy diff"}
         aria-label={copyFailed ? "Copy failed" : copied ? "Copied diff" : "Copy diff"}
         data-testid="diff-copy-button"
-        className="cr-control-pill inline-flex h-6 items-center gap-1 rounded-md border border-line bg-panel px-2 text-[11px] font-semibold text-text-3 hover:border-line-2 hover:text-text"
+        className="cr-control-pill inline-flex h-6 items-center gap-1 rounded-lg border border-line-2 bg-panel px-2 text-[12px] font-medium text-text-3 hover:bg-bg hover:text-text"
         onClick={copyDiff}
       >
         <Icon name={copyFailed ? "flag" : copied ? "check" : "copy"} size={11} />
@@ -314,7 +307,7 @@ export default function DiffView({
 
   if (hunks.length === 0) {
     return (
-      <div className="m-0 overflow-hidden rounded-lg border border-line bg-bg font-mono text-[11px] leading-[1.65]">
+      <div className="m-0 overflow-hidden rounded-xl border border-line-2 bg-bg font-mono text-[12.5px] leading-[1.9]">
         <DiffHeader text={text} right={null} />
         <div className="max-h-[360px] overflow-auto">{renderFlatRows(rows)}</div>
       </div>
@@ -322,7 +315,7 @@ export default function DiffView({
   }
 
   return (
-    <div className="m-0 flex max-h-[460px] flex-col overflow-hidden rounded-lg border border-line bg-bg font-mono text-[11px] leading-[1.65]">
+    <div className="m-0 flex max-h-[460px] flex-col overflow-hidden rounded-xl border border-line-2 bg-bg font-mono text-[12.5px] leading-[1.9]">
       <DiffHeader text={text} />
       <div className="min-h-0 flex-1 overflow-auto">
         {hunks.map((hunk) => {
@@ -330,12 +323,12 @@ export default function DiffView({
           const actionDisabled = state === "pending";
           return (
             <div key={hunk.id} className="border-b border-line last:border-b-0">
-              <div className="flex min-h-9 items-center gap-2 bg-panel-2 px-3 py-1.5 text-text-3">
+              <div className="flex min-h-9 items-center gap-2 bg-bg px-[19px] py-1 text-[12px] text-text-3">
                 <span className="min-w-0 flex-1 truncate">
                   {hunk.filePath ? `${hunk.filePath}  ${hunk.header}` : hunk.header}
                 </span>
                 {state && state !== "pending" ? (
-                  <span className="select-none rounded-md border border-line bg-panel px-2 py-0.5 text-[10px] font-semibold uppercase text-text-3">
+                  <span className="select-none rounded-[7px] bg-mist px-2 py-[3px] text-[11.5px] font-medium text-text-3">
                     {state === "error" ? "Failed" : state === "approve" ? "Approved" : "Rejected"}
                   </span>
                 ) : null}
@@ -346,7 +339,7 @@ export default function DiffView({
                       title="Approve hunk"
                       aria-label={`Approve hunk ${hunk.index + 1}`}
                       disabled={actionDisabled}
-                      className="inline-flex h-7 items-center gap-1 rounded-md border border-line bg-panel px-2 text-[11px] font-semibold text-accent-2 hover:border-line-2 hover:bg-panel-2 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-line-2 bg-panel px-2 text-[12px] font-medium text-accent hover:bg-mist disabled:cursor-not-allowed disabled:opacity-50"
                       onClick={() => void handleHunkDecision(hunk, "approve")}
                     >
                       <Icon name="check" size={13} />
@@ -357,7 +350,7 @@ export default function DiffView({
                       title="Reject hunk"
                       aria-label={`Reject hunk ${hunk.index + 1}`}
                       disabled={actionDisabled}
-                      className="inline-flex h-7 items-center gap-1 rounded-md border border-line bg-panel px-2 text-[11px] font-semibold text-danger hover:border-line-2 hover:bg-panel-2 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-line-2 bg-panel px-2 text-[12px] font-medium text-danger hover:bg-mist disabled:cursor-not-allowed disabled:opacity-50"
                       onClick={() => void handleHunkDecision(hunk, "reject")}
                     >
                       <Icon name="close" size={13} />
@@ -366,17 +359,16 @@ export default function DiffView({
                   </div>
                 ) : null}
               </div>
-              <div className="grid min-w-[620px] grid-cols-2 border-b border-line bg-panel text-[10px] font-semibold uppercase text-text-3">
+              <div className="grid min-w-[620px] grid-cols-2 border-b border-line bg-panel text-[11px] font-medium text-text-3">
                 <div className="border-r border-line px-3 py-1">Before</div>
                 <div className="px-3 py-1">After</div>
               </div>
               <div>
-                {hunk.rows
-                  .filter((row) => row.kind !== "hunk" && row.kind !== "file")
-                  .map((row, rowIndex) => (
+                {positional(
+                  hunk.rows.filter((row) => row.kind !== "hunk" && row.kind !== "file"),
+                ).map(({ position, value: row }) => (
                     <div
-                      // biome-ignore lint/suspicious/noArrayIndexKey: diff rows have no stable id.
-                      key={rowIndex}
+                      key={position}
                       className="grid min-w-[620px] grid-cols-2"
                     >
                       <div className="border-r border-line">{renderSplitCell(row, "before")}</div>

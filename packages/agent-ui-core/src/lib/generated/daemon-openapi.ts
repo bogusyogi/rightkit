@@ -276,6 +276,10 @@ export type DaemonApiOperationId =
   | "postSkillsBySlugQuarantine"
   | "postSkillsBySlugActivate"
   | "postSkillsBySlugRetire"
+  | "getPluginsMarketplace"
+  | "postPluginsMarketplaceSync"
+  | "postPluginsMarketplaceByIdInstall"
+  | "getMcpServerStatus"
   | "getMcp"
   | "postMcpServers"
   | "deleteMcpServersByName"
@@ -5166,7 +5170,43 @@ export const DAEMON_OPENAPI_OPERATIONS = [
     "operationId": "getOpenapiJson",
     "requestSchema": null,
     "responseSchema": "OpenapiDocumentResponse"
-  }
+  },
+  {
+    "method": "GET",
+    "path": "/plugins/marketplace",
+    "summary": "List plugin marketplace entries",
+    "openapiPath": "/plugins/marketplace",
+    "operationId": "getPluginsMarketplace",
+    "requestSchema": null,
+    "responseSchema": null
+  },
+  {
+    "method": "POST",
+    "path": "/plugins/marketplace/sync",
+    "summary": "Sync the plugin marketplace catalog",
+    "openapiPath": "/plugins/marketplace/sync",
+    "operationId": "postPluginsMarketplaceSync",
+    "requestSchema": null,
+    "responseSchema": null
+  },
+  {
+    "method": "POST",
+    "path": "/plugins/marketplace/{id}/install",
+    "summary": "Install a plugin from the marketplace",
+    "openapiPath": "/plugins/marketplace/{id}/install",
+    "operationId": "postPluginsMarketplaceByIdInstall",
+    "requestSchema": null,
+    "responseSchema": null
+  },
+  {
+    "method": "GET",
+    "path": "/mcp/server/status",
+    "summary": "Read MCP server mode status",
+    "openapiPath": "/mcp/server/status",
+    "operationId": "getMcpServerStatus",
+    "requestSchema": null,
+    "responseSchema": null
+  },
 ] as const satisfies readonly DaemonOpenApiOperation[];
 
 export const DAEMON_OPENAPI_OPERATIONS_BY_ID = Object.fromEntries(

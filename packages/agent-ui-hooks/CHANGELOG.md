@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+- Hooks and helpers follow CodeRight's current desktop; adds `useClaudeSessionUsage`, `useDictation`, `usePersistentTerminal` and `useTranscriptSteps`.
 ## 0.1.1
 
 - The history poll of the event stream and the driver status poll use `setVisibleInterval`: no tick while the window is hidden. Its `@tauri-apps/api` `invoke` and `listen` calls go through `@rightkit/agent-ui-core/host/tauriHost`.

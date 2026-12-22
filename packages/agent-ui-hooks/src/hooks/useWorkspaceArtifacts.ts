@@ -1,5 +1,3 @@
-// D1 — useWorkspaceArtifacts hook.
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getWorkspaceArtifacts } from "@rightkit/agent-ui-core/lib/daemon/workspace-files";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types/settings-plugins";

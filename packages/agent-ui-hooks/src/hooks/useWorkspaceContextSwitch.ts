@@ -18,27 +18,18 @@ export type WorkspaceContextSwitchResult =
   | { kind: "unavailable"; reason: string };
 
 export interface UseWorkspaceContextSwitchOptions {
-  /** Ref to the actually focused session, not a closure-captured row. */
   activeSessionIdRef: MutableRefObject<string | null>;
   workspaceRoot: string;
   onWorkspaceChange: (workspaceRoot: string) => void;
   onWorkspaceRuntimeInfo?: (info: { branch: string; workspaceRoot: string }) => void;
   onUnavailable?: (reason: string) => void;
-  /** Optional daemon-backed normalization for a new-session draft. */
   resolveDraftWorkspace?: (workspaceRoot: string) => Promise<WorkspaceRuntimeInfo>;
-  /** Optional daemon-backed mutation. No endpoint is invented when absent. */
   setSessionWorkspace?: (
     sessionId: string,
     workspaceRoot: string,
   ) => Promise<WorkspaceRuntimeInfo>;
 }
 
-/**
- * Keeps workspace changes scoped to the draft or focused session. This ports
- * Hermes' `useCwdActions` policy: read the active-session ref at action time,
- * apply backend normalization only if the request is still current, and never
- * let a late response steal focus from a newer session.
- */
 export function useWorkspaceContextSwitch({
   activeSessionIdRef,
   workspaceRoot,
@@ -72,8 +63,6 @@ export function useWorkspaceContextSwitch({
       const generation = ++workspaceGeneration.current;
 
       if (!sessionId) {
-        // Draft changes are synchronous so a new session cannot be created
-        // against the old folder while normalization is in flight.
         publishWorkspace(target);
         if (!resolveDraftWorkspace) return { kind: "staged", workspaceRoot: target };
 
@@ -89,8 +78,6 @@ export function useWorkspaceContextSwitch({
           });
           return { kind: "staged", workspaceRoot: resolved };
         } catch {
-          // Match Hermes' fail-safe behavior: keep the user's selected draft
-          // cwd and leave branch metadata empty when normalization is absent.
           if (generation === workspaceGeneration.current && !activeSessionIdRef.current) {
             onWorkspaceRuntimeInfo?.({ branch: "", workspaceRoot: target });
           }

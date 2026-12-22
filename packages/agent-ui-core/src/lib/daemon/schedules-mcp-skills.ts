@@ -1,4 +1,5 @@
 import type {
+  McpServerModeStatus,
   DaemonConfig,
   LspStatusView,
   LspWorkspaceServer,
@@ -281,6 +282,10 @@ export async function listMcpServers(
   return requestDaemonApi<McpListResponse>(config, "getMcp", {
     query: { workspaceRoot: workspaceRoot.trim() || undefined },
   });
+}
+
+export async function getMcpServerModeStatus(config: DaemonConfig): Promise<McpServerModeStatus> {
+  return requestDaemonApi<McpServerModeStatus>(config, "getMcpServerStatus");
 }
 
 export async function saveMcpServer(

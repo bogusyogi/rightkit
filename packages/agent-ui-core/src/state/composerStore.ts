@@ -3,6 +3,7 @@ import { create } from "zustand";
 import type { Attachment } from "../lib/daemon.js";
 import { useReferenceStore } from "./referenceStore.js";
 
+export type { ComposerMode } from "./composerModeStore.js";
 export type ComposerModelKey = "fable-5" | "opus-4.8" | "sonnet-5" | "haiku-4.5";
 export type ComposerEffort = "faster" | "balanced" | "deeper" | "smarter";
 

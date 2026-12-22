@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { forkSession as forkSessionApi, rewindSession as rewindSessionApi } from "@rightkit/agent-ui-core/lib/daemon";
 import type { DaemonConfig, SessionRow } from "@rightkit/agent-ui-core/lib/types";
 
@@ -75,10 +75,6 @@ function requireSelectedSession(
   return true;
 }
 
-/**
- * Preserve Waku's response-fork title sequence. A title with a numeric suffix
- * is only treated as part of a sequence when its unsuffixed sibling exists.
- */
 export function nextResponseForkTitle(
   sourceTitle: string,
   existingTitles: Iterable<string>,
@@ -110,17 +106,6 @@ function numberedTitleSuffix(title: string): [string, number] | null {
   return Number.isSafeInteger(number) && number >= 2 ? [base, number] : null;
 }
 
-/**
- * Renderer-side interaction adapter for the daemon's session fork/rewind
- * routes. It owns only confirmation and in-flight state; transcript, session
- * selection, persistence, and provider execution remain daemon/app owners.
- *
- * Waku's DriverHandle exposes `rollback(turns)` and `fork(turnsToRemove)` as
- * distinct provider operations. the host app exposes the corresponding durable
- * session operations as `POST /sessions/:id/rewind` and
- * `POST /sessions/:id/fork`; the adapter deliberately keeps those operations
- * separate rather than mutating transcript state locally.
- */
 export function useSessionBranching({
   config,
   sessionId,
@@ -135,8 +120,10 @@ export function useSessionBranching({
   const [interaction, setInteraction] = useState<SessionBranchingInteraction | null>(null);
   const [actionPending, setActionPending] = useState<"fork" | "rewind" | null>(null);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: session transitions discard stale branching interaction.
+  const interactionSessionRef = useRef(sessionId);
   useEffect(() => {
+    if (interactionSessionRef.current === sessionId) return;
+    interactionSessionRef.current = sessionId;
     setInteraction(null);
   }, [sessionId]);
 
@@ -278,7 +265,7 @@ export function useSessionBranching({
   );
 
   const confirmRewind = useCallback(async (): Promise<string | null> => {
-    if (!interaction || interaction.kind !== "rewind") return null;
+    if (interaction?.kind !== "rewind") return null;
     const { messageId, turns, sourceSessionId } = interaction;
     if (sourceSessionId !== sessionId) {
       onStatus("Session changed before rewind confirmation");

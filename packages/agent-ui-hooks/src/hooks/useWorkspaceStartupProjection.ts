@@ -86,11 +86,6 @@ const READY_STATES = new Set(["ready", "continued", "disabled"]);
 const BLOCKING_STATES = new Set(["running", "approval_required", "failed"]);
 const STARTUP_OUTPUT_MAX = 64 * 1024;
 
-/**
- * Projection of Aethon's workspace-startup state machine. The renderer owns
- * only approval/progress/output state; the client seam delegates preparation
- * and command execution to the daemon/host adapter.
- */
 export function useWorkspaceStartupProjection({
   config,
   client,
@@ -198,7 +193,6 @@ export function useWorkspaceStartupProjection({
         }
         unlisteners.push(offStatus, offOutput);
       } catch {
-        // The hook is also usable in the browser preview, outside Tauri.
       }
     })();
     return () => {
@@ -266,12 +260,13 @@ function applyStartupEvent(
   event: WorkspaceStartupEvent,
   setState: (action: SetStateAction<ProjectionState>) => void,
 ): void {
-  if (!event.root || !event.state) return;
+  const { root, state: eventState } = event;
+  if (!root || !eventState) return;
   setState((previous) => {
-    const existing = previous.entries[event.root!] ?? {
-      root: event.root!,
+    const existing = previous.entries[root] ?? {
+      root: root,
       fingerprint: event.fingerprint ?? "",
-      state: event.state!,
+      state: eventState,
       approved: false,
       commands: [],
       warning: null,
@@ -284,7 +279,7 @@ function applyStartupEvent(
         id: event.taskId,
         label: event.taskLabel ?? event.taskId,
         required: event.required ?? true,
-        state: event.state!,
+        state: eventState,
       };
       const index = commands.findIndex((candidate) => candidate.id === task.id);
       if (index >= 0) commands[index] = { ...commands[index], ...task };
@@ -292,17 +287,17 @@ function applyStartupEvent(
     }
     return {
       ...previous,
-      activeRoot: isVisibleStartupState(event.state!)
+      activeRoot: isVisibleStartupState(eventState)
         ? event.root
         : previous.activeRoot === event.root
           ? null
           : previous.activeRoot,
       entries: {
         ...previous.entries,
-        [event.root!]: {
+        [root]: {
           ...existing,
           fingerprint: event.fingerprint ?? existing.fingerprint,
-          state: event.state!,
+          state: eventState,
           commands,
           reason: event.reason ?? existing.reason ?? null,
           activeTaskId: event.taskId ?? existing.activeTaskId ?? null,
@@ -316,7 +311,8 @@ function applyStartupOutput(
   event: WorkspaceStartupOutputEvent,
   setState: (action: SetStateAction<ProjectionState>) => void,
 ): void {
-  if (!event.root || !event.content) return;
+  const { root } = event;
+  if (!root || !event.content) return;
   const prefix = event.taskLabel && event.stream
     ? `[startup:${event.taskLabel}:${event.stream}] `
     : "[startup] ";
@@ -326,7 +322,7 @@ function applyStartupOutput(
     activeRoot: previous.activeRoot ?? event.root,
     outputByRoot: {
       ...previous.outputByRoot,
-      [event.root!]: trimOutput(`${previous.outputByRoot[event.root!] ?? ""}${content}`),
+      [root]: trimOutput(`${previous.outputByRoot[root] ?? ""}${content}`),
     },
   }));
 }
@@ -366,6 +362,5 @@ function safeUnlisten(unlisten: UnlistenFn): void {
   try {
     unlisten();
   } catch {
-    // Cleanup must not turn an already-disposed Tauri listener into an error.
   }
 }

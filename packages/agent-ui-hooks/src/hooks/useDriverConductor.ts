@@ -9,6 +9,7 @@ import type {
   SessionRow,
 } from "@rightkit/agent-ui-core/lib/types";
 import {
+  type Attachment,
   discoverDriver,
   getDriverStatus,
   isCanonicalAgentRuntimeAlreadyOpen,
@@ -21,6 +22,7 @@ import {
   resumeDriver,
   startDriver,
 } from "@rightkit/agent-ui-core/lib/daemon";
+import { setVisibleInterval } from "@rightkit/agent-ui-core/lib/visibleInterval";
 
 const DRIVER_STATUS_POLL_MS = 4000;
 
@@ -30,15 +32,6 @@ const PROMPTABLE_LIFECYCLES = new Set<DriverBindingStatus["lifecycle"]>([
   "completed",
 ]);
 
-/**
- * Mirrors the daemon's own acceptance check in
- * `engine/bins/coderight/src/api_drivers.rs::prompt_driver`: a Claude binding
- * is promptable while still "starting" because Claude's stream-json
- * transport only emits its system/init handshake after the first governed
- * user message — that first prompt IS its readiness handshake. Every other
- * kind, and every other lifecycle, must already be ready, running, or
- * between turns before a prompt can be accepted.
- */
 function canAcceptPrompt(
   binding: DriverBindingStatus | null,
   driverKind: ExternalDriverKind,
@@ -53,35 +46,19 @@ function driverLabel(kind: ExternalDriverKind): string {
     (
       {
         claude: "Claude",
-        codex: "Codex",
-        grok: "Grok Build",
-        cursor: "Cursor Agent",
-        cline: "Cline",
-        commandcode: "Command Code",
       } as Record<string, string>
     )[kind] ?? kind
   );
 }
 
-function loginCommandFor(kind: ExternalDriverKind): string {
-  return `${kind} login`;
-}
-
-/**
- * Lifecycles a driver can be revived from just by reopening the session.
- * `recovery_required` is intentionally absent — it needs an explicit human
- * acknowledgement that claimed work must not be retried.
- */
 const RESUMABLE_ON_OPEN = new Set(["stopped", "completed", "interrupted"]);
 
-/** How long to wait for the vendor handshake before giving up on a prompt. */
 const VENDOR_SESSION_TIMEOUT_MS = 30_000;
 const VENDOR_SESSION_POLL_MS = 250;
 
 export interface UseDriverConductorOptions {
   config: DaemonConfig | null;
   session: SessionRow | null;
-  /** Model the user picked for this CLI; the vendor's own default when unset. */
   modelId?: string;
 }
 
@@ -92,17 +69,9 @@ export interface UseDriverConductorResult {
   ready: boolean;
   starting: boolean;
   error: string | null;
-  send: (text: string, requestLabel?: string) => Promise<void>;
+  send: (text: string, requestLabel?: string, attachments?: Attachment[]) => Promise<void>;
 }
 
-/**
- * Drives an external CLI conductor for the selected session:
- * polls its live binding status, and on `send` ensures a capability lease
- * and a started driver process exist before forwarding the prompt. Inert for
- * a native session (`driverKind === "native"` or unset) — the caller decides
- * the native send path; this hook never polls, leases, or starts anything
- * for it, and `send` rejects rather than silently no-op.
- */
 export function useDriverConductor({
   config,
   session,
@@ -131,19 +100,15 @@ export function useDriverConductor({
     bindingRef.current = next.drivers.find((row) => row.driverKind === externalKind) ?? null;
   }, [config, sessionId, externalKind]);
 
-  // Reset all driver-scoped state whenever the selected session (or its
-  // driver kind) changes, so a stale lease or binding from a previous
-  // session can never leak into the newly selected one.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: sessionId and externalKind are read only to retrigger this reset on session change, not inside the body.
   useEffect(() => {
+    void sessionId;
+    void externalKind;
     leaseRef.current = null;
     bindingRef.current = null;
     setStatus(null);
     setError(null);
   }, [sessionId, externalKind]);
 
-  // Poll only while an external-driver session is selected. No config, no
-  // session, or a native session means no interval is ever created.
   useEffect(() => {
     if (!config || !sessionId || !externalKind) return;
     const poll = () => {
@@ -153,17 +118,6 @@ export function useDriverConductor({
     return setVisibleInterval(poll, DRIVER_STATUS_POLL_MS);
   }, [config, sessionId, externalKind, refresh]);
 
-  // Reconnect a session's driver when you open it.
-  //
-  // Before this, `resumeDriver` was reachable from exactly one place in the
-  // product: a manual button inside Settings. So every session you came back
-  // to sat at "Not resumed" until you went looking for it, which is not a
-  // state a user should ever have to resolve by hand.
-  //
-  // `recovery_required` is deliberately excluded: that lifecycle means a prior
-  // process died after claiming durable work, and the daemon requires an
-  // explicit acknowledgement that those effects must not be retried. Silently
-  // resuming it would be the one case where auto-resume can do damage.
   const autoResumedRef = useRef<string | null>(null);
   useEffect(() => {
     if (!config || !sessionId || !externalKind || !binding) return;
@@ -196,9 +150,6 @@ export function useDriverConductor({
         }
         await refresh();
       } catch {
-        // Reopening a session must never fail because its driver could not be
-        // revived; the strip still reports the real lifecycle and Send will
-        // start a driver on demand.
         autoResumedRef.current = null;
       }
     })();
@@ -214,7 +165,7 @@ export function useDriverConductor({
         }
         if (Date.now() >= deadline) {
           throw new Error(
-            `${driverLabel(externalKind ?? "codex")} started but never reported a session to prompt.`,
+            `${driverLabel(externalKind ?? "claude")} started but never reported a session to prompt.`,
           );
         }
         await new Promise((resolve) => setTimeout(resolve, VENDOR_SESSION_POLL_MS));
@@ -249,7 +200,7 @@ export function useDriverConductor({
         if (current && isCanonicalAgentRuntimeAlreadyOpen(error)) return null;
         if (isCanonicalAgentRuntimeAlreadyOpen(error)) {
           throw new Error(
-            `${driverLabel(externalKind)} needs a signed-in, harness-qualified account. Run \`${loginCommandFor(externalKind)}\`, then verify its harness.`,
+            `${driverLabel(externalKind)} cannot start yet. Add a Claude account in Settings > Providers (a Claude Code folder you signed in to yourself), pick it for this chat, then run the harness check shown above the chat.`,
           );
         }
         if (!isCanonicalAgentRuntimeMissing(error)) throw error;
@@ -261,7 +212,7 @@ export function useDriverConductor({
       }
       if (discovery.authRequired) {
         throw new Error(
-          `${label} needs authentication. Run \`${loginCommandFor(externalKind)}\`, then try again.`,
+          `${label} is not signed in. Open a terminal, run \`${externalKind}\` and sign in there (/login), then try again.`,
         );
       }
       const binaryVersion = current?.version.binaryVersion ?? discovery.version.binaryVersion;
@@ -292,7 +243,7 @@ export function useDriverConductor({
   }, [config, sessionId, externalKind, modelId, refresh, session]);
 
   const send = useCallback(
-    async (text: string, requestLabel?: string) => {
+    async (text: string, requestLabel?: string, attachments?: Attachment[]) => {
       if (!externalKind) {
         const failure = new Error(
           "This session has no external driver to prompt — it runs on the native engine.",
@@ -309,15 +260,17 @@ export function useDriverConductor({
       try {
         const lease = await ensureLeaseAndStarted();
         if (lease === null) {
-          await promptAgentRuntime(config, sessionId, sessionId, text, requestLabel);
+          await promptAgentRuntime(
+            config,
+            sessionId,
+            sessionId,
+            text,
+            requestLabel,
+            attachments,
+          );
           await refresh();
           return;
         }
-        // The vendor owns this id — Codex mints it during its app-server
-        // handshake and rejects a prompt carrying any other value. Starting the
-        // driver returns before that handshake completes, so prompting straight
-        // away sent a locally generated UUID and the turn silently produced
-        // nothing: driver ready, vendorTurnId null, zero transcript events.
         const vendorSessionId = await waitForVendorSession(lease.bindingId);
         await promptDriver(
           config,
@@ -327,6 +280,7 @@ export function useDriverConductor({
           vendorSessionId,
           text,
           requestLabel,
+          attachments,
         );
         await refresh();
       } catch (cause) {
