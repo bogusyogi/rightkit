@@ -143,7 +143,7 @@ Capabilities: 312 (57 with fingerprints, 255 declaration-only). Internal owners 
 | document-workspace | `rightkit-document-workspace` | none | declaration-only | 0 | rightkit-document-workspace: published 0.3.3 (crates.io) |
 | document-workspace-ui | `@rightkit/document-workspace` | none | declaration-only | 0 | @rightkit/document-workspace: published 0.3.20 (npm) |
 | docx | `rightkit-docs` | none | declaration-only | 0 | rightkit-docs: published 0.1.8 (crates.io) |
-| docx-editor | `@rightkit/docx-editor` | none | declaration-only | 0 | @rightkit/docx-editor: published 0.2.1 (npm) |
+| docx-editor | `@rightkit/docx-editor` | none | declaration-only | 0 | @rightkit/docx-editor: published 0.2.2 (npm) |
 | durable-memory | `rightkit-memory-store` | none | declaration-only | 0 | rightkit-memory-store: published 0.2.5 (crates.io) |
 | durable-memory-core | `rightkit-memory-core` | none | declaration-only | 0 | rightkit-memory-core: published 0.2.2 (crates.io) |
 | embeddings | `rightkit-embed` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-embed: published 0.7.2 (crates.io) |
