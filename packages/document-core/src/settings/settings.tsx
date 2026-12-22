@@ -447,13 +447,17 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   // the store reload (no second write). A failed commit rejects with state untouched and no store
   // toast: the caller owns the single error surface.
   const updateAsync = commitDurably;
+  const { readingWidthMode } = settings;
   const update = useCallback(
     (change: Partial<Settings>) => {
       // Ordinary updates keep the shared store's own behaviour: optimistic state, rollback and the
       // error toast on a failed write.
-      void patch(effectiveChange(change));
+      // The reading column is forced only while a retired theme id is saved, so a theme change saves
+      // the width in use with it; otherwise the page would fall back to the old full width.
+      const kept = change.themeId === undefined ? change : { readingWidthMode, ...change };
+      void patch(effectiveChange(kept));
     },
-    [patch],
+    [patch, readingWidthMode],
   );
   const reset = useCallback(() => {
     // Reset restores preferences only; the legal acceptance receipt is a record, not a preference,

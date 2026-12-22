@@ -1337,7 +1337,7 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   --vr-glass-rgb: var(--panel-2-rgb);
   --vr-glass-solid: var(--panel-2);
   border: 0.5px solid var(--line);
-  background: rgb(var(--vr-glass-rgb) / 0.82);
+  background: rgb(var(--vr-glass-rgb) / 0.95);
   -webkit-backdrop-filter: blur(16px) saturate(1.8);
   backdrop-filter: blur(16px) saturate(1.8);
   box-shadow:
