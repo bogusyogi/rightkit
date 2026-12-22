@@ -2069,7 +2069,7 @@
       "pkId": "PK03",
       "id": "ci/consumers/rightkit-credentials/src/main.rs",
       "files": {
-        "Cargo.toml": "8ae507f093d2529bd258b6c0e3146e4f31cd958407c86edc696a74cd5f3b29fd",
+        "Cargo.toml": "c8211435eea552ad963dff8c6efbfe5a22d4deeb008334ec9af6ef069005c410",
         "prepare_signed_helper.py": "5416b80b5b81ef50528033bbc9b91131a73c421a66764b3390331dd80fa0cd6c",
         "qualification-helper/entitlements.plist": "a6aa6260390ae45abe50cc5bed4d0dd2b922a67ac93f69bd58b86419666f123c",
         "qualification-helper/Info.plist": "8a865dfac7975ff5b0bd3315625676af43490ed611e3e31d2a823debc7b664ad",
@@ -2325,7 +2325,7 @@
       "id": "ci/consumers/rightkit-oauth/src/main.rs",
       "dependency": "rightkit-oauth = { version = \"=0.10.0\", default-features = false, features = [\"secrets\", \"server\"] }",
       "extraDependencies": [
-        "rightkit-credentials = { version = \"=0.4.0\", default-features = false }",
+        "rightkit-credentials = { version = \"=0.5.15\", default-features = false }",
         "rightkit-http = { version = \"0.3\", default-features = false }"
       ],
       "consumes": "rightkit-daemon-remote/src/remote/oauth.rs::FlowOAuthHandler; PK06-5 existing remote consumer; PK10-3 typed OAuth port is consumer-facing abstraction, not DB ownership",
@@ -2554,13 +2554,13 @@
     "rightkit-overlay-win": {
       "pkId": "PK08",
       "id": "ci/consumers/rightkit-overlay-win/src/main.rs",
-      "dependency": "rightkit-overlay-win = { version = \"=0.1.6\" }",
+      "dependency": "rightkit-overlay-win = { version = \"=0.1.8\" }",
       "extraDependencies": [],
       "gateEvidence": "no assets needed; pure geometry, animation, colour, path and offscreen painting only, so it builds and runs on the macOS runner; no window, HWND, owner thread, DWM call, timer or file on any host (OverlayWindow::create is only refused: InvalidConfig everywhere, Unsupported off Windows)",
       "consumes": "PK08 overlay consumers (same family as rightkit-overlay; reviewed recipe, named product consumers not re-read here); rightkit-overlay-win public items used: Easing and Animation (src/anim.rs), Rgba (src/color.rs), scale_for_dpi, device_size, client_to_logical, hit_test, device_regions, HitRegion (src/geometry.rs), rounded_rect_path, parse_svg_path, transform_path (src/path.rs), bar_rects and BarStyle, PaintCtx::offscreen (src/paint.rs), OverlayWindow::create and OverlayConfig (src/window.rs), response_layout::excerpt (src/response_layout.rs, since 0.1.5)",
       "files": {
-        "Cargo.toml": "2d88c0c703210985c24dfd8b2b167ec6693ea0bb23b70ef45b4e4ad0a3281a8d",
-        "README.md": "4c80457471005280ed1574553998ff039557ca500f70e92b2e8d11d7b224117a",
+        "Cargo.toml": "77e7feb94b19be11631882676f7aff681fdf5e1fa259adb4e5d788a4547fafd3",
+        "README.md": "0e0713bef0c610b4c4de95f59ef17c245a72c777e6188d42f0f1c15c001e6655",
         "src/main.rs": "85d8904eae35b1f289f9fe32144fa9015099faff51d4ead8de0978d055b104ad"
       },
       "aggregateSha256": "0cf5c500c4f147b1dad28b54856e06cafb6c9798b4fe86fd05dfc710f15c3f0d"
@@ -2584,7 +2584,7 @@
       "id": "ci/consumers/rightkit-vault/src/main.rs",
       "dependency": "rightkit-vault = { version = \"=0.2.0\" }",
       "extraDependencies": [
-        "rightkit-credentials = { version = \"=0.4.2\" }"
+        "rightkit-credentials = { version = \"=0.5.15\" }"
       ],
       "gateEvidence": "no assets needed; deterministic, in-process; no ci/asset-gated.json entry needed",
       "consumes": "no app pins this version yet; publication unblocks adoption (recipe exercises the public API family named in its README)",
@@ -2766,7 +2766,7 @@
       "pkId": "PK19",
       "id": "ci/consumers/rightkit-audio/src/main.rs",
       "files": {
-        "Cargo.toml": "1ddfa98af913113d3b8120e6a546d807efe243e0b379ce08d48e33cb014c86f7",
+        "Cargo.toml": "c397b606f8fc7a18837f03ef3059baf6b48f4d66716b75faaa394830edbe8c79",
         "README.md": "df869ff38ab41ec3c708dd21b21dd19c0354f5ce3f0a15e75f65f557b6d23b08",
         "src/main.rs": "3137d2e7bfe3964b09dbda3956476a04a316652ea19a81373778e8b786450c87"
       }
@@ -2911,7 +2911,7 @@
       "pkId": "PK42",
       "id": "ci/consumers/rightkit-sync/src/main.rs",
       "files": {
-        "Cargo.toml": "bc876a2cfcdfa4331fac4279de406303438eeea2277faea0097f9101319f7f5a",
+        "Cargo.toml": "61d8b0cee80bad00615904635236b7e41848d4044ce408a3c5e0fcf1afae3b2b",
         "README.md": "bcb366f9d833841c364d0476b5c8eaf25a4f5e198162b96a968b05690b3c8af6",
         "src/main.rs": "ed39c50408f11c09d1c1efd8f9b87c1239b9caa0e940af3c5ad934044c0e54e2"
       }
@@ -3589,7 +3589,7 @@
       "pkId": "PK121",
       "id": "ci/consumers/rightkit-transcript-library/src/main.rs",
       "files": {
-        "Cargo.toml": "19300a6ddb7f47b30aff9b47c41e07003b824a2e5736acee0e05516c88e3a371",
+        "Cargo.toml": "7d72013dba219cf6f95c57626fd6c5e5d0d40343365b14d46fabfbbf6e469340",
         "README.md": "8e685f87f7210537486f6ae1bb0f7938c13cfc0a6802b20e42e22da312397842",
         "src/main.rs": "f2a6783eb56f523a25be4745ea4d9aecbaf46ff60dc8ea581bf3235c33b96459"
       }
@@ -3764,7 +3764,7 @@
       "pkId": "PK146",
       "id": "ci/consumers/rightkit-dictation-telemetry/src/main.rs",
       "files": {
-        "Cargo.toml": "136f657f45d9947059877b52a2c77a727255a63217eb3d5bf84b37580c667e1a",
+        "Cargo.toml": "12d5b15e020053c85ee20cf839a73518a578f7559f86d76c48b41f1ee89b7373",
         "README.md": "a5b5087164f70739458685cec61c5e018d871ddfc4aaf852f870763181ac79e5",
         "src/main.rs": "14c75b6c4fa711ce954c315ae91eed48ddc6a084e373f5ce59f748978b45faeb"
       }
@@ -4106,7 +4106,7 @@
       "pkId": "PK181",
       "id": "ci/consumers/rightkit-dictation-tauri/src/main.rs",
       "files": {
-        "Cargo.toml": "4b3337e7e91be2cd40ed118cee25f6b8f19b8f97ab03cffe6c6d8551f396005a",
+        "Cargo.toml": "6de01c2ba21bfd1dc2a4ab95ac411c7fd6bd9684951c979a3e8e5e5bdb3f9652",
         "README.md": "8661cfeda25868fcb2fa8fb45d287871c199938ee460067b6aa73f3bc8c43f8b",
         "src/main.rs": "d08e3088050bd0e411a5c2fcf51e9a911ef55898d84d48016d8e2ed0dc7649d1"
       },
@@ -4467,7 +4467,7 @@
       "pkId": "PK254",
       "id": "ci/consumers/rightkit-dictation-pill/src/main.rs",
       "files": {
-        "Cargo.toml": "ca4cee4a5645a5132afb523e3d5f92acae15255190728bf36c7e6ae2b116bff6",
+        "Cargo.toml": "8cac63fc06d1b156eff5cd6b85492eab8d7a432a570d225dda5827a3549256f0",
         "README.md": "5b0c85deed90eb46194077a55871d9407ba6e18066e5bf97b642784cc2d94511",
         "src/main.rs": "b015d3f1bd808981646567ad1e5b60dcb8ce79218e340b8b34e0d28398d1c4e0"
       }

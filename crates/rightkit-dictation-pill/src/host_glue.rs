@@ -7,7 +7,7 @@
 //! host's; nothing here knows a product, a command or an error string (an error value is never
 //! read or logged, only its presence).
 
-use std::sync::Once;
+use std::sync::{Arc, Mutex, Once, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::clipboard::ClipItem;
@@ -136,6 +136,39 @@ pub fn open_route_on_main(
     }
 }
 
+/// The answer of a route that opens on the host's main thread.
+pub type RouteDone = Box<dyn FnOnce(bool) + Send + 'static>;
+
+/// Open a route on the host's main thread without waiting, for a view that is told the answer
+/// later. `schedule` hands the closure to the main thread; its error means the closure never runs.
+/// `done` is called exactly once: with the result of `open`, or with `false` when it could not be
+/// scheduled (logged as `event` with the error).
+pub fn dispatch_route(
+    sink: Sink,
+    event: &'static str,
+    schedule: impl FnOnce(Box<dyn FnOnce() + Send + 'static>) -> Result<(), String>,
+    open: impl FnOnce() -> bool + Send + 'static,
+    done: RouteDone,
+) {
+    let slot = Arc::new(Mutex::new(Some(done)));
+    let take = |slot: &Mutex<Option<RouteDone>>| {
+        slot.lock().unwrap_or_else(PoisonError::into_inner).take()
+    };
+    let on_main = Arc::clone(&slot);
+    let scheduled = schedule(Box::new(move || {
+        let opened = open();
+        if let Some(done) = take(&on_main) {
+            done(opened);
+        }
+    }));
+    if let Err(error) = scheduled {
+        sink(event, &error);
+        if let Some(done) = take(&slot) {
+            done(false);
+        }
+    }
+}
+
 /// The two events of [`show_hint_logged`].
 #[derive(Clone, Copy, Debug)]
 pub struct HintEvents<'a> {
@@ -183,4 +216,43 @@ pub fn show_clipboard_logged(
         sink(event, &format!("reason={}", refusal.code()));
     }
     result
+}
+
+#[cfg(test)]
+mod dispatch_route_tests {
+    use super::dispatch_route;
+    use std::sync::mpsc::channel;
+
+    fn quiet(_: &str, _: &str) {}
+
+    #[test]
+    fn the_answer_is_what_opening_returned() {
+        let (tx, rx) = channel();
+        let done = Box::new(move |ok| tx.send(ok).expect("receiver"));
+        dispatch_route(
+            quiet,
+            "failed",
+            |job| {
+                job();
+                Ok(())
+            },
+            || true,
+            done,
+        );
+        assert_eq!(rx.iter().collect::<Vec<_>>(), [true]);
+    }
+
+    #[test]
+    fn a_route_that_cannot_be_scheduled_answers_false_once() {
+        let (tx, rx) = channel();
+        let done = Box::new(move |ok| tx.send(ok).expect("receiver"));
+        dispatch_route(
+            quiet,
+            "failed",
+            |_| Err("no main thread".to_string()),
+            || true,
+            done,
+        );
+        assert_eq!(rx.iter().collect::<Vec<_>>(), [false]);
+    }
 }

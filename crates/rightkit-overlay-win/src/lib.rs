@@ -77,9 +77,12 @@ mod window;
 #[cfg(windows)]
 mod win;
 
+pub mod display_color;
 pub mod icons;
 pub mod lease_banner;
+pub mod raster;
 pub mod response_layout;
+pub mod splash;
 
 pub use anim::{Animation, Easing, FrameInfo};
 pub use color::Rgba;
