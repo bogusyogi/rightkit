@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -491,6 +492,15 @@ export interface NavListProps {
 export function NavList({ groups, activeId, onNavigate, label = DEFAULT_SHELL_LABELS.sections, renderItem, itemProps, itemCheck, collapsedGroups, onToggleGroup, renderTwisty }: NavListProps) {
   const ref = useRef<HTMLElement | null>(null);
   const flat = flattenNav(groups);
+  useLayoutEffect(() => {
+    const nav = ref.current;
+    if (!nav || typeof ResizeObserver === "undefined") return;
+    const measure = () => nav.style.setProperty("--rk-nav-gutter", `${nav.offsetWidth - nav.clientWidth}px`);
+    const observer = new ResizeObserver(measure); // its content box narrows when the bar appears
+    observer.observe(nav);
+    measure();
+    return () => observer.disconnect();
+  }, []);
   const onKeyDown = (event: ReactKeyboardEvent) => {
     const buttons = Array.from(ref.current?.querySelectorAll<HTMLButtonElement>("button[data-nav-id]") ?? []);
     const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
