@@ -35,7 +35,7 @@ env = [
 
 [ci]
 workflow = "ci.yml"
-ref = "main"
+ref = "claude/hr-eight-crates-ci"
 
 [[check]]
 id = "repository-preflight"
