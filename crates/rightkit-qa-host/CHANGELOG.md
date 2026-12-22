@@ -1,0 +1,5 @@
+# Changelog
+
+## 0.1.0
+
+- First version, moved from HeardRight's dev entry point (rightkit#2472): `QaApp`, `enter` and `Launch`. A session copies the app's data folders, sets the originals aside, runs on the copy, and a guard process outside the app's process tree moves the originals back when the app ends, also after a forced kill. The session's copy is deleted unless it holds newer work.

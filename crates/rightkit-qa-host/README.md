@@ -1,0 +1,10 @@
+# rightkit-qa-host
+
+Dev-only. An app's unpublished `<app>-dev` crate implements `QaApp`, calls `enter::<App>()` first in `main`, and starts the app library with the result. Never add it to a shipped crate: `@rightkit/release` refuses a binary that contains it.
+
+- `right-ctl qa open` starts the dev program with `--qa-session`. It refuses while the shipped app or one of its helpers runs, or while an earlier session is not restored.
+- The original data is set aside unopened and moved back when the app ends. `right-ctl qa close` reports the result.
+- Owner commands: `--qa-restore-now` puts the earlier data back and keeps the present data beside it; `--qa-keep-now` keeps the present data.
+- Not covered: files outside the data roots, preferences and credentials outside them, and effects on other computers (sync, mail, licences).
+
+Design: `docs/design/SUITE-QA-ARCHITECTURE.md`.
