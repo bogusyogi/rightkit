@@ -120,6 +120,7 @@ export function AppDialogsHost({
         onKeepConflict={() => {
           if (conflict) void keepConflict(conflict);
         }}
+        onDismissConflict={() => setConflict(null)}
         htmlConfirm={docs.htmlConfirm}
         htmlDirtyPages={docs.htmlDirtyPages}
         onHtmlSaveCurrent={docs.htmlSaveCurrent}
@@ -129,6 +130,7 @@ export function AppDialogsHost({
         htmlConflict={docs.htmlConflict}
         onHtmlConflictReload={docs.htmlConflictReload}
         onHtmlConflictKeep={docs.htmlConflictKeep}
+        onHtmlConflictDismiss={docs.htmlConflictDismiss}
       />
       {viewConfirm && <BlockDraftViewConfirm {...viewConfirm} />}
       {fullscreenConfirm && <BlockDraftViewConfirm {...fullscreenConfirm} />}

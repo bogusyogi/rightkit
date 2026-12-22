@@ -453,6 +453,8 @@ export function useHtmlSession({
     }
   }, [htmlConflict, writeHtmlPages, setHtmlConflict, setError]);
 
+  const htmlConflictDismiss = useCallback(() => setHtmlConflict(null), [setHtmlConflict]);
+
   const htmlConflictKeep = useCallback(async () => {
     const c = htmlConflict;
     if (!c) return;
@@ -571,6 +573,7 @@ export function useHtmlSession({
     htmlConfirmCancel,
     htmlConflictReload,
     htmlConflictKeep,
+    htmlConflictDismiss,
     reloadHtmlSubpage,
   };
 }
