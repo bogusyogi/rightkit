@@ -787,24 +787,29 @@ mod registry {
     /// The name of a key's default value.
     const DEFAULT: &str = "";
 
-    fn code(error: &windows_registry::Error) -> u32 {
-        u32::from_ne_bytes(error.code().0.to_ne_bytes())
+    /// The value, or this module's error with the call's code. `windows_registry` keeps its error type private, so it is
+    /// never named here.
+    fn checked<T>(result: windows_registry::Result<T>) -> Result<T, RegisterError> {
+        result.map_err(|error| {
+            RegisterError::Registry(u32::from_ne_bytes(error.code().0.to_ne_bytes()))
+        })
     }
 
     fn found<T>(result: windows_registry::Result<T>) -> Result<Option<T>, RegisterError> {
-        match result {
+        match checked(result) {
             Ok(value) => Ok(Some(value)),
-            Err(error) if code(&error) == NOT_FOUND => Ok(None),
-            Err(error) => Err(RegisterError::Registry(code(&error))),
+            Err(RegisterError::Registry(NOT_FOUND)) => Ok(None),
+            Err(error) => Err(error),
         }
     }
 
     /// Set the default value of `HKCU\<subkey>` to `value`, creating the key if needed.
     pub fn set_default(subkey: &str, value: &str) -> Result<(), RegisterError> {
-        CURRENT_USER
-            .create(subkey)
-            .and_then(|key| key.set_string(DEFAULT, value))
-            .map_err(|error| RegisterError::Registry(code(&error)))
+        checked(
+            CURRENT_USER
+                .create(subkey)
+                .and_then(|key| key.set_string(DEFAULT, value)),
+        )
     }
 
     /// The default value of `HKCU\<subkey>`. `None` when the key or the value is absent. A value that is not text is an
