@@ -444,7 +444,8 @@ impl Google {
         Ok(())
     }
 
-    /// Authenticated POST of a JSON body, returning the parsed JSON response.
+    /// Authenticated POST of a JSON body, returning the parsed JSON response. A 2xx answer that cannot be read
+    /// is `Uncertain`: Google took the call.
     pub async fn post_json<B: serde::Serialize, T: DeserializeOwned>(
         &self,
         url: &str,
@@ -454,7 +455,10 @@ impl Google {
         let resp = self
             .send_authed(|access| json_call(json_request(Request::post(url), &bytes), access))
             .await?;
-        parse_json(url, &resp)
+        parse_json(url, &resp).map_err(|error| match error {
+            GoogleError::Parse(message) => GoogleError::Uncertain(message),
+            other => other,
+        })
     }
 
     /// Authenticated PUT of a JSON body, returning the parsed JSON response.

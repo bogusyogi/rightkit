@@ -2,6 +2,7 @@
 
 ## 0.3.1 — 2026-12-17
 
+- A migration stopped mid-copy no longer leaves its temporary file behind for good: the state file names the file being written, and the next run removes that one and no other. Temporary files left by earlier versions are not removed.
 - Satisfy Rust 1.100.1 `clippy::needless_bool` in `same_link_target` (#2382).
 
 ## 0.3.0

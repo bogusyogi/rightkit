@@ -97,7 +97,9 @@ pub fn outbox_update_status(
 }
 
 /// Durably claim a row for sending, BEFORE the network call: move it to `sending`, which no drain,
-/// retry sweep or quit drain picks up. Only a `queued` or `send_failed` row can be claimed. When
+/// retry sweep or quit drain picks up. Only a `queued` or `send_failed` row can be claimed, and a
+/// `send_failed` row only while it has fewer than [`MAX_SEND_ATTEMPTS`] attempts: after that it
+/// stays listed as `failed` and is not sent again. When
 /// this write fails the caller must not send. A row left in `sending` (a crash after the send
 /// started) is shown to the user as an unknown outcome and is never sent again automatically.
 pub fn outbox_begin_send(conn: &Connection, id: &str) -> Result<(), String> {
@@ -110,6 +112,12 @@ pub fn outbox_begin_send(conn: &Connection, id: &str) -> Result<(), String> {
         return Err(format!(
             "outbox begin send: row is {}, not claimable",
             rec.job.status
+        ));
+    }
+    if rec.job.status == ST_SEND_FAILED && rec.job.attempts >= MAX_SEND_ATTEMPTS {
+        return Err(format!(
+            "outbox begin send: gave up after {} attempts",
+            rec.job.attempts
         ));
     }
     let t = Transition::to(ST_SENDING).set("next_attempt_at", Value::Null);

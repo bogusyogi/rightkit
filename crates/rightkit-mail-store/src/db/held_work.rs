@@ -269,8 +269,8 @@ fn find_held(
 ///   The released row is no longer held, and from here it is an ordinary clicked send. Recorded
 ///   `sent`, it leaves the queue; `uncertain`, it stays outcome unknown and is never retried;
 ///   `failed`, it is a failed direct send with its error, listed by [`list_outbox`], which the
-///   host's retry sweep and quit drain send again without another click. The store puts no limit
-///   on those retries. A host that cannot send after the release records `failed`.
+///   host's retry sweep and quit drain send again without another click, until
+///   [`outbox_begin_send`] refuses it at [`MAX_SEND_ATTEMPTS`] attempts. A host that cannot send after the release records `failed`.
 /// - `"change"`: the change becomes due now with no attempts counted, and the next replay takes
 ///   it. Returns `None`.
 pub fn held_send_again(
