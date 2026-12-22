@@ -7,7 +7,7 @@ import Foundation
 //
 // API confidence (verify against the SDK when first built):
 //  * `ASCredentialIdentityStore.shared`, `getState(_:)` with `isEnabled`, `removeAllCredentialIdentities(_:)`: iOS 12 / macOS 10.15.
-//  * `replaceCredentialIdentityEntries(_:completion:)` and `removeCredentialIdentityEntries(_:completion:)` taking
+//  * `replaceCredentialIdentities(_:completion:)` and `removeCredentialIdentities(_:completion:)` taking
 //    `[any ASCredentialIdentity]`: iOS 17 / macOS 14, the entry points that accept passkey identities beside password ones.
 //    The completion handlers are used rather than the `async` forms, so the call does not depend on how the importer
 //    translates `(Bool, Error?)`.
@@ -27,7 +27,7 @@ public struct ASIdentityStoreClient: IdentityStoreClient {
     public func replaceAll(_ records: [IdentityRecord]) async throws {
         let entries = Self.entries(records)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            ASCredentialIdentityStore.shared.replaceCredentialIdentityEntries(entries) { success, error in
+            ASCredentialIdentityStore.shared.replaceCredentialIdentities(entries) { success, error in
                 Self.finish(continuation, success: success, error: error)
             }
         }
@@ -44,7 +44,7 @@ public struct ASIdentityStoreClient: IdentityStoreClient {
     public func remove(_ records: [IdentityRecord]) async throws {
         let entries = Self.entries(records)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            ASCredentialIdentityStore.shared.removeCredentialIdentityEntries(entries) { success, error in
+            ASCredentialIdentityStore.shared.removeCredentialIdentities(entries) { success, error in
                 Self.finish(continuation, success: success, error: error)
             }
         }
