@@ -31,12 +31,20 @@ pub(crate) enum StateTensor {
 }
 
 impl StateTensor {
-    fn zeros_f32(shape: Vec<i64>) -> Self {
-        let n = shape.iter().product::<i64>() as usize;
-        Self::F32 {
+    /// Refuses a shape with a negative dimension or more than [`MAX_STATE_VALUES`] values
+    /// before allocating it.
+    fn zeros_f32(shape: Vec<i64>) -> Result<Self> {
+        let n = shape
+            .iter()
+            .try_fold(1usize, |n, &dim| {
+                usize::try_from(dim).ok().and_then(|dim| n.checked_mul(dim))
+            })
+            .filter(|&n| n <= MAX_STATE_VALUES)
+            .ok_or_else(|| Error::Model(format!("encoder state shape {shape:?} is out of range")))?;
+        Ok(Self::F32 {
             shape,
             data: vec![0.0; n],
-        }
+        })
     }
 
     fn shape(&self) -> &[i64] {
@@ -55,6 +63,28 @@ impl StateTensor {
             }
         })
     }
+}
+
+/// Largest value accepted for a size read from model metadata.
+const MAX_METADATA_SIZE: i64 = 1 << 20;
+
+/// Most encoder layers, over all stacks, a model may declare.
+const MAX_ENCODER_LAYERS: i64 = 1024;
+
+/// Most values one encoder state tensor may hold.
+const MAX_STATE_VALUES: usize = 1 << 24;
+
+/// A metadata size as a positive count no larger than [`MAX_METADATA_SIZE`].
+fn metadata_size(value: i64, key: &str, file: &Path) -> Result<usize> {
+    usize::try_from(value)
+        .ok()
+        .filter(|_| (1..=MAX_METADATA_SIZE).contains(&value))
+        .ok_or_else(|| {
+            Error::Model(format!(
+                "{}: metadata `{key}` = {value} is out of range",
+                file.display()
+            ))
+        })
 }
 
 /// Encoder output for one chunk: `frames` rows of `dim` values.
@@ -187,8 +217,12 @@ impl Zipformer2Transducer {
         let num_layers = meta_vec(&enc, "num_encoder_layers", encoder)?;
         let kernels = meta_vec(&enc, "cnn_module_kernels", encoder)?;
         let left_context = meta_vec(&enc, "left_context_len", encoder)?;
-        let chunk_size = meta_int(&enc, "T", encoder)? as usize;
-        let chunk_shift = meta_int(&enc, "decode_chunk_len", encoder)? as usize;
+        let chunk_size = metadata_size(meta_int(&enc, "T", encoder)?, "T", encoder)?;
+        let chunk_shift = metadata_size(
+            meta_int(&enc, "decode_chunk_len", encoder)?,
+            "decode_chunk_len",
+            encoder,
+        )?;
         let stacks = encoder_dims.len();
         for (name, v) in [
             ("query_head_dims", &query_head_dims),
@@ -206,7 +240,26 @@ impl Zipformer2Transducer {
                 )));
             }
         }
-        if chunk_shift == 0 || chunk_shift > chunk_size {
+        for (name, values) in [
+            ("encoder_dims", &encoder_dims),
+            ("query_head_dims", &query_head_dims),
+            ("value_head_dims", &value_head_dims),
+            ("num_heads", &num_heads),
+            ("num_encoder_layers", &num_layers),
+            ("cnn_module_kernels", &kernels),
+            ("left_context_len", &left_context),
+        ] {
+            for &value in values {
+                metadata_size(value, name, encoder)?;
+            }
+        }
+        if num_layers.iter().sum::<i64>() > MAX_ENCODER_LAYERS {
+            return Err(Error::Model(format!(
+                "{}: metadata `num_encoder_layers` totals more than {MAX_ENCODER_LAYERS}",
+                encoder.display()
+            )));
+        }
+        if chunk_shift > chunk_size {
             return Err(Error::Model(format!(
                 "{}: decode_chunk_len {chunk_shift} invalid for T {chunk_size}",
                 encoder.display()
@@ -220,31 +273,46 @@ impl Zipformer2Transducer {
             let value_dim = value_head_dims[i] * num_heads[i];
             let nonlin_attn_head_dim = 3 * encoder_dims[i] / 4;
             for _ in 0..num_layers[i] {
-                init_states.push(StateTensor::zeros_f32(vec![left_context[i], 1, key_dim]));
+                init_states.push(StateTensor::zeros_f32(vec![left_context[i], 1, key_dim])?);
                 init_states.push(StateTensor::zeros_f32(vec![
                     1,
                     1,
                     left_context[i],
                     nonlin_attn_head_dim,
-                ]));
-                init_states.push(StateTensor::zeros_f32(vec![left_context[i], 1, value_dim]));
-                init_states.push(StateTensor::zeros_f32(vec![left_context[i], 1, value_dim]));
-                init_states.push(StateTensor::zeros_f32(vec![1, encoder_dims[i], kernels[i] / 2]));
-                init_states.push(StateTensor::zeros_f32(vec![1, encoder_dims[i], kernels[i] / 2]));
+                ])?);
+                init_states.push(StateTensor::zeros_f32(vec![left_context[i], 1, value_dim])?);
+                init_states.push(StateTensor::zeros_f32(vec![left_context[i], 1, value_dim])?);
+                init_states.push(StateTensor::zeros_f32(vec![1, encoder_dims[i], kernels[i] / 2])?);
+                init_states.push(StateTensor::zeros_f32(vec![1, encoder_dims[i], kernels[i] / 2])?);
             }
         }
         let embed_dim = (((feature_dim as i64 - 1) / 2) - 1) / 2;
-        init_states.push(StateTensor::zeros_f32(vec![1, 128, 3, embed_dim]));
+        init_states.push(StateTensor::zeros_f32(vec![1, 128, 3, embed_dim])?);
         init_states.push(StateTensor::I64 {
             shape: vec![1],
             data: vec![0],
         });
 
         let inputs = enc.inputs();
+        // `x [N, T, feature_dim]`: a fixed dimension must agree with the metadata and the
+        // feature config; a free one (negative) is accepted.
+        let x = inputs
+            .first()
+            .and_then(|i| i.dtype().tensor_shape().map(|s| s.to_vec()));
+        let fits = x.as_ref().is_some_and(|d| {
+            d.len() == 3
+                && (d[1] < 0 || d[1] == chunk_size as i64)
+                && (d[2] < 0 || d[2] == feature_dim as i64)
+        });
+        if !fits {
+            return Err(Error::Model(format!(
+                "{}: input x declares {x:?}; the config gives [N, {chunk_size}, {feature_dim}]",
+                encoder.display()
+            )));
+        }
         if static_batch {
             // The override names a dimension the graph must have; a graph without it would
             // load unchanged and silently run the dynamic path.
-            let x = inputs.first().and_then(|i| i.dtype().tensor_shape().map(|s| s.to_vec()));
             if x.as_ref().and_then(|s| s.first()) != Some(&1) {
                 return Err(Error::Model(format!(
                     "{}: static_batch: input x declares {x:?}, not a batch of 1 after pinning `{BATCH_DIM}`",
@@ -278,11 +346,13 @@ impl Zipformer2Transducer {
         }
 
         let dec = session(decoder, threads)?;
-        let vocab_size = meta_int(&dec, "vocab_size", decoder)? as usize;
-        let context_size = meta_int(&dec, "context_size", decoder)? as usize;
-        if context_size == 0 {
-            return Err(Error::Model(format!("{}: context_size 0", decoder.display())));
-        }
+        let vocab_size =
+            metadata_size(meta_int(&dec, "vocab_size", decoder)?, "vocab_size", decoder)?;
+        let context_size = metadata_size(
+            meta_int(&dec, "context_size", decoder)?,
+            "context_size",
+            decoder,
+        )?;
         let join = session(joiner, threads)?;
         Ok(Self {
             encoder: enc,
@@ -454,7 +524,13 @@ impl Zipformer2Transducer {
         let y = Tensor::from_array(([rows as i64, self.context_size as i64], contexts))?;
         let outputs = self.decoder.run(ort::inputs![y])?;
         let (shape, data) = outputs[0].try_extract_tensor::<f32>()?;
-        Ok((shape[shape.len() - 1] as usize, data.to_vec()))
+        if shape.len() != 2 || shape[0] != rows as i64 || shape[1] <= 0 {
+            return Err(Error::Model(format!(
+                "decoder output shape {:?}, expected [{rows}, dim]",
+                &shape[..]
+            )));
+        }
+        Ok((shape[1] as usize, data.to_vec()))
     }
 
     /// [`Self::run_decoder`] through the per-context row cache: the decoder runs once, as one
@@ -595,7 +671,7 @@ impl Zipformer2Transducer {
         let dec = TensorRef::from_array_view(([rows as i64, dec_dim as i64], decoder_rows))?;
         let outputs = self.joiner.run(ort::inputs![enc, dec])?;
         let (shape, data) = outputs[0].try_extract_tensor::<f32>()?;
-        if shape.len() != 2 || shape[1] as usize != self.vocab_size {
+        if shape.len() != 2 || shape[0] != rows as i64 || shape[1] as usize != self.vocab_size {
             return Err(Error::Model(format!("joiner logit shape {shape:?}")));
         }
         Ok(data.to_vec())

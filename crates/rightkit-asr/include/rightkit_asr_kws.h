@@ -66,7 +66,7 @@ int32_t rightkit_asr_kws_stream_is_ready(
 int32_t rightkit_asr_kws_stream_decode(
     RightKitAsrKwsSpotter *spotter,
     RightKitAsrKwsStream *stream);
-/* Newest detection, reported once, as JSON:
+/* Oldest detection not reported yet (call until keyword is empty), as JSON:
  * {"keyword": "...", "timestamps": [seconds, 2 decimals], "tokens": [...]}.
  * keyword is empty when there is nothing new. NULL on failure; release with
  * rightkit_asr_string_free. */

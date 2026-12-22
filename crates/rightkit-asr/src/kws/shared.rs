@@ -19,7 +19,7 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::decoder::DecoderResult;
+use super::decoder::{DecoderResult, Detected};
 use super::model::EncoderOut;
 use super::onset::{OnsetConfig, OnsetHistory};
 use super::trace::TraceState;
@@ -278,16 +278,9 @@ impl BeamStream {
         self.trace.as_mut().map(TraceState::take)
     }
 
-    /// The once-only gate of [`super::KeywordStream`], for this beam's result.
-    pub(crate) fn take_new_result(&mut self) -> Option<&DecoderResult> {
-        let first = self.result.timestamps.first().copied();
-        if let (Some(reported), Some(first)) = (self.reported_last_frame, first) {
-            if first <= reported {
-                return None;
-            }
-        }
-        self.reported_last_frame = self.result.timestamps.last().copied();
-        Some(&self.result)
+    /// The once-only gate of [`super::KeywordStream`], for this beam's detections.
+    pub(crate) fn take_new_result(&mut self) -> Option<Detected> {
+        self.result.take_unreported(&mut self.reported_last_frame)
     }
 }
 
