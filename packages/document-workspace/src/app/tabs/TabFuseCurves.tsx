@@ -26,7 +26,7 @@ export function TabFuseCurves({ size = 12, left = true }: { size?: number; left?
           viewBox="0 0 12 12"
           preserveAspectRatio="none"
           className="pointer-events-none absolute bottom-0"
-          style={{ left: -size, fill: "var(--reader-surface)" }}
+          style={{ left: -size, fill: "var(--tab-tint)" }}
         >
           <path d={TAB_FUSE_PATH} stroke="none" />
           <path d={TAB_FUSE_EDGE} fill="none" stroke="var(--line)" strokeWidth={1} />
@@ -41,7 +41,7 @@ export function TabFuseCurves({ size = 12, left = true }: { size?: number; left?
         viewBox="0 0 12 12"
         preserveAspectRatio="none"
         className="pointer-events-none absolute bottom-0"
-        style={{ right: -size, transform: "scaleX(-1)", fill: "var(--reader-surface)" }}
+        style={{ right: -size, transform: "scaleX(-1)", fill: "var(--tab-tint)" }}
       >
         <path d={TAB_FUSE_PATH} stroke="none" />
         <path d={TAB_FUSE_EDGE} fill="none" stroke="var(--line)" strokeWidth={1} />

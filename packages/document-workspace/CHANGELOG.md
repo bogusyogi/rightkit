@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2
+
+- Changed: the open tab has its own colour, `--tab-tint`, one step off the page, in light and dark.
+- Changed: dark file badges, notices, fields and selected rows follow the darker `suite-dark` greys.
+
 ## 0.3.1
 
 - Fixed: PDF page thumbnails could stay blank after the window redrew.
