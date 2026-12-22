@@ -8,8 +8,8 @@
 //!
 //! It checks what unit tests cannot: that the window gets the layered, topmost, tool-window,
 //! no-activate style, that the painter really runs on the owner thread, that an animation paints
-//! several frames and then stops painting (the idle invariant), and that close ends the event
-//! stream with `Closed`.
+//! several frames and then stops painting (the idle invariant), that close ends the event
+//! stream with `Closed`, and that a hidden overlay uses no processor time.
 
 #![cfg(windows)]
 
@@ -22,7 +22,8 @@ use rightkit_overlay_win::{
     Animation, Easing, FrameInfo, HitRegion, OverlayConfig, OverlayEvent, OverlayWindow, PaintCtx,
     Rect, Rgba,
 };
-use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Foundation::{FILETIME, HWND};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, IsWindowVisible, GWL_EXSTYLE,
 };
@@ -140,4 +141,71 @@ fn create_show_animate_hide_close() {
     }
     assert_eq!(last, Some(OverlayEvent::Closed));
     assert_eq!(overlay.hwnd(), 0);
+}
+
+/// Processor time this process has used, kernel and user together.
+fn process_cpu() -> Duration {
+    let zero = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+    // SAFETY: four valid out pointers and the pseudo handle of this process.
+    let ok = unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut created,
+            &mut exited,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    assert_ne!(ok, 0, "GetProcessTimes");
+    let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+    Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
+}
+
+/// Share of one core the process uses while nothing is asked of its overlays.
+fn idle_share() -> f64 {
+    std::thread::sleep(Duration::from_millis(300));
+    let (cpu, wall) = (process_cpu(), Instant::now());
+    std::thread::sleep(Duration::from_millis(1500));
+    (process_cpu() - cpu).as_secs_f64() / wall.elapsed().as_secs_f64()
+}
+
+/// A hidden overlay must block in `GetMessage`. HeardRight 0.1.275 kept two never-shown overlays
+/// and lost about 0.36 of a core to each. Run this file with `--test-threads=1`: the measurement
+/// covers the whole process.
+#[test]
+#[ignore = "needs an interactive Windows desktop"]
+fn hidden_overlay_uses_no_processor_time() {
+    let mut config = OverlayConfig::passive("rk-overlay-idle");
+    config.click_through = true;
+    let window = OverlayWindow::create(config).expect("create");
+    let overlay = window.handle();
+    overlay.set_work_area_clamp(false);
+    let mut shares = vec![("created, never shown", idle_share())];
+
+    rightkit_overlay::windows::make_noactivate(overlay.hwnd());
+    shares.push(("no-activate guard installed", idle_share()));
+
+    overlay.set_frame(Rect {
+        x: 40.0,
+        y: 40.0,
+        width: 120.0,
+        height: 40.0,
+    });
+    overlay.set_hit_regions(Vec::new());
+    shares.push(("placed, never shown", idle_share()));
+
+    overlay.show();
+    shares.push(("shown, not animating", idle_share()));
+
+    overlay.hide();
+    shares.push(("hidden again", idle_share()));
+
+    println!("idle shares of one core: {shares:?}");
+    for (state, share) in &shares {
+        assert!(*share < 0.05, "{state}: {share:.3} of a core while idle");
+    }
 }
