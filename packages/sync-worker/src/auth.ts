@@ -10,9 +10,12 @@ export interface Principal {
   accountId: string;
   /** Token issue time, unix seconds. */
   iat: number;
+  /** The device that signed in for this token (`/v2/device/session`). Absent on a token of the account backend. */
+  device?: string;
 }
 
 const ACCOUNT_ID = /^[A-Za-z0-9._:@-]{1,128}$/;
+const DEVICE_ID = /^[0-9a-f]{32}$/;
 const encoder = new TextEncoder();
 
 async function verifyWith(secret: string, signingInput: string, signature: Uint8Array): Promise<boolean> {
@@ -28,7 +31,8 @@ function unauthorized(code: string, message: string): HttpError {
 
 /**
  * Verify the HS256 sync token minted by the account backend (issue #7 of the design).
- * Claims: sub = account id, app, aud = "rightkit-sync", scp = "sync", iat, exp.
+ * Claims: sub = account id, app, aud = "rightkit-sync", scp = "sync", iat, exp, and dev = device id when a device signed
+ * in with its own key.
  * `app` and `account_id` come only from the token, so a caller can never address another tenant.
  */
 export async function authenticate(req: Request, env: Env, nowMs: number): Promise<Principal> {
@@ -68,7 +72,7 @@ export async function authenticate(req: Request, env: Env, nowMs: number): Promi
   }
   if (!valid) throw unauthorized('invalid_token', 'bad signature');
 
-  const { sub, app, aud, scp, iat, exp } = claims as Record<string, unknown>;
+  const { sub, app, aud, scp, iat, exp, dev } = claims as Record<string, unknown>;
   if (aud !== AUDIENCE || scp !== SCOPE) throw unauthorized('invalid_token', 'wrong audience or scope');
   if (typeof iat !== 'number' || typeof exp !== 'number' || !Number.isFinite(iat) || !Number.isFinite(exp)) {
     throw unauthorized('invalid_token', 'missing iat or exp');
@@ -80,5 +84,7 @@ export async function authenticate(req: Request, env: Env, nowMs: number): Promi
   if (typeof sub !== 'string' || !ACCOUNT_ID.test(sub)) throw unauthorized('invalid_token', 'bad subject');
   if (typeof app !== 'string' || !app) throw unauthorized('invalid_token', 'bad app');
   if (!config(env).allowedApps.has(app)) throw new HttpError(403, 'app_not_allowed', 'app is not enabled on this worker');
-  return { app, accountId: sub, iat };
+  if (dev === undefined) return { app, accountId: sub, iat };
+  if (typeof dev !== 'string' || !DEVICE_ID.test(dev)) throw unauthorized('invalid_token', 'bad device');
+  return { app, accountId: sub, iat, device: dev };
 }

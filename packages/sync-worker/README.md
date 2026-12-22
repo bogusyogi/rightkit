@@ -61,6 +61,10 @@ New routes under `/v2/sync`, for `rightkit-vault-sync` (the RightPass sync clien
 | `POST /v2/sync/log/push` | `{ops:[{seq, prev, op}]}` -> `{outcomes, head_seq, head_link}` |
 | `GET /v2/sync/checkpoints` | `{checkpoints, floors}`: newest accepted checkpoint of each device |
 | `POST /v2/sync/checkpoints` | `{checkpoint}` -> `{accepted, counter, floor}` |
+| `GET /v2/files` | `{files:[{id, size, uploaded}]}`: the account's sealed attachments |
+| `GET /v2/files/{id}` | The sealed bytes |
+| `POST /v2/files/{id}` | Stores sealed bytes (`content-length`, `x-rightkit-sha256`), at most 50 MiB and its tags. The same id with other bytes is 409 `file_exists` |
+| `POST /v2/files/delete` | `{ids}` -> `{deleted}` |
 
 ### Per-account, hash-chained, gap-free log
 
@@ -86,7 +90,7 @@ The worker cannot know who the account's root device is: the first roster entry 
 
 ### Signature checks (Ed25519)
 
-Signatures are verified with WebCrypto `Ed25519` (falling back to `NODE-ED25519`) wherever workerd provides it. `GET /v2/sync/health` reports `signature_verify`. `REQUIRE_ED25519` defaults to on (it is off only when set to `false`, case-insensitive). With it on, a runtime that has neither algorithm refuses every write (`POST /v2/sync/roster`, `POST /v2/sync/log/push` and `POST /v2/sync/checkpoints`) with `503 ed25519_unavailable` before the body is read, while reads and health still work. Only when an operator sets `REQUIRE_ED25519=false` do signatures fall back to being **recorded**: every other check above still runs, nothing is verified for authenticity, and clients (which verify every op, entry and checkpoint themselves) remain the enforcement point. A signature that is checked and fails is always refused.
+Signatures are verified with WebCrypto `Ed25519` (falling back to `NODE-ED25519`) wherever workerd provides it. `GET /v2/sync/health` reports `signature_verify`. `REQUIRE_ED25519` defaults to on (it is off only when set to `false`, case-insensitive). With it on, a runtime that has neither algorithm refuses every write (`POST /v2/sync/roster`, `POST /v2/sync/log/push` and `POST /v2/sync/checkpoints`) with `503 ed25519_unavailable` before the body is read, while reads and health still work. Only when an operator sets `REQUIRE_ED25519=false` do signatures fall back to being **recorded**: every other check above still runs, nothing is verified for authenticity, and clients (which verify every op, entry and checkpoint themselves) remain the enforcement point. A signature that is checked and fails is always refused. `REQUIRE_ED25519=false` is for local development only: while it is set, every v2 write addressed to a host other than `localhost`, `127.0.0.1` or `[::1]` answers `503 dev_signatures_refused` (`src/v2/dev-host.ts`), and the self-hosted build will not start with it on a non-loopback origin.
 
 ### Checkpoint floor (rollback guard)
 
@@ -96,7 +100,7 @@ A device posts its `SignedCheckpoint`. Accepted when: the device is in the roste
 
 Limit: the guard binds the worker to what it was told. It does not stop a worker that was never told (a client with no checkpoint, a restored database that also restores the checkpoints). Fork detection stays with the clients' pinned checkpoints.
 
-## Pairing and recovery (/v2/pair, /v2/recovery)
+## Pairing, device sign-in and recovery (/v2/pair, /v2/device, /v2/recovery)
 
 Routes for enrolling a new device, written against the RightPass client (`web/src/enroll/transport.ts`). The new or recovering device has no sync token, so these routes carry their own credentials, a per-address and per-account request budget (D1 counters in `v2_throttle`; the address is stored only as a truncated hash) and a body size limit. Times are unix milliseconds. The recovery routes name no app: they serve `RECOVERY_APP` (default `rightpass`), which must be in `ALLOWED_APPS`. The browser calls these cross-origin, so the web vault's origin must be listed in `WEB_ORIGINS` (see Limits).
 
@@ -106,6 +110,8 @@ Routes for enrolling a new device, written against the RightPass client (`web/sr
 | `POST /v2/pair/{slot}/messages` `{from, kind, body}` | `Pair <secret>` (`from: "new"`) or sync token of the slot's account (`from: "approver"`) | `201 {n}`; `404 slot_unknown`, `410 pair_expired`, `401 invalid_secret`, `403 slot_forbidden`, `409 request_exists` / `mailbox_full`, `413` |
 | `GET /v2/pair/{slot}/messages?after=n` | same | `{messages:[{n,from,kind,body}], expiresAt}`: the other side's messages after `n` |
 | `DELETE /v2/pair/{slot}` | same | `200 {deleted}` |
+| `POST /v2/device/challenge` `{account, device}` | none | `{challenge, audience, expiresAt}` for any account and device |
+| `POST /v2/device/session` `{account, device, challenge, signature}` | none | `{token, expiresIn}`: a sync token of 10 minutes; every failure `401 device_refused`. The token names the device: once it is revoked every route answers `401 device_revoked`. `/v2/files` and `/v2/recovery/register` refuse a backend token (`401 device_token_needed`) once the account has a device list |
 | `POST /v2/recovery/challenge` `{account, lookup}` | none | `{challenge, audience, expiresAt}` for any account and lookup |
 | `POST /v2/recovery/session` `{account, lookup, challenge, signature}` | none | `{token, expiresAt, scope:"recovery"}`; every failure `401 recovery_failed`; `429` locked out or limited; `501 signature_unavailable` if the runtime has no Ed25519 |
 | `POST /v2/recovery/webauthn/challenge` `{account}` | none | `{challenge, audience, expiresAt, credentialIds}` (a decoy id for an account with no authenticator) |
@@ -120,7 +126,7 @@ Routes for enrolling a new device, written against the RightPass client (`web/sr
 
 **Recovery.** The worker stores a verifier, an Ed25519 public key, never the recovery code. A challenge is 32 random bytes, bound to the account and lookup, deleted when presented (one use, whatever the outcome) and valid 2 minutes. `session` verifies the Ed25519 signature over `"rightpass-recovery/1 proof\0" + ["rightpass-recovery/1", account, lookup, challenge, audience, expiresAt].join("\n")` with the stored verifier; `audience` is this worker's own origin. The lookup id is only signed and bound to the challenge: verifiers are per account, because after a recovery the next lookup id is not sent to the worker. Failures (unknown account, unknown or reused or expired challenge, wrong lookup, no verifier, bad signature) all answer `401 recovery_failed` and do the same work. Five failures lock the account out for a minute, doubling per further failure up to a day (a quiet day resets it), plus 20 attempts per account and 30 per address per minute. A lockout also blocks the real owner while it lasts; that is the price of a per-account lockout, and the code has at least 128 bits, so guessing is not what it protects against.
 
-The recovery token is 32 random bytes (base64url); only its SHA-256 is stored, on the shard chosen by that hash. It lasts 15 minutes and `bundle` and `enroll` accept it and nothing else; the sync routes reject it as not a sync token, and recovery routes reject a sync token. `enroll` consumes one use of the code: it claims the account row (`active` to `claimed`, exactly one racing caller wins), appends the roster entry through the same checks as `POST /v2/sync/roster` (chain, signer, key reuse, signatures), then stores `newVerifier`, raises `generation` by one and appends the `statement` to `statements`, in one statement. A refused entry releases the claim. A worker that dies between claim and finish leaves the row `claimed`, which fails closed: no sign-in until a signed-in device calls `register` again. The old session and every session of the old generation stop working. A new verifier equal to the stored one is refused (`verifier_reused`). The worker does not parse the statement and cannot tell that `newVerifier` is a valid key.
+The recovery token is 32 random bytes (base64url); only its SHA-256 is stored, on the shard chosen by that hash. It lasts 15 minutes and `bundle` and `enroll` accept it and nothing else; the sync routes reject it as not a sync token, and recovery routes reject a sync token. `enroll` consumes one use of the code: it claims the account row (`active` to `claimed`, exactly one racing caller wins), appends the roster entry through the same checks as `POST /v2/sync/roster` (chain, signer, key reuse, signatures), then stores `newVerifier`, raises `generation` by one and appends the `statement` to `statements`, in one statement. A refused entry releases the claim. A worker that dies between claim and finish leaves the row `claimed`, which fails closed: no sign-in until a signed-in device calls `register` again. The recovering browser is on the device list by then and does that itself. The old session and every session of the old generation stop working. A new verifier equal to the stored one is refused (`verifier_reused`). The worker does not parse the statement and cannot tell that `newVerifier` is a valid key.
 
 **WebAuthn.** `register` stores per authenticator its credential id, SubjectPublicKeyInfo key (ES256 or RS256), relying-party id and exact origin. `webauthn/session` verifies the assertion with WebCrypto: credential id, `clientDataJSON` type `webauthn.get`, the challenge this worker issued (single use), the registered origin and no `crossOrigin`, the `rpIdHash` of the registered rp id, user presence and user verification flags, the signature over `authenticatorData || SHA-256(clientDataJSON)`, and a signature counter that does not fall. Attestation is not checked: the key is vouched for by the signed-in device that registered it.
 
@@ -150,6 +156,7 @@ Worker settings:
 | `CF_PLAN` | `free` | `free` or `paid`. Selects the default save size and the cron query budget (50 or 1,000) |
 | `MAX_SAVE_RECORDS` | 40 on `free`, 100 on `paid` | Optional override, 1 to 100. Also reported by health as `max_save_records`; it is the ops-per-push limit of `/v2` too |
 | `RATE_LIMIT_PER_MINUTE` | 1200 | Per account, fixed 60 s window, D1 counter on the account's shard. A save or a push costs its record or op count. 429 with `Retry-After` |
+| `FILE_STORAGE_CAP_BYTES` | 1073741824 | Sealed attachments per account (`/v2/files`, at most 1000 files). Needs the R2 binding |
 | `ACCOUNT_STORAGE_CAP_BYTES` | 52428800 | Stored ciphertext per account across zones and the operation log. Growth beyond it is refused per record or op; v1 tombstones always pass |
 | `BLOB_SPILL_BYTES` | 65536 | Larger bodies go to R2 under `{app}/{account}/{zone}/{sha256(name)}/{sha256(body)}` (v1 only) |
 | `TOMBSTONE_COMPACT_DAYS` | 90 | See compaction |
@@ -234,4 +241,40 @@ Rolling back the code leaves the v2 tables in place and unused; they are never r
 
 ## Develop
 
-`pnpm typecheck`. The package has no unit tests (Adrian, 2026-11-03: end-to-end tests only). The v2 end-to-end cases to write: append with a wrong `prev`, a skipped `seq` and a repeated `op_id` (original position returned); a push from a revoked device, a device not yet enrolled; a roster fork (`seq_taken`) and a revocation of the last device; a checkpoint at a link the log does not have; a pull after the log is truncated below an acknowledged checkpoint (`log_behind_checkpoint`); two accounts on one shard never seeing each other's rows; erase leaving no `v2_*` rows.
+`pnpm typecheck` checks the Worker. `pnpm build:selfhost` compiles the Worker and the self-hosted build to `dist/` (`tsconfig.selfhost.json`). `pnpm test:selfhost` compiles and runs `test/selfhost/**/*.test.mjs` with `node:test`: offline, on synthetic data, through the self-hosted adapter. It covers account and app isolation (reads, lists, writes, erase, R2 bodies), the storage and rate caps at and past the limit, one order for concurrent appends with no lost op, a repeated op id stored once, roster atomicity, bad signatures, expired, replayed, forged and locked-out recovery proofs, the development-host refusal, and the compaction run. The v2 end-to-end cases still to write against a real D1 (`wrangler dev`): a checkpoint at a link the log does not have; a pull after the log is truncated below an acknowledged checkpoint (`log_behind_checkpoint`).
+
+## Self-hosted build (`src/selfhost/`)
+
+The same Worker, run by one Node process on one host. Nothing in `src/` changes for it; `src/selfhost/` supplies the bindings and the HTTP front:
+
+- `DB_0 .. DB_{SHARD_COUNT-1}`: `SqliteD1` over Node's built-in `node:sqlite`, one file per shard in `SELFHOST_DATA_DIR/shard-<n>.sqlite`. It implements exactly the calls the Worker makes: `prepare`, `bind`, `first`, `all`, `run` and `batch`. A batch is one `BEGIN IMMEDIATE` transaction; a failing statement rolls the whole batch back.
+- `BLOBS`: `DirBlobStore` in `SELFHOST_DATA_DIR/blobs/` for the R2 calls the Worker makes (`get`, `put`, `delete`, `list` by prefix). A file is named by the SHA-256 of its object key, so a key never becomes a path; the key sits in a sidecar file for listing.
+- Migrations: the files in `migrations/` are applied to every shard at start, each in its own transaction, and recorded in `schema_migrations`. A migration that fails leaves its shard unchanged.
+- HTTP: `node:http`, bound to `127.0.0.1` unless `SELFHOST_HOST` says otherwise. It expects a TLS-terminating proxy in front. Each request URL is built from `SELFHOST_PUBLIC_ORIGIN`, never from the `Host` header, and recovery proofs bind to that origin, so it must be the address clients use. Bodies are read up to 8 MiB.
+- Compaction: the Worker's `scheduled()` (housekeeping and tombstone compaction) runs on an unref'd timer every `SELFHOST_COMPACT_HOURS`.
+
+Run it (after `pnpm install` and `pnpm build:selfhost`):
+
+```sh
+SELFHOST_DATA_DIR=/var/lib/rightkit-sync \
+SELFHOST_PUBLIC_ORIGIN=https://sync.example.org \
+SYNC_JWT_SECRET=... \
+ALLOWED_APPS=rightpass \
+node dist/selfhost/main.js
+```
+
+| Variable | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `SELFHOST_DATA_DIR` | yes | | Directory for the shard files and `blobs/` |
+| `SELFHOST_PUBLIC_ORIGIN` | yes | | `https://host`, or `http://127.0.0.1:<port>` for loopback only; no path |
+| `SELFHOST_HOST` | no | `127.0.0.1` | Bind address. Anything else is the operator's decision |
+| `SELFHOST_PORT` | no | `8787` | `0` picks a free port |
+| `SELFHOST_COMPACT_HOURS` | no | `24` | Hours between scheduled runs, 1 to 744 |
+| `SYNC_JWT_SECRET` | yes | | HS256 key of the account backend, at least 32 characters. Never printed |
+| `SYNC_JWT_SECRET_PREVIOUS` | no | | Accepted during rotation |
+| `ALLOWED_APPS` | yes | | Comma-separated app ids |
+| `SHARD_COUNT` | no | `1` | 1 to 64. Changing it on data already written needs a data move (Sharding) |
+| `CF_PLAN`, `MAX_SAVE_RECORDS`, `RATE_LIMIT_PER_MINUTE`, `ACCOUNT_STORAGE_CAP_BYTES`, `FILE_STORAGE_CAP_BYTES`, `TOMBSTONE_COMPACT_DAYS`, `BLOB_SPILL_BYTES`, `WEB_ORIGINS`, `RECOVERY_APP` | no | as in Limits | Same meaning as on the Worker |
+| `REQUIRE_ED25519` | no | on | `false` only for local development, with a loopback `SELFHOST_PUBLIC_ORIGIN`; otherwise the process refuses to start |
+
+Limits of this build: one process and one disk, with no replication and no backup of its own. Durability is whatever the host's disk and backups give. The Cloudflare limits in "Limits" do not apply to it, and nothing here was measured against production load. It needs a Node version with the built-in `node:sqlite` module (the RightKit runtime is Node 26). The decision behind the storage layout is `docs/ADR-SYNC-WORKER-STORAGE.md` at the repository root.

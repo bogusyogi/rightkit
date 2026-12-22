@@ -15,6 +15,7 @@ import {
   RECOVERY_LOCK_BASE_MS,
   RECOVERY_LOCK_MAX_MS,
   RECOVERY_MAX_STATEMENTS,
+  RECOVERY_MAX_STEP,
   RECOVERY_MAX_WEBAUTHN,
   RECOVERY_META_BYTES,
   RECOVERY_REGISTER_BYTES,
@@ -423,12 +424,13 @@ function credentialsOf(raw: unknown): Promise<StoredCredential[]> {
 
 /**
  * POST /v2/recovery/register: a signed-in device (sync token) sets the verifier, the vault header and the authenticator
- * keys. Generation may stay or rise, never fall. Registering again also clears a stuck `claimed` state.
+ * keys. Generation may stay or rise by at most RECOVERY_MAX_STEP, never fall. Registering again also clears a stuck
+ * `claimed` state: a browser that has just recovered does so with the new code's verifier.
  */
 async function register(env: Env, req: Request, nowMs: number): Promise<Response> {
   const principal = await authenticate(req, env, nowMs);
   const body = await readBounded(req, RECOVERY_REGISTER_BYTES);
-  await admit(env, principal, 1, nowMs);
+  await admit(env, principal, 1, nowMs, { deviceOnly: true });
   if (principal.app !== appOf(env)) throw new HttpError(403, 'app_not_allowed', 'recovery is for RightPass accounts');
   if (!isObject(body) || !isObject(body.meta)) throw bad('body must be {"verifier", "meta", "generation"}');
   const verifier = hex(body.verifier, 32, 'verifier');
@@ -441,6 +443,9 @@ async function register(env: Env, req: Request, nowMs: number): Promise<Response
   const webauthn = JSON.stringify(await credentialsOf(body.webauthn));
 
   const db = await homeShard(env, appOf(env), principal.accountId);
+  // A generation never falls, so a device that sent the highest number there is would end recovery for good.
+  const held = await db.prepare('SELECT generation FROM v2_recovery WHERE app = ?1 AND account_id = ?2').bind(appOf(env), principal.accountId).first<{ generation: number }>();
+  if (generation > (held?.generation ?? 0) + RECOVERY_MAX_STEP) throw new HttpError(422, 'generation_too_high', 'generation is too far above the stored one');
   const res = await db
     .prepare(
       `INSERT INTO v2_recovery (app, account_id, verifier, generation, state, meta, webauthn, updated_at) VALUES (?1, ?2, ?3, ?4, 'active', ?5, ?6, ?7)
