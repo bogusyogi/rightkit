@@ -613,6 +613,12 @@ impl StateDir {
         self.dir.remove_link(name)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn raw_delete_read_only(&self, name: &str, kind: EntryKind) -> Result<()> {
+        check_name(name, PLATFORM_NAME_LIMIT)?;
+        self.dir.delete_read_only(name, kind)
+    }
+
     /// Best-effort flush of this directory's entries.
     pub(crate) fn raw_sync(&self) {
         let _ = self.dir.sync(self.options.sync);

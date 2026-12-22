@@ -115,6 +115,7 @@ pub struct Config {
     timeout: Option<Duration>,
     backend: Option<Arc<dyn Backend>>,
     rotation_lock_dir: Option<PathBuf>,
+    read_only: bool,
 }
 
 impl Config {
@@ -128,6 +129,7 @@ impl Config {
             timeout: None,
             backend: None,
             rotation_lock_dir: None,
+            read_only: false,
         }
     }
     /// App-specific guard variable names, e.g. `MYAPP_NO_KEYCHAIN`. A guard is tripped by a
@@ -172,6 +174,19 @@ impl Config {
     /// abort/rebegin in another process; an injected non-durable backend does not need it.
     pub fn rotation_lock_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.rotation_lock_dir = Some(dir.into());
+        self
+    }
+
+    /// Refuse every change. [`Store::put`], `set`, `add_if_absent`, `delete`, `delete_if_equals`,
+    /// `set_isolated`, [`crate::slots`] and [`crate::key_slot`] writes and every rotation step
+    /// (begin, commit, abort) answer [`Error::ReadOnly`] before the OS store or the rotation lock
+    /// is touched. Reads are unchanged; a read that would have to create a value (a missing key in
+    /// [`Store::get_or_create_key`]) is refused the same way. Every store derived from this one
+    /// (`pinned`, `with_namespace`, `interactive` and the rest) is read-only too, and there is no
+    /// way back. [`crate::apple_helper`] and `protected_key` do not use a `Config` and are not
+    /// covered.
+    pub fn read_only(mut self) -> Self {
+        self.read_only = true;
         self
     }
 }
@@ -220,6 +235,8 @@ pub struct Store {
     /// Set only on the bound store of one rotation invocation (`RotationHeld::bind`): every
     /// mutation's worker thread keeps this cross-process lock until its backend call returns.
     rotation_hold: Option<FileHold>,
+    /// [`Config::read_only`].
+    read_only: bool,
 }
 
 struct Denied(String);
@@ -452,6 +469,7 @@ impl Store {
             guard,
             rotation_lock_dir: cfg.rotation_lock_dir,
             rotation_hold: None,
+            read_only: cfg.read_only,
         }
     }
 
@@ -470,6 +488,19 @@ impl Store {
             ..self.clone()
         })
     }
+    /// Whether [`Config::read_only`] was set.
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// The refusal every change goes through.
+    pub(crate) fn writable(&self, op: &'static str) -> Result<()> {
+        if self.read_only {
+            return Err(Error::ReadOnly { op });
+        }
+        Ok(())
+    }
+
     pub fn guard_active(&self) -> bool {
         self.guard.is_some()
     }
@@ -641,6 +672,10 @@ impl Store {
         f: impl FnOnce(Arc<dyn Backend>, Namespace, String, Interaction) -> Result<T> + Send + 'static,
     ) -> Result<Option<T>> {
         check_target(&self.ns, account)?;
+        // Every change a `Store` makes is a mutation run through here.
+        if mutation {
+            self.writable(op)?;
+        }
         let started = Instant::now();
         // A timeout too large to add to the clock is treated as "a year".
         let deadline = started

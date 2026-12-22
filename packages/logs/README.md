@@ -15,7 +15,7 @@ Nothing uploads automatically. The user collects a diagnostics bundle and decide
 
 | Import | Contents |
 |---|---|
-| `@rightkit/logs` | `createLogsClient(config)`; `createDiagnosticsRecorder(config)`; `installWindowCrashCapture(config)` (returns the uninstall function); `reportRenderCrash(config)` (returns the render-crash handler); `scrubLogText(text)`, `scrubWindowCrashText(text, redactValues?)`; constants `RIGHTKIT_LOGS_WRITE_COMMAND` (`rightkit_logs_write`), `RIGHTKIT_LOGS_COLLECT_COMMAND` (`rightkit_logs_collect`), `RIGHTKIT_LOGS_CLEAR_COMMAND` (`rightkit_logs_clear`), `RIGHTKIT_CRASH_WINDOW_ERROR_COMMAND` (`rightkit_crash_window_error`); types `LogLevel`, `LogFieldValue`, `LogFields`, `StructuredLogEvent`, `LogsInvoke`, `LogsClientConfig`, `LogsClient`, `DiagnosticKind`, `DiagnosticInput`, `DiagnosticEntry`, `DiagnosticsRecorderConfig`, `DiagnosticsRecorder`, `PersistenceResult`, `WindowCrashPayload`, `WindowCrashTarget`, `WindowCrashConfig` |
+| `@rightkit/logs` | `createLogsClient(config)`; `createDiagnosticsRecorder(config)`; `installWindowCrashCapture(config)` (returns the uninstall function); `reportRenderCrash(config)` (returns the render-crash handler); `scrubLogText(text)`, `scrubWindowCrashText(text, redactValues?)`; `createNamedLogs(config)`; constants `RIGHTKIT_LOGS_WRITE_COMMAND` (`rightkit_logs_write`), `RIGHTKIT_LOGS_COLLECT_COMMAND` (`rightkit_logs_collect`), `RIGHTKIT_LOGS_CLEAR_COMMAND` (`rightkit_logs_clear`), `RIGHTKIT_LOGS_TAIL_COMMAND` (`rightkit_logs_tail`), `RIGHTKIT_LOGS_CLEAR_NAMED_COMMAND` (`rightkit_logs_clear_named`), `RIGHTKIT_LOGS_REVEAL_COMMAND` (`rightkit_logs_reveal`), `RIGHTKIT_CRASH_WINDOW_ERROR_COMMAND` (`rightkit_crash_window_error`); types `LogLevel`, `LogFieldValue`, `LogFields`, `StructuredLogEvent`, `LogsInvoke`, `LogsClientConfig`, `LogsClient`, `DiagnosticKind`, `DiagnosticInput`, `DiagnosticEntry`, `DiagnosticsRecorderConfig`, `DiagnosticsRecorder`, `PersistenceResult`, `WindowCrashPayload`, `WindowCrashTarget`, `WindowCrashConfig`, `NamedLogFile`, `NamedLogsConfig`, `NamedLogs` |
 
 `LogsClientConfig`: `invoke`, `allowedFields` (closed list of field names that reach disk), `maxBufferedEvents`, `flushIntervalMs` (0 for explicit flush), `now`.
 
@@ -99,6 +99,22 @@ function teardown() {
 ```
 
 Settings persistence, cross-window privacy-setting synchronization, native-log erasure, support mail, & product UI remain app responsibilities. Exported types include `DiagnosticKind`, `DiagnosticInput`, `DiagnosticEntry`, `DiagnosticsRecorderConfig`, `DiagnosticsRecorder`, & `PersistenceResult`.
+
+## Named log files
+
+A host that registers named logs (`rightkit-tauri-shell`, `LogsConfig::with_named_logs`) lets the window tail, reveal and clear them by name. `createNamedLogs` fits the `logFiles` option of the `@rightkit/settings-ui` diagnostics section:
+
+```ts
+const logFiles = createNamedLogs({
+  invoke,
+  logs: [{ name: 'diagnostics' }, { name: 'startup', label: 'Start-up' }],
+});
+
+diagnosticsSection({ logs, logFiles });
+await logFiles.clear('diagnostics');
+```
+
+`list` returns `{ name, path, tail }`, where `name` is the label and `path` is the log's name: no file system path reaches the window. A log that cannot be read is still listed, with `unavailableText` (default `This log could not be read.`) as its `tail`; `tail(name)` rejects. The constants are `RIGHTKIT_LOGS_TAIL_COMMAND`, `RIGHTKIT_LOGS_CLEAR_NAMED_COMMAND` and `RIGHTKIT_LOGS_REVEAL_COMMAND`; the types are `NamedLogFile`, `NamedLogsConfig` and `NamedLogs`.
 
 ## Scrub parity with Rust
 

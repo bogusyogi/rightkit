@@ -204,6 +204,39 @@ The 16 MiB frame limit stays the cap on every frame. `Client::call_large` sends 
 
 `stop::StopSource` is the one trigger for a host's stop: `stop_on_signals` (SIGINT and SIGTERM on Unix, the console control handler on Windows; a 50 ms watcher thread turns the signal into a trigger) and `stop_on_stdin_close` both feed it, and `StopToken` is what the host's threads wait on. `ticker::spawn_ticker` runs a closure every interval until the stop, and `ticker::spawn_heartbeat` writes a `{pid, updated_ms, state}` record atomically to a path on the same schedule.
 
+## Event subscriptions (`subscription`)
+
+A host publishes to one `EventHub<T>`; each subscribe call serves one subscriber; the client keeps that call open.
+
+```rust,ignore
+// Host
+let hub = Arc::new(EventHub::new(Overflow::Unbounded).with_snapshot(|| Event::Invalidated));
+hub.publish(Event::Changed);
+// inside Handler::call for the subscribe method
+serve_subscription(cx, emit, &stop, hub.subscribe(), || pending_events(), |item| match item {
+    Received::Event(event) => encode(&event),
+    Received::Lagged { .. } => None,
+})
+
+// Client
+let subscription = Subscription::spawn(
+    SubscriptionConfig::new("subscribe"),
+    move || Client::connect_expecting(&config, &expect),
+    |update| match update {
+        SubscriptionUpdate::Event(frame) => deliver(frame),
+        SubscriptionUpdate::Refused(error) => report(error),
+    },
+)?;
+subscription.stop();
+```
+
+- `Overflow::Unbounded` keeps every event. `Overflow::Bounded { capacity, required }` drops queued events that are not required once `capacity` of them are waiting; the subscriber then receives the events that were kept, `Received::Lagged`, a fresh snapshot, and (from `serve_subscription`) the initial events again. The snapshot closure must not take a lock that a caller may hold while it publishes or subscribes. Required events are never dropped.
+- Events can repeat after lost events or a reconnect, so treat them as idempotent.
+- A subscriber in the publisher's process uses `EventReceiver::forward`.
+- `serve_subscription` returns when the caller hangs up, a handoff is requested, the stop token is triggered or the hub is dropped. An idle subscription checks these every 100 ms.
+- `Subscription` retries any failure or ended call, waiting 250 ms doubling to 2 s (`SubscriptionConfig::backoff`), and ends for good only on a refused host identity. Dropping the handle does not stop it.
+- A host whose frames carry a cursor (for example `rightkit-engine-host`'s `EventBroadcaster::stream`) is resumed with `SubscriptionConfig::resume("next", "after")`: each reconnect asks for what came after the last frame seen.
+
 ## Listener (`transport`)
 
 `Listener::bind`, `accept` (returning `Accepted::Conn(Conn)`, `Accepted::Rejected` or `Accepted::Vanished`), `wake` and `cleanup` are public. Each accepted peer is checked for the current user before any byte is read.

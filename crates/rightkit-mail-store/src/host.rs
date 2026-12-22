@@ -2,7 +2,12 @@
 //! channel. A host registers one [`MailStoreHost`] at start-up with [`set_host`]; the store reads
 //! nothing from the environment itself.
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
+
+/// The protected key storage contract (from rightkit-db) that [`MailStoreHost::key_store`] returns.
+pub use rightkit_db::encrypted_lifecycle::{
+    Key, KeyStoreError, PendingKey, PendingRevision, ProtectedKeySession, ProtectedKeyStore,
+};
 
 /// How the data folder was chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,30 +37,21 @@ impl Channel {
     }
 }
 
-/// One key rotation: a staged key that is either committed or aborted.
-pub trait KeyRotation {
-    /// Make the staged key primary and drop the marker.
-    fn commit(&self) -> Result<(), String>;
-    /// Discard the staged key; the primary is untouched.
-    fn abort(&self);
-}
-
 /// What the store needs from the host app.
 pub trait MailStoreHost: Send + Sync {
     /// Short lowercase app identity: database file stem, lock label and settings schema name.
     fn app_slug(&self) -> &str;
     /// Product name shown in user-facing refusals.
     fn product_name(&self) -> &str;
-    /// The SQLCipher database key, created on first use.
-    fn get_or_create_db_key(&self) -> Result<String, String>;
-    /// The staged key of an interrupted rotation, if any.
-    fn read_pending_db_key(&self) -> Option<String>;
-    /// Recovery: `used` (the pending key that opened the database) becomes the primary key.
-    fn promote_pending_db_key(&self, used: &str) -> Result<(), String>;
-    /// A fresh random database key.
-    fn new_db_key(&self) -> Result<String, String>;
-    /// Stage `new_key` as the pending key before a re-encryption.
-    fn begin_key_rotation(&self, new_key: &str) -> Result<Box<dyn KeyRotation>, String>;
+    /// Protected storage for this database's keys. The store selects, mints, rotates and recovers
+    /// keys through it; the host only names where they live. `Err` when the store cannot be built:
+    /// the open fails with it. Never return an empty stand-in.
+    fn key_store(&self) -> Result<Arc<dyn ProtectedKeyStore>, KeyStoreError>;
+    /// Accounts an earlier version of the app staged a new key under. A key left there by an
+    /// interrupted change is tried and recovered. Name the same accounts in [`Self::key_store`].
+    fn legacy_staging_accounts(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// The data folder and how it was chosen, or the refusal for a half-set test selection.
     fn data_dir_checked(&self) -> Result<(PathBuf, DirKind), String>;
     /// This build's channel and short commit id.
