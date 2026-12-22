@@ -30,7 +30,7 @@ extern "C" {
     fn CFDataCreate(allocator: CfRef, bytes: *const u8, length: CfIndex) -> CfRef;
     fn CFDataGetLength(data: CfRef) -> CfIndex;
     fn CFDataGetBytePtr(data: CfRef) -> *const u8;
-    fn CFMutableDataCreate(allocator: CfRef, capacity: CfIndex) -> CfRef;
+    fn CFDataCreateMutable(allocator: CfRef, capacity: CfIndex) -> CfRef;
     fn CFStringCreateWithBytes(
         allocator: CfRef,
         bytes: *const u8,
@@ -64,8 +64,6 @@ extern "C" {
     fn CGImageSourceGetCount(source: CfRef) -> usize;
     fn CGImageSourceCopyPropertiesAtIndex(source: CfRef, index: usize, options: CfRef) -> CfRef;
     fn CGImageSourceCreateThumbnailAtIndex(source: CfRef, index: usize, options: CfRef) -> CfRef;
-    fn CGImageGetWidth(image: CfRef) -> usize;
-    fn CGImageGetHeight(image: CfRef) -> usize;
     fn CGImageDestinationCreateWithData(
         data: CfRef,
         uniform_type: CfRef,
@@ -74,6 +72,12 @@ extern "C" {
     ) -> CfRef;
     fn CGImageDestinationAddImage(destination: CfRef, image: CfRef, properties: CfRef);
     fn CGImageDestinationFinalize(destination: CfRef) -> u8;
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGImageGetWidth(image: CfRef) -> usize;
+    fn CGImageGetHeight(image: CfRef) -> usize;
 }
 
 /// An owned Core Foundation reference, released on drop.
@@ -223,7 +227,7 @@ pub(crate) fn decode(bytes: &[u8], max_edge: u32) -> Result<(ImageSize, Vec<u8>)
         width: u32::try_from(width).map_err(|_| failed("decoded width is out of range"))?,
         height: u32::try_from(height).map_err(|_| failed("decoded height is out of range"))?,
     };
-    let out = Owned::new(unsafe { CFMutableDataCreate(std::ptr::null(), 0) })
+    let out = Owned::new(unsafe { CFDataCreateMutable(std::ptr::null(), 0) })
         .ok_or_else(|| failed("could not allocate the PNG buffer"))?;
     let png_type = create_string("public.png")?;
     // SAFETY: `out` and `png_type` are live; the destination retains `out` for its lifetime.
@@ -261,4 +265,42 @@ fn copy_data(data: CfRef) -> Result<Vec<u8>, DecodeError> {
     }
     // SAFETY: as above: `pointer` addresses `length` initialized bytes owned by `data`.
     Ok(unsafe { std::slice::from_raw_parts(pointer, length) }.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{decode, probe};
+
+    /// A one-pixel grey TIFF: header, nine directory entries, then the pixel.
+    fn tiny_tiff() -> Vec<u8> {
+        let mut file = vec![b'I', b'I', 42, 0, 8, 0, 0, 0, 9, 0];
+        for (tag, value) in [
+            (256u16, 1u32),
+            (257, 1),
+            (258, 8),
+            (259, 1),
+            (262, 1),
+            (273, 122),
+            (277, 1),
+            (278, 1),
+            (279, 1),
+        ] {
+            file.extend(tag.to_le_bytes());
+            file.extend(4u16.to_le_bytes());
+            file.extend(1u32.to_le_bytes());
+            file.extend(value.to_le_bytes());
+        }
+        file.extend([0, 0, 0, 0, 128]);
+        file
+    }
+
+    #[test]
+    fn a_tiff_decodes_to_png_through_the_system() {
+        let tiff = tiny_tiff();
+        let size = probe(&tiff).expect("size");
+        assert_eq!((size.width, size.height), (1, 1));
+        let (size, png) = decode(&tiff, 64).expect("decode");
+        assert_eq!((size.width, size.height), (1, 1));
+        assert!(png.starts_with(b"\x89PNG"));
+    }
 }
