@@ -48,6 +48,42 @@ fn main() {
         dir.join("app.log.1")
     );
 
+    // Key tokens: kept values stay readable and no tail of a delimited value survives.
+    let rules = [
+        rightkit_logs::KeyTokenRule {
+            keys: &["account", "account_id"],
+            keep: &["*"],
+            ignore_case: true,
+            fold_value: true,
+            until_space: true,
+        },
+        rightkit_logs::KeyTokenRule {
+            keys: &["kind"],
+            keep: &["system"],
+            ignore_case: true,
+            fold_value: false,
+            until_space: true,
+        },
+    ];
+    let salt = [7u8; 32];
+    let tokens = |line: &str| rightkit_logs::redact_key_tokens_with(line, &rules, &salt);
+    let line = tokens("account=Ada,one;two&three kind=system, account=* ms=4");
+    assert!(line.ends_with(" kind=system, account=* ms=4"), "{line}");
+    for part in ["Ada", "one", "two", "three"] {
+        assert!(!line.contains(part), "{part} survived: {line}");
+    }
+    assert_eq!(
+        tokens("account=ada@example.test").strip_prefix("account="),
+        tokens("Account_ID=ADA@example.test").strip_prefix("Account_ID=")
+    );
+    // Matching ignores case; without value folding "Work" and "work" stay distinct.
+    assert_eq!(tokens("Kind=SYSTEM"), "Kind=SYSTEM");
+    assert_ne!(tokens("kind=Work"), tokens("kind=work"));
+    assert_eq!(
+        rightkit_logs::redact_key_tokens_with("account=ada", &rules, b"short"),
+        "account=<redacted>"
+    );
+
     // Known-value redaction: exact and percent-encoded forms.
     let secret = "pk-live key/with+chars-98765";
     let secrets = KnownSecrets::from_values([secret]);

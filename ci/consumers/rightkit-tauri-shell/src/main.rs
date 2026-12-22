@@ -12,18 +12,36 @@
 //   by token, refuses an undeclared kind, and a revoked token no longer resolves.
 // Does not prove: webview creation, IPC, windows, menus, the updater, or any Tauri runtime.
 // The full caller decision needs a live webview URL, so only its pure label rule runs here.
-// State: in-memory only; OS entropy is read for the preview token. No network, no files,
-// no process spawn, no user data.
+// * external links: a URL with a space fails the command's shape rule, and a PolicyOpener passes
+//   an allowed link on and refuses the rest (a recording opener, so nothing is launched);
+// * named logs (feature `logs`): a log is tailed and cleared by name, a cut UTF-8 character is
+//   dropped and an unknown name is refused. Reveal is not called: it opens the file manager.
+// State: in memory, plus one directory under the system temp folder that is removed at the end;
+// OS entropy is read for the preview token. No network, no process spawn, no user data.
 use std::time::Instant;
 
 use rightkit_tauri_shell::background_update::{status, BackgroundUpdateStatus};
 use rightkit_tauri_shell::caller_gate::is_content_label;
+use rightkit_tauri_shell::commands::external_url_shape_allowed;
 use rightkit_tauri_shell::launch_origin::is_login_launch;
+use rightkit_tauri_shell::logs_commands::{LogsConfig, LogsRuntime, NamedLog};
 use rightkit_tauri_shell::nav::{external_scheme_allowed, validate_internal_scheme};
+use rightkit_tauri_shell::opener::open_checked;
 use rightkit_tauri_shell::os_settings::{settings_uri, Os, SettingsPane};
 use rightkit_tauri_shell::preview::{PreviewStore, TOKEN_HEX_LEN};
 use rightkit_tauri_shell::relaunch::{dispatch, relaunch_self, spawn, Protocol};
 use rightkit_tauri_shell::webview2_env::{plan, ProfileEnv, ENV_ADDITIONAL_BROWSER_ARGUMENTS};
+use rightkit_tauri_shell::{ExternalOpener, ExternalRefusal, PolicyOpener};
+
+/// Records what would reach the OS: nothing is launched.
+struct Recorder(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl ExternalOpener for Recorder {
+    fn open(&self, target: &str) -> Result<(), String> {
+        self.0.lock().expect("record").push(target.to_string());
+        Ok(())
+    }
+}
 
 fn main() {
     assert!(matches!(status(), BackgroundUpdateStatus::Idle));
@@ -71,6 +89,30 @@ fn main() {
     assert!(
         !external_scheme_allowed("https://example.test/\u{7}"),
         "control characters are refused"
+    );
+    assert!(external_url_shape_allowed("https://example.test/a%20b"));
+    assert!(
+        !external_url_shape_allowed("https://example.test/a b"),
+        "spaces are refused"
+    );
+
+    let opened = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let gated = PolicyOpener::new(Recorder(opened.clone()), |url| {
+        if url == "https://example.test/guide" {
+            Ok(())
+        } else {
+            Err(ExternalRefusal("not allowed".into()))
+        }
+    });
+    assert_eq!(open_checked(&gated, "https://example.test/guide"), Ok(()));
+    assert_eq!(
+        open_checked(&gated, "https://other.test/"),
+        Err("not allowed".to_string())
+    );
+    assert_eq!(
+        *opened.lock().expect("record"),
+        ["https://example.test/guide"],
+        "a refused link never reaches the opener"
     );
 
     assert_eq!(
@@ -150,6 +192,24 @@ fn main() {
         store.lookup_at(&token, Instant::now()).is_none(),
         "a revoked token no longer resolves"
     );
+
+    let dir = std::env::temp_dir().join(format!("rk-shell-consumer-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    let path = dir.join("app.log");
+    std::fs::write(&path, "first\n\u{e9}nd\n").expect("a scratch log");
+    let config = LogsConfig::new("Consumer", "0.0.0", dir.join("events.jsonl"))
+        .with_named_logs([NamedLog::new("app", &path)]);
+    let logs = LogsRuntime::new(config).expect("a logs runtime");
+    assert_eq!(logs.tail_named("app", 4).expect("a tail"), "nd\n");
+    assert!(
+        logs.tail_named("other", 4).is_err(),
+        "unknown names are refused"
+    );
+    logs.clear_named("app").expect("a named clear");
+    assert!(!path.exists(), "the named log is removed");
+    assert_eq!(logs.tail_named("app", 4).expect("a missing log"), "");
+    drop(logs);
+    std::fs::remove_dir_all(&dir).expect("remove the scratch directory");
 
     println!("OK rightkit-tauri-shell 0.8.7 (registry consumer)");
 }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.16
+
+- Add named logs (feature `logs`): `logs_commands::NamedLog`, `LogsConfig::with_named_logs` (new field `named_logs`), `LogsRuntime::{tail_named, clear_named, reveal_named}` and the commands `rightkit_logs_tail`, `rightkit_logs_clear_named` and `rightkit_logs_reveal`, which `handler!` registers. The window sends a name, never a path. A tail reads at most `MAX_TAIL_BYTES` (1 MiB) from the end of the file. A host that restricts the `logs` service with `ServiceTrust::with_actions` enables them with `tail`, `clear` and `reveal`.
+- Add `boot::begin(BootOptions, before_claim, claim)`: the DevTools process-start guard, the WebView2 profile (Windows), the app's pre-claim step and the app's own instance claim, in that order; `claim_instance: false` skips only the claim. The profile's user data folder is given to the debug-port check.
+- Add `single_instance_host::claim_or_exit_with`: `claim_or_exit` whose callback receives the second launch's arguments and folder. `claim_or_exit` is unchanged.
+- Add `ShellBuilder::external_open_policy` with `ExternalRefusal` and `PolicyOpener`: the host can refuse any link the shell would open outside the app. Without a policy every admitted link is opened.
+- `rk_shell_open_external` and `commands::external_url_shape_allowed` now refuse a URL that holds a space or other whitespace; a clicked link has its spaces encoded first.
+
 ## 0.8.15
 
 - F12 (audit R2 W2-05, bogusyogi/rightkit#2099): opening an external link from navigation, restoring a window's saved placement and showing the main window on ready no longer discard their errors; each failure is written to stderr with the window label. Behaviour is otherwise unchanged.

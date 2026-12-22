@@ -36,6 +36,8 @@ pub use search::*;
 mod job_tables;
 mod pending_ops;
 pub use pending_ops::*;
+mod held_work;
+pub use held_work::*;
 mod recipients;
 // Local semantic search (C5): embedder + sqlite-vec storage + hybrid query +
 // resumable index job. `pub` because commands/semantic.rs and the sync
@@ -44,16 +46,26 @@ mod recipients;
 #[path = "db_sync_apply.rs"]
 mod db_sync_apply;
 pub mod semantic;
+use base64::Engine as _;
 pub use db_sync_apply::*;
+use rightkit_db::encrypted_lifecycle::{
+    DetachedStore, EncryptedStore, EncryptedStoreConfig, Key, KeySource, KeyStoreError,
+    ProtectedKeyStore, RotationReport, RotationRequest, TransitionOptions,
+};
 use rightkit_db::rusqlite::{params, Connection, OptionalExtension};
 use rightkit_db::{CacheProfile, DbOptions, DurabilityProfile, ReadPool, ReadPoolOptions};
 use rightkit_google_apis::gmail::{FetchedMessage, LabelInfo};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 const DELTA_FAILURE_ADVANCE_THRESHOLD: i64 = 3;
 pub struct OpenResult {
     pub conn: Connection,
     pub path: String,
+    /// `Some(reason)` when the database opened but key storage is not fully reconciled, for
+    /// example it opened with a key that could not be made the primary one. Tell the user.
+    pub degraded: Option<String>,
 }
 pub fn open_default() -> Result<OpenResult, String> {
     // The data folder comes from `data_dir::data_dir_checked`: the host's real per-user folder.
@@ -62,50 +74,112 @@ pub fn open_default() -> Result<OpenResult, String> {
     let db_path = base.join(db_file());
     open_at(db_path)
 }
+/// Open (or, only when no file is there, create) the encrypted database at `db_path`.
+///
+/// rightkit-db selects the key and settles any interrupted rotation. A new key is minted only
+/// when the database file does not exist and none is stored: an existing file with no stored key
+/// is refused and left untouched.
 pub fn open_at(db_path: PathBuf) -> Result<OpenResult, String> {
-    let key = crate::host::host()
-        .get_or_create_db_key()
-        .map_err(|e| format!("credential store: {e}"))?;
-    // Try the primary key first. If it fails AND a key rotation was interrupted
-    // (a pending key exists), try the pending key and promote it — this
-    // recovers a DB that was re-encrypted before the credential update landed.
-    let mut candidates = vec![rightkit_db::Zeroizing::new(key)];
-    let pending = crate::host::host().read_pending_db_key();
-    if let Some(pending) = &pending {
-        candidates.push(rightkit_db::Zeroizing::new(pending.clone()));
+    let key_store = key_store()?;
+    let create = database_absent(&db_path)?;
+    if create {
+        ensure_key(key_store.as_ref())?;
     }
+    let config = store_config(&db_path, key_store, create);
+    let DetachedStore {
+        writer,
+        key,
+        source,
+        guard,
+        degraded,
+        ..
+    } = EncryptedStore::open_detached(config).map_err(|e| format!("open database: {e}"))?;
+    let degraded = degraded.or_else(|| {
+        (source != KeySource::Primary)
+            .then(|| "the database opened with a key that is not the primary key".to_string())
+    });
     // Cooperating lifetime lock: shared for as long as this process keeps connections, so
     // a replace in another process waits for (or refuses) a live store.
-    let took_lock = store_lock::hold_shared(&db_path)?;
-    let opened = open_candidates(&db_path, &candidates);
-    if opened.is_err() && took_lock {
-        store_lock::release();
-    }
-    let (conn, used) = opened?;
-    if used > 0 {
-        // Recovered with the pending key — make it primary, clear pending.
-        if let Err(e) = crate::host::host().promote_pending_db_key(&candidates[used]) {
-            drop(conn);
-            if took_lock {
-                store_lock::release();
-            }
-            return Err(format!("promote pending db key: {e}"));
-        }
-    }
-    let finished = finish_open(conn, &db_path, &candidates[used]);
+    let took_lock = store_lock::adopt(&db_path, guard, key.clone());
+    let finished = finish_open(writer, &db_path, &key);
     if finished.is_err() && took_lock {
         store_lock::release();
     }
-    finished
+    finished.map(|opened| OpenResult { degraded, ..opened })
 }
 
-fn open_candidates(
+fn key_store() -> Result<Arc<dyn ProtectedKeyStore>, String> {
+    crate::host::host().key_store().map_err(key_error)
+}
+
+/// How long to wait for a busy store or key storage: long enough to ride out another process
+/// finishing its open or close, short enough that start-up never looks hung.
+const WAIT: Duration = Duration::from_secs(10);
+
+/// Random bytes in a database key, stored as standard base64 text.
+const KEY_BYTES: usize = 32;
+
+fn database_absent(db_path: &Path) -> Result<bool, String> {
+    match std::fs::symlink_metadata(db_path) {
+        Ok(_) => Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(format!("open database: {e}")),
+    }
+}
+
+fn key_error(error: KeyStoreError) -> String {
+    format!("credential store: {error}")
+}
+
+fn new_key() -> Result<Key, String> {
+    let mut raw = rightkit_db::Zeroizing::new([0u8; KEY_BYTES]);
+    getrandom::fill(raw.as_mut_slice()).map_err(|e| format!("database key unavailable: {e}"))?;
+    Ok(Key::new(
+        base64::engine::general_purpose::STANDARD.encode(raw.as_slice()),
+    ))
+}
+
+/// Make sure a primary key exists before a database is created. Never replaces one: a staged key
+/// left by an interrupted first run or rotation becomes the primary instead of being dropped.
+fn ensure_key(key_store: &dyn ProtectedKeyStore) -> Result<(), String> {
+    let mut session = key_store.lock_rotation(WAIT).map_err(key_error)?;
+    if session.read_primary().map_err(key_error)?.is_some() {
+        return Ok(());
+    }
+    let revision = match session.read_pending().map_err(key_error)? {
+        Some(pending) => pending.revision,
+        None => session.write_pending(&new_key()?).map_err(key_error)?,
+    };
+    session.promote_pending(&revision).map_err(key_error)
+}
+
+/// The database key for short-lived connections ([`open_keyed`]) beside the writer: the key that
+/// opened the database this process holds, else the stored primary key. It never mints one.
+pub fn current_key() -> Result<Key, String> {
+    if let Some(key) = store_lock::opened_key(None) {
+        return Ok(key);
+    }
+    let key_store = key_store()?;
+    let mut session = key_store.lock_rotation(WAIT).map_err(key_error)?;
+    session
+        .read_primary()
+        .map_err(key_error)?
+        .ok_or_else(|| "no database key is stored".to_string())
+}
+
+fn store_config(
     db_path: &Path,
-    candidates: &[rightkit_db::Zeroizing<String>],
-) -> Result<(Connection, usize), String> {
-    db_options(db_path, &candidates[0])
-        .open_writer_with_key_candidates(candidates)
-        .map_err(|e| format!("open database: {e}"))
+    key_store: Arc<dyn ProtectedKeyStore>,
+    create: bool,
+) -> EncryptedStoreConfig {
+    let transition = TransitionOptions {
+        acquire_timeout: WAIT,
+        label: crate::host::host().app_slug().to_string(),
+        ..TransitionOptions::default()
+    };
+    EncryptedStoreConfig::new(base_options(db_path), key_store)
+        .with_create_if_missing(create)
+        .with_transition(transition)
 }
 /// Post-key steps of `open_at`: foreign keys, gated migration, runtime
 /// schema. No checkpoint runs here. `key` is the cipher key that opened `conn`
@@ -132,6 +206,7 @@ fn finish_open_with(
     Ok(OpenResult {
         conn,
         path: db_path.to_string_lossy().to_string(),
+        degraded: None,
     })
 }
 /// Connections per read pool: two general readers plus one so a search does
@@ -149,12 +224,15 @@ pub(crate) const POOLED_READER_CACHE_KIB: u32 = 32 * 1024;
 /// refresh is not run by the open itself: `finish_open_with` runs it after the
 /// migration gate, and the checkpoint connection never runs it.
 pub(crate) fn db_options(db_path: &Path, key: &str) -> DbOptions {
+    base_options(db_path).with_passphrase(key)
+}
+
+/// [`db_options`] without the key.
+fn base_options(db_path: &Path) -> DbOptions {
     // `sqlite3_auto_extension` only affects connections opened after it runs,
     // so register before the first open as well as from the init hook.
     semantic::vec_ext::ensure_registered();
-    let mut opts = DbOptions::new(db_path)
-        .without_optimize_on_open()
-        .with_passphrase(key);
+    let mut opts = DbOptions::new(db_path).without_optimize_on_open();
     opts.profile = CacheProfile::LargeWorkingSet;
     opts.durability = DurabilityProfile::Normal;
     opts.init = Some(std::sync::Arc::new(|conn| {
@@ -177,10 +255,13 @@ pub fn open_keyed(db_path: &Path, key: &str) -> Result<Connection, String> {
 /// Build the UI read pool: read-only readers with the pooled cache size. The
 /// first connection opens now so an unavailable DB/key is reported here; the
 /// rest open lazily. Returns None when the database/key isn't available
-/// (callers fall back to the writer). The pool carries the key current at
-/// creation; key rotation closes the pool and builds a new one.
+/// (callers fall back to the writer). The pool carries the key that opened
+/// the database (see [`current_key`]); key rotation closes the pool and builds a new one.
 pub fn open_read_pool(db_path: &str) -> Option<ReadPool> {
-    let key = crate::host::host().get_or_create_db_key().ok()?;
+    let key = match store_lock::opened_key(Some(Path::new(db_path))) {
+        Some(key) => key,
+        None => current_key().ok()?,
+    };
     db_options(Path::new(db_path), &key)
         .open_read_pool_with(
             READER_POOL_SIZE,
@@ -210,33 +291,102 @@ pub fn open_read_pool(db_path: &str) -> Option<ReadPool> {
 pub fn checkpoint_wal(conn: &Connection) {
     let _ = rightkit_db::checkpoint_truncate(conn);
 }
-/// Rotate the SQLCipher database key in place via `PRAGMA rekey`, updating the
-/// stored credential. Crash-safe: the new key is staged as the pending
-/// credential before re-encryption, so an interruption is recovered on next open
-/// (see `open_at`). On any failure the DB is left on its current key.
-pub fn rekey(conn: &Connection) -> Result<(), String> {
-    let new_key = crate::host::host().new_db_key()?;
-    // 1. Stage the new key so an interrupted rekey is recoverable.
-    let rotation = crate::host::host()
-        .begin_key_rotation(&new_key)
-        .map_err(|e| format!("stage pending key: {e}"))?;
-    // 2. Re-encrypt every page with the new key (SQLCipher rekey is atomic)
-    //    and verify the connection still reads.
-    if let Err(e) = rightkit_db::rekey(conn, &new_key) {
-        // Only a refused key proves the database was never touched. Any other
-        // failure may follow a completed re-encryption (the verify read), so the
-        // staged key stays for `open_at` to recover with.
-        if matches!(e, rightkit_db::DbError::InvalidSqlcipherKey) {
-            rotation.abort();
-            return Err(format!("rekey failed (db unchanged): {e}"));
+/// How [`rekey`] treats the key it replaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RekeyOptions {
+    /// Keep the replaced key in the key store's recovery slot (the default), for another copy of
+    /// this database that shares the same key storage. Only one earlier key is kept. `false`
+    /// clears the slot.
+    pub retain_previous: bool,
+    /// Allow the rotation to destroy a different earlier key already in the recovery slot.
+    /// Default `false`: the rotation is refused and nothing changes, so a second rotation with
+    /// the default options is refused. Set it only when no copy of the database needs that key.
+    pub drop_retained: bool,
+}
+
+impl Default for RekeyOptions {
+    fn default() -> Self {
+        Self {
+            retain_previous: true,
+            drop_retained: false,
         }
-        return Err(format!("rekey failed (pending key kept for recovery): {e}"));
     }
-    // 3. Promote the new key to primary and drop the marker. On failure the marker stays,
-    //    so the next open recovers with the pending key.
-    rotation
-        .commit()
-        .map_err(|e| format!("store new key (pending key kept for recovery): {e}"))
+}
+
+/// Rotate the SQLCipher key of the database at `db_path`, whose writer is `writer`.
+///
+/// The writer is closed and this process's shared store lock dropped for the rotation, then the
+/// database is reopened into `writer` with whatever key is canonical, after success and after
+/// failure. Close every other connection (read pools included) first. `writer` is left `None`
+/// only when the reopen failed, and the error says so. `Ok(Some(reason))` means the key was
+/// changed and the reopen was degraded (see [`OpenResult::degraded`]).
+pub fn rekey(
+    writer: &mut Option<Connection>,
+    db_path: &Path,
+    options: RekeyOptions,
+) -> Result<Option<String>, String> {
+    if writer.is_none() {
+        return Err("rekey failed (db unchanged): the database is not open".to_string());
+    }
+    // A missing file must not reach the reopen below, which would create an empty database.
+    if database_absent(db_path)? {
+        return Err("rekey failed: the database file is not there".to_string());
+    }
+    let new_key = new_key()?;
+    // Built before the writer closes, so a store that cannot be built leaves the database open.
+    let key_store = key_store()?;
+    drop(writer.take());
+    store_lock::release();
+    let rotated = rotate(db_path, key_store, &new_key, options);
+    let reopened = open_at(db_path.to_path_buf()).map(|opened| {
+        *writer = Some(opened.conn);
+        opened.degraded
+    });
+    match (rotated, reopened) {
+        (Ok(()), Ok(degraded)) => Ok(degraded),
+        (Err(rotation), Ok(None)) => Err(rotation),
+        (Err(rotation), Ok(Some(degraded))) => Err(format!(
+            "{rotation}; the database reopened degraded: {degraded}"
+        )),
+        (Ok(()), Err(open)) => Err(format!(
+            "the database key was changed, but the database could not be reopened: {open}"
+        )),
+        (Err(rotation), Err(open)) => Err(format!(
+            "{rotation}; the database could not be reopened: {open}"
+        )),
+    }
+}
+
+fn rotate(
+    db_path: &Path,
+    key_store: Arc<dyn ProtectedKeyStore>,
+    new_key: &Key,
+    options: RekeyOptions,
+) -> Result<(), String> {
+    let config = store_config(db_path, key_store, false);
+    let store =
+        EncryptedStore::open(config).map_err(|e| format!("rekey failed (db unchanged): {e}"))?;
+    if store.degraded().is_some() {
+        // `rotate_key` refuses, with the reason, if this does not finish the cleanup.
+        let _ = store.recover_rotation();
+    }
+    let mut request = RotationRequest::new(new_key.as_str());
+    if options.retain_previous {
+        request = request.retaining_previous();
+    }
+    if options.drop_retained {
+        request = request.dropping_retained();
+    }
+    match store.rotate_key(request) {
+        RotationReport::Committed | RotationReport::CommittedCleanupPending { .. } => Ok(()),
+        RotationReport::NotCommitted { error, .. } => {
+            Err(format!("rekey failed (db unchanged): {error}"))
+        }
+        RotationReport::Indeterminate { detail } => Err(format!(
+            "rekey outcome unknown (both keys are kept for recovery): {detail}"
+        )),
+        _ => Err("rekey outcome not recognised; recovery decides on the next open".to_string()),
+    }
 }
 /// True if `table` already has a column named `column`. Lets us make
 /// `ALTER TABLE … ADD COLUMN` (which has no `IF NOT EXISTS`) idempotent. Table

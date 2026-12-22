@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Requires `rightkit-job-queue` with features `serve` and `doctor` instead of `contract` and `doctor`. This crate uses no job store, so it no longer links the database (`rightkit-db`, bundled SQLite) into its consumers. A consumer that used `rightkit-job-queue` store or `contract` items without naming those features itself must now name them.
+
 ## 0.2.1
 
 - Adds the public module `events` (Pulse's engine event types, moved here; source in the same change). Version bump. Not compiled.

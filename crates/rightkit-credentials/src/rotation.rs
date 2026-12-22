@@ -217,7 +217,8 @@ impl RotationStatus {
 
 impl RotationLock {
     /// Whether the process-local mutex or the lock file is held by anyone right now. Takes
-    /// each layer with a single non-blocking try and releases it at once; never waits.
+    /// each layer with a single non-blocking try and releases it at once; never waits. It creates
+    /// nothing: a lock file that does not exist is held by nobody.
     pub(crate) fn is_held(&self) -> Result<bool> {
         if self.local.load(Ordering::Acquire) {
             return Ok(true);
@@ -225,7 +226,9 @@ impl RotationLock {
         let Some(path) = &self.file else {
             return Ok(false);
         };
-        let file = open_lock_file(path)?;
+        let Some(file) = open_existing_lock_file(path)? else {
+            return Ok(false);
+        };
         match file.try_lock() {
             Ok(()) => {
                 let _ = file.unlock();
@@ -269,6 +272,10 @@ fn prepare_dir(dir: &Path) -> Result<()> {
     builder
         .create(dir)
         .map_err(|_| unavailable("cannot create the rotation lock directory"))?;
+    check_dir(dir)
+}
+
+fn check_dir(dir: &Path) -> Result<()> {
     let meta = std::fs::metadata(dir)
         .map_err(|_| unavailable("cannot inspect the rotation lock directory"))?;
     if !meta.is_dir() {
@@ -302,6 +309,19 @@ fn open_lock_file(path: &Path) -> Result<File> {
     options
         .open(path)
         .map_err(|_| unavailable("cannot open the rotation lock file"))
+}
+
+/// The lock file for a look at its state, `None` when it or its directory does not exist.
+fn open_existing_lock_file(path: &Path) -> Result<Option<File>> {
+    let file = match OpenOptions::new().read(true).write(true).open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(unavailable("cannot open the rotation lock file")),
+    };
+    if let Some(dir) = path.parent() {
+        check_dir(dir)?;
+    }
+    Ok(Some(file))
 }
 
 /// Exclusive advisory lock on `path` (`flock` on Unix, `LockFileEx` on Windows through std),
@@ -367,6 +387,7 @@ impl Store {
     /// pending (nothing was changed; resolve it first). An empty value is rejected. On a durable
     /// store this needs [`crate::Config::rotation_lock_dir`].
     pub fn begin_rotation(&self, account: &str, new: &Secret) -> Result<bool> {
+        self.writable("begin_rotation")?;
         if account.ends_with(ROTATION_PENDING_SUFFIX) {
             return Err(Error::Invalid {
                 what: "account",
@@ -409,6 +430,7 @@ impl Store {
     /// caller began; a caller that began a rotation itself should use
     /// [`Store::commit_rotation_of`]. Use this one for recovery after a restart.
     pub fn commit_rotation(&self, account: &str) -> Result<bool> {
+        self.writable("commit_rotation")?;
         let (store, lock) = self.rotation_store(account)?;
         let held = lock.acquire()?;
         let store = held.bind(store);
@@ -422,6 +444,7 @@ impl Store {
     /// the rotation was aborted or replaced since it began; the primary and the newer marker are
     /// untouched. Same lock as [`Store::commit_rotation`].
     pub fn commit_rotation_of(&self, account: &str, expected: &Secret) -> Result<bool> {
+        self.writable("commit_rotation")?;
         let (store, lock) = self.rotation_store(account)?;
         let held = lock.acquire()?;
         let store = held.bind(store);
@@ -432,6 +455,7 @@ impl Store {
     /// removed. Removes whatever marker is there; a caller that began the rotation itself should
     /// use [`Store::abort_rotation_of`].
     pub fn abort_rotation(&self, account: &str) -> Result<bool> {
+        self.writable("abort_rotation")?;
         let (store, lock) = self.rotation_store(account)?;
         let held = lock.acquire()?;
         let store = held.bind(store);
@@ -443,6 +467,7 @@ impl Store {
     /// that holds a different value belongs to a newer rotation and stays: `Ok(false)`, like
     /// "nothing pending". `Ok(true)` when this call removed the marker.
     pub fn abort_rotation_of(&self, account: &str, expected: &Secret) -> Result<bool> {
+        self.writable("abort_rotation")?;
         let (store, lock) = self.rotation_store(account)?;
         let held = lock.acquire()?;
         let store = held.bind(store);
