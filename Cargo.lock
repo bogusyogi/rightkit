@@ -12448,7 +12448,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mail-store"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.3",
@@ -12475,7 +12475,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mail-tauri"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "rightkit-app-lock",

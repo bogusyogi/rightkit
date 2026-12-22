@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4
+
+- Fix: the inbox shows its loading rows until the first list has been read, not "add your credentials" or "no mail". (bogusyogi/mailright#70)
+
 ## 0.4.3
 
 - Fix: another account can be connected while mail is syncing. An action that ends no longer clears the busy label of one that still runs.

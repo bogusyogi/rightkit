@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- Breaking: `LegalConfig` no longer has `manifest_sha256`. The receipt is checked against the documents the user agrees to, so a new version with new third-party notices does not ask for the agreement again. Use with `@rightkit/onboarding` 0.6.16. (bogusyogi/mailright#70)
+
 ## 0.1.2
 
 - Uses rightkit-tauri-shell 0.8.19. (bogusyogi/heardright#349)

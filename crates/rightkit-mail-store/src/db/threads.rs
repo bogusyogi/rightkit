@@ -1,4 +1,5 @@
 mod listing;
+use super::fts_text::decode_snippet;
 use super::*;
 pub use listing::*;
 
@@ -135,7 +136,10 @@ pub(super) fn row_to_thread(
         thread_id: r.get(3)?,
         from_name: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
         subject: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
-        snippet: r.get::<_, Option<String>>(6)?.unwrap_or_default(),
+        snippet: r
+            .get::<_, Option<String>>(6)?
+            .map(|s| decode_snippet(&s))
+            .unwrap_or_default(),
         unread: r.get::<_, i64>(7)? != 0,
         starred: r.get::<_, i64>(8)? != 0,
         last_message_at: r.get(9)?,
@@ -274,14 +278,14 @@ pub fn get_thread_messages(
              (SELECT body FROM message_bodies
                 WHERE account_id=m.account_id AND message_id=m.id AND mime_type='text/html'),
              (SELECT body FROM message_bodies
-                WHERE account_id=m.account_id AND message_id=m.id AND mime_type='text/plain'),
-             m.snippet) AS body,
+                WHERE account_id=m.account_id AND message_id=m.id AND mime_type='text/plain')) AS body,
            CASE WHEN EXISTS(
              SELECT 1 FROM message_bodies
                WHERE account_id=m.account_id AND message_id=m.id AND mime_type='text/html'
            ) THEN 1 ELSE 0 END AS is_html,
            m.has_attachments, m.auth_results,
-           EXISTS(SELECT 1 FROM json_each(COALESCE(m.label_ids, '[]')) WHERE value='DRAFT') AS draft
+           EXISTS(SELECT 1 FROM json_each(COALESCE(m.label_ids, '[]')) WHERE value='DRAFT') AS draft,
+           m.snippet
          FROM messages m
          WHERE m.account_id=?1 AND m.thread_id=?2
          ORDER BY m.internal_date ASC",
@@ -299,7 +303,10 @@ pub fn get_thread_messages(
                 cc_addrs: r.get::<_, Option<String>>(7)?.unwrap_or_default(),
                 reply_to: r.get::<_, Option<String>>(8)?,
                 list_unsubscribe: r.get::<_, Option<String>>(9)?,
-                body: r.get::<_, Option<String>>(10)?.unwrap_or_default(),
+                body: match r.get::<_, Option<String>>(10)? {
+                    Some(body) => body,
+                    None => decode_snippet(&r.get::<_, Option<String>>(15)?.unwrap_or_default()),
+                },
                 is_html: r.get::<_, i64>(11)? != 0,
                 has_attachments: r.get::<_, i64>(12)? != 0,
                 auth: r
