@@ -12,6 +12,7 @@ import {
   isInteractiveContextTarget,
   isInteractiveZoomMessage,
   isInteractivePrintContent,
+  takePrintRequest,
   isInteractiveEditVisual,
   isInteractiveEditRefused,
   postInteractiveActivity,
@@ -183,6 +184,7 @@ export function useHtmlDocumentBridge({
       // The frame replied to postInteractivePrint with its own serialized document — print THAT in-flow
       // (documentPrinting.ts) instead of the frame's viewport-sized iframe box.
       if (isInteractivePrintContent(event.data, sessionId)) {
+        if (!takePrintRequest(sessionId)) return;
         void printIsolatedHtmlMarkup(event.data.html).then((printed) => {
           if (printed) return;
           logError("print:failed");

@@ -165,7 +165,15 @@ export function postInteractiveZoomReset(
 /** Ask the frame to serialize and return its own document for printing, rather than printing its
  *  viewport-sized parent iframe box directly. */
 export function postInteractivePrint(iframe: HTMLIFrameElement | null, sessionId: string): void {
+  printRequests.add(sessionId);
   postInteractive(iframe, INTERACTIVE_HTML_PRINT, sessionId);
+}
+
+const printRequests = new Set<string>();
+
+/** True once per `postInteractivePrint`, so a page cannot open the print dialog on its own. */
+export function takePrintRequest(sessionId: string): boolean {
+  return printRequests.delete(sessionId);
 }
 
 // ── Guards (validate iframe → parent messages) ──────────────────────────────────────────────────

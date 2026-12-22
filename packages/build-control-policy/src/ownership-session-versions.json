@@ -26,11 +26,11 @@
     "@rightkit/ci": "0.5.4",
     "@rightkit/config": "0.1.1",
     "@rightkit/doc-render": "0.2.2",
-    "@rightkit/document-core": "0.3.5",
-    "@rightkit/document-workspace": "0.3.11",
+    "@rightkit/document-core": "0.3.6",
+    "@rightkit/document-workspace": "0.3.12",
     "@rightkit/docx-editor": "0.2.1",
     "@rightkit/hooks": "0.1.2",
-    "@rightkit/html-editor": "0.3.5",
+    "@rightkit/html-editor": "0.3.6",
     "@rightkit/i18n": "0.2.1",
     "@rightkit/issues-tracker": "0.1.0",
     "@rightkit/legal": "0.6.4",
@@ -45,7 +45,7 @@
     "@rightkit/media-ui": "0.3.10",
     "@rightkit/onboarding": "0.6.16",
     "@rightkit/outdated": "0.3.1",
-    "@rightkit/pdf-ui": "0.3.1",
+    "@rightkit/pdf-ui": "0.3.2",
     "@rightkit/platform-ui": "0.4.6",
     "@rightkit/qa": "0.7.0",
     "@rightkit/qa-chrome": "0.2.0",
@@ -141,7 +141,8 @@
       "0.3.1",
       "0.3.2",
       "0.3.3",
-      "0.3.4"
+      "0.3.4",
+      "0.3.5"
     ],
     "@rightkit/document-workspace": [
       "0.2.1",
@@ -155,7 +156,8 @@
       "0.3.7",
       "0.3.8",
       "0.3.9",
-      "0.3.10"
+      "0.3.10",
+      "0.3.11"
     ],
     "@rightkit/docx-editor": [
       "0.1.2",
@@ -212,7 +214,8 @@
       "0.3.1",
       "0.3.2",
       "0.3.3",
-      "0.3.4"
+      "0.3.4",
+      "0.3.5"
     ],
     "@rightkit/i18n": [
       "0.1.0",
@@ -339,7 +342,8 @@
       "0.1.5",
       "0.1.6",
       "0.1.8",
-      "0.2.0"
+      "0.2.0",
+      "0.3.1"
     ],
     "@rightkit/platform-ui": [
       "0.1.1",
@@ -1242,12 +1246,12 @@
       "@rightkit/ci": "0.5.4",
       "@rightkit/config": "0.1.1",
       "@rightkit/doc-render": "0.2.2",
-      "@rightkit/document-core": "0.3.5",
-      "@rightkit/document-workspace": "0.3.11",
+      "@rightkit/document-core": "0.3.6",
+      "@rightkit/document-workspace": "0.3.12",
       "@rightkit/docx-editor": "0.2.1",
       "@rightkit/git": "0.2.42",
       "@rightkit/hooks": "0.1.2",
-      "@rightkit/html-editor": "0.3.5",
+      "@rightkit/html-editor": "0.3.6",
       "@rightkit/i18n": "0.2.1",
       "@rightkit/issues-tracker": "0.1.0",
       "@rightkit/legal": "0.6.4",
@@ -1262,7 +1266,7 @@
       "@rightkit/media-ui": "0.3.10",
       "@rightkit/onboarding": "0.6.16",
       "@rightkit/outdated": "0.3.1",
-      "@rightkit/pdf-ui": "0.3.1",
+      "@rightkit/pdf-ui": "0.3.2",
       "@rightkit/platform-ui": "0.4.6",
       "@rightkit/qa": "0.7.0",
       "@rightkit/qa-chrome": "0.1.12",

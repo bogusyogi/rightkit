@@ -100,3 +100,51 @@ export function highlightSpan(
   if (pos < text.length) frag.appendChild(document.createTextNode(text.slice(pos)));
   span.replaceChildren(frag);
 }
+
+/** Wrap every occurrence of `q` inside a rendered pdf.js text layer with <mark>, matching over the
+ *  text of the whole page, as `readPdfPageText` joins it, so a match may cross spans. Every <mark>
+ *  carries `data-pdf-match` with the 0-based index of its match; a match that crosses spans has one
+ *  <mark> in each. An empty `q` removes the marks. Safe to call again with another query. */
+export function highlightTextLayer(
+  layer: HTMLElement,
+  q: string,
+  options?: Pick<HighlightSpanOptions, "matchCase" | "wholeWord" | "regex" | "markBg">,
+): void {
+  let text = "";
+  const spans: { span: HTMLElement; start: number; end: number }[] = [];
+  layer.querySelectorAll<HTMLElement>("span, br").forEach((element) => {
+    if (element.tagName === "BR") {
+      text += "\n";
+      return;
+    }
+    if (element.querySelector("span")) return;
+    const start = text.length;
+    text += element.textContent ?? "";
+    spans.push({ span: element, start, end: text.length });
+  });
+  const matches = !q ? [] : options?.regex ? findRegexMatches(text, q, options) : findLiteralMatches(text, q, options);
+  const markBg = options?.markBg && !/[;{}<>\\]|url\(|image\(|expression\(/i.test(options.markBg) ? options.markBg : MARK_BG;
+  let first = 0;
+  for (const { span, start, end } of spans) {
+    while (first < matches.length && matches[first].end <= start) first += 1;
+    const frag = document.createDocumentFragment();
+    let pos = start;
+    for (let index = first; index < matches.length && matches[index].start < end; index += 1) {
+      const from = Math.max(matches[index].start, start);
+      const to = Math.min(matches[index].end, end);
+      if (from > pos) frag.append(text.slice(pos, from));
+      const mark = document.createElement("mark");
+      mark.style.cssText = `background:${markBg};color:inherit;border-radius:2px`;
+      mark.dataset.pdfMatch = String(index);
+      mark.textContent = text.slice(from, to);
+      frag.append(mark);
+      pos = to;
+    }
+    if (pos === start) {
+      if (span.childElementCount > 0) span.textContent = text.slice(start, end);
+      continue;
+    }
+    if (pos < end) frag.append(text.slice(pos, end));
+    span.replaceChildren(frag);
+  }
+}
