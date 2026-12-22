@@ -266,9 +266,25 @@ impl SyncService {
                 }
             };
             // Network fetch — no lock held across the await.
-            let result =
-                crate::gmail::fetch_sync(&client_id, &client_secret, &refresh, start.as_deref())
-                    .await;
+            let started = std::time::Instant::now();
+            let (result, stats) = crate::gmail::fetch_sync_reporting(
+                &client_id,
+                &client_secret,
+                &refresh,
+                start.as_deref(),
+            )
+            .await;
+            crate::write_perf_diag(&format!(
+                "SYNC pass ok={} ms={} peak_fetch={} rate_limit_replies={} retry_after_ms={} \
+                 longest_wait_ms={} total_wait_ms={}",
+                result.is_ok(),
+                started.elapsed().as_millis(),
+                stats.peak_parallel_fetches,
+                stats.rate_limit_replies,
+                stats.longest_retry_after.as_millis(),
+                stats.longest_wait.as_millis(),
+                stats.total_wait.as_millis()
+            ));
             // Apply + release + checkpoint via the repos.
             match &result {
                 Ok(work) => match repos.write.apply_sync_work(&account_id, work.clone()) {

@@ -4,6 +4,7 @@
 
 - Added `gmail::is_unsent_send(error)` (additive): true when a failed send provably never reached Gmail.
 - `google::classify_send_error` follows `HttpError::request_may_have_been_delivered`, so a non-idempotent call that failed after the server answered (refused redirect, oversized or unreadable body) is `Uncertain`, not `Transient`.
+- Added `gmail::fetch_sync_reporting(client_id, client_secret, refresh_token, start_history_id) -> (Result<SyncWork, String>, SyncStats)` (additive; MailRight #15): `fetch_sync` plus the pass's HTTP 429 count (client-level retries included), longest Retry-After, longest and total retry wait, and peak parallel message fetches. Numbers only. The shared `google::http_client` now carries an attempt observer, so a caller must not attach its own. Written, not compiled.
 - `gmail::list_drafts` reads every page; it read only the first, so drafts past it were not found.
 - `Google::post_json`: a 2xx answer whose body cannot be read is now `GoogleError::Uncertain`, not `Parse`. A send answered that way counts as delivery unknown, so it is not retried and cannot be sent twice.
 - Added `drive::file_size(client_id, client_secret, refresh_token, file_id) -> Result<u64, String>` (additive): the stored size of a binary Drive file, shared drives included, so a caller can refuse an oversized file before downloading it. Google-native files (Docs, Sheets, Slides) have no stored size and return an error.

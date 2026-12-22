@@ -117,6 +117,7 @@ pub fn http_client() -> Result<&'static AsyncClient, String> {
                     ..ClientConfig::default()
                 })
             })
+            .map(|client| client.on_attempt_outcome(crate::gmail::observe_attempt))
             .map_err(|e| e.to_string())
         })
         .as_ref()
