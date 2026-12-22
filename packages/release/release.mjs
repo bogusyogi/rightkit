@@ -71,6 +71,7 @@ import { runIosPackageRecipe } from "./ios-package-recipe.mjs";
 import { releaseSwitchInputs } from "./ios-build-context.mjs";
 import { productionBuildEnv, productionModeProblems } from "./production-mode.mjs";
 import { evaluatePrebuildGates } from "./prebuild-gates.mjs";
+import { unstagedSidecars } from "./stage-sidecar.mjs";
 import { RESUME_REFUSED, STORED_APP_ENV, assertBuildAppInGateStep, buildAppOutDir, bundleTargetDir, collectBuildAppTools, collectPayload, denormalizeTree, isSplitTarget, normalizeTree, readStoredAppReceipt, splitTriples } from "./sign-half.mjs";
 import { declaredWindowsIdentity, storedIdentityDigest } from "./windows-identity-plan.mjs";
 import { inRepoSourcesFor, isInRepoPackageLink } from "./in-repo-app.mjs";
@@ -1248,6 +1249,8 @@ async function finishBuildApp({ sidecarPlan, externalPlan }) {
     identityFiles: identity ? [identity.out] : [],
   });
   const triples = splitTriples(opts.platform, config, { macTriple: macPackageTriple, winDefault: WIN_PACKAGE_DEFAULT_TRIPLE });
+  const unstaged = triples.flatMap((triple) => unstagedSidecars({ appRoot: root, manifest: config.sidecars, target: triple }));
+  if (unstaged.length) fail(`the config declares sidecars that no build step staged, so the app would ship without them: ${unstaged.join(", ")}; set macPackage.stageSidecars, or run \`right-release stage-sidecar\` in winPackage.prepare`);
   const commit = process.env.GATE_COMMIT;
   const document = unsignedAppDocument({
     app: config.app, version: config.version, platform: opts.platform, triples, commit, payload,

@@ -1,6 +1,7 @@
 // The two halves: build-app (a gate step) writes the unsigned app; package (outside the gate) signs what the gate stored and seals it
 // with a producer binding. Nothing here compiles or signs.
 import test from "node:test";
+import { unstagedSidecars } from "./stage-sidecar.mjs";
 import { assertMacPolicyReceipt } from "./mac-signed-policy.mjs";
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
@@ -132,6 +133,16 @@ test("payload collection: the app, the other signed files, staged sidecars, the 
     ["sidecar", "src-tauri/binaries/ffmpeg-aarch64-apple-darwin", path.join(dir, "src-tauri", "binaries", "ffmpeg-aarch64-apple-darwin")],
     ["receipt", "src-tauri/binaries/stage-sidecar.json", path.join(dir, "src-tauri", "binaries", "stage-sidecar.json")],
   ]);
+  // CodeRight, 22 December 2026: the engine was declared, no step staged it, and the app was signed and notarized without it.
+  const engine = [{ kind: "cargo-bin", package: "demo", bin: "demo", manifestPath: "../engine/Cargo.toml", dest: "src-tauri/resources/engine/demo" }];
+  const unstaged = () => unstagedSidecars({ appRoot: dir, manifest: engine, target: "aarch64-apple-darwin", env: {} });
+  assert.deepEqual(unstaged(), ["src-tauri/resources/engine/demo"]);
+  fs.mkdirSync(path.join(dir, "src-tauri", "resources", "engine"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "src-tauri", "resources", "engine", "demo"), "");
+  assert.deepEqual(unstaged(), ["src-tauri/resources/engine/demo"], "an empty file is not an engine");
+  fs.writeFileSync(path.join(dir, "src-tauri", "resources", "engine", "demo"), "x");
+  assert.deepEqual(unstaged(), []);
+  assert.deepEqual(unstagedSidecars({ appRoot: dir, manifest: undefined, target: "aarch64-apple-darwin" }), []);
   assert.throws(() => collectPayload({ platform: "mac", root: dir, declared: { ...declared, notarize: { app: "../outside/Demo.app" } }, expanded, resolve: (file) => file }), HalfRefusal);
 }));
 
