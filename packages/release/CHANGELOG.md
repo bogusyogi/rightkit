@@ -1,6 +1,7 @@
 # Changelog
 ## Unreleased
 - `mandatory-foundation` reads the owners an app reaches through a published RightKit crate from its `Cargo.lock`, for every Cargo row, at the same minimum version. The hand-kept `carriers` list is gone; it did not name `rightkit-db`, so MailRight was refused (#1655).
+- The same holds for npm: an owner reached through a published `@rightkit` package counts, read from the committed `pnpm-lock.yaml` at the same minimum version (#1658).
 
 ## 0.6.120-rc.22
 - A new RightKit package needs no release of this tool before an app can use it. Admission asks crates.io who owns a `rightkit-*` crate the recorded versions do not hold, and admits it only when RightKit's publisher is its one owner; the `@rightkit` npm scope is RightKit's alone.
