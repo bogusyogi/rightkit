@@ -6,13 +6,13 @@ import { IconButton } from "@rightkit/react-shell/react";
 import { Gear } from "@phosphor-icons/react/dist/icons/Gear";
 import { FolderSimple } from "@phosphor-icons/react/dist/icons/FolderSimple";
 import { MagnifyingGlass } from "@phosphor-icons/react/dist/icons/MagnifyingGlass";
-import { BookOpen } from "@phosphor-icons/react/dist/icons/BookOpen";
 import { FileTypeIcon } from "../../documents/FileTypeIcon.js";
 import type { DocFormat } from "@rightkit/document-core/documents/types";
 import { shortcutLabel } from "@rightkit/document-core/platform";
 import { pathFolder } from "./SidebarPathUtils.js";
 import type { SidebarProps } from "../Sidebar.js";
 import { ClockIcon, PanelIcon, PlusIcon } from "./SidebarIcons.js";
+import { SidebarAppIcon } from "./SidebarAppIcon.js";
 import { NewOpenMenu, RecentsMenu } from "./SidebarMenus.js";
 
 const RAIL_WIDTH = 52;
@@ -122,9 +122,7 @@ export function SidebarRail({
         <RailButton label="Settings" onClick={onOpenSettings}>
           <Gear size={15} weight="regular" />
         </RailButton>
-        <span aria-hidden="true" className="vr-rail-mark">
-          <BookOpen size={17} weight="regular" />
-        </span>
+        <SidebarAppIcon />
       </div>
 
       {menu === "new" && (

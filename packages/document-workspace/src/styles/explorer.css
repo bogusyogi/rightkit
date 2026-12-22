@@ -235,14 +235,11 @@
   background: var(--pick);
   color: var(--paper);
 }
-.vr-rail-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.vr-app-icon {
+  flex-shrink: 0;
   width: 28px;
   height: 28px;
-  border-radius: 9px;
-  color: var(--copper);
+  border-radius: 8px;
 }
 
 /* ── Slim action row under the search field (mockup .s-actions) ────────────── */

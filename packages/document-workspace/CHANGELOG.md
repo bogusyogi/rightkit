@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.3
+- Changed: PDF redaction saves a checked copy and never writes over the open file.
+- Added: `appIconUrl` in the workspace configuration. The sidebar shows the host's icon beside the wordmark, and no icon when none is given.
+- Fixed: the print window opens and closes through the shell's window interface, so it no longer stays hidden on Windows.
+
 ## 0.3.2
 
 - Changed: the open tab has its own colour, `--tab-tint`, one step off the page, in light and dark.

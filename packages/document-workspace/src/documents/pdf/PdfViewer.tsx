@@ -59,7 +59,7 @@ import {
 import { describePdfError } from "./forms/pdfStagedSave.js";
 import { PdfRedactBar } from "./redact/PdfRedactBar.js";
 import { PdfRedactOverlay, type CssBox } from "./redact/PdfRedactOverlay.js";
-import { applyRedaction } from "./redact/pdfRedactSave.js";
+import { applyRedaction, suggestedRedactedName } from "./redact/pdfRedactSave.js";
 import {
   MAX_REDACT_AREAS,
   type PdfUserRect,
@@ -354,6 +354,7 @@ export function PdfViewer({
   const [notesRevision, setNotesRevision] = useState(0);
   const [formFields, setFormFields] = useState<PdfFormField[]>([]);
   const [redactAreas, setRedactAreas] = useState<RedactArea[]>([]);
+  const [redactedName, setRedactedName] = useState<string | null>(null);
   const [searchReport, setSearchReport] = useState<PdfSearchableReport | null>(null);
   const currentRaf = useRef<number | null>(null);
 
@@ -847,7 +848,9 @@ export function PdfViewer({
 
   // Black-out areas only live while their panel is open.
   useEffect(() => {
-    if (sidePanel !== "redact") setRedactAreas([]);
+    if (sidePanel === "redact") return;
+    setRedactAreas([]);
+    setRedactedName(null);
   }, [sidePanel]);
 
   // Escape closes the open right-hand panel. Keys handled inside the panel stop before this.
@@ -966,12 +969,27 @@ export function PdfViewer({
   };
 
   const confirmRedact = async () => {
-    const ok = await runWrite(async () => {
+    if (pendingEdits) {
+      setWriteError("Save or discard your unsaved edits first, then open this tool again.");
+      return;
+    }
+    setWriteBusy(true);
+    setWriteError(null);
+    setRedactedName(null);
+    try {
+      const target = await saveFileDialog(suggestedRedactedName(documentPath), "pdf");
+      if (target === null) return;
       const sha = panelSha ?? (await currentSha());
-      const applied = await applyRedaction(documentPath, sha, redactAreas);
-      return applied.commit;
-    });
-    if (ok) closeSidePanel();
+      // The copy is a separate file, so the open document is neither locked nor reloaded.
+      const areas = redactAreas;
+      const applied = await applyRedaction(documentPath, sha, areas, target);
+      setRedactedName(applied.commit.committedPath.split(/[\\/]/).pop() ?? target);
+      setRedactAreas((previous) => previous.filter((area) => !areas.includes(area)));
+    } catch (error) {
+      setWriteError(describePdfError(error));
+    } finally {
+      setWriteBusy(false);
+    }
   };
 
   const saveSearchable = async () => {
@@ -2015,6 +2033,7 @@ export function PdfViewer({
                   areas={redactAreas}
                   busy={writeBusy}
                   error={writeError}
+                  savedName={redactedName}
                   onRemove={(id) => setRedactAreas((previous) => previous.filter((area) => area.id !== id))}
                   onConfirm={() => void confirmRedact()}
                   onClose={closeSidePanel}

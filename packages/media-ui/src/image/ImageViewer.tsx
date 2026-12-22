@@ -52,6 +52,14 @@ import { getImageEditSnapshot, setImageEditSnapshot } from "./imageEditStore.js"
 import { imagePrintCss, imagePrintModeFromEvent } from "./imagePrint.js";
 
 const CENTER_ZOOM_STEP = 1.2;
+// Edit entries are small recipes (no pixels), so the history is bounded by count only.
+const HISTORY_LIMIT = 200;
+
+/** Pushes an entry, dropping the oldest entries past the limit. The newest entry is always kept. */
+function pushBounded(stack: ImageEdit[], entry: ImageEdit) {
+  stack.push(entry);
+  if (stack.length > HISTORY_LIMIT) stack.splice(0, stack.length - HISTORY_LIMIT);
+}
 
 export interface ImageViewerProps {
   /** Stable document identity — keys the in-memory edit-recipe/history store. */
@@ -478,15 +486,19 @@ export function ImageViewer(props: ImageViewerProps) {
     blockExportDuringSwap,
   ]);
 
+  const stepRecordedRef = useRef(false);
   const mutateEdit = useCallback(
-    (fn: (current: ImageEdit) => ImageEdit) => {
+    (fn: (current: ImageEdit) => ImageEdit, sameStep = false) => {
+      if (!sameStep) stepRecordedRef.current = false;
       setEdit((current) => {
         const next = fn(current);
         if (!sameImageEdit(next, current)) {
-          undoStackRef.current.push(current);
+          // The first real change of a drag records the step; the rest of that drag joins it.
+          if (!sameStep || !stepRecordedRef.current) pushBounded(undoStackRef.current, current);
+          stepRecordedRef.current = true;
           redoStackRef.current = []; // a fresh edit forks history — drop the redo branch
           setCanRedoEdit(false);
-          setCanUndoEdit(true);
+          setCanUndoEdit(undoStackRef.current.length > 0);
           setImageEditSnapshot(path, { edit: next, undo: [...undoStackRef.current], redo: [] });
           onChange?.();
         }
@@ -529,7 +541,7 @@ export function ImageViewer(props: ImageViewerProps) {
   const reset = useCallback(() => {
     if (edited && !window.confirm("Reset all image edits?")) return;
     if (edited) {
-      undoStackRef.current.push(edit);
+      pushBounded(undoStackRef.current, edit);
       redoStackRef.current = [];
       setCanRedoEdit(false);
       setCanUndoEdit(true);
@@ -548,7 +560,7 @@ export function ImageViewer(props: ImageViewerProps) {
     const previous = undoStackRef.current.pop();
     if (!previous) return;
     setEdit((current) => {
-      redoStackRef.current.push(current);
+      pushBounded(redoStackRef.current, current);
       setImageEditSnapshot(path, {
         edit: previous,
         undo: [...undoStackRef.current],
@@ -565,7 +577,7 @@ export function ImageViewer(props: ImageViewerProps) {
     const next = redoStackRef.current.pop();
     if (!next) return;
     setEdit((current) => {
-      undoStackRef.current.push(current);
+      pushBounded(undoStackRef.current, current);
       setImageEditSnapshot(path, {
         edit: next,
         undo: [...undoStackRef.current],
@@ -758,11 +770,14 @@ export function ImageViewer(props: ImageViewerProps) {
         image,
       ),
     );
-  const patchTextLayer = (id: string, patch: Partial<TextLayer>) =>
-    mutateEdit((current) => ({
-      ...current,
-      text: current.text.map((layer) => (layer.id === id ? { ...layer, ...patch } : layer)),
-    }));
+  const patchTextLayer = (id: string, patch: Partial<TextLayer>, sameStep = false) =>
+    mutateEdit(
+      (current) => ({
+        ...current,
+        text: current.text.map((layer) => (layer.id === id ? { ...layer, ...patch } : layer)),
+      }),
+      sameStep,
+    );
   const flipX = useCallback(
     () => mutateEdit((current) => ({ ...current, flipX: !current.flipX })),
     [mutateEdit],

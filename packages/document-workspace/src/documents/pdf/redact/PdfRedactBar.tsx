@@ -9,6 +9,8 @@ export interface PdfRedactBarProps {
   busy: boolean;
   /** Set when the last run failed; shown in plain words. */
   error: string | null;
+  /** File name of the last redacted copy; shown once it has been saved and checked. */
+  savedName: string | null;
   onRemove: (id: string) => void;
   /** Runs the redaction once the user has confirmed. */
   onConfirm: () => void;
@@ -19,6 +21,7 @@ export function PdfRedactBar({
   areas,
   busy,
   error,
+  savedName,
   onRemove,
   onConfirm,
   onClose,
@@ -40,7 +43,7 @@ export function PdfRedactBar({
 
       <p style={noteStyle} aria-live="polite">
         {describeAreaCount(count)} Drag on a page to mark an area. Redacting removes the text, images
-        and drawings under each area from the saved file. This cannot be undone.
+        and drawings under each area from a new copy. The original file is not changed.
       </p>
 
       {count > 0 ? (
@@ -71,11 +74,17 @@ export function PdfRedactBar({
         </p>
       ) : null}
 
+      {savedName && !error ? (
+        <p role="status" style={errorStyle}>
+          Saved and checked: {savedName}. The original still holds the content you marked.
+        </p>
+      ) : null}
+
       {confirming ? (
         <div style={confirmStyle}>
           <p style={errorStyle}>
-            Redact {count} {count === 1 ? "area" : "areas"} and save the file? The content under the
-            marked areas will be gone from the saved file.
+            Redact {count} {count === 1 ? "area" : "areas"} and save a copy? The content under the
+            marked areas will be gone from the copy.
           </p>
           <div style={footerStyle}>
             <button
@@ -89,12 +98,15 @@ export function PdfRedactBar({
             </button>
             <button
               type="button"
-              onClick={onConfirm}
+              onClick={() => {
+                setConfirming(false);
+                onConfirm();
+              }}
               disabled={busy || count === 0}
               className="vr-press vr-focus"
               style={primaryButton}
             >
-              {busy ? "Redacting" : "Redact and save"}
+              Save redacted copy…
             </button>
           </div>
         </div>
@@ -108,7 +120,7 @@ export function PdfRedactBar({
             className="vr-press vr-focus"
             style={primaryButton}
           >
-            Redact…
+            {busy ? "Redacting" : "Redact…"}
           </button>
         </div>
       )}

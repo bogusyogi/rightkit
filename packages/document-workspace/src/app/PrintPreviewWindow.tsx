@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { printCurrentWebview } from "@rightkit/document-core/state/tauriBridge";
+import { getShell, printCurrentWebview } from "@rightkit/document-core/state/tauriBridge";
 import { takePrintPreviewPayload } from "@rightkit/document-core/app/nativePrintPreview";
 import { waitForApprovedMarkdownPrintImages } from "@rightkit/document-core/app/printPipelineShared";
 import { hostScheme } from "@rightkit/document-core/host";
@@ -15,7 +14,8 @@ function PrintPreviewWindow() {
 
   useEffect(() => {
     let disposed = false;
-    const currentWindow = getCurrentWindow();
+    // The print window may only use the shell's window command; direct Tauri window calls are refused.
+    const currentWindow = getShell().window;
     const close = () => void currentWindow.close();
     window.addEventListener("afterprint", close, { once: true });
 
@@ -35,15 +35,14 @@ function PrintPreviewWindow() {
 
         if (payload.waitForMarkdownImages) await waitForApprovedMarkdownPrintImages(host);
         if (disposed) return;
-        await currentWindow.show();
-        await currentWindow.setFocus();
+        await currentWindow.do("show");
         await new Promise<void>((resolve) =>
           requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
         );
         await printCurrentWebview();
       } catch (cause) {
         if (!disposed) setError(cause instanceof Error ? cause.message : String(cause));
-        await currentWindow.show();
+        await currentWindow.do("show");
       }
     })();
 

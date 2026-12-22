@@ -14,7 +14,6 @@ import { Gear } from "@phosphor-icons/react/dist/icons/Gear";
 import { MagnifyingGlass } from "@phosphor-icons/react/dist/icons/MagnifyingGlass";
 import { Palette } from "@phosphor-icons/react/dist/icons/Palette";
 import { FolderOpen } from "@phosphor-icons/react/dist/icons/FolderOpen";
-import { BookOpen } from "@phosphor-icons/react/dist/icons/BookOpen";
 import { ArrowLeft } from "@phosphor-icons/react/dist/icons/ArrowLeft";
 import { IconButton } from "@rightkit/react-shell/react";
 import { useDismiss } from "@rightkit/platform-ui/headless";
@@ -23,6 +22,7 @@ import { AppearanceMenu } from "../../settings/AppearanceMenu.js";
 import { explorerOpenFile } from "../../state/explorer.js";
 import type { SidebarProps } from "../Sidebar.js";
 import { PanelIcon, PlusIcon } from "./SidebarIcons.js";
+import { SidebarAppIcon } from "./SidebarAppIcon.js";
 import { NewOpenMenu } from "./SidebarMenus.js";
 import { ExplorerSections } from "./explorer/ExplorerSections.js";
 import { FolderSearchPanel } from "./search/FolderSearchPanel.js";
@@ -280,9 +280,7 @@ export function SidebarExpandedPanel({
       {/* Footer — wordmark on the left, settings + appearance as icon buttons on the right. */}
       <div className="relative flex items-center justify-between border-t border-line px-3 py-2">
         <span className="flex min-w-0 items-center gap-2">
-          <span aria-hidden="true" className="vr-rail-mark">
-            <BookOpen size={17} weight="regular" />
-          </span>
+          <SidebarAppIcon />
           <span
             data-vr-sidebar-footer-brand
             className="min-w-0 truncate px-1 [font-family:var(--font-wordmark)] text-xl leading-none tracking-[0.01em] text-paper"
