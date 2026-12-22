@@ -23,6 +23,7 @@
 //!   The host's own message is dropped, never echoed. The only secret an [`Outcome`] can hold is the value
 //!   `generate` was asked to make, in `result`; its `Debug` form hides `result`. Approved values never go in an
 //!   [`Outcome`]: `owner_call` returns them bare and the caller wipes them.
+use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
@@ -32,9 +33,11 @@ use rightkit_daemon::{
     ERROR_NOT_ALLOWED, ERROR_RATE_LIMITED, ERROR_SUITE_UNRESOLVED, ERROR_TIMEOUT,
     ERROR_UNAUTHENTICATED, ERROR_UNAVAILABLE,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::search::{search, Query};
+use crate::vault::{ItemKind, ItemMeta, ItemSummary};
 use crate::{Origin, PasswordOptions};
 
 /// The contract version in every [`Outcome`].
@@ -93,6 +96,21 @@ impl Status {
             Status::InvalidRequest => 14,
             Status::TransportFailure => 15,
         }
+    }
+
+    /// The status whose [`exit_code`](Self::exit_code) is `code`.
+    pub fn from_exit_code(code: u8) -> Option<Status> {
+        [
+            Status::Ok,
+            Status::ApprovalRequired,
+            Status::Denied,
+            Status::Unavailable,
+            Status::Expired,
+            Status::InvalidRequest,
+            Status::TransportFailure,
+        ]
+        .into_iter()
+        .find(|status| status.exit_code() == code)
     }
 }
 
@@ -376,5 +394,148 @@ impl VaultClient {
                 Outcome::failure(request_id, status, code)
             }
         }
+    }
+}
+
+/// Keeps the items of a successful `vault.list` answer that [`search`] finds for `query`, in the search's order (its
+/// `sort`, relevance by default). Each kept item is the host's own JSON, not a re-encoding. An item that does not read
+/// as a summary is dropped, so it is never shown. Any other answer is returned as it is.
+pub fn search_list(mut outcome: Outcome, query: &Query) -> Outcome {
+    if outcome.status != Status::Ok {
+        return outcome;
+    }
+    let Some(mut result) = outcome.result.take() else {
+        return outcome;
+    };
+    if let Some(Value::Array(items)) = result.get_mut("items") {
+        let taken = std::mem::take(items);
+        *items = found(taken, query);
+    }
+    outcome.result = Some(result);
+    outcome
+}
+
+/// The items `query` finds, best first, as the host sent them.
+fn found(items: Vec<Value>, query: &Query) -> Vec<Value> {
+    let mut summaries = Vec::with_capacity(items.len());
+    let mut kept: Vec<Option<Value>> = Vec::with_capacity(items.len());
+    for item in items {
+        if let Some(summary) = summary_of(&item) {
+            summaries.push(summary);
+            kept.push(Some(item));
+        }
+    }
+    search(&summaries, query)
+        .into_iter()
+        .filter_map(|hit| kept.get_mut(hit.index).and_then(Option::take))
+        .collect()
+}
+
+/// One item of a `vault.list` answer, read back into the search's summary type. Keys it does not name (the host's
+/// `hidden_fields` and `codes`) are ignored.
+#[derive(Deserialize)]
+struct WireSummary {
+    id: String,
+    collection: String,
+    kind: ItemKind,
+    title: String,
+    username: Option<String>,
+    origins: Vec<String>,
+    fields: BTreeMap<String, String>,
+    secret_fields: Vec<String>,
+    meta: ItemMeta,
+    revision: u64,
+    updated_at: u64,
+}
+
+/// The summary a `vault.list` item reads as, or `None` when it does not read.
+fn summary_of(item: &Value) -> Option<ItemSummary> {
+    let wire = WireSummary::deserialize(item).ok()?;
+    Some(ItemSummary {
+        id: wire.id,
+        collection: wire.collection,
+        kind: wire.kind,
+        title: wire.title,
+        username: wire.username,
+        origins: wire.origins,
+        fields: wire.fields,
+        secret_fields: wire.secret_fields,
+        meta: wire.meta,
+        revision: wire.revision,
+        updated_at: wire.updated_at,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::search::MAX_LIMIT;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn wire(id: &str, title: &str) -> Value {
+        json!({
+            "id": id,
+            "collection": "col_home",
+            "kind": "login",
+            "title": title,
+            "username": null,
+            "origins": [],
+            "fields": {},
+            "secret_fields": [],
+            "hidden_fields": [],
+            "codes": [],
+            "revision": 1,
+            "updated_at": 1,
+            "meta": {},
+        })
+    }
+
+    #[test]
+    fn list_search_keeps_the_hits_in_rank_order_as_the_host_sent_them() -> TestResult {
+        let answer = Outcome::ok(
+            "req".to_owned(),
+            json!({"items": [wire("a", "Digital Wallet"), json!({"id": "not-a-summary"}), wire("b", "GitLab")]}),
+        );
+        let query = Query {
+            text: "git".to_owned(),
+            limit: MAX_LIMIT,
+            ..Query::default()
+        };
+        let found = search_list(answer, &query);
+        let items = found
+            .result
+            .as_ref()
+            .and_then(|r| r.get("items"))
+            .and_then(Value::as_array)
+            .ok_or("no items")?;
+        let ids: Vec<&str> = items
+            .iter()
+            .filter_map(|item| item.get("id").and_then(Value::as_str))
+            .collect();
+        assert_eq!(ids, ["b", "a"]);
+        assert_eq!(items.first(), Some(&wire("b", "GitLab")));
+        Ok(())
+    }
+
+    #[test]
+    fn every_status_reads_back_from_its_exit_code() {
+        for code in [0, 10, 11, 12, 13, 14, 15] {
+            assert_eq!(
+                Status::from_exit_code(code).map(Status::exit_code),
+                Some(code)
+            );
+        }
+        assert_eq!(Status::from_exit_code(1), None);
+    }
+
+    #[test]
+    fn a_failed_list_is_returned_unchanged() {
+        let failed = Outcome::failure("req".to_owned(), Status::Unavailable, "locked");
+        let query = Query {
+            text: "git".to_owned(),
+            ..Query::default()
+        };
+        assert_eq!(search_list(failed.clone(), &query), failed);
     }
 }

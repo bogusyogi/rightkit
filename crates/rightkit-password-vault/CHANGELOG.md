@@ -3,6 +3,7 @@
 ## 0.3.3
 
 - `Vault::in_one_write`: many changes, one write of the file. If the work or the write fails, the items, the collections and the keys are as they were.
+- `client::search_list` filters and ranks a `vault.list` answer with the shared search. `client::Status::from_exit_code` reads a status back from its exit code.
 
 ## 0.3.2
 

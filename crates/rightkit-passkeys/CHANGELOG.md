@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- `plugin::engine::classify` maps a service's error code to `EngineFailure`, so every host reads the codes the same way.
+
 ## 0.2.2
 
 - Adds `plugin::ceremony`, the two passkey ceremonies moved out of the Windows app: `make_credential` and `get_assertion` in the enforced order, `vault_unlocked`, the in-flight `Registry` with its replay guard and `CancelToken`, the `RequestVerifier` and `Prompter` seams with `Prompt` and `Verdict`, the `Refusal` codes with `hresult()`, the `E_*` and `NTE_*` values, and `for_display`. `Deps` takes the app's `Methods` and `ResponseFraming`, so the package names no service method and no product.

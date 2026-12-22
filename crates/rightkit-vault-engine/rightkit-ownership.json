@@ -3,7 +3,7 @@
   "capabilities": [
     {
       "capability": "vault-engine",
-      "summary": "Engine-process modules around the vault command set: import and export, health, passkey service, browser lock signal, SSH agent endpoints; declaration-only detection (no precise implementation fingerprint)",
+      "summary": "Engine-process modules around the vault command set: import and export, health, passkey service, browser lock signal, SSH agent endpoints, agent wiring to those endpoints, lock on session and power events; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [

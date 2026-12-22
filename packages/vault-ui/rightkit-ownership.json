@@ -1,0 +1,10 @@
+{
+  "package": "@rightkit/vault-ui",
+  "capabilities": [
+    {
+      "capability": "password-vault-window",
+      "summary": "Headless logic for a vault window: typed engine calls, item editing, approvals, sync state, pairing, timed reveal and clipboard.",
+      "fingerprints": []
+    }
+  ]
+}

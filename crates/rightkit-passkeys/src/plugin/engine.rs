@@ -75,6 +75,26 @@ pub enum EngineFailure {
     BadAnswer,
 }
 
+/// The failure an error code from the signing service stands for. The codes are the values of the vault's passkey
+/// errors and of the daemon's error constants, written out here because this package does not depend on the daemon.
+/// A code not listed is [`EngineFailure::Transport`].
+pub fn classify(code: &str) -> EngineFailure {
+    match code {
+        "locked" | "no_vault" => EngineFailure::Locked,
+        "credential_excluded" => EngineFailure::Excluded,
+        "no_credential" => EngineFailure::NoCredential,
+        "unsupported_algorithm" => EngineFailure::UnsupportedAlgorithm,
+        // `denied` is the vault's refusal; the others are the daemon's forbidden, not-allowed and unauthenticated codes.
+        "denied" | "forbidden" | "request_not_allowed" | "unauthenticated" => {
+            EngineFailure::Refused
+        }
+        "invalid" => EngineFailure::Invalid,
+        // The daemon's service-unavailable and connection-closed codes.
+        "service_unavailable" | "connection_closed" => EngineFailure::Unavailable,
+        _ => EngineFailure::Transport,
+    }
+}
+
 /// The signing service as the ceremonies see it. The app implements it over its connection, one call at a time.
 pub trait Engine: Send + Sync {
     fn call(&self, method: &str, params: Value) -> Result<Value, EngineFailure>;
@@ -277,6 +297,86 @@ mod tests {
             out.extend_from_slice(&[0xa5]);
         }
         out
+    }
+
+    #[test]
+    fn classify_locked_is_locked() {
+        assert_eq!(classify("locked"), EngineFailure::Locked);
+    }
+
+    #[test]
+    fn classify_no_vault_is_locked() {
+        assert_eq!(classify("no_vault"), EngineFailure::Locked);
+    }
+
+    #[test]
+    fn classify_credential_excluded_is_excluded() {
+        assert_eq!(classify("credential_excluded"), EngineFailure::Excluded);
+    }
+
+    #[test]
+    fn classify_no_credential_is_no_credential() {
+        assert_eq!(classify("no_credential"), EngineFailure::NoCredential);
+    }
+
+    #[test]
+    fn classify_unsupported_algorithm_is_unsupported_algorithm() {
+        assert_eq!(
+            classify("unsupported_algorithm"),
+            EngineFailure::UnsupportedAlgorithm
+        );
+    }
+
+    #[test]
+    fn classify_denied_is_refused() {
+        assert_eq!(classify("denied"), EngineFailure::Refused);
+    }
+
+    #[test]
+    fn classify_forbidden_is_refused() {
+        assert_eq!(classify("forbidden"), EngineFailure::Refused);
+    }
+
+    #[test]
+    fn classify_request_not_allowed_is_refused() {
+        assert_eq!(classify("request_not_allowed"), EngineFailure::Refused);
+    }
+
+    #[test]
+    fn classify_unauthenticated_is_refused() {
+        assert_eq!(classify("unauthenticated"), EngineFailure::Refused);
+    }
+
+    #[test]
+    fn classify_invalid_is_invalid() {
+        assert_eq!(classify("invalid"), EngineFailure::Invalid);
+    }
+
+    #[test]
+    fn classify_service_unavailable_is_unavailable() {
+        assert_eq!(classify("service_unavailable"), EngineFailure::Unavailable);
+    }
+
+    #[test]
+    fn classify_connection_closed_is_unavailable() {
+        assert_eq!(classify("connection_closed"), EngineFailure::Unavailable);
+    }
+
+    #[test]
+    fn classify_unlisted_code_is_transport() {
+        assert_eq!(classify("request_timeout"), EngineFailure::Transport);
+    }
+
+    #[test]
+    fn classify_empty_code_is_transport() {
+        assert_eq!(classify(""), EngineFailure::Transport);
+    }
+
+    #[test]
+    fn classify_code_match_is_exact_not_prefix() {
+        // A longer code that starts with a listed one is not that code.
+        assert_eq!(classify("locked_by_policy"), EngineFailure::Transport);
+        assert_eq!(classify("Locked"), EngineFailure::Transport);
     }
 
     #[test]

@@ -21,6 +21,7 @@ let package = Package(
         .library(name: "RightKitIntents", targets: ["RightKitIntents"]),
         .library(name: "RightKitAppleCredentials", targets: ["RightKitAppleCredentials"]),
         .library(name: "RightKitCredentialProvider", targets: ["RightKitCredentialProvider"]),
+        .library(name: "RightKitVaultProvider", targets: ["RightKitVaultProvider"]),
         .library(name: "RightKitOverlay", targets: ["RightKitOverlay"]),
         .library(name: "RightKitActionChannel", targets: ["RightKitActionChannel"]),
         .library(name: "RightKitMenuBarHelper", targets: ["RightKitMenuBarHelper"]),
@@ -98,6 +99,11 @@ let package = Package(
         .target(name: "RightKitAppleCredentials"),
         // Extension lifecycle and bounded bridge for an ASCredentialProviderViewController host (rightkit#968). No test target: end-to-end on a device only.
         .target(name: "RightKitCredentialProvider"),
+        // Credential-provider core for the Apple apps: provider vocabulary, WebAuthn answer checks, the strict origin parser,
+        // identity-store sync, the engine backend, enrolment and the extension controller. Hosts supply names, wording and views.
+        // Swift 5 mode: the AuthenticationServices and LocalAuthentication classes are not Sendable.
+        .target(name: "RightKitVaultProvider", dependencies: ["RightKitCredentials", "RightKitEngineClient"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitVaultProviderTests", dependencies: ["RightKitVaultProvider"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitAppleCredentialsTests", dependencies: ["RightKitAppleCredentials"]),
         .target(name: "RightKitOverlay"),
         .target(name: "RightKitActionChannel", linkerSettings: [.linkedFramework("Security", .when(platforms: [.macOS]))]),

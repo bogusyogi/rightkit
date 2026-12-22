@@ -160,6 +160,17 @@ package = [
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-vault-extension-core.tgz\"", outputs = ["rightkit-vault-extension-core.tgz"] },
 ]
 
+[workspace.vault-ui]
+dir = "packages/vault-ui"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
+tests = ["pnpm run typecheck", "pnpm run test"]
+package = [
+  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-vault-ui.tgz\"", outputs = ["rightkit-vault-ui.tgz"] },
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-vault-ui.tgz\"", outputs = ["rightkit-vault-ui.tgz"] },
+]
+
 [workspace.vault-web]
 dir = "packages/vault-web"
 kind = "node"

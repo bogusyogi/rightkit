@@ -2,8 +2,15 @@
 // readwrite transaction over the stores it touches, so the rows and the queue change land together or not at all.
 import { type StoreBackend, StoreError, type StoreName, type StoreOp } from "./store.js";
 
-/** The database the app's stored vault lives in. An app that renames it changes its own data, so do not. */
-export const DB_NAME = "rightpass-ciphertext";
+/**
+ * The app's own names for its database. `name` is the IndexedDB database the vault lives in: renaming it changes the
+ * app's stored data, so an app keeps one value for good. `blocked` is the sentence shown when another tab holds an older
+ * version open.
+ */
+export interface IndexedDbNames {
+  readonly name: string;
+  readonly blocked: string;
+}
 /**
  * Version 2 adds the `sync` store. An upgrade from version 1 creates only the stores that are missing, so every record
  * of the vault survives it.
@@ -24,9 +31,9 @@ const finished = (tx: IDBTransaction): Promise<void> =>
   });
 
 /** Open (and create or upgrade) the vault database. `factory` is injected so a test can pass a fake. */
-export function openIndexedDb(factory: IDBFactory, name: string = DB_NAME): Promise<StoreBackend> {
+export function openIndexedDb(factory: IDBFactory, names: IndexedDbNames): Promise<StoreBackend> {
   return new Promise((resolve, reject) => {
-    const open = factory.open(name, DB_VERSION);
+    const open = factory.open(names.name, DB_VERSION);
     open.onupgradeneeded = () => {
       const db = open.result;
       const names = db.objectStoreNames;
@@ -42,7 +49,7 @@ export function openIndexedDb(factory: IDBFactory, name: string = DB_NAME): Prom
     };
     open.onsuccess = () => resolve(new IndexedDbBackend(open.result));
     open.onerror = () => reject(new StoreError("unavailable", "The browser storage failed."));
-    open.onblocked = () => reject(new StoreError("blocked", "Close the other RightPass tabs and try again."));
+    open.onblocked = () => reject(new StoreError("blocked", names.blocked));
   });
 }
 

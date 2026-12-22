@@ -16,10 +16,12 @@ pub trait Engine {
     fn call(&self, method: &str, params: Value) -> Result<Value, EngineError>;
 }
 
-/// An error code from the engine. Codes name a failure and never carry a secret.
+/// An engine call's failure: its code, and the exit code the caller's program ends with for it. Codes name a failure and
+/// never carry a secret. The [`Engine`] sets both; this crate only carries them back in [`OwnerError::Engine`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EngineError {
     pub code: String,
+    pub exit_code: u8,
 }
 
 /// What the owner is asked to allow.
@@ -222,6 +224,7 @@ pub(crate) mod testing {
             replies.pop_front().unwrap_or_else(|| {
                 Err(EngineError {
                     code: "script-exhausted".to_owned(),
+                    exit_code: 1,
                 })
             })
         }
@@ -230,6 +233,7 @@ pub(crate) mod testing {
     fn poisoned() -> EngineError {
         EngineError {
             code: "script-poisoned".to_owned(),
+            exit_code: 1,
         }
     }
 

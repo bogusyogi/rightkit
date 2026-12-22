@@ -10882,7 +10882,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-automation"
-version = "0.7.11"
+version = "0.7.12"
 dependencies = [
  "core-foundation 0.10.1",
  "core-graphics",
@@ -12898,7 +12898,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-passkeys"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "base64ct",
  "getrandom 0.4.3",
@@ -13743,7 +13743,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "rightkit-child-process",
  "serde_json",
@@ -13764,7 +13764,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64ct",
  "psl",
@@ -13772,6 +13772,8 @@ dependencies = [
  "rightkit-fs",
  "rightkit-passkeys",
  "rightkit-password-vault",
+ "rightkit-power",
+ "rightkit-vault-agent",
  "rightkit-vault-health",
  "rightkit-vault-import",
  "rightkit-vault-ssh",
@@ -13827,7 +13829,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-native-host"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "rightkit-daemon",
  "rightkit-password-vault",
@@ -13885,7 +13887,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-wasm"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "chacha20poly1305",
  "data-encoding",

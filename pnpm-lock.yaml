@@ -1663,6 +1663,21 @@ importers:
         specifier: ^7.0.2
         version: 7.0.2
 
+  packages/vault-ui:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.8
+      '@types/react':
+        specifier: ^19.3.0
+        version: 19.3.0
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+
   packages/vault-web:
     devDependencies:
       '@types/node':

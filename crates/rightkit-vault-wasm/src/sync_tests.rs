@@ -9,14 +9,15 @@ use rightkit_vault_sync::client::chain_link;
 use rightkit_vault_sync::mirror::Mirror;
 use rightkit_vault_sync::wire::WireServer;
 use rightkit_vault_sync::{
-    recovery_device_keys, Config, DeviceId, DeviceKeys, Hash, Roster, RosterEntry, SyncClient,
-    ZERO_HASH,
+    recovery_device_keys, Action, Config, DeviceId, DeviceKeys, Hash, Roster, RosterEntry,
+    SyncClient, ZERO_HASH,
 };
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
 use super::{Call, RecoverySession, Reply, Signed, WebSync};
 use crate::error::Code;
+use crate::roster::roster_verify;
 use crate::session::Core;
 
 type TestRes<T = ()> = Result<T, Box<dyn Error>>;
@@ -218,6 +219,11 @@ struct Lost {
     item: String,
 }
 
+/// The first device's synthetic keys, so a test can sign a roster entry as that device.
+fn root_keys() -> TestRes<DeviceKeys> {
+    Ok(DeviceKeys::from_seeds(&[7; 32], &[8; 32])?)
+}
+
 /// An account with one item and a recovery code, whose only device is then lost.
 fn lost_account() -> TestRes<Lost> {
     let (mut core, made) = Core::create(secret(PASSWORD), KDF, "device_test", 1000.0)?;
@@ -248,7 +254,7 @@ fn lost_account() -> TestRes<Lost> {
         left: Cell::new(usize::MAX),
     };
     let fetch = |call: Call<'_>| net.send(call);
-    let keys = DeviceKeys::generate()?;
+    let keys = root_keys()?;
     let root_device = keys.id().as_str().to_string();
     let mut mirror = Mirror::new(SyncClient::create(&account, keys, Config::default())?, None);
     let server = WireServer::new(Signed {
@@ -456,5 +462,115 @@ fn the_kit_the_password_and_the_server_are_all_checked() -> TestRes {
     session.accept_bundle(&bundle, &lost.root_device, 3.0)?;
     let guessed = session.prepare(secret(PASSWORD), secret(&lost.kit));
     assert_eq!(guessed.err().map(code), Some(Code::RecoveryInvalid));
+    Ok(())
+}
+
+/// The first device revokes the recovered browser, on the worker double.
+fn revoke(lost: &Lost, device: &str) -> TestRes {
+    let signer = root_keys()?;
+    let mut worker = lost.net.worker.borrow_mut();
+    let entries: Vec<RosterEntry> = serde_json::from_value(json!(worker.roster))?;
+    let subject = entries
+        .iter()
+        .find(|e| e.device.as_str() == device)
+        .ok_or("the browser is not on the list")?;
+    let last = entries.last().ok_or("no roster")?;
+    let mut entry = RosterEntry {
+        account: lost.account.clone(),
+        seq: last.seq + 1,
+        prev_hash: last.hash(),
+        action: Action::Revoke,
+        signer: signer.id().clone(),
+        log_seq: u64::try_from(worker.links.len())?,
+        log_link: worker.head(),
+        pairing: None,
+        signature: Vec::new(),
+        subject_signature: Vec::new(),
+        ..subject.clone()
+    };
+    entry.sign(&signer);
+    worker.roster.push(serde_json::to_value(&entry)?);
+    Ok(())
+}
+
+/// The state `roster_verify` gives this browser for the roster a report carries.
+fn verdict(tab: &Tab, report: &Value) -> TestRes<String> {
+    let pin = field(&tab.prepared, "pin")?.to_string();
+    let device = string(field(&tab.prepared, "meta")?, "deviceId")?;
+    let verdict = roster_verify(&pin, &string(report, "roster")?, &device)?;
+    string(&serde_json::from_str(&verdict)?, "state")
+}
+
+fn pass(lost: &Lost, core: &mut Core, sync: &mut WebSync, at: f64) -> TestRes<Value> {
+    let report = sync.pass(core, &|call| lost.net.send(call), at)?;
+    Ok(serde_json::from_str(&report)?)
+}
+
+/// The vault and its sync as a new tab opens them, from what a report said to store.
+fn reopen(lost: &Lost, tab: &Tab, report: &Value) -> TestRes<(Core, WebSync)> {
+    let persisted = field(report, "persisted")?.to_string();
+    let mut core = Core::open(&persisted, secret(PASSWORD), Some(secret(&lost.kit)))?;
+    let sync = WebSync::open(
+        &mut core,
+        &field(&tab.prepared, "meta")?.to_string(),
+        &field(&tab.prepared, "deviceKeys")?.to_string(),
+        &field(&tab.prepared, "pin")?.to_string(),
+        Some(&string(report, "state")?),
+        ORIGIN,
+    )?;
+    Ok((core, sync))
+}
+
+#[test]
+fn a_verified_pass_carries_the_roster_and_a_failed_one_does_not() -> TestRes {
+    let lost = lost_account()?;
+    let tab = Tab::recover(&lost)?;
+    let (mut core, mut sync) = tab.open(&lost)?;
+    tab.finish(&lost, &mut core, &mut sync)?;
+    let report = pass(&lost, &mut core, &mut sync, NOW + 1000.0)?;
+    assert_eq!(verdict(&tab, &report)?, "active", "{report}");
+
+    lost.net.left.set(0);
+    let report = pass(&lost, &mut core, &mut sync, NOW + 2000.0)?;
+    assert_ne!(report.pointer("/status/code"), Some(&json!("ok")));
+    assert_eq!(report.get("roster"), Some(&Value::Null), "{report}");
+    Ok(())
+}
+
+// Covers only a revocation that lands after the server admitted the request: the double still serves the roster to a
+// token taken before it. The real server (`sync-worker` guard.ts `admit`) answers 401 `device_revoked` to that token on
+// every later request, the roster included, so the later pass below is the core's stored verdict, not that server.
+#[test]
+fn a_verified_revocation_is_in_the_roster_of_that_pass_and_of_later_ones() -> TestRes {
+    let lost = lost_account()?;
+    let tab = Tab::recover(&lost)?;
+    let (mut core, mut sync) = tab.open(&lost)?;
+    tab.finish(&lost, &mut core, &mut sync)?;
+    revoke(&lost, &string(field(&tab.prepared, "meta")?, "deviceId")?)?;
+
+    let report = pass(&lost, &mut core, &mut sync, NOW + 1000.0)?;
+    let code = report.pointer("/status/code");
+    assert_eq!(code, Some(&json!("self_revoked")), "{report}");
+    assert_eq!(verdict(&tab, &report)?, "revoked");
+
+    // A tab that closed before the wipe reads the same verdict from the stored state.
+    let (mut core, mut sync) = reopen(&lost, &tab, &report)?;
+    let report = pass(&lost, &mut core, &mut sync, NOW + 2000.0)?;
+    assert_eq!(verdict(&tab, &report)?, "revoked", "{report}");
+    Ok(())
+}
+
+// The double refuses a revoked device's sign-in, so this browser never verifies its revocation.
+#[test]
+fn a_refused_sign_in_carries_no_roster() -> TestRes {
+    let lost = lost_account()?;
+    let tab = Tab::recover(&lost)?;
+    let (mut core, mut sync) = tab.open(&lost)?;
+    let report = tab.finish(&lost, &mut core, &mut sync)?;
+    revoke(&lost, &string(field(&tab.prepared, "meta")?, "deviceId")?)?;
+
+    let (mut core, mut sync) = reopen(&lost, &tab, &report)?;
+    let report = pass(&lost, &mut core, &mut sync, NOW + 1000.0)?;
+    assert_eq!(report.get("roster"), Some(&Value::Null), "{report}");
     Ok(())
 }

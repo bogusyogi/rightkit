@@ -9,6 +9,8 @@ What an app's engine process adds around the vault command set of `rightkit-pass
 | `passkey::PasskeyHost` | `vault.passkey.*` | one sibling program: the passkey provider |
 | `browser::BrowserGuard` | `vault.browser.lockdown` | one sibling program: the browser host |
 | `ssh::SshHost` | one SSH agent endpoint for each paired agent | that agent's own processes |
+| `agent_ssh::notifying_hook`, `agent_ssh::ssh_directory` | the agent module as the vault's hook, waking the SSH endpoints after a change, and as their directory | the host |
+| `session::watch_session` | a lock on every session lock, suspend and sign-out | the host |
 
 ## Use
 
@@ -21,6 +23,8 @@ let vault = Arc::new(VaultCommands::new(file, kdf, keys).with_agent(agent));
 // Build the agents' broker from `vault`, then add the window's methods: the broker has none of them.
 let window = commands(health, commands(import, vault));
 ```
+
+The host must call `session::watch_session(broker, process_name)` once. If the vault cannot then be locked, it ends the whole process with exit code 1, so that no keys stay in memory.
 
 ## Rules
 

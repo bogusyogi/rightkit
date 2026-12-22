@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+- New `fill`: the whole fill transaction over ports the extension supplies. Lockdown, tab and place are checked again after the host answers, and the place once more after the last look at the page.
+- New `host`: the native host client, and `refusal`: `Refusal` with a code.
+- New `page`: the rules of a content script (submit target, visibility, what may be captured). An empty password is never captured.
+
 ## Unreleased
 Tests: the frame and lockdown checks the RightPass extension app ran from its `test/` folder now run in this package, in `src/frames.test.ts` and `src/lockdown.test.ts` (`pnpm run test`). Checks that repeated existing ones here were dropped, not copied.
 

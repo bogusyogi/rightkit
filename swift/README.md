@@ -1,8 +1,8 @@
 # RightKitSwift extraction contract
 
 Status (2026-10-08): **extracted and built on macOS.** `RightKitSwift/` is the
-canonical package source. Its version is the `RightKitSwift/VERSION` file (0.10.0 on 19 December 2026).
-`Package.swift` declares 44 library products and 31 test targets at 0.10.0 (count them in `RightKitSwift/Package.swift`; the root `Package.swift` mirrors it and `scripts/swift-root-manifest.mjs` fails on drift). It is consumed straight from the public repository: `.package(url: "https://github.com/bogusyogi/rightkit", exact: "<version>")`,
+canonical package source. Its version is the `RightKitSwift/VERSION` file (0.11.0 on 22 December 2026).
+`Package.swift` declares 45 library products and 32 test targets at 0.11.0 (count them in `RightKitSwift/Package.swift`; the root `Package.swift` mirrors it and `scripts/swift-root-manifest.mjs` fails on drift). It is consumed straight from the public repository: `.package(url: "https://github.com/bogusyogi/rightkit", exact: "<version>")`,
 resolved through the root `Package.swift` (same products, targets pointing into `RightKitSwift/`) at a plain semver tag
 (for example `0.10.0`). The version consumers
 may pin is recorded in the `swift` and `stagedSwift` sections of

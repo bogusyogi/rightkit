@@ -1,0 +1,41 @@
+/**
+ * The typed door to a vault engine. The app supplies the transport (for a Tauri shell, one `invoke` of its engine
+ * command); this module turns the engine's `code: message` refusals into `EngineError`s and names no command itself
+ * beyond the ones each client declares.
+ */
+
+/** A call to the engine. `C` is the set of command names the caller allows; `input` is the JSON object the engine reads. */
+export type EngineCall<C extends string = string> = <T>(cmd: C, input?: Record<string, unknown>) => Promise<T>;
+
+/** The host's transport: sends one command and its input, and resolves with the engine's reply as JSON. */
+export type EngineTransport<C extends string = string> = (cmd: C, input: Record<string, unknown>) => Promise<unknown>;
+
+/** An engine refusal. `code` is the engine's own (`locked`, `unlock_failed`, `pairing_burned`, ...). The message never carries a secret or the request. */
+export class EngineError extends Error {
+  constructor(readonly code: string, message: string) {
+    super(message);
+    this.name = "EngineError";
+  }
+}
+
+/** The engine formats a refusal as `code: message`; anything else is code `engine`. */
+export function toEngineError(thrown: unknown): EngineError {
+  if (thrown instanceof EngineError) return thrown;
+  const text = thrown instanceof Error ? thrown.message : String(thrown);
+  const code = /^([a-z_]+): /.exec(text)?.[1] ?? "engine";
+  return new EngineError(code, text);
+}
+
+/** True when the engine refused because the vault is locked. */
+export const isLocked = (e: unknown): boolean => e instanceof EngineError && e.code === "locked";
+
+/** Builds the typed call from a host transport. Nothing is logged here: inputs and results may hold secrets. */
+export function createEngineCall<C extends string = string>(transport: EngineTransport<C>): EngineCall<C> {
+  return async <T>(cmd: C, input: Record<string, unknown> = {}): Promise<T> => {
+    try {
+      return (await transport(cmd, input)) as T;
+    } catch (e) {
+      throw toEngineError(e);
+    }
+  };
+}

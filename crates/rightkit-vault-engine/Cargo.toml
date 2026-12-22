@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-engine"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "What an app's engine process adds around the vault command set: import and export, vault health, a passkey provider service, a browser lock signal and one SSH agent endpoint per paired agent."
@@ -12,10 +12,13 @@ categories = ["authentication"]
 include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [dependencies]
-rightkit-password-vault = { version = "0.3.1", path = "../rightkit-password-vault", features = ["engine"] }
-rightkit-vault-import = { version = "0.2.0", path = "../rightkit-vault-import" }
+rightkit-password-vault = { version = "0.3.3", path = "../rightkit-password-vault", features = ["engine", "broker"] }
+rightkit-vault-import = { version = "0.2.1", path = "../rightkit-vault-import" }
 rightkit-vault-health = { version = "0.2.0", path = "../rightkit-vault-health", features = ["pwned-http"] }
 rightkit-passkeys = { version = "0.2.1", path = "../rightkit-passkeys" }
+# `agent_ssh` hosts the agent module and `session` locks the vault on sleep. Direction: engine -> agent; no cycle.
+rightkit-vault-agent = { version = "0.2.1", path = "../rightkit-vault-agent" }
+rightkit-power = { version = "0.2.0", path = "../rightkit-power" }
 rightkit-vault-ssh = { version = "0.2.0", path = "../rightkit-vault-ssh" }
 rightkit-daemon = { version = "0.9.7", path = "../rightkit-daemon" }
 rightkit-fs = { version = "0.5.4", path = "../rightkit-fs", features = ["fs"] }
@@ -26,4 +29,4 @@ zeroize = "1.9"
 
 [package.metadata.rightkit]
 continuous = true
-continuous_reason = "`ssh::SshHost` keeps one reconcile thread, woken by the host and at most every 3 s, and one accept thread for each paired agent while the vault is unlocked; `SiblingService` serves until it is shut down."
+continuous_reason = "`ssh::SshHost` keeps one reconcile thread, woken by the host and at most every 3 s, and one accept thread for each paired agent while the vault is unlocked; `SiblingService` serves until it is shut down; `session` keeps one thread that waits on a channel for sleep, screen lock and user switch, and the OS power registration, for the life of the process."

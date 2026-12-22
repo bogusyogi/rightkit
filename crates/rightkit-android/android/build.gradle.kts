@@ -62,6 +62,14 @@ dependencyLocking {
 dependencies {
     // UniFFI's generated Kotlin loads the library through JNA.
     api("net.java.dev.jna:jna:5.14.0@aar")
+    // Device unlock. FragmentActivity is in DeviceUnlockKey's public signature; BiometricPrompt and ContextCompat are not.
+    api("androidx.fragment:fragment:1.5.4")
+    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.core:core:1.15.0")
+    // JVM unit tests. The item and unlock tests also need a real org.json: android.jar's is a stub.
+    testImplementation("junit:junit:4.13.2")
+    // android.jar only has a stub of org.json in a JVM test.
+    testImplementation("org.json:json:20250107")
     if (modelsEnabled) {
         // Reuse the module's existing locked coroutine version (compatible with Kotlin 2.0.21).
         api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.6.4")
