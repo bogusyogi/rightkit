@@ -98,6 +98,13 @@ toolchain = "go1.27.5"
 build = ["go build ./..."]
 tests = ["go vet ./..."]
 
+[workspace.sync-worker]
+dir = "packages/sync-worker"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["packages/sync-worker/package.json", "packages/sync-worker/pnpm-lock.yaml", "packages/sync-worker/pnpm-workspace.yaml"] }]
+tests = ["pnpm run typecheck", "pnpm run test:selfhost"]
+
 [workspace.release-package]
 dir = "packages/release"
 kind = "node"

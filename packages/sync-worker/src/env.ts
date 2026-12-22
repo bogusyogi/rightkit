@@ -22,6 +22,8 @@ export interface Env {
   ACCOUNT_STORAGE_CAP_BYTES?: string;
   TOMBSTONE_COMPACT_DAYS?: string;
   BLOB_SPILL_BYTES?: string;
+  /** Bytes of sealed attachments one account may hold (default 1 GiB). */
+  FILE_STORAGE_CAP_BYTES?: string;
   /** Comma-separated exact web origins allowed to call /v2 from a browser (CORS). Absent: no CORS headers. */
   WEB_ORIGINS?: string;
   /** App id of the accounts served by /v2/recovery (default 'rightpass'); must be in ALLOWED_APPS. */
@@ -37,6 +39,7 @@ export interface Config {
   requireEd25519: boolean;
   rateLimitPerMinute: number;
   storageCapBytes: number;
+  fileCapBytes: number;
   tombstoneCompactDays: number;
   blobSpillBytes: number;
   shardCount: number;
@@ -88,6 +91,7 @@ export function config(env: Env): Config {
     requireEd25519: (env.REQUIRE_ED25519 ?? '').trim().toLowerCase() !== 'false',
     rateLimitPerMinute: int(env.RATE_LIMIT_PER_MINUTE, 1200, 1),
     storageCapBytes: int(env.ACCOUNT_STORAGE_CAP_BYTES, 52_428_800, 0),
+    fileCapBytes: int(env.FILE_STORAGE_CAP_BYTES, 1_073_741_824, 0),
     tombstoneCompactDays: int(env.TOMBSTONE_COMPACT_DAYS, 90, 1),
     blobSpillBytes: int(env.BLOB_SPILL_BYTES, 65_536, 1),
     shardCount: Math.min(int(env.SHARD_COUNT, 1, 1), MAX_SHARDS),

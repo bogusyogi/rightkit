@@ -3,7 +3,10 @@ import { config, type Env } from '../env.js';
 import { admit } from '../guard.js';
 import { HttpError, isObject, json, readJson } from '../http.js';
 import { putCheckpoint, listCheckpoints } from './checkpoints.js';
+import { assertDevWriteHost } from './dev-host.js';
+import { routeDevice } from './device.js';
 import { ed25519Available } from './ed25519.js';
+import { routeFiles } from './files.js';
 import { MAX_OP_CIPHERTEXT_BYTES, MAX_PUSH_CIPHERTEXT_BYTES, PROTOCOL_V2 } from './limits.js';
 import { pullLog, pushLog } from './log.js';
 import { routePair } from './pair.js';
@@ -18,7 +21,7 @@ function method(req: Request, ...allowed: string[]): void {
 
 /** True for every path this module owns. */
 export function isV2Path(path: string): boolean {
-  return path === '/v2/sync' || path.startsWith('/v2/sync/') || path.startsWith('/v2/pair/') || path.startsWith('/v2/recovery/');
+  return path === '/v2/sync' || path.startsWith('/v2/sync/') || path.startsWith('/v2/pair/') || path.startsWith('/v2/recovery/') || path.startsWith('/v2/device/') || path === '/v2/files' || path.startsWith('/v2/files/');
 }
 
 /**
@@ -33,8 +36,10 @@ export function isV2Path(path: string): boolean {
  *   POST /v2/sync/log/push                    {ops:[{seq, prev, op}]}: append to the hash chain
  *   GET  /v2/sync/checkpoints                 newest checkpoint and floor of each device
  *   POST /v2/sync/checkpoints                 {checkpoint}: acknowledge a log position
+ *   /v2/files, /v2/files/{id}                 sealed attachments (files.ts)
  *
- * /v2/pair/* (pairing mailboxes, pair.ts) and /v2/recovery/* (recovery sign-in, recovery.ts) are dispatched first. They
+ * /v2/pair/* (pairing mailboxes, pair.ts), /v2/device/* (device sign-in, device.ts) and /v2/recovery/* (recovery
+ * sign-in, recovery.ts) are dispatched first. They
  * have no sync token for the new or recovering device, so they carry their own credentials (an invitation secret, a
  * recovery proof, a recovery token), per-address and per-account limits and body size limits.
  */
@@ -52,8 +57,17 @@ async function requireEd25519IfConfigured(env: Env): Promise<void> {
 }
 
 export async function routeV2(req: Request, env: Env, path: string, url: URL, nowMs: number): Promise<Response> {
+  // Every v2 write (pairing, recovery, sync) is refused on a non-loopback host while signatures are only recorded.
+  if (req.method !== 'GET') assertDevWriteHost(env, url);
   if (path.startsWith('/v2/pair/')) return routePair(req, env, path, url, nowMs);
+  if (path.startsWith('/v2/device/')) return routeDevice(req, env, path, nowMs);
   if (path.startsWith('/v2/recovery/')) return routeRecovery(req, env, path, url, nowMs);
+
+  if (path === '/v2/files' || path.startsWith('/v2/files/')) {
+    const principal = await authenticate(req, env, nowMs);
+    await admit(env, principal, 1, nowMs, { deviceOnly: true });
+    return routeFiles(req, env, principal, path);
+  }
 
   if (path === '/v2/sync/health') {
     method(req, 'GET');
