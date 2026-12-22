@@ -922,7 +922,7 @@
   "swift": {
     "rightkit-swift": {
       "url": "https://github.com/Orthic-Labs/rightkit",
-      "version": "0.10.0"
+      "version": "0.11.0"
     }
   },
   "stagedSwift": {
@@ -1218,8 +1218,8 @@
       "@rightkit/ci": "0.5.4",
       "@rightkit/config": "0.1.1",
       "@rightkit/doc-render": "0.2.2",
-      "@rightkit/document-core": "0.3.2",
-      "@rightkit/document-workspace": "0.3.3",
+      "@rightkit/document-core": "0.3.3",
+      "@rightkit/document-workspace": "0.3.5",
       "@rightkit/docx-editor": "0.2.1",
       "@rightkit/git": "0.2.42",
       "@rightkit/hooks": "0.1.2",
@@ -1255,6 +1255,7 @@
       "@rightkit/theme": "0.3.5",
       "@rightkit/updates": "0.2.5",
       "@rightkit/vault-extension-core": "0.2.0",
+      "@rightkit/vault-ui": "0.1.0",
       "@rightkit/vault-web": "0.2.0",
       "@rightkit/video-ui": "0.2.2",
       "@rightkit/waitlist-worker": "0.1.1",
