@@ -1,0 +1,565 @@
+use rightkit_fs::{
+    copy_tree, ensure_private_dir, migrate_dir, remove_tree, write_private_file, CopyOptions,
+    RemoveOptions,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+const MANIFEST: &str = "manifest.json";
+const LIVE_APP_USED: &str = "live-app-used";
+const PROBLEM: &str = "problem.txt";
+const SESSION_DATA: &str = "session-data.json";
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum Entry {
+    Folder,
+    File { bytes: u64, blake3: String },
+    Link(PathBuf),
+}
+
+type Tree = BTreeMap<String, Entry>;
+
+type Newest<'a> = &'a dyn Fn(&Path) -> Option<i64>;
+
+#[derive(Serialize, Deserialize)]
+struct Manifest {
+    key: String,
+    #[serde(default)]
+    newest: Option<i64>,
+    roots: Vec<Root>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Root {
+    live: PathBuf,
+    tree: Tree,
+}
+
+/// The journalled snapshot of one app's data and the way back to it.
+pub struct Recovery {
+    folder: PathBuf,
+}
+
+fn beside(live: &Path, suffix: &str) -> PathBuf {
+    let mut name = live.file_name().unwrap_or_default().to_os_string();
+    name.push(suffix);
+    live.with_file_name(name)
+}
+
+fn held(live: &Path) -> PathBuf {
+    beside(live, ".qa-snapshot")
+}
+
+fn working(live: &Path) -> PathBuf {
+    beside(live, ".qa-working")
+}
+
+fn replaced(live: &Path) -> Result<PathBuf, String> {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    let now = now.map_err(|e| e.to_string())?.as_millis();
+    Ok(beside(live, &format!(".qa-session-{now}")))
+}
+
+fn at(path: &Path) -> impl Fn(io::Error) -> String + '_ {
+    move |error| format!("{}: {error}", path.display())
+}
+
+fn hash(path: &Path) -> Result<Entry, String> {
+    let mut hasher = blake3::Hasher::new();
+    let mut file = fs::File::open(path).map_err(at(path))?;
+    let bytes = io::copy(&mut file, &mut hasher).map_err(at(path))?;
+    Ok(Entry::File {
+        bytes,
+        blake3: hasher.finalize().to_hex().to_string(),
+    })
+}
+
+fn read_tree(root: &Path) -> Result<Tree, String> {
+    let mut tree = Tree::new();
+    let mut folders = vec![PathBuf::new()];
+    while let Some(folder) = folders.pop() {
+        let real = root.join(&folder);
+        for item in fs::read_dir(&real).map_err(at(&real))? {
+            let item = item.map_err(at(&real))?;
+            let relative = folder.join(item.file_name());
+            let path = item.path();
+            let kind = item.file_type().map_err(at(&path))?;
+            let entry = if kind.is_symlink() {
+                Entry::Link(fs::read_link(&path).map_err(at(&path))?)
+            } else if kind.is_dir() {
+                folders.push(relative.clone());
+                Entry::Folder
+            } else if kind.is_file() {
+                hash(&path)?
+            } else {
+                continue;
+            };
+            let name = relative
+                .to_str()
+                .ok_or_else(|| format!("{}: the name is not text", path.display()))?;
+            tree.insert(name.to_string(), entry);
+        }
+    }
+    Ok(tree)
+}
+
+fn copy(from: &Path, tree: &Tree, to: &Path) -> Result<(), String> {
+    copy_tree(from, to, CopyOptions::new(true, true)).map_err(|e| e.to_string())?;
+    for (name, entry) in tree {
+        if !matches!(entry, Entry::File { .. }) {
+            continue;
+        }
+        let (source, copy) = (from.join(name), to.join(name));
+        let modified = fs::metadata(&source).and_then(|m| m.modified());
+        let modified = modified.map_err(at(&source))?;
+        let file = fs::OpenOptions::new().append(true).open(&copy);
+        let file = file.map_err(at(&copy))?;
+        file.set_modified(modified).map_err(at(&copy))?;
+        file.sync_all().map_err(at(&copy))?;
+    }
+    Ok(())
+}
+
+fn differences(expected: &Tree, found: &Tree) -> Vec<String> {
+    let names: std::collections::BTreeSet<&String> = expected.keys().chain(found.keys()).collect();
+    names
+        .into_iter()
+        .filter(|name| expected.get(*name) != found.get(*name))
+        .cloned()
+        .collect()
+}
+
+fn move_folder(from: &Path, to: &Path) -> Result<(), String> {
+    migrate_dir(from, to).map(drop).map_err(|e| e.to_string())
+}
+
+fn remove(folder: &Path) -> Result<(), String> {
+    let inside = RemoveOptions::new().contents_only(true);
+    let report = remove_tree(folder, &inside).map_err(|e| e.to_string())?;
+    if report.retained > 0 {
+        return Err(format!("{} could not be emptied", folder.display()));
+    }
+    match fs::remove_dir(folder) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(at(folder)(error)),
+        _ => Ok(()),
+    }
+}
+
+fn forget(file: &Path) -> Result<(), String> {
+    match fs::remove_file(file) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(at(file)(error)),
+        _ => Ok(()),
+    }
+}
+
+impl Recovery {
+    pub fn new(folder: PathBuf) -> Self {
+        Self { folder }
+    }
+
+    pub fn pending(&self) -> bool {
+        self.folder.join(MANIFEST).exists()
+    }
+
+    fn manifest(&self) -> Result<Manifest, String> {
+        let path = self.folder.join(MANIFEST);
+        let text = fs::read(&path).map_err(at(&path))?;
+        serde_json::from_slice(&text).map_err(|e| e.to_string())
+    }
+
+    pub fn guard_lock(&self) -> Result<fs::File, String> {
+        ensure_private_dir(&self.folder).map_err(|e| e.to_string())?;
+        let path = self.folder.join("guard.lock");
+        let file = fs::File::create(&path).map_err(at(&path))?;
+        file.lock().map_err(at(&path))?;
+        Ok(file)
+    }
+
+    pub fn note(&self, problem: &str) -> Result<(), String> {
+        let path = self.folder.join(PROBLEM);
+        fs::write(&path, problem).map_err(at(&path))
+    }
+
+    pub fn problem(&self) -> String {
+        fs::read_to_string(self.folder.join(PROBLEM)).unwrap_or_default()
+    }
+
+    pub fn live_app_was_used(&self) -> bool {
+        self.folder.join(LIVE_APP_USED).exists()
+    }
+
+    pub fn live_app_used(&self) -> Result<(), String> {
+        let path = self.folder.join(LIVE_APP_USED);
+        fs::write(&path, b"").map_err(at(&path))
+    }
+
+    pub fn snapshot(&self, live: &[PathBuf], key: String, newest: Newest) -> Result<(), String> {
+        if self.pending() {
+            return Err("an earlier session is not restored yet".to_string());
+        }
+        let mut roots = Vec::new();
+        for root in live.iter().filter(|root| root.is_dir()) {
+            let (held, working) = (held(root), working(root));
+            if held.exists() {
+                move_folder(&held, &replaced(root)?)?;
+            }
+            remove(&working)?;
+            let tree = read_tree(root)?;
+            copy(root, &tree, &working)?;
+            let changed = differences(&tree, &read_tree(&working)?);
+            if !changed.is_empty() {
+                return Err(format!("the copy differs from the data: {changed:?}"));
+            }
+            let moved = differences(&tree, &read_tree(root)?);
+            if !moved.is_empty() {
+                return Err(format!("the data changed during the copy: {moved:?}"));
+            }
+            roots.push(Root {
+                live: root.clone(),
+                tree,
+            });
+        }
+        forget(&self.folder.join(SESSION_DATA))?;
+        let newest = roots.iter().find_map(|root| newest(&working(&root.live)));
+        let manifest = Manifest { key, newest, roots };
+        self.write(MANIFEST, &manifest)?;
+        for root in &manifest.roots {
+            move_folder(&root.live, &held(&root.live))?;
+            move_folder(&working(&root.live), &root.live)?;
+        }
+        Ok(())
+    }
+
+    fn write(&self, name: &str, value: &impl Serialize) -> Result<(), String> {
+        let text = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+        write_private_file(&self.folder.join(name), &text).map_err(|e| e.to_string())
+    }
+
+    pub fn session_data(&self) -> Vec<PathBuf> {
+        fs::read(self.folder.join(SESSION_DATA))
+            .ok()
+            .and_then(|text| serde_json::from_slice(&text).ok())
+            .unwrap_or_default()
+    }
+
+    fn clear(&self) -> Result<(), String> {
+        forget(&self.folder.join(MANIFEST))?;
+        forget(&self.folder.join(LIVE_APP_USED))?;
+        forget(&self.folder.join(PROBLEM))
+    }
+
+    pub fn keep_present_data(&self) -> Result<(), String> {
+        if !self.pending() {
+            return Ok(());
+        }
+        let mut kept = self.session_data();
+        for root in &self.manifest()?.roots {
+            let original = held(&root.live);
+            if !original.exists() {
+                continue;
+            }
+            if !root.live.exists() {
+                return Err(format!("{} is missing", root.live.display()));
+            }
+            let aside = replaced(&root.live)?;
+            kept.push(aside.clone());
+            self.write(SESSION_DATA, &kept)?;
+            move_folder(&original, &aside)?;
+        }
+        self.clear()
+    }
+
+    pub fn restore(&self, key: &str, asked: bool, newest: Newest) -> Result<(), String> {
+        if !self.pending() {
+            return Ok(());
+        }
+        let mut manifest = self.manifest()?;
+        if self.live_app_was_used() && !asked {
+            return Err("the app was used before the restore".to_string());
+        }
+        if manifest.key != key {
+            return Err("the database key changed during the session".to_string());
+        }
+        for root in &manifest.roots {
+            let copy = held(&root.live);
+            if copy.exists() {
+                let changed = differences(&root.tree, &read_tree(&copy)?);
+                if !changed.is_empty() {
+                    return Err(format!("the snapshot is damaged: {changed:?}"));
+                }
+            } else if !differences(&root.tree, &read_tree(&root.live)?).is_empty() {
+                return Err(format!("the snapshot of {} is gone", root.live.display()));
+            }
+        }
+        let mut kept = self.session_data();
+        while let Some(root) = manifest.roots.last() {
+            let copy = held(&root.live);
+            if copy.exists() {
+                if root.live.exists() {
+                    let session = replaced(&root.live)?;
+                    kept.push(session.clone());
+                    self.write(SESSION_DATA, &kept)?;
+                    move_folder(&root.live, &session)?;
+                }
+                move_folder(&copy, &root.live)?;
+            }
+            let changed = differences(&root.tree, &read_tree(&root.live)?);
+            if !changed.is_empty() {
+                return Err(format!("the restored data differs: {changed:?}"));
+            }
+            remove(&working(&root.live))?;
+            manifest.roots.pop();
+            self.write(MANIFEST, &manifest)?;
+        }
+        if !asked {
+            self.discard_unless_newer(&kept, manifest.newest, newest)?;
+        }
+        self.clear()
+    }
+
+    fn discard_unless_newer(
+        &self,
+        kept: &[PathBuf],
+        before: Option<i64>,
+        newest: Newest,
+    ) -> Result<(), String> {
+        let after = kept.iter().find_map(|folder| newest(folder));
+        let (Some(before), Some(after)) = (before, after) else {
+            return Ok(());
+        };
+        if after > before {
+            return Ok(());
+        }
+        let left: Vec<&PathBuf> = kept
+            .iter()
+            .filter(|folder| remove(folder).is_err())
+            .collect();
+        self.write(SESSION_DATA, &left)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn recovery(root: &Path) -> Recovery {
+        let recovery = Recovery::new(root.join("recovery"));
+        drop(recovery.guard_lock().unwrap());
+        recovery
+    }
+
+    fn data(root: &Path) -> PathBuf {
+        let live = root.join("App");
+        fs::create_dir_all(live.join("models/empty")).unwrap();
+        fs::write(live.join("history.sqlite"), b"history").unwrap();
+        fs::write(live.join("models/list.json"), b"[]").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("/nowhere/shared", live.join("models/shared")).unwrap();
+        live
+    }
+
+    fn no_history(_: &Path) -> Option<i64> {
+        None
+    }
+
+    fn newest_in_file(folder: &Path) -> Option<i64> {
+        fs::read_to_string(folder.join("newest")).ok()?.parse().ok()
+    }
+
+    #[test]
+    fn a_session_copy_stays_only_when_it_holds_a_newer_dictation() {
+        for (after, asked, copies) in [
+            ("5", false, 0),
+            ("4", false, 0),
+            ("6", false, 1),
+            ("unreadable", false, 1),
+            ("5", true, 1),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let live = data(root.path());
+            fs::write(live.join("newest"), "5").unwrap();
+            let before = read_tree(&live).unwrap();
+            let recovery = recovery(root.path());
+            recovery
+                .snapshot(std::slice::from_ref(&live), "k".into(), &newest_in_file)
+                .unwrap();
+            fs::write(live.join("newest"), after).unwrap();
+            recovery.restore("k", asked, &newest_in_file).unwrap();
+            assert_eq!(read_tree(&live).unwrap(), before);
+            assert_eq!(recovery.session_data().len(), copies);
+            let folders = fs::read_dir(root.path()).unwrap().count();
+            assert_eq!(folders, 2 + copies);
+        }
+    }
+
+    fn dirty(live: &Path) {
+        fs::write(live.join("history.sqlite"), b"changed").unwrap();
+        fs::write(live.join("new.txt"), b"new").unwrap();
+        remove(&live.join("models")).unwrap();
+    }
+
+    #[test]
+    fn a_session_leaves_the_data_exactly_as_it_was() {
+        let root = tempfile::tempdir().unwrap();
+        let live = data(root.path());
+        let before = read_tree(&live).unwrap();
+        let recovery = recovery(root.path());
+        let roots = [live.clone(), root.path().join("absent")];
+        recovery.snapshot(&roots, "k".into(), &no_history).unwrap();
+        assert!(recovery.snapshot(&roots, "k".into(), &no_history).is_err());
+        dirty(&live);
+        recovery.restore("k", false, &no_history).unwrap();
+        assert_eq!(read_tree(&live).unwrap(), before);
+        assert!(!recovery.pending());
+        assert_eq!(
+            fs::read(recovery.session_data()[0].join("new.txt")).unwrap(),
+            b"new"
+        );
+        recovery.restore("k", false, &no_history).unwrap();
+    }
+
+    #[test]
+    fn work_done_in_the_normal_app_is_never_replaced() {
+        let root = tempfile::tempdir().unwrap();
+        let live = data(root.path());
+        let recovery = recovery(root.path());
+        recovery
+            .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
+            .unwrap();
+        dirty(&live);
+        let used = read_tree(&live).unwrap();
+        recovery.live_app_used().unwrap();
+        assert!(recovery.restore("k", false, &no_history).is_err());
+        assert_eq!(read_tree(&live).unwrap(), used);
+        assert!(held(&live).exists());
+        recovery.restore("k", true, &no_history).unwrap();
+        assert_eq!(read_tree(&recovery.session_data()[0]).unwrap(), used);
+        assert!(!recovery.live_app_was_used());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn the_original_files_come_back_and_not_a_copy() {
+        use std::os::unix::fs::MetadataExt;
+        let root = tempfile::tempdir().unwrap();
+        let live = data(root.path());
+        let recovery = recovery(root.path());
+        let file = live.join("history.sqlite");
+        let original = fs::metadata(&file).unwrap().ino();
+        recovery
+            .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
+            .unwrap();
+        assert_ne!(fs::metadata(&file).unwrap().ino(), original);
+        recovery.restore("k", false, &no_history).unwrap();
+        assert_eq!(fs::metadata(&file).unwrap().ino(), original);
+    }
+
+    #[test]
+    fn a_snapshot_cut_off_at_either_move_is_undone() {
+        for moves_done in [0, 1] {
+            let root = tempfile::tempdir().unwrap();
+            let live = data(root.path());
+            let before = read_tree(&live).unwrap();
+            let recovery = recovery(root.path());
+            recovery
+                .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
+                .unwrap();
+            move_folder(&live, &working(&live)).unwrap();
+            if moves_done == 0 {
+                move_folder(&held(&live), &live).unwrap();
+            }
+            recovery.restore("k", false, &no_history).unwrap();
+            assert_eq!(read_tree(&live).unwrap(), before);
+            assert!(!recovery.pending() && !working(&live).exists() && !held(&live).exists());
+        }
+    }
+
+    #[test]
+    fn every_session_keeps_its_own_data() {
+        let root = tempfile::tempdir().unwrap();
+        let live = data(root.path());
+        let recovery = recovery(root.path());
+        let mut kept = Vec::new();
+        for text in ["first", "second"] {
+            recovery
+                .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
+                .unwrap();
+            fs::write(live.join("dictated.txt"), text).unwrap();
+            recovery.restore("k", false, &no_history).unwrap();
+            assert!(!live.join("dictated.txt").exists());
+            kept.push((recovery.session_data()[0].join("dictated.txt"), text));
+        }
+        for (file, text) in kept {
+            assert_eq!(fs::read_to_string(file).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn the_present_data_can_be_kept_instead() {
+        let root = tempfile::tempdir().unwrap();
+        let live = data(root.path());
+        let recovery = recovery(root.path());
+        recovery
+            .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
+            .unwrap();
+        dirty(&live);
+        let used = read_tree(&live).unwrap();
+        recovery.live_app_used().unwrap();
+        recovery.keep_present_data().unwrap();
+        assert!(!recovery.pending() && !recovery.live_app_was_used());
+        assert_eq!(read_tree(&live).unwrap(), used);
+    }
+
+    #[test]
+    fn a_changed_key_or_a_damaged_snapshot_restores_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let live = data(root.path());
+        let recovery = recovery(root.path());
+        recovery
+            .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
+            .unwrap();
+        dirty(&live);
+        let session = read_tree(&live).unwrap();
+        assert!(recovery.restore("other", false, &no_history).is_err());
+        fs::write(held(&live).join("history.sqlite"), b"damaged").unwrap();
+        assert!(recovery.restore("k", false, &no_history).is_err());
+        assert_eq!(read_tree(&live).unwrap(), session);
+        assert!(recovery.pending());
+    }
+
+    #[test]
+    fn a_restore_cut_off_between_its_two_moves_finishes_on_the_next_run() {
+        let root = tempfile::tempdir().unwrap();
+        let live = data(root.path());
+        let before = read_tree(&live).unwrap();
+        let recovery = recovery(root.path());
+        recovery
+            .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
+            .unwrap();
+        dirty(&live);
+        move_folder(&live, &replaced(&live).unwrap()).unwrap();
+        recovery.restore("k", false, &no_history).unwrap();
+        assert_eq!(read_tree(&live).unwrap(), before);
+    }
+
+    #[test]
+    fn a_restore_cut_off_before_its_record_is_cleared_finishes_on_the_next_run() {
+        let root = tempfile::tempdir().unwrap();
+        let live = data(root.path());
+        let before = read_tree(&live).unwrap();
+        let recovery = recovery(root.path());
+        recovery
+            .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
+            .unwrap();
+        dirty(&live);
+        move_folder(&live, &replaced(&live).unwrap()).unwrap();
+        move_folder(&held(&live), &live).unwrap();
+        recovery.restore("k", false, &no_history).unwrap();
+        assert_eq!(read_tree(&live).unwrap(), before);
+        assert!(!recovery.pending());
+    }
+}

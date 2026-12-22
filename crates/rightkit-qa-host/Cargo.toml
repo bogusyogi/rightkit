@@ -1,0 +1,25 @@
+[package]
+name = "rightkit-qa-host"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Dev-only: the session of an app's private dev entry point. Protects the owner's data, admits one agent session, and moves the original data back."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[dependencies]
+blake3 = "1"
+rightkit-child-process = { version = "0.5.18", path = "../rightkit-child-process" }
+rightkit-control = { version = "0.6.11", path = "../rightkit-control" }
+rightkit-fs = { version = "0.5.4", path = "../rightkit-fs", default-features = false, features = ["fs", "digest", "app-dirs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "one guard process per session, which ends when the session is restored"

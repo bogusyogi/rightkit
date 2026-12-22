@@ -12904,6 +12904,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-qa-host"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "rightkit-child-process",
+ "rightkit-control",
+ "rightkit-fs",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "rightkit-record"
 version = "0.4.1"
 dependencies = [

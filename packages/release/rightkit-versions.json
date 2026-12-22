@@ -851,7 +851,8 @@
     "rightkit-web-extract": "0.1.2",
     "rightkit-web-session": "0.1.3",
     "rightkit-win-ui": "0.1.3",
-    "rightkit-workflow": "0.2.4"
+    "rightkit-workflow": "0.2.4",
+    "rightkit-qa-host": "0.1.0"
   },
   "swift": {
     "rightkit-swift": {

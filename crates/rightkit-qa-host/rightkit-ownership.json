@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-qa-host",
+  "capabilities": [
+    {
+      "capability": "qa-dev-entry",
+      "summary": "Dev-only session of an app's private dev entry point: protects the owner's data, admits one agent session, and moves the original data back",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Dev-only: only an app's unpublished <app>-dev crate may depend on it; @rightkit/release refuses a shipped binary that contains it.",
+        "Apps implement QaApp instead of copying the snapshot, guard and restore code. Journeys, data roots and recovery decisions stay in the app."
+      ]
+    }
+  ]
+}

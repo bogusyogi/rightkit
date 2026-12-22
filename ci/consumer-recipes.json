@@ -4516,6 +4516,15 @@
         "README.md": "67122cfce1c5a9abcfbd2750663886f8d0b44e0c503c2bd556d4acc4cc751617",
         "src/main.rs": "e20f57fd78047cc3d404d49fdb3eec23339ad02cec73b6171eb6d998f602f033"
       }
+    },
+    "rightkit-qa-host": {
+      "pkId": "PK274",
+      "id": "ci/consumers/rightkit-qa-host/src/main.rs",
+      "files": {
+        "Cargo.toml": "32fb1f638c78c7a9c9bd44b019995ae8af55ce6cc0d5461b3bd7afd1197062bf",
+        "README.md": "e8d050cacfd5e0edc252bc9a917fee848cf7488c10f575bb7b14e251350b507d",
+        "src/main.rs": "46e5b1d3e21458ce57d0b52d3fb296793eb7a54d3d8b3621827724b414d52300"
+      }
     }
   }
 }
