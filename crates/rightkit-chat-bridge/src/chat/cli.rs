@@ -290,7 +290,7 @@ fn dispatch(mut args: Vec<String>, machine: bool) -> Result<(), String> {
         "inbox" => {
             let p = Parsed::new(
                 args,
-                &["--from", "--session", "--refuse", "--reason"],
+                &["--from", "--session", "--refuse", "--reason", "--id"],
                 &["--all", "--ack", "--json", "--self"],
             )?;
             let machine = machine || p.flag("--json");
@@ -299,6 +299,14 @@ fn dispatch(mut args: Vec<String>, machine: bool) -> Result<(), String> {
             }
             if p.flag("--self") && (p.value("--from").is_some() || p.value("--session").is_some()) {
                 return Err("--self is the QA inbox: give no --from or --session".into());
+            }
+            if p.value("--id").is_some()
+                && (p.flag("--self")
+                    || ["--from", "--session", "--refuse"]
+                        .iter()
+                        .any(|option| p.value(option).is_some()))
+            {
+                return Err("--id reads the calling chat's own message: give no --from, --session, --self or --refuse".into());
             }
             inbox(&p, machine)
         }
@@ -612,6 +620,7 @@ example: @cli@ chat uninstall --dry-run"
         }
         "inbox" => {
             "usage: @cli@ chat inbox [--from CHAT|--session ID|--self] [--all] [--ack] [--refuse ID [--reason TEXT]] [--json]
+       @cli@ chat inbox --id ID [--ack] [--json]
 
 Show messages kept for a chat, and receipts for messages it sent. Unread ones only,
 without marking them read. Acknowledged messages are released: their senders get a
@@ -625,6 +634,9 @@ the chat never showed in its transcript (the harness dropped it) is listed too, 
   --all          include read messages
   --ack          mark what was printed as read (and the receipts shown as read; a listed hook
                  body is not handed over again)
+  --id ID        print the text this chat's hook kept for one message (kept 24 h). Reads only
+                 the calling chat's own inbox and changes nothing without --ack; not with
+                 --from, --session, --self or --refuse
   --refuse ID    refuse one held message: it is no longer shown, and its sender
                  gets a refused receipt (with --reason TEXT, else a default reason)
   --json         print JSON
@@ -2536,6 +2548,9 @@ fn status(machine: bool) -> Result<(), String> {
 
 fn inbox(p: &Parsed, machine: bool) -> Result<(), String> {
     let store = Store::open_default().map_err(|e| e.to_string())?;
+    if let Some(id) = p.value("--id") {
+        return inbox_by_id(&store, id.trim(), p.flag("--ack"), machine);
+    }
     let session = if p.flag("--self") {
         chat::SELF_SESSION.to_string()
     } else {
@@ -2638,6 +2653,25 @@ fn inbox(p: &Parsed, machine: bool) -> Result<(), String> {
     }
     if (!shown.is_empty() || !updates.is_empty() || !dropped.is_empty()) && !acked {
         println!("Shown again next time; add --ack to mark these read.");
+    }
+    Ok(())
+}
+
+/// `inbox --id ID`: the text the calling chat's hook kept for one message. It reads only that
+/// chat's own inbox and, without `--ack`, changes nothing.
+fn inbox_by_id(store: &Store, id: &str, acked: bool, machine: bool) -> Result<(), String> {
+    let session = caller(store, None)?.id;
+    let body = (session != chat::CLI_CALLER_ID)
+        .then(|| chat::codex_hook::kept_body(&session, id))
+        .flatten()
+        .ok_or_else(|| format!("no kept message {id} for this chat"))?;
+    if acked {
+        chat::codex_hook::retrieved(&session, id);
+    }
+    if machine {
+        println!("{}", json!({"id": id, "body": body}));
+    } else {
+        println!("{body}");
     }
     Ok(())
 }

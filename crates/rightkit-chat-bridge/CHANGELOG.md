@@ -3,6 +3,8 @@
 ## 0.2.17
 
 - Requires `rightkit-hooks` 0.4.0.
+- Fix (#2469): a chat restarted under a new session id whose registry file has no name is recognised again by the reply route (`route_restarted` compares the roster title, which is the folder name for an unnamed chat, with the one the route recorded). The "no chat matches" error no longer quotes the name twice.
+- New (#2470): `chat inbox --id <message-id>` prints the text the calling chat's hook kept for one message (`codex_hook::kept_body`, new). The wake line and the "nothing new is waiting" note name the command. A hook's `claimed/` folder keeps files for 24 hours, down from 7 days, and every entry is examined when pruning, not only the first 200.
 
 ## 0.2.16
 

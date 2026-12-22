@@ -140,9 +140,13 @@ pub enum ChatError {
 
 /// What `ChatError::NotFound` says: the name, and the host's command that lists the chats.
 fn not_found_text(name: &str) -> String {
-    brand::branded(&format!(
-        "no chat matches \"{name}\"; see `@cli@ chat peers`"
-    ))
+    // A lookup that lists the known chats has already quoted the name it looked for.
+    let name = if name.starts_with('"') {
+        name.to_string()
+    } else {
+        format!("\"{name}\"")
+    };
+    brand::branded(&format!("no chat matches {name}; see `@cli@ chat peers`"))
 }
 
 impl From<std::io::Error> for ChatError {
@@ -2132,7 +2136,8 @@ pub fn route_successor(
 /// needs the old process alive, so it refuses this case. This one holds only when all of these
 /// are true: the caller was proven from its own registry file (`detected`); that file (in
 /// `claude_dirs`) names the proven session, is not Pulse's own entrypoint, and has the same
-/// non-empty name and working folder the route recorded; the route recorded the receiving
+/// working folder and roster title (its name, or the folder's name when it has none) the route
+/// recorded; the route recorded the receiving
 /// process (`to_pid` and `to_start`) and that process is verifiably gone or is another process
 /// (its start no longer matches); and the caller is a different process from it. A chat that
 /// shares a name and folder with the addressed one while that one still runs is never accepted.
@@ -2185,8 +2190,9 @@ pub fn route_restarted(
             let new_pid = value.get("pid").and_then(serde_json::Value::as_u64);
             !own && text("sessionId").as_deref() == Some(proven.id.as_str())
                 && new_pid.is_some_and(|p| p != u64::from(pid))
-                && text("name").as_deref() == Some(route.to_name.as_str())
                 && text("cwd").as_deref() == Some(cwd)
+                && roster::title_for(&text("name").unwrap_or_default(), cwd, "Claude chat")
+                    == route.to_name
         })
     })
 }

@@ -145,7 +145,7 @@ fn give_back_late(dir: &Path, seen: Option<&Path>, session: &str, event: &str, h
         write_heartbeat(seen, session, "StopEnded");
     }
 }
-const PRUNE_AFTER: Duration = Duration::from_secs(7 * 24 * 3600);
+const PRUNE_AFTER: Duration = Duration::from_secs(24 * 3600);
 const PRUNE_EXAMINE: usize = 200;
 /// Put in front of every delivery. The second sentence exists because neither tool draws
 /// hook-added context in the chat: without it the owner sees only the model's reaction and
@@ -783,6 +783,38 @@ pub fn retrieved(thread: &str, id: &str) {
     }
 }
 
+/// The text a hook run claimed or wrote for message `id` in the Codex or Claude inbox of chat
+/// `session`, for `<cli> chat inbox --id`. Changes nothing; `None` for any miss.
+pub fn kept_body(session: &str, id: &str) -> Option<String> {
+    if !safe_component(session) || !safe_component(id) {
+        return None;
+    }
+    [Tool::Codex, Tool::Claude]
+        .into_iter()
+        .filter_map(Tool::inbox_root)
+        .find_map(|root| kept_body_in(&root.join(session).join("claimed"), id))
+}
+
+/// `kept_body` for one `claimed` folder: the newest `.sent` or `.claimed` file of `id`.
+fn kept_body_in(claimed: &Path, id: &str) -> Option<String> {
+    let (_, path) = std::fs::read_dir(claimed)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|x| x == "sent" || x == "claimed")
+        })
+        .filter_map(|path| {
+            let (found, at) = id_and_secs(&path)?;
+            (found == id).then_some((at, path))
+        })
+        .max()?;
+    let bytes = std::fs::read(path).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// Claim waiting messages (oldest first), up to `TEXT_CAP` bytes in all but always at least one,
 /// into `claimed/`. Nothing is cut: a message over `MESSAGE_CAP` is moved aside as `.refused` and
 /// reported in `Claims::refused`.
@@ -893,7 +925,7 @@ fn prune(claimed_dir: &Path) {
     let Ok(entries) = std::fs::read_dir(claimed_dir) else {
         return;
     };
-    for entry in entries.flatten().take(PRUNE_EXAMINE) {
+    for entry in entries.flatten() {
         // An unemitted claim is recovered, never pruned.
         if entry.path().extension().is_some_and(|x| x == "claimed") {
             continue;
@@ -1311,8 +1343,9 @@ fn hook_output(
                 || handed_to_chat(&claimed, id, false))
         {
             let note = format!(
-                "{}: message {id} was already handed to this chat earlier (or refused as too large); nothing new is waiting. Answer in one line that nothing new is waiting and do nothing else.",
-                super::brand::brand().chat_label()
+                "{}: message {id} was already handed to this chat earlier (or refused as too large); nothing new is waiting. If its text is missing, run `{} chat inbox --id {id}`; otherwise answer in one line that nothing new is waiting and do nothing else.",
+                super::brand::brand().chat_label(),
+                super::envelope::cli()
             );
             let reply = Reply::additional_context(&hook.kind, &note).ok()?;
             let reply = match (&notice, hook_harness) {
@@ -1480,7 +1513,7 @@ fn take_parked_in(root: &Path, thread: &str, id: &str) -> bool {
 }
 
 /// The message id of a prompt that is exactly a wake line
-/// (`envelope::wake_line`: `<product> Chat: message from <who>; id <id>`).
+/// (`envelope::wake_line`: `<product> Chat: message from <who>; id <id>; ...`).
 fn stale_wake_id(prompt: &str) -> Option<&str> {
     let line = prompt.trim();
     if !line.starts_with(&format!(
@@ -1490,7 +1523,8 @@ fn stale_wake_id(prompt: &str) -> Option<&str> {
     {
         return None;
     }
-    let id = line.rsplit_once("; id ")?.1.trim();
+    let rest = line.rsplit_once("; id ")?.1;
+    let id = rest.split_once(';').map_or(rest, |(id, _)| id).trim();
     safe_component(id).then_some(id)
 }
 
@@ -2054,6 +2088,26 @@ mod body_tests {
                 text: "the body".to_string(),
             }]
         );
+    }
+
+    #[test]
+    fn a_kept_body_is_read_by_its_id_and_left_in_place() {
+        let (_dir, claimed, _store) = thread("kept");
+        let at = emitted(&claimed, "m-1", 5, "the body");
+        std::fs::write(claimed.join(format!("m-2.{at}.claimed")), "in flight").expect("a claim");
+        std::fs::write(claimed.join("m-3.refused"), "too large").expect("a refusal");
+        assert_eq!(kept_body_in(&claimed, "m-1").as_deref(), Some("the body"));
+        assert_eq!(kept_body_in(&claimed, "m-2").as_deref(), Some("in flight"));
+        assert_eq!(kept_body_in(&claimed, "m-3"), None);
+        assert_eq!(kept_body_in(&claimed, "m"), None);
+        assert!(claimed.join(format!("m-1.{at}.sent")).exists());
+        assert!(claimed.join("m-1.pending").exists());
+    }
+
+    #[test]
+    fn the_id_is_read_from_a_wake_line() {
+        let line = super::super::envelope::wake_line_from("the sender", "m-1");
+        assert_eq!(stale_wake_id(&line), Some("m-1"));
     }
 
     #[test]
