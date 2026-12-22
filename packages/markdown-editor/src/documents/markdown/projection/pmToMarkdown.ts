@@ -177,17 +177,27 @@ export function pmListToMarkdown(node: ProseMirrorNode, preserveRaw = true) {
           : "- ";
     const itemLines = childBlocksToMarkdown(item, preserveRaw).split("\n");
     lines.push(marker + (itemLines[0] ?? ""));
-    for (const line of itemLines.slice(1)) lines.push(`  ${line}`);
+    // Continuation lines align with the content column after the marker ("1. " is 3 wide).
+    const indent = " ".repeat(marker.length);
+    for (const line of itemLines.slice(1)) lines.push(line ? `${indent}${line}` : "");
   });
   return lines.join("\n");
 }
 
 function childBlocksToMarkdown(node: ProseMirrorNode, preserveRaw = true) {
-  const blocks: string[] = [];
+  let markdown = "";
+  let previous: ProseMirrorNode | null = null;
   node.forEach((child) => {
-    blocks.push(pmBlockToMarkdown(child, preserveRaw));
+    if (previous) {
+      // A bullet list directly under a paragraph stays tight on one line break; every other
+      // pair needs a blank line, or the paragraphs and lists merge on the next parse.
+      const tightNest = previous.type.name === "paragraph" && child.type.name === "bullet_list";
+      markdown += tightNest ? "\n" : "\n\n";
+    }
+    markdown += pmBlockToMarkdown(child, preserveRaw);
+    previous = child;
   });
-  return blocks.join("\n");
+  return markdown;
 }
 
 function pmDescriptionListToMarkdown(node: ProseMirrorNode) {
@@ -301,9 +311,8 @@ function wikiLinkToMarkdown(node: ProseMirrorNode): string {
 
 function textWithMarksToMarkdown(text: string, marks: readonly Mark[], rawSource = "") {
   const codeMark = marks.find((mark) => mark.type.name === "code");
-  if (codeMark) return inlineCodeToMarkdown(text);
-
-  let markdown = text;
+  // Code is the innermost span; emphasis, strike, highlight and link wrap it.
+  let markdown = codeMark ? inlineCodeToMarkdown(text) : text;
   if (marks.some((mark) => mark.type.name === "strong")) {
     const strong = delimiterFor(text, rawSource, "strong");
     markdown = `${strong}${markdown}${strong}`;
@@ -318,8 +327,10 @@ function textWithMarksToMarkdown(text: string, marks: readonly Mark[], rawSource
   if (marks.some((mark) => mark.type.name === "abbr")) markdown = `${markdown}`;
   const linkMark = marks.find((mark) => mark.type.name === "link");
   if (linkMark) {
-    const title = linkMark.attrs.title ? ` "${String(linkMark.attrs.title)}"` : "";
-    markdown = `[${markdown}](${String(linkMark.attrs.href)}${title})`;
+    const title = linkMark.attrs.title
+      ? ` "${escapeLinkTitle(String(linkMark.attrs.title))}"`
+      : "";
+    markdown = `[${markdown}](${escapeLinkDestination(String(linkMark.attrs.href))}${title})`;
   }
   return markdown;
 }
@@ -327,6 +338,18 @@ function textWithMarksToMarkdown(text: string, marks: readonly Mark[], rawSource
 function inlineCodeToMarkdown(text: string) {
   const fence = text.includes("`") ? "``" : "`";
   return `${fence}${text}${fence}`;
+}
+
+function escapeLinkDestination(href: string): string {
+  return href
+    .replace(/\\/g, "\\\\")
+    .replace(/ /g, "%20")
+    .replace(/\(/g, "\\(")
+    .replace(/\)/g, "\\)");
+}
+
+function escapeLinkTitle(title: string): string {
+  return title.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, " ");
 }
 
 export function normalizeSoftWraps(value: string): string {

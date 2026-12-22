@@ -28,11 +28,11 @@ export function AppearanceMenu({
   const themeId = settings.themeId;
 
   const presets = useMemo(() => [
-    { id: "auto", name: "Auto", note: "Follows system", swatch: AUTO_SWATCH },
     ...BASE_THEME_IDS.map((id) => {
       const t = themeById(id);
       return { id: t.id, name: t.name, note: "", swatch: [t.tokens.ink, t.tokens.primary, t.tokens.paper] };
     }),
+    { id: "auto", name: "Match system", note: "", swatch: AUTO_SWATCH },
   ], []);
   const byId = useMemo(() => new Map(presets.map((p) => [`preset:${p.id}`, p])), [presets]);
   const items: MenuItem[] = useMemo(

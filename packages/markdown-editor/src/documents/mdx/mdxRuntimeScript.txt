@@ -101,6 +101,8 @@
         });
         continue;
       }
+      // A string or boolean on* prop would become an inline event-handler attribute, which runs script.
+      if (/^on[a-z]/i.test(name)) continue;
       if (value === true) {
         el.setAttribute(name, "");
         continue;
@@ -236,7 +238,7 @@
 
   function resolveModuleId(spec, parentId) {
     if (typeof spec !== "string") throw new Error("MDX import specifier must be a string.");
-    if (/^https:\/\/viewright\.invalid\//i.test(spec)) return spec;
+    if (/^https:\/\/rk-document\.invalid\//i.test(spec)) return spec;
     if (/^[a-z][a-z0-9+.-]*:/i.test(spec)) {
       throw new Error("Blocked external module import: " + spec);
     }
@@ -326,8 +328,7 @@
   let markGroups = [];
   let nodeIndex = [];
   let active = -1;
-
-  const isWordChar = (ch) => !!ch && /[\p{L}\p{N}_]/u.test(ch);
+  let findInvalid = false;
 
   function buildIndex() {
     nodeIndex = [];
@@ -355,23 +356,8 @@
     return text;
   }
 
-  function compute(text, q, opts) {
-    if (!q) return [];
-    const matchCase = !!opts.matchCase;
-    const wholeWord = !!opts.wholeWord;
-    const haystack = matchCase ? text : text.toLocaleLowerCase();
-    const needle = matchCase ? q : q.toLocaleLowerCase();
-    const out = [];
-    let pos = haystack.indexOf(needle);
-    while (pos !== -1) {
-      const end = pos + q.length;
-      const before = text[pos - 1];
-      const after = text[end];
-      if (!wholeWord || (!isWordChar(before) && !isWordChar(after))) out.push({start: pos, end});
-      pos = haystack.indexOf(needle, pos + Math.max(1, needle.length));
-    }
-    return out;
-  }
+  /*__VR_FIND_COMPUTE__*/
+  const compute = vrFindCompute;
 
   function clearMarks() {
     for (const grp of markGroups) {
@@ -419,13 +405,15 @@
 
   function applyMatches() {
     injectMarkStyle();
-    markGroups = matches.map((m) => wrapRange(m.start, m.end));
+    // Last match first: each wrap splits its text node at the match start, so offsets of earlier matches stay valid.
+    markGroups = new Array(matches.length);
+    for (let i = matches.length - 1; i >= 0; i--) markGroups[i] = wrapRange(matches[i].start, matches[i].end);
     if (active >= 0) setActive(active);
   }
 
   function respond(requestId) {
     parent.postMessage(
-      {type: resultType, sessionId, requestId, count: matches.length, activeIndex: active},
+      {type: resultType, sessionId, requestId, count: matches.length, activeIndex: active, invalid: findInvalid},
       parentTarget,
     );
   }
@@ -552,7 +540,9 @@
       case findType: {
         clearMarks();
         const text = buildIndex();
-        matches = compute(text, data.query || "", {matchCase: !!data.matchCase, wholeWord: !!data.wholeWord});
+        const found = compute(text, data.query || "", {matchCase: !!data.matchCase, wholeWord: !!data.wholeWord, regex: data.regex === true});
+        matches = found.matches;
+        findInvalid = found.invalid;
         active = matches.length ? 0 : -1;
         applyMatches();
         respond(data.requestId);

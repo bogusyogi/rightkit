@@ -38,9 +38,8 @@ configureDocumentHost({ appName: "Your App", id: "yourapp" });
   (`hostHeader`), storage keys `<id>:<key>` (`hostStorageKey`) and QA globals `__<camelId><Name>`
   (`hostQaGlobal`). A host whose native side already uses its own prefix passes it here.
 
-Not host-derived (fixed, with a later neutral rename recorded in the CHANGELOG): the theme ids
-`viewright-paper` and `viewright-night` (stored in user settings) and the settings document key
-`vr.settings.v1`.
+Not host-derived (fixed): the theme ids `suite-light` and `suite-dark` (stored in user settings) and
+the settings document key `vr.settings.v1`.
 
 ## What moved out in 0.2.0
 

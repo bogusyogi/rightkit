@@ -20,7 +20,7 @@ interface CloseAllDeps {
   onSaveFlushed: (doc: LoadedDocument, options?: { silent?: boolean }) => Promise<string | null>;
   docxSaver: MutableRefObject<(() => Promise<ArrayBuffer | null>) | null>;
   docxSaversRef: MutableRefObject<Map<string, () => Promise<ArrayBuffer | null>>>;
-  onDocxSave: (path: string, buffer: ArrayBuffer) => Promise<void>;
+  onDocxSave: (path: string, buffer: ArrayBuffer) => Promise<boolean>;
   onDocxSaveAs: (doc: LoadedDocument, buffer?: ArrayBuffer) => Promise<string | null>;
 }
 
@@ -152,9 +152,7 @@ export function useCloseAll({
             continue;
           }
           const ab = await (docxSaversRef.current.get(path) ?? docxSaver.current)?.();
-          if (ab) {
-            await onDocxSave(path, ab);
-          } else {
+          if (!ab || !(await onDocxSave(path, ab))) {
             toast(`Close All cancelled — could not save ${doc.displayName}`, "error");
             return;
           }
@@ -258,35 +256,39 @@ export function useCloseAll({
   // document+page in sequence; quit only after every Done + disk write succeeds. Any failure
   // cancels the quit with the tab still open. Single sequential operation per spec.
   const quitSaveAll = useCallback(async () => {
-    const ordered = [...openDocsRef.current]
-      .filter((doc) => isDirty(doc))
-      .sort((a, b) => a.path.localeCompare(b.path));
-    // Ensure block-draft ordering is respected: snapshotModified is already sorted by identity key,
-    // but ordering the doc list by path matches that deterministic order for the document-level loop.
-    for (const doc of ordered) {
-      if (doc.format === "html") {
-        const ok = await htmlSession.saveAllHtmlPages(doc.path);
-        if (!ok) {
-          toast(`Quit cancelled — could not save ${doc.displayName}`, "error");
-          return;
-        }
-      } else if (doc.format === "docx") {
-        const buffer = await (docxSaversRef.current.get(doc.path) ?? docxSaver.current)?.();
-        let saved: string | null = null;
-        if (isUntitled(doc.path)) saved = await onDocxSaveAs(doc, buffer ?? undefined);
-        else if (buffer) {
-          await onDocxSave(doc.path, buffer);
-          saved = doc.path;
-        }
-        if (!saved) {
-          toast(`Quit cancelled — could not save ${doc.displayName}`, "error");
-          return;
-        }
-      } else {
-        const saved = await onSaveFlushed(doc);
-        if (!saved) {
-          toast(`Quit cancelled — could not save ${doc.displayName}`, "error");
-          return;
+    // Re-query between passes: a tab that was clean when the snapshot was taken can take keystrokes
+    // while earlier saves run, and quitNow() destroys the window without another prompt.
+    const attempted = new Set<string>();
+    for (;;) {
+      const ordered = [...openDocsRef.current]
+        .filter((doc) => !attempted.has(doc.path) && isDirty(doc))
+        .sort((a, b) => a.path.localeCompare(b.path));
+      if (ordered.length === 0) break;
+      // Ensure block-draft ordering is respected: snapshotModified is already sorted by identity key,
+      // but ordering the doc list by path matches that deterministic order for the document-level loop.
+      for (const doc of ordered) {
+        attempted.add(doc.path);
+        if (doc.format === "html") {
+          const ok = await htmlSession.saveAllHtmlPages(doc.path);
+          if (!ok) {
+            toast(`Quit cancelled — could not save ${doc.displayName}`, "error");
+            return;
+          }
+        } else if (doc.format === "docx") {
+          const buffer = await (docxSaversRef.current.get(doc.path) ?? docxSaver.current)?.();
+          let saved: string | null = null;
+          if (isUntitled(doc.path)) saved = await onDocxSaveAs(doc, buffer ?? undefined);
+          else if (buffer && (await onDocxSave(doc.path, buffer))) saved = doc.path;
+          if (!saved) {
+            toast(`Quit cancelled — could not save ${doc.displayName}`, "error");
+            return;
+          }
+        } else {
+          const saved = await onSaveFlushed(doc);
+          if (!saved) {
+            toast(`Quit cancelled — could not save ${doc.displayName}`, "error");
+            return;
+          }
         }
       }
     }

@@ -1,6 +1,6 @@
 import * as pdfjs from "pdfjs-dist";
 import type { PDFPageProxy } from "pdfjs-dist";
-import { readPdfPageText } from "./usePdfSearch.js";
+import { readPdfPageText } from "@rightkit/pdf-ui";
 
 export type OcrRect = {
   x: number;
@@ -37,7 +37,7 @@ export const OCR_UNSUPPORTED_PLATFORM_PREFIX = "ocr-unsupported-platform:";
  * a document or changing pages never asks pdf.js to decode every page's operator list.
  */
 export async function isTextlessPage(page: PDFPageProxy): Promise<boolean> {
-  const text = await readPdfPageText(page);
+  const text = await readPdfPageText(page, "streamTextContent");
   return text.trim() === "";
 }
 

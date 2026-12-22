@@ -26,10 +26,14 @@ export function buildCrossDocProvider(
   let globalActive = -1;
   let lastQuery = "";
   let lastOptions: SearchOptions = { matchCase: false, wholeWord: false };
+  // Bumped by every find() and close(); a find() whose awaits finish under a newer generation
+  // is stale and must not overwrite the shared match list.
+  let generation = 0;
 
   const orderedDocs = openDocs.filter((d) => providers.has(d.path));
 
   const find = async (query: string, options: SearchOptions): Promise<SearchResult> => {
+    const gen = ++generation;
     matches = [];
     globalActive = -1;
     lastQuery = query;
@@ -53,17 +57,21 @@ export function buildCrossDocProvider(
         }
       }),
     );
+    if (gen !== generation) return { count: matches.length, activeIndex: globalActive };
+
+    const found: CrossDocMatch[] = [];
     for (const entry of perDocResults) {
       if (!entry) continue;
       for (let i = 0; i < entry.res.count; i++) {
-        matches.push({
+        found.push({
           path: entry.doc.path,
           displayName: entry.doc.displayName,
           matchIndexWithinDoc: i,
-          globalIndex: matches.length,
+          globalIndex: found.length,
         });
       }
     }
+    matches = found;
 
     globalActive = matches.length > 0 ? 0 : -1;
     if (globalActive >= 0) {
@@ -104,6 +112,7 @@ export function buildCrossDocProvider(
     next: () => step(1),
     prev: () => step(-1),
     close: () => {
+      generation++;
       matches = [];
       globalActive = -1;
       // Close all sub-providers' find state.

@@ -8,7 +8,7 @@ import {
   type ComponentProps,
   type RefObject,
 } from "react";
-import { effectiveReadEdit } from "./shell/readEdit.js";
+import { effectiveReadEdit, type EditingTabs } from "./shell/readEdit.js";
 import { DocumentRouter } from "../documents/DocumentRouter.js";
 import { capabilitiesFor } from "../documents/capabilities.js";
 import { isUntitled } from "@rightkit/document-core/documents/types";
@@ -20,7 +20,7 @@ import type { SourceEditorViewState } from "../documents/txt/TxtEditor.js";
 import type { PdfSaveFunction } from "../documents/pdf/pdfEditor.js";
 import type { PdfSavePlan } from "../documents/pdf/pdfEditModel.js";
 import { PaneActiveContext } from "@rightkit/document-core/app/shell/docBar";
-import { hostAppName } from "../appName.js";
+import { hostAppName } from "@rightkit/document-core/host";
 
 // Inactive DOCX/PDF panes must not publish toolbar or view-state updates, but their callbacks also
 // must not change identity on every App render (their effects depend on these props).
@@ -60,6 +60,7 @@ function DocumentRouterTableImpl({
   livePaths,
   renderedPaths,
   views,
+  editing,
   contentScrollRef,
   onContentScroll,
   onDocumentWheel,
@@ -102,7 +103,8 @@ function DocumentRouterTableImpl({
   livePaths: ReadonlySet<string>;
   renderedPaths: Set<string>;
   views: Record<string, ViewMode>;
-  /** Wave 2 ephemeral per-doc Read/Edit modes — absent means "read". */
+  /** Which open documents are being edited. */
+  editing: EditingTabs;
   contentScrollRef: RefObject<HTMLDivElement | null>;
   onContentScroll: (e: React.UIEvent<HTMLDivElement>) => void;
   onDocumentWheel: (e: React.WheelEvent<HTMLDivElement>) => void;
@@ -195,7 +197,7 @@ function DocumentRouterTableImpl({
         const isPaintWarm = !resizeActive && doc.path === transitionPreviousPath;
         return (
           <div
-            key={doc.tabKey ?? doc.path}
+            key={`${doc.tabKey ?? doc.path}:${doc.reloadSeq ?? 0}`}
             // Hide inactive panes with VISIBILITY, never `display:none`: WebView2/Chromium reloads a
             // srcdoc iframe when its subtree goes display:none→visible (the React component stays
             // mounted, but the iframe content is discarded and re-run — the "reload on switch" bug).
@@ -262,7 +264,7 @@ function DocumentRouterTableImpl({
                   doc={doc}
                   active={isActive}
                   view={dView}
-                  readEdit={effectiveReadEdit(doc)}
+                  readEdit={effectiveReadEdit(doc, editing)}
                   subscribeEdits={subscribeEdits}
                   getEditSnapshot={getEditSnapshot}
                   getExternalSeq={getExternalSeq}

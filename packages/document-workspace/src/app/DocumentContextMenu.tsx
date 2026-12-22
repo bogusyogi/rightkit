@@ -157,7 +157,7 @@ export function DocumentContextMenu({
       autoFocus={false}
       showLead={false}
       renderItem={(item) => item.label}
-      className="vr-pop no-print overflow-x-hidden rounded-lg border border-line bg-panel-2 py-0.5 shadow-2xl"
+      className="vr-pop no-print min-w-[210px] overflow-x-hidden rounded-[14px] border border-line bg-panel-2 p-1.5 shadow-2xl"
       scrimClassName="no-print"
       slots={{
         item: `${compactMenuItemClass} [&.is-active]:bg-ink/50 [&.is-active]:text-paper [&.is-disabled]:cursor-default [&.is-disabled]:opacity-40 [&.is-disabled]:hover:bg-transparent`,

@@ -13,8 +13,9 @@ import { ThemeSection } from "./sections/ThemeSection.js";
 import { TypographySection } from "./sections/TypographySection.js";
 import { isMac, isWindows } from "@rightkit/document-core/platform";
 import { inTauri } from "@rightkit/document-core/state/tauriBridge";
-import { hostAppName } from "../appName.js";
+import { hostAppName } from "@rightkit/document-core/host";
 import { workspaceConfig } from "../config.js";
+import "./rk-settings.css";
 
 const SETTINGS_MODAL_SLOTS = {
   overlay: "z-[60] bg-black/50 p-4 transition-opacity duration-[80ms] ease-out",

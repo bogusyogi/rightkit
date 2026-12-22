@@ -1,8 +1,9 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { hostAppName } from "@rightkit/document-core/host";
+import { createContext, useCallback, useContext, type ReactNode } from "react";
 import { capabilitiesFor } from "../documents/capabilities.js";
-import { effectiveReadEdit } from "./shell/readEdit.js";
+import { useReadEdit } from "./useReadEdit.js";
 import { toast } from "@rightkit/platform-ui/headless";
-import type { ReadEditMode } from "@rightkit/document-core/documents/types";
+import type { ViewMode } from "@rightkit/document-core/documents/types";
 import { useAppDocumentCore } from "./useAppDocumentCore.js";
 import { useAppChromeState } from "./useAppChromeState.js";
 import { useAppShellSetup } from "./useAppShellSetup.js";
@@ -11,7 +12,6 @@ import { useAppTabChrome } from "./useAppTabChrome.js";
 import { useAppCommands } from "./useAppCommands.js";
 import { useAppSlots } from "./useAppSlots.js";
 import { writeClipboardText } from "@rightkit/document-core/state/tauriBridge";
-import { hostAppName } from "../appName.js";
 
 /**
  * Hook composition for the whole app shell. Hook call order matches the original useAppState exactly:
@@ -31,7 +31,7 @@ function useAppState() {
     docs,
   } = useAppDocumentCore();
   const { openDocs, activePath, editsRef, subscribeEdits, getEditSnapshot, getExternalSeq } = tabs;
-  const { views, contentScrollRef, requestViewChange: onChangeView } = viewState;
+  const { views, contentScrollRef, requestViewChange } = viewState;
   const { recents, pinnedPaths, pinnedEntries, onTogglePin } = library;
   const { activate, open, openLiveUrl, openRecent, onOpenDialog, newDocument, onSave } = docs;
   const { isDirty, restoringSession } = docs;
@@ -47,12 +47,13 @@ function useAppState() {
     setOpenUrlDialog,
     tabOverviewOpen,
     setTabOverviewOpen,
-    sidebarCollapsed,
-    setSidebarCollapsed,
+    sidebarMode,
+    setSidebarOpen,
     inspectorOpen,
     toggleInspector,
     closeInspector,
   } = useAppChromeState();
+  const sidebarCollapsed = sidebarMode !== "expanded";
 
   const {
     settings,
@@ -107,7 +108,25 @@ function useAppState() {
   // text actions see the latest keystroke without App re-rendering on every keystroke.
   const activeText = active ? (editsRef.current[active.path] ?? active.content) : "";
   const activeEditable = active ? capabilitiesFor(active.format).canEdit : false;
-  const activeReadEdit: ReadEditMode = active ? effectiveReadEdit(active) : "read";
+  const {
+    editing,
+    mode: activeReadEdit,
+    beginEdit,
+    toggleEdit,
+  } = useReadEdit({
+    active,
+    openDocs,
+    blockDrafts,
+    overlayOpen: settingsOpen || paletteOpen || helpOpen || openUrlDialog || tabOverviewOpen,
+  });
+  // Raw source is an editing surface, so choosing it from reading starts editing.
+  const onChangeView = useCallback(
+    (next: ViewMode) => {
+      if (next === "source") beginEdit();
+      return requestViewChange(next);
+    },
+    [beginEdit, requestViewChange],
+  );
   const activeTextLike = active ? capabilitiesFor(active.format).canReplace : false;
   // Whole-document copy — shared by the command palette, the bottom-bar button, and the document
   // context menu's "Copy contents". Null for non-text formats (pdf/image/docx binary surfaces).
@@ -154,6 +173,9 @@ function useAppState() {
       recents,
       active,
       activeEditable,
+      activeReadEdit,
+      toggleEdit,
+      beginEdit,
       activeTextLike,
       activeText,
       copyContents,
@@ -212,12 +234,16 @@ function useAppState() {
     openFromClipboard,
     newDocument,
     handleOpenSettings,
-    setSidebarCollapsed,
+    sidebarMode,
+    setSidebarOpen,
     menuSlot,
     modeSlot,
     active,
     activeIndex,
     activeEditable,
+    activeReadEdit,
+    editing,
+    toggleEdit,
     titleBarTitle,
     titleBarTitleFor,
     subscribeEdits,
@@ -235,6 +261,8 @@ function useAppState() {
     toggleInspector,
     closeInspector,
     findBarEl,
+    canOpenFind,
+    findOpen,
     zoom,
     docs,
     restoringSession,

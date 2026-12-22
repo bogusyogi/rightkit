@@ -101,7 +101,6 @@ export * from "./documents/markdown/properties/MarkdownWorkspacePanel.js";
 export * from "./documents/markdown/properties/frontmatterDocument.js";
 export * from "./documents/markdown/properties/markdownOutline.js";
 export * from "./documents/markdown/properties/useMarkdownOutline.js";
-export * from "./documents/markdown/qaCoreObservation.js";
 export * from "./documents/markdown/references/MarkdownLinkPanel.js";
 export * from "./documents/markdown/references/MarkdownLinkPopover.js";
 export * from "./documents/markdown/references/folderIndex.js";

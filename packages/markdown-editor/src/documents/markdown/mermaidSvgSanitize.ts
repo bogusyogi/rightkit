@@ -173,13 +173,17 @@ function stripExternalMermaidSvgResources(svg: string): string {
   const document = new DOMParser().parseFromString(svg, "image/svg+xml");
   if (document.querySelector("parsererror")) return "";
   const unsafeCss = (value: string) =>
-    /\\|@import/i.test(value) ||
+    /\\|@import|(?:image|(?:-[a-z]+-)?image-set|src)\s*\(/i.test(value) ||
     Array.from(value.matchAll(/url\s*\(([^)]*)\)/gi)).some(
       (match) => !/^['"]?#[a-z0-9_.:-]+['"]?$/i.test(match[1]?.trim() ?? ""),
     );
   for (const element of Array.from(document.querySelectorAll("*"))) {
     // XHTML labels have their own strict tag/attribute & per-declaration style sanitizer.
     if (element.closest("foreignObject")) continue;
+    if (element.localName === "image" || element.localName === "feImage") {
+      element.remove();
+      continue;
+    }
     if (element.localName === "style" && unsafeCss(element.textContent ?? "")) {
       element.remove();
       continue;
@@ -187,6 +191,7 @@ function stripExternalMermaidSvgResources(svg: string): string {
     for (const attr of Array.from(element.attributes)) {
       if (
         (attr.localName === "href" && !/^#[a-z0-9_.:-]+$/i.test(attr.value)) ||
+        ["base", "src", "srcset", "poster", "ping"].includes(attr.localName) ||
         unsafeCss(attr.value)
       ) {
         element.removeAttributeNode(attr);

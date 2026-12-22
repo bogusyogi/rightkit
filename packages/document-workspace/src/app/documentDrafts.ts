@@ -1,3 +1,6 @@
+import { toast } from "@rightkit/platform-ui/headless";
+import { baseName } from "@rightkit/document-core/documents/types";
+
 // ── Debounced writers (T2-1) ────────────────────────────────────────────────────────────────────
 // writeDraft/writeFileDraft below are synchronous localStorage.setItem calls — JSON.stringify-ing the
 // whole document on every keystroke is O(doc) blocking I/O per char. writeDraftDebounced/
@@ -21,12 +24,29 @@ const fileDraftPending = new Map<
 
 export const draftKey = (path: string) => `vr.draft.${path}`;
 
+// A failed recovery write (storage full, or storage unavailable) is reported once per path until a
+// later write for that path succeeds, so a long edit session does not repeat the same toast.
+const draftWriteFailed = new Set<string>();
+function persistDraft(path: string, write: () => void): void {
+  try {
+    write();
+    draftWriteFailed.delete(path);
+  } catch {
+    if (draftWriteFailed.has(path)) return;
+    draftWriteFailed.add(path);
+    toast(
+      `Couldn't keep a recovery copy of ${baseName(path)}. Save it to keep your changes.`,
+      "error",
+    );
+  }
+}
+
 export function readDraft(path: string): string | null {
   return localStorage.getItem(draftKey(path));
 }
 
 export function writeDraft(path: string, text: string): void {
-  localStorage.setItem(draftKey(path), text);
+  persistDraft(path, () => localStorage.setItem(draftKey(path), text));
 }
 
 export function clearDraft(path: string): void {
@@ -41,7 +61,7 @@ export function clearDraft(path: string): void {
 // File-backed text draft: persists edit buffer + the disk content it was based on across sessions.
 // Stored under a separate key prefix so the untitled-buffer startup restore doesn't touch them.
 // On reopen: if `base` still matches disk content, the draft is applied; if the file changed on
-// disk between sessions, the draft is discarded silently rather than clobbering new disk content.
+// disk between sessions, the user chooses between the draft and the newer file.
 export interface FileDraft {
   base: string;
   text: string;
@@ -61,13 +81,10 @@ export function readFileDraft(path: string): FileDraft | null {
   }
 }
 export function writeFileDraft(path: string, draft: FileDraft): void {
-  try {
-    localStorage.setItem(fileDraftKey(path), JSON.stringify(draft));
-  } catch {
-    /* storage full — skip */
-  }
+  persistDraft(path, () => localStorage.setItem(fileDraftKey(path), JSON.stringify(draft)));
 }
 export function clearFileDraft(path: string): void {
+  outdatedDraftBases.delete(path);
   const pending = fileDraftPending.get(path);
   if (pending) {
     clearTimeout(pending.timer);
@@ -86,7 +103,28 @@ export function writeDraftDebounced(path: string, text: string): void {
   untitledPending.set(path, { timer, text });
 }
 
-export function writeFileDraftDebounced(path: string, draft: FileDraft): void {
+// How often each file's edits were replaced by the version on disk. A save that started before a
+// reload must not write the replaced content afterwards.
+const reloads = new Map<string, number>();
+export function noteReload(path: string): void {
+  reloads.set(path, reloadCount(path) + 1);
+}
+export function reloadCount(path: string): number {
+  return reloads.get(path) ?? 0;
+}
+
+// The disk text an outdated draft was typed over. It stays the draft's base until the user picks a
+// version, so an unanswered conflict is asked again at the next launch.
+const outdatedDraftBases = new Map<string, string>();
+export function keepDraftBase(path: string, base: string): void {
+  outdatedDraftBases.set(path, base);
+}
+export function releaseDraftBase(path: string): void {
+  outdatedDraftBases.delete(path);
+}
+
+export function writeFileDraftDebounced(path: string, typed: FileDraft): void {
+  const draft = { base: outdatedDraftBases.get(path) ?? typed.base, text: typed.text };
   const prior = fileDraftPending.get(path);
   if (prior) clearTimeout(prior.timer);
   const timer = setTimeout(() => {

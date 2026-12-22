@@ -24,7 +24,7 @@ export interface WorkspaceFirstRunConfig {
 export interface WorkspaceBackgroundUpdate {
   version: string;
   /** `"patch"` reads "patch" in the toast; anything else reads "update". */
-  tier: string;
+  tier: string | null;
 }
 
 export interface DocumentWorkspaceConfig {

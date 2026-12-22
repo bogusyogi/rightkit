@@ -50,7 +50,10 @@ async function waitForPrintImage(img: HTMLImageElement, src: string): Promise<vo
  *  command. The host and the rest of the app are toggled via [data-vr-print-active] in
  *  src/styles/index.css so this never touches the normal (non-print) native path used by
  *  md/txt/source/image, which prints the live app tree directly and must be left alone. */
-export async function printHost(fill: (host: HTMLDivElement) => unknown): Promise<boolean> {
+export async function printHost(
+  fill: (host: HTMLDivElement) => unknown,
+  isCurrent?: () => boolean,
+): Promise<boolean> {
   // Windows WebView2 does not reliably emit `afterprint` when its native dialog closes. Replace
   // any surviving host before mounting the next format so a later print can never capture stale
   // HTML/PDF/Markdown content.
@@ -97,15 +100,24 @@ export async function printHost(fill: (host: HTMLDivElement) => unknown): Promis
     // The owned preview window exists only on Windows. Avoid serializing the complete image host
     // on WKWebView/Linux, where the command is a guaranteed no-op; native print captures the live
     // host directly there. Windows still receives the full host so preview never drops pages.
+    if (cleaned || (isCurrent && !isCurrent())) {
+      cleanup();
+      return false;
+    }
     const previewOpened = isWindows()
       ? await openPrintPreviewWindow({
           html: host.innerHTML,
           shadowHtml: host.shadowRoot?.innerHTML ?? null,
+          waitForMarkdownImages: isCurrent !== undefined,
         })
       : false;
     if (previewOpened) {
       cleanup();
       return true;
+    }
+    if (cleaned || (isCurrent && !isCurrent())) {
+      cleanup();
+      return false;
     }
     const printed = await printCurrentWebview();
     // Native print UI returns before the platform has captured this print-only host. Tearing it down
@@ -134,4 +146,14 @@ export async function mountPrintImage(
   img.style.cssText = cssText;
   host.appendChild(img);
   await waitForPrintImage(img, src);
+}
+
+export async function waitForApprovedMarkdownPrintImages(host: HTMLDivElement): Promise<void> {
+  await Promise.all(
+    Array.from(host.querySelectorAll<HTMLImageElement>("img[data-vr-print-approved-markdown-image]"), (image) => {
+      const src = image.getAttribute("src") ?? "";
+      if (!/^data:image\/(?:png|jpeg);base64,/.test(src) || (image.complete && image.naturalWidth)) return;
+      return waitForPrintImage(image, src);
+    }),
+  );
 }

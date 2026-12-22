@@ -1,6 +1,7 @@
 ﻿// The sidebar shell. Open documents moved to the titlebar tab strip — the sidebar is now a file
 // explorer (Pinned / Recent / Locations). Collapsed shows a thin rail (expand, New, Recent, pinned
 // files, Settings); documentEvent("toggle-sidebar") + "vr.sidebar.pinned" still drive it.
+import { documentEvent } from "@rightkit/document-core/host";
 import {
   memo,
   useEffect,
@@ -9,12 +10,12 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { useMediaQuery } from "@rightkit/react-shell/react";
+import { usePersistedState } from "@rightkit/react-shell/react";
+import type { SidebarMode } from "./useAppChromeState.js";
 import type { FileEntry, PinEntry } from "../state/library.js";
 import { loadExplorerPersisted, saveExplorerPersisted } from "./sidebar/explorer/explorerState.js";
 import { SidebarExpandedPanel } from "./sidebar/SidebarExpandedPanel.js";
 import { SidebarRail } from "./sidebar/SidebarRail.js";
-import { documentEvent } from "@rightkit/document-core/host";
 
 export interface SidebarProps {
   activePath: string | null;
@@ -42,7 +43,6 @@ export interface SidebarProps {
   onOpenClipboard: () => void;
   onNew: () => void;
   onOpenSettings: () => void;
-  onCollapsedChange: (collapsed: boolean) => void;
   /** In-window menus (Windows/Linux File · Edit · View) shown at the left of the sidebar's
    *  titlebar row while the sidebar is open — the window's far left, like macOS traffic lights. */
   titlebarSlot?: ReactNode;
@@ -53,10 +53,7 @@ const SIDEBAR_MIN_WIDTH = 224;
 const SIDEBAR_MAX_WIDTH = 420;
 const SIDEBAR_COLLAPSE_WIDTH = 80;
 
-function initialSidebarWidth() {
-  if (typeof localStorage === "undefined") return SIDEBAR_DEFAULT_WIDTH;
-  const raw = localStorage.getItem("vr.sidebar.width");
-  if (raw == null) return SIDEBAR_DEFAULT_WIDTH;
+function parseSidebarWidth(raw: string) {
   const stored = Number(raw);
   if (!Number.isFinite(stored)) return SIDEBAR_DEFAULT_WIDTH;
   return Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, stored));
@@ -66,49 +63,46 @@ function initialSidebarWidth() {
 // on a keystroke, so it must skip that re-render instead of reconciling the whole explorer tree.
 export const Sidebar = memo(SidebarImpl);
 
-function SidebarImpl(props: SidebarProps) {
-  const { onCollapsedChange } = props;
+function SidebarImpl({ mode, setOpen, ...props }: SidebarProps & {
+  mode: SidebarMode;
+  setOpen: (next: boolean | ((previous: boolean) => boolean)) => void;
+}) {
   const widthDrag = useRef<{
     pointerId: number;
     startX: number;
     startWidth: number;
     lastWidth?: number;
   } | null>(null);
-  const [sidebarWidth, setSidebarWidth] = useState(initialSidebarWidth);
-  // Manual open/close only — no hover auto-expand. Collapsed = hidden entirely (no rail).
-  const [open, setOpen] = useState(() => localStorage.getItem("vr.sidebar.pinned") !== "0");
-  const compact = useMediaQuery("(max-width: 640px)");
-  const collapsed = !open || compact;
-  useEffect(() => {
-    localStorage.setItem("vr.sidebar.pinned", open ? "1" : "0");
-  }, [open]);
+  const [savedWidth, saveWidth] = usePersistedState<number | null>("vr.sidebar.width", null, {
+    parse: parseSidebarWidth,
+    serialize: String,
+  });
+  const [mirrorWidth, setMirrorWidth] = useState(SIDEBAR_DEFAULT_WIDTH);
+  const [dragWidth, setDragWidth] = useState<number | null>(null);
+  const sidebarWidth = dragWidth ?? savedWidth ?? mirrorWidth;
 
-  // Ctrl+E (App dispatches this) toggles the sidebar from anywhere in the app.
+  // Ctrl+\ (App dispatches this) toggles the sidebar from anywhere in the app.
   useEffect(() => {
     const toggle = () => setOpen((o) => !o);
     window.addEventListener(documentEvent("toggle-sidebar"), toggle);
     return () => window.removeEventListener(documentEvent("toggle-sidebar"), toggle);
-  }, []);
-
-  useEffect(() => {
-    onCollapsedChange?.(collapsed);
-  }, [collapsed, onCollapsedChange]);
+  }, [setOpen]);
 
   // Hydrate the width from the explorer settings mirror only when localStorage has nothing —
   // localStorage always wins so a migrated/reset profile can't stomp the fast path.
   useEffect(() => {
+    if (savedWidth !== null) return;
     let live = true;
     void loadExplorerPersisted().then((persisted) => {
       if (!live) return;
-      if (localStorage.getItem("vr.sidebar.width") != null) return;
       if (persisted.width >= SIDEBAR_MIN_WIDTH && persisted.width <= SIDEBAR_MAX_WIDTH) {
-        setSidebarWidth(persisted.width);
+        setMirrorWidth(persisted.width);
       }
     });
     return () => {
       live = false;
     };
-  }, []);
+  }, [savedWidth]);
 
   const startWidthResize = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -132,7 +126,7 @@ function SidebarImpl(props: SidebarProps) {
         return;
       }
       const next = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, raw));
-      setSidebarWidth(next);
+      setDragWidth(next);
       drag.lastWidth = next;
     };
     const finish = (event: PointerEvent) => {
@@ -141,8 +135,9 @@ function SidebarImpl(props: SidebarProps) {
       widthDrag.current = null;
       if (drag.lastWidth !== undefined) {
         const width = Math.round(drag.lastWidth);
-        localStorage.setItem("vr.sidebar.width", String(width));
+        saveWidth(width);
         saveExplorerPersisted({ width });
+        setDragWidth(null);
       }
       document.body.style.cursor = "";
       document.body.style.userSelect = "";
@@ -160,10 +155,11 @@ function SidebarImpl(props: SidebarProps) {
       }
       widthDrag.current = null;
     };
-  }, []);
+  }, [saveWidth, setOpen]);
 
   // Collapsed = the thin rail (narrow/compact windows hide the sidebar entirely).
-  if (collapsed) return compact ? null : <SidebarRail {...props} setOpen={setOpen} />;
+  if (mode === "hidden") return null;
+  if (mode === "rail") return <SidebarRail {...props} setOpen={setOpen} />;
 
   return (
     <SidebarExpandedPanel

@@ -1,8 +1,10 @@
 import type { ErrorInfo, ReactNode } from "react";
+import { WarningCircle } from "@phosphor-icons/react/dist/icons/WarningCircle";
 import { ErrorBoundary as ShellErrorBoundary } from "@rightkit/react-shell/react";
 import { logError } from "@rightkit/document-core/state/diagnostics";
 import { hostAppName } from "../appName.js";
 import { documentEvent } from "@rightkit/document-core/host";
+import "../styles/start.css";
 
 interface Props {
   children: ReactNode;
@@ -31,40 +33,36 @@ export function ErrorBoundary({ children, label, resetKey, closeTabPath }: Props
       onError={report}
       fallback={(_error, reset) => (
         <div className="flex h-full min-h-0 items-center justify-center bg-ink p-6">
-          <div
-            role="alert"
-            className="max-w-md rounded border border-line bg-panel-2 p-5 text-sm text-muted shadow-xl"
-          >
-            <p className="mb-1 font-serif text-lg font-semibold text-paper">
-              Something went wrong in {name}
+          <div role="alert" className="vr-error-card">
+            <WarningCircle size={36} weight="regular" aria-hidden className="vr-error-icon" />
+            <p className="vr-error-title">Something went wrong in {name}</p>
+            <p className="vr-error-text">
+              This view couldn&apos;t be displayed, and your unsaved changes and file are untouched.
             </p>
-            <p className="mb-4">
-              This view couldn&apos;t be displayed. Your unsaved edits are kept in memory and
-              nothing was written to your file. Reload the view to try again, or close the tab (you
-              will be asked about unsaved changes).
-            </p>
-            <button
-              type="button"
-              aria-label={`Reload ${name}`}
-              onClick={reset}
-              className="vr-press vr-focus rounded bg-copper/20 px-3 py-1.5 font-sans text-chrome-sm text-copper-hi hover:bg-copper/30"
-            >
-              Reload
-            </button>
-            {closeTabPath ? (
+            <div className="vr-error-actions">
               <button
                 type="button"
-                aria-label="Close tab"
-                onClick={() =>
-                  window.dispatchEvent(
-                    new CustomEvent(documentEvent("close-tab"), { detail: { path: closeTabPath } }),
-                  )
-                }
-                className="vr-press vr-focus ml-2 rounded px-3 py-1.5 font-sans text-chrome-sm text-muted hover:bg-ink/40 hover:text-paper"
+                aria-label={`Reload ${name}`}
+                onClick={reset}
+                className="vr-press vr-focus rounded bg-copper/20 px-3 py-1.5 font-sans text-chrome-sm text-copper-hi hover:bg-copper/30"
               >
-                Close tab
+                Reload
               </button>
-            ) : null}
+              {closeTabPath ? (
+                <button
+                  type="button"
+                  aria-label="Close tab"
+                  onClick={() =>
+                    window.dispatchEvent(
+                      new CustomEvent(documentEvent("close-tab"), { detail: { path: closeTabPath } }),
+                    )
+                  }
+                  className="vr-press vr-focus rounded px-3 py-1.5 font-sans text-chrome-sm text-muted hover:bg-ink/40 hover:text-paper"
+                >
+                  Close tab
+                </button>
+              ) : null}
+            </div>
           </div>
         </div>
       )}

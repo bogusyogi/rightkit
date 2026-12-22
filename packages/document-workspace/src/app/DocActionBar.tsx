@@ -234,18 +234,15 @@ function DocumentModeControlsImpl({
   onChangeView,
   readOnly = false,
 }: Pick<Props, "doc" | "view" | "onChangeView" | "readOnly">) {
-  // Read mode: the md "source" button and the mdx preview/source switch only reach editing
-  // surfaces — hide them. HTML's scripts ON/OFF knob is a viewing control and stays.
-  // Markdown's format bar carries its own Source button, so the title bar only offers the way back
-  // to the live editor while the raw source is open. Read-only MDX hides its switch too.
-  // One fixed view switch (right capsule of the document bar) in every mode — it never moves
-  // between the format bar and the title bar. Read-only MDX hides it.
-  const hideViewSwitch = readOnly && doc.format === "mdx";
+  // The switch stays in the same place while reading; raw source only shows while editing, so
+  // reading always marks the page side as current.
   return (
     <div className="flex min-w-0 items-center gap-2 font-sans text-chrome-sm text-muted-2">
-      {!hideViewSwitch && (
-        <ViewSwitch format={doc.format} view={view} onChangeView={onChangeView} />
-      )}
+      <ViewSwitch
+        format={doc.format}
+        view={readOnly ? "preview" : view}
+        onChangeView={onChangeView}
+      />
       <ScriptsSwitch format={doc.format} view={view} onChangeView={onChangeView} />
     </div>
   );
@@ -749,7 +746,7 @@ function ViewSwitch({
 }) {
   // Segmented two-way switch that stays in one place: Markdown Editor | Source, MDX Preview | Source.
   if (format !== "md" && format !== "mdx") return null;
-  const first = format === "md" ? "Editor" : "Preview";
+  const first = "Page";
   const sourceOpen = view === "source";
   const seg = (on: boolean) =>
     `vr-press vr-focus h-7 rounded-full px-2.5 ${
