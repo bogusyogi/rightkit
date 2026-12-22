@@ -1,0 +1,9 @@
+[package]
+name = "rightkit-email-alias-registry-consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+[workspace]
+[dependencies]
+rightkit-email-alias = { version = "=0.1.0" }
+zeroize = "1.9"

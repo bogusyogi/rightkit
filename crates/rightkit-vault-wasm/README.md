@@ -10,7 +10,7 @@ The WebAssembly binding of the RightPass vault core, for the web vault (W3-06). 
 
 | pkg.d.ts | Rust (`Core` or free function) | Notes |
 | --- | --- | --- |
-| `abi_version()` | `ABI_VERSION` | 1 |
+| `abi_version()` | `ABI_VERSION` | 2 |
 | `kdf_capacity_kib()` | `kdf_capacity_kib()` | 212 992 KiB: the 256 MiB ceiling less a 48 MiB reserve |
 | `generate_password(optionsJson)` | `generate_password` | a missing option keeps the generator's default |
 | `VaultCore.create(password, kdfJson, deviceId, nowSeconds)` | `Core::create` | returns `{ core, resultJson }`, `resultJson` = `{ "kit", "persisted" }` |
@@ -18,6 +18,7 @@ The WebAssembly binding of the RightPass vault core, for the web vault (W3-06). 
 | `list()` `get(id)` | `list` `get` | `ItemSummary` JSON, `revision` = head revision id |
 | `reveal(id, field)` `totp(id, now)` | `reveal` `totp` | the only calls that return a stored secret; `totp` returns a code |
 | `save(draftJson, now)` `remove(id, now)` | `save` `remove` | `{ item, delta }` and `{ delta }` |
+| `acknowledge(revisionId)` | `acknowledge` | `{ dequeue, deleteRevisionIds, ... }` (a `PersistDelta`) |
 | `collections()` | `collections` | `[{ id, name, items }]` |
 | `importRevision(bytes, now)` `exportRevision(item, rev)` | `import_revision` `export_revision` | ciphertext envelopes for sync |
 | `heapBytes()` | `heap_bytes` | wasm linear memory in bytes (native: size of what was opened) |
@@ -48,7 +49,9 @@ Byte layouts (`pairing.rs`, `prf.rs`, `recovery.rs`, `crypt.rs`) are written in 
 
 The browser keeps ciphertext only: the header (`meta`), the collection wraps, and one revision envelope per head (`StoredRevision.bytes` = `RevisionEnvelope::to_bytes`). Only a head holds sealed content in the vault, so only heads are stored. `open` builds a vault from the header and collections, unlocks it, and replays every stored envelope through the vault's `import_revision`, which opens both sealed values under the collection key of the envelope's epoch. A record that was altered, moved to another item, vault or collection, or sealed under a key the vault does not hold refuses the open (`format`).
 
-Every write returns a `PersistDelta`: the envelope of each new head, the id of each head it replaced, and (for `save` and `remove`) one `PendingOp`. `import_revision` returns the same without the op. A write that fails after the vault changed in memory **poisons** the core: its keys are dropped and every later call answers `locked`, so memory cannot run ahead of storage; the worker reopens from storage.
+Every write returns a `PersistDelta`: the envelope of each new head, the id of each head it replaced, and (for `save` and `remove`) one `PendingOp`. `import_revision` returns the same without the op.
+
+**Queued revisions.** The core keeps the set of revisions a queued operation still names. A head replaced while it is queued is left out of `deleteRevisionIds`, so an unsent revision is never deleted by a second save. `acknowledge(revisionId)` is the only way a queued revision leaves the set: it returns `dequeue` (the operation id) and deletes the row only when the revision is no longer a head. It refuses a revision that is not queued. `open` rebuilds the set from the stored `queue`, and refuses a queued operation whose revision row is missing, because the bytes it would send are gone. The web store must write each delta, including its `dequeue` and row deletes, in one transaction. Why this cannot lose data at any step: the queue entry leaves memory only after the head set is read, and the row is deleted in the same transaction that removes the queue entry, so a page that closes at any point leaves the row and its queue entry together or neither. A write that fails after the vault changed in memory **poisons** the core: its keys are dropped and every later call answers `locked`, so memory cannot run ahead of storage; the worker reopens from storage.
 
 ## Memory and secrets
 

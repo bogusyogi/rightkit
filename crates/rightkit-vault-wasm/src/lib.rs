@@ -46,7 +46,7 @@ pub use session::{generate_password, seconds, Core};
 
 /// The boundary version. `web/src/crypto/wasm.ts` `WASM_ABI_VERSION` must equal it; bump both with any change to
 /// `pkg.d.ts`.
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 
 /// The vault file format a stored header must carry (`web/src/crypto/types.ts` `VAULT_FORMAT`).
 pub const VAULT_FORMAT: &str = "rightkit-password-vault/2";

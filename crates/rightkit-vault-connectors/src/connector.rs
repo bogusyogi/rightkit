@@ -2,7 +2,8 @@
 //! action uses.
 //!
 //! `execute` takes an [`Authorization`]. Only [`crate::Gateway::call`] can make one, and only after
-//! `policy::authorize` answered `Decision::Allow` for the very host, method and path the call plans.
+//! `policy::authorize` answered `Decision::Allow` for the very host, method and path the call
+//! plans.
 //! A caller that skips the policy has no way to run an action.
 
 use std::fmt;

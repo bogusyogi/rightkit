@@ -1,0 +1,11 @@
+[package]
+name = "rightkit-vault-workload-registry-consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+rightkit-vault-workload = { version = "=0.1.0" }
+rightkit-vault-sync = { version = "=0.1.2", default-features = false }
