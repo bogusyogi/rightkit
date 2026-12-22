@@ -58,38 +58,6 @@ test("rightkit-gate check --list and a bad --rule-tier are answered with no gate
     assert.doesNotMatch(door.stderr, /not installed/, `check ${args.join(" ")}: refused before a gate is looked for`);
   }
 });
-test("both hook entry points retire only RightKit hooks, restore foreign hooks and remove the retired agent hook idempotently", (t) => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rk-hook-extract-"));
-  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-  const results = [];
-  for (const [name, file, args] of [["old", gate, ["install-hook"]], ["new", cli, ["hooks", "install"]]]) {
-    const root = path.join(tmp, name); fs.mkdirSync(root);
-    const git = (...a) => {
-      const r = spawnSync("git", a, { cwd: root, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr);
-    };
-    git("init", "-q"); git("config", "--local", "core.hooksPath", ".githooks");
-    fs.mkdirSync(path.join(root, ".githooks"));
-    const hook = (n, s) => fs.writeFileSync(path.join(root, ".githooks", n), s);
-    hook("pre-commit", "#!/bin/sh\n# rightkit-ownership-precommit v1\n");
-    hook("pre-commit.rightkit-foreign", "#!/bin/sh\necho foreign\n");
-    hook("pre-push", "#!/bin/sh\n# Mandatory local gate before every push (rightkit-gate install-hook). Never bypass with --no-verify.\n");
-    const custom = { type: "command", command: "node scripts/check.mjs" };
-    fs.mkdirSync(path.join(root, ".claude"));
-    fs.writeFileSync(path.join(root, ".claude/settings.json"), JSON.stringify({ hooks: { PreToolUse: [
-      { matcher: "Bash", hooks: [{ type: "command", command: "node -e \"require(require('node:path').join(process.env.CLAUDE_PROJECT_DIR, 'node_modules/@rightkit/release/bin/rightkit-agent-hook.mjs'))\"" }, custom] },
-    ] } }));
-    const first = run(file, args, root); assert.equal(first.status, 0, first.stderr);
-    assert.equal(fs.readFileSync(path.join(root, ".githooks/pre-commit"), "utf8"), "#!/bin/sh\necho foreign\n");
-    assert.equal(fs.existsSync(path.join(root, ".githooks/pre-push")), false);
-    const settings = fs.readFileSync(path.join(root, ".claude/settings.json"), "utf8");
-    assert.doesNotMatch(settings, /rightkit-agent-hook/);
-    assert.deepEqual(JSON.parse(settings), { hooks: { PreToolUse: [{ matcher: "Bash", hooks: [custom] }] } });
-    const second = run(file, args, root); assert.equal(second.status, 0, second.stderr);
-    assert.equal(fs.readFileSync(path.join(root, ".claude/settings.json"), "utf8"), settings);
-    results.push({ first, second, settings });
-  }
-  assert.deepEqual(results[0], results[1]);
-});
 test("cargo-target consumer contract returns an absolute target path", () => {
   const root = path.resolve(os.tmpdir(), "rk-consumer-target");
   assert.equal(resolveTargetRoot(path.join(root, "Cargo.toml"), { execFileSync: (cmd, args) => {

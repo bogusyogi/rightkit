@@ -67,8 +67,6 @@ export function classifyCommand(argv) {
       if (argv[1] === "build") return hold(POLICY_TIERS.gateOnly, "addon build compiles");
       if (argv[1] === "upload") return hold(POLICY_TIERS.hostRefusedLiveUpload, "addon upload uploads");
       return hold(tier, "table");
-    case "hooks":
-      return hold(POLICY_TIERS.hostLocalUtility, "hooks retire what an earlier release wrote and write none");
     default:
       return hold(tier, "table");
   }

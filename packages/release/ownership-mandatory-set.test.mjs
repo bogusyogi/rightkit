@@ -75,7 +75,7 @@ const npmLock = ({ importer, packages }) => {
   const deps = (table) => Object.entries(table).map(([name, ref]) => `      '${name}': ${ref}\n`).join("");
   return `lockfileVersion: '9.0'\n\nimporters:\n\n  .:\n${Object.entries(importer).map(([section, table]) => `    ${section}:\n${Object.entries(table).map(([name, version]) => `      '${name}':\n        specifier: ${version}\n        version: ${version}\n`).join("")}`).join("")}\npackages:\n\n${entries.map(([id, { resolution = "{integrity: sha512-AA==}" }]) => `  '${id}':\n    resolution: ${resolution}\n\n`).join("")}snapshots:\n\n${entries.map(([id, { dependencies }]) => (dependencies ? `  '${id}':\n    dependencies:\n${deps(dependencies)}\n` : `  '${id}': {}\n\n`)).join("")}`;
 };
-const logs = ({ manifest, packages, lock = true, git = null }) => {
+const logs = ({ manifest, packages, lock = true, git = null, asked = "@rightkit/logs" }) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rk-mandatory-"));
   const run = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { stdio: "ignore" });
   try {
@@ -84,7 +84,7 @@ const logs = ({ manifest, packages, lock = true, git = null }) => {
     if (lock) fs.writeFileSync(path.join(root, "pnpm-lock.yaml"), npmLock({ importer: manifest, packages }));
     if (git === "committed") run("add", "pnpm-lock.yaml");
     if (git) run("commit", "-q", "-m", "demo");
-    const { status, carriedBy } = checkApp(root, { profile: "desktop" }).owners.find((owner) => owner.owner === "@rightkit/logs");
+    const { status, carriedBy } = checkApp(root, { profile: "desktop" }).owners.find((owner) => owner.owner === asked);
     return carriedBy ? [status, carriedBy] : [status];
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 };
@@ -104,6 +104,12 @@ test("an npm owner below its minimum version is refused on the locked version", 
   assert.deepEqual(logs({ manifest: workspace, packages: documents("0.0.1") }), ["below-required", "@rightkit/document-workspace"]);
 });
 
+test("OW-05: tauri-shell reached through a published @rightkit package stands in for @rightkit/tauri, below its own minimum it does not", () => {
+  const judged = (version) => logs({ asked: "@rightkit/tauri", manifest: { dependencies: { "@rightkit/document-core": "0.3.1" } }, packages: {
+    "@rightkit/document-core@0.3.1": { dependencies: { "@rightkit/tauri-shell": version } }, [`@rightkit/tauri-shell@${version}`]: {} } });
+  assert.deepEqual(judged("0.1.4"), ["ok"]);
+  assert.deepEqual(judged("0.1.0"), ["missing"]);
+});
 test("an app with no published npm path to the owner is still refused", () => {
   const packages = documents("0.1.9");
   assert.deepEqual(logs({ manifest: workspace, packages, lock: false }), ["missing"], "no lock");

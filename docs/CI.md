@@ -128,14 +128,8 @@ the repository itself and covers all of it; what it cannot scan it names, never 
 - **npm.** The `pnpm-workspace.yaml` globs over tracked `package.json` files. The root `package.json` is a unit as well when that file is
   absent, has no `packages:` or declares `.`; with a `packages:` list that does not name the root, the root is only the workspace manifest.
   A file inside a Rust unit below the root does not put a root package in scope.
-- **Hooks.** `rightkit-gate install-hook` writes no git hook (`docs/GATE-CONTRACT.md`: commit and push run no gate and no local hook check). It
-  registers the one-door agent hook in `.claude/settings.json`, and retires what an earlier release wrote: `.githooks/pre-push`, the
-  `.githooks/<name>` forwarders that chained `.git/hooks`, and the advisory ownership pre-commit hook (with the foreign pre-commit it displaced,
-  `pre-commit.rightkit-foreign`, put back as `pre-commit`). Each file is matched by its own header (line 2) or marker (`rightkit-ownership-precommit v1`,
-  first three lines) only; a foreign hook, a symbolic link and a foreign `.githooks` directory are never touched. It unsets the repository's local
-  `core.hooksPath` only when it is exactly `.githooks` and nothing foreign remains there (the hooks in `.git/hooks` run again); the global
-  and system configuration is never written. An app commits the removal of its `.githooks/pre-push` after the release carrying this change is
-  published. `right-release hooks install` is an alias; `right-release ownership --staged` stays a manual command.
+- **Hooks.** RightKit has none: commit and push run no gate and no local hook check (`docs/GATE-CONTRACT.md`), and `@rightkit/release` installs no
+  hook. `right-release ownership --staged` stays a manual command.
 
 #### Release evidence for an app
 

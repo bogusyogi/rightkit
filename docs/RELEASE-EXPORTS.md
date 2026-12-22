@@ -14,7 +14,6 @@ Plan item 2.10 (gaps C4-16, C4-17). `@rightkit/release` had no `exports` map, so
 
 | Subpath | Class | Public because |
 |---|---|---|
-| `./bin/rightkit-agent-hook.mjs` | bin | target of the `rightkit-agent-hook` bin; the agent PreToolUse hook install-hook registers |
 | `./bin/rightkit-gate.mjs` | bin | target of the `rightkit-gate` bin; hooks and docs name the installed path |
 | `./bin/rightkit-linux-setup.mjs` | bin | target of the `rightkit-linux-setup` bin; provisions a Linux host (Node, pnpm, Rust, pnpm store) for the gate |
 | `./cargo-contract.mjs` | app-import | imported by heardright |

@@ -39,7 +39,6 @@ export const COMMAND_TABLE = Object.freeze({
   "harden": ["hardeningscan.mjs", POLICY_TIERS.readOnly],
   "hardening": ["hardeningscan.mjs", POLICY_TIERS.readOnly],
   "hardeningscan": ["hardeningscan.mjs", POLICY_TIERS.readOnly],
-  "hooks": ["gate/install-hook-command.mjs", POLICY_TIERS.hostLocalUtility],
   "icons": ["icon-pack.mjs", POLICY_TIERS.gateOnly],
   "identity-scan": ["packaged-app-identity.mjs", POLICY_TIERS.readOnly],
   "init": ["init-command.mjs", POLICY_TIERS.hostLocalUtility],
@@ -101,7 +100,6 @@ export const SCRIPT_TABLE = Object.freeze({
   "app-sync-command.mjs": POLICY_TIERS.hostLocalUtility,
   "assemble-app-command.mjs": POLICY_TIERS.gateOnly,
   "before-compile.mjs": POLICY_TIERS.readOnly,
-  "bin/rightkit-agent-hook.mjs": POLICY_TIERS.readOnly,
   "bin/rightkit-gate.mjs": POLICY_TIERS.readOnly,
   "bin/rightkit-linux-setup.mjs": POLICY_TIERS.hostLocalUtility,
   "binary-license-notices.mjs": POLICY_TIERS.readOnly,
@@ -192,5 +190,5 @@ export const SCRIPT_TABLE = Object.freeze({
 
 // Commands the CLI answers in its own branches (several scripts, or no node script); every other entry runs its one script from the dispatch table.
 // Only cargo and binaries have inline license-notices branches. npm uses the table.
-export const INLINE_COMMANDS = Object.freeze(new Set(["doctor", "check", "scan", "steps", "typecheck", "hooks", "cache", "disk", "install-app", "dmg", "apple", "qualify", "publish-local", "publish", "inventory", "model", "addon", "direct-release", "lsclean", "generate-dmg-background", "build-app"]));
+export const INLINE_COMMANDS = Object.freeze(new Set(["doctor", "check", "scan", "steps", "typecheck", "cache", "disk", "install-app", "dmg", "apple", "qualify", "publish-local", "publish", "inventory", "model", "addon", "direct-release", "lsclean", "generate-dmg-background", "build-app"]));
 export const DISPATCH_SCRIPTS = new Map(Object.entries(COMMAND_TABLE).filter(([name, [script]]) => script && !INLINE_COMMANDS.has(name)).map(([name, [script]]) => [name, script]));
