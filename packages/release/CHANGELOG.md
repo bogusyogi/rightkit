@@ -2,6 +2,7 @@
 ## 0.6.120-rc.23
 Every failure the apps reported on 22 December 2026 has a test (`reported-failures.test.mjs`), and what still failed is fixed.
 - New: `right-release before-compile [--platform mac|win]` answers in seconds what a build refuses from committed files, the registries and ownership, all findings in one report: a version already sealed from another commit, stale pins, packages that need an exception, licence hashes, window permissions, an unpatched Tauri runtime, files bundled under a folder's name, a sidecar block the staging step would refuse (#2087), and switch names in the source. It compiles nothing.
+- `right-release ship` no longer asks for a preflight of the whole repository: the build it starts checks what it names. `@rightkit/outdated` 0.3.1.
 - `web-build` scans the web files for browser-QA mocks as soon as they are built, before the app around them is compiled.
 - `build-app` refuses a finished app that does not hold the sidecars its config declares, not only one whose sidecars were not staged.
 - A Windows build is seen as working by the CPU of all its processes and by the folder it compiles into, so it is not stopped as stalled. A Windows package may take 60 minutes, as a Mac one may.

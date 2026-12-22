@@ -41,6 +41,7 @@ export function uploadReceiptValid(receipt, { commit, platform, tier, files }) {
   return want.length > 0 && JSON.stringify(want) === JSON.stringify(have);
 }
 
+const defaultAsk = (cmd, args, cwd) => spawnSync(cmd, args, { cwd, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
 const defaultRun = (cmd, args, cwd) => spawnSync(cmd, args, { cwd, stdio: "inherit", windowsHide: true });
 const defaultGit = (cwd, args) => {
   const result = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", windowsHide: true });
@@ -67,6 +68,7 @@ export async function runShip({ platform, tier = null, configPath, dryRun = fals
   const writeUpload = deps.writeUploadReceipt ?? writeUploadReceipt;
   const locateGate = deps.locateManagedGate ?? locateManagedGate;
   const run = deps.run ?? defaultRun;
+  const ask = deps.ask ?? defaultAsk;
   const log = deps.log ?? ((line) => console.log(line));
   const steps = [];
 
@@ -105,25 +107,17 @@ export async function runShip({ platform, tier = null, configPath, dryRun = fals
   } else {
     const located = locateGate({ env: process.env });
     if (!located?.gate) throw new Error(`ship stopped at build: ${located?.problem ?? "no managed gate located"}`);
-    // The gate builds only the workspaces it is told to name. Its preflight record for the commit lists them, so ask it once.
+    // The gate checks and builds only the workspaces it is told to name. Its step list for the commit names them; the build runs their preflight.
     if (dryRun) {
-      steps.push({ step: "preflight", status: "would-run", reason: `${located.gate} preflight ${repoRoot} --commit ${commit}` });
-      log(`[ship] preflight: would run ${located.gate} preflight ${repoRoot} --commit ${commit}`);
       steps.push({ step: "build", status: "would-run", reason: `${located.gate} build ${repoRoot} --commit ${commit} --workspace <each workspace of the commit>` });
       log(`[ship] build: would run ${located.gate} build ${repoRoot} --commit ${commit} --workspace <each workspace of the commit>`);
     } else {
-      log("[ship] preflight: running");
-      const pre = run(located.gate, ["preflight", repoRoot, "--commit", commit], repoRoot);
-      if (pre?.status !== 0) {
-        const reason = `${located.gate} preflight ${repoRoot} --commit ${commit} exited ${pre?.status ?? pre?.error?.message ?? "none"}`;
-        steps.push({ step: "preflight", status: "failed", reason });
-        throw new Error(`ship stopped at preflight: ${reason}`);
-      }
-      steps.push({ step: "preflight", status: "passed", reason: "completed" });
-      const record = readStored({ commit, to: "preflight", repo: repoRoot, requireOutputs: false });
-      const workspaces = record?.ok === true && Array.isArray(record.workspaces) ? record.workspaces : [];
+      const listed = ask(located.gate, ["preflight", repoRoot, "--commit", commit, "--dry-run", "--json"], repoRoot);
+      let plan = {};
+      try { plan = JSON.parse(listed?.stdout || "{}"); } catch { /* said below: it names no workspace */ }
+      const workspaces = listed?.status === 0 && Array.isArray(plan.workspaces) ? plan.workspaces.map((workspace) => workspace.id) : [];
       if (!workspaces.length) {
-        const reason = record?.problems?.join("; ") || `the gate's preflight record for ${commit.slice(0, 12)} names no workspace to build`;
+        const reason = plan.error || listed?.stderr?.trim() || `the gate's step list for ${commit.slice(0, 12)} names no workspace to build`;
         steps.push({ step: "build", status: "failed", reason });
         throw new Error(`ship stopped at build: ${reason}`);
       }
