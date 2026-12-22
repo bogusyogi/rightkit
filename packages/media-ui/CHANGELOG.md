@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.13
+
+- Toolbar buttons that show their name carry the class `rk-iv-btn-named`, so a host can lay them out in a row.
+- The words in the crop, adjust, resize and text panels are plain and start with a capital.
+
 ## 0.3.12
 
 - The size badge gives the exact height of the file when a smaller copy is on screen; it could be one pixel off.

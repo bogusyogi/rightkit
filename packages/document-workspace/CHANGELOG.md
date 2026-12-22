@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.17
+
+- Crop and Adjust show their names beside the icon, not under it.
+- The PDF editing bar is marked Experimental, like the Word one.
+- The image panels have more room, and the sliders line up in columns.
+
 ## 0.3.16
 
 - Uses media-ui 0.3.12.
