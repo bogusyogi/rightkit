@@ -246,7 +246,13 @@ pub fn parse_from(raw: &str) -> (String, String) {
 
 /// Fetch one full message, bounded by `REQUEST_TIMEOUT` (connect + response +
 /// body). A stalled request surfaces as a retryable `Transient` error.
-pub async fn get_full(g: &Google, id: &str) -> Result<FetchedMessage, GoogleError> {
+pub(crate) async fn get_full(
+    g: &Google,
+    id: &str,
+    class: Class,
+) -> Result<FetchedMessage, GoogleError> {
+    // Outside the request's time limit: this can wait for the next minute.
+    quota::spend(g, quota::FULL_MESSAGE, class).await;
     super::deadline::bounded(
         super::deadline::REQUEST_TIMEOUT,
         "messages.get",
@@ -256,7 +262,13 @@ pub async fn get_full(g: &Google, id: &str) -> Result<FetchedMessage, GoogleErro
 }
 
 /// Fetch one message's metadata, bounded by `REQUEST_TIMEOUT`.
-pub async fn get_metadata(g: &Google, id: &str) -> Result<FetchedMessage, GoogleError> {
+pub(crate) async fn get_metadata(
+    g: &Google,
+    id: &str,
+    class: Class,
+) -> Result<FetchedMessage, GoogleError> {
+    // Outside the request's time limit: this can wait for the next minute.
+    quota::spend(g, quota::MESSAGE_HEADERS, class).await;
     super::deadline::bounded(
         super::deadline::REQUEST_TIMEOUT,
         "messages.get(metadata)",

@@ -745,7 +745,7 @@
           "@rightkit/platform-ui": "0.4.6",
           "@rightkit/react-shell": "0.9.2",
           "@rightkit/release": "0.6.52",
-          "@rightkit/settings-ui": "0.8.1",
+          "@rightkit/settings-ui": "0.8.2",
           "@rightkit/theme": "0.3.5",
           "@rightkit/workspace-ui": "0.4.0"
         },
@@ -756,7 +756,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-approvals/README.md": "af4b0ca26ac4da6c859bdfc75647f9db28915bb9d645344c024c7189da9f5d55",
         "ci/consumers/npm/agent-ui-approvals/consumer.mjs": "ae7e3b86fd7271a9c66087fdae33ba2e1bbd5b452aa405e7b3e73f4f230c0451",
-        "ci/consumers/npm/agent-ui-approvals/package.json": "83e9463a807d7d01fe97617c6fb025def9f10810f2886930491c5ac33b076517",
+        "ci/consumers/npm/agent-ui-approvals/package.json": "d5a9520ef842b98dfc7df33b92d86d8f1120c857f4ed9968c55eef9e5bf740a3",
         "ci/consumers/npm/agent-ui-approvals/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -1308,7 +1308,7 @@
           "@rightkit/pdf-ui": "0.3.1",
           "@rightkit/platform-ui": "0.4.6",
           "@rightkit/react-shell": "0.9.2",
-          "@rightkit/settings-ui": "0.8.1",
+          "@rightkit/settings-ui": "0.8.2",
           "@rightkit/tauri-shell": "0.1.4",
           "@rightkit/theme": "0.3.5"
         },
@@ -1321,7 +1321,7 @@
       "files": {
         "ci/consumers/npm/document-core/README.md": "e9c74ad94c3471dfc03722b8492c7977d2fa2654b8fb121200e862e9026109a5",
         "ci/consumers/npm/document-core/consumer.mjs": "6279c3131b53288d222fae76f1c296a7bcbd682f1f4845039e59d7f98c1cb264",
-        "ci/consumers/npm/document-core/package.json": "2338ca9956a4c077053d8fd775ad1b5cfd75377fd2cb3de8f73809fe553cb8ec",
+        "ci/consumers/npm/document-core/package.json": "f810d09dd9befbff046a302cd7d35b1f881e1606b345a690c23a8480d31de446",
         "ci/consumers/npm/document-core/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -1359,7 +1359,7 @@
           "@rightkit/platform-ui": "0.4.6",
           "@rightkit/react-shell": "0.9.2",
           "@rightkit/release": "0.6.118",
-          "@rightkit/settings-ui": "0.8.1",
+          "@rightkit/settings-ui": "0.8.2",
           "@rightkit/tauri-shell": "0.1.4",
           "@rightkit/theme": "0.3.5"
         },
@@ -1387,7 +1387,7 @@
       "files": {
         "ci/consumers/npm/document-workspace/README.md": "b42f51dec6c13e377372b9611a5af357e8baa15d9c89e7f7a314107ee49082b8",
         "ci/consumers/npm/document-workspace/consumer.mjs": "15828ba90bbadefb4611d85d0a4a24c5a19f5a4361ad1473bb7859622b227a41",
-        "ci/consumers/npm/document-workspace/package.json": "eece1b1d3cb55d4ac9eca73219c11d02c20e2ade969a5a45f1c020a531bc77c5",
+        "ci/consumers/npm/document-workspace/package.json": "ca2a9cb3b265838cb9946ccd95f3b43356e8c7e9b080dd17f953c1e8e0ccb111",
         "ci/consumers/npm/document-workspace/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -1418,7 +1418,7 @@
           "@rightkit/pdf-ui": "0.3.1",
           "@rightkit/platform-ui": "0.4.6",
           "@rightkit/react-shell": "0.9.2",
-          "@rightkit/settings-ui": "0.8.1",
+          "@rightkit/settings-ui": "0.8.2",
           "@rightkit/tauri-shell": "0.1.4",
           "@rightkit/theme": "0.3.5"
         },
@@ -1441,7 +1441,7 @@
       "files": {
         "ci/consumers/npm/docx-editor/README.md": "da82457027d747ab311651736729a08ab289c45746c720bdb7d66caa0c979cca",
         "ci/consumers/npm/docx-editor/consumer.mjs": "be62e8ee0d2434c1bb0759ad85ade3cdd2bd42de8aad1ad288e9b127f244d24c",
-        "ci/consumers/npm/docx-editor/package.json": "a7ae6f97b20f2b3170fce9782c1a184f09d79dee7b52a42dce603d8d9a28a63c",
+        "ci/consumers/npm/docx-editor/package.json": "eb0b4d0291fc156afe2d841e54e06192750a40e21278e484b71d947c197251c7",
         "ci/consumers/npm/docx-editor/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -1497,7 +1497,7 @@
           "@rightkit/pdf-ui": "0.3.1",
           "@rightkit/platform-ui": "0.4.6",
           "@rightkit/react-shell": "0.9.2",
-          "@rightkit/settings-ui": "0.8.1",
+          "@rightkit/settings-ui": "0.8.2",
           "@rightkit/tauri-shell": "0.1.4",
           "@rightkit/theme": "0.3.5"
         },
@@ -1517,7 +1517,7 @@
       "files": {
         "ci/consumers/npm/html-editor/README.md": "60ef2f914f9783fde63a3b199c952152e239d8bf923fa7a8f6d193fc360312b4",
         "ci/consumers/npm/html-editor/consumer.mjs": "ccb3194a9aecc8d14d6fff6b74dac9a9a3fb4c89e6ce8e4c84acdff1a91716ef",
-        "ci/consumers/npm/html-editor/package.json": "35ddd6cef1b2a63738e82b25c0f590110dc84cd7dff6da88292f3c98006ef9c3",
+        "ci/consumers/npm/html-editor/package.json": "c0ef0c0cfd7ac38500f97f39fb72af5186558478b295907153740923fb1f1e7d",
         "ci/consumers/npm/html-editor/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -1598,7 +1598,7 @@
           "@rightkit/platform-ui": "0.4.6",
           "@rightkit/react-shell": "0.9.2",
           "@rightkit/release": "0.6.52",
-          "@rightkit/settings-ui": "0.8.1",
+          "@rightkit/settings-ui": "0.8.2",
           "@rightkit/theme": "0.3.5",
           "@rightkit/workspace-ui": "0.4.0"
         },
@@ -1619,7 +1619,7 @@
       "files": {
         "ci/consumers/npm/mail-ui/README.md": "da9b407ebe5037e806b2e3b87372784a19fbb1da8dea3873ba059b85329e5b85",
         "ci/consumers/npm/mail-ui/consumer.mjs": "7c1665f827aa7ad1e8e21cac7d7f85de46b32777be648d4b11bc2d6c32d92236",
-        "ci/consumers/npm/mail-ui/package.json": "0e7a6695a83363f1b9bc1c546e9a536cb3001462fbe682826f08912c6a502cb0",
+        "ci/consumers/npm/mail-ui/package.json": "969a52efe2363c655156b31e2cf6d069ca13f3c4128cdf2e6232d3246eb2ff64",
         "ci/consumers/npm/mail-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -1672,7 +1672,7 @@
           "@rightkit/pdf-ui": "0.3.1",
           "@rightkit/platform-ui": "0.4.6",
           "@rightkit/react-shell": "0.9.2",
-          "@rightkit/settings-ui": "0.8.1",
+          "@rightkit/settings-ui": "0.8.2",
           "@rightkit/tauri-shell": "0.1.4",
           "@rightkit/theme": "0.3.5"
         },
@@ -1705,7 +1705,7 @@
       "files": {
         "ci/consumers/npm/markdown-editor/README.md": "bfab02e469caffd29629f41c1521f8cdb17701f28c9ae1b403764b12661c2b1c",
         "ci/consumers/npm/markdown-editor/consumer.mjs": "029b00e70bab59b317d261ae8eb740329da655eb3a9d2d5b7db5d4d19e91083f",
-        "ci/consumers/npm/markdown-editor/package.json": "95c42c2c9d829572182288a23f6c3b428defb9dca38bb6252bf63ff2665efd71",
+        "ci/consumers/npm/markdown-editor/package.json": "6e34379cabe2f234ca9785b339aa536d8f5365648746fc106802c4722b99d35c",
         "ci/consumers/npm/markdown-editor/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -1953,7 +1953,7 @@
           "@rightkit/logs": "0.1.9",
           "@rightkit/platform-ui": "0.4.6",
           "@rightkit/react-shell": "0.9.2",
-          "@rightkit/settings-ui": "0.8.1",
+          "@rightkit/settings-ui": "0.8.2",
           "@rightkit/theme": "0.3.5"
         },
         "declaredOnly": []
@@ -1961,7 +1961,7 @@
       "files": {
         "ci/consumers/npm/workspace-ui/README.md": "7eb0191ae641709e34ba6e723fbae74292cb492944710a9023b9b01f1b7af9d7",
         "ci/consumers/npm/workspace-ui/consumer.mjs": "d63c3d5f9911c302e1d747a4f5aae3ab12848cd1b2dbd183319297d2f46dcf7c",
-        "ci/consumers/npm/workspace-ui/package.json": "ff52e569419de9287b4b0305d0d85f88167df346c62c3b9808a63d4b0c8b00b8",
+        "ci/consumers/npm/workspace-ui/package.json": "87ac8d343ed21bcac4f253c6694aa883e7ae26f211a53d302cbf5adedc8746bf",
         "ci/consumers/npm/workspace-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -3474,7 +3474,7 @@
       "pkId": "PK101",
       "id": "ci/consumers/rightkit-google-apis/src/main.rs",
       "files": {
-        "Cargo.toml": "818b5b5186f40d5112bdde6b57acc8523d754039a0892493c018c9b039923779",
+        "Cargo.toml": "81ddec233467a58eb9e25d5d32271fe06fba5b21de880ff744f1fa135fba5680",
         "README.md": "6de0dc6bf75119568cb10af5afcfc954b2a7cb4d5f2813ad209e3a4b17bc1d7c",
         "src/main.rs": "510d10c53226353b07c1047a8e9900637a738ad21a42f0398d4816f6a615e591"
       }
@@ -4505,7 +4505,7 @@
       "pkId": "PK275",
       "id": "ci/consumers/rightkit-mail-engine/src/main.rs",
       "files": {
-        "Cargo.toml": "bc8e52f1f5ed44b564dfdc873e76536b047942a6743857801e1484f1ebad204d",
+        "Cargo.toml": "0ed3e6160061b0daf4ece9001994bf568340f4d9c34ba18f00e977d46044e807",
         "README.md": "0f77329789c07dd857fc7ab2986f18def96367f91be18ce927a9ecfd5800b09f",
         "src/main.rs": "dfc5664914db61f8b44f9194e75b9d7e1f3cf970ffbd30b6358ffc3c54215d77"
       }

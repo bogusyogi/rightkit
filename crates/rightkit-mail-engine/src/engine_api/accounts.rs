@@ -330,7 +330,7 @@ fn sync_one(ctx: &EngineCtx, account_id: &str) -> Result<usize, String> {
     {
         Ok(work) => {
             let (n, cleared) = ctx.write(|conn| {
-                let n = db::apply_sync_work(conn, account_id, work)?;
+                let n = crate::sync::apply_sync_work(conn, account_id, work)?;
                 Ok((n, db::set_account_error(conn, account_id, None)))
             })?;
             // The mail is stored; only the old error banner stays until the next sync.
@@ -392,7 +392,23 @@ fn load_older(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
     })())
 }
 
-/// Sync every connected account, then return the unified inbox. One account's
+/// What `sync_all` fetched for one account.
+enum Fetched {
+    Sync(crate::gmail::SyncWork),
+    /// An account that never synced: its newest inbox mail, stored without a cursor, so the
+    /// background loop still runs the full sync.
+    Newest(crate::gmail::SyncOutcome),
+}
+
+const NEWEST_INBOX: OlderPage<'static> = OlderPage {
+    label_ids: &[],
+    q: "in:inbox",
+    include_spam_trash: false,
+    limit: 50,
+};
+
+/// Sync every connected account, then return the unified inbox. An account that never synced
+/// gets its newest inbox mail here and the rest in the background. One account's
 /// failure is recorded on that account and does not stop the others.
 fn sync_all(ctx: &EngineCtx, _params: Value) -> Result<Value, EngineError> {
     finish((|| {
@@ -422,8 +438,13 @@ fn sync_all(ctx: &EngineCtx, _params: Value) -> Result<Value, EngineError> {
             let running: Vec<_> = jobs
                 .into_iter()
                 .map(|(account_id, refresh, start)| {
-                    let fetch = scope.spawn(move || {
-                        remote.fetch_sync(client_id, client_secret, &refresh, start.as_deref())
+                    let fetch = scope.spawn(move || match start {
+                        Some(start) => remote
+                            .fetch_sync(client_id, client_secret, &refresh, Some(&start))
+                            .map(Fetched::Sync),
+                        None => remote
+                            .fetch_older(client_id, client_secret, &refresh, &NEWEST_INBOX)
+                            .map(Fetched::Newest),
                     });
                     (account_id, fetch)
                 })
@@ -445,7 +466,12 @@ fn sync_all(ctx: &EngineCtx, _params: Value) -> Result<Value, EngineError> {
             let mut failed = true;
             let recorded = ctx.write(|conn| {
                 let failure = match outcome {
-                    Ok(work) => db::apply_sync_work(conn, &account_id, work).err(),
+                    Ok(Fetched::Sync(work)) => {
+                        crate::sync::apply_sync_work(conn, &account_id, work).err()
+                    }
+                    Ok(Fetched::Newest(first)) => {
+                        db::apply_search_messages(conn, &account_id, &first.messages).err()
+                    }
                     Err(e) => Some(e),
                 };
                 failed = failure.is_some();

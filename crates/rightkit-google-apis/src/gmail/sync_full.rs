@@ -13,6 +13,13 @@ pub trait FullSyncApi: Sync {
     ) -> impl Future<Output = Result<Vec<String>, GoogleError>> + Send;
     fn message(&self, id: &str)
         -> impl Future<Output = Result<FetchedMessage, GoogleError>> + Send;
+    /// The message without its body and attachments; the whole message where that is not offered.
+    fn message_headers(
+        &self,
+        id: &str,
+    ) -> impl Future<Output = Result<FetchedMessage, GoogleError>> + Send {
+        self.message(id)
+    }
 }
 
 impl FullSyncApi for Google {
@@ -26,7 +33,10 @@ impl FullSyncApi for Google {
         list_label_ids(self, label, cap).await
     }
     async fn message(&self, id: &str) -> Result<FetchedMessage, GoogleError> {
-        get_full(self, id).await
+        get_full(self, id, Class::Sync).await
+    }
+    async fn message_headers(&self, id: &str) -> Result<FetchedMessage, GoogleError> {
+        get_metadata(self, id, Class::Sync).await
     }
 }
 
@@ -78,12 +88,13 @@ pub async fn run_full_sync<A: FullSyncApi>(g: &A) -> Result<SyncResult, String> 
         }
     }
 
-    // Same id order as before; results come back in input order.
+    // Headers only: hundreds of whole messages are several minutes of quota. The archive download
+    // stores the bodies, newest first, and opening a message fetches its own at once.
     let ids: Vec<String> = id_set.into_iter().collect();
     let ordered = batch_fetch::fetch_with_concurrency(
         &ids,
         batch_fetch::INITIAL_CONCURRENCY,
-        |id| async move { g.message(&id).await },
+        |id| async move { g.message_headers(&id).await },
     )
     .await;
     let (messages, skipped) = batch_fetch::partition_outcome(ordered);

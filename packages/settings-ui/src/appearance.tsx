@@ -74,7 +74,7 @@ function AppearanceBody({ ctx, options }: { ctx: SettingsContext; options: Appea
         </SettingRow>
         {accents.length ? (
           <SettingRow id="appearance.accent" label="Accent colour" description="Used for buttons, switches and selection.">
-            <div className="rk-swatches" role="radiogroup" aria-label="Accent colour">
+            <div className="rk-accent-swatches" role="radiogroup" aria-label="Accent colour">
               {accents.map((a, i) => {
                 const on = (accentId ?? accents[0].id) === a.id;
                 return (
