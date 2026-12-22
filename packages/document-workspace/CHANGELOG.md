@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.8
+
+- Changed: the source editor and image tools use icons and plain names in place of short words such as `fmt` and `img`.
+- Fixed: source tools no longer overlap in a narrow window.
+
 ## 0.3.7
 
 - Fixed: the replace row stays open after a replacement in a Word file.

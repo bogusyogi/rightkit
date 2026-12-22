@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.10
+
+- Added: `imageToolIcons` adapter. A tool with an icon shows it; Crop and Adjust keep their names.
+- Changed: image tools are ordered undo, change, add, zoom.
+
 ## 0.3.9
 
 - Fixed: Reset clears the edits at once. It asked a question whose answer was ignored; Undo brings the edits back.

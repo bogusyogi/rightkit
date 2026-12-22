@@ -230,6 +230,7 @@ export function ImageViewerCapsule({
   onResize,
 }: ImageViewerToolbarProps) {
   const roving = useRovingToolbar(rovingFocus);
+  const icons = adapters.imageToolIcons ?? {};
   return (
     <>
       {/* Single capsule row under any open tool panel; horizontal scroll inside, never wraps. */}
@@ -242,14 +243,135 @@ export function ImageViewerCapsule({
           onFocus={roving.onFocus}
           onKeyDown={roving.onKeyDown}
         >
+          {!readOnly && (
+            <>
+              <TBtn
+                round
+                disabled={disabled || !canUndo}
+                onRun={onUndo}
+                title="Undo last edit"
+                label="Undo"
+                icon={icons.undo}
+              />
+              <TBtn
+                round
+                disabled={disabled || !canRedo}
+                onRun={onRedo}
+                title="Redo edit"
+                label="Redo"
+                icon={icons.redo}
+              />
+              <Sep />
+              <TBtn
+                round
+                active={tool === "crop"}
+                disabled={disabled}
+                onRun={() => onTool(tool === "crop" ? "view" : "crop")}
+                title="Crop"
+                label="Crop"
+                icon={icons.crop}
+                named
+              />
+              <TBtn
+                round
+                disabled={disabled}
+                onRun={onRotateLeft}
+                title="Rotate left"
+                label="↺"
+                icon={icons.rotateLeft}
+              />
+              <TBtn
+                round
+                disabled={disabled}
+                onRun={onRotateRight}
+                title="Rotate right"
+                label="↻"
+                icon={icons.rotateRight}
+              />
+              <TBtn
+                round
+                active={flippedX}
+                disabled={disabled}
+                onRun={onFlipX}
+                title="Flip horizontal"
+                label="H↔"
+                icon={icons.flipHorizontal}
+              />
+              <TBtn
+                round
+                active={flippedY}
+                disabled={disabled}
+                onRun={onFlipY}
+                title="Flip vertical"
+                label="V↕"
+                icon={icons.flipVertical}
+              />
+              <TBtn
+                round
+                active={tool === "adjust"}
+                disabled={disabled}
+                onRun={() => onTool(tool === "adjust" ? "view" : "adjust")}
+                title="Adjust"
+                label="Adjust"
+                icon={icons.adjust}
+                named
+              />
+              <Sep />
+              <TBtn
+                round
+                active={tool === "text"}
+                disabled={disabled}
+                onRun={() => onTool(tool === "text" ? "view" : "text")}
+                title="Add text"
+                label="Text"
+                icon={icons.text}
+              />
+              <TBtn
+                round
+                active={tool === "resize"}
+                disabled={disabled}
+                onRun={() => onTool(tool === "resize" ? "view" : "resize")}
+                title="Export size"
+                label="Size"
+                icon={icons.resize}
+              />
+              <TBtn
+                round
+                active={edited}
+                disabled={disabled}
+                onRun={onReset}
+                title="Reset edits and view"
+                label="Reset"
+                icon={icons.reset}
+              />
+              <Sep />
+            </>
+          )}
+          <TBtn
+            round
+            disabled={disabled}
+            onRun={onZoomOut}
+            title="Zoom out"
+            label="-"
+            icon={icons.zoomOut}
+          />
+          <ZoomSelect disabled={disabled} zoomLabel={zoomLabel} onZoomPreset={onZoomPreset} />
+          <TBtn
+            round
+            disabled={disabled}
+            onRun={onZoomIn}
+            title="Zoom in"
+            label="+"
+            icon={icons.zoomIn}
+          />
           <TBtn
             round
             active={fitActive}
             disabled={disabled}
             onRun={onFit}
             title="Fit to window"
-            label="fit"
-            width={36}
+            label="Fit"
+            icon={icons.fit}
           />
           <TBtn
             round
@@ -260,102 +382,6 @@ export function ImageViewerCapsule({
             label="100%"
             width={44}
           />
-          {!readOnly && (
-            <>
-              <Sep />
-              <TBtn
-                round
-                active={tool === "crop"}
-                disabled={disabled}
-                onRun={() => onTool(tool === "crop" ? "view" : "crop")}
-                title="Crop"
-                label="crop"
-                width={44}
-              />
-              <TBtn
-                round
-                active={tool === "adjust"}
-                disabled={disabled}
-                onRun={() => onTool(tool === "adjust" ? "view" : "adjust")}
-                title="Adjust"
-                label="adjust"
-                width={54}
-              />
-              <TBtn
-                round
-                active={tool === "text"}
-                disabled={disabled}
-                onRun={() => onTool(tool === "text" ? "view" : "text")}
-                title="Add text"
-                label="text"
-                width={42}
-              />
-              <TBtn
-                round
-                active={tool === "resize"}
-                disabled={disabled}
-                onRun={() => onTool(tool === "resize" ? "view" : "resize")}
-                title="Export size"
-                label="size"
-                width={42}
-              />
-              <Sep />
-              <TBtn
-                round
-                disabled={disabled || !canUndo}
-                onRun={onUndo}
-                title="Undo last edit"
-                label="undo"
-                width={46}
-              />
-              <TBtn
-                round
-                disabled={disabled || !canRedo}
-                onRun={onRedo}
-                title="Redo edit"
-                label="redo"
-                width={42}
-              />
-              <TBtn
-                round
-                active={edited}
-                disabled={disabled}
-                onRun={onReset}
-                title="Reset edits and view"
-                label="reset"
-                width={48}
-              />
-            </>
-          )}
-          <Sep />
-          <TBtn round disabled={disabled} onRun={onZoomOut} title="Zoom out" label="-" />
-          <ZoomSelect disabled={disabled} zoomLabel={zoomLabel} onZoomPreset={onZoomPreset} />
-          <TBtn round disabled={disabled} onRun={onZoomIn} title="Zoom in" label="+" />
-          {!readOnly && (
-            <>
-              <Sep />
-              <TBtn round disabled={disabled} onRun={onRotateLeft} title="Rotate left" label="↺" />
-              <TBtn round disabled={disabled} onRun={onRotateRight} title="Rotate right" label="↻" />
-              <TBtn
-                round
-                active={flippedX}
-                disabled={disabled}
-                onRun={onFlipX}
-                title="Flip horizontal"
-                label="H↔"
-                width={34}
-              />
-              <TBtn
-                round
-                active={flippedY}
-                disabled={disabled}
-                onRun={onFlipY}
-                title="Flip vertical"
-                label="V↕"
-                width={34}
-              />
-            </>
-          )}
         </div>
       </div>
     </>

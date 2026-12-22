@@ -1,3 +1,17 @@
+import { BracketsSquare } from "@phosphor-icons/react/dist/icons/BracketsSquare";
+import { Code } from "@phosphor-icons/react/dist/icons/Code";
+import { CodeBlock } from "@phosphor-icons/react/dist/icons/CodeBlock";
+import { Highlighter } from "@phosphor-icons/react/dist/icons/Highlighter";
+import { Image } from "@phosphor-icons/react/dist/icons/Image";
+import { Link } from "@phosphor-icons/react/dist/icons/Link";
+import { ListBullets } from "@phosphor-icons/react/dist/icons/ListBullets";
+import { ListChecks } from "@phosphor-icons/react/dist/icons/ListChecks";
+import { ListDashes } from "@phosphor-icons/react/dist/icons/ListDashes";
+import { ListNumbers } from "@phosphor-icons/react/dist/icons/ListNumbers";
+import { Minus } from "@phosphor-icons/react/dist/icons/Minus";
+import { Quotes } from "@phosphor-icons/react/dist/icons/Quotes";
+import { Rows } from "@phosphor-icons/react/dist/icons/Rows";
+import { Table } from "@phosphor-icons/react/dist/icons/Table";
 import { TBtn, Sep, Group, Dropdown, Item } from "@rightkit/document-core/documents/toolbarPrimitives";
 import { DIAGRAM_TEMPLATES, insertTableTemplate, mermaidBlock } from "@rightkit/markdown-editor/documents/markdown/markdownTools";
 import { shortcutLabel } from "@rightkit/document-core/platform";
@@ -59,55 +73,52 @@ export function MarkdownSourceToolbar({
           onRun={() => wrapInline("*", "*")}
         />
         <TBtn label="S" title="Strikethrough" strike onRun={() => wrapInline("~~", "~~")} />
-        <TBtn label="H" title="Highlight" onRun={() => wrapInline("==", "==")} />
-        <TBtn label="<" title="Inline code" width={32} onRun={() => wrapInline("`", "`")} />
+        <TBtn label={<Highlighter size={16} aria-hidden="true" />} title="Highlight" onRun={() => wrapInline("==", "==")} />
+        <TBtn label={<Code size={16} aria-hidden="true" />} title="Inline code" onRun={() => wrapInline("`", "`")} />
       </Group>
       <Sep />
       <Group>
-        <TBtn label="•" title="Bulleted list" onRun={() => linePrefix("- ")} />
-        <TBtn label="1." title="Numbered list" onRun={() => linePrefix("1. ")} />
-        <TBtn label="☑" title="Task list" onRun={() => linePrefix("- [ ] ")} />
-        <TBtn label="❝" title="Blockquote" onRun={() => linePrefix("> ")} />
+        <TBtn label={<ListBullets size={16} aria-hidden="true" />} title="Bulleted list" onRun={() => linePrefix("- ")} />
+        <TBtn label={<ListNumbers size={16} aria-hidden="true" />} title="Numbered list" onRun={() => linePrefix("1. ")} />
+        <TBtn label={<ListChecks size={16} aria-hidden="true" />} title="Task list" onRun={() => linePrefix("- [ ] ")} />
+        <TBtn label={<Quotes size={16} aria-hidden="true" />} title="Blockquote" onRun={() => linePrefix("> ")} />
       </Group>
       <Sep />
       <Group>
         <TBtn
-          label="link"
+          label={<Link size={16} aria-hidden="true" />}
           title={`Link (${shortcutLabel("mod+k")})`}
-          width={40}
           onRun={() => openLink("[")}
         />
-        <TBtn label="[[" title="Wiki link" width={32} onRun={() => wrapInline("[[", "]]")} />
-        <TBtn label="img" title="Image" width={36} onRun={() => openLink("![")} />
+        <TBtn label={<BracketsSquare size={16} aria-hidden="true" />} title="Wiki link" onRun={() => wrapInline("[[", "]]")} />
+        <TBtn label={<Image size={16} aria-hidden="true" />} title="Image" onRun={() => openLink("![")} />
       </Group>
       <Sep />
       <Group>
         <TBtn
-          label="▦"
+          label={<Table size={16} aria-hidden="true" />}
           title="Insert table"
           onRun={() => {
             const table = insertTableTemplate(3, 3);
             insertBlock(table, table.length);
           }}
         />
-        <TBtn label="fmt|" title="Format tables" width={42} onRun={formatTables} />
-        <TBtn label="―" title="Horizontal rule" onRun={() => insertBlock("---\n")} />
+        <TBtn label={<Rows size={16} aria-hidden="true" />} title="Format tables" onRun={formatTables} />
+        <TBtn label={<Minus size={16} aria-hidden="true" />} title="Horizontal rule" onRun={() => insertBlock("---\n")} />
         <TBtn
-          label="{ }"
+          label={<CodeBlock size={16} aria-hidden="true" />}
           title="Code block"
-          width={32}
           onRun={() => insertBlock("```\n\n```\n", 4)}
         />
       </Group>
       <Sep />
       <Group>
         <TBtn
-          label="toc"
+          label={<ListDashes size={16} aria-hidden="true" />}
           title="Insert table of contents"
-          width={38}
           onRun={() => insertBlock("[toc]\n\n")}
         />
-        <Dropdown label="diagram" title="Insert Mermaid diagram" minWidth={74} panelWidth={158}>
+        <Dropdown label="Diagram" title="Insert Mermaid diagram" minWidth={84} panelWidth={158}>
           {(close) =>
             DIAGRAM_TEMPLATES.map((template) => (
               <Item
