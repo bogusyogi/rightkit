@@ -110,8 +110,11 @@ features = "owner,broker"
 features = "host"
 
 [workspace.rightkit-agent-tools]
-extra_build = ["cargo test -p rightkit-agent-tools --locked --release --features demo --test demo_cli --no-run"]
-extra_tests = ["cargo test -p rightkit-agent-tools --locked --release --features demo --test demo_cli"]
+# The demo set builds the same right-ctl program as the default set: its test runs here, then the default program is put back.
+extra_build = [
+  "cargo test -p rightkit-agent-tools --locked --release --features demo --test demo_cli",
+  "cargo build -p rightkit-agent-tools --locked --release",
+]
 
 [workspace.rightkit-agents]
 features = "driver_host"

@@ -8,7 +8,10 @@ const HAS_TESTS = /#\[(?:\w+::)*test\b/;
 
 /** The features on for a crate: its defaults and those `.gate.toml` names, as its features or in an extra test, with everything they enable. */
 function featuresOn(manifest, settings) {
-  const extra = (settings?.extra_tests ?? []).map((t) => /--features[ =](\S+)/.exec(typeof t === "string" ? t : t.cmd ?? "")?.[1]).filter(Boolean);
+  const command = (step) => (typeof step === "string" ? step : step.cmd ?? "");
+  // A build step may run a test itself, when its feature set shares a program name with the default one.
+  const ran = [...(settings?.extra_tests ?? []).map(command), ...(settings?.extra_build ?? []).map(command).filter((c) => /^cargo test\b/.test(c) && !/--no-run\b/.test(c))];
+  const extra = ran.map((c) => /--features[ =](\S+)/.exec(c)?.[1]).filter(Boolean);
   const named = [settings?.features, ...extra].filter(Boolean).join(",");
   const table = manifest.features ?? {};
   const on = new Set();
