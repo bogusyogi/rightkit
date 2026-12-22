@@ -43,7 +43,7 @@ async function route(req: Request, env: Env, nowMs: number): Promise<Response> {
     if (req.headers.get('x-rightkit-confirm') !== 'erase-account') {
       throw new HttpError(400, 'confirmation_required', 'send header x-rightkit-confirm: erase-account');
     }
-    await admit(env, principal, 1, nowMs, { allowRevoked: true });
+    await admit(env, principal, 1, nowMs, { erase: true });
     return json({ erased: await eraseAccount(env, principal, nowMs) });
   }
 
