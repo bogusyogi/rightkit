@@ -27,10 +27,10 @@
     "@rightkit/config": "0.1.1",
     "@rightkit/doc-render": "0.2.2",
     "@rightkit/document-core": "0.3.3",
-    "@rightkit/document-workspace": "0.3.5",
+    "@rightkit/document-workspace": "0.3.6",
     "@rightkit/docx-editor": "0.2.1",
     "@rightkit/hooks": "0.1.2",
-    "@rightkit/html-editor": "0.3.0",
+    "@rightkit/html-editor": "0.3.1",
     "@rightkit/i18n": "0.2.1",
     "@rightkit/issues-tracker": "0.1.0",
     "@rightkit/legal": "0.6.4",
@@ -147,7 +147,8 @@
       "0.3.1",
       "0.3.2",
       "0.3.3",
-      "0.3.4"
+      "0.3.4",
+      "0.3.5"
     ],
     "@rightkit/docx-editor": [
       "0.1.2",
@@ -199,7 +200,8 @@
       "0.1.1"
     ],
     "@rightkit/html-editor": [
-      "0.2.0"
+      "0.2.0",
+      "0.3.0"
     ],
     "@rightkit/i18n": [
       "0.1.0",
@@ -1223,7 +1225,7 @@
       "@rightkit/docx-editor": "0.2.1",
       "@rightkit/git": "0.2.42",
       "@rightkit/hooks": "0.1.2",
-      "@rightkit/html-editor": "0.3.0",
+      "@rightkit/html-editor": "0.3.1",
       "@rightkit/i18n": "0.2.1",
       "@rightkit/issues-tracker": "0.1.0",
       "@rightkit/legal": "0.6.4",

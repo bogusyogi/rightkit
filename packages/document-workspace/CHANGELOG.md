@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.6
+
+- Fixed: Save leaves an unchanged Word file or image as it is. It wrote the whole file again.
+- Fixed: notices sit above the bar under the page and show more of their text.
+- Changed: while editing a Word file, Done stays on the last row of tools.
+
 ## 0.3.5
 
 - Fixed: Markdown paragraphs follow the line height and Markdown spacing settings. They had a fixed spacing.
