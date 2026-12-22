@@ -122,13 +122,13 @@ pub fn audit_projection(
             Some("fresh") => {}
             Some("missing") => return Err(missing_store()),
             Some("corrupt") => {
-                return Err(graph_error("graph_corrupt", "Graph store is unreadable"))
+                return Err(graph_error("graph_corrupt", "Graph store is unreadable"));
             }
             _ => {
                 return Err(graph_error(
                     "graph_stale",
                     "Graph store is stale; run blueprint build",
-                ))
+                ));
             }
         }
     }
@@ -169,12 +169,15 @@ pub fn audit_projection(
             return Err(error);
         }
     }
+    // A generation built before a `.blueprintignore` edit may still hold an excluded file.
+    let exclude = crate::analysis_scope::RepositoryExclude::load(root);
     let include = |path: &str| {
         let normalized = path.replace('\\', "/");
         !normalized.is_empty()
             && !normalized.starts_with(".agent/")
             && normalized != "docs/product.md"
             && normalized != "docs/architecture.md"
+            && !exclude.withholds(&normalized)
             && root.join(&normalized).exists()
     };
     let mut files: BTreeSet<String> = BTreeSet::new();

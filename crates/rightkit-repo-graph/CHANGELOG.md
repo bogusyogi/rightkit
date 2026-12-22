@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.5
+
+- Fixed (RightKit #2045): the working-tree overlay a stale or one-shot answer carries now applies `.blueprintignore`, so a changed excluded file adds no diff text, path or omission. `graph_manifest` and the freshness overlay no longer list a changed secret or excluded file, and neither the freshness overlay nor the worktree fingerprint opens one, so later edits to one already changed no longer mark the graph stale; the first change to a clean one still does. A tree already holding such a changed file gets a different fingerprint once. Test: `tests/dirty_overlay_scope.rs`.
+- Surface hash per definition name (work order 02.1, RightKit #2076): `files.surface_hash` now stores one digest per name plus one for re-exports, macro lines and unnamed symbols (`surface-v2`). A change to one definition looks up only that name in other files' raw references; files with edges into the changed file are re-resolved as before. A stored `surface-v1` hash counts as changed for the whole file once.
+
 ## 0.4.4
 
 - First builds now charge each new file the intended estimate of 100 rows. Previously an empty store counted one row per file, allowing up to 12,288 files into a batch. The existing budget now admits at most 122 new files per batch. Stored files keep their existing counts.

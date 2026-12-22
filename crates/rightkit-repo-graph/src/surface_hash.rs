@@ -6,17 +6,36 @@
 //! A body edit that leaves all of that unchanged leaves the hash unchanged, so no other file is
 //! re-resolved. Where the engine cannot tell (no source text), the surface counts as changed.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 
 use crate::identity::content_digest;
 use crate::model::GraphNode;
 
-/// Version of the surface rules. Part of the hash input, so a rule change voids every stored hash
+/// Version of the surface rules. It prefixes every stored hash, so a rule change voids them all
 /// and the next refresh treats each file's surface as changed.
-pub const SURFACE_RULES_VERSION: &str = "surface-v1";
+pub const SURFACE_RULES_VERSION: &str = "surface-v2";
+
+/// What `files.surface_hash` holds after the version prefix: one digest per definition name, and
+/// one for everything in the surface that belongs to no name (re-exports, macro lines, unnamed
+/// symbols).
+#[derive(Debug, Serialize, Deserialize)]
+struct SurfaceDigests {
+    rest: String,
+    names: BTreeMap<String, String>,
+}
+
+impl SurfaceDigests {
+    fn parse(stored: &str) -> Option<Self> {
+        let body = stored
+            .strip_prefix(SURFACE_RULES_VERSION)?
+            .strip_prefix(':')?;
+        serde_json::from_str(body).ok()
+    }
+}
 
 /// The surface of one file as computed from its symbols and text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,9 +53,9 @@ pub struct SurfaceSnapshot {
 pub struct SurfaceDiff {
     /// True when dependents need no re-resolution on account of this file.
     pub unchanged: bool,
-    /// Names whose referrers must be re-resolved: the old and new definition names of a file whose
-    /// surface changed. The stored hash is one value per file, so this is the whole file's names,
-    /// not only the edited definition's.
+    /// Names whose referrers must be re-resolved: the added, removed and changed definitions.
+    /// When a part of the surface that belongs to no name changed, or the stored surface cannot be
+    /// read, this is every old and new definition name of the file.
     pub names: BTreeSet<String>,
 }
 
@@ -202,7 +221,8 @@ pub fn compute(path: &str, nodes: &[GraphNode], text: Option<&str>) -> SurfaceSn
         };
     };
     let lines: Vec<&str> = text.lines().collect();
-    let mut entries: Vec<String> = Vec::new();
+    let mut named: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    let mut rest: BTreeSet<String> = BTreeSet::new();
     for node in nodes.iter().filter(|node| node.kind != "file") {
         let name = node.name.as_deref().unwrap_or("");
         let qualified = node
@@ -238,7 +258,14 @@ pub fn compute(path: &str, nodes: &[GraphNode], text: Option<&str>) -> SurfaceSn
                 entry.push_str("|body:unknown");
             }
         }
-        entries.push(entry);
+        match node.name.as_deref() {
+            Some(name) => {
+                named.entry(name).or_default().insert(entry);
+            }
+            None => {
+                rest.insert(entry);
+            }
+        }
     }
     let is_python_package = path.ends_with("__init__.py");
     for (index, line) in lines.iter().enumerate() {
@@ -250,14 +277,27 @@ pub fn compute(path: &str, nodes: &[GraphNode], text: Option<&str>) -> SurfaceSn
         let macro_def = RUST_MACRO_DEF.is_match(line);
         if reexport || item_macro || macro_def {
             let kind = if reexport { "reexport" } else { "macro" };
-            entries.push(format!("{kind}|{}", balanced_block(&lines, index)));
+            rest.insert(format!("{kind}|{}", balanced_block(&lines, index)));
         }
     }
-    entries.sort();
-    entries.dedup();
-    let body = format!("{SURFACE_RULES_VERSION}\n{}", entries.join("\n"));
+    let digest = |entries: BTreeSet<String>| {
+        content_digest(
+            entries
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join("\n")
+                .as_bytes(),
+        )
+    };
+    let digests = SurfaceDigests {
+        rest: digest(rest),
+        names: named
+            .into_iter()
+            .map(|(name, entries)| (name.to_owned(), digest(entries)))
+            .collect(),
+    };
     SurfaceSnapshot {
-        hash: content_digest(body.as_bytes()),
+        hash: format!("{SURFACE_RULES_VERSION}:{}", serde_json::json!(digests)),
         names,
         unknown: false,
     }
@@ -279,6 +319,16 @@ pub fn diff(
     }
     let mut names = new.names.clone();
     names.extend(stored_names.iter().cloned());
+    if !new.unknown {
+        let old = stored_hash.and_then(SurfaceDigests::parse);
+        if let (Some(old), Some(now)) = (old, SurfaceDigests::parse(&new.hash)) {
+            if old.rest == now.rest {
+                names.retain(|name| {
+                    !old.names.contains_key(name) || old.names.get(name) != now.names.get(name)
+                });
+            }
+        }
+    }
     SurfaceDiff {
         unchanged: false,
         names,
@@ -357,6 +407,26 @@ mod tests {
         let changed = diff(Some(&one.hash), &["add".to_owned()], &two);
         assert!(!changed.unchanged);
         assert!(changed.names.contains("add"));
+    }
+
+    #[test]
+    fn only_the_changed_definitions_name_is_looked_up() {
+        let before = "pub fn add(a: i32) {}\npub fn sub(a: i32) {}\npub use inner::Thing;\n";
+        let after = "pub fn add(a: i64) {}\npub fn sub(a: i32) {}\npub use inner::Thing;\n";
+        let nodes = [
+            node("add", 1, 1, &["Function"]),
+            node("sub", 2, 2, &["Function"]),
+        ];
+        let stored = ["add".to_owned(), "sub".to_owned()];
+        let one = compute("a.rs", &nodes, Some(before));
+        let two = compute("a.rs", &nodes, Some(after));
+        let changed = diff(Some(&one.hash), &stored, &two);
+        assert_eq!(changed.names, ["add".to_owned()].into());
+
+        let reexport = before.replace("inner::Thing", "inner::Other");
+        let three = compute("a.rs", &nodes, Some(&reexport));
+        let widened = diff(Some(&one.hash), &stored, &three);
+        assert_eq!(widened.names, stored.into());
     }
 
     #[test]

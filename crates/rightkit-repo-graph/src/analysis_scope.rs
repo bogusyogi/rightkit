@@ -165,6 +165,15 @@ impl RepositoryExclude {
                 .is_ignore()
     }
 
+    /// True when a changed file stays out of working-tree reads, path and content: it is on the
+    /// secret deny list or excluded here. The exclude list itself always counts, so an edit to it
+    /// is noticed.
+    pub(crate) fn withholds(&self, relative: &str) -> bool {
+        let leaf = relative.rsplit('/').next().unwrap_or(relative);
+        is_secret_file(leaf)
+            || (relative != REPOSITORY_EXCLUDE_FILE && self.file_excluded(relative))
+    }
+
     pub fn patterns(&self) -> &[String] {
         &self.patterns
     }

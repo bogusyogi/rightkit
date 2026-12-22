@@ -172,7 +172,8 @@ fn observe_head_and_status(root: &str) -> (Option<String>, Option<Vec<u8>>) {
     })
 }
 
-/// xxh3-128 over the porcelain bytes and the content of every path they name. Porcelain lists a
+/// xxh3-128 over the porcelain bytes and the content of every path they name, except a secret or
+/// `.blueprintignore` excluded file, which is never opened. Porcelain lists a
 /// dirty path only, so a second edit to an already-modified file left the status bytes unchanged
 /// and the fingerprint stayed equal while the graph went stale (#555). `None` when reading the
 /// content would exceed the byte budget; the caller then records an incomplete observation.
@@ -184,6 +185,7 @@ fn worktree_digest(root: &str, status: &[u8]) -> Option<u128> {
     // is. A rename or copy is followed by its origin path as a bare record (tracked by state, since an
     // origin may itself have a space as its third byte); every record's path is hashed.
     let mut origin_next = false;
+    let exclude = crate::analysis_scope::RepositoryExclude::load(Path::new(root));
     for record in status
         .split(|byte| *byte == 0)
         .filter(|record| !record.is_empty())
@@ -199,6 +201,9 @@ fn worktree_digest(root: &str, status: &[u8]) -> Option<u128> {
         };
         hasher.update(b"\0path\0");
         hasher.update(path_bytes);
+        if exclude.withholds(&String::from_utf8_lossy(path_bytes)) {
+            continue;
+        }
         let path = path_from_bytes(root, path_bytes);
         hash_path_content(&path, &mut hasher, &mut budget)?;
     }
