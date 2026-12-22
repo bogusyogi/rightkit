@@ -127,6 +127,7 @@ fn creation(rp: Option<&str>, uv: UserVerification, backup: Backup) -> CreationO
         exclude_credentials: Vec::new(),
         user_verification: uv,
         backup,
+        extensions: Default::default(),
     }
 }
 
@@ -135,6 +136,7 @@ fn request(rp: Option<&str>, allow: Vec<Vec<u8>>, uv: UserVerification) -> Reque
         rp_id: rp.map(str::to_string),
         allow_credentials: allow,
         user_verification: uv,
+        extensions: Default::default(),
     }
 }
 

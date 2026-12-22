@@ -10,6 +10,10 @@ use crate::credential::{
     CounterPolicy, PasskeyCredential, ALG_ES256, GENERATED_ID_LEN, MAX_USER_HANDLE_LEN,
 };
 use crate::error::PasskeyError;
+use crate::extensions::{
+    assertion_outputs, creation_outputs, ClientExtensionResults, CreationExtensions, CredRandom,
+    RequestExtensions,
+};
 
 /// The AAGUID this authenticator reports: all zero. With `none` attestation a client may zero it anyway
 /// (WebAuthn 6.5.1), and an all-zero AAGUID claims no identity. RightPass has no registered AAGUID yet;
@@ -21,6 +25,13 @@ const FLAG_UV: u8 = 0x04;
 const FLAG_BE: u8 = 0x08;
 const FLAG_BS: u8 = 0x10;
 const FLAG_AT: u8 = 0x40;
+
+const SUPPORTED_ALGORITHMS: [i64; 1] = [ALG_ES256];
+
+/// The COSE algorithm identifiers this authenticator signs with: ES256 (-7) only.
+pub fn supported_algorithms() -> &'static [i64] {
+    &SUPPORTED_ALGORITHMS
+}
 
 /// Where a new credential lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +59,8 @@ pub struct CreationOptions {
     pub exclude_credentials: Vec<Vec<u8>>,
     pub user_verification: UserVerification,
     pub backup: Backup,
+    /// Client extension inputs (`credProps`, `prf`, `largeBlob`). Anything else is ignored.
+    pub extensions: CreationExtensions,
 }
 
 /// `navigator.credentials.get()` options.
@@ -57,6 +70,8 @@ pub struct RequestOptions {
     /// Empty: discoverable credentials of the relying party. Otherwise only these IDs.
     pub allow_credentials: Vec<Vec<u8>>,
     pub user_verification: UserVerification,
+    /// Client extension inputs (`prf`, `largeBlob`). Anything else is ignored.
+    pub extensions: RequestExtensions,
 }
 
 /// Fresh secrets for a credential. [`create`] draws them from the system random source; a fixed value is
@@ -80,6 +95,8 @@ pub struct AttestationResult {
     pub algorithm: i64,
     /// The `clientDataJSON` when built here ([`crate::ClientData::FromOrigin`]).
     pub client_data_json: Option<Vec<u8>>,
+    /// Client extension outputs. They are not in `authenticator_data`.
+    pub client_extension_results: ClientExtensionResults,
 }
 
 /// A created credential and the answer for the relying party. The caller stores `credential` (encrypted,
@@ -102,6 +119,20 @@ pub struct AssertionResult {
     /// The counter reported in `authenticator_data`. Already applied to the credential.
     pub sign_count: u32,
     pub client_data_json: Option<Vec<u8>>,
+    /// Client extension outputs. They are not in `authenticator_data`.
+    pub client_extension_results: ClientExtensionResults,
+}
+
+/// One row of an account chooser. It carries no key material: no private key, no PRF secret, no blob.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChooserEntry {
+    /// The credential ID, to pass back in an allow list to answer with this credential.
+    pub credential_id: Vec<u8>,
+    /// The display name, or the user name when the display name is empty.
+    pub label: String,
+    pub user_name: String,
+    /// Unix seconds of the last assertion this credential answered, when known.
+    pub last_used_at: Option<u64>,
 }
 
 fn random_private_key() -> Result<Zeroizing<[u8; 32]>, PasskeyError> {
@@ -140,8 +171,9 @@ pub fn create(
     )
 }
 
-/// [`create`] with the secrets supplied. The caller guarantees they are random and unique, except when
-/// reproducing a published vector.
+/// [`create`] with the credential ID and private key supplied. The caller guarantees they are random and
+/// unique, except when reproducing a published vector. Any PRF secrets are drawn here from the system
+/// random source, never from the caller.
 pub fn create_with(
     options: &CreationOptions,
     client: &ClientContext<'_>,
@@ -175,6 +207,16 @@ pub fn create_with(
         Backup::DeviceBound => (false, false, CounterPolicy::Increment),
         Backup::Synced { backed_up } => (true, backed_up, CounterPolicy::Zero),
     };
+    let cred_random = options
+        .extensions
+        .prf
+        .as_ref()
+        .map(|_| CredRandom::generate())
+        .transpose()?;
+    let large_blob = options
+        .extensions
+        .large_blob
+        .then(|| Zeroizing::new(Vec::new()));
     let credential = PasskeyCredential {
         credential_id: material.credential_id,
         rp_id: rp_id.to_string(),
@@ -188,12 +230,16 @@ pub fn create_with(
         discoverable: true,
         backup_eligible,
         backup_state,
+        last_used_at: None,
+        cred_random,
+        large_blob,
         extra: serde_json::Map::new(),
     };
     credential.validate()?;
 
     let cose = credential.public_key_cose()?;
     let spki = credential.public_key_spki()?;
+    let client_extension_results = creation_outputs(&options.extensions, &credential, client.user)?;
     let flags = flags(client.user, &credential) | FLAG_AT;
     let authenticator_data = authenticator_data(
         &sha256(rp_id.as_bytes()),
@@ -219,6 +265,7 @@ pub fn create_with(
         public_key_spki: spki,
         algorithm: ALG_ES256,
         client_data_json,
+        client_extension_results,
     };
     Ok(Creation {
         credential,
@@ -239,7 +286,7 @@ fn allowed(options: &RequestOptions, credential: &PasskeyCredential) -> bool {
 
 /// The stored credentials that may answer this request: same relying party as the validated RP ID, and
 /// discoverable (empty allow list) or listed (allow list). Validates the caller first, so a wrong origin
-/// lists nothing. Use it to build the account chooser.
+/// lists nothing. Use it to build the account chooser, with [`chooser_entries`].
 pub fn candidates<'a>(
     options: &RequestOptions,
     client: &ClientContext<'_>,
@@ -252,10 +299,32 @@ pub fn candidates<'a>(
         .collect())
 }
 
+/// Chooser rows for the candidates, in the same order. Each row holds the label, the user name, the last
+/// use when known and the credential ID; no key material.
+pub fn chooser_entries(candidates: &[&PasskeyCredential]) -> Vec<ChooserEntry> {
+    candidates
+        .iter()
+        .map(|credential| {
+            let display = credential.user_display_name();
+            let label = if display.is_empty() {
+                credential.user_name()
+            } else {
+                display
+            };
+            ChooserEntry {
+                credential_id: credential.credential_id().to_vec(),
+                label: label.to_string(),
+                user_name: credential.user_name().to_string(),
+                last_used_at: credential.last_used_at(),
+            }
+        })
+        .collect()
+}
+
 /// Signs an assertion with the chosen credential. Everything is checked again here, whatever the chooser
 /// did: the caller, the RP ID against the credential's stored RP ID (equality), the allow list and the
-/// user proof. On success the credential's counter is advanced (device-bound) and the caller must persist
-/// the credential before releasing the result.
+/// user proof. On success the counter and the last-use time are recorded (device-bound counter advances;
+/// a largeBlob write is stored), and the caller must persist the credential before releasing the result.
 pub fn get(
     options: &RequestOptions,
     client: &ClientContext<'_>,
@@ -267,6 +336,8 @@ pub fn get(
         return Err(PasskeyError::NoCredential);
     }
     let (client_data_hash, client_data_json) = client_data(client, "webauthn.get", &resolved)?;
+    let (client_extension_results, blob_write) =
+        assertion_outputs(&options.extensions, &*credential, client.user)?;
     let counter = credential.next_counter()?;
     let authenticator_data = authenticator_data(
         &sha256(resolved.rp_id.as_str().as_bytes()),
@@ -284,7 +355,7 @@ pub fn get(
     let raw = signature.to_bytes();
     let raw = <[u8; 64]>::try_from(raw.as_slice()).map_err(|_| PasskeyError::Crypto)?;
 
-    credential.commit_counter(counter);
+    credential.commit_use(counter, client.now_unix, blob_write);
     Ok(AssertionResult {
         credential_id: credential.credential_id().to_vec(),
         authenticator_data,
@@ -295,6 +366,7 @@ pub fn get(
             .then(|| credential.user_handle().to_vec()),
         sign_count: counter,
         client_data_json,
+        client_extension_results,
     })
 }
 
@@ -368,4 +440,94 @@ pub fn der_signature_from_raw(raw: &[u8; 64]) -> Vec<u8> {
     out.push(body.len() as u8);
     out.extend_from_slice(&body);
     out
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use rightkit_password_vault::{MatchPolicy, PublicSuffixList};
+
+    use super::*;
+    use crate::context::{Caller, ClientData};
+
+    pub(crate) const NOW: u64 = 1_700_000_000;
+
+    /// A public suffix list that names nothing as a suffix: every test RP ID is a registrable name.
+    pub(crate) struct NoSuffixes;
+
+    impl PublicSuffixList for NoSuffixes {
+        fn is_public_suffix(&self, _domain: &str) -> bool {
+            false
+        }
+    }
+
+    pub(crate) fn client(
+        psl: &dyn PublicSuffixList,
+        user: UserProof,
+        now_unix: u64,
+    ) -> ClientContext<'_> {
+        ClientContext {
+            caller: Caller::Web {
+                origin: "https://example.com".to_string(),
+            },
+            psl,
+            policy: MatchPolicy::default(),
+            client_data: ClientData::Hash([3u8; 32]),
+            user,
+            now_unix,
+        }
+    }
+
+    pub(crate) fn creation(extensions: CreationExtensions) -> CreationOptions {
+        CreationOptions {
+            rp_id: Some("example.com".to_string()),
+            user_handle: vec![1, 2, 3],
+            user_name: "ada@example.com".to_string(),
+            user_display_name: "Ada".to_string(),
+            algorithms: Vec::new(),
+            exclude_credentials: Vec::new(),
+            user_verification: UserVerification::Preferred,
+            backup: Backup::DeviceBound,
+            extensions,
+        }
+    }
+
+    pub(crate) fn request(extensions: RequestExtensions) -> RequestOptions {
+        RequestOptions {
+            rp_id: Some("example.com".to_string()),
+            extensions,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn supported_algorithms_is_es256_only() {
+        assert!(supported_algorithms() == &[ALG_ES256][..]);
+    }
+
+    #[test]
+    fn chooser_rows_carry_label_user_and_last_use_without_key_material(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let psl = NoSuffixes;
+        let presence = client(&psl, UserProof::Presence, NOW);
+        let mut named = create(&creation(CreationExtensions::default()), &presence, &[])?.credential;
+        let mut unnamed_options = creation(CreationExtensions::default());
+        unnamed_options.user_display_name.clear();
+        let unnamed = create(&unnamed_options, &presence, &[])?.credential;
+        get(&request(RequestExtensions::default()), &presence, &mut named)?;
+
+        let store = vec![named, unnamed];
+        let list = candidates(&request(RequestExtensions::default()), &presence, &store)?;
+        let rows = chooser_entries(&list);
+        assert!(rows.len() == 2);
+        let first_row = rows.first().ok_or("no first chooser row")?;
+        let second_row = rows.get(1).ok_or("no second chooser row")?;
+        assert!(first_row.label == "Ada");
+        assert!(first_row.user_name == "ada@example.com");
+        assert!(first_row.last_used_at == Some(NOW));
+        assert!(second_row.label == "ada@example.com");
+        assert!(second_row.last_used_at.is_none());
+        let stored_id = store.first().ok_or("no stored credential")?.credential_id();
+        assert!(first_row.credential_id == stored_id);
+        Ok(())
+    }
 }
