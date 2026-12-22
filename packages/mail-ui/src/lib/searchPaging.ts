@@ -22,6 +22,11 @@ export function nextSearchCursor(page: readonly Row[]): SearchCursor | null {
   };
 }
 
+/** Keep the server's order: the list sorts by `search_rank` instead of date. */
+export function rankRows<T extends object>(rows: readonly T[], from = 0): (T & { search_rank: number })[] {
+  return rows.map((t, i) => ({ ...t, search_rank: from + i }));
+}
+
 /** Append `page` to `prev`, skipping threads already present. */
 export function appendPage<T extends Partial<Row>>(
   prev: readonly T[],
@@ -43,33 +48,56 @@ interface PagerCtx {
   accountId: string | null;
   label: string | null;
   cursor: SearchCursor | null;
+  /** Server rows loaded so far when ordering by relevance; null for newest first. */
+  offset?: number | null;
+  /** The first page's rows when ordering by relevance. */
+  loaded?: readonly Row[];
 }
 
-let pager: PagerCtx | null = null;
+/** Rows asked for again with each relevance page, to prove that none was skipped. */
+const OVERLAP = 20;
+const rowKey = (t: Row) => `${t.account_id}:${t.thread_id}`;
+
+let pager: (PagerCtx & { seen: Set<string>; nextRank: number }) | null = null;
 
 /** Register the first page's scope + cursor (null cursor = nothing more). */
 export function startSearchPager(ctx: PagerCtx | null): void {
-  pager = ctx;
+  const loaded = ctx?.loaded ?? [];
+  pager = ctx && { ...ctx, seen: new Set(loaded.map(rowKey)), nextRank: loaded.length };
 }
 
 /**
- * Fetch the next page for the active search. Returns null when there is
- * nothing to load or the search changed while the request was in flight.
+ * Fetch the next page for the active search. Returns null when there is nothing
+ * to load, and "superseded" when the search changed while the request was in
+ * flight (its rows and its errors are dropped).
  */
-export async function fetchNextSearchPage(): Promise<{
-  rows: Thread[];
-  done: boolean;
-} | null> {
+export async function fetchNextSearchPage(): Promise<
+  { rows: Thread[]; done: boolean } | "superseded" | null
+> {
   const ctx = pager;
   if (!ctx || !ctx.cursor) return null;
-  const rows = await searchThreads(
-    ctx.query,
-    ctx.accountId,
-    ctx.label,
-    null,
-    ctx.cursor,
-  );
-  if (pager !== ctx) return null;
+  // Relevance pages go by offset, and rows that stopped matching (trashed, read) pull later ones
+  // up. A page that starts on a row already loaded has skipped nothing; otherwise step back.
+  let from = ctx.offset == null ? null : Math.max(0, ctx.offset - OVERLAP);
+  let rows: Thread[];
+  for (;;) {
+    try {
+      rows = await searchThreads(ctx.query, ctx.accountId, ctx.label, null, ctx.cursor, from);
+    } catch (e) {
+      if (pager !== ctx) return "superseded";
+      throw e;
+    }
+    if (pager !== ctx) return "superseded";
+    if (!from || (rows.length > 0 && ctx.seen.has(rowKey(rows[0])))) break;
+    from = Math.max(0, from - (SEARCH_PAGE_SIZE - OVERLAP));
+  }
   ctx.cursor = nextSearchCursor(rows);
-  return { rows, done: ctx.cursor === null };
+  const done = ctx.cursor === null;
+  if (from == null) return { rows, done };
+  ctx.offset = from + rows.length;
+  const fresh = rows.filter((t) => !ctx.seen.has(rowKey(t)));
+  for (const t of fresh) ctx.seen.add(rowKey(t));
+  const ranked = rankRows(fresh, ctx.nextRank);
+  ctx.nextRank += fresh.length;
+  return { rows: ranked, done };
 }

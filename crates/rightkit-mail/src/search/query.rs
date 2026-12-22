@@ -89,7 +89,14 @@ fn apply_op(s: &mut SearchTerms, t: &OpTerm, now_ms: i64) {
             s.label = Some(value.to_string());
             s.label_negated = t.negated;
         }
-        "in" => s.in_folder = Some(value.to_ascii_uppercase()),
+        "in" => {
+            let folder = value.to_ascii_uppercase();
+            if t.negated {
+                s.negated_in.push(folder);
+            } else {
+                s.in_folder = Some(folder);
+            }
+        }
         "after" => {
             if let Some(ms) = parse_date_ms(value) {
                 s.after_ms = Some(ms);

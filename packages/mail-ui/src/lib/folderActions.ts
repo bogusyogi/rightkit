@@ -38,10 +38,27 @@ export type ThreadAction =
   | "summarize"
   | "important";
 
+/** A folder, or "search": rows from anywhere but Spam and Trash. */
+export type ActionScope = Folder | "search";
+
+/** Whose actions fit the rows on screen. While searching that is the query's `in:`, else the
+ *  folder only when the search is narrowed to it. */
+export function actionScope(folder: Folder, query: string, here: boolean, activeLabel: string | null): ActionScope {
+  if (!query.trim()) return folder;
+  // Quoted text is searched for, not obeyed; `-in:` excludes. The last `in:` wins, as in the engine.
+  const named = [...query.replace(/"[^"]*"/g, " ").matchAll(/(?:^|[\s({])in:([a-z]+)/gi)].pop()?.[1].toLowerCase();
+  if (named === "trash" || named === "spam" || named === "sent" || named === "inbox") return named;
+  if (named === "draft" || named === "drafts") return "drafts";
+  return here && !activeLabel && !named ? folder : "search";
+}
+
 /** Which toolbar buttons to render for the thread list at the top of the
  *  inbox view, per Gmail folder. The order here is the render order. */
-export function getListToolbarActions(folder: Folder): ThreadAction[] {
+export function getListToolbarActions(folder: ActionScope): ThreadAction[] {
   switch (folder) {
+    case "search":
+      // No drafts delete: the rows are not known to be drafts.
+      return ["archive", "unarchive", "trash", "mark_read", "mark_unread", "star"];
     case "drafts":
       // Gmail Drafts: only Discard. No archive, no spam, no mute — drafts
       // have no INBOX to drop and Gmail doesn't expose those verbs.
@@ -82,8 +99,10 @@ export function getListToolbarActions(folder: Folder): ThreadAction[] {
 
 /** Which reader-toolbar buttons to render when viewing a single open
  *  thread, per Gmail folder. */
-export function getReaderActions(folder: Folder): ThreadAction[] {
+export function getReaderActions(folder: ActionScope): ThreadAction[] {
   switch (folder) {
+    case "search":
+      return ["archive", "unarchive", "trash", "important"];
     case "drafts":
       return ["delete_drafts", "important"]; // + Edit draft (rendered separately as banner button)
     case "sent":

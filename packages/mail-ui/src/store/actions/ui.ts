@@ -34,6 +34,7 @@ export function uiActions(set: StoreSet, get: StoreGet): UiActions {
         await fn();
         await s.refresh();
         s.setReloadKey((k) => k + 1);
+        s.setSearchRun((n) => n + 1);
       } catch (e) {
         s.setErr(String(e));
       } finally {

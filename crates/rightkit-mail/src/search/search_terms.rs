@@ -24,6 +24,7 @@ pub struct SearchTerms {
     pub newer_ms: Option<i64>,
     pub older_ms: Option<i64>,
     pub in_folder: Option<String>, // INBOX/SENT/DRAFT/SPAM/TRASH/ANYWHERE
+    pub negated_in: Vec<String>,   // `-in:trash` (exclude), upper case
     pub label: Option<String>,     // system or custom label name
     pub label_negated: bool,       // `-label:foo` (exclude)
     pub negated_from: Vec<String>,
@@ -57,6 +58,7 @@ impl SearchTerms {
             || !self.cc_negated.is_empty()
             || !self.bcc_negated.is_empty()
             || self.label_negated
+            || !self.negated_in.is_empty()
     }
 
     pub fn is_empty(&self) -> bool {

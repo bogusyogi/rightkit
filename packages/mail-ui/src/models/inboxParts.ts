@@ -2,7 +2,7 @@
 // state, folder banner. useInboxModel composes them; a host that keeps its own state may call them.
 import { setPref } from "../lib/preferences.js";
 import { syncAll, deleteDrafts, unsnoozeThread, addAccount } from "../lib/ipc.js";
-import { type ThreadAction, getListToolbarActions, invokeAction } from "../lib/folderActions.js";
+import { type ActionScope, type ThreadAction, getListToolbarActions, invokeAction } from "../lib/folderActions.js";
 import { CATEGORY_TABS, type Folder } from "../lib/mail.js";
 import type { BulkAction } from "../store/types.js";
 import { clickTrace } from "../lib/telemetry.js";
@@ -18,6 +18,8 @@ export interface InboxToolbarInput {
   deleteForeverFlow: (refs: SelectedRef[]) => void;
   destructiveOn: boolean;
   folder: string;
+  /** Whose actions fit the rows, when that is not the folder (a search). */
+  actionScope?: ActionScope;
   listLength: number;
   loadOlderMessages: () => void;
   loadingOlder: boolean;
@@ -32,6 +34,8 @@ export interface InboxToolbarInput {
   setUnreadOnly: (updater: (value: boolean) => boolean) => void;
   someSelected: boolean;
   sortMode: "newest" | "oldest";
+  /** Present while searching: the list may then be ordered by relevance. */
+  searchOrder?: { newest: boolean; setNewest: (newest: boolean) => void };
   toggleSelectAll: () => void;
   unreadOnly: boolean;
 }
@@ -40,7 +44,7 @@ const OWN_ACTIONS: ThreadAction[] = ["delete_drafts", "untrash", "unspam", "unsn
 
 export function inboxToolbarModel(i: InboxToolbarInput) {
   const { folder, selectedRefs } = i;
-  const f = folder as Folder;
+  const f = i.actionScope ?? (folder as Folder);
 
   function perform(a: ThreadAction) {
     const route = invokeAction(a, selectedRefs);
@@ -97,10 +101,14 @@ export function inboxToolbarModel(i: InboxToolbarInput) {
     unreadOnly: i.unreadOnly,
     toggleUnreadOnly: () => i.setUnreadOnly((v) => !v),
     sort: {
-      value: i.sortMode,
-      set(v: "newest" | "oldest") {
-        i.setSortMode(v);
-        setPref("sort", v);
+      value: i.searchOrder && !i.searchOrder.newest && i.sortMode === "newest" ? ("relevance" as const) : i.sortMode,
+      /** Offer "relevance" among the choices. */
+      ranked: !!i.searchOrder,
+      set(v: "relevance" | "newest" | "oldest") {
+        if (v !== "oldest") i.searchOrder?.setNewest(v === "newest");
+        const mode = v === "oldest" ? "oldest" : "newest";
+        i.setSortMode(mode);
+        setPref("sort", mode);
       },
     },
     page: { from: i.listLength ? 1 : 0, to: i.pageEnd, total: i.activeScopeTotal },

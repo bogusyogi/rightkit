@@ -2,6 +2,7 @@
 
 ## 0.1.0
 
+- `search_threads` takes an optional `offset` for relevance order.
 - First release: Tauri command wrappers, event bridge, approval announcement, image protocol
   responder, app-lock commands and quit hand-off over `rightkit-mail-engine`.
 - `shell`: start-up order and refusals, the data-move window, data roots and instance holds, mailto

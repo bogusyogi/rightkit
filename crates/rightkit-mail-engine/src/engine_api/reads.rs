@@ -76,20 +76,25 @@ struct SearchThreads {
     label: Option<String>,
     category: Option<String>,
     before: Option<db::SearchCursor>,
+    /// Present: relevance order, skipping this many threads.
+    offset: Option<usize>,
 }
 
 fn search_threads(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
     let p: SearchThreads = parse(SEARCH_THREADS, params)?;
     let started = Instant::now();
     let rows = ctx.read(OP_SEARCH_THREADS, |c| {
-        db::search_threads_page(
+        db::search_threads_sorted(
             c,
             &p.query,
             p.account_id.as_deref(),
             p.label.as_deref(),
             p.category.as_deref(),
-            p.before.as_ref(),
-            db::SEARCH_PAGE_SIZE,
+            db::SearchPage {
+                before: p.before.as_ref(),
+                ranked_offset: p.offset,
+                limit: db::SEARCH_PAGE_SIZE,
+            },
         )
     });
     record(OP_SEARCH_THREADS, started);

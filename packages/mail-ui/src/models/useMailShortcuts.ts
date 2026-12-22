@@ -120,6 +120,7 @@ export function useMailShortcuts(options: MailShortcutOptions) {
           st().setFolder(folder);
           st().setActiveLabel(null);
           st().setOpenThread(null);
+          st().setQuery("");
         }, { when: inboxReady }),
       ),
     ];

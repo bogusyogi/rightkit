@@ -49,6 +49,7 @@ export function useThreadView() {
   const setOpenThread = useAppStore((s) => s.setOpenThread);
   const setRawView = useAppStore((s) => s.setRawView);
   const setReloadKey = useAppStore((s) => s.setReloadKey);
+  const setSearchRun = useAppStore((s) => s.setSearchRun);
   const setSenderCard = useAppStore((s) => s.setSenderCard);
   const setTranslated = useAppStore((s) => s.setTranslated);
   const setView = useAppStore((s) => s.setView);
@@ -231,6 +232,7 @@ export function useThreadView() {
         showUndo(mailLabels().threadMoved, refs, "unarchive");
         setOpenThread(null);
         loadThreads();
+        setSearchRun((n) => n + 1);
       })
       .catch((e) => setErr(String(e)));
   }
@@ -304,6 +306,7 @@ export function useThreadView() {
         setOpenThread(null);
         showUndo(mailLabels().threadSnoozed, [], "");
         setReloadKey((k) => k + 1);
+        setSearchRun((n) => n + 1);
       })
       .catch((e) => setErr(String(e)));
   }
@@ -315,6 +318,7 @@ export function useThreadView() {
       .then(() => {
         setOpenThread(null);
         setReloadKey((k) => k + 1);
+        setSearchRun((n) => n + 1);
       })
       .catch((e) => setErr(String(e)));
   }
