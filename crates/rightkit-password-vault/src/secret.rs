@@ -10,6 +10,11 @@ pub const KEY_LEN: usize = 32;
 pub struct Key(Zeroizing<[u8; KEY_LEN]>);
 
 impl Key {
+    /// A second copy, zeroed on drop like the first.
+    pub(crate) fn copy(&self) -> Key {
+        Key(self.0.clone())
+    }
+
     pub(crate) fn random() -> Result<Key> {
         let mut bytes = Zeroizing::new([0u8; KEY_LEN]);
         fill_random(&mut bytes[..])?;

@@ -1,6 +1,6 @@
 # rightkit-vault-import 0.1.0 registry consumer
 
-Standalone consumer, outside the workspace, pinning `rightkit-vault-import =0.1.0` (and `rightkit-password-vault =0.2.0`) exactly. It runs `src/main.rs`, which exits non-zero on the first failed assertion. Fixtures in `fixtures/` are synthetic and small; the 1PUX zip is built in memory from `fixtures/onepassword.export.data.json`.
+Standalone consumer, outside the workspace, pinning `rightkit-vault-import =0.2.1` (and `rightkit-password-vault =0.3.3`) exactly. It runs `src/main.rs`, which exits non-zero on the first failed assertion. Fixtures in `fixtures/` are synthetic and small; the 1PUX zip is built in memory from `fixtures/onepassword.export.data.json`.
 
 ## What it proves
 

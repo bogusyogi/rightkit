@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- `Vault::in_one_write`: many changes, one write of the file. If the work or the write fails, the items, the collections and the keys are as they were.
+
 ## 0.3.2
 
 - Fixed: the vault did not lock by itself while a one-time code or the list of conflicts was on screen, because the window asks for those again on a timer.

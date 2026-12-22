@@ -2685,7 +2685,7 @@
       "pkId": "PK263",
       "id": "ci/consumers/rightkit-password-vault/src/main.rs",
       "files": {
-        "Cargo.toml": "a4bfa8a32d0a5f6536cb6cc7b23b13c70adefea2edb6d7d1fbe4215413131e86",
+        "Cargo.toml": "abc026050cbfaf053fd8d6bece57cb94fd2ed2744b2c4bb2ac0d5fd97ef1285e",
         "README.md": "a16fbf8d8d57f6a37a1cc1348b53fdd4a77572514396bf3314ea4a56456a7c1d",
         "src/main.rs": "32bdbb4512c636f8e54ab7ad7a84182034b917e901da7bae1279da50fc2635e9"
       }
@@ -2694,8 +2694,8 @@
       "pkId": "PK264",
       "id": "ci/consumers/rightkit-vault-agent/src/main.rs",
       "files": {
-        "Cargo.toml": "77b42a9e8116cd753f82b997f9637c5df51bc997c8178b2b6191486afb65851f",
-        "README.md": "86b32850a691cbe6e2ab2bfd2f4aaab3a10640c2229857daf19f9b362c2addd6",
+        "Cargo.toml": "003f768923e35a3d13360732002ae23e0614510bee44a3948e69681b3712e509",
+        "README.md": "d2525f2b80c290a1e06bf45dddd1cfe6a40603210663be0e4956928db5c07e29",
         "src/main.rs": "ed9b1ac7681a2e7326bb48d40a80940e1f480e4f3dff22b7e4e473359e9c9df9"
       }
     },
@@ -2721,8 +2721,8 @@
       "pkId": "PK267",
       "id": "ci/consumers/rightkit-vault-import/src/main.rs",
       "files": {
-        "Cargo.toml": "68059ff7e95b5652ffddbbb23481021abea92aae99ad64d84d3bd233c257ecdc",
-        "README.md": "947c384e2867ffcc4b447433aab6b9b3b7efb68b93d158c7e0ad682cf151b477",
+        "Cargo.toml": "9e5f7fbc27243cd075d8f80bacbd48877d37a0ac5d80ab9b861871f7ed4684d6",
+        "README.md": "0cbbf8b722051bf4734e990e3b84c70b6d3d1b97eba522fee6fb3aa046ec87c9",
         "src/main.rs": "4782a931106b3a89b0852a8f7b30469954349e78248c25ad51dad920ef46eac6",
         "fixtures/bitwarden.csv": "c294679444236c92613452d38a1766e8aedc68bd79325d6a3dfa498097aca3da",
         "fixtures/bitwarden.json": "96aac320981db0f0c6685c06396dbe76c5171e1704d1085268465519457f5d75",

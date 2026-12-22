@@ -12913,7 +12913,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-password-vault"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "aead-stream",
  "argon2",
@@ -13794,7 +13794,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-import"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "aes 0.9.4",
  "argon2",

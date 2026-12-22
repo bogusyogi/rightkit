@@ -487,11 +487,39 @@ struct Unlocked {
     collections: BTreeMap<String, CollectionKeys>,
 }
 
+impl Unlocked {
+    fn copy(&self) -> Unlocked {
+        let collections = self.collections.iter().map(|(id, held)| {
+            let keys = held.keys.iter().map(|(epoch, key)| (*epoch, key.copy()));
+            let held = CollectionKeys {
+                current: held.current,
+                keys: keys.collect(),
+            };
+            (id.clone(), held)
+        });
+        Unlocked {
+            root: self.root.copy(),
+            collections: collections.collect(),
+        }
+    }
+}
+
+/// Holds back the file write while it lives, also when the work inside panics.
+struct HeldWrite<'a>(&'a mut Vault);
+
+impl Drop for HeldWrite<'_> {
+    fn drop(&mut self) {
+        self.0.write_held = false;
+    }
+}
+
 pub struct Vault {
     /// `None` for a vault that lives in memory only (`create_in_memory`, `open_from_bytes`): `persist` writes nothing.
     path: Option<PathBuf>,
     file: VaultFile,
     unlocked: Option<Unlocked>,
+    /// Set inside `in_one_write`: `persist` waits for its end.
+    write_held: bool,
 }
 
 fn root_aad(account: &str) -> Aad<'_> {
@@ -832,6 +860,7 @@ impl Vault {
                 root,
                 collections: BTreeMap::new(),
             }),
+            write_held: false,
         };
         vault.add_collection(first_collection)?;
         Ok((
@@ -870,6 +899,7 @@ impl Vault {
             path: None,
             file,
             unlocked: None,
+            write_held: false,
         })
     }
 
@@ -1418,6 +1448,34 @@ impl Vault {
     }
 
     // ---- writing ------------------------------------------------------------------------------------------
+
+    /// Runs `work`, then writes the file once, however many changes `work` made. Every other write replaces the whole
+    /// file, so a long list of changes costs a full write each without this. If `work` or the write fails, the items,
+    /// the collections and the keys are as they were before and the file is untouched. A call inside `work` joins the
+    /// outer one.
+    pub fn in_one_write<T, E: From<Error>>(
+        &mut self,
+        work: impl FnOnce(&mut Vault) -> core::result::Result<T, E>,
+    ) -> core::result::Result<T, E> {
+        if self.write_held {
+            return work(self);
+        }
+        let file = self.file.clone();
+        let unlocked = self.unlocked.as_ref().map(Unlocked::copy);
+        self.write_held = true;
+        let mut held = HeldWrite(self);
+        let worked = work(&mut *held.0);
+        drop(held);
+        let done = worked.and_then(|value| {
+            self.persist()?;
+            Ok(value)
+        });
+        if done.is_err() {
+            self.file = file;
+            self.unlocked = unlocked;
+        }
+        done
+    }
 
     /// Create an item, or write a new revision of one. `now` is the caller's clock in Unix seconds. The new
     /// revision is sealed under the collection's current epoch and names the item's single head as its parent. An
@@ -2133,6 +2191,9 @@ impl Vault {
     /// Write the file atomically with owner-only permissions. Only sealed data is written. An in-memory vault
     /// writes nothing.
     fn persist(&self) -> Result<()> {
+        if self.write_held {
+            return Ok(());
+        }
         let Some(path) = &self.path else {
             return Ok(());
         };
