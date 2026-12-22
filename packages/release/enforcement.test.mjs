@@ -17,6 +17,9 @@ test("EN planted cases fail EN1-EN7", () => {
   ];
   for (const [f, id] of cases) assert.ok(scanEnforcement([f], { journeyCrates: new Set(["crates/journey"]) }).some((x) => x.id === id), id);
   assert.equal(scanEnforcement([{ path: "src/a.mjs", text: "real data" }]).length, 0);
+  // Prana, 23 December 2026: a design mockup is not mock data; the names of mock data still are.
+  for (const text of ["docs/mockups/Pulse-Mockups", "Visual Mockup Required"]) assert.deepEqual(scanEnforcement([{ path: "src/a.mjs", text }]), [], text);
+  for (const text of ["MockUser", "new Mock()", "MockupsterData"]) assert.deepEqual(scanEnforcement([{ path: "src/a.mjs", text }]).map((x) => x.id), ["EN3"], text);
 });
 const EXC = (...exceptions) => JSON.stringify({ version: 1, exceptions });
 const ids = (fails) => fails.map((x) => x.id);

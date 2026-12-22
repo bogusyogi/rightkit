@@ -33,14 +33,14 @@ export function swiftMacDmgPlan({ target, projectType, appName = "app", resolve 
 
 const definedOnly = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 
-export async function buildStapledSwiftMacDmg(plan, { run = spawnSync, build = buildDmg, signDmg, log = console.log, remove = () => {} } = {}) {
+export async function buildStapledSwiftMacDmg(plan, { run = spawnSync, build = buildDmg, signDmg, log = console.log, remove = () => {}, allowContentOnlyDevtools = false } = {}) {
   const probe = run("xcrun", ["stapler", "validate", plan.app], { encoding: "utf8" });
   if (probe.error || probe.status !== 0) throw fail("SWIFT_DMG_APP_NOT_STAPLED", `refusing to build the DMG: ${plan.app} is not stapled (xcrun stapler validate failed). Notarize and staple the app before packaging.`);
   remove(plan.out);
   log(`right-release: building macOS DMG from stapled app ${plan.app}`);
   let options = definedOnly(plan.options);
   if (options.spec && !options.volname) options = { ...options, volname: readDmgSpec(options.spec, { app: plan.app }).volname ?? plan.fallbackVolname };
-  const built = build({ app: plan.app, out: plan.out, ...options });
+  const built = build({ app: plan.app, out: plan.out, ...options }, { allowContentOnlyDevtools });
   if (signDmg) await signDmg(plan.out);
   return built;
 }
