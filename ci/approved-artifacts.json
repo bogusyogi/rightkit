@@ -1374,6 +1374,14 @@
       "sha256": "0bb38bbd19e3839a28f75fbe36d32c7dfe048dd76926737229aa88f259ef68d0",
       "reviewer": "Independent Oracle source review (legion:oracle, claude-opus-5-5): manifests match, RightKitDesign guarded and app-neutral, DictationPill Host break has no in-package callers, VERSION/CHANGELOG 0.10.0; native/Cargo.toml strip=symbols (2a85de778) noted, not in changelog, non-blocking; compile and swift test proven only by publish-swift.yml",
       "reviewRef": "agent-review:oracle-rks-0.10.0-aeca1e45c-APPROVE-2026-12-19"
+    },
+    {
+      "registry": "swift",
+      "name": "RightKitSwift",
+      "version": "0.11.0",
+      "sha256": "01625a28d013e4b93a6f51c7a048aec3e0b4077081f94501a45938b075c64130",
+      "reviewer": "Independent Oracle source review (legion:oracle, claude-opus-5-6): no blocking findings; three non-blocking findings fixed and rechecked, three left open because they fail closed; 50 RightKitVaultProvider tests pass on macOS; iOS and watchOS builds proven only by publish-swift.yml",
+      "reviewRef": "agent-review:oracle-rks-0.11.0-346c3061d-APPROVE-2026-12-22"
     }
   ]
 }
