@@ -26,7 +26,11 @@ use zeroize::Zeroizing;
 type TestResult<T = ()> = Result<T, String>;
 
 const PASSWORD: &str = "synthetic-password-for-tests";
+/// An absolute path on this system: pairing refuses any other.
+#[cfg(not(windows))]
 const EXE: &str = "/opt/synthetic/agent-bin";
+#[cfg(windows)]
+const EXE: &str = r"C:\synthetic\agent.exe";
 const USER: &str = "1000";
 const TOKEN: &str = "synthetic-token-0123456789";
 /// An owner-defined write that the owner confirms on each use.
