@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2 — 2026-12-22
+
+- Add `AppRoot::migrate_at_launch` for an app's startup: a finished migration is recognised without the writer lock, a root that already holds the app's store is left alone, a launch waits for another launch that is migrating, and an interrupted copy is removed and made again. The state file records what the destination held before the copy (`destination_before`), so only copied entries are ever removed. `migrate_from` and `migrate_from_with` are unchanged.
+
 ## 0.3.1 — 2026-12-17
 
 - Satisfy Rust 1.100.1 `clippy::needless_bool` in `same_link_target` (#2382).
