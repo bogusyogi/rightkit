@@ -11279,7 +11279,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-credentials"
-version = "0.5.14"
+version = "0.5.15"
 dependencies = [
  "block2",
  "getrandom 0.4.3",
@@ -11310,7 +11310,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.7"
+version = "0.9.8"
 dependencies = [
  "core-foundation 0.10.1",
  "getrandom 0.4.3",
@@ -11775,7 +11775,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-engine-host"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "rightkit-child-process",
  "rightkit-daemon",
@@ -11932,7 +11932,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-fs"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "blake3",
  "libc 0.2.191",
@@ -11976,7 +11976,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-google-apis"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "base64 0.23.1",
  "futures",
@@ -12223,7 +12223,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-logs"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "getrandom 0.4.3",
  "libc 0.2.191",
@@ -12246,6 +12246,19 @@ version = "0.1.2"
 dependencies = [
  "rightkit-search",
  "serde",
+]
+
+[[package]]
+name = "rightkit-mail-agent-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "rightkit-crash",
+ "rightkit-credentials",
+ "rightkit-daemon",
+ "rightkit-doctor",
+ "rightkit-roots",
+ "serde_json",
 ]
 
 [[package]]
@@ -13312,7 +13325,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.15"
+version = "0.8.16"
 dependencies = [
  "block2",
  "libc 0.2.191",

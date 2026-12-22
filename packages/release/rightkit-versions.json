@@ -38,7 +38,7 @@
     "@rightkit/library-ui": "0.2.6",
     "@rightkit/license": "0.3.6",
     "@rightkit/lint": "0.2.3",
-    "@rightkit/logs": "0.1.8",
+    "@rightkit/logs": "0.1.9",
     "@rightkit/mail-ui": "0.2.2",
     "@rightkit/markdown-editor": "0.2.0",
     "@rightkit/media-gen-ui": "0.2.1",
@@ -227,7 +227,8 @@
       "0.1.4",
       "0.1.5",
       "0.1.6",
-      "0.1.7"
+      "0.1.7",
+      "0.1.8"
     ],
     "@rightkit/mail-ui": [
       "0.2.1"
@@ -701,9 +702,9 @@
     "rightkit-contrast": "0.1.0",
     "rightkit-control": "0.6.11",
     "rightkit-crash": "0.4.4",
-    "rightkit-credentials": "0.5.14",
+    "rightkit-credentials": "0.5.15",
     "rightkit-crypto": "0.1.4",
-    "rightkit-daemon": "0.9.7",
+    "rightkit-daemon": "0.9.8",
     "rightkit-daemon-remote": "0.1.0",
     "rightkit-db": "0.5.12",
     "rightkit-decimal": "0.1.0",
@@ -730,7 +731,7 @@
     "rightkit-doctor": "0.2.0",
     "rightkit-document-workspace": "0.2.1",
     "rightkit-embed": "0.7.2",
-    "rightkit-engine-host": "0.2.1",
+    "rightkit-engine-host": "0.2.2",
     "rightkit-evidence": "0.1.1",
     "rightkit-evidence-application": "0.2.0",
     "rightkit-evidence-commands": "0.2.1",
@@ -743,10 +744,10 @@
     "rightkit-feedback": "0.1.0",
     "rightkit-ffmpeg": "0.3.5",
     "rightkit-file-watch": "0.4.4",
-    "rightkit-fs": "0.5.4",
+    "rightkit-fs": "0.5.5",
     "rightkit-fsindex": "0.6.5",
     "rightkit-github": "0.2.1",
-    "rightkit-google-apis": "0.2.5",
+    "rightkit-google-apis": "0.2.6",
     "rightkit-google-identity": "0.3.0",
     "rightkit-gpu": "0.1.1",
     "rightkit-hooks": "0.3.2",
@@ -762,8 +763,9 @@
     "rightkit-license": "0.3.6",
     "rightkit-llm": "0.8.0",
     "rightkit-local-gen": "0.1.4",
-    "rightkit-logs": "0.4.5",
+    "rightkit-logs": "0.4.6",
     "rightkit-mail": "0.1.2",
+    "rightkit-mail-agent-cli": "0.1.0",
     "rightkit-mail-gateway": "0.2.0",
     "rightkit-mail-store": "0.2.3",
     "rightkit-mcp": "0.10.3",
@@ -830,7 +832,7 @@
     "rightkit-sync-keys": "0.1.0",
     "rightkit-sysmem": "0.1.0",
     "rightkit-system-monitor": "0.3.4",
-    "rightkit-tauri-shell": "0.8.15",
+    "rightkit-tauri-shell": "0.8.16",
     "rightkit-terminal-ui": "0.3.0",
     "rightkit-text-polish": "0.1.4",
     "rightkit-theme": "0.1.2",
@@ -1614,7 +1616,8 @@
       "0.5.10",
       "0.5.11",
       "0.5.12",
-      "0.5.13"
+      "0.5.13",
+      "0.5.14"
     ],
     "rightkit-crypto": [
       "0.1.0",
@@ -1634,7 +1637,8 @@
       "0.9.3",
       "0.9.4",
       "0.9.5",
-      "0.9.6"
+      "0.9.6",
+      "0.9.7"
     ],
     "rightkit-db": [
       "0.2.1",
@@ -1782,7 +1786,8 @@
       "0.7.1"
     ],
     "rightkit-engine-host": [
-      "0.2.0"
+      "0.2.0",
+      "0.2.1"
     ],
     "rightkit-evidence-commands": [
       "0.2.0"
@@ -1821,7 +1826,8 @@
       "0.4.18",
       "0.5.0",
       "0.5.2",
-      "0.5.3"
+      "0.5.3",
+      "0.5.4"
     ],
     "rightkit-fsindex": [
       "0.1.0",
@@ -1841,7 +1847,8 @@
       "0.2.0",
       "0.2.1",
       "0.2.3",
-      "0.2.4"
+      "0.2.4",
+      "0.2.5"
     ],
     "rightkit-google-identity": [
       "0.1.0",
@@ -1950,7 +1957,8 @@
       "0.3.3",
       "0.3.5",
       "0.4.2",
-      "0.4.3"
+      "0.4.3",
+      "0.4.5"
     ],
     "rightkit-mail-gateway": [
       "0.1.0",
@@ -2390,7 +2398,8 @@
       "0.8.11",
       "0.8.12",
       "0.8.13",
-      "0.8.14"
+      "0.8.14",
+      "0.8.15"
     ],
     "rightkit-terminal-ui": [
       "0.1.3",
