@@ -28,6 +28,8 @@ pub enum Code {
     RecoveryInvalid,
     StalePrf,
     Unsupported,
+    /// The server could not be reached or refused; nothing is lost and the call can be repeated.
+    Sync,
 }
 
 impl Code {
@@ -53,6 +55,7 @@ impl Code {
             Code::RecoveryInvalid => "recovery_invalid",
             Code::StalePrf => "stale_prf",
             Code::Unsupported => "unsupported",
+            Code::Sync => "sync",
         }
     }
 }

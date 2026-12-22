@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.1
+
+- Item summaries and earlier versions carry `hidden_fields`: the names in `secret_fields` that no plain row shows (an `attachment.*` secret, `recovery_codes`, `totp_seed`, `totp` and `hotp_seed`).
+- `vault.totp` from the browser extension waits for the window: it answers `approval_pending`, then the code once or `denied`. A program that only claims to be the browser could otherwise take the password and the code.
+- `AgentHook::agent_at_work`: while it is true the extension is refused `vault.reveal`, `vault.totp`, `vault.capture` and `vault.fill.reveal` with `agent_active`, whatever the extension itself checked.
+- A passkey's record (its private key) is never revealed and is one of `hidden_fields`. The approval for a card or an identity names every field that would be filled.
+- Calls from a command line, and the extension's own page look-ups, no longer put off the idle lock.
+- Item summaries carry `codes: {totp, hotp, recovery}`: which code commands the item can answer.
+- `vault.templates`: each field has `generate`, true for a `password` secret only, and each template has `managed_fields` (`hotp_counter` and `recovery_used`), the plain fields only the engine writes.
+- `vault.validate` takes `stored`: the secret names an item already holds. A required secret among them is present without a value.
+- `vault.reveal` and `vault.version.reveal` refuse TOTP and HOTP seeds and attachment secrets with `not_revealable`. So does `vault.owner.request`; its field `totp` gives the current code. The engine reads them itself for codes and file access.
+- `vault.save` and `vault.edit` refuse an `attachment.*` secret, set or removed, and any change to `hotp_counter` or `recovery_used`, with `invalid`. Attachment commands, HOTP, recovery codes, import, sync, passkeys and the agent call the vault directly and are unchanged.
+- The browser extension may call `vault.generate` (the password is kept in the generated history; refused while locked) and two new methods of its own: `vault.fill.list` and `vault.fill.reveal`, for one card or identity the person picked (RP-C26, RP-C27). A card's security code is given only when asked for; its PIN, a date of birth and every other field never. Every reveal waits for the window: it answers `approval_pending` until the owner decides, then `denied` or the fields, once.
+- The idle lock no longer restarts on methods a program repeats by itself: `vault.status`, `vault.owner.pending`, `vault.agent.approvals`, `vault.capture.take` and the command line's three request methods. Before, a window polling its status kept the vault open for ever.
+- The owner's command line (RP-C73): `vault.owner.request`, `vault.owner.result` and `vault.owner.cancel` for the CLI label, `vault.owner.pending` and `vault.owner.decide` for the window. Values leave once, for the one request and connection the window approved. A connection may have two requests waiting; what the caller says it runs is shown with control and direction characters escaped. New `OWNER_LINE_METHODS` and `VaultClient::owner_call`.
+- `Vault::attachment_seals`: every attachment the vault refers to, with the SHA-256 and length of its sealed bytes.
+
 ## 0.3.0
 
 - **Breaking:** `ItemDraft` has `meta` (`None` keeps the stored details) and `keep_history` (`false` for a program's own state). `ItemSummary` has `meta`. `ItemKind` has `Password` and `Record`. `Error` has `Conflict`.

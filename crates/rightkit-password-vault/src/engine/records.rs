@@ -57,7 +57,7 @@ pub(super) fn optional_text(params: &Value, name: &str) -> JobResult<Option<Stri
     }
 }
 
-fn optional_list(params: &Value, name: &str) -> JobResult<Option<Vec<String>>> {
+pub(super) fn optional_list(params: &Value, name: &str) -> JobResult<Option<Vec<String>>> {
     match params.get(name) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Array(list)) => list
@@ -163,6 +163,7 @@ fn version_json(version: &VersionInfo) -> Value {
         "origins": version.origins,
         "fields": version.fields,
         "secret_fields": version.secret_fields,
+        "hidden_fields": hidden_fields_of(&version.secret_fields),
     })
 }
 
@@ -175,7 +176,9 @@ fn template_json(template: &Template) -> Value {
             "kind": field.kind,
             "secret": field.secret,
             "required": field.required,
+            "generate": template::generates(field),
         })).collect::<Vec<_>>(),
+        "managed_fields": template::MANAGED_FIELDS,
     })
 }
 
@@ -185,6 +188,17 @@ pub(super) fn call(vault: &mut Vault, method: &str, params: &Value) -> JobResult
             let id = owner_item(vault, params)?;
             let expected = expected_revision(params)?;
             let patch = patch(vault, params)?;
+            refuse_attachment_names(
+                patch
+                    .set_secrets
+                    .keys()
+                    .chain(patch.remove_secrets.iter())
+                    .map(String::as_str),
+            )?;
+            if let Some(fields) = &patch.fields {
+                let stored = vault.get(id).map_err(vault_error)?.fields;
+                refuse_managed_change(&stored, fields)?;
+            }
             let saved = vault
                 .edit(id, expected, patch, now())
                 .map_err(vault_error)?;
@@ -197,8 +211,10 @@ pub(super) fn call(vault: &mut Vault, method: &str, params: &Value) -> JobResult
         }
         "vault.version.reveal" => {
             let id = owner_item(vault, params)?;
+            let field = text(params, "field")?;
+            refuse_unrevealable(field)?;
             let secret = vault
-                .reveal_version(id, text(params, "revision")?, text(params, "field")?)
+                .reveal_version(id, text(params, "revision")?, field)
                 .map_err(vault_error)?;
             Ok(json!({ "value": secret.expose() }))
         }
@@ -268,8 +284,15 @@ pub(super) fn call(vault: &mut Vault, method: &str, params: &Value) -> JobResult
                 .into_iter()
                 .map(|(name, value)| (name, SecretString::new(value)))
                 .collect();
-            template::validate(kind, &meta, &text_map(params, "fields")?, &secrets)
-                .map_err(vault_error)?;
+            let stored = optional_list(params, "stored")?.unwrap_or_default();
+            template::validate_with_stored(
+                kind,
+                &meta,
+                &text_map(params, "fields")?,
+                &secrets,
+                &stored,
+            )
+            .map_err(vault_error)?;
             Ok(json!({ "valid": true }))
         }
         "vault.hotp" => {

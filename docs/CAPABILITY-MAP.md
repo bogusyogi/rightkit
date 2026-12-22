@@ -64,7 +64,7 @@ Capabilities: 310 (58 with fingerprints, 252 declaration-only). Internal owners 
 | ai-keys | `rightkit-ai-keys` | none | declaration-only | 0 | rightkit-ai-keys: published 0.1.1 (crates.io) |
 | allowlisted-fetch-bridge | `rightkit-app-update` | none | declaration-only | 0 | rightkit-app-update: published 0.2.1 (crates.io) |
 | android-bridge | `rightkit-android` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-android: published 0.3.7 (crates.io) |
-| app-data-roots | `rightkit-roots` | none | declaration-only | 0 | rightkit-roots: published 0.3.0 (crates.io) |
+| app-data-roots | `rightkit-roots` | none | declaration-only | 0 | rightkit-roots: published 0.3.2 (crates.io) |
 | app-host | `rightkit-app-host` | none | declaration-only | 0 | rightkit-app-host: published 0.1.3 (crates.io) |
 | app-lock | `rightkit-app-lock` | none | declaration-only | 0 | rightkit-app-lock: published 0.1.2 (crates.io) |
 | app-manager | `rightkit-app-manager` | none | declaration-only | 0 | rightkit-app-manager: published 0.2.5 (crates.io) |

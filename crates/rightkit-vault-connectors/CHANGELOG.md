@@ -2,6 +2,7 @@
 
 ## 0.2.0
 
+- GitHub's `pr.create` asks the owner each time: it publishes the agent's own text under the owner's name.
 - `gitlab` connector: `mr.list`, read-only, on `gitlab.com`, with the `PRIVATE-TOKEN` header, an integer project id and a state enum. Keeps `iid`, `title`, `state` and `web_url`.
 - `cloudflare` connector: `zone.list`, read-only, on `api.cloudflare.com`, with `Authorization: Bearer`, `page` (1 to 100) and `per_page` (1 to 50). Keeps `id`, `name`, `status` and the total count.
 - `Gateway::standard` registers the GitHub, Stripe, GitLab and Cloudflare connectors.

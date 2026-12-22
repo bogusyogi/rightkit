@@ -16,7 +16,7 @@ use crate::extensions::{
 };
 
 /// The AAGUID this authenticator reports: all zero. With `none` attestation a client may zero it anyway
-/// (WebAuthn 6.5.1), and an all-zero AAGUID claims no identity. RightPass has no registered AAGUID yet;
+/// (WebAuthn 6.5.1), and an all-zero AAGUID claims no identity. No AAGUID is registered yet;
 /// replace this constant when one is registered (a product decision, not a code one).
 pub const AAGUID: [u8; 16] = [0u8; 16];
 

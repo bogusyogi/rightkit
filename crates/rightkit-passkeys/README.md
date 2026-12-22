@@ -18,7 +18,7 @@ The pure, platform-neutral core of a passkey (FIDO2 / WebAuthn) software authent
 - **UP and UV** come only from the `UserProof` the caller passes after it ran the prompt. `Verification` implies presence. Every ceremony needs presence; `userVerification: required` without proof of verification is an error, never a flag; `discouraged` with proof still reports UV truthfully.
 - **BE and BS**: synced credentials are BE=1 with BS set by the caller; device-bound credentials are 0 and 0. BS without BE cannot exist, in memory or in a record.
 - **Signature counter policy**: backup-eligible credentials report 0 forever (a counter shared across devices would go backwards and look like a clone; WebAuthn lets a relying party ignore a 0 counter on a multi-device credential). Device-bound credentials add 1 per assertion, applied to the credential in `get`; the caller persists it before releasing the result. At `u32::MAX` the assertion is refused, not wrapped. A record that pairs the wrong policy with its flags is refused on load.
-- **Attestation** is `none`, with an all-zero AAGUID (`AAGUID`): nothing is faked. RightPass has no registered AAGUID yet.
+- **Attestation** is `none`, with an all-zero AAGUID (`AAGUID`): nothing is faked. No AAGUID is registered yet.
 - **Client data**: `ClientData::Hash` for a platform-built `clientDataJSON` (Android, a cross-origin frame, a browser), or `ClientData::FromOrigin` to build `{"type","challenge","origin","crossOrigin":false}` from the validated origin (web, top-level frame only; challenge 16-1024 bytes).
 
 ## Client extensions
@@ -31,6 +31,18 @@ The pure, platform-neutral core of a passkey (FIDO2 / WebAuthn) software authent
 - **Last use.** A successful assertion records `last_used_at` from the caller's `now_unix`, with the counter.
 
 The core reads no clock, opens no file and holds no state. The caller passes `now_unix`, the existing credentials and the chosen credential.
+
+## Windows plugin codec (`plugin`)
+
+`rightkit_passkeys::plugin` holds the byte-level rules of a platform passkey plugin authenticator, so that an app keeps only its COM and OS glue. Everything here is pure: no OS call, no clock, no key, no file.
+
+- `plugin::cbor`: `decode` reads one CBOR value. It refuses indefinite lengths, tags, nesting deeper than 8, more than 4096 items, lengths beyond the bytes left, trailing bytes and a repeated map key (`Value::int_keyed` and `Value::text_keyed` refuse a repeat too). The writers (`uint`, `int`, `bstr`, `tstr`, `array_header`, `map_header`, `boolean`) emit shortest-form, definite heads.
+- `plugin::request`: `decode_make_credential` and `decode_get_assertion` take the CTAP2 map, with or without its one-byte command, and return typed requests. A request over 64 KiB, a malformed field, a non-boolean option or a repeated key is `Malformed`. A creation with no public-key algorithm, or `up = false` on either operation, is `Unsupported`. An allow list whose entries are all of another type or too long reports `allow_requested` with an empty `allow`, so a caller can answer "no credential" rather than "any credential".
+- `plugin::response`: `make_credential_response` (`none` attestation), `get_assertion_response` (user handle only when given), `authenticator_info`, and `ResponseFraming` (bare map, or a leading 0x00 status byte). The framing is the caller's choice; it is not a constant of this crate.
+- `plugin::verify`: `key_kind` accepts only a CNG RSA public key of at least 2048 bits (with exactly the blob's length) or a CNG P-256 ECC public key, and refuses everything else. `request_digest` is SHA-256 of the bytes as delivered. `signature_in_bounds` accepts 1 to `MAX_SIGNATURE_BYTES` (1024) bytes. The RSA-PSS salt length is `PSS_SALT_BYTES` (32).
+
+- `plugin::answer`: the WebAuthn checks on an answer from the signing service. `check_authenticator_data` binds the RP ID hash (ASCII, lower-cased; a non-ASCII RP ID is refused), requires UP and UV, and requires the attested-credential flag exactly for a creation. `check_attested_credential` requires the registered AAGUID and the reported credential id. `check_requested_credential` requires the asked-for id. `check_der_signature` accepts only a SEQUENCE of 8 to 72 bytes, the P-256 `ECDSA-Sig-Value` range. Each returns `AnswerError`, and the caller releases nothing on an error.
+The platform still supplies what this does not: the signature call, the user-verification prompt and its result, the plugin API binding and the registration of the authenticator. An unverified key blob, an unknown shape or a signature outside these bounds must make the caller refuse, never verify anyway.
 
 ## Not here
 

@@ -2,6 +2,10 @@
 
 ## 0.2.1
 
+- Adds `plugin::answer`, the WebAuthn checks on the signing service's answers (RP ID hash, UP and UV, the attested-credential flag, the registered AAGUID and reported credential id, the requested credential, and the P-256 DER signature shape), moved out of the Windows app. Each check returns `AnswerError` and releases nothing on refusal.
+
+- Adds `plugin`, the codec of a platform passkey plugin authenticator, moved out of the Windows app so that the business rules are in one place: `plugin::cbor` (a bounded CBOR reader that refuses indefinite lengths, tags, deep or oversize documents and repeated keys, and a shortest-form writer), `plugin::request` (`decode_make_credential` and `decode_get_assertion`, with the `MAX_REQUEST_BYTES` bound and the unsupported-means-refused rules), `plugin::response` (makeCredential and getAssertion responses, `authenticatorGetInfo`, and `ResponseFraming`), and `plugin::verify` (`key_kind` for CNG RSA and P-256 key blobs, `request_digest` as SHA-256 of the request bytes, `signature_in_bounds` with `MAX_SIGNATURE_BYTES`).
+- The plugin codec has its own unit tests, including hostile input, repeated keys, the allow-list rule that an unusable list is not an empty one, and the refusal of a silent creation or assertion.
 - Requires `rightkit-password-vault` 0.3.0.
 - Adds `hmac` 0.13 (PRF) to the dependencies.
 - Client extensions, typed: `credProps` (`rk` at registration), `prf` (WebAuthn Level 3: `eval` and `evalByCredential`; salt `SHA-256("WebAuthn PRF" || 0x00 || input)`, value `HMAC-SHA-256(CredRandom, salt)`, with separate user-verified and non-verified secrets drawn at registration), and `largeBlob` (up to 2048 bytes per credential, support reported at registration, read and write on assertion; a write needs user verification). Outputs are in `ClientExtensionResults` on `AttestationResult` and `AssertionResult`, not in `authenticatorData`; unknown extensions are ignored and never echoed.
@@ -12,7 +16,7 @@
 
 ## 0.2.0 (unpublished)
 
-- Replaces the 0.1.0 passkey-rs adapter (#968), which had no origin, public-suffix or app-binding checks, with a platform-neutral core (RightPass W2-02, bogusyogi/rightkit#2021). `create`, `create_with`, `candidates`, `get`, `PasskeyCredential` (versioned JSON record that keeps unknown fields), `der_signature_from_raw`, `AAGUID`.
+- Replaces the 0.1.0 passkey-rs adapter (#968), which had no origin, public-suffix or app-binding checks, with a platform-neutral core (W2-02, bogusyogi/rightkit#2021). `create`, `create_with`, `candidates`, `get`, `PasskeyCredential` (versioned JSON record that keeps unknown fields), `der_signature_from_raw`, `AAGUID`.
 - ES256 on P-256 only, `none` attestation, discoverable credentials, hand-written canonical CBOR for the COSE_Key and the attestation object.
 - Origin and RP ID checks use the `rightkit-password-vault` matcher (https only, registrable suffix of the origin host, no public suffix or IP, verified app bindings for native callers); repeated for every assertion against the credential's stored RP ID.
 - UP and UV flags are set only from the caller's `UserProof`; BE and BS follow the credential, BS never without BE; signature counter is 0 for synced credentials and increments, refused at the maximum, for device-bound ones.
@@ -23,4 +27,4 @@
 
 - New crate (#968): `CredentialStore` and `UserVerifier` traits for the consumer, `StoreAdapter` and `VerifierAdapter` onto passkey-authenticator 0.6.0 (`CredentialStore`, `UserValidationMethod`), `authenticator(...)`, `normalize_rp_id`. Built from the published docs.rs signatures of passkey-authenticator 0.6.0 and passkey-types 0.6.0 (not from the source: passkey-rs is not in the local registry cache).
 - Unverified until the gate compiles it: the `passkey_types::ctap2` paths for `Aaguid`, `Ctap2Error` and `StatusCode`, the `Ctap2Error` variants `Other`, `UnsupportedOption` and `OperationDenied`, `From<Ctap2Error> for StatusCode`, and the `passkey-crypto` 0.1 `CryptoBackend` path. A compile failure there is a path or variant name, not a design change.
-- No unit tests and no synthetic store (Adrian: end-to-end only, no dummy data). RightPass exercises it against its real vault.
+- No unit tests and no synthetic store (Adrian: end-to-end only, no dummy data). A consumer exercises it against its real vault.

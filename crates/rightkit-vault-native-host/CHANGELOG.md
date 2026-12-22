@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3
+
+- New methods `totp`, `generate`, `profiles` and `profile_fill`. Each checks the page as `fill` does, except `generate`, which names no page. Answers are rebuilt field by field.
+- `profile_fill` waits for the owner in the app: it answers `approval_pending` until then (ask again), then `denied` or the fields. New `Code` and `UpstreamError` values for these, and the engine's `no_match` and `no_secret` are no longer reported as `internal`.
+- Requires `rightkit-password-vault` 0.3.1.
+
 ## 0.1.2
 
 - Requires `rightkit-password-vault` 0.3.0.

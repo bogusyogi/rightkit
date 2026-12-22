@@ -362,12 +362,37 @@ impl Address {
     }
 }
 
+/// Plain fields only the engine writes: an HOTP counter and the used mark of recovery codes. Every item may carry
+/// them, so every template lists them. A caller may not change them.
+pub const MANAGED_FIELDS: [&str; 2] = [
+    crate::hotp::COUNTER_FIELD,
+    crate::recovery_codes::USED_FIELD,
+];
+
+/// Whether an editor offers Generate for this field. Only a password is one a generator can make; a card number,
+/// a PIN or a token comes from its issuer.
+pub fn generates(field: &FieldSpec) -> bool {
+    field.secret && field.name == "password"
+}
+
 /// Checks what an editor is about to save. Imports do not call this: a value that fails here is still kept there.
 pub fn validate(
     kind: ItemKind,
     meta: &ItemMeta,
     fields: &BTreeMap<String, String>,
     secrets: &BTreeMap<String, crate::SecretString>,
+) -> Result<()> {
+    validate_with_stored(kind, meta, fields, secrets, &[])
+}
+
+/// As [`validate`], where `stored` names the secrets the item already holds. A stored secret that is not given again
+/// is kept, so a required one among them is present.
+pub(crate) fn validate_with_stored(
+    kind: ItemKind,
+    meta: &ItemMeta,
+    fields: &BTreeMap<String, String>,
+    secrets: &BTreeMap<String, crate::SecretString>,
+    stored: &[String],
 ) -> Result<()> {
     if let Some(template) = active_template(kind, meta)? {
         for spec in template.fields {
@@ -376,6 +401,12 @@ pub fn validate(
             } else {
                 fields.get(spec.name).map(String::as_str)
             };
+            if spec.secret
+                && value.is_none()
+                && stored.iter().any(|name| name.as_str() == spec.name)
+            {
+                continue;
+            }
             match present(value) {
                 Some(value) => check_kind(spec.kind, value)?,
                 None if spec.required => return Err(refuse("a required field is missing")),

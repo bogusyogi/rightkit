@@ -85,7 +85,7 @@ devices only) or received in a wrap issued after the revocation. See the changes
 
 `SyncServer` is the trait the client talks to. `HttpSyncServer` (feature `http`, on by default, over `rightkit-http`)
 carries it to `packages/sync-worker`: the roster, the operation log and the checkpoints on the worker's `/v2/sync`
-routes, key wraps on its v1 record store (zone `wraps`, record `wrap.<recipient>.<collection>.<epoch>`, type `Wrap`,
+routes, key wraps on its v1 record store (zone `wraps`, record `wrap.<recipient>.<collection>.<epoch>.<issuer>`, type `Wrap`,
 create-only). The app injects the worker host and the token source; the crate names no host:
 
 ```rust
@@ -206,6 +206,22 @@ tombstone's vault id cannot be bound, and a later `Vault::resolve` that merges a
 other devices do not have (their import is `Detached`). Parents, timestamps and the tombstone flag are not in the
 vault's AAD; their authenticity here rests on the signature over the envelope's hash.
 
+## The driver (feature `driver`)
+
+`driver::SyncHost::new(DriverConfig { .. })` is what an engine process runs. Give its `hook` to
+`VaultCommands::with_agent` (it wraps the hook you already have) and serve `host.commands(..)` to the window only:
+`driver::SYNC_METHODS` include pairing, the recovery code and backups, which no other caller may reach. Call
+`changed()` after a write that did not go through those commands. `connect: driver::https()` is the sync worker.
+
+The files keep the formats `<prefix>-sync/1`, `<prefix>-recovery-state/1`, `<prefix>-backup/1` and `<prefix>-away/1`,
+beside the vault file and owner-only. A sync state that is damaged or missing its account stops sync: starting again
+from nothing would drop every rollback and fork protection.
+
+`vault.backup.configure {folder, every_hours?, keep?}` makes backups by themselves: while the vault is unlocked and one
+is due, a backup and the sealed attachments are written to the folder, read back and opened with the vault's key, and
+only then is a backup beyond `keep` removed. `vault.backup.status` tells the age of the last good one and the last
+error. `vault.backup.drill` is a restore in memory with the password and the Secret Key; it writes nothing to the vault.
+
 ## Public API
 
 `Roster`, `RosterEntry`, `Action`, `PairingProof`, `DeviceRecord`, `AuthorFault`; `NewDeviceSession`, `ApproverSession`,
@@ -229,6 +245,6 @@ vault's AAD; their authenticity here rests on the signature over the envelope's 
 
 ## Not in this crate
 
-The Account Root Key transfer to a new device, recovery generations (W3-04), attachments. A permanent push rejection
+The Account Root Key transfer to a new device, recovery generations (W3-04). A permanent push rejection
 from the server drops the unsent operation from the queue (the revision stays in the vault); a hostile server can
 therefore keep a write from syncing, the same way it can withhold it.

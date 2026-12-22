@@ -1,0 +1,1059 @@
+//! The operations a platform provider calls, as plain functions over plain arguments. Each takes the vault file's path (the
+//! host builds it with [`Layout::vault_path`]) and returns a `serde_json::Value`, or JSON text through [`envelope`]. Nothing
+//! here panics. Nothing carries a key or a request value in an error.
+//!
+//! Order of every passkey operation, and why:
+//!
+//! 1. Validate the layout, parse the request and the caller facts (bounded, strict).
+//! 2. Establish the caller (`caller::establish`) and let the passkey core validate it (origin, relying party, public
+//!    suffix, app binding) **before the vault file is opened**. A caller that fails never makes the file be read.
+//! 3. For a creation or an assertion, require `user_verified`: the host passes it only after its own user verification
+//!    succeeded, which is also what released the root key. Anything else is refused before the file is opened.
+//! 4. Open the vault with the root key, do the work, store what changed **before** the response is returned (a relying
+//!    party is never given a credential the vault does not hold, and a device-bound counter is saved before a signature is
+//!    released). The open takes this process's claim on the vault. A claim held by another thread (an open handle of the AutoFill
+//!    C ABI, a write in progress) is waited for; a claim held by this thread answers `locked`, because waiting would wait for
+//!    itself.
+//!
+//! [`enrol`] returns bytes: the Account Root Key, once, in a buffer that zeroes itself. The host seals it under a platform
+//! key and zeroes its own copy. Nothing is written by it. [`generate`], [`reveal_login`] and [`card_fill`] return a secret
+//! as JSON bytes in a buffer that zeroes itself; [`envelope_secret`] wraps one for a host.
+
+use std::path::Path;
+
+use base64ct::{Base64UrlUnpadded, Encoding};
+use rightkit_passkeys as pk;
+use rightkit_password_vault::{PasswordOptions, SecretKey, Vault};
+use serde::Serialize;
+use serde_json::{json, Value};
+use zeroize::Zeroizing;
+
+use crate::assetlinks;
+use crate::caller::{self, CallerFacts, Stage};
+use crate::error::Failure;
+use crate::layout::Layout;
+use crate::logins::{self, Target};
+use crate::reply::secret_json;
+use crate::session::Session;
+use crate::store;
+use crate::webauthn::{self, Purpose};
+
+/// A generated password's reply body: `{password}`.
+#[derive(Serialize)]
+struct GeneratedReply<'a> {
+    password: &'a str,
+}
+
+/// A login's reply body: `{username, password}`.
+#[derive(Serialize)]
+struct LoginReply<'a> {
+    username: &'a str,
+    password: &'a str,
+}
+
+/// Longest password an enrolment accepts.
+const MAX_PASSWORD: usize = 4096;
+/// Longest Secret Key text: the printed form is about 62 characters.
+const MAX_SECRET_KEY: usize = 256;
+/// Longest generator options text.
+const MAX_OPTIONS: usize = 4096;
+/// Longest set of characters a generator option names.
+const MAX_CHARACTERS: usize = 256;
+
+/// Wraps a result as the JSON text a host reads: `{"ok":true, ...}` or `{"ok":false,"error":<code>,"detail":<fixed text>}`.
+pub fn envelope(result: Result<Value, Failure>) -> String {
+    let value = match result {
+        Ok(Value::Object(mut map)) => {
+            map.insert("ok".to_string(), Value::Bool(true));
+            Value::Object(map)
+        }
+        Ok(other) => json!({ "ok": true, "value": other }),
+        Err(failure) => failure_value(failure),
+    };
+    value.to_string()
+}
+
+pub fn failure_value(failure: Failure) -> Value {
+    json!({ "ok": false, "error": failure.code, "detail": failure.detail })
+}
+
+/// The reply a host reads for an operation whose body holds a secret: the body with `"ok":true` first, or the refusal. The
+/// body is an object this module wrote (it always has at least one member). The reply is written into a buffer of its exact
+/// length that zeroes itself; the body zeroes itself when it is dropped.
+pub fn envelope_secret(result: Result<Zeroizing<Vec<u8>>, Failure>) -> Zeroizing<Vec<u8>> {
+    const OK_HEAD: &[u8] = b"{\"ok\":true,";
+    let body = match result {
+        Ok(body) => body,
+        Err(failure) => return failure_text(failure),
+    };
+    let Some(rest) = body.as_slice().strip_prefix(b"{") else {
+        return failure_text(Failure::internal("reply body"));
+    };
+    let mut out = Zeroizing::new(Vec::with_capacity(OK_HEAD.len() + rest.len()));
+    out.extend_from_slice(OK_HEAD);
+    out.extend_from_slice(rest);
+    out
+}
+
+/// A refusal as the secret envelope's bytes. The fallback is a fixed text, so a failure to write the refusal still answers.
+fn failure_text(failure: Failure) -> Zeroizing<Vec<u8>> {
+    secret_json(&failure_value(failure))
+        .unwrap_or_else(|_| Zeroizing::new(b"{\"ok\":false,\"error\":\"internal\"}".to_vec()))
+}
+
+fn require_verified(user_verified: bool) -> Result<(), Failure> {
+    if user_verified {
+        Ok(())
+    } else {
+        Err(Failure::new(
+            "verification_required",
+            "a passkey operation needs user verification",
+        ))
+    }
+}
+
+fn response_text(value: &Value) -> Result<Value, Failure> {
+    let text = serde_json::to_string(value).map_err(|_| Failure::internal("response json"))?;
+    Ok(json!({ "response_json": text }))
+}
+
+/// Enrols a device: opens the existing vault file at `vault_path`, unlocks it with the password and the Secret Key, and
+/// returns the Account Root Key once, as 32 bytes in a buffer that zeroes itself when it is dropped.
+///
+/// The caller must seal these bytes under its own platform key and then zero its own copy (a Java `byte[]`, a Swift `Data`
+/// or a C buffer): this crate keeps no copy. Nothing is written and no process lock is taken, because the file is not
+/// changed. A wrong password, a wrong Secret Key and an altered file all answer `unlock_failed`.
+pub fn enrol(
+    vault_path: &Path,
+    password: &str,
+    secret_key: &str,
+) -> Result<Zeroizing<Vec<u8>>, Failure> {
+    if password.is_empty() || password.len() > MAX_PASSWORD || secret_key.len() > MAX_SECRET_KEY {
+        return Err(Failure::malformed("enrolment fields"));
+    }
+    let secret = SecretKey::parse(secret_key)?;
+    let mut vault = Vault::open(vault_path)?;
+    vault.unlock(password, &secret)?;
+    let root = vault.export_root_key()?;
+    Ok(Zeroizing::new(root.expose().to_vec()))
+}
+
+/// A generated password: `{password}`, as JSON bytes in a buffer that zeroes itself. The options are a JSON object whose
+/// every member is optional: `length` (8 to 128, default 20), `lower`, `upper`, `digits`, `symbols`, `avoid_ambiguous`
+/// (booleans), `exclude` and `allowed_symbols` (text, `allowed_symbols` may be `null`), and `min_lower`, `min_upper`,
+/// `min_digits`, `min_symbols` (small counts). A member this version does not know is refused. The host must not log it.
+pub fn generate(options_json: &str) -> Result<Zeroizing<Vec<u8>>, Failure> {
+    if options_json.len() > MAX_OPTIONS {
+        return Err(Failure::malformed("generator options"));
+    }
+    let value: Value =
+        serde_json::from_str(options_json).map_err(|_| Failure::malformed("generator options"))?;
+    let members = value
+        .as_object()
+        .ok_or(Failure::malformed("generator options"))?;
+    let mut options = PasswordOptions::default();
+    for (name, member) in members {
+        match name.as_str() {
+            "length" => options.length = option_count(member)?,
+            "lower" => options.lower = option_flag(member)?,
+            "upper" => options.upper = option_flag(member)?,
+            "digits" => options.digits = option_flag(member)?,
+            "symbols" => options.symbols = option_flag(member)?,
+            "avoid_ambiguous" => options.avoid_ambiguous = option_flag(member)?,
+            "exclude" => options.exclude = option_text(member, MAX_CHARACTERS)?,
+            "allowed_symbols" => {
+                options.allowed_symbols = match member {
+                    Value::Null => None,
+                    other => Some(option_text(other, MAX_CHARACTERS)?),
+                }
+            }
+            "min_lower" => options.min_lower = option_small(member)?,
+            "min_upper" => options.min_upper = option_small(member)?,
+            "min_digits" => options.min_digits = option_small(member)?,
+            "min_symbols" => options.min_symbols = option_small(member)?,
+            _ => return Err(Failure::malformed("generator option")),
+        }
+    }
+    let password = rightkit_password_vault::generate_password(options)?;
+    secret_json(&GeneratedReply {
+        password: password.expose(),
+    })
+}
+
+fn option_flag(value: &Value) -> Result<bool, Failure> {
+    value
+        .as_bool()
+        .ok_or(Failure::malformed("generator option"))
+}
+
+fn option_count(value: &Value) -> Result<usize, Failure> {
+    value
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or(Failure::malformed("generator option"))
+}
+
+fn option_small(value: &Value) -> Result<u8, Failure> {
+    value
+        .as_u64()
+        .and_then(|n| u8::try_from(n).ok())
+        .ok_or(Failure::malformed("generator option"))
+}
+
+fn option_text(value: &Value, max: usize) -> Result<String, Failure> {
+    match value.as_str() {
+        Some(text) if text.len() <= max => Ok(text.to_string()),
+        _ => Err(Failure::malformed("generator option")),
+    }
+}
+
+/// The relying party a request names, for the host to fetch its Digital Asset Links file from. Pure.
+/// `{rp_id}`; `rp_id` is `null` when the request names none (a web caller's default, refused for an app later).
+pub fn relying_party(purpose_code: i32, request_json: &str) -> Result<Value, Failure> {
+    let purpose = Purpose::from_code(purpose_code).ok_or(Failure::malformed("purpose"))?;
+    let rp_id = match purpose {
+        Purpose::Get => webauthn::parse_get(request_json)?.rp_id,
+        Purpose::Create => webauthn::parse_create(request_json)?.rp_id,
+    };
+    Ok(json!({ "rp_id": rp_id }))
+}
+
+/// Does the relying party's assetlinks text bind this package and certificate. Pure. `{bound, reason}`.
+pub fn decide_app_binding(
+    assetlinks_json: &str,
+    package: &str,
+    cert_sha256_hex: &str,
+) -> Result<Value, Failure> {
+    let listed = assetlinks::bound_apps(assetlinks_json)?;
+    Ok(match assetlinks::observed_app(package, cert_sha256_hex) {
+        Err(reason) => json!({ "bound": false, "reason": reason.as_str() }),
+        Ok(app) if assetlinks::is_listed(&listed, &app) => {
+            json!({ "bound": true, "reason": "match" })
+        }
+        Ok(_) => json!({ "bound": false, "reason": "no_match" }),
+    })
+}
+
+/// The logins that may be offered to the target: `{logins: [{id, title, username}]}`. No secret.
+pub fn list_logins(
+    vault_path: &Path,
+    layout: &Layout,
+    root_key: &[u8],
+    target_json: &str,
+) -> Result<Value, Failure> {
+    layout.validate()?;
+    let target = Target::parse(target_json)?;
+    let scope = logins::scope(&target)?;
+    let session = Session::open(vault_path, layout, root_key)?;
+    let found: Vec<Value> = store::visible_items(&session.vault)?
+        .iter()
+        .filter(|item| logins::item_matches(&scope, item, layout))
+        .map(logins::identity)
+        .collect();
+    Ok(json!({ "logins": found }))
+}
+
+/// One login's username and password, after the target is decided again: `{username, password}`, as JSON bytes in a buffer
+/// that zeroes itself. The caller must have verified the person for this fill before it released the root key.
+pub fn reveal_login(
+    vault_path: &Path,
+    layout: &Layout,
+    root_key: &[u8],
+    item_id: &str,
+    target_json: &str,
+) -> Result<Zeroizing<Vec<u8>>, Failure> {
+    layout.validate()?;
+    let target = Target::parse(target_json)?;
+    let scope = logins::scope(&target)?;
+    let session = Session::open(vault_path, layout, root_key)?;
+    let item = store::visible_items(&session.vault)?
+        .into_iter()
+        .find(|item| item.id == item_id)
+        .ok_or(Failure::new("not_found", "no such login"))?;
+    if !logins::item_matches(&scope, &item, layout) {
+        return Err(Failure::caller_refused(
+            "the login is not bound to this target",
+        ));
+    }
+    let password = session
+        .vault
+        .reveal(&item.id, &layout.login_password_field)?;
+    let username = item.username.as_deref().unwrap_or_default();
+    secret_json(&LoginReply {
+        username,
+        password: password.expose(),
+    })
+}
+
+/// Saves a new login for the target (never an overwrite): `{id}`. The caller must have shown the person what is saved
+/// and verified them.
+pub fn save_login(
+    vault_path: &Path,
+    layout: &Layout,
+    root_key: &[u8],
+    target_json: &str,
+    title: &str,
+    username: &str,
+    password: &str,
+) -> Result<Value, Failure> {
+    layout.validate()?;
+    let target = Target::parse(target_json)?;
+    let mut session = Session::open(vault_path, layout, root_key)?;
+    let draft =
+        logins::new_login_draft(&session.vault, layout, &target, title, username, password)?;
+    let saved = session.vault.save(draft, caller::now_unix())?;
+    Ok(json!({ "id": saved.id }))
+}
+
+/// The cards and addresses a chooser may offer, `{cards: [{record_id, title, cardholder, last_four}],
+/// addresses: [{record_id, title, address_id, lines}]}`. No secret: a card's number and security code are read only by
+/// [`card_fill`].
+pub fn fill_items(vault_path: &Path, layout: &Layout, root_key: &[u8]) -> Result<Value, Failure> {
+    layout.validate()?;
+    Session::open(vault_path, layout, root_key)?.fill_items()
+}
+
+/// One card's fill values, `{cardholder, number, expiry, cvc}` (`cvc` is `null` when the card has none), as JSON bytes in a
+/// buffer that zeroes itself. The host must not log the number. The caller must have verified the person first.
+pub fn card_fill(
+    vault_path: &Path,
+    layout: &Layout,
+    root_key: &[u8],
+    record_id: &str,
+) -> Result<Zeroizing<Vec<u8>>, Failure> {
+    layout.validate()?;
+    Session::open(vault_path, layout, root_key)?.card_fill(record_id)
+}
+
+/// One address of an item, `{lines, line1, line2, city, region, postal_code, country}`, the lines in the order the
+/// country writes them. No secret.
+pub fn address_fill(
+    vault_path: &Path,
+    layout: &Layout,
+    root_key: &[u8],
+    record_id: &str,
+    address_id: &str,
+) -> Result<Value, Failure> {
+    layout.validate()?;
+    Session::open(vault_path, layout, root_key)?.address_fill(record_id, address_id)
+}
+
+/// The passkeys that may answer a get request: `{candidates: [{credential_id, user_name, user_display_name, rp_id}]}`.
+/// No key and no user handle. Needs the vault open, so the person was verified to get here; it proves no user
+/// verification for signing.
+pub fn list_passkeys(
+    vault_path: &Path,
+    layout: &Layout,
+    root_key: &[u8],
+    caller_json: &str,
+    request_json: &str,
+) -> Result<Value, Failure> {
+    layout.validate()?;
+    let facts = CallerFacts::parse(caller_json)?;
+    let request = webauthn::parse_get(request_json)?;
+    let established = caller::establish(
+        &facts,
+        Purpose::Get,
+        Stage::Listing,
+        request.rp_id.as_deref(),
+        &request.challenge,
+    )?;
+    let options = pk::RequestOptions {
+        rp_id: request.rp_id.clone(),
+        allow_credentials: request.allow.clone(),
+        user_verification: pk::UserVerification::Required,
+        extensions: pk::RequestExtensions::default(),
+    };
+    let context = caller::context(&established, pk::UserProof::None);
+    // The core validates the caller against an empty store first: a bad caller never makes the file be read.
+    pk::candidates(&options, &context, &[])?;
+    if request.allow_requested && request.allow.is_empty() {
+        return Ok(json!({ "candidates": [] }));
+    }
+    let session = Session::open(vault_path, layout, root_key)?;
+    let credentials: Vec<pk::PasskeyCredential> = store::load_passkeys(&session.vault, layout)?
+        .into_iter()
+        .map(|stored| stored.credential)
+        .collect();
+    let found = pk::candidates(&options, &context, &credentials)?;
+    let candidates: Vec<Value> = found
+        .into_iter()
+        .map(|c| {
+            json!({
+                "credential_id": Base64UrlUnpadded::encode_string(c.credential_id()),
+                "user_name": c.user_name(),
+                "user_display_name": c.user_display_name(),
+                "rp_id": c.rp_id(),
+            })
+        })
+        .collect();
+    Ok(json!({ "candidates": candidates }))
+}
+
+/// Creates and stores a passkey: `{response_json}` is the `RegistrationResponseJSON` for the platform's create response.
+pub fn create_passkey(
+    vault_path: &Path,
+    layout: &Layout,
+    root_key: &[u8],
+    caller_json: &str,
+    request_json: &str,
+    user_verified: bool,
+) -> Result<Value, Failure> {
+    layout.validate()?;
+    let facts = CallerFacts::parse(caller_json)?;
+    let request = webauthn::parse_create(request_json)?;
+    let established = caller::establish(
+        &facts,
+        Purpose::Create,
+        Stage::Signing,
+        request.rp_id.as_deref(),
+        &request.challenge,
+    )?;
+    require_verified(user_verified)?;
+    let options = pk::CreationOptions {
+        rp_id: request.rp_id.clone(),
+        user_handle: request.user_handle.clone(),
+        user_name: request.user_name.clone(),
+        user_display_name: request.user_display_name.clone(),
+        algorithms: request.algorithms.clone(),
+        exclude_credentials: request.exclude.clone(),
+        user_verification: pk::UserVerification::Required,
+        // New credentials are backup eligible (BE=1, BS=0) with a signature counter of 0: the vault syncs them, and the
+        // core reports what is true.
+        backup: pk::Backup::Synced { backed_up: false },
+        extensions: pk::CreationExtensions::default(),
+    };
+    let context = caller::context(&established, pk::UserProof::Verification);
+    // Validate the caller before the file is read, with the same check as a listing; `create` does it again before it
+    // draws a secret.
+    let probe = pk::RequestOptions {
+        rp_id: request.rp_id.clone(),
+        allow_credentials: Vec::new(),
+        user_verification: pk::UserVerification::Required,
+        extensions: pk::RequestExtensions::default(),
+    };
+    pk::candidates(&probe, &context, &[])?;
+    let mut session = Session::open(vault_path, layout, root_key)?;
+    let existing: Vec<pk::PasskeyCredential> = store::load_passkeys(&session.vault, layout)?
+        .into_iter()
+        .map(|stored| stored.credential)
+        .collect();
+    let creation = pk::create(&options, &context, &existing)?;
+    store::store_new(
+        &mut session.vault,
+        layout,
+        &creation.credential,
+        caller::now_unix(),
+    )?;
+    response_text(&webauthn::registration_json(
+        &creation.attestation,
+        established.client_data_json.as_deref(),
+    ))
+}
+
+/// Signs an assertion with the credential the person chose: `{response_json}` is the `AuthenticationResponseJSON`.
+/// `credential_id_b64` is the chosen credential's id, base64url without padding. The core checks the caller, the relying
+/// party against the credential's own and the allow list again, whatever the chooser did.
+pub fn get_assertion(
+    vault_path: &Path,
+    layout: &Layout,
+    root_key: &[u8],
+    caller_json: &str,
+    request_json: &str,
+    credential_id_b64: &str,
+    user_verified: bool,
+) -> Result<Value, Failure> {
+    layout.validate()?;
+    let facts = CallerFacts::parse(caller_json)?;
+    let request = webauthn::parse_get(request_json)?;
+    let established = caller::establish(
+        &facts,
+        Purpose::Get,
+        Stage::Signing,
+        request.rp_id.as_deref(),
+        &request.challenge,
+    )?;
+    require_verified(user_verified)?;
+    if request.allow_requested && request.allow.is_empty() {
+        return Err(Failure::new(
+            "no_credential",
+            "no usable allowed credential",
+        ));
+    }
+    let chosen = Base64UrlUnpadded::decode_vec(credential_id_b64)
+        .map_err(|_| Failure::malformed("credential id"))?;
+    let options = pk::RequestOptions {
+        rp_id: request.rp_id.clone(),
+        allow_credentials: request.allow.clone(),
+        user_verification: pk::UserVerification::Required,
+        extensions: pk::RequestExtensions::default(),
+    };
+    let context = caller::context(&established, pk::UserProof::Verification);
+    pk::candidates(&options, &context, &[])?;
+
+    let mut session = Session::open(vault_path, layout, root_key)?;
+    let mut stored = store::load_passkeys(&session.vault, layout)?;
+    let entry = stored
+        .iter_mut()
+        .find(|s| s.credential.credential_id() == chosen.as_slice())
+        .ok_or(Failure::new("no_credential", "no_credential"))?;
+    let counter_before = entry.credential.sign_count();
+    let assertion = pk::get(&options, &context, &mut entry.credential)?;
+    // A device-bound credential's counter moved: store it before the signature is released, or a replay of the counter
+    // would look like a cloned authenticator. Synced credentials report 0 and never get here.
+    if entry.credential.sign_count() != counter_before {
+        store::store_update(
+            &mut session.vault,
+            layout,
+            &entry.item,
+            &entry.credential,
+            caller::now_unix(),
+        )?;
+    }
+    response_text(&webauthn::assertion_json(
+        &assertion,
+        established.client_data_json.as_deref(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    use rightkit_password_vault::{template, ItemDraft, ItemKind, KdfParams, SecretString, Vault};
+
+    use super::*;
+    use crate::test_support::synthetic;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    // Synthetic values only: repeated patterns, example.com, no real certificate or person.
+    const CERT: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const CERT_OTHER: &str = "ff23456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const CHALLENGE: &str = "AAECAwQFBgcICQoLDA0ODw";
+    /// Synthetic passwords made at run time, so no secret literal sits in the source.
+    fn password() -> String {
+        ["correct", "horse", "battery", "staple"].join(" ")
+    }
+
+    fn saved_password() -> String {
+        ["synthetic", "pass", "3"].join("-")
+    }
+    /// Synthetic card values made at run time, so no card literal sits in the source.
+    fn card_number() -> String {
+        ["4111", "1111", "1111", "1111"].join(" ")
+    }
+    fn card_cvc() -> String {
+        ["1", "2", "3"].concat()
+    }
+    const NOW: u64 = 1_700_000_000;
+
+    fn temp_files_dir(name: &str) -> PathBuf {
+        // Unique per process, per test and per run. Not removed afterwards: the files are synthetic and live under the
+        // OS temp directory.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!(
+            "rightkit-vault-provider-{}-{nanos}-{name}",
+            std::process::id()
+        ))
+    }
+
+    /// Creates the vault file under `dir` (and its folder) and returns its root key and its Secret Key text.
+    fn make_vault(dir: &Path) -> Result<(Vec<u8>, String), Box<dyn std::error::Error>> {
+        let path = synthetic().vault_path(dir);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let (vault, kit) = Vault::create(&path, &password(), "Personal", KdfParams::minimum())?;
+        let key = vault.export_root_key()?.expose().to_vec();
+        Ok((key, kit.secret_key.to_kit_string().to_string()))
+    }
+
+    /// Adds one card and one identity with a home address to the vault under `dir`, through the session the library
+    /// opens. Returns the two record ids.
+    fn add_fill_items(
+        dir: &Path,
+        key: &[u8],
+    ) -> Result<(String, String), Box<dyn std::error::Error>> {
+        let layout = synthetic();
+        let mut session = Session::open(&layout.vault_path(dir), &layout, key)?;
+        let collection = store::target_collection(&session.vault)?;
+        let mut card_secrets = BTreeMap::new();
+        card_secrets.insert("number".to_string(), SecretString::new(card_number()));
+        card_secrets.insert("cvc".to_string(), SecretString::new(card_cvc()));
+        let mut card_fields = BTreeMap::new();
+        card_fields.insert("cardholder".to_string(), "Synthetic Holder".to_string());
+        card_fields.insert("expiry".to_string(), "12/30".to_string());
+        let card = session.vault.save(
+            ItemDraft {
+                id: None,
+                collection: collection.clone(),
+                kind: ItemKind::Card,
+                title: "Synthetic card".to_string(),
+                username: None,
+                origins: Vec::new(),
+                fields: card_fields,
+                secrets: card_secrets,
+                meta: None,
+                keep_history: true,
+            },
+            NOW,
+        )?;
+        let mut address_fields = BTreeMap::new();
+        template::set_address(
+            &mut address_fields,
+            &template::Address {
+                id: "home".to_string(),
+                line1: "1 Main St".to_string(),
+                city: "Springfield".to_string(),
+                region: "IL".to_string(),
+                postal_code: "62704".to_string(),
+                country: "US".to_string(),
+                ..template::Address::default()
+            },
+        )?;
+        let identity = session.vault.save(
+            ItemDraft {
+                id: None,
+                collection,
+                kind: ItemKind::Identity,
+                title: "Synthetic identity".to_string(),
+                username: None,
+                origins: Vec::new(),
+                fields: address_fields,
+                secrets: BTreeMap::new(),
+                meta: None,
+                keep_history: true,
+            },
+            NOW,
+        )?;
+        Ok((card.id, identity.id))
+    }
+
+    fn browser_caller(origin: &str) -> String {
+        json!({
+            "package": "com.example.browser",
+            "signer_cert_sha256": [CERT],
+            "privileged_origin": origin,
+            "client_data_hash": Base64UrlUnpadded::encode_string(&[9u8; 32]),
+        })
+        .to_string()
+    }
+
+    fn create_request(rp: &str) -> String {
+        json!({
+            "challenge": CHALLENGE,
+            "rp": { "id": rp, "name": "Example" },
+            "user": { "id": "AQID", "name": "person@example.com", "displayName": "Person" },
+            "pubKeyCredParams": [{ "type": "public-key", "alg": -7 }],
+        })
+        .to_string()
+    }
+
+    fn get_request(rp: &str, allow: &str) -> String {
+        format!(r#"{{"challenge":"{CHALLENGE}","rpId":"{rp}"{allow}}}"#)
+    }
+
+    /// A JSON value at a pointer path, or null: no indexing that could panic.
+    fn at<'a>(value: &'a Value, path: &str) -> &'a Value {
+        value.pointer(path).unwrap_or(&Value::Null)
+    }
+
+    fn code_of<T>(result: Result<T, Failure>) -> Option<&'static str> {
+        result.err().map(|f| f.code)
+    }
+
+    #[test]
+    fn a_passkey_made_in_a_privileged_browser_lists_and_signs_in_the_same_browser_only(
+    ) -> TestResult {
+        let layout = synthetic();
+        let dir = temp_files_dir("roundtrip");
+        let (key, _) = make_vault(&dir)?;
+        let path = layout.vault_path(&dir);
+        let caller = browser_caller("https://example.com");
+
+        let created = create_passkey(
+            &path,
+            &layout,
+            &key,
+            &caller,
+            &create_request("example.com"),
+            true,
+        )?;
+        let registration: Value = serde_json::from_str(
+            at(&created, "/response_json")
+                .as_str()
+                .ok_or("no response")?,
+        )?;
+        let id = at(&registration, "/id")
+            .as_str()
+            .ok_or("no id")?
+            .to_string();
+        // A privileged browser builds its own clientDataJSON: the provider leaves it out.
+        assert!(at(&registration, "/response")
+            .get("clientDataJSON")
+            .is_none());
+
+        let listed = list_passkeys(
+            &path,
+            &layout,
+            &key,
+            &caller,
+            &get_request("example.com", ""),
+        )?;
+        assert_eq!(at(&listed, "/candidates").as_array().map(Vec::len), Some(1));
+
+        let signed = get_assertion(
+            &path,
+            &layout,
+            &key,
+            &caller,
+            &get_request("example.com", ""),
+            &id,
+            true,
+        )?;
+        assert!(at(&signed, "/response_json").as_str().is_some());
+
+        // The same passkey is not offered to a look-alike origin, and an assertion for it is refused.
+        let phish = browser_caller("https://example.com.evil.test");
+        assert_eq!(
+            code_of(list_passkeys(
+                &path,
+                &layout,
+                &key,
+                &phish,
+                &get_request("example.com", "")
+            )),
+            Some("origin_refused")
+        );
+        assert!(get_assertion(
+            &path,
+            &layout,
+            &key,
+            &phish,
+            &get_request("example.com", ""),
+            &id,
+            true
+        )
+        .is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn an_app_gets_a_passkey_only_when_the_relying_party_lists_it() -> TestResult {
+        let layout = synthetic();
+        let dir = temp_files_dir("app");
+        let (key, _) = make_vault(&dir)?;
+        let path = layout.vault_path(&dir);
+        let links = |cert: &str| {
+            format!(
+                r#"[{{"relation":["delegate_permission/common.get_login_creds"],"target":{{"namespace":"android_app","package_name":"com.example.app","sha256_cert_fingerprints":["{cert}"]}}}}]"#
+            )
+        };
+        let app = |cert: &str, listed: &str| {
+            json!({
+                "package": "com.example.app",
+                "signer_cert_sha256": [cert],
+                "asset_links": links(listed),
+            })
+            .to_string()
+        };
+        let good = app(CERT, CERT);
+        let created = create_passkey(
+            &path,
+            &layout,
+            &key,
+            &good,
+            &create_request("example.com"),
+            true,
+        )?;
+        let registration: Value = serde_json::from_str(
+            at(&created, "/response_json")
+                .as_str()
+                .ok_or("no response")?,
+        )?;
+        // An app caller gets a clientDataJSON built here, naming the apk key hash and the package.
+        let client_data = at(&registration, "/response/clientDataJSON")
+            .as_str()
+            .ok_or("no client data")?;
+        let client_data = String::from_utf8(Base64UrlUnpadded::decode_vec(client_data)?)?;
+        assert!(client_data.contains(r#""type":"webauthn.create""#));
+        assert!(client_data.contains(r#""androidPackageName":"com.example.app""#));
+        assert!(client_data.contains("android:apk-key-hash:"));
+
+        // A repackaged app (same package, other certificate) is refused for the listing and the signature alike.
+        let repackaged = app(CERT_OTHER, CERT);
+        assert_eq!(
+            code_of(list_passkeys(
+                &path,
+                &layout,
+                &key,
+                &repackaged,
+                &get_request("example.com", "")
+            )),
+            Some("app_not_bound")
+        );
+        let id = at(&registration, "/id").as_str().ok_or("no id")?;
+        assert_eq!(
+            code_of(get_assertion(
+                &path,
+                &layout,
+                &key,
+                &repackaged,
+                &get_request("example.com", ""),
+                id,
+                true
+            )),
+            Some("app_not_bound")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn nothing_is_signed_or_created_without_user_verification() -> TestResult {
+        let layout = synthetic();
+        let dir = temp_files_dir("proof");
+        let (key, _) = make_vault(&dir)?;
+        let path = layout.vault_path(&dir);
+        let caller = browser_caller("https://example.com");
+        assert_eq!(
+            code_of(create_passkey(
+                &path,
+                &layout,
+                &key,
+                &caller,
+                &create_request("example.com"),
+                false
+            )),
+            Some("verification_required")
+        );
+        assert_eq!(
+            code_of(get_assertion(
+                &path,
+                &layout,
+                &key,
+                &caller,
+                &get_request("example.com", ""),
+                "AQIDBAUGBwgJCgsMDQ4PEA",
+                false,
+            )),
+            Some("verification_required")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_caller_never_makes_the_vault_be_read() {
+        // No vault exists here: a read would answer `no_vault`. The caller is refused first.
+        let layout = synthetic();
+        let missing = Path::new("/nonexistent-rightkit-provider-dir/vault/vault.rkpv");
+        let phish = browser_caller("https://evil.test");
+        assert_eq!(
+            code_of(list_passkeys(
+                missing,
+                &layout,
+                &[0u8; 32],
+                &phish,
+                &get_request("example.com", "")
+            )),
+            Some("origin_refused")
+        );
+    }
+
+    #[test]
+    fn a_refused_caller_never_makes_the_vault_be_read_on_creation_either() {
+        let layout = synthetic();
+        let missing = Path::new("/nonexistent-rightkit-provider-dir/vault/vault.rkpv");
+        let phish = browser_caller("https://example.com.evil.test");
+        assert_eq!(
+            code_of(create_passkey(
+                missing,
+                &layout,
+                &[0u8; 32],
+                &phish,
+                &create_request("example.com"),
+                true,
+            )),
+            Some("origin_refused")
+        );
+    }
+
+    #[test]
+    fn an_allow_list_of_unusable_entries_lists_nothing() -> TestResult {
+        let layout = synthetic();
+        let missing = Path::new("/nonexistent-rightkit-provider-dir/vault/vault.rkpv");
+        let caller = browser_caller("https://example.com");
+        let request = get_request(
+            "example.com",
+            r#","allowCredentials":[{"type":"other","id":"AQID"}]"#,
+        );
+        let listed = list_passkeys(missing, &layout, &[0u8; 32], &caller, &request)?;
+        assert_eq!(at(&listed, "/candidates").as_array().map(Vec::len), Some(0));
+        Ok(())
+    }
+
+    #[test]
+    fn the_wrong_root_key_opens_nothing() -> TestResult {
+        let layout = synthetic();
+        let dir = temp_files_dir("wrongkey");
+        make_vault(&dir)?;
+        let path = layout.vault_path(&dir);
+        let caller = browser_caller("https://example.com");
+        assert_eq!(
+            code_of(list_passkeys(
+                &path,
+                &layout,
+                &[1u8; 32],
+                &caller,
+                &get_request("example.com", "")
+            )),
+            Some("unlock_failed")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_login_is_saved_listed_and_revealed_only_for_its_own_target() -> TestResult {
+        let layout = synthetic();
+        let dir = temp_files_dir("login");
+        let (key, _) = make_vault(&dir)?;
+        let path = layout.vault_path(&dir);
+        let page = json!({ "package": "com.example.browser", "signer_cert_sha256": [CERT], "web_origin": "https://example.com", "origin_framework_verified": true }).to_string();
+        let saved = save_login(
+            &path,
+            &layout,
+            &key,
+            &page,
+            "Example",
+            "person",
+            &saved_password(),
+        )?;
+        let id = at(&saved, "/id").as_str().ok_or("no id")?.to_string();
+
+        let listed = list_logins(&path, &layout, &key, &page)?;
+        assert_eq!(at(&listed, "/logins").as_array().map(Vec::len), Some(1));
+        let revealed: Value =
+            serde_json::from_slice(&reveal_login(&path, &layout, &key, &id, &page)?)?;
+        assert_eq!(*at(&revealed, "/password"), saved_password());
+
+        let other = json!({ "package": "com.example.browser", "signer_cert_sha256": [CERT], "web_origin": "https://example.org", "origin_framework_verified": true }).to_string();
+        assert_eq!(
+            code_of(reveal_login(&path, &layout, &key, &id, &other)),
+            Some("caller_refused")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_device_enrols_once_with_its_password_and_secret_key() -> TestResult {
+        let dir = temp_files_dir("enrol");
+        let (key, kit) = make_vault(&dir)?;
+        let path = synthetic().vault_path(&dir);
+        let root = enrol(&path, &password(), &kit)?;
+        assert_eq!(root.as_slice(), key.as_slice());
+        assert_eq!(
+            code_of(enrol(&path, "not the password", &kit)),
+            Some("unlock_failed")
+        );
+        let absent = dir.join("absent").join("vault.rkpv");
+        assert_eq!(code_of(enrol(&absent, &password(), &kit)), Some("no_vault"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_generated_password_follows_its_options_and_a_bad_option_is_refused() -> TestResult {
+        let bytes = generate(r#"{"length":24,"symbols":false}"#)?;
+        let value: Value = serde_json::from_slice(&bytes)?;
+        let text = at(&value, "/password").as_str().ok_or("no password")?;
+        assert_eq!(text.len(), 24);
+        assert!(text.bytes().all(|b| b.is_ascii_alphanumeric()));
+        assert_eq!(code_of(generate(r#"{"length":3}"#)), Some("malformed"));
+        assert_eq!(code_of(generate(r#"{"unknown":1}"#)), Some("malformed"));
+        assert_eq!(code_of(generate("[]")), Some("malformed"));
+        Ok(())
+    }
+
+    #[test]
+    fn cards_and_addresses_are_listed_and_filled_only_for_their_own_records() -> TestResult {
+        let layout = synthetic();
+        let dir = temp_files_dir("fill");
+        let (key, _) = make_vault(&dir)?;
+        let (card_id, identity_id) = add_fill_items(&dir, &key)?;
+        let path = layout.vault_path(&dir);
+
+        let listed = fill_items(&path, &layout, &key)?;
+        assert_eq!(at(&listed, "/cards").as_array().map(Vec::len), Some(1));
+        assert_eq!(*at(&listed, "/cards/0/last_four"), json!("1111"));
+        assert_eq!(*at(&listed, "/addresses/0/address_id"), json!("home"));
+        assert!(at(&listed, "/cards/0/number").is_null());
+
+        let card: Value = serde_json::from_slice(&card_fill(&path, &layout, &key, &card_id)?)?;
+        assert_eq!(*at(&card, "/number"), json!(card_number()));
+        assert_eq!(*at(&card, "/cvc"), json!(card_cvc()));
+
+        let address = address_fill(&path, &layout, &key, &identity_id, "home")?;
+        assert_eq!(*at(&address, "/lines/0"), json!("1 Main St"));
+        assert_eq!(
+            code_of(address_fill(&path, &layout, &key, &identity_id, "work")),
+            Some("not_found")
+        );
+        assert_eq!(
+            code_of(card_fill(&path, &layout, &key, &identity_id)),
+            Some("not_found")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_envelope_names_ok_and_never_carries_a_value_in_an_error() -> TestResult {
+        let ok: Value = serde_json::from_str(&envelope(Ok(json!({"a": 1}))))?;
+        assert_eq!(*at(&ok, "/ok"), json!(true));
+        let err: Value = serde_json::from_str(&envelope(Err(Failure::malformed("challenge"))))?;
+        assert_eq!(*at(&err, "/ok"), json!(false));
+        assert_eq!(*at(&err, "/error"), json!("malformed"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_secret_envelope_puts_ok_first_and_a_refusal_carries_no_body() -> TestResult {
+        let body = secret_json(&json!({ "password": saved_password() }))?;
+        let ok: Value = serde_json::from_slice(&envelope_secret(Ok(body)))?;
+        assert_eq!(*at(&ok, "/ok"), json!(true));
+        assert_eq!(*at(&ok, "/password"), saved_password());
+        let err: Value = serde_json::from_slice(&envelope_secret(Err(Failure::malformed(
+            "generator options",
+        ))))?;
+        assert_eq!(*at(&err, "/ok"), json!(false));
+        assert_eq!(*at(&err, "/error"), json!("malformed"));
+        assert!(at(&err, "/password").is_null());
+        Ok(())
+    }
+
+    #[test]
+    fn the_binding_decision_reports_a_reason() -> TestResult {
+        let links = format!(
+            r#"[{{"relation":["delegate_permission/common.get_login_creds"],"target":{{"namespace":"android_app","package_name":"com.example.app","sha256_cert_fingerprints":["{CERT}"]}}}}]"#
+        );
+        let yes = decide_app_binding(&links, "com.example.app", CERT)?;
+        assert_eq!(*at(&yes, "/bound"), json!(true));
+        let no = decide_app_binding(&links, "com.example.app", CERT_OTHER)?;
+        assert_eq!(*at(&no, "/reason"), json!("no_match"));
+        let bad = decide_app_binding(&links, "example", CERT)?;
+        assert_eq!(*at(&bad, "/reason"), json!("bad_app_id"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_relying_party_is_read_from_either_request() -> TestResult {
+        let get = relying_party(0, &get_request("example.com", ""))?;
+        assert_eq!(*at(&get, "/rp_id"), json!("example.com"));
+        let create = relying_party(1, &create_request("example.com"))?;
+        assert_eq!(*at(&create, "/rp_id"), json!("example.com"));
+        assert!(relying_party(7, "{}").is_err());
+        Ok(())
+    }
+}

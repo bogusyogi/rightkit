@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-wasm"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 rust-version = "1.98.0"
 description = "WebAssembly binding of the RightPass vault core for the web vault (W3-06, W3-07): the exact surface of web/src/crypto/pkg.d.ts (VaultCore, generate_password, abi_version, kdf_capacity_kib) and web/src/enroll/pkg-enroll.d.ts (pairing as the new device, recovery proof, roster verification, passkey PRF unlock) over rightkit-password-vault and rightkit-vault-sync with no filesystem. Keys live in wasm linear memory and are zeroed on lock and on drop; a secret crosses the boundary only as the return value of an explicit reveal or generate call; the browser stores ciphertext only. The same API builds natively as a plain Rust library."
@@ -28,7 +28,7 @@ getrandom = "0.4"
 # W3-07 enrollment. The signed roster, the pairing short code and the sealed enrollment bundle come from
 # rightkit-vault-sync (`enroll`, 0.1.1) with no HTTP stack; the primitives below build only the constructions neither
 # vault crate exposes (the PRF wrap, the recovery proof). Same versions and features as the two crates they sit beside.
-rightkit-vault-sync = { version = "0.1.2", path = "../rightkit-vault-sync", default-features = false }
+rightkit-vault-sync = { version = "0.1.3", path = "../rightkit-vault-sync", default-features = false, features = ["mirror"] }
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
 ed25519-dalek = "3"
 hkdf = "0.13"

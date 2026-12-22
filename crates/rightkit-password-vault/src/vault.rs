@@ -1376,6 +1376,11 @@ impl Vault {
         self.head_infos(item)
     }
 
+    /// Does the file hold anything of item `id`, its deletion included?
+    pub fn has_record(&self, id: &str) -> bool {
+        self.file.items.iter().any(|item| item.id == id)
+    }
+
     /// Items with more than one head that still have a live head, in file order. Resolve each with `resolve`.
     pub fn conflicts(&self) -> Result<Vec<Conflict>> {
         let mut out = Vec::new();

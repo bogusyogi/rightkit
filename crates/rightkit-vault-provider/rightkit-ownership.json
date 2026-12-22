@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-vault-provider",
+  "capabilities": [
+    {
+      "capability": "vault-provider",
+      "summary": "Shared core of a vault's platform providers: open the vault file with a root key, list and reveal logins for a verified target, save a login, create and sign passkeys through rightkit-passkeys, enrol a phone, fill cards and addresses, and the AutoFill calls of a read-only copy; safe Rust, no JNI, no C ABI; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

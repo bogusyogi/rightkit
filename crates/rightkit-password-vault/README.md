@@ -43,11 +43,14 @@ window and the CLI are thin clients.
 - Every call checks that the caller is signed by `signer` (`PeerPolicy`: macOS team identifier, Windows Authenticode
   signer). The `hello` app label only picks the method list.
 - The window app may call every `vault.*` method except the agent endpoint's. The CLI app may call `CLI_METHODS` only:
-  `vault.status`, `vault.lock`, `vault.list`, `vault.matches`, `vault.generate`. It can never reveal, unlock, save or
-  delete, and it gets no `vault.agent.*` method.
+  `vault.status`, `vault.lock`, `vault.list`, `vault.matches`, `vault.generate`. It can never unlock, save or
+  delete, and it gets no `vault.agent.*` method. Beside them it has `OWNER_LINE_METHODS`: it asks for named fields with
+  `vault.owner.request`, the window shows the request (`vault.owner.pending`) and answers it (`vault.owner.decide`), and
+  `vault.owner.result` gives the values once, on that connection, within two minutes. The program and arguments of a run are
+  the caller's own words: the window must say so.
 - `BrokerConfig::agent_app(label)` adds the agent endpoint (the MCP server). That label may call `AGENT_METHODS` only and
   none of the window's or the CLI's methods; its calls do not refresh the idle lock. Unset, there is no agent endpoint.
-- `BrokerConfig::extension_app(label)` adds the browser extension's endpoint (the native messaging host). That label may call `EXTENSION_METHODS` only: `vault.status`, `vault.matches`, `vault.reveal` and `vault.capture`. The engine limits its `vault.reveal` to the `password` of a login the `url` parameter matches exactly, and `vault.capture` only queues a login in memory for the owner (the window empties the queue with `vault.capture.take`). An empty, `*` or colliding label is ignored. Unset, there is no extension endpoint.
+- `BrokerConfig::extension_app(label)` adds the browser extension's endpoint (the native messaging host). That label may call `EXTENSION_METHODS` only: `vault.status`, `vault.matches`, `vault.reveal`, `vault.totp`, `vault.capture`, `vault.generate`, `vault.fill.list` and `vault.fill.reveal`. The engine limits its `vault.reveal` to the `password` of a login the `url` parameter matches exactly, and `vault.capture` only queues a login in memory for the owner (the window empties the queue with `vault.capture.take`). An empty, `*` or colliding label is ignored. Unset, there is no extension endpoint.
 - The keys drop after `idle_lock` without a call (5 minutes by default; checked every 5 s), on `Broker::lock_now` (call it
   on session lock, suspend and user switch) and when the broker drops.
 

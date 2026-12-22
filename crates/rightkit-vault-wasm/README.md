@@ -10,7 +10,7 @@ The WebAssembly binding of the RightPass vault core, for the web vault (W3-06). 
 
 | pkg.d.ts | Rust (`Core` or free function) | Notes |
 | --- | --- | --- |
-| `abi_version()` | `ABI_VERSION` | 2 |
+| `abi_version()` | `ABI_VERSION` | 3 |
 | `kdf_capacity_kib()` | `kdf_capacity_kib()` | 212 992 KiB: the 256 MiB ceiling less a 48 MiB reserve |
 | `generate_password(optionsJson)` | `generate_password` | a missing option keeps the generator's default |
 | `VaultCore.create(password, kdfJson, deviceId, nowSeconds)` | `Core::create` | returns `{ core, resultJson }`, `resultJson` = `{ "kit", "persisted" }` |
@@ -39,7 +39,8 @@ Also in the Rust API only (not exported to JS, to keep the surface exactly `pkg.
 | `RecoveryProof` | `RecoveryKeys` | a code is `RPR1` then 26 to 52 Crockford base32 symbols; lookup id, Ed25519 key and signatures are HKDF-SHA256 over the canonical code and the account |
 | `roster_verify` | `roster_verify` | the roster must start at its first entry; the generation reported is the pin's, because the roster carries none |
 | `VaultCore.sealForPrf`, `accountId`, `prf_canary_*`, `vault_open_with_prf` | `Core::seal_for_prf`, `Core::open_with_prf`, `canary_seal`, `canary_open` | HKDF-SHA256 over the PRF output, salted with the record's salt, bound to account, device, credential and purpose |
-| `RecoveryNew` | declared only | every call throws `unsupported`: the recovery lifecycle needs an account signing key and generation statements that the crates below do not have |
+| `RecoveryNew.start(code, account)`, `acceptBundle`, `prepare` | `RecoverySession` | recovery of an account into this browser: the server's bundle checked against the Emergency Kit's root device and generation, the entry that enrolls this browser, a new recovery code, and a sealed `record` to store BEFORE the entry is sent |
+| `VaultSync.open`, `pass`, `finishRecovery` | `WebSync` | sync as a device of the account, through a synchronous `fetch(post, path, bearer, body)` the web worker supplies. Store `state` and `persisted` in one transaction. After a recovery, call `finishRecovery(core, record, acceptMissing, ...)` until `finished` is true, show `newRecoveryCode`, then delete the record. `missingKeys` above 0: another device must sync first, or the person accepts the loss |
 
 Byte layouts (`pairing.rs`, `prf.rs`, `recovery.rs`, `crypt.rs`) are written in the module docs. A roster entry is the JSON `rightkit-vault-sync` writes; the action may be spelled `enroll` or `Enroll`.
 

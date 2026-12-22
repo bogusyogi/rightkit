@@ -1,4 +1,4 @@
-//! Passkey authenticator core for Right Suite apps (RightPass W2-02): the pure, platform-neutral part of
+//! Passkey authenticator core for Right Suite apps (W2-02): the pure, platform-neutral part of
 //! a FIDO2 / WebAuthn software authenticator. The Windows plugin (W2-03), the Apple extension (W2-04), the
 //! Android provider (W2-05) and the browser extension (W2-06) each do their own prompting and OS plumbing
 //! and call this for everything that has to be byte-exact.
@@ -49,6 +49,7 @@ mod context;
 mod credential;
 mod error;
 mod extensions;
+pub mod plugin;
 
 pub use ceremony::{
     candidates, chooser_entries, create, create_with, der_signature_from_raw, get,

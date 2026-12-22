@@ -951,7 +951,7 @@ fn post_is_a_write_and_get_is_not() -> Result<(), Box<dyn std::error::Error>> {
     );
     let (plan, _) = gateway.plan(&create)?;
     assert!(plan.is_write());
-    assert!(!plan.owner_confirms_each_use());
+    assert!(plan.owner_confirms_each_use());
     let read = call(
         "github",
         "pr.read",

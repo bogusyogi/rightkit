@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.6
+
+- Recovery works (RP-C08): `RecoveryNew.start(code, account)`, `acceptBundle` and `prepare` replace the stub, and `VaultSync.finishRecovery` takes the collection keys over from the old code's device and replaces that device by the new code's. A recovery that is cut at any request is finished by the next tab from the sealed `record`, which also holds the new code: `finishRecovery(core, record, acceptMissing, fetch, nowMs)` returns it as `newRecoveryCode` once `finished` is true. `missingKeys` says how many collection keys the old code can no longer open; the recovery waits for them unless `acceptMissing` is true. The used code's device stays active until `finished`.
+- `VaultSync`: the browser syncs as a device of the account with the engine the desktop runs (`rightkit-vault-sync` `mirror` and `wire`), signing in with its own key. New error code `sync`.
+- `abi_version` is 3. No specialist review of the recovery construction.
+
 ## 0.1.5
 
 - Fixes RP-C03: a head replaced while a queued sync operation still names it is no longer deleted. The core keeps the set of queued revisions (`build_delta` adds on enqueue, `acknowledge` removes) and rebuilds it on `open` and `open_with_prf` from the stored queue.

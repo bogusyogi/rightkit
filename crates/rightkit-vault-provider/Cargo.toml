@@ -1,0 +1,43 @@
+[package]
+name = "rightkit-vault-provider"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "The shared core of a vault's platform providers: open the vault file with a root key, list and reveal logins for a verified target, save a login, and create and sign passkeys through rightkit-passkeys. Safe Rust only; the app's boundary (JNI, C ABI, JSON envelope) is the app's own."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["password-manager", "vault", "passkey", "autofill"]
+categories = ["authentication"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[dependencies]
+rightkit-password-vault = { version = "0.3.1", path = "../rightkit-password-vault", features = ["root-key"] }
+rightkit-passkeys = { version = "0.2.1", path = "../rightkit-passkeys" }
+base64ct = { version = "1.8", features = ["alloc"] }
+psl = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+zeroize = "1.9"
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "pure functions over caller-supplied data and one vault file per call; the process lock is a static mutex held only for the life of one call. No thread, task, timer or listener of its own; it reads the system clock only to pass the current Unix time to a save or a passkey operation."
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[lints.clippy]
+allow_attributes = "deny"
+dbg_macro = "deny"
+disallowed_methods = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+let_underscore_must_use = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unused_result_ok = "deny"
+unwrap_used = "deny"

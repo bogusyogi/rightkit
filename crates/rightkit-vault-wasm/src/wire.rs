@@ -298,6 +298,18 @@ pub struct FileSkeleton {
     pub items: Vec<serde_json::Value>,
 }
 
+/// The collections of a vault file and the ids of its items.
+#[derive(Deserialize)]
+pub struct FileFront {
+    pub collections: Vec<FileCollection>,
+    pub items: Vec<FileItemId>,
+}
+
+#[derive(Deserialize)]
+pub struct FileItemId {
+    pub id: String,
+}
+
 /// Just the KDF cost of a vault file, to check it fits before any work is done.
 #[derive(Deserialize)]
 pub struct FileKdfProbe {

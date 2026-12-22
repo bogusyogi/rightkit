@@ -1,4 +1,4 @@
-//! Signed device roster and client sync for the RightPass vault (work orders W3-01 and W3-03).
+//! Signed device roster and client sync for the RightPass vault.
 //!
 //! The server is treated as hostile. It stores and orders signed ciphertext. Every key and every membership
 //! decision is checked on a device the owner controls.
@@ -21,25 +21,34 @@
 //! * [`bridge`]: the one table between the vault's revision ids and the sync log's revisions and operation ids.
 //! * [`client`]: [`SyncClient`], the offline queue, the sync pass and the snapshot a host persists.
 //!
-//! The crate holds no clock and starts no thread: the host passes `now_ms` and calls `sync` on its own tick. It
-//! has not had an independent cryptographic review; see the README before storing anything real.
+//! * [`driver`] (feature `driver`): the host an engine process runs between its vault and the sync worker.
+//!
+//! Without `driver` the crate holds no clock and starts no thread: the host passes `now_ms` and calls `sync` on its
+//! own tick. It has not had an independent cryptographic review; see the README before storing anything real.
 
 pub mod bridge;
 pub mod checkpoint;
 pub mod client;
 mod codec;
+#[cfg(feature = "driver")]
+pub mod driver;
 pub mod enroll;
 pub mod error;
 #[cfg(feature = "http")]
 pub mod http;
 pub mod identity;
 pub mod keydist;
+#[cfg(feature = "mirror")]
+pub mod mirror;
 pub mod ops;
 pub mod pairing;
 pub mod recovery;
+pub mod recovery_device;
 pub mod roster;
+pub mod session;
 pub mod state;
 pub mod transport;
+pub mod wire;
 
 pub use bridge::{RevisionLink, RevisionMap};
 pub use checkpoint::SignedCheckpoint;
@@ -51,7 +60,7 @@ pub use codec::{random_id, Hash, ZERO_HASH};
 pub use enroll::{open_bundle, seal_bundle, BundleContents, EnrollTranscript};
 pub use error::{Error, Result};
 #[cfg(feature = "http")]
-pub use http::{HttpSyncServer, TokenSource};
+pub use http::{device_tokens, HttpSyncServer, TokenSource};
 pub use identity::{DeviceId, DeviceKeys};
 pub use keydist::{
     key_id, open_collection_name, seal_collection_name, CollectionMetaEnvelope, KeyBook,
@@ -65,12 +74,14 @@ pub use recovery::{
     canonicalize as canonicalize_recovery_code, generate_code as generate_recovery_code,
     RecoveryKeys, CODE_PREFIX as RECOVERY_CODE_PREFIX,
 };
+pub use recovery_device::{enroll_with_recovery, recovery_device_keys, recovery_device_seeds};
 pub use roster::{
     Action, Applied, AuthorFault, DeviceRecord, PairingProof, Revocation, Roster, RosterEntry,
     MAX_DEVICES,
 };
+pub use session::{session_bytes, sign_in, sign_session, SessionChallenge};
 pub use state::{ItemView, Refusal, Revision};
 pub use transport::{
-    refusal_from_worker, AppendOutcome, OpPage, PushItem, PushOutcome, RefusalCode, Route,
-    ServerOp, SyncServer, TransportError,
+    refusal_from_worker, AppendOutcome, FileStore, OpPage, PushItem, PushOutcome, RefusalCode,
+    Route, ServerOp, StoredFile, SyncServer, TransportError,
 };

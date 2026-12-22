@@ -30,8 +30,8 @@ use crate::prf::{self, Bound, PrfInput, VaultSeal};
 use crate::totp;
 use crate::wire::{
     Bytes, CollectionInfoWire, CollectionWire, DeltaWire, DraftWire, EnvelopeTime, EpochKeyWire,
-    FileCollection, FileEpochKey, FileHeaderProbe, FileKdf, FileKdfProbe, FileSkeleton, HeaderWire,
-    ImportResultWire, KdfWire, MetaWire, OptionsWire, PendingOpWire, PersistedWire,
+    FileCollection, FileEpochKey, FileFront, FileHeaderProbe, FileKdf, FileKdfProbe, FileSkeleton,
+    HeaderWire, ImportResultWire, KdfWire, MetaWire, OptionsWire, PendingOpWire, PersistedWire,
     RemoveResultWire, RevisionWire, SaveResultWire, SummaryWire, TotpWire,
 };
 use crate::{
@@ -883,6 +883,57 @@ impl Core {
     }
 
     // ---- writing -----------------------------------------------------------------------------------------------
+
+    pub(crate) fn check_open(&self) -> Result<()> {
+        self.ready()
+    }
+
+    pub(crate) fn vault_mut(&mut self) -> &mut Vault {
+        &mut self.vault
+    }
+
+    /// The Account Root Key of the open vault, for the device keys sealed under it.
+    pub(crate) fn root_key(&self) -> Result<RootKey> {
+        self.ready()?;
+        self.vault.export_root_key().map_err(from_vault)
+    }
+
+    /// The sync state now holds every queued revision.
+    pub(crate) fn clear_queue(&mut self) {
+        self.pending.clear();
+    }
+
+    /// Everything the browser stores, written whole: a sync pass can change any item, a collection or its keys. One
+    /// envelope per head, tombstones included, and no queue.
+    pub(crate) fn persisted(&mut self, meta: &MetaWire) -> Result<PersistedWire> {
+        self.ready()?;
+        let bytes = self.vault.to_bytes().map_err(from_vault)?;
+        let file: FileFront = serde_json::from_slice(&bytes).map_err(|_| CoreError::internal())?;
+        let mut revisions = Vec::new();
+        for item in &file.items {
+            for id in self.head_set(&item.id)? {
+                let envelope = self
+                    .vault
+                    .export_revision(&item.id, &id)
+                    .map_err(from_vault)?;
+                revisions.push(RevisionWire {
+                    revision_id: id,
+                    item_id: item.id.clone(),
+                    collection_id: envelope.collection().to_string(),
+                    epoch: envelope.epoch(),
+                    tombstone: envelope.is_tombstone(),
+                    parents: envelope.parents().to_vec(),
+                    bytes: Bytes(envelope.to_bytes().map_err(from_vault)?),
+                });
+            }
+        }
+        Ok(PersistedWire {
+            meta: meta.clone(),
+            collections: file.collections.into_iter().map(collection_wire).collect(),
+            revisions,
+            queue: Vec::new(),
+        })
+    }
 
     /// Create an item or write a new revision. Returns `{item, delta}` as JSON: the item's non-secret view and what to
     /// store (the new head envelope, the head it replaced, one queued sync operation).

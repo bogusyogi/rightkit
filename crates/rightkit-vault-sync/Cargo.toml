@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-sync"
-version = "0.1.2"
+version = "0.1.4"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Signed device roster and client sync for the RightPass vault: an append-only Ed25519 roster with short-code pairing, a ciphertext-only operation log with conflict heads, tombstones, signed checkpoints and rollback detection, an offline queue with idempotent operation ids, and collection keys wrapped to each active device."
@@ -15,10 +15,19 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 default = ["http"]
 # `HttpSyncServer`: the `SyncServer` trait over `rightkit-http` for the sync worker. Off, the crate has no HTTP stack.
 http = ["dep:rightkit-http"]
+# `driver::SyncHost`: the crate between an unlocked `rightkit-password-vault` and the sync worker, for an engine process.
+# One thread while the vault is unlocked, the `vault.sync.*`, `vault.recovery.*`, `vault.backup.*` and `vault.travel.*`
+# window methods, joining a new device, recovery registration and backups.
+driver = ["http", "mirror", "rightkit-password-vault/engine", "dep:rightkit-credentials", "dep:rightkit-fs"]
+# `mirror::Mirror`: keeps an unlocked vault and a `SyncClient` in line, with no thread, file or HTTP of its own.
+mirror = ["dep:rightkit-password-vault"]
 
 [dependencies]
 rightkit-identity = { version = "0.1.3", path = "../rightkit-identity" }
 rightkit-http = { version = "0.4.1", path = "../rightkit-http", optional = true }
+rightkit-password-vault = { version = "0.3.1", path = "../rightkit-password-vault", optional = true, features = ["root-key"] }
+rightkit-credentials = { version = "0.5.14", path = "../rightkit-credentials", optional = true }
+rightkit-fs = { version = "0.5.4", path = "../rightkit-fs", optional = true, features = ["fs"] }
 thiserror = "2"
 getrandom = "0.4"
 zeroize = "1.9"
@@ -31,5 +40,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [package.metadata.rightkit]
-continuous = false
-continuous_reason = "pure state machines over caller-supplied data: no thread, task, sleep, timer, listener, watcher or resident static and no clock read (the caller passes the time in milliseconds); every call is synchronous, bounded and driven by the host's sync tick."
+continuous = true
+continuous_reason = "feature `driver` only: one thread while the vault is unlocked and a sync host is set, waiting on a channel with a 60 s pass; it writes its state and ends on lock. Without `driver` the crate is state machines over caller-supplied data with no thread, timer or clock read."
+
+[[test]]
+name = "driver"
+required-features = ["driver"]

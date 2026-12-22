@@ -349,6 +349,35 @@ impl Vault {
         Ok(out)
     }
 
+    /// The attachments every item refers to, as [`Vault::attachment_ids`] finds them: id to the SHA-256 (hex) and length of
+    /// the sealed bytes, which is what a store needs to carry them. An error when one of them cannot be read.
+    pub fn attachment_seals(&self) -> Result<BTreeMap<String, (String, u64)>> {
+        let mut out = BTreeMap::new();
+        let mut keep = |secrets: &BTreeMap<String, String>| -> Result<()> {
+            for (name, value) in secrets {
+                if name.starts_with(crate::attachment::FIELD_PREFIX) {
+                    let secret = SecretString::new(value.clone());
+                    let found = crate::attachment::Attachment::from_secret(&secret)?;
+                    out.insert(
+                        found.id().to_string(),
+                        (found.sealed_sha256().to_string(), found.sealed_size()),
+                    );
+                }
+            }
+            Ok(())
+        };
+        for stored in &self.file.items {
+            for head in heads_of(stored).into_iter().filter(|r| !r.tombstone) {
+                let body = self.body(stored, head)?;
+                keep(&body.secrets)?;
+                for past in &body.history {
+                    keep(&past.secrets)?;
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// The item and head that `get`, `list` and every use of the item go through: live and not in the trash.
     pub(super) fn readable(&self, id: &str) -> Result<(&StoredItem, &StoredRevision)> {
         let (item, revision) = self.visible(id)?;
