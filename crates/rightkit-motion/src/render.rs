@@ -21,7 +21,8 @@ use rightkit_ffmpeg::{CancellationToken, FfmpegBinary, RunError, RunOptions};
 use serde::Serialize;
 
 use crate::encoder::{
-    build_command, is_init_failure, AudioInput, EncodeSpec, Encoder, EncoderKind, Quality,
+    build_command, is_init_failure, AudioCodec, AudioInput, EncodeSpec, Encoder, EncoderKind,
+    Quality,
 };
 use crate::frame::{png_dimensions, png_to_pam, png_to_ppm};
 
@@ -232,6 +233,17 @@ impl RenderJob {
     }
 }
 
+/// Caller encode settings for one render, beside its [`RenderJob`]. `Default` keeps every default.
+/// See the [`EncodeSpec`] fields of the same names for what each accepts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EncodeOverrides {
+    /// VP9 alpha `-crf`; `None` uses [`Quality::vp9_crf`].
+    pub vp9_crf: Option<u32>,
+    /// Audio codec; `None` keeps the default. VP9 alpha output with audio needs
+    /// [`AudioCodec::Opus`].
+    pub audio_codec: Option<AudioCodec>,
+}
+
 /// The frame saved as the poster: two fifths of the way in (GenRight's choice).
 pub fn poster_frame(total_frames: u64) -> u64 {
     total_frames * 2 / 5
@@ -312,6 +324,20 @@ pub fn render(
     cancel: &CancellationToken,
     on_progress: &mut (dyn FnMut(RenderProgress) + Send),
 ) -> Result<RenderOutcome, RenderError> {
+    let overrides = EncodeOverrides::default();
+    render_with_overrides(ffmpeg, source, job, overrides, cancel, on_progress)
+}
+
+/// [`render`] with caller encode settings. A setting the job's encoder cannot take is
+/// [`RenderError::InvalidInput`] before ffmpeg starts.
+pub fn render_with_overrides(
+    ffmpeg: &dyn FfmpegBinary,
+    source: &mut dyn FrameSource,
+    job: &RenderJob,
+    overrides: EncodeOverrides,
+    cancel: &CancellationToken,
+    on_progress: &mut (dyn FnMut(RenderProgress) + Send),
+) -> Result<RenderOutcome, RenderError> {
     let started = Instant::now();
     let total = job.validate()?;
     let command = build_command(&EncodeSpec {
@@ -323,8 +349,8 @@ pub fn render(
         quality: job.quality,
         audio: job.audio.clone(),
         output: job.output.clone(),
-        vp9_crf: None,
-        audio_codec: None,
+        vp9_crf: overrides.vp9_crf,
+        audio_codec: overrides.audio_codec,
     })?;
     let alpha = job.encoder.kind.has_alpha();
     let poster_at = poster_frame(total);
@@ -440,12 +466,34 @@ pub fn render_with_fallback(
     cancel: &CancellationToken,
     on_progress: &mut (dyn FnMut(RenderProgress) + Send),
 ) -> Result<RenderOutcome, RenderError> {
-    match render(ffmpeg, source, job, cancel, on_progress) {
+    let overrides = EncodeOverrides::default();
+    render_with_fallback_overrides(
+        ffmpeg,
+        source,
+        job,
+        overrides,
+        allow_mpeg4_fallback,
+        cancel,
+        on_progress,
+    )
+}
+
+/// [`render_with_fallback`] with caller encode settings, applied to both attempts.
+pub fn render_with_fallback_overrides(
+    ffmpeg: &dyn FfmpegBinary,
+    source: &mut dyn FrameSource,
+    job: &RenderJob,
+    overrides: EncodeOverrides,
+    allow_mpeg4_fallback: bool,
+    cancel: &CancellationToken,
+    on_progress: &mut (dyn FnMut(RenderProgress) + Send),
+) -> Result<RenderOutcome, RenderError> {
+    match render_with_overrides(ffmpeg, source, job, overrides, cancel, on_progress) {
         Err(RenderError::EncoderInit { encoder, log }) => {
             if allow_mpeg4_fallback && encoder.kind == EncoderKind::H264 {
                 let mut retry = job.clone();
                 retry.encoder = Encoder::mpeg4_fallback();
-                render(ffmpeg, source, &retry, cancel, on_progress)
+                render_with_overrides(ffmpeg, source, &retry, overrides, cancel, on_progress)
             } else {
                 Err(RenderError::EncoderUnavailable {
                     kind: encoder.kind,
