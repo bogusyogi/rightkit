@@ -636,7 +636,7 @@ export function PdfViewer({
       // Text the engine did not list (inside a reused form, say) is still text on the page: a new
       // box must not open on top of it.
       if (hitUneditable || onPageText) {
-        toast("This text can’t be edited. The PDF stores it in a way that can’t be changed safely.", "info");
+        toast("This text can’t be edited in this PDF.", "info");
         return; // "Unsupported content remains viewable & unchanged" (§3.2)
       }
       editSession.startAddTextDraft({

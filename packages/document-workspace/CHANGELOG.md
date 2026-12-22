@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.22
+
+- A refused PDF edit is taken back once. Before, the edit made just before it could be undone too.
+- Messages at the bottom of the window show in full, on a solid background.
+
 ## 0.3.21
 
 - An edited PDF line can grow into the empty space after it, up to the next text on that line or the page margin. Before, any longer text was refused.
