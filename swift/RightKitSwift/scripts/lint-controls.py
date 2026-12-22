@@ -40,6 +40,10 @@ ALLOWLIST_VIEWS = {
     "HStack", "VStack", "Spacer", "Divider", "Color",
     # The brief requires these: HubSection.makeView returns AnyView, HubScene returns a WindowGroup.
     "AnyView", "WindowGroup",
+    # SwiftRight block 37 (slider) is delivered with caveats: 13/13 cases at N=20 (CI runs 38854967920
+    # and 38860483220), reviewed 2026-10-16. On Windows, stepped-slider tick marks are not drawn. Its
+    # `apis.fromManifest` is empty, so the allowlist carries it.
+    "Slider",
 }
 ALLOWLIST_MODIFIERS = {
     # The brief's ALLOWED list, spelled as modifiers.
@@ -72,7 +76,6 @@ FORBIDDEN_TYPES = {
     "Form": "Form is not covered; use HubCard and HubRow",
     "Section": "Section is not covered; use HubSettingsGroup and plain Text headings",
     "Picker": "Picker is not covered; use HubChoiceList",
-    "Slider": "Slider is not covered",
     "Grid": "Grid is not covered",
     "GridRow": "Grid is not covered",
     "LinearGradient": "gradients are not covered",

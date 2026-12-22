@@ -87,6 +87,14 @@ public protocol DeviceCodePresenting: Sendable {
     /// "could not open the sign-in page" when it cannot be shown.
     func present(_ authorization: DeviceAuthorization) async throws
     func dismiss(_ authorization: DeviceAuthorization) async
+    /// Whether the user has closed the verification page themselves. ``DeviceCodeClient/signIn(presenter:)``
+    /// asks before every poll; once it is true and that poll still finds no approval, the sign-in ends
+    /// with ``OAuthError/cancelled``. Defaults to false.
+    func isClosedByUser(_ authorization: DeviceAuthorization) async -> Bool
+}
+
+extension DeviceCodePresenting {
+    public func isClosedByUser(_ authorization: DeviceAuthorization) async -> Bool { false }
 }
 
 /// Requests a device authorization, polls for the token, and refreshes it.
@@ -105,7 +113,7 @@ public struct DeviceCodeClient: Sendable {
     public init(
         config: DeviceCodeConfig, http: HTTPClient = HTTPClient(),
         now: @escaping @Sendable () -> Date = { Date() },
-        sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64(max(0, $0) * 1_000_000_000)) }
+        sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64(min(max(0, $0), 1_000_000_000) * 1_000_000_000)) }
     ) throws {
         try config.validate()
         self.config = config
@@ -137,7 +145,8 @@ public struct DeviceCodeClient: Sendable {
         guard let object = Self.object(response),
               let deviceCode = object["device_code"] as? String, !deviceCode.isEmpty,
               let userCode = object["user_code"] as? String, !userCode.isEmpty,
-              let uriText = object["verification_uri"] as? String, let uri = URL(string: uriText), !uriText.isEmpty,
+              let uriText = object["verification_uri"] as? String, let uri = URL(string: uriText),
+              HTTPClient.isPermitted(uri, allowInsecureLoopback: true),
               let expiresIn = Self.integer(object["expires_in"]), expiresIn > 0
         else { throw invalid }
         var interval = Self.defaultInterval
@@ -146,20 +155,28 @@ public struct DeviceCodeClient: Sendable {
             interval = given
         }
         guard interval > 0 else { throw invalid }
-        let complete = (object["verification_uri_complete"] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) }
+        let complete = (object["verification_uri_complete"] as? String)
+            .flatMap { URL(string: $0) }
+            .flatMap { HTTPClient.isPermitted($0, allowInsecureLoopback: true) ? $0 : nil }
         return DeviceAuthorization(
             deviceCode: deviceCode, userCode: userCode, verificationURI: uri, verificationURIComplete: complete,
-            expiresIn: expiresIn, interval: interval, obtainedAt: now()
+            expiresIn: expiresIn, interval: min(interval, expiresIn), obtainedAt: now()
         )
     }
 
     // MARK: Polling
 
-    /// Polls the token endpoint (RFC 8628 section 3.5): waits one interval before every request,
-    /// keeps polling on `authorization_pending`, adds 5 seconds to the interval for good on
+    /// Polls the token endpoint (RFC 8628 section 3.5): waits one interval, or what is left until
+    /// expiry when that is shorter, before every request, keeps polling on `authorization_pending`, adds 5 seconds to the interval for good on
     /// `slow_down`, and stops on expiry, denial or any other error. Cancellation is
     /// ``OAuthError/cancelled``, never a provider error.
     public func pollForToken(_ authorization: DeviceAuthorization) async throws -> DeviceCredential {
+        try await poll(authorization, abandoned: { false })
+    }
+
+    private func poll(
+        _ authorization: DeviceAuthorization, abandoned: @Sendable () async -> Bool
+    ) async throws -> DeviceCredential {
         let deadline = authorization.obtainedAt.addingTimeInterval(TimeInterval(authorization.expiresIn))
         let secrets = [authorization.deviceCode, authorization.userCode]
         var interval = authorization.interval
@@ -169,15 +186,21 @@ public struct DeviceCodeClient: Sendable {
             ("client_id", clientID),
         ]
         while now() < deadline {
-            try await pause(TimeInterval(interval))
+            try await pause(min(TimeInterval(interval), deadline.timeIntervalSince(now())))
             if now() >= deadline { break }
             if Task.isCancelled { throw OAuthError.cancelled }
+            // Asked before the request, so an approval given just before closing the page is still seen.
+            let closed = await abandoned()
             let response = try await post(config.tokenURL, fields, secrets: secrets)
             switch try outcome(response, secrets: secrets, keepRefresh: nil, polling: true) {
             case let .credential(credential): return credential
-            case .pending: continue
-            case .slowDown: interval += Self.slowDownStep
+            case .pending: break
+            case .slowDown:
+                // Never past the code's lifetime; written so that the addition cannot overflow.
+                interval = interval < authorization.expiresIn - Self.slowDownStep
+                    ? interval + Self.slowDownStep : authorization.expiresIn
             }
+            if closed { throw OAuthError.cancelled }
         }
         throw OAuthError.deviceCodeExpired
     }
@@ -189,7 +212,7 @@ public struct DeviceCodeClient: Sendable {
         let authorization = try await requestAuthorization()
         try await presenter.present(authorization)
         do {
-            let credential = try await pollForToken(authorization)
+            let credential = try await poll(authorization) { await presenter.isClosedByUser(authorization) }
             await presenter.dismiss(authorization)
             return credential
         } catch {
