@@ -196,7 +196,7 @@ Capabilities: 313 (58 with fingerprints, 255 declaration-only). Internal owners 
 | mail-client-core | `rightkit-mail` | none | declaration-only | 0 | rightkit-mail: published 0.1.3 (crates.io) |
 | mail-engine | `rightkit-mail-engine` | none | declaration-only | 0 | rightkit-mail-engine: published 0.1.0 (crates.io) |
 | mail-gateway | `rightkit-mail-gateway` | none | declaration-only | 0 | rightkit-mail-gateway: published 0.2.0 (crates.io) |
-| mail-store | `rightkit-mail-store` | none | declaration-only | 0 | rightkit-mail-store: published 0.3.0 (crates.io) |
+| mail-store | `rightkit-mail-store` | none | declaration-only | 0 | rightkit-mail-store: published 0.3.1 (crates.io) |
 | mail-tauri | `rightkit-mail-tauri` | none | declaration-only | 0 | rightkit-mail-tauri: published 0.1.0 (crates.io) |
 | mail-ui | `@rightkit/mail-ui` | none | declaration-only | 0 | @rightkit/mail-ui: published 0.4.0 (npm) |
 | managed-pty | `rightkit-pty` | none | declaration-only | 0 | rightkit-pty: published 0.1.3 (crates.io) |
@@ -215,7 +215,7 @@ Capabilities: 313 (58 with fingerprints, 255 declaration-only). Internal owners 
 | memory | `rightkit-memory` | none | declaration-only | 0 | rightkit-memory: published 0.3.1 (crates.io) |
 | mesh-ffi | `rightkit-mesh-ffi` | none | declaration-only | 0 | rightkit-mesh-ffi: none recorded |
 | ml-lab | `@rightkit/ml-lab` | none | declaration-only | 0 | @rightkit/ml-lab: none recorded |
-| model-installation | `rightkit-models` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-models: published 0.7.8 (crates.io) |
+| model-installation | `rightkit-models` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-models: published 0.7.9 (crates.io) |
 | motion-beat-sync | `rightkit-motion` | none | declaration-only | 0 | rightkit-motion: published 0.4.1 (crates.io) |
 | motion-inspect-sheets | `rightkit-motion` | none | declaration-only | 0 | rightkit-motion: published 0.4.1 (crates.io) |
 | motion-takes | `rightkit-motion` | none | declaration-only | 0 | rightkit-motion: published 0.4.1 (crates.io) |
