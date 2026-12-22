@@ -1,7 +1,7 @@
 {
   "name": "@rightkit/agent-ui-approvals",
   "version": "0.3.0",
-  "description": "Agent approval queue and cards, agent settings, remote approvals, owner PIN and secure-box settings views.",
+  "description": "Agent approval queue and cards, and agent settings.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "main": "dist/index.js",
@@ -11,7 +11,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./styles.css": "./dist/styles.css",
     "./package.json": "./package.json"
   },
   "files": [
@@ -21,14 +20,9 @@
     "LICENSE-MIT",
     "LICENSE-APACHE"
   ],
-  "sideEffects": [
-    "*.css"
-  ],
+  "sideEffects": false,
   "dependencies": {
-    "@rightkit/app-update": "workspace:^",
-    "@rightkit/system-ui": "workspace:^",
-    "@tauri-apps/api": "^2.12.4",
-    "lucide-react": "^1.57.0"
+    "@tauri-apps/api": "^2.12.4"
   },
   "peerDependencies": {
     "@rightkit/mail-ui": ">=0.3.0 <0.5.0",
@@ -52,7 +46,7 @@
     "vite": "^8.3.4"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "build": "tsc -p tsconfig.json",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

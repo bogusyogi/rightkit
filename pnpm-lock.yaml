@@ -201,18 +201,9 @@ importers:
 
   packages/agent-ui-approvals:
     dependencies:
-      '@rightkit/app-update':
-        specifier: workspace:^
-        version: link:../app-update
-      '@rightkit/system-ui':
-        specifier: workspace:^
-        version: link:../system-ui
       '@tauri-apps/api':
         specifier: ^2.12.4
         version: 2.12.4
-      lucide-react:
-        specifier: ^1.57.0
-        version: 1.66.0(@types/react@19.3.0)(react@19.3.1)
     devDependencies:
       '@rightkit/mail-ui':
         specifier: workspace:^
