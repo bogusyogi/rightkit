@@ -126,11 +126,21 @@ pub fn plan(env: &ProfileEnv) -> Result<Vec<(&'static str, String)>, ShellError>
 /// Validate `env`, create its user data folder, then set the WebView2 variables for this process.
 /// Call during startup, before any thread reads the environment (the variables are process-wide).
 /// Validation runs for the whole profile before anything is set or created. On Windows an inherited
-/// loader variable the profile does not set is removed (see the module documentation).
+/// loader variable the profile does not set is removed (see the module documentation), also when this
+/// returns an error.
 pub fn apply(env: &ProfileEnv) -> Result<(), ShellError> {
-    let mut entries = plan(env)?;
     let inherited_folder = std::env::var_os(ENV_USER_DATA_FOLDER).filter(|v| !v.is_empty());
     let keep_folder = env.keep_existing_user_data_folder && inherited_folder.is_some();
+    // First, so an app that carries on after an error below still opens no webview with an
+    // inherited debugging port or browser choice.
+    if cfg!(windows) {
+        for name in LOADER_VARIABLES {
+            if !(keep_folder && name == ENV_USER_DATA_FOLDER) {
+                std::env::remove_var(name);
+            }
+        }
+    }
+    let mut entries = plan(env)?;
     if keep_folder {
         entries.retain(|(name, _)| *name != ENV_USER_DATA_FOLDER);
     }
@@ -139,15 +149,6 @@ pub fn apply(env: &ProfileEnv) -> Result<(), ShellError> {
             std::fs::create_dir_all(folder).map_err(|e| {
                 ShellError::Io(format!("create user data folder {}: {e}", folder.display()))
             })?;
-        }
-    }
-    if cfg!(windows) {
-        for name in LOADER_VARIABLES {
-            let kept = entries.iter().any(|(set, _)| *set == name)
-                || (keep_folder && name == ENV_USER_DATA_FOLDER);
-            if !kept {
-                std::env::remove_var(name);
-            }
         }
     }
     for (name, value) in entries {

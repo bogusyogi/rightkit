@@ -1,6 +1,6 @@
 // Sidebar label visibility, forwarding addresses, the vacation responder and Gmail filters.
 import { useAppStore } from "../store/index.js";
-import { createFilterFull, deleteFilter, listFilters, updateVacation } from "../lib/ipc.js";
+import { createFilterFull, deleteFilter, listFilters, replaceFilter, updateVacation } from "../lib/ipc.js";
 import { userLabelsOf } from "../lib/mail.js";
 import { mailLabels } from "../lib/host.js";
 import type { FilterBuilder } from "../store/types.js";
@@ -112,8 +112,48 @@ export function useFilterSettings() {
   const account = activeAccount;
   const labelNameOf = (id: string) => labels.find((l) => l.id === id)?.name ?? id;
 
+  const emptyForm: FilterBuilder = {
+    from: "",
+    to: "",
+    subject: "",
+    query: "",
+    hasAttachment: false,
+    skipInbox: false,
+    markRead: false,
+    star: false,
+    trash: false,
+    labelId: "",
+  };
+  // An edit belongs to the account it was started on.
+  const editing = fb.editing?.account === account ? fb.editing : undefined;
+  const reload = () => listFilters(account).then(setFilters).catch((e) => setErr(String(e)));
+
+  function edit(f: (typeof filters)[number]) {
+    const labelId = userLabelsOf(labels).find((l) => f.add_labels.includes(l.id))?.id ?? "";
+    setFb({
+      from: f.from,
+      to: f.to,
+      subject: f.subject,
+      query: f.query,
+      hasAttachment: f.has_attachment,
+      skipInbox: f.remove_labels.includes("INBOX"),
+      markRead: f.remove_labels.includes("UNREAD"),
+      star: f.add_labels.includes("STARRED"),
+      trash: f.add_labels.includes("TRASH"),
+      labelId,
+      editing: {
+        account,
+        id: f.id,
+        // Actions the form has no control for are kept as they are.
+        keepAdd: f.add_labels.filter((l) => l !== "STARRED" && l !== "TRASH" && l !== labelId),
+        keepRemove: f.remove_labels.filter((l) => l !== "INBOX" && l !== "UNREAD"),
+      },
+    });
+  }
+
   async function create() {
-    if (!fb.from.trim() && !fb.to.trim() && !fb.subject.trim() && !fb.query.trim() && !fb.hasAttachment) {
+    // A filter being edited may match on a field the form does not show; the core checks it.
+    if (!editing && !fb.from.trim() && !fb.to.trim() && !fb.subject.trim() && !fb.query.trim() && !fb.hasAttachment) {
       setErr(mailLabels().filterNeedsCriterion);
       return;
     }
@@ -124,33 +164,20 @@ export function useFilterSettings() {
     if (fb.star) add.push("STARRED");
     if (fb.trash) add.push("TRASH");
     if (fb.labelId) add.push(fb.labelId);
+    const fields = [fb.from.trim(), fb.to.trim(), fb.subject.trim(), fb.query.trim(), fb.hasAttachment] as const;
     try {
-      await createFilterFull(
-        account,
-        fb.from.trim(),
-        fb.to.trim(),
-        fb.subject.trim(),
-        fb.query.trim(),
-        fb.hasAttachment,
-        add,
-        remove,
-      );
-      setFb({
-        from: "",
-        to: "",
-        subject: "",
-        query: "",
-        hasAttachment: false,
-        skipInbox: false,
-        markRead: false,
-        star: false,
-        trash: false,
-        labelId: "",
-      });
-      listFilters(account).then(setFilters).catch((e) => setErr(String(e)));
-      showUndo(mailLabels().filterCreated, [], "");
+      if (editing) {
+        await replaceFilter(account, editing.id, ...fields, [...add, ...editing.keepAdd], [...remove, ...editing.keepRemove]);
+      } else {
+        await createFilterFull(account, ...fields, add, remove);
+      }
+      setFb(emptyForm);
+      reload();
+      showUndo(editing ? mailLabels().filterSaved : mailLabels().filterCreated, [], "");
     } catch (e) {
       setErr(String(e));
+      // A half-finished change leaves both filters; show what Gmail holds now.
+      if (editing) reload();
     }
   }
 
@@ -160,6 +187,9 @@ export function useFilterSettings() {
       set: (patch: Partial<FilterBuilder>) => setFb({ ...fb, ...patch }),
       labels: userLabelsOf(labels).map((l) => ({ id: l.id, name: l.name })),
       create,
+      /** The id of the filter being edited, when `create` will change it instead. */
+      editingId: editing?.id ?? null,
+      cancelEdit: () => setFb(emptyForm),
     },
     rows: filters.map((f) => {
       const criterion: { field: "from" | "to" | "subject" | "any"; value: string } = f.from
@@ -179,6 +209,7 @@ export function useFilterSettings() {
         id: f.id,
         criterion,
         actions,
+        edit: () => edit(f),
         remove: () =>
           deleteFilter(account, f.id)
             .then(() => setFilters((prev) => prev.filter((x) => x.id !== f.id)))

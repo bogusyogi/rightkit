@@ -3,7 +3,7 @@
   "capabilities": [
     {
       "capability": "agent-ui-approvals",
-      "summary": "Agent approval queue and cards, agent settings, remote approvals, owner PIN and secure-box settings views.",
+      "summary": "Agent approval queue and cards, and agent settings.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [

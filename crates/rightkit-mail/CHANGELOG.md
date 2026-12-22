@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.1.2 (unpublished)
+## 0.1.3
+
+- Search: `search_threads_sorted` ranks text queries by relevance; a rejected query is an error; `in:spam`/`in:trash`/`in:anywhere` reach past all-mail scope; `in:` and flag filters are no longer dropped by the candidate paths.
+
+## 0.1.2
 
 - Unit tests and debug-assertion switches removed (Adrian, 2026-11-03: end-to-end tests only; no debug assertions). Release behaviour unchanged.
 

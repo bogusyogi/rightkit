@@ -30,6 +30,38 @@ fn unique() -> Result<String> {
     ))
 }
 
+/// Every change is refused before the OS store is reached, so this needs none and leaves nothing.
+fn read_only_refusals() -> Result<()> {
+    use rightkit_credentials::{Config, Namespace, Secret, Store};
+
+    let store = Store::open(
+        Config::new(Namespace::new(format!(
+            "rightkit.r2.readonly.{}",
+            unique()?
+        ))?)
+        .read_only(),
+    );
+    let value = Secret::from_string("consumer-value");
+    let refused = [
+        store.set("item", &value).err(),
+        store.add_if_absent("item", &value).err(),
+        store.delete("item").err(),
+        store.delete_if_equals("item", &value).err(),
+        store.begin_rotation("item", &value).err(),
+        store.commit_rotation("item").err(),
+        store.commit_rotation_of("item", &value).err(),
+        store.abort_rotation("item").err(),
+        store.abort_rotation_of("item", &value).err(),
+    ];
+    require(
+        store.is_read_only()
+            && refused
+                .iter()
+                .all(|error| matches!(error, Some(Error::ReadOnly { .. }))),
+        "read-only store did not refuse every change",
+    )
+}
+
 fn core() -> Result<()> {
     require(
         matches!(
@@ -63,6 +95,7 @@ fn core() -> Result<()> {
         ),
         "invalid bundled helper name was not rejected",
     )?;
+    read_only_refusals()?;
     println!("core consumer assertions passed");
     Ok(())
 }
@@ -179,6 +212,24 @@ fn native_db() -> Result<()> {
     require(
         store.add_if_absent("db-key", &old)?,
         "unique native slot already exists",
+    )?;
+    let reader = Store::open(
+        Config::new(store.namespace().clone())
+            .timeout(Duration::from_secs(5))
+            .read_only(),
+    );
+    require(
+        reader.get("db-key")?.is_some_and(|found| found.ct_eq(&old))
+            && reader.exists("db-key")?
+            && !reader.get_or_create_key("db-key", 32)?.1
+            && matches!(
+                reader.get_or_create_key("db-key.absent", 32),
+                Err(Error::ReadOnly { .. })
+            )
+            && matches!(reader.delete("db-key"), Err(Error::ReadOnly { .. }))
+            && !store.exists("db-key.absent")?
+            && store.exists("db-key")?,
+        "read-only native store did not read, or changed an item",
     )?;
     let adapter = Arc::new(CredentialsKeyStore::new(
         store.clone(),

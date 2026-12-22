@@ -22,6 +22,10 @@ caps each captured stream at 64 MiB and ends the engine's process tree at its de
 `doctor` (exact contract version, minimum capability versions). `rightkit-media-gen-client` is
 built on it.
 
+Events: `events::EventBroadcaster` records what services publish in a bounded log. A
+`rightkit-daemon` host serves it two ways: `poll`, or `stream` as an `events.subscribe` method with a
+resume cursor (a reader reconnects with `after` set to the last `next` it saw).
+
 Not here: the video project's engine layer (`rightkit_video_project::engine` and `cmd`, feature
 `engine-commands`) and the doctor report (`rightkit-doctor`). HeardRight's engine speaks typed frames
 over `rightkit-job-queue` directly and does not use this crate; it is not on the mandatory set.

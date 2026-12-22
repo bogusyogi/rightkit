@@ -8,8 +8,8 @@ const recipeId = 'agent-ui-approvals-root-export-consumer';
 const result = { recipeId, schemaVersion: 1, ok: false, host: { platform: process.platform, arch: process.arch, node: process.version }, artifact: null, scenarios: [], errors: [], nativeHostQualified: false };
 const failure = error => ({ name: error?.name ?? 'Error', message: String(error?.message ?? error) });
 const required = name => { assert(process.env[name], `${name} is required`); return process.env[name]; };
-const surface = [".", "./package.json", "./styles.css"];
-const expected = ["setHostAppName", "hostAppName", "AgentApprovalCard", "agentScopes", "auditScope", "useApprovalCardModel", "useAgentsSettingsModel"];
+const surface = [".", "./package.json"];
+const expected = ["setHostAppName", "hostAppName", "useAgentApprovals", "approvalThreadModel", "agentAuditEntry","agentScopes", "auditScope", "useApprovalCardModel", "useAgentsSettingsModel"];
 
 try {
   const archive = path.resolve(required('RIGHTKIT_CONSUMER_ARTIFACT'));
@@ -36,6 +36,7 @@ try {
     assert.deepEqual(Object.keys(manifest.exports ?? {}).sort(), surface);
     const mod = await import(provenance.entries['@rightkit/agent-ui-approvals']);
     for (const key of expected) assert.ok(key in mod, `missing root export ${key}`);
+    for (const gone of ['AgentApprovalCard', 'SettingsAgentsSection']) assert.ok(!(gone in mod), `${gone} is an app screen`);
     // Both agent wires: gateway 0.3.0 (scopes/scope) and older (accounts/account_id).
     assert.deepEqual(mod.agentScopes({ scopes: ['me@example.com'] }), ['me@example.com']);
     assert.deepEqual(mod.agentScopes({ accounts: ['me@example.com'] }), ['me@example.com']);

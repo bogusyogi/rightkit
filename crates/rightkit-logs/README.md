@@ -113,6 +113,22 @@ rightkit-logs = "=<exact published version from INDEX.md>"
 
 Do not use a Git dependency, sibling checkout, vendored copy or filesystem link. Until the publication and migration gate is complete, app-local copies are temporary compatibility state, not the target architecture.
 
+## Key tokens in text lines
+
+With the feature `token-hash`, `redact_key_tokens_with` replaces `key=value` values with stable salted tokens before a line reaches disk:
+
+```rust,ignore
+let rules = [
+    KeyTokenRule { keys: &["account", "account_id"], keep: &["*"], ignore_case: true, fold_value: true, until_space: true },
+    KeyTokenRule { keys: &["kind"], keep: &["system", "default"], ignore_case: true, fold_value: false, until_space: true },
+];
+let line = scrub_text(&redact_key_tokens_with(line, &rules, &salt));
+```
+
+`ignore_case` matches keys and kept values in any ASCII case. `fold_value` decides the token: `true` gives `Work` and `work` the same one, `false` keeps them apart, so the second rule keeps `System` readable and still tells two other values apart by case.
+
+Apply it before `scrub_text`, which would otherwise replace an e-mail value with a marker that no longer tells accounts apart. Keep the salt private to the installation, for example with `rightkit_credentials::Store::get_or_create_key`. `until_space` stops at whitespace, so a value that may contain spaces has to be written quoted.
+
 ## Host adapter
 
 `JsonlStoreConfig` assembles native log stems, byte limits, count retention,

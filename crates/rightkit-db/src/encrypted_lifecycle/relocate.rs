@@ -380,6 +380,16 @@ impl RelocationCore {
                     );
                 }
             }
+            // Before any journal or file change: neither root could be recovered by a key store that
+            // refuses writes.
+            for session in [self.source.as_mut(), self.destination.as_mut()]
+                .into_iter()
+                .flatten()
+            {
+                session
+                    .ensure_writable()
+                    .map_err(|e| key_store_error("write", e))?;
+            }
             check_destination(&self.plan.new_path)?;
             if read_journal(&self.cfg.db.path)?.is_some()
                 || read_journal(&self.plan.new_path)?.is_some()
@@ -448,6 +458,7 @@ impl RelocationCore {
             id: next_id(),
             old_root: RootIdentity::capture_present(&self.cfg.db.path)?,
             new_root: Some(RootIdentity::try_capture(&self.plan.new_path)?),
+            keys: None,
             relocation: Some(RelocationJournal {
                 candidate: RootIdentity::try_capture(candidate)?,
                 transaction_root: RootIdentity::capture_present(root)?,

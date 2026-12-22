@@ -8,7 +8,7 @@ Owners come from `packages/release/rightkit-ownership.json`, which the ownership
 - Detection: `fingerprinted` when the owner declares dependency or source fingerprints; `declaration-only` when it declares ownership without a precise fingerprint. A declared dependency alone does not prove integration.
 - Published availability: `published` means a registry version is recorded. `staged` means a version is prepared and unverified on the registry.
 
-Capabilities: 310 (58 with fingerprints, 252 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 313 (58 with fingerprints, 255 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -138,10 +138,10 @@ Capabilities: 310 (58 with fingerprints, 252 declaration-only). Internal owners 
 | disk-cleanup | `rightkit-disk-cleanup` | none | declaration-only | 0 | rightkit-disk-cleanup: published 0.2.5 (crates.io) |
 | doctor | `rightkit-doctor` | none | declaration-only | 0 | rightkit-doctor: published 0.2.0 (crates.io) |
 | document | `rightkit-docs` | none | declaration-only | 0 | rightkit-docs: published 0.1.7 (crates.io) |
-| document-core | `@rightkit/document-core` | none | declaration-only | 0 | @rightkit/document-core: published 0.2.0 (npm) |
+| document-core | `@rightkit/document-core` | none | declaration-only | 0 | @rightkit/document-core: published 0.3.0 (npm) |
 | document-io | `rightkit-docs` | advise | fingerprinted | 11 (0 block, 11 advise) | rightkit-docs: published 0.1.7 (crates.io) |
 | document-rendering | `@rightkit/doc-render` | advise | fingerprinted | 1 (0 block, 1 advise) | @rightkit/doc-render: published 0.2.2 (npm) |
-| document-workspace | `rightkit-document-workspace` | none | declaration-only | 0 | rightkit-document-workspace: published 0.2.1 (crates.io) |
+| document-workspace | `rightkit-document-workspace` | none | declaration-only | 0 | rightkit-document-workspace: published 0.3.0 (crates.io) |
 | document-workspace-ui | `@rightkit/document-workspace` | none | declaration-only | 0 | @rightkit/document-workspace: published 0.2.1 (npm) |
 | docx | `rightkit-docs` | none | declaration-only | 0 | rightkit-docs: published 0.1.7 (crates.io) |
 | docx-editor | `@rightkit/docx-editor` | none | declaration-only | 0 | @rightkit/docx-editor: published 0.1.2 (npm) |
@@ -192,9 +192,12 @@ Capabilities: 310 (58 with fingerprints, 252 declaration-only). Internal owners 
 | localization | `@rightkit/i18n` | advise | fingerprinted | 2 (0 block, 2 advise) | @rightkit/i18n: published 0.2.1 (npm) |
 | localization-catalog | `rightkit-catalog` | none | declaration-only | 0 | rightkit-catalog: published 0.1.0 (crates.io) |
 | localization-catalog-rust-runtime | `rightkit-i18n` | none | declaration-only | 0 | rightkit-i18n: published 0.1.0 (crates.io) |
+| mail-agent-cli | `rightkit-mail-agent-cli` | none | declaration-only | 0 | rightkit-mail-agent-cli: staged 0.1.0, not published |
 | mail-client-core | `rightkit-mail` | none | declaration-only | 0 | rightkit-mail: published 0.1.2 (crates.io) |
+| mail-engine | `rightkit-mail-engine` | none | declaration-only | 0 | rightkit-mail-engine: staged 0.1.0, not published |
 | mail-gateway | `rightkit-mail-gateway` | none | declaration-only | 0 | rightkit-mail-gateway: published 0.2.0 (crates.io) |
 | mail-store | `rightkit-mail-store` | none | declaration-only | 0 | rightkit-mail-store: published 0.2.3 (crates.io) |
+| mail-tauri | `rightkit-mail-tauri` | none | declaration-only | 0 | rightkit-mail-tauri: staged 0.1.0, not published |
 | mail-ui | `@rightkit/mail-ui` | none | declaration-only | 0 | @rightkit/mail-ui: published 0.3.1 (npm) |
 | managed-pty | `rightkit-pty` | none | declaration-only | 0 | rightkit-pty: published 0.1.3 (crates.io) |
 | markdown-editor | `@rightkit/markdown-editor` | none | declaration-only | 0 | @rightkit/markdown-editor: published 0.2.0 (npm) |

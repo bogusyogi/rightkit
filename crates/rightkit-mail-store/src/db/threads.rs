@@ -257,6 +257,8 @@ pub struct MessageView {
     pub has_attachments: bool,
     /// Parsed SPF/DKIM/DMARC verdicts from Authentication-Results, if persisted.
     pub auth: Option<rightkit_mail::trust::AuthStatus>,
+    /// The account's own unsent draft (Gmail DRAFT label).
+    pub draft: bool,
 }
 
 pub fn get_thread_messages(
@@ -278,7 +280,8 @@ pub fn get_thread_messages(
              SELECT 1 FROM message_bodies
                WHERE account_id=m.account_id AND message_id=m.id AND mime_type='text/html'
            ) THEN 1 ELSE 0 END AS is_html,
-           m.has_attachments, m.auth_results
+           m.has_attachments, m.auth_results,
+           EXISTS(SELECT 1 FROM json_each(COALESCE(m.label_ids, '[]')) WHERE value='DRAFT') AS draft
          FROM messages m
          WHERE m.account_id=?1 AND m.thread_id=?2
          ORDER BY m.internal_date ASC",
@@ -303,6 +306,7 @@ pub fn get_thread_messages(
                     .get::<_, Option<String>>(13)?
                     .as_deref()
                     .map(rightkit_mail::trust::parse_auth_results),
+                draft: r.get::<_, i64>(14)? != 0,
             })
         },
     )

@@ -24,14 +24,36 @@ export interface Thread {
    *  spans wrapped in the sentinel pair from src/lib/highlightSnippet.ts. */
   matching_message_snippet?: string | null;
   match_count?: number;
+  /** Position in a ranked search result; set by the client, not the server. */
+  search_rank?: number;
+}
+
+export interface ThreadListPage {
+  unreadOnly?: boolean;
+  sort?: "newest" | "oldest";
+  /** The last row already shown; the page starts after it in the chosen order. */
+  before?: { last_message_at: number; account_id: string; thread_id: string } | null;
+  /** The backend returns at most 500 rows. */
+  limit?: number;
 }
 
 export function listThreads(
   accountId: string | null = null,
   label = "INBOX",
   category: string | null = null,
+  page: ThreadListPage = {},
 ): Promise<Thread[]> {
-  return invoke<Thread[]>("list_threads", { accountId, label, category });
+  return invoke<Thread[]>("list_threads", { accountId, label, category, page });
+}
+
+/** How many local threads the list scope holds. */
+export function countThreads(
+  accountId: string | null,
+  label: string,
+  category: string | null = null,
+  unreadOnly = false,
+): Promise<number> {
+  return invoke<number>("count_threads", { accountId, label, category, unreadOnly });
 }
 
 export interface LabelRow {
@@ -60,6 +82,10 @@ export function setImagePolicy(show: boolean): Promise<void> {
 
 export function clearImageCache(): Promise<number> {
   return invoke<number>("clear_image_cache");
+}
+
+export function clearAttachmentCache(): Promise<number> {
+  return invoke<number>("clear_attachment_cache");
 }
 
 /** Whether known email-tracking hosts are short-circuited in the image proxy. */
@@ -159,6 +185,8 @@ export interface ThreadMessage {
   has_attachments: boolean;
   /** Parsed SPF/DKIM/DMARC verdicts from Authentication-Results, if present. */
   auth: AuthStatus | null;
+  /** The account's own unsent draft. */
+  draft?: boolean;
 }
 
 /** SPF/DKIM/DMARC verdicts: "pass" | "fail" | "softfail" | "neutral" | "none" | "unknown". */
@@ -188,6 +216,8 @@ export function searchThreads(
   label: string | null = null,
   category: string | null = null,
   before: SearchCursor | null = null,
+  /** Set for relevance order: threads to skip. Null is newest first, paged by `before`. */
+  offset: number | null = null,
 ): Promise<Thread[]> {
   return invoke<Thread[]>("search_threads", {
     query,
@@ -195,6 +225,7 @@ export function searchThreads(
     label,
     category,
     before,
+    offset,
   });
 }
 
@@ -292,10 +323,26 @@ export interface ThreadRef {
   thread_id: string;
 }
 
+/** One label a change added to (or removed from) some messages of a thread. */
+export interface LabelChange {
+  account_id: string;
+  thread_id: string;
+  label: string;
+  added: boolean;
+  message_ids: string[];
+  pending_op?: string | null;
+}
+
 /** Apply one action to many threads at once: "archive" | "trash" | "untrash" |
- * "unarchive" | "read" | "unread" | "star" | "unstar". Selection may span accounts. */
-export function bulkAction(refs: ThreadRef[], action: string): Promise<void> {
-  return invoke<void>("bulk_action", { refs, action });
+ * "unarchive" | "read" | "unread" | "star" | "unstar" | "mute". Selection may span accounts.
+ * Returns what changed, for `undoLabels`. */
+export function bulkAction(refs: ThreadRef[], action: string): Promise<LabelChange[]> {
+  return invoke<LabelChange[]>("bulk_action", { refs, action });
+}
+
+/** Reverse exactly the changes `bulkAction` or `relabel` returned. */
+export function undoLabels(changes: LabelChange[]): Promise<void> {
+  return invoke<void>("undo_labels", { changes });
 }
 
 /** Permanently delete one or more drafts (Gmail drafts.delete + local DRAFT

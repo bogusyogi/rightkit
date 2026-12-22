@@ -7,6 +7,22 @@ import { FOLDER_MIME, driveFileActions, driveLinkHtml, drivePreviewMeta, driveSt
 import { createLatest, latestFor } from "../lib/latest.js";
 import { useWorkspaceLabels, type DriveLabels, type WorkspaceModelOptions } from "./labels.js";
 
+/** The shell refuses more than this; its base64 form must fit one engine message. */
+const MAX_DRIVE_UPLOAD_BYTES = 45 * 1024 * 1024;
+
+/** A file's bytes as base64, encoded by the browser rather than sent as a JSON number array. */
+function base64Of(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const url = String(reader.result);
+      resolve(url.slice(url.indexOf(",") + 1));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error(`${file.name} could not be read.`));
+    reader.readAsDataURL(file);
+  });
+}
+
 export function useDriveActions(o: WorkspaceModelOptions = {}) {
   const labels = useWorkspaceLabels(o.labels);
   const { listDriveFiles, driveDownload, driveUpload, driveCreateFolder, driveRename, driveTrash } = useWorkspaceClient();
@@ -134,8 +150,9 @@ export function useDriveActions(o: WorkspaceModelOptions = {}) {
     let ok = 0;
     for (const file of list) {
       try {
-        const data = Array.from(new Uint8Array(await file.arrayBuffer()));
-        await driveUpload(activeAccount, file.name, file.type, data, parent);
+        // Refused before the file is read into memory.
+        if (file.size > MAX_DRIVE_UPLOAD_BYTES) throw new Error(`${file.name} is too large to upload (max 45 MB).`);
+        await driveUpload(activeAccount, file.name, file.type, await base64Of(file), parent);
         ok++;
       } catch (e) {
         setErr(String(e));

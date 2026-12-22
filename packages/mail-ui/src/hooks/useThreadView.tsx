@@ -4,7 +4,7 @@
 import { useAppStore } from "../store/index.js";
 import { showDialog } from "./dialog.js";
 import { mailHost, mailLabels } from "../lib/host.js";
-import { htmlToText, sanitizeHtml } from "../lib/html.js";
+import { htmlToText, rewriteCids, sanitizeHtml } from "../lib/html.js";
 import {
   muteThread,
   unmuteThread,
@@ -21,12 +21,16 @@ import {
   aiRun,
   translateText,
   findDraftId,
+  inlineImageRefs,
+  listAttachments,
+  previewAttachment,
   relabel,
   snoozeThread,
   unsnoozeThread,
   type ThreadMessage,
   type AttachmentMeta,
 } from "../lib/ipc.js";
+import { loadedInviteStart } from "../models/useMessageInvite.js";
 
 export function useThreadView() {
   const activeAccount = useAppStore((s) => s.activeAccount);
@@ -38,7 +42,6 @@ export function useThreadView() {
   const senderCard = useAppStore((s) => s.senderCard);
   const setAiBusy = useAppStore((s) => s.setAiBusy);
   const setAiSummary = useAppStore((s) => s.setAiSummary);
-  const setCompose = useAppStore((s) => s.setCompose);
   const setDetailMsgs = useAppStore((s) => s.setDetailMsgs);
   const setErr = useAppStore((s) => s.setErr);
   const setEventSeed = useAppStore((s) => s.setEventSeed);
@@ -49,6 +52,7 @@ export function useThreadView() {
   const setOpenThread = useAppStore((s) => s.setOpenThread);
   const setRawView = useAppStore((s) => s.setRawView);
   const setReloadKey = useAppStore((s) => s.setReloadKey);
+  const setSearchRun = useAppStore((s) => s.setSearchRun);
   const setSenderCard = useAppStore((s) => s.setSenderCard);
   const setTranslated = useAppStore((s) => s.setTranslated);
   const setView = useAppStore((s) => s.setView);
@@ -227,10 +231,11 @@ export function useThreadView() {
     setMovePickerOpen(false);
     setMoveFilter("");
     relabel(refs, [labelId], ["INBOX"])
-      .then(() => {
-        showUndo(mailLabels().threadMoved, refs, "unarchive");
+      .then((changes) => {
+        showUndo(mailLabels().threadMoved, refs, changes.length ? "revert" : "", changes);
         setOpenThread(null);
         loadThreads();
+        setSearchRun((n) => n + 1);
       })
       .catch((e) => setErr(String(e)));
   }
@@ -304,6 +309,7 @@ export function useThreadView() {
         setOpenThread(null);
         showUndo(mailLabels().threadSnoozed, [], "");
         setReloadKey((k) => k + 1);
+        setSearchRun((n) => n + 1);
       })
       .catch((e) => setErr(String(e)));
   }
@@ -315,14 +321,17 @@ export function useThreadView() {
       .then(() => {
         setOpenThread(null);
         setReloadKey((k) => k + 1);
+        setSearchRun((n) => n + 1);
       })
       .catch((e) => setErr(String(e)));
   }
 
   /** Jump to the calendar with the new-event form prefilled from a message. */
-  function createEventFromMsg() {
+  function createEventFromMsg(m?: ThreadMessage) {
     if (!openThread) return;
-    setEventSeed({ summary: openThread.subject || "", withMeet: false });
+    // A mail whose invite the reader has read knows its date; the form opens at once either way.
+    const start = m ? loadedInviteStart(openThread.account_id, m.message_id) : undefined;
+    setEventSeed({ summary: openThread.subject || "", withMeet: false, start });
     setView("calendar");
   }
 
@@ -330,28 +339,54 @@ export function useThreadView() {
    *  saving updates the same draft instead of creating a new one. */
   function openDraftForEdit(m: ThreadMessage) {
     if (!openThread) return;
-    loadAliases(openThread.account_id);
-    const seedHtml = m.is_html ? sanitizeHtml(m.body) : undefined;
-    findDraftId(openThread.account_id, m.message_id)
-      .then((id) => {
-        setCompose({
-          accountId: openThread.account_id,
-          from: openThread.account_id,
-          to: m.to_addrs || "",
-          cc: m.cc_addrs || "",
-          bcc: "",
-          subject: openThread.subject,
-          body: m.is_html ? "" : m.body,
-          bodyHtml: seedHtml,
-          threadId: openThread.thread_id,
-          inReplyTo: null,
-          showCc: !!(m.cc_addrs && m.cc_addrs.trim()),
-          nonce: Date.now(),
-          attachments: [],
-          gmailDraftId: id,
-        });
-      })
-      .catch((e) => setErr(String(e)));
+    const thread = openThread;
+    const account = thread.account_id;
+    loadAliases(account);
+    void (async () => {
+      const id = await findDraftId(account, m.message_id);
+      // Already on screen or set aside: that copy is newer than the synced one.
+      const s = useAppStore.getState();
+      const mine = [s.compose, ...s.minimized].find((d) => d && id && d.gmailDraftId === id);
+      if (mine) {
+        if (mine !== s.compose) s.restoreCompose(mine.nonce);
+        return;
+      }
+      // A save replaces the whole Gmail draft, so its files and inline images come along, and
+      // the draft does not open when one of them cannot be read.
+      let seedHtml: string | undefined;
+      const inline = new Set<string>(); // Content-IDs that are now part of the body
+      if (m.is_html) {
+        const hasCid = /src\s*=\s*["']?cid:/i.test(m.body);
+        const images = hasCid ? await inlineImageRefs(account, m.message_id, true) : [];
+        const map = Object.fromEntries(images.map((i) => [i.cid, `data:${i.mime_type};base64,${i.data_b64}`]));
+        for (const cid of Object.keys(map)) if (m.body.includes(`cid:${cid}`)) inline.add(cid);
+        seedHtml = sanitizeHtml(rewriteCids(m.body, map));
+        if (/src\s*=\s*["']?cid:/i.test(seedHtml)) throw new Error(mailLabels().draftImagesUnreadable);
+      }
+      const attachments = [];
+      for (const a of m.has_attachments ? await listAttachments(account, m.message_id) : []) {
+        // An image already embedded in the body must not also go as a file.
+        if (a.content_id && inline.has(a.content_id)) continue;
+        const file = await previewAttachment(account, m.message_id, a.attachment_id, a.filename, a.mime_type);
+        attachments.push({ filename: file.filename, mimeType: file.mime_type, dataB64: file.data_b64 });
+      }
+      s.openDraft({
+        accountId: account,
+        from: account,
+        to: m.to_addrs || "",
+        cc: m.cc_addrs || "",
+        bcc: "",
+        subject: thread.subject,
+        body: m.is_html ? "" : m.body,
+        bodyHtml: seedHtml,
+        threadId: thread.thread_id,
+        inReplyTo: null,
+        showCc: !!(m.cc_addrs && m.cc_addrs.trim()),
+        nonce: Date.now(),
+        attachments,
+        gmailDraftId: id,
+      });
+    })().catch((e) => setErr(String(e)));
   }
 
 

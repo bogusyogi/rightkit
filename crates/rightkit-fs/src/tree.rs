@@ -315,14 +315,21 @@ pub struct RemoveOptions {
     /// Remove everything inside `path` and keep `path` itself (an empty directory is left). With
     /// this set `path` must be a directory.
     pub contents_only: bool,
+    /// Windows: also remove entries that carry the read-only attribute (Git object files, or a
+    /// copy of a read-only source). No attribute is changed and no link is followed, so other hard
+    /// links of a removed file keep theirs. Every other entry is deleted the ordinary way, so a
+    /// filesystem that cannot do this retains only the read-only ones.
+    /// No effect on other platforms.
+    pub remove_read_only: bool,
 }
 
 impl RemoveOptions {
-    /// No age guard, `path` itself removed too.
+    /// No age guard, `path` itself removed too, read-only entries retained on Windows.
     pub const fn new() -> Self {
         Self {
             min_age: None,
             contents_only: false,
+            remove_read_only: false,
         }
     }
 
@@ -335,6 +342,12 @@ impl RemoveOptions {
     /// Keep `path` itself and remove only what is inside it.
     pub const fn contents_only(mut self, contents_only: bool) -> Self {
         self.contents_only = contents_only;
+        self
+    }
+
+    /// Also remove entries with the Windows read-only attribute.
+    pub const fn remove_read_only(mut self, remove_read_only: bool) -> Self {
+        self.remove_read_only = remove_read_only;
         self
     }
 }
@@ -354,6 +367,21 @@ pub struct RemoveReport {
     pub retained: usize,
 }
 
+impl RemoveReport {
+    /// The report itself when nothing was retained, else an I/O error on `path` (the path given to
+    /// [`remove_tree`]) with the retained count. A tree kept by [`RemoveOptions::min_age`] counts
+    /// as retained.
+    pub fn require_complete(self, path: &Path) -> Result<Self> {
+        if self.retained == 0 {
+            return Ok(self);
+        }
+        Err(FsError::io(
+            path,
+            io::Error::other(format!("{} entries were not removed", self.retained)),
+        ))
+    }
+}
+
 /// Remove the file or directory tree at `path`, never following a symlink, junction or reparse
 /// point.
 ///
@@ -369,7 +397,7 @@ pub struct RemoveReport {
 ///   siblings. A directory that is not owned by the current user cannot be pinned and is retained.
 /// * Windows: each delete is retried on a sharing or lock violation (error 5, 32 or 33) with the
 ///   crate's bounded schedule ([`crate::transient`]). A read-only file is refused by the delete and
-///   retained; the attribute is not cleared.
+///   retained unless [`RemoveOptions::remove_read_only`] is set.
 /// * No per-entry directory flush is made; removal is not made durable.
 pub fn remove_tree(path: &Path, options: &RemoveOptions) -> Result<RemoveReport> {
     let name = path
@@ -406,16 +434,23 @@ pub fn remove_tree(path: &Path, options: &RemoveOptions) -> Result<RemoveReport>
     }
     if is_dir {
         let dir = pinned.raw_open_child(name)?;
-        remove_children(&dir, &mut report)?;
+        remove_children(&dir, options.remove_read_only, &mut report)?;
+        dir.raw_sync();
+        // Windows refuses to delete a directory that is held open without delete sharing.
+        drop(dir);
         if !options.contents_only && report.retained == 0 {
-            match crate::transient::retry_transient_fs(|| pinned.raw_remove_dir(name)) {
+            let kind = crate::state::EntryKind::Dir;
+            match crate::transient::retry_transient_fs(|| {
+                delete_entry(&pinned, name, kind, options.remove_read_only)
+            }) {
                 Ok(()) => report.removed += 1,
                 Err(_) => report.retained += 1,
             }
         }
-        dir.raw_sync();
     } else {
-        match crate::transient::retry_transient_fs(|| pinned.raw_unlink(name)) {
+        match crate::transient::retry_transient_fs(|| {
+            delete_entry(&pinned, name, stat.kind, options.remove_read_only)
+        }) {
             Ok(()) => {
                 report.removed += 1;
                 report.bytes_freed += stat.size;
@@ -441,11 +476,40 @@ fn is_old_enough(path: &Path, min_age: Duration) -> bool {
     }
 }
 
+/// Delete the one entry `name` of `dir` as `kind`; a directory must already be empty.
+fn delete_entry(
+    dir: &crate::state::StateDir,
+    name: &str,
+    kind: crate::state::EntryKind,
+    remove_read_only: bool,
+) -> Result<()> {
+    let deleted = match kind {
+        crate::state::EntryKind::Dir => dir.raw_remove_dir(name),
+        crate::state::EntryKind::Symlink => dir.raw_remove_link(name),
+        crate::state::EntryKind::File | crate::state::EntryKind::Other => dir.raw_unlink(name),
+    };
+    #[cfg(windows)]
+    if remove_read_only {
+        // The ordinary error is kept when the second way fails too: it is the one the retry reads.
+        return deleted.or_else(|refused| {
+            dir.raw_delete_read_only(name, kind)
+                .map_err(|_unsupported| refused)
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = remove_read_only;
+    deleted
+}
+
 /// Remove every child of `dir`. Only a failure to list `dir` itself is an error; a child that
 /// cannot be removed is counted.
-fn remove_children(dir: &crate::state::StateDir, report: &mut RemoveReport) -> Result<()> {
+fn remove_children(
+    dir: &crate::state::StateDir,
+    remove_read_only: bool,
+    report: &mut RemoveReport,
+) -> Result<()> {
     for entry in dir.raw_entries()? {
-        remove_entry(dir, &entry, report);
+        remove_entry(dir, &entry, remove_read_only, report);
     }
     Ok(())
 }
@@ -453,6 +517,7 @@ fn remove_children(dir: &crate::state::StateDir, report: &mut RemoveReport) -> R
 fn remove_entry(
     dir: &crate::state::StateDir,
     entry: &crate::state::DirEntry,
+    remove_read_only: bool,
     report: &mut RemoveReport,
 ) {
     use crate::state::EntryKind;
@@ -464,7 +529,7 @@ fn remove_entry(
                 report.retained += 1;
                 return;
             };
-            if remove_children(&child, report).is_err() {
+            if remove_children(&child, remove_read_only, report).is_err() {
                 report.retained += 1;
                 return;
             }
@@ -472,13 +537,17 @@ fn remove_entry(
             if report.retained != before {
                 return;
             }
-            match crate::transient::retry_transient_fs(|| dir.raw_remove_dir(name)) {
+            match crate::transient::retry_transient_fs(|| {
+                delete_entry(dir, name, entry.kind, remove_read_only)
+            }) {
                 Ok(()) => report.removed += 1,
                 Err(_) => report.retained += 1,
             }
         }
         EntryKind::Symlink => {
-            match crate::transient::retry_transient_fs(|| dir.raw_remove_link(name)) {
+            match crate::transient::retry_transient_fs(|| {
+                delete_entry(dir, name, entry.kind, remove_read_only)
+            }) {
                 Ok(()) => report.removed += 1,
                 Err(_) => report.retained += 1,
             }
@@ -488,7 +557,9 @@ fn remove_entry(
                 Ok(Some(stat)) if stat.kind == EntryKind::File => stat.size,
                 _ => 0,
             };
-            match crate::transient::retry_transient_fs(|| dir.raw_unlink(name)) {
+            match crate::transient::retry_transient_fs(|| {
+                delete_entry(dir, name, entry.kind, remove_read_only)
+            }) {
                 Ok(()) => {
                     report.removed += 1;
                     report.bytes_freed += size;

@@ -28,6 +28,40 @@ pub fn remove_setting(conn: &Connection, key: &str) -> Result<(), String> {
         .map(|_| ())
         .map_err(|e| format!("remove setting {key}: {e}"))
 }
+/// Every `(key, value)` setting whose key starts with `prefix`, ordered by key.
+pub fn list_settings(conn: &Connection, prefix: &str) -> Result<Vec<(String, String)>, String> {
+    settings()
+        .list(conn, prefix)
+        .map_err(|e| format!("list settings {prefix}: {e}"))
+}
+
+/// The settings key prefix of the locally kept compose drafts, `<prefix><account>:<id>`.
+pub const COMPOSE_DRAFT_PREFIX: &str = "compose_draft:";
+
+/// The RFC 822 Message-IDs a reply refers to, oldest first with the parent last: the stored ids of
+/// the thread up to `message_id`, or, with none given, of the whole thread. Drafts are left out.
+pub fn reply_reference_ids(
+    conn: &Connection,
+    account_id: &str,
+    thread_id: &str,
+    message_id: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let mut ids = crate::db::query_map_collect(
+        conn,
+        "SELECT rfc822_message_id FROM messages
+          WHERE account_id = ?1 AND thread_id = ?2 AND rfc822_message_id <> ''
+            AND COALESCE(label_ids, '') NOT LIKE '%\"DRAFT\"%'
+            AND (?3 IS NULL OR internal_date <=
+                 (SELECT internal_date FROM messages WHERE account_id = ?1 AND id = ?3))
+          ORDER BY internal_date DESC LIMIT 20",
+        params![account_id, thread_id, message_id],
+        "reply references",
+        |r| r.get::<_, String>(0),
+    )?;
+    ids.reverse();
+    Ok(ids)
+}
+
 /// Color palette cycled per account so the unified inbox can color-code rows.
 const ACCOUNT_COLORS: &[&str] = &[
     "#C46A3D", "#6E8B6B", "#B07A84", "#7E8AA8", "#B59A52", "#8A6BA8",
@@ -234,6 +268,88 @@ pub fn set_thread_starred(
     )
     .map(|_| ())
     .map_err(|e| format!("set thread starred: {e}"))
+}
+/// Each message of a thread and whether it carries `label`, so that a label change can be
+/// reversed exactly. UNREAD is read from the `unread` column, which marking read updates.
+pub fn thread_label_presence(
+    conn: &Connection,
+    account_id: &str,
+    thread_id: &str,
+    label: &str,
+) -> Result<Vec<(String, bool)>, String> {
+    crate::db::query_map_collect(
+        conn,
+        "SELECT id, CASE WHEN ?3 = 'UNREAD' THEN unread <> 0 ELSE EXISTS(
+             SELECT 1 FROM json_each(COALESCE(messages.label_ids, '[]')) WHERE value = ?3
+         ) END
+         FROM messages WHERE account_id = ?1 AND thread_id = ?2",
+        params![account_id, thread_id, label],
+        "label presence",
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)),
+    )
+}
+/// Add or remove one label on one message (local state). Follow with [`refresh_thread_label`].
+pub fn set_message_label(
+    conn: &Connection,
+    account_id: &str,
+    message_id: &str,
+    label: &str,
+    present: bool,
+) -> Result<(), String> {
+    let sql = if present {
+        "UPDATE messages SET label_ids = (
+             SELECT json_group_array(value) FROM (
+                 SELECT value FROM json_each(COALESCE(messages.label_ids, '[]'))
+                 UNION SELECT ?3
+             )
+         )
+         WHERE account_id = ?1 AND id = ?2"
+    } else {
+        "UPDATE messages SET label_ids = (
+             SELECT json_group_array(value)
+             FROM json_each(COALESCE(messages.label_ids, '[]')) WHERE value <> ?3
+         )
+         WHERE account_id = ?1 AND id = ?2"
+    };
+    conn.execute(sql, params![account_id, message_id, label])
+        .map_err(|e| format!("set message label: {e}"))?;
+    if label == "UNREAD" {
+        conn.execute(
+            "UPDATE messages SET unread = ?3 WHERE account_id = ?1 AND id = ?2",
+            params![account_id, message_id, present as i64],
+        )
+        .map_err(|e| format!("set message unread: {e}"))?;
+    }
+    Ok(())
+}
+/// Bring a thread's label row (and its unread or starred flag) in line with its messages.
+pub fn refresh_thread_label(
+    conn: &Connection,
+    account_id: &str,
+    thread_id: &str,
+    label: &str,
+) -> Result<(), String> {
+    let present = thread_label_presence(conn, account_id, thread_id, label)?
+        .iter()
+        .any(|(_, has)| *has);
+    let sql = if present {
+        "INSERT OR IGNORE INTO thread_labels(account_id, thread_id, label) VALUES(?1, ?2, ?3)"
+    } else {
+        "DELETE FROM thread_labels WHERE account_id = ?1 AND thread_id = ?2 AND label = ?3"
+    };
+    conn.execute(sql, params![account_id, thread_id, label])
+        .map_err(|e| format!("refresh thread label: {e}"))?;
+    match label {
+        "UNREAD" => conn
+            .execute(
+                "UPDATE threads SET unread = ?3 WHERE account_id = ?1 AND id = ?2",
+                params![account_id, thread_id, present as i64],
+            )
+            .map(|_| ())
+            .map_err(|e| format!("refresh thread unread: {e}")),
+        "STARRED" => set_thread_starred(conn, account_id, thread_id, present),
+        _ => Ok(()),
+    }
 }
 /// Count threads carrying a label (sidebar folder badges, e.g. DRAFT). When
 /// `account` is Some, scope to that account so the badge matches the

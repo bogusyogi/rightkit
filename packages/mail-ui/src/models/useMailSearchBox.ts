@@ -17,7 +17,7 @@ import { setPref } from "../lib/preferences.js";
 import { isQuerySaved, toggleSavedSearch, SAVED_SEARCHES_KEY } from "../lib/savedSearches.js";
 
 export type SearchSuggestion = { kind: "recent" | "sender"; text: string };
-const SEARCH_COMMIT_DEBOUNCE_MS = 1500;
+const SEARCH_COMMIT_DEBOUNCE_MS = 150;
 
 function setRef<T>(ref: Ref<T>, value: T | null) {
   if (typeof ref === "function") {
@@ -46,6 +46,7 @@ export function useMailSearchBox({ searchRef }: { searchRef?: Ref<HTMLInputEleme
   const meaningReady = useAppStore((s) => s.meaningReady);
   const meaningNote = useAppStore((s) => s.meaningNote);
   useMeaningReady();
+  const searchError = useAppStore((s) => s.searchError);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const draftRef = useRef(query);
   const commitTimerRef = useRef<number | null>(null);
@@ -159,6 +160,8 @@ export function useMailSearchBox({ searchRef }: { searchRef?: Ref<HTMLInputEleme
 
   return {
     query,
+    /** The parser's message for a query it rejects; show it under the field. */
+    error: query.trim() ? searchError : null,
     focused: searchFocused,
     /** Spread on an uncontrolled text field. */
     inputProps: {

@@ -11,6 +11,11 @@ export interface MailLabels {
   composeDriveRoot: string;
   composeDriveAttached(filename: string): string;
   composeGroupEmpty(name: string): string;
+  composeGroupNotAdded(name: string): string;
+  composeAttachmentMissed(names: string): string;
+  composeAttachmentsTooLarge(name: string, maxMb: number): string;
+  composeAiNotApplied: string;
+  draftNotStored(textKept: boolean): string;
   composeGroupAdded(count: number, name: string): string;
   composeAiProofread: string;
   composeAiShorter: string;
@@ -19,6 +24,11 @@ export interface MailLabels {
   composeScheduleNeedsTime: string;
 
   sendNeedsRecipient: string;
+  sendInvalidRecipient(entry: string): string;
+  draftDiscardConfirm: string;
+  draftDiscardFailed(error: string): string;
+  draftKeptLocally(error: string): string;
+  draftImagesUnreadable: string;
   sendDone: string;
   sendScheduled: string;
   scheduleNeedsRecipient: string;
@@ -51,8 +61,6 @@ export interface MailLabels {
   downloadNotScanned(name: string): string;
   attachmentNotFound(name: string): string;
   savedToDrive(name: string): string;
-  permanentDeleteDisabled(productName: string): string;
-  emptyFolderRefused(folder: "trash" | "spam", count: number, reason: string): string;
   /** Undo toast after an action on selected threads. */
   bulkDone(action: string, count: number): string;
   threadDraftDiscarded: string;
@@ -85,12 +93,14 @@ export interface MailLabels {
   accountRemoveConfirm(accountId: string): string;
   filterNeedsCriterion: string;
   filterCreated: string;
+  filterSaved: string;
   vacationNeedsText: string;
   vacationDatesReversed: string;
   vacationSaved: string;
   appLockEnabled(provider: string): string;
   appLockDisabled: string;
   imageCacheCleared(count: number): string;
+  attachmentCacheCleared(count: number): string;
   keyRotateConfirm: string;
   keyRotated: string;
   pathCopied: string;
@@ -152,6 +162,14 @@ export const defaultMailLabels: Readonly<MailLabels> = {
   composeDriveRoot: "My Drive",
   composeDriveAttached: (filename) => `Attached ${filename} from Drive`,
   composeGroupEmpty: (name) => `"${name}" has no members with email addresses.`,
+  composeGroupNotAdded: (name) => `"${name}" was not added: its draft is no longer open.`,
+  composeAttachmentMissed: (names) => `${names} was not attached: its draft was closed before the file was ready.`,
+  composeAttachmentsTooLarge: (name, maxMb) => `${name} was not attached: files on one message can total ${maxMb} MB.`,
+  composeAiNotApplied: "The rewrite was not applied because another draft is open now.",
+  draftNotStored: (textKept) =>
+    textKept
+      ? "The draft's files could not be saved on this computer; only its text is saved. Remove some files before you quit."
+      : "The draft could not be saved on this computer. Copy its text before you quit.",
   composeGroupAdded: (count, name) => `Added ${count} from ${name}`,
   composeAiProofread: "Proofread",
   composeAiShorter: "Make shorter",
@@ -160,6 +178,11 @@ export const defaultMailLabels: Readonly<MailLabels> = {
   composeScheduleNeedsTime: "Pick a time to schedule.",
 
   sendNeedsRecipient: "Add a recipient before sending.",
+  sendInvalidRecipient: (entry) => `"${entry}" is not a valid email address.`,
+  draftDiscardConfirm: "Discard this draft? Its text and attachments will be deleted.",
+  draftDiscardFailed: (error) => `The draft could not be removed from Gmail: ${error}`,
+  draftKeptLocally: (error) => `Gmail did not save the draft. It is kept on this computer. ${error}`,
+  draftImagesUnreadable: "The draft's images could not all be read, so it was not opened. It is unchanged in Gmail.",
   sendDone: "Message sent",
   sendScheduled: "Send scheduled",
   scheduleNeedsRecipient: "Add a recipient before scheduling.",
@@ -192,10 +215,6 @@ export const defaultMailLabels: Readonly<MailLabels> = {
   downloadNotScanned: (name) => `Saved ${name} (AV scan unavailable)`,
   attachmentNotFound: (name) => `Attachment not found: ${name}`,
   savedToDrive: (name) => `Saved ${name} to Drive`,
-  permanentDeleteDisabled: (productName) =>
-    `Permanent delete is not available yet. ${productName} keeps Trash and Spam recoverable until the broader Gmail delete scope is configured.`,
-  emptyFolderRefused: (folder, count, reason) =>
-    `${folder === "trash" ? "Trash" : "Spam"} has ${count} message${count === 1 ? "" : "s"} selected for permanent deletion, but ${reason}`,
   bulkDone: (action, count) => {
     const done: Record<string, string> = {
       archive: "Archived",
@@ -203,6 +222,18 @@ export const defaultMailLabels: Readonly<MailLabels> = {
       untrash: "Restored",
       spam: "Reported spam",
       unspam: "Moved to Inbox",
+      unarchive: "Moved to Inbox",
+      read: "Marked read",
+      unread: "Marked unread",
+      star: "Starred",
+      unstar: "Unstarred",
+      mute: "Muted",
+      label: "Labelled",
+      move: "Moved",
+      important: "Marked important",
+      notImportant: "Marked not important",
+      snooze: "Snoozed",
+      unsnooze: "Moved to Inbox",
     };
     return `${done[action] ?? ""} ${count}`;
   },
@@ -237,12 +268,14 @@ export const defaultMailLabels: Readonly<MailLabels> = {
     `Remove ${accountId}? This signs the account out and deletes its locally stored mail from this device. You can reconnect later, but it will re-sync from scratch.`,
   filterNeedsCriterion: "Add at least one criterion (from / to / subject / words / attachment).",
   filterCreated: "Filter created",
+  filterSaved: "Filter saved",
   vacationNeedsText: "Add a subject or a message before turning the vacation responder on.",
   vacationDatesReversed: "Vacation start date must be on or before the end date.",
   vacationSaved: "Vacation responder saved",
   appLockEnabled: (provider) => `${provider} app lock enabled`,
   appLockDisabled: "App lock disabled",
   imageCacheCleared: (count) => `Cleared ${count} cached image file${count === 1 ? "" : "s"}`,
+  attachmentCacheCleared: (count) => `Cleared ${count} cached attachment file${count === 1 ? "" : "s"}`,
   keyRotateConfirm: "Rotate the database encryption key now? This re-encrypts the local database.",
   keyRotated: "Encryption key rotated",
   pathCopied: "Path copied",

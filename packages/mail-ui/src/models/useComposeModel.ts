@@ -20,6 +20,8 @@ import {
   type AiAction,
   type DriveFile,
 } from "../lib/ipc.js";
+import type { ComposeState } from "../store/types.js";
+import { persist } from "../store/actions/compose.js";
 
 export type RecipientFieldName = "to" | "cc" | "bcc";
 
@@ -41,6 +43,13 @@ export type RecipientSuggestion =
       initial: string;
       avatarColor: string;
     });
+
+/** Gmail's own limit for the files of one message. */
+const ATTACHMENTS_MAX_MB = 25;
+
+function byteSize(a: OutAttachment): number {
+  return (a.dataB64.length * 3) / 4;
+}
 
 /** The longest Drive listing the picker shows. */
 const DRIVE_LIST_LIMIT = 30;
@@ -84,6 +93,7 @@ export function useComposeForm() {
   /** Add picked local files to the compose as base64 attachments (≤20 MB each). */
   async function addComposeAttachments(files: FileList | null) {
     if (!files) return;
+    const nonce = useAppStore.getState().compose?.nonce;
     const added: OutAttachment[] = [];
     for (const f of Array.from(files)) {
       if (f.size > 20 * 1024 * 1024) {
@@ -100,8 +110,36 @@ export function useComposeForm() {
         setErr(mailLabels().composeFileUnreadable(f.name));
       }
     }
-    if (added.length)
-      setCompose((c) => (c ? { ...c, attachments: [...c.attachments, ...added] } : c));
+    if (added.length && nonce !== undefined) attachTo(nonce, added);
+  }
+  /** Attach to the compose the files were picked for, even when it was set aside meanwhile. */
+  function attachTo(nonce: number, added: OutAttachment[]): boolean {
+    const s = useAppStore.getState();
+    const open = s.compose?.nonce === nonce ? s.compose : null;
+    const target = open ?? s.minimized.find((d) => d.nonce === nonce);
+    if (!target) {
+      // Closed, sent or discarded while the file was being read.
+      setErr(mailLabels().composeAttachmentMissed(added.map((a) => a.filename).join(", ")));
+      return false;
+    }
+    let total = target.attachments.reduce((sum, a) => sum + byteSize(a), 0);
+    const fits = added.filter((a) => {
+      if (total + byteSize(a) > ATTACHMENTS_MAX_MB * 1024 * 1024) {
+        setErr(mailLabels().composeAttachmentsTooLarge(a.filename, ATTACHMENTS_MAX_MB));
+        return false;
+      }
+      total += byteSize(a);
+      return true;
+    });
+    if (!fits.length) return false;
+    const next = { ...target, attachments: [...target.attachments, ...fits] };
+    if (open) setCompose(next);
+    else {
+      s.setMinimized((all) => all.map((d) => (d.nonce === nonce ? next : d)));
+      // No editor or autosave watches a draft that is set aside.
+      persist(useAppStore.getState, next);
+    }
+    return true;
   }
   function removeComposeAttachment(idx: number) {
     setCompose((c) => (c ? { ...c, attachments: c.attachments.filter((_, i) => i !== idx) } : c));
@@ -159,12 +197,12 @@ export function useComposeForm() {
   function attachDriveFile(file: DriveFile) {
     if (!activeAccount || file.is_folder) return;
     setDriveLoading(true);
+    const nonce = useAppStore.getState().compose?.nonce;
     driveAttachFile(activeAccount, file.id, file.mime_type, file.name)
       .then((attachment) => {
-        setCompose((c) =>
-          c ? { ...c, attachments: [...c.attachments, attachment] } : c,
-        );
-        showUndo(mailLabels().composeDriveAttached(attachment.filename), [], "");
+        if (nonce !== undefined && attachTo(nonce, [attachment])) {
+          showUndo(mailLabels().composeDriveAttached(attachment.filename), [], "");
+        }
         setDrivePickerOpen(false);
       })
       .catch((e) => setErr(String(e)))
@@ -209,18 +247,31 @@ export function useComposeForm() {
   function pickGroup(field: RecipientFieldName, g: ContactGroup) {
     if (!activeAccount) return;
     setRecipientSug(null);
+    const nonce = useAppStore.getState().compose?.nonce;
     expandContactGroup(activeAccount, g.resource_name)
       .then((emails) => {
         if (emails.length === 0) {
           setErr(mailLabels().composeGroupEmpty(g.name));
           return;
         }
-        setCompose((c) => {
-          if (!c) return c;
+        // The group goes to the draft it was picked in, wherever that draft now is.
+        const add = (c: ComposeState) => {
+          if (c.nonce !== nonce) return c;
           const parts = (c[field] as string).split(/[,;]/);
           parts[parts.length - 1] = emails.join(", ");
           return { ...c, [field]: `${parts.join(", ").trim()}, ` };
-        });
+        };
+        const s = useAppStore.getState();
+        const aside = s.minimized.find((d) => d.nonce === nonce);
+        if (s.compose?.nonce === nonce) setCompose((c) => (c ? add(c) : c));
+        else if (aside) {
+          const next = add(aside);
+          s.setMinimized((all) => all.map((d) => (d.nonce === nonce ? next : d)));
+          persist(useAppStore.getState, next);
+        } else {
+          setErr(mailLabels().composeGroupNotAdded(g.name));
+          return;
+        }
         showUndo(mailLabels().composeGroupAdded(emails.length, g.name), [], "");
       })
       .catch((e) => setErr(String(e)));
@@ -292,8 +343,13 @@ export function useComposeForm() {
     if (!text) return;
     setAiBusy(true);
     setAiMenuOpen(false);
+    const nonce = useAppStore.getState().compose?.nonce;
     aiRun(action, text)
-      .then((out) => composeEditorRef.current?.setHTML(plainToHtml(out)))
+      .then((out) => {
+        // A rewrite replaces the whole body, so it only goes to the draft it was made from.
+        if (useAppStore.getState().compose?.nonce !== nonce) setErr(mailLabels().composeAiNotApplied);
+        else composeEditorRef.current?.setHTML(plainToHtml(out));
+      })
       .catch((e) => setErr(String(e)))
       .finally(() => setAiBusy(false));
   }
@@ -319,6 +375,18 @@ export function useComposeForm() {
     insertSnippet,
     runComposeAi,
   };
+}
+
+/** The drafts set aside: what to call each and how to bring it back. */
+export function useComposeDrafts() {
+  const minimized = useAppStore((s) => s.minimized);
+  const restore = useAppStore((s) => s.restoreCompose);
+  return minimized.map((d) => ({
+    nonce: d.nonce,
+    subject: d.subject,
+    to: d.to,
+    restore: () => restore(d.nonce),
+  }));
 }
 
 /** Everything a compose screen needs. `draft` is null while no compose is open. */

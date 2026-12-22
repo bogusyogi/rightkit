@@ -37,6 +37,7 @@ export function useMailSidebar(options: MailSidebarOptions = {}) {
   const setCtx = useAppStore((s) => s.setCtx);
   const setFolder = useAppStore((s) => s.setFolder);
   const setOpenThread = useAppStore((s) => s.setOpenThread);
+  const setQuery = useAppStore((s) => s.setQuery);
   const setErr = useAppStore((s) => s.setErr);
   const setView = useAppStore((s) => s.setView);
   const view = useAppStore((s) => s.view);
@@ -55,7 +56,7 @@ export function useMailSidebar(options: MailSidebarOptions = {}) {
     onDrop: options.dropThreadOnLabel ?? own.dropThreadOnLabel,
     onInvalidDrop: () => setErr(mailLabels().dragUnreadable),
     onSelectFolder: (id: string) => selectSidebarFolder(id as Folder, {
-      setFolder, setActiveLabel, setCategory, setView, setOpenThread,
+      setFolder, setActiveLabel, setCategory, setView, setOpenThread, setQuery,
     }),
   });
 

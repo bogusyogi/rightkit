@@ -23,6 +23,10 @@ pub enum Error {
     /// call is refused; retry once the earlier call has finished.
     #[error("credential store operation {op} refused: an earlier change to this credential is still in progress")]
     InProgress { op: &'static str },
+    /// The store was configured with [`crate::Config::read_only`]. The refused call changed
+    /// nothing and reached no credential.
+    #[error("credential store is read-only: {op} refused")]
+    ReadOnly { op: &'static str },
     #[error("invalid {what}: {reason}")]
     Invalid { what: &'static str, reason: String },
     /// Any other OS failure: operation name and OS status code only.
@@ -48,6 +52,7 @@ impl Error {
                 | Error::Denied
                 | Error::Timeout { .. }
                 | Error::InProgress { .. }
+                | Error::ReadOnly { .. }
         )
     }
 }

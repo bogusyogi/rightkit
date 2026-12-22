@@ -8,6 +8,7 @@ import type {
   Thread,
   ThreadMessage,
   ThreadRef,
+  LabelChange,
   UnreadCounts,
   LabelRow,
   SendAsInfo,
@@ -63,16 +64,6 @@ export type BulkAction =
   | "unstar"
   | "mute";
 
-export const BULK_INVERSE: Partial<Record<BulkAction, string>> = {
-  archive: "unarchive",
-  trash: "untrash",
-  untrash: "trash",
-  spam: "unspam",
-  unspam: "spam",
-  star: "unstar",
-  unstar: "star",
-};
-
 export const BULK_LABEL: Partial<Record<BulkAction, string>> = {
   archive: "Archived",
   trash: "Moved to Trash",
@@ -90,9 +81,12 @@ export type OpenThread = {
 };
 export type UndoState = {
   msg: string;
-  refs: ThreadRef[];
+  /** `until_ms` is the wake time a snooze change replaced, for Undo to restore. */
+  refs: (ThreadRef & { until_ms?: number | null })[];
   action: string;
   at: number;
+  /** When present, undo reverses exactly these label changes. */
+  changes?: LabelChange[];
 };
 export type ComposeState = {
   accountId: string;
@@ -109,13 +103,29 @@ export type ComposeState = {
   attachments: OutAttachment[];
   gmailDraftId: string | null;
   bodyHtml?: string;
+  /** Holds something worth keeping even if it is unchanged since its editor opened. */
+  keep?: boolean;
+  /** Mark of the content the Gmail draft last received; kept with the local copy. */
+  gmailSynced?: string;
 };
-export type PendingSend = { req: SendReq; draftId: string | null };
+export type PendingSend = {
+  req: SendReq;
+  draftId: string | null;
+  /** The compose as it was sent, for Undo and for a send that was never queued. */
+  draft: ComposeState;
+  /** Send & Archive: the thread, and whether archiving it worked. */
+  archiveRef: { account_id: string; thread_id: string } | null;
+  archived: Promise<boolean>;
+  /** Whether the local copy was written. */
+  saved: Promise<boolean>;
+};
 export type Presend = {
   req: SendReq;
   draftId: string | null;
   archiveRef: { account_id: string; thread_id: string } | null;
   warnings: string[];
+  /** The compose the warnings are about, as it was then. */
+  draft?: ComposeState;
 };
 export type SenderCard = {
   email: string;
@@ -133,6 +143,8 @@ export type FilterBuilder = {
   star: boolean;
   trash: boolean;
   labelId: string;
+  /** Set while an existing filter is being changed; `keep*` are its actions the form cannot show. */
+  editing?: { account: string; id: string; keepAdd: string[]; keepRemove: string[] };
 };
 export type CtxMenu = {
   x: number;
@@ -194,6 +206,14 @@ export interface AppFields {
   /** Short note under the search box when meaning results fell back to keywords. */
   meaningNote: string | null;
   searchFocused: boolean;
+  /** Search only the folder or label on screen instead of all mail. */
+  searchHere: boolean;
+  /** Order search results newest first instead of by relevance. */
+  searchNewest: boolean;
+  /** The parser's message for a query it rejects. */
+  searchError: string | null;
+  /** Bumped to run the current search again. */
+  searchRun: number;
   recentSearches: string[];
   savedSearches: SavedSearch[];
   counts: UnreadCounts;
@@ -215,6 +235,8 @@ export interface AppFields {
   loadingOlder: boolean;
   noMoreOlder: boolean;
   threadsLoading: boolean;
+  /** Local threads in the current list scope; null until counted. */
+  threadTotal: number | null;
   hiddenLabels: globalThis.Set<string>;
   category: string | null;
   imagePolicy: boolean;
@@ -232,6 +254,8 @@ export interface AppFields {
   aiModel: string;
   trustReport: TrustReport | null;
   compose: ComposeState | null;
+  /** Drafts set aside, in the order they were; each is also kept in the encrypted database. */
+  minimized: ComposeState[];
   aliases: SendAsInfo[];
   sending: boolean;
   pendingSend: PendingSend | null;
@@ -259,6 +283,7 @@ export interface AppFields {
   outbox: OutboxRow[];
   fb: FilterBuilder;
   expandAll: boolean;
+  oldestFirst: boolean;
   readingPane: boolean;
   multiInbox: boolean;
   keymap: Record<string, string>;
@@ -270,6 +295,8 @@ export interface AppFields {
   expandedMsgs: globalThis.Set<number>;
   detailMsgs: globalThis.Set<number>;
   customSnoozeOpen: boolean;
+  /** The list's date picker for snoozing the selected threads. */
+  listSnoozeOpen: boolean;
   customSnoozeAt: string;
   signature: string;
   vacation: Vacation | null;
@@ -319,14 +346,18 @@ export interface AppFields {
   focusIdx: number;
   density: "comfortable" | "compact";
   collapsedLabels: globalThis.Set<string>;
-  eventSeed: { summary: string; withMeet: boolean } | null;
+  eventSeed: { summary: string; withMeet: boolean; start?: number } | null;
 }
 
 export interface AppActions {
-  showUndo: (msg: string, refs: ThreadRef[], action: string) => void;
+  showUndo: (msg: string, refs: ThreadRef[], action: string, changes?: LabelChange[]) => void;
   clearUndo: () => void;
   sigFor: (from: string, accountId?: string) => string;
   loadAliases: (accountId?: string) => void;
+  /** Open `next`, setting aside whatever is open. */
+  openDraft: (next: ComposeState) => void;
+  minimizeCompose: () => void;
+  restoreCompose: (nonce: number) => void;
   openCompose: () => void;
   openComposeTo: (to: string, subject: string, body: string) => void;
   openReply: (m: ThreadMessage, all: boolean) => void;
@@ -336,8 +367,10 @@ export interface AppActions {
   refreshAfterSync: () => Promise<void>;
   /** Re-read settings a sync cannot change (client id/secret, image policy, trackers, destructive flag). */
   refreshStaticSettings: () => Promise<void>;
-  loadThreads: () => Promise<void>;
-  loadOlderMessages: () => Promise<void>;
+  /** Reload the current scope, keeping the loaded pages and adding up to `grow` rows. */
+  loadThreads: (grow?: number) => Promise<void>;
+  /** `auto` marks the scroll trigger, as against the Load older button. */
+  loadOlderMessages: (auto?: boolean) => Promise<void>;
   openThreadView: (t: Thread) => Promise<void>;
   saveAndScan: (label: string, download: () => Promise<string>) => void;
   toggleStar: () => void;
@@ -345,8 +378,12 @@ export interface AppActions {
   toggleSelect: (t: Thread) => void;
   toggleSelectAll: () => void;
   runBulk: (action: BulkAction, refs: ThreadRef[]) => Promise<void>;
-  emptyFolderFlow: (label: "TRASH" | "SPAM", count: number) => Promise<void>;
-  deleteForeverFlow: (refs: ThreadRef[]) => Promise<void>;
+  runRelabel: (
+    done: string,
+    groups: { refs: ThreadRef[]; add: string[]; remove: string[] }[],
+  ) => Promise<void>;
+  snoozeRows: (refs: ThreadRef[], untilMs: number) => Promise<void>;
+  unsnoozeRows: (refs: ThreadRef[]) => Promise<void>;
   navTo: (delta: number) => void;
   actOnOpen: (kind: "archive" | "trash" | "spam" | "unread" | "read") => void;
   run: (label: string, fn: () => Promise<unknown>) => Promise<void>;

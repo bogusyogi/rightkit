@@ -16,6 +16,7 @@ pub fn walk_parts(
                         filename: p.filename.clone(),
                         mime_type: p.mime_type.clone(),
                         size: body.size.unwrap_or(0),
+                        content_id: crate::attachments::content_id(p),
                     });
                 }
             }

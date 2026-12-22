@@ -12,7 +12,6 @@
 // StoreActionKey + Pick/Omit return types make tsc fail if an action is dropped
 // or duplicated wrong.
 import { create, type StoreApi, type UseBoundStore } from "zustand";
-import type { ComposeEditorHandle } from "../components/ComposeEditor.js";
 import type { AppState } from "./types.js";
 import { createFields } from "./fields.js";
 import { uiActions } from "./actions/ui.js";
@@ -24,11 +23,7 @@ import { markMailStoreInUse } from "../lib/host.js";
 export { APP_OF, UNDO_TOAST_MS } from "./types.js";
 export type { AppState, BulkAction, View } from "./types.js";
 
-// Shared handle to the live TipTap compose editor (was an App-local `useRef`).
-// A plain `{current}` object is a valid React ref; lifted here so ComposeView
-// owns the editor while ReaderView / DriveView can insert into it. Mutating
-// `.current` does not trigger re-renders — exactly ref semantics.
-export const composeEditorRef: { current: ComposeEditorHandle | null } = { current: null };
+export { composeEditorRef } from "./editorRef.js";
 
 // The store is created on first use, not when this module loads: its fields read preferences, which the host loads with
 // initPreferences() before the first render. Importing the package (plain Node, a test, a host's module graph) therefore never

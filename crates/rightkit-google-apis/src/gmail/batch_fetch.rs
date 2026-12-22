@@ -79,6 +79,15 @@ pub fn is_rate_limited(e: &GoogleError) -> bool {
     )
 }
 
+/// A reply that is certainly Gmail's rate limit. Unlike [`is_rate_limited`], a 403 counts only
+/// when its body names a rate limit, so a refused message is not mistaken for one.
+pub(crate) fn is_throttled(e: &GoogleError) -> bool {
+    match e {
+        GoogleError::Http { status: 403, body } => body.contains("ateLimitExceeded"),
+        other => is_rate_limited(other),
+    }
+}
+
 type Fetched = (usize, String, Result<FetchedMessage, GoogleError>);
 
 /// Shared scheduler state for one batch.
@@ -87,6 +96,7 @@ struct Gate {
     rate_limited_seen: AtomicBool,
     forfeited: AtomicUsize,
     max_forfeit: usize,
+    in_flight: AtomicUsize,
 }
 
 /// Fetch one id. Each attempt holds a permit only while the request is in
@@ -115,7 +125,9 @@ where
             .acquire()
             .await
             .expect("semaphore never closed during a batch");
+        super::pass_stats::note_in_flight(gate.in_flight.fetch_add(1, AtomicOrdering::AcqRel) + 1);
         let res = fetch_one(id.clone()).await;
+        gate.in_flight.fetch_sub(1, AtomicOrdering::AcqRel);
         let limited = matches!(&res, Err(e) if is_rate_limited(e));
         if limited {
             gate.rate_limited_seen.store(true, AtomicOrdering::Relaxed);
@@ -135,7 +147,9 @@ where
                 if attempt < (backoff_policy().max_attempts - 1) as usize
                     && !backoff_policy().defers(advised_wait(&e))
                 {
-                    sleeper(backoff_for(attempt, &e)).await;
+                    let wait = backoff_for(attempt, &e);
+                    super::pass_stats::note_wait(wait);
+                    sleeper(wait).await;
                     attempt += 1;
                     continue;
                 }
@@ -186,6 +200,7 @@ where
         rate_limited_seen: AtomicBool::new(false),
         forfeited: AtomicUsize::new(0),
         max_forfeit: cap.saturating_sub(reduced),
+        in_flight: AtomicUsize::new(0),
     };
     let (gate, fetch_one, sleeper) = (&gate, &fetch_one, &sleeper);
     // The semaphore (not the stream) bounds in-flight requests, so every id is
@@ -218,7 +233,11 @@ pub fn partition_outcome(
             Ok(m) => messages.push(m),
             Err(e) => skipped.push(super::SkipInfo {
                 id,
-                reason: e.class().to_string(),
+                reason: if is_throttled(&e) {
+                    "rate_limited".to_string()
+                } else {
+                    e.class().to_string()
+                },
             }),
         }
     }

@@ -4,6 +4,8 @@ pub struct FetchedAttachment {
     pub filename: String,
     pub mime_type: String,
     pub size: i64,
+    /// Content-ID without `<>`, when an HTML body can reference the part as `cid:`.
+    pub content_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]

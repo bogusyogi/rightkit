@@ -12,6 +12,8 @@ pub struct AttachmentMeta {
     pub filename: String,
     pub mime_type: String,
     pub size: i64,
+    /// Content-ID without `<>`, when an HTML body can reference the part as `cid:`.
+    pub content_id: Option<String>,
 }
 
 /// An inline image referenced by `cid:` in an HTML body. `cid` is the
@@ -34,7 +36,7 @@ struct InlineRef {
 }
 
 /// Pull the `Content-ID` header off a part and strip the surrounding `<>`.
-fn content_id(p: &Part) -> Option<String> {
+pub(crate) fn content_id(p: &Part) -> Option<String> {
     p.headers
         .iter()
         .find(|h| h.name.eq_ignore_ascii_case("content-id"))
@@ -79,6 +81,7 @@ fn walk_parts(p: &Part, out: &mut Vec<AttachmentMeta>) {
                         filename: p.filename.clone(),
                         mime_type: p.mime_type.clone(),
                         size: body.size.unwrap_or(0),
+                        content_id: content_id(p),
                     });
                 }
             }
@@ -87,6 +90,66 @@ fn walk_parts(p: &Part, out: &mut Vec<AttachmentMeta>) {
     for c in &p.parts {
         walk_parts(c, out);
     }
+}
+
+/// The mail's calendar part: `text/calendar` first, else a `.ics` file.
+fn find_calendar(p: &Part) -> Option<&Part> {
+    fn first<'a>(p: &'a Part, is: &dyn Fn(&Part) -> bool) -> Option<&'a Part> {
+        if is(p) {
+            return Some(p);
+        }
+        p.parts.iter().find_map(|c| first(c, is))
+    }
+    first(p, &|p| p.mime_type.eq_ignore_ascii_case("text/calendar")).or_else(|| {
+        first(p, &|p| {
+            p.mime_type.eq_ignore_ascii_case("application/ics")
+                || p.filename.to_ascii_lowercase().ends_with(".ics")
+        })
+    })
+}
+
+/// The text of the calendar part of `message_id`, or `None` when there is none or
+/// it is larger than `max_bytes`.
+pub(crate) async fn calendar_text(
+    g: &Google,
+    message_id: &str,
+    max_bytes: usize,
+) -> Result<Option<String>, String> {
+    #[derive(Deserialize)]
+    struct Msg {
+        payload: Part,
+    }
+    #[derive(Deserialize)]
+    struct AttachResp {
+        #[serde(default)]
+        data: String,
+    }
+    let url = format!("https://gmail.googleapis.com/gmail/v1/users/me/messages/{message_id}");
+    let msg: Msg = g
+        .get_json(&url, &[("format", "full".to_string())])
+        .await
+        .map_err(String::from)?;
+    let Some(body) = find_calendar(&msg.payload).and_then(|p| p.body.as_ref()) else {
+        return Ok(None);
+    };
+    if usize::try_from(body.size.unwrap_or(0)).unwrap_or(usize::MAX) > max_bytes {
+        return Ok(None);
+    }
+    let data = match &body.attachment_id {
+        Some(id) if body.data.is_empty() => {
+            let url = format!(
+                "https://gmail.googleapis.com/gmail/v1/users/me/messages/{message_id}/attachments/{id}"
+            );
+            let resp: AttachResp = g.get_json(&url, &[]).await.map_err(String::from)?;
+            resp.data
+        }
+        _ => body.data.clone(),
+    };
+    let bytes = decode_b64url(&data);
+    if bytes.len() > max_bytes {
+        return Ok(None);
+    }
+    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
 // --- public API ---
@@ -160,6 +223,19 @@ pub async fn inline_images(
     refresh_token: &str,
     message_id: &str,
 ) -> Result<Vec<InlineImage>, String> {
+    inline_images_reporting(client_id, client_secret, refresh_token, message_id)
+        .await
+        .map(|(images, _)| images)
+}
+
+/// [`inline_images`], also saying whether every referenced image was fetched, so a caller keeps
+/// only a complete answer.
+pub async fn inline_images_reporting(
+    client_id: &str,
+    client_secret: &str,
+    refresh_token: &str,
+    message_id: &str,
+) -> Result<(Vec<InlineImage>, bool), String> {
     #[derive(Deserialize)]
     struct Msg {
         payload: Part,
@@ -185,6 +261,7 @@ pub async fn inline_images(
     walk_inline(&msg.payload, &mut refs);
 
     let mut out = Vec::with_capacity(refs.len());
+    let mut complete = true;
     for r in refs {
         // Prefer inline data; otherwise fetch by attachmentId.
         let bytes = if !r.data.is_empty() {
@@ -195,7 +272,10 @@ pub async fn inline_images(
             );
             match g.get_json::<AttachResp>(&aurl, &[]).await {
                 Ok(resp) => decode_b64url(&resp.data),
-                Err(_) => continue, // best-effort: skip the one that failed
+                Err(_) => {
+                    complete = false;
+                    continue; // best-effort: skip the one that failed
+                }
             }
         } else {
             continue;
@@ -209,5 +289,5 @@ pub async fn inline_images(
             data_b64: rightkit_crypto::base64_encode(&bytes),
         });
     }
-    Ok(out)
+    Ok((out, complete))
 }

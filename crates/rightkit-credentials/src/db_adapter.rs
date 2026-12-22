@@ -35,9 +35,10 @@ struct Session {
 
 fn mapped(error: Error) -> KeyStoreError {
     let kind = match error {
-        Error::Denied | Error::InteractionRequired | Error::Guarded { .. } => {
-            KeyStoreErrorKind::Denied
-        }
+        Error::Denied
+        | Error::InteractionRequired
+        | Error::Guarded { .. }
+        | Error::ReadOnly { .. } => KeyStoreErrorKind::Denied,
         // An OS mutation worker outlives its caller's bounded wait. Never let transient
         // readback after this error authorize rollback or deletion of either viable key.
         Error::Timeout { .. } | Error::InProgress { .. } => KeyStoreErrorKind::Unsettled,
@@ -172,6 +173,16 @@ impl Session {
 }
 
 impl ProtectedKeySession for Session {
+    fn ensure_writable(&mut self) -> Result<(), KeyStoreError> {
+        if self.store.is_read_only() {
+            return Err(KeyStoreError::new(
+                KeyStoreErrorKind::Denied,
+                "the credential store is read-only",
+            ));
+        }
+        Ok(())
+    }
+
     fn read_primary(&mut self) -> Result<Option<Key>, KeyStoreError> {
         self.with_store(|store| {
             store

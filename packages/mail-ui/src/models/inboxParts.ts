@@ -1,8 +1,8 @@
 // The parts of the inbox screen as plain functions of their inputs: toolbar, category tabs, empty
 // state, folder banner. useInboxModel composes them; a host that keeps its own state may call them.
 import { setPref } from "../lib/preferences.js";
-import { syncAll, deleteDrafts, unsnoozeThread, addAccount } from "../lib/ipc.js";
-import { type ThreadAction, getListToolbarActions, invokeAction } from "../lib/folderActions.js";
+import { syncAll, deleteDrafts, addAccount } from "../lib/ipc.js";
+import { type ActionScope, type ThreadAction, getListToolbarActions, invokeAction, SNOOZE_PRESETS } from "../lib/folderActions.js";
 import { CATEGORY_TABS, type Folder } from "../lib/mail.js";
 import type { BulkAction } from "../store/types.js";
 import { clickTrace } from "../lib/telemetry.js";
@@ -15,9 +15,15 @@ export interface InboxToolbarInput {
   activeScopeTotal: number;
   allSelected: boolean;
   busy: string | null;
-  deleteForeverFlow: (refs: SelectedRef[]) => void;
-  destructiveOn: boolean;
   folder: string;
+  /** Whose actions fit the rows, when that is not the folder (a search). */
+  actionScope?: ActionScope;
+  listSnoozeOpen: boolean;
+  runRelabel: (done: string, groups: { refs: SelectedRef[]; add: string[]; remove: string[] }[]) => void;
+  /** Every selected thread is already marked important. */
+  selectedImportant: boolean;
+  setListSnoozeOpen: (open: boolean) => void;
+  snoozeRows: (refs: SelectedRef[], untilMs: number) => void;
   listLength: number;
   loadOlderMessages: () => void;
   loadingOlder: boolean;
@@ -32,15 +38,20 @@ export interface InboxToolbarInput {
   setUnreadOnly: (updater: (value: boolean) => boolean) => void;
   someSelected: boolean;
   sortMode: "newest" | "oldest";
+  /** Present while searching: the list may then be ordered by relevance. */
+  searchOrder?: { newest: boolean; setNewest: (newest: boolean) => void };
   toggleSelectAll: () => void;
+  /** More rows match than `activeScopeTotal` says. */
+  totalMore?: boolean;
   unreadOnly: boolean;
+  unsnoozeRows: (refs: SelectedRef[]) => void;
 }
 
 const OWN_ACTIONS: ThreadAction[] = ["delete_drafts", "untrash", "unspam", "unsnooze", "unarchive"];
 
 export function inboxToolbarModel(i: InboxToolbarInput) {
   const { folder, selectedRefs } = i;
-  const f = folder as Folder;
+  const f = i.actionScope ?? (folder as Folder);
 
   function perform(a: ThreadAction) {
     const route = invokeAction(a, selectedRefs);
@@ -51,7 +62,7 @@ export function inboxToolbarModel(i: InboxToolbarInput) {
     else if (a === "unsnooze") {
       // Snoozed threads need the dedicated unsnooze call, not a label change: the snooze record
       // is in the snoozes table.
-      for (const ref of selectedRefs) i.run("unsnooze", () => unsnoozeThread(ref.account_id, ref.thread_id));
+      i.unsnoozeRows(selectedRefs);
     } else if (route.kind === "bulk") i.runBulk(route.action as BulkAction, selectedRefs);
   }
 
@@ -62,15 +73,34 @@ export function inboxToolbarModel(i: InboxToolbarInput) {
       : getListToolbarActions(f)
           .filter((a) => OWN_ACTIONS.includes(a) || invokeAction(a, selectedRefs).kind === "bulk")
           .map((id) => ({ id, run: () => perform(id) })),
-    deleteForever:
-      i.someSelected && (f === "trash" || f === "spam")
+    /** Label and Move apply here; the host offers them with useBulkLabels. */
+    canLabel: i.someSelected && !["drafts", "trash", "spam", "snoozed"].includes(f),
+    /** Null where marking does not apply. */
+    important:
+      i.someSelected && !["drafts", "trash", "spam", "snoozed"].includes(f)
         ? {
-            /** False while the safety flag is off; the request is then refused. */
-            enabled: i.destructiveOn,
+            all: i.selectedImportant,
             run() {
-              clickTrace("toolbar.deleteForever", { surface: "list", folder, selected: selectedRefs.length, on: i.destructiveOn });
-              i.deleteForeverFlow(selectedRefs);
+              clickTrace("toolbar.important", { surface: "list", folder, selected: selectedRefs.length });
+              const all = i.selectedImportant;
+              i.runRelabel(all ? "notImportant" : "important", [
+                { refs: selectedRefs, add: all ? [] : ["IMPORTANT"], remove: all ? ["IMPORTANT"] : [] },
+              ]);
             },
+          }
+        : null,
+    /** Null where snoozing does not apply. */
+    snooze:
+      i.someSelected && getListToolbarActions(f).includes("snooze")
+        ? {
+            presets: SNOOZE_PRESETS.map((p) => ({
+              preset: p.preset,
+              run: () => i.snoozeRows(selectedRefs, p.at()),
+            })),
+            pickerOpen: i.listSnoozeOpen,
+            openPicker: () => i.setListSnoozeOpen(true),
+            closePicker: () => i.setListSnoozeOpen(false),
+            at: (untilMs: number) => i.snoozeRows(selectedRefs, untilMs),
           }
         : null,
     selection: {
@@ -97,13 +127,17 @@ export function inboxToolbarModel(i: InboxToolbarInput) {
     unreadOnly: i.unreadOnly,
     toggleUnreadOnly: () => i.setUnreadOnly((v) => !v),
     sort: {
-      value: i.sortMode,
-      set(v: "newest" | "oldest") {
-        i.setSortMode(v);
-        setPref("sort", v);
+      value: i.searchOrder && !i.searchOrder.newest && i.sortMode === "newest" ? ("relevance" as const) : i.sortMode,
+      /** Offer "relevance" among the choices. */
+      ranked: !!i.searchOrder,
+      set(v: "relevance" | "newest" | "oldest") {
+        if (v !== "oldest") i.searchOrder?.setNewest(v === "newest");
+        const mode = v === "oldest" ? "oldest" : "newest";
+        i.setSortMode(mode);
+        setPref("sort", mode);
       },
     },
-    page: { from: i.listLength ? 1 : 0, to: i.pageEnd, total: i.activeScopeTotal },
+    page: { from: i.listLength ? 1 : 0, to: i.pageEnd, total: i.activeScopeTotal, more: !!i.totalMore },
     older: { disabled: i.loadingOlder || i.noMoreOlder, load: i.loadOlderMessages },
   };
 }
@@ -115,11 +149,14 @@ export function inboxCategoryTabs({
   setOpenThread,
 }: {
   category: string | null;
-  labelById: Map<string, { unread?: number }>;
+  labelById: Map<string, { unread?: number; total?: number }>;
   setCategory: (category: string) => void;
   setOpenThread: (threadId: null) => void;
 }) {
-  return CATEGORY_TABS.map((tab) => ({
+  // Gmail leaves Forums off unless there is forum mail.
+  return CATEGORY_TABS.filter(
+    (tab) => tab.key !== "CATEGORY_FORUMS" || category === tab.key || (labelById.get(tab.key)?.total ?? 0) > 0,
+  ).map((tab) => ({
     key: tab.key,
     unread: labelById.get(tab.key)?.unread ?? 0,
     active: category === tab.key,
@@ -154,7 +191,8 @@ export type InboxEmptyKind =
 export function inboxEmptyState(i: InboxEmptyStateInput) {
   const query = i.query.trim();
   const inbox = i.folder === "all" || i.folder === "inbox";
-  const filtered = i.unreadOnly && i.threadsLength > 0;
+  // The unread list is filtered in the store query, so it is empty when nothing is unread.
+  const filtered = i.unreadOnly && (i.accountsLength > 0 || i.threadsLength > 0);
   const kind: InboxEmptyKind = query
     ? "no-results"
     : filtered
@@ -196,23 +234,8 @@ export function inboxEmptyState(i: InboxEmptyStateInput) {
   };
 }
 
-/** The notice over Trash and Spam, with the empty-folder action. */
-export function inboxFolderBanner({
-  destructiveOn,
-  emptyFolderFlow,
-  folder,
-  listLength,
-}: {
-  destructiveOn: boolean;
-  emptyFolderFlow: (label: "TRASH" | "SPAM", count: number) => void;
-  folder: string;
-  listLength: number;
-}) {
+/** The notice over Trash and Spam. */
+export function inboxFolderBanner({ folder }: { folder: string }) {
   if (folder !== "trash" && folder !== "spam") return null;
-  return {
-    folder: folder as "trash" | "spam",
-    /** False while the safety flag is off; the request is then refused. */
-    enabled: destructiveOn,
-    empty: () => emptyFolderFlow(folder === "trash" ? "TRASH" : "SPAM", listLength),
-  };
+  return { folder: folder as "trash" | "spam" };
 }

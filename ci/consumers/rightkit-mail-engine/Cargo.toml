@@ -1,0 +1,12 @@
+[package]
+name = "rightkit-mail-engine-registry-consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+rightkit-mail-engine = { version = "=0.1.0" }
+rightkit-roots = { version = "0.3.0" }
+serde_json = "1"

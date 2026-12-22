@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.6
+- Breaking: `gmail::FetchedAttachment` gains `content_id`.
+- Added `gmail::fetch_full_batch_reporting` (additive): `fetch_full_batch` plus its rate-limit replies and longest Retry-After.
+- Added `attachments::inline_images_reporting` (additive): `inline_images` plus whether every referenced image was fetched.
+
+- Add `calendar::message_invite` / `answer_invite` (the invite inside a Gmail message, answered with `attendeesOmitted`) and `filters::replace_filter`; `FilterInfo` gains `query` and `has_attachment`.
+- `build_raw_mime` strips control characters from every header value (no CR/LF injection), sends `data:` images of an HTML body as `multipart/related` `cid:` parts and accepts a reference chain in `in_reply_to`; added `gmail::invalid_recipient`. `AttachmentMeta` gains `content_id`.
+- Added `gmail::is_unsent_send(error)` (additive): true when a failed send provably never reached Gmail.
+- `google::classify_send_error` follows `HttpError::request_may_have_been_delivered`, so a non-idempotent call that failed after the server answered (refused redirect, oversized or unreadable body) is `Uncertain`, not `Transient`.
+- Added `gmail::fetch_sync_reporting(client_id, client_secret, refresh_token, start_history_id) -> (Result<SyncWork, String>, SyncStats)` (additive; MailRight #15): `fetch_sync` plus the pass's HTTP 429 count (client-level retries included), longest Retry-After, longest and total retry wait, and peak parallel message fetches. Numbers only. The shared `google::http_client` now carries an attempt observer, so a caller must not attach its own. Written, not compiled.
+- `gmail::list_drafts` reads every page; it read only the first, so drafts past it were not found.
+- `Google::post_json`: a 2xx answer whose body cannot be read is now `GoogleError::Uncertain`, not `Parse`. A send answered that way counts as delivery unknown, so it is not retried and cannot be sent twice.
+- Added `drive::file_size(client_id, client_secret, refresh_token, file_id) -> Result<u64, String>` (additive): the stored size of a binary Drive file, shared drives included, so a caller can refuse an oversized file before downloading it. Google-native files (Docs, Sheets, Slides) have no stored size and return an error.
+- Added `google::hold_writes(on_refused)` and `google::WRITES_HELD` (additive): a one-way process switch. Once set, every request through `Google` other than a GET or the Calendar freeBusy POST (uploads, batch label changes and deletes included) is refused before any network use as `GoogleError::Http { status: 403 }` with `WRITES_HELD` as its body, so a send fails as certainly not sent, never as uncertain. `oauth::run_flow` returns `Err(WRITES_HELD)`. Token refresh is unaffected. Requests a caller makes itself through `google::http_client` are not covered. `on_refused` gets the method and host of each refusal, never a path or content.
+
 ## 0.2.5
 
 - F05 (audit R2 W2-02, bogusyogi/rightkit#2099): the Gmail batch fetch no longer retries before Google's Retry-After. When the advised wait is over `MAX_BACKOFF` (60 s) it returns the `RateLimitedAfter` error with the full wait instead of sleeping a shortened one. Requires rightkit-http 0.4.2, whose `RetryPolicy::delay` no longer shortens a Retry-After.

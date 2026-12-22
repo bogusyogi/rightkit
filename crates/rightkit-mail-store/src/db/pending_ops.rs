@@ -10,6 +10,18 @@ pub struct PendingOpRow {
     pub thread_id: String,
     pub add_labels: Vec<String>,
     pub rem_labels: Vec<String>,
+    /// The only messages the op applies to; empty means every message of the thread.
+    pub message_ids: Vec<String>,
+}
+
+/// A queued label change limited to some messages of a thread.
+#[derive(Clone, Copy)]
+pub struct MessagesOp<'a> {
+    pub action: &'a str,
+    pub thread_id: &'a str,
+    pub add_labels: &'a [&'a str],
+    pub rem_labels: &'a [&'a str],
+    pub message_ids: &'a [&'a str],
 }
 
 fn labels(request: &Value, key: &str) -> Vec<String> {
@@ -28,6 +40,23 @@ pub fn pending_ops_enqueue(
     add_labels: &[&str],
     rem_labels: &[&str],
 ) -> Result<(), String> {
+    let op = MessagesOp {
+        action,
+        thread_id,
+        add_labels,
+        rem_labels,
+        message_ids: &[],
+    };
+    pending_ops_enqueue_messages(conn, id, account_id, &op)
+}
+
+/// [`pending_ops_enqueue`] for the named messages of a thread only.
+pub fn pending_ops_enqueue_messages(
+    conn: &Connection,
+    id: &str,
+    account_id: &str,
+    op: &MessagesOp<'_>,
+) -> Result<(), String> {
     let now = now_ms();
     let mut ext = Ext::new();
     ext.insert("account_id".into(), json!(account_id));
@@ -37,10 +66,11 @@ pub fn pending_ops_enqueue(
         request_id: Some(id.to_string()),
         kind: "label_modify".into(),
         request: json!({
-            "action": action,
-            "thread_id": thread_id,
-            "add_labels": add_labels,
-            "rem_labels": rem_labels,
+            "action": op.action,
+            "thread_id": op.thread_id,
+            "add_labels": op.add_labels,
+            "rem_labels": op.rem_labels,
+            "message_ids": op.message_ids,
         }),
     };
     pending_ops_table()
@@ -78,6 +108,7 @@ pub fn pending_ops_due(
                 .to_string(),
             add_labels: labels(&r.job.request, "add_labels"),
             rem_labels: labels(&r.job.request, "rem_labels"),
+            message_ids: labels(&r.job.request, "message_ids"),
         })
         .collect())
 }

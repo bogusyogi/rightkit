@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.5
+- Add `quarantine::mark_downloaded` (feature `fs`): set `com.apple.quarantine` on a saved file on macOS; no-op elsewhere. Additive.
+
+- Windows: `remove_tree` closes its own handle on the root directory before it deletes it. The emptied root was always retained, because Windows refuses to delete a directory held open without delete sharing.
+- Add `RemoveOptions::remove_read_only`: on Windows `remove_tree` also removes entries with the read-only attribute, without changing any attribute or following a link. Add `RemoveReport::require_complete`, which turns a retained entry into an error. Additive. (rightkit#1849)
+- Add `publish_download` and `PublishDownloadError` (feature `fs`): save untrusted bytes under an untrusted name into an existing folder. The name is sanitised, a taken name is never overwritten, the OS scanner reads the temp file before it is published, and after an error nothing is published and the temp file is removed, with a bounded retry while a scanner holds it (one held longer stays under its `.rktmp-` name). Additive.
+
 ## 0.5.4 (unpublished)
 - Windows: `sweep_stale_temps_report` and `sweep_stale_temps` take at most one process snapshot per call and reuse it for every temp name, and none when no name's `OpenProcess` fails with ERROR_INVALID_PARAMETER. The snapshot was taken once per such name, about 10 ms each with ~530 processes. A single-PID liveness check is unchanged: it opens the process with `PROCESS_QUERY_LIMITED_INFORMATION` and reads `GetExitCodeProcess`, and a dead PID is still reported only after a complete bounded snapshot omits it. Non-Windows behavior is unchanged. (bogusyogi/rightkit#1531, bogusyogi/pulse#449)
 

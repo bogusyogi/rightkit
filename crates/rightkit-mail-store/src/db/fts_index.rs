@@ -7,7 +7,8 @@
 //! step, so every writer only touches `message_search`.
 //!
 //! Upgrade: a populated mailbox keeps its OLD `fts_messages` serving searches
-//! while `fts_messages_next` is filled by [`rebuild_step`] in rowid order
+//! while `fts_messages_next` is filled by [`rebuild_step`] (driven by
+//! `db::start_search_rebuild`) in rowid order
 //! (cursor in `fts_rebuild_state`, one short transaction per batch, so an
 //! interrupted run resumes at the cursor). Writers during that window feed
 //! only `message_search` and so the new index (via its triggers); the old
@@ -161,19 +162,24 @@ pub(crate) fn serving_is_external(conn: &Connection) -> bool {
     }
 }
 
-/// Outcome of one [`rebuild_step`].
+/// Outcome of one [`rebuild_step`]. Keep calling until `Swapped` or `Idle`.
 #[derive(Debug, PartialEq, Eq)]
 pub enum RebuildStep {
     /// Nothing to do (no rebuild registered).
     Idle,
-    /// A batch was indexed; call again. Carries the running total.
+    /// One bounded step was done; call again. Carries the number of messages
+    /// indexed so far, or zero while the replaced index is being emptied.
     Progress(i64),
-    /// The new index was complete and has replaced the old one.
+    /// The new index is in service and the replaced one is dropped.
     Swapped,
 }
 
-/// Index one batch of messages into the new index, or swap it in when the
-/// scan is complete. Own transaction: the caller must not hold one.
+/// Index one batch of messages into the new index, swap it in when the scan is
+/// complete, or empty part of the replaced index after the swap. Own
+/// transaction: the caller must not hold one.
+///
+/// One caller at a time: hosts use `db::start_search_rebuild`, which keeps a
+/// single worker.
 pub fn rebuild_step(conn: &Connection, batch: usize) -> Result<RebuildStep, String> {
     let cursor: Option<i64> = conn
         .query_row(
@@ -198,21 +204,32 @@ pub fn rebuild_step(conn: &Connection, batch: usize) -> Result<RebuildStep, Stri
 }
 
 fn rebuild_batch(conn: &Connection, batch: usize) -> Result<RebuildStep, String> {
-    let (cursor, done): (i64, i64) = conn
+    let state: Option<(i64, i64)> = conn
         .query_row(
             "SELECT last_rowid, indexed FROM fts_rebuild_state WHERE id = 1",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
+        .optional()
         .map_err(|e| format!("read rebuild cursor: {e}"))?;
+    // Both cases mean another caller got ahead between the unlocked read in
+    // `rebuild_step` and this transaction.
+    let Some((cursor, done)) = state else {
+        return Ok(RebuildStep::Idle);
+    };
+    if cursor == CLEANUP {
+        // Only cleanup is left; indexing again would rewind the cursor.
+        return Ok(RebuildStep::Progress(0));
+    }
     let rows: Vec<(i64, String, String)> = {
         let mut st = conn
             .prepare(
                 "SELECT rowid, account_id, id FROM messages WHERE rowid > ?1 ORDER BY rowid LIMIT ?2",
             )
             .map_err(|e| format!("select rebuild batch: {e}"))?;
+        // A batch of zero would read as a finished scan and swap in early.
         let mapped = st
-            .query_map(params![cursor, batch as i64], |r| {
+            .query_map(params![cursor, batch.max(1) as i64], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })
             .map_err(|e| format!("select rebuild batch: {e}"))?;

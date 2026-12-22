@@ -43,6 +43,7 @@ export function useAppDataEffects() {
   const activeLabel = useAppStore((s) => s.activeLabel);
   const unreadOnly = useAppStore((s) => s.unreadOnly);
   const category = useAppStore((s) => s.category);
+  const sortMode = useAppStore((s) => s.sortMode);
   const setCategory = useAppStore((s) => s.setCategory);
   const labels = useAppStore((s) => s.labels);
   const setLabels = useAppStore((s) => s.setLabels);
@@ -130,11 +131,21 @@ export function useAppDataEffects() {
         schedule();
       },
     ).catch(() => null);
+    // The engine dropped or missed events: reload, or keep it for when the window shows.
+    const unlistenStale = listen(
+      mailHost().events.threadsInvalidated ?? "threads-invalidated",
+      () => {
+        if (!live) return;
+        gate.pendingWhileHidden = true;
+        schedule();
+      },
+    ).catch(() => null);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       live = false;
       document.removeEventListener("visibilitychange", onVisibility);
       schedule.cancel();
+      unlistenStale.then((u) => { if (u) u(); }).catch(() => {});
       if (unlistenVis) unlistenVis.then((u) => { if (u) u(); }).catch(() => {});
     };
   }, [refreshAfterSync, loadThreads, query, appUnlocked]);
@@ -177,6 +188,7 @@ export function useAppDataEffects() {
     category,
     activeLabel,
     unreadOnly,
+    sortMode,
     isInboxView,
     hasCategories,
     appUnlocked,

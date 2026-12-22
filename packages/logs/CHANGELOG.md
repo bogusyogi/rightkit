@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.9
+Additive; existing exports unchanged.
+
+- Added `createNamedLogs({ invoke, logs, maxBytes? })` with `list`, `reveal`, `tail` and `clear` over the host's named logs (`rightkit-tauri-shell` 0.8.16), the constants `RIGHTKIT_LOGS_TAIL_COMMAND`, `RIGHTKIT_LOGS_CLEAR_NAMED_COMMAND` and `RIGHTKIT_LOGS_REVEAL_COMMAND`, and the types `NamedLogFile`, `NamedLogsConfig` and `NamedLogs`. `list` and `reveal` fit the `logFiles` option of the `@rightkit/settings-ui` diagnostics section. Only log names cross to the host. A log that cannot be read is listed with `unavailableText` as its tail.
+
 ## 0.1.8
 Correctness fixes (audit R2 W2-01, findings F02 and F03, bogusyogi/rightkit#2099). No export or option changes.
 

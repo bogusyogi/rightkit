@@ -48,9 +48,10 @@ pub fn outbox_enqueue(
     enqueue_outbox(conn, id, account_id, rfc822, None, "outbox enqueue")
 }
 
-/// Update an outbox row's status after a send attempt (sent | failed | uncertain),
+/// Update an outbox row's status after a send attempt (sent | failed | uncertain | unsent),
 /// counting the attempt and stamping sent_at on success. A row that already
-/// finished (sent) is left as it is.
+/// finished (sent) is left as it is. `unsent` is a failure that provably never reached the
+/// server: the row reads `failed`, and no attempt is counted.
 pub fn outbox_update_status(
     conn: &Connection,
     id: &str,
@@ -80,7 +81,7 @@ pub fn outbox_update_status(
             .set("next_attempt_at", Value::Null)
             .result(json!({}))
             .error(error),
-        "failed" => Transition::to(ST_SEND_FAILED)
+        "failed" | "unsent" => Transition::to(ST_SEND_FAILED)
             .set("next_attempt_at", now)
             .error(error),
         // Delivery unknown: parked in `sending`, which no drain picks up, so it is never replayed.
@@ -88,8 +89,12 @@ pub fn outbox_update_status(
             .set("next_attempt_at", Value::Null)
             .error(error),
         other => return Err(format!("outbox update: unknown status {other}")),
-    }
-    .count_attempt();
+    };
+    let t = if status == "unsent" {
+        t
+    } else {
+        t.count_attempt()
+    };
     table
         .transition(conn, &rec.job.job_id, Expect::new(), &t)
         .map(|_| ())
@@ -97,7 +102,9 @@ pub fn outbox_update_status(
 }
 
 /// Durably claim a row for sending, BEFORE the network call: move it to `sending`, which no drain,
-/// retry sweep or quit drain picks up. Only a `queued` or `send_failed` row can be claimed. When
+/// retry sweep or quit drain picks up. Only a `queued` or `send_failed` row can be claimed, and a
+/// `send_failed` row only while it has fewer than [`MAX_SEND_ATTEMPTS`] attempts: after that it
+/// stays listed as `failed` and is not sent again. When
 /// this write fails the caller must not send. A row left in `sending` (a crash after the send
 /// started) is shown to the user as an unknown outcome and is never sent again automatically.
 pub fn outbox_begin_send(conn: &Connection, id: &str) -> Result<(), String> {
@@ -112,12 +119,57 @@ pub fn outbox_begin_send(conn: &Connection, id: &str) -> Result<(), String> {
             rec.job.status
         ));
     }
+    if rec.job.status == ST_SEND_FAILED && rec.job.attempts >= MAX_SEND_ATTEMPTS {
+        return Err(format!(
+            "outbox begin send: gave up after {} attempts",
+            rec.job.attempts
+        ));
+    }
     let t = Transition::to(ST_SENDING).set("next_attempt_at", Value::Null);
     table
         .transition(conn, &rec.job.job_id, Expect::new(), &t)
         .map_err(|e| format!("outbox begin send: {e}"))?
         .ok_or_else(|| "outbox begin send: row changed".to_string())?;
     Ok(())
+}
+
+/// The person's "Send again" for a `failed` send that used up its attempts: reset its count and
+/// claim it, in one write, so it is handed out exactly once. Every other row is refused, including
+/// a held one and one with an unknown outcome (both are `sending`). The claimed row is a direct
+/// send from here on. The caller sends it once and records the outcome with
+/// [`outbox_record_outcome`] and [`outbox_update_status`]; it must not call [`outbox_begin_send`].
+pub fn outbox_send_again(conn: &mut Connection, id: &str) -> Result<super::HeldSend, String> {
+    let table = outbox_table();
+    let tx = rightkit_db::write_txn(conn).map_err(|e| format!("send again: {e}"))?;
+    let rec = table
+        .find_by_request(&tx, id)
+        .map_err(|e| format!("send again: {e}"))?
+        .ok_or_else(|| format!("send again: no outbox row for {id}"))?;
+    if rec.job.status != ST_SEND_FAILED || rec.job.attempts < MAX_SEND_ATTEMPTS {
+        return Err("send again: only a failed send that used up its attempts".to_string());
+    }
+    let claim = Transition::to(ST_SENDING)
+        .set("send_at", Value::Null)
+        .set("next_attempt_at", Value::Null)
+        .error(None);
+    table
+        .transition(&tx, &rec.job.job_id, Expect::new(), &claim)
+        .map_err(|e| format!("send again: {e}"))?
+        .ok_or_else(|| "send again: row changed".to_string())?;
+    // The job table can count an attempt but not reset the count.
+    tx.execute(
+        "UPDATE outbox SET attempts = 0 WHERE job_id = ?1",
+        params![rec.job.job_id],
+    )
+    .map_err(|e| format!("send again: reset attempts: {e}"))?;
+    let send = super::HeldSend {
+        id: id.to_string(),
+        account_id: rec.ext_str("account_id").unwrap_or_default().to_string(),
+        rfc822: rec.ext_str("rfc822").unwrap_or_default().to_string(),
+    };
+    tx.commit()
+        .map_err(|e| format!("send again: commit: {e}"))?;
+    Ok(send)
 }
 
 /// Shown for a row found in `sending` with no recorded error (a send that began and never
@@ -179,6 +231,21 @@ pub fn snooze_thread(
     )
     .map(|_| ())
     .map_err(|e| format!("snooze: {e}"))
+}
+
+/// The wake time of a thread's snooze, when it has one.
+pub fn snoozed_until(
+    conn: &Connection,
+    account_id: &str,
+    thread_id: &str,
+) -> Result<Option<i64>, String> {
+    // MAX over no rows is one NULL row.
+    conn.query_row(
+        "SELECT MAX(until_ms) FROM snoozes WHERE account_id = ?1 AND thread_id = ?2",
+        params![account_id, thread_id],
+        |r| r.get(0),
+    )
+    .map_err(|e| format!("snoozed until: {e}"))
 }
 
 /// Wake a thread now (remove its snooze) so it returns to the inbox.
@@ -342,6 +409,10 @@ pub struct OutboxRow {
     pub send_at: Option<i64>,
     pub last_error: Option<String>,
     pub created_at: i64,
+    /// Counted send attempts; see [`MAX_SEND_ATTEMPTS`].
+    pub attempts: i64,
+    /// `failed` with every attempt used: no drain sends it; [`outbox_send_again`] can.
+    pub given_up: bool,
 }
 
 fn status_label(rec: &JobRecord, send_at: Option<i64>) -> &'static str {
@@ -349,27 +420,29 @@ fn status_label(rec: &JobRecord, send_at: Option<i64>) -> &'static str {
         ST_QUEUED if send_at.is_some() => "scheduled",
         ST_QUEUED => "queued",
         ST_SEND_FAILED => "failed",
+        ST_SENDING if super::held_work::is_held_mail(rec) => "held",
         ST_SENDING => "sending",
         COMPLETE => "sent",
         _ => "unknown",
     }
 }
 
-/// Every live (not sent, not undone) outbox row with its attempt count.
-fn live_outbox(conn: &Connection) -> Result<Vec<(OutboxRow, i64)>, String> {
+/// Every live (not sent, not undone) outbox row.
+fn live_outbox(conn: &Connection) -> Result<Vec<OutboxRow>, String> {
     let recs = scan_live(conn, outbox_table())?;
     Ok(recs
         .iter()
         .map(|rec| {
             let send_at = rec.ext.get("send_at").and_then(Value::as_i64);
-            let row = OutboxRow {
+            let status = status_label(rec, send_at);
+            OutboxRow {
                 id: rec
                     .job
                     .request_id
                     .clone()
                     .unwrap_or_else(|| rec.job.job_id.clone()),
                 account_id: rec.ext_str("account_id").unwrap_or_default().to_string(),
-                status: status_label(rec, send_at).to_string(),
+                status: status.to_string(),
                 send_at,
                 last_error: rec
                     .job
@@ -386,8 +459,9 @@ fn live_outbox(conn: &Connection) -> Result<Vec<(OutboxRow, i64)>, String> {
                     .get("created_ms")
                     .and_then(Value::as_i64)
                     .unwrap_or(0),
-            };
-            (row, rec.job.attempts)
+                attempts: rec.job.attempts,
+                given_up: status == "failed" && rec.job.attempts >= MAX_SEND_ATTEMPTS,
+            }
         })
         .collect())
 }
@@ -395,8 +469,16 @@ fn live_outbox(conn: &Connection) -> Result<Vec<(OutboxRow, i64)>, String> {
 /// List pending/scheduled/failed outbox rows (newest first) for the Outbox view.
 /// 'sent' rows are excluded — only actionable items are shown.
 pub fn list_outbox(conn: &Connection) -> Result<Vec<OutboxRow>, String> {
-    let mut rows: Vec<OutboxRow> = live_outbox(conn)?.into_iter().map(|(r, _)| r).collect();
-    rows.sort_by_key(|r| std::cmp::Reverse(r.send_at.unwrap_or(r.created_at)));
+    let mut rows = live_outbox(conn)?;
+    // Held rows go last, after the given-up ones: both wait for the person, so the cap must never
+    // drop a row a drain needs in their favour.
+    rows.sort_by_key(|r| {
+        (
+            r.status == "held",
+            r.given_up,
+            std::cmp::Reverse(r.send_at.unwrap_or(r.created_at)),
+        )
+    });
     rows.truncate(100);
     Ok(rows)
 }
@@ -405,7 +487,7 @@ pub fn list_outbox(conn: &Connection) -> Result<Vec<OutboxRow>, String> {
 pub fn count_outbox_status(conn: &Connection, status: &str) -> Result<i64, String> {
     Ok(live_outbox(conn)?
         .iter()
-        .filter(|(r, _)| r.status == status)
+        .filter(|r| r.status == status)
         .count() as i64)
 }
 
@@ -413,7 +495,7 @@ pub fn count_outbox_status(conn: &Connection, status: &str) -> Result<i64, Strin
 pub fn count_outbox_stuck(conn: &Connection, max_attempts: i64) -> Result<i64, String> {
     Ok(live_outbox(conn)?
         .iter()
-        .filter(|(r, attempts)| r.status == "failed" && *attempts >= max_attempts)
+        .filter(|r| r.status == "failed" && r.attempts >= max_attempts)
         .count() as i64)
 }
 

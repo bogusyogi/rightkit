@@ -1,4 +1,7 @@
 # Changelog
+## 0.6.120-rc.20
+- `build-app` refuses an app whose declared `sidecars` were not put in place by any build step, and names them. CodeRight's Mac app was signed and notarized without its engine.
+
 ## 0.6.120-rc.19
 - A published package can declare the mandatory Cargo owners it carries in `ownership-mandatory-set.json`; an app that uses it need not list them again (#1655). First carrier: `rightkit-mail-engine`.
 - `build-app` works when the gate runs it in the repository's own folder, which the next RustRight Gate does: that folder is then the source, and the build output is found in the gate's folder. Builds in the older gate's copy work as before.
