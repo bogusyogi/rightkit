@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.8
+- Changed: moving text on an image is one undo step for the whole drag, drawn once per frame, and the editor keeps 200 undo steps.
+
 ## 0.3.7
 
 - Added: the image viewer can show a screen-size picture first and load the full picture on demand. Every save, print and edit uses the full picture or stops with a message.

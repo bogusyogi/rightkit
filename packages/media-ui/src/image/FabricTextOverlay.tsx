@@ -12,7 +12,8 @@ interface Props {
   interactive: boolean;
   adapters: MediaAdapters;
   onSelect: (id: string | null) => void;
-  onChange: (id: string, patch: Partial<TextLayer>) => void;
+  /** `sameStep` marks a later change of one drag, which belongs to the undo step already recorded. */
+  onChange: (id: string, patch: Partial<TextLayer>, sameStep?: boolean) => void;
 }
 
 type TextboxWithId = Textbox & { mediaUiId?: string };
@@ -30,6 +31,9 @@ export function FabricTextOverlay({
   const canvasEl = useRef<HTMLCanvasElement | null>(null);
   const fabricCanvas = useRef<Canvas | null>(null);
   const syncing = useRef(false);
+  const frame = useRef<number | null>(null);
+  const pending = useRef<{ id: string; patch: Partial<TextLayer> } | null>(null);
+  const dragRecorded = useRef(false);
   const onSelectRef = useRef(onSelect);
   const onChangeRef = useRef(onChange);
   const fonts = adapters.bundledFonts ?? [];
@@ -67,12 +71,29 @@ export function FabricTextOverlay({
       const id = (target as TextboxWithId | undefined)?.mediaUiId ?? null;
       onSelectRef.current(id);
     };
-    const syncTarget = (target: FabricObject | undefined) => {
+    // Drags commit at most once per frame, using the latest position.
+    const flushPending = () => {
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      frame.current = null;
+      const next = pending.current;
+      pending.current = null;
+      if (!next) return;
+      onChangeRef.current(next.id, next.patch, dragRecorded.current);
+      dragRecorded.current = true;
+    };
+    const endDrag = () => {
+      flushPending();
+      dragRecorded.current = false;
+    };
+    const syncTarget = (target: FabricObject | undefined, commitNow = false) => {
       if (syncing.current) return;
       const object = target as TextboxWithId | undefined;
       if (!object?.mediaUiId) return;
       normalizeScale(object);
-      onChangeRef.current(object.mediaUiId, objectToPatch(object, imageSize));
+      if (pending.current && pending.current.id !== object.mediaUiId) endDrag();
+      pending.current = { id: object.mediaUiId, patch: objectToPatch(object, imageSize) };
+      if (commitNow) endDrag();
+      else if (frame.current === null) frame.current = requestAnimationFrame(flushPending);
     };
 
     canvas.on("selection:created", (event) => selectTarget(event.selected?.[0]));
@@ -81,10 +102,13 @@ export function FabricTextOverlay({
     canvas.on("object:moving", (event) => syncTarget(event.target));
     canvas.on("object:scaling", (event) => syncTarget(event.target));
     canvas.on("object:rotating", (event) => syncTarget(event.target));
-    canvas.on("object:modified", (event) => syncTarget(event.target));
-    canvas.on("text:changed", (event) => syncTarget(event.target));
+    canvas.on("object:modified", (event) => syncTarget(event.target, true));
+    canvas.on("mouse:up", endDrag);
+    canvas.on("text:changed", (event) => syncTarget(event.target, true));
 
     return () => {
+      // Commit the last position so a drag cut short by unmount or replacement is not lost.
+      endDrag();
       fabricCanvas.current = null;
       releaseCensus();
       void canvas.dispose();
@@ -110,7 +134,10 @@ export function FabricTextOverlay({
 
     for (const layer of text) {
       const object = objects.get(layer.id);
-      if (object) {
+      if (object && pending.current?.id === layer.id) {
+        // Mid-drag the object is ahead of the state; setting it back would lose the newest position.
+        objects.delete(layer.id);
+      } else if (object) {
         object.set(layerToObject(layer, imageSize, interactive, fonts, accent, fontOptions));
         // Words edited outside the canvas (inspector, undo) must reach the object; leave an in-progress edit alone.
         const words = layer.text || "Text";

@@ -35,6 +35,9 @@ export interface DocumentWorkspaceConfig {
   id?: string;
   /** The running build's version, shown in diagnostics. */
   appVersion: string;
+  /** The app's own icon, shown beside the name in the sidebar and alone when it is collapsed.
+   *  Absent: no icon is drawn. */
+  appIconUrl?: string;
   /** Address for "Email diagnostics". Absent: the action is not offered. */
   supportEmail?: string;
   /** First-run legal gate. Required in practice: absent (or without `configureLegal`), the workspace
