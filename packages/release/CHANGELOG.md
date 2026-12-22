@@ -1,4 +1,12 @@
 # Changelog
+## 0.6.120-rc.19
+- A published package can declare the mandatory Cargo owners it carries in `ownership-mandatory-set.json`; an app that uses it need not list them again (#1655). First carrier: `rightkit-mail-engine`.
+- `build-app` works when the gate runs it in the repository's own folder, which the next RustRight Gate does: that folder is then the source, and the build output is found in the gate's folder. Builds in the older gate's copy work as before.
+- The Mac signing agent accepts `codesign --verify --all-architectures`, which packaging runs on nested code after signing it. Over SSH it answered `MAC_SIGNING_AGENT_ARGV_DENIED`.
+- The signed-policy check accepts `sign.entitlements` given as one path. It read the path letter by letter and refused a correctly signed app with "missing or invalid signed code policy for 0" as soon as the app had a nested helper.
+- Packaging waits up to 5 minutes for `gate stored`, not 1, and says the machine was busy when it gave no answer. On a loaded Dell it took 25 s and was then refused as a gate that could not be run.
+- `build-app` scans the web files for browser-QA mocks where it built them. `package` looked for them in the checkout, and refused CodeRight after signing and notarizing because only the gate's copy had them.
+
 ## 0.6.120-rc.18
 - Packaging accepts the `gate-home-prune` job that `@rightkit/ci` 0.5.4 renders into a managed `ci.yml`. Its `actions: write` deletes old caches; it was refused as a release permission.
 - An artifact lease held by a process that ended is released when Windows gave its process number to a system process (#2490). A build started over SSH and seen from the desktop still counts as live.
