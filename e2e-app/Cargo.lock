@@ -6457,7 +6457,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-fs"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "libc",
  "sha2 0.11.1",
