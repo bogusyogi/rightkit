@@ -89,7 +89,7 @@ let package = Package(
             resources: [.copy("StoreKit/RightKitPurchasesTests.storekit")],
         ),
         // Generic CloudKit record sync; Foundation/CloudKit/Network only.
-        .target(name: "RightKitCloudSync", path: "swift/RightKitSwift/Sources/RightKitCloudSync"),
+        .target(name: "RightKitCloudSync", dependencies: ["RightKitStore"], path: "swift/RightKitSwift/Sources/RightKitCloudSync"),
         .testTarget(name: "RightKitCloudSyncTests", dependencies: ["RightKitCloudSync"], path: "swift/RightKitSwift/Tests/RightKitCloudSyncTests"),
         // App Group primitives, share-extension intake queue, Live Activity lifecycle, WatchConnectivity
         // delivery ledger. Foundation-only (ActivityKit/WatchConnectivity guarded by canImport).
@@ -115,10 +115,12 @@ let package = Package(
         .target(name: "RightKitActionChannel", path: "swift/RightKitSwift/Sources/RightKitActionChannel", linkerSettings: [.linkedFramework("Security", .when(platforms: [.macOS]))]),
         .target(name: "RightKitMenuBarHelper", dependencies: ["RightKitActionChannel"], path: "swift/RightKitSwift/Sources/RightKitMenuBarHelper"),
         .target(name: "RightKitDictationPill", dependencies: ["RightKitOverlay"], path: "swift/RightKitSwift/Sources/RightKitDictationPill"),
-        .target(name: "RightKitVoiceCommand", path: "swift/RightKitSwift/Sources/RightKitVoiceCommand"),
+        .testTarget(name: "RightKitDictationPillTests", dependencies: ["RightKitDictationPill"], path: "swift/RightKitSwift/Tests/RightKitDictationPillTests"),
+        .target(name: "RightKitVoiceCommand", dependencies: ["RightKitStore"], path: "swift/RightKitSwift/Sources/RightKitVoiceCommand"),
         .testTarget(name: "RightKitOverlayTests", dependencies: ["RightKitOverlay"], path: "swift/RightKitSwift/Tests/RightKitOverlayTests"),
         // FSEvents file watcher (macOS only; the target is empty on iOS). CoreServices from the SDK.
         .target(name: "RightKitWatch", path: "swift/RightKitSwift/Sources/RightKitWatch"),
+        .testTarget(name: "RightKitVoiceCommandTests", dependencies: ["RightKitVoiceCommand", "RightKitStore", "RightKitAudio"], path: "swift/RightKitSwift/Tests/RightKitVoiceCommandTests"),
         .testTarget(name: "RightKitWatchTests", dependencies: ["RightKitWatch"], path: "swift/RightKitSwift/Tests/RightKitWatchTests"),
         .target(name: "RightKitUI", path: "swift/RightKitSwift/Sources/RightKitUI"),
         .target(name: "RightKitDesign", path: "swift/RightKitSwift/Sources/RightKitDesign"),

@@ -197,6 +197,15 @@ package = [
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-vault-web.tgz\"", outputs = ["rightkit-vault-web.tgz"] },
 ]
 
+# Mac only: the Swift package's macOS build and tests, then its generic iOS and watchOS builds.
+[workspace.rightkit-swift]
+dir = "."
+kind = "node"
+systems = ["macos"]
+extra_reads = ["Package.swift", "swift/RightKitSwift", "scripts/ci/publish-swift.mjs", "scripts/swift-root-manifest.mjs"]
+timeout_s = 3600
+tests = ["node scripts/ci/publish-swift.mjs qualify"]
+
 [workspace.sync-worker]
 dir = "packages/sync-worker"
 kind = "node"

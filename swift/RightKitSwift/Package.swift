@@ -79,8 +79,8 @@ let package = Package(
             dependencies: ["RightKitPurchases", "RightKitLicense"],
             resources: [.copy("StoreKit/RightKitPurchasesTests.storekit")],
         ),
-        // Generic CloudKit record sync; Foundation/CloudKit/Network only.
-        .target(name: "RightKitCloudSync"),
+        // Generic CloudKit record sync plus the transcript history adapter; Foundation/CloudKit/Network only.
+        .target(name: "RightKitCloudSync", dependencies: ["RightKitStore"]),
         .testTarget(name: "RightKitCloudSyncTests", dependencies: ["RightKitCloudSync"]),
         // App Group primitives, share-extension intake queue, Live Activity lifecycle, WatchConnectivity
         // delivery ledger. Foundation-only (ActivityKit/WatchConnectivity guarded by canImport).
@@ -109,7 +109,9 @@ let package = Package(
         .target(name: "RightKitActionChannel", linkerSettings: [.linkedFramework("Security", .when(platforms: [.macOS]))]),
         .target(name: "RightKitMenuBarHelper", dependencies: ["RightKitActionChannel"]),
         .target(name: "RightKitDictationPill", dependencies: ["RightKitOverlay"]),
-        .target(name: "RightKitVoiceCommand"),
+        .testTarget(name: "RightKitDictationPillTests", dependencies: ["RightKitDictationPill"]),
+        .target(name: "RightKitVoiceCommand", dependencies: ["RightKitStore"]),
+        .testTarget(name: "RightKitVoiceCommandTests", dependencies: ["RightKitVoiceCommand", "RightKitStore", "RightKitAudio"]),
         .testTarget(name: "RightKitOverlayTests", dependencies: ["RightKitOverlay"]),
         // FSEvents file watcher (macOS only; the target is empty on iOS). CoreServices from the SDK.
         .target(name: "RightKitWatch"),

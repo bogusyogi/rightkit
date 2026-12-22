@@ -284,3 +284,24 @@ private let devicesJSON = """
     try await deleting.deleteAccount()
     #expect(deleteLog.values == [.signedOut])
 }
+
+@MainActor
+@Test func accountScreenIgnoresBlankInputAndReportsSignIn() async throws {
+    let fake = RecordingTransport([(200, #"{"token":"s2","customer":{"email":"me@x.y"}}"#)])
+    let model = AccountScreenModel(session: AccountSessionStore(client: client(fake), keyStore: MemoryKeys()))
+    model.token = "   "
+    await model.completeSignIn()
+    #expect(model.message.isEmpty)
+    #expect(!model.canCompleteSignIn)
+    model.token = " link "
+    await model.completeSignIn()
+    #expect(model.status?.email == "me@x.y")
+    #expect(model.token.isEmpty)
+    #expect(model.message == "Signed in.")
+    #expect(!model.busy)
+}
+
+@Test func deviceStatesReadTheServerStrings() {
+    #expect(AccountDeviceState("offline_grace") == .offlineGrace)
+    #expect(AccountDeviceState("") == .other(""))
+}
