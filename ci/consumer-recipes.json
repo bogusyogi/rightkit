@@ -2046,6 +2046,46 @@
         "ci/consumers/npm/lint/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
+    },
+    "@rightkit/vault-web": {
+      "pkId": "PK89",
+      "id": "ci/consumers/npm/vault-web/consumer.mjs",
+      "recipeId": "vault-web-store-and-limits-consumer",
+      "scenarios": 3,
+      "surface": [
+        "."
+      ],
+      "closure": {
+        "install": {},
+        "declaredOnly": []
+      },
+      "files": {
+        "ci/consumers/npm/vault-web/README.md": "928d2f0aace6616a0a78bd492c3135ae175949773c6070f048b162e6ace20257",
+        "ci/consumers/npm/vault-web/consumer.mjs": "5cec759bec6a86449ed2c55be64cbfcba1bf974704a24cce93eaf8ad5111fe2d",
+        "ci/consumers/npm/vault-web/package.json": "458a115898aced8c6f82b062429645afebec5f441c9dd3008c48de5c6c3a068e",
+        "ci/consumers/npm/vault-web/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
+        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+      }
+    },
+    "@rightkit/vault-extension-core": {
+      "pkId": "PK90",
+      "id": "ci/consumers/npm/vault-extension-core/consumer.mjs",
+      "recipeId": "vault-extension-core-rules-consumer",
+      "scenarios": 4,
+      "surface": [
+        "."
+      ],
+      "closure": {
+        "install": {},
+        "declaredOnly": []
+      },
+      "files": {
+        "ci/consumers/npm/vault-extension-core/README.md": "2aeb53ddd5efc7219b7805e99043add073a66601a0cbc3ee43f386dc7e0480cd",
+        "ci/consumers/npm/vault-extension-core/consumer.mjs": "fa51bb2dadf6c3016bfdd2a30429c132ff87248cc099c3c2ab728dbdeb0d6c05",
+        "ci/consumers/npm/vault-extension-core/package.json": "10cce67e249b45f02e1519d2f71c797233a47bf8795b87cbffe716e775dbc879",
+        "ci/consumers/npm/vault-extension-core/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
+        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+      }
     }
   },
   "cargo": {

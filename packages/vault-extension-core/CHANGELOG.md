@@ -1,0 +1,23 @@
+# Changelog
+
+## 0.1.0 (unpublished)
+
+New package. Pure rules for the RightPass browser extension (RP-C25, RP-C26, RP-C27, RP-C29, RP-C30, RP-C31, RP-C86). No runtime dependency, no `chrome.*` call, no theme, copy, layout or HTML; the app implements the browser side and renders.
+
+Added:
+- `frames`, `lockdown`, `pending`: the rules copied from the RightPass extension (`frames.ts`, `lockdown.ts`, `pending.ts`), with their security comments. Behaviour is unchanged.
+- `accounts`: `chooseAccounts(username, offered)` returns every candidate in a stable order and picks one only when exactly one matches; oversized lists are refused, not truncated. `SignInFlows`: the username page then the password page, bound to tab, document and exact origin, expiring after `FLOW_TTL_MS`.
+- `forms`: `classifyForm` into sign-in, sign-up, change-password, card, address or none; `isFillTarget` (hidden, disabled, zero-size, off-screen and non-finite fields are never targets); `cardRoleOf` and `addressRoleOf` (a `Map`, so prototype names never match).
+- `plan`, `card`, `address`: fill plans from an explicit owner selection, bound to tab, document, frame origin and form. Refused for a submission target on another origin or not https, for mixed shadow and light fields, and for login forms (address). No submit is ever planned. The CVC is planned only when the owner selected it. Previews carry labels, never values.
+- `generate`: `policyFor(field)` reads `passwordrules`, `minlength` and `maxlength` (never `pattern`) into a SitePolicy-shaped object. No random generation in this package.
+- `pendingSave`: `DocumentSecretStore`, a generated or captured secret held for one document until the owner confirms; `take` hands it over once, `restore` gives it back after a failed save, expiry after `HOLD_TTL_MS`.
+- `secret`: `Secret`, which prints and serializes as `[secret]`.
+- `siteRules`: the per-site off switch, the owner's opt-in for localhost and private-network origins (exact origin), and a versioned related-origins table with a strict, bounded parser (`parseRelatedTable`). The shipped built-in table (`BUILTIN_RELATED_TABLE`) is empty.
+
+Fixed in review, before any publish:
+- `frames`: the ancestor chain is walked by `parentFrameId` from the target up to the top frame. A missing, substituted or cross-origin link is refused as `no_top_frame` or `cross_origin_frame`; the chain is no longer trusted as supplied.
+- `plan`: `FillInput` carries the `target` that `checkFillFrame` verified. `guardForm` refuses a binding that names another tab, frame, document or origin (`binding_not_verified`).
+- `card`: the combined expiry is always `MM/YY`, even for a four-digit year. The separate year field keeps the owner's value.
+- `siteRules`: `.localdomain` and `.box` join the private-network suffixes (`fritz.box`). `.box` is also a public gTLD, so a public `.box` host needs an owner opt-in: a fail-closed error.
+- Not changed: `forms` address detection still reads only address, street, postal and country tokens. Name, email and phone tokens are shared with sign-in, sign-up and card forms, so adding them would misclassify those forms.
+Tests: `*.test.ts` beside the code, `node:test`, run by `pnpm run test`. Offline and on synthetic data; they include hostile and cross-origin frames, a detached or changed frame, a changed document, and refusals. Not built or run by the author; verification is the integration batch.
