@@ -1,0 +1,53 @@
+[package]
+name = "rightkit-vault-workload"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Vault access for unattended machines: a signed, expiring workload credential, secrets sealed to one machine's key, signed revocation lists, OIDC sign-in for jobs, the owner's enrolment commands and the broker that serves agents on that machine."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["password-manager", "agents", "workload", "oidc", "broker"]
+categories = ["authentication", "cryptography"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[features]
+default = []
+# `owner::WorkloadHost`: the owner's half (enrol a machine, issue and revoke its credential) as vault commands.
+owner = ["dep:rightkit-credentials", "dep:rightkit-fs", "dep:rightkit-password-vault", "dep:rightkit-vault-connectors"]
+# `broker`: the machine's half (enrolment, state directory, the service agents connect to).
+broker = [
+  "dep:rightkit-daemon",
+  "dep:rightkit-fs",
+  "dep:rightkit-http",
+  "dep:rightkit-password-vault",
+  "dep:rightkit-vault-agent",
+  "dep:rightkit-vault-connectors",
+]
+
+[dependencies]
+rightkit-vault-sync = { version = "0.1.2", path = "../rightkit-vault-sync", default-features = false }
+rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials", optional = true }
+rightkit-daemon = { version = "0.9.7", path = "../rightkit-daemon", optional = true }
+rightkit-fs = { version = "0.5.4", path = "../rightkit-fs", features = ["fs"], optional = true }
+rightkit-http = { version = "0.4.1", path = "../rightkit-http", default-features = false, optional = true }
+rightkit-password-vault = { version = "0.3.0", path = "../rightkit-password-vault", features = ["engine"], optional = true }
+rightkit-vault-agent = { version = "0.1.1", path = "../rightkit-vault-agent", optional = true }
+rightkit-vault-connectors = { version = "0.1.1", path = "../rightkit-vault-connectors", optional = true }
+base64 = "0.23"
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+ed25519-dalek = "3"
+getrandom = "0.4"
+hkdf = "0.13"
+# RS256 and ES256 checks of an OIDC token. Nothing here signs with it.
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+thiserror = "2"
+x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize"] }
+zeroize = "1.9"
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "feature `broker` only: the rightkit-daemon listener serves calls while the Broker is held and stops when it drops. Without `broker` the crate has no thread, timer or listener."

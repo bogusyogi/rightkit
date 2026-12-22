@@ -853,6 +853,7 @@
     "rightkit-vault-ssh": "0.1.0",
     "rightkit-vault-sync": "0.1.2",
     "rightkit-vault-wasm": "0.1.4",
+    "rightkit-vault-workload": "0.1.0",
     "rightkit-video-project": "0.1.4",
     "rightkit-voice-commands": "0.1.3",
     "rightkit-web-extract": "0.1.2",

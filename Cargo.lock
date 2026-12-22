@@ -13650,6 +13650,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-vault-workload"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chacha20poly1305",
+ "ed25519-dalek",
+ "getrandom 0.4.3",
+ "hkdf",
+ "rightkit-credentials",
+ "rightkit-daemon",
+ "rightkit-fs",
+ "rightkit-http",
+ "rightkit-password-vault",
+ "rightkit-vault-agent",
+ "rightkit-vault-connectors",
+ "rightkit-vault-sync",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
 name = "rightkit-video-project"
 version = "0.1.4"
 dependencies = [
