@@ -723,7 +723,7 @@
     "rightkit-doctor": "0.2.0",
     "rightkit-document-workspace": "0.2.1",
     "rightkit-embed": "0.7.2",
-    "rightkit-engine-host": "0.2.1",
+    "rightkit-engine-host": "0.2.2",
     "rightkit-evidence": "0.1.1",
     "rightkit-evidence-application": "0.2.0",
     "rightkit-evidence-commands": "0.2.1",
@@ -757,6 +757,7 @@
     "rightkit-local-gen": "0.1.4",
     "rightkit-logs": "0.4.5",
     "rightkit-mail": "0.1.2",
+    "rightkit-mail-agent-cli": "0.1.0",
     "rightkit-mail-gateway": "0.2.0",
     "rightkit-mail-store": "0.2.3",
     "rightkit-mcp": "0.10.3",
@@ -1773,7 +1774,8 @@
       "0.7.1"
     ],
     "rightkit-engine-host": [
-      "0.2.0"
+      "0.2.0",
+      "0.2.1"
     ],
     "rightkit-evidence-commands": [
       "0.2.0"

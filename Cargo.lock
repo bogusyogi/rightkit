@@ -11775,7 +11775,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-engine-host"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "rightkit-child-process",
  "rightkit-daemon",
@@ -12246,6 +12246,19 @@ version = "0.1.2"
 dependencies = [
  "rightkit-search",
  "serde",
+]
+
+[[package]]
+name = "rightkit-mail-agent-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "rightkit-crash",
+ "rightkit-credentials",
+ "rightkit-daemon",
+ "rightkit-doctor",
+ "rightkit-roots",
+ "serde_json",
 ]
 
 [[package]]

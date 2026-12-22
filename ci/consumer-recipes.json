@@ -3782,9 +3782,9 @@
       "pkId": "PK148",
       "id": "ci/consumers/rightkit-engine-host/src/main.rs",
       "files": {
-        "Cargo.toml": "28a3a53881e191a21992a518fa6e5d4408508b389a4516e994d57992cb1cc46d",
-        "README.md": "38d1f3d796259b29d2314249830929a59edcdb131fdc520227d51343712efeba",
-        "src/main.rs": "fec70708a8a121a8ce5b35a2d3e6e536a14e514cd51593120071f19ebcf5ed90"
+        "Cargo.toml": "e1b1ebe96191091b8240f6ccf152b2e470cfc5f48fa77ad78a977b9e2fdb44c5",
+        "README.md": "f8255e97d172cd4e23f97375e817d0c9a657f71f4b80651d66e8fe0fac2059e8",
+        "src/main.rs": "87d38aefe248d234238f8d02d7d0d307eb3766e45c0e03e34e2358d84d176844"
       }
     },
     "rightkit-policy-rules": {
@@ -4425,6 +4425,15 @@
         "Cargo.toml": "7ef5367d55deb7a2c57e181f7f45f5241f4568f5cab1a04a748521b67cce57d7",
         "README.md": "f65c58b3d715ad922b1348c1842dc8712e3bf549f7f113075c63a3a88118cfc3",
         "src/main.rs": "8c7da4e1f137577ac01f308a291d994dd96e7ad74b1e2ef3408f64cf92574540"
+      }
+    },
+    "rightkit-mail-agent-cli": {
+      "pkId": "PK274",
+      "id": "ci/consumers/rightkit-mail-agent-cli/src/main.rs",
+      "files": {
+        "Cargo.toml": "1dd3a766aaa92b8b8918d1aa0371f229d39c60c3696d7c0dfa8cd04ee06da510",
+        "README.md": "6e5f806cabb31c67a8c6e58cd6c300d1bdb2c46a2794a53b3b4a5039548cc9d2",
+        "src/main.rs": "cb281f3ed6a4a394800256c5edbe819d96c6e99afde0882de3fea898d97541dd"
       }
     },
     "rightkit-mail-gateway": {

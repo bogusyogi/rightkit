@@ -12,7 +12,7 @@ Flagged mismatches: 1.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (251)
+## Rust crates (252)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -133,7 +133,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-doctor` | crates.io | 0.2.0 | 0.2.0 | 0.2.0 | ok | doctor | Doctor framework for RightKit engines and CLIs: check rows, verdicts and exit codes, host-supplied checks, the engine doctor report, and neutral probes (toolchains, writable folders, bounded child processes, clipboard) |
 | `rightkit-document-workspace` | crates.io | 0.2.1 | 0.2.1 | 0.2.1 | ok | document-workspace | Document workspace store: recent files, pinned files and folders, per-document view state and tab session in one SQLite file, with corruption quarantine and path purge. |
 | `rightkit-embed` | crates.io | 0.7.2 | 0.7.2 | 0.7.2 | ok | embeddings | Product-neutral local text embeddings and persistent cosine vector store. |
-| `rightkit-engine-host` | crates.io | 0.2.1 | 0.2.1 | 0.2.1 | ok | engine-host | Engine binary framework: one command registry served as a headless JSON CLI and as a stdio sidecar, shared wire types, contract and TypeScript export, and the caller side of the same CLI for engine-to-engine calls |
+| `rightkit-engine-host` | crates.io | 0.2.2 | 0.2.1 | 0.2.2 | staged, not yet published | engine-host | Engine binary framework: one command registry served as a headless JSON CLI and as a stdio sidecar, shared wire types, contract and TypeScript export, and the caller side of the same CLI for engine-to-engine calls |
 | `rightkit-evidence` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | evidence | Evidence and spec records: requirement specs, acceptance evidence and verification status for agent work |
 | `rightkit-evidence-application` | crates.io | 0.2.0 | 0.2.0 | 0.2.0 | ok | evidence-application | In-process evidence application: composes audit, orchestration, policy and report crates behind host-supplied catalog, report and run sources |
 | `rightkit-evidence-commands` | crates.io | 0.2.1 | 0.2.1 | 0.2.1 | ok | evidence-commands | Evidence, freeze, contract, decision, governance, key, state and run command logic as library modules for a host CLI |
@@ -169,6 +169,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-local-gen` | crates.io | 0.1.4 | 0.1.4 | 0.1.4 | ok | local-image-generation | Keyless local image generation: managed sd.cpp server runtime, memory modes, model profiles, durable job store and artifacts |
 | `rightkit-logs` | crates.io | 0.4.5 | 0.4.5 | 0.4.5 | ok | structured-logging | Privacy-safe local JSONL logging and diagnostics for Right Suite desktop apps. |
 | `rightkit-mail` | crates.io | 0.1.2 | 0.1.2 | 0.1.2 | ok | mail-client-core | Mail-domain building blocks: Gmail-style search query compiler, SQL predicates and keyset paging, rank fusion, anti-phishing trust heuristics, and remote-image safety checks with a tracker blocklist. |
+| `rightkit-mail-agent-cli` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | mail-agent-cli | Command-line client of a running mail app's agent service: mail verbs, input limits, gate error codes, the pairing-key read and doctor rows. One request, one JSON document. |
 | `rightkit-mail-gateway` | crates.io | 0.2.0 | 0.2.0 | 0.2.0 | ok | mail-gateway | The mail adapter of the agent gateway: mail verbs (search, thread, draft, send with approval, forward, label, archive, move, delete, attachments) and their profiles, approvals and policy, on the rightkit-agent-gateway core. |
 | `rightkit-mail-store` | crates.io | 0.2.3 | 0.2.3 | 0.2.3 | ok | mail-store | Mail store over SQLCipher: encrypted open with key candidates and lifetime lock, versioned schema and migration gate with backup, accounts, labels, threads, search adapter, outbox and pending queues, sync apply and the local semantic index. |
 | `rightkit-mcp` | crates.io | 0.10.3 | 0.10.2 | 0.10.3 | staged, not yet published | mcp | Shared MCP client (stdio + streamable HTTP, trust gate, pool, OAuth hook) and server host (stdio + loopback HTTP, per-tool admission) for Right Suite apps. |
