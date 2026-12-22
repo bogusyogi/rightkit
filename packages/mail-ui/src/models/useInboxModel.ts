@@ -5,7 +5,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useAppStore } from "../store/index.js";
 import { useInboxAttachmentPreview } from "../hooks/useInboxAttachmentPreview.js";
 import { useSearchCoverage } from "../hooks/useSearchCoverage.js";
-import { FOLDER_LABEL, CATEGORY_LABEL_IDS, keyOf, computeListSource, hasInboxCategories } from "../lib/mail.js";
+import { FOLDER_LABEL, keyOf, computeListSource, hasInboxCategories } from "../lib/mail.js";
 import type { Thread } from "../lib/ipc.js";
 import {
   INBOX_SEARCH_OPERATORS,
@@ -33,6 +33,7 @@ const ROW_SIZE = { header: 34, row: 40, rowWithAttachments: 56 };
 
 export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptions) {
   const threads = useAppStore((s) => s.threads);
+  const threadTotal = useAppStore((s) => s.threadTotal);
   const results = useAppStore((s) => s.results);
   const query = useAppStore((s) => s.query);
   const unreadOnly = useAppStore((s) => s.unreadOnly);
@@ -108,18 +109,12 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
     () => computeListSource(threads, results, query, unreadOnly, sortMode),
     [threads, results, query, unreadOnly, sortMode],
   );
-  const inboxTotal = labelById.get("INBOX")?.total;
-  const activeCategoryTotal =
-    category === "PRIMARY" && typeof inboxTotal === "number"
-      ? Math.max(0, inboxTotal - CATEGORY_LABEL_IDS.reduce((sum, id) => sum + (labelById.get(id)?.total ?? 0), 0))
-      : category
-        ? labelById.get(category)?.total
-        : undefined;
-  const activeScopeTotal =
-    activeCategoryTotal ??
-    (activeLabel ? labelById.get(activeLabel)?.total : labelById.get(FOLDER_LABEL[folder])?.total) ??
-    listSource.length;
-  const pageEnd = Math.min(listSource.length, 50);
+  // The local count of this scope; a search has only the rows loaded so far.
+  const activeScopeTotal = query.trim()
+    ? listSource.length
+    : Math.max(threadTotal ?? 0, listSource.length);
+  const totalMore = !!query.trim() && listSource.length >= 200 && !noMoreOlder;
+  const pageEnd = listSource.length;
   const selectedRefs = useMemo(
     () =>
       listSource
@@ -208,20 +203,21 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
     const fi = flatIndexOfRow.get(focusIdx);
     if (fi != null) rowVirtualizer.scrollToIndex(fi, { align: "auto" });
   }, [focusIdx, flatIndexOfRow, rowVirtualizer]);
-  // Infinite scroll when the last virtual row comes into view.
+  // Infinite scroll when the last virtual row comes into view. `loadingOlder` is left
+  // out on purpose (the action checks it): a fetch that adds no row to a filtered view
+  // must not start the next one until the user scrolls again.
   const virtualItems = rowVirtualizer.getVirtualItems();
   const lastVirtualIndex = virtualItems.length ? virtualItems[virtualItems.length - 1].index : -1;
   useEffect(() => {
     if (view !== "inbox" || (openThread && !readingPane)) return;
     const scrollTop = scrollRef.current?.scrollTop ?? 0;
     if (scrollTop < 24) return;
-    if (lastVirtualIndex >= listItems.length - 1 && lastVirtualIndex >= 0 && !loadingOlder && !noMoreOlder) {
-      loadOlderMessages();
+    if (lastVirtualIndex >= listItems.length - 1 && lastVirtualIndex >= 0 && !noMoreOlder) {
+      loadOlderMessages(true);
     }
   }, [
     lastVirtualIndex,
     listItems.length,
-    loadingOlder,
     noMoreOlder,
     view,
     openThread,
@@ -253,6 +249,7 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
     someSelected,
     sortMode,
     toggleSelectAll,
+    totalMore,
     unreadOnly,
   };
   const emptyInput: InboxEmptyStateInput = {

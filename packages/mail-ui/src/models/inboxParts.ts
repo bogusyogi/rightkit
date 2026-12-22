@@ -33,6 +33,8 @@ export interface InboxToolbarInput {
   someSelected: boolean;
   sortMode: "newest" | "oldest";
   toggleSelectAll: () => void;
+  /** More rows match than `activeScopeTotal` says. */
+  totalMore?: boolean;
   unreadOnly: boolean;
 }
 
@@ -103,7 +105,7 @@ export function inboxToolbarModel(i: InboxToolbarInput) {
         setPref("sort", v);
       },
     },
-    page: { from: i.listLength ? 1 : 0, to: i.pageEnd, total: i.activeScopeTotal },
+    page: { from: i.listLength ? 1 : 0, to: i.pageEnd, total: i.activeScopeTotal, more: !!i.totalMore },
     older: { disabled: i.loadingOlder || i.noMoreOlder, load: i.loadOlderMessages },
   };
 }
@@ -154,7 +156,8 @@ export type InboxEmptyKind =
 export function inboxEmptyState(i: InboxEmptyStateInput) {
   const query = i.query.trim();
   const inbox = i.folder === "all" || i.folder === "inbox";
-  const filtered = i.unreadOnly && i.threadsLength > 0;
+  // The unread list is filtered in the store query, so it is empty when nothing is unread.
+  const filtered = i.unreadOnly && (i.accountsLength > 0 || i.threadsLength > 0);
   const kind: InboxEmptyKind = query
     ? "no-results"
     : filtered

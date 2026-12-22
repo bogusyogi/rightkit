@@ -26,12 +26,32 @@ export interface Thread {
   match_count?: number;
 }
 
+export interface ThreadListPage {
+  unreadOnly?: boolean;
+  sort?: "newest" | "oldest";
+  /** The last row already shown; the page starts after it in the chosen order. */
+  before?: { last_message_at: number; account_id: string; thread_id: string } | null;
+  /** The backend returns at most 500 rows. */
+  limit?: number;
+}
+
 export function listThreads(
   accountId: string | null = null,
   label = "INBOX",
   category: string | null = null,
+  page: ThreadListPage = {},
 ): Promise<Thread[]> {
-  return invoke<Thread[]>("list_threads", { accountId, label, category });
+  return invoke<Thread[]>("list_threads", { accountId, label, category, page });
+}
+
+/** How many local threads the list scope holds. */
+export function countThreads(
+  accountId: string | null,
+  label: string,
+  category: string | null = null,
+  unreadOnly = false,
+): Promise<number> {
+  return invoke<number>("count_threads", { accountId, label, category, unreadOnly });
 }
 
 export interface LabelRow {

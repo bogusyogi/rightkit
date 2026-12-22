@@ -77,6 +77,7 @@ export function createFields(set: StoreSet): Omit<AppState, StoreActionKey> {
     loadingOlder: false,
     noMoreOlder: false,
     threadsLoading: false,
+    threadTotal: null,
     hiddenLabels: new globalThis.Set(getPref("hiddenLabels")),
     category: null,
     imagePolicy: true,

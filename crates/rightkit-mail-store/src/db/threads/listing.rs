@@ -1,7 +1,22 @@
 use super::*;
+use rightkit_db::rusqlite::{params_from_iter, types::Value};
 
 const OTHER_CATEGORIES: &str =
     "'CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS'";
+
+/// Rows a list page holds when the caller names no limit, and the most it may ask for.
+const DEFAULT_PAGE: usize = 200;
+const MAX_PAGE: usize = 500;
+
+/// Which page of a thread list to read. The default is the newest `DEFAULT_PAGE` rows.
+#[derive(Default)]
+pub struct ListPage<'a> {
+    pub unread_only: bool,
+    pub oldest_first: bool,
+    /// The last row already shown; the page starts after it in the chosen order.
+    pub after: Option<&'a crate::db::SearchCursor>,
+    pub limit: Option<usize>,
+}
 
 /// Threads in a scope (unwrapped of category). `account` None = all accounts.
 pub fn list_threads(
@@ -12,169 +27,186 @@ pub fn list_threads(
     list_threads_cat(conn, account, label, None)
 }
 
-/// Threads in a scope, optionally narrowed to an inbox category tab.
-/// `label` = ALL_MAIL → every thread not in Trash/Spam (the archive view);
-/// otherwise threads carrying that Gmail label. When `label` == INBOX and
-/// `category` is set, also filter by the tab: "PRIMARY" = INBOX minus the other
-/// categories; "CATEGORY_*" = INBOX threads in that category.
-///
-/// The query declares two pre-aggregated CTEs (`msg_agg`, `lbl_agg`) once and
-/// joins them into the limited 200-row base. This replaces the four per-row
-/// correlated subqueries the audit flagged as the cause of multi-second
-/// `load_threads` timings against the pinned dogfood DB.
+/// Threads in a scope, optionally narrowed to an inbox category tab: the newest page.
 pub fn list_threads_cat(
     conn: &Connection,
     account: Option<&str>,
     label: &str,
     category: Option<&str>,
 ) -> Result<Vec<ThreadRow>, String> {
+    list_threads_page(conn, account, label, category, &ListPage::default())
+}
+
+/// The rows of one list scope: the FROM and WHERE clauses over `threads t`, with their
+/// values in placeholder order.
+///
+/// `label` = ALL_MAIL → every thread not in Trash/Spam (the archive view); SNOOZED →
+/// threads with an unexpired snooze; otherwise threads carrying that Gmail label. When
+/// `label` == INBOX and `category` is set, also filter by the tab: "PRIMARY" = INBOX
+/// minus the other categories; "CATEGORY_*" = INBOX threads in that category.
+///
+/// `walk` is a page's sort order (`Some(true)` = oldest first), None for a count; it
+/// picks the plan. All Mail, and a newest-first Inbox, walk `threads` along a date index
+/// and reach the limit early. A rare label (DRAFT, a custom Label_*) driven that way
+/// walks the ENTIRE table (the 9-11s freezes logged before), so other labels drive from
+/// thread_labels (`CROSS JOIN` pins that order), and so do every label count and the
+/// oldest-first Inbox, whose date walk would first cross all the older archived mail.
+fn scope_sql(
+    account: Option<&str>,
+    label: &str,
+    category: Option<&str>,
+    unread_only: bool,
+    walk: Option<bool>,
+) -> (&'static str, String, Vec<Value>) {
     let now = now_ms();
-
-    // Optional inbox-category narrowing. cat_param carries the bound value when
-    // we filter by a specific category; PRIMARY uses a literal NOT EXISTS.
-    let (extra, cat_param): (String, Option<String>) = match (label, category) {
-        ("INBOX", Some("PRIMARY")) => (
-            format!(
-                " AND NOT EXISTS(SELECT 1 FROM thread_labels tl2
-                   WHERE tl2.account_id = t.account_id AND tl2.thread_id = t.id
-                     AND tl2.label IN ({OTHER_CATEGORIES}))"
-            ),
-            None,
-        ),
-        ("INBOX", Some(cat)) => (
-            " AND EXISTS(SELECT 1 FROM thread_labels tl2
-               WHERE tl2.account_id = t.account_id AND tl2.thread_id = t.id
-                 AND tl2.label = ?3)"
-                .to_string(),
-            Some(cat.to_string()),
-        ),
-        _ => (String::new(), None),
-    };
-
-    // The MailRight-managed Snoozed view: threads with an unexpired snooze,
-    // soonest-due first. (Gmail has no Snooze API — this is local-only.)
-    if label == "SNOOZED" {
-        let sql = format!(
-            "WITH base AS (
-               SELECT t.*, s.until_ms AS snooze_until_ms
-               FROM threads t
-               JOIN snoozes s ON s.account_id = t.account_id AND s.thread_id = t.id
-               WHERE (?1 IS NULL OR t.account_id = ?1)
-                 AND s.until_ms > {now}
-               ORDER BY s.until_ms ASC
-               LIMIT 200
-             ), {MSG_AGG_CTE}, {LBL_AGG_CTE}
-             SELECT {THREAD_COLS}
-             FROM base t
-             JOIN accounts a ON a.id = t.account_id
-             {THREAD_JOINS}
-             ORDER BY t.snooze_until_ms ASC"
-        );
-        return crate::db::query_map_collect(
-            conn,
-            &sql,
-            params![account],
-            "snoozed",
-            row_to_thread,
-        );
-    }
-
-    // Threads with an unexpired snooze are hidden from every other view.
-    let snooze_excl = format!(
-        " AND NOT EXISTS(SELECT 1 FROM snoozes s WHERE s.account_id = t.account_id
-           AND s.thread_id = t.id AND s.until_ms > {now})"
-    );
-
-    if label == ALL_MAIL {
-        let sql = format!(
-            "WITH base AS (
-               SELECT t.*
-               FROM threads t
-               WHERE (?1 IS NULL OR t.account_id = ?1)
-                 AND NOT EXISTS(
-                   SELECT 1 FROM thread_labels tl
-                   WHERE tl.account_id = t.account_id AND tl.thread_id = t.id
-                     AND tl.label IN ('TRASH', 'SPAM')
-                 ){snooze_excl}
-               ORDER BY t.last_message_at DESC
-               LIMIT 200
-             ), {MSG_AGG_CTE}, {LBL_AGG_CTE}
-             SELECT {THREAD_COLS}
-             FROM base t
-             JOIN accounts a ON a.id = t.account_id
-             {THREAD_JOINS}
-             ORDER BY t.last_message_at DESC"
-        );
-        return crate::db::query_map_collect(
-            conn,
-            &sql,
-            params![account],
-            "all-mail",
-            row_to_thread,
-        );
-    }
-
-    // Base thread set for an arbitrary label. INBOX matches most threads, so
-    // driving from `threads` (date-ordered) reaches LIMIT 200 almost immediately.
-    // But a RARE label (DRAFT, a custom Label_*) matches few threads, so that same
-    // threads-driven scan walks the ENTIRE table chasing 200 rows it never finds —
-    // the 9-11s "Not Responding" freezes logged for label=DRAFT (2 rows) and custom
-    // labels (0 rows). For non-INBOX labels, drive from thread_labels instead
-    // (idx_thread_labels_label on account_id,label) so we touch only that label's
-    // own rows, then join to threads. INBOX keeps its fast existing plan.
-    let base = if label == "INBOX" {
-        format!(
-            "base AS (
-               SELECT t.*
-               FROM threads t
-               WHERE (?1 IS NULL OR t.account_id = ?1)
-                 AND EXISTS(
-                   SELECT 1 FROM thread_labels tl
-                   WHERE tl.account_id = t.account_id AND tl.thread_id = t.id
-                     AND tl.label = ?2
-                 ){extra}{snooze_excl}
-               ORDER BY t.last_message_at DESC
-               LIMIT 200
-             )"
-        )
+    let mut wheres: Vec<String> = Vec::new();
+    let mut args: Vec<Value> = Vec::new();
+    let by_label =
+        !matches!(label, "SNOOZED" | ALL_MAIL) && !(walk == Some(false) && label == "INBOX");
+    let from = if label == "SNOOZED" {
+        // The MailRight-managed Snoozed view (Gmail has no Snooze API; local-only).
+        wheres.push(format!("s.until_ms > {now}"));
+        "threads t JOIN snoozes s ON s.account_id = t.account_id AND s.thread_id = t.id"
+    } else if by_label {
+        wheres.push("tl.label = ?".to_string());
+        args.push(Value::Text(label.to_string()));
+        "thread_labels tl CROSS JOIN threads t
+           ON t.account_id = tl.account_id AND t.id = tl.thread_id"
+    } else if walk.is_none() || unread_only {
+        "threads t"
+    } else if account.is_some() {
+        // Left to itself, the (time, account, id) order makes SQLite scan and sort
+        // the whole table; along the date index only rows sharing a time are sorted.
+        "threads t INDEXED BY idx_threads_by_account"
     } else {
-        format!(
-            "base AS (
-               SELECT t.*
-               FROM thread_labels tl
-               JOIN threads t
-                 ON t.account_id = tl.account_id AND t.id = tl.thread_id
-               WHERE tl.label = ?2 AND (?1 IS NULL OR tl.account_id = ?1){snooze_excl}
-               ORDER BY t.last_message_at DESC
-               LIMIT 200
-             )"
-        )
+        "threads t INDEXED BY idx_threads_unified"
     };
+    if let Some(account) = account {
+        let column = if by_label {
+            "tl.account_id"
+        } else {
+            "t.account_id"
+        };
+        wheres.push(format!("{column} = ?"));
+        args.push(Value::Text(account.to_string()));
+    }
+    if label == ALL_MAIL {
+        wheres.push(
+            "NOT EXISTS(SELECT 1 FROM thread_labels tl1
+               WHERE tl1.account_id = t.account_id AND tl1.thread_id = t.id
+                 AND tl1.label IN ('TRASH', 'SPAM'))"
+                .to_string(),
+        );
+    } else if label == "INBOX" && !by_label {
+        wheres.push(
+            "EXISTS(SELECT 1 FROM thread_labels tl1
+               WHERE tl1.account_id = t.account_id AND tl1.thread_id = t.id
+                 AND tl1.label = 'INBOX')"
+                .to_string(),
+        );
+    }
+    match (label, category) {
+        ("INBOX", Some("PRIMARY")) => wheres.push(format!(
+            "NOT EXISTS(SELECT 1 FROM thread_labels tl2
+               WHERE tl2.account_id = t.account_id AND tl2.thread_id = t.id
+                 AND tl2.label IN ({OTHER_CATEGORIES}))"
+        )),
+        ("INBOX", Some(cat)) => {
+            wheres.push(
+                "EXISTS(SELECT 1 FROM thread_labels tl2
+                   WHERE tl2.account_id = t.account_id AND tl2.thread_id = t.id
+                     AND tl2.label = ?)"
+                    .to_string(),
+            );
+            args.push(Value::Text(cat.to_string()));
+        }
+        _ => {}
+    }
+    // Threads with an unexpired snooze are hidden from every other view.
+    if label != "SNOOZED" {
+        wheres.push(format!(
+            "NOT EXISTS(SELECT 1 FROM snoozes s WHERE s.account_id = t.account_id
+               AND s.thread_id = t.id AND s.until_ms > {now})"
+        ));
+    }
+    if unread_only {
+        wheres.push("t.unread = 1".to_string());
+    }
+    let filter = if wheres.is_empty() {
+        "1".to_string()
+    } else {
+        wheres.join(" AND ")
+    };
+    (from, filter, args)
+}
+
+/// One page of a scope in `(last_message_at, account_id, thread_id)` order; `account`
+/// None = all accounts. The keyset never skips or repeats rows that share a time.
+///
+/// The query declares two pre-aggregated CTEs (`msg_agg`, `lbl_agg`) once and joins
+/// them into the limited base, not per-row correlated subqueries.
+pub fn list_threads_page(
+    conn: &Connection,
+    account: Option<&str>,
+    label: &str,
+    category: Option<&str>,
+    page: &ListPage<'_>,
+) -> Result<Vec<ThreadRow>, String> {
+    let (from, mut filter, mut args) = scope_sql(
+        account,
+        label,
+        category,
+        page.unread_only,
+        Some(page.oldest_first),
+    );
+    let (dir, past, from_here) = if page.oldest_first {
+        ("ASC", ">", ">=")
+    } else {
+        ("DESC", "<", "<=")
+    };
+    if let Some(after) = page.after {
+        // The first bound lets the date index seek to the cursor.
+        filter = format!(
+            "{filter} AND t.last_message_at {from_here} ? AND (t.last_message_at {past} ?
+               OR (t.account_id, t.id) > (?, ?))"
+        );
+        args.push(Value::Integer(after.last_message_at));
+        args.push(Value::Integer(after.last_message_at));
+        args.push(Value::Text(after.account_id.clone()));
+        args.push(Value::Text(after.thread_id.clone()));
+    }
+    let limit = page.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
+    let order = format!("t.last_message_at {dir}, t.account_id, t.id");
     let sql = format!(
-        "WITH {base}, {MSG_AGG_CTE}, {LBL_AGG_CTE}
+        "WITH base AS (
+           SELECT t.* FROM {from} WHERE {filter} ORDER BY {order} LIMIT {limit}
+         ), {MSG_AGG_CTE}, {LBL_AGG_CTE}
          SELECT {THREAD_COLS}
          FROM base t
          JOIN accounts a ON a.id = t.account_id
          {THREAD_JOINS}
-         ORDER BY t.last_message_at DESC"
+         ORDER BY {order}"
     );
-    if let Some(cat) = cat_param {
-        crate::db::query_map_collect(
-            conn,
-            &sql,
-            params![account, label, cat],
-            "threads",
-            row_to_thread,
-        )
-    } else {
-        crate::db::query_map_collect(
-            conn,
-            &sql,
-            params![account, label],
-            "threads",
-            row_to_thread,
-        )
-    }
+    crate::db::query_map_collect(conn, &sql, params_from_iter(args), "threads", row_to_thread)
+}
+
+/// How many local threads a scope holds: the total of the list `list_threads_page` pages.
+pub fn count_threads(
+    conn: &Connection,
+    account: Option<&str>,
+    label: &str,
+    category: Option<&str>,
+    unread_only: bool,
+) -> Result<i64, String> {
+    let (from, filter, args) = scope_sql(account, label, category, unread_only, None);
+    let rows = crate::db::query_map_collect(
+        conn,
+        &format!("SELECT COUNT(*) FROM {from} WHERE {filter}"),
+        params_from_iter(args),
+        "thread-count",
+        |r| r.get::<_, i64>(0),
+    )?;
+    Ok(rows.first().copied().unwrap_or(0))
 }
 
 #[derive(serde::Serialize)]

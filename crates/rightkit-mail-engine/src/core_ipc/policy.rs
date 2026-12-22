@@ -28,6 +28,7 @@ pub(crate) const IDEMPOTENT: &[&str] = &[
     reads::LIST_THREADS,
     reads::LIST_LABELS,
     reads::UNREAD_COUNTS,
+    reads::COUNT_THREADS,
     reads::SEARCH_THREADS,
     lock::LOCK_STATUS,
 ];

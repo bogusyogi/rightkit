@@ -10,6 +10,7 @@ import {
 import {
   unreadCounts,
   listThreads,
+  countThreads,
   loadOlder,
   markThreadRead,
   markThreadUnread,
@@ -48,10 +49,45 @@ import { mailLabels } from "../../lib/host.js";
 // messages UPSERTED (re-fetched duplicates included), so a `before:<oldest>`
 // query that re-returns the same boundary rows reports count > 0 forever — which
 // the infinite-scroll effect turns into an endless reload loop (the "Loading
-// older…" hang at Drafts). We remember the boundary we last fetched at, per
-// scope, and stop if a fetch doesn't move it.
-let lastOlderFetch: { scope: string; oldest: number } | null = null;
+// older…" hang at Drafts). We remember the boundaries we last fetched at, per
+// scope, and stop if a fetch doesn't move them.
+let lastOlderFetch: string | null = null;
 let loadThreadsSeq = 0;
+const PAGE_SIZE = 100;
+/** The backend's largest page. */
+const MAX_PAGE = 500;
+// The scope the store's `threads` belong to, and whether they reach its last local row.
+let loaded = { scope: "", localDone: false };
+// Counts pages appended by scrolling, so a reload that started before one runs again.
+let appended = 0;
+
+/** The list query of the current view. */
+function listScope(s: ReturnType<StoreGet>) {
+  const label = s.activeLabel ?? FOLDER_LABEL[s.folder];
+  const account = s.activeLabel
+    ? s.activeAccount
+    : s.folder === "all"
+      ? null
+      : s.activeAccount;
+  const isInboxView =
+    !s.activeLabel && (s.folder === "all" || s.folder === "inbox");
+  const cat = isInboxView && !s.unreadOnly ? s.category : null;
+  const unreadOnly = s.unreadOnly;
+  const sort = s.sortMode;
+  const key = [s.folder, s.activeLabel ?? "", account ?? "*", cat ?? "", unreadOnly, sort].join("|");
+  return { label, account, cat, unreadOnly, sort, key };
+}
+
+const cursorOf = (t: Thread | undefined) =>
+  t ? { last_message_at: t.last_message_at, account_id: t.account_id, thread_id: t.thread_id } : null;
+
+/** True once `row` is at or past `mark` in the backend's (time, account, thread) order. */
+function reached(row: Thread, mark: Thread, sort: "newest" | "oldest"): boolean {
+  if (row.last_message_at !== mark.last_message_at)
+    return (row.last_message_at < mark.last_message_at) === (sort === "newest");
+  if (row.account_id !== mark.account_id) return row.account_id > mark.account_id;
+  return row.thread_id >= mark.thread_id;
+}
 // Name and words are read at the time of use: the host configures itself after this module loads.
 const permanentDeleteDisabled = () => mailLabels().permanentDeleteDisabled(hostAppName());
 type MailActions = Pick<
@@ -79,37 +115,58 @@ export function mailActions(get: StoreGet): MailActions {
     refresh: () => refreshAction(get),
     refreshAfterSync: () => refreshAfterSyncAction(get),
     refreshStaticSettings: () => refreshStaticSettingsAction(get),
-    loadThreads: async () => {
+    loadThreads: async (grow = 0) => {
       const s = get();
       const seq = ++loadThreadsSeq;
       const started = nowMs();
-      const label = s.activeLabel ?? FOLDER_LABEL[s.folder];
-      const account = s.activeLabel
-        ? s.activeAccount
-        : s.folder === "all"
-          ? null
-          : s.activeAccount;
-      const isInboxView =
-        !s.activeLabel && (s.folder === "all" || s.folder === "inbox");
-      const cat = isInboxView && !s.unreadOnly ? s.category : null;
+      const scope = listScope(s);
+      const { label, account, cat, unreadOnly, sort } = scope;
+      // A reload of the same scope reads back as far as the pages already shown.
+      const same = loaded.scope === scope.key;
+      const shown = same ? s.threads : [];
+      const mark = shown[shown.length - 1];
+      const want = Math.max(PAGE_SIZE, shown.length + grow);
+      const appendedBefore = appended;
+      if (!same) s.setThreadTotal(null);
       s.setThreadsLoading(true);
+      countThreads(account, label, cat, unreadOnly)
+        .then((n) => {
+          if (seq === loadThreadsSeq) s.setThreadTotal(n);
+        })
+        .catch(() => {});
       try {
-        const next = await listThreads(account, label, cat);
+        let rows: Thread[] = [];
+        let done = false;
+        while (!done && (rows.length < want || (mark && !reached(rows[rows.length - 1], mark, sort)))) {
+          const limit = Math.min(MAX_PAGE, Math.max(PAGE_SIZE, want - rows.length));
+          const before = cursorOf(rows[rows.length - 1]);
+          const page = await listThreads(account, label, cat, { unreadOnly, sort, before, limit });
+          if (seq !== loadThreadsSeq) return;
+          rows = rows.concat(page);
+          done = page.length < limit;
+        }
         const ms = Math.round(nowMs() - started);
         if (ms >= SLOW_SCOPE_MS) {
           appendSlowDiag(
-            `THREAD load_threads ms=${ms} rows=${next.length} account=${account ?? "*"} label=${label} category=${cat ?? "-"} visibility=${perfVisibility()}`,
+            `THREAD load_threads ms=${ms} rows=${rows.length} account=${account ?? "*"} label=${label} category=${cat ?? "-"} visibility=${perfVisibility()}`,
           );
         }
-        if (seq !== loadThreadsSeq) return;
-        s.setThreads((prev) => mergeThreadRows(prev, next));
+        if (appended !== appendedBefore) return get().loadThreads(grow);
+        let end = Math.min(rows.length, want);
+        if (mark) {
+          const at = rows.findIndex((r, i) => i >= want - 1 && reached(r, mark, sort));
+          end = at < 0 ? rows.length : at + 1;
+        }
+        loaded = { scope: scope.key, localDone: done && end === rows.length };
+        if (!loaded.localDone && !s.query.trim()) s.setNoMoreOlder(false);
+        s.setThreads((prev) => mergeThreadRows(prev, rows.slice(0, end)));
       } catch (e) {
         if (seq === loadThreadsSeq) s.setErr(String(e));
       } finally {
         if (seq === loadThreadsSeq) s.setThreadsLoading(false);
       }
     },
-    loadOlderMessages: async () => {
+    loadOlderMessages: async (auto) => {
       const s = get();
       if (s.loadingOlder || s.noMoreOlder) return;
       if (s.query.trim()) {
@@ -127,20 +184,37 @@ export function mailActions(get: StoreGet): MailActions {
         }
         return;
       }
-      const label = s.activeLabel ?? FOLDER_LABEL[s.folder];
-      if (s.threads.length === 0) return;
-      const oldestMs = Math.min(...s.threads.map((t) => t.last_message_at));
-      const scope = `${s.folder}|${s.activeLabel ?? ""}|${s.activeAccount ?? ""}|${s.category ?? ""}|${s.unreadOnly ? "unread" : "all"}`;
-      // Reset the boundary memo when the scope changes (new folder/account/label).
-      if (lastOlderFetch && lastOlderFetch.scope !== scope)
-        lastOlderFetch = null;
-      // We already fetched at this exact boundary and it didn't move — the server
-      // is re-returning the same messages. Stop, or we loop forever.
-      if (lastOlderFetch && lastOlderFetch.oldest === oldestMs) {
+      const scope = listScope(s);
+      const { label, account, cat, unreadOnly, sort } = scope;
+      // The shown rows still belong to another scope while its first page loads.
+      if (loaded.scope !== scope.key) return;
+      // Local rows first.
+      if (!loaded.localDone) {
+        s.setLoadingOlder(true);
+        try {
+          const before = cursorOf(s.threads[s.threads.length - 1]);
+          const page = await listThreads(account, label, cat, { unreadOnly, sort, before, limit: PAGE_SIZE });
+          if (loaded.scope !== scope.key) return;
+          loaded.localDone = page.length < PAGE_SIZE;
+          appended++;
+          s.setThreads((prev) => {
+            const have = new globalThis.Set(prev.map(keyOf));
+            return prev.concat(page.filter((t) => !have.has(keyOf(t))));
+          });
+        } catch (e) {
+          s.setErr(String(e));
+          s.setNoMoreOlder(true);
+        } finally {
+          s.setLoadingOlder(false);
+        }
+        return;
+      }
+      // Oldest first ends at the newest mail, and a fetch adds rows above it, so only
+      // the button asks Gmail. `=== true`: a click handler passes its event here.
+      if (auto === true && sort === "oldest") return;
+      // Then Gmail. Snoozes exist only on this computer.
+      if (label === "SNOOZED") {
         s.setNoMoreOlder(true);
-        appendDiag(
-          `load-older: no progress at ${oldestMs} (${scope}) — halting`,
-        ).catch(() => {});
         return;
       }
       const ids = s.activeLabel
@@ -156,18 +230,33 @@ export function mailActions(get: StoreGet): MailActions {
       s.setLoadingOlder(true);
       const started = nowMs();
       try {
+        // Each account's own oldest local mail in the folder, whatever the view filters.
+        const oldest = await Promise.all(
+          ids.map(async (id) => {
+            const [row] = await listThreads(id, label, null, { sort: "oldest", limit: 1 });
+            return row?.last_message_at ?? Date.now();
+          }),
+        );
+        const boundary = `${scope.key}|${oldest.join(",")}`;
+        // We already fetched at these boundaries and they didn't move — the server
+        // is re-returning the same messages. Stop, or we loop forever.
+        if (lastOlderFetch === boundary) {
+          s.setNoMoreOlder(true);
+          appendDiag(`load-older: no progress (${boundary}) — halting`).catch(() => {});
+          return;
+        }
         const counts = await Promise.all(
-          ids.map((id) => loadOlder(id, label, oldestMs, 50)),
+          ids.map((id, i) => loadOlder(id, label, oldest[i], 50)),
         );
         const ms = Math.round(nowMs() - started);
         if (ms >= SLOW_SCOPE_MS) {
           appendSlowDiag(
-            `THREAD load_older ms=${ms} counts=${counts.join(",")} scope=${scope} visibility=${perfVisibility()}`,
+            `THREAD load_older ms=${ms} counts=${counts.join(",")} scope=${scope.key} visibility=${perfVisibility()}`,
           );
         }
-        lastOlderFetch = { scope, oldest: oldestMs };
+        lastOlderFetch = boundary;
         if (counts.reduce((a, b) => a + b, 0) === 0) s.setNoMoreOlder(true);
-        else s.setReloadKey((k) => k + 1);
+        else await get().loadThreads(PAGE_SIZE);
       } catch (e) {
         s.setErr(String(e));
         s.setNoMoreOlder(true);
@@ -284,6 +373,8 @@ export function mailActions(get: StoreGet): MailActions {
       } catch (e) {
         s.setErr(String(e));
       }
+      // Refill the page and recount after rows left the list.
+      if (!s.query.trim()) void s.loadThreads();
       unreadCounts()
         .then(s.setCounts)
         .catch(() => {});
@@ -381,6 +472,7 @@ const sameAsRef = (ref: ThreadRef) => (x: Thread) =>
   x.account_id === ref.account_id && x.thread_id === ref.thread_id;
 
 const refreshCounts = (s: ReturnType<StoreGet>) => {
+  if (!s.query.trim()) void s.loadThreads();
   unreadCounts()
     .then(s.setCounts)
     .catch(() => {});

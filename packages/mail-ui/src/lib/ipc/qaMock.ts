@@ -222,6 +222,9 @@ export async function qaInvoke<T = unknown>(
     case "get_thread":
       value = getThread(args);
       break;
+    case "count_threads":
+      value = listThreads({ ...args, before: null, limit: undefined }).length;
+      break;
     case "folder_count":
       value = labelCount(String(args?.label ?? "INBOX"));
       break;

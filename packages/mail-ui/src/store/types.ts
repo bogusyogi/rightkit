@@ -215,6 +215,8 @@ export interface AppFields {
   loadingOlder: boolean;
   noMoreOlder: boolean;
   threadsLoading: boolean;
+  /** Local threads in the current list scope; null until counted. */
+  threadTotal: number | null;
   hiddenLabels: globalThis.Set<string>;
   category: string | null;
   imagePolicy: boolean;
@@ -336,8 +338,10 @@ export interface AppActions {
   refreshAfterSync: () => Promise<void>;
   /** Re-read settings a sync cannot change (client id/secret, image policy, trackers, destructive flag). */
   refreshStaticSettings: () => Promise<void>;
-  loadThreads: () => Promise<void>;
-  loadOlderMessages: () => Promise<void>;
+  /** Reload the current scope, keeping the loaded pages and adding up to `grow` rows. */
+  loadThreads: (grow?: number) => Promise<void>;
+  /** `auto` marks the scroll trigger, as against the Load older button. */
+  loadOlderMessages: (auto?: boolean) => Promise<void>;
   openThreadView: (t: Thread) => Promise<void>;
   saveAndScan: (label: string, download: () => Promise<string>) => void;
   toggleStar: () => void;
