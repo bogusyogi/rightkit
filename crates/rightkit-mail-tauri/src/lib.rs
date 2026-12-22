@@ -151,6 +151,7 @@ mail_commands! {
     commands::unsnooze_thread,
     commands::schedule_send,
     commands::relabel,
+    commands::undo_labels,
     commands::get_signature,
     commands::set_signature,
     commands::block_sender,

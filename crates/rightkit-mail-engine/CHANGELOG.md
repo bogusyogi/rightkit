@@ -5,6 +5,7 @@
 - Mail is polled every 15 s while the window is focused (`sync.set_focus`); new unread inbox mail and ended snoozes are events (`NewMail`, `SnoozeDue`); download-all runs in its own loop at 150 messages a minute per account and waits when Gmail asks.
 
 - `mail.search_threads` takes an optional `offset` for relevance order.
+- `mail.bulk_action` takes `mute`; it and `mail.relabel` report the labels they changed, and the new `mail.undo_labels` reverses exactly those, offline included; `mail.snooze_thread` and `mail.unsnooze_thread` return the wake time they replaced.
 - A scheduled send that failed, offline included, is retried by the sync loop once its time has passed; only the quit drain retried it.
 - Each background sync writes one timing line to the performance log: duration, peak parallel fetches, rate-limit replies and waits.
 - First release: the UI-free engine of a desktop mail app behind a host-supplied configuration.

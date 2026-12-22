@@ -2,7 +2,7 @@
 // start-up wiring of the store.
 import { useAppStore } from "../store/index.js";
 import type { AppState } from "../store/types.js";
-import { bulkAction, relabel } from "../lib/ipc.js";
+import { bulkAction, snoozeThread, undoLabels, unsnoozeThread } from "../lib/ipc.js";
 import { onPreferenceWriteError } from "../lib/preferences.js";
 import { trace } from "../lib/telemetry.js";
 
@@ -13,9 +13,14 @@ export async function undoLastAction(): Promise<void> {
   const u = undo;
   clearUndo();
   try {
-    // A label added by a drop is undone by removing it; the backend has no bulk action for that.
-    if (u.action.startsWith("unlabel:")) await relabel(u.refs, [], [u.action.slice("unlabel:".length)]);
-    else await bulkAction(u.refs, u.action);
+    if (u.changes) await undoLabels(u.changes);
+    else if (u.action === "unsnooze") {
+      // Back to the earlier wake time where there was one that is still ahead.
+      for (const r of u.refs) {
+        if (r.until_ms && r.until_ms > Date.now()) await snoozeThread(r.account_id, r.thread_id, r.until_ms);
+        else await unsnoozeThread(r.account_id, r.thread_id);
+      }
+    } else await bulkAction(u.refs, u.action);
   } catch (e) {
     setErr(String(e));
   }

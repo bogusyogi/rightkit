@@ -51,8 +51,6 @@ export interface MailLabels {
   downloadNotScanned(name: string): string;
   attachmentNotFound(name: string): string;
   savedToDrive(name: string): string;
-  permanentDeleteDisabled(productName: string): string;
-  emptyFolderRefused(folder: "trash" | "spam", count: number, reason: string): string;
   /** Undo toast after an action on selected threads. */
   bulkDone(action: string, count: number): string;
   threadDraftDiscarded: string;
@@ -192,10 +190,6 @@ export const defaultMailLabels: Readonly<MailLabels> = {
   downloadNotScanned: (name) => `Saved ${name} (AV scan unavailable)`,
   attachmentNotFound: (name) => `Attachment not found: ${name}`,
   savedToDrive: (name) => `Saved ${name} to Drive`,
-  permanentDeleteDisabled: (productName) =>
-    `Permanent delete is not available yet. ${productName} keeps Trash and Spam recoverable until the broader Gmail delete scope is configured.`,
-  emptyFolderRefused: (folder, count, reason) =>
-    `${folder === "trash" ? "Trash" : "Spam"} has ${count} message${count === 1 ? "" : "s"} selected for permanent deletion, but ${reason}`,
   bulkDone: (action, count) => {
     const done: Record<string, string> = {
       archive: "Archived",
@@ -203,6 +197,18 @@ export const defaultMailLabels: Readonly<MailLabels> = {
       untrash: "Restored",
       spam: "Reported spam",
       unspam: "Moved to Inbox",
+      unarchive: "Moved to Inbox",
+      read: "Marked read",
+      unread: "Marked unread",
+      star: "Starred",
+      unstar: "Unstarred",
+      mute: "Muted",
+      label: "Labelled",
+      move: "Moved",
+      important: "Marked important",
+      notImportant: "Marked not important",
+      snooze: "Snoozed",
+      unsnooze: "Moved to Inbox",
     };
     return `${done[action] ?? ""} ${count}`;
   },

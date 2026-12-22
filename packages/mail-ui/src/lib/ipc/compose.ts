@@ -1,5 +1,5 @@
 import { invoke } from "./invoke.js";
-import type { ThreadRef } from "./mail.js";
+import type { LabelChange, ThreadRef } from "./mail.js";
 
 export interface OutAttachment {
   filename: string;
@@ -43,21 +43,22 @@ export function findDraftId(
   return invoke<string | null>("find_draft_id", { accountId, messageId });
 }
 
-/** Snooze a thread until untilMs (epoch ms) — hidden from all views but Snoozed. */
+/** Snooze a thread until untilMs (epoch ms) — hidden from all views but Snoozed.
+ *  Returns the wake time it replaced, if any. */
 export function snoozeThread(
   accountId: string,
   threadId: string,
   untilMs: number,
-): Promise<void> {
-  return invoke<void>("snooze_thread", { accountId, threadId, untilMs });
+): Promise<number | null> {
+  return invoke<number | null>("snooze_thread", { accountId, threadId, untilMs });
 }
 
-/** Wake a snoozed thread now. */
+/** Wake a snoozed thread now. Returns the wake time it cleared, if any. */
 export function unsnoozeThread(
   accountId: string,
   threadId: string,
-): Promise<void> {
-  return invoke<void>("unsnooze_thread", { accountId, threadId });
+): Promise<number | null> {
+  return invoke<number | null>("unsnooze_thread", { accountId, threadId });
 }
 
 /** Schedule a message to send at sendAt (epoch ms); fires while the app runs. */
@@ -70,8 +71,8 @@ export function relabel(
   refs: ThreadRef[],
   addLabels: string[],
   removeLabels: string[],
-): Promise<void> {
-  return invoke<void>("relabel", { refs, addLabels, removeLabels });
+): Promise<LabelChange[]> {
+  return invoke<LabelChange[]>("relabel", { refs, addLabels, removeLabels });
 }
 
 export function getSignature(accountId: string): Promise<string> {

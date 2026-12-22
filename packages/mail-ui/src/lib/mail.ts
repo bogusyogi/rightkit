@@ -69,6 +69,7 @@ export const CATEGORY_TABS: { key: string; name: string }[] = [
   { key: "CATEGORY_PROMOTIONS", name: "Promotions" },
   { key: "CATEGORY_SOCIAL", name: "Social" },
   { key: "CATEGORY_UPDATES", name: "Updates" },
+  { key: "CATEGORY_FORUMS", name: "Forums" },
 ];
 export const CATEGORY_LABEL_IDS = [
   "CATEGORY_PROMOTIONS",

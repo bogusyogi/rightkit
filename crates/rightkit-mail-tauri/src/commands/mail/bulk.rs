@@ -24,11 +24,25 @@ pub async fn bulk_action(
     engine: State<'_, rightkit_mail_engine::engine::Engine>,
     refs: Vec<ThreadRef>,
     action: String,
-) -> Result<(), String> {
+) -> Result<serde_json::Value, String> {
     rightkit_mail_engine::engine::forward(
         &engine,
         "mail.bulk_action",
         serde_json::json!({ "refs": refs_json(&refs), "action": action }),
+    )
+    .await
+}
+
+/// Reverse the label changes `bulk_action` or `relabel` reported.
+#[tauri::command]
+pub async fn undo_labels(
+    engine: State<'_, rightkit_mail_engine::engine::Engine>,
+    changes: serde_json::Value,
+) -> Result<(), String> {
+    rightkit_mail_engine::engine::forward(
+        &engine,
+        "mail.undo_labels",
+        serde_json::json!({ "changes": changes }),
     )
     .await
     .map(|_| ())
@@ -74,14 +88,13 @@ pub async fn snooze_thread(
     account_id: String,
     thread_id: String,
     until_ms: i64,
-) -> Result<(), String> {
+) -> Result<serde_json::Value, String> {
     rightkit_mail_engine::engine::forward(
         &engine,
         "mail.snooze_thread",
         serde_json::json!({ "account_id": account_id, "thread_id": thread_id, "until_ms": until_ms }),
     )
     .await
-    .map(|_| ())
 }
 
 #[tauri::command]
@@ -89,14 +102,13 @@ pub async fn unsnooze_thread(
     engine: State<'_, rightkit_mail_engine::engine::Engine>,
     account_id: String,
     thread_id: String,
-) -> Result<(), String> {
+) -> Result<serde_json::Value, String> {
     rightkit_mail_engine::engine::forward(
         &engine,
         "mail.unsnooze_thread",
         serde_json::json!({ "account_id": account_id, "thread_id": thread_id }),
     )
     .await
-    .map(|_| ())
 }
 
 /// Schedule a message to send at `send_at` (epoch ms). The background scheduler
@@ -126,7 +138,7 @@ pub async fn relabel(
     refs: Vec<ThreadRef>,
     add_labels: Vec<String>,
     remove_labels: Vec<String>,
-) -> Result<(), String> {
+) -> Result<serde_json::Value, String> {
     rightkit_mail_engine::engine::forward(
         &engine,
         "mail.relabel",
@@ -137,5 +149,4 @@ pub async fn relabel(
         }),
     )
     .await
-    .map(|_| ())
 }

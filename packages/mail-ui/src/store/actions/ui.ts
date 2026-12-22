@@ -17,9 +17,9 @@ let undoTimerId: ReturnType<typeof setTimeout> | undefined;
 
 export function uiActions(set: StoreSet, get: StoreGet): UiActions {
   return {
-    showUndo: (msg, refs, action) => {
+    showUndo: (msg, refs, action, changes) => {
       if (undoTimerId) clearTimeout(undoTimerId);
-      set({ undo: { msg, refs, action, at: Date.now() } });
+      set({ undo: { msg, refs, action, changes, at: Date.now() } });
       undoTimerId = setTimeout(() => set({ undo: null }), UNDO_TOAST_MS);
     },
     clearUndo: () => {

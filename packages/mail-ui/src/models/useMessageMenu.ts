@@ -5,6 +5,7 @@ import { useThreadView } from "../hooks/useThreadView.js";
 import { useImageTrust } from "../hooks/useImageTrust.js";
 import { useAppStore } from "../store/index.js";
 import type { ThreadMessage } from "../lib/ipc.js";
+import { SNOOZE_PRESETS, type SnoozePreset } from "../lib/folderActions.js";
 
 export type MessageMenuId =
   | "reply-all"
@@ -29,7 +30,7 @@ export type MessageMenuId =
   | "snooze-custom"
   | "unsnooze";
 
-export type SnoozePreset = "hour" | "tomorrow" | "next-week";
+export type { SnoozePreset };
 
 export interface MessageMenuItem {
   id: MessageMenuId;
@@ -39,24 +40,9 @@ export interface MessageMenuItem {
   on?: boolean;
   /** The sender's domain, on the domain items. */
   domain?: string;
-  /** Delete removes for good (Trash). */
-  permanent?: boolean;
   preset?: SnoozePreset;
   run: () => void;
 }
-
-// Epoch-ms factories, evaluated at click time.
-const morningIn = (days: number) => () => {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  d.setHours(8, 0, 0, 0);
-  return d.getTime();
-};
-const SNOOZE_PRESETS: { key: string; preset: SnoozePreset; at: () => number }[] = [
-  { key: "snooze-1 hour", preset: "hour", at: () => Date.now() + 3600_000 },
-  { key: "snooze-tomorrow", preset: "tomorrow", at: morningIn(1) },
-  { key: "snooze-next week", preset: "next-week", at: morningIn(7) },
-];
 
 export function useMessageMenu(m: ThreadMessage) {
   const actOnOpen = useAppStore((s) => s.actOnOpen);
@@ -122,7 +108,8 @@ export function useMessageMenu(m: ThreadMessage) {
     add("translate", () => translateMessage(m));
     add("summarize", () => summarizeThread());
   }
-  add("trash", () => actOnOpen("trash"), { permanent: isTrash });
+  // Nothing to offer in Trash: it is already there, and permanent delete is not available.
+  if (!isTrash) add("trash", () => actOnOpen("trash"));
   add("print", () => window.print());
   add("original", () => showOriginal(m));
   add("eml", () => downloadEmlOf(m));

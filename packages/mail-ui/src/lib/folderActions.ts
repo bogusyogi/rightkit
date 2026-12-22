@@ -165,6 +165,54 @@ export function invokeAction(
   }
 }
 
+/** Whether a bulk action takes a thread out of the list scoped to `scope` (a Gmail label id,
+ *  ALL_MAIL or SNOOZED). Every other row stays and only changes. */
+export function bulkLeavesScope(action: string, scope: string): boolean {
+  switch (action) {
+    case "archive":
+    case "mute":
+      return scope === "INBOX";
+    case "trash":
+      return scope !== "TRASH";
+    case "spam":
+      return scope !== "SPAM";
+    case "untrash":
+      return scope === "TRASH";
+    case "unspam":
+      return scope === "SPAM";
+    case "unstar":
+      return scope === "STARRED";
+    case "snooze":
+      return scope !== "SNOOZED";
+    case "unsnooze":
+      return scope === "SNOOZED";
+    default:
+      return false;
+  }
+}
+
+// Epoch-ms factories, evaluated at click time.
+const morningIn = (days: number) => () => {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  d.setHours(8, 0, 0, 0);
+  return d.getTime();
+};
+export type SnoozePreset = "hour" | "tomorrow" | "next-week";
+export const SNOOZE_PRESETS: { key: string; preset: SnoozePreset; at: () => number }[] = [
+  { key: "snooze-1 hour", preset: "hour", at: () => Date.now() + 3600_000 },
+  { key: "snooze-tomorrow", preset: "tomorrow", at: morningIn(1) },
+  { key: "snooze-next week", preset: "next-week", at: morningIn(7) },
+];
+
+/** The time of a datetime-local value, or why it cannot be used. */
+export function parseSnoozeTime(value: string): { at: number } | { problem: "missing" | "invalid" | "past" } {
+  if (!value) return { problem: "missing" };
+  const at = new Date(value).getTime();
+  if (Number.isNaN(at)) return { problem: "invalid" };
+  return at <= Date.now() ? { problem: "past" } : { at };
+}
+
 /** Convenience: is a thread a draft? */
 export function isDraftThread(openLabels: readonly string[]): boolean {
   return openLabels.includes("DRAFT");

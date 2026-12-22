@@ -21,11 +21,15 @@ import {
   folderCount,
   appendDiag,
   deleteDrafts,
+  relabel,
+  snoozeThread,
+  unsnoozeThread,
+  type LabelChange,
   type Thread,
 } from "../../lib/ipc.js";
+import { bulkLeavesScope } from "../../lib/folderActions.js";
 import { appendPage, fetchNextSearchPage } from "../../lib/searchPaging.js";
 import type { AppState } from "../types.js";
-import { BULK_INVERSE } from "../types.js";
 import type { ThreadRef } from "../../lib/ipc/mail.js";
 import type { StoreGet } from "../mk.js";
 import { showDialog } from "../../hooks/dialog.js";
@@ -42,7 +46,6 @@ import {
   perfVisibility,
   SLOW_SCOPE_MS,
 } from "./mail/helpers.js";
-import { hostAppName } from "../../appName.js";
 import { mailLabels } from "../../lib/host.js";
 
 // Progress guard for "load older" pagination. `load_older` returns the count of
@@ -88,8 +91,6 @@ function reached(row: Thread, mark: Thread, sort: "newest" | "oldest"): boolean 
   if (row.account_id !== mark.account_id) return row.account_id > mark.account_id;
   return row.thread_id >= mark.thread_id;
 }
-// Name and words are read at the time of use: the host configures itself after this module loads.
-const permanentDeleteDisabled = () => mailLabels().permanentDeleteDisabled(hostAppName());
 type MailActions = Pick<
   AppState,
   | "refresh"
@@ -104,11 +105,20 @@ type MailActions = Pick<
   | "toggleSelect"
   | "toggleSelectAll"
   | "runBulk"
-  | "emptyFolderFlow"
-  | "deleteForeverFlow"
+  | "runRelabel"
+  | "snoozeRows"
+  | "unsnoozeRows"
   | "navTo"
   | "actOnOpen"
 >;
+
+/** Re-read the rows in view after a change. Unlike bumping reloadKey, this leaves the
+ *  selection and keyboard focus alone. A search runs again. */
+function reloadRows(get: StoreGet) {
+  const s = get();
+  if (s.query.trim()) s.setSearchRun((n) => n + 1);
+  else void s.loadThreads();
+}
 
 export function mailActions(get: StoreGet): MailActions {
   return {
@@ -355,48 +365,131 @@ export function mailActions(get: StoreGet): MailActions {
     runBulk: async (action, refs) => {
       const s = get();
       if (refs.length === 0) return;
+      const scope = s.activeLabel ?? FOLDER_LABEL[s.folder];
+      // Already in Trash: there is no further delete to do.
+      if (action === "trash" && scope === "TRASH") return;
       const keys = new globalThis.Set(refs.map(keyOf));
-      if (action === "read" || action === "unread") {
-        const u = action === "unread";
-        s.setThreads((prev) =>
-          prev.map((x) => (keys.has(keyOf(x)) ? { ...x, unread: u } : x)),
-        );
-        s.setResults((prev) =>
-          prev.map((x) => (keys.has(keyOf(x)) ? { ...x, unread: u } : x)),
-        );
-      } else {
-        // archive / trash / untrash all remove the thread from the current folder.
-        s.setThreads((prev) => prev.filter((x) => !keys.has(keyOf(x))));
-        s.setResults((prev) => prev.filter((x) => !keys.has(keyOf(x))));
+      const patch: Partial<Thread> | null =
+        action === "read" || action === "unread"
+          ? { unread: action === "unread" }
+          : action === "star" || action === "unstar"
+            ? { starred: action === "star" }
+            : null;
+      if (patch) {
+        const apply = (prev: Thread[]) =>
+          prev.map((x) => (keys.has(keyOf(x)) ? { ...x, ...patch } : x));
+        s.setThreads(apply);
+        s.setResults(apply);
+      }
+      if (bulkLeavesScope(action, scope)) {
+        const drop = (prev: Thread[]) => prev.filter((x) => !keys.has(keyOf(x)));
+        s.setThreads(drop);
+        // Search still finds archived and muted mail.
+        if (action !== "archive" && action !== "mute") s.setResults(drop);
       }
       s.setSelected(new globalThis.Set());
+      let changes: LabelChange[] = [];
       try {
-        await bulkAction(refs, action);
+        changes = await bulkAction(refs, action);
       } catch (e) {
         s.setErr(String(e));
       }
-      // Refill the page and recount after rows left the list.
-      if (!s.query.trim()) void s.loadThreads();
+      reloadRows(get);
       unreadCounts()
         .then(s.setCounts)
         .catch(() => {});
       folderCount("DRAFT", s.activeAccount)
         .then(s.setDraftCount)
         .catch(() => {});
-      const inverse = BULK_INVERSE[action];
-      if (inverse)
-        s.showUndo(mailLabels().bulkDone(action, refs.length), refs, inverse);
+      if (changes.length)
+        s.showUndo(mailLabels().bulkDone(action, refs.length), refs, "revert", changes);
     },
-    emptyFolderFlow: async (label, count) => {
+    runRelabel: async (done, groups) => {
       const s = get();
-      s.setErr(
-        mailLabels().emptyFolderRefused(label === "TRASH" ? "trash" : "spam", count, permanentDeleteDisabled()),
+      const refs = groups.flatMap((g) => g.refs);
+      if (refs.length === 0) return;
+      const scope = s.activeLabel ?? FOLDER_LABEL[s.folder];
+      const gone = new globalThis.Set(
+        groups.filter((g) => g.remove.includes(scope)).flatMap((g) => g.refs.map(keyOf)),
       );
+      const marks = new globalThis.Map<string, boolean>();
+      for (const g of groups) {
+        if (!g.add.includes("IMPORTANT") && !g.remove.includes("IMPORTANT")) continue;
+        for (const r of g.refs) marks.set(keyOf(r), g.add.includes("IMPORTANT"));
+      }
+      const mark = (prev: Thread[]) =>
+        prev.map((x) => {
+          const important = marks.get(keyOf(x));
+          return important === undefined ? x : { ...x, important };
+        });
+      s.setThreads((prev) => mark(prev).filter((x) => !gone.has(keyOf(x))));
+      if (marks.size) s.setResults(mark);
+      s.setSelected(new globalThis.Set());
+      const changes: LabelChange[] = [];
+      try {
+        for (const g of groups) changes.push(...(await relabel(g.refs, g.add, g.remove)));
+      } catch (e) {
+        s.setErr(String(e));
+      }
+      reloadRows(get);
+      unreadCounts()
+        .then(s.setCounts)
+        .catch(() => {});
+      if (changes.length)
+        s.showUndo(mailLabels().bulkDone(done, refs.length), refs, "revert", changes);
     },
-    deleteForeverFlow: async (refs) => {
+    snoozeRows: async (refs, untilMs) => {
+      const s = get();
+      s.setListSnoozeOpen(false);
+      if (refs.length === 0) return;
+      const keys = new globalThis.Set(refs.map(keyOf));
+      if (bulkLeavesScope("snooze", s.activeLabel ?? FOLDER_LABEL[s.folder])) {
+        const drop = (prev: Thread[]) => prev.filter((x) => !keys.has(keyOf(x)));
+        s.setThreads(drop);
+        s.setResults(drop);
+      }
+      s.setSelected(new globalThis.Set());
+      const snoozed: (ThreadRef & { until_ms: number | null })[] = [];
+      try {
+        for (const r of refs) {
+          const before = await snoozeThread(r.account_id, r.thread_id, untilMs);
+          snoozed.push({ ...r, until_ms: before });
+        }
+      } catch (e) {
+        s.setErr(String(e));
+      }
+      reloadRows(get);
+      unreadCounts()
+        .then(s.setCounts)
+        .catch(() => {});
+      if (snoozed.length)
+        s.showUndo(mailLabels().bulkDone("snooze", snoozed.length), snoozed, "unsnooze");
+    },
+    unsnoozeRows: async (refs) => {
       const s = get();
       if (refs.length === 0) return;
-      s.setErr(permanentDeleteDisabled());
+      const keys = new globalThis.Set(refs.map(keyOf));
+      if (bulkLeavesScope("unsnooze", s.activeLabel ?? FOLDER_LABEL[s.folder])) {
+        const drop = (prev: Thread[]) => prev.filter((x) => !keys.has(keyOf(x)));
+        s.setThreads(drop);
+        s.setResults(drop);
+      }
+      s.setSelected(new globalThis.Set());
+      const woken: (ThreadRef & { until_ms: number | null })[] = [];
+      try {
+        for (const r of refs) {
+          const before = await unsnoozeThread(r.account_id, r.thread_id);
+          woken.push({ ...r, until_ms: before });
+        }
+      } catch (e) {
+        s.setErr(String(e));
+      }
+      reloadRows(get);
+      unreadCounts()
+        .then(s.setCounts)
+        .catch(() => {});
+      if (woken.length)
+        s.showUndo(mailLabels().bulkDone("unsnooze", woken.length), woken, "unsnooze");
     },
     navTo: (delta) => {
       const s = get();
@@ -420,6 +513,8 @@ export function mailActions(get: StoreGet): MailActions {
     actOnOpen: (kind) => {
       const s = get();
       if (!s.openThread) return;
+      // Already in Trash: moving it there again would only claim a delete that did not happen.
+      if (kind === "trash" && s.openLabels.includes("TRASH")) return;
       // Gmail 1:1: drafts are deleted via `drafts.delete`, not `messages.modify
       // TRASH`. If the open thread carries the DRAFT label, trash becomes
       // discard. This catches every entry point (toolbar trash button, more

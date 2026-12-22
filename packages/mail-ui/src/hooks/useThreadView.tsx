@@ -228,8 +228,8 @@ export function useThreadView() {
     setMovePickerOpen(false);
     setMoveFilter("");
     relabel(refs, [labelId], ["INBOX"])
-      .then(() => {
-        showUndo(mailLabels().threadMoved, refs, "unarchive");
+      .then((changes) => {
+        showUndo(mailLabels().threadMoved, refs, changes.length ? "revert" : "", changes);
         setOpenThread(null);
         loadThreads();
         setSearchRun((n) => n + 1);

@@ -46,7 +46,11 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
   const setSelected = useAppStore((s) => s.setSelected);
   const focusIdx = useAppStore((s) => s.focusIdx);
   const folder = useAppStore((s) => s.folder);
-  const destructiveOn = useAppStore((s) => s.destructiveOn);
+  const listSnoozeOpen = useAppStore((s) => s.listSnoozeOpen);
+  const setListSnoozeOpen = useAppStore((s) => s.setListSnoozeOpen);
+  const runRelabel = useAppStore((s) => s.runRelabel);
+  const snoozeRows = useAppStore((s) => s.snoozeRows);
+  const unsnoozeRows = useAppStore((s) => s.unsnoozeRows);
   const accounts = useAppStore((s) => s.accounts);
   const activeAccount = useAppStore((s) => s.activeAccount);
   const busy = useAppStore((s) => s.busy);
@@ -76,8 +80,6 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
   const saveAndScan = useAppStore((s) => s.saveAndScan);
   const toggleSelectAll = useAppStore((s) => s.toggleSelectAll);
   const runBulk = useAppStore((s) => s.runBulk);
-  const emptyFolderFlow = useAppStore((s) => s.emptyFolderFlow);
-  const deleteForeverFlow = useAppStore((s) => s.deleteForeverFlow);
   const labelNameById = useMemo(() => new Map(labels.map((l) => [l.id, l.name])), [labels]);
   const currentScopeLabel = activeLabel ?? FOLDER_LABEL[folder];
   const labelNameOf = useCallback(
@@ -132,6 +134,14 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
     [listSource, selected],
   );
   const someSelected = selected.size > 0;
+  const selectedImportant = useMemo(
+    () => listSource.every((t) => !selected.has(keyOf(t)) || t.important),
+    [listSource, selected],
+  );
+  // The list's date picker belongs to a selection.
+  useEffect(() => {
+    if (!someSelected && listSnoozeOpen) setListSnoozeOpen(false);
+  }, [someSelected, listSnoozeOpen, setListSnoozeOpen]);
   // Flatten the grouped and flat modes into one virtualizer item stream.
   const listGrouped = multiInbox && !query.trim() && listSource.length > 0;
   const listItems = useMemo<InboxListItem[]>(() => {
@@ -238,10 +248,14 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
     activeScopeTotal,
     allSelected,
     busy,
-    deleteForeverFlow,
-    destructiveOn,
     folder,
     actionScope: actionScope(folder, query, searchHere, activeLabel),
+    listSnoozeOpen,
+    runRelabel,
+    selectedImportant,
+    setListSnoozeOpen,
+    snoozeRows,
+    unsnoozeRows,
     listLength: listSource.length,
     loadOlderMessages,
     loadingOlder,
@@ -275,8 +289,7 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
   };
   const categoryInput = { category, labelById, setCategory, setOpenThread };
   // Over a search, the banner shows only when the search is narrowed to that folder.
-  const bannerFolder = !query.trim() || (searchHere && !activeLabel) ? folder : "";
-  const bannerInput = { destructiveOn, emptyFolderFlow, folder: bannerFolder, listLength: listSource.length };
+  const bannerInput = { folder: !query.trim() || (searchHere && !activeLabel) ? folder : "" };
 
   return {
     /** False while a thread is open without a reading pane; show only the preview then. */

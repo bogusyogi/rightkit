@@ -95,6 +95,7 @@ export type { AttachmentPreviewKind, SheetPreview } from "./models/useAttachment
 export { useAttachmentPdfPreview, AttachmentPdfViewer } from "./models/useAttachmentPdfPreview.js";
 export { useAliasSignatureDraft } from "./models/useAliasSignatureDraft.js";
 export type { AliasSignatureDraftOptions } from "./models/useAliasSignatureDraft.js";
+export { useBulkLabels, snoozeProblem } from "./models/useBulkLabels.js";
 export { useInboxModel } from "./models/useInboxModel.js";
 export type { InboxListItem, InboxModelOptions, InboxSection } from "./models/useInboxModel.js";
 export {
