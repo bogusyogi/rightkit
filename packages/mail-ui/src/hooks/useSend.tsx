@@ -14,7 +14,12 @@ import {
   scheduleSend,
   archiveThread,
   finishQuit,
+  appLockStatus,
 } from "../lib/ipc.js";
+import { reportFailure } from "../lib/reportFailure.js";
+
+/** The engine's refusal of a send it has not taken (`SEND_NOT_ACCEPTED` in rightkit-mail-engine). */
+const SEND_NOT_ACCEPTED = "not sent: the app locked before the message was accepted";
 
 export function useSend() {
   const compose = useAppStore((s) => s.compose);
@@ -31,6 +36,9 @@ export function useSend() {
   const setScheduleAt = useAppStore((s) => s.setScheduleAt);
   const setReloadKey = useAppStore((s) => s.setReloadKey);
   const showUndo = useAppStore((s) => s.showUndo);
+  const appLock = useAppStore((s) => s.appLock);
+  const setAppLock = useAppStore((s) => s.setAppLock);
+  const unlocked = !appLock || appLock.state === "disabled" || appLock.state === "unlocked";
 
   const pendingSendTimer = useRef<number | null>(null); // undo-send hold timer
   const autosaveRef = useRef<number | null>(null); // debounced draft autosave timer
@@ -38,6 +46,7 @@ export function useSend() {
   const inFlightSendRef = useRef<Promise<void> | null>(null);
   const fireSendRef = useRef<(req: SendReq) => Promise<void>>(async () => {});
   const quittingRef = useRef(false);
+  const refusedSendRef = useRef<SendReq | null>(null); // held send the app lock turned away
 
   useEffect(() => {
     pendingSendRef.current = pendingSend;
@@ -245,6 +254,7 @@ export function useSend() {
   /** Dispatch a held send once the undo window elapses. */
   async function fireSend(req: SendReq) {
     pendingSendTimer.current = null;
+    const held = useAppStore.getState().pendingSend;
     setPendingSend(null);
     setSending(true);
     const work = (async () => {
@@ -259,7 +269,19 @@ export function useSend() {
     try {
       await work;
     } catch (e) {
-      setErr(String(e));
+      if (String(e) === SEND_NOT_ACCEPTED && held && !useAppStore.getState().pendingSend) {
+        // The only copy is here: hold it again until the app is unlocked. The lock is read first,
+        // so a missed lock event cannot send it straight back into the refusal.
+        try {
+          setAppLock(await appLockStatus());
+        } catch (statusError) {
+          reportFailure("app.lock-status", statusError);
+        }
+        refusedSendRef.current = held.req;
+        setPendingSend(held);
+      } else {
+        setErr(String(e));
+      }
     } finally {
       if (inFlightSendRef.current === work) inFlightSendRef.current = null;
       setSending(false);
@@ -269,6 +291,17 @@ export function useSend() {
   useEffect(() => {
     fireSendRef.current = fireSend;
   });
+
+  // After unlock a refused send gets its undo window again, then goes.
+  useEffect(() => {
+    const req = pendingSend?.req;
+    if (!unlocked || !req || refusedSendRef.current !== req) return;
+    refusedSendRef.current = null;
+    pendingSendTimer.current = window.setTimeout(
+      () => fireSendRef.current(req),
+      Math.max(0, undoDelay) * 1000
+    );
+  }, [unlocked, pendingSend, undoDelay]);
 
   useEffect(() => {
     let active = true;

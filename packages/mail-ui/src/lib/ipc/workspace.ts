@@ -156,14 +156,14 @@ export function driveUpload(
   accountId: string,
   filename: string,
   mimeType: string,
-  data: number[],
+  dataB64: string,
   parentId?: string
 ): Promise<DriveFile> {
   return invoke<DriveFile>("drive_upload", {
     accountId,
     filename,
     mimeType,
-    data,
+    dataB64,
     parentId: parentId ?? null,
   });
 }

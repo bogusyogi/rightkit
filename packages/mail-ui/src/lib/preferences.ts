@@ -69,6 +69,7 @@ export const PREFERENCES = {
   undoDelay: count(5),
   recentSearches: strings(),
   savedSearches: objects<SavedSearch>(),
+  autoLockMinutes: count(0),
   hiddenLabels: strings(),
   collapsedLabels: strings(),
   shownCals: strings(),

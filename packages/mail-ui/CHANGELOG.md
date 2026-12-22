@@ -2,6 +2,8 @@
 
 ## 0.4.0
 
+- A send the app lock turns away stays held and goes after unlock, with its undo window.
+- Add `useMailtoSetting`, `usePrivacySettings().appLock.setAutoLockMinutes` and the `autoLockMinutes` preference; `driveUpload` takes base64; remote images are off until the saved choice is read.
 - Add `outboxSendAgain` and `sendQueuedAgain` for a send that used up its attempts; `OutboxRow` gains `attempts` and `given_up`.
 - **Breaking:** the screens left the package; the app draws its own over the models. Removed: the inbox, reader, compose and sidebar views, `Icons`, `AccountSwitcher`, `AttachmentPreviewModal`, `AttachmentPdfPreview`, `AttachmentTypeIcon`, `FindBar`, `ComposeEditor`, `RecipientField`, `RecipientSuggestions`, `BuildInfoLine`, `HeldWorkBar`, `HeldWorkDialog` (the `useHeldWork` model stays), `useCompose`, the five wrapped workspace views and all page CSS. `./components/AccountSwitcher` and `./components/Icons` are no longer exported.
 - `MailWorkspaceProvider` takes an optional `AccountSwitcher`; without it the workspace screens show none.

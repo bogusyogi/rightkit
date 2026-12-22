@@ -125,6 +125,117 @@ impl DeepLinkQueue {
     }
 }
 
+/// Who holds the current user's registration of a scheme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SchemeOwner {
+    /// Nothing to claim at run time (macOS and Linux register through the package).
+    Unsupported,
+    /// No per-user open command.
+    Nobody,
+    /// The open command is this executable's.
+    Ours,
+    /// Another program's open command, or one that cannot be read.
+    Other,
+}
+
+/// Read, without changing anything, who `HKCU\Software\Classes\<scheme>` opens with.
+pub fn scheme_owner(scheme: &str, executable: &std::path::Path) -> SchemeOwner {
+    #[cfg(windows)]
+    {
+        windows_read::owner(scheme, &open_command(executable))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (scheme, executable);
+        SchemeOwner::Unsupported
+    }
+}
+
+/// Remove the current user's registration of `scheme`, only when it is `executable`'s own.
+/// `Ok(false)` means there was nothing of ours to remove.
+pub fn unregister_scheme(scheme: &str, executable: &std::path::Path) -> Result<bool, String> {
+    if scheme_owner(scheme, executable) != SchemeOwner::Ours {
+        return Ok(false);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let out = std::process::Command::new("reg.exe")
+            .creation_flags(0x0800_0000)
+            .args(["DELETE", &format!(r"HKCU\Software\Classes\{scheme}"), "/f"])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(windows)]
+fn open_command(executable: &std::path::Path) -> String {
+    format!("\"{}\" \"%1\"", executable.display())
+}
+
+/// The one registry read, through `advapi32`: `reg.exe` output is in the console code page, which
+/// would misread a user folder with non-ASCII letters.
+#[cfg(windows)]
+mod windows_read {
+    use super::SchemeOwner;
+
+    const HKEY_CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
+    const RRF_RT_REG_SZ: u32 = 0x0000_0002;
+    const ERROR_FILE_NOT_FOUND: i32 = 2;
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegGetValueW(
+            key: isize,
+            sub_key: *const u16,
+            value: *const u16,
+            flags: u32,
+            kind: *mut u32,
+            data: *mut std::ffi::c_void,
+            data_len: *mut u32,
+        ) -> i32;
+    }
+
+    pub(super) fn owner(scheme: &str, ours: &str) -> SchemeOwner {
+        let key: Vec<u16> = format!(r"Software\Classes\{scheme}\shell\open\command")
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        // Longer than any command we write; a longer value fails the read and counts as Other.
+        let mut buf = [0u16; 2048];
+        let mut size = std::mem::size_of_val(&buf) as u32;
+        // SAFETY: `key` is NUL-terminated, `buf` holds `size` bytes, and both outlive the call.
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                std::ptr::null(),
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut size,
+            )
+        };
+        match status {
+            0 => {
+                let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+                if String::from_utf16_lossy(&buf[..len]).to_lowercase() == ours.to_lowercase() {
+                    SchemeOwner::Ours
+                } else {
+                    SchemeOwner::Other
+                }
+            }
+            ERROR_FILE_NOT_FOUND => SchemeOwner::Nobody,
+            _ => SchemeOwner::Other,
+        }
+    }
+}
+
 /// Register `scheme` for the current user, pointing at `executable` (Windows: HKCU registry;
 /// macOS registers through the bundle's `CFBundleURLTypes`, Linux through a `.desktop` MIME entry
 /// installed by the packager, so both return Ok(false) here).

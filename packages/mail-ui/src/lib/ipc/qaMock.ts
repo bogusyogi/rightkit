@@ -24,9 +24,10 @@ let qaAppLock = {
 // Stateful settings: a set_* followed by the matching getter returns the new
 // value, as the real backend does.
 const qaSettings = {
-  imagePolicy: true,
+  imagePolicy: false,
   blockTrackers: true,
   autostart: true,
+  mailto: "nobody",
   clientIdSet: true,
   clientSecretSet: true,
   signatures: new Map<string, string>(),
@@ -135,6 +136,16 @@ export async function qaInvoke<T = unknown>(
       break;
     case "get_image_policy":
       value = qaSettings.imagePolicy;
+      break;
+    case "set_auto_lock":
+      value = undefined;
+      break;
+    case "mailto_status":
+      value = qaSettings.mailto;
+      break;
+    case "mailto_set":
+      qaSettings.mailto = args?.enabled ? "ours" : "nobody";
+      value = qaSettings.mailto;
       break;
     case "get_block_trackers":
       value = qaSettings.blockTrackers;

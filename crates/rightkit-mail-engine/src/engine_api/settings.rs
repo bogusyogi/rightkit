@@ -241,8 +241,11 @@ fn flag_default_on(ctx: &EngineCtx, op: &'static str, key: &str) -> Result<bool,
     Ok(stored.is_none_or(|v| v != "false"))
 }
 
+/// Remote images load by default only when that choice was saved; a profile with no saved choice
+/// asks, so opening mail tells the sender nothing.
 fn get_image_policy(ctx: &EngineCtx, _params: Value) -> Result<Value, EngineError> {
-    finish(flag_default_on(ctx, "get_image_policy", IMAGE_POLICY_KEY))
+    let stored = ctx.read("get_image_policy", |c| db::get_setting(c, IMAGE_POLICY_KEY));
+    finish(stored.map(|v| v.is_some_and(|v| v == "true")))
 }
 
 #[derive(Deserialize)]

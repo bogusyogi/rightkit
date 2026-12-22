@@ -14,6 +14,7 @@ import {
   semanticIndexStatus,
   semanticSwitch,
   setAppLockEnabled,
+  setAutoLock,
   setBlockTrackers,
   setImagePolicy,
   setSemanticEnabled,
@@ -21,7 +22,7 @@ import {
   type RuntimeHealthSnapshot,
   type SemanticIndexStatus,
 } from "../lib/ipc.js";
-import { setPref } from "../lib/preferences.js";
+import { getPref, setPref } from "../lib/preferences.js";
 import { saveSetting } from "../lib/settingsWriteQueue.js";
 import { appLockProviderName, credentialStoreName } from "../lib/platform.js";
 import { meaningAvailable, semanticStatusText } from "../lib/semanticStatus.js";
@@ -58,6 +59,13 @@ export function usePrivacySettings() {
     } finally {
       setAppLockChanging(false);
     }
+  }
+
+  const [autoLockMinutes, setAutoLockMinutes] = useState(() => getPref("autoLockMinutes"));
+  function chooseAutoLock(minutes: number) {
+    setAutoLockMinutes(minutes);
+    setPref("autoLockMinutes", minutes);
+    setAutoLock(minutes).catch((e) => setErr(String(e)));
   }
 
   async function lockNow() {
@@ -128,6 +136,9 @@ export function usePrivacySettings() {
       canLockNow: !!appLock?.enabled && appLock.state === "unlocked",
       toggle: toggleAppLock,
       lockNow,
+      /** Lock after this long without input, and on sleep or screen lock; 0 is off. */
+      autoLockMinutes,
+      setAutoLockMinutes: chooseAutoLock,
     },
     database: !health ? ("checking" as const) : health.encrypted ? ("encrypted" as const) : ("not-encrypted" as const),
     /** Where tokens and keys are kept, by platform name. */

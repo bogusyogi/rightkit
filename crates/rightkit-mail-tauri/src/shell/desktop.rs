@@ -82,17 +82,6 @@ pub(super) fn setup_deep_link(
         );
     }
     rightkit_tauri_shell::notify::set_app_id(toast_app_id);
-    #[cfg(windows)]
-    if let (Ok(()), Ok(exe)) = (
-        rightkit_mail_engine::outside::refuse("mailto registration"),
-        std::env::current_exe(),
-    ) {
-        // Windows has no bundle-level registration here; register mailto for the
-        // current user on each start. A failure is logged: mail still opens in the app.
-        if let Err(e) = rightkit_tauri_shell::deep_link::register_scheme("mailto", &exe) {
-            rightkit_mail_engine::write_startup_diag(&format!("mailto registration failed: {e}"));
-        }
-    }
     rightkit_tauri_shell::open_url::on_open_url(emit_mailto);
     emit_mailto(&rightkit_tauri_shell::open_url::current_urls());
 }

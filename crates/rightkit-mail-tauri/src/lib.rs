@@ -9,6 +9,7 @@
 
 mod app_lock;
 mod approval;
+mod auto_lock;
 mod bridge;
 mod commands;
 mod image;
@@ -58,6 +59,7 @@ mail_commands! {
     app_lock::set_app_lock_enabled,
     app_lock::unlock_app,
     app_lock::lock_app,
+    auto_lock::set_auto_lock,
     commands::set_google_client_id,
     commands::append_diag,
     commands::has_google_client_id,
@@ -110,6 +112,8 @@ mail_commands! {
     commands::cancel_download_all,
     commands::bulk_action,
     commands::open_external,
+    commands::mailto_status,
+    commands::mailto_set,
     commands::thread_labels,
     commands::list_aliases,
     commands::send_email,
@@ -252,6 +256,10 @@ pub fn setup(
     // and its event pump feeds this hub.
     let engine = rightkit_mail_engine::ipc::engine(sink)
         .ok_or("the mail engine is not running, so the engine cannot be reached")?;
+    app.manage(auto_lock::AutoLock::start(
+        app.handle().clone(),
+        engine.transport(),
+    )?);
     app.manage(engine);
     // The engine process runs sync and the outbox and reports their health (`runtime.health`);
     // the shell's host holds only the app-lock row.

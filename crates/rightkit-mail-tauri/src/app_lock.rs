@@ -55,7 +55,7 @@ pub fn verify_at_startup() -> StartupLock {
 }
 
 /// The product name is the one in the verification prompts ("Unlock ...", "Enable ... app lock").
-fn methods() -> Methods<'static> {
+pub(crate) fn methods() -> Methods<'static> {
     Methods {
         product: host().identity.product_name,
         set_lock: SET_LOCK,
@@ -66,7 +66,7 @@ fn methods() -> Methods<'static> {
 
 /// The engine transport as the flow's `LockTransport`: the same call, the error as the message a
 /// command returns to the frontend.
-struct EngineLock<'a>(&'a dyn EngineTransport);
+pub(crate) struct EngineLock<'a>(pub(crate) &'a dyn EngineTransport);
 
 impl LockTransport for EngineLock<'_> {
     fn call(&self, method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
