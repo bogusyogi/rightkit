@@ -313,6 +313,13 @@ pub fn route<R: Runtime>(
     let pace = || pace_ms(params).map_err(failed);
     let flags = || pointer_flags(params).map_err(failed);
     let button = || pointer_button(params).map_err(failed);
+    #[cfg(windows)]
+    if matches!(
+        method,
+        "click" | "pointer" | "drag" | "wheel" | "key" | "type"
+    ) {
+        probe::await_first_paint(win)?;
+    }
     match method {
         "set_viewport" => {
             let (width, height) = viewport_size(params).map_err(failed)?;

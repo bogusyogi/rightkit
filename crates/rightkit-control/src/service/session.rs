@@ -135,7 +135,12 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().canonicalize().unwrap().join("session.token");
-        let text = format!("{}\nhidden=1\nmute=1\ntester=/t\n", "a1".repeat(32));
+        let tester = std::env::current_exe().unwrap();
+        let text = format!(
+            "{}\nhidden=1\nmute=1\ntester={}\n",
+            "a1".repeat(32),
+            tester.display()
+        );
         assert!(opened(token::parse(&text).unwrap()).tester.is_none());
         rightkit_fs::private::write_private_text(&file, &text).unwrap();
         std::env::set_var(token::ENV_AUTH_FILE, &file);

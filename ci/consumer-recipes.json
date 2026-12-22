@@ -2473,7 +2473,7 @@
       "dependency": "rightkit-qa = { version = \"=0.10.30\", features = [\"credential-owner\", \"in-app-shot\"] }",
       "extraDependencies": [
         "serde_json = \"1\"",
-        "linux only: rightkit-control = { version = \"=0.6.10\" }",
+        "linux only: rightkit-control = { version = \"=0.6.11\" }",
         "linux only: rightkit-daemon = { version = \"0.9.2\" }",
         "linux only: tauri = { version = \"=2.12.5\" }",
         "linux only: x11rb = { version = \"=0.13.2\", default-features = false }",
@@ -2483,8 +2483,8 @@
       "consumes": "PK14-4 named QA glue consumers per 01-packages.md: MailRight tauri_run.rs:109 QA registration, HeardRight and ScrapeRight journey runners; exercised modules: scenario, config, settings, check, storage, util, os_drop (drop_on, uri_list, fixture_names), owner_launch and owner (OwnerApp::storage), pass_mint and control::token (crates/rightkit-qa/src/lib.rs); rightkit-daemon Client and Suite for the raw owner-door storage order (crates/rightkit-daemon/src/lib.rs); rightkit-control builder and Control::readable_storage_keys (crates/rightkit-control/src/lib.rs)",
       "files": {
         "build.rs": "bb13195871dc367753606877c17d9247afa70c22661309c2b322f9c99e056f57",
-        "Cargo.toml": "d48a4f4103adf3330659270aa487bb41a679cbbf669034d8a8c7f601214d0131",
-        "README.md": "1e5fb39d456eab51b8f2c504b09d14139120945cd88d6715e79f5c0127d5876b",
+        "Cargo.toml": "ac265fe6c1b89dfb107b13378216e63e73e75fa6c108f44468c7c217a3fada65",
+        "README.md": "89b4ba2cd28a522e8b11458509b643a8a3005b5e1a378239d19ca15107bdec3e",
         "src/door.rs": "c85e97248c8611f72664227ad42ff07080cfa3e19b9fc3ac2c3133b6b07d1ead",
         "src/main.rs": "2c0a9f559f60d6d17dd7e0364c656ba5f49d532468dda05b52e2971d30d7f85a",
         "src/report.rs": "aa21f06a5aecbf906342e3450e6715fb69ec3e66ef37e5d5fbc6d2980c021384",
@@ -4242,8 +4242,8 @@
       "pkId": "PK262",
       "id": "ci/consumers/rightkit-control/src/main.rs",
       "files": {
-        "Cargo.toml": "77455c87e21f281efcbfcb2e0c19bf2862508635ba97419cb408bbbe20a949dd",
-        "README.md": "e9cdaea04da5f281de8b1b331be7a73742f99f8e2bee91c2d3cca7aca11b11fb",
+        "Cargo.toml": "d1aec838479bb5ae0e32d072d8afde8dbff4089bad309b46b39cdfcfa59e1944",
+        "README.md": "08aff989d6e49893ec75cb51436a283d2231800eb31f764877ce5efd3b57f681",
         "src/main.rs": "0aa08909aa5749a37f6881bb51d4c2e8b82685aba66c1964681d34936344d575"
       }
     },

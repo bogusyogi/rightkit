@@ -6,7 +6,7 @@
 //! snapshot before it opens anything when started with [`SESSION_FLAG`], and restores it once it has
 //! ended; started with [`RESTORE_FLAG`] it reports whether that restore is verified.
 use rightkit_agent_tools::ToolError;
-use rightkit_child_process::{AdoptedIdentity, StartToken};
+use rightkit_child_process::{AdoptedIdentity, OwnedChild, OwnedCommand, StartToken};
 use rightkit_daemon::{read_live_record, stop_identity, Client, StopOptions, Suite};
 use rightkit_fs::private::write_private_text;
 use serde::{Deserialize, Serialize};
@@ -180,6 +180,36 @@ fn log_tail(path: &Path) -> String {
     lines.into_iter().rev().collect::<Vec<_>>().join(" | ")
 }
 
+/// Starts the dev app detached and with no handle of ours but its log. On Windows a plain spawn
+/// also hands down this program's own output pipe, so a caller that captures the output of
+/// `qa open` would wait until the dev app ends.
+fn start_app(exe: &Path, token_file: &Path, log: std::fs::File) -> std::io::Result<OwnedChild> {
+    let mut command = Command::new(exe);
+    command
+        .arg(SESSION_FLAG)
+        .env(TOKEN_ENV, token_file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null());
+    #[cfg(not(windows))]
+    {
+        command.stderr(log);
+        OwnedCommand::from_command(command).spawn_uncontained_detached()
+    }
+    #[cfg(windows)]
+    {
+        let mut owned = OwnedCommand::from_command(command);
+        owned
+            .windows_spawn_config(rightkit_child_process::WindowsSpawnConfig {
+                stdin: rightkit_child_process::WindowsStdio::Null,
+                stdout: rightkit_child_process::WindowsStdio::Null,
+                stderr: rightkit_child_process::WindowsStdio::Handle(log.into()),
+                ..Default::default()
+            })
+            .inherit_handles_only([]);
+        owned.spawn_uncontained_detached()
+    }
+}
+
 fn open(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     let exe = req
         .exe
@@ -214,19 +244,13 @@ fn open(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     let log = dir.join("app.log");
     let sink =
         std::fs::File::create(&log).map_err(|e| failed(format!("cannot open the log: {e}")))?;
-    let mut child = Command::new(exe)
-        .arg(SESSION_FLAG)
-        .env(TOKEN_ENV, &token_file)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(sink)
-        .spawn()
+    let mut child = start_app(exe, &token_file, sink)
         .map_err(|e| failed(format!("cannot start {}: {e}", exe.display())))?;
     let started = NonZeroU32::new(child.id())
         .and_then(|pid| AdoptedIdentity::capture(pid).ok().flatten())
         .map(|process| process.start_token());
     let (Some(pid), Some(started)) = (NonZeroU32::new(child.id()), started) else {
-        let _ = child.kill();
+        let _ = child.terminate_tree();
         return Err(failed("cannot identify the started dev app"));
     };
     let session = Session {
@@ -238,7 +262,7 @@ fn open(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     let text = serde_json::to_string(&session).map_err(|e| failed(e.to_string()))?;
     let recorded = write_private_text(&dir.join("session.json"), &text);
     if let Err(e) = recorded {
-        let _ = child.kill();
+        let _ = child.terminate_tree();
         return Err(failed(format!("cannot record the session: {e}")));
     }
     let deadline = Instant::now() + OPEN_WAIT;

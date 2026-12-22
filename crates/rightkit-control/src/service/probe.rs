@@ -116,3 +116,21 @@ pub fn cap_matches(reply: &mut Value) {
         }
     }
 }
+
+/// WebView2 discards presses and keys, but not mouse moves, until a new page has painted, and still
+/// reports them as sent. Waits for the first paint; a page this old accepts input without one.
+#[cfg(windows)]
+pub fn await_first_paint<R: Runtime>(win: &WebviewWindow<R>) -> Result<(), Box<ServiceError>> {
+    const ACCEPTS_INPUT: &str = "String(performance.now() > 1500 || \
+        (document.readyState !== 'loading' && performance.getEntriesByType('paint').length > 0))";
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while native::eval(win, ACCEPTS_INPUT).map_err(control_error)? != "true" {
+        if Instant::now() >= deadline {
+            return Err(control_error(
+                "the page has not painted, so no input was sent".to_string(),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
+}
