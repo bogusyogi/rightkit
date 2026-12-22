@@ -14,6 +14,8 @@
 //! * [`protocol`]: the requests. `hello`, `status`, `matches`, `fill`, `capture` and `lockdown`, nothing else. There
 //!   is no method that lists the vault, reveals by id, saves, deletes, locks or unlocks. `lockdown` asks the engine,
 //!   on a service the host manifests name, whether an agent session is active, and answers locked when it cannot know.
+//! * [`register`]: per-user registration of the host with each browser (macOS, Linux, Windows). It writes the
+//!   host manifest for each browser from the bundled ones, with only `path` replaced, and reports what it did.
 //! * [`upstream`]: the broker connection, as the `rp-extension` app, with the engine's executable verified before the
 //!   first byte is written.
 //!
@@ -30,6 +32,7 @@
 pub mod frame;
 pub mod identity;
 pub mod protocol;
+pub mod register;
 pub mod upstream;
 
 /// The native messaging host name the browsers connect to (`connectNative`, and `name` in the host manifests).

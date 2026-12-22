@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-native-host"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Browser native-messaging host for the Right Suite password vault: bounded length-prefixed JSON on stdio, the calling extension checked against the host manifest's allowlist, and a small fixed method surface that decides every fill with the credential matcher."
@@ -25,3 +25,7 @@ rightkit-daemon = { version = "0.9.5", path = "../rightkit-daemon" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 zeroize = "1.9"
+
+# Windows registry for the per-user host registration (register.rs). cfg(windows) only.
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6"

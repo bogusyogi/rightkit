@@ -204,6 +204,18 @@ impl Allowlist {
     }
 }
 
+impl Allowlist {
+    /// The Chromium-family ids on the list, without the origin wrapper (32 letters a to p each).
+    pub fn chromium_ids(&self) -> &[String] {
+        &self.chromium
+    }
+
+    /// The Firefox add-on ids on the list, as `allowed_extensions` wrote them.
+    pub fn firefox_ids(&self) -> &[String] {
+        &self.firefox
+    }
+}
+
 /// The lockdown target the manifests name in `rightkit_lockdown` (`service`, `app`, `method`), if any. A malformed target
 /// is a bad manifest; two manifests that both name one must name the same; neither naming one is `None`.
 pub fn lockdown_from_manifests(
