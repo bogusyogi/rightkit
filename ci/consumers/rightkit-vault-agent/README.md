@@ -1,6 +1,6 @@
-# rightkit-vault-agent 0.2.0 registry consumer (draft, W4-04 to W4-06)
+# rightkit-vault-agent 0.2.1 registry consumer (draft, W4-04 to W4-06)
 
-Standalone consumer, outside the workspace, pinning `rightkit-vault-agent =0.2.0` exactly, with
+Standalone consumer, outside the workspace, pinning `rightkit-vault-agent =0.2.1` exactly, with
 `rightkit-password-vault =0.3.0` (features `engine`, `broker`), `rightkit-vault-connectors =0.2.0` (the `Transport`
 types of its recording transport), `rightkit-vault-ssh =0.2.0` and `rightkit-daemon =0.9.5`. It builds a real vault, a
 real `VaultCommands` with the agent module installed through `with_agent`, a recording transport and an injected clock,

@@ -937,6 +937,20 @@ fn a_write_runs_once_for_the_exact_request_the_owner_saw() -> TestResult {
     // The approval is spent.
     let again = pending_id(&call("first")?)?;
     assert_eq!(sent(), 1);
+    // A request the owner cannot see in full is not approved, even when the window asks for it.
+    let hidden = pending_id(&call("fir\u{200b}st")?)?;
+    let list = check(h.owner("vault.agent.approvals", json!({})), "approvals")?;
+    let entry = list["approvals"]
+        .as_array()
+        .and_then(|items| items.iter().find(|i| i["request_id"] == hidden.as_str()))
+        .ok_or_else(|| "the request with a hidden character is not pending".to_string())?;
+    assert_eq!(entry["once"]["complete"], false);
+    let refused = code_of(h.owner(
+        "vault.agent.decide",
+        json!({ "request_id": hidden, "decision": "approve", "plan_hash": entry["plan_hash"] }),
+    ))?;
+    assert_eq!(refused, "not_shown_in_full");
+    assert_eq!(sent(), 1);
     // An approval that is not used in time does nothing.
     approve_once(&h, &again)?;
     clock.fetch_add(601, Ordering::SeqCst);

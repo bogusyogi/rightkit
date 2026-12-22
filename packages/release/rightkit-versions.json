@@ -884,7 +884,7 @@
     "rightkit-typeset": "0.1.2",
     "rightkit-vad": "0.2.0",
     "rightkit-vault": "0.3.0",
-    "rightkit-vault-agent": "0.2.0",
+    "rightkit-vault-agent": "0.2.1",
     "rightkit-vault-cli": "0.1.1",
     "rightkit-vault-connectors": "0.2.0",
     "rightkit-vault-engine": "0.1.0",

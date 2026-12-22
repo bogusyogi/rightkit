@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-agent"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Engine side of agent access to a rightkit-password-vault: pairing, grants, the approval queue, receipts, per-principal SSH signing and vault.agent.call, which runs the connector gateway inside the engine so no secret reaches an agent."
