@@ -384,6 +384,17 @@ impl Mirror {
     /// Queues a revision the vault wrote. Held back, never forced, when the vault's parents are not the heads this
     /// client has: queuing it would make a silent last-writer-wins of a fork the vault shows as a conflict.
     pub fn enqueue<D: Door>(&mut self, door: &mut D, export: Export) {
+        // A reconcile and a write raced, and the other one queued it. It is a synced head itself now, so it would seem
+        // to diverge from the heads and wait for ever.
+        if self
+            .client
+            .revision_map()
+            .sync_revision(&export.vault_revision)
+            .is_some()
+        {
+            self.diverged.remove(&export.vault_revision);
+            return;
+        }
         let export = if self.diverges(&export) {
             match self.supersede(door, &export) {
                 Ok(Some(newer)) => newer,
@@ -416,8 +427,6 @@ impl Mirror {
                 self.diverged.remove(&export.vault_revision);
                 self.unsaved = true;
             }
-            // Bound already: a reconcile and a write raced, and one of them won.
-            Err(SyncError::Refused("that vault revision is already bound")) => {}
             Err(e) => self.defer(export, e.to_string()),
         }
     }
@@ -1067,4 +1076,54 @@ pub(crate) fn apply_incoming(
         vault.purge_tombstones(now)?;
     }
     Ok(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_password_vault::{ItemDraft, ItemKind, KdfParams};
+
+    type TestRes = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn a_revision_a_reconcile_already_queued_is_not_held_back() -> TestRes {
+        let keys = DeviceKeys::generate()?;
+        let kdf = KdfParams {
+            memory_kib: 19 * 1024,
+            iterations: 2,
+            lanes: 1,
+        };
+        let (mut vault, _kit) =
+            Vault::create_in_memory("made up words for a test", "Personal", kdf)?;
+        let collection = vault
+            .collections()?
+            .first()
+            .ok_or("no collection")?
+            .id
+            .clone();
+        vault.save(ItemDraft {
+            id: None,
+            collection,
+            kind: ItemKind::Note,
+            title: "synthetic".into(),
+            username: None,
+            origins: Vec::new(),
+            fields: Default::default(),
+            secrets: Default::default(),
+            meta: None,
+            keep_history: true,
+        })?;
+        let client = SyncClient::create(vault.account(), keys, SyncConfig::default())?;
+        let facts = gather(&mut vault, &client, None).map_err(|_| "gather")?;
+        let mut mirror = Mirror::new(client, None);
+        mirror.reconcile(&mut vault).map_err(|_| "reconcile")?;
+        assert_eq!(mirror.client.pending_ops().len(), 1);
+        // The write that made it reports it too, late.
+        for export in facts.exports {
+            mirror.enqueue(&mut vault, export);
+        }
+        assert!(mirror.deferred.is_empty() && mirror.problem.is_none());
+        assert_eq!(mirror.client.pending_ops().len(), 1);
+        Ok(())
+    }
 }

@@ -2,6 +2,7 @@
 
 ## 0.1.4
 
+- A save that a full check had already queued is no longer held back as a change that "does not follow the synced heads".
 - Backups run one at a time. A backup never removes the one it has just written, even when files dated in the future are in the folder. `vault.backup.export` answers `attachments_left_out`. A replacement of the recovery code that fails says what became of the old one.
 - Attached files sync (RP-C51): after a pass the driver sends and fetches the sealed bytes its items name, checks each against the SHA-256 in the item, and deletes the server's copy 30 days after nothing refers to it. New `FileStore`, `StoredFile`, `SyncServer::files` and `Carrier::files`; the status has `files: {waiting, problem}`. Needs sync-worker 0.3.0 (`/v2/files`).
 - Fixed: a vault that was locked during a request and unlocked again before it ended had two runs, and the older one could write its state over the newer one's. A run now waits for the one before it.

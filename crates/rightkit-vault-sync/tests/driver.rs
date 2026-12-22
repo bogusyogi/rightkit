@@ -717,6 +717,13 @@ fn a_code_that_was_not_finished_is_shown_as_stale() -> R {
     // The device list takes the code; nothing answers at the sign-in route.
     let nowhere = json!({ "host": "sync.example.invalid" });
     first.run("vault.sync.configure", nowhere)?;
+    // With no way to sign in, nothing was sent: there is no code, and setup is offered again.
+    assert!(first.try_run("vault.recovery.setup", json!({})).is_err());
+    let status = first.run("vault.recovery.status", json!({}))?;
+    assert_eq!(status["state"], "not_set", "{status}");
+    assert_eq!(status["offer"], "setup");
+    // Sent, and no answer came: the server may hold it.
+    first.run("vault.sync.set_token", json!({ "token": "made-up" }))?;
     assert!(first.try_run("vault.recovery.setup", json!({})).is_err());
     let status = first.run("vault.recovery.status", json!({}))?;
     assert_eq!(status["state"], "stale", "{status}");

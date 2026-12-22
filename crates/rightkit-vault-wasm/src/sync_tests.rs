@@ -106,7 +106,18 @@ impl Worker {
                     .and_then(|i| self.links.get(i))
                     .copied()
                     .unwrap_or(ZERO_HASH);
+                let floor = |of: Option<&str>| {
+                    self.checkpoints
+                        .iter()
+                        .filter(|(device, _)| of.is_none_or(|of| of == device.as_str()))
+                        .filter_map(|(_, cp)| cp.get("server_seq")?.as_u64())
+                        .max()
+                        .unwrap_or(0)
+                };
+                let device = query.split('&').find_map(|p| p.strip_prefix("device="));
                 json!({
+                    "floor": device.map_or(0, |d| floor(Some(d))),
+                    "account_floor": floor(None),
                     "ops": self.ops.iter().skip(after).collect::<Vec<_>>(),
                     "head_seq": self.ops.len(),
                     "head_link": hex(&self.head()),

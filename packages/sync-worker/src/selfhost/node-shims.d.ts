@@ -36,6 +36,7 @@ declare module 'node:http' {
     readonly method?: string;
     readonly url?: string;
     readonly headers: Record<string, string | string[] | undefined>;
+    readonly socket: { readonly remoteAddress?: string };
   }
   export interface ServerResponse {
     readonly writableEnded: boolean;

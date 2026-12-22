@@ -266,8 +266,7 @@ impl Session {
                 .collect();
             let has_password = item
                 .secret_fields
-                .iter()
-                .any(|f| *f == self.layout.login_password_field);
+                .contains(&self.layout.login_password_field);
             if user.is_empty() || origins.is_empty() || !has_password {
                 continue;
             }
