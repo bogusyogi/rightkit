@@ -111,6 +111,15 @@ pub fn is_uncertain_send(error: &str) -> bool {
     error.starts_with(UNCERTAIN_SEND_PREFIX)
 }
 
+/// True when a [`send_message`] error proves the message never reached Gmail: no connection
+/// (offline, name lookup, connect phase), no access token for that reason, or a write held by
+/// [`crate::google::hold_writes`]. Any answer from the send endpoint is false.
+pub fn is_unsent_send(error: &str) -> bool {
+    // The `Display` texts of `GoogleError::Transient` and of the held-write refusal.
+    error.starts_with("transient error: ")
+        || error.strip_prefix("http 403: ") == Some(crate::google::WRITES_HELD)
+}
+
 /// The error text of a failed send, keeping the delivery classification of the typed failure.
 pub fn send_error_text(error: crate::google::GoogleError) -> String {
     if error.delivery_uncertain() {

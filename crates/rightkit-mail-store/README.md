@@ -52,6 +52,8 @@ Sends and label changes left in a carried-over store's queues wait for the perso
   for `HeldSend::account_id`, without `db::outbox_begin_send`, then record `sent`, `failed` or `uncertain` with
   `db::outbox_update_status` inside `db::outbox_record_outcome`. A `failed` one is retried like any failed send,
   up to `db::MAX_SEND_ATTEMPTS` attempts.
+  Record a failure that never reached the server as `unsent`; it counts no attempt. A row with
+  `OutboxRow::given_up` is sent again only through `db::outbox_send_again`.
 - `db::held_send_again(&mut conn, "change", id)` makes the label change due again and returns `None`.
 - `db::held_discard` removes a held row.
 

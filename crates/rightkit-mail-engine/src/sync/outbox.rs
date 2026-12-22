@@ -6,10 +6,9 @@ use super::*;
 pub(crate) enum OutboxFilter {
     /// `dispatch_scheduled_sends`: scheduled rows whose `send_at` has passed.
     DueScheduled,
-    /// `retry_failed_sends`: failed DIRECT sends (never scheduled) under the
-    /// attempt cap — the cap itself is enforced at write time by the status
-    /// update (attempts++); this just matches the retryable read shape the
-    /// Outbox view already uses.
+    /// `retry_failed_sends`: failed sends under the attempt cap, a scheduled one
+    /// once its time has passed. Given-up rows are left out here, before `cap`, so they take
+    /// no place in the batch.
     RetryableFailed,
     /// `drain_outbox_before_quit`: anything still queued, or failed, that a
     /// clean exit shouldn't strand. Future scheduled sends are deliberately
@@ -27,8 +26,14 @@ impl OutboxFilter {
                         .map(|t| t <= crate::db::now_ms())
                         .unwrap_or(false)
             }
-            OutboxFilter::RetryableFailed => row.status == "failed" && row.send_at.is_none(),
-            OutboxFilter::QuitDrain => row.status == "queued" || row.status == "failed",
+            OutboxFilter::RetryableFailed => {
+                row.status == "failed"
+                    && !row.given_up
+                    && row.send_at.is_none_or(|t| t <= crate::db::now_ms())
+            }
+            OutboxFilter::QuitDrain => {
+                row.status == "queued" || (row.status == "failed" && !row.given_up)
+            }
         }
     }
 }
@@ -153,13 +158,7 @@ pub(crate) async fn send_claimed(
             Ok(())
         }
         Err(e) => {
-            // An uncertain delivery (the request may have reached Gmail) is parked, never retried:
-            // "failed" rows are replayed by the retry sweep and the quit drain.
-            let status = if gmail::is_uncertain_send(&e) {
-                "uncertain"
-            } else {
-                "failed"
-            };
+            let status = failure_status(&e);
             // If this write fails the row stays claimed (`sending`), which no drain picks,
             // and the failure goes to the diagnostics log.
             record_send(id, status, || {
@@ -167,6 +166,19 @@ pub(crate) async fn send_claimed(
             });
             Err(e)
         }
+    }
+}
+
+/// The outbox status of a failed send. An uncertain delivery (the request may have reached
+/// Gmail) is parked, never retried: `failed` and `unsent` rows are replayed by the retry sweep
+/// and the quit drain. `unsent` never reached Gmail, so it uses up no attempt.
+pub(crate) fn failure_status(error: &str) -> &'static str {
+    if gmail::is_uncertain_send(error) {
+        "uncertain"
+    } else if gmail::is_unsent_send(error) {
+        "unsent"
+    } else {
+        "failed"
     }
 }
 
@@ -265,13 +277,13 @@ async fn fetch_sent_into_mirror(
 /// parameterization of `send_outbox_batch` (L7): retryable-failed filter,
 /// cap 25, creds from the caller, no per-send checkpoint (this loop never
 /// paid one). A message that exhausts the cap stops being picked up and
-/// stays 'failed' for manual resend. Runs each poll pass, so a send that
-/// failed on a network drop goes out automatically once connectivity
-/// returns.
+/// stays 'failed' until the person sends it again or cancels it. Runs each
+/// poll pass, and a try that never reached Gmail counts no attempt, so a send
+/// that failed on a network drop goes out once connectivity returns.
 ///
 /// Max automatic retries for a failed direct send before it's left for the
 /// user to resend or cancel: `crate::db::MAX_SEND_ATTEMPTS` (the original
-/// send counts as attempt #1).
+/// send counts as attempt #1 when Gmail answered it).
 pub async fn retry_failed_sends(
     app: &crate::engine_api::StateRef,
     client_id: &str,

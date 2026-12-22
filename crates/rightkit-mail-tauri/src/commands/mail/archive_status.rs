@@ -93,3 +93,17 @@ pub async fn cancel_outbox(
     .await
     .map(|_| ())
 }
+
+#[tauri::command]
+pub async fn outbox_send_again(
+    engine: State<'_, rightkit_mail_engine::engine::Engine>,
+    id: String,
+) -> Result<(), String> {
+    rightkit_mail_engine::engine::forward(
+        &engine,
+        "drafts.outbox_send_again",
+        serde_json::json!({ "id": id }),
+    )
+    .await
+    .map(|_| ())
+}

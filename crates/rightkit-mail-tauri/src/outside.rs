@@ -17,6 +17,8 @@ where
         "reauth_account",
         // Unsubscribe and reply links act in the person's signed-in browser.
         "open_external",
+        // Sends mail now.
+        "outbox_send_again",
         // Paid third parties.
         "translate_text",
         "ai_run",

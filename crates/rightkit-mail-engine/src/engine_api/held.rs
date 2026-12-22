@@ -92,7 +92,7 @@ fn send_again(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
 
 /// `Ok` only when the message was sent. A failure is recorded on the row like any clicked send,
 /// so it stays in the Outbox with its reason.
-fn send_released(ctx: &EngineCtx, message: &db::HeldSend) -> Result<(), String> {
+pub(super) fn send_released(ctx: &EngineCtx, message: &db::HeldSend) -> Result<(), String> {
     let state = ctx.state_provider();
     let creds = crate::sync::snapshot_creds_and_accounts(&state);
     let refresh = crate::credential_store::read_named(&crate::credential_store::oauth_name(
@@ -101,10 +101,10 @@ fn send_released(ctx: &EngineCtx, message: &db::HeldSend) -> Result<(), String> 
     let (Some((client_id, client_secret, _)), Some(refresh)) = (creds, refresh) else {
         const WHY: &str = "this account is not signed in";
         let repos = crate::runtime::repos::build_repos(state);
-        db::outbox_record_outcome(&message.id, "failed", || {
+        db::outbox_record_outcome(&message.id, "unsent", || {
             repos
                 .write
-                .outbox_update_status(&message.id, "failed", Some(WHY))
+                .outbox_update_status(&message.id, "unsent", Some(WHY))
         })?;
         return Err(format!("Not sent: {WHY}. The message is in the Outbox."));
     };

@@ -595,13 +595,9 @@ pub fn classify_send_error(method: Method, error: &HttpError) -> GoogleError {
     if method.is_idempotent() {
         return GoogleError::Transient(message);
     }
-    let may_have_been_sent = match error {
-        HttpError::Transport { connect_phase, .. } => !connect_phase,
-        HttpError::Timeout { phase, .. } => *phase != rightkit_http::Phase::Connect,
-        HttpError::Cancelled => true,
-        _ => false,
-    };
-    if may_have_been_sent {
+    // Only an error that proves nothing was sent may be `Transient`: a send that fails so is
+    // retried without limit.
+    if error.request_may_have_been_delivered() {
         GoogleError::Uncertain(message)
     } else {
         GoogleError::Transient(message)
