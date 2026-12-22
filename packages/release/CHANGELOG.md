@@ -5,6 +5,7 @@ Every failure the apps reported on 22 December 2026 has a test (`reported-failur
 - A folder named in `targets.<platform>.artifacts` is refused before the compile, not after the app is signed (CodeRight).
 - A leftover `target/` that git ignores no longer stops a build that runs in the checkout. One in the commit, or one git does not ignore, is still refused (RightPass, ViewRight).
 - `right-release ship` no longer asks for a preflight of the whole repository: the build it starts checks what it names. `@rightkit/outdated` 0.3.1.
+- `publish-local npm` names its package's workspace when it asks the gate for the check, for the same reason.
 - `web-build` scans the web files for browser-QA mocks as soon as they are built, before the app around them is compiled.
 - `build-app` refuses a finished app that does not hold the sidecars its config declares, not only one whose sidecars were not staged.
 - A Windows build is seen as working by the CPU of all its processes and by the folder it compiles into, so it is not stopped as stalled. A Windows package may take 60 minutes, as a Mac one may.
