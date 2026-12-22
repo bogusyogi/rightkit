@@ -36,11 +36,21 @@ export interface SecretClipboardOptions {
 export interface SecretClipboard {
   /** Copy something that is not secret (a user name, a site). No clear is scheduled. */
   copyText(text: string): Promise<void>;
-  /** Copy a secret and schedule the verified clear. A later copy replaces the earlier schedule. */
-  copySecret(value: string): Promise<void>;
-  /** Clear the clipboard if, and only if, it still holds the last secret copied. Runs on the timer and on lock. */
+  /**
+   * Copy a secret and schedule the verified clear. A later copy replaces the earlier schedule. Give the function that
+   * reads the secret, not its result, when there is one: then a lock during the read stops the copy too. Rejects when
+   * `clearIfOurs` ran before the copy finished; the secret is off the clipboard by then.
+   */
+  copySecret(secret: string | (() => Promise<string>)): Promise<void>;
+  /**
+   * Clear the clipboard if, and only if, it still holds the last secret copied. Call it on lock: a copy still under way
+   * is undone as soon as it lands.
+   */
   clearIfOurs(): Promise<ClearOutcome>;
 }
+
+/** Why a copy did not stay: the clipboard was cleared, for a lock as a rule, before the copy finished. */
+const OVERTAKEN = "The clipboard was cleared before the copy finished.";
 
 type Pending = { timer: ReturnType<typeof setTimeout>; clear: () => Promise<ClearOutcome> };
 
@@ -49,6 +59,8 @@ export function createSecretClipboard(options: SecretClipboardOptions): SecretCl
   const clearMs = options.clearMs ?? CLIPBOARD_CLEAR_MS;
   let keyPromise: Promise<CryptoKey> | undefined;
   let pending: Pending | undefined;
+  // Counts the calls of `clearIfOurs`. A copy that started before one must not outlive it.
+  let cleared = 0;
 
   const sessionKey = () => (keyPromise ??= crypto.subtle.generateKey({ name: "HMAC", hash: "SHA-256" }, false, ["sign"]));
 
@@ -58,6 +70,11 @@ export function createSecretClipboard(options: SecretClipboardOptions): SecretCl
   }
 
   async function clearIfOurs(): Promise<ClearOutcome> {
+    cleared += 1;
+    return clearPending();
+  }
+
+  async function clearPending(): Promise<ClearOutcome> {
     const mine = pending;
     if (!mine) return "nothing";
     clearTimeout(mine.timer);
@@ -69,11 +86,22 @@ export function createSecretClipboard(options: SecretClipboardOptions): SecretCl
     await text.writeText(value);
   }
 
-  async function copySecret(value: string): Promise<void> {
+  async function copySecret(secret: string | (() => Promise<string>)): Promise<void> {
+    const startedAt = cleared;
+    const value = typeof secret === "string" ? secret : await secret();
+    if (cleared !== startedAt) throw new Error(OVERTAKEN);
+    await put(value);
+    if (cleared === startedAt) return;
+    // The clear ran while the host was still copying, so it found nothing. Do now what it could not.
+    await clearPending();
+    throw new Error(OVERTAKEN);
+  }
+
+  async function put(value: string): Promise<void> {
     if (concealed) await concealed.copy(value);
     else await text.writeText(value);
     if (pending) clearTimeout(pending.timer);
-    const timer = setTimeout(() => void clearIfOurs(), clearMs);
+    const timer = setTimeout(() => void clearPending(), clearMs);
     if (concealed) {
       pending = {
         timer,
