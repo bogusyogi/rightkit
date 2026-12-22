@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- Added: `documents/markdown/remoteImages`: remote images load only after the reader approves them, per document.
+- Added: Mermaid diagrams render in a separate frame with no access to the document.
+- Added: a size limit for the projection cache.
+- Removed (breaking): `qaCoreObservation` and the QA resource counters.
+- Fixed: text typed while a paste is still saving its images is kept, and the paste lands where it was made. A paste that fails says so.
+- Fixed: MDX imports are read from the parsed document, so multi-line imports work and code samples are left alone.
+
 ## 0.2.0 (unpublished)
 
 Shape review 2026-11-11 (`docs/audits/2026-11-11-shape-matrix/reports/family-documents.md`; design in `reports/documents-redraw-design.md`). Taken on the recommended option, pending the owner's confirmation.

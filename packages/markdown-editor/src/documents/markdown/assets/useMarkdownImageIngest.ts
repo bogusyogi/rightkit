@@ -22,7 +22,10 @@ import { markdownToPmDoc } from "../projection/pmFromMarkdown.js";
 import { pmDocToMarkdown } from "../projection/pmToMarkdown.js";
 import { assetPayloadBase64, captureLogicalBookmark } from "../projection/pmEditorState.js";
 import { commitPmTransactionToCore } from "../projection/pmProjectionSync.js";
-import { pmSelectionToLogicalRange } from "../projection/pmSelectionBridge.js";
+import {
+  logicalSourceToPmPosition,
+  pmSelectionToLogicalRange,
+} from "../projection/pmSelectionBridge.js";
 import {
   decodeBase64Bytes,
   NativeMarkdownAssetClient,
@@ -36,6 +39,7 @@ import {
   kindForMime,
   mimeFromFileName,
   type MarkdownLogicalBookmark,
+  mapPositionThroughSummaries,
 } from "./markdownImage.js";
 import { smartPaste } from "./smartPaste.js";
 
@@ -88,6 +92,8 @@ export function useMarkdownImageIngest({
         view.state.selection,
         snapshot,
       );
+      // Records commits that land while the images save, so the paste range follows them.
+      const captured = captureLogicalBookmark(core, view);
       const client = new NativeMarkdownAssetClient();
       const saved: string[] = [];
       void (async () => {
@@ -112,20 +118,37 @@ export function useMarkdownImageIngest({
             },
           });
           const pasted = markdownToPmDoc(result.edits[0]?.insert ?? "");
+          // Map the captured range and read the revision with no await in between.
+          const { bookmark } = captured;
+          const from = mapPositionThroughSummaries(
+            bookmark.from,
+            bookmark.summaries,
+            bookmark.from === bookmark.to ? 1 : -1,
+          );
+          const to = mapPositionThroughSummaries(bookmark.to, bookmark.summaries, 1);
+          const current = core.snapshot();
+          const fromPm = logicalSourceToPmPosition(view.state.doc, from, current);
+          const toPm = logicalSourceToPmPosition(view.state.doc, to, current);
           const after = view.state.apply(
-            view.state.tr.replaceSelection(pasted.slice(0, pasted.content.size)),
+            view.state.tr.replaceRange(fromPm, toPm, pasted.slice(0, pasted.content.size)),
           ).doc;
           commitPmTransactionToCore(core, view.state.doc, after, {
             origin: "hybrid",
             label: "Paste",
             isolateHistory: true,
-            expectedRevision: snapshot.revision,
+            expectedRevision: current.revision,
             fallbackSource: () => pmDocToMarkdown(after),
           });
-          await Promise.all(saved.map((token) => client.commit(token)));
         } catch {
-          await Promise.all(saved.map((token) => client.rollback(token)));
+          // Nothing was applied: release the saved images.
+          await Promise.allSettled(saved.map((token) => client.rollback(token)));
+          toast("Couldn't paste. Try again.", "error");
+          return;
+        } finally {
+          captured.release();
         }
+        // The text is in the document now, so the images it references must stay.
+        await Promise.allSettled(saved.map((token) => client.commit(token)));
       })();
       return true;
     },

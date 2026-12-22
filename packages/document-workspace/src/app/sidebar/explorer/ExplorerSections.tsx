@@ -16,7 +16,11 @@ import "../../../styles/explorer.css";
 import { CaretDown } from "@phosphor-icons/react/dist/icons/CaretDown";
 import { FileTypeIcon } from "../../../documents/FileTypeIcon.js";
 import { baseName, formatFromPath, type DocFormat } from "@rightkit/document-core/documents/types";
-import { explorerLocations, type ExplorerLocation } from "../../../state/explorer.js";
+import {
+  explorerLocations,
+  explorerOpenFile,
+  type ExplorerLocation,
+} from "../../../state/explorer.js";
 import type { FileEntry, PinEntry } from "../../../state/library.js";
 import {
   ancestorDirs,
@@ -161,11 +165,16 @@ export function ExplorerSections({
     setSections((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
 
-  // Supported files: focus the tab when already open, else open through the broker-granted path.
+  // Supported files: focus the tab when already open, else grant the listed path (listing grants
+  // nothing) and open the granted path. A refused grant still goes to onOpenPath, whose read fails
+  // the same way it does for any row that cannot be opened, so the error shows in the same place.
   const activateFile = useCallback(
     (path: string) => {
-      if (openPaths.has(path)) onActivate(path);
-      else onOpenPath(path);
+      if (openPaths.has(path)) {
+        onActivate(path);
+        return;
+      }
+      void explorerOpenFile(path).then(onOpenPath, () => onOpenPath(path));
     },
     [openPaths, onActivate, onOpenPath],
   );

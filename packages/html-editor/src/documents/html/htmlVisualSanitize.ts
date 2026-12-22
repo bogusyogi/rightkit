@@ -430,8 +430,8 @@ export function sanitizeHtmlForVisual(html: string): string {
         continue;
       }
       if (name === "style") {
-        // Sanitize style: drop dangerous payloads, else strip entire style for now (safer)
-        // H1 says dangerous style payloads stripped; we conservatively strip any style that contains url() or expression
+        // Sanitize style: drop only the DANGEROUS_STYLE_PATTERNS payloads (expression(), javascript:, data:text/html url()s, etc.).
+        // url() is otherwise kept; remote images in styles are blocked by the preview frame's CSP (img-src in HtmlViewer.tsx).
         const cleaned = cleanStyleValue(value);
         if (cleaned == null) node.removeAttribute("style");
         else {

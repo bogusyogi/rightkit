@@ -31,6 +31,12 @@ import type { SearchResult } from "@rightkit/document-core/documents/types";
 import { HTML_SURFACE_MESSAGE, publishHtmlSurface } from "./htmlBridgeScript.js";
 import { documentEvent } from "@rightkit/document-core/host";
 
+// A page script can copy the session id and post link or devtools messages without a click. A click
+// inside the cross-origin frame also activates this window, so real clicks still pass.
+function userJustActed(): boolean {
+  return navigator.userActivation ? navigator.userActivation.isActive : true;
+}
+
 /**
  * The interactive-preview postMessage bridge + the three native-context-menu Tauri event listeners
  * (View source / Open link in new tab / Open link externally). Extracted verbatim from HtmlDocument —
@@ -135,7 +141,7 @@ export function useHtmlDocumentBridge({
         return;
       }
       if (isInteractiveOpenDevtools(event.data, sessionId)) {
-        if (allowDevtools) void htmlDevtoolsAction(frame)?.();
+        if (allowDevtools && userJustActed()) void htmlDevtoolsAction(frame)?.();
         return;
       }
       // A find result from the frame — hand it to the preview-find hook to settle its pending promise.
@@ -189,6 +195,7 @@ export function useHtmlDocumentBridge({
         return;
       }
       if (!isInteractiveHtmlLinkMessage(event.data, sessionId)) return;
+      if (!userJustActed()) return;
       void handleHref(event.data.href, event.data.newTab);
     };
     window.addEventListener("message", onMessage);

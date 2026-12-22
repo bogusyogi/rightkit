@@ -262,6 +262,20 @@ export function useDocumentSaver({
     [fingerprints],
   );
 
+  // Word, image and PDF saves carry no source hash, so an in-place save compares the file's
+  // fingerprint with the one stored at read or last save. Waits for a refresh still running from the
+  // previous save, which would otherwise make our own write look external.
+  const changedOnDisk = useCallback(
+    async (path: string): Promise<boolean> => {
+      await waitForFingerprint(path);
+      const known = fingerprints.current.get(path);
+      if (!known) return false;
+      const current = await fileFingerprint(path);
+      return !!current && (current.mtimeMs !== known.mtimeMs || current.size !== known.size);
+    },
+    [fingerprints, waitForFingerprint],
+  );
+
   // Post-write bookkeeping for an in-place save: suppress the watcher echo and refresh the stored
   // fingerprint so a later activation doesn't mistake our write for an external change.
   const markSavedInPlace = useCallback(
@@ -427,6 +441,12 @@ export function useDocumentSaver({
       }
       try {
         const savedPath = target ?? doc.path;
+        if (target === undefined && (await changedOnDisk(savedPath))) {
+          restorePathToSet(setPdfDirty, doc.path, wasDirty);
+          setConflict?.(doc.path);
+          logPerf("save:conflict", startedAt);
+          return null;
+        }
         await writeDocumentBytes(savedPath, bytes.slice().buffer);
         incDiskWrites(1);
         return await succeed(savedPath);
@@ -436,11 +456,13 @@ export function useDocumentSaver({
       }
     },
     [
+      changedOnDisk,
       finishSaveAsSwap,
       markSavedInPlace,
       pdfDirtyRef,
       pdfSaversRef,
       pdfSavePlansRef,
+      setConflict,
       setError,
       setPdfDirty,
     ],
@@ -471,6 +493,11 @@ export function useDocumentSaver({
         );
         if (!payload) return null;
         try {
+          if (await changedOnDisk(doc.path)) {
+            setConflict?.(doc.path);
+            logPerf("save:conflict", startedAt);
+            return null;
+          }
           await writeImagePayload(doc.path, payload);
           incDiskWrites(1);
           return saveSucceeded("save:image", startedAt, doc.path, options.silent);
@@ -685,6 +712,7 @@ export function useDocumentSaver({
     onImageSaveAs,
     markSelfSaved,
     refreshFingerprint,
+    changedOnDisk,
     selfSaved,
     pendingSavePaths,
     pendingSavePathsRef,

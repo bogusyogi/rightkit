@@ -5,7 +5,7 @@
 import { toast, useLatest } from "@rightkit/platform-ui/headless";
 import { useMemo } from "react";
 import { ContextMenu, type MenuItem } from "@rightkit/react-shell/react";
-import { explorerReveal } from "../../../state/explorer.js";
+import { explorerOpenFile, explorerReveal } from "../../../state/explorer.js";
 import { grantKnownFileToken, revealInFileExplorer } from "@rightkit/document-core/state/tauriBridge";
 import { errorMessage } from "@rightkit/document-core/state/errors";
 import { isMac } from "@rightkit/document-core/platform";
@@ -47,7 +47,11 @@ export function ExplorerRowMenu({
         if (target.kind === "dir") {
           await cb.current.onTogglePinDir(target.path, name);
         } else {
-          const file = target.kind === "recent" ? await grantKnownFileToken(target.token) : target.path;
+          // A listed file carries no grant yet, so pinning grants it first (as opening does).
+          const file =
+            target.kind === "recent"
+              ? await grantKnownFileToken(target.token)
+              : await explorerOpenFile(target.path);
           if (!file) throw new Error("This file is no longer available.");
           await cb.current.onTogglePin(file);
         }
@@ -63,7 +67,8 @@ export function ExplorerRowMenu({
         disabled: !path,
         run: () => {
           if (!path) return;
-          const reveal = target.kind === "dir" || target.kind === "other" ? explorerReveal : revealInFileExplorer;
+          // Listed files have no grant, so they reveal through the grant-free OS reveal like dirs.
+          const reveal = target.kind === "recent" ? revealInFileExplorer : explorerReveal;
           return reveal(path).catch((error) => toast(errorMessage(error), "error"));
         },
       },

@@ -61,7 +61,7 @@ export function clearDraft(path: string): void {
 // File-backed text draft: persists edit buffer + the disk content it was based on across sessions.
 // Stored under a separate key prefix so the untitled-buffer startup restore doesn't touch them.
 // On reopen: if `base` still matches disk content, the draft is applied; if the file changed on
-// disk between sessions, the draft is discarded silently rather than clobbering new disk content.
+// disk between sessions, the user chooses between the draft and the newer file.
 export interface FileDraft {
   base: string;
   text: string;

@@ -168,9 +168,11 @@ export function useDocuments(deps: {
   const saverHandlesRef = useRef<{
     markSelfSaved: (path: string) => void;
     refreshFingerprint: (path: string) => void;
+    changedOnDisk: (path: string) => Promise<boolean>;
   }>({
     markSelfSaved: () => {},
     refreshFingerprint: () => {},
+    changedOnDisk: async () => false,
   });
   const markSelfSavedForward = useCallback(
     (path: string) => saverHandlesRef.current.markSelfSaved(path),
@@ -178,6 +180,10 @@ export function useDocuments(deps: {
   );
   const refreshFingerprintForward = useCallback(
     (path: string) => saverHandlesRef.current.refreshFingerprint(path),
+    [],
+  );
+  const changedOnDiskForward = useCallback(
+    (path: string) => saverHandlesRef.current.changedOnDisk(path),
     [],
   );
 
@@ -202,6 +208,8 @@ export function useDocuments(deps: {
     setImageDirty,
     markSelfSaved: markSelfSavedForward,
     refreshFingerprint: refreshFingerprintForward,
+    changedOnDisk: changedOnDiskForward,
+    setConflict,
     onDirty: queueAutoSave,
   });
 
@@ -245,6 +253,7 @@ export function useDocuments(deps: {
     viewMetaRef,
     writeEdits,
     setError,
+    setConflict,
     setOpeningPath,
     setActivePath,
     fingerprints,
@@ -287,6 +296,7 @@ export function useDocuments(deps: {
     onDocxSaveAs,
     markSelfSaved,
     refreshFingerprint,
+    changedOnDisk,
     selfSaved,
     pendingSavePaths: saverPendingSavePaths = EMPTY_PENDING_SAVE_PATHS,
     pendingSavePathsRef: saverPendingSavePathsRef,
@@ -304,6 +314,7 @@ export function useDocuments(deps: {
   });
   saverHandlesRef.current.markSelfSaved = markSelfSaved;
   saverHandlesRef.current.refreshFingerprint = refreshFingerprint;
+  saverHandlesRef.current.changedOnDisk = changedOnDisk;
 
   // T2-1 data-loss guard, explicit save path: flush any pending debounced draft write for this doc
   // before saving. Save itself reads the live editsRef (always current, unaffected by the draft
@@ -444,7 +455,8 @@ export function useDocuments(deps: {
     async (path: string) => {
       const doc = openDocs.find((candidate) => candidate.path === path);
       if (doc && !["txt", "md", "mdx", "html"].includes(doc.format)) {
-        // Binary/PDF saves have no source hash guard; preserve their existing Keep behavior.
+        // Accept the file as it is on disk now, so the next save replaces exactly that version.
+        refreshFingerprint(path);
         setConflict(null);
         return;
       }
@@ -471,7 +483,7 @@ export function useDocuments(deps: {
         setError(errorMessage(error));
       }
     },
-    [openDocs, setOpenDocs],
+    [openDocs, refreshFingerprint, setOpenDocs],
   );
 
   // Bulk Close All + the Save-All/Discard-All quit flow — extracted to useCloseAll. The hook also

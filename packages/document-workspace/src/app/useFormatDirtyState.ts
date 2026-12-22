@@ -12,6 +12,8 @@ interface FormatDirtyStateDeps {
   setImageDirty: Dispatch<SetStateAction<Set<string>>>;
   markSelfSaved: (path: string) => void;
   refreshFingerprint: (path: string) => void;
+  changedOnDisk: (path: string) => Promise<boolean>;
+  setConflict: Dispatch<SetStateAction<string | null>>;
   onDirty?: (path: string) => void;
 }
 
@@ -22,6 +24,8 @@ export function useFormatDirtyState({
   setImageDirty,
   markSelfSaved,
   refreshFingerprint,
+  changedOnDisk,
+  setConflict,
   onDirty,
 }: FormatDirtyStateDeps) {
   const docxSaver = useRef<(() => Promise<ArrayBuffer | null>) | null>(null);
@@ -50,18 +54,33 @@ export function useFormatDirtyState({
     [],
   );
 
+  /** True only when the bytes reached disk; callers must not close the tab on false. */
   const onDocxSave = useCallback(
-    async (path: string, buffer: ArrayBuffer) => {
+    async (path: string, buffer: ArrayBuffer): Promise<boolean> => {
       try {
+        if (await changedOnDisk(path)) {
+          setConflict(path);
+          return false;
+        }
         await writeDocumentBytes(path, buffer);
         markSelfSaved(path);
         refreshFingerprint(path);
         removeDirtyPath(setDocxDirty, path);
+        return true;
       } catch (e) {
         setError(errorMessage(e));
+        return false;
       }
     },
-    [markSelfSaved, refreshFingerprint, removeDirtyPath, setDocxDirty, setError],
+    [
+      changedOnDisk,
+      markSelfSaved,
+      refreshFingerprint,
+      removeDirtyPath,
+      setConflict,
+      setDocxDirty,
+      setError,
+    ],
   );
 
   const onDocxChange = useCallback(

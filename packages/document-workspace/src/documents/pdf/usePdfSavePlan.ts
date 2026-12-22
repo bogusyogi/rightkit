@@ -248,7 +248,7 @@ export function usePdfSavePlan({
         // them and leave the next annotation save serializing an obsolete base.
         pageGraphsRef.current = new Map();
         pageGraphsGenRef.current++;
-        sourceShaRef.current = result.revision.documentSha256;
+        sourceShaRef.current = result.committedSha256;
         if (newerSourceEdits || !annotationsCheckpointed) {
           reloadRequiredRef.current = true;
           reloadPendingNewerEditsRef.current = true;
@@ -273,7 +273,7 @@ export function usePdfSavePlan({
             // Reloads bind URL identity to the committed revision so WKWebView cannot hand the
             // next edit session cached pre-commit bytes.
             freshTask = pdfjs.getDocument(
-              pdfDocumentInit(withPdfRevisionCacheBust(url, result.revision.documentSha256), {
+              pdfDocumentInit(withPdfRevisionCacheBust(url, result.committedSha256), {
                 wasmUrl: pdfWasmUrl(),
               }),
             );

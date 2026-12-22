@@ -71,28 +71,42 @@ export function allLocations(source: string): {
   }
   const nodes: LocatedNode[] = [];
   const byRange = new Map<string, LocatedNode>();
-  const walk = (node: HtmlParseNode, ancestors: HtmlElementLocation[]): void => {
-    const loc = node.sourceCodeLocation;
-    let nextAncestors = ancestors;
-    if (
-      node.tagName &&
-      loc &&
-      typeof loc.startOffset === "number" &&
-      typeof loc.endOffset === "number"
-    ) {
-      const location = locationFromNode(source, node);
-      if (location) {
-        const entry: LocatedNode = { location, ancestors: [...ancestors] };
-        nodes.push(entry);
-        // Exact source ranges are unique per authored node; first wins on any tie.
-        if (!byRange.has(rangeKey(location.range))) byRange.set(rangeKey(location.range), entry);
-        nextAncestors = [...ancestors, location];
+  // Explicit stack (pre-order, children in source order) so deep pages cannot overflow the call stack.
+  const stack: Array<{ node: HtmlParseNode; ancestors: readonly HtmlElementLocation[] }> = [];
+  try {
+    const roots = doc.childNodes ?? [];
+    for (let i = roots.length - 1; i >= 0; i--) stack.push({ node: roots[i], ancestors: [] });
+    for (let frame = stack.pop(); frame; frame = stack.pop()) {
+      const { node, ancestors } = frame;
+      const loc = node.sourceCodeLocation;
+      let nextAncestors = ancestors;
+      if (
+        node.tagName &&
+        loc &&
+        typeof loc.startOffset === "number" &&
+        typeof loc.endOffset === "number"
+      ) {
+        const location = locationFromNode(source, node);
+        if (location) {
+          // Ancestor arrays are never mutated after creation, so entries can share them.
+          const entry: LocatedNode = { location, ancestors };
+          nodes.push(entry);
+          // Exact source ranges are unique per authored node; first wins on any tie.
+          if (!byRange.has(rangeKey(location.range))) byRange.set(rangeKey(location.range), entry);
+          nextAncestors = [...ancestors, location];
+        }
       }
+      const children = node.childNodes ?? [];
+      for (let i = children.length - 1; i >= 0; i--)
+        stack.push({ node: children[i], ancestors: nextAncestors });
     }
-    for (const child of node.childNodes ?? []) walk(child, nextAncestors);
-  };
-  for (const child of doc.childNodes ?? []) walk(child, []);
-  nodes.sort((a, b) => a.location.range.start - b.location.range.start);
+    nodes.sort((a, b) => a.location.range.start - b.location.range.start);
+  } catch (error) {
+    throw new HtmlOperationError(
+      "unsupported",
+      `HTML document is too deeply nested or too large to index: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
   locationCache = { source, nodes, byRange };
   return { nodes, byRange };
 }

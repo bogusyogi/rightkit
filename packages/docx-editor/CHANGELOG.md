@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0
+
+- Added: section repair for documents whose section settings are missing or damaged, so they open instead of failing.
+- Dependency added: `jszip`.
+
 ## 0.1.2 (unpublished)
 
 Shape review 2026-11-11 (`docs/audits/2026-11-11-shape-matrix/reports/family-documents.md`; design in `reports/documents-redraw-design.md`). Taken on the recommended option, pending the owner's confirmation.

@@ -81,7 +81,7 @@ interface DocumentWatcherDeps {
   confirmClose: string | null;
   setConflict: Dispatch<SetStateAction<string | null>>;
   onSave: (doc: LoadedDocument) => Promise<string | null>;
-  onDocxSave: (path: string, buffer: ArrayBuffer) => Promise<void>;
+  onDocxSave: (path: string, buffer: ArrayBuffer) => Promise<boolean>;
   docxSaver: MutableRefObject<(() => Promise<ArrayBuffer | null>) | null>;
   docxSaversRef?: MutableRefObject<Map<string, () => Promise<ArrayBuffer | null>>>;
   onDocxSaveAs: (doc: LoadedDocument, buffer?: ArrayBuffer) => Promise<string | null>;
@@ -321,8 +321,7 @@ export function useDocumentWatcher({
       }
       const ab = await (docxSaversRef?.current.get(path) ?? docxSaver.current)?.();
       if (ab) {
-        await onDocxSave(path, ab);
-        doClose(path);
+        if (await onDocxSave(path, ab)) doClose(path);
       }
       setConfirmClose(null);
       return;
@@ -369,6 +368,7 @@ export function useDocumentWatcher({
             return;
           }
           if (loaded.fingerprint) fingerprints.current.set(path, loaded.fingerprint);
+          clearFileDraft(path);
           setOpenDocs((prev) =>
             prev.map((d) => (d.path === path ? withTabKey(loaded, d.tabKey) : d)),
           );

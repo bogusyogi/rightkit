@@ -366,6 +366,13 @@ export function HtmlSafeBlockEditor({
     view.dom.addEventListener("mousedown", onPointerDown, true);
     view.dom.addEventListener("mouseup", onPointerUp, true);
     view.dom.addEventListener("dblclick", onDoubleClick, true);
+    // The standalone branch gets these keys from its React onKeyDown; in-frame, the editor lives in
+    // the iframe document, so the same handler listens on the mounted container.
+    const onInframeKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      inframeKeyRef.current(event);
+    };
+    if (isInframe) mount.addEventListener("keydown", onInframeKeyDown);
     view.focus();
     if (preservedState && !preservedState.selection.empty) {
       view.dispatch(view.state.tr.setSelection(preservedState.selection));
@@ -375,6 +382,7 @@ export function HtmlSafeBlockEditor({
       view.dom.removeEventListener("mousedown", onPointerDown, true);
       view.dom.removeEventListener("mouseup", onPointerUp, true);
       view.dom.removeEventListener("dblclick", onDoubleClick, true);
+      mount.removeEventListener("keydown", onInframeKeyDown);
       if (currentTagRef.current !== mountedTag) return;
       // Parent target replacement in same iframe generation keeps current view alive. A changed
       // generation still destroys old view even when fresh target has already been resolved.
@@ -651,6 +659,19 @@ export function HtmlSafeBlockEditor({
     else setPrompt(null);
     viewRef.current?.focus();
   };
+  // Same Escape and Alt+ArrowUp/Down rules as the standalone onKeyDown below. Read through a ref
+  // because the in-frame listener is attached by the lifecycle effect and must not see stale state.
+  const inframeKeyRef = useLatest((event: KeyboardEvent) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      if (prompt) setPrompt(null);
+      else if (propertiesOpen) setPropertiesOpen(false);
+      else void discard();
+    } else if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      event.preventDefault();
+      onRichOp?.({ kind: event.key === "ArrowUp" ? "moveUp" : "moveDown" });
+    }
+  });
 
   const originalTag = snapshot.blockKind.replace(/^html:/, "").toLowerCase();
   const editorStyle = editorTypographyForTag(tag, originalTag, visualStyle);

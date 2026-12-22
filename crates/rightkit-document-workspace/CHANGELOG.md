@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- Changed (breaking): listing a folder grants nothing. `explorer_list_dir` no longer takes `PathGrants`, and every entry carries its bare canonical path.
+- Added: `explorer_open_file` grants read access to one supported file when the user opens it. A host registers it as a command; `@rightkit/document-workspace` 0.3.0 calls it before it opens a listed file.
+
 ## 0.2.1
 
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.2.0 requires 0.4.8. The 0.2.0 manifest on crates.io stays as published; this version carries the new requirements.

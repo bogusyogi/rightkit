@@ -129,32 +129,34 @@ export function MdxSplitPane({
 
   return (
     <div ref={containerRef} className="flex h-full min-h-0 min-w-0 bg-ink">
-      {/* Preview is ALWAYS mounted (never remounts when the source drawer opens/closes). */}
-      {!(drawer && sourceFullscreen) && (
-        <section className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-          {!drawer && findBar ? (
-            <div className="no-print vr-chrome vr-document-toolbar vr-document-toolbar-search-layout relative shrink-0 border-b border-line bg-panel-2 text-muted">
-              <DocumentToolbarSearch
-                findBar={findBar}
-                activeMode={findMode}
-                onRequestFind={onRequestFind}
-                onRequestReplace={undefined}
-              />
-            </div>
-          ) : null}
-          <div data-document-scroll className="min-h-0 flex-1 overflow-auto">
-            <MdxPreviewFrame
-              source={renderedText}
-              documentPath={documentPath ?? ""}
-              onOpenPath={onOpenPath}
-              registerSearchProvider={registerPreviewProvider}
-              onImportGranted={onImportGranted}
-              active={active}
-              printPreview={!drawer}
+      {/* Preview is ALWAYS mounted (never remounts when the source drawer opens/closes); fullscreen
+          source hides it with CSS, as MarkdownSplitPane does, so the iframe keeps its document. */}
+      <section
+        className={drawer && sourceFullscreen ? "hidden" : "relative flex min-h-0 min-w-0 flex-1 flex-col"}
+        aria-hidden={drawer && sourceFullscreen ? true : undefined}
+      >
+        {!drawer && findBar ? (
+          <div className="no-print vr-chrome vr-document-toolbar vr-document-toolbar-search-layout relative shrink-0 border-b border-line bg-panel-2 text-muted">
+            <DocumentToolbarSearch
+              findBar={findBar}
+              activeMode={findMode}
+              onRequestFind={onRequestFind}
+              onRequestReplace={undefined}
             />
           </div>
-        </section>
-      )}
+        ) : null}
+        <div data-document-scroll className="min-h-0 flex-1 overflow-auto">
+          <MdxPreviewFrame
+            source={renderedText}
+            documentPath={documentPath ?? ""}
+            onOpenPath={onOpenPath}
+            registerSearchProvider={registerPreviewProvider}
+            onImportGranted={onImportGranted}
+            active={active}
+            printPreview={!drawer}
+          />
+        </div>
+      </section>
 
       {drawer && !sourceFullscreen && (
         <div

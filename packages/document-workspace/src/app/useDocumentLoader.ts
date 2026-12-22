@@ -48,6 +48,7 @@ interface DocumentLoaderDeps {
   viewMetaRef: MutableRefObject<Record<string, ViewMeta>>;
   writeEdits: DocumentTabs["writeEdits"];
   setError: Dispatch<SetStateAction<string | null>>;
+  setConflict: Dispatch<SetStateAction<string | null>>;
   setOpeningPath: Dispatch<SetStateAction<string | null>>;
   setActivePath: DocumentTabs["setActivePath"];
   fingerprints: MutableRefObject<Map<string, { mtimeMs: number; size: number }>>;
@@ -73,6 +74,7 @@ export function useDocumentLoader({
   viewMetaRef,
   writeEdits,
   setError,
+  setConflict,
   setOpeningPath,
   setActivePath,
   fingerprints,
@@ -111,6 +113,14 @@ export function useDocumentLoader({
       try {
         const loaded = await readDocument(path);
         logPerf("open:read", startedAt);
+        // Notepad-style restore for file-backed text (txt, md, mdx, html — the formats whose edits are
+        // drafted in useDocumentCreation). Unsaved edits from the last session come back as edits. If
+        // the file changed on disk meanwhile, the user picks a version in the conflict dialog; until
+        // then the source hash is one no file has, so a save cannot replace the newer file unasked.
+        const draft = capabilitiesFor(loaded.format).canReplace ? readFileDraft(path) : null;
+        const restored = draft && draft.text !== loaded.content ? draft : null;
+        const staleDraft = restored !== null && restored.base !== loaded.content;
+        if (staleDraft) loaded.sourceSha256 = "stale-draft";
         if (loaded.fingerprint) fingerprints.current.set(path, loaded.fingerprint);
         setOpenDocs((prev) => {
           const existing = prev.find((d) => d.path === path);
@@ -118,20 +128,10 @@ export function useDocumentLoader({
           const docs = existing ? prev.map((d) => (d.path === path ? next : d)) : [...prev, next];
           return opts.arrange ? opts.arrange(docs) : docs;
         });
-        // Notepad-style restore for file-backed text (txt, md, mdx, html — the formats whose edits are
-        // drafted in useDocumentCreation): if the user left unsaved edits last session and
-        // the file hasn't changed on disk since, silently restore the in-progress text. If the file
-        // changed on disk (base mismatch), the draft is stale — discard it so the user sees fresh disk.
-        if (capabilitiesFor(loaded.format).canReplace) {
-          const draft = readFileDraft(path);
-          if (draft) {
-            if (draft.base === loaded.content && draft.text !== loaded.content) {
-              writeEdits((e) => ({ ...e, [path]: draft.text }));
-            } else {
-              clearFileDraft(path); // stale — file changed on disk; discard silently
-            }
-          }
-        }
+        if (restored) {
+          writeEdits((e) => ({ ...e, [path]: restored.text }));
+          if (staleDraft) setConflict((current) => current ?? path);
+        } else if (draft) clearFileDraft(path);
         // HTML always opens in Interactive; Markdown always opens in Preview. Source is a within-session
         // drawer toggle, NOT a sticky per-file default — so neither format restores a persisted source/
         // split view (you always land on the rendered view; hit the switch for source).
@@ -230,6 +230,7 @@ export function useDocumentLoader({
       fingerprints,
       writeEdits,
       setError,
+      setConflict,
       setOpeningPath,
     ],
   );

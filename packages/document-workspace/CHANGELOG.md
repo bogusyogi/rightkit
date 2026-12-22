@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0
+
+- Changed (breaking): the legal receipt is read from and written by the native receipt service. `legalAcceptanceCurrent`, `legalReceiptRecord` and `legalReceiptFields` (settings fields) are gone; `state/legalReceipt` gives About the current receipt. A host must register the native receipt commands. A missing legal configuration still blocks the workspace.
+- Changed (breaking): the sidebar has three modes (`hidden`, `rail`, `expanded`) held by the workspace; `setSidebarOpen` replaces `setSidebarCollapsed`.
+- Changed: the explorer row menu takes one `target` (recent file, file, folder or other).
+- Removed (breaking): `documents/pdf/pdfBench`, `documents/pdf/pdfBenchAutopilot` and `app/resourceCensusDev`. Shipped packages carry no test hooks.
+- Changed (breaking): opening a listed file calls the host command `explorer_open_file` (`rightkit-document-workspace` 0.3.0).
+- Fixed: closing a Word document with Save keeps the tab open when the save fails.
+- Fixed: Word, image and PDF saves ask before replacing a file that changed on disk.
+- Fixed: unsaved edits from the last session are kept when the file changed meanwhile, and the user picks a version.
+- Fixed: Windows line endings in plain text files survive an edit.
+- Fixed: the MDX preview keeps its state while the source fills the window.
+
 ## 0.2.1
 
 - Fix (security): the legal gate failed open. `AppRoot` skipped the gate (`needsGate = legal !== null && ...`) and opened the workspace when the host passed no `firstRun`, and an unconfigured `configureLegal` left nothing to check. It now fails closed: without `firstRun` or without `configureLegal`, `AppRoot` renders a blocking "Legal configuration missing" screen (role `alert`, a Quit button) and never the workspace. New exports: `legalConfigured()` (`state/legal`), `missingLegalConfiguration()` (`app/AppRoot`); `legalAcceptanceCurrent` is false until `configureLegal` runs. Hosts that configure both (the documented contract) see no change.

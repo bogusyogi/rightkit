@@ -124,6 +124,10 @@ const DEFAULTS: Settings = {
  *  document commits and never authoritative. */
 const STORE_KEY = SETTINGS_DOCUMENT_KEY;
 
+/** Set when diagnostics are turned off but the boot cache cannot be written. Mirrors
+ *  diagnostics.ts, which reads it before the cache. */
+const DIAGNOSTICS_OFF_KEY = "vr.diagnostics.off";
+
 /** The top-level keys of the native settings document: the fields of `Settings`. */
 const SETTINGS_KEYS = Object.keys(DEFAULTS);
 
@@ -289,8 +293,17 @@ function readBootCache(): SettingsValues | null {
 function writeBootCache(values: SettingsValues): void {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(values));
+    localStorage.removeItem(DIAGNOSTICS_OFF_KEY);
   } catch {
-    /* ignore */
+    // Turning diagnostics off must still hold at the next start: drop the stale copy (it still says
+    // on; an absent copy reads as on) and leave the flag that diagnostics.ts reads first.
+    if (values.diagnostics !== false) return;
+    try {
+      localStorage.removeItem(STORE_KEY);
+      localStorage.setItem(DIAGNOSTICS_OFF_KEY, "1");
+    } catch {
+      /* ignore */
+    }
   }
 }
 

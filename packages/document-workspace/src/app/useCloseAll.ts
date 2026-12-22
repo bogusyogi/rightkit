@@ -20,7 +20,7 @@ interface CloseAllDeps {
   onSaveFlushed: (doc: LoadedDocument, options?: { silent?: boolean }) => Promise<string | null>;
   docxSaver: MutableRefObject<(() => Promise<ArrayBuffer | null>) | null>;
   docxSaversRef: MutableRefObject<Map<string, () => Promise<ArrayBuffer | null>>>;
-  onDocxSave: (path: string, buffer: ArrayBuffer) => Promise<void>;
+  onDocxSave: (path: string, buffer: ArrayBuffer) => Promise<boolean>;
   onDocxSaveAs: (doc: LoadedDocument, buffer?: ArrayBuffer) => Promise<string | null>;
 }
 
@@ -152,9 +152,7 @@ export function useCloseAll({
             continue;
           }
           const ab = await (docxSaversRef.current.get(path) ?? docxSaver.current)?.();
-          if (ab) {
-            await onDocxSave(path, ab);
-          } else {
+          if (!ab || !(await onDocxSave(path, ab))) {
             toast(`Close All cancelled — could not save ${doc.displayName}`, "error");
             return;
           }
@@ -280,10 +278,7 @@ export function useCloseAll({
           const buffer = await (docxSaversRef.current.get(doc.path) ?? docxSaver.current)?.();
           let saved: string | null = null;
           if (isUntitled(doc.path)) saved = await onDocxSaveAs(doc, buffer ?? undefined);
-          else if (buffer) {
-            await onDocxSave(doc.path, buffer);
-            saved = doc.path;
-          }
+          else if (buffer && (await onDocxSave(doc.path, buffer))) saved = doc.path;
           if (!saved) {
             toast(`Quit cancelled — could not save ${doc.displayName}`, "error");
             return;
