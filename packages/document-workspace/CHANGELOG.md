@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.16
+
+- Uses media-ui 0.3.12.
+
 ## 0.3.15
 
 - The size shown for a very large image is the size of the file, not of the copy on screen.

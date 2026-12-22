@@ -194,7 +194,10 @@ export function exportDimensionsFor(
 export function validateExportCanvasSize(size: { width: number; height: number }) {
   const pixels = size.width * size.height;
   if (!Number.isFinite(pixels) || pixels > MAX_EXPORT_CANVAS_PIXELS) {
-    throw new Error(`image export is too large (${Math.round(pixels).toLocaleString()} pixels)`);
+    const megapixels = Math.ceil((pixels / 1_000_000) * 10) / 10;
+    throw new Error(
+      `The edited picture would have ${megapixels.toLocaleString()} million pixels. The most that can be saved is ${(MAX_EXPORT_CANVAS_PIXELS / 1_000_000).toLocaleString()} million.`,
+    );
   }
 }
 
