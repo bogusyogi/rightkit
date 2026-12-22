@@ -9,5 +9,13 @@ through `engine::AgentHook`.
 - **`vault.agent.call`.** Runs the `rightkit-vault-connectors` gateway inside the engine. The secret is read only after
   an allow and never leaves the engine; the agent gets a redacted result and a receipt.
 - **SSH.** A per-principal `rightkit_vault_ssh::SshSigner`. The key is read, used and zeroized in one critical section.
+- **Owner halt.** `AgentEngine::halt()` refuses every agent method until `resume()`, clears queued approvals and
+  bindings, and survives a restart, including a restart while locked (the stored halt is read at the next unlock).
+  `is_halted()` fails closed until then. The host calls it from its owner side; no agent method can.
+- **Replay safety.** An idempotency key whose record was pruned is refused and never runs again. A receipt left
+  `started` by a stop reads as `unknown_outcome`, never as a success or a failure.
+- **Pairing identity.** A pairing names the OS user as well as the executable. A stored pairing without a user must be
+  paired again before its grants, SSH keys or approvals are used.
 
-No method returns a secret to any client.
+No method returns a secret to any client. The owner's grant list (`vault.agent.grants`) shows scope, uses and last use
+and no secret.
