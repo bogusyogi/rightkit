@@ -24,13 +24,15 @@ let qaAppLock = {
 // Stateful settings: a set_* followed by the matching getter returns the new
 // value, as the real backend does.
 const qaSettings = {
-  imagePolicy: true,
+  imagePolicy: false,
   blockTrackers: true,
   autostart: true,
+  mailto: "nobody",
   clientIdSet: true,
   clientSecretSet: true,
   signatures: new Map<string, string>(),
 };
+const qaLocalDrafts = new Map<string, string>();
 
 function clone<T>(value: T): T {
   if (value === undefined) return value;
@@ -52,6 +54,10 @@ export async function qaInvoke<T = unknown>(
   const settingsValue = qaSettingsInvoke(command, args);
   if (settingsValue.handled) return clone(settingsValue.value) as T;
   let value: unknown;
+  // A queued send takes its locally kept draft with it.
+  if (args?.localDraftId) {
+    qaLocalDrafts.delete(`${(args.req as { accountId: string }).accountId}:${String(args.localDraftId)}`);
+  }
   switch (command) {
     case "db_health":
       value = {
@@ -135,6 +141,16 @@ export async function qaInvoke<T = unknown>(
       break;
     case "get_image_policy":
       value = qaSettings.imagePolicy;
+      break;
+    case "set_auto_lock":
+      value = undefined;
+      break;
+    case "mailto_status":
+      value = qaSettings.mailto;
+      break;
+    case "mailto_set":
+      qaSettings.mailto = args?.enabled ? "ours" : "nobody";
+      value = qaSettings.mailto;
       break;
     case "get_block_trackers":
       value = qaSettings.blockTrackers;
@@ -222,6 +238,9 @@ export async function qaInvoke<T = unknown>(
     case "get_thread":
       value = getThread(args);
       break;
+    case "count_threads":
+      value = listThreads({ ...args, before: null, limit: undefined }).length;
+      break;
     case "folder_count":
       value = labelCount(String(args?.label ?? "INBOX"));
       break;
@@ -230,6 +249,7 @@ export async function qaInvoke<T = unknown>(
       break;
     case "load_older":
     case "clear_image_cache":
+    case "clear_attachment_cache":
       value = 0;
       break;
     case "thread_labels":
@@ -246,6 +266,26 @@ export async function qaInvoke<T = unknown>(
       break;
     case "save_draft":
       value = "qa-draft-id";
+      break;
+    case "local_draft_put":
+      qaLocalDrafts.set(`${args?.accountId}:${args?.id}`, String(args?.draft ?? ""));
+      value = undefined;
+      break;
+    case "local_draft_list":
+      value = [...qaLocalDrafts.keys()].map((key) => {
+        const at = key.lastIndexOf(":");
+        return { account_id: key.slice(0, at), id: key.slice(at + 1) };
+      });
+      break;
+    case "local_draft_get":
+      value = qaLocalDrafts.get(`${args?.accountId}:${args?.id}`) ?? null;
+      break;
+    case "local_draft_delete":
+      qaLocalDrafts.delete(`${args?.accountId}:${args?.id}`);
+      value = undefined;
+      break;
+    case "discard_gmail_draft":
+      value = undefined;
       break;
     case "list_outbox":
     case "list_filters":
@@ -312,7 +352,7 @@ export async function qaInvoke<T = unknown>(
     case "rk_shell_window":
     case "rk_shell_set_theme":
     case "finish_quit":
-    case "bulk_action":
+    case "undo_labels":
     case "rotate_db_key":
     case "open_external":
     case "rk_shell_open_external":
@@ -320,7 +360,6 @@ export async function qaInvoke<T = unknown>(
     case "snooze_thread":
     case "unsnooze_thread":
     case "schedule_send":
-    case "relabel":
     case "block_sender":
     case "delete_filter":
     case "filter_skip_inbox":
@@ -329,11 +368,14 @@ export async function qaInvoke<T = unknown>(
     case "gmail_set_label_color":
     case "update_vacation":
     case "cancel_outbox":
+    case "outbox_send_again":
     case "create_filter_full":
     case "update_event":
     case "delete_event":
     case "truncate_event_series":
     case "rsvp_event":
+    case "answer_invite":
+    case "replace_filter":
     case "create_task":
     case "rename_task_list":
     case "delete_task_list":
@@ -346,8 +388,17 @@ export async function qaInvoke<T = unknown>(
     case "set_ai_config":
       value = undefined;
       break;
+    case "bulk_action":
+    case "relabel":
+      value = ((args?.refs ?? []) as { account_id: string; thread_id: string }[]).map((ref) => ({
+        ...ref,
+        label: "QA",
+        added: true,
+        message_ids: ["qa"],
+      }));
+      break;
     case "create_task_list":
-      value = { id: "qa-task-list", title: String(args?.title ?? "QA Tasks") };
+      value ={ id: "qa-task-list", title: String(args?.title ?? "QA Tasks") };
       break;
     case "gmail_create_label":
       value = { id: "Label_QA", name: String(args?.name ?? "QA"), label_type: "user" };

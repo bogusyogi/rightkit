@@ -309,7 +309,7 @@ fn failed(
     }
 }
 
-fn journal_path(live: &Path) -> PathBuf {
+pub(crate) fn journal_path(live: &Path) -> PathBuf {
     with_suffix(live, ".restore-journal")
 }
 

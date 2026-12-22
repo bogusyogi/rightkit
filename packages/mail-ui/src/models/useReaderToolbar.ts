@@ -3,7 +3,7 @@
 import { useAppStore } from "../store/index.js";
 import { useThreadView } from "../hooks/useThreadView.js";
 import { computeListSource, userLabelsOf } from "../lib/mail.js";
-import { getReaderActions, isDraftThread, type ThreadAction } from "../lib/folderActions.js";
+import { actionScope, getReaderActions, isDraftThread, type ThreadAction } from "../lib/folderActions.js";
 import { deleteDrafts, bulkAction } from "../lib/ipc.js";
 import { clickTrace } from "../lib/telemetry.js";
 
@@ -28,6 +28,8 @@ export function useReaderToolbar() {
   const setShowImages = useAppStore((s) => s.setShowImages);
   const setOpenThread = useAppStore((s) => s.setOpenThread);
   const folder = useAppStore((s) => s.folder);
+  const searchHere = useAppStore((s) => s.searchHere);
+  const activeLabel = useAppStore((s) => s.activeLabel);
   const run = useAppStore((s) => s.run);
   const { muteOpen, unmuteOpen, addThreadToTask, toggleThreadLabel, moveToLabel, toggleImportant, unsnoozeOpen } =
     useThreadView();
@@ -92,7 +94,7 @@ export function useReaderToolbar() {
   return {
     back: () => setOpenThread(null),
     /** The buttons for this folder, in order. Mute is not among them: it is `mute`, in every folder. */
-    actions: getReaderActions(folder)
+    actions: getReaderActions(actionScope(folder, query, searchHere, activeLabel))
       .filter((id) => id !== "mute")
       .map((id) => ({
         id,

@@ -4,9 +4,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { blockNativeContextMenu } from "@rightkit/platform-ui";
 import { useAppStore } from "../store/index.js";
 import type { View } from "../store/types.js";
-import { browserQaEnabled, unlockApp } from "../lib/ipc.js";
+import { listen } from "@tauri-apps/api/event";
+import { appLockStatus, browserQaEnabled, setAutoLock, unlockApp, type AppLockStatus } from "../lib/ipc.js";
 import { computeListSource, unreadFor } from "../lib/mail.js";
-import { setPref } from "../lib/preferences.js";
+import { getPref, setPref } from "../lib/preferences.js";
 import { reportFailure } from "../lib/reportFailure.js";
 import { useSend } from "../hooks/useSend.js";
 import { useLabelActions } from "../hooks/useLabelActions.js";
@@ -55,6 +56,24 @@ export function useAppLock() {
   const setReloadKey = useAppStore((s) => s.setReloadKey);
   const [unlocking, setUnlocking] = useState(false);
   const unlocked = !status || status.state === "disabled" || status.state === "unlocked";
+
+  // Hand the saved auto-lock time to the shell, and follow the locks it closes by itself. The focus
+  // read covers an event missed while the window was suspended.
+  useEffect(() => {
+    setAutoLock(getPref("autoLockMinutes")).catch((e) => reportFailure("app.auto-lock", e));
+    const locked = listen<AppLockStatus>("rightkit-mail://auto-locked", (e) => setAppLock(e.payload));
+    locked.catch((e) => reportFailure("app.auto-lock-listen", e));
+    const reread = () => {
+      appLockStatus()
+        .then(setAppLock)
+        .catch((e) => reportFailure("app.lock-status", e));
+    };
+    window.addEventListener("focus", reread);
+    return () => {
+      window.removeEventListener("focus", reread);
+      locked.then((un) => un()).catch((e) => reportFailure("app.auto-lock-unlisten", e));
+    };
+  }, [setAppLock]);
 
   async function unlock() {
     if (unlocking) return;

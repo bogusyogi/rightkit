@@ -54,6 +54,8 @@ pub const MIGRATION_STATE: &str = ".rightkit-migration-state.json";
 /// Version of the [`MIGRATION_STATE`] file. Version 1 is the unversioned marker.
 const STATE_VERSION: u64 = 2;
 const SELECTED_STATE_VERSION: u64 = 3;
+/// State-file key naming the temporary file the running copy is writing.
+const STAGING_KEY: &str = "staging";
 const WRITER_LOCK: &str = ".writer.lock";
 
 const WINDOWS_RESERVED: [&str; 22] = [
@@ -911,6 +913,26 @@ impl AppRoot {
         self.migrate_impl(src, &opts, &make_link)
     }
 
+    /// Remove the temporary file a stopped migration of `src` left here, the one its state names,
+    /// without running the migration: for a caller that measures free space before it migrates.
+    /// Nothing happens when `src` does not exist or no migration of it is `Incomplete`. `src` is
+    /// not changed. Takes the writer lock.
+    pub fn remove_stopped_copy(&self, src: &Path) -> Result<(), AppRootError> {
+        if !src.is_absolute() || src.components().any(|c| c == Component::ParentDir) {
+            return Err(AppRootError::PathEscape(src.display().to_string()));
+        }
+        let csrc = match fs::canonicalize(src) {
+            Ok(c) => c,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        let _lock = self.lock_writer()?;
+        if let Some((MigrationState::Incomplete, state)) = self.read_state(&csrc)? {
+            self.remove_stopped_staging(&state)?;
+        }
+        Ok(())
+    }
+
     /// [`AppRoot::migrate_from`] for an app's startup, before any store opens. A launch is not
     /// refused for something the next launch would not meet either:
     ///
@@ -1206,6 +1228,10 @@ impl AppRoot {
         }
         let _lock = self.lock_writer()?;
         let prior = self.read_state(&csrc)?;
+        // Before anything reads the destination or rewrites the state that names it.
+        if let Some((MigrationState::Incomplete, state)) = &prior {
+            self.remove_stopped_staging(state)?;
+        }
         let prior_selected = prior
             .as_ref()
             .is_some_and(|(_, state)| state.get("selected_roots").is_some());
@@ -1297,6 +1323,31 @@ impl AppRoot {
         }
     }
 
+    /// Remove the temporary file a stopped run left: the one its state names, and only that. The
+    /// caller holds the writer lock, so the run that named it is over.
+    fn remove_stopped_staging(&self, state: &serde_json::Value) -> Result<(), AppRootError> {
+        let Some(staging) = state.get(STAGING_KEY).and_then(serde_json::Value::as_str) else {
+            return Ok(());
+        };
+        let rel = Path::new(staging);
+        if !rel
+            .file_name()
+            .and_then(|leaf| leaf.to_str())
+            .is_some_and(|leaf| {
+                leaf.starts_with('.') && leaf.contains(rightkit_fs::atomic::TEMP_MARKER)
+            })
+        {
+            return Ok(());
+        }
+        let path = self.path_checked(rel, false)?;
+        match fs::symlink_metadata(&path) {
+            Ok(m) if regular_entry(&m) => Ok(fs::remove_file(&path)?),
+            Ok(_) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     /// Copy and verify every planned entry. Nothing here writes a marker or a completed state.
     fn copy_entries(
         &self,
@@ -1339,6 +1390,22 @@ impl AppRoot {
                     }
                     let mut writer =
                         AtomicWriter::create_new_private(&to).map_err(io::Error::other)?;
+                    // Name the temporary file in the state before any byte goes into it, so a run
+                    // that is stopped leaves proof of which file is its own.
+                    if let Some(staging) = writer
+                        .temp_path()
+                        .file_name()
+                        .and_then(|leaf| rel.with_file_name(leaf).to_str().map(str::to_owned))
+                    {
+                        let mut body = opts.scope_state(state_json(
+                            MigrationState::Incomplete,
+                            csrc.to_str(),
+                            &Lists::default(),
+                            None,
+                        ));
+                        body[STAGING_KEY] = serde_json::json!(staging);
+                        self.write_state(&body)?;
+                    }
                     let mut source =
                         rightkit_fs::open_read_nofollow(&from, &rightkit_fs::ReadOptions::new())
                             .map_err(io::Error::other)?;

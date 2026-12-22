@@ -9,7 +9,7 @@ const result = { recipeId, schemaVersion: 1, ok: false, host: { platform: proces
 const failure = error => ({ name: error?.name ?? 'Error', message: String(error?.message ?? error) });
 const required = name => { assert(process.env[name], `${name} is required`); return process.env[name]; };
 const surface = [".", "./client", "./host", "./lib/avatar", "./lib/calendarUtils", "./models", "./package.json"];
-const expected = ["buildVcf", "parseVcf", "parseContactsCsv", "WorkspaceHostProvider", "useWorkspaceHost", "useWorkspaceState", "CalendarView", "ContactsView", "DriveView", "TasksView", "MeetView", "CalendarNav", "DriveNav", "useDrive", "colorFor", "WEEKDAYS", "MISSING_WORKSPACE_HOST_PROVIDER", "useCalendarModel", "useDriveModel", "useTasksModel"];
+const expected = ["buildVcf", "parseVcf", "parseContactsCsv", "WorkspaceHostProvider", "useWorkspaceHost", "useWorkspaceState", "HostAccountSwitcher", "escapeHtml","colorFor", "WEEKDAYS", "MISSING_WORKSPACE_HOST_PROVIDER", "useCalendarModel", "useDriveModel", "useTasksModel"];
 
 try {
   const archive = path.resolve(required('RIGHTKIT_CONSUMER_ARTIFACT'));
@@ -36,13 +36,13 @@ try {
     assert.deepEqual(Object.keys(manifest.exports ?? {}).sort(), surface);
     const mod = await import(provenance.entries['@rightkit/workspace-ui']);
     for (const key of expected) assert.ok(key in mod, `missing root export ${key}`);
-    // The views hold no IPC: without a host they refuse to render rather than reach for a transport.
+    // The package holds no IPC: without a host its readers refuse rather than reach for a transport.
     const { createElement } = await import('react');
     const { renderToString } = await import('react-dom/server');
     // and the error names the missing provider exactly.
     assert.match(mod.MISSING_WORKSPACE_HOST_PROVIDER, /missing <WorkspaceHostProvider host=\{\.\.\.\}>/);
-    assert.throws(() => renderToString(createElement(mod.TasksNav)), error => error.message === mod.MISSING_WORKSPACE_HOST_PROVIDER);
-    assert.throws(() => renderToString(createElement(mod.MeetView)), error => error.message === mod.MISSING_WORKSPACE_HOST_PROVIDER);
+    assert.throws(() => renderToString(createElement(mod.HostAccountSwitcher)), error => error.message === mod.MISSING_WORKSPACE_HOST_PROVIDER);
+    assert.equal(mod.escapeHtml(`<a href="'&">`), '&#60;a href=&#34;&#39;&#38;&#34;&#62;');
     const avatar = await import(new URL('./lib/avatar.js', provenance.entries['@rightkit/workspace-ui']).href);
     assert.equal(avatar.colorFor('ada@example.com'), mod.colorFor('ada@example.com'));
     assert.equal(avatar.initialOf(' ada'), 'A');

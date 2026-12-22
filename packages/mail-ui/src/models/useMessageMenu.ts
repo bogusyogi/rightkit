@@ -5,6 +5,7 @@ import { useThreadView } from "../hooks/useThreadView.js";
 import { useImageTrust } from "../hooks/useImageTrust.js";
 import { useAppStore } from "../store/index.js";
 import type { ThreadMessage } from "../lib/ipc.js";
+import { actionScope, SNOOZE_PRESETS, type SnoozePreset } from "../lib/folderActions.js";
 
 export type MessageMenuId =
   | "reply-all"
@@ -29,7 +30,7 @@ export type MessageMenuId =
   | "snooze-custom"
   | "unsnooze";
 
-export type SnoozePreset = "hour" | "tomorrow" | "next-week";
+export type { SnoozePreset };
 
 export interface MessageMenuItem {
   id: MessageMenuId;
@@ -39,29 +40,17 @@ export interface MessageMenuItem {
   on?: boolean;
   /** The sender's domain, on the domain items. */
   domain?: string;
-  /** Delete removes for good (Trash). */
-  permanent?: boolean;
   preset?: SnoozePreset;
   run: () => void;
 }
-
-// Epoch-ms factories, evaluated at click time.
-const morningIn = (days: number) => () => {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  d.setHours(8, 0, 0, 0);
-  return d.getTime();
-};
-const SNOOZE_PRESETS: { key: string; preset: SnoozePreset; at: () => number }[] = [
-  { key: "snooze-1 hour", preset: "hour", at: () => Date.now() + 3600_000 },
-  { key: "snooze-tomorrow", preset: "tomorrow", at: morningIn(1) },
-  { key: "snooze-next week", preset: "next-week", at: morningIn(7) },
-];
 
 export function useMessageMenu(m: ThreadMessage) {
   const actOnOpen = useAppStore((s) => s.actOnOpen);
   const openReply = useAppStore((s) => s.openReply);
   const folder = useAppStore((s) => s.folder);
+  const query = useAppStore((s) => s.query);
+  const searchHere = useAppStore((s) => s.searchHere);
+  const activeLabel = useAppStore((s) => s.activeLabel);
   const openLabels = useAppStore((s) => s.openLabels);
   const showPro = useAppStore((s) => s.showPro);
   const senderImageTrust = useAppStore((s) => s.senderImageTrust);
@@ -89,10 +78,11 @@ export function useMessageMenu(m: ThreadMessage) {
   const domainRule = senderDomain ? domainImageTrust[senderDomain] : undefined;
 
   // The toolbar above hides the wrong actions per folder; this per-message menu needs the same gates.
-  const isDraft = folder === "drafts";
-  const isSent = folder === "sent";
-  const isTrash = folder === "trash";
-  const isSpam = folder === "spam";
+  const scope = actionScope(folder, query, searchHere, activeLabel);
+  const isDraft = scope === "drafts";
+  const isSent = scope === "sent";
+  const isTrash = scope === "trash";
+  const isSpam = scope === "spam";
   const incoming = !isDraft && !isSent && !isTrash && !isSpam;
   // Trash keeps "mark unread": restoring should not lose unread state.
   const showMarkUnread = !isDraft && !isSent && !isSpam;
@@ -122,18 +112,19 @@ export function useMessageMenu(m: ThreadMessage) {
     add("translate", () => translateMessage(m));
     add("summarize", () => summarizeThread());
   }
-  add("trash", () => actOnOpen("trash"), { permanent: isTrash });
+  // Nothing to offer in Trash: it is already there, and permanent delete is not available.
+  if (!isTrash) add("trash", () => actOnOpen("trash"));
   add("print", () => window.print());
   add("original", () => showOriginal(m));
   add("eml", () => downloadEmlOf(m));
   if (incoming) add("important", () => toggleImportant(), { on: openLabels.includes("IMPORTANT") });
   add("tasks", () => addOpenToTasks(m));
-  add("event", () => createEventFromMsg());
+  add("event", () => createEventFromMsg(m));
   if (incoming) {
     for (const p of SNOOZE_PRESETS) add("snooze", () => snoozeOpen(p.at()), { key: p.key, preset: p.preset });
     add("snooze-custom", () => setCustomSnoozeOpen(true));
   }
-  if (folder === "snoozed") add("unsnooze", () => unsnoozeOpen());
+  if (scope === "snoozed") add("unsnooze", () => unsnoozeOpen());
 
   return { items, close: () => setMoreOpenIdx(null) };
 }

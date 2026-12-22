@@ -5,8 +5,9 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useAppStore } from "../store/index.js";
 import { useInboxAttachmentPreview } from "../hooks/useInboxAttachmentPreview.js";
 import { useSearchCoverage } from "../hooks/useSearchCoverage.js";
-import { FOLDER_LABEL, CATEGORY_LABEL_IDS, keyOf, computeListSource, hasInboxCategories } from "../lib/mail.js";
+import { FOLDER_LABEL, keyOf, computeListSource, hasInboxCategories } from "../lib/mail.js";
 import type { Thread } from "../lib/ipc.js";
+import { actionScope } from "../lib/folderActions.js";
 import {
   INBOX_SEARCH_OPERATORS,
   inboxCategoryTabs,
@@ -33,6 +34,7 @@ const ROW_SIZE = { header: 34, row: 40, rowWithAttachments: 56 };
 
 export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptions) {
   const threads = useAppStore((s) => s.threads);
+  const threadTotal = useAppStore((s) => s.threadTotal);
   const results = useAppStore((s) => s.results);
   const query = useAppStore((s) => s.query);
   const unreadOnly = useAppStore((s) => s.unreadOnly);
@@ -44,7 +46,11 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
   const setSelected = useAppStore((s) => s.setSelected);
   const focusIdx = useAppStore((s) => s.focusIdx);
   const folder = useAppStore((s) => s.folder);
-  const destructiveOn = useAppStore((s) => s.destructiveOn);
+  const listSnoozeOpen = useAppStore((s) => s.listSnoozeOpen);
+  const setListSnoozeOpen = useAppStore((s) => s.setListSnoozeOpen);
+  const runRelabel = useAppStore((s) => s.runRelabel);
+  const snoozeRows = useAppStore((s) => s.snoozeRows);
+  const unsnoozeRows = useAppStore((s) => s.unsnoozeRows);
   const accounts = useAppStore((s) => s.accounts);
   const activeAccount = useAppStore((s) => s.activeAccount);
   const busy = useAppStore((s) => s.busy);
@@ -56,6 +62,10 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
   const setCategory = useAppStore((s) => s.setCategory);
   const setOpenThread = useAppStore((s) => s.setOpenThread);
   const setQuery = useAppStore((s) => s.setQuery);
+  const searchHere = useAppStore((s) => s.searchHere);
+  const setSearchHere = useAppStore((s) => s.setSearchHere);
+  const searchNewest = useAppStore((s) => s.searchNewest);
+  const setSearchNewest = useAppStore((s) => s.setSearchNewest);
   const setView = useAppStore((s) => s.setView);
   const clientIdSet = useAppStore((s) => s.clientIdSet);
   const clientSecretSet = useAppStore((s) => s.clientSecretSet);
@@ -70,8 +80,6 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
   const saveAndScan = useAppStore((s) => s.saveAndScan);
   const toggleSelectAll = useAppStore((s) => s.toggleSelectAll);
   const runBulk = useAppStore((s) => s.runBulk);
-  const emptyFolderFlow = useAppStore((s) => s.emptyFolderFlow);
-  const deleteForeverFlow = useAppStore((s) => s.deleteForeverFlow);
   const labelNameById = useMemo(() => new Map(labels.map((l) => [l.id, l.name])), [labels]);
   const currentScopeLabel = activeLabel ?? FOLDER_LABEL[folder];
   const labelNameOf = useCallback(
@@ -108,18 +116,12 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
     () => computeListSource(threads, results, query, unreadOnly, sortMode),
     [threads, results, query, unreadOnly, sortMode],
   );
-  const inboxTotal = labelById.get("INBOX")?.total;
-  const activeCategoryTotal =
-    category === "PRIMARY" && typeof inboxTotal === "number"
-      ? Math.max(0, inboxTotal - CATEGORY_LABEL_IDS.reduce((sum, id) => sum + (labelById.get(id)?.total ?? 0), 0))
-      : category
-        ? labelById.get(category)?.total
-        : undefined;
-  const activeScopeTotal =
-    activeCategoryTotal ??
-    (activeLabel ? labelById.get(activeLabel)?.total : labelById.get(FOLDER_LABEL[folder])?.total) ??
-    listSource.length;
-  const pageEnd = Math.min(listSource.length, 50);
+  // The local count of this scope; a search has only the rows loaded so far.
+  const activeScopeTotal = query.trim()
+    ? listSource.length
+    : Math.max(threadTotal ?? 0, listSource.length);
+  const totalMore = !!query.trim() && listSource.length >= 200 && !noMoreOlder;
+  const pageEnd = listSource.length;
   const selectedRefs = useMemo(
     () =>
       listSource
@@ -132,6 +134,14 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
     [listSource, selected],
   );
   const someSelected = selected.size > 0;
+  const selectedImportant = useMemo(
+    () => listSource.every((t) => !selected.has(keyOf(t)) || t.important),
+    [listSource, selected],
+  );
+  // The list's date picker belongs to a selection.
+  useEffect(() => {
+    if (!someSelected && listSnoozeOpen) setListSnoozeOpen(false);
+  }, [someSelected, listSnoozeOpen, setListSnoozeOpen]);
   // Flatten the grouped and flat modes into one virtualizer item stream.
   const listGrouped = multiInbox && !query.trim() && listSource.length > 0;
   const listItems = useMemo<InboxListItem[]>(() => {
@@ -184,6 +194,8 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
     query.trim(),
     unreadOnly ? "unread" : "all",
     sortMode,
+    searchHere ? "here" : "",
+    searchNewest ? "date" : "",
   ].join("|");
   const prevListScopeKey = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -208,20 +220,21 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
     const fi = flatIndexOfRow.get(focusIdx);
     if (fi != null) rowVirtualizer.scrollToIndex(fi, { align: "auto" });
   }, [focusIdx, flatIndexOfRow, rowVirtualizer]);
-  // Infinite scroll when the last virtual row comes into view.
+  // Infinite scroll when the last virtual row comes into view. `loadingOlder` is left
+  // out on purpose (the action checks it): a fetch that adds no row to a filtered view
+  // must not start the next one until the user scrolls again.
   const virtualItems = rowVirtualizer.getVirtualItems();
   const lastVirtualIndex = virtualItems.length ? virtualItems[virtualItems.length - 1].index : -1;
   useEffect(() => {
     if (view !== "inbox" || (openThread && !readingPane)) return;
     const scrollTop = scrollRef.current?.scrollTop ?? 0;
     if (scrollTop < 24) return;
-    if (lastVirtualIndex >= listItems.length - 1 && lastVirtualIndex >= 0 && !loadingOlder && !noMoreOlder) {
-      loadOlderMessages();
+    if (lastVirtualIndex >= listItems.length - 1 && lastVirtualIndex >= 0 && !noMoreOlder) {
+      loadOlderMessages(true);
     }
   }, [
     lastVirtualIndex,
     listItems.length,
-    loadingOlder,
     noMoreOlder,
     view,
     openThread,
@@ -235,9 +248,14 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
     activeScopeTotal,
     allSelected,
     busy,
-    deleteForeverFlow,
-    destructiveOn,
     folder,
+    actionScope: actionScope(folder, query, searchHere, activeLabel),
+    listSnoozeOpen,
+    runRelabel,
+    selectedImportant,
+    setListSnoozeOpen,
+    snoozeRows,
+    unsnoozeRows,
     listLength: listSource.length,
     loadOlderMessages,
     loadingOlder,
@@ -252,7 +270,9 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
     setUnreadOnly,
     someSelected,
     sortMode,
+    searchOrder: query.trim() ? { newest: searchNewest, setNewest: setSearchNewest } : undefined,
     toggleSelectAll,
+    totalMore,
     unreadOnly,
   };
   const emptyInput: InboxEmptyStateInput = {
@@ -268,7 +288,8 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
     unreadOnly,
   };
   const categoryInput = { category, labelById, setCategory, setOpenThread };
-  const bannerInput = { destructiveOn, emptyFolderFlow, folder, listLength: listSource.length };
+  // A label view has no folder banner. Over a search, it shows only when narrowed to that folder.
+  const bannerInput = { folder: !activeLabel && (!query.trim() || searchHere) ? folder : "" };
 
   return {
     /** False while a thread is open without a reading pane; show only the preview then. */
@@ -288,6 +309,12 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
       : null,
     hasOp,
     toggleOp,
+    /** Search narrowed to the folder or label on screen. */
+    searchHere,
+    toggleSearchHere: () => {
+      setSearchHere((v) => !v);
+      setOpenThread(null);
+    },
     searching,
     folderBanner: inboxFolderBanner(bannerInput),
     toolbar: inboxToolbarModel(toolbarInput),

@@ -344,6 +344,12 @@ fn v22_job_queue_tables(conn: &Connection) -> Result<(), SqlError> {
     Ok(())
 }
 
+// v23 records each attachment's Content-ID. Additive nullable column; NULL marks a row whose
+// listing is fetched once more when it is next asked for.
+fn v23_attachment_content_id(conn: &Connection) -> Result<(), SqlError> {
+    add_columns(conn, &[("attachments", "content_id", "TEXT")])
+}
+
 /// The schema history; version N is position N and the last is `SCHEMA_VERSION`.
 /// Each step runs in its own transaction with its `user_version` bump, so a
 /// failing step leaves the database at the last good version.
@@ -381,6 +387,7 @@ const MIGRATIONS: &[Migration] = &[
         crate::db_schema_v21::SCHEMA_V21,
     ),
     Migration::code(22, "job-queue outbox and pending ops", v22_job_queue_tables),
+    Migration::code(23, "attachment content ids", v23_attachment_content_id),
 ];
 
 /// Whether a newer build wrote this database: the stored version is above the newest step.

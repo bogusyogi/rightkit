@@ -1,11 +1,12 @@
 # @rightkit/mail-ui
 
-Mail client UI: inbox, reader, compose editor, recipients, attachments, account switcher and the mail store.
+Headless mail client: models, store, IPC client, sandboxed email frame and compose editor core. The app draws the
+screens and owns their styles.
 
 | Item | Value |
 |---|---|
 | Where it runs | App webview UI (React) |
-| Version | 0.3.1 |
+| Version | 0.4.0 |
 | License | MIT OR Apache-2.0 |
 
 ## Entry points
@@ -26,8 +27,8 @@ The last four keep state the host shares (toast bus, Escape stack, contexts), so
 `openExternal` calls `rk_shell_open_external` of `rightkit-tauri-shell`, which the host must register (0.8.15 does).
 It refuses links longer than 4096 bytes.
 
-`HeldWorkBar` (with `HeldWorkDialog`, over `useHeldWork`) calls `held_work_list`, `held_work_send_again` and
-`held_work_discard`. The host mounts the bar. A host without the commands shows nothing. They are called only after
+`useHeldWork` calls `held_work_list`, `held_work_send_again` and
+`held_work_discard`. A host without the commands gets an empty list. They are called only after
 `app_lock_status` has answered that the app is unlocked, and a lock empties the list.
 
 ## Host data
@@ -48,7 +49,7 @@ rendering.
 It takes the product name, event, menu, scheme and storage names, the email document's look, the avatar palette
 and optional `labels` (neutral English by default). A host that does not call it keeps the earlier values.
 
-To draw a screen with its own markup, words and styles a host uses: `useComposeModel` with `useSend`,
+To draw a screen, a host uses: `useComposeModel` with `useSend`,
 `useRecipientField`, `useComposeEditor` with `ComposeEditorContent`, `useFindBar` with `useReaderFindProvider`,
 `useAttachmentPreview` with `useAttachmentPdfPreview` and `AttachmentPdfViewer`, and `useAliasSignatureDraft`.
 The email reader stays the package's `EmailFrame`, which owns the sandbox and content policy; restyle it with
@@ -83,22 +84,19 @@ or a request of `useDialogModel`. A host's own modal must set the attribute.
 
 ## Sidebar behavior
 
-Import `useSidebarModel`, `buildLabelTree` and `SidebarModelOptions` from `@rightkit/mail-ui/sidebar` to compose a sidebar without importing the legacy view. The host supplies presentation, storage and transfer decoding.
+Import `useSidebarModel`, `buildLabelTree` and `SidebarModelOptions` from `@rightkit/mail-ui/sidebar` to compose a sidebar. The host supplies presentation, storage and transfer decoding.
 
 ## Appearance
 
 Call `configureMailAppearance` once, alongside `initPreferences` and before any use of the shared mail store. Pass the host's presets, fonts, default IDs and storage keys. Apply the returned `bootTheme` before rendering and pass the returned `themeStore` to the shell. Keep preset names and picker presentation in the host. The shared store handles saved choices, legacy migration, system changes and native window appearance.
 
-## Workspace views
+## Workspace host
 
-The calendar, contacts, Drive, tasks and Meet views and their navs are `@rightkit/workspace-ui`'s, and they throw
-at render without a `WorkspaceHostProvider`. This package supplies MailRight's host for them and ready wrappers:
+The calendar, contacts, Drive, tasks and Meet models are `@rightkit/workspace-ui`'s, and they throw at render
+without a `WorkspaceHostProvider`. This package supplies their mail host:
 
-- `CalendarView`, `TasksView`, `DriveView`, `ContactsView`, `MeetView` (root export): workspace-ui's views already
-  inside the provider over `mailWorkspaceHost`. Mount or lazy-load these, not the bare views from workspace-ui:
-  `lazy(() => import("@rightkit/mail-ui").then((m) => ({ default: m.CalendarView })))`.
-- `MailWorkspaceProvider`: the provider over `mailWorkspaceHost`, for anything else from workspace-ui (navs,
-  dialogs, `useDrive`). `Sidebar` renders the navs inside it.
+- `MailWorkspaceProvider`: the provider over `mailWorkspaceHost`. Pass `AccountSwitcher` to have the app's
+  switcher rendered by `HostAccountSwitcher`; without it that renders nothing.
 - `mailWorkspaceHost` and `mailWorkspaceClient`: the host itself.
 
 ## Host contract

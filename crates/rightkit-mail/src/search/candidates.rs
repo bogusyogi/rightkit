@@ -90,6 +90,8 @@ pub fn fts_anchored(q: &SearchTerms) -> bool {
         && q.subject.is_none()
         && q.filename.is_none()
         && q.label.as_deref().filter(|l| !l.is_empty()).is_none()
+        && q.in_folder.is_none()
+        && q.negated_in.is_empty()
         && q.negated_from.is_empty()
         && q.negated_to.is_empty()
         && q.cc_negated.is_empty()
@@ -133,7 +135,11 @@ pub fn select_search_sql(
     // planner was driving from `threads` (full SCAN t USING INDEX
     // idx_threads_unified = 125k rows) and then asking "is there a matching
     // message?" per row — multi-second p95 on the 690 MB DB.
+    // `scope_filter_sql` knows labels only; a snooze is not one.
+    let snoozed = label == Some("SNOOZED");
+
     let has_attachments_only = q.has_attachment
+        && !snoozed
         && q.fts().is_none()
         && q.from.is_none()
         && q.to.is_none()
@@ -147,6 +153,19 @@ pub fn select_search_sql(
         && q.negated_to.is_empty()
         && q.negated_text.is_empty()
         && !q.label_negated
+        // Thread-level filters and the other negations live only in the general path too.
+        && q.in_folder.is_none()
+        && q.negated_in.is_empty()
+        && q.cc_negated.is_empty()
+        && q.bcc_negated.is_empty()
+        && !q.unread
+        && !q.starred
+        && !q.important
+        && q.is_read.is_none()
+        && q.after_ms.is_none()
+        && q.before_ms.is_none()
+        && q.newer_ms.is_none()
+        && q.older_ms.is_none()
         // size:/larger:/smaller:/rfc822msgid: have no representation in
         // the has:attachment candidate-CTE shape (attachment_candidate_sql
         // only filters on has_attachments + scope) — fall through to the
@@ -164,7 +183,7 @@ pub fn select_search_sql(
     // label:/negation/has:attachment) falls through to the general path
     // below, since those still need the full per-message EXISTS/NOT EXISTS
     // machinery this lane doesn't change.
-    let fts_candidates_only = fts_anchored(q);
+    let fts_candidates_only = fts_anchored(q) && !snoozed;
 
     if has_attachments_only {
         attachment_candidate_sql(account, label, category)
@@ -247,7 +266,24 @@ pub fn fts_ranked_sql(
 ) -> (String, Vec<String>) {
     let (scope, mut params) = scope_filter_sql(account, label, category);
     params.insert(0, fts_query.to_string());
-    let sql = format!(
+    (ranked_sql(&scope, "1=1", offset, limit), params)
+}
+
+/// [`fts_ranked_sql`] for a query with other operators: `where_sql` is the general path's
+/// thread filter (on `t`) and `params` its bind values, which follow the MATCH expression.
+pub fn fts_ranked_filtered_sql(
+    fts_query: &str,
+    where_sql: &str,
+    mut params: Vec<String>,
+    offset: usize,
+    limit: usize,
+) -> (String, Vec<String>) {
+    params.insert(0, fts_query.to_string());
+    (ranked_sql("", where_sql, offset, limit), params)
+}
+
+fn ranked_sql(scope: &str, where_sql: &str, offset: usize, limit: usize) -> String {
+    format!(
         "WITH hits AS MATERIALIZED (
            -- bm25() is valid only while FTS5 itself is scanning the MATCH, so it is read in a
            -- query over fts_messages alone; joining and grouping happen on its result.
@@ -267,6 +303,7 @@ pub fn fts_ranked_sql(
            FROM cand
            JOIN threads t
              ON t.account_id = cand.account_id AND t.id = cand.thread_id
+           WHERE {where_sql}
            ORDER BY cand.rel_score ASC, t.last_message_at DESC, t.rowid ASC
            LIMIT {limit} OFFSET {offset}
          ), {MSG_AGG_CTE}, {LBL_AGG_CTE}
@@ -275,6 +312,5 @@ pub fn fts_ranked_sql(
          JOIN accounts a ON a.id=t.account_id
          {THREAD_JOINS}
          ORDER BY t.rel_score ASC, t.last_message_at DESC, t.page_rid ASC"
-    );
-    (sql, params)
+    )
 }

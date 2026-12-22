@@ -3,11 +3,11 @@ import { semanticIndexStatus } from "../lib/ipc.js";
 import { meaningAvailable } from "../lib/semanticStatus.js";
 import { useAppStore } from "../store/index.js";
 
-const POLL_MS = 60_000;
-
-/** Keeps `meaningReady` in the store in step with the semantic index status. */
+/** Reads the semantic index status on mount and whenever the search box gains or loses focus. */
 export function useMeaningReady() {
   const setMeaningReady = useAppStore((s) => s.setMeaningReady);
+
+  const searchFocused = useAppStore((s) => s.searchFocused);
 
   useEffect(() => {
     let cancelled = false;
@@ -21,10 +21,8 @@ export function useMeaningReady() {
         });
     };
     check();
-    const id = window.setInterval(check, POLL_MS);
     return () => {
       cancelled = true;
-      window.clearInterval(id);
     };
-  }, [setMeaningReady]);
+  }, [searchFocused, setMeaningReady]);
 }

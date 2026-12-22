@@ -22,7 +22,8 @@
   function openExternal(url) {
     var internals = window.__TAURI_INTERNALS__;
     if (!internals || !internals.invoke) { note('external-link-no-bridge', url); return; }
-    internals.invoke('rk_shell_open_external', { url: String(url) }).catch(function (e) { note('external-link-failed', String(e)); });
+    // The URL parser keeps spaces in a mailto address; the command refuses them.
+    internals.invoke('rk_shell_open_external', { url: String(url).replace(/ /g, '%20') }).catch(function (e) { note('external-link-failed', String(e)); });
   }
   function isExternalUrl(u) {
     return u && (u.protocol === 'http:' || u.protocol === 'https:' || u.protocol === 'mailto:');

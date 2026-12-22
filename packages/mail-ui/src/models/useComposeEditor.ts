@@ -11,6 +11,8 @@ import { Extension } from "@tiptap/core";
 import { sanitizeHtml } from "../lib/html.js";
 import { mailLabels } from "../lib/host.js";
 import { showDialog } from "../hooks/dialog.js";
+import { composeEdited, editorReady } from "../lib/composeSession.js";
+import { useAppStore } from "../store/index.js";
 
 /** Draws the editor: `<ComposeEditorContent editor={model.editor} />`. */
 export { EditorContent as ComposeEditorContent } from "@tiptap/react";
@@ -82,9 +84,15 @@ export function useComposeEditor({ initialHtml, ref, attributes }: ComposeEditor
       Color,
       FontFamily.configure({ types: ["textStyle"] }),
       FontSize,
-      Image.configure({ inline: false }),
+      // Inline and data: images survive a reload of the body (pasted images, HTML signatures).
+      Image.configure({ inline: true, allowBase64: true }),
     ],
     content: initialHtml,
+    onCreate: ({ editor: created }) => {
+      const compose = useAppStore.getState().compose;
+      if (compose) editorReady(compose, created.getHTML());
+    },
+    onUpdate: () => composeEdited(),
     editorProps: {
       attributes: {
         ...attributes,

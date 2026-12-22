@@ -31,22 +31,25 @@
 //!
 //! `recover_rotation` ignores what the journal says about phases and decides from the real state:
 //! it tries every stored key (primary, pending, mapped legacy staging, recovery) against the file.
+//! A primary key it displaces is kept in the recovery slot, and a pending key that nothing else
+//! holds is never discarded without the journal's proof that it was never used.
 //! The key that opens it is made canonical (a pending key is promoted; a legacy staging or recovery
-//! key is staged and promoted), leftovers are cleaned up, and nothing is deleted while it is the
+//! key isstaged and promoted), leftovers are cleaned up, and nothing is deleted while it is the
 //! only key that opens the file. If no key opens the file, or storage cannot be read, recovery
 //! reports why and changes nothing.
 
 use super::error::LifecycleError;
 use super::keystore::{
-    Key, KeySource, KeyStoreError, KeyStoreErrorKind, PendingRevision, ProtectedKeySession,
+    Key, KeySource, KeyStoreError, KeyStoreErrorKind, PendingKey, PendingRevision,
+    ProtectedKeySession,
 };
 use super::store::{
     db_unavailable, file_present, is_plaintext_sqlite, key_store_error, probe, scan_candidates,
-    EncryptedStore, EncryptedStoreConfig, PendingRead, Probe, Scan, SlotRead,
+    EncryptedStore, EncryptedStoreConfig, PendingRead, Probe, Scan, SlotRead, Slots,
 };
 use super::transition::{
-    next_id, read_journal, remove_journal, Journal, JournalState, RootIdentity, StoreTransition,
-    TransitionKind,
+    journal_exists, next_id, read_journal, remove_journal, Journal, JournalState, KeyDigests,
+    RootIdentity, StoreTransition, TransitionKind,
 };
 use crate::{DbError, IntegrityCheck, InterruptedRestore};
 use rusqlite::OpenFlags;
@@ -170,6 +173,9 @@ pub struct RotationRequest {
     /// Keep the previous key in the recovery slot after the rotation settles (for backups made
     /// under it). Only the immediately previous key is kept. Default `false`.
     pub retain_previous: bool,
+    /// Allow this rotation to destroy a key already held in the recovery slot that differs from
+    /// the current key (even one equal to `new_key`). Default `false`: such a rotation ends as [`LifecycleError::RetainedKeyConflict`].
+    pub drop_retained: bool,
 }
 
 impl RotationRequest {
@@ -177,11 +183,17 @@ impl RotationRequest {
         Self {
             new_key: Key::new(new_key.into()),
             retain_previous: false,
+            drop_retained: false,
         }
     }
 
     pub fn retaining_previous(mut self) -> Self {
         self.retain_previous = true;
+        self
+    }
+
+    pub fn dropping_retained(mut self) -> Self {
+        self.drop_retained = true;
         self
     }
 }
@@ -191,6 +203,7 @@ impl fmt::Debug for RotationRequest {
         f.debug_struct("RotationRequest")
             .field("new_key", &"<redacted>")
             .field("retain_previous", &self.retain_previous)
+            .field("drop_retained", &self.drop_retained)
             .finish()
     }
 }
@@ -249,6 +262,9 @@ pub enum RecoveryStep {
     },
     /// The recovery slot's key was the sole viable key and was restored as primary.
     PrimaryRestoredFromRecovery,
+    /// A pending key that does not open the file, and that no other slot held, was moved to the
+    /// free recovery slot.
+    PendingRetained,
     /// The recovery slot was cleared after the rotation it protected was proven consistent.
     RecoverySlotCleared,
     JournalCleared,
@@ -499,7 +515,7 @@ fn rotate_inner(
         }
         _ => {}
     }
-    let rotation = match cfg.key_store.lock_rotation(cfg.transition.acquire_timeout) {
+    let mut rotation = match cfg.key_store.lock_rotation(cfg.transition.acquire_timeout) {
         Ok(lock) => lock,
         Err(error) => {
             drop(transition);
@@ -507,6 +523,12 @@ fn rotate_inner(
             return Ok(not_committed(key_store_error("rotation lock", error)));
         }
     };
+    if let Err(error) = rotation.ensure_writable() {
+        drop(rotation);
+        drop(transition);
+        let _ = store.resume();
+        return Ok(not_committed(key_store_error("write", error)));
+    }
     let journal = Journal {
         kind: TransitionKind::Rotate,
         state: JournalState::Active,
@@ -514,11 +536,12 @@ fn rotate_inner(
         retain_previous: request.retain_previous,
         pending: None,
         id: next_id(),
-        // Recorded for diagnosis only: no check reads a rotation's root identity back (only
-        // relocation compares them), so the infallible snapshot is enough here.
-        old_root: RootIdentity::capture(&cfg.db.path),
+        // Recovery compares it with the file it finds. Without an identity it keeps every key, so
+        // the infallible snapshot is enough here.
+        old_root: RootIdentity::capture(&cfg.db.effective_path()),
         new_root: None,
         relocation: None,
+        keys: Some(KeyDigests::of(&old, &request.new_key)),
     };
     let mut run = Run {
         cfg: &cfg,
@@ -529,6 +552,7 @@ fn rotate_inner(
         old,
         new: request.new_key.clone(),
         retain: request.retain_previous,
+        drop_retained: request.drop_retained,
         journal,
         rev: None,
         prior_recovery: None,
@@ -572,6 +596,7 @@ struct Run<'a> {
     old: Key,
     new: Key,
     retain: bool,
+    drop_retained: bool,
     journal: Journal,
     rev: Option<PendingRevision>,
     /// What the recovery slot held before this rotation overwrote it.
@@ -745,11 +770,33 @@ impl<'a> Run<'a> {
         }
         self.reached(Phase::OldVerified)?;
 
+        // The pending slot must be empty before the journal says `OldRetained`: recovery reads
+        // that phase as proof that a staged key came from this rotation and was never applied.
+        match self.ks.read_pending() {
+            Ok(None) => {}
+            Ok(Some(_)) => {
+                return Ok(self.abort(LifecycleError::Precondition(
+                    "a pending key already exists; call recover_rotation first".into(),
+                )))
+            }
+            Err(error) => return Ok(self.abort(key_store_error("pending", error))),
+        }
+
         // 3. Retain the old key durably before anything can change.
         self.prior_recovery = match self.ks.read_recovery() {
             Ok(prior) => prior,
             Err(error) => return Ok(self.abort(key_store_error("recovery", error))),
         };
+        // A retained key equal to the new one is refused too: the write below would replace its
+        // only slot before it is staged anywhere else.
+        if !self.drop_retained
+            && self
+                .prior_recovery
+                .as_ref()
+                .is_some_and(|prior| prior.as_str() != self.old.as_str())
+        {
+            return Ok(self.abort(LifecycleError::RetainedKeyConflict));
+        }
         self.recovery_written = true;
         if let Err(error) = self.ks.write_recovery(&self.old) {
             return Ok(self.abort(key_store_error("recovery", error)));
@@ -769,15 +816,6 @@ impl<'a> Run<'a> {
         self.reached(Phase::OldRetained)?;
 
         // 4. Stage the new key.
-        match self.ks.read_pending() {
-            Ok(None) => {}
-            Ok(Some(_)) => {
-                return Ok(self.abort(LifecycleError::Precondition(
-                    "a pending key already exists; call recover_rotation first".into(),
-                )))
-            }
-            Err(error) => return Ok(self.abort(key_store_error("pending", error))),
-        }
         self.pending_ours = true;
         let revision = match self.ks.write_pending(&self.new) {
             Ok(revision) => revision,
@@ -962,7 +1000,7 @@ pub(super) fn recover_with_guard(
         &[cfg.db.path.as_path()],
         &cfg.transition,
     )?;
-    let report = recover_locked(cfg, faults);
+    let report = recover_locked(cfg, &transition, faults);
     transition.settle();
     report
 }
@@ -1016,10 +1054,211 @@ fn blocked_from_scan(scan: Scan) -> BlockedReason {
     BlockedReason::NoKeyOpens { tried: scan.tried }
 }
 
+fn holds(slot: &SlotRead, key: &Key) -> bool {
+    matches!(slot, SlotRead::Key(held) if held.as_str() == key.as_str())
+}
+
+/// The rotation journal shows that the pending key is the one its rotation was staging and that
+/// the rotation never applied it to its file: it stopped before it journaled `Rekeying`. Only for
+/// the very file the journal was written for: one copied along with its database says nothing about
+/// how far the original went. Another copy sharing the slots has a different new key, unless its
+/// caller chose the same one.
+fn proves_unused(
+    cfg: &EncryptedStoreConfig,
+    journal: Option<&Journal>,
+    pending: &PendingKey,
+) -> bool {
+    journal.is_some_and(|journal| {
+        journal.kind == TransitionKind::Rotate
+            && written_for_this_file(cfg, journal)
+            && journal.is_new_key(&pending.key)
+            && match Phase::parse(&journal.phase) {
+                Some(Phase::OldRetained) => journal.pending.is_none(),
+                Some(Phase::NewStaged) => {
+                    journal.pending.as_deref() == Some(pending.revision.0.as_str())
+                }
+                _ => false,
+            }
+    })
+}
+
+fn written_for_this_file(cfg: &EncryptedStoreConfig, journal: &Journal) -> bool {
+    journal.old_root.file.is_some()
+        && journal.old_root.file == RootIdentity::capture(&cfg.db.effective_path()).file
+}
+
+/// Journal that the recovery slot holds a key nothing else does, before it is put there. A later
+/// pass therefore never reads an older rotation journal as permission to clear the slot.
+fn mark_recovery_kept(cfg: &EncryptedStoreConfig, tr: &StoreTransition) -> Result<(), String> {
+    tr.write_journal(&Journal {
+        kind: TransitionKind::Recover,
+        state: JournalState::Active,
+        phase: "key-kept".to_string(),
+        retain_previous: true,
+        pending: None,
+        id: next_id(),
+        old_root: RootIdentity::capture(&cfg.db.effective_path()),
+        new_root: None,
+        relocation: None,
+        keys: None,
+    })
+    .map_err(|error| error.to_string())
+}
+
+/// Make `key`, which opens the file and is not the primary key, the primary key without any key
+/// leaving storage: stage it, move a displaced primary to the recovery slot, then promote, each
+/// step read back. A stop after any step leaves every key stored and the next open finishes.
+/// `Ok(true)` means the recovery slot now holds the displaced primary and must not be cleared.
+/// `Err` is why storage was left as it was (or part way, with every key still stored).
+fn adopt_key(
+    cfg: &EncryptedStoreConfig,
+    ks: &mut dyn ProtectedKeySession,
+    tr: &StoreTransition,
+    slots: &Slots,
+    journal: Option<&Journal>,
+    source: &KeySource,
+    key: &Key,
+) -> Result<bool, String> {
+    let displaced = match &slots.primary {
+        SlotRead::Failed(error) => {
+            return Err(format!(
+                "the primary key could not be read, so it is not replaced: {error}"
+            ))
+        }
+        // One this crate could not open a file with is kept too: it may be another file's key.
+        SlotRead::Key(primary) if primary.as_str() != key.as_str() && !primary.is_empty() => {
+            Some(primary)
+        }
+        _ => None,
+    };
+    if let Some(primary) = displaced {
+        match &slots.recovery {
+            SlotRead::Failed(error) => {
+                return Err(format!("the recovery slot could not be read: {error}"))
+            }
+            SlotRead::Key(held)
+                if held.as_str() != primary.as_str()
+                    && held.as_str() != key.as_str()
+                    && !slots.legacy.iter().any(|(_, slot)| holds(slot, held)) =>
+            {
+                return Err(
+                    "no free slot can keep the current primary key, so it is not replaced".into(),
+                )
+            }
+            _ => {}
+        }
+    }
+    let mut staged = None;
+    let mut stale = None;
+    match &slots.pending {
+        PendingRead::Failed(error) => {
+            return Err(format!("the pending key could not be read: {error}"))
+        }
+        PendingRead::Key(pending) if pending.key.as_str() == key.as_str() => {
+            staged = Some(pending.revision.clone());
+        }
+        PendingRead::Key(pending) => {
+            let held = holds(&slots.primary, &pending.key)
+                || holds(&slots.recovery, &pending.key)
+                || slots
+                    .legacy
+                    .iter()
+                    .any(|(_, slot)| holds(slot, &pending.key));
+            if !held && !proves_unused(cfg, journal, pending) {
+                return Err(
+                    "a pending key that no other slot holds is kept, so storage was not changed"
+                        .into(),
+                );
+            }
+            stale = Some(pending.revision.clone());
+        }
+        PendingRead::Absent => {}
+    }
+    // An interrupted rotation of this very file keeps what its own journal says about the old key.
+    let resumes_rotation = matches!(source, KeySource::Pending)
+        && journal.is_some_and(|journal| {
+            journal.kind == TransitionKind::Rotate
+                && journal.pending.as_deref() == staged.as_ref().map(|r| r.0.as_str())
+                && written_for_this_file(cfg, journal)
+        });
+    let keep = displaced.is_some() && !resumes_rotation;
+    if keep {
+        mark_recovery_kept(cfg, tr)?;
+    }
+    if let Some(revision) = stale {
+        ks.discard_pending(&revision)
+            .map_err(|error| format!("the stale pending key could not be discarded: {error}"))?;
+    }
+    let revision = match staged {
+        Some(revision) => revision,
+        None => {
+            let revision = ks.write_pending(key).map_err(|error| error.to_string())?;
+            match ks.read_pending() {
+                Ok(Some(read)) if read.key.as_str() == key.as_str() => revision,
+                Ok(_) => return Err("the staged key could not be read back".into()),
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+    };
+    if let Some(primary) = displaced {
+        ks.write_recovery(primary)
+            .map_err(|error| format!("the current primary key could not be retained: {error}"))?;
+        match ks.read_recovery() {
+            Ok(Some(read)) if read.as_str() == primary.as_str() => {}
+            Ok(_) => return Err("the retained primary key could not be read back".into()),
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    make_primary(ks, key, Some(&revision)).map_err(|error| error.to_string())?;
+    Ok(keep)
+}
+
+/// A key store that refuses writes: the primary key may open the file, nothing else is done.
+fn recover_read_only(
+    cfg: &EncryptedStoreConfig,
+    ks: &mut dyn ProtectedKeySession,
+    error: KeyStoreError,
+) -> RecoveryReport {
+    let refused = |error: KeyStoreError| {
+        RecoveryReport::blocked(BlockedReason::KeyStoreUnavailable {
+            slot: "write".to_string(),
+            error,
+        })
+    };
+    // Finishing a restore renames database files, so it is refused with everything else.
+    if std::fs::symlink_metadata(crate::restore::journal_path(&cfg.db.path)).is_ok() {
+        return refused(error);
+    }
+    let path = cfg.db.effective_path();
+    match file_present(&path) {
+        Ok(true) => {}
+        Ok(false) => return RecoveryReport::blocked(BlockedReason::StoreMissing),
+        Err(error) => return RecoveryReport::from_error(error),
+    }
+    if is_plaintext_sqlite(&path) {
+        return RecoveryReport::blocked(BlockedReason::NotEncrypted);
+    }
+    let mut scan = scan_candidates(cfg, &path, ks);
+    match scan.opened.take() {
+        Some((KeySource::Primary, _)) => {
+            let mut report = RecoveryReport::new();
+            report.outcome = RecoveryOutcome::Degraded;
+            report.opened_with = Some(KeySource::Primary);
+            report
+                .pending_cleanup
+                .push(format!("key storage refuses writes: {error}"));
+            report
+        }
+        Some(_) => refused(error),
+        None => RecoveryReport::blocked(blocked_from_scan(scan)),
+    }
+}
+
 /// Reconcile under a held guard. Takes the key store's rotation lock (guard, then rotation lock,
 /// then database).
 pub(super) fn recover_locked(
     cfg: &EncryptedStoreConfig,
+    tr: &StoreTransition,
     faults: &dyn Faults,
 ) -> Result<RecoveryReport, LifecycleError> {
     let _ = faults;
@@ -1046,6 +1285,10 @@ pub(super) fn recover_locked(
                 .into(),
         ));
         return Ok(report);
+    }
+    // Refused before a restore rename or a key write can change anything.
+    if let Err(error) = ks.ensure_writable() {
+        return Ok(recover_read_only(cfg, ks, error));
     }
     // An interrupted restore decides which file the keys must open, so it goes first.
     match crate::recover_interrupted_restore_locked(&cfg.db) {
@@ -1084,72 +1327,24 @@ pub(super) fn recover_locked(
     let mut degraded: Option<String> = None;
 
     // Make the key that opens the file the canonical primary key.
-    match &source {
-        KeySource::Primary => {}
-        KeySource::Pending => {
-            if let PendingRead::Key(pending) = &slots.pending {
-                match make_primary(ks, &key, Some(&pending.revision)) {
-                    Ok(()) => report.steps.push(RecoveryStep::PendingPromoted),
-                    Err(reason) => degraded = Some(reason.to_string()),
-                }
+    let mut keep_recovery = false;
+    if source != KeySource::Primary {
+        match adopt_key(cfg, ks, tr, slots, journal.as_ref(), &source, &key) {
+            Ok(keep) => {
+                keep_recovery = keep;
+                report.steps.push(match &source {
+                    KeySource::Pending => RecoveryStep::PendingPromoted,
+                    KeySource::LegacyStaging(alias) => RecoveryStep::LegacyStagingMigrated {
+                        alias: alias.clone(),
+                    },
+                    _ => RecoveryStep::PrimaryRestoredFromRecovery,
+                });
             }
-        }
-        KeySource::LegacyStaging(_) | KeySource::Recovery => {
-            // A pending key that does not open the file is dead weight: the file is not on it.
-            if let PendingRead::Key(stale) = &slots.pending {
-                if let Err(error) = ks.discard_pending(&stale.revision) {
-                    degraded = Some(format!(
-                        "the stale pending key could not be discarded: {error}"
-                    ));
-                }
-            }
-            if degraded.is_none() {
-                match make_primary(ks, &key, None) {
-                    Ok(()) => report.steps.push(match &source {
-                        KeySource::LegacyStaging(alias) => RecoveryStep::LegacyStagingMigrated {
-                            alias: alias.clone(),
-                        },
-                        _ => RecoveryStep::PrimaryRestoredFromRecovery,
-                    }),
-                    Err(reason) => degraded = Some(reason.to_string()),
-                }
-            }
+            Err(reason) => degraded = Some(reason),
         }
     }
 
     if degraded.is_none() {
-        // Leftover pending key: the file opens with the primary key, so it is redundant. The
-        // guard and the rotation lock are held, so no rotation of ours is using it.
-        match &source {
-            KeySource::Pending => {
-                // Promotion may have left the pending marker behind.
-                match ks.read_pending() {
-                    Ok(Some(pending)) => match ks.discard_pending(&pending.revision) {
-                        Ok(()) => report.steps.push(RecoveryStep::PendingDiscarded),
-                        Err(error) => report
-                            .pending_cleanup
-                            .push(format!("discard the pending key: {error}")),
-                    },
-                    Ok(None) => {}
-                    Err(error) => report
-                        .pending_cleanup
-                        .push(format!("read the pending key: {error}")),
-                }
-            }
-            _ => match &slots.pending {
-                PendingRead::Key(pending) => match ks.discard_pending(&pending.revision) {
-                    Ok(()) => report.steps.push(RecoveryStep::PendingDiscarded),
-                    Err(error) => report
-                        .pending_cleanup
-                        .push(format!("discard the pending key: {error}")),
-                },
-                PendingRead::Failed(error) => report
-                    .pending_cleanup
-                    .push(format!("read the pending key: {error}")),
-                PendingRead::Absent => {}
-            },
-        }
-
         // A legacy staging item that holds the key which now opens the file goes only after
         // canonical storage and a reopen readback prove recovery stays possible without it. This
         // also retries a deletion that failed earlier. An item holding any other key is left alone.
@@ -1197,26 +1392,108 @@ pub(super) fn recover_locked(
         }
 
         // The recovery slot protected a rotation that is now proven consistent (or holds the key
-        // that was just restored as primary), so it is redundant.
-        let rotation_settled = journal.as_ref().is_some_and(|journal| {
-            journal.kind == TransitionKind::Rotate
-                && !journal.retain_previous
-                && Phase::parse(&journal.phase).is_some_and(|phase| phase >= Phase::OldRetained)
-        });
+        // that was just restored as primary), so it is redundant. Never after it took a
+        // displaced primary, and on a journal's word only when it was written for this very file,
+        // the slot holds that rotation's old key and the file is on its old or new key. A journal
+        // copied along with the database says nothing about the original, which may still need it.
+        let rotation_settled = |held: &Key| {
+            journal.as_ref().is_some_and(|journal| {
+                journal.kind == TransitionKind::Rotate
+                    && !journal.retain_previous
+                    && written_for_this_file(cfg, journal)
+                    && Phase::parse(&journal.phase).is_some_and(|phase| phase >= Phase::OldRetained)
+                    && journal.is_old_key(held)
+                    && (journal.is_old_key(&key) || journal.is_new_key(&key))
+            })
+        };
         let from_recovery = matches!(source, KeySource::Recovery);
-        if report.pending_cleanup.is_empty()
-            && (rotation_settled || from_recovery)
-            && matches!(slots.recovery, SlotRead::Key(_))
-        {
-            match ks.clear_recovery() {
-                Ok(()) => report.steps.push(RecoveryStep::RecoverySlotCleared),
+        if report.pending_cleanup.is_empty() && !keep_recovery {
+            match ks.read_recovery() {
+                Ok(Some(held)) if rotation_settled(&held) || (from_recovery && held == key) => {
+                    match ks.clear_recovery() {
+                        Ok(()) => report.steps.push(RecoveryStep::RecoverySlotCleared),
+                        Err(error) => report
+                            .pending_cleanup
+                            .push(format!("clear the recovery slot: {error}")),
+                    }
+                }
+                Ok(_) => {}
                 Err(error) => report
                     .pending_cleanup
-                    .push(format!("clear the recovery slot: {error}")),
+                    .push(format!("read the recovery slot: {error}")),
             }
         }
 
-        if report.pending_cleanup.is_empty() && journal.is_some() {
+        // A pending key that does not open the file. It is discarded only when another slot holds
+        // it or the rotation journal proves it was never used; otherwise it moves to a free
+        // recovery slot, or stays where it is. The guard and the rotation lock are held, so no
+        // rotation of ours is using it.
+        let mut kept = None;
+        match ks.read_pending() {
+            Ok(None) => {}
+            Err(error) => report
+                .pending_cleanup
+                .push(format!("read the pending key: {error}")),
+            Ok(Some(pending)) => {
+                let recovery = ks.read_recovery();
+                let held = pending.key == key
+                    || matches!(&recovery, Ok(Some(held)) if *held == pending.key)
+                    || slots
+                        .legacy
+                        .iter()
+                        .any(|(_, slot)| holds(slot, &pending.key))
+                    || proves_unused(cfg, journal.as_ref(), &pending);
+                let mut discard = held;
+                let mut retained = false;
+                if !held {
+                    match recovery {
+                        Ok(slot) if slot.as_ref().is_none_or(|slot| *slot == key) => {
+                            let moved = mark_recovery_kept(cfg, tr).and_then(|()| {
+                                ks.write_recovery(&pending.key)
+                                    .map_err(|error| error.to_string())?;
+                                match ks.read_recovery() {
+                                    Ok(Some(read)) if read == pending.key => Ok(()),
+                                    Ok(_) => Err("it could not be read back".to_string()),
+                                    Err(error) => Err(error.to_string()),
+                                }
+                            });
+                            match moved {
+                                Ok(()) => {
+                                    discard = true;
+                                    retained = true;
+                                }
+                                Err(error) => report
+                                    .pending_cleanup
+                                    .push(format!("retain the pending key: {error}")),
+                            }
+                        }
+                        Ok(_) => {
+                            kept = Some(
+                                "a pending key that does not open the file is kept: the recovery slot holds another key"
+                                    .to_string(),
+                            );
+                        }
+                        Err(error) => report
+                            .pending_cleanup
+                            .push(format!("read the recovery slot: {error}")),
+                    }
+                }
+                if discard {
+                    match ks.discard_pending(&pending.revision) {
+                        Ok(()) => report.steps.push(if retained {
+                            RecoveryStep::PendingRetained
+                        } else {
+                            RecoveryStep::PendingDiscarded
+                        }),
+                        Err(error) => report
+                            .pending_cleanup
+                            .push(format!("discard the pending key: {error}")),
+                    }
+                }
+            }
+        }
+
+        if report.pending_cleanup.is_empty() && journal_exists(&cfg.db.path) {
             match clear_journals(&[cfg.db.path.as_path()]) {
                 Ok(()) => report.steps.push(RecoveryStep::JournalCleared),
                 Err(error) => report
@@ -1224,6 +1501,7 @@ pub(super) fn recover_locked(
                     .push(format!("remove the transition journal: {error}")),
             }
         }
+        report.pending_cleanup.extend(kept);
     }
 
     report.outcome = if degraded.is_some() {

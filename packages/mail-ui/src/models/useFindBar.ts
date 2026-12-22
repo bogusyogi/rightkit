@@ -24,6 +24,9 @@ export function useFindBar({ provider, onClose }: { provider: SearchProvider | n
   // behaviour as the old local listener: no IME guard, no outside press.
   useDismiss(() => onClose(), { imeGuard: false, outside: false });
 
+  // A message opened, closed or finished loading: take the provider's new count.
+  useEffect(() => provider?.subscribe?.(setResult), [provider]);
+
   // Run find on query/option change (debounced for non-empty queries).
   useEffect(() => {
     if (!provider) return;

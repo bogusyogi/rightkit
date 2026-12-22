@@ -84,6 +84,23 @@ Timeouts return `Unsettled`: a worker may still mutate storage. Factory admissio
 - `Store::generate_key(bytes)` returns a fresh random key (base64) without storing it, for rotation keys. `apple_helper::resolve_bundled(name)` finds and contains a helper inside the running app bundle (placement check only, no signature check).
 - `apple_helper`: one deadline covers the request write, the reply read and the helper exit; the helper is killed and reaped on every path. A `read` reply's `value` is unescaped into a zeroised buffer without a serde_json intermediate.
 
+## Read-only stores
+
+`Config::read_only()` makes a store that refuses every change with `Error::ReadOnly { op }`: `set`,
+`add_if_absent`, `delete`, `delete_if_equals`, `set_isolated`, slot and key-slot writes, and every
+rotation step (begin, commit, abort). The refusal comes before the OS store or the rotation lock is
+touched. Stores derived from it stay read-only. `get`, `exists`, `pending_rotation`,
+`rotation_status`, `access_admits_only_self` and `get_or_create_key` for a key that exists work as
+before; a missing key is refused, not created, and `rotation_status` creates no lock file. A database
+key session (`CredentialsKeyStore::lock_rotation`) still takes the real lock, so it may create the lock
+file, never a credential. A provider that replaces the refresh token on renewal needs a write: refuse
+that renewal before the call. It does not cover `apple_helper` or `protected_key`,
+which take no `Config`, and it does not restrain other programs or another store built without it.
+
+```rust,ignore
+let store = Store::open(Config::new(namespace).read_only());
+```
+
 ## Retained rotation store & native child execution
 
 Use `store.pinned()?` before `begin_rotation`, retaining that handle through external rekeying

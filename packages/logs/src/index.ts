@@ -1,6 +1,9 @@
 export const RIGHTKIT_LOGS_WRITE_COMMAND = 'rightkit_logs_write';
 export const RIGHTKIT_LOGS_COLLECT_COMMAND = 'rightkit_logs_collect';
 export const RIGHTKIT_LOGS_CLEAR_COMMAND = 'rightkit_logs_clear';
+export const RIGHTKIT_LOGS_TAIL_COMMAND = 'rightkit_logs_tail';
+export const RIGHTKIT_LOGS_CLEAR_NAMED_COMMAND = 'rightkit_logs_clear_named';
+export const RIGHTKIT_LOGS_REVEAL_COMMAND = 'rightkit_logs_reveal';
 
 export type LogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error';
 export type LogFieldValue = string | number | boolean | null | LogFieldValue[] | { [key: string]: LogFieldValue };
@@ -305,5 +308,61 @@ export function createLogsClient(config: LogsClientConfig): LogsClient {
     clear,
   };
 }
+/** Bytes read from the end of each log when the caller names no size. */
+const DEFAULT_TAIL_BYTES = 64 * 1024;
+
+/** One named log as a settings screen lists it. */
+export interface NamedLogFile {
+  /** The text to show for the log: its `label`, else its name. */
+  name: string;
+  /** The log's name, which `reveal` takes back. It is not a file system path. */
+  path: string;
+  tail: string;
+}
+
+export interface NamedLogsConfig {
+  /** Tauri invoke adapter. */
+  invoke: LogsInvoke;
+  /** The logs to list, in order. Each `name` is one the host registered natively. */
+  logs: readonly { name: string; label?: string }[];
+  /** Bytes `list` reads from the end of each log. The host caps a tail at 1 MiB. */
+  maxBytes?: number;
+  /** The text `list` shows as the tail of a log that could not be read. */
+  unavailableText?: string;
+}
+
+export interface NamedLogs {
+  /** The end of every configured log; one that cannot be read does not hide the others. */
+  list(): Promise<NamedLogFile[]>;
+  /** Shows a log in the system file manager; takes the `path` of a listed entry. */
+  reveal(path: string): Promise<void>;
+  /** The end of one log, by name. */
+  tail(name: string, maxBytes?: number): Promise<string>;
+  /** Deletes one log, by name. */
+  clear(name: string): Promise<void>;
+}
+
+/** Client for the host's named logs. Only names cross to the host, never a path. */
+export function createNamedLogs(config: NamedLogsConfig): NamedLogs {
+  const defaultBytes = config.maxBytes ?? DEFAULT_TAIL_BYTES;
+  const unavailable = config.unavailableText ?? 'This log could not be read.';
+  const tail = (name: string, maxBytes: number = defaultBytes): Promise<string> =>
+    config.invoke<string>(RIGHTKIT_LOGS_TAIL_COMMAND, { name, maxBytes });
+  return {
+    list: () => Promise.all(config.logs.map(async ({ name, label }) => ({
+      name: label ?? name,
+      path: name,
+      tail: await tail(name).catch(() => unavailable),
+    }))),
+    reveal: async (path) => {
+      await config.invoke(RIGHTKIT_LOGS_REVEAL_COMMAND, { name: path });
+    },
+    tail,
+    clear: async (name) => {
+      await config.invoke(RIGHTKIT_LOGS_CLEAR_NAMED_COMMAND, { name });
+    },
+  };
+}
+
 export * from './crash.js';
 export * from './recorder.js';

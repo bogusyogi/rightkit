@@ -1,63 +1,19 @@
-// The @rightkit/workspace-ui views, ready to render in MailRight: each one already sits inside
-// <WorkspaceHostProvider host={mailWorkspaceHost}>, so a host can mount (or lazy-load) them on their own.
-// workspace-ui's bare views throw at render without that provider.
-import type { ReactNode } from "react";
-import {
-  CalendarView as WorkspaceCalendarView,
-  ContactsView as WorkspaceContactsView,
-  DriveView as WorkspaceDriveView,
-  MeetView as WorkspaceMeetView,
-  TasksView as WorkspaceTasksView,
-  WorkspaceHostProvider,
-} from "@rightkit/workspace-ui";
+// The provider workspace-ui's navs and headless host readers render inside, supplying this package's workspace host.
+import { useMemo, type ComponentType, type ReactNode } from "react";
+import { WorkspaceHostProvider } from "@rightkit/workspace-ui/host";
 import { mailWorkspaceHost } from "./workspaceHost.js";
 
-/** Supplies MailRight's workspace host (`mailWorkspaceHost`) to every workspace view and nav below it. */
-export function MailWorkspaceProvider({ children }: { children?: ReactNode }) {
-  return <WorkspaceHostProvider host={mailWorkspaceHost}>{children}</WorkspaceHostProvider>;
-}
-
-/** workspace-ui's `CalendarView` inside `MailWorkspaceProvider`. */
-export function CalendarView() {
-  return (
-    <MailWorkspaceProvider>
-      <WorkspaceCalendarView />
-    </MailWorkspaceProvider>
+/** Supplies `mailWorkspaceHost` to everything below it, with the host app's `AccountSwitcher` when it passes one. */
+export function MailWorkspaceProvider({
+  children,
+  AccountSwitcher,
+}: {
+  children?: ReactNode;
+  AccountSwitcher?: ComponentType;
+}) {
+  const host = useMemo(
+    () => (AccountSwitcher ? { ...mailWorkspaceHost, AccountSwitcher } : mailWorkspaceHost),
+    [AccountSwitcher],
   );
-}
-
-/** workspace-ui's `TasksView` inside `MailWorkspaceProvider`. */
-export function TasksView() {
-  return (
-    <MailWorkspaceProvider>
-      <WorkspaceTasksView />
-    </MailWorkspaceProvider>
-  );
-}
-
-/** workspace-ui's `DriveView` inside `MailWorkspaceProvider`. */
-export function DriveView() {
-  return (
-    <MailWorkspaceProvider>
-      <WorkspaceDriveView />
-    </MailWorkspaceProvider>
-  );
-}
-
-/** workspace-ui's `ContactsView` inside `MailWorkspaceProvider`. */
-export function ContactsView() {
-  return (
-    <MailWorkspaceProvider>
-      <WorkspaceContactsView />
-    </MailWorkspaceProvider>
-  );
-}
-
-/** workspace-ui's `MeetView` inside `MailWorkspaceProvider`. */
-export function MeetView() {
-  return (
-    <MailWorkspaceProvider>
-      <WorkspaceMeetView />
-    </MailWorkspaceProvider>
-  );
+  return <WorkspaceHostProvider host={host}>{children}</WorkspaceHostProvider>;
 }

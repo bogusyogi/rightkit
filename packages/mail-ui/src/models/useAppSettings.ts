@@ -17,6 +17,8 @@ export function useSettingsView() {
 export function useReadingSettings() {
   const expandAll = useAppStore((s) => s.expandAll);
   const setExpandAll = useAppStore((s) => s.setExpandAll);
+  const oldestFirst = useAppStore((s) => s.oldestFirst);
+  const setOldestFirst = useAppStore((s) => s.setOldestFirst);
   const readingPane = useAppStore((s) => s.readingPane);
   const setReadingPane = useAppStore((s) => s.setReadingPane);
   const multiInbox = useAppStore((s) => s.multiInbox);
@@ -31,6 +33,13 @@ export function useReadingSettings() {
       set(on: boolean) {
         setExpandAll(on);
         setPref("expandAll", on);
+      },
+    },
+    oldestFirst: {
+      on: oldestFirst,
+      set(on: boolean) {
+        setOldestFirst(on);
+        setPref("oldestFirst", on);
       },
     },
     readingPane: {

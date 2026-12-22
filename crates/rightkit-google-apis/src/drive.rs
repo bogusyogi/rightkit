@@ -315,6 +315,42 @@ pub async fn upload_file(
         .map_err(String::from)?;
     Ok(raw_to_drive_file(raw))
 }
+/// The stored size in bytes of a binary Drive file, shared drives included.
+///
+/// Google-native files (Docs, Sheets, Slides, …) have no stored size and are an error.
+pub async fn file_size(
+    client_id: &str,
+    client_secret: &str,
+    refresh_token: &str,
+    file_id: &str,
+) -> Result<u64, String> {
+    // The API sends the size as a string.
+    #[derive(Deserialize)]
+    struct Meta {
+        size: String,
+    }
+    let g = Google::new(
+        client_id.to_string(),
+        client_secret.to_string(),
+        refresh_token.to_string(),
+    );
+    let file_id = rightkit_http::percent_encode_component(file_id);
+    let url = format!("{}/{}", FILES_ENDPOINT, file_id);
+    let meta: Meta = g
+        .get_json(
+            &url,
+            &[
+                ("fields", "size".to_string()),
+                ("supportsAllDrives", "true".to_string()),
+            ],
+        )
+        .await
+        .map_err(String::from)?;
+    meta.size
+        .parse()
+        .map_err(|e| format!("drive file size: {e}"))
+}
+
 /// Download a Drive file to bytes.
 ///
 /// * Google-native types (Docs, Sheets, Slides, …) → exported via

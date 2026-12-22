@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.3.0
+- Schema 23: attachment rows keep their Content-ID, so a stored listing carries `content_id`; new `db::attachment_content_ids_unknown` reports rows stored before it, which `db::save_message_attachments` fills in.
+- Added `db::list_threads_page` / `db::ListPage` (keyset cursor, unread only, sort, limit) and `db::count_threads`; the Snoozed list is now newest first.
+
+- New `db::search_threads_sorted` and `db::SearchPage` for relevance-ordered search.
+- New `db::take_new_mail` and `db::take_due_snoozes` report each new unread inbox message and each ended snooze once; account removal clears the new-mail mark.
+- New `db::snoozed_until`; `db::pending_ops_enqueue_messages` queues a label change for named messages only (`PendingOpRow::message_ids`).
+- New `db::thread_label_presence`, `db::set_message_label` and `db::refresh_thread_label`, so a bulk label change can be reversed message by message.
+- `db::MessageView` gains `draft`, set for a message carrying the Gmail `DRAFT` label.
+- Cache entries are encrypted at rest (new `MailStoreHost::cache_key`; old plaintext files are removed); attachment listings are read locally (`list_message_attachments`) and no longer duplicate on re-sync.
+- Added `db::list_settings`, `db::COMPOSE_DRAFT_PREFIX` and `db::reply_reference_ids`; removing an account removes its locally kept compose drafts.
+- A retry after an interrupted schema upgrade reuses the finished backup of the same version when it still passes the check, and removes the partial backups of dead processes before it checks free space.
+- `db::outbox_begin_send` refuses a failed send that already has `db::MAX_SEND_ATTEMPTS` (5) attempts, so a refused message stops being retried and stays `failed`.
+- `db::outbox_update_status` takes a new status, `unsent`: a send that never reached the server is recorded `failed` without counting an attempt.
+- New `db::outbox_send_again` claims a `failed` send that used up its attempts and resets its count. `db::list_outbox` lists such rows after the other live ones, ahead of held rows.
+- Breaking: `db::OutboxRow` gains `attempts` and `given_up`.
+- New `db::start_search_rebuild`, `db::stop_search_rebuild` and `db::SearchRebuildEvent`: a single background worker that finishes the v15 search index rebuild in bounded batches, borrowing the host's writer for one step at a time (bogusyogi/rightkit#1515).
+- `db::fts_index::rebuild_step` no longer re-indexes after another caller has swapped the new index in, which left the old index undropped; a batch size of zero counts as one (bogusyogi/rightkit#1564).
+- Breaking: `MailStoreHost` replaces `get_or_create_db_key`, `read_pending_db_key`, `promote_pending_db_key`, `new_db_key` and `begin_key_rotation` with `key_store() -> Arc<dyn ProtectedKeyStore>`; `KeyRotation` is removed. The protected-storage types are re-exported from `host`.
+- Breaking: `db::rekey(writer: &mut Option<Connection>, db_path, RekeyOptions)` replaces `rekey(&Connection)`. It closes the writer, drops the store lock, rotates through rightkit-db and reopens. The previous key is retained by default.
+- Breaking: `db::open_at` mints a key only when the database file does not exist. An existing file with no stored key is refused.
+- Breaking: features `sqlcipher-libtomcrypt` (default) and `sqlcipher-system` select the SQLCipher provider.
+- Breaking: `key_store()` returns `Result`; `OpenResult` gains `degraded`; `rekey` returns `Result<Option<String>, String>` (the degraded reason of the reopen); `RekeyOptions` gains `drop_retained`, and a rotation that would destroy a different retained key is refused without it.
+- New held-work API for a store carried over from an older install: `db::hold_carried_over(&mut Connection)` marks every queued, scheduled and failed send and every queued label change, once, so none goes out until the person decides; `db::held_list`, `db::held_send_again` and `db::held_discard` review, release and remove them (`HeldWork`, `HeldMessage`, `HeldChange`, `HeldSend`).
+- Breaking: `db::list_outbox` and `db::count_outbox_status` report a new status, `held`, and `list_outbox` sorts held rows after all others.
+- New `MailStoreHost::legacy_staging_accounts()` (none by default): accounts an earlier version staged a key change under, so a change it left unfinished is recovered.
+- New `db::current_key()`: the key that opened the held database, else the stored primary key; never minted.
+- Open and rekey run on rightkit-db's encrypted lifecycle. Existing keys and a `.rotation-pending` marker stay readable through rightkit-credentials' `CredentialsKeyStore`.
+
 ## 0.2.3
 
 - The doc comment of `set_download_base_url` no longer shows `option_env!` in its example: it now says the host passes a URL it baked in at its own build or read at run time. Documentation only; no code or API change.

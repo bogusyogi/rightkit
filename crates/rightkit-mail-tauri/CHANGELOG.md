@@ -1,0 +1,24 @@
+# Changelog
+
+## 0.1.0
+- On macOS an address clicked in an email opens the composer, not the default mail program.
+- A `mailto:` link that starts the app is kept until the renderer emits `<mailto_event>-ready`.
+- A link clicked in an email opens in the system browser on Windows too, and an address opens the composer; WebView2 opened a window of its own.
+- `list_threads` takes an optional `page` (`unreadOnly`, `sort`, `before`, `limit`); new `count_threads` command.
+- Native notifications for new mail and ended snoozes, posted while the webview is suspended; they follow the `notify`, `sound` and `notifyAccounts` preferences and name no sender or subject while locked.
+- `clear_attachment_cache` command, which also clears the image cache; `scan_file` scans only files in the Downloads folder.
+
+- `search_threads` takes an optional `offset` for relevance order.
+- `undo_labels` command; `bulk_action` and `relabel` return the labels they changed.
+- `open_external` writes spaces in a link as %20 instead of refusing it.
+- `mailto_status` and `mailto_set`: Windows registers `mailto:` only when asked, never at start-up, and removes only its own entry.
+- `drive_upload` takes the file as base64.
+- Optional auto-lock after inactivity and on sleep or screen lock, while the app lock is on.
+- Add the `message_invite`, `answer_invite` and `replace_filter` commands.
+- Commands for locally kept compose drafts and `discard_gmail_draft`; `send_email` and `schedule_send` take optional `localDraftId` and `gmailDraftId`.
+- First release: Tauri command wrappers, event bridge, approval announcement, image protocol
+  responder, app-lock commands and quit hand-off over `rightkit-mail-engine`.
+- `shell`: start-up order and refusals, the data-move window, data roots and instance holds, mailto
+  and second launch, updater, renderer log, legal receipt and preference services, window icon and
+  WebView2 profile, all configured by one `ShellConfig`.
+- `outbox_send_again` command, refused while outside changes are held.

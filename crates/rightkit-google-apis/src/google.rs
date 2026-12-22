@@ -26,6 +26,7 @@ use rightkit_http::{
 };
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -39,6 +40,57 @@ const BULK_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Response cap for bulk downloads, above rightkit-http's 32 MiB default.
 const BULK_MAX_BYTES: usize = 256 * 1024 * 1024;
+
+/// The body of a refused write while [`hold_writes`] is in force.
+pub const WRITES_HELD: &str = "Not done: outside changes are held in this session.";
+
+/// The one POST that only reads: Calendar freeBusy.
+pub(crate) const FREE_BUSY_URL: &str = "https://www.googleapis.com/calendar/v3/freeBusy";
+
+static HOLD_WRITES: AtomicBool = AtomicBool::new(false);
+static ON_REFUSED: OnceLock<fn(&str)> = OnceLock::new();
+
+/// Refuse, for the rest of this process, everything this crate would change at Google. There is
+/// no way to release it. Call it before any work that could reach Google starts: a request
+/// already on the wire is not recalled.
+///
+/// Every request through [`Google`] other than a GET or the Calendar freeBusy POST then fails
+/// before any network use, token refresh included, as `GoogleError::Http { status: 403, body }`
+/// with [`WRITES_HELD`] as the body. Nothing was sent, so `delivery_uncertain` is false and the
+/// crate does not retry it. [`crate::oauth::run_flow`] is refused too. Token refresh for reads
+/// still happens. A caller's own requests through [`http_client`] are not covered.
+///
+/// `on_refused` runs once per refusal with the method and host (`POST gmail.googleapis.com`) or
+/// `sign-in`, never a path, an id or content, so a host can log it. The first call's callback stays.
+pub fn hold_writes(on_refused: fn(&str)) {
+    let _ = ON_REFUSED.set(on_refused);
+    HOLD_WRITES.store(true, Ordering::SeqCst);
+}
+
+pub(crate) fn writes_held() -> bool {
+    HOLD_WRITES.load(Ordering::SeqCst)
+}
+
+pub(crate) fn note_refused(what: &str) {
+    if let Some(on_refused) = ON_REFUSED.get() {
+        on_refused(what);
+    }
+}
+
+/// The refusal of [`hold_writes`] for one request.
+fn refuse_held_write(req: &Request) -> Result<(), GoogleError> {
+    let reads =
+        req.method == Method::Get || (req.method == Method::Post && req.url == FREE_BUSY_URL);
+    if reads || !writes_held() {
+        return Ok(());
+    }
+    let host = req.url.split('/').nth(2).unwrap_or_default();
+    note_refused(&format!("{} {host}", req.method.as_str()));
+    Err(GoogleError::Http {
+        status: 403,
+        body: WRITES_HELD.to_string(),
+    })
+}
 
 /// Build a transport for the OS proxy, falling back to the environment proxy.
 /// `ProxyMode::System` refuses some Windows setups (a PAC script, per-scheme routes,
@@ -65,6 +117,7 @@ pub fn http_client() -> Result<&'static AsyncClient, String> {
                     ..ClientConfig::default()
                 })
             })
+            .map(|client| client.on_attempt_outcome(crate::gmail::observe_attempt))
             .map_err(|e| e.to_string())
         })
         .as_ref()
@@ -392,7 +445,8 @@ impl Google {
         Ok(())
     }
 
-    /// Authenticated POST of a JSON body, returning the parsed JSON response.
+    /// Authenticated POST of a JSON body, returning the parsed JSON response. A 2xx answer that cannot be read
+    /// is `Uncertain`: Google took the call.
     pub async fn post_json<B: serde::Serialize, T: DeserializeOwned>(
         &self,
         url: &str,
@@ -402,7 +456,10 @@ impl Google {
         let resp = self
             .send_authed(|access| json_call(json_request(Request::post(url), &bytes), access))
             .await?;
-        parse_json(url, &resp)
+        parse_json(url, &resp).map_err(|error| match error {
+            GoogleError::Parse(message) => GoogleError::Uncertain(message),
+            other => other,
+        })
     }
 
     /// Authenticated PUT of a JSON body, returning the parsed JSON response.
@@ -474,6 +531,11 @@ impl Google {
     where
         F: Fn(&str) -> Request,
     {
+        // A held write is refused before the token is minted. The request is built only to
+        // read its method and URL.
+        if writes_held() {
+            refuse_held_write(&build(""))?;
+        }
         let access = self.access_token().await?;
         match self.send_with_backoff(&build, &access).await {
             Err(GoogleError::Http { status: 401, .. }) => {
@@ -500,6 +562,8 @@ impl Google {
         // Gmail accepted a send would otherwise duplicate the message. A 429 still
         // surfaces as RateLimitedAfter for the batch backoff.
         let req = build(access).retry(gmail_retry_policy());
+        // Checked again here, at the one network call, for a hold set while the token was minted.
+        refuse_held_write(&req)?;
         let resp = http_client()
             .map_err(GoogleError::Transient)?
             .send_any(&req)
@@ -532,13 +596,9 @@ pub fn classify_send_error(method: Method, error: &HttpError) -> GoogleError {
     if method.is_idempotent() {
         return GoogleError::Transient(message);
     }
-    let may_have_been_sent = match error {
-        HttpError::Transport { connect_phase, .. } => !connect_phase,
-        HttpError::Timeout { phase, .. } => *phase != rightkit_http::Phase::Connect,
-        HttpError::Cancelled => true,
-        _ => false,
-    };
-    if may_have_been_sent {
+    // Only an error that proves nothing was sent may be `Transient`: a send that fails so is
+    // retried without limit.
+    if error.request_may_have_been_delivered() {
         GoogleError::Uncertain(message)
     } else {
         GoogleError::Transient(message)

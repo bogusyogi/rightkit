@@ -80,9 +80,61 @@ function liftBreaks(node: ChildNode): ChildNode[] {
 
 type SignatureRow = { element: Element; nodes: ChildNode[]; text: string };
 
+const HTML_SIGNATURE = /<\/?(a|b|br|div|em|font|h[1-6]|i|img|li|ol|p|span|strong|table|td|tr|u|ul)(\s[^<>]*)?\/?>/i;
+const BLOCK_TAGS = new Set(["P", "DIV", "TABLE", "TBODY", "THEAD", "TR", "UL", "OL", "LI", "CENTER", "BLOCKQUOTE", "H1", "H2", "H3", "H4", "H5", "H6"]);
+
+/** A signature written as HTML; anything else is plain text, shown as typed. */
+export function isHtmlSignature(signature: string): boolean {
+  return HTML_SIGNATURE.test(signature);
+}
+
+/** Block elements become their content on lines of its own, so that a signature is one paragraph
+ *  of `<br>`-separated lines, the shape `replaceSignatureBlock` finds again. */
+function flattenBlocks(node: Node, out: Node[]): void {
+  const lineBreak = () => {
+    if (out.length && out[out.length - 1].nodeName !== "BR") out.push(node.ownerDocument!.createElement("br"));
+  };
+  for (const child of Array.from(node.childNodes)) {
+    if (child.nodeName === "STYLE") continue;
+    // Indentation of the HTML source is not text.
+    if (child.nodeType === 3 && /\n/.test(child.textContent ?? "") && !child.textContent?.trim()) continue;
+    if (BLOCK_TAGS.has(child.nodeName)) {
+      lineBreak();
+      flattenBlocks(child, out);
+      lineBreak();
+    } else {
+      out.push(child);
+    }
+  }
+}
+
+/** A signature as inline HTML: sanitized when written as HTML, escaped when plain. */
+export function signatureHtml(signature: string): string {
+  if (!isHtmlSignature(signature)) return plainToHtml(signature);
+  const doc = new DOMParser().parseFromString(sanitizeHtml(signature), "text/html");
+  const nodes: Node[] = [];
+  flattenBlocks(doc.body, nodes);
+  while (nodes[nodes.length - 1]?.nodeName === "BR") nodes.pop();
+  const box = doc.createElement("div");
+  box.append(...nodes);
+  return box.innerHTML;
+}
+
+/** The text of each line of a signature, as the compose body shows it. */
+function signatureLines(signature: string): string[] {
+  if (!isHtmlSignature(signature)) return signature.replace(/\s+$/, "").split(/\r?\n/);
+  const doc = new DOMParser().parseFromString(signatureHtml(signature), "text/html");
+  const lines = [""];
+  for (const node of Array.from(doc.body.childNodes).flatMap(liftBreaks)) {
+    if (node.nodeName === "BR") lines.push("");
+    else lines[lines.length - 1] += node.textContent ?? "";
+  }
+  return lines;
+}
+
 /**
  * Swap the signature block of a compose body: a "--" line followed by exactly the lines of
- * `oldSignature`. Signatures are plain text; the new one goes in as text, so nothing in it is markup.
+ * `oldSignature`. A plain-text signature goes in as text, an HTML one sanitized (`signatureHtml`).
  * An empty `newSignature` removes the block. An empty `oldSignature` means there is none yet, and the
  * new one is inserted above the forwarded-message marker or the quote header, else at the end.
  * Returns null when there is nothing to do, a hand-edited block is there, or the old block cannot be
@@ -98,7 +150,6 @@ export function replaceSignatureBlock(
   quoteHeader?: (when: string, who: string) => string,
 ): string | null {
   const normal = (s: string) => s.replace(/\s+/g, " ").trim();
-  const lines = (s: string) => s.replace(/\s+$/, "").split(/\r?\n/);
   const markers = forwardMarkers.map(normal).filter(Boolean);
   const header = quoteHeader
     ? new RegExp(
@@ -139,8 +190,10 @@ export function replaceSignatureBlock(
 
   const signatureBlock = () => {
     const block = doc.createDocumentFragment();
-    block.append("-- ");
-    for (const line of lines(newSignature)) block.append(doc.createElement("br"), line);
+    block.append("-- ", doc.createElement("br"));
+    const template = doc.createElement("template");
+    template.innerHTML = signatureHtml(newSignature);
+    block.append(template.content);
     return block;
   };
 
@@ -161,7 +214,7 @@ export function replaceSignatureBlock(
     return doc.body.innerHTML;
   }
 
-  const wanted = ["--", ...lines(oldSignature).map(normal)];
+  const wanted = ["--", ...signatureLines(oldSignature).map(normal)];
   const limit = forwarded >= 0 ? forwarded : rows.length;
   for (let start = 0; start + wanted.length <= limit; start++) {
     const { element } = rows[start];
@@ -206,12 +259,21 @@ export function plainToHtml(s: string): string {
   return esc.replace(/\r?\n/g, "<br>");
 }
 
+/** A `cid:` value is untrusted: a malformed percent escape is kept as written, never thrown. */
+function decodeCid(cid: string): string {
+  try {
+    return decodeURIComponent(cid);
+  } catch {
+    return cid;
+  }
+}
+
 /** Rewrite `src="cid:…"` inline-image refs to their resolved data URL (when the
  *  cid→url map has an entry). */
 export function rewriteCids(html: string, map?: Record<string, string>): string {
   if (!map) return html;
   return html.replace(/src\s*=\s*(["']?)cid:([^"'\s>]+)\1/gi, (whole, _q, cid) => {
-    const url = map[cid] || map[decodeURIComponent(cid)];
+    const url = map[cid] || map[decodeCid(cid)];
     return url ? `src="${url}"` : whole;
   });
 }

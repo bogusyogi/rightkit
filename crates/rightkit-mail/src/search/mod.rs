@@ -20,6 +20,9 @@ pub mod store;
 pub mod thread_sql;
 
 pub use paging::{SearchCursor, SEARCH_PAGE_SIZE};
-pub use planner::{search_threads_page, search_threads_scoped};
+pub use planner::{
+    search_threads_page, search_threads_scoped, search_threads_sorted, SearchPage,
+    QUERY_ERROR_PREFIX,
+};
 pub use search_terms::SearchTerms;
 pub use store::{SearchRow, SearchStore};

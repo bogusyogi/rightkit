@@ -14,16 +14,20 @@
 //!   remains: the next opener sees it and must recover before ordinary use.
 //! - The journal `<db>.transition-journal` names the old and new root identities (path plus the
 //!   filesystem's file and directory identity). A relocation takes the guard of both roots and
-//!   writes the journal beside both, so an opener at either path meets it. It holds no secrets.
+//!   writes the journal beside both, so an opener at either path meets it. It holds no keys; a
+//!   rotation journal holds a salted digest of its old and new key ([`KeyDigests`]) and the key
+//!   store's own revision id of the staged key.
 //! - Lock order is fixed: transition guard, then the key store's rotation lock, then the database
 //!   operation. Several guards (a relocation) are taken in path order under the same bounded wait.
 
 use super::error::LifecycleError;
+use super::keystore::Key;
 use crate::{DbError, StoreLock};
 use rightkit_fs::atomic::{atomic_write_with_access_denied_retry, AccessDeniedRetry};
 use rightkit_fs::transient::{retry_transient, retry_transient_fs, TRANSIENT_RETRY};
 use rightkit_fs::{AtomicWriteOptions, FileKey};
 use std::collections::HashMap;
+use std::hash::{BuildHasher, DefaultHasher, Hasher, RandomState};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -227,6 +231,53 @@ pub(crate) struct Journal {
     pub old_root: RootIdentity,
     pub new_root: Option<RootIdentity>,
     pub relocation: Option<RelocationJournal>,
+    /// Rotation only. `None` for every other journal and for one written by an earlier version,
+    /// which therefore authorizes no change to a key slot.
+    pub keys: Option<KeyDigests>,
+}
+
+impl Journal {
+    pub(crate) fn is_old_key(&self, key: &Key) -> bool {
+        self.keys
+            .is_some_and(|keys| key_digest(keys.salt, key) == keys.old)
+    }
+
+    pub(crate) fn is_new_key(&self, key: &Key) -> bool {
+        self.keys
+            .is_some_and(|keys| key_digest(keys.salt, key) == keys.new)
+    }
+}
+
+/// Which two keys a rotation journal is about. Key slots can be shared by copies of a database, so
+/// a journal beside one copy says nothing about a slot unless the slot holds one of these.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct KeyDigests {
+    salt: [u64; 2],
+    old: u64,
+    new: u64,
+}
+
+impl KeyDigests {
+    pub(crate) fn of(old: &Key, new: &Key) -> Self {
+        // `RandomState` is seeded from the OS, and each instance differs.
+        let random = || RandomState::new().build_hasher().finish();
+        let salt = [random(), random()];
+        Self {
+            salt,
+            old: key_digest(salt, old),
+            new: key_digest(salt, new),
+        }
+    }
+}
+
+/// The std hasher over the salt and the key. A toolchain may change its algorithm: a digest from
+/// another build then matches nothing, and recovery keeps every key.
+fn key_digest(salt: [u64; 2], key: &Key) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    hasher.write_u64(salt[0]);
+    hasher.write_u64(salt[1]);
+    hasher.write(key.as_bytes());
+    hasher.finish()
 }
 
 #[derive(Clone, Debug)]
@@ -330,6 +381,12 @@ fn encode(journal: &Journal) -> Result<String, LifecycleError> {
         journal.pending.as_deref().unwrap_or("-"),
     );
     push_line(&mut out, "id", &journal.id.to_string());
+    if let Some(keys) = journal.keys {
+        let [a, b] = keys.salt;
+        push_line(&mut out, "key_salt", &format!("{a}:{b}"));
+        push_line(&mut out, "old_key_digest", &keys.old.to_string());
+        push_line(&mut out, "new_key_digest", &keys.new.to_string());
+    }
     push_root(&mut out, "old", &journal.old_root)?;
     if let Some(new_root) = &journal.new_root {
         push_root(&mut out, "new", new_root)?;
@@ -376,6 +433,16 @@ fn parse_root(fields: &HashMap<String, String>, prefix: &str) -> Option<RootIden
         path: PathBuf::from(path),
         file,
         dir,
+    })
+}
+
+/// Absent or unreadable digests are `None`: the keys are then kept.
+fn parse_keys(fields: &HashMap<String, String>) -> Option<KeyDigests> {
+    let (a, b) = fields.get("key_salt")?.split_once(':')?;
+    Some(KeyDigests {
+        salt: [a.parse().ok()?, b.parse().ok()?],
+        old: fields.get("old_key_digest")?.parse().ok()?,
+        new: fields.get("new_key_digest")?.parse().ok()?,
     })
 }
 
@@ -469,6 +536,7 @@ fn decode(text: &str) -> Option<Journal> {
         } else {
             None
         },
+        keys: parse_keys(&fields),
     };
     if relocation_v2 {
         let metadata = journal.relocation.as_ref()?;

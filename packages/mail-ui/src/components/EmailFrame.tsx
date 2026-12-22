@@ -7,7 +7,7 @@
 // (search/paint/clear via the CSS Custom Highlight API — paint-only, no DOM
 // mutation) and intercepts Ctrl/Cmd+F inside the iframe to open the app FindBar
 // instead of WebView2's native find.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { EMPTY_IMG_SRC, isSafeDataImageSrc, isLocalCachedImg } from "../lib/imageTrust.js";
 import { sanitizeHtml } from "../lib/html.js";
 import { getEmailFrameShortcuts } from "../lib/emailFrameShortcuts.js";
@@ -59,6 +59,14 @@ function prepareBody(html: string, loadImages: boolean): string {
   doc.querySelectorAll("source").forEach((source) => {
     const srcset = source.getAttribute("srcset") || "";
     if (/\bhttps?:|\bdata:image\//i.test(srcset)) source.removeAttribute("srcset");
+  });
+  // Every link asks for a new window: the shell refuses the window and opens the address in the
+  // system browser. In-place navigation is blocked by the page's CSP, and WebKit runs no listener
+  // of ours in a frame without scripts, so nothing else can act on a click.
+  doc.querySelectorAll("a[href], area[href]").forEach((link) => {
+    if ((link.getAttribute("href") || "").trim().startsWith("#")) return;
+    link.setAttribute("target", "_blank");
+    link.setAttribute("rel", "noopener noreferrer");
   });
   return doc.body.innerHTML;
 }
@@ -172,13 +180,13 @@ export function EmailFrame({
       matchesRef.current = findLiteralMatches(full, q, opts);
       return matchesRef.current.length;
     },
-    paint: (activeLocalIndex: number) => {
+    paint: (activeLocalIndex: number, scroll = true) => {
       const { doc, win } = liveDoc();
       if (!doc?.body || !win) return;
       const ranges = rangesForMatches(matchesRef.current, doc, win);
       applyHighlights(ranges, activeLocalIndex, win);
       const active = ranges[activeLocalIndex];
-      if (active) active.startContainer.parentElement?.scrollIntoView({ block: "center" });
+      if (active && scroll) active.startContainer.parentElement?.scrollIntoView({ block: "center" });
     },
     clear: () => {
       matchesRef.current = [];
@@ -255,22 +263,33 @@ export function EmailFrame({
       attempts += 1;
       if (attempts < 120) raf = window.requestAnimationFrame(watch);
     };
-    iframe.addEventListener("load", setup);
+    // A frame registers before its document has loaded: register again once it has, so an open
+    // find searches the text that is really there.
+    const loaded = () => {
+      setup();
+      if (registerFind && findId) registerFind(findId, api);
+    };
+    iframe.addEventListener("load", loaded);
     setup();
     raf = window.requestAnimationFrame(watch);
     return () => {
       if (raf) window.cancelAnimationFrame(raf);
-      iframe.removeEventListener("load", setup);
+      iframe.removeEventListener("load", loaded);
       detach();
     };
-  }, [html, loadImages]);
+  }, [html, loadImages, registerFind, findId, api]);
+
+  // Sanitising parses the whole message, so it runs only when the body or the image permission
+  // changes. The look is applied on every render, so a theme change still reaches the frame.
+  const body = useMemo(() => prepareBody(html, loadImages), [html, loadImages]);
 
   return (
     <iframe
       ref={ref}
       className={className}
-      sandbox="allow-same-origin"
-      srcDoc={buildReaderDoc(prepareBody(html, loadImages), look ?? mailReaderDocument())}
+      // allow-popups: a clicked link reaches the shell, which opens no window (see prepareBody).
+      sandbox="allow-same-origin allow-popups"
+      srcDoc={buildReaderDoc(body, look ?? mailReaderDocument())}
       title={title}
       onLoad={() => {
         fit();

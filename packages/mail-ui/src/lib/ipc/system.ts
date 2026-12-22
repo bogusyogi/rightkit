@@ -67,6 +67,23 @@ export function lockApp(): Promise<AppLockStatus> {
   return invoke<AppLockStatus>("lock_app");
 }
 
+/** Minutes without input before the shell locks an app whose lock is on; 0 turns auto-lock off. */
+export function setAutoLock(minutes: number): Promise<void> {
+  return invoke<void>("set_auto_lock", { minutes });
+}
+
+/** Who opens `mailto:` links for this user; `unsupported` where the package registers it. */
+export type MailtoOwner = "unsupported" | "nobody" | "ours" | "other";
+
+export function mailtoStatus(): Promise<MailtoOwner> {
+  return invoke<MailtoOwner>("mailto_status");
+}
+
+/** `replace` must be true to write over another program's registration. */
+export function mailtoSet(enabled: boolean, replace = false): Promise<MailtoOwner> {
+  return invoke<MailtoOwner>("mailto_set", { enabled, replace });
+}
+
 export function noteWindowHiddenForIdle(): Promise<void> {
   return invoke<void>("rk_shell_idle_note", { hidden: true });
 }

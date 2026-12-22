@@ -126,12 +126,167 @@ fn clean_addrs(s: &str) -> String {
         .join(", ")
 }
 
+/// A header value with every control character (CR and LF included) turned into a space, so no
+/// value can start a header of its own.
+fn header_value(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Whether `entry` (`addr@host.tld` or `Name <addr@host.tld>`) holds a usable address.
+fn has_address(entry: &str) -> bool {
+    let addr = match (entry.rfind('<'), entry.strip_suffix('>')) {
+        (Some(open), Some(inner)) => inner.get(open + 1..).unwrap_or_default(),
+        _ => entry,
+    };
+    let Some((local, domain)) = addr.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && !domain.contains('@')
+        && !addr.chars().any(|c| {
+            c.is_control()
+                || c.is_whitespace()
+                || matches!(
+                    c,
+                    '<' | '>' | '(' | ')' | ',' | ';' | ':' | '"' | '\\' | '[' | ']'
+                )
+        })
+}
+
+/// The first entry of a recipient list that holds no usable address. A comma inside a quoted
+/// name or angle brackets does not split entries.
+pub fn invalid_recipient(list: &str) -> Option<&str> {
+    let (mut quoted, mut angle, mut escaped) = (false, false, false);
+    let bad = list
+        .split(|c: char| {
+            if escaped {
+                escaped = false;
+                return false;
+            }
+            match c {
+                '\\' if quoted => escaped = true,
+                '"' => quoted = !quoted,
+                '<' if !quoted => angle = true,
+                '>' if !quoted => angle = false,
+                ',' => return !quoted && !angle,
+                _ => {}
+            }
+            false
+        })
+        .map(str::trim)
+        .find(|entry| !entry.is_empty() && !has_address(entry));
+    bad
+}
+
+/// The byte length of the tag at the start of `s`, quoted `>` characters included.
+fn tag_len(s: &str) -> usize {
+    let mut quote = None;
+    for (i, c) in s.char_indices() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if c == '>' => return i + 1,
+            None => {}
+        }
+    }
+    s.len()
+}
+
+/// An image the HTML body carried as a `data:` URL, moved to a part of its own.
+struct InlineImage {
+    cid: String,
+    mime_type: String,
+    data_b64: String,
+}
+
+/// Rewrite every `<img src="data:image/…;base64,…">` of an HTML body to a `cid:` reference and
+/// return the images, to be sent as `multipart/related` parts.
+fn extract_inline_images(body: &str) -> (String, Vec<InlineImage>) {
+    const SRC: &str = " src=\"data:image/";
+    let mut out = String::with_capacity(body.len());
+    let mut images = Vec::new();
+    let mut rest = body;
+    while let Some(start) = rest.find("<img") {
+        let (before, from_tag) = rest.split_at(start);
+        out.push_str(before);
+        let (tag, after) = from_tag.split_at(tag_len(from_tag));
+        rest = after;
+        let parsed = tag.find(SRC).and_then(|at| {
+            let value_at = at + " src=\"".len();
+            let value = tag.get(value_at..)?;
+            let value = value.get(..value.find('"')?)?;
+            let (mime_type, data_b64) = value.strip_prefix("data:")?.split_once(";base64,")?;
+            Some((value_at, value.len(), mime_type, data_b64))
+        });
+        let Some((value_at, value_len, mime_type, data_b64)) = parsed else {
+            out.push_str(tag);
+            continue;
+        };
+        let mut id = [0u8; 12];
+        let _ = getrandom::fill(&mut id);
+        let cid = format!("{}@inline", rightkit_fs::digest::hex(&id));
+        out.push_str(tag.get(..value_at).unwrap_or_default());
+        out.push_str("cid:");
+        out.push_str(&cid);
+        out.push_str(tag.get(value_at + value_len..).unwrap_or_default());
+        images.push(InlineImage {
+            cid,
+            mime_type: header_value(mime_type),
+            data_b64: data_b64.to_string(),
+        });
+    }
+    out.push_str(rest);
+    (out, images)
+}
+
+/// The body with its own headers: one text part, or `multipart/related` when the HTML carries
+/// inline images.
+fn body_part(body: &str, is_html: bool) -> String {
+    let ctype = if is_html { "text/html" } else { "text/plain" };
+    let text_headers = format!(
+        "Content-Type: {ctype}; charset=\"UTF-8\"\r\nContent-Transfer-Encoding: 8bit\r\n\r\n"
+    );
+    let (html, images) = if is_html {
+        extract_inline_images(body)
+    } else {
+        (body.to_string(), Vec::new())
+    };
+    if images.is_empty() {
+        return format!("{text_headers}{html}");
+    }
+    let boundary = mime_boundary();
+    let mut out = format!(
+        "Content-Type: multipart/related; boundary=\"{boundary}\"; type=\"{ctype}\"\r\n\r\n\
+         --{boundary}\r\n{text_headers}{html}\r\n"
+    );
+    for image in &images {
+        out.push_str(&format!(
+            "--{boundary}\r\nContent-Type: {}\r\nContent-Transfer-Encoding: base64\r\n\
+             Content-ID: <{}>\r\nContent-Disposition: inline\r\n\r\n",
+            image.mime_type, image.cid
+        ));
+        out.push_str(&wrap_b64(&image.data_b64));
+    }
+    out.push_str(&format!("--{boundary}--\r\n"));
+    out
+}
+
 /// Build an RFC 822 message. With no attachments it's a single `text/html`
 /// (when `is_html`) or `text/plain` part; with attachments it's `multipart/mixed`
 /// (body part + base64 attachment parts). The body is sent verbatim (HTML bodies
 /// are DOMPurify-sanitized in the webview first). Bcc is included so Gmail
 /// delivers to those recipients; Gmail strips the Bcc header from the copy.
-/// `in_reply_to` (the original Message-ID) threads replies for other clients.
+/// `in_reply_to` (the original Message-ID, or the whole reference chain oldest first with the
+/// parent last, space separated) threads replies for other clients. No header value can carry a
+/// line break. Images in an HTML body given as `data:` URLs are sent as `cid:` parts.
 #[allow(clippy::too_many_arguments)] // one argument per API field, as the host's call sites pass them
 pub fn build_raw_mime(
     from: &str,
@@ -144,11 +299,11 @@ pub fn build_raw_mime(
     in_reply_to: Option<&str>,
     attachments: &[OutgoingAttachment],
 ) -> String {
-    let to_c = clean_addrs(to);
-    let cc_c = clean_addrs(cc);
-    let bcc_c = clean_addrs(bcc);
+    let to_c = header_value(&clean_addrs(to));
+    let cc_c = header_value(&clean_addrs(cc));
+    let bcc_c = header_value(&clean_addrs(bcc));
     let mut h = String::new();
-    h.push_str(&format!("From: {from}\r\n"));
+    h.push_str(&format!("From: {}\r\n", header_value(from)));
     if !to_c.is_empty() {
         h.push_str(&format!("To: {to_c}\r\n"));
     }
@@ -158,20 +313,20 @@ pub fn build_raw_mime(
     if !bcc_c.is_empty() {
         h.push_str(&format!("Bcc: {bcc_c}\r\n"));
     }
-    h.push_str(&format!("Subject: {}\r\n", enc_header(subject)));
-    if let Some(mid) = in_reply_to {
-        if !mid.trim().is_empty() {
-            h.push_str(&format!("In-Reply-To: {mid}\r\n"));
-            h.push_str(&format!("References: {mid}\r\n"));
-        }
+    h.push_str(&format!(
+        "Subject: {}\r\n",
+        enc_header(&header_value(subject))
+    ));
+    let chain = header_value(in_reply_to.unwrap_or_default());
+    let references: Vec<&str> = chain.split_whitespace().collect();
+    if let Some(parent) = references.last() {
+        h.push_str(&format!("In-Reply-To: {parent}\r\n"));
+        h.push_str(&format!("References: {}\r\n", references.join("\r\n ")));
     }
     h.push_str("MIME-Version: 1.0\r\n");
-    let ctype = if is_html { "text/html" } else { "text/plain" };
 
     if attachments.is_empty() {
-        h.push_str(&format!("Content-Type: {ctype}; charset=\"UTF-8\"\r\n"));
-        h.push_str("Content-Transfer-Encoding: 8bit\r\n\r\n");
-        h.push_str(body);
+        h.push_str(&body_part(body, is_html));
         return h;
     }
 
@@ -181,16 +336,15 @@ pub fn build_raw_mime(
     ));
     // Body part.
     h.push_str(&format!("--{boundary}\r\n"));
-    h.push_str(&format!("Content-Type: {ctype}; charset=\"UTF-8\"\r\n"));
-    h.push_str("Content-Transfer-Encoding: 8bit\r\n\r\n");
-    h.push_str(body);
+    h.push_str(&body_part(body, is_html));
     h.push_str("\r\n");
     // Attachment parts.
     for a in attachments {
-        let mime = if a.mime_type.trim().is_empty() {
+        let mime = header_value(&a.mime_type);
+        let mime = if mime.is_empty() {
             "application/octet-stream"
         } else {
-            a.mime_type.trim()
+            mime.as_str()
         };
         let fname = header_safe_filename(&a.filename);
         h.push_str(&format!("--{boundary}\r\n"));

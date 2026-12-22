@@ -5,7 +5,7 @@ use super::*;
 use rightkit_db::rusqlite::types::ValueRef;
 use rightkit_mail::search::{SearchRow, SearchStore};
 
-pub use rightkit_mail::search::{SearchCursor, SEARCH_PAGE_SIZE};
+pub use rightkit_mail::search::{SearchCursor, SearchPage, SEARCH_PAGE_SIZE};
 
 impl SearchRow for ThreadRow {
     fn account_id(&self) -> &str {
@@ -130,5 +130,24 @@ pub fn search_threads_page(
         category,
         before,
         limit,
+    )
+}
+
+/// One page in the order `page` asks for (relevance or newest).
+pub fn search_threads_sorted(
+    conn: &Connection,
+    query: &str,
+    account: Option<&str>,
+    label: Option<&str>,
+    category: Option<&str>,
+    page: SearchPage<'_>,
+) -> Result<Vec<ThreadRow>, String> {
+    rightkit_mail::search::search_threads_sorted(
+        &ConnStore(conn),
+        query,
+        account,
+        label,
+        category,
+        page,
     )
 }

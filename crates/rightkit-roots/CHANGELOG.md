@@ -1,12 +1,14 @@
 # Changelog
 
+## 0.3.3 — 2026-12-22
+
+- A migration stopped mid-copy no longer leaves its temporary file behind for good: the state file names the file being written, and the next run removes that one and no other. Temporary files left by earlier versions are not removed.
+- New `AppRoot::remove_stopped_copy(src)`: removes that file under the writer lock without running the migration, so free space can be measured first.
+- Satisfy Rust 1.100.1 `clippy::needless_bool` in `same_link_target` (#2382).
+
 ## 0.3.2 — 2026-12-22
 
 - Add `AppRoot::migrate_at_launch` for an app's startup: a finished migration is recognised without the writer lock, a root that already holds the app's store is left alone, a launch waits for another launch that is migrating, and an interrupted copy is removed and made again. The state file records what the destination held before the copy (`destination_before`), so only copied entries are ever removed. `migrate_from` and `migrate_from_with` are unchanged.
-
-## 0.3.1 — 2026-12-17
-
-- Satisfy Rust 1.100.1 `clippy::needless_bool` in `same_link_target` (#2382).
 
 ## 0.3.0
 

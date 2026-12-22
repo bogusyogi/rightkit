@@ -5,6 +5,7 @@ import { defaultToastBus } from "@rightkit/react-shell";
 import { LABEL_COLORS } from "../lib/mail.js";
 import { buildInfo, type BuildInfo, type SendReq, type ThreadRef } from "../lib/ipc.js";
 import { useAppStore, UNDO_TOAST_MS } from "../store/index.js";
+import type { ComposeState } from "../store/types.js";
 import { useLabelActions } from "../hooks/useLabelActions.js";
 import { mailLabels } from "../lib/host.js";
 import { undoLastAction } from "./mailActions.js";
@@ -74,7 +75,12 @@ export function useMailContextMenu(options: MailContextMenuOptions = {}) {
 
 /** Set while a send is waiting on its warnings. `dispatchSend` is useSend's. */
 export function usePresendCheck(
-  dispatchSend: (req: SendReq, draftId: string | null, archiveRef: ThreadRef | null) => void,
+  dispatchSend: (
+    req: SendReq,
+    draftId: string | null,
+    archiveRef: ThreadRef | null,
+    draft?: ComposeState,
+  ) => void,
 ) {
   const presend = useAppStore((s) => s.presend);
   const setPresend = useAppStore((s) => s.setPresend);
@@ -84,7 +90,7 @@ export function usePresendCheck(
     sendAnyway() {
       const p = presend;
       setPresend(null);
-      dispatchSend(p.req, p.draftId, p.archiveRef);
+      dispatchSend(p.req, p.draftId, p.archiveRef, p.draft);
     },
     keepEditing: () => setPresend(null),
   };

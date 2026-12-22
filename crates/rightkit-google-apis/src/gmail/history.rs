@@ -166,9 +166,12 @@ pub async fn run_delta_sync_typed<A: IncrementalSyncApi>(
             // fetch — correctly absent, safe to drop.
             Err(GoogleError::Http { status: 404, .. }) => {}
             // Any other failure (after retries) is unreconciled.
-            Err(_) => {
+            Err(e) => {
                 failed += 1;
-                failed_ids.push(id);
+                // A rate-limited one is left out of `failed_ids`: it is never given up.
+                if !batch_fetch::is_throttled(&e) {
+                    failed_ids.push(id);
+                }
             }
         }
     }

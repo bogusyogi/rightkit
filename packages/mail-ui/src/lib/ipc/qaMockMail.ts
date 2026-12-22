@@ -19,7 +19,20 @@ export function listThreads(args: InvokeArgs) {
   } else if (category) {
     rows = rows.filter((thread) => thread.labels.includes(category));
   }
-  return rows;
+  // A list call nests its paging options; a count passes unreadOnly at the top.
+  const page = (args?.page as InvokeArgs | undefined) ?? args;
+  if (page?.unreadOnly) rows = rows.filter((thread) => thread.unread);
+  const dir = page?.sort === "oldest" ? -1 : 1;
+  const order = (
+    a: { last_message_at: number; account_id: string; thread_id: string },
+    b: { last_message_at: number; account_id: string; thread_id: string },
+  ) =>
+    dir * (b.last_message_at - a.last_message_at) ||
+    `${a.account_id}:${a.thread_id}`.localeCompare(`${b.account_id}:${b.thread_id}`);
+  rows = [...rows].sort(order);
+  const before = page?.before as Parameters<typeof order>[0] | null | undefined;
+  if (before) rows = rows.filter((thread) => order(thread, before) > 0);
+  return typeof page?.limit === "number" ? rows.slice(0, page.limit) : rows;
 }
 
 export function searchThreads(args: InvokeArgs) {
@@ -60,8 +73,10 @@ export function searchThreads(args: InvokeArgs) {
       .toLowerCase();
     return textTerms.every((term) => haystack.includes(term));
   });
+  // A set `offset` is relevance paging; the mock keeps date order and skips that many.
+  const offset = typeof args?.offset === "number" ? args.offset : null;
   return matches
-    .filter(afterCursor)
+    .filter((thread) => offset !== null || afterCursor(thread))
     .sort(
       (a, b) =>
         b.last_message_at - a.last_message_at ||
@@ -69,7 +84,7 @@ export function searchThreads(args: InvokeArgs) {
           `${b.account_id}:${b.thread_id}`,
         ),
     )
-    .slice(0, 200);
+    .slice(offset ?? 0, (offset ?? 0) + 200);
 }
 
 export function getThread(args: InvokeArgs) {

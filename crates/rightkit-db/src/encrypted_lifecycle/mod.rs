@@ -60,5 +60,7 @@ pub use rotate::{
 };
 #[doc(hidden)]
 pub use rotate::{Faults, Killed, RekeyFault, RekeyStep};
-pub use store::{EncryptedStore, EncryptedStoreConfig, HostQuiesce, ManagedPool, StoreValidate};
+pub use store::{
+    DetachedStore, EncryptedStore, EncryptedStoreConfig, HostQuiesce, ManagedPool, StoreValidate,
+};
 pub use transition::{RootIdentity, StoreTransition, TransitionKind, TransitionOptions};

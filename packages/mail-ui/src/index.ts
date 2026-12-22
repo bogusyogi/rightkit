@@ -2,24 +2,15 @@
 // Every module is also importable directly by subpath, e.g. `<package>/lib/foo`.
 
 export * from "./appName.js";
-export * from "./components/AccountSwitcher.js";
-export * from "./components/AttachmentPdfPreview.js";
-export * from "./components/AttachmentPreviewModal.js";
-export * from "./components/ComposeEditor.js";
 export * from "./components/EmailFrame.js";
-export * from "./components/FindBar.js";
-export * from "./components/HeldWorkBar.js";
-export * from "./components/HeldWorkDialog.js";
 export * from "./models/useHeldWork.js";
 export { useDialogModel } from "./models/useDialogModel.js";
 export type { DialogRequest } from "./models/useDialogModel.js";
 export { startPerfMonitor } from "./lib/perfMonitor.js";
 export type { PerfSink } from "./lib/perfMonitor.js";
-export * from "./components/RecipientField.js";
 export * from "./hooks/dialog.js";
 export * from "./hooks/useAppDataEffects.js";
 export * from "./hooks/useAppEventBindings.js";
-export * from "./hooks/useCompose.js";
 export * from "./hooks/useImageTrust.js";
 export * from "./hooks/useInboxAttachmentPreview.js";
 export * from "./hooks/useLabelActions.js";
@@ -30,6 +21,7 @@ export * from "./hooks/useRemoteImages.js";
 export * from "./hooks/useSearchCoverage.js";
 export * from "./hooks/useSearchRouting.js";
 export * from "./hooks/useSend.js";
+export * from "./hooks/useTextFind.js";
 export * from "./hooks/useThreadView.js";
 export * from "./lib/attachmentPdf.js";
 export * from "./lib/attachmentTypes.js";
@@ -86,7 +78,7 @@ export { configureMailHost, mailHost, mailLabels } from "./lib/host.js";
 export type { AppViewId, MailHost, MailHostConfig, ReaderDocumentLook } from "./lib/host.js";
 export { defaultMailLabels } from "./lib/labels.js";
 export type { MailLabels } from "./lib/labels.js";
-export { useComposeModel } from "./models/useComposeModel.js";
+export { useComposeModel, useComposeDrafts } from "./models/useComposeModel.js";
 export type { RecipientFieldName, RecipientSuggestion } from "./models/useComposeModel.js";
 export { useRecipientField, splitRecipients } from "./models/useRecipientField.js";
 export type { RecipientFieldOptions } from "./models/useRecipientField.js";
@@ -98,12 +90,13 @@ export {
   COMPOSE_FONT_SIZES,
   COMPOSE_HEADING_LEVELS,
 } from "./models/useComposeEditor.js";
-export type { ComposeEditorOptions } from "./models/useComposeEditor.js";
+export type { ComposeEditorHandle, ComposeEditorOptions } from "./models/useComposeEditor.js";
 export { useAttachmentPreview } from "./models/useAttachmentPreview.js";
 export type { AttachmentPreviewKind, SheetPreview } from "./models/useAttachmentPreview.js";
 export { useAttachmentPdfPreview, AttachmentPdfViewer } from "./models/useAttachmentPdfPreview.js";
 export { useAliasSignatureDraft } from "./models/useAliasSignatureDraft.js";
 export type { AliasSignatureDraftOptions } from "./models/useAliasSignatureDraft.js";
+export { useBulkLabels, snoozeProblem } from "./models/useBulkLabels.js";
 export { useInboxModel } from "./models/useInboxModel.js";
 export type { InboxListItem, InboxModelOptions, InboxSection } from "./models/useInboxModel.js";
 export {
@@ -119,6 +112,7 @@ export type { HighlightSegment, ThreadRowOptions } from "./models/useThreadRow.j
 export { useReaderView } from "./models/useReaderView.js";
 export { useReaderToolbar } from "./models/useReaderToolbar.js";
 export { useReaderMessage } from "./models/useReaderMessage.js";
+export { useMessageInvite } from "./models/useMessageInvite.js";
 export { useMessageMenu } from "./models/useMessageMenu.js";
 export type { MessageMenuId, MessageMenuItem, SnoozePreset } from "./models/useMessageMenu.js";
 export {
@@ -151,6 +145,7 @@ export { useAppSwitcher, mailWindowControlActions } from "./models/useAppSwitche
 export { useMailSearchBox } from "./models/useMailSearchBox.js";
 export type { SearchSuggestion } from "./models/useMailSearchBox.js";
 export { useAccountSwitcher } from "./models/useAccountSwitcher.js";
+export { useMailtoSetting } from "./models/useMailtoSetting.js";
 export { useMailSidebar } from "./models/useMailSidebar.js";
 export type { MailSidebarOptions } from "./models/useMailSidebar.js";
 export { useAccountSettings } from "./models/useAccountSettings.js";
@@ -177,21 +172,5 @@ export {
 } from "./models/useAppSettings.js";
 export { createMailSecrets, createSemanticModelsBackend } from "./models/settingsBackends.js";
 export { reportFailure, reportRenderError } from "./lib/reportFailure.js";
-export * from "./views/BuildInfoLine.js";
-export * from "./views/ComposeView.js";
-export * from "./views/InboxCategoryTabs.js";
-export * from "./views/InboxEmptyState.js";
-export * from "./views/InboxFolderBanner.js";
-export * from "./views/InboxSearchChips.js";
-export * from "./views/InboxThreadRow.js";
-export * from "./views/InboxToolbar.js";
-export * from "./views/InboxView.js";
-export * from "./views/InboxVirtualList.js";
-export * from "./views/ReaderMessage.js";
-export * from "./views/ReaderMoreMenu.js";
-export * from "./views/ReaderToolbar.js";
-export * from "./views/ReaderView.js";
-export * from "./views/SearchCoverageBanner.js";
-export * from "./views/Sidebar.js";
 export * from "./workspaceHost.js";
 export * from "./workspaceViews.js";

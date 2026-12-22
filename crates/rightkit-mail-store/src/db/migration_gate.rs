@@ -7,6 +7,8 @@
 //! * Older, in the default (installed) folder, any channel: a verified backup
 //!   first; no backup (not enough free disk included), no migration. A dev
 //!   build is a full build installed in place, so it follows the release rule.
+//!   A retry after an interrupted run reuses that run's backup when it still
+//!   passes the check, and removes the partial backups of dead processes.
 //! * Older, `dev` channel in a folder chosen explicitly (data-dir override):
 //!   migrated without a backup. A release build backs up there too.
 //! * RightKit's `.migrating` marker brackets every file-backed migration; one
@@ -23,7 +25,7 @@ use super::{Connection, SCHEMA_VERSION};
 use crate::host::{host, Channel};
 use rightkit_db::rusqlite::params;
 use rightkit_db::DbError;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Created before any migration step; deliberately not a numbered schema step,
 /// so it exists before stepping begins and needs no `SCHEMA_VERSION` bump.
@@ -93,6 +95,60 @@ fn short_outcome(err: &str) -> String {
     format!("failed: {flat}")
 }
 
+/// The process that was writing `name`, when `name` is a partial pre-migration backup of `db_name`
+/// or a side file of one: `.<db>.pre-<..>.bak.rktmp-<pid>-<n>[-journal|-wal|-shm]`.
+fn partial_backup_writer(name: &str, db_name: &str) -> Option<u32> {
+    let rest = name.strip_prefix(&format!(".{db_name}.pre-"))?;
+    let (_, tail) = rest.split_once(".bak.rktmp-")?;
+    tail.split('-').next()?.parse().ok()
+}
+
+/// Remove the partial backups a dead process left beside the database. A finished backup never
+/// matches. Best effort: what stays is named in the failure message.
+fn remove_dead_partial_backups(db_path: &Path) {
+    let (Some(dir), Some(db_name)) = (db_path.parent(), db_path.file_name()) else {
+        return;
+    };
+    let db_name = db_name.to_string_lossy();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let dead = partial_backup_writer(&name, &db_name)
+            .is_some_and(|pid| !rightkit_fs::process_alive(pid));
+        if dead {
+            if let Err(e) = std::fs::remove_file(entry.path()) {
+                log(db_path, &format!("partial backup {name} not removed: {e}"));
+            }
+        }
+    }
+}
+
+/// A finished backup of version `stored` that an interrupted run left and that still passes the
+/// check. It counts only when that run had started its steps (its marker is from `stored`), or
+/// nothing has written the database since the backup: an older one could be missing later changes.
+fn reusable_backup(
+    db_path: &Path,
+    key: &str,
+    stored: i64,
+    messages: Option<i64>,
+) -> Option<PathBuf> {
+    let started = rightkit_db::pending_marker(db_path).is_some_and(|marker| marker.from == stored);
+    let modified = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let written = modified(db_path)?.max(
+        modified(&migration_backup::sidecar(db_path, "-wal")).unwrap_or(std::time::UNIX_EPOCH),
+    );
+    let prefix = format!("{}.pre-v{stored}-", db_path.file_name()?.to_string_lossy());
+    std::fs::read_dir(db_path.parent()?)
+        .ok()?
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.starts_with(&prefix) && name.ends_with(".bak")
+        })
+        .map(|entry| entry.path())
+        .filter(|path| started || modified(path).is_some_and(|at| at >= written))
+        .find(|path| migration_backup::verify(path, key, stored, messages).is_ok())
+}
+
 /// Run the migration behind the gate. See the module docs for the rules.
 pub(crate) fn gate_and_migrate(
     conn: &Connection,
@@ -125,25 +181,26 @@ pub(crate) fn gate_and_migrate(
         (Channel::Dev, DirKind::Override) => ("override-folder", false),
     };
 
-    // Free space first: a release build never migrates without room for the backup.
+    let mut reused = None;
+    let mut plan = None;
     if backup_first {
-        if let Err(reason) =
+        let refused = |reason: String| backup_refusal(db_path, stored, channel, short, &reason);
+        // Before the space check: a dead run's partial copy must not count against it.
+        remove_dead_partial_backups(db_path);
+        let messages = migration_backup::message_count(conn).map_err(refused)?;
+        reused = reusable_backup(db_path, key, stored, messages);
+        if reused.is_none() {
+            // Free space first: a release build never migrates without room for the backup.
             migration_backup::check_free_space_on(db_path, db_path, policy.free_bytes)
-        {
-            return Err(backup_refusal(db_path, stored, channel, short, &reason));
+                .map_err(refused)?;
+            plan = Some(BackupPlan {
+                key,
+                from: stored,
+                messages,
+            });
         }
     }
-    let plan = if backup_first {
-        let messages = migration_backup::message_count(conn)
-            .map_err(|reason| backup_refusal(db_path, stored, channel, short, &reason))?;
-        Some(BackupPlan {
-            key,
-            from: stored,
-            messages,
-        })
-    } else {
-        None
-    };
+    let takes_backup = plan.is_some();
 
     let started_at = now_stamp();
     let result = migrate_with(conn, Some(db_path), plan);
@@ -154,7 +211,7 @@ pub(crate) fn gate_and_migrate(
         // as a failed migration. The stored version is re-read so "unchanged" is never claimed
         // for a database that has moved.
         Err(e)
-            if backup_first
+            if takes_backup
                 && !matches!(e, DbError::MigrationFailed { .. })
                 && stored_version(conn) == Ok(stored) =>
         {
@@ -173,6 +230,7 @@ pub(crate) fn gate_and_migrate(
         Ok(r) => (
             r.backup
                 .as_ref()
+                .or(reused.as_ref())
                 .and_then(|p| p.file_name())
                 .map_or_else(|| "none".to_string(), |n| n.to_string_lossy().into_owned()),
             r.interrupted_previous.clone(),
