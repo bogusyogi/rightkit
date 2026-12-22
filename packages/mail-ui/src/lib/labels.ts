@@ -11,6 +11,11 @@ export interface MailLabels {
   composeDriveRoot: string;
   composeDriveAttached(filename: string): string;
   composeGroupEmpty(name: string): string;
+  composeGroupNotAdded(name: string): string;
+  composeAttachmentMissed(names: string): string;
+  composeAttachmentsTooLarge(name: string, maxMb: number): string;
+  composeAiNotApplied: string;
+  draftNotStored(textKept: boolean): string;
   composeGroupAdded(count: number, name: string): string;
   composeAiProofread: string;
   composeAiShorter: string;
@@ -19,6 +24,11 @@ export interface MailLabels {
   composeScheduleNeedsTime: string;
 
   sendNeedsRecipient: string;
+  sendInvalidRecipient(entry: string): string;
+  draftDiscardConfirm: string;
+  draftDiscardFailed(error: string): string;
+  draftKeptLocally(error: string): string;
+  draftImagesUnreadable: string;
   sendDone: string;
   sendScheduled: string;
   scheduleNeedsRecipient: string;
@@ -152,6 +162,14 @@ export const defaultMailLabels: Readonly<MailLabels> = {
   composeDriveRoot: "My Drive",
   composeDriveAttached: (filename) => `Attached ${filename} from Drive`,
   composeGroupEmpty: (name) => `"${name}" has no members with email addresses.`,
+  composeGroupNotAdded: (name) => `"${name}" was not added: its draft is no longer open.`,
+  composeAttachmentMissed: (names) => `${names} was not attached: its draft was closed before the file was ready.`,
+  composeAttachmentsTooLarge: (name, maxMb) => `${name} was not attached: files on one message can total ${maxMb} MB.`,
+  composeAiNotApplied: "The rewrite was not applied because another draft is open now.",
+  draftNotStored: (textKept) =>
+    textKept
+      ? "The draft's files could not be saved on this computer; only its text is saved. Remove some files before you quit."
+      : "The draft could not be saved on this computer. Copy its text before you quit.",
   composeGroupAdded: (count, name) => `Added ${count} from ${name}`,
   composeAiProofread: "Proofread",
   composeAiShorter: "Make shorter",
@@ -160,6 +178,11 @@ export const defaultMailLabels: Readonly<MailLabels> = {
   composeScheduleNeedsTime: "Pick a time to schedule.",
 
   sendNeedsRecipient: "Add a recipient before sending.",
+  sendInvalidRecipient: (entry) => `"${entry}" is not a valid email address.`,
+  draftDiscardConfirm: "Discard this draft? Its text and attachments will be deleted.",
+  draftDiscardFailed: (error) => `The draft could not be removed from Gmail: ${error}`,
+  draftKeptLocally: (error) => `Gmail did not save the draft. It is kept on this computer. ${error}`,
+  draftImagesUnreadable: "The draft's images could not all be read, so it was not opened. It is unchanged in Gmail.",
   sendDone: "Message sent",
   sendScheduled: "Send scheduled",
   scheduleNeedsRecipient: "Add a recipient before scheduling.",

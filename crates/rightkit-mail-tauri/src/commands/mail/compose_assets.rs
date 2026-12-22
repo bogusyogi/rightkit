@@ -21,11 +21,17 @@ pub use send_req::SendReq;
 pub async fn send_email(
     engine: State<'_, rightkit_mail_engine::engine::Engine>,
     req: SendReq,
+    local_draft_id: Option<String>,
+    gmail_draft_id: Option<String>,
 ) -> Result<(), String> {
     rightkit_mail_engine::engine::forward(
         &engine,
         "drafts.send_email",
-        serde_json::json!({ "req": req }),
+        serde_json::json!({
+            "req": req,
+            "local_draft_id": local_draft_id,
+            "gmail_draft_id": gmail_draft_id,
+        }),
     )
     .await
     .map(|_| ())
@@ -68,6 +74,8 @@ pub async fn inline_image_refs(
     engine: State<'_, rightkit_mail_engine::engine::Engine>,
     account_id: String,
     message_id: String,
+    // The images as they are, uncached: a reopened draft has to send them again.
+    raw_data: Option<bool>,
 ) -> Result<Vec<InlineImageRef>, String> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     let raw = rightkit_mail_engine::engine::forward(
@@ -78,6 +86,17 @@ pub async fn inline_image_refs(
     .await?;
     let imgs: Vec<rightkit_google_apis::attachments::InlineImage> =
         serde_json::from_value(raw).map_err(|e| format!("inline_image_refs: {e}"))?;
+    if raw_data == Some(true) {
+        return Ok(imgs
+            .into_iter()
+            .map(|im| InlineImageRef {
+                cid: im.cid,
+                mime_type: im.mime_type,
+                hash: String::new(),
+                data_b64: im.data_b64,
+            })
+            .collect());
+    }
     // base64 decode + image normalize + disk cache is CPU/IO heavy: keep it
     // off the async workers.
     run_blocking("inline_image_refs", move || {

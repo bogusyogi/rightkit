@@ -119,11 +119,18 @@ pub async fn schedule_send(
     engine: State<'_, rightkit_mail_engine::engine::Engine>,
     req: SendReq,
     send_at: i64,
+    local_draft_id: Option<String>,
+    gmail_draft_id: Option<String>,
 ) -> Result<(), String> {
     rightkit_mail_engine::engine::forward(
         &engine,
         "drafts.schedule_send",
-        serde_json::json!({ "req": req, "send_at": send_at }),
+        serde_json::json!({
+            "req": req,
+            "send_at": send_at,
+            "local_draft_id": local_draft_id,
+            "gmail_draft_id": gmail_draft_id,
+        }),
     )
     .await
     .map(|_| ())

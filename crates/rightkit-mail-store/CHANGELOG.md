@@ -9,6 +9,7 @@
 - New `db::thread_label_presence`, `db::set_message_label` and `db::refresh_thread_label`, so a bulk label change can be reversed message by message.
 - `db::MessageView` gains `draft`, set for a message carrying the Gmail `DRAFT` label.
 - Cache entries are encrypted at rest (new `MailStoreHost::cache_key`; old plaintext files are removed); attachment listings are read locally (`list_message_attachments`) and no longer duplicate on re-sync.
+- Added `db::list_settings`, `db::COMPOSE_DRAFT_PREFIX` and `db::reply_reference_ids`; removing an account removes its locally kept compose drafts.
 - A retry after an interrupted schema upgrade reuses the finished backup of the same version when it still passes the check, and removes the partial backups of dead processes before it checks free space.
 - `db::outbox_begin_send` refuses a failed send that already has `db::MAX_SEND_ATTEMPTS` (5) attempts, so a refused message stops being retried and stays `failed`.
 - `db::outbox_update_status` takes a new status, `unsent`: a send that never reached the server is recorded `failed` without counting an attempt.

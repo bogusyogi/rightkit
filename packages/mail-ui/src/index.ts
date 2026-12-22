@@ -78,7 +78,7 @@ export { configureMailHost, mailHost, mailLabels } from "./lib/host.js";
 export type { AppViewId, MailHost, MailHostConfig, ReaderDocumentLook } from "./lib/host.js";
 export { defaultMailLabels } from "./lib/labels.js";
 export type { MailLabels } from "./lib/labels.js";
-export { useComposeModel } from "./models/useComposeModel.js";
+export { useComposeModel, useComposeDrafts } from "./models/useComposeModel.js";
 export type { RecipientFieldName, RecipientSuggestion } from "./models/useComposeModel.js";
 export { useRecipientField, splitRecipients } from "./models/useRecipientField.js";
 export type { RecipientFieldOptions } from "./models/useRecipientField.js";

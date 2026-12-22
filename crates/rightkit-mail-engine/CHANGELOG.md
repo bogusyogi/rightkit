@@ -10,6 +10,7 @@
 - `drafts.send_email` refused by the app lock before the outbox row exists says so in its own words, apart from a lock that lands later.
 - Remote images load by default only for a profile that saved that choice.
 - Add `workspace.message_invite`, `workspace.answer_invite` and `settings.replace_filter`.
+- Compose safety: encrypted local drafts (`drafts.local_*`), `drafts.discard_gmail_draft`, a sent message's Gmail draft is removed, recipients are checked before a send, and replies carry RFC 822 Message-IDs.
 - A scheduled send that failed, offline included, is retried by the sync loop once its time has passed; only the quit drain retried it.
 - Each background sync writes one timing line to the performance log: duration, peak parallel fetches, rate-limit replies and waits.
 - `LicencePolicy::free_accounts`: the engine refuses a new account at that count without Pro; connected accounts and re-authorisation are unaffected.

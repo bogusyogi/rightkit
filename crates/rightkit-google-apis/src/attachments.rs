@@ -12,6 +12,8 @@ pub struct AttachmentMeta {
     pub filename: String,
     pub mime_type: String,
     pub size: i64,
+    /// Content-ID without `<>`, when an HTML body can reference the part as `cid:`.
+    pub content_id: Option<String>,
 }
 
 /// An inline image referenced by `cid:` in an HTML body. `cid` is the
@@ -79,6 +81,7 @@ fn walk_parts(p: &Part, out: &mut Vec<AttachmentMeta>) {
                         filename: p.filename.clone(),
                         mime_type: p.mime_type.clone(),
                         size: body.size.unwrap_or(0),
+                        content_id: content_id(p),
                     });
                 }
             }

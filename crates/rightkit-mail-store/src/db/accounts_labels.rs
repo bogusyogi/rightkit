@@ -28,6 +28,40 @@ pub fn remove_setting(conn: &Connection, key: &str) -> Result<(), String> {
         .map(|_| ())
         .map_err(|e| format!("remove setting {key}: {e}"))
 }
+/// Every `(key, value)` setting whose key starts with `prefix`, ordered by key.
+pub fn list_settings(conn: &Connection, prefix: &str) -> Result<Vec<(String, String)>, String> {
+    settings()
+        .list(conn, prefix)
+        .map_err(|e| format!("list settings {prefix}: {e}"))
+}
+
+/// The settings key prefix of the locally kept compose drafts, `<prefix><account>:<id>`.
+pub const COMPOSE_DRAFT_PREFIX: &str = "compose_draft:";
+
+/// The RFC 822 Message-IDs a reply refers to, oldest first with the parent last: the stored ids of
+/// the thread up to `message_id`, or, with none given, of the whole thread. Drafts are left out.
+pub fn reply_reference_ids(
+    conn: &Connection,
+    account_id: &str,
+    thread_id: &str,
+    message_id: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let mut ids = crate::db::query_map_collect(
+        conn,
+        "SELECT rfc822_message_id FROM messages
+          WHERE account_id = ?1 AND thread_id = ?2 AND rfc822_message_id <> ''
+            AND COALESCE(label_ids, '') NOT LIKE '%\"DRAFT\"%'
+            AND (?3 IS NULL OR internal_date <=
+                 (SELECT internal_date FROM messages WHERE account_id = ?1 AND id = ?3))
+          ORDER BY internal_date DESC LIMIT 20",
+        params![account_id, thread_id, message_id],
+        "reply references",
+        |r| r.get::<_, String>(0),
+    )?;
+    ids.reverse();
+    Ok(ids)
+}
+
 /// Color palette cycled per account so the unified inbox can color-code rows.
 const ACCOUNT_COLORS: &[&str] = &[
     "#C46A3D", "#6E8B6B", "#B07A84", "#7E8AA8", "#B59A52", "#8A6BA8",

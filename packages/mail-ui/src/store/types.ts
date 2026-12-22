@@ -103,13 +103,29 @@ export type ComposeState = {
   attachments: OutAttachment[];
   gmailDraftId: string | null;
   bodyHtml?: string;
+  /** Holds something worth keeping even if it is unchanged since its editor opened. */
+  keep?: boolean;
+  /** Mark of the content the Gmail draft last received; kept with the local copy. */
+  gmailSynced?: string;
 };
-export type PendingSend = { req: SendReq; draftId: string | null };
+export type PendingSend = {
+  req: SendReq;
+  draftId: string | null;
+  /** The compose as it was sent, for Undo and for a send that was never queued. */
+  draft: ComposeState;
+  /** Send & Archive: the thread, and whether archiving it worked. */
+  archiveRef: { account_id: string; thread_id: string } | null;
+  archived: Promise<boolean>;
+  /** Whether the local copy was written. */
+  saved: Promise<boolean>;
+};
 export type Presend = {
   req: SendReq;
   draftId: string | null;
   archiveRef: { account_id: string; thread_id: string } | null;
   warnings: string[];
+  /** The compose the warnings are about, as it was then. */
+  draft?: ComposeState;
 };
 export type SenderCard = {
   email: string;
@@ -238,6 +254,8 @@ export interface AppFields {
   aiModel: string;
   trustReport: TrustReport | null;
   compose: ComposeState | null;
+  /** Drafts set aside, in the order they were; each is also kept in the encrypted database. */
+  minimized: ComposeState[];
   aliases: SendAsInfo[];
   sending: boolean;
   pendingSend: PendingSend | null;
@@ -336,6 +354,10 @@ export interface AppActions {
   clearUndo: () => void;
   sigFor: (from: string, accountId?: string) => string;
   loadAliases: (accountId?: string) => void;
+  /** Open `next`, setting aside whatever is open. */
+  openDraft: (next: ComposeState) => void;
+  minimizeCompose: () => void;
+  restoreCompose: (nonce: number) => void;
   openCompose: () => void;
   openComposeTo: (to: string, subject: string, body: string) => void;
   openReply: (m: ThreadMessage, all: boolean) => void;
