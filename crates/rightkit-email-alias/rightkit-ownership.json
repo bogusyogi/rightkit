@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-email-alias",
+  "capabilities": [
+    {
+      "capability": "email-alias",
+      "summary": "Email alias create and remove at SimpleLogin, Addy.io and Fastmail (masked email): one fixed host per provider, owner approval per change, checked inputs and replies, fixed-text errors; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}
