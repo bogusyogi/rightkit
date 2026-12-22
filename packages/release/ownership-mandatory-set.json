@@ -2,8 +2,8 @@
   "schema": 1,
   "source": {
     "table": "private-audits/TABLE1-MANDATORY.md:56-78 (M1-M23 requirement catalog; M24-M25 added 2026-10-21, pending)",
-    "versions": "registry readback 2026-10-19 after the mandatory-set publish (#790): min = registryMax = the live version",
-    "note": "min = registryMax = the required version: the live registry version of the published mandatory set (#790). Raise both with each mandatory-set publish."
+    "versions": "first set from the registry readback of 2026-10-19 after the mandatory-set publish (#790); an entry added or raised later holds the version set then",
+    "note": "min is the required version and the floor the check enforces. registryMax records the registry version that floor was taken from when the entry was last set or raised; it is not the live latest and nothing enforces it. The two are kept equal: raise both together."
   },
   "defaultProfile": "desktop",
   "defaultApps": [

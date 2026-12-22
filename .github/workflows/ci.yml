@@ -210,6 +210,22 @@ jobs:
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1, 7-Zip when Windows has no unzip
         with:
           tool: cargo-deny@0.20.2,cargo-audit@0.22.2
+      # rightkit-tts-qwen-sys builds ggml with Vulkan on Windows (ci/gate.config.json feature set "vulkan"): it needs
+      # vulkan-1.lib and glslc, which the hosted runner lacks. The same pinned LunarG SDK as publish.yml (rk#2371).
+      - name: Provision the pinned Vulkan SDK (rightkit-tts, rightkit-tts-qwen-sys, rightkit-tts-qwen)
+        if: ${{ contains(matrix.tokens, 'rust:rightkit-tts') }}
+        shell: bash
+        env:
+          VULKAN_SDK_VERSION: "1.4.321.1"
+          VULKAN_SDK_SHA256: "baaa4f7ca11ed3d82aa1c102b21208915485bbaa473068c763daa425cca468bd"
+        run: |
+          set -euo pipefail
+          installer="$RUNNER_TEMP/vulkansdk-windows-X64-${VULKAN_SDK_VERSION}.exe"
+          curl --fail --silent --show-error --location --output "$installer" "https://sdk.lunarg.com/sdk/download/${VULKAN_SDK_VERSION}/windows/vulkansdk-windows-X64-${VULKAN_SDK_VERSION}.exe"
+          echo "${VULKAN_SDK_SHA256}  ${installer}" | sha256sum --check --strict
+          "$installer" install --accept-licenses --default-answer --confirm-command
+          test -f "/c/VulkanSDK/${VULKAN_SDK_VERSION}/Lib/vulkan-1.lib"
+          test -f "/c/VulkanSDK/${VULKAN_SDK_VERSION}/Bin/glslc.exe"
       # The gate's compiled crates and the gate binary, from the newest run of this job's cache key, so a crate compiles
       # incrementally. The gate's pass records (gate-home/cache) are never restored: every planned step runs and earns its
       # own verdict here, and an unsigned record from a cache could otherwise stand in for one.
@@ -519,6 +535,22 @@ jobs:
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
           restore-cache: ${{ github.event_name == 'workflow_dispatch' }}
+      # rightkit-tts-qwen-sys builds ggml with Vulkan on Windows (ci/gate.config.json feature set "vulkan"): it needs
+      # vulkan-1.lib and glslc, which the hosted runner lacks. The same pinned LunarG SDK as publish.yml (rk#2371).
+      - name: Provision the pinned Vulkan SDK (rightkit-tts, rightkit-tts-qwen-sys, rightkit-tts-qwen)
+        if: ${{ contains(matrix.tokens, 'rust:rightkit-tts') }}
+        shell: bash
+        env:
+          VULKAN_SDK_VERSION: "1.4.321.1"
+          VULKAN_SDK_SHA256: "baaa4f7ca11ed3d82aa1c102b21208915485bbaa473068c763daa425cca468bd"
+        run: |
+          set -euo pipefail
+          installer="$RUNNER_TEMP/vulkansdk-windows-X64-${VULKAN_SDK_VERSION}.exe"
+          curl --fail --silent --show-error --location --output "$installer" "https://sdk.lunarg.com/sdk/download/${VULKAN_SDK_VERSION}/windows/vulkansdk-windows-X64-${VULKAN_SDK_VERSION}.exe"
+          echo "${VULKAN_SDK_SHA256}  ${installer}" | sha256sum --check --strict
+          "$installer" install --accept-licenses --default-answer --confirm-command
+          test -f "/c/VulkanSDK/${VULKAN_SDK_VERSION}/Lib/vulkan-1.lib"
+          test -f "/c/VulkanSDK/${VULKAN_SDK_VERSION}/Bin/glslc.exe"
       # The gate's compiled crates and the gate binary, from the newest run of this job's cache key, so a crate compiles
       # incrementally. The gate's pass records (gate-home/cache) are never restored: every planned step runs and earns its
       # own verdict here, and an unsigned record from a cache could otherwise stand in for one.

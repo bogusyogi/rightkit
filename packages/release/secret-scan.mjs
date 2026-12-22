@@ -79,7 +79,7 @@ export function parseSecretScanRecords(text) {
   return { records, problems };
 }
 
-function readSecretScanRecords(repoRoot) {
+export function readSecretScanRecords(repoRoot) {
   const file = path.join(repoRoot, SECRET_SCAN_RECORDS_FILE);
   try {
     if (!fs.lstatSync(file).isFile()) return { problems: [`${SECRET_SCAN_RECORDS_FILE}: is not a regular file`] };
@@ -159,6 +159,12 @@ function envTemplateViolations(relative, file, bytes, records, repoRoot) {
   const line = recordLine(relative, sha256, "env-template");
   if (record?.kind === "env-template") return [`${relative}: env template changed since it was recorded (recorded sha256 ${record.sha256}, now ${sha256}); after reviewing the change, replace its record in ${SECRET_SCAN_RECORDS_FILE} with: ${line}`];
   return [`${relative}: env template (sha256 ${sha256}) is not recorded in ${SECRET_SCAN_RECORDS_FILE}; after reviewing that it holds only names and placeholders, add this record: ${line}`];
+}
+
+// A reviewed fixture record admits one file at one content digest; any change to the file ends it.
+export function matchesFixtureRecord(records, relative, bytes) {
+  const record = records.get(relative);
+  return record?.kind === "fixture" && record.sha256 === recordDigest(bytes);
 }
 
 function fileViolations(relative, bytes, records) {

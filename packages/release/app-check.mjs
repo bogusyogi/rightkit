@@ -19,6 +19,7 @@ import { engineRecordStore, suiteKeyLiteral, suiteUpdaterKey } from "./suite-tru
 import { EARLY_CHECK_RULES } from "./early-checks.mjs";
 import { guardVerdict } from "./guard-verdict.mjs";
 import { sourceSwitchFindings } from "./release-switch-scan.mjs";
+import { scanCargoProfileContract } from "./cargo-profile-contract.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // RightKit's own repository is the one whose packages/release/package.json is named @rightkit/release; a few rules skip it
@@ -1304,11 +1305,32 @@ function journeyEnforcement({ root, files, repo }) {
   ];
 }
 
+// GC-A15 "one build": no [profile.<name>] table besides release. Every app root (a directory with a release config) is
+// judged; RightKit's own repository also has each of its crates judged, as each crate is its own workspace.
+// The retired release-iterate table is reported under its own rule, and it is a table besides release all the same.
+const forbiddenProfileTables = (dir) => scanCargoProfileContract(dir, { sources: false }).filter((f) => (f.rule === "profile-extra" && /^\[profile\.[^\]]+\] is not allowed/.test(f.message))
+  || (f.rule === "retired-profile" && /^\[profile\.[^\]]+\] is retired/.test(f.message)));
+function cargoProfileExtra({ root, files }) {
+  const dirs = new Set(files.filter((f) => /(^|\/)right-release\.config\.(json|mjs)$/.test(f)).map((f) => path.posix.dirname(f)));
+  if (files.includes(RIGHTKIT_IDENTITY_FILE) && isRightKitIdentity(readText(root, RIGHTKIT_IDENTITY_FILE))) {
+    for (const f of files) if (/^crates\/[^/]+\/Cargo\.toml$/.test(f)) dirs.add(path.posix.dirname(f));
+  }
+  const found = new Map();
+  for (const dir of [...dirs].sort()) {
+    for (const f of forbiddenProfileTables(path.join(root, ...(dir === "." ? [] : dir.split("/"))))) {
+      const file = path.posix.join(dir, f.file);
+      found.set(`${file}\n${f.message}`, { file, subject: f.message, problem: `${file}: ${f.message}`, fix: `delete the table from ${file}` });
+    }
+  }
+  return [...found.values()];
+}
+
 export const RULES = Object.freeze([
   { id: "journey-enforcement", gap: "EN1–EN7", run: journeyEnforcement },
   { id: "lint-waiver-added", gap: "G30", run: lintWaiversAdded },
   { id: "sidecar-config", gap: "G33", run: sidecarConfig },
   { id: "eol-policy", gap: "G04", run: eolPolicy },
+  { id: "cargo-profile-extra", gap: "GC-A15", run: cargoProfileExtra },
   { id: "qa-stash-ignored", gap: "G29", run: qaStashIgnored },
   { id: "file-url", gap: "G12", run: fileUrls },
   { id: "retired-alias", gap: "P11", run: retiredAlias },
@@ -1795,7 +1817,9 @@ export function guardCommand({ args, cwd = process.cwd(), run = runAppCheck, sou
     if (source) return null;
     const named = args.some((a) => ["--config", "--app-root"].some((flag) => a === flag || a.startsWith(`${flag}=`)));
     if (!named && !["right-release.config.json", "right-release.config.mjs"].some((file) => fs.existsSync(path.join(dir, file)))) return null;
-    const rel = path.relative(fs.realpathSync(repo), fs.realpathSync(dir)).split(path.sep).join("/");
+    // The native realpath answers with the on-disk casing. Windows accepts a directory in any casing, and G31 matches this
+    // name against the committed paths.
+    const rel = path.relative(fs.realpathSync.native(repo), fs.realpathSync.native(dir)).split(path.sep).join("/");
     return rel.startsWith("..") ? null : rel || ".";
   })();
   const result = run({ repo, mode, ...(appRel ? { releaseApps: [appRel] } : {}), ...(source ? { commit: source.commit } : {}), ...(inSnapshot ? { snapshot: source.snapshot } : {}), tier, label: "check", refuse: BUILD_REFUSES });

@@ -10,8 +10,8 @@ import { repositoryName } from "../../packages/release/consumer-input-contracts.
 import { loadTomlParse } from "../../packages/release/toml-parser.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 import { assertGateStartFits, matrixMaxParallel, planHost, planHygiene, requiredShardCommands, selectionArgs, shardsConfig } from "./shards.mjs";
-import { scanTargets } from "./secret-scan.mjs";
-import { scanCrateForSecrets } from "../../packages/release/secret-scan.mjs";
+import { scanTargets, unrecordedViolations } from "./secret-scan.mjs";
+import { readSecretScanRecords, scanCrateForSecrets } from "../../packages/release/secret-scan.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (dir, file) => fs.readFileSync(path.join(dir, file), "utf8");
@@ -38,7 +38,7 @@ export function selectedRange(dir, commit) {
 
 // Reuse the production selector, shard planner and secret scanner without
 // asserting a GitHub identity, dispatching a run or executing shard commands.
-export function planCommitted(dir, parent) {
+export async function planCommitted(dir, parent) {
   const planFor = (host, args) => {
     const output = execFileSync(process.execPath, ["scripts/ci/gate.mjs", "--plan", "--host", host, ...args], {
       cwd: dir, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
@@ -69,7 +69,13 @@ export function planCommitted(dir, parent) {
   }
   const { crates, packages: dirs } = planHygiene(selections);
   const targets = scanTargets(crates, dirs);
-  const problems = targets.flatMap((target) => scanCrateForSecrets(path.join(dir, target)).map((file) => `${target}/${file}`));
+  // A finding the hygiene scan admits by its fixture record is admitted here too; an invalid records file is refused.
+  const { records = new Map(), problems: invalid = [] } = readSecretScanRecords(dir);
+  const problems = [...invalid];
+  for (const target of targets) {
+    const violations = await unrecordedViolations(dir, target, scanCrateForSecrets(path.join(dir, target)), records);
+    problems.push(...violations.map((file) => `${target}/${file}`));
+  }
   if (problems.length) throw new Error(`secret scan refused ${problems.join(", ")}`);
   return { ...counts, scanned: targets.length };
 }
@@ -130,7 +136,7 @@ async function managed() {
   console.log(`preflight: repository rules on ${commit}, base ${parent}`);
   const code = await main(["--commit", commit], { snapshot: root });
   console.log("preflight: planning Windows and macOS commands and scanning their selected inputs");
-  const { windows, macos, scanned } = planCommitted(root, parent);
+  const { windows, macos, scanned } = await planCommitted(root, parent);
   console.log(`preflight: ${windows} Windows and ${macos} macOS commands planned, ${scanned} directories scanned`);
   return code;
 }
