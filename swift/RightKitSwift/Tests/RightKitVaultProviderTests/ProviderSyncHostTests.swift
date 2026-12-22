@@ -66,6 +66,21 @@ private struct GatedSource: IdentitySource {
     }
 }
 
+/// Only the first read waits at the gate, and it answers an empty listing.
+private actor FirstReadHeld: IdentitySource {
+    private let gate: Gate
+    private var first = true
+
+    init(gate: Gate) { self.gate = gate }
+
+    func identities() async throws -> [IdentityRecord] {
+        guard first else { return try await GatedSource().identities() }
+        first = false
+        await gate.pass()
+        return []
+    }
+}
+
 private final class KeyReader: @unchecked Sendable {
     var read: (@Sendable () async throws -> Data)?
 }
@@ -175,6 +190,35 @@ final class ProviderSyncHostTests: XCTestCase {
         let events = await store.events
         XCTAssertEqual(events, ["clear"])
         try await assertNoSessionKey(reader)
+    }
+
+    func testALockForgetsTheKeyWithTheEndOfEarlierRefreshes() async throws {
+        let sync = IdentitySyncCoordinator(source: GatedSource(), store: EventStore())
+        let generation = sync.generation
+        let ticket = generation.current
+        nonisolated(unsafe) var ended = 0
+        _ = await sync.handle(.locked) {
+            XCTAssertNotEqual(generation.current, ticket)
+            ended += 1
+        }
+        _ = await sync.handle(.rootKeyInvalidated) { ended += 1 }
+        XCTAssertEqual(ended, 2)
+    }
+
+    func testAnOlderListingIsNotWrittenAfterANewerOne() async throws {
+        let gate = Gate()
+        let store = EventStore()
+        let source = FirstReadHeld(gate: gate)
+        let sync = IdentitySyncCoordinator(source: source, store: store)
+        let older = Task { await sync.handle(.unlocked) }
+        await gate.reached()
+        let newer = await sync.handle(.saved)
+        XCTAssertEqual(newer, .replaced(count: 1))
+        await gate.open()
+        let outcome = await older.value
+        XCTAssertEqual(outcome, .skipped("overtaken by a newer listing"))
+        let events = await store.events
+        XCTAssertEqual(events, ["replace"])
     }
 
     func testAnOldTicketDoesNotPrepare() async throws {

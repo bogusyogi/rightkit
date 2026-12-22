@@ -70,7 +70,8 @@ public final class ProviderSyncHost: @unchecked Sendable {
     @discardableResult
     public func vaultLocked() async -> IdentitySyncOutcome {
         endSession()
-        return await coordinator.handle(.locked)
+        let keyBox = self.keyBox
+        return await coordinator.handle(.locked) { keyBox.clear() }
     }
 
     /// The account left this device: the copy, the key and every identity go. The identities are cleared even when a file
@@ -94,7 +95,8 @@ public final class ProviderSyncHost: @unchecked Sendable {
     @discardableResult
     public func rootKeyInvalidated() async -> IdentitySyncOutcome {
         endSession()
-        return await coordinator.handle(.rootKeyInvalidated)
+        let keyBox = self.keyBox
+        return await coordinator.handle(.rootKeyInvalidated) { keyBox.clear() }
     }
 
     /// Ends what earlier refreshes may write, then forgets the key.
