@@ -1,4 +1,6 @@
 # Changelog
+## 0.3.4 — 2026-12-22
+- Add `AppRoot::lock_writer_within(wait)`: takes the writer lock, waiting a bounded time for another holder.
 
 ## 0.3.3 — 2026-12-22
 

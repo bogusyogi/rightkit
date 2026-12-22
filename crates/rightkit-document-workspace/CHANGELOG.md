@@ -1,4 +1,6 @@
 # Changelog
+## 0.3.3
+- Added `image_external::edit`: opens an authorized picture in Paint on Windows, or in the default program, and refuses any other file.
 
 ## 0.3.2
 
