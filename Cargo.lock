@@ -10686,7 +10686,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-android"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "jni 0.22.4",
  "rightkit-credentials",
@@ -12445,7 +12445,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mail-store"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.3",
@@ -12719,7 +12719,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-models"
-version = "0.7.8"
+version = "0.7.9"
 dependencies = [
  "base64 0.23.1",
  "chrono",

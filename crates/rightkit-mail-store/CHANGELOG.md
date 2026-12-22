@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- The search model downloads from its public address in the `rightkit-models` catalog when the host sets none, so a host no longer has to pack it. A copy another app already downloaded to the shared models folder is used as it is, and marked as in use by this app.
+
 ## 0.3.0
 - Fix: a sync keeps the local `MUTED` marker, and a new message of a muted thread is stored muted and outside the inbox until the thread is unmuted. A muted thread moved back to the inbox in Gmail comes back here.
 - `db::list_message_attachments` marks rows whose Content-ID was never recorded (`content_id_unknown`).

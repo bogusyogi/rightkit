@@ -2331,7 +2331,7 @@
       "pkId": "PK12",
       "id": "ci/consumers/rightkit-models/src/main.rs",
       "files": {
-        "Cargo.toml": "04246c0862c04cb646c214dd6d2c14a99801974ab0496888b1ac0e9b4aeab294",
+        "Cargo.toml": "2334db5b4c06f8f7b437e3d3ff3399c6a5c99e085e34379696c38aad6d82e574",
         "README.md": "724628f98df342af4288b5eeae1edd8faab410c12c5aebbee63aa27868698c10",
         "src/main.rs": "898a0003b7cb92ef926a691d954b7b531166587723c9cca4f47574cdb881d8c5"
       }
@@ -2617,7 +2617,7 @@
       "gateEvidence": "no assets needed; deterministic, in-process; no ci/asset-gated.json entry needed",
       "consumes": "no app pins this version yet; publication unblocks adoption (recipe exercises the public API family named in its README)",
       "files": {
-        "Cargo.toml": "404148d5004b5e59bd506c1c4000e17c59e8610b63d753e3d8e7a8c5d2867e02",
+        "Cargo.toml": "42190165adb9f1ff93af15ddfe15ad3b8137427c714e795bc76aac3434c5373e",
         "README.md": "88ef4a07a2bd563cdb00ab9cb3a40214eee67892928d26fb7f09d2e4caf16ef0",
         "src/main.rs": "0753109093b9d045cdd485b669731915d79d50ee3c694ffa9cd121dea6370415"
       },
@@ -4187,7 +4187,7 @@
       "pkId": "PK185",
       "id": "ci/consumers/rightkit-mail-store/src/main.rs",
       "files": {
-        "Cargo.toml": "398c92f7d2a9ed36b9e617308dd8fef6db4475a39c3fc74112370ab3c589797d",
+        "Cargo.toml": "9168891b95de69c4d81597b4088e138b6658450aec756fad0ca7f3166c453cdc",
         "README.md": "8d0739214d3ca20893deafb426494063c2f1f7bb2f0a21e27ddd61263789a8d4",
         "src/main.rs": "857ba00cdcb217d6a4e5132bcd00f0502022ced22491ec102759ac62b22ff954"
       }
