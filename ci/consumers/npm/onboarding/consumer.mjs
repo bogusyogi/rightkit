@@ -27,10 +27,10 @@ try {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const React = await import(fixtureEntry(import.meta.url, import.meta.resolve('react')));
   const testing = await import(fixtureEntry(import.meta.url, import.meta.resolve('@testing-library/react')));
-  const { render, screen, waitFor } = testing;
+  const { act, render, renderHook, screen, waitFor } = testing;
   cleanup = testing.cleanup;
   const userEvent = (await import(fixtureEntry(import.meta.url, import.meta.resolve('@testing-library/user-event')))).default;
-  const { Onboarding, onboardingStateKey } = await import(provenance.entries['@rightkit/onboarding']);
+  const { Onboarding, onboardingStateKey, createLegalContract, legalReceiptCurrent, useLegalReceiptGate } = await import(provenance.entries['@rightkit/onboarding']);
   const KEY = typeof onboardingStateKey === 'function' ? onboardingStateKey() : onboardingStateKey;
   assert.equal(KEY, 'onboarding.state');
   const theme = { bg: '#fff', surface: '#fff', border: '#ddd', text: '#000', muted: '#666', accent: '#70c', accentContrast: '#fff', fontDisplay: 'system-ui', fontBody: 'system-ui' };
@@ -154,7 +154,111 @@ try {
       return { skips, completes, state: settings.values[KEY] };
     });
   }
-  assert.equal(result.scenarios.length, 8);
+  // Non-ASCII text, CRLF and a trailing newline: the digest is of the file's bytes, not of a re-serialised object.
+  const manifest = '{\r\n  "acceptanceVersion": "v2",\r\n  "documents": [\r\n    { "id": "a", "role": "license", "title": "Licence — terms", "version": "1.0", "sha256": "aa", "publicUrl": "https://consumer.invalid/a", "treatment": "agree", "material": true, "path": "A.md" }\r\n  ]\r\n}\n';
+  const digest = text => createHash('sha256').update(text, 'utf8').digest('hex');
+  const current = { version: 'v2', documentsHash: digest(manifest), acceptedAt: '2026-01-02T03:04:05.006Z', eligibilityBasis: 'individual' };
+  const contract = await createLegalContract(manifest);
+  const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
+  function mountGate(initialProps) {
+    const seen = [];
+    const view = renderHook(props => {
+      // New port and onError objects on every render, which the hook allows.
+      const gate = useLegalReceiptGate({ port: { read: () => props.read() }, contract: props.contract, onError: error => props.onError?.(error) });
+      seen.push({ documentsHash: props.contract.documentsHash, status: gate.status, acceptedAt: gate.acceptedAt });
+      return gate;
+    }, { initialProps });
+    const state = () => ({ status: view.result.current.status, acceptedAt: view.result.current.acceptedAt });
+    return { ...view, seen, state, settled: status => waitFor(() => assert.equal(view.result.current.status, status)) };
+  }
+  const closed = { status: 'required', acceptedAt: null };
+  const open = { status: 'accepted', acceptedAt: current.acceptedAt };
+  await run('legal-contract-digest-and-rejections', null, async () => {
+    assert.equal(contract.version, 'v2');
+    assert.equal(contract.documentsHash, digest(manifest));
+    assert.deepEqual(contract.links, [{ title: 'Licence — terms', url: 'https://consumer.invalid/a' }]);
+    assert.deepEqual(contract.documents, [{ id: 'a', role: 'license', title: 'Licence — terms', url: 'https://consumer.invalid/a', version: '1.0', sha256: 'aa', treatment: 'agree', material: true }]);
+    assert.equal(contract.isCurrent(current), true);
+    const refused = [null, { record: current, current: false }, { ...current, version: 'v1' }, { ...current, documentsHash: '0'.repeat(64) }, { ...current, acceptedAt: 'yesterday' }, { ...current, eligibilityBasis: undefined }];
+    for (const value of refused) assert.equal(legalReceiptCurrent(value, contract), false, JSON.stringify(value));
+    const rejected = [
+      ['', { name: 'SyntaxError' }],
+      ['null', /no acceptance version/],
+      ['{}', /no acceptance version/],
+      ['{"acceptanceVersion":"v2","documents":[]}', /no documents/],
+      ['{"acceptanceVersion":"v2","documents":[{"publicUrl":"https://consumer.invalid/a"}]}', /no document title/],
+      ['{"acceptanceVersion":"v2","documents":[{"title":"A"}]}', /no document URL/],
+    ];
+    for (const [text, expected] of rejected) await assert.rejects(createLegalContract(text), expected, text);
+    return { documentsHash: contract.documentsHash, refused: refused.length, rejected: rejected.length };
+  });
+  await run('legal-gate-current-receipt', null, async () => {
+    const view = mountGate({ contract, read: async () => current });
+    assert.equal(view.seen[0].status, 'checking');
+    await view.settled('accepted');
+    assert.deepEqual(view.state(), open);
+    return view.state();
+  });
+  await run('legal-gate-historical-receipt', null, async () => {
+    const view = mountGate({ contract, read: async () => ({ record: current, current: false }) });
+    await view.settled('required');
+    assert.deepEqual(view.state(), closed);
+    assert(view.seen.every(entry => entry.status !== 'accepted'));
+    return view.state();
+  });
+  await run('legal-gate-failed-read-throwing-on-error', null, async () => {
+    const thrown = new Error('fixture receipt read failed'), reported = [];
+    const view = mountGate({ contract, read: async () => { throw thrown; }, onError: error => { reported.push(error); throw new Error('fixture report failed'); } });
+    await view.settled('required');
+    assert.deepEqual(view.state(), closed);
+    assert.deepEqual(reported, [thrown]);
+    await act(() => view.result.current.refresh()); // resolves although onError throws
+    assert.deepEqual(view.state(), closed);
+    assert.equal(reported.length, 2);
+    assert(view.seen.every(entry => entry.status !== 'accepted'));
+    return { ...view.state(), reported: reported.length };
+  });
+  await run('legal-gate-accept', null, async () => {
+    const view = mountGate({ contract, read: async () => null });
+    await view.settled('required');
+    act(() => view.result.current.accept({ ...current, version: 'v1' }));
+    assert.deepEqual(view.state(), closed);
+    const slow = deferred();
+    view.rerender({ contract, read: () => slow.promise });
+    let pending;
+    act(() => { pending = view.result.current.refresh(); });
+    act(() => view.result.current.accept(current));
+    assert.deepEqual(view.state(), open);
+    await act(async () => { slow.resolve(null); await pending; });
+    assert.deepEqual(view.state(), open, 'an older read must not override a later acceptance');
+    return view.state();
+  });
+  await run('legal-gate-contract-change', null, async () => {
+    const changed = await createLegalContract(`${manifest}\n`);
+    assert.equal(changed.documentsHash, digest(`${manifest}\n`));
+    assert.notEqual(changed.documentsHash, contract.documentsHash);
+    let reads = 0;
+    const read = async () => { reads++; return current; };
+    const view = mountGate({ contract, read });
+    await view.settled('accepted');
+    view.rerender({ contract, read });
+    assert.equal(reads, 1, 'new port objects alone must not read again');
+    const stale = deferred(), next = deferred();
+    view.rerender({ contract, read: () => stale.promise });
+    let pending;
+    act(() => { pending = view.result.current.refresh(); });
+    view.rerender({ contract: changed, read: () => next.promise });
+    assert.deepEqual(view.state(), { status: 'checking', acceptedAt: null });
+    await act(async () => { stale.resolve(current); await pending; });
+    assert.deepEqual(view.state(), { status: 'checking', acceptedAt: null });
+    await act(async () => { next.resolve(current); await next.promise; });
+    await view.settled('required');
+    assert(view.seen.filter(entry => entry.documentsHash === changed.documentsHash).every(entry => entry.status !== 'accepted'));
+    act(() => view.result.current.accept({ ...current, documentsHash: changed.documentsHash }));
+    assert.deepEqual(view.state(), open);
+    return { oldDigest: contract.documentsHash, newDigest: changed.documentsHash };
+  });
+  assert.equal(result.scenarios.length, 14);
   result.ok = true;
 } catch (error) {
   result.errors.push(failure(error));

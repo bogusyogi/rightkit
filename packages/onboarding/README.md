@@ -13,7 +13,7 @@ First-run onboarding framework for Right Suite apps. The legal agreement gate co
 
 | Import | Contents |
 |---|---|
-| `@rightkit/onboarding` | `useRecognitionCheck`, `createInvokeRecognitionCheckPort` (recognition check; types `RecognitionCheck*`), `nextEntryProgress`, `trackModelInstall`, `Onboarding`, `isLegalAccepted`, `onboardingStateKey`, `licenseStep`, `modelsStep`, `permissionsStep`, `signInStep` (Google/Apple/OAuth buttons that call the shared `rightkit-oauth` owner; copy says "Opens your browser"; never an in-app webview, bogusyogi/rightkit#279); native receipt: `createNativeLegalReceiptPort`, `LEGAL_RECEIPT_COMMANDS`, `reopenLegalAcceptance`, `resetLegalAcceptance`; adapters: `licenseBackendFromView`, `licenseStateFromView`, `signInBackendFromOAuth`; types from `types.ts` (including `LegalReceiptPort`, `LegalReceiptCreateRequest`, `DeclaredLegalDocument`), `LicenseStepCopy`, `LicenseStepOptions`, `ModelsStepOptions`, `LicenseViewClient`, `LicenseViewLike`, `LicenseViewBackendOptions`, `OAuthSignInPort`, `LegalReceiptInvoke`, `NativeLegalReceiptPortOptions` |
+| `@rightkit/onboarding` | `useRecognitionCheck`, `createInvokeRecognitionCheckPort` (recognition check; types `RecognitionCheck*`), `nextEntryProgress`, `trackModelInstall`, `Onboarding`, `isLegalAccepted`, `onboardingStateKey`, `licenseStep`, `modelsStep`, `permissionsStep`, `signInStep` (Google/Apple/OAuth buttons that call the shared `rightkit-oauth` owner; copy says "Opens your browser"; never an in-app webview, bogusyogi/rightkit#279); native receipt: `createNativeLegalReceiptPort`, `LEGAL_RECEIPT_COMMANDS`, `reopenLegalAcceptance`, `resetLegalAcceptance`; agreement and gate: `createLegalContract`, `legalReceiptCurrent`, `useLegalReceiptGate` (types `ManifestLegalContract`, `LegalDocumentLink`, `LegalReceiptGate`, `LegalReceiptGateState`, `LegalReceiptGateStatus`, `UseLegalReceiptGateOptions`); adapters: `licenseBackendFromView`, `licenseStateFromView`, `signInBackendFromOAuth`; types from `types.ts` (including `LegalReceiptPort`, `LegalReceiptCreateRequest`, `DeclaredLegalDocument`), `LicenseStepCopy`, `LicenseStepOptions`, `ModelsStepOptions`, `LicenseViewClient`, `LicenseViewLike`, `LicenseViewBackendOptions`, `OAuthSignInPort`, `LegalReceiptInvoke`, `NativeLegalReceiptPortOptions` |
 | `@rightkit/onboarding/onboarding.css` | Stylesheet |
 
 ## Peer dependencies
@@ -42,6 +42,21 @@ import "@rightkit/onboarding/onboarding.css";
   onSkip={later}
 />
 ```
+
+## Gating an app on the receipt
+
+```tsx
+const contract = await createLegalContract(manifestText); // the file's exact text, once at startup
+
+function Gate({ children }) {
+  const gate = useLegalReceiptGate({ port, contract });
+  if (gate.status === "checking") return null;
+  if (gate.status === "accepted") return children;
+  return <Acceptance contract={contract} onAccepted={gate.accept} />; // gets the record port.create returned
+}
+```
+
+`contract.documentsHash` is the SHA-256 of the manifest file, so the native manifest must be built with that digest (`LegalManifest::new`, not `from_json`). Pass `contract.version`, `contract.documentsHash` and `contract.documents` to `Onboarding` as `requiredVersion`, `requiredDocumentsHash` and `receiptDocuments`. `gate.acceptedAt` is the date of the current receipt.
 
 Free or open-source apps without a legal gate pass `legalMode="none"` (no legal step, `legal` not needed, `appName` for the rail) or `legalMode="notice"` (no gate or acceptance; a first Notice step lists `legal.documents` as links). The default is `"gate"`.
 

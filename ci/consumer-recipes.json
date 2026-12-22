@@ -50,7 +50,7 @@
       "pkId": "PK10",
       "id": "ci/consumers/npm/onboarding/consumer.mjs",
       "recipeId": "onboarding-react-memory-mount",
-      "scenarios": 8,
+      "scenarios": 14,
       "surface": [
         ".",
         "./onboarding.css",
@@ -72,8 +72,8 @@
         "declaredOnly": []
       },
       "files": {
-        "ci/consumers/npm/onboarding/README.md": "3a0410585a4117cf883151ccf12d7030cc6ca74e70b4243c6794e71a7a37d0f2",
-        "ci/consumers/npm/onboarding/consumer.mjs": "110a00ebaaf844af937ec2e3f6c0d5421ee13cb43b9d2c8e8bf9af2e8795c61e",
+        "ci/consumers/npm/onboarding/README.md": "0a092656dfb38cde2e3354f4230e0d2df96cc1fd4ff7b9d2a41d466b2e818db1",
+        "ci/consumers/npm/onboarding/consumer.mjs": "df3cc9e1044bc22477808316a39a0c2417e9564c29bb3ffda55730edc384c4d8",
         "ci/consumers/npm/onboarding/package.json": "0a547c8422de4a34652f3e6ad3c2e38bdc17cc6414ddd262decccdb8fc98d86c",
         "ci/consumers/npm/onboarding/provenance-negative.mjs": "0d685129d02c216d539c6ff67305541596c6822a5c9354ea40ab375dcd924952",
         "ci/consumers/npm/onboarding/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
@@ -954,7 +954,7 @@
           "@rightkit/legal-ui": "0.4.2",
           "@rightkit/license": "0.3.6",
           "@rightkit/logs": "0.1.8",
-          "@rightkit/onboarding": "0.6.13",
+          "@rightkit/onboarding": "0.6.14",
           "@rightkit/outdated": "0.3.1",
           "@rightkit/platform-ui": "0.4.6",
           "@rightkit/react-shell": "0.9.0",
@@ -973,7 +973,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-core/README.md": "80128c86df54e0d298c40f89690e108d4c5fbf0ab0e43a064ad2df1aaf8bbde9",
         "ci/consumers/npm/agent-ui-core/consumer.mjs": "dbf03977682a09f7ff267b16bc0bf414c8ad38e14ee63be905156dcb6b116ca5",
-        "ci/consumers/npm/agent-ui-core/package.json": "3fbd959f333eacac0e5c8cd1550f965ff88e55a6e00245c7a8b399bf306bf01b",
+        "ci/consumers/npm/agent-ui-core/package.json": "5bf43f1b97687ef95a40cfda7cfaedfa9f57b543b83f57b49879db9fd5ecd549",
         "ci/consumers/npm/agent-ui-core/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
