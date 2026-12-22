@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.19
+
+- While you edit a line of a PDF, its words show at their real size. In files that state the text size as 1 and scale it on the page they were too small to see.
+- A PDF edit that cannot be made is taken back at once with the reason, instead of failing when you save.
+
+## 0.3.18
+
+- When a file with unsaved edits was moved or deleted, the app says so and offers Save as, instead of offering to reload it.
+
+## 0.3.17
+
+- Crop and Adjust show their names beside the icon, not under it.
+- The PDF editing bar is marked Experimental, like the Word one.
+- The image panels have more room, and the sliders line up in columns.
+
+## 0.3.16
+
+- Uses media-ui 0.3.12.
+
 ## 0.3.15
 
 - The size shown for a very large image is the size of the file, not of the copy on screen.

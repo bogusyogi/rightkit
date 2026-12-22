@@ -6,6 +6,7 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 import type { MarkdownDocumentCore } from "../core/MarkdownDocumentCore.js";
 import { imageNodeToMarkdown } from "../projection/pmToMarkdown.js";
+import { readRelativeAsset } from "@rightkit/document-core/state/tauriBridge";
 import { isMarkdownRemoteImage, MarkdownRemoteImage } from "../remoteImages.js";
 
 const REMOTE_IMAGE_CONTROL = "[data-vr-remote-image-control]";
@@ -274,37 +275,29 @@ function ImageInlineView(props: {
   }, [alt, title, src]);
 
   const remote = isMarkdownRemoteImage(src);
-  const [previewSrc, setPreviewSrc] = React.useState(remote ? undefined : src);
+  // Undefined while a local file is being read, null when there is no picture to show.
+  const [previewSrc, setPreviewSrc] = React.useState<string | null | undefined>(undefined);
   React.useEffect(() => {
-    let cancelled = false;
     if (remote) return;
-    setPreviewSrc(src);
-    if (!src || src.startsWith("data:")) {
+    if (!src || src.startsWith("data:") || !props.documentPath) {
+      setPreviewSrc(src || null);
       return;
     }
-    // Local relative path -> try brokered read
-    const documentPath = props.documentPath;
-    if (documentPath) {
-      import("@rightkit/document-core/state/tauriBridge").then(({ readRelativeAsset }) => {
-        void readRelativeAsset(documentPath, src)
-          .then((asset) => {
-            if (!cancelled && asset) setPreviewSrc(`data:${asset.mime};base64,${asset.base64}`);
-          })
-          .catch(() => {});
-      });
-    }
+    let cancelled = false;
+    setPreviewSrc(undefined);
+    void readRelativeAsset(props.documentPath, src).then((asset) => {
+      if (!cancelled) setPreviewSrc(asset ? `data:${asset.mime};base64,${asset.base64}` : null);
+    });
     return () => {
       cancelled = true;
     };
   }, [src, props.documentPath, remote]);
-
   const previewProps = {
     alt,
     title: title ?? undefined,
-    className: "max-h-48 max-w-full rounded border border-line bg-panel object-contain",
+    className: "max-w-full rounded",
     draggable: false,
   };
-
   if (!editing) {
     return React.createElement(
       "span",
@@ -315,13 +308,24 @@ function ImageInlineView(props: {
             source: src,
             documentPath: props.documentPath,
           })
-        : React.createElement("img", {
-            ...previewProps,
-            src: previewSrc,
-            onError: (e) => {
-              (e.target as HTMLImageElement).style.display = "none";
-            },
-          }),
+        : previewSrc === null
+          ? React.createElement(
+              "span",
+              {
+                role: "img",
+                "aria-label": `Picture not found: ${alt || src}`,
+                title: src,
+                className:
+                  "vr-image-missing rounded border border-dashed border-line px-2 py-1 font-sans text-xs text-muted",
+              },
+              `Picture not found: ${alt || src}`,
+            )
+          : previewSrc !== undefined &&
+            React.createElement("img", {
+              ...previewProps,
+              src: previewSrc,
+              onError: () => setPreviewSrc(null),
+            }),
       React.createElement(
         "button",
         {

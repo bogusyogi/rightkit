@@ -1,5 +1,5 @@
 import { documentEvent } from "@rightkit/document-core/host";
-import { useLatest } from "@rightkit/platform-ui/headless";
+import { toast, useLatest } from "@rightkit/platform-ui/headless";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { createShortcutRegistry } from "@rightkit/react-shell";
@@ -13,6 +13,7 @@ import { PdfToolbar } from "./PdfToolbar.js";
 import { PdfViewerBody } from "./PdfViewerBody.js";
 import { PdfPasswordPrompt, pdfDocumentInit, pdfWasmUrl } from "@rightkit/pdf-ui";
 import { usePdfDocumentLoader } from "./usePdfDocumentLoader.js";
+import { pdfEditRefusal } from "./pdfEditRefusal.js";
 import { usePdfPreviewRecompose } from "./usePdfPreviewRecompose.js";
 import {
   invalidatePdfPreview,
@@ -511,6 +512,10 @@ export function PdfViewer({
     previewPagesRef,
     renderedRef,
     renderPageRef,
+    onRefused: (error) => {
+      pdfEditor.uiManagerRef.current?.undo();
+      toast(`That change can’t be made. ${pdfEditRefusal(error)}`, "error");
+    },
   });
 
   // ---------------------------------------------------------------------------------------------

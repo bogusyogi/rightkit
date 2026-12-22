@@ -277,6 +277,34 @@ export function ConflictReload({
   );
 }
 
+// The file behind a tab with unsaved edits is gone: there is nothing to reload or to replace.
+export function FileGone({
+  name,
+  onKeepEditing,
+  onSaveAs,
+}: {
+  name: string;
+  onKeepEditing: () => void;
+  /** Left out when this kind of document cannot be saved under another name from here. */
+  onSaveAs?: () => void;
+}) {
+  return (
+    <ActionDialog
+      title="File not found"
+      ariaLabel="File not found"
+      description={`“${name}” can’t be found or read. It may have been moved, renamed or deleted. Your edits are safe in this tab. Save them as a new file to keep them.`}
+      onClose={onKeepEditing}
+      width={460}
+      role="alertdialog"
+      slots={DIALOG_SLOTS}
+      actions={[
+        cancelAction(onKeepEditing, "Keep editing"),
+        ...(onSaveAs ? [primaryAction("Save as…", onSaveAs)] : []),
+      ]}
+    />
+  );
+}
+
 export function OpenUrlDialog({
   onOpen,
   onCancel,

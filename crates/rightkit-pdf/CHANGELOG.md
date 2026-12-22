@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.8
+
+- Fixes a source-text edit that wrote an empty box. A simple font listed widths for letters its embedded subset does not hold, and the engine took a width as proof of a glyph. It now reads the font program (TrueType and compact fonts) or the descriptor's `/CharSet` (Type 1), and refuses such a letter with `MissingGlyphs`. A font whose glyphs cannot be read is not editable.
+
 ## 0.3.7
 
 - Added: underline and strikethrough markup (`AddMarkup`) written as standard PDF annotations with appearances.

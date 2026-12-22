@@ -127,24 +127,44 @@ export function pdfFontToCss(
   };
 }
 
+let measureContext: CanvasRenderingContext2D | null | undefined;
+
+/**
+ * The font size at which `text` is as wide as the run it came from. The size a PDF states for a run
+ * is only half of its real size: the page may scale it, and many files state 1 and scale the rest.
+ * Null when it cannot be measured.
+ */
+function fittedFontPx(text: string, font: ReturnType<typeof pdfFontToCss>, rect: PdfRect): number | null {
+  measureContext ??= document.createElement("canvas").getContext("2d");
+  if (!measureContext) return null;
+  measureContext.font = `${font.fontStyle} ${font.fontWeight} 100px ${font.fontFamily}`;
+  const width = measureContext.measureText(text.trimEnd()).width;
+  if (!(width > 0 && rect.width > 0 && rect.height > 0)) return null;
+  return Math.min((100 * rect.width) / width, rect.height * 1.1);
+}
+
 function appearanceToStyle(
   appearance: PdfTextAppearance,
   rect: PdfRect,
   cssPerPdfUnit: number,
   coverColor: PdfColor | null | undefined,
+  source: { text: string; sizePt: number } | null,
 ): CSSProperties {
   const { r, g, b, alpha } = appearance.color;
   const cover = coverColor
     ? `rgba(${Math.round(coverColor.r * 255)}, ${Math.round(coverColor.g * 255)}, ${Math.round(coverColor.b * 255)}, ${coverColor.alpha})`
     : "transparent";
+  const font = pdfFontToCss(appearance.family);
+  const fitted = source ? fittedFontPx(source.text, font, rect) : null;
+  const pxPerPt = source && fitted ? fitted / source.sizePt : cssPerPdfUnit;
   return {
     position: "absolute",
     left: rect.x,
     top: rect.y,
     width: rect.width,
     height: rect.height,
-    ...pdfFontToCss(appearance.family),
-    fontSize: `${appearance.sizePt * cssPerPdfUnit}px`,
+    ...font,
+    fontSize: `${appearance.sizePt * pxPerPt}px`,
     color: `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${alpha})`,
     // The rect is the island's glyph box (ascender to descender), so centering one line in it
     // lands the glyphs where the source run sits far better than lineHeight:1 at the box top did.
@@ -305,6 +325,9 @@ export function PdfInlineTextEditor(props: PdfInlineTextEditorProps): ReactNode 
           rect,
           props.cssPerPdfUnit ?? DEFAULT_CSS_PER_PDF_UNIT,
           props.coverColor,
+          draft.originalText && draft.originalAppearance
+            ? { text: draft.originalText, sizePt: draft.originalAppearance.sizePt }
+            : null,
         )}
         onInput={handleInput}
         onCompositionStart={handleCompositionStart}

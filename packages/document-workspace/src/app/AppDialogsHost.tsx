@@ -5,7 +5,9 @@ import { baseName, isUntitled } from "@rightkit/document-core/documents/types";
 import type { LoadedDocument } from "@rightkit/document-core/documents/types";
 import { addRecentUrl } from "@rightkit/document-core/state/recentUrls";
 import { openLinkedDocument } from "@rightkit/document-core/state/tauriBridge";
+import { capabilitiesFor } from "../documents/capabilities.js";
 import { localPathFromClipboardText } from "./clipboardPaths.js";
+import { useFileGone } from "./useFileGone.js";
 import type { useDocuments } from "./useDocuments.js";
 
 type DialogProps = ComponentProps<typeof AppDialogs>;
@@ -65,6 +67,16 @@ export function AppDialogsHost({
     keepConflict,
     applyReload,
   } = docs;
+  const conflictGone = useFileGone(conflict);
+  const conflictDoc = openDocs.find((doc) => doc.path === conflict);
+  // Word documents are saved under another name by their own editor, with its Save as.
+  const saveConflictAs =
+    conflictDoc && conflictDoc.format !== "docx" && capabilitiesFor(conflictDoc.format).canSaveAs
+      ? () => {
+          setConflict(null);
+          void docs.onSaveAs(conflictDoc);
+        }
+      : undefined;
   return (
     <>
       <AppDialogs
@@ -113,6 +125,8 @@ export function AppDialogsHost({
           setConfirmQuit(false);
         }}
         conflict={conflict}
+        conflictGone={conflictGone}
+        onSaveConflictAs={saveConflictAs}
         onReloadConflict={(path) => {
           applyReload(path);
           setConflict(null);

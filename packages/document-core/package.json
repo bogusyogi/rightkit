@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/document-core",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "description": "Shared base for the document editors and the document workspace: document types and format registry, host bridge, drafts, diagnostics, settings store, find, print and toolbar primitives, and the one host-identity store.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
