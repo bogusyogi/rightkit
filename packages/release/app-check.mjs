@@ -1678,7 +1678,7 @@ export function checkedCommandOf(args) {
   return CHECKED_COMMANDS.has(first) ? first : null;
 }
 
-export const BUILD_REFUSES = Object.freeze(["switches-inventory", "version-already-sealed", "sign-receipt-in-snapshot"]);
+export const BUILD_REFUSES = Object.freeze(["switches-inventory", "version-already-sealed", "sign-receipt-in-snapshot", "tauri-contract"]);
 export const RATIFICATION_ONLY = Object.freeze(["mandatory-foundation", "ownership-exceptions"]);
 
 export const RELEASE_TIER_COMMANDS = Object.freeze(new Set(["release", "upload", "publish", "publish-update", "github", "sign-windows", "sign-updater", "create-mac-updater", "sign-candidate", "direct-release finalize"]));

@@ -327,3 +327,31 @@ test("L306: a lockfile whose bytes are not the commit's is refused before the co
   put(root, { "pnpm-lock.yaml": "lockfileVersion: '9.0'\r\n" });
   assert.match(await ask(), /^lockfile: release lockfile pnpm-lock\.yaml: source bytes differ/m);
 });
+
+test("L307: a command, argument, event or permission the two sides of a Tauri app disagree on is refused before the compile", async () => {
+  const app = (over = {}) => checkout({
+    "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.2.3", targets: { mac: {} } }),
+    "package.json": "{\"name\":\"demo\",\"version\":\"1.2.3\"}", "src-tauri/tauri.conf.json": "{\"version\":\"1.2.3\",\"identifier\":\"app.demo\"}",
+    "src-tauri/build.rs": "fn main() { tauri_build::try_build(tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[\"save_note\", \"stop\"]))).unwrap(); }\n",
+    "src-tauri/capabilities/default.json": "{\"identifier\":\"default\",\"windows\":[\"main\"],\"permissions\":[\"allow-save-note\",\"allow-stop\"]}",
+    "src-tauri/src/lib.rs": `#[tauri::command]
+async fn save_note(note_id: String, tag: Option<String>, state: tauri::State<'_, Notes>, app: tauri::AppHandle) -> Result<(), String> { app.emit("note-saved", 1); Ok(()) }
+#[tauri::command]
+fn stop() {}
+pub fn run() { tauri::Builder::default().invoke_handler(tauri::generate_handler![save_note, stop]); }
+`,
+    "src/app.ts": `import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+void invoke<{ id: string; at: number }>("save_note", { noteId: "1" });
+void invoke("stop");
+void listen<number>("note-saved", () => {});
+`, ...over });
+  const ask = async (over) => (await beforeCompile({ cwd: app(over), configName: "right-release.config.json", platform: "mac", worker: () => ({ status: 0, output: "" }) })).problems.filter((p) => p.startsWith("tauri-contract")).join("\n");
+  assert.equal(await ask(), "");
+  const web = (text) => ({ "src/app.ts": `import { invoke } from "@tauri-apps/api/core";\nimport { listen } from "@tauri-apps/api/event";\n${text}\n` });
+  assert.match(await ask(web('invoke("save_notes", { noteId: "1" });')), /src\/app\.ts:3 calls the command save_notes, which src-tauri\/src\/lib\.rs:5 does not register/);
+  assert.match(await ask(web('invoke("save_note", { note_id: "1" });')), /calls save_note without noteId and with note_id, which it does not read/);
+  assert.match(await ask(web('void listen<number>("note-stored", () => {});')), /listens for the event note-stored, which nothing in the app sends/);
+  assert.match(await ask({ "src-tauri/capabilities/default.json": "{\"identifier\":\"default\",\"windows\":[\"main\"],\"permissions\":[\"allow-stop\"]}" }), /registers save_note, which no capability allows/);
+  assert.equal(await ask(web("const name = pick(); invoke(name, { any: 1 }); invoke(\"save_note\", given);")), "", "what is not written out is not judged");
+});
