@@ -1,30 +1,7 @@
-type ViteEnv = Record<string, string | boolean | undefined>;
-
-function viteEnv(): ViteEnv {
-  return (
-    (import.meta as unknown as { env?: ViteEnv }).env ?? {}
-  );
-}
-
-function qaRuntimeAllowed(env: ViteEnv = viteEnv()): boolean {
-  return env.DEV === true || env.DEV === "true";
-}
-
-export function qaEnabledFrom(
-  search: string,
-  envValue: string | undefined,
-  allowQa = qaRuntimeAllowed(),
-): boolean {
-  if (!allowQa) return false;
-  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
-  return params.get("qa") === "1" || envValue === "1";
-}
-
+/** Browser QA mode: `?qa=1` or `VITE_RIGHTKIT_QA=1`, on a Vite dev server only. The literal
+ * `import.meta.env?.DEV` lets a production build drop the rest, flag name included. */
 export function browserQaEnabled(): boolean {
-  const env = viteEnv();
-  const search =
-    typeof globalThis.location === "object" && globalThis.location
-      ? globalThis.location.search
-      : "";
-  return qaEnabledFrom(search, env.VITE_RIGHTKIT_QA as string | undefined);
+  if (!import.meta.env?.DEV) return false;
+  const search = typeof globalThis.location === "object" && globalThis.location ? globalThis.location.search : "";
+  return new URLSearchParams(search).get("qa") === "1" || import.meta.env.VITE_RIGHTKIT_QA === "1";
 }
