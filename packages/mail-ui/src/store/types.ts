@@ -350,7 +350,7 @@ export interface AppFields {
 }
 
 export interface AppActions {
-  showUndo: (msg: string, refs: ThreadRef[], action: string, changes?: LabelChange[]) => void;
+  showUndo: (msg: string, refs: UndoState["refs"], action: string, changes?: LabelChange[]) => void;
   clearUndo: () => void;
   sigFor: (from: string, accountId?: string) => string;
   loadAliases: (accountId?: string) => void;
