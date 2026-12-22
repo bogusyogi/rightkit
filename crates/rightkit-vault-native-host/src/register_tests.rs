@@ -515,6 +515,85 @@ fn symlink_target_is_refused_before_any_write() -> TestResult {
 
 #[cfg(not(windows))]
 #[test]
+fn install_leaves_another_program_alone_and_replaces_a_moved_one() -> TestResult {
+    let scratch = Scratch::new("install-foreign")?;
+    let source = good_bundle(&scratch)?;
+    let host = make_host(&scratch)?;
+    let loc = locations(scratch.path());
+    make_profiles(&loc, None)?;
+    ensure_all(&install(&source, &host, &loc)?, Outcome::Written, "install")?;
+
+    // Another program that exists, and one that is gone.
+    let other = scratch.path().join("other-host");
+    fs::write(&other, "other")?;
+    let chrome_file = file_for(&loc, BrowserTarget::Chrome)?;
+    let taken = json!({"name": HOST_NAME, "path": other.to_str()}).to_string();
+    fs::write(&chrome_file, &taken)?;
+    let edge_file = file_for(&loc, BrowserTarget::Edge)?;
+    let gone = scratch.path().join("moved-away");
+    let stale = json!({"name": HOST_NAME, "path": gone.to_str()}).to_string();
+    fs::write(&edge_file, stale)?;
+
+    let report = install(&source, &host, &loc)?;
+    ensure_eq(
+        outcome_of(&report, BrowserTarget::Chrome),
+        Some(Outcome::Foreign),
+        "another program's entry",
+    )?;
+    ensure_eq(
+        fs::read_to_string(&chrome_file)?,
+        taken,
+        "another program's file unchanged",
+    )?;
+    ensure_eq(
+        outcome_of(&report, BrowserTarget::Edge),
+        Some(Outcome::Written),
+        "an entry whose program is gone",
+    )?;
+    ensure_eq(
+        outcome_of(&status(&host, &loc)?, BrowserTarget::Edge),
+        Some(Outcome::Present),
+        "the moved entry now ours",
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn one_browser_that_cannot_be_written_does_not_stop_the_others() -> TestResult {
+    let scratch = Scratch::new("partial")?;
+    let source = good_bundle(&scratch)?;
+    let host = make_host(&scratch)?;
+    let loc = locations(scratch.path());
+    make_profiles(&loc, None)?;
+    // A plain file where Chrome's manifest folder belongs.
+    let chrome_file = file_for(&loc, BrowserTarget::Chrome)?;
+    let folder = chrome_file.parent().ok_or("manifest has no folder")?;
+    fs::write(folder, "in the way")?;
+
+    let report = install(&source, &host, &loc);
+    match report {
+        Ok(report) => {
+            ensure_eq(
+                outcome_of(&report, BrowserTarget::Chrome),
+                Some(Outcome::Failed),
+                "the blocked browser",
+            )?;
+            ensure_eq(
+                outcome_of(&report, BrowserTarget::Firefox),
+                Some(Outcome::Written),
+                "the last browser",
+            )
+        }
+        // The check before any write may already refuse it; then nothing was written.
+        Err(_) => ensure(
+            !file_for(&loc, BrowserTarget::Firefox)?.exists(),
+            "a refused install wrote a file",
+        ),
+    }
+}
+
+#[cfg(not(windows))]
+#[test]
 fn second_install_is_idempotent_and_leaves_no_temporary_file() -> TestResult {
     let scratch = Scratch::new("idempotent")?;
     let source = good_bundle(&scratch)?;
