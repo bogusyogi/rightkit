@@ -773,6 +773,7 @@
     "rightkit-logs": "0.4.6",
     "rightkit-mail": "0.1.2",
     "rightkit-mail-agent-cli": "0.1.0",
+    "rightkit-mail-engine": "0.1.0",
     "rightkit-mail-gateway": "0.2.0",
     "rightkit-mail-store": "0.3.0",
     "rightkit-mcp": "0.10.3",

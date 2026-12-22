@@ -1,0 +1,221 @@
+mod backfill;
+pub(crate) use backfill::*;
+mod outbox;
+pub(crate) use outbox::*;
+// Background sync scheduler. A single tokio task polls the connected accounts on
+// a fixed cadence, claims a per-account
+// lease in sync_state so a scheduled pass never collides with another holder, and
+// reuses the exact fetch+apply path the manual Sync button uses.
+//
+// Besides pulling mail it writes to Gmail: queued label changes
+// (`drain_pending_ops`) and outbox sends (`sync/outbox.rs`).
+//
+// Concurrency rule: the DB mutex is NEVER held across the network await. Each
+// pass reads creds + claims the lease under a brief lock, runs the fetch with no
+// lock held, then applies results under another brief lock. (A std MutexGuard is
+// !Send and must not cross an await point.)
+use crate::{db, gmail};
+use std::time::Instant;
+const SLOW_SYNC_STEP_MS: u128 = 250;
+/// Housekeeping: drop snoozes whose time has passed (they already reappear via
+/// the time filter; this just keeps the table + Snoozed view tidy).
+///
+/// L7: routed through the repos facade (`write.purge_expired_snoozes`)
+/// instead of a direct `state.inner.lock()` — this was one of the four
+/// remaining sync-path lock holdouts.
+pub fn purge_due_snoozes(app: &crate::engine_api::StateRef) {
+    let repos = crate::runtime::repos::build_repos(app.clone());
+    // Best effort: the next pass purges again.
+    if let Err(e) = repos.write.purge_expired_snoozes() {
+        if !crate::db_gate::is_locked_error(&e) {
+            crate::write_perf_diag(&format!("SYNC purge_snoozes_failed reason={e}"));
+        }
+    }
+}
+const MAX_PENDING_OP_ATTEMPTS: i64 = 5;
+const PENDING_OP_BATCH: i64 = 50;
+/// Replay durable offline mutations that were queued when the network was down.
+/// Runs each poll pass after send retries. For each account, fetches due ops,
+/// resolves message ids, calls the Gmail API, and removes on success / bumps on
+/// failure. No DB lock is held across the network await.
+pub async fn drain_pending_ops(
+    app: &crate::engine_api::StateRef,
+    client_id: &str,
+    client_secret: &str,
+) {
+    let repos = crate::runtime::repos::build_repos(app.clone());
+    // Snapshot the account list via the read repo. The writer repo is not
+    // touched in this section; everything below is per-op.
+    let accounts: Vec<String> = match repos.read.list_accounts() {
+        Ok(v) => v.into_iter().map(|a| a.id).collect(),
+        Err(_) => return,
+    };
+    for account_id in accounts {
+        let Some(refresh) =
+            crate::credential_store::read_named(&crate::credential_store::oauth_name(&account_id))
+        else {
+            continue;
+        };
+        // Snapshot due ops via the read repo. The writer side is only
+        // touched on the per-op apply path below.
+        let ops: Vec<crate::db::PendingOpRow> =
+            match repos
+                .read
+                .pending_ops_due(&account_id, MAX_PENDING_OP_ATTEMPTS, PENDING_OP_BATCH)
+            {
+                Ok(v) => v,
+                Err(_) => continue,
+            };
+        // Resolve all thread→message-id mappings in ONE read lock before
+        // the loop so the per-op network await does not require re-locking.
+        let thread_msg_map: std::collections::HashMap<String, Vec<String>> = {
+            let mut map = std::collections::HashMap::new();
+            let distinct_threads: Vec<String> = ops
+                .iter()
+                .map(|o| o.thread_id.clone())
+                .collect::<std::collections::HashSet<_>>()
+                .into_iter()
+                .collect();
+            for tid in distinct_threads {
+                let ids = match repos.read.read_thread_message_ids(&account_id, &tid) {
+                    Ok(v) => v,
+                    Err(_) => continue,
+                };
+                map.insert(tid, ids);
+            }
+            map
+        };
+        for op in ops {
+            // Dispatch by op_class — only label_modify is handled here; unknown
+            // classes are logged and skipped (not drained) so future op types
+            // can be added without accidentally executing them as label mutations.
+            match op.op_class.as_str() {
+                "label_modify" => {}
+                other => {
+                    let ts_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as i64)
+                        .unwrap_or(0);
+                    let path = crate::diagnostics_log_path();
+                    rightkit_logs::JsonlStore::new(&path, crate::logs::MAX_DIAGNOSTICS_BYTES)
+                        .append_best_effort(
+                            &rightkit_logs::EventRecord::new(
+                                ts_ms,
+                                rightkit_logs::Level::Warn,
+                                "pending_op_unknown_class",
+                            )
+                            .with_field("op_class", serde_json::json!(other))
+                            .with_field("op_id", serde_json::json!(op.id)),
+                        );
+                    continue;
+                }
+            }
+            // Look up pre-resolved message ids — no lock needed here.
+            let msg_ids = match op_target(&thread_msg_map, &op.thread_id) {
+                // The thread could not be read: keep the op for the next pass.
+                OpTarget::Retry => continue,
+                // Thread no longer exists locally; drop the orphaned op.
+                OpTarget::Orphan => {
+                    // No remote effect: a row that stays is dropped on a later pass.
+                    if let Err(e) = repos.write.pending_ops_remove(&op.id) {
+                        crate::write_perf_diag(&format!(
+                            "SYNC pending_op_remove_failed op={} reason={e}",
+                            op.id
+                        ));
+                    }
+                    continue;
+                }
+                OpTarget::Apply(ids) => ids.clone(),
+            };
+            let add_refs: Vec<&str> = op.add_labels.iter().map(|s| s.as_str()).collect();
+            let rem_refs: Vec<&str> = op.rem_labels.iter().map(|s| s.as_str()).collect();
+            // Remote call — NO lock held.
+            let result = gmail::modify_labels(
+                client_id,
+                client_secret,
+                &refresh,
+                &msg_ids,
+                &add_refs,
+                &rem_refs,
+            )
+            .await;
+            match result {
+                Ok(()) => {
+                    if let Err(e) = repos.write.pending_ops_remove(&op.id) {
+                        crate::write_perf_diag(&format!(
+                            "SYNC pending_op_remove_failed op={} reason={e}",
+                            op.id
+                        ));
+                        // The row will be replayed. Later changes of this account wait, so
+                        // the replay cannot undo one of them.
+                        break;
+                    }
+                }
+                Err(e) => {
+                    crate::write_perf_diag(&format!(
+                        "SYNC label_modify_failed op={} max_attempts={MAX_PENDING_OP_ATTEMPTS} reason={}",
+                        op.id,
+                        // The class or status only: the rest is Google's response body.
+                        e.split(':').next().unwrap_or_default()
+                    ));
+                    if let Err(e) = repos.write.pending_ops_bump_attempt(&op.id) {
+                        crate::write_perf_diag(&format!(
+                            "SYNC pending_op_bump_failed op={} reason={e}",
+                            op.id
+                        ));
+                        // The attempt cannot be counted: stop this account until a later pass.
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+/// What a queued op applies to. A thread missing from `map` failed to read;
+/// only a successful empty read means the thread is gone.
+#[derive(Debug, PartialEq, Eq)]
+enum OpTarget<'a> {
+    Retry,
+    Orphan,
+    Apply(&'a Vec<String>),
+}
+
+fn op_target<'a>(
+    map: &'a std::collections::HashMap<String, Vec<String>>,
+    thread_id: &str,
+) -> OpTarget<'a> {
+    match map.get(thread_id) {
+        None => OpTarget::Retry,
+        Some(ids) if ids.is_empty() => OpTarget::Orphan,
+        Some(ids) => OpTarget::Apply(ids),
+    }
+}
+
+/// Brief-lock snapshot of client creds + account ids.
+pub fn snapshot_creds_and_accounts(
+    app: &crate::engine_api::StateRef,
+) -> Option<(String, String, Vec<String>)> {
+    // Read the Google creds from the existing helper (the settings table
+    // is the source; `repos.settings` will replace it in a later phase).
+    let state = app.app_state();
+    let read = crate::db_gate::with_writer_gated(state, |conn| {
+        Ok(crate::engine_api::creds::read_creds_from_conn(conn))
+    });
+    let (client_id, client_secret) = match read {
+        Ok(creds) => creds?,
+        Err(e) => {
+            if !crate::db_gate::is_locked_error(&e) {
+                crate::write_perf_diag(&format!("SYNC creds_snapshot_failed reason={e}"));
+            }
+            return None;
+        }
+    };
+    // Account ids come from the read repo.
+    let repos = crate::runtime::repos::build_repos(app.clone());
+    let ids = repos
+        .read
+        .list_accounts()
+        .map(|v| v.into_iter().map(|a| a.id).collect())
+        .unwrap_or_default();
+    Some((client_id, client_secret, ids))
+}

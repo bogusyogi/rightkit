@@ -4437,6 +4437,15 @@
         "src/main.rs": "cb281f3ed6a4a394800256c5edbe819d96c6e99afde0882de3fea898d97541dd"
       }
     },
+    "rightkit-mail-engine": {
+      "pkId": "PK275",
+      "id": "ci/consumers/rightkit-mail-engine/src/main.rs",
+      "files": {
+        "Cargo.toml": "bc8e52f1f5ed44b564dfdc873e76536b047942a6743857801e1484f1ebad204d",
+        "README.md": "0f77329789c07dd857fc7ab2986f18def96367f91be18ce927a9ecfd5800b09f",
+        "src/main.rs": "63d5c2c9d6ae287f5b0488addbc5a1bca17a2c98c91039664245905b3583f9e7"
+      }
+    },
     "rightkit-mail-gateway": {
       "pkId": "PK230",
       "id": "ci/consumers/rightkit-mail-gateway/src/main.rs",
