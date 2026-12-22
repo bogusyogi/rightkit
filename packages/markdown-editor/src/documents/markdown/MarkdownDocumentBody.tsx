@@ -127,7 +127,7 @@ export function MarkdownDocumentBody({
                           {[...model.footnotes.entries()]
                             .sort((left, right) => left[1].num - right[1].num)
                             .map(([id, footnote]) => (
-                              <li key={id} id={`fn-${id}`} className="flex gap-2.5 leading-relaxed">
+                              <li key={id} id={`fn-${id}`} className="flex gap-2.5">
                                 <span className="shrink-0 font-mono text-xs text-muted-2">
                                   {footnote.num}.
                                 </span>

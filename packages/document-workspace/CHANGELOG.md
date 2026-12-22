@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.5
+
+- Fixed: Markdown paragraphs follow the line height and Markdown spacing settings. They had a fixed spacing.
+- Fixed: opening a PDF no longer hands checkboxes and scrollbars to the system's light or dark setting.
+- Fixed: the command palette sits below the top edge on a dimmed background before Settings has been opened.
+- Changed: the Typography, Editor and Privacy settings use the shared rows, with switches for on and off.
+- Changed: File associations names the result only once every selected format opens in the app.
+- Removed: `onOff`.
+
 ## 0.3.4
 
 - Fixed: the start page's Open button keeps its gap below the text.

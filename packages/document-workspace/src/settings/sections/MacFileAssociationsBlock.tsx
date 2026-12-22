@@ -195,7 +195,7 @@ export function FileAssociationsBlock() {
           <span>{extensionCount} file types</span>
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
         {mac ? (
           <button
             type="button"
@@ -221,12 +221,9 @@ export function FileAssociationsBlock() {
             {busy ? "Opening..." : "Open Windows Default Apps"}
           </button>
         )}
-        {mac && status && (
-          <span
-            className={verified ? "text-copper-hi" : "text-red-300"}
-            data-testid="file-association-result"
-          >
-            {verified ? "Selected formats verified" : "Selected formats are not all verified"}
+        {mac && verified && (
+          <span className="text-copper-hi" data-testid="file-association-result">
+            {hostAppName()} opens every selected format
           </span>
         )}
       </div>

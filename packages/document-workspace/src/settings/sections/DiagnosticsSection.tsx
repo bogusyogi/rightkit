@@ -67,7 +67,7 @@ export function DiagnosticsSection() {
         A local log of loads, document timings, and errors — stays on your machine. Use it to report
         a problem: it never sends on its own{supportEmail ? "; “Email to support” copies the log and opens a prefilled message you send yourself" : ""}.
       </p>
-      <div className="flex flex-wrap gap-2 font-mono text-xs">
+      <div className="flex flex-wrap gap-2 text-xs">
         {supportEmail && (
           <button
             type="button"

@@ -41,3 +41,14 @@
 [data-vr-toolbar-find] .vr-capsule {
   background: var(--panel-2);
 }
+/* The backdrop of every dialog and the palette. The shell's own backdrop rules load only with the
+   Settings panel, so before it opened the palette sat on the window's top edge with no dimming. */
+@layer components {
+  .rk-overlay {
+    padding: 16px;
+    background: rgb(0 0 0 / 0.4);
+  }
+  .rk-overlay--top {
+    padding-top: 12vh;
+  }
+}
