@@ -81,7 +81,7 @@ interface ImageViewerShellProps extends ToolbarHandlers {
   onImageLoad: (event: SyntheticEvent<HTMLImageElement>) => void;
   onCropChange: (crop: CropRect) => void;
   onTextSelect: (id: string | null) => void;
-  onTextChange: (id: string, patch: Partial<TextLayer>) => void;
+  onTextChange: (id: string, patch: Partial<TextLayer>, sameStep?: boolean) => void;
 }
 
 export function ImageViewerShell(props: ImageViewerShellProps) {
