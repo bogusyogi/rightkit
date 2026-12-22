@@ -1,7 +1,7 @@
 // Wave 3 Info inspector — a 280px panel docked at the right edge of the content plane. It is a
 // flex SIBLING of the plane (the plane shrinks), so it never overlaps the floating format bar or
 // find bar. Shows only data already on LoadedDocument (path, encoding, fingerprint) or reachable
-// through the live edit subscription the DocStatsPill uses — no backend calls, no invented fields.
+// through the live edit subscription — no backend calls, no invented fields.
 // One global toggle owns it (App.tsx); Escape inside the panel closes it via onClose, which returns
 // focus to the toolbar toggle button.
 import { memo, useRef, type ReactNode } from "react";
@@ -14,7 +14,7 @@ import { KIND_LABEL } from "../Toolbar.js";
 import { copyText, isLocalFileDoc } from "../sidebar/SidebarPathUtils.js";
 import { useEditText } from "../useEditText.js";
 
-// Same formats the DocStatsPill counts — the only surfaces with a live text buffer.
+// The only surfaces with a live text buffer.
 const COUNT_FORMATS = new Set<LoadedDocument["format"]>(["md", "mdx", "txt", "html", "unknown"]);
 
 export const InfoInspector = memo(InfoInspectorImpl);
@@ -167,7 +167,7 @@ function LocationRow({ location, web }: { location: string; web: boolean }) {
   );
 }
 
-// Live word/character counts — the same subscription DocStatsPill uses, so the inspector updates
+// Live word/character counts — from the live edit subscription, so the inspector updates
 // per keystroke without re-rendering the App shell.
 function LiveCounts({
   doc,

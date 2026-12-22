@@ -1,6 +1,5 @@
 import { createElement, useMemo, type ComponentType } from "react";
 import { PencilSimple } from "@phosphor-icons/react/dist/icons/PencilSimple";
-import { File } from "@phosphor-icons/react/dist/icons/File";
 import { ClockCounterClockwise } from "@phosphor-icons/react/dist/icons/ClockCounterClockwise";
 import { FilePlus } from "@phosphor-icons/react/dist/icons/FilePlus";
 import { FolderOpen } from "@phosphor-icons/react/dist/icons/FolderOpen";
@@ -18,6 +17,7 @@ import { FloppyDisk } from "@phosphor-icons/react/dist/icons/FloppyDisk";
 import { Printer } from "@phosphor-icons/react/dist/icons/Printer";
 import { Eye } from "@phosphor-icons/react/dist/icons/Eye";
 import { Code } from "@phosphor-icons/react/dist/icons/Code";
+import { FileTypeIcon } from "../documents/FileTypeIcon.js";
 import { capabilitiesFor } from "../documents/capabilities.js";
 import { displayTitle, type LoadedDocument, type ViewMode } from "@rightkit/document-core/documents/types";
 import { BASE_THEME_IDS, themeById } from "@rightkit/document-core/settings/themes";
@@ -106,7 +106,7 @@ export function useCommandPalette(d: PaletteDeps): PaletteItem[] {
       id: `tab:${doc.path}`,
       label: titleFor(doc),
       hint: "open tab",
-      icon: ic(File),
+      icon: createElement(FileTypeIcon, { format: doc.format, path: doc.path, size: 24 }),
       run: () => void activate(doc.path),
     }));
     const recentItems: PaletteItem[] = recents.map((r) => ({

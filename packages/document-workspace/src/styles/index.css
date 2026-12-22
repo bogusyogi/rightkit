@@ -1322,6 +1322,7 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
 }
 
 #vr-sidebar-document-search input:focus-visible,
+.vr-pop-modal [role="combobox"]:focus-visible,
 [data-vr-find-placement] input:focus-visible {
   box-shadow: none;
 }

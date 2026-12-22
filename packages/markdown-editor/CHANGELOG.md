@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- Changed: tables have ruled rows without a box or vertical lines.
 - Added: `documents/markdown/remoteImages`: remote images load only after the reader approves them, per document.
 - Added: Mermaid diagrams render in a separate frame with no access to the document.
 - Added: a size limit for the projection cache.

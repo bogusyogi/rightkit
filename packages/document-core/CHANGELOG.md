@@ -2,6 +2,8 @@
 
 ## 0.3.0
 
+- Changed (breaking): two themes, `suite-light` and `suite-dark`, replace the earlier set, with a green accent by default. Saved ids move to the matching one. The reading column is on by default; settings saved with a retired theme get it once.
+- Changed: toolbar menus open upward when there is no room below.
 - Added: `documents/findCompute` (the one find engine, for previews that run it inside a frame), `settings/markdownReading` (reading width, size and font settings), `state/shellClient` (the typed native shell client) and `documents/preview/previewFrame` as public subpaths.
 - Changed (breaking): `state/tauriBridge` no longer exports `openDevtools`, `setInspectableHtmlPreview`, `releaseInspectableHtmlPreview` and `setDevtoolsShortcutScope`. DevTools open for one preview frame through `htmlDevtoolsAction`, never for the app window.
 - Changed (breaking): `revokePreview` takes the preview kind before the token.

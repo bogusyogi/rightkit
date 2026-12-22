@@ -2,6 +2,10 @@
 
 ## 0.3.0
 
+- Changed (breaking): files open for reading. One Edit button (Cmd/Ctrl+E, Esc leaves) starts editing and Done ends it; an untitled document opens in editing. `app/useReadEdit` holds the state, and Cmd/Ctrl+E no longer toggles the sidebar (Cmd/Ctrl+\\ does).
+- Changed (breaking): one look in light, dark grey or match-system. The theme ids are `suite-light` and `suite-dark`; saved ids from earlier versions move to the matching one, with a centred reading column.
+- Changed: the document bar sits at the bottom of the page and carries Page/Source, text options, the format's tools and Edit. Save state, Find and Info are in the title bar. `DocStatsPill` is gone; its counts are in Info.
+- Changed: tabs keep their width while several are closed in a row, so the close button stays under the pointer. The page is one rounded sheet, and the collapsed sidebar is a rail.
 - Changed (breaking): the legal receipt is read from and written by the native receipt service. `legalAcceptanceCurrent`, `legalReceiptRecord` and `legalReceiptFields` (settings fields) are gone; `state/legalReceipt` gives About the current receipt. A host must register the native receipt commands. A missing legal configuration still blocks the workspace.
 - Changed (breaking): the sidebar has three modes (`hidden`, `rail`, `expanded`) held by the workspace; `setSidebarOpen` replaces `setSidebarCollapsed`.
 - Changed: the explorer row menu takes one `target` (recent file, file, folder or other).
