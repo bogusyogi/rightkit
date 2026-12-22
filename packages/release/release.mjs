@@ -1175,7 +1175,7 @@ function loadStoredInput() {
     const listed = Object.fromEntries(Object.entries(again.files).map(([rel, value]) => [rel.slice(STORE_OUTPUT.length + 1), value]));
     const drift = compareDigests(listed, receipt.expected);
     if (!digestsAgree(drift)) throw new Error(`the receipt does not list what the gate stored for ${commit} (${describeDiff(drift)})`);
-    document = readStoredAppDocument(again, { commit, platform: opts.platform, app: config.app, version: config.version }, { root: receipt.workDir });
+    document = readStoredAppDocument(again, { platform: opts.platform, app: config.app, version: config.version }, { root: receipt.workDir });
     verifyLockfileDigestForSeal({ ...lockSource(commit), lockfiles: document.lockfiles });
   } catch (error) { fail(`the stored unsigned app cannot be read (${error.message}); run it through \`right-release package\`, which takes it from the gate's store`); }
   return { receipt, document };

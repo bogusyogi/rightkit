@@ -38,7 +38,6 @@ export function selectStoredApp(stored, { commit, platform, allowMissing = false
     const metadata = readStoredMetadata(selected);
     if (platform !== "mac" && platform !== "win") fail("stored app platform must be mac or win");
     if (metadata?.platform !== platform) fail(`unsigned-app.json platform is ${JSON.stringify(metadata?.platform ?? null)}, not ${JSON.stringify(platform)}`);
-    if (commit !== undefined && metadata.commit !== commit) fail(`unsigned-app.json commit is ${JSON.stringify(metadata.commit ?? null)}, not ${JSON.stringify(commit)}`);
     selected.metadata = metadata;
   }
   return selected;
@@ -104,13 +103,15 @@ export function copyAndVerifyStored(selected, { workDir, fsImpl = fs } = {}) {
 
 /**
  * Ask the gate, select the one stored unsigned app, copy it to `workDir` and verify it. Returns the verified document and digests.
- * `expect` is { commit, platform, app, version }: unsigned-app.json must say the same.
+ * `expect` is { platform, app, version }: unsigned-app.json must say the same. Its commit is the one the app was built at, and the gate
+ * reuses an app whose inputs did not change: what ties the app to `commit` is the gate's own reply for `commit`, which lists every file
+ * of it, unsigned-app.json too (Adrian, 22 December 2026). The seal names both commits (producer.builtCommit).
  */
 export function acquireStoredApp({ commit, repo, workDir, expect, readStored = readGateStored, fsImpl = fs } = {}) {
   const stored = readStored({ commit, to: "build", repo });
   const selected = selectStoredApp(stored, { commit });
   copyAndVerifyStored(selected, { workDir, fsImpl });
-  const document = readStoredAppDocument(selected, { ...expect, commit }, { root: workDir, fsImpl });
+  const document = readStoredAppDocument(selected, expect, { root: workDir, fsImpl });
   const expected = Object.fromEntries(Object.entries(selected.files).map(([rel, value]) => [rel.slice(STORE_OUTPUT.length + 1), value]));
   return { stored, selected, document, expected, workDir };
 }
