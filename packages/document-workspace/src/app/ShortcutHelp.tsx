@@ -10,10 +10,13 @@ import { ShortcutHelp as ShellShortcutHelp } from "@rightkit/react-shell/react";
 // — but showing "Ctrl" to a Mac user is still wrong, because nobody reaches for it there.
 // Combos are authored as space-separated Windows vocabulary; convert to a canonical chord and let
 // RightKit render it for the current platform.
+// Tab cycling is Ctrl+Tab on macOS too: Cmd+Tab is the OS app switcher, which never reaches the page.
+const CTRL_CHORD_COMBOS = new Set(["Ctrl Tab", "Ctrl Shift Tab"]);
 function comboChord(combo: string): string {
+  const ctrl = CTRL_CHORD_COMBOS.has(combo) ? "ctrl" : "mod";
   return combo
     .split(" ")
-    .map((key) => (key === "Ctrl" ? "mod" : key.toLowerCase()))
+    .map((key) => (key === "Ctrl" ? ctrl : key.toLowerCase()))
     .join("+");
 }
 
@@ -52,7 +55,6 @@ const GROUPS: { title: string; items: [string, string][] }[] = [
     items: [
       ["Ctrl 0", "Reset font size"],
       ["Ctrl Scroll", "Zoom document"],
-      ["Ctrl Shift E", "Toggle Read / Edit (Markup)"],
       ["Ctrl Shift F", "Distraction-free reading"],
       ["Ctrl Shift P", "Command palette"],
       ["?", "This help"],

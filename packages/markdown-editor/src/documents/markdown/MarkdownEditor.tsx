@@ -1,6 +1,7 @@
+import { documentEvent } from "@rightkit/document-core/host";
 import type * as React from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useDismiss } from "@rightkit/platform-ui/headless";
+import { useLatest, useDismiss } from "@rightkit/platform-ui/headless";
 import { useSlashMenuEscape } from "./useSlashMenuEscape.js";
 import { createPortal } from "react-dom";
 import { baseKeymap } from "prosemirror-commands";
@@ -13,6 +14,10 @@ import type { SearchProvider } from "@rightkit/document-core/documents/types";
 import { clearHighlights } from "@rightkit/document-core/documents/searchUtils";
 import { logEvent, logPerf } from "@rightkit/document-core/state/diagnostics";
 import { scheduleAfterPaint } from "@rightkit/document-core/app/deferredMount";
+import "./markdownLiveEditor.css";
+import "./markdownReading.css";
+import "./markdownCodeFence.css";
+import "./markdownMotion.css";
 import { markdownToPmDoc } from "./projection/pmFromMarkdown.js";
 import { pmDocToMarkdown } from "./projection/pmToMarkdown.js";
 import {
@@ -67,7 +72,6 @@ import {
 } from "./markdownResourceLifecycle.js";
 import { FIND_REPLACE_META, useMarkdownSearchProvider } from "./useMarkdownSearchProvider.js";
 import { useMarkdownImageIngest } from "./assets/useMarkdownImageIngest.js";
-import { documentEvent } from "@rightkit/document-core/host";
 
 interface Props {
   text: string;
@@ -196,8 +200,7 @@ export function MarkdownEditor({
   const viewRef = useRef<EditorView | null>(null);
   const suspendedRef = useRef(false);
   const resourceReleaseRef = useRef<(() => void) | null>(null);
-  const latestTextRef = useRef(text);
-  latestTextRef.current = text;
+  const latestTextRef = useLatest(text);
   const composingRef = useRef(false);
   const compositionBaseDocRef = useRef<ProseMirrorNode | null>(null);
   const compositionBaseStateRef = useRef<EditorState | null>(null);
@@ -223,8 +226,7 @@ export function MarkdownEditor({
   const onSaveAsSuccessRef = useRef(onSaveAsSuccess);
   // Read-mode flag read by PM's `editable` prop + the dispatchTransaction guard, so both stay
   // live without rebuilding the EditorView.
-  const readOnlyRef = useRef(readOnly);
-  readOnlyRef.current = readOnly;
+  const readOnlyRef = useLatest(readOnly);
   const renderContextRef = useRef<ProtectedRenderContext>({
     documentPath,
     onOpenPath,
@@ -519,10 +521,12 @@ export function MarkdownEditor({
     const resourceKey = documentPath ?? core?.state.documentId;
     const priorState = getMarkdownColdTabState(resourceKey);
     let restoreWork: ReturnType<typeof createMarkdownWork> | null = null;
+    // Caret-only moves (no scroll) must also persist, or a kill/relaunch loses the caret.
+    let schedulePersist: () => void = () => {};
     const releaseView = acquireMarkdownResource("prosemirror", resourceKey);
     resourceReleaseRef.current = releaseView;
     // Cold-mount instrumentation. Naming follows the cold-mount-cost plan
-    // (docs/plans/2026-07-10-viewright-cold-mount-architecture.md): parse vs EditorView split.
+    // (cold mount): parse vs EditorView split.
     const mountStart = performance.now();
     performance.mark("md:parse:start");
     const viewState = core
@@ -708,6 +712,7 @@ export function MarkdownEditor({
         emitTableContext(view);
         emitToolbarState(view);
         if (transaction.selectionSet) {
+          schedulePersist();
           if (core) {
             const mapped = pmSelectionToLogicalRange(nextState.doc, nextState.selection);
             core.postSelectionHint({
@@ -754,17 +759,6 @@ export function MarkdownEditor({
       },
     });
     viewRef.current = view;
-    let stopQaView: (() => void) | undefined;
-    let qaViewCancelled = false;
-    if (
-      import.meta.env?.VITE_RIGHTKIT_BROWSER_QA === "1" &&
-      resourceKey &&
-      new URLSearchParams(window.location.search).get("qa") === "1"
-    ) {
-      void import("./qaCoreObservation.js").then(({ observeQaMarkdownView }) => {
-        if (!qaViewCancelled) stopQaView = observeQaMarkdownView(resourceKey, view);
-      });
-    }
     // The new view was projected from the core's current revision.
     staleProjectionRef.current = false;
     if (core) projectionRevisionRef.current = core.state.revision;
@@ -855,14 +849,13 @@ export function MarkdownEditor({
       clearTimeout(scrollPersistTimer);
       scrollPersistTimer = setTimeout(persistNow, 400);
     };
+    schedulePersist = onScroll;
     scrollHost?.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       window.removeEventListener("pagehide", persistNow);
       document.removeEventListener("visibilitychange", persistOnHide);
       scrollHost?.removeEventListener("scroll", onScroll);
       clearTimeout(scrollPersistTimer);
-      qaViewCancelled = true;
-      stopQaView?.();
       let snapshot: ReturnType<MarkdownDocumentCore["snapshot"]> | undefined;
       try {
         snapshot = core?.snapshot();

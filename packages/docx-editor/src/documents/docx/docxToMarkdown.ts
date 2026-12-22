@@ -1,4 +1,4 @@
-import type { Document, Paragraph, Run, Table } from "@eigenpal/docx-editor-core";
+import type { BlockContent, Document, Paragraph, Run, Table } from "@eigenpal/docx-editor-core";
 
 type Inline = Paragraph["content"][number];
 
@@ -56,15 +56,29 @@ function paragraph(p: Paragraph): string {
   return text;
 }
 
+/** Content controls wrap blocks without changing them, so their children are read in place. */
+function unwrapBlocks(blocks: readonly BlockContent[]): (Paragraph | Table)[] {
+  return blocks.flatMap((b) => (b.type === "blockSdt" ? unwrapBlocks(b.content) : [b]));
+}
+
+/** A cell's text, with nested tables flattened to text so their content is not dropped. */
+function cellText(blocks: readonly BlockContent[]): string {
+  return unwrapBlocks(blocks)
+    .map((b) => (b.type === "paragraph" ? paragraph(b).replace(/^#+\s+/, "") : nestedTableText(b)))
+    .filter(Boolean)
+    .join("<br>");
+}
+
+function nestedTableText(t: Table): string {
+  return t.rows
+    .map((row) => row.cells.map((cell) => cellText(cell.content)).filter(Boolean).join(" "))
+    .filter(Boolean)
+    .join("<br>");
+}
+
 function table(t: Table): string {
   const rows = t.rows.map((row) =>
-    row.cells.map((cell) =>
-      cell.content
-        .map((b) => (b.type === "paragraph" ? paragraph(b).replace(/^#+\s+/, "") : ""))
-        .filter(Boolean)
-        .join("<br>")
-        .replace(/\|/g, "\\|"),
-    ),
+    row.cells.map((cell) => cellText(cell.content).replace(/\|/g, "\\|")),
   );
   if (!rows.length) return "";
   const width = Math.max(...rows.map((r) => r.length), 1);
@@ -76,7 +90,7 @@ function table(t: Table): string {
 export function docxModelToMarkdown(doc: Document): string {
   const blocks: string[] = [];
   let prevList = false;
-  for (const block of doc.package.document.content) {
+  for (const block of unwrapBlocks(doc.package.document.content)) {
     if (block.type === "paragraph") {
       const md = paragraph(block);
       if (!md) continue;

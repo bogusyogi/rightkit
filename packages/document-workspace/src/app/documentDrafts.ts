@@ -1,3 +1,6 @@
+import { toast } from "@rightkit/platform-ui/headless";
+import { baseName } from "@rightkit/document-core/documents/types";
+
 // ── Debounced writers (T2-1) ────────────────────────────────────────────────────────────────────
 // writeDraft/writeFileDraft below are synchronous localStorage.setItem calls — JSON.stringify-ing the
 // whole document on every keystroke is O(doc) blocking I/O per char. writeDraftDebounced/
@@ -21,12 +24,29 @@ const fileDraftPending = new Map<
 
 export const draftKey = (path: string) => `vr.draft.${path}`;
 
+// A failed recovery write (storage full, or storage unavailable) is reported once per path until a
+// later write for that path succeeds, so a long edit session does not repeat the same toast.
+const draftWriteFailed = new Set<string>();
+function persistDraft(path: string, write: () => void): void {
+  try {
+    write();
+    draftWriteFailed.delete(path);
+  } catch {
+    if (draftWriteFailed.has(path)) return;
+    draftWriteFailed.add(path);
+    toast(
+      `Couldn't keep a recovery copy of ${baseName(path)}. Save it to keep your changes.`,
+      "error",
+    );
+  }
+}
+
 export function readDraft(path: string): string | null {
   return localStorage.getItem(draftKey(path));
 }
 
 export function writeDraft(path: string, text: string): void {
-  localStorage.setItem(draftKey(path), text);
+  persistDraft(path, () => localStorage.setItem(draftKey(path), text));
 }
 
 export function clearDraft(path: string): void {
@@ -61,11 +81,7 @@ export function readFileDraft(path: string): FileDraft | null {
   }
 }
 export function writeFileDraft(path: string, draft: FileDraft): void {
-  try {
-    localStorage.setItem(fileDraftKey(path), JSON.stringify(draft));
-  } catch {
-    /* storage full — skip */
-  }
+  persistDraft(path, () => localStorage.setItem(fileDraftKey(path), JSON.stringify(draft)));
 }
 export function clearFileDraft(path: string): void {
   const pending = fileDraftPending.get(path);

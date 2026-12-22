@@ -9,6 +9,7 @@
 // the other. The shared code (TextEditor, MarkdownSourceToolbar, MarkdownSourceActions, etc.)
 // lives in the markdown/ folder; this file reuses them by import.
 
+import { useLatest } from "@rightkit/platform-ui/headless";
 import { useCloseFindOnSurfaceChange } from "../../app/useCloseFindOnSurfaceChange.js";
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { useEditText } from "../../app/useEditText.js";
@@ -99,8 +100,7 @@ export function MdxSplitPane({
   // the editing surface, and Read never exposes one.
   const drawer = showSource && !readOnly;
   useCloseFindOnSurfaceChange(drawer, !!findMode, onCloseFind);
-  const showSourceRef = useRef(drawer);
-  showSourceRef.current = drawer;
+  const showSourceRef = useLatest(drawer);
   const publish = useCallback(() => {
     registerSearchProvider(
       showSourceRef.current ? sourceProviderRef.current : previewProviderRef.current,

@@ -20,7 +20,7 @@ import type { SourceEditorViewState } from "../documents/txt/TxtEditor.js";
 import type { PdfSaveFunction } from "../documents/pdf/pdfEditor.js";
 import type { PdfSavePlan } from "../documents/pdf/pdfEditModel.js";
 import { PaneActiveContext } from "@rightkit/document-core/app/shell/docBar";
-import { hostAppName } from "../appName.js";
+import { hostAppName } from "@rightkit/document-core/host";
 
 // Inactive DOCX/PDF panes must not publish toolbar or view-state updates, but their callbacks also
 // must not change identity on every App render (their effects depend on these props).

@@ -244,15 +244,34 @@ function AppearancePopover({
               role="radiogroup"
               aria-labelledby="vr-aa-font-label"
               className="flex flex-col gap-0.5"
+              onKeyDown={(e) => {
+                // Radio-group keys: arrows move and select within the group; the group is one Tab stop.
+                const step =
+                  e.key === "ArrowDown" || e.key === "ArrowRight"
+                    ? 1
+                    : e.key === "ArrowUp" || e.key === "ArrowLeft"
+                      ? -1
+                      : 0;
+                if (!step) return;
+                const radios = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]'));
+                const at = radios.indexOf(e.target as HTMLElement);
+                if (at < 0) return;
+                e.preventDefault();
+                const next = radios[(at + step + radios.length) % radios.length];
+                next.focus();
+                next.click();
+              }}
             >
-              {READING_FONTS.map((f) => {
+              {READING_FONTS.map((f, index) => {
                 const checked = settings.fontFamily === f.id;
+                const selectedInList = READING_FONTS.some((o) => o.id === settings.fontFamily);
                 return (
                   <button
                     key={f.id}
                     type="button"
                     role="radio"
                     aria-checked={checked}
+                    tabIndex={checked || (!selectedInList && index === 0) ? 0 : -1}
                     onClick={() => update({ fontFamily: f.id })}
                     className={`vr-press vr-focus flex h-8 items-center justify-between rounded-lg px-2.5 text-left text-[14px] text-paper hover:bg-paper/10${checked ? " bg-paper/10" : ""}`}
                   >

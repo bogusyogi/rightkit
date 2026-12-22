@@ -64,9 +64,12 @@ export function useLibrary(openDocs: LoadedDocument[]) {
         displayName: baseName(path),
         format: doc?.format ?? formatFromPath(path),
       };
-      const pinnedNow = await dbTogglePin(entry);
-      setPinned(path, pinnedNow);
-      await refreshLibrary();
+      try {
+        setPinned(path, await dbTogglePin(entry));
+      } finally {
+        // Pinning a recent file can consume its single-use token even if the pin write fails.
+        await refreshLibrary();
+      }
     },
     [openDocs, refreshLibrary, setPinned],
   );

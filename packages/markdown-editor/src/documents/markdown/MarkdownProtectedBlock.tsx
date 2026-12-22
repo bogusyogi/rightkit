@@ -29,6 +29,7 @@ import type { MarkdownDocumentCore } from "./core/MarkdownDocumentCore.js";
 import type { BlockKind } from "./blockEditing/types.js";
 import { BlockDraftProvider, useOptionalBlockDrafts } from "@rightkit/document-core/app/BlockDraftContext";
 import type { BlockDraftRegistry } from "@rightkit/document-core/app/blockDrafts";
+import "./ProtectedBlock.css";
 import { parseMarkdownCodeBlock } from "./editors/codeBlockModel.js";
 
 export interface ProtectedRenderContext {

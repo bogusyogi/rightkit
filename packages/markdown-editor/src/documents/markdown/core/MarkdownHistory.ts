@@ -73,7 +73,8 @@ export class MarkdownHistory {
       this.undoStack.push(group);
     }
     this.changedCodeUnits += changed;
-    // Redo stack is cleared by any new ordinary command.
+    // Redo stack is cleared by any new ordinary command; its units leave the total with it.
+    for (const group of this.redoStack) this.changedCodeUnits -= group.changedCodeUnits;
     this.redoStack = [];
     this.runEviction();
   }

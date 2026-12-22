@@ -100,10 +100,15 @@ function hasMarkdownSyntax(text: string): boolean {
   );
 }
 
+/** Placeholder for the asset at `index`; the closing `__` keeps `1` and `10` apart. */
+function pendingAssetToken(index: number): string {
+  return `__PENDING_ASSET_${index}__`;
+}
+
 /**
- * Replace `__PENDING_ASSET__` placeholders with the resolved
- * relative paths returned by `input.resolveAssetPath`. Each
- * request is processed in source order.
+ * Replace each indexed placeholder with the resolved relative path returned by
+ * `input.resolveAssetPath`. Matching by index keeps a request that was not emitted from
+ * shifting the paths of the images after it.
  */
 async function resolvePendingAssets(
   markdown: string,
@@ -111,14 +116,13 @@ async function resolvePendingAssets(
   input: SmartPasteInput,
 ): Promise<string> {
   if (assetRequests.length === 0) return markdown;
-  const resolved: string[] = [];
-  for (const payload of assetRequests) {
-    const path = await input.resolveAssetPath(payload);
-    resolved.push(path ?? "__PENDING_ASSET__");
-  }
   let out = markdown;
-  for (const path of resolved) {
-    out = out.replace("__PENDING_ASSET__", path);
+  for (let index = 0; index < assetRequests.length; index++) {
+    const payload = assetRequests[index];
+    if (!payload) continue;
+    const path = await input.resolveAssetPath(payload);
+    if (path === null) continue;
+    out = out.split(pendingAssetToken(index)).join(path);
   }
   return out;
 }
@@ -180,21 +184,21 @@ export async function htmlToMarkdown(
   assetRequests: MarkdownAssetPayload[],
   _input: SmartPasteInput,
 ): Promise<string> {
-  const dataUrlPattern = /<img[^>]*src="(data:[^"]+)"[^>]*alt="([^"]*)"/g;
-  const sanitized = html.replace(dataUrlPattern, (_match, src: string, alt: string) => {
+  const document = new DOMParser().parseFromString(html, "text/html");
+  // Each decodable data: image becomes an indexed placeholder, whatever its attributes.
+  for (const img of Array.from(document.querySelectorAll("img"))) {
+    const src = img.getAttribute("src") ?? "";
+    if (!src.startsWith("data:")) continue;
     const mime = inferMimeFromDataUrl(src);
-    if (!mime) return _match;
-    const bytes = dataUrlToBytes(src);
-    if (!bytes) return _match;
-    const hintName = alt || "pasted";
+    const bytes = mime ? dataUrlToBytes(src) : null;
+    if (!mime || !bytes) continue;
+    img.setAttribute("src", pendingAssetToken(assetRequests.length));
     assetRequests.push({
       source: bytes,
-      hintName,
+      hintName: img.getAttribute("alt") || "pasted",
       mimeKind: mime,
     });
-    return `![${alt}](__PENDING_ASSET__)`;
-  });
-  const document = new DOMParser().parseFromString(sanitized, "text/html");
+  }
   return Array.from(document.body.childNodes)
     .map(nodeToMarkdown)
     .join("")
@@ -207,8 +211,45 @@ function childMarkdown(node: Node): string {
   return Array.from(node.childNodes).map(nodeToMarkdown).join("");
 }
 
+/** Escapes pasted text so it reads back as the same characters, not as Markdown syntax. */
+function escapeMarkdownText(text: string): string {
+  return escapeLeadingMarker(
+    text
+      .replace(/[\\`*[\]<]/g, "\\$&")
+      .replace(/~~/g, "\\~\\~")
+      .replace(/(?<![\p{L}\p{N}_])_|_(?![\p{L}\p{N}_])/gu, "\\_")
+      .replace(/&(?=#?\w+;)/g, "\\&"),
+  );
+}
+
+/** A line-leading `-`, `+`, `>`, `#` or `1.` would start a block, so escape the marker itself. */
+function escapeLeadingMarker(text: string): string {
+  return text
+    .replace(/^(\s*)([-+]|\d+[.)])(?=\s|$)/, (_match, indent: string, marker: string) => {
+      const last = marker.slice(-1);
+      return `${indent}${marker.slice(0, -1)}\\${last}`;
+    })
+    .replace(/^(\s*)(>|#{1,6}(?=\s|$))/, "$1\\$2");
+}
+
+function escapeLinkDestination(url: string): string {
+  return url
+    .replace(/\\/g, "\\\\")
+    .replace(/ /g, "%20")
+    .replace(/\(/g, "\\(")
+    .replace(/\)/g, "\\)");
+}
+
+function longestBacktickRun(text: string): number {
+  let longest = 0;
+  for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
+  return longest;
+}
+
 function nodeToMarkdown(node: Node): string {
-  if (node.nodeType === Node.TEXT_NODE) return (node.nodeValue ?? "").replace(/\s+/g, " ");
+  if (node.nodeType === Node.TEXT_NODE) {
+    return escapeMarkdownText((node.nodeValue ?? "").replace(/\s+/g, " "));
+  }
   if (!(node instanceof HTMLElement)) return "";
   const tag = node.tagName.toLowerCase();
   const inner = childMarkdown(node);
@@ -217,17 +258,30 @@ function nodeToMarkdown(node: Node): string {
   if (tag === "strong" || tag === "b") return `**${inner.trim()}**`;
   if (tag === "em" || tag === "i") return `*${inner.trim()}*`;
   if (tag === "s" || tag === "del" || tag === "strike") return `~~${inner.trim()}~~`;
-  if (tag === "code" && node.parentElement?.tagName.toLowerCase() !== "pre")
-    return `\`${inner.trim()}\``;
-  if (tag === "pre") return `\n\n\`\`\`\n${node.textContent ?? ""}\n\`\`\`\n\n`;
+  if (tag === "code" && node.parentElement?.tagName.toLowerCase() !== "pre") {
+    const code = (node.textContent ?? "").trim();
+    if (!code) return "";
+    const fence = "`".repeat(longestBacktickRun(code) + 1);
+    const pad = code.startsWith("`") || code.endsWith("`") ? " " : "";
+    return `${fence}${pad}${code}${pad}${fence}`;
+  }
+  if (tag === "pre") {
+    const code = node.textContent ?? "";
+    const fence = "`".repeat(Math.max(3, longestBacktickRun(code) + 1));
+    return `\n\n${fence}\n${code}\n${fence}\n\n`;
+  }
   if (tag === "a") {
     const href = node.getAttribute("href") ?? "";
-    return href ? `[${inner.trim() || href}](${href})` : inner;
+    return href
+      ? `[${inner.trim() || escapeMarkdownText(href)}](${escapeLinkDestination(href)})`
+      : inner;
   }
   if (tag === "img") {
     const src = node.getAttribute("src") ?? "";
     const alt = node.getAttribute("alt") ?? "";
-    return src ? `![${alt}](${src})` : alt;
+    // An unsaved data: image keeps only its alt text; the base64 payload never enters the source.
+    if (!src || src.startsWith("data:")) return escapeMarkdownText(alt);
+    return `![${alt.replace(/[\\[\]]/g, "\\$&")}](${escapeLinkDestination(src)})`;
   }
   if (tag === "br") return "\n";
   if (tag === "hr") return "\n\n---\n\n";

@@ -21,6 +21,7 @@ import { base64ToBuffer } from "./blankDocx.js";
 import { docxPrintMarkup } from "./docxPrint.js";
 import { printHtmlMarkup } from "@rightkit/document-core/app/documentPrinting";
 import { assertDocxWithinBudget } from "./docxBudget.js";
+import { repairDocxSectionGeometry } from "./docxSectionRepair.js";
 import { logError } from "@rightkit/document-core/state/diagnostics";
 import { toast } from "@rightkit/platform-ui/headless";
 import { acquireResource, updateResource } from "@rightkit/document-core/app/resourceCensus";
@@ -252,19 +253,27 @@ export function DocxPane({
   // Stream the .docx bytes from the asset URL (broker-scoped) instead of decoding base64 IPC.
   useEffect(() => {
     if (initialBase64) {
-      try {
-        const decoded = base64ToBuffer(initialBase64);
-        assertDocxWithinBudget(decoded);
-        setBuffer(decoded);
-        setLoadError(null);
-      } catch (error) {
-        setBuffer(null);
-        setLoadError(
-          `could not load Word document (${error instanceof Error ? error.message : String(error)})`,
-        );
-      }
+      let initialCancelled = false;
       setTextFallback(null);
-      return;
+      void (async () => {
+        try {
+          const decoded = base64ToBuffer(initialBase64);
+          assertDocxWithinBudget(decoded);
+          const repaired = await repairDocxSectionGeometry(decoded);
+          if (initialCancelled) return;
+          setBuffer(repaired);
+          setLoadError(null);
+        } catch (error) {
+          if (initialCancelled) return;
+          setBuffer(null);
+          setLoadError(
+            `could not load Word document (${error instanceof Error ? error.message : String(error)})`,
+          );
+        }
+      })();
+      return () => {
+        initialCancelled = true;
+      };
     }
     if (!url) {
       setBuffer(null);
@@ -283,10 +292,12 @@ export function DocxPane({
         if (!r.ok) throw new Error(`could not load Word document (${r.status})`);
         return r.arrayBuffer();
       })
-      .then((b) => {
+      .then(async (b) => {
         if (cancelled) return;
         assertDocxWithinBudget(b);
-        setBuffer(b);
+        const repaired = await repairDocxSectionGeometry(b);
+        if (cancelled) return;
+        setBuffer(repaired);
       })
       .catch((e) => {
         if (!cancelled) {

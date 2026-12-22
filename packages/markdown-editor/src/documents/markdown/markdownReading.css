@@ -68,3 +68,16 @@
   outline: none;
   white-space: pre-wrap;
 }
+
+/* Markdown reading controls: max width, size and line spacing from Settings, applied as --md-*
+   variables on the document root. Each falls back to the global --doc-* value, so with no override
+   nothing changes. Styling only: the document source is never touched. */
+.vr-pm-markdown-doc.vr-markdown-document-geometry,
+.reading.vr-reading-measure.vr-md-preview {
+  font-size: var(--md-size, var(--doc-size));
+  line-height: var(--md-leading, var(--doc-leading));
+  --vr-doc-pad: max(
+    var(--vr-edge-pad),
+    calc((100cqi - var(--md-measure, var(--doc-measure, 100cqi))) / 2)
+  );
+}

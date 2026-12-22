@@ -28,15 +28,19 @@ function looksLikeBareWebHost(input: string): boolean {
   return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(input);
 }
 
+/** `host:port` such as `myapp.local:3000`; `hasScheme` reads the host as a scheme, so this is checked first. */
+function looksLikeBareHostPort(input: string): boolean {
+  return /^[a-z0-9-]+(?:\.[a-z0-9-]+)*:\d+(?:[/?#]|$)/i.test(input);
+}
+
 export function normalizeLivePreviewUrl(input: string): string | null {
   const raw = input.trim();
   if (!raw || /\s/.test(raw)) return null;
-  const withScheme =
-    hasScheme(raw) && !looksLikeBareLoopback(raw)
+  const withScheme = looksLikeBareLoopback(raw)
+    ? `http://${raw}`
+    : hasScheme(raw) && !looksLikeBareHostPort(raw)
       ? raw
-      : looksLikeBareLoopback(raw)
-        ? `http://${raw}`
-        : `https://${raw}`;
+      : `https://${raw}`;
   if (!hasScheme(raw) && !looksLikeBareWebHost(raw)) return null;
   let url: URL;
   try {

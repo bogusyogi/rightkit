@@ -630,8 +630,15 @@ export const SYNTHESISED_FRAGMENT_MAP: FragmentSourceMap = {
   canonicalToFragment: () => null,
 };
 
-export function parseHtmlFragmentForBody(bodyInnerHtml: string): HtmlParseNode {
-  return parse5.parseFragment(bodyInnerHtml, { sourceCodeLocationInfo: true });
+/** `owner` names the element the fragment was taken from, when it only parses inside that element. */
+export function parseHtmlFragmentForBody(
+  bodyInnerHtml: string,
+  owner?: "table" | "tr",
+): HtmlParseNode {
+  const context = owner
+    ? parse5.defaultTreeAdapter.createElement(owner, parse5.html.NS.HTML, [])
+    : null;
+  return parse5.parseFragment(context, bodyInnerHtml, { sourceCodeLocationInfo: true });
 }
 
 // ── TaggedRange inspect map (parse5-backed, replaces regex) ─────────────────
@@ -747,11 +754,14 @@ export function findSourceRange(
   if (!best) return null;
   const trimmed = (target.text || "").trim();
   if (trimmed) {
+    // `text` is entity-decoded and decoding only shortens, so an index into it is a source offset
+    // only when the lengths match. Otherwise reveal the whole text node rather than a wrong span.
     const raw = best.text;
-    const exactIndex = raw.indexOf(trimmed);
+    const sameLength = raw.length === best.end - best.start;
+    const exactIndex = sameLength ? raw.indexOf(trimmed) : -1;
     if (exactIndex >= 0)
       return { start: best.start + exactIndex, end: best.start + exactIndex + trimmed.length };
-    const lowerIndex = raw.toLowerCase().indexOf(trimmed.toLowerCase());
+    const lowerIndex = sameLength ? raw.toLowerCase().indexOf(trimmed.toLowerCase()) : -1;
     if (lowerIndex >= 0)
       return { start: best.start + lowerIndex, end: best.start + lowerIndex + trimmed.length };
   }

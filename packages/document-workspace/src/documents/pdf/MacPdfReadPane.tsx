@@ -474,32 +474,45 @@ export function MacPdfReadPane({
             owner === ownerRef.current
           ) {
             acceptState(next);
+            // The shell reports a rejected password as a successful open that is still locked.
+            // Only that state re-prompts; the document is open for every other result.
+            if (next.locked) setPasswordRetry(true);
             const selectedPanel = panelRef.current;
-            if (selectedPanel) {
-              const restored = await nativePdfUpdate({ owner, panel: selectedPanel });
-              if (
-                activeRef.current &&
-                generation === generationRef.current &&
-                owner === ownerRef.current
-              ) {
-                acceptState(restored);
+            if (selectedPanel && !next.locked) {
+              try {
+                const restored = await nativePdfUpdate({ owner, panel: selectedPanel });
+                if (
+                  activeRef.current &&
+                  generation === generationRef.current &&
+                  owner === ownerRef.current
+                ) {
+                  acceptState(restored);
+                }
+              } catch (restoreCause) {
+                if (
+                  activeRef.current &&
+                  generation === generationRef.current &&
+                  owner === ownerRef.current
+                ) {
+                  reportFallback(restoreCause);
+                }
               }
             }
           } else {
-            void nativePdfClose(owner, documentPath, "terminal-close");
+            void nativePdfClose(owner, documentPath, "terminal-close").catch(() => undefined);
           }
         })
-        .catch(() => {
+        .catch((cause) => {
           if (
             activeRef.current &&
             generation === generationRef.current &&
             owner === ownerRef.current
           ) {
-            setPasswordRetry(true);
+            reportFallback(cause);
           }
         });
     },
-    [acceptState, currentFrame, documentPath],
+    [acceptState, currentFrame, documentPath, reportFallback],
   );
 
   const handlePasswordCancel = useCallback(() => {
@@ -824,7 +837,7 @@ export function MacPdfReadPane({
       },
       close: () => {
         searchSequenceRef.current += 1;
-        void nativePdfFind({ owner, clear: true });
+        void nativePdfFind({ owner, clear: true }).catch(() => undefined);
       },
     };
     registerSearchProvider(provider);

@@ -21,7 +21,7 @@ import {
   onContextOpenLinkTab,
   onContextViewSource,
   openExternal,
-  openDevtools,
+  htmlDevtoolsAction,
 } from "@rightkit/document-core/state/tauriBridge";
 import { printIsolatedHtmlMarkup } from "@rightkit/document-core/app/documentPrinting";
 import { logError } from "@rightkit/document-core/state/diagnostics";
@@ -40,6 +40,8 @@ import { documentEvent } from "@rightkit/document-core/host";
  * Renders nothing; it's a hook-shaped module kept as a sibling file per the decomposition plan.
  */
 export function useHtmlDocumentBridge({
+  active,
+  allowDevtools,
   iframeRef,
   sessionId,
   lastContextTargetRef,
@@ -56,6 +58,8 @@ export function useHtmlDocumentBridge({
   onEditRefused,
   onLinkHover,
 }: {
+  active: boolean;
+  allowDevtools: boolean;
   iframeRef: RefObject<HTMLIFrameElement | null>;
   sessionId: string;
   lastContextTargetRef: MutableRefObject<HtmlInspectTarget | null>;
@@ -63,7 +67,11 @@ export function useHtmlDocumentBridge({
   onRequestFind?: () => void;
   resolveFindResult: (requestId: number, result: SearchResult) => void;
   handleInspectTarget: (target: HtmlInspectTarget) => void;
-  openInspectMenu: (target: HtmlInspectTarget, point: { x: number; y: number }) => void;
+  openInspectMenu: (
+    target: HtmlInspectTarget,
+    point: { x: number; y: number },
+    inspect?: () => void,
+  ) => void;
   onPreviewScrollRef: MutableRefObject<((y: number) => void) | undefined>;
   scrollYRef: MutableRefObject<number>;
   setPreviewZoomHud: (value: string | null) => void;
@@ -76,8 +84,8 @@ export function useHtmlDocumentBridge({
   // link clicks (open/navigate) and scroll reports (to restore scroll across a live rebuild).
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      const frame = iframeRef.current?.contentWindow;
-      if (!frame || event.source !== frame) return;
+      const frame = iframeRef.current;
+      if (!frame?.contentWindow || event.source !== frame.contentWindow) return;
       const data = event.data as {
         type?: unknown;
         sessionId?: unknown;
@@ -127,7 +135,7 @@ export function useHtmlDocumentBridge({
         return;
       }
       if (isInteractiveOpenDevtools(event.data, sessionId)) {
-        void openDevtools();
+        if (allowDevtools) void htmlDevtoolsAction(frame)?.();
         return;
       }
       // A find result from the frame — hand it to the preview-find hook to settle its pending promise.
@@ -135,15 +143,16 @@ export function useHtmlDocumentBridge({
         resolveFindResult(event.data.requestId, {
           count: event.data.count,
           activeIndex: event.data.activeIndex,
-        });
+        }); // `invalid` needs no mapping: FindBar derives the invalid-regex state itself and the frame reports 0 matches
         return;
       }
       if (isInteractiveInspectMenu(event.data, sessionId)) {
-        const rect = iframeRef.current?.getBoundingClientRect();
-        openInspectMenu(event.data, {
-          x: (rect?.left ?? 0) + event.data.x,
-          y: (rect?.top ?? 0) + event.data.y,
-        });
+        const rect = frame.getBoundingClientRect();
+        openInspectMenu(
+          event.data,
+          { x: rect.left + event.data.x, y: rect.top + event.data.y },
+          allowDevtools ? htmlDevtoolsAction(frame) : undefined,
+        );
         return;
       }
       if (isInteractiveInspectTarget(event.data, sessionId)) {
@@ -213,6 +222,7 @@ export function useHtmlDocumentBridge({
       document.removeEventListener("visibilitychange", postActivity);
     };
   }, [
+    allowDevtools,
     handleHref,
     onLinkHover,
     sessionId,
@@ -233,9 +243,11 @@ export function useHtmlDocumentBridge({
   // The grafted native "View source" item (context_menu.rs) emits this Tauri event — reveal the element
   // the bridge recorded on the right-click that opened the menu.
   useEffect(() => {
+    if (!active) return;
     let unlisten: (() => void) | undefined;
     let cancelled = false;
     void onContextViewSource(() => {
+      if (cancelled) return;
       const target = lastContextTargetRef.current;
       if (target) handleInspectTarget(target);
     }).then((un) => {
@@ -246,14 +258,16 @@ export function useHtmlDocumentBridge({
       cancelled = true;
       unlisten?.();
     };
-  }, [handleInspectTarget, lastContextTargetRef]);
+  }, [active, handleInspectTarget, lastContextTargetRef]);
 
   // The grafted native "Open link in new tab" item (context_menu.rs, srcdoc preview) emits this — open
   // the link the bridge recorded on the right-click as a new tab (local doc or VR web tab).
   useEffect(() => {
+    if (!active) return;
     let unlisten: (() => void) | undefined;
     let cancelled = false;
     void onContextOpenLinkTab(() => {
+      if (cancelled) return;
       const href = lastContextTargetRef.current?.href;
       if (href) void handleHref(href, true);
     }).then((un) => {
@@ -264,14 +278,16 @@ export function useHtmlDocumentBridge({
       cancelled = true;
       unlisten?.();
     };
-  }, [handleHref, lastContextTargetRef]);
+  }, [active, handleHref, lastContextTargetRef]);
 
   // Explicit escape hatch: keep normal link following in the host app, but let right-click send a captured
   // link to the OS browser/email handler when the user asks for it.
   useEffect(() => {
+    if (!active) return;
     let unlisten: (() => void) | undefined;
     let cancelled = false;
     void onContextOpenLinkExternal(() => {
+      if (cancelled) return;
       const href = lastContextTargetRef.current?.href;
       if (href) void openExternal(href);
     }).then((un) => {
@@ -282,5 +298,5 @@ export function useHtmlDocumentBridge({
       cancelled = true;
       unlisten?.();
     };
-  }, [lastContextTargetRef]);
+  }, [active, lastContextTargetRef]);
 }

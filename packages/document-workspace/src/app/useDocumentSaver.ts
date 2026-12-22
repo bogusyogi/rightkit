@@ -483,6 +483,15 @@ export function useDocumentSaver({
       }
       const text = editsRef.current[doc.path] ?? doc.content;
       if (isUntitled(doc.path)) return onSaveAsRef.current?.(doc) ?? null;
+      // A lossy decode already holds U+FFFD where the original bytes were undecodable, so writing it
+      // back in place would destroy those bytes. Refuse (autosave included) and leave Save As as the path.
+      if (doc.lossy) {
+        if (!options.silent)
+          setError(
+            "This file couldn’t be decoded cleanly, so saving over it would overwrite its original bytes. Use Save As to write a copy.",
+          );
+        return null;
+      }
       try {
         const result = writeResult(
           await writeDocument(doc.path, text, doc.encoding, doc.sourceSha256),
@@ -511,6 +520,14 @@ export function useDocumentSaver({
           ),
         );
         if (!typedDuringSave) writeEdits((e) => ({ ...e, [doc.path]: text }));
+        // Newer text is still unsaved, so this is not a complete save: report null so callers
+        // (close, quit, Close All) keep the tab open instead of tearing down the newer keystrokes.
+        if (typedDuringSave) {
+          logPerf("save:text", startedAt);
+          if (!options.silent)
+            toast(`Saved ${baseName(doc.path)}; newer edits remain`, "success");
+          return null;
+        }
         return saveSucceeded("save:text", startedAt, doc.path, options.silent);
       } catch (e) {
         if (parseHostError(e).code === "write_conflict") {

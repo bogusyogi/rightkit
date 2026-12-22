@@ -2,7 +2,62 @@ import { SegmentedControl } from "@rightkit/react-shell/react";
 import { SettingsGroup } from "@rightkit/settings-ui";
 import { FONT_SIZES } from "@rightkit/document-core/settings/fonts";
 import { useSettings } from "@rightkit/document-core/settings/settings";
+import { MARKDOWN_READING_LIMITS } from "@rightkit/document-core/settings/markdownReading";
 
+/** One Markdown reading slider. A null value follows the global Typography setting (`fallback`
+ *  is what that currently is, null for "full width"); "Follow" clears the override. */
+function MarkdownSlider({
+  label,
+  text,
+  unit,
+  digits = 0,
+  limits,
+  value,
+  fallback,
+  onChange,
+}: {
+  label: string;
+  text: string;
+  unit: string;
+  digits?: number;
+  limits: { min: number; max: number; step: number };
+  value: number | null;
+  fallback: number | null;
+  onChange: (value: number | null) => void;
+}) {
+  const shown = value ?? fallback;
+  return (
+    <div className="mb-3 last:mb-0">
+      <div className="mb-1 flex items-center justify-between font-mono text-xs text-muted-2">
+        <span>{text}</span>
+        <span>
+          {shown === null ? "full" : `${shown.toFixed(digits)}${unit}`}
+          {value === null ? " (follows Typography)" : ""}
+        </span>
+      </div>
+      <input
+        type="range"
+        aria-label={label}
+        min={limits.min}
+        max={limits.max}
+        step={limits.step}
+        value={shown ?? limits.max}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="w-full accent-[var(--copper)]"
+      />
+      {value !== null && (
+        <button
+          type="button"
+          aria-label={`${label}: follow Typography`}
+          onClick={() => onChange(null)}
+          className="vr-press vr-focus rounded px-1.5 py-0.5 font-sans text-xs text-muted-2 hover:bg-panel-2 hover:text-paper"
+        >
+          Follow Typography
+        </button>
+      )}
+    </div>
+  );
+}
 
 export function TypographySection() {
   const { settings, update, reset } = useSettings();
@@ -36,6 +91,40 @@ export function TypographySection() {
           className="w-full accent-[var(--copper)]"
         />
         <div className="mt-1 font-mono text-xs text-muted-2">{settings.lineHeight.toFixed(2)}</div>
+      </SettingsGroup>
+
+      <SettingsGroup
+        title="Markdown reading"
+        description="Width, size and spacing for Markdown only. Saved files do not change."
+      >
+        <MarkdownSlider
+          label="Markdown reading width"
+          text="Width"
+          unit="px"
+          limits={MARKDOWN_READING_LIMITS.widthPx}
+          value={settings.markdownReadingWidthPx}
+          fallback={settings.readingWidthMode === "column" ? settings.readingWidthPx : null}
+          onChange={(v) => update({ markdownReadingWidthPx: v })}
+        />
+        <MarkdownSlider
+          label="Markdown font size"
+          text="Size"
+          unit="px"
+          limits={MARKDOWN_READING_LIMITS.fontSizePx}
+          value={settings.markdownFontSizePx}
+          fallback={settings.fontSizePx}
+          onChange={(v) => update({ markdownFontSizePx: v })}
+        />
+        <MarkdownSlider
+          label="Markdown line spacing"
+          text="Spacing"
+          unit=""
+          digits={2}
+          limits={MARKDOWN_READING_LIMITS.lineHeight}
+          value={settings.markdownLineHeight}
+          fallback={settings.lineHeight}
+          onChange={(v) => update({ markdownLineHeight: v })}
+        />
       </SettingsGroup>
 
       <SettingsGroup title="Contrast">

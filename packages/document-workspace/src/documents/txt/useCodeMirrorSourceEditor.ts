@@ -208,7 +208,9 @@ export function useCodeMirrorSourceEditor(args: UseCodeMirrorSourceEditorArgs) {
             assoc: selection.head >= selection.anchor ? -1 : 1,
           });
         }
-        if (update.selectionSet && args.sourceTypewriterMode) {
+        // Read the live flag: `args` here is the mount-time snapshot and the effect never re-runs for the toggle.
+        const live = constructionArgsRef.current;
+        if (update.selectionSet && live.sourceTypewriterMode) {
           const head = update.state.selection.main.head;
           update.view.dispatch({ effects: EditorView.scrollIntoView(head, { y: "center" }) });
         }

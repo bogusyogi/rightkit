@@ -26,6 +26,7 @@ import {
   INTERACTIVE_HTML_EDIT_VISUAL,
   INTERACTIVE_HTML_EDIT_REFUSED,
 } from "./htmlInteractiveProtocol.js";
+import { FIND_COMPUTE_SOURCE } from "@rightkit/document-core/documents/findCompute";
 
 export const HTML_SURFACE_MESSAGE = "rk-document:interactive-html-surface";
 
@@ -51,12 +52,20 @@ export function publishHtmlSurface(iframe: HTMLIFrameElement, value: string): bo
   return true;
 }
 
+// A JS string literal that is also safe inside an inline <script>: file names may contain < and >.
+function inlineScriptString(value: string): string {
+  return JSON.stringify(value).replace(
+    /[<>&\u2028\u2029]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
 // Injected into the opaque-origin interactive preview iframe; protocol constants are interpolated.
 export function bridgeScript(sessionId: string, pagePath = ""): string {
   return `
 (() => {
   const sessionId = ${JSON.stringify(sessionId)};
-  const pagePath = ${JSON.stringify(pagePath)};
+  const pagePath = ${inlineScriptString(pagePath)};
   // In packaged WebView2, the app's visible origin and the postMessage target origin can diverge
   // enough that a pinned target silently drops child→parent messages. Keep delivery reliable and
   // trust the parent-side event.source + sessionId guards for containment.
@@ -104,11 +113,13 @@ export function bridgeScript(sessionId: string, pagePath = ""): string {
     reportSurface();
   });
   window.addEventListener("load", reportSurface);
-  // Inactive-tab policy (reversible): while the tab is inactive or the window hidden, media is paused
-  // (resumed on activation if it was playing), timeouts and animation frames are deferred until
-  // activation, and intervals run at most once per second. Nothing is destroyed; page state is kept.
+  // Inactive-tab policy (reversible): while the tab is inactive or the window hidden, media is muted
+  // (prior muted state restored on activation) and paused (resumed on activation if it was playing),
+  // timeouts and animation frames are deferred until activation, and intervals run at most once per
+  // second. Nothing is destroyed; page state is kept.
   let inactive = false;
   const heldMedia = new Set();
+  const mutedMedia = new Map();
   const deferred = [];
   const deferredFrames = [];
   const realTimeout = window.setTimeout.bind(window);
@@ -142,7 +153,13 @@ export function bridgeScript(sessionId: string, pagePath = ""): string {
       else cb(t);
     });
   };
+  const muteMedia = (el) => {
+    if (mutedMedia.has(el)) return;
+    mutedMedia.set(el, el.muted);
+    el.muted = true;
+  };
   const pauseMedia = (el) => {
+    muteMedia(el);
     if (el.paused || el.ended) return;
     heldMedia.add(el);
     el.pause();
@@ -158,6 +175,8 @@ export function bridgeScript(sessionId: string, pagePath = ""): string {
       document.querySelectorAll("audio,video").forEach(pauseMedia);
       return;
     }
+    mutedMedia.forEach((was, el) => { try { el.muted = was; } catch {} });
+    mutedMedia.clear();
     heldMedia.forEach((el) => { try { const p = el.play(); if (p && p.catch) p.catch(() => {}); } catch {} });
     heldMedia.clear();
     deferred.splice(0).forEach((run) => realTimeout(run, 0));
@@ -625,6 +644,7 @@ export function bridgeScript(sessionId: string, pagePath = ""): string {
   let markGroups = []; // markGroups[i] = the <span>(s) wrapping match i (a match can cross text nodes)
   let nodeIndex = [];
   let active = -1;
+  let findInvalid = false;
   (function injectMarkStyle() {
     try {
       if (document.getElementById("__vr_find_style__")) return;
@@ -636,7 +656,6 @@ export function bridgeScript(sessionId: string, pagePath = ""): string {
       (document.head || document.documentElement).appendChild(s);
     } catch (_) {}
   })();
-  const isWordChar = (ch) => ch != null && /[\\p{L}\\p{N}_]/u.test(ch);
   const buildIndex = () => {
     const root = document.body || document.documentElement;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
@@ -656,19 +675,8 @@ export function bridgeScript(sessionId: string, pagePath = ""): string {
     }
     return text;
   };
-  const compute = (text, q, opts) => {
-    const out = [];
-    if (!q) return out;
-    const hay = opts.matchCase ? text : text.toLowerCase();
-    const needle = opts.matchCase ? q : q.toLowerCase();
-    let i = hay.indexOf(needle);
-    while (i !== -1) {
-      const s = i, e = i + needle.length;
-      if (!opts.wholeWord || (!isWordChar(text[s - 1]) && !isWordChar(text[e]))) out.push({ start: s, end: e });
-      i = hay.indexOf(needle, i + (needle.length || 1));
-    }
-    return out;
-  };
+  ${FIND_COMPUTE_SOURCE}
+  const compute = vrFindCompute;
   const clearMarks = () => {
     for (let g = 0; g < markGroups.length; g++) {
       const group = markGroups[g];
@@ -725,7 +733,7 @@ export function bridgeScript(sessionId: string, pagePath = ""): string {
     for (let mi = matches.length - 1; mi >= 0; mi--) markGroups[mi] = wrapRange(matches[mi].start, matches[mi].end);
     if (active >= 0) setActive(active);
   };
-  const respond = (requestId) => parent.postMessage({ type: resultType, sessionId, requestId, count: matches.length, activeIndex: active }, parentTarget);
+  const respond = (requestId) => parent.postMessage({ type: resultType, sessionId, requestId, count: matches.length, activeIndex: active, invalid: findInvalid }, parentTarget);
 
   window.addEventListener("message", (event) => {
     if (event.source !== parent) return;
@@ -757,7 +765,9 @@ export function bridgeScript(sessionId: string, pagePath = ""): string {
     } else if (data.type === findType) {
       clearMarks(); // unwrap prior spans + normalize so the text index is rebuilt over merged nodes
       const text = buildIndex();
-      matches = compute(text, String(data.query || ""), { matchCase: !!data.matchCase, wholeWord: !!data.wholeWord });
+      const found = compute(text, String(data.query || ""), { matchCase: !!data.matchCase, wholeWord: !!data.wholeWord, regex: data.regex === true });
+      matches = found.matches;
+      findInvalid = found.invalid;
       active = matches.length ? 0 : -1;
       applyMatches();
       respond(data.requestId);

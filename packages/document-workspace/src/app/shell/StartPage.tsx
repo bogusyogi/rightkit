@@ -75,7 +75,7 @@ export function StartPage({
         {recents && recents.length > 0 && onOpenRecent ? (
           <ul className="flex flex-col gap-0.5">
             {recents.slice(0, 8).map((entry) => (
-              <li key={entry.token}>
+              <li key={entry.displayPath ?? entry.token}>
                 <RecentRow entry={entry} onOpen={() => onOpenRecent(entry)} />
               </li>
             ))}
@@ -160,19 +160,19 @@ function RecentRow({ entry, onOpen }: { entry: FileEntry; onOpen: () => void }) 
     <button
       type="button"
       onClick={onOpen}
-      title={entry.token}
+      title={entry.displayPath ?? entry.displayName}
       aria-label={`Open ${entry.displayName}`}
       className="vr-press vr-focus flex h-9 w-full items-center gap-2.5 rounded-lg px-2 text-left hover:bg-panel-2"
     >
       {/* The icon carries its own role="img"+label; the button's aria-label already names the file. */}
       <span aria-hidden className="flex w-5 shrink-0 justify-center text-muted-2">
-        <FileTypeIcon format={entry.format} path={entry.token} size={16} />
+        <FileTypeIcon format={entry.format} path={entry.displayPath ?? entry.displayName} size={16} />
       </span>
       <span className="max-w-[38%] shrink-0 truncate font-sans text-chrome-sm font-medium text-paper">
         {entry.displayName}
       </span>
       <span className="min-w-0 flex-1 truncate text-left font-mono text-chrome-xs text-muted-2">
-        {entry.token}
+        {entry.displayPath}
       </span>
       {time && (
         <span className="shrink-0 font-mono text-chrome-xs tabular-nums text-muted-2">{time}</span>

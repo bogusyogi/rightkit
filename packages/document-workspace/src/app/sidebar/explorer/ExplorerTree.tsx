@@ -2,6 +2,7 @@
 // non-recursive watches while a dir is expanded (explorer_watch_dir / explorer_unwatch_dir +
 // "explorer:changed" re-lists just that dir), ARIA tree semantics with roving tabindex and
 // arrow-key navigation, and the shared row chrome (caret, folder/format icon, name, "…" button).
+import { useLatest } from "@rightkit/platform-ui/headless";
 import {
   memo,
   useCallback,
@@ -81,12 +82,9 @@ function explorerErrorMessage(e: unknown): string {
 export function useExplorerTree(wantedPath: string | null = null): ExplorerTreeApi {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [dirs, setDirs] = useState<ReadonlyMap<string, ExplorerDirListing>>(() => new Map());
-  const expandedRef = useRef(expanded);
-  expandedRef.current = expanded;
-  const dirsRef = useRef(dirs);
-  dirsRef.current = dirs;
-  const wantedRef = useRef(wantedPath);
-  wantedRef.current = wantedPath;
+  const expandedRef = useLatest(expanded);
+  const dirsRef = useLatest(dirs);
+  const wantedRef = useLatest(wantedPath);
   // Synchronous guards so a double-fired effect (StrictMode) or rapid toggle can't double-list or
   // double-watch a dir before the state update lands.
   const watchedRef = useRef<Set<string>>(new Set());
@@ -346,6 +344,7 @@ const TreeRow = memo(function TreeRow({
       aria-label={node.name}
       aria-description={open ? "Open in a tab" : undefined}
       aria-expanded={expandable ? expanded : undefined}
+      aria-level={depth + 1}
       aria-selected={selected}
       aria-disabled={unsupported || undefined}
       data-vr-tree-path={node.path}
@@ -538,8 +537,7 @@ export function ExplorerTree({
   const [focusPath, setFocusPath] = useState<string | null>(null);
 
   // The latest callbacks behind one object whose identity never changes (see RowActions).
-  const latest = useRef({ toggleDir: tree.toggleDir, onActivateRow, onOpenMenu });
-  latest.current = { toggleDir: tree.toggleDir, onActivateRow, onOpenMenu };
+  const latest = useLatest({ toggleDir: tree.toggleDir, onActivateRow, onOpenMenu });
   const actions = useMemo<RowActions>(
     () => ({
       toggleDir: (path) => latest.current.toggleDir(path),
@@ -600,7 +598,7 @@ export function ExplorerTree({
         const state = cur.getAttribute("aria-expanded");
         const path = cur.dataset.vrTreePath;
         if (state === "false" && path) tree.expandDir(path);
-        else if (state === "true") focusItem(items[idx + 1]);
+        else if (state === "true" && path) focusItem(items.find((el) => el.dataset.vrParent === path));
         break;
       }
       case "ArrowLeft": {

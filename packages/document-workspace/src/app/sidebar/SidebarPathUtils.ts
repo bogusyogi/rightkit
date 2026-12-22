@@ -39,7 +39,11 @@ export function commonFolder(paths: string[]): string {
     if (dirs.every((dir) => dir[i]?.toLowerCase() === part.toLowerCase())) common.push(part);
     else break;
   }
-  return common.join(sep);
+  // splitPath drops the root separator, so keep it when every path shares one (POSIX "/Users/...").
+  const rootOf = (path: string) => /^[\\/]+/.exec(path)?.[0] ?? "";
+  const root = rootOf(paths[0]);
+  const sharedRoot = paths.every((path) => rootOf(path) === root) ? root : "";
+  return sharedRoot + common.join(sep);
 }
 
 export function relativePath(path: string, openLocalPaths: string[]): string {

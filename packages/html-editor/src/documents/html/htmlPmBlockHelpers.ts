@@ -1,13 +1,14 @@
 import type { CSSProperties } from "react";
-import { Schema } from "prosemirror-model";
+import { Schema, type Node as PmNode } from "prosemirror-model";
 import { type EditorState, Plugin, PluginKey, TextSelection } from "prosemirror-state";
 import { toggleMark } from "prosemirror-commands";
 import type { EditorView } from "prosemirror-view";
 import type { BlockDraftSnapshot } from "@rightkit/document-core/app/blockDrafts";
 import { htmlVisualSchema, parseHtmlToPm } from "./htmlPmParse.js";
 import { serializePmToHtmlFragment } from "./htmlPmSerialize.js";
-import { sanitizeHtmlForVisual } from "./htmlVisualSanitize.js";
-import type { HtmlInlineStyle } from "./sourceMap.js";
+import { hasBlockContent, restoreTargets, sanitizeHtmlForVisual } from "./htmlVisualSanitize.js";
+import { planInlineTextReplace } from "./htmlInlineTextPlan.js";
+import { SYNTHESISED_FRAGMENT_MAP, type HtmlInlineStyle } from "./sourceMap.js";
 import type { HtmlTextStyleProperty } from "./htmlTextStyle.js";
 
 // Inline targets already provide their authored outer element. Give their EditorView an inline
@@ -22,43 +23,11 @@ export const htmlInlineSchema: Schema = new Schema({
 });
 
 export function isInlineTargetTag(tag: string, inner?: string): boolean {
-  if (tag === "p" || tag === "span" || /^h[1-6]$/.test(tag)) return true;
-  if ((tag !== "td" && tag !== "th") || inner === undefined) return false;
-  // Plain/inline-authored cells supply their own text container. Cells containing blocks or
-  // nested tables keep the block schema, preserving those authored child structures.
-  const doc = new DOMParser().parseFromString(inner, "text/html");
-  const inlineTags = new Set([
-    "a",
-    "abbr",
-    "b",
-    "bdi",
-    "bdo",
-    "br",
-    "cite",
-    "code",
-    "del",
-    "em",
-    "i",
-    "img",
-    "ins",
-    "kbd",
-    "mark",
-    "q",
-    "s",
-    "samp",
-    "small",
-    "span",
-    "strong",
-    "sub",
-    "sup",
-    "time",
-    "u",
-    "var",
-    "wbr",
-  ]);
-  return [...doc.body.querySelectorAll("*")].every((element) =>
-    inlineTags.has(element.tagName.toLowerCase()),
-  );
+  if (!/^(p|span|h[1-6]|td|th|figcaption)$/.test(tag)) return false;
+  // Plain/inline-authored targets supply their own text container. One that contains blocks or
+  // nested tables keeps the block schema, preserving those authored child structures.
+  if (inner === undefined) return !/^(td|th|figcaption)$/.test(tag);
+  return !hasBlockContent(inner);
 }
 
 export function restoreTargetSnapshot(
@@ -77,7 +46,8 @@ export function restoreTargetSnapshot(
 }
 
 export function parseInframeInline(inner: string, revision: number) {
-  const parsed = parseHtmlToPm(`<p>${sanitizeHtmlForVisual(inner)}</p>`, revision);
+  // Not sanitized here, for the reason given at `wrapped`.
+  const parsed = parseHtmlToPm(`<p>${inner}</p>`, revision);
   const paragraph = parsed.firstChild;
   return htmlInlineSchema.nodeFromJSON({
     type: "doc",
@@ -86,8 +56,41 @@ export function parseInframeInline(inner: string, revision: number) {
   });
 }
 
+/**
+ * Serialize with every locked piece replaced by an empty marker, let `finish` clean the result, then
+ * put the authored bytes back. They must never pass through the sanitizer.
+ */
+function serializeAroundLocked(doc: PmNode, finish: (html: string) => string): string {
+  const raws: string[] = [];
+  const mark = (node: JsonNode): JsonNode => {
+    if (node.type === "raw_html_island" || node.type === "raw_html_inline") {
+      raws.push(String(node.attrs?.raw ?? ""));
+      const holder = node.type === "raw_html_inline" ? "span" : "div";
+      // "ph-0", not "ph:0": the sanitizer drops a value that looks like an unknown link scheme.
+      const raw = `<${holder} data-vr-raw-island="ph-${raws.length - 1}"></${holder}>`;
+      return { ...node, attrs: { ...node.attrs, raw } };
+    }
+    return node.content ? { ...node, content: node.content.map(mark) } : node;
+  };
+  const marked = doc.type.schema.nodeFromJSON(mark(doc.toJSON() as JsonNode));
+  return restoreTargets(finish(serializePmToHtmlFragment(marked))).replace(
+    /<(span|div) data-vr-raw-island="ph-(\d+)"><\/\1>/g,
+    (_marker, _holder, index) => raws[Number(index)] ?? "",
+  );
+}
+
+interface JsonNode {
+  type: string;
+  attrs?: Record<string, unknown>;
+  content?: JsonNode[];
+}
+
 export function serializeInframeInline(doc: ReturnType<typeof parseInframeInline>): string {
-  let html = sanitizeHtmlForVisual(serializePmToHtmlFragment(doc));
+  return serializeAroundLocked(doc, rejoinInline);
+}
+
+function rejoinInline(serialized: string): string {
+  let html = sanitizeHtmlForVisual(serialized);
   // ProseMirror renders overlapping marks as split anchors (e.g. `<a>hello </a><strong><a>world
   // </a></strong>`). Rejoin that transient representation before narrow source surgery so an
   // authored anchor remains one wrapper with its original attributes/quoting supplied by source.
@@ -376,57 +379,71 @@ export function visualAttrsForTag(tag: string, current: Record<string, unknown>)
   return current;
 }
 
-export function innerFromDoc(tag: string, doc: ReturnType<typeof parseHtmlToPm>): string {
-  const serialized = serializePmToHtmlFragment(doc);
-  const islands: string[] = [];
-  doc.descendants((node) => {
-    if (node.type.name === "raw_html_island") islands.push(String(node.attrs.raw ?? ""));
-  });
-  // Sanitize everything except raw islands, which are restored byte-for-byte afterwards.
-  const sanitizeKeepingIslands = (html: string): string => {
-    if (!islands.length) return sanitizeHtmlForVisual(html);
-    let guarded = html;
-    let cursor = 0;
-    for (let i = 0; i < islands.length; i++) {
-      const at = islands[i] ? guarded.indexOf(islands[i], cursor) : -1;
-      if (at < 0) continue;
-      const token = `<div data-vr-raw-island="ph:${i}"></div>`;
-      guarded = guarded.slice(0, at) + token + guarded.slice(at + islands[i].length);
-      cursor = at + token.length;
+/** `ownHost` is true when the authored cell itself hosts the editor, so the doc has no table around it. */
+export function innerFromDoc(
+  tag: string,
+  doc: ReturnType<typeof parseHtmlToPm>,
+  ownHost = false,
+): string {
+  return serializeAroundLocked(doc, (serialized) => {
+    const first = doc.firstChild;
+    const cell = tag === "td" || tag === "th";
+    // The doc is the target inside the wrapper `wrapped` gave it: write back only what is inside.
+    let wrapper: RegExp | null = null;
+    if (doc.childCount === 1 && first && !(cell && ownHost)) {
+      if (cell && first.type.name === "table" && first.firstChild?.firstChild?.childCount === 1)
+        wrapper = /^<table><tbody><tr><t[dh][^>]*>([\s\S]*)<\/t[dh]><\/tr><\/tbody><\/table>$/;
+      else if (tag === "li" && /_list$/.test(first.type.name))
+        wrapper =
+          first.childCount === 1
+            ? /^<[uo]l[^>]*><li>([\s\S]*)<\/li><\/[uo]l>$/
+            : /^<[uo]l[^>]*>([\s\S]*)<\/[uo]l>$/;
+      else wrapper = new RegExp(`^<${tag}(?:\\s[^>]*)?>([\\s\\S]*)</${tag}>$`);
     }
-    let clean = sanitizeHtmlForVisual(guarded);
-    for (let i = 0; i < islands.length; i++) {
-      clean = clean.replace(`<div data-vr-raw-island="ph:${i}"></div>`, () => islands[i]);
-    }
-    return clean;
-  };
-  let topLevelBlocks = 0;
-  doc.forEach(() => {
-    topLevelBlocks++;
+    // Cleaned while still wrapped: rows and cells do not survive the sanitizer outside a table.
+    const clean = sanitizeHtmlForVisual(serialized);
+    return wrapper?.exec(clean)?.[1] ?? clean;
   });
-  if (topLevelBlocks !== 1) return sanitizeKeepingIslands(serialized);
-  // Parse in an inert document: raw islands carry untrusted bytes (handlers, scripts), and
-  // assigning them to an element of the live document would load images and fire onerror.
-  const container = document.implementation.createHTMLDocument("").createElement("div");
-  container.innerHTML = serialized;
-  const wrapper = container.firstElementChild;
-  if (!wrapper) return sanitizeKeepingIslands(serialized);
-  const wrapperTag = wrapper.tagName.toLowerCase();
-  if (wrapperTag === tag) return wrapper.innerHTML;
-  if ((wrapperTag === "ul" || wrapperTag === "ol") && tag === "li") {
-    const items = Array.from(wrapper.children).filter((child) => child.tagName === "LI");
-    if (items.length === 1) return (items[0] as HTMLElement).innerHTML;
-    return wrapper.innerHTML;
+}
+
+/** Load a block the way the editor does. The doc shape decides how it is written back. */
+export function parseBlockForEdit(tag: string, inner: string, revision: number, inframe: boolean) {
+  const inline = inframe && isInlineTargetTag(tag, inner);
+  if (inline) return { inline, doc: parseInframeInline(inner, revision) };
+  // The authored cell is already the editor host. Parsing it through a table wrapper would
+  // flatten its block children into the visual table schema's inline-only cell nodes.
+  const ownHost = inframe && (tag === "td" || tag === "th");
+  const html = ownHost ? inner : wrapped(tag, inner);
+  return { inline, doc: parseHtmlToPm(html, revision, SYNTHESISED_FRAGMENT_MAP) };
+}
+
+export function serializeBlockEdit(tag: string, doc: PmNode, inframe: boolean): string {
+  return doc.type.schema === htmlInlineSchema
+    ? serializeInframeInline(doc)
+    : innerFromDoc(tag, doc, inframe);
+}
+
+/**
+ * Whether the editor can hold this block and give it back unchanged. One it cannot is edited in
+ * Source instead: opening it would change parts of the file nobody touched.
+ */
+export function canEditBlock(tag: string, inner: string): boolean {
+  try {
+    const { doc } = parseBlockForEdit(tag, inner, 0, true);
+    let hasText = doc.inlineContent;
+    doc.descendants((node) => {
+      if (node.isTextblock) hasText = true;
+    });
+    if (!hasText) return false;
+    const back = serializeBlockEdit(tag, doc, true);
+    const plan = planInlineTextReplace(inner, { start: 0, end: inner.length }, back);
+    return (
+      back === inner ||
+      (plan ?? [{ expectedText: inner, text: back }]).every((p) => p.expectedText === p.text)
+    );
+  } catch {
+    return false;
   }
-  if (wrapperTag === "table" && (tag === "td" || tag === "th")) {
-    const row = wrapper.querySelector("tr");
-    const cells = row
-      ? Array.from(row.children).filter((child) => child.tagName === "TD" || child.tagName === "TH")
-      : [];
-    if (cells.length === 1) return (cells[0] as HTMLElement).innerHTML;
-    return row ? row.innerHTML : sanitizeKeepingIslands(serialized);
-  }
-  return sanitizeKeepingIslands(serialized);
 }
 
 /** Keep a draft-only heading rename visibly meaningful even while canonical HTML stays unchanged. */

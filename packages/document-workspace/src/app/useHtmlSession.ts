@@ -389,9 +389,24 @@ export function useHtmlSession({
     if (!c) return;
     setHtmlConfirm(null);
     const active = htmlActivePage[c.entryPath] ?? c.entryPath;
+    // doClose discards every buffer of the session, so close only when nothing else is unsaved.
+    // Checked before the save: this saves only `active`, and the other pages must be clean.
+    const unsavedElsewhere =
+      htmlDirtyPages(c.entryPath).some((p) => p.path !== active) ||
+      (blockDrafts?.snapshotModified(c.entryPath) ?? []).some(
+        (d) => d.identity.pagePath !== active,
+      );
     const ok = await saveHtmlPage(c.entryPath, active);
-    if (c.mode === "close" && ok) doClose(c.entryPath);
-  }, [htmlConfirm, htmlActivePage, saveHtmlPage, doClose, setHtmlConfirm]);
+    if (c.mode === "close" && ok && !unsavedElsewhere) doClose(c.entryPath);
+  }, [
+    htmlConfirm,
+    htmlActivePage,
+    htmlDirtyPages,
+    saveHtmlPage,
+    doClose,
+    setHtmlConfirm,
+    blockDrafts,
+  ]);
 
   const htmlSaveAll = useCallback(async () => {
     const c = htmlConfirm;

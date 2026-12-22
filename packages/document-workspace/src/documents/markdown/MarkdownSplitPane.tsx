@@ -36,6 +36,7 @@ import type { MarkdownExportApi } from "@rightkit/markdown-editor/documents/mark
 import { useSettings } from "@rightkit/document-core/settings/settings";
 import { logicalSourceToPmPosition, postPmSelectionToCore } from "@rightkit/markdown-editor/documents/markdown/projection/pmSelectionBridge";
 import { publishMarkdownDocumentActivity } from "@rightkit/markdown-editor/documents/markdown/markdownDocumentActivity";
+import { useMarkdownRemoteImageSession } from "@rightkit/markdown-editor/documents/markdown/remoteImages";
 import { documentEvent } from "@rightkit/document-core/host";
 
 // Source editor (CodeMirror) is lazy so md OPEN stays light — only the preview loads. DocumentRouter
@@ -81,6 +82,21 @@ export function selectAndScrollSourceRange(view: EditorView, range: MarkdownSour
   });
   scrollPosIntoView(view, from);
   view.focus();
+}
+
+/**
+ * Re-runs an outline jump on the next frame and after 80 and 250 ms, but only while the
+ * selection still holds what the first jump set. A caret move or edit by the user ends the retries.
+ */
+function retryJumpWhileUnchanged(view: EditorView, jump: () => void) {
+  const { anchor, head } = view.state.selection.main;
+  const retry = () => {
+    const current = view.state.selection.main;
+    if (current.anchor === anchor && current.head === head) jump();
+  };
+  requestAnimationFrame(retry);
+  window.setTimeout(retry, 80);
+  window.setTimeout(retry, 250);
 }
 
 interface Props {
@@ -254,19 +270,13 @@ export function useMarkdownSourceDrawer(
     const view = sourceEditorRef.current;
     if (!view) return;
     selectAndScrollSourceLine(view, lineNumber);
-    requestAnimationFrame(() => selectAndScrollSourceLine(view, lineNumber));
-    window.setTimeout(() => selectAndScrollSourceLine(view, lineNumber), 80);
-    window.setTimeout(() => selectAndScrollSourceLine(view, lineNumber), 250);
+    retryJumpWhileUnchanged(view, () => selectAndScrollSourceLine(view, lineNumber));
   }, []);
   const jumpSourceToRange = useCallback((range: MarkdownSourceRange) => {
-    const jump = () => {
-      const view = sourceEditorRef.current;
-      if (view) selectAndScrollSourceRange(view, range);
-    };
-    jump();
-    requestAnimationFrame(jump);
-    window.setTimeout(jump, 80);
-    window.setTimeout(jump, 250);
+    const view = sourceEditorRef.current;
+    if (!view) return;
+    selectAndScrollSourceRange(view, range);
+    retryJumpWhileUnchanged(view, () => selectAndScrollSourceRange(view, range));
   }, []);
 
   const drawerProps = {
@@ -335,6 +345,7 @@ export function MarkdownSplitPane({
   // source editor's own updates route back through the core via the
   // legacy `onChange` path; the core is the source of truth.
   const contextCore = useMarkdownCoreOptional();
+  useMarkdownRemoteImageSession(documentPath, active);
   const resolvedCore = markdownCore ?? contextCore;
   const coreSnapshot = useMarkdownCoreSubscription(resolvedCore ?? undefined);
   const liveText = useEditText(
@@ -386,13 +397,14 @@ export function MarkdownSplitPane({
     [commitSurfaceChange],
   );
   const renderedText = coreSnapshot?.logicalSource ?? legacyText;
-  const mappedHeadings = useMemo(
-    () =>
-      coreSnapshot
-        ? collectSourceMapHeadings(coreSnapshot.logicalSource, coreSnapshot.sourceMap)
-        : undefined,
-    [coreSnapshot],
-  );
+  // Headings feed only the source drawer's outline, so they are built while the drawer is open.
+  const sourceDrawerOpen = showSource && !readOnly;
+  const mappedHeadings = useMemo(() => {
+    if (!sourceDrawerOpen) return [];
+    return coreSnapshot
+      ? collectSourceMapHeadings(coreSnapshot.logicalSource, coreSnapshot.sourceMap)
+      : undefined;
+  }, [coreSnapshot, sourceDrawerOpen]);
   const [caretOffset, setCaretOffset] = useState(0);
   const [tableContext, setTableContext] = useState<MarkdownTableContext | null>(null);
   const [toolbarState, setToolbarState] = useState<MarkdownToolbarState>({
@@ -462,6 +474,7 @@ export function MarkdownSplitPane({
           fallbackTitle,
           theme: options?.theme ?? "current",
           remoteImages: options?.remoteImages ?? "preserve",
+          displayedImage: options?.displayedImage,
           safeHtmlEnabled: settings.markdownSafeHtml,
         });
       },

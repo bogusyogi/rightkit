@@ -72,6 +72,7 @@ const DIAGNOSTIC_EVENTS = [
   "mdx:link-blocked",
   "docx:blank-render",
   "update:install-failed",
+  "onboarding:progress-unreadable",
   "pdf:native-edit-transition-failed",
   "pdf:native-reading-failed",
   "pdf:page-render",

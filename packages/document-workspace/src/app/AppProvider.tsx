@@ -1,3 +1,4 @@
+import { hostAppName } from "@rightkit/document-core/host";
 import { createContext, useContext, type ReactNode } from "react";
 import { capabilitiesFor } from "../documents/capabilities.js";
 import { effectiveReadEdit } from "./shell/readEdit.js";
@@ -11,7 +12,6 @@ import { useAppTabChrome } from "./useAppTabChrome.js";
 import { useAppCommands } from "./useAppCommands.js";
 import { useAppSlots } from "./useAppSlots.js";
 import { writeClipboardText } from "@rightkit/document-core/state/tauriBridge";
-import { hostAppName } from "../appName.js";
 
 /**
  * Hook composition for the whole app shell. Hook call order matches the original useAppState exactly:
@@ -47,12 +47,13 @@ function useAppState() {
     setOpenUrlDialog,
     tabOverviewOpen,
     setTabOverviewOpen,
-    sidebarCollapsed,
-    setSidebarCollapsed,
+    sidebarMode,
+    setSidebarOpen,
     inspectorOpen,
     toggleInspector,
     closeInspector,
   } = useAppChromeState();
+  const sidebarCollapsed = sidebarMode !== "expanded";
 
   const {
     settings,
@@ -212,7 +213,8 @@ function useAppState() {
     openFromClipboard,
     newDocument,
     handleOpenSettings,
-    setSidebarCollapsed,
+    sidebarMode,
+    setSidebarOpen,
     menuSlot,
     modeSlot,
     active,

@@ -104,6 +104,17 @@
   /* Disabled-control foreground: solid muted ink (>=3:1 on panels), never opacity. */
   --vr-disabled-fg: var(--muted);
   --vr-shadow-tooltip: 0 4px 12px rgb(33 28 24 / 0.14);
+  /* Chrome spacing scale (rem, 4px steps at the default root size). */
+  --vr-space-1: 0.25rem;
+  --vr-space-2: 0.5rem;
+  --vr-space-3: 0.75rem;
+  --vr-space-4: 1rem;
+  --vr-space-6: 1.5rem;
+  /* Chrome elevation scale: hairline lift, floating capsule, popover, lifted control, raised panel. */
+  --vr-elev-1: 0 1px 2px rgb(0 0 0 / 0.10);
+  --vr-elev-2: 0 1px 2px rgb(0 0 0 / 0.10), 0 6px 18px rgb(0 0 0 / 0.16);
+  --vr-elev-3: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  --vr-elev-lift: 0 6px 16px rgb(0 0 0 / 0.28);
   --surface: var(--ink);
   --foreground: var(--paper);
   --ink: #fffdf8;
@@ -196,6 +207,14 @@ body {
 :where(button, [role="button"], a[href], input, select, textarea):focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--copper);
+}
+
+/* Forced colors drop box-shadow, so the focus ring needs a real outline there. */
+@media (forced-colors: active) {
+  :where(button, [role="button"], a[href], input, select, textarea):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
 }
 
 /* App chrome is a distinct frame around the document surface. This keeps the sidebar,
@@ -348,7 +367,7 @@ body {
 .vr-collapsed-tab-close:focus-visible {
   opacity: 1;
   transform: translateY(-50%) scale(1.05);
-  box-shadow: 0 6px 16px rgb(0 0 0 / 0.28);
+  box-shadow: var(--vr-elev-lift);
 }
 
 .vr-collapsed-tab-close:hover .vr-collapsed-tab-close-glyph,
@@ -938,7 +957,7 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   width: auto;
   max-width: none;
   margin: 0;
-  padding: 0.25rem;
+  padding: var(--vr-space-1);
   border-width: 0;
   border-style: solid;
   border-color: currentColor;
@@ -1032,7 +1051,7 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
 }
 [data-vr-image-host] .rk-iv-panel {
   gap: 0.5rem;
-  padding: 0.5rem 0.75rem;
+  padding: var(--vr-space-2) var(--vr-space-3);
   border-top: 1px solid var(--line);
   background: var(--panel);
 }
@@ -1100,17 +1119,13 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   font-size: var(--vr-text-xs);
   line-height: 1.5;
   color: var(--muted);
-  box-shadow:
-    0 10px 15px -3px rgb(0 0 0 / 0.1),
-    0 4px 6px -4px rgb(0 0 0 / 0.1);
+  box-shadow: var(--vr-elev-3);
 }
 [data-vr-image-host] .rk-iv-sibling {
   border: 1px solid var(--line);
   background: color-mix(in oklab, var(--panel) 80%, transparent);
   color: var(--muted);
-  box-shadow:
-    0 10px 15px -3px rgb(0 0 0 / 0.1),
-    0 4px 6px -4px rgb(0 0 0 / 0.1);
+  box-shadow: var(--vr-elev-3);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   transition-property: color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, translate, scale, rotate, filter, -webkit-backdrop-filter, backdrop-filter;
@@ -1209,6 +1224,13 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   box-shadow: 0 0 0 2px var(--copper);
 }
 
+@media (forced-colors: active) {
+  .vr-focus:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
 /* Floating capsule — the shared frosted-glass idiom for every floating control: toolbar pill
    groups, the Read/Edit control, floating format/markup/image bars, find capsules, the bottom
    stats pill and toasts; each consumer sets its own height. Panel token at 72% — inside
@@ -1223,8 +1245,7 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   background: var(--panel-2);
   box-shadow:
     inset 0 1px 0 var(--vr-glass-hi),
-    0 1px 2px rgb(0 0 0 / 0.10),
-    0 6px 18px rgb(0 0 0 / 0.16);
+    var(--vr-elev-2);
 }
 
 /* Real glass only where there is content behind it: capsules that genuinely float over the
@@ -1244,9 +1265,7 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
 
 /* Find has one capsule border & one focused field border; inputs inherit that field focus. */
 [data-vr-find-placement] .vr-capsule {
-  box-shadow:
-    0 1px 2px rgb(0 0 0 / 0.10),
-    0 6px 18px rgb(0 0 0 / 0.16);
+  box-shadow: var(--vr-elev-2);
 }
 
 #vr-sidebar-document-search input:focus-visible,
@@ -1321,7 +1340,7 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   border-color: rgb(var(--paper-rgb) / 0.22);
   box-shadow:
     inset 0 1px 0 var(--vr-glass-hi),
-    0 1px 2px rgb(0 0 0 / 0.10);
+    var(--vr-elev-1);
 }
 /* Inside App's single docked document bar the format row is just its capsule: the bar itself
    supplies the padding and surface. */

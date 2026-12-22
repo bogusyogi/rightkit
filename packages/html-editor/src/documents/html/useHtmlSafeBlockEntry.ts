@@ -13,6 +13,7 @@ import type { BlockDraftRegistry } from "@rightkit/document-core/app/blockDrafts
 import type { ViewMode } from "@rightkit/document-core/documents/types";
 import { HtmlMutationError, type HtmlMutationPlan } from "./htmlMutationEngine.js";
 import { resolveMutationPlan } from "./htmlMutationResolver.js";
+import { canEditBlock } from "./htmlPmBlockHelpers.js";
 import {
   findSourceRange,
   parseAndMapSource,
@@ -151,12 +152,27 @@ export function useHtmlSafeBlockEntry({
           !!existingRange &&
           existingRange.start === match.range.start &&
           existingRange.end === match.range.end;
-        if (sameTarget) setSafeTarget(target);
+        // The editor remounts when its style object changes identity, which drops undo history and
+        // the caret; keep the current style object when its value is unchanged.
+        if (sameTarget)
+          setSafeTarget((prev) =>
+            prev && JSON.stringify(prev.style) === JSON.stringify(target.style)
+              ? { ...target, style: prev.style }
+              : target,
+          );
         else {
           blockSelectionToast("Finish the current HTML edit before selecting another block.");
           richEditRef.current?.focus();
         }
         return sameTarget;
+      }
+      const inner = activeBufferRef.current.slice(match.innerRange.start, match.innerRange.end);
+      if (!canEditBlock(match.tagName, inner)) {
+        blockSelectionToast("This content can only be edited in Source", {
+          label: "Edit in Source",
+          run: () => openSourceAtTarget(target),
+        });
+        return false;
       }
       const started = blockDrafts.begin({
         identity,

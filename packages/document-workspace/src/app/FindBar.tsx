@@ -32,6 +32,9 @@ function rememberQuery(query: string) {
   if (findHistory.length > 12) findHistory.length = 12;
 }
 
+// Escape events an open find bar has already claimed, so distraction-free mode does not also exit on them.
+export const findEscapeEvents = new WeakSet<Event>();
+
 function PrevIcon() {
   return <CaretUp size={14} weight="regular" aria-hidden="true" />;
 }
@@ -93,13 +96,19 @@ export function FindBar({
   // Escape closes the bar. Bubble phase on the window, like the handler it replaces, so a modal
   // that takes Escape in the capture phase (the Link dialog) keeps Find open beneath it.
   const windowTarget = useRef<EventTarget | null>(typeof window === "undefined" ? null : window);
-  useDismiss(() => onClose(), {
-    escapeTarget: windowTarget,
-    outside: false,
-    preventDefault: true,
-    stopPropagation: false,
-    imeGuard: false,
-  });
+  useDismiss(
+    (_reason, event) => {
+      findEscapeEvents.add(event);
+      onClose();
+    },
+    {
+      escapeTarget: windowTarget,
+      outside: false,
+      preventDefault: true,
+      stopPropagation: false,
+      imeGuard: false,
+    },
+  );
 
   // Alt+R toggles regex through a registry scoped to this bar: registered while it is open,
   // dispatching in the bubble phase on the window like the matcher it replaces.
@@ -209,11 +218,12 @@ export function FindBar({
   };
 
   // Shared inner field: rounded capsule on the recessed ink surface, copper hairline while any
-  // control inside is focused (the inputs themselves stay outline-free).
+  // control inside is focused.
   const fieldCls =
     "flex h-8 min-w-[120px] flex-1 basis-[160px] items-center gap-2 rounded-full border border-transparent bg-ink/70 pl-3 pr-2 transition-colors focus-within:border-copper/60";
+  // The input keeps a visible keyboard focus ring; the copper-hi tone is the one used for active text here.
   const inputCls =
-    "min-w-0 flex-1 bg-transparent text-chrome-md text-paper outline-none placeholder:text-muted-2";
+    "min-w-0 flex-1 bg-transparent text-chrome-md text-paper placeholder:text-muted-2 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-copper-hi";
   const iconBtnCls = (on: boolean, disabled = false) =>
     `vr-press vr-focus flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-chrome-xs ${
       on

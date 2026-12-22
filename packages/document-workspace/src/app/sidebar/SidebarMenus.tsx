@@ -2,7 +2,8 @@
 // only their anchor button differs. Shared here so the two render sites stay in sync. Both are the
 // shell's ContextMenu opened from an anchor (keyboard, dismissal, focus return, viewport fit); the host app supplies the
 // glass panel classes and the row look.
-import { useMemo, useRef } from "react";
+import { useLatest } from "@rightkit/platform-ui/headless";
+import { useMemo } from "react";
 import { ContextMenu, type AnchorRect, type MenuItem } from "@rightkit/react-shell/react";
 import type { FileEntry } from "../../state/library.js";
 import { FileTypeIcon } from "../../documents/FileTypeIcon.js";
@@ -47,8 +48,7 @@ export function NewOpenMenu({
 }) {
   // Props change identity per render; items must not (exitMs treats a new items identity as a
   // re-open), so run() reads the latest through a ref.
-  const cb = useRef({ onNew, onOpenDialog, onOpenUrl, onOpenClipboard });
-  cb.current = { onNew, onOpenDialog, onOpenUrl, onOpenClipboard };
+  const cb = useLatest({ onNew, onOpenDialog, onOpenUrl, onOpenClipboard });
   const items: MenuItem[] = useMemo(
     () => [
       { id: "new-txt", label: "New text", run: () => cb.current.onNew("txt") },
@@ -93,8 +93,7 @@ export function RecentsMenu({
   onOpenRecent: (entry: FileEntry) => void;
   onClearRecents: () => void;
 }) {
-  const cb = useRef({ onOpenRecent, onClearRecents });
-  cb.current = { onOpenRecent, onClearRecents };
+  const cb = useLatest({ onOpenRecent, onClearRecents });
   const shown = useMemo(() => recents.slice(0, 12), [recents]);
   const items: MenuItem[] = useMemo(
     () => [
@@ -127,7 +126,7 @@ export function RecentsMenu({
         return (
           <>
             <span className="mr-2 shrink-0">
-              <FileTypeIcon format={entry.format} path={entry.token} size={21} />
+              <FileTypeIcon format={entry.format} path={entry.displayPath ?? entry.displayName} size={21} />
             </span>
             <span className="truncate" title={entry.displayName}>
               {entry.displayName}

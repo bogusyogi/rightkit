@@ -44,20 +44,28 @@ export function pageItemsToParagraphs(items: Item[]): string[] {
 
 export async function pdfUrlToMarkdown(url: string): Promise<string> {
   const task = pdfjs.getDocument({ url });
-  const doc = await task.promise;
   try {
+    const doc = await task.promise;
     const pages: string[] = [];
     for (let n = 1; n <= doc.numPages; n++) {
       const page = await doc.getPage(n);
-      const reader = page.streamTextContent().getReader();
-      const items: Item[] = [];
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        for (const i of value.items) if ("str" in i) items.push(i as Item);
+      try {
+        const reader = page.streamTextContent().getReader();
+        const items: Item[] = [];
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            for (const i of value.items) if ("str" in i) items.push(i as Item);
+          }
+        } finally {
+          reader.releaseLock();
+        }
+        const paras = pageItemsToParagraphs(items);
+        if (paras.length) pages.push(paras.join("\n\n"));
+      } finally {
+        page.cleanup();
       }
-      const paras = pageItemsToParagraphs(items);
-      if (paras.length) pages.push(paras.join("\n\n"));
     }
     return `${pages.join("\n\n")}\n`;
   } finally {

@@ -4,7 +4,6 @@ import type { BlockDraftRegistry } from "@rightkit/document-core/app/blockDrafts
 import { documentHasPinnedState, type DocumentFormat } from "@rightkit/document-core/app/resourceCensus";
 import { dirtyPaneMayShell, liveDocumentPaths } from "./tabMountPolicy.js";
 import { loadTabWarmOrder, restoredTabWarmOrder, saveTabWarmOrder } from "./tabWarmOrder.js";
-import { nativeAutomationOwnsSession } from "./useDocumentRuntimeEffects.js";
 import { scheduleAfterPaintOrDelay } from "@rightkit/document-core/app/deferredMount";
 
 interface PaneLivenessDeps {
@@ -94,9 +93,11 @@ export function usePaneLiveness({
   // memoizes on it: a ref would mutate without re-running the memo, so a revisited tab would never
   // re-enter the live set. Updated only when the active tab actually changes, so its identity is
   // stable across unrelated renders and the after-paint reconciliation below cannot loop.
-  const automationOwnsSession = nativeAutomationOwnsSession();
-  const savedWarmOrder = useRef<readonly string[]>(automationOwnsSession ? [] : loadTabWarmOrder());
+  const savedWarmOrder = useRef<readonly string[]>(loadTabWarmOrder());
   const restoreStarted = useRef(false);
+  // Read by the warm-up walk at restore end, so openDocs changes during the walk don't cancel it.
+  const openDocsRef = useRef(openDocs);
+  openDocsRef.current = openDocs;
   const [warmOrderReady, setWarmOrderReady] = useState(false);
   const [recentPaths, setRecentPaths] = useState<readonly string[]>(() => []);
   useEffect(() => {
@@ -117,10 +118,9 @@ export function usePaneLiveness({
     }
     if (!restoreStarted.current) return;
     restoreStarted.current = false;
-    if (automationOwnsSession) return;
     setWarmOrderReady(true);
     const queue = restoredTabWarmOrder(
-      openDocs.map((doc) => doc.path),
+      openDocsRef.current.map((doc) => doc.path),
       activePath,
       savedWarmOrder.current,
     );
@@ -134,11 +134,11 @@ export function usePaneLiveness({
     };
     timer = window.setTimeout(warmNext, 250);
     return () => window.clearTimeout(timer);
-  }, [activePath, automationOwnsSession, openDocs, restoringSession]);
+  }, [activePath, restoringSession]);
   useEffect(() => {
-    if (!warmOrderReady || automationOwnsSession) return;
+    if (!warmOrderReady) return;
     saveTabWarmOrder(recentPaths);
-  }, [automationOwnsSession, recentPaths, warmOrderReady]);
+  }, [recentPaths, warmOrderReady]);
   useEffect(() => {
     const openPaths = new Set(openDocs.map((doc) => doc.path));
     setRecentPaths((prev) => {

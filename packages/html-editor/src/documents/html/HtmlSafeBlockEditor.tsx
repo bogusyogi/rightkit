@@ -1,3 +1,4 @@
+import { useLatest } from "@rightkit/platform-ui/headless";
 import {
   useEffect,
   useImperativeHandle,
@@ -15,11 +16,7 @@ import { EditorView } from "prosemirror-view";
 import { useBlockDrafts } from "@rightkit/document-core/app/BlockDraftContext";
 import type { BlockDraftIdentity, BlockDraftSnapshot } from "@rightkit/document-core/app/blockDrafts";
 import { htmlVisualSchema, parseHtmlToPm } from "./htmlPmParse.js";
-import { SYNTHESISED_FRAGMENT_MAP } from "./sourceMap.js";
-import {
-  projectHtmlForVisual,
-  sanitizeHtmlPasteFragment,
-} from "./htmlVisualSanitize.js";
+import { sanitizeHtmlPasteFragment } from "./htmlVisualSanitize.js";
 import { trackHtmlProseMirror } from "./htmlResourceLifecycle.js";
 import {
   htmlTextOffsetFromPoint,
@@ -39,13 +36,12 @@ import {
   type HtmlEditorToolbarState,
   htmlInlineSchema,
   initialTextSelection,
-  innerFromDoc,
-  isInlineTargetTag,
   markdownBlockRulesPlugin,
+  parseBlockForEdit,
   parseInframeInline,
   positionForTextOffset,
   restoreTargetSnapshot,
-  serializeInframeInline,
+  serializeBlockEdit,
   syncSelectionFromIframeDom,
   toolbarStateFor,
   visualAttrsForTag,
@@ -143,11 +139,9 @@ export function HtmlSafeBlockEditor({
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const toolbarStateChangeRef = useRef(onToolbarStateChange);
-  toolbarStateChangeRef.current = onToolbarStateChange;
+  const toolbarStateChangeRef = useLatest(onToolbarStateChange);
   const tag = (snapshot.targetTag ?? snapshot.blockKind).replace(/^html:/, "") || "p";
-  const currentTagRef = useRef(tag);
-  currentTagRef.current = tag;
+  const currentTagRef = useLatest(tag);
   // Improvement #4: latest changeBlockType closure, read by the markdown input-rules plugin
   // (built once per mount effect run) so it always dispatches through the current render's path.
   const changeBlockTypeRef = useRef<(nextTag: string) => void>(() => {});
@@ -155,10 +149,8 @@ export function HtmlSafeBlockEditor({
   const mountedElementRef = useRef<HTMLElement | null>(null);
   const [mountVersion, setMountVersion] = useState(0);
   const propertiesTag = propertyTargetTag ?? tag;
-  const snapshotCurrentTextRef = useRef(snapshot.currentText);
-  snapshotCurrentTextRef.current = snapshot.currentText;
-  const snapshotBlockKindRef = useRef(snapshot.blockKind);
-  snapshotBlockKindRef.current = snapshot.blockKind;
+  const snapshotCurrentTextRef = useLatest(snapshot.currentText);
+  const snapshotBlockKindRef = useLatest(snapshot.blockKind);
   const targetTagRef = useRef<string | undefined>(snapshot.targetTag);
   targetTagRef.current = snapshot.targetTag;
   const targetElementRef = useRef<HTMLElement | null>(null);
@@ -170,8 +162,7 @@ export function HtmlSafeBlockEditor({
     attributes: Array<[string, string]>;
     innerHTML: string;
   } | null>(null);
-  const onIframeTargetChangeRef = useRef(onIframeTargetChange);
-  onIframeTargetChangeRef.current = onIframeTargetChange;
+  const onIframeTargetChangeRef = useLatest(onIframeTargetChange);
 
   const inframeMount = mountMode === "inframe" && iframeTarget ? iframeTarget : null;
   const isInframe = !!inframeMount;
@@ -214,9 +205,9 @@ export function HtmlSafeBlockEditor({
     const doc = inframeMount.ownerDocument;
     if (!doc) return;
     // Re-ensure style exists; if generation changes we may have a new document without the style.
-    if (doc.getElementById("viewright-html-inframe-style")) return;
+    if (doc.getElementById("document-html-inframe-style")) return;
     const style = doc.createElement("style");
-    style.id = "viewright-html-inframe-style";
+    style.id = "document-html-inframe-style";
     style.textContent = `.ProseMirror{outline:none;white-space:pre-wrap;word-wrap:break-word;min-height:1em}.ProseMirror p{margin:0}`;
     doc.head?.appendChild(style);
     return () => {
@@ -257,26 +248,13 @@ export function HtmlSafeBlockEditor({
       trackHtmlProseMirror(-1);
     }
     // Inline in-frame targets use a fragment doc; container targets keep block semantics.
-    // Content holding locked islands (script, custom elements) needs the block schema, which can
-    // carry raw_html_island nodes; the inline schema cannot, and would lose those bytes.
-    const hasLockedIsland = projectHtmlForVisual(snapshotCurrentTextRef.current).includes(
-      "data-vr-raw-island",
+    const { inline: inlineFragment, doc: initial } = parseBlockForEdit(
+      tag,
+      snapshotCurrentTextRef.current,
+      Number(snapshot.originalRevision) || 0,
+      isInframe,
     );
-    const inlineFragment =
-      isInframe && !hasLockedIsland && isInlineTargetTag(tag, snapshotCurrentTextRef.current);
     const editorSchema = inlineFragment ? htmlInlineSchema : htmlVisualSchema;
-    // The authored cell is already the editor host. Parsing it through a table wrapper would
-    // flatten its block children into the visual table schema's inline-only cell nodes.
-    const blockCell = isInframe && (tag === "td" || tag === "th") && !inlineFragment;
-    const parseBlockFragment = (fragment: string, revision: number) =>
-      parseHtmlToPm(
-        blockCell ? fragment : wrapped(tag, fragment),
-        revision,
-        SYNTHESISED_FRAGMENT_MAP,
-      );
-    const initial = inlineFragment
-      ? parseInframeInline(snapshotCurrentTextRef.current, Number(snapshot.originalRevision) || 0)
-      : parseBlockFragment(snapshotCurrentTextRef.current, Number(snapshot.originalRevision) || 0);
     const markdownRules = markdownBlockRulesPlugin(currentTagRef, changeBlockTypeRef);
     const paste = new Plugin({
       key: new PluginKey("htmlSafeBlockPaste"),
@@ -288,7 +266,7 @@ export function HtmlSafeBlockEditor({
           const pasted = sanitizeHtmlPasteFragment(html);
           const parsed = inlineFragment
             ? parseInframeInline(pasted, 0)
-            : parseBlockFragment(pasted, 0);
+            : parseHtmlToPm(isInframe && /^t[dh]$/.test(tag) ? pasted : wrapped(tag, pasted), 0);
           view.dispatch(view.state.tr.replaceSelection(parsed.slice(0, parsed.content.size)));
           return true;
         },
@@ -337,13 +315,11 @@ export function HtmlSafeBlockEditor({
           if (transaction.docChanged)
             drafts.update({
               identity,
-              currentText: inlineFragment
-                ? serializeInframeInline(next.doc as ReturnType<typeof parseInframeInline>)
-                : innerFromDoc(
-                    (targetTagRef.current ?? snapshotBlockKindRef.current).replace(/^html:/, "") ||
-                      "p",
-                    next.doc,
-                  ),
+              currentText: serializeBlockEdit(
+                (targetTagRef.current ?? snapshotBlockKindRef.current).replace(/^html:/, "") || "p",
+                next.doc,
+                isInframe,
+              ),
               targetTag: targetTagRef.current,
             });
         },
@@ -513,10 +489,9 @@ export function HtmlSafeBlockEditor({
     if (view)
       drafts.update({
         identity,
-        currentText:
-          isInlineTargetTag(tag) || (isInframe && isInlineTargetTag(tag, snapshot.originalText))
-            ? serializeInframeInline(view.state.doc as ReturnType<typeof parseInframeInline>)
-            : innerFromDoc(tag, view.state.doc),
+        // Serialize with the schema the doc was parsed with: the inline serializer does not protect
+        // locked islands, which only the block schema can hold.
+        currentText: serializeBlockEdit(tag, view.state.doc, isInframe),
         targetTag: targetTagRef.current,
       });
     const result = await drafts.resolve(identity, "manual-save", "done");
@@ -526,9 +501,7 @@ export function HtmlSafeBlockEditor({
   const changeBlockType = (nextTag: string) => {
     const view = viewRef.current;
     const currentInner = view
-      ? isInframe && isInlineTargetTag(tag, snapshot.originalText)
-        ? serializeInframeInline(view.state.doc as ReturnType<typeof parseInframeInline>)
-        : innerFromDoc(tag, view.state.doc)
+      ? serializeBlockEdit(tag, view.state.doc, isInframe)
       : snapshot.currentText;
     targetTagRef.current = nextTag;
     drafts.update({ identity, currentText: currentInner, targetTag: nextTag });
@@ -821,7 +794,9 @@ export function HtmlSafeBlockEditor({
                 <div className="text-muted">No authored attributes</div>
               )}
             </div>
-            <div className="mb-1 text-chrome-xs uppercase tracking-wide text-muted">Add attribute</div>
+            <div className="mb-1 text-chrome-xs uppercase tracking-wide text-muted">
+              Add attribute
+            </div>
             <div className="grid grid-cols-[88px_minmax(0,1fr)] items-center gap-1.5">
               <label htmlFor="html-property-name-inframe" className="text-muted">
                 Name
@@ -837,6 +812,7 @@ export function HtmlSafeBlockEditor({
                     event.preventDefault();
                     event.stopPropagation();
                     setPropertiesOpen(false);
+                    viewRef.current?.focus();
                   }
                 }}
                 placeholder="data-label"
@@ -858,6 +834,7 @@ export function HtmlSafeBlockEditor({
                     event.preventDefault();
                     event.stopPropagation();
                     setPropertiesOpen(false);
+                    viewRef.current?.focus();
                   }
                 }}
                 placeholder="value"
@@ -882,7 +859,10 @@ export function HtmlSafeBlockEditor({
                 aria-label="Cancel properties"
                 className="vr-press rounded border border-line px-2 py-1 text-muted hover:text-paper"
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={() => setPropertiesOpen(false)}
+                onClick={() => {
+                  setPropertiesOpen(false);
+                  viewRef.current?.focus();
+                }}
               >
                 Cancel
               </button>
@@ -971,6 +951,7 @@ export function HtmlSafeBlockEditor({
                 event.preventDefault();
                 event.stopPropagation();
                 setPrompt(null);
+                viewRef.current?.focus();
               }
             }}
             onMouseDown={(event) => event.stopPropagation()}
@@ -1056,7 +1037,9 @@ export function HtmlSafeBlockEditor({
               <div className="text-muted">No authored attributes</div>
             )}
           </div>
-          <div className="mb-1 text-chrome-xs uppercase tracking-wide text-muted">Add attribute</div>
+          <div className="mb-1 text-chrome-xs uppercase tracking-wide text-muted">
+            Add attribute
+          </div>
           <div className="grid grid-cols-[88px_minmax(0,1fr)] items-center gap-1.5">
             <label htmlFor="html-property-name" className="text-muted">
               Name

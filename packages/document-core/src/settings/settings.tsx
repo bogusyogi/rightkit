@@ -4,14 +4,17 @@ import {
   isHex,
   mix,
   onPrefersDarkChange,
-  parseHex,
   prefersDark,
   presetTokens,
 } from "@rightkit/theme";
 import { toast } from "@rightkit/platform-ui/headless";
-import { useSettings as useRkSettings, type SettingsValues } from "@rightkit/settings-ui";
+import {
+  useSettings as useRkSettings,
+  type SettingsBackend,
+  type SettingsValues,
+} from "@rightkit/settings-ui";
 import { createContext, useCallback, useContext, useEffect, useMemo } from "react";
-import { SETTINGS_DOCUMENT_KEY, loadSettingsDocument, saveSettingsDocument } from "../state/tauriBridge.js";
+import { SETTINGS_DOCUMENT_KEY, nativeSettingsBackend } from "../state/tauriBridge.js";
 import {
   ACCENT_PRESETS,
   DEFAULT_DARK,
@@ -24,6 +27,11 @@ import {
 } from "./themes.js";
 import { fontStackFor } from "./fonts.js";
 import { createSettingsBackend } from "./settingsBackend.js";
+import {
+  MARKDOWN_READING_DEFAULTS,
+  applyMarkdownReadingVars,
+  normalizeMarkdownReading,
+} from "./markdownReading.js";
 
 export interface Settings {
   /** A preset id, or "auto" to follow the system. */
@@ -43,6 +51,11 @@ export interface Settings {
   readingWidthPx: number;
   /** Full available width by default; a centred reading column is opt-in. */
   readingWidthMode: "full" | "column";
+  /** Markdown-only overrides. Null follows the global Typography values above; see
+   *  markdownReading.ts for the limits and the CSS variables they become. */
+  markdownReadingWidthPx: number | null;
+  markdownFontSizePx: number | null;
+  markdownLineHeight: number | null;
   contrast: "normal" | "high";
   /** In-app motion override: "system" follows prefers-reduced-motion; "reduce"/"full" force it.
    *  Applied as data-motion on the root (see applySettings). */
@@ -65,9 +78,9 @@ export interface Settings {
   diagnostics: boolean;
   /** Check for updates automatically while the app is running. Installs still require user action. */
   autoCheckUpdates: boolean;
-  /** Right Suite desktop legal-gate acceptance receipt (src/app/AppRoot.tsx + src/state/legal.ts).
-   *  Empty string = never accepted. All four fields are set together by the gate's onAgree handler
-   *  and read together by legalAcceptanceCurrent() — never partially. */
+  /** LEGACY legal-gate acceptance receipt. The receipt now lives in the host's native store; these
+   *  four fields are no longer written and are only read by the one-time native import. Delete in a
+   *  later release. */
   legalAcceptanceVersion: string;
   /** Canonical UTC instant (`new Date().toISOString()`), e.g. "2026-07-17T09:41:12.345Z". */
   legalAcceptedAt: string;
@@ -88,6 +101,9 @@ const DEFAULTS: Settings = {
   lineHeight: 1.7,
   readingWidthPx: 700,
   readingWidthMode: "full",
+  markdownReadingWidthPx: MARKDOWN_READING_DEFAULTS.markdownReadingWidthPx,
+  markdownFontSizePx: MARKDOWN_READING_DEFAULTS.markdownFontSizePx,
+  markdownLineHeight: MARKDOWN_READING_DEFAULTS.markdownLineHeight,
   contrast: "normal",
   motion: "system",
   wordWrap: true,
@@ -108,8 +124,11 @@ const DEFAULTS: Settings = {
  *  document commits and never authoritative. */
 const STORE_KEY = SETTINGS_DOCUMENT_KEY;
 
-function parseSettingsDocument(raw: string): Settings {
-  const parsed = JSON.parse(raw) as Partial<Settings>;
+/** The top-level keys of the native settings document: the fields of `Settings`. */
+const SETTINGS_KEYS = Object.keys(DEFAULTS);
+
+function parseSettingsDocument(stored: SettingsValues): Settings {
+  const parsed = { ...stored } as Partial<Settings>;
   // Unknown or removed ids land on a shipped theme (the default for light) rather than resolving
   // to a missing preset.
   parsed.themeId = parsed.themeId === "auto" ? "auto" : (knownThemeId(parsed.themeId) ?? DEFAULT_LIGHT);
@@ -120,6 +139,7 @@ function parseSettingsDocument(raw: string): Settings {
     Math.max(480, Number(merged.readingWidthPx) || DEFAULTS.readingWidthPx),
   );
   merged.readingWidthMode = merged.readingWidthMode === "column" ? "column" : "full";
+  Object.assign(merged, normalizeMarkdownReading(merged));
   merged.motion = merged.motion === "reduce" || merged.motion === "full" ? merged.motion : "system";
   return merged;
 }
@@ -180,20 +200,8 @@ function shiftAccent(color: string, dark: boolean): string {
   return dark ? mix(color, "#FFFFFF", 0.25) : mix(color, "#000000", 0.17);
 }
 
-function rgbChannels(color: string): string {
-  if (isHex(color)) {
-    const { r, g, b } = parseHex(color);
-    return `${r} ${g} ${b}`;
-  }
-
-  const rgb = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*[0-9.]+)?\)$/i.exec(String(color).trim());
-  if (rgb) return `${Number(rgb[1])} ${Number(rgb[2])} ${Number(rgb[3])}`;
-
-  return "0 0 0";
-}
-
 /** Variables that also get a space-separated `-rgb` companion (`rgb(var(--ink-rgb) / 0.5)`).
- *  The published theme package has no channel helper (exception m2-theme-rgb-channels). */
+ *  `applyTokens` writes them (`rgbCompanions`); a non-hex, non-rgb() custom colour gets "0 0 0". */
 const RGB_VARS = [
   "--ink",
   "--reader-surface",
@@ -216,10 +224,8 @@ const RGB_VARS = [
   "--chrome-hover",
 ] as const;
 
-// T2-2: module-level cache of the last-applied CSS custom props. applySettings runs on every settings
-// change (theme flip, zoom tick, slider drag) and used to unconditionally rewrite ~50 root.style
-// properties even when most of them were unchanged (e.g. a font-size-only zoom tick still rewrote every
-// theme color var). Diffing against the last-applied value skips the no-op writes.
+// The last-applied CSS custom props, read only by the boot-cache ink check below. Unchanged writes are
+// skipped by `applyTokens` itself (`skipUnchanged`), so a zoom tick does not rewrite every theme var.
 let lastAppliedVars: Record<string, string> | null = null;
 
 function applySettings(settings: Settings) {
@@ -239,7 +245,6 @@ function applySettings(settings: Settings) {
   };
   const vars: Record<string, string> = {
     ...colors,
-    ...Object.fromEntries(RGB_VARS.map((name) => [`${name}-rgb`, rgbChannels(colors[name])])),
     "--doc-font": fontStackFor(settings.fontFamily),
     "--doc-size": `${settings.fontSizePx}px`,
     "--source-size": `${settings.sourceFontSizePx}px`,
@@ -250,13 +255,11 @@ function applySettings(settings: Settings) {
       settings.contrast === "high" ? t.paper : `color-mix(in srgb, ${t.paper} 90%, transparent)`,
   };
   const previous = lastAppliedVars;
-  applyTokens(
-    Object.fromEntries(Object.entries(vars).filter(([k, v]) => previous?.[k] !== v)),
-    root,
-  );
+  applyTokens(vars, root, { skipUnchanged: true, rgbCompanions: RGB_VARS, rgbFallback: "0 0 0" });
   lastAppliedVars = vars;
   applyThemeAttribute(theme.mode, root);
   root.setAttribute("data-motion", settings.motion);
+  applyMarkdownReadingVars(settings, root);
   // Remember the ink color so index.html can paint it before the bundle loads (no white flash).
   // Boot cache only (m10-boot-cache): never read back as a setting.
   if (previous?.["--ink"] !== vars["--ink"]) {
@@ -268,10 +271,16 @@ function applySettings(settings: Settings) {
   }
 }
 
-/** Reading the boot cache never throws: storage can be blocked or hold a payload we cannot parse. */
-function readBootCache(): string | null {
+/** Reading the boot cache never throws: storage can be blocked or hold a payload we cannot parse.
+ *  Null when absent or not a JSON object. */
+function readBootCache(): SettingsValues | null {
   try {
-    return localStorage.getItem(STORE_KEY);
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw == null) return null;
+    const parsed: unknown = JSON.parse(raw);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as SettingsValues)
+      : null;
   } catch {
     return null;
   }
@@ -285,8 +294,8 @@ function writeBootCache(values: SettingsValues): void {
   }
 }
 
-function parseSettings(raw: string): SettingsValues {
-  return { ...parseSettingsDocument(raw) };
+function parseSettings(values: SettingsValues): SettingsValues {
+  return { ...parseSettingsDocument(values) };
 }
 
 interface Ctx {
@@ -318,7 +327,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     // The store reloads (one read, no write) when its backend reports a change, which is how a
     // durable commit made outside the store's own optimistic `patch` reaches its state.
     const changeHandlers = new Set<(keys: string[]) => void>();
-    let lastCommitted: string | null = null;
+    let lastCommitted: SettingsValues | null = null;
     let values: SettingsValues | undefined;
     const cached = readBootCache();
     if (cached) {
@@ -328,29 +337,42 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         /* unreadable cache: start from defaults; the native document is read next */
       }
     }
+    // The settings bridge (null outside the native webview). Wrapped to keep the document each
+    // commit answered with: `commitDurably` checks it holds the change.
+    const bridge = nativeSettingsBackend();
+    const native: SettingsBackend | null = bridge && {
+      ...bridge,
+      patch: async (patch, expectedRevision) => {
+        const committed = await bridge.patch(patch, expectedRevision);
+        lastCommitted = committed.values;
+        return committed;
+      },
+    };
     const inner = createSettingsBackend(
-        {
-          read: async () => {
-            const { value, revision } = await loadSettingsDocument();
-            return { raw: value, revision };
-          },
-          write: async (raw, options) => {
-            const committed = await saveSettingsDocument(raw, options);
-            lastCommitted = committed ? committed.value : null;
-            return committed ? { raw: committed.value, revision: committed.revision } : null;
-          },
-          parse: parseSettings,
-          readCache: readBootCache,
-          writeCache: writeBootCache,
-        },
-        values,
-      );
+      {
+        native,
+        parse: parseSettings,
+        readCache: readBootCache,
+        writeCache: writeBootCache,
+        keys: SETTINGS_KEYS,
+      },
+      values,
+    );
+    // The bridge's change event tells the store another writer committed; `changeHandlers` tells it
+    // about this window's own durable commits (and stands in when there is no event).
     const backend: typeof inner = {
       ...inner,
       subscribe: async (handler) => {
         changeHandlers.add(handler);
+        let off: (() => void) | undefined;
+        try {
+          off = await inner.subscribe?.(handler);
+        } catch {
+          /* the event is best effort: a failed subscription only loses other windows' changes */
+        }
         return () => {
           changeHandlers.delete(handler);
+          off?.();
         };
       },
     };
@@ -361,7 +383,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       lastCommitted = null;
       await inner.patch(effective as SettingsValues);
       if (lastCommitted !== null) {
-        const stored = JSON.parse(lastCommitted) as Record<string, unknown>;
+        const stored: SettingsValues = lastCommitted;
         for (const [key, wanted] of Object.entries(effective)) {
           const durable = stored[key];
           const same =

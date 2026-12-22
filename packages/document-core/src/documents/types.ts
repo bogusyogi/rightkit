@@ -234,7 +234,7 @@ export function isUnsupportedBinary(path: string): boolean {
   return BINARY_EXTS.has(ext);
 }
 
-/** Find options shared across formats. Regex is intentionally not exposed (yet). */
+/** Find options shared across formats. */
 export interface SearchOptions {
   matchCase: boolean;
   wholeWord: boolean;

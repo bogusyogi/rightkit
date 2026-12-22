@@ -9,6 +9,7 @@ export interface InspectMenuState {
   target: HtmlInspectTarget;
   x: number;
   y: number;
+  inspect?: () => void;
 }
 
 interface Args {
@@ -93,12 +94,8 @@ export function useHtmlInspect({
   );
 
   const openInspectMenu = useCallback(
-    (target: HtmlInspectTarget, point: { x: number; y: number }) => {
-      setInspectMenu({
-        target,
-        x: Math.max(8, Math.min(window.innerWidth - 140, point.x)),
-        y: Math.max(8, Math.min(window.innerHeight - 64, point.y)),
-      });
+    (target: HtmlInspectTarget, { x, y }: { x: number; y: number }, inspect?: () => void) => {
+      setInspectMenu({ target, x, y, inspect });
     },
     [],
   );

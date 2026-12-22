@@ -17,12 +17,7 @@ import {
   trackHtmlIframe,
   trackHtmlObserver,
 } from "./htmlResourceLifecycle.js";
-import {
-  grantRelativeFile,
-  openDevtools,
-  openExternal,
-  setDevtoolsShortcutScope,
-} from "@rightkit/document-core/state/tauriBridge";
+import { grantRelativeFile, openExternal } from "@rightkit/document-core/state/tauriBridge";
 import { BackToTopButton } from "@rightkit/document-core/documents/BackToTopButton";
 import {
   safeBlockTargetFromElement,
@@ -155,9 +150,6 @@ export function HtmlViewer({
   rootPathRef.current = rootPath;
   const siteRootRef = useRef(siteRoot);
   siteRootRef.current = siteRoot;
-  const ownsDevtoolsScopeRef = useRef(false);
-  const iframeFocusedRef = useRef(false);
-  const iframeHoveredRef = useRef(false);
   const safeZoomRef = useRef(1);
   const zoomHudTimerRef = useRef<number | null>(null);
   const [zoomHud, setZoomHud] = useState<string | null>(null);
@@ -491,15 +483,6 @@ export function HtmlViewer({
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
-      const openInspector =
-        (e.key === "F12" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) ||
-        ((e.ctrlKey || e.metaKey) && (e.altKey || e.shiftKey) && e.code === "KeyI");
-      if (openInspector) {
-        e.preventDefault();
-        e.stopPropagation();
-        void openDevtools();
-        return;
-      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
         onRequestFindRef.current?.();
@@ -746,17 +729,9 @@ export function HtmlViewer({
   useEffect(() => {
     trackHtmlIframe(1);
     return () => {
-      if (ownsDevtoolsScopeRef.current) void setDevtoolsShortcutScope(false);
       trackHtmlIframe(-1);
     };
   }, []);
-
-  useEffect(() => {
-    const shouldOwn = active && (iframeFocusedRef.current || iframeHoveredRef.current);
-    if (shouldOwn === ownsDevtoolsScopeRef.current) return;
-    ownsDevtoolsScopeRef.current = shouldOwn;
-    void setDevtoolsShortcutScope(shouldOwn);
-  }, [active]);
 
   useEffect(() => {
     if (docRef.current?.documentElement)
@@ -784,30 +759,6 @@ export function HtmlViewer({
         title="HTML preview"
         sandbox="allow-same-origin"
         srcDoc={srcDoc}
-        onFocus={() => {
-          iframeFocusedRef.current = true;
-          if (!active || ownsDevtoolsScopeRef.current) return;
-          ownsDevtoolsScopeRef.current = true;
-          void setDevtoolsShortcutScope(true);
-        }}
-        onBlur={() => {
-          iframeFocusedRef.current = false;
-          if (iframeHoveredRef.current || !ownsDevtoolsScopeRef.current) return;
-          ownsDevtoolsScopeRef.current = false;
-          void setDevtoolsShortcutScope(false);
-        }}
-        onMouseEnter={() => {
-          iframeHoveredRef.current = true;
-          if (!active || ownsDevtoolsScopeRef.current) return;
-          ownsDevtoolsScopeRef.current = true;
-          void setDevtoolsShortcutScope(true);
-        }}
-        onMouseLeave={() => {
-          iframeHoveredRef.current = false;
-          if (iframeFocusedRef.current || !ownsDevtoolsScopeRef.current) return;
-          ownsDevtoolsScopeRef.current = false;
-          void setDevtoolsShortcutScope(false);
-        }}
         className="h-full w-full border-0"
         // See HtmlDocument: match the app scheme + ink so a mode switch doesn't flash white.
         style={{ colorScheme: appColorScheme(), background: "var(--ink)" }}

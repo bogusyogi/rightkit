@@ -29,7 +29,8 @@ export function AppShell() {
   openFromClipboard,
   newDocument,
   handleOpenSettings,
-  setSidebarCollapsed,
+  sidebarMode,
+  setSidebarOpen,
   menuSlot,
   modeSlot,
   active,
@@ -124,7 +125,8 @@ export function AppShell() {
             onOpenClipboard={openFromClipboard}
             onNew={newDocument}
             onOpenSettings={handleOpenSettings}
-            onCollapsedChange={setSidebarCollapsed}
+            mode={sidebarMode}
+            setOpen={setSidebarOpen}
             titlebarSlot={menuSlot}
           />
         )}

@@ -657,6 +657,9 @@ importers:
       '@tauri-apps/api':
         specifier: ^2.12.2
         version: 2.12.4
+      dompurify:
+        specifier: ^3.4.18
+        version: 3.5.1
     devDependencies:
       '@types/node':
         specifier: ^26.6.6
@@ -809,6 +812,9 @@ importers:
       '@rightkit/theme':
         specifier: workspace:^
         version: link:../theme
+      jszip:
+        specifier: 3.10.2
+        version: 3.10.2
       prosemirror-commands:
         specifier: ^1.7.2
         version: 1.7.2

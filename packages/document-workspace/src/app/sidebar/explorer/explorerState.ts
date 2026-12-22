@@ -32,7 +32,11 @@ export function defaultExplorerPersisted(): ExplorerPersisted {
 }
 
 let cache: ExplorerPersisted | null = null;
-/** Set once any save has landed — a late-resolving load must not stomp a fresher write. */
+/** Set once the stored record has been read and merged into the cache. */
+let loaded = false;
+/** Patches saved before the stored record was read; they win over it when the load merges. */
+let pendingPatch: Partial<ExplorerPersisted> = {};
+/** Set once any save has landed. */
 let mutated = false;
 let writeTimer: number | null = null;
 
@@ -58,9 +62,8 @@ function sanitize(raw: unknown): ExplorerPersisted {
 /** Load the persisted explorer record once (SQLite mirror via settings_get); merges over defaults
  *  and caches the result so the sidebar shell and the sections share one IPC read. */
 export async function loadExplorerPersisted(): Promise<ExplorerPersisted> {
-  if (cache) return cache;
+  if (loaded && cache) return cache;
   const raw = await getSettingsMirror(EXPLORER_SETTINGS_KEY);
-  if (mutated && cache) return cache;
   let parsed = defaultExplorerPersisted();
   if (raw != null) {
     try {
@@ -69,7 +72,13 @@ export async function loadExplorerPersisted(): Promise<ExplorerPersisted> {
       /* corrupt mirror value — keep defaults */
     }
   }
-  if (!mutated) cache = parsed;
+  if (!loaded) {
+    loaded = true;
+    cache = { ...parsed, ...pendingPatch };
+    pendingPatch = {};
+    // A save made before this load was held back from the mirror; write the merged record now.
+    if (mutated) scheduleWrite();
+  }
   return cache ?? parsed;
 }
 
@@ -81,11 +90,17 @@ export function explorerPersistedSync(): ExplorerPersisted {
 /** Merge a patch into the record and schedule a debounced (~300ms) mirror write. */
 export function saveExplorerPersisted(patch: Partial<ExplorerPersisted>): void {
   mutated = true;
+  if (!loaded) pendingPatch = { ...pendingPatch, ...patch };
   cache = { ...(cache ?? defaultExplorerPersisted()), ...patch };
+  scheduleWrite();
+}
+
+function scheduleWrite(): void {
   if (writeTimer != null) window.clearTimeout(writeTimer);
   writeTimer = window.setTimeout(() => {
     writeTimer = null;
-    if (cache) void setSettingsMirror(EXPLORER_SETTINGS_KEY, JSON.stringify(cache));
+    // Before the stored record is read, a write would replace it with defaults plus the patch.
+    if (cache && loaded) void setSettingsMirror(EXPLORER_SETTINGS_KEY, JSON.stringify(cache));
   }, 300);
 }
 

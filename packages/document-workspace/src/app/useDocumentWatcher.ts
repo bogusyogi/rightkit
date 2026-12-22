@@ -11,7 +11,7 @@ import { isWebTabKey } from "@rightkit/document-core/documents/web/webUrl";
 import { fileFingerprint, readDocument, revokePath } from "@rightkit/document-core/state/tauriBridge";
 import type { DocumentTabs } from "./useDocumentTabs.js";
 import { clearDraft, clearFileDraft } from "./documentDrafts.js";
-import { toast } from "@rightkit/platform-ui/headless";
+import { useLatest, toast } from "@rightkit/platform-ui/headless";
 import { resolveDocumentDrafts } from "./draftResolution.js";
 import type { BlockDraftRegistry } from "@rightkit/document-core/app/blockDrafts";
 
@@ -146,8 +146,7 @@ export function useDocumentWatcher({
   // Recently-closed file/web tabs for Ctrl+Shift+T reopen (most-recent last). Bounded; evicting an
   // entry revokes its retained broker grant (see doClose).
   const closedTabs = useRef<Array<{ path: string; url?: string }>>([]);
-  const pendingSavePathsStateRef = useRef(pendingSavePaths);
-  pendingSavePathsStateRef.current = pendingSavePaths;
+  const pendingSavePathsStateRef = useLatest(pendingSavePaths);
   const deferredReloadsRef = useRef<Set<string>>(new Set());
 
   // Per-doc teardown shared by single close (doClose) and bulk close (closeAll): drop drafts, retain
@@ -358,11 +357,17 @@ export function useDocumentWatcher({
     setConfirmClose(null);
   }, [confirmClose, doClose, setConfirmClose, blockDrafts]);
 
+  // `clean` is the tab as it looked when the caller judged it clean. Keystrokes typed while the read
+  // is in flight are newer than disk, so they go to the conflict prompt instead of being replaced.
   const applyReload = useCallback(
-    (path: string) => {
+    (path: string, clean?: LoadedDocument) => {
       if (isWebTabKey(path)) return;
       void readDocument(path)
         .then((loaded) => {
+          if (clean && isDirty(clean)) {
+            setConflict(path);
+            return;
+          }
           if (loaded.fingerprint) fingerprints.current.set(path, loaded.fingerprint);
           setOpenDocs((prev) =>
             prev.map((d) => (d.path === path ? withTabKey(loaded, d.tabKey) : d)),
@@ -388,7 +393,7 @@ export function useDocumentWatcher({
           toast("Couldn't reload the changed file on disk", "info");
         });
     },
-    [writeEdits, setOpenDocs, fingerprints, withTabKey, blockDrafts],
+    [writeEdits, setOpenDocs, fingerprints, withTabKey, blockDrafts, isDirty, setConflict],
   );
 
   const reload = useCallback(
@@ -425,7 +430,7 @@ export function useDocumentWatcher({
                 );
           }
           if (isDirty(doc)) setConflict(p);
-          else applyReload(p);
+          else applyReload(p, doc);
         } else {
           // Sub-page path: also mark any draft for that page stale before the session decides
           // between conflict vs silent refresh (reloadHtmlSubpage handles the buffer but not drafts).
@@ -475,8 +480,7 @@ export function useDocumentWatcher({
   // Stable identity: the `file-changed` listener resubscribes whenever `reload` changes, and the
   // async unlisten/listen gap drops watcher events (one emit per external write, never replayed).
   // `reload`'s deps churn (openDocs, an inline mirror array), so consumers get a forwarding wrapper.
-  const reloadRef = useRef(reload);
-  reloadRef.current = reload;
+  const reloadRef = useLatest(reload);
   const stableReload = useCallback(
     (path: string, options?: { force?: boolean; replayDeferred?: boolean }) =>
       reloadRef.current(path, options),

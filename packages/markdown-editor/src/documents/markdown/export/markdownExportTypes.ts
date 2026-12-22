@@ -8,7 +8,8 @@ export interface MarkdownExportRequest {
   documentPath?: string;
   safeHtmlEnabled?: boolean;
   theme: MarkdownExportTheme;
-  remoteImages: "preserve" | "omit";
+  remoteImages: "preserve" | "omit" | "use-displayed";
+  displayedImage?: (source: string) => string | undefined;
   timeoutMs?: number;
 }
 
@@ -25,6 +26,6 @@ export interface MarkdownExportApi {
   readonly documentPath?: string;
   getRevision(): number;
   createSnapshot(
-    options?: Partial<Pick<MarkdownExportRequest, "theme" | "remoteImages">>,
+    options?: Partial<Pick<MarkdownExportRequest, "theme" | "remoteImages" | "displayedImage">>,
   ): Promise<MarkdownExportSnapshot>;
 }

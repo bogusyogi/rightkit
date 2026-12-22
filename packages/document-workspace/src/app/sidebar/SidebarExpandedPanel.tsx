@@ -163,7 +163,7 @@ export function SidebarExpandedPanel({
                 }
               }
             }}
-            className="min-w-0 flex-1 bg-transparent py-1.5 font-sans text-xs text-paper outline-none placeholder:text-muted"
+            className="min-w-0 flex-1 bg-transparent py-1.5 font-sans text-xs text-paper placeholder:text-muted focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-copper-hi"
           />
           <IconButton
             label="Close document search"

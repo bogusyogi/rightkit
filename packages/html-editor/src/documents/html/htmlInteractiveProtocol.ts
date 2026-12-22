@@ -108,6 +108,7 @@ export function postInteractiveFindQuery(
     query,
     matchCase: options.matchCase,
     wholeWord: options.wholeWord,
+    regex: options.regex === true,
   });
 }
 
@@ -270,6 +271,8 @@ export function isInteractiveFindResult(
   requestId: number;
   count: number;
   activeIndex: number;
+  /** The frame rejected a regex pattern (it then reports zero matches). */
+  invalid?: boolean;
 } {
   if (!isObject(data)) return false;
   const msg = data as {
@@ -278,13 +281,15 @@ export function isInteractiveFindResult(
     requestId?: unknown;
     count?: unknown;
     activeIndex?: unknown;
+    invalid?: unknown;
   };
   return (
     msg.type === INTERACTIVE_HTML_FIND_RESULT &&
     msg.sessionId === sessionId &&
     typeof msg.requestId === "number" &&
     typeof msg.count === "number" &&
-    typeof msg.activeIndex === "number"
+    typeof msg.activeIndex === "number" &&
+    (msg.invalid === undefined || typeof msg.invalid === "boolean")
   );
 }
 

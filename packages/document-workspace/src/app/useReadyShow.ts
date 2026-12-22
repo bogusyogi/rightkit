@@ -1,6 +1,7 @@
 import { useLayoutEffect } from "react";
 import { getCurrentWindow, type Color } from "@tauri-apps/api/window";
 import { logError, logPerf } from "@rightkit/document-core/state/diagnostics";
+import { getShell } from "@rightkit/document-core/state/tauriBridge";
 
 // Captured at module load (early in the import graph) so app:shown measures from near-boot.
 const bootStartedAt = performance.now();
@@ -95,7 +96,7 @@ function showWindow(beforeShow?: () => void | Promise<void>) {
           // Best-effort — a failed resize must never block the reveal itself.
         }
       }
-      await win.show();
+      await getShell().window.do("show");
     })
     .then(() => logPerf("app:shown", bootStartedAt))
     .catch(() => {
