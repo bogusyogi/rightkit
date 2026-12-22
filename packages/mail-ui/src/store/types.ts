@@ -263,6 +263,7 @@ export interface AppFields {
   outbox: OutboxRow[];
   fb: FilterBuilder;
   expandAll: boolean;
+  oldestFirst: boolean;
   readingPane: boolean;
   multiInbox: boolean;
   keymap: Record<string, string>;

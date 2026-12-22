@@ -57,6 +57,7 @@ export const PREFERENCES = {
   sound: bool(false),
   notify: bool(true),
   expandAll: bool(false),
+  oldestFirst: bool(false),
   readingPane: bool(false),
   multiInbox: bool(false),
   showPro: bool(false),

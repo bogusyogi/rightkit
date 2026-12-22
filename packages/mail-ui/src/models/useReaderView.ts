@@ -1,5 +1,6 @@
 // The open thread: find, snooze picker, subject, chips, unsubscribe, notices and the message order.
 // The host draws every part and each message with useReaderMessage.
+import { useState } from "react";
 import { useAppStore } from "../store/index.js";
 import { useThreadView } from "../hooks/useThreadView.js";
 import { useReaderFindProvider } from "../hooks/useReaderFindProvider.js";
@@ -7,6 +8,9 @@ import { unsubUrl, labelChip } from "../lib/mail.js";
 import { openExternal } from "../lib/ipc.js";
 import { parseSnoozeTime } from "../lib/folderActions.js";
 import { snoozeProblem } from "./useBulkLabels.js";
+
+/** A long thread shows its newest messages; earlier ones are asked for this many at a time. */
+const MESSAGE_PAGE = 50;
 
 /** Null while no thread is open. */
 export function useReaderView() {
@@ -27,6 +31,10 @@ export function useReaderView() {
   const setErr = useAppStore((s) => s.setErr);
   const threadMsgs = useAppStore((s) => s.threadMsgs);
   const trustReport = useAppStore((s) => s.trustReport);
+  const oldestFirst = useAppStore((s) => s.oldestFirst);
+  const openReply = useAppStore((s) => s.openReply);
+  const openForward = useAppStore((s) => s.openForward);
+  const [revealed, setRevealed] = useState({ thread: "", count: 0 });
 
   if (!openThread) return null;
 
@@ -51,8 +59,37 @@ export function useReaderView() {
     setCustomSnoozeOpen(false);
   }
 
+  const threadKey = `${openThread.account_id}:${openThread.thread_id}`;
+  const extra = revealed.thread === threadKey ? revealed.count : 0;
+  // The drawn range reaches back to the first unread message: opening marks the whole thread read.
+  const firstUnread = threadMsgs.findIndex((m) => m.unread);
+  const newest = threadMsgs.length - MESSAGE_PAGE;
+  const hidden = Math.max(0, (firstUnread < 0 ? newest : Math.min(newest, firstUnread)) - extra);
+  const shown = [...threadMsgs.keys()].slice(hidden);
+  if (!oldestFirst) shown.reverse();
+
+  // Answer the latest message that is not an unsent draft. When that is the account's own, the answer
+  // goes to the people it was sent to (To, else Cc), not back to the account. With neither, the
+  // recipient is left for the user: openReply falls back to from_addr, so that is blanked.
+  const latest = [...threadMsgs].reverse().find((m) => !m.draft);
+  let target = latest;
+  if (latest && latest.from_addr.toLowerCase() === openThread.account_id.toLowerCase()) {
+    const toBlank = !latest.to_addrs.trim();
+    const sentTo = toBlank ? latest.cc_addrs : latest.to_addrs;
+    target = {
+      ...latest,
+      reply_to: sentTo,
+      to_addrs: "",
+      cc_addrs: toBlank ? "" : latest.cc_addrs,
+      from_name: latest.from_name || latest.from_addr,
+      from_addr: "",
+    };
+  }
+
   return {
     subject: openThread.subject,
+    threadKey,
+    oldestFirst,
     find: {
       open: findOpen,
       /** Pass to useFindBar. */
@@ -86,11 +123,24 @@ export function useReaderView() {
         ? { edit: () => openDraftForEdit(threadMsgs[threadMsgs.length - 1]) }
         : null,
     loading: threadMsgs.length === 0,
-    // Newest first. `index` is the original position: expand, details and menu state are keyed by it.
-    messages: [...threadMsgs.keys()].reverse().map((index) => ({
-      key: `${openThread.account_id}:${openThread.thread_id}:${threadMsgs[index].message_id}`,
+    // In reading order. `index` is the original position: expand, details and menu state are keyed by it.
+    messages: shown.map((index) => ({
+      key: `${threadKey}:${threadMsgs[index].message_id}`,
       index,
       message: threadMsgs[index],
     })),
+    /** Older messages not drawn yet; null when all are. */
+    earlier: hidden
+      ? { count: hidden, show: () => setRevealed({ thread: threadKey, count: extra + MESSAGE_PAGE }) }
+      : null,
+    /** For the end of the conversation; null while loading and in Drafts. */
+    respond:
+      folder !== "drafts" && latest && target
+        ? {
+            reply: () => openReply(target, false),
+            replyAll: () => openReply(target, true),
+            forward: () => openForward(latest),
+          }
+        : null,
   };
 }

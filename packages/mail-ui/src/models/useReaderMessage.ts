@@ -1,6 +1,6 @@
 // One message in the reader: collapsed or open, sender, details, actions, body, translation, meeting
 // link, blocked trackers and attachments. The host draws it; the body still goes in EmailFrame.
-import { useState, type MouseEvent } from "react";
+import { useMemo, useState, type MouseEvent } from "react";
 import { authBadge } from "../lib/auth.js";
 import { emailDomain } from "../lib/imageTrust.js";
 import { relativeTimeFrom } from "@rightkit/platform-ui";
@@ -65,12 +65,23 @@ export function useReaderMessage(m: ThreadMessage, index: number) {
   const collapsible = threadMsgs.length > 1;
   const translation = translated[m.message_id];
   const meetUrl = open ? findMeetLink(m.body) : null;
+  // Parsing a body is costly in a long thread: redo it only when what it is made from changes.
+  const preview = useMemo(
+    () => (open ? "" : (m.is_html ? htmlToText(m.body) : m.body).replace(/\s+/g, " ").trim().slice(0, 140)),
+    [open, m.is_html, m.body],
+  );
+  const inline = inlineMap[m.message_id];
+  const remote = showImages ? remoteImgMap[m.message_id] : undefined;
+  const bodyHtml = useMemo(
+    () => (open && m.is_html ? rewriteRemoteImgs(rewriteCids(m.body, inline), remote) : null),
+    [open, m.is_html, m.body, inline, remote],
+  );
   return {
     open,
     collapsible,
     unread: m.unread,
     /** The collapsed row's first words; empty while open. */
-    preview: open ? "" : (m.is_html ? htmlToText(m.body) : m.body).replace(/\s+/g, " ").trim().slice(0, 140),
+    preview,
     toggle: () => toggleExpand(index),
     /** For the open message's header: collapses, unless the click was on a control or on `exempt`. */
     onHeadClick(e: MouseEvent, exempt?: string) {
@@ -117,12 +128,9 @@ export function useReaderMessage(m: ThreadMessage, index: number) {
     meeting: meetUrl ? { url: meetUrl, join: () => openExternal(meetUrl).catch((e) => setErr(String(e))) } : null,
     /** HTML bodies go to EmailFrame with these props; text bodies are plain text. */
     html:
-      open && m.is_html
+      bodyHtml !== null
         ? {
-            html: rewriteRemoteImgs(
-              rewriteCids(m.body, inlineMap[m.message_id]),
-              showImages ? remoteImgMap[m.message_id] : undefined,
-            ),
+            html: bodyHtml,
             loadImages: showImages,
             findId: m.message_id,
           }

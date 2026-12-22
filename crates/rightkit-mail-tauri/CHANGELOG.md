@@ -6,6 +6,7 @@
 
 - `search_threads` takes an optional `offset` for relevance order.
 - `undo_labels` command; `bulk_action` and `relabel` return the labels they changed.
+- `open_external` writes spaces in a link as %20 instead of refusing it.
 - First release: Tauri command wrappers, event bridge, approval announcement, image protocol
   responder, app-lock commands and quit hand-off over `rightkit-mail-engine`.
 - `shell`: start-up order and refusals, the data-move window, data roots and instance holds, mailto

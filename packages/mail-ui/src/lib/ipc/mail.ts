@@ -181,6 +181,8 @@ export interface ThreadMessage {
   has_attachments: boolean;
   /** Parsed SPF/DKIM/DMARC verdicts from Authentication-Results, if present. */
   auth: AuthStatus | null;
+  /** The account's own unsent draft. */
+  draft?: boolean;
 }
 
 /** SPF/DKIM/DMARC verdicts: "pass" | "fail" | "softfail" | "neutral" | "none" | "unknown". */

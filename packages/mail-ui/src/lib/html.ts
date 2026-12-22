@@ -206,12 +206,21 @@ export function plainToHtml(s: string): string {
   return esc.replace(/\r?\n/g, "<br>");
 }
 
+/** A `cid:` value is untrusted: a malformed percent escape is kept as written, never thrown. */
+function decodeCid(cid: string): string {
+  try {
+    return decodeURIComponent(cid);
+  } catch {
+    return cid;
+  }
+}
+
 /** Rewrite `src="cid:…"` inline-image refs to their resolved data URL (when the
  *  cid→url map has an entry). */
 export function rewriteCids(html: string, map?: Record<string, string>): string {
   if (!map) return html;
   return html.replace(/src\s*=\s*(["']?)cid:([^"'\s>]+)\1/gi, (whole, _q, cid) => {
-    const url = map[cid] || map[decodeURIComponent(cid)];
+    const url = map[cid] || map[decodeCid(cid)];
     return url ? `src="${url}"` : whole;
   });
 }
