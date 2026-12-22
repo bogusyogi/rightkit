@@ -1101,7 +1101,7 @@ mod tests {
             .ok_or("no collection")?
             .id
             .clone();
-        vault.save(ItemDraft {
+        let draft = ItemDraft {
             id: None,
             collection,
             kind: ItemKind::Note,
@@ -1112,7 +1112,8 @@ mod tests {
             secrets: Default::default(),
             meta: None,
             keep_history: true,
-        })?;
+        };
+        vault.save(draft, 1)?;
         let client = SyncClient::create(vault.account(), keys, SyncConfig::default())?;
         let facts = gather(&mut vault, &client, None).map_err(|_| "gather")?;
         let mut mirror = Mirror::new(client, None);
