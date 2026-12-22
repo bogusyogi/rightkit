@@ -194,7 +194,7 @@ export function AgentApprovalCard(props: Props) {
         <Button
           ref={model.denyRef}
           type="button"
-          variant="primary"
+          variant="secondary"
           disabled={!request.canDeny}
           aria-label={request.denyAriaLabel}
           onClick={request.deny}

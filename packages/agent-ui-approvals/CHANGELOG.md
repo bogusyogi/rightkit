@@ -4,6 +4,8 @@
 
 - Add `useApprovalCardModel` and `useAgentsSettingsModel` for hosts that draw their own approval card and agent settings. `AgentApprovalCard` renders over the same model.
 - Mount the caller of `useApprovalCardModel` only while the app is unlocked.
+- **Breaking:** the remote-device screens (approvals, devices, guests, monitor, overview, owner PIN, phone pairing, secure box, settings and onboarding) and `styles.css` are removed. They were Pulse's own views, which Pulse now keeps (bogusyogi/rightkit#1674). `@rightkit/app-update`, `@rightkit/system-ui` and `lucide-react` are no longer dependencies.
+- Deny is a secondary button, so it no longer looks the same as the approving one. It still takes the first focus.
 - **Breaking:** `@rightkit/mail-ui`, `@rightkit/platform-ui`, `@rightkit/react-shell` and `@rightkit/settings-ui` are peers now, so the host resolves one copy of each.
 
 ## 0.2.2
