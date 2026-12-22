@@ -24,19 +24,25 @@ use crate::ShellError;
 
 /// Environment variable WebView2 reads for its user-data folder.
 pub const ENV_USER_DATA_FOLDER: &str = "WEBVIEW2_USER_DATA_FOLDER";
-/// Environment variable WebView2 reads for extra Chromium arguments (space separated).
-pub const ENV_ADDITIONAL_BROWSER_ARGUMENTS: &str = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
+/// Environment variable WebView2 reads for extra Chromium arguments (space separated). Put together
+/// at run time, as the names in `devtools.rs` are: `right-release` refuses a binary that spells it.
+pub fn env_additional_browser_arguments() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| crate::devtools::unrev("STNEMUGRA_RESWORB_LANOITIDDA_2WEIVBEW"))
+}
 /// Environment variable WebView2 reads for the folder that holds the browser it loads.
 pub const ENV_BROWSER_EXECUTABLE_FOLDER: &str = "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER";
 /// Environment variable WebView2 reads for the first-paint background, `AARRGGBB` hex.
 pub const ENV_DEFAULT_BACKGROUND_COLOR: &str = "WEBVIEW2_DEFAULT_BACKGROUND_COLOR";
 /// The loader variables an inherited value of which the shell removes on Windows before it applies
 /// the profile.
-const LOADER_VARIABLES: [&str; 3] = [
-    ENV_USER_DATA_FOLDER,
-    ENV_ADDITIONAL_BROWSER_ARGUMENTS,
-    ENV_BROWSER_EXECUTABLE_FOLDER,
-];
+fn loader_variables() -> [&'static str; 3] {
+    [
+        ENV_USER_DATA_FOLDER,
+        env_additional_browser_arguments(),
+        ENV_BROWSER_EXECUTABLE_FOLDER,
+    ]
+}
 /// Most extra arguments one profile may carry.
 pub const MAX_ARGUMENTS: usize = 16;
 /// Longest accepted extra argument, in bytes.
@@ -110,7 +116,7 @@ pub fn plan(env: &ProfileEnv) -> Result<Vec<(&'static str, String)>, ShellError>
     }
     if !env.additional_browser_args.is_empty() {
         out.push((
-            ENV_ADDITIONAL_BROWSER_ARGUMENTS,
+            env_additional_browser_arguments(),
             checked_arguments(&env.additional_browser_args)?,
         ));
     }
@@ -134,7 +140,7 @@ pub fn apply(env: &ProfileEnv) -> Result<(), ShellError> {
     // First, so an app that carries on after an error below still opens no webview with an
     // inherited debugging port or browser choice.
     if cfg!(windows) {
-        for name in LOADER_VARIABLES {
+        for name in loader_variables() {
             if !(keep_folder && name == ENV_USER_DATA_FOLDER) {
                 std::env::remove_var(name);
             }

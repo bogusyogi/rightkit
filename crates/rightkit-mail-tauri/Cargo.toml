@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-mail-tauri"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Tauri side of a desktop mail app over rightkit-mail-engine: its commands, event bridge, image protocol, app lock, quit hand-off and the desktop shell that starts it."
@@ -16,7 +16,7 @@ path = "src/lib.rs"
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 # Pinned as the app pins it: the handler lists the shell commands these features enable.
-rightkit-tauri-shell = { version = "=0.8.19", default-features = false, features = ["wv2-0_39", "host-services", "license", "update-license", "logs", "crash"], path = "../rightkit-tauri-shell" }
+rightkit-tauri-shell = { version = "=0.8.20", default-features = false, features = ["wv2-0_39", "host-services", "license", "update-license", "logs", "crash"], path = "../rightkit-tauri-shell" }
 rightkit-mail-engine = { version = "0.1.0", path = "../rightkit-mail-engine" }
 rightkit-mail-store = { version = "0.3.0", path = "../rightkit-mail-store" }
 rightkit-mail-gateway = { version = "0.2.0", path = "../rightkit-mail-gateway" }
