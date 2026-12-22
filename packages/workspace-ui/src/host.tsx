@@ -37,7 +37,7 @@ export interface WorkspaceFields {
   freeBusyMsg: string;
   calendarBusy: boolean;
   /** A pending "new event" seed (Meet's "schedule for later" fills it, the calendar opens the form with it). */
-  eventSeed: { summary: string; withMeet: boolean } | null;
+  eventSeed: { summary: string; withMeet: boolean; start?: number } | null;
   // Tasks
   gtasks: TaskItem[];
   taskLists: TaskListInfo[];

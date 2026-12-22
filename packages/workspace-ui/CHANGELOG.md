@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- `eventSeed` takes an optional `start` for the new-event form.
 - **Breaking:** the views, navs, glyphs (`icons`) and `useDrive` left the package; the app draws its own over `./models`. `lucide-react` and `@rightkit/react-shell` are no longer dependencies.
 - **Breaking:** `WorkspaceLook.icon` is optional and takes any name.
 - Export `escapeHtml`.

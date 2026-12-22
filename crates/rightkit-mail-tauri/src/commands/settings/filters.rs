@@ -67,6 +67,32 @@ pub async fn filter_skip_inbox(
     .map(|_| ())
 }
 
+/// The filter editor's arguments: the builder's, plus the filter being changed.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all(deserialize = "camelCase"))]
+struct FilterChange {
+    filter_id: String,
+    #[serde(flatten)]
+    form: FilterForm,
+}
+
+/// Change a Gmail filter (create the new one, then delete the old). ReversibleMutation.
+#[tauri::command]
+pub async fn replace_filter(
+    engine: State<'_, rightkit_mail_engine::engine::Engine>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Json(body) = request.body() else {
+        return Err("replace_filter: expected named arguments".to_string());
+    };
+    let change: FilterChange =
+        serde_json::from_value(body.clone()).map_err(|e| format!("replace_filter: {e}"))?;
+    let params = serde_json::to_value(&change).map_err(|e| format!("replace_filter: {e}"))?;
+    rightkit_mail_engine::engine::forward(&engine, "settings.replace_filter", params)
+        .await
+        .map(|_| ())
+}
+
 /// The filter builder's arguments: camelCase from the window, snake_case to the engine.
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all(deserialize = "camelCase"))]

@@ -85,6 +85,7 @@ export interface MailLabels {
   accountRemoveConfirm(accountId: string): string;
   filterNeedsCriterion: string;
   filterCreated: string;
+  filterSaved: string;
   vacationNeedsText: string;
   vacationDatesReversed: string;
   vacationSaved: string;
@@ -237,6 +238,7 @@ export const defaultMailLabels: Readonly<MailLabels> = {
     `Remove ${accountId}? This signs the account out and deletes its locally stored mail from this device. You can reconnect later, but it will re-sync from scratch.`,
   filterNeedsCriterion: "Add at least one criterion (from / to / subject / words / attachment).",
   filterCreated: "Filter created",
+  filterSaved: "Filter saved",
   vacationNeedsText: "Add a subject or a message before turning the vacation responder on.",
   vacationDatesReversed: "Vacation start date must be on or before the end date.",
   vacationSaved: "Vacation responder saved",

@@ -2,6 +2,7 @@
 
 ## 0.1.0
 
+- Add `workspace.message_invite`, `workspace.answer_invite` and `settings.replace_filter`.
 - A scheduled send that failed, offline included, is retried by the sync loop once its time has passed; only the quit drain retried it.
 - Each background sync writes one timing line to the performance log: duration, peak parallel fetches, rate-limit replies and waits.
 - First release: the UI-free engine of a desktop mail app behind a host-supplied configuration.

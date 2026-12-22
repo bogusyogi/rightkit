@@ -2,6 +2,7 @@
 
 ## 0.1.0
 
+- Add the `message_invite`, `answer_invite` and `replace_filter` commands.
 - First release: Tauri command wrappers, event bridge, approval announcement, image protocol
   responder, app-lock commands and quit hand-off over `rightkit-mail-engine`.
 - `shell`: start-up order and refusals, the data-move window, data roots and instance holds, mailto

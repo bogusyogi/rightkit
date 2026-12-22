@@ -157,6 +157,38 @@ pub async fn rsvp_event(
     .map(|_| ())
 }
 
+/// The calendar invite carried by a mail, or null. ReadOnly.
+#[tauri::command]
+pub async fn message_invite(
+    engine: State<'_, rightkit_mail_engine::engine::Engine>,
+    account_id: String,
+    message_id: String,
+) -> Result<serde_json::Value, String> {
+    rightkit_mail_engine::engine::forward(
+        &engine,
+        "workspace.message_invite",
+        serde_json::json!({ "account_id": account_id, "message_id": message_id }),
+    )
+    .await
+}
+
+/// Answer a mail's invite (explicit user action). SafeMutation.
+/// `response`: accepted | declined | tentative.
+#[tauri::command]
+pub async fn answer_invite(
+    engine: State<'_, rightkit_mail_engine::engine::Engine>,
+    account_id: String,
+    message_id: String,
+    response: String,
+) -> Result<serde_json::Value, String> {
+    rightkit_mail_engine::engine::forward(
+        &engine,
+        "workspace.answer_invite",
+        serde_json::json!({ "account_id": account_id, "message_id": message_id, "response": response }),
+    )
+    .await
+}
+
 /// Create a task in the default list (explicit user action). SafeMutation.
 #[tauri::command]
 pub async fn create_task(

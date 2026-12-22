@@ -53,6 +53,8 @@ methods_table! {
     DELETE_EVENT = "delete_event" => delete_event,
     TRUNCATE_EVENT_SERIES = "truncate_event_series" => truncate_event_series,
     RSVP_EVENT = "rsvp_event" => rsvp_event,
+    MESSAGE_INVITE = "message_invite" => message_invite,
+    ANSWER_INVITE = "answer_invite" => answer_invite,
     CREATE_TASK = "create_task" => create_task,
     LIST_TASK_LISTS = "list_task_lists" => list_task_lists,
     CREATE_TASK_LIST = "create_task_list" => create_task_list,
@@ -231,6 +233,32 @@ fn rsvp_event(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
             &p.calendar_id,
             &p.event_id,
             &p.self_email,
+            &p.response,
+        ))
+    })
+}
+
+req!(MessageRef { message_id: String });
+req!(InviteAnswer {
+    message_id: String,
+    response: String
+});
+
+fn message_invite(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
+    run(MESSAGE_INVITE, ctx, params, |ctx, p: MessageRef| {
+        let (c, s, r) = workspace_creds(ctx, &p.account_id)?;
+        block_on(crate::calendar::message_invite(&c, &s, &r, &p.message_id))
+    })
+}
+
+fn answer_invite(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
+    run(ANSWER_INVITE, ctx, params, |ctx, p: InviteAnswer| {
+        let (c, s, r) = guard_and_creds(ctx, SafeMutation, "answer_invite", &p.account_id)?;
+        block_on(crate::calendar::answer_invite(
+            &c,
+            &s,
+            &r,
+            &p.message_id,
             &p.response,
         ))
     })

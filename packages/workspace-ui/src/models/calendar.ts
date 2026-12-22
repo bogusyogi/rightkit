@@ -306,7 +306,7 @@ export function useCalendarModel(o: WorkspaceModelOptions = {}) {
   useEffect(() => {
     if (!eventSeed) return;
     const id = window.setTimeout(() => {
-      openEventForm(undefined, eventSeed.summary, eventSeed.withMeet);
+      openEventForm(undefined, eventSeed.summary, eventSeed.withMeet, eventSeed.start);
       setEventSeed(null);
     }, 0);
     return () => window.clearTimeout(id);
