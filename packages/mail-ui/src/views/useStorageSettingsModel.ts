@@ -9,22 +9,24 @@ function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
+// The revision counts finished compactions: it moves the figures on, a cancelled confirmation does not.
 function setPhase(next: Phase) {
-  state = { phase: next, revision: state.revision + (next === "idle" ? 1 : 0) };
+  state = { phase: next, revision: state.revision + (next === "idle" && state.phase === "working" ? 1 : 0) };
   for (const listener of listeners) listener();
 }
 const snapshot = () => state;
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-/** Storage status and explicitly confirmed compaction; host owns presentation. */
+/** Storage status and explicitly confirmed compaction; host owns presentation. `onError` must still
+ *  show an error after the settings screen has closed, as the store's `setErr` does. */
 export function useStorageSettingsModel({ active, confirm, onError }: {
   active: boolean;
   confirm: () => Promise<boolean>;
   onError: (message: string) => void;
 }) {
   const current = useSyncExternalStore(subscribe, snapshot, snapshot);
-  const [statusRecord, setStatus] = useState<{ revision: number; owner: object; value: CompactionStatus } | null>(null);
-  const status = statusRecord?.revision === current.revision ? statusRecord.value : null;
+  // The last figures read; they stay while newer ones are on the way or fail to arrive.
+  const [status, setStatus] = useState<CompactionStatus | null>(null);
   const [result, setResult] = useState<CompactionResult | null>(null);
   const owner = useRef<object | null>(null);
   const mounted = useRef<object | null>(null);
@@ -39,26 +41,25 @@ export function useStorageSettingsModel({ active, confirm, onError }: {
     if (!active) { owner.current = null; return; }
     const token = {};
     owner.current = token;
-    setStatus(null);
     return () => { if (owner.current === token) owner.current = null; };
   }, [active]);
   useEffect(() => {
     const token = owner.current;
-    if (!active || !token || current.phase !== "idle") return;
+    if (!active || !token || state.phase === "working") return;
     let cancelled = false;
     const readRevision = current.revision;
     compactionStatus().then((value) => {
-      if (!cancelled && owner.current === token && state.phase === "idle" && state.revision === readRevision) setStatus({ revision: readRevision, owner: token, value });
+      if (!cancelled && owner.current === token && state.phase !== "working" && state.revision === readRevision) setStatus(value);
     }).catch((error) => {
-      if (!cancelled && owner.current === token && state.phase === "idle" && state.revision === readRevision) onErrorRef.current(errorText(error));
+      if (!cancelled && owner.current === token && state.phase !== "working" && state.revision === readRevision) onErrorRef.current(errorText(error));
     });
     return () => { cancelled = true; };
-  }, [active, current]);
+  }, [active, current.revision]);
 
   const compact = async () => {
     const token = owner.current;
     const mount = mounted.current;
-    if (!active || !token || !mount || state.phase !== "idle" || statusRecord?.revision !== state.revision || statusRecord.owner !== token || !statusRecord.value.eligible) return;
+    if (!active || !token || !mount || state.phase !== "idle" || !status?.eligible) return;
     setPhase("confirming");
     try {
       if (!(await confirm()) || owner.current !== token) return;
@@ -68,7 +69,8 @@ export function useStorageSettingsModel({ active, confirm, onError }: {
         const value = await compactDatabase();
         if (mounted.current === mount) setResult(value);
       } catch (error) {
-        if (owner.current === token) onErrorRef.current(errorText(error));
+        // A compaction that started always reports, also after its tab or Settings was closed.
+        onErrorRef.current(errorText(error));
       }
     } catch (error) {
       if (owner.current === token) onErrorRef.current(errorText(error));

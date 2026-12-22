@@ -5,7 +5,7 @@ Mail client UI: inbox, reader, compose editor, recipients, attachments, account 
 | Item | Value |
 |---|---|
 | Where it runs | App webview UI (React) |
-| Version | 0.3.0 |
+| Version | 0.3.1 |
 | License | MIT OR Apache-2.0 |
 
 ## Entry points
@@ -27,7 +27,8 @@ The last four keep state the host shares (toast bus, Escape stack, contexts), so
 It refuses links longer than 4096 bytes.
 
 `HeldWorkBar` (with `HeldWorkDialog`, over `useHeldWork`) calls `held_work_list`, `held_work_send_again` and
-`held_work_discard`. The host mounts the bar. A host without the commands shows nothing.
+`held_work_discard`. The host mounts the bar. A host without the commands shows nothing. They are called only after
+`app_lock_status` has answered that the app is unlocked, and a lock empties the list.
 
 ## Host data
 
@@ -69,7 +70,16 @@ The other screens, also root exports:
 - `reportFailure` and `reportRenderError` for errors the host catches.
 
 A model returns ids, states and actions. The host words the screen; only toasts, dialogs and errors the package
-raises itself come from `labels`.
+raises itself come from `labels`. That includes the refusals of `createMailSecrets` and
+`createSemanticModelsBackend`: `secretCannotClear`, `modelIndexingStopped(code)` and `modelCannotRemove`.
+
+A host that draws the package's dialogs mounts `useDialogModel()` once at its root: it returns `request` (with an
+`id` to use as the key) and `resolve(value)`. A newer dialog resolves the open one as dismissed.
+
+No package shortcut fires while a modal is open: an element with `aria-modal="true"`, as RightKit's modals have,
+or a request of `useDialogModel`. A host's own modal must set the attribute.
+
+`startPerfMonitor(perfEvent)` (both root exports) logs UI stalls, long tasks and heap growth to the sink passed in.
 
 ## Sidebar behavior
 

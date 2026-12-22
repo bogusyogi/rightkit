@@ -1,5 +1,6 @@
 // Held work: what an older version of the app queued and never sent. Each item waits for the person to
 // send it again or discard it. A host without the commands has no held work and hears nothing of it.
+// The host is called only while the lock state is known and unlocked, and a lock empties the list.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppStore } from "../store/index.js";
 import { showDialog } from "../hooks/dialog.js";
@@ -10,7 +11,7 @@ import {
   type HeldKind,
   type HeldWork,
 } from "../lib/ipc/held.js";
-import { listLabels, type LabelRow } from "../lib/ipc.js";
+import { appLockStatus, listLabels, type AppLockStatus, type LabelRow } from "../lib/ipc.js";
 import { labelChip } from "../lib/mail.js";
 import { mailLabels } from "../lib/host.js";
 import { reportFailure } from "../lib/reportFailure.js";
@@ -42,10 +43,19 @@ const NOTHING: HeldWork = { messages: [], changes: [] };
 /** The answer of a host that has no list command, natively or in the browser mock. */
 const NO_COMMAND = /(command held_work_list not (found|allowed)|no qa mock registered for ipc command: held_work_list)/i;
 const keyFor = (kind: HeldKind, id: string) => `${kind}:${id}`;
+const isUnlocked = (lock: AppLockStatus) => lock.state === "disabled" || lock.state === "unlocked";
+/** Asked after a failure: a host that locked first refuses the call, and that is not an error. */
+const hostLocked = async () => {
+  const lock = await appLockStatus().catch(() => null);
+  return lock !== null && !isUnlocked(lock);
+};
 
 export function useHeldWork() {
   const reloadKey = useAppStore((s) => s.reloadKey);
   const setErr = useAppStore((s) => s.setErr);
+  const unlocked = useAppStore((s) => s.appLock !== null && isUnlocked(s.appLock));
+  // Counts the locks seen. An answer that started before one is dropped.
+  const epoch = useRef(0);
   const [work, setWork] = useState<HeldWork>(NOTHING);
   // Label ids repeat across accounts, so each account's catalogue is kept under its own id.
   const [catalogues, setCatalogues] = useState<Record<string, LabelRow[]>>({});
@@ -57,7 +67,14 @@ export function useHeldWork() {
   // Items whose last action failed stay listed, with the error, even if a reload no longer names them.
   const failed = useRef(new Set<string>());
 
+  // Read from the store at the moment of the call, not from the last render.
+  const mayCall = (since = epoch.current) => {
+    const lock = useAppStore.getState().appLock;
+    return since === epoch.current && lock !== null && isUnlocked(lock);
+  };
+
   const load = useCallback(() => {
+    if (!mayCall()) return;
     const seq = ++latest.current;
     heldWorkList().then(
       (next) => {
@@ -73,36 +90,53 @@ export function useHeldWork() {
           };
         });
       },
-      (e) => {
+      async (e) => {
         if (seq !== latest.current || NO_COMMAND.test(String(e))) return;
+        if ((await hostLocked()) || seq !== latest.current || !mayCall()) return;
         reportFailure("held_work.list", e);
         setErr(String(e));
       },
     );
   }, [setErr]);
 
-  useEffect(load, [load, reloadKey]);
+  useEffect(() => {
+    if (unlocked) return;
+    epoch.current++;
+    latest.current++;
+    failed.current.clear();
+    setWork(NOTHING);
+    setCatalogues({});
+    setStatus({});
+    setOpen(false);
+  }, [unlocked]);
+
+  useEffect(load, [load, reloadKey, unlocked]);
 
   const labelAccounts = JSON.stringify(
     [...new Set(work.changes.filter((c) => c.add_labels.length || c.rem_labels.length).map((c) => c.account_id))].sort(),
   );
   useEffect(() => {
+    if (!mayCall()) return;
+    const since = epoch.current;
     for (const account of JSON.parse(labelAccounts) as string[]) {
       listLabels(account).then(
-        (rows) => setCatalogues((all) => ({ ...all, [account]: rows })),
+        (rows) => {
+          if (mayCall(since)) setCatalogues((all) => ({ ...all, [account]: rows }));
+        },
         (e) => reportFailure("held_work.labels", e),
       );
     }
-  }, [labelAccounts, reloadKey]);
+  }, [labelAccounts, reloadKey, unlocked]);
 
   /** `run` resolves false when the person backed out. */
-  async function act(kind: HeldKind, id: string, run: () => Promise<boolean>) {
+  async function act(kind: HeldKind, id: string, run: (since: number) => Promise<boolean>) {
     const key = keyFor(kind, id);
-    if (running.current.has(key)) return;
+    if (running.current.has(key) || !mayCall()) return;
+    const since = epoch.current;
     running.current.add(key);
     setStatus((s) => ({ ...s, [key]: { busy: true, error: s[key]?.error ?? null } }));
     try {
-      if (!(await run())) {
+      if (!(await run(since))) {
         setStatus((s) => ({ ...s, [key]: { busy: false, error: s[key]?.error ?? null } }));
         return;
       }
@@ -115,6 +149,10 @@ export function useHeldWork() {
       setStatus(({ [key]: _done, ...rest }) => rest);
       load();
     } catch (e) {
+      if ((await hostLocked()) || !mayCall(since)) {
+        setStatus(({ [key]: _locked, ...rest }) => rest);
+        return;
+      }
       reportFailure("held_work.action", e);
       failed.current.add(key);
       setStatus((s) => ({ ...s, [key]: { busy: false, error: String(e) } }));
@@ -142,9 +180,11 @@ export function useHeldWork() {
           return true;
         }),
       discard: () =>
-        void act(kind, id, async () => {
+        void act(kind, id, async (since) => {
           const message = mailLabels().heldDiscardConfirm(rest.subject);
           if ((await showDialog({ kind: "confirm", message })) !== "ok") return false;
+          // The app may have locked while the question was open.
+          if (!mayCall(since)) return false;
           await heldWorkDiscard(kind, id);
           return true;
         }),
@@ -155,8 +195,10 @@ export function useHeldWork() {
   const time = (ms: number) => new Date(ms).toLocaleString();
   const labelName = (account: string, id: string) =>
     catalogues[account]?.find((l) => l.id === id)?.name ?? labelChip(id) ?? id;
+  // Empty from the first render of a lock, before the effect above has cleared the state.
+  const listed = unlocked ? work : NOTHING;
   const items: HeldItem[] = [
-    ...work.messages.map((m) =>
+    ...listed.messages.map((m) =>
       item("message", m.id, {
         account: m.account_id,
         recipient: m.to,
@@ -165,7 +207,7 @@ export function useHeldWork() {
         change: null,
       }),
     ),
-    ...work.changes.map((c) =>
+    ...listed.changes.map((c) =>
       item("change", c.id, {
         account: c.account_id,
         recipient: null,
@@ -186,8 +228,8 @@ export function useHeldWork() {
   }, [items.length]);
 
   return {
-    messages: work.messages.length,
-    changes: work.changes.length,
+    messages: listed.messages.length,
+    changes: listed.changes.length,
     items,
     open: open && items.length > 0,
     review: () => setOpen(true),

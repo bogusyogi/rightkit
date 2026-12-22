@@ -740,7 +740,7 @@
           "@rightkit/legal-ui": "0.4.2",
           "@rightkit/license": "0.3.6",
           "@rightkit/logs": "0.1.8",
-          "@rightkit/mail-ui": "0.3.0",
+          "@rightkit/mail-ui": "0.3.1",
           "@rightkit/onboarding": "0.6.14",
           "@rightkit/outdated": "0.3.1",
           "@rightkit/pdf-ui": "0.3.1",
@@ -760,7 +760,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-approvals/README.md": "96ab82d722b3b66370f68f595b6752d91e696ba64f27b2fccc9919f41f523ff8",
         "ci/consumers/npm/agent-ui-approvals/consumer.mjs": "d7928f15eedf3feb66af4c955a03e7c23013b1ba17b9bdd890e0332961d349e4",
-        "ci/consumers/npm/agent-ui-approvals/package.json": "2b0e5697326e0148818132d47a61b651ebb4b01ee9873c769d5aeed54e771553",
+        "ci/consumers/npm/agent-ui-approvals/package.json": "35ea4703866923df4a0e1b5586678a171dd4952c1d440b8b043ac176118537c4",
         "ci/consumers/npm/agent-ui-approvals/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
