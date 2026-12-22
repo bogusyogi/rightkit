@@ -185,7 +185,7 @@ pub fn is_trusted_browser(
     TRUSTED_BROWSERS
         .iter()
         .find(|(exe, _)| *exe == identity.exe_name)
-        .is_some_and(|(_, signer)| signed_by(Path::new(&identity.exe_path), *signer))
+        .is_some_and(|(_, signer)| signed_by(Path::new(&identity.exe_path), signer))
 }
 
 /// The page origin a login may be matched against: only a web field in a trusted browser.
