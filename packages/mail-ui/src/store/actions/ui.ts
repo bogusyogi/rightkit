@@ -15,6 +15,10 @@ type UiActions = Pick<
 // trigger the toast without prop-drilling).
 let undoTimerId: ReturnType<typeof setTimeout> | undefined;
 
+// Labels of the actions running now, oldest first. `busy` shows the newest, so one that ends
+// does not clear the label of another that still runs (a sign-in during a sync).
+const running: string[] = [];
+
 export function uiActions(set: StoreSet, get: StoreGet): UiActions {
   return {
     showUndo: (msg, refs, action, changes) => {
@@ -29,6 +33,7 @@ export function uiActions(set: StoreSet, get: StoreGet): UiActions {
     run: async (label, fn) => {
       const s = get();
       s.setErr(null);
+      running.push(label);
       s.setBusy(label);
       try {
         await fn();
@@ -38,7 +43,8 @@ export function uiActions(set: StoreSet, get: StoreGet): UiActions {
       } catch (e) {
         s.setErr(String(e));
       } finally {
-        s.setBusy(null);
+        running.splice(running.indexOf(label), 1);
+        s.setBusy(running.at(-1) ?? null);
       }
     },
     pickTheme: setThemeChoice,

@@ -78,7 +78,7 @@ impl SqliteMailWriteRepo {
         let started = std::time::Instant::now();
         let app = &self.app;
         let aid = account_id.to_string();
-        let r = with_writer(app, |c| db::apply_sync_work(c, &aid, work));
+        let r = with_writer(app, |c| crate::sync::apply_sync_work(c, &aid, work));
         if r.is_ok() {
             self.checkpoint_wal_if_large();
         }

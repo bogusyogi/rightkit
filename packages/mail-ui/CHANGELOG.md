@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.3
+
+- Fix: another account can be connected while mail is syncing. An action that ends no longer clears the busy label of one that still runs.
+
 ## 0.4.2
 
 - Fix: a recipient whose quoted name holds a comma (`"Doe, Jane" <jane@example.com>`) stays one chip, is removed whole and is counted once; a semicolon separates recipients in what is sent too.
