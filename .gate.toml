@@ -108,6 +108,28 @@ toolchain = "go1.27.5"
 build = ["go build ./..."]
 tests = ["go vet ./..."]
 
+[workspace.vault-extension-core]
+dir = "packages/vault-extension-core"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
+tests = ["pnpm run typecheck", "pnpm run test"]
+package = [
+  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-vault-extension-core.tgz\"", outputs = ["rightkit-vault-extension-core.tgz"] },
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-vault-extension-core.tgz\"", outputs = ["rightkit-vault-extension-core.tgz"] },
+]
+
+[workspace.vault-web]
+dir = "packages/vault-web"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
+tests = ["pnpm run typecheck", "pnpm run test"]
+package = [
+  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-vault-web.tgz\"", outputs = ["rightkit-vault-web.tgz"] },
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-vault-web.tgz\"", outputs = ["rightkit-vault-web.tgz"] },
+]
+
 [workspace.release-package]
 dir = "packages/release"
 kind = "node"
