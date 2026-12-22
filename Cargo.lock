@@ -12382,18 +12382,23 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "rightkit-app-lock",
+ "rightkit-app-settings",
+ "rightkit-crash",
  "rightkit-crypto",
  "rightkit-daemon",
  "rightkit-fs",
  "rightkit-google-apis",
+ "rightkit-license",
  "rightkit-mail",
  "rightkit-mail-engine",
  "rightkit-mail-gateway",
  "rightkit-mail-store",
+ "rightkit-roots",
  "rightkit-tauri-shell",
  "serde",
  "serde_json",
  "tauri",
+ "tauri-plugin-updater",
 ]
 
 [[package]]

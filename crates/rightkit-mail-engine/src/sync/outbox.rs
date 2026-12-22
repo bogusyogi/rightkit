@@ -273,7 +273,7 @@ async fn fetch_sent_into_mirror(
     }
 }
 
-/// Retry failed (non-scheduled) outbox sends under the attempt cap. Thin
+/// Retry failed outbox sends under the attempt cap. Thin
 /// parameterization of `send_outbox_batch` (L7): retryable-failed filter,
 /// cap 25, creds from the caller, no per-send checkpoint (this loop never
 /// paid one). A message that exhausts the cap stops being picked up and
