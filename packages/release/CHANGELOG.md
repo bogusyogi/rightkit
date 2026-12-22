@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.120-rc.16
+
+- `right-release session-run` registers its Windows task at normal priority. Tasks it started before ran below normal, and so did every build inside them.
+- RightPass is in the shipped repository list and has a dependency allowlist, so `build-app` accepts it.
+
 ## 0.6.120-rc.15
 
 - `targets.mac.macPackage.devEntry` and `targets.win.winPackage.devEntry` (`{ package, bin }`) build an app's private dev entry point with the Cargo inputs of the app build, so the app library is compiled once. The build fails if that binary does not carry `RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT` (rightkit#2472).
