@@ -19,8 +19,6 @@ pub struct LegalConfig {
     pub manifest_text: &'static str,
     /// The `acceptanceVersion` this build requires.
     pub acceptance_version: &'static str,
-    /// SHA-256 of the manifest file's bytes: the documents hash the renderer declares.
-    pub manifest_sha256: &'static str,
     /// The receipt document, in the data folder.
     pub receipt_file: &'static str,
     pub receipt_namespace: &'static str,
@@ -47,7 +45,8 @@ struct ManifestDocument {
 }
 
 /// The native manifest: the document set the gate shows, in manifest order, as the renderer
-/// declares it (`publicUrl` is the declared `url`).
+/// declares it (`publicUrl` is the declared `url`). The documents hash covers the material documents
+/// only, so new third-party notices never ask for the agreement again.
 fn manifest_from(config: &LegalConfig) -> Result<LegalManifest, HostError> {
     let file: ManifestFile = serde_json::from_str(config.manifest_text)
         .map_err(|_| HostError::invalid("the legal manifest is not readable"))?;
@@ -70,7 +69,8 @@ fn manifest_from(config: &LegalConfig) -> Result<LegalManifest, HostError> {
             material: Some(d.material),
         })
         .collect();
-    LegalManifest::new(file.acceptance_version, config.manifest_sha256, documents)
+    let material = LegalManifest::from_browser_manifest_json(config.manifest_text)?;
+    LegalManifest::new(file.acceptance_version, material.documents_hash(), documents)
 }
 
 /// The receipt service the host registers: the manifest above over the receipt document. A fresh

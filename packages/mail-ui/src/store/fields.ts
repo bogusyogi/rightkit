@@ -80,7 +80,8 @@ export function createFields(set: StoreSet): Omit<AppState, StoreActionKey> {
     unreadOnly: false,
     loadingOlder: false,
     noMoreOlder: false,
-    threadsLoading: false,
+    // True until the first list load ends, so nothing claims the mailbox is empty before it was read.
+    threadsLoading: true,
     threadTotal: null,
     hiddenLabels: new globalThis.Set(getPref("hiddenLabels")),
     category: null,

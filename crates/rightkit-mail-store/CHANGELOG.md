@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- Fix: previews no longer show codes such as `&#39;`. Gmail's preview text is decoded when a list, an open message or the search index reads it, so mail already stored is fixed too. (bogusyogi/mailright#70)
+
 ## 0.3.2
 
 - Fix: a finished install marks the search model as in use by this app at once, not when search first loads it, so another app's cleanup cannot remove it in between.

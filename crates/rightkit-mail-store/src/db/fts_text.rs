@@ -96,6 +96,13 @@ fn find_ci(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
         .map(|p| p + from)
 }
 
+/// Gmail's preview text with its entities decoded (`&#39;` becomes an apostrophe). Stored as Gmail sends it.
+pub(crate) fn decode_snippet(snippet: &str) -> String {
+    let mut out = String::with_capacity(snippet.len());
+    push_decoded(&mut out, snippet);
+    out
+}
+
 fn push_decoded(out: &mut String, text: &str) {
     let mut rest = text;
     while let Some(p) = rest.find('&') {

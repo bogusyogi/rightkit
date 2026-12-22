@@ -73,7 +73,7 @@
       },
       "files": {
         "ci/consumers/npm/onboarding/README.md": "0a092656dfb38cde2e3354f4230e0d2df96cc1fd4ff7b9d2a41d466b2e818db1",
-        "ci/consumers/npm/onboarding/consumer.mjs": "df3cc9e1044bc22477808316a39a0c2417e9564c29bb3ffda55730edc384c4d8",
+        "ci/consumers/npm/onboarding/consumer.mjs": "6039f602cf760bf20a3d761e6899a8cd64d9c3c808532e8121456e64952fa2f9",
         "ci/consumers/npm/onboarding/package.json": "0a547c8422de4a34652f3e6ad3c2e38bdc17cc6414ddd262decccdb8fc98d86c",
         "ci/consumers/npm/onboarding/provenance-negative.mjs": "0d685129d02c216d539c6ff67305541596c6822a5c9354ea40ab375dcd924952",
         "ci/consumers/npm/onboarding/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",

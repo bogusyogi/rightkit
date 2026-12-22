@@ -157,7 +157,7 @@ try {
   // Non-ASCII text, CRLF and a trailing newline: the digest is of the file's bytes, not of a re-serialised object.
   const manifest = '{\r\n  "acceptanceVersion": "v2",\r\n  "documents": [\r\n    { "id": "a", "role": "license", "title": "Licence — terms", "version": "1.0", "sha256": "aa", "publicUrl": "https://consumer.invalid/a", "treatment": "agree", "material": true, "path": "A.md" }\r\n  ]\r\n}\n';
   const digest = text => createHash('sha256').update(text, 'utf8').digest('hex');
-  const current = { version: 'v2', documentsHash: digest(manifest), acceptedAt: '2026-01-02T03:04:05.006Z', eligibilityBasis: 'individual' };
+  const current = { version: 'v2', documentsHash: digest('license|a|1.0|aa'), acceptedAt: '2026-01-02T03:04:05.006Z', eligibilityBasis: 'individual' };
   const contract = await createLegalContract(manifest);
   const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
   function mountGate(initialProps) {
@@ -175,7 +175,11 @@ try {
   const open = { status: 'accepted', acceptedAt: current.acceptedAt };
   await run('legal-contract-digest-and-rejections', null, async () => {
     assert.equal(contract.version, 'v2');
-    assert.equal(contract.documentsHash, digest(manifest));
+    assert.equal(contract.documentsHash, digest('license|a|1.0|aa'));
+    // New third-party notices and a new file layout keep the agreement; a changed agreement does not.
+    const notices = JSON.parse(manifest);
+    notices.documents.push({ id: 'n', role: 'third_party_notices', title: 'Notices', version: '9', sha256: 'bb', publicUrl: 'https://consumer.invalid/n', treatment: 'notice', material: false });
+    assert.equal((await createLegalContract(JSON.stringify(notices))).documentsHash, contract.documentsHash);
     assert.deepEqual(contract.links, [{ title: 'Licence — terms', url: 'https://consumer.invalid/a' }]);
     assert.deepEqual(contract.documents, [{ id: 'a', role: 'license', title: 'Licence — terms', url: 'https://consumer.invalid/a', version: '1.0', sha256: 'aa', treatment: 'agree', material: true }]);
     assert.equal(contract.isCurrent(current), true);
@@ -234,8 +238,8 @@ try {
     return view.state();
   });
   await run('legal-gate-contract-change', null, async () => {
-    const changed = await createLegalContract(`${manifest}\n`);
-    assert.equal(changed.documentsHash, digest(`${manifest}\n`));
+    const changed = await createLegalContract(manifest.replace('"sha256": "aa"', '"sha256": "cc"'));
+    assert.equal(changed.documentsHash, digest('license|a|1.0|cc'));
     assert.notEqual(changed.documentsHash, contract.documentsHash);
     let reads = 0;
     const read = async () => { reads++; return current; };
