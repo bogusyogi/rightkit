@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Fixed: the vault did not lock by itself while a one-time code or the list of conflicts was on screen, because the window asks for those again on a timer.
+
 ## 0.3.1
 
 - Item summaries and earlier versions carry `hidden_fields`: the names in `secret_fields` that no plain row shows (an `attachment.*` secret, `recovery_codes`, `totp_seed`, `totp` and `hotp_seed`).

@@ -39,6 +39,8 @@ struct Log {
     checkpoints: BTreeMap<DeviceId, SignedCheckpoint>,
     wraps: Vec<KeyWrap>,
     files: BTreeMap<String, Vec<u8>>,
+    /// Another device's entries, which arrive just before the next one that is appended.
+    late: Vec<RosterEntry>,
 }
 
 impl Log {
@@ -74,6 +76,8 @@ impl SyncServer for MemServer {
     }
     fn roster_append(&self, entry: &RosterEntry) -> Answer<AppendOutcome> {
         let mut log = held(&self.0);
+        let late = std::mem::take(&mut log.late);
+        log.roster.extend(late);
         match log.roster.iter().find(|e| e.seq == entry.seq) {
             Some(known) if known.hash() == entry.hash() => Ok(AppendOutcome::AlreadyPresent),
             Some(_) => Ok(AppendOutcome::SeqTaken),
@@ -774,10 +778,44 @@ fn a_code_made_while_another_device_changes_the_list_is_enrolled() -> R {
         "{}",
         error.message
     );
-    // Every key sent to a code went to one the list knew.
+    // The first device makes another one, which the second has not seen: replaced as well.
+    assert!(first.try_run("vault.recovery.setup", json!({})).is_err());
+    let thirds = code_devices()?;
+    assert!(second.try_run("vault.recovery.setup", json!({})).is_err());
+    let fourths = code_devices()?;
+    assert_eq!(fourths.len(), 1);
+    assert_ne!(fourths, thirds);
+    // Changed at the worst moment: between the second device's look at the list and its own entry.
+    let known = held(&server.0).roster.len();
+    let account = first_change(&first, &server, known)?;
+    assert!(second.try_run("vault.recovery.setup", json!({})).is_err());
+    let last = code_devices()?;
+    assert_eq!(last.len(), 1);
+    assert_ne!(last, account, "the late change won over the new code");
+    assert_ne!(last, fourths);
+    // Both devices still read what the other writes.
     first.sync()?;
     second.sync()?;
+    let collection = first.first_collection()?;
+    first.save(None, &collection, "from the first")?;
+    first.sync()?;
+    second.sync()?;
+    second.save(None, &collection, "from the second")?;
+    second.sync()?;
+    first.sync()?;
+    assert_eq!(first.titles()?, ["from the first", "from the second"]);
+    assert_eq!(second.titles()?, first.titles()?);
     Ok(())
+}
+
+/// Makes a code on `device` and holds its list entries back until the next append. Returns that code's device.
+fn first_change(device: &Device, server: &MemServer, known: usize) -> R<Vec<DeviceId>> {
+    assert!(device.try_run("vault.recovery.setup", json!({})).is_err());
+    let mut log = held(&server.0);
+    let late = log.roster.split_off(known);
+    let made = late.last().map(|e| e.device.clone()).ok_or("no change")?;
+    log.late = late;
+    Ok(vec![made])
 }
 
 #[test]

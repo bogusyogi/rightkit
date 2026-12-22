@@ -63,6 +63,9 @@ const PASSIVE_METHODS: &[&str] = &[
     "vault.owner.pending",
     "vault.agent.approvals",
     "vault.capture.take",
+    "vault.conflicts",
+    // The window asks for the next code when the one it shows runs out.
+    "vault.totp",
 ];
 
 /// How often the idle lock looks at the clock. A lock happens at most this long after the idle limit.

@@ -975,7 +975,8 @@ impl CommandSet for SyncCommands {
                 return Ok(json!({ "dry_run": true, "method": method }));
             }
             let result = SyncHost::window_call(&self.host, method, params);
-            if !WATCHING_METHODS.contains(&method) {
+            let polled = params.get("poll").and_then(Value::as_bool) == Some(true);
+            if !polled && !WATCHING_METHODS.contains(&method) {
                 // The window's own command set counts its calls as activity for the idle lock, and never sees this one.
                 // Without it the vault locks in the middle of a pairing.
                 let _listed = self
@@ -1799,31 +1800,58 @@ impl Actor {
             with_vault(&self.handle, |v| Ok(v.export_root_key()?)).map_err(Fail::into_job)?;
         let keys =
             recovery_device_keys(code, root.expose(), &self.account).map_err(sync_refusal)?;
-        for _ in 0..RECOVERY_TRIES {
+        // Starts from the newest list and keys: a key epoch made beside another device's own is one the two never share.
+        self.pass(true);
+        self.recovery_settled()?;
+        for again in 0..RECOVERY_TRIES {
             *older |= !self.mirror.client.roster().recovery_devices().is_empty();
             let replaced = self.mirror.replace_recovery(&mut self.handle, &keys);
+            let granted = match replaced {
+                // The keys the dropped try made did not reach a device that joined in between.
+                Ok(()) if again > 0 => self.grant_everyone().map_err(sync_refusal),
+                other => other.map_err(Fail::into_job),
+            };
             self.persist();
-            replaced.map_err(Fail::into_job)?;
+            granted?;
             self.pass(true);
-            if !self.mirror.settled() {
-                return Err(refuse(
-                    "sync_first",
-                    format!(
-                        "the recovery code was not set: {}. Try again when sync works",
-                        self.mirror.last.message
-                    ),
-                ));
-            }
+            self.recovery_settled()?;
             // Another device that changed the list first makes the pass drop this change and still end well.
             let roster = self.mirror.client.roster();
             if roster.is_active(keys.id()) && roster.is_recovery(keys.id()) {
                 return Ok(());
             }
+            // Listed and ended again: another device made a code after this one, and that code stays.
+            if roster.entries().iter().any(|e| e.device == *keys.id()) {
+                break;
+            }
         }
         Err(refuse(
             "sync_first",
-            "the recovery code was not set: another device keeps changing the device list. Try again in a moment",
+            "the recovery code was not set: another device is changing the device list. Try again in a moment",
         ))
+    }
+
+    fn recovery_settled(&self) -> JobResult<()> {
+        if self.mirror.settled() {
+            return Ok(());
+        }
+        Err(refuse(
+            "sync_first",
+            format!(
+                "the recovery code was not set: {}. Try again when sync works",
+                self.mirror.last.message
+            ),
+        ))
+    }
+
+    fn grant_everyone(&mut self) -> crate::Result<()> {
+        let me = self.mirror.client.id().clone();
+        for id in self.mirror.client.roster().active_ids() {
+            if id != me {
+                self.mirror.client.grant_keys(&id)?;
+            }
+        }
+        Ok(())
     }
 
     // ---- one sync pass ----------------------------------------------------------------------------------------
