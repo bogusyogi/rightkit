@@ -123,15 +123,30 @@ test("package refuses when a stored link points somewhere else than the reply sa
   refused(() => acquire(), /changed: app\/Demo\.app\/Contents\/link/);
 }));
 
-test("package refuses an unsigned-app.json that names another commit, platform, app or version, or another schema", () => {
+test("package refuses an unsigned-app.json that names another platform, app or version, or another schema", () => {
   for (const [over, pattern] of [
-    [{ commit: "b".repeat(40) }, /commit is "b+", not "a+"/],
+    [{ commit: "b" }, /commit is not a full 40-hex commit id/],
     [{ platform: "win" }, /platform is "win", not "mac"/],
     [{ app: "Other" }, /app is "Other", not "Demo"/],
     [{ version: "9.9.9" }, /version is "9\.9\.9", not "1\.2\.3"/],
     [{ schema: "rightkit.unsigned-app/2" }, /schema/],
     [{ payload: [{ role: "app", store: "../x", restoreTo: "a" }] }, /relative paths inside the app/],
   ]) scene(({ acquire }) => refused(() => acquire(), pattern), { doc: document(over) });
+});
+
+test("#2472: an app the gate reused from an earlier commit is packaged when the gate's reply for this commit lists it (CodeRight, a commit of test files only)", () => {
+  const built = "b".repeat(40);
+  scene(({ acquire, readStored, dir, say, reply, folder }) => {
+    const got = acquire();
+    assert.equal(got.document.commit, built);
+    assert.equal(got.stored.reply.commit, COMMIT);
+    assert.equal(selectStoredApp(readStored({ commit: COMMIT, to: "build", repo: dir }), { commit: COMMIT, platform: "mac" }).metadata.commit, built, "ship skips the build for it too");
+    say(reply({ commit: built }));
+    refused(() => acquire(), /answered for commit "b+", not a+/);
+    say(reply());
+    fs.writeFileSync(path.join(folder, "app", "unsigned-app.json"), `${JSON.stringify(document({ commit: "c".repeat(40) }))}\n`);
+    refused(() => acquire({ readStored: () => got.stored }), /changed: app\/unsigned-app\.json/);
+  }, { doc: document({ commit: built }) });
 });
 
 test("selectStoredApp refuses a reply it could not read at all, and files outside app/", () => {

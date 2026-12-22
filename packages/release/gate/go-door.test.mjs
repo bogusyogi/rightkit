@@ -46,6 +46,13 @@ test("the door's stages map to the four 0.6.0 verbs; package is not a door stage
   }
 });
 
+test("a request that names no workspace says which to name, in the gate's own words (CodeRight, 22 December 2026)", () => {
+  const error = "name each workspace with --workspace ID; nothing is checked or built unless named (for all, name all): app, engine";
+  const r = door(["--to", "preflight", "--commit", SHA_A], { verbs: { preflight: [2, { status: "refused", error }] } });
+  assert.equal(r.code, 2);
+  assert.ok(r.text.includes(error), r.text);
+});
+
 test("preflight and check call `gate preflight` once, relay exit 0, and print the lines callers read", () => {
   const r = door(["--to", "preflight", "--commit", SHA_A], { verbs: { preflight: [0, preflightReply] } });
   assert.equal(r.code, 0, r.text);

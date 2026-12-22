@@ -357,8 +357,8 @@ Commands:
   apple profile renew [--config <file>] [--profile <file>] [--dry-run]
                                                       Renew macOS profile for current Keychain signer
   signing-agent install|uninstall|status              Manage invisible Aqua-session signing service
-  check [--repo <dir>] [--config <file>] [--commit <rev> | --worktree] [--only <rule,...>] [--list] [--print-baseline] [--baseline <file>]
-                                                      The offline app check, same as rightkit-gate check: committed files only, every finding in one run (exit 0 pass, 1 findings, 2 could not run).
+  check --workspace <id>... [--repo <dir>] [--config <file>] [--commit <rev>] | check --list
+                                                      The gate's preflight of the named workspaces, same as rightkit-gate preflight (exit 0 pass, 1 findings, 2 could not run). The app rules alone, in seconds: right-release scan app-rules.
                                                       Build, package, test, web-build, swift-package, recipe-build, assemble-app, stage-sidecar, qa, upload, publish, publish-update, github, doctor,
                                                       sign-windows, sign-updater, sign-candidate, sign-mac-files, addon build and create-mac-updater run it first and start nothing when it is red; there is no flag that skips it.
                                                       Baseline: .rightkit/app-check-baseline.json (entries carry issue, added and sunset; the sunset is at most 90 days after added)
