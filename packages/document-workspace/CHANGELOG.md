@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.4
+
+- Fixed: the start page's Open button keeps its gap below the text.
+- Changed: menus and pop-up panels are almost solid, so page text does not show through them.
+
 ## 0.3.3
 - Changed: PDF redaction saves a checked copy and never writes over the open file.
 - Added: `appIconUrl` in the workspace configuration. The sidebar shows the host's icon beside the wordmark, and no icon when none is given.
