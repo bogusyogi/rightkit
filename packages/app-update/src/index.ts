@@ -503,7 +503,7 @@ export function createAutoUpdateClient(config: AutoUpdateClientConfig): AutoUpda
           version: update.version,
           tier,
           eligible: false,
-          reason: 'pro_required',
+          ...(tier === 'update' ? { reason: 'pro_required' as const } : {}),
         };
         ineligibleAvailable = refused;
         return emitForGeneration(refused, installGeneration);

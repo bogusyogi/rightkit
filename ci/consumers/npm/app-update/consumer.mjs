@@ -16,10 +16,12 @@ try {
   assert(['packed', 'fetched'].includes(resolution));
   assert.match(sha256, /^[a-f0-9]{64}$/);
   assert.equal(createHash('sha256').update(readFileSync(archive)).digest('hex'), sha256);
-  const provenance = validateInstalledArtifact({ fixtureUrl: import.meta.url, archive, sha256, version, resolution, packageName: '@rightkit/app-update', rootResolvedUrl: import.meta.resolve('@rightkit/app-update'), entries: { '@rightkit/app-update': import.meta.resolve('@rightkit/app-update'), '@rightkit/app-update/native': import.meta.resolve('@rightkit/app-update/native') } });
+  const provenance = validateInstalledArtifact({ fixtureUrl: import.meta.url, archive, sha256, version, resolution, packageName: '@rightkit/app-update', rootResolvedUrl: import.meta.resolve('@rightkit/app-update'), entries: { '@rightkit/app-update': import.meta.resolve('@rightkit/app-update'), '@rightkit/app-update/native': import.meta.resolve('@rightkit/app-update/native'), '@rightkit/app-update/react': import.meta.resolve('@rightkit/app-update/react') } });
   result.artifact = provenance.artifact;
   const api = await import(provenance.entries['@rightkit/app-update']);
+  assert.equal(api.UPDATES_PACKAGE_VERSION, version);
   const native = await import(provenance.entries['@rightkit/app-update/native']);
+  const react = await import(provenance.entries['@rightkit/app-update/react']);
   async function run(name, operation) {
     const entry = { name, ok: false, evidence: null, error: null };
     result.scenarios.push(entry);
@@ -175,7 +177,64 @@ try {
       return { malformedRejected: true, unknownMessageProjected: true, errorTextFixed: true, privateCauseRemoved: true };
     } finally { client.dispose(); }
   });
-  assert.equal(result.scenarios.length, 6);
+  await run('native-refused-patch-no-upgrade-and-relaunch-failure', async () => {
+    const view = { available: true, eligible: false, kind: 'patch', version: '9.8.7', refusal: 'expired', checkedAt: 1, fresh: true };
+    const refusing = answer => native.createNativeAutoUpdateClient({ check: async () => answer });
+    const patch = await refusing(view).checkOnce();
+    assert.deepEqual(patch, { kind: 'available', version: '9.8.7', tier: 'patch', eligible: false });
+    assert.equal(react.statusAction(patch), null);
+    const feature = await refusing({ ...view, kind: 'update' }).checkOnce();
+    assert.equal(feature.reason, 'pro_required');
+    assert.equal(react.statusAction(feature).kind, 'upgrade');
+    const install = async keepReadyOnRelaunchFailure => {
+      const errors = [], statuses = [], failed = new Error('fixture relaunch failed');
+      const client = native.createNativeAutoUpdateClient({
+        check: async () => ({ ...view, eligible: true, refusal: 'none', handleId: 'fixture_1' }),
+        onProgress: async () => () => {},
+        download: async () => ({ handleId: 'fixture_1', state: 'downloaded', message: 'none' }),
+        install: async () => ({ state: 'installing', message: 'none' }),
+      }, { keepReadyOnRelaunchFailure, relaunch: async () => { throw failed; }, onError: error => errors.push(error), onStatus: status => statuses.push(status) });
+      await client.checkOnce();
+      const status = await client.installAvailable();
+      assert.deepEqual(errors, [failed]);
+      assert.equal(statuses.at(-1).kind, status.kind);
+      return status.kind;
+    };
+    assert.equal(await install(true), 'ready');
+    assert.equal(await install(undefined), 'error');
+    const retry = async firstInstall => {
+      let downloads = 0, installs = 0;
+      const client = native.createNativeAutoUpdateClient({
+        check: async () => ({ ...view, eligible: true, refusal: 'none', handleId: 'fixture_1' }),
+        onProgress: async () => () => {},
+        download: async () => { downloads++; return { handleId: 'fixture_1', state: 'downloaded', message: 'none' }; },
+        install: async () => ++installs === 1 ? firstInstall() : { state: 'installing', message: 'none' },
+      });
+      await client.checkOnce();
+      assert.equal((await client.installAvailable()).kind, 'error');
+      const second = await client.installAvailable();
+      assert.equal(downloads, 1);
+      return second.kind;
+    };
+    const refusedWith = reason => () => ({ state: 'refused', reason, message: 'updateRefused' });
+    assert.equal(await retry(refusedWith('unresolved')), 'ready');
+    assert.equal(await retry(() => { throw new Error('fixture install failed'); }), 'ready');
+    assert.equal(await retry(refusedWith('stale')), 'up_to_date');
+    assert.equal(await retry(refusedWith('consumed')), 'up_to_date');
+    for (const tier of ['patch', 'update']) {
+      const fixture = preparedUpdate();
+      let eligible = true;
+      const client = api.createAutoUpdateClient({ check: async () => ({ ...fixture.update, rawJson: { tier } }), isEligible: () => eligible });
+      await client.checkOnce();
+      eligible = false;
+      const status = await client.installAvailable();
+      assert.deepEqual(status, { kind: 'available', version: '9.8.7', tier, eligible: false, ...(tier === 'update' ? { reason: 'pro_required' } : {}) });
+      assert.equal(fixture.calls.install, 0);
+      if (tier === 'patch') assert.equal(react.updateOverlayText(api.deriveUpdateOverlay(status)).detail, undefined);
+    }
+    return { patch, feature, relaunchFailureKept: 'ready', relaunchFailureDefault: 'error', refusedInstallRetried: true };
+  });
+  assert.equal(result.scenarios.length, 7);
   result.ok = true;
 } catch (error) {
   result.errors.push(failure(error)); process.exitCode = 1;

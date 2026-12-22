@@ -24,7 +24,12 @@ export function updateOverlayText(model: UpdateOverlayModel): { title: string; d
     case 'available_ineligible':
       return {
         title: `Update${version} is available`,
-        detail: model.reason === 'pro_required' ? 'This update requires a Pro plan.' : 'Automatic installs are off.',
+        detail:
+          model.reason === 'pro_required'
+            ? 'This update requires a Pro plan.'
+            : model.reason === 'auto_install_off'
+              ? 'Automatic installs are off.'
+              : undefined,
       };
     case 'deferred':
       return { title: `Update${version} is waiting`, detail: model.reason ? `Install paused: ${model.reason}.` : undefined };

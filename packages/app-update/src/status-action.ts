@@ -18,6 +18,8 @@ export interface StatusAction {
 export function statusAction(status: AutoUpdateStatus): StatusAction | null {
   if (status.kind === 'available') {
     if (status.reason === 'pro_required') return { kind: 'upgrade', version: status.version, accent: false };
+    // A refused update with no upgrade to offer (a patch) has no action.
+    if (!status.eligible) return null;
     return { kind: 'install', version: status.version, accent: true };
   }
   if (status.kind === 'deferred') return { kind: 'install', version: status.version, accent: true };

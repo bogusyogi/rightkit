@@ -15,7 +15,7 @@
       "pkId": "PK13",
       "id": "ci/consumers/npm/app-update/consumer.mjs",
       "recipeId": "app-update-controller-native-dto-consumer",
-      "scenarios": 6,
+      "scenarios": 7,
       "surface": [
         ".",
         "./contract-vectors",
@@ -39,8 +39,8 @@
         "./suite-api": {}
       },
       "files": {
-        "ci/consumers/npm/app-update/README.md": "c87a107d9809d5ad73dbba25ae9000101df19b887152e8c386b6332d49e67003",
-        "ci/consumers/npm/app-update/consumer.mjs": "c1d29b8ead2f4574388beeacd74c84ca6c78c9181854dc2373c7a48bcc8f56b7",
+        "ci/consumers/npm/app-update/README.md": "c828e6bc34e7fcdf61e54c6a63c63d248d6b0453b25a50d17c12125ced3d6677",
+        "ci/consumers/npm/app-update/consumer.mjs": "4b86c7dfd9cea2a9cf712c27c7187475ac9d83dce0d161e2983b1b3491561c29",
         "ci/consumers/npm/app-update/package.json": "9cc0571978fb584ffad5e83746a4b1857414cc57ad2b422264ec00c164218c61",
         "ci/consumers/npm/app-update/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
@@ -948,7 +948,7 @@
         "install": {
           "react": "19.3.1",
           "react-dom": "19.3.1",
-          "@rightkit/app-update": "0.4.9",
+          "@rightkit/app-update": "0.4.10",
           "@rightkit/ci": "0.3.2",
           "@rightkit/legal": "0.6.4",
           "@rightkit/legal-ui": "0.4.2",
@@ -973,7 +973,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-core/README.md": "80128c86df54e0d298c40f89690e108d4c5fbf0ab0e43a064ad2df1aaf8bbde9",
         "ci/consumers/npm/agent-ui-core/consumer.mjs": "dbf03977682a09f7ff267b16bc0bf414c8ad38e14ee63be905156dcb6b116ca5",
-        "ci/consumers/npm/agent-ui-core/package.json": "5655ba376658a7eb6f7e2a23a7466f8b103071cb6a88ed2d6413f7e273cbb354",
+        "ci/consumers/npm/agent-ui-core/package.json": "3fbd959f333eacac0e5c8cd1550f965ff88e55a6e00245c7a8b399bf306bf01b",
         "ci/consumers/npm/agent-ui-core/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
