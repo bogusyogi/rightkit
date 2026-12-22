@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.0
+- Attachment lists and inline images work offline, `mail.clear_attachment_cache` is new, the cache key is kept in the OS credential store and saved files are marked as downloaded on macOS.
 
 - A scheduled send that failed, offline included, is retried by the sync loop once its time has passed; only the quit drain retried it.
 - Each background sync writes one timing line to the performance log: duration, peak parallel fetches, rate-limit replies and waits.

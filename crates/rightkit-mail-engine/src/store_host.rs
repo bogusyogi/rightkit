@@ -62,6 +62,9 @@ impl MailStoreHost for StoreHost {
     fn key_store(&self) -> Result<Arc<dyn ProtectedKeyStore>, KeyStoreError> {
         crate::credential_store::db_key_store()
     }
+    fn cache_key(&self) -> Result<[u8; 32], String> {
+        crate::credential_store::cache_key()
+    }
     fn legacy_staging_accounts(&self) -> Vec<String> {
         crate::credential_store::db_key_legacy_staging()
     }

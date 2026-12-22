@@ -122,7 +122,7 @@ pub async fn fetch_remote_image(url: &str, block_trackers: bool) -> Result<Fetch
     // Tokio async worker.
     let slot = image_slot(&id);
     let hit = tokio::task::spawn_blocking(move || -> bool {
-        match cache.get(&slot) {
+        match crate::attach_cache::read_sealed(cache, &slot) {
             Some(bytes) if cache_entry_is_valid(CACHED_MIME, &bytes) => true,
             Some(_) => {
                 cache.remove(&slot);
@@ -166,8 +166,7 @@ pub async fn fetch_remote_image(url: &str, block_trackers: bool) -> Result<Fetch
     tokio::task::spawn_blocking(move || -> Result<(), String> {
         let norm = normalize_image(&bytes)?;
         // A failed write fails the fetch, as it always has.
-        cache
-            .put(&slot, &norm)
+        crate::attach_cache::write_sealed(cache, &slot, &norm)
             .map_err(|e| format!("cache image: {e}"))?;
         crate::attach_cache::enforce_shared_budget();
         Ok(())
@@ -230,8 +229,7 @@ pub fn cache_inline_image(key: &str, bytes: &[u8]) -> Result<String, String> {
     let cache = cache()?;
     let id = image_id(key);
     let norm = normalize_image(bytes)?;
-    cache
-        .put(&image_slot(&id), &norm)
+    crate::attach_cache::write_sealed(cache, &image_slot(&id), &norm)
         .map_err(|e| format!("cache inline image: {e}"))?;
     crate::attach_cache::enforce_shared_budget();
     Ok(id)
@@ -255,10 +253,10 @@ pub fn cached_image(hash: &str) -> Option<(String, Vec<u8>)> {
     if hash.is_empty() || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    let bytes = cache()
+    let cache = cache()
         .map_err(|e| crate::write_perf_diag(&format!("image cache unavailable reason={e}")))
-        .ok()?
-        .get(&image_slot(hash))?;
+        .ok()?;
+    let bytes = crate::attach_cache::read_sealed(cache, &image_slot(hash))?;
     Some((CACHED_MIME.to_string(), bytes))
 }
 

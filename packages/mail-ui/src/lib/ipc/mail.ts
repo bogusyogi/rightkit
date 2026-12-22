@@ -62,6 +62,10 @@ export function clearImageCache(): Promise<number> {
   return invoke<number>("clear_image_cache");
 }
 
+export function clearAttachmentCache(): Promise<number> {
+  return invoke<number>("clear_attachment_cache");
+}
+
 /** Whether known email-tracking hosts are short-circuited in the image proxy. */
 export function getBlockTrackers(): Promise<boolean> {
   return invoke<boolean>("get_block_trackers");

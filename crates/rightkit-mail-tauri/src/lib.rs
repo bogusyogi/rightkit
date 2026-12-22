@@ -139,6 +139,7 @@ mail_commands! {
     commands::download_attachment,
     commands::save_attachment_to_drive,
     commands::scan_file,
+    commands::clear_attachment_cache,
     commands::get_raw_message,
     commands::download_eml,
     commands::save_text_download,

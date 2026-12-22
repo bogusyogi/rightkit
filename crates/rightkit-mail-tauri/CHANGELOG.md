@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.0
+- `clear_attachment_cache` command, which also clears the image cache; `scan_file` scans only files in the Downloads folder.
 
 - First release: Tauri command wrappers, event bridge, approval announcement, image protocol
   responder, app-lock commands and quit hand-off over `rightkit-mail-engine`.

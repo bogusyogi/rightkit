@@ -216,7 +216,14 @@ pub async fn scan_file(path: String) -> String {
     // join failure degrades to "unavailable" (the scan never blocks a download).
     run_blocking("scan_file", move || -> String {
         use rightkit_fs::malware_scan::{scan_file_with_timeout, ScanVerdict};
-        match scan_file_with_timeout(std::path::Path::new(&path), None) {
+        // The renderer may only have a saved download scanned, never an arbitrary path.
+        let path = std::path::Path::new(&path);
+        let saved = rightkit_mail_engine::downloads_dir()
+            .is_ok_and(|dir| rightkit_fs::is_within(&dir, path));
+        if !saved {
+            return "unavailable".into();
+        }
+        match scan_file_with_timeout(path, None) {
             ScanVerdict::Clean => "clean",
             ScanVerdict::Threat => "threat",
             _ => "unavailable",
@@ -225,6 +232,27 @@ pub async fn scan_file(path: String) -> String {
     })
     .await
     .unwrap_or_else(|_| "unavailable".into())
+}
+
+/// Delete the cached attachments and images; returns how many attachment entries were removed.
+/// The engine owns the attachment cache's index, so it does that removal. The reader's copies of
+/// inline images are in this process's image cache, which is cleared here.
+#[tauri::command]
+pub async fn clear_attachment_cache(
+    engine: State<'_, rightkit_mail_engine::engine::Engine>,
+) -> Result<serde_json::Value, String> {
+    let removed = rightkit_mail_engine::engine::forward(
+        &engine,
+        "mail.clear_attachment_cache",
+        serde_json::json!({}),
+    )
+    .await?;
+    run_blocking(
+        "clear_attachment_cache",
+        rightkit_mail_engine::images::clear_cache,
+    )
+    .await??;
+    Ok(removed)
 }
 
 /// The full RFC 822 source of a message ("Show original"), decoded to text.

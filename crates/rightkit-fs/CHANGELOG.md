@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.5.5
+- Add `quarantine::mark_downloaded` (feature `fs`): set `com.apple.quarantine` on a saved file on macOS; no-op elsewhere. Additive.
 
 - Windows: `remove_tree` closes its own handle on the root directory before it deletes it. The emptied root was always retained, because Windows refuses to delete a directory held open without delete sharing.
 - Add `RemoveOptions::remove_read_only`: on Windows `remove_tree` also removes entries with the read-only attribute, without changing any attribute or following a link. Add `RemoveReport::require_complete`, which turns a retained entry into an error. Additive. (rightkit#1849)

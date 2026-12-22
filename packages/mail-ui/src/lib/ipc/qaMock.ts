@@ -230,6 +230,7 @@ export async function qaInvoke<T = unknown>(
       break;
     case "load_older":
     case "clear_image_cache":
+    case "clear_attachment_cache":
       value = 0;
       break;
     case "thread_labels":

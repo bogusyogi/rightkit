@@ -91,6 +91,7 @@ export interface MailLabels {
   appLockEnabled(provider: string): string;
   appLockDisabled: string;
   imageCacheCleared(count: number): string;
+  attachmentCacheCleared(count: number): string;
   keyRotateConfirm: string;
   keyRotated: string;
   pathCopied: string;
@@ -243,6 +244,7 @@ export const defaultMailLabels: Readonly<MailLabels> = {
   appLockEnabled: (provider) => `${provider} app lock enabled`,
   appLockDisabled: "App lock disabled",
   imageCacheCleared: (count) => `Cleared ${count} cached image file${count === 1 ? "" : "s"}`,
+  attachmentCacheCleared: (count) => `Cleared ${count} cached attachment file${count === 1 ? "" : "s"}`,
   keyRotateConfirm: "Rotate the database encryption key now? This re-encrypts the local database.",
   keyRotated: "Encryption key rotated",
   pathCopied: "Path copied",

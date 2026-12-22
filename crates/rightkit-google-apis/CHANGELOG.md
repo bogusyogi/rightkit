@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.6
+- Added `attachments::inline_images_reporting` (additive): `inline_images` plus whether every referenced image was fetched.
 
 - Added `gmail::is_unsent_send(error)` (additive): true when a failed send provably never reached Gmail.
 - `google::classify_send_error` follows `HttpError::request_may_have_been_delivered`, so a non-idempotent call that failed after the server answered (refused redirect, oversized or unreadable body) is `Uncertain`, not `Transient`.
