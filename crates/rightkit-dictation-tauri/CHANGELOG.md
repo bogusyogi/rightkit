@@ -4,6 +4,7 @@
 
 - BREAKING: `ModelPolicy::finalize_retired_switch`, `BackendPolicy::retired_until_replacement` and the installed-check argument of `BackendPolicy::resolve` are removed with the retired Unified lane.
 - `transcribe_file_options(path, verbatim)` on the runtime: a verbatim file transcript, with no text pipeline.
+- Tests for a cancelled dictation (nothing is inserted, late results are dropped) and for one insertion per final result. No behaviour change. (bogusyogi/heardright#349)
 
 ## 0.4.4
 

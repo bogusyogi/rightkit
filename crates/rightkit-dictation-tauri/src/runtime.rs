@@ -78,6 +78,8 @@ mod history_ops;
 mod prepared;
 mod rpc;
 mod session;
+#[cfg(test)]
+mod session_tests;
 mod shared;
 
 // `pub use` so `crate::runtime::X` paths (in-crate callers AND the
