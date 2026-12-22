@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.6
+
+- Fixed: a web page can no longer open the print dialog on its own; only a print the person asked for is accepted.
+
+## 0.3.5
+
+- Fixed: a web page in a hidden tab now really slows down. Its timers used to keep running at full speed, because the page started them before the rule was in place.
+
 ## 0.3.4
 
 - Fixed: on macOS with page scripts off, clicking an image while editing opens it, so it can be replaced. Nothing happened before.

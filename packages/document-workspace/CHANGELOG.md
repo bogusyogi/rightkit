@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.12
+
+- Fixed: Find no longer calls a valid pattern “Invalid”. It says “Too complex” when a pattern could take too long, and accepts more everyday patterns.
+- Fixed: a PDF is no longer loaded again after a zoom, for example when Find opens. A password-protected PDF asked for its password a second time.
+- Fixed: Find in a PDF marks every match it counts, also with a pattern and when a match runs over a line end.
+- Changed: the “Site root not detected” notice shows only on a page that has a link starting at the site root.
+
+## 0.3.11
+
+- Changed: the tick on the chosen theme is no longer smaller than the rest of the text.
+
+## 0.3.10
+
+- Fixed: after switching tabs, undoing every change in a PDF, Word file or picture now shows it as saved again. The Save button used to stay.
+- Fixed: the strip under a picture has the same colour as the area around it.
+
 ## 0.3.9
 
 - Fixed: pressing Escape on the “File changed on disk” question, or clicking outside it, no longer lets the next save replace the other program’s changes. The save asks again.

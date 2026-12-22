@@ -50,6 +50,10 @@ export function usePdfDocumentLoader({
   setRotation,
   setFitMode,
 }: UsePdfDocumentLoaderArgs) {
+  // Read once per load. The viewer reports every zoom back through its host, so a changed view must
+  // not reload the document (a locked one would ask for its password again).
+  const initialViewRef = useRef(initialView);
+  initialViewRef.current = initialView;
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [base, setBase] = useState<Size | null>(null);
@@ -207,10 +211,11 @@ export function usePdfDocumentLoader({
         const v = first.getViewport({ scale: 1 });
         if (!cancelled && !finalized) {
           setBase({ w: v.width, h: v.height });
-          setRotation((((initialView?.rotation ?? 0) % 360) + 360) % 360);
-          if (initialView?.fit) setFitMode(initialView.fit);
-          else if (initialView?.scale) {
-            setScale(initialView.scale);
+          const view = initialViewRef.current;
+          setRotation((((view?.rotation ?? 0) % 360) + 360) % 360);
+          if (view?.fit) setFitMode(view.fit);
+          else if (view?.scale) {
+            setScale(view.scale);
             setFitMode(null);
           }
         }
@@ -259,10 +264,7 @@ export function usePdfDocumentLoader({
     reportReadyRef,
     pdfRef,
     renderedRef.current.forEach,
-    initialView?.scale,
     renderedRef.current.clear,
-    initialView?.rotation,
-    initialView?.fit,
   ]);
 
   return {

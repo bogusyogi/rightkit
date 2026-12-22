@@ -1427,6 +1427,10 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   padding: 8px 14px 14px;
   background: var(--reader-surface);
 }
+/* Pictures lie on the desk, so the strip under them is desk too. */
+[data-vr-dock="image"] {
+  background: var(--desk);
+}
 /* Text scrolls under a soft fade; pages, pictures and web previews end at the bar. */
 :is([data-vr-dock="md"], [data-vr-dock="mdx"], [data-vr-dock="txt"])::before {
   content: "";

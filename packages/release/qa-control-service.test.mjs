@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { cargoManifestIssues } from "./qa-build-features.mjs";
-import { QA_CONTROL_MARKER, RuleScanner, bufferQaFindings } from "./qa-control-scan.mjs";
+import { QA_CONTROL_MARKER, QA_RULES, RuleScanner, bufferQaFindings } from "./qa-control-scan.mjs";
 import { bufferSwitchFindings } from "./release-switch-scan.mjs";
 import { RENAMED_AWAY } from "./renamed-away.mjs";
 
@@ -46,4 +47,14 @@ test("a manifest that depends on the rightkit-control service is clean; qa-nativ
 test("rightkit-control is a live crate, not a renamed-away one", () => {
   assert.equal(RENAMED_AWAY.has("rightkit-control"), false);
   assert.equal(RENAMED_AWAY.has("rightkit-shell"), true);
+});
+
+// ViewRight on Windows, 23 December 2026: the shell spelled a name its own release scan refuses, found only after a full compile.
+test("the shell every app links does not spell a debugging name that the binary scan refuses", () => {
+  const src = new URL("../../crates/rightkit-tauri-shell/src/", import.meta.url);
+  const names = QA_RULES.find((rule) => rule.id === "remote-debugging").signatures.map((signature) => signature.text);
+  const spelled = readdirSync(src, { recursive: true }).filter((file) => file.endsWith(".rs")).flatMap((file) =>
+    readFileSync(new URL(file.replaceAll("\\", "/"), src), "utf8").split("\n").flatMap((line, n) =>
+      !line.trim().startsWith("//") && names.some((name) => line.includes(name)) ? [`${file}:${n + 1}`] : []));
+  assert.deepEqual(spelled, []);
 });

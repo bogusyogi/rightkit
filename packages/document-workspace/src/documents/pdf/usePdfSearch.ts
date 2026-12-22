@@ -3,7 +3,7 @@ import { readPdfPageText } from "@rightkit/pdf-ui";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { SearchOptions, SearchProvider, SearchResult } from "@rightkit/document-core/documents/types";
 import { findLiteralMatches } from "@rightkit/document-core/documents/searchUtils";
-import { MARK_ACTIVE_BG, MARK_BG, highlightSpan, type Match } from "./pdfShared.js";
+import { MARK_ACTIVE_BG, MARK_BG, highlightSpan, highlightTextLayer, type Match } from "./pdfShared.js";
 
 const NO_RESULT: SearchResult = { count: 0, activeIndex: -1 };
 export const PDF_SEARCH_CACHE_MAX_BYTES = 8 * 1024 * 1024;
@@ -48,7 +48,7 @@ export function usePdfSearch({
   const searchAbortRef = useRef<AbortController | null>(null);
   const queryRef = useRef(""); // committed query, read by the viewer's renderPage to highlight
   const optionsRef = useRef<SearchOptions>(opts); // current options, read by renderPage's highlight
-  const activeMarkRef = useRef<HTMLElement | null>(null);
+  const activeMarksRef = useRef<HTMLElement[]>([]); // one match can have a mark in several spans
   const searchSeqRef = useRef(0); // bumped per search; guards stale overlapping runSearch results
   const matchesLenRef = useRef(0); // live match count for stable next()/prev() provider methods
   const activeIdxRef = useRef(0);
@@ -86,10 +86,7 @@ export function usePdfSearch({
   }, []);
 
   // --- Find: extract text, count matches, navigate -------------------------------
-  // NOTE (approximate by design): the match COUNT comes from each page's getTextContent() items
-  // joined with a space, while the highlight <mark>s are applied per rendered text-layer span. A
-  // query that straddles a text-item/span boundary can be counted but not visibly highlighted (and
-  // vice versa). Accepted as approximate PDF search; the page-nav fallback always lands right.
+  // The count and the marks both match over the page text as `readPdfPageText` joins it, so they agree.
   const runSearch = useCallback(
     async (raw: string, options: SearchOptions, notifyListeners = false): Promise<Match[]> => {
       const pdf = pdfRef.current;
@@ -261,7 +258,7 @@ export function usePdfSearch({
     setCommittedQuery("");
     setMatches([]);
     setActiveIdx(0);
-    activeMarkRef.current = null;
+    activeMarksRef.current = [];
   }, []);
   const searchProvider = useMemo<SearchProvider>(
     () => ({
@@ -296,7 +293,7 @@ export function usePdfSearch({
     searchAbortRef.current?.abort();
     searchAbortRef.current = null;
     searchSeqRef.current++;
-    activeMarkRef.current = null;
+    activeMarksRef.current = [];
     setCommittedQuery("");
     setMatches([]);
     setActiveIdx(0);
@@ -318,15 +315,13 @@ export function usePdfSearch({
     const q = queryRef.current;
     const options = optionsRef.current;
     slotRefs.current.forEach((slot) => {
-      for (const selector of [".textLayer", ".pdfOcrLayer"]) {
-        const layer = slot.querySelector<HTMLElement>(selector);
-        if (!layer) continue;
-        layer.querySelectorAll<HTMLElement>("span").forEach((span) => {
-          if (q) highlightSpan(span, q, options);
-          else if (span.childElementCount > 0)
-            span.replaceChildren(document.createTextNode(span.textContent ?? ""));
-        });
-      }
+      const textLayer = slot.querySelector<HTMLElement>(".textLayer");
+      if (textLayer) highlightTextLayer(textLayer, q, options);
+      slot.querySelectorAll<HTMLElement>(".pdfOcrLayer span").forEach((span) => {
+        if (q) highlightSpan(span, q, options);
+        else if (span.childElementCount > 0)
+          span.replaceChildren(document.createTextNode(span.textContent ?? ""));
+      });
     });
   }, []);
 
@@ -346,14 +341,15 @@ export function usePdfSearch({
     let navigated = false;
     const tick = () => {
       const slot = slotRefs.current.get(m.page);
-      const marks = slot?.querySelectorAll<HTMLElement>("mark");
-      if (marks && marks.length > m.occ) {
-        if (activeMarkRef.current && activeMarkRef.current !== marks[m.occ]) {
-          activeMarkRef.current.style.background = MARK_BG;
-        }
-        const el = marks[m.occ];
-        el.style.background = MARK_ACTIVE_BG;
-        activeMarkRef.current = el;
+      // Text-layer marks carry their match index; recognized text is marked span by span, in order.
+      const indexed = slot?.querySelectorAll<HTMLElement>(`mark[data-pdf-match="${m.occ}"]`);
+      const recognized = slot?.querySelectorAll<HTMLElement>(".pdfOcrLayer mark")[m.occ];
+      const marks = indexed?.length ? Array.from(indexed) : recognized ? [recognized] : [];
+      if (marks.length > 0) {
+        for (const mark of activeMarksRef.current) mark.style.background = MARK_BG;
+        for (const mark of marks) mark.style.background = MARK_ACTIVE_BG;
+        activeMarksRef.current = marks;
+        const el = marks[0];
         const root = scrollRef.current;
         if (root) {
           const er = el.getBoundingClientRect();

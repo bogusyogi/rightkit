@@ -8,7 +8,7 @@ import type { PDFDocumentProxy, PageViewport } from "pdfjs-dist";
 import "@rightkit/pdf-ui/styles.css"; // the password prompt
 import "pdfjs-dist/web/pdf_viewer.css"; // .textLayer positioning + annotation styles
 import type { SearchProvider, ViewMeta } from "@rightkit/document-core/documents/types";
-import { boundedCanvasDpr, highlightSpan, viewportRotation } from "./pdfShared.js";
+import { boundedCanvasDpr, highlightTextLayer, viewportRotation } from "./pdfShared.js";
 import { PdfToolbar } from "./PdfToolbar.js";
 import { PdfViewerBody } from "./PdfViewerBody.js";
 import { PdfPasswordPrompt, pdfDocumentInit, pdfWasmUrl } from "@rightkit/pdf-ui";
@@ -1486,10 +1486,7 @@ export function PdfViewer({
 
         // Apply find highlights to this freshly-rendered text layer.
         const q = queryRef.current;
-        if (q)
-          textDiv
-            .querySelectorAll<HTMLElement>("span")
-            .forEach((s) => highlightSpan(s, q, optionsRef.current));
+        if (q) highlightTextLayer(textDiv, q, optionsRef.current);
 
         // Annotation layer: interactive DOM (clickable links, note popups) on top of the canvas.
         // Visual appearances are already painted into the canvas by page.render; this layer only

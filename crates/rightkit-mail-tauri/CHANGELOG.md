@@ -1,8 +1,12 @@
 # Changelog
 
+## 0.2.2
+
+- Requires `rightkit-tauri-shell` =0.8.21.
+
 ## 0.2.1
 
-- Requires `rightkit-tauri-shell` =0.8.20.
+- Uses rightkit-tauri-shell 0.8.20, whose Windows builds `right-release` accepts again. (rightkit#2472)
 
 ## 0.2.0
 
