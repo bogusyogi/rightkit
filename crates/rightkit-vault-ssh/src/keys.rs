@@ -8,14 +8,34 @@ use ed25519_dalek::{
 use p256::ecdsa::{
     Signature as P256Signature, SigningKey as P256SigningKey, VerifyingKey as P256VerifyingKey,
 };
+use std::fmt;
+
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::policy::Refusal;
-use crate::wire::{base64_decode, base64_nopad, mpint_to_32, Out, Reader};
+use crate::wire::{base64_decode, base64_padded, mpint_to_32, Out, Reader};
 
 pub const ED25519: &str = "ssh-ed25519";
 pub const ECDSA_P256: &str = "ecdsa-sha2-nistp256";
+
+/// The longest owner comment `public_line` writes. Longer is refused, not cut.
+const MAX_COMMENT: usize = 256;
+
+/// A freshly generated ed25519 key: the public blob, and the raw 32-byte seed in the form [`sign_with`] reads.
+pub struct GeneratedKey {
+    pub public_blob: Vec<u8>,
+    pub secret: Zeroizing<[u8; 32]>,
+}
+
+impl fmt::Debug for GeneratedKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GeneratedKey")
+            .field("fingerprint", &fingerprint(&self.public_blob))
+            .field("secret", &"[redacted]")
+            .finish()
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyAlgorithm {
@@ -242,4 +262,111 @@ fn sign_p256(public: &PublicKey, secret: &[u8], data: &[u8]) -> Result<Signature
         format: ECDSA_P256.to_string(),
         blob: out.finish().ok_or(Refusal::Internal)?,
     })
+}
+
+/// Generate a new ed25519 key. The seed comes from the operating system's random source (`getrandom`); the
+/// public blob is derived from it, so the two always match. The seed is zeroized when the caller drops it.
+pub fn generate_ed25519() -> Result<GeneratedKey, Refusal> {
+    let mut seed = Zeroizing::new([0u8; 32]);
+    getrandom::fill(seed.as_mut_slice()).map_err(|_| Refusal::Internal)?;
+    let key = EdSigningKey::from_bytes(&seed);
+    let public_blob =
+        public_blob_ed25519(key.verifying_key().as_bytes()).ok_or(Refusal::Internal)?;
+    Ok(GeneratedKey {
+        public_blob,
+        secret: seed,
+    })
+}
+
+/// The `authorized_keys` line for `public_blob`: `<type> <base64> <comment>`, or without the comment when it is
+/// empty. The blob must parse as a key this crate signs. A comment with any control character (a newline above
+/// all) or over 256 bytes is refused, so one line can never become two.
+pub fn public_line(public_blob: &[u8], comment: &str) -> Result<String, Refusal> {
+    let parsed = parse_public_blob(public_blob).ok_or(Refusal::UnsupportedAlgorithm)?;
+    if comment.len() > MAX_COMMENT || comment.chars().any(char::is_control) {
+        return Err(Refusal::Malformed);
+    }
+    let mut line = format!("{} {}", parsed.algorithm.name(), base64_padded(public_blob));
+    if !comment.is_empty() {
+        line.push(' ');
+        line.push_str(comment);
+    }
+    Ok(line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::error::Error;
+
+    /// An `sk-` key blob (FIDO): the same layout as ed25519 under another type name. It must never parse.
+    fn sk_blob() -> Result<Vec<u8>, Box<dyn Error>> {
+        let mut out = Out::new();
+        out.string(b"sk-ssh-ed25519@openssh.com");
+        out.string(&[7u8; 32]);
+        out.string(b"ssh:");
+        Ok(out.finish().ok_or("encode")?)
+    }
+
+    #[test]
+    fn generated_key_signs_and_verifies() -> Result<(), Box<dyn Error>> {
+        let key = generate_ed25519()?;
+        let sig = sign_with(&key.public_blob, key.secret.as_slice(), b"data")?;
+        let wire = sig.to_wire().ok_or("wire")?;
+        assert!(verify_signature(&key.public_blob, b"data", &wire));
+        assert!(!verify_signature(&key.public_blob, b"other", &wire));
+        Ok(())
+    }
+
+    #[test]
+    fn generated_keys_differ_and_debug_hides_the_seed() -> Result<(), Box<dyn Error>> {
+        let a = generate_ed25519()?;
+        let b = generate_ed25519()?;
+        assert_ne!(a.public_blob, b.public_blob);
+        let shown = format!("{a:?}");
+        assert!(!shown.contains(&format!("{:?}", a.secret.as_slice())));
+        assert!(shown.contains("[redacted]"));
+        Ok(())
+    }
+
+    #[test]
+    fn public_line_round_trips_through_authorized_key_parsing() -> Result<(), Box<dyn Error>> {
+        let key = generate_ed25519()?;
+        let line = public_line(&key.public_blob, "laptop key")?;
+        assert!(line.starts_with("ssh-ed25519 "));
+        assert!(line.ends_with(" laptop key"));
+        assert_eq!(public_blob_from_authorized_key(&line), Some(key.public_blob.clone()));
+        let bare = public_line(&key.public_blob, "")?;
+        assert_eq!(bare.split_whitespace().count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn public_line_refuses_newlines_control_and_long_comments() -> Result<(), Box<dyn Error>> {
+        let key = generate_ed25519()?;
+        assert_eq!(public_line(&key.public_blob, "a\nssh-rsa AAAA"), Err(Refusal::Malformed));
+        assert_eq!(public_line(&key.public_blob, "a\rb"), Err(Refusal::Malformed));
+        assert_eq!(public_line(&key.public_blob, "a\tb"), Err(Refusal::Malformed));
+        assert_eq!(public_line(&key.public_blob, "a\u{0}b"), Err(Refusal::Malformed));
+        let long = "x".repeat(257);
+        assert_eq!(public_line(&key.public_blob, &long), Err(Refusal::Malformed));
+        Ok(())
+    }
+
+    #[test]
+    fn public_line_refuses_a_blob_it_cannot_sign_with() -> Result<(), Box<dyn Error>> {
+        let sk = sk_blob()?;
+        assert_eq!(public_line(&sk, "x"), Err(Refusal::UnsupportedAlgorithm));
+        assert_eq!(parse_public_blob(&sk), None);
+        Ok(())
+    }
+
+    #[test]
+    fn sk_keys_are_refused_on_every_path() -> Result<(), Box<dyn Error>> {
+        let sk = sk_blob()?;
+        let line = format!("sk-ssh-ed25519@openssh.com {}", base64_padded(&sk));
+        assert_eq!(public_blob_from_authorized_key(&line), None);
+        assert_eq!(sign_with(&sk, &[7u8; 32], b"data"), Err(Refusal::UnsupportedAlgorithm));
+        Ok(())
+    }
 }

@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::keys::{fingerprint, parse_public_blob, sha256, sign_with, Signature};
 use crate::policy::{
-    decide, Decision, KeyConstraints, PeerInfo, Refusal, SignContext, UserAuthClaim,
+    decide, Decision, KeyConstraints, PeerInfo, Refusal, RequestKind, SignContext, UserAuthClaim,
 };
 
 /// A key the agent will list. `key_id` is the engine's own identifier and never goes on the wire.
@@ -60,7 +60,8 @@ pub trait KeySource: Send + Sync {
 }
 
 /// Everything the owner's prompt may show about one use. Only `host_key_fingerprint` (from a verified binding),
-/// `key_*`, `client` and `data_sha256` are facts; `claimed` is the client's own text.
+/// `key_*`, `client` and `data_sha256` are facts; `claimed` is the client's own text. `kind` says what the data
+/// is: an SSHSIG's namespace (`git`, `file`, ...) is shown as the client's claim, like `claimed`.
 #[derive(Debug, Clone)]
 pub struct ApprovalPrompt {
     pub key_id: String,
@@ -71,6 +72,8 @@ pub struct ApprovalPrompt {
     pub client: PeerInfo,
     /// Untrusted. Show it marked as the client's claim.
     pub claimed: Option<UserAuthClaim>,
+    /// The classification of the data: session authentication, an SSHSIG in a namespace, or unknown.
+    pub kind: RequestKind,
     /// SHA-256 of the exact data to sign, for a verification bound to the request (W4-05 plan hash).
     pub data_sha256: [u8; 32],
 }
@@ -173,6 +176,7 @@ impl<K: KeySource, A: Approver> SshSigner for GuardedSigner<K, A> {
                     session_bound: context.session_id.is_some(),
                     client: context.client.clone(),
                     claimed: context.claimed.clone(),
+                    kind: context.kind.clone(),
                     data_sha256: sha256(data),
                 };
                 match self.approver.approve(&prompt) {
@@ -197,5 +201,236 @@ impl<K: KeySource, A: Approver> SshSigner for GuardedSigner<K, A> {
         self.keys.with_secret(key_id, &mut |secret: &[u8]| {
             sign_with(&public_blob, secret, data)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keys::{generate_ed25519, sha256, verify_signature};
+    use crate::policy::{KeyConstraints, PeerInfo, RequestKind, SignContext};
+    use crate::sshsig::{signed_data, HashAlgorithm};
+    use std::error::Error;
+    use std::sync::Mutex;
+    use zeroize::Zeroizing;
+
+    const NOW: u64 = 1_000;
+
+    /// One key in a store, as the engine holds it.
+    struct OneKey {
+        entry: KeyEntry,
+        secret: Zeroizing<[u8; 32]>,
+    }
+
+    impl KeySource for OneKey {
+        fn keys(&self) -> Result<Vec<KeyEntry>, Refusal> {
+            Ok(vec![self.entry.clone()])
+        }
+
+        fn with_secret(
+            &self,
+            key_id: &str,
+            f: &mut dyn FnMut(&[u8]) -> Result<Signature, Refusal>,
+        ) -> Result<Signature, Refusal> {
+            if key_id != self.entry.key_id {
+                return Err(Refusal::UnknownKey);
+            }
+            f(self.secret.as_slice())
+        }
+    }
+
+    /// An approver that answers one fixed outcome and keeps every prompt it was shown.
+    struct Answer {
+        outcome: ApprovalOutcome,
+        prompts: Mutex<Vec<ApprovalPrompt>>,
+    }
+
+    impl Answer {
+        fn new(outcome: ApprovalOutcome) -> Self {
+            Answer {
+                outcome,
+                prompts: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn shown(&self) -> Result<Vec<ApprovalPrompt>, Box<dyn Error>> {
+            let shown = self.prompts.lock().map_err(|_| "approver lock")?;
+            Ok(shown.to_vec())
+        }
+    }
+
+    impl Approver for Answer {
+        fn approve(&self, prompt: &ApprovalPrompt) -> ApprovalOutcome {
+            if let Ok(mut shown) = self.prompts.lock() {
+                shown.push(prompt.clone());
+            }
+            self.outcome
+        }
+    }
+
+    /// A guarded signer over one fresh ed25519 key named `k1`, and that key's public blob.
+    fn guarded(
+        constraints: KeyConstraints,
+        answer: Answer,
+    ) -> Result<(GuardedSigner<OneKey, Answer>, Vec<u8>), Box<dyn Error>> {
+        let key = generate_ed25519()?;
+        let public_blob = key.public_blob.clone();
+        let store = OneKey {
+            entry: KeyEntry {
+                key_id: "k1".to_string(),
+                public_blob: public_blob.clone(),
+                comment: "vault key".to_string(),
+                exposable: true,
+                constraints,
+            },
+            secret: Zeroizing::new(*key.secret),
+        };
+        Ok((GuardedSigner::new(store, answer).with_clock(|| NOW), public_blob))
+    }
+
+    fn context(kind: RequestKind) -> SignContext {
+        SignContext {
+            host_key_fingerprint: None,
+            session_id: None,
+            forwarded: false,
+            client: PeerInfo::default(),
+            claimed: None,
+            kind,
+        }
+    }
+
+    fn git() -> RequestKind {
+        RequestKind::SshSig {
+            namespace: "git".to_string(),
+        }
+    }
+
+    fn file() -> RequestKind {
+        RequestKind::SshSig {
+            namespace: "file".to_string(),
+        }
+    }
+
+    /// The signed-data preamble an SSHSIG request carries, for `namespace`.
+    fn sshsig(namespace: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
+        let digest = HashAlgorithm::Sha512.digest(b"commit body");
+        Ok(signed_data(namespace, HashAlgorithm::Sha512, &digest).ok_or("encode")?)
+    }
+
+    #[test]
+    fn sshsig_is_confirmed_and_the_owner_sees_its_namespace() -> Result<(), Box<dyn Error>> {
+        let answer = Answer::new(ApprovalOutcome::Approved);
+        let (signer, blob) = guarded(KeyConstraints::default(), answer)?;
+        let data = sshsig(b"git")?;
+        let sig = signer.sign("k1", &data, 0, &context(git()))?;
+        assert!(verify_signature(&blob, &data, &sig.to_wire().ok_or("wire")?));
+        let shown = signer.approver.shown()?;
+        assert_eq!(shown.len(), 1);
+        let prompt = shown.first().ok_or("prompt")?;
+        assert_eq!(prompt.kind, git());
+        assert_eq!(prompt.data_sha256, sha256(&data));
+        assert!(prompt.host_key_fingerprint.is_none());
+        assert!(!prompt.session_bound);
+        Ok(())
+    }
+
+    #[test]
+    fn unclassified_data_is_confirmed_as_unknown() -> Result<(), Box<dyn Error>> {
+        let answer = Answer::new(ApprovalOutcome::Approved);
+        let (signer, _blob) = guarded(KeyConstraints::default(), answer)?;
+        signer.sign("k1", b"not a request", 0, &context(RequestKind::Unknown))?;
+        let shown = signer.approver.shown()?;
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown.first().map(|p| p.kind.clone()), Some(RequestKind::Unknown));
+        Ok(())
+    }
+
+    #[test]
+    fn a_listed_namespace_signs_without_a_prompt() -> Result<(), Box<dyn Error>> {
+        let constraints = KeyConstraints {
+            sshsig_namespaces: vec!["git".to_string()],
+            ..KeyConstraints::default()
+        };
+        let answer = Answer::new(ApprovalOutcome::Denied);
+        let (signer, blob) = guarded(constraints, answer)?;
+        let data = sshsig(b"git")?;
+        let sig = signer.sign("k1", &data, 0, &context(git()))?;
+        assert!(verify_signature(&blob, &data, &sig.to_wire().ok_or("wire")?));
+        assert!(signer.approver.shown()?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn an_unlisted_namespace_is_stopped_by_a_denial() -> Result<(), Box<dyn Error>> {
+        let constraints = KeyConstraints {
+            sshsig_namespaces: vec!["git".to_string()],
+            ..KeyConstraints::default()
+        };
+        let answer = Answer::new(ApprovalOutcome::Denied);
+        let (signer, _blob) = guarded(constraints, answer)?;
+        let data = sshsig(b"file")?;
+        assert_eq!(
+            signer.sign("k1", &data, 0, &context(file())).err(),
+            Some(Refusal::ApprovalDenied)
+        );
+        let shown = signer.approver.shown()?;
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown.first().map(|p| p.kind.clone()), Some(file()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_timeout_or_no_owner_surface_never_signs() -> Result<(), Box<dyn Error>> {
+        let cases = [
+            (ApprovalOutcome::TimedOut, Refusal::ApprovalTimedOut),
+            (ApprovalOutcome::Unavailable, Refusal::ApprovalUnavailable),
+        ];
+        for (outcome, refusal) in cases {
+            let (signer, _blob) = guarded(KeyConstraints::default(), Answer::new(outcome))?;
+            let data = sshsig(b"git")?;
+            assert_eq!(signer.sign("k1", &data, 0, &context(git())).err(), Some(refusal));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_host_pinned_key_refuses_sshsig_and_unknown_without_a_prompt() -> Result<(), Box<dyn Error>>
+    {
+        let pinned = KeyConstraints {
+            allowed_host_key_fingerprints: Some(vec!["SHA256:host".to_string()]),
+            ..KeyConstraints::default()
+        };
+        let answer = Answer::new(ApprovalOutcome::Approved);
+        let (signer, _blob) = guarded(pinned, answer)?;
+        let data = sshsig(b"git")?;
+        assert_eq!(
+            signer.sign("k1", &data, 0, &context(git())).err(),
+            Some(Refusal::KindNotAllowed)
+        );
+        assert_eq!(
+            signer
+                .sign("k1", b"raw", 0, &context(RequestKind::Unknown))
+                .err(),
+            Some(Refusal::KindNotAllowed)
+        );
+        assert!(signer.approver.shown()?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_keys_and_flags_are_refused_before_any_prompt() -> Result<(), Box<dyn Error>> {
+        let answer = Answer::new(ApprovalOutcome::Approved);
+        let (signer, _blob) = guarded(KeyConstraints::default(), answer)?;
+        let data = sshsig(b"git")?;
+        assert_eq!(
+            signer.sign("other", &data, 0, &context(git())).err(),
+            Some(Refusal::UnknownKey)
+        );
+        assert_eq!(
+            signer.sign("k1", &data, 2, &context(git())).err(),
+            Some(Refusal::UnsupportedFlags)
+        );
+        assert!(signer.approver.shown()?.is_empty());
+        Ok(())
     }
 }
