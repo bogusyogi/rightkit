@@ -57,9 +57,8 @@ pub fn status() -> SplashStatus {
     }
 }
 
-/// The single stall rule for the native macOS splash: failed, or no progress for `stall_secs`
-/// since launch. `waited_secs` is how long the splash has been up.
-#[cfg(target_os = "macos")]
+/// The single stall rule for a native splash: failed, or no progress for `stall_secs` since
+/// launch. `waited_secs` is how long the splash has been up.
 pub fn is_stalled(stall_secs: u64, waited_secs: u64) -> bool {
     if PREP_FAILED.load(Ordering::Relaxed) {
         return true;

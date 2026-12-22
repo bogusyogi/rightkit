@@ -25,6 +25,7 @@ pub mod model_update_prompt_events;
 pub mod onboarding_gates;
 #[cfg(feature = "tauri")]
 pub mod renderer_events;
+pub mod settings_effects;
 pub mod settings_policy;
 pub mod vocabulary_commands;
 pub mod whisper_host;
@@ -36,6 +37,7 @@ pub mod focus_coverage;
 pub mod host;
 pub mod hotkey_wiring;
 pub mod lifecycle;
+pub mod model_host;
 pub mod renderer_routes;
 pub mod runtime;
 pub mod runtime_lock;

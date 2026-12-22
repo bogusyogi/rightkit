@@ -2,6 +2,7 @@
 
 pub mod app_paths;
 pub mod crash_dump;
+pub mod diagnostics;
 pub mod http_client;
 pub use rightkit_logs::system::{identity as system_identity, metrics as system_metrics};
 pub mod feedback;

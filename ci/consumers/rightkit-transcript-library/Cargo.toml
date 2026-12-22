@@ -7,5 +7,5 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-transcript-library = { version = "=0.1.9", features = ["store", "managed-store"] }
+rightkit-transcript-library = { version = "=0.1.10", features = ["store", "managed-store"] }
 rightkit-db = { version = "=0.5.11", default-features = false, features = ["sqlcipher-libtomcrypt"] }
