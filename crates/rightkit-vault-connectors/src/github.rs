@@ -99,6 +99,7 @@ pub fn actions() -> Vec<ActionSpec> {
             headers: fixed_headers(),
             auth: AuthHeader::bearer(),
             response: shape,
+            owner_confirms_each_use: false,
             max_response_bytes: 256 * 1024,
             timeout_secs: 15,
         }

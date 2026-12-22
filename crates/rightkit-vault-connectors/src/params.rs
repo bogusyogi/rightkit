@@ -28,7 +28,8 @@ pub enum ParamKind {
     Number,
     /// 1 to 64 of `A-Z a-z 0-9 _ -` (a service identifier such as `cus_123`).
     Token,
-    /// A git reference: 1 to 255 of `A-Z a-z 0-9 . _ - / :`, no `..`, no `//`, no leading `/` or `-`.
+    /// A git reference: 1 to 255 of `A-Z a-z 0-9 . _ - / :`, no `..`, no `//`, no leading `/`
+    /// or `-`.
     Ref,
     /// `true` or `false`.
     Bool,
@@ -38,7 +39,8 @@ pub enum ParamKind {
     Enum { values: Vec<String> },
     /// 1 to `max` characters (at most 1024), no control character of any kind.
     Text { max: usize },
-    /// Body only. 1 to `max` characters (at most 32768); only `\n` and `\t` among control characters.
+    /// Body only. 1 to `max` characters (at most 32768); only `\n` and `\t` among control
+    /// characters.
     Multiline { max: usize },
 }
 

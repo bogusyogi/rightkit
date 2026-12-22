@@ -72,6 +72,12 @@ impl HttpMethod {
     pub fn has_body(self) -> bool {
         matches!(self, HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch)
     }
+
+    /// Does the method change state at the service? POST, PUT, PATCH and DELETE do, so GitHub's
+    /// create is a write; GET does not.
+    pub fn is_write(self) -> bool {
+        !matches!(self, HttpMethod::Get)
+    }
 }
 
 /// The one header the vault secret goes into: `<header>: <prefix><secret>`.
@@ -131,7 +137,8 @@ fn default_timeout_secs() -> u64 {
 pub struct ActionSpec {
     /// `a-z 0-9 _ .`, for example `pr.list`.
     pub name: String,
-    /// The exact host: lowercase DNS name, at least two labels, no port, no wildcard, no IP literal.
+    /// The exact host: lowercase DNS name, at least two labels, no port, no wildcard, no IP
+    /// literal.
     pub host: String,
     pub method: HttpMethod,
     /// For example `/repos/{owner}/{repo}/pulls`. A `{name}` is a whole segment. No query, no
@@ -144,6 +151,10 @@ pub struct ActionSpec {
     pub headers: BTreeMap<String, String>,
     pub auth: AuthHeader,
     pub response: ResponseShape,
+    /// The owner confirms each use of this action. The policy then answers approval required on
+    /// every call, whatever grant is cached. PUT, PATCH and DELETE must set it to `true`.
+    #[serde(default)]
+    pub owner_confirms_each_use: bool,
     #[serde(default = "default_max_response_bytes")]
     pub max_response_bytes: usize,
     #[serde(default = "default_timeout_secs")]
@@ -284,6 +295,13 @@ impl ActionSpec {
     }
 
     fn check(&self) -> Result<(), &'static str> {
+        if matches!(
+            self.method,
+            HttpMethod::Put | HttpMethod::Patch | HttpMethod::Delete
+        ) && !self.owner_confirms_each_use
+        {
+            return Err("write method needs owner confirmation on each use");
+        }
         if self.name.is_empty()
             || self.name.len() > 64
             || !self
@@ -417,6 +435,9 @@ impl ActionSpec {
     /// network. Unknown parameters, missing required ones and values outside their kind are errors.
     /// `connector` is the id of the connector offering the action.
     pub fn plan(&self, connector: &str, params: &Params) -> Result<RequestPlan, ConnectorError> {
+        // Checked again here, so an action that reaches a connector without `SpecConnector::new`
+        // (a host-side `Connector` impl) still meets the write rule and every other load check.
+        self.validate()?;
         for key in params.keys() {
             if !self.params.iter().any(|p| &p.name == key) {
                 return Err(ConnectorError::UnknownParam {
@@ -507,6 +528,7 @@ impl ActionSpec {
             shape: self.response.clone(),
             max_response_bytes: self.max_response_bytes,
             timeout_secs: self.timeout_secs,
+            owner_confirms_each_use: self.owner_confirms_each_use,
         };
         plan.self_check()?;
         Ok(plan)
