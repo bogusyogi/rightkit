@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Fixed: on macOS an app that decodes TIFF or HEIC pictures did not link.
+
 ## 0.3.1
 
 - Added `folder_search`: bounded, cancellable text search (plain or pattern) through every readable text file under a folder.
