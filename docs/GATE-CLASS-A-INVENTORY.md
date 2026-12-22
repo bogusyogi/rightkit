@@ -123,6 +123,7 @@ App rules (`packages/release/app-check.mjs` `RULES`) and RightKit's own prefligh
 | `devtools-declaration` | A (app, release tier) | SC-R7 |
 | `shell-lifecycle-external` | A (app, release tier) | SC-R8 |
 | `legal-receipt-native` | A (app, release tier) | SC-R9 |
+| `tauri-contract` | A (app, release tier) | SC-R11 |
 | `release-config-identity` | A (app, release tier) | CA-01 |
 | `pnpm-node-floor` | A (app, release tier) | CA-05 |
 | `rust-dependency-msrv` | A (app, release tier) | CA-05 |

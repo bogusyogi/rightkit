@@ -8,7 +8,7 @@ Owners come from `packages/release/rightkit-ownership.json`, which the ownership
 - Detection: `fingerprinted` when the owner declares dependency or source fingerprints; `declaration-only` when it declares ownership without a precise fingerprint. A declared dependency alone does not prove integration.
 - Published availability: `published` means a registry version is recorded. `staged` means a version is prepared and unverified on the registry.
 
-Capabilities: 313 (58 with fingerprints, 255 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 312 (57 with fingerprints, 255 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -68,7 +68,7 @@ Capabilities: 313 (58 with fingerprints, 255 declaration-only). Internal owners 
 | app-host | `rightkit-app-host` | none | declaration-only | 0 | rightkit-app-host: published 0.1.3 (crates.io) |
 | app-lock | `rightkit-app-lock` | none | declaration-only | 0 | rightkit-app-lock: published 0.1.2 (crates.io) |
 | app-manager | `rightkit-app-manager` | none | declaration-only | 0 | rightkit-app-manager: published 0.2.5 (crates.io) |
-| app-shell-ui | `@rightkit/react-shell` | advise | fingerprinted | 10 (0 block, 10 advise) | @rightkit/react-shell: published 0.9.0 (npm) |
+| app-shell-ui | `@rightkit/react-shell` | advise | fingerprinted | 10 (0 block, 10 advise) | @rightkit/react-shell: published 0.9.1 (npm) |
 | appkit-autorelease-pool | `rightkit-ownership` | none | declaration-only | 0 | rightkit-ownership: published 0.4.7 (crates.io) |
 | apple-ops | `rightkit-apple-ops` | none | declaration-only | 0 | rightkit-apple-ops: published 0.2.0 (crates.io) |
 | application-icon-extraction | `rightkit-app-icon` | none | declaration-only | 0 | rightkit-app-icon: published 0.1.1 (crates.io) |
@@ -112,8 +112,7 @@ Capabilities: 313 (58 with fingerprints, 255 declaration-only). Internal owners 
 | decimal-compare | `rightkit-decimal` | none | declaration-only | 0 | rightkit-decimal: published 0.1.0 (crates.io) |
 | deep-link | `rightkit-deep-link` | none | declaration-only | 0 | rightkit-deep-link: published 0.1.2 (crates.io) |
 | dependency-updates | `@rightkit/outdated` | none | declaration-only | 0 | @rightkit/outdated: published 0.3.1 (npm) |
-| desktop-automation | `rightkit-automation` | advise | fingerprinted | 4 (0 block, 4 advise) | rightkit-automation: published 0.7.12 (crates.io) |
-| desktop-control | `rightkit-qa-driver` | advise | fingerprinted | 6 (0 block, 6 advise) | rightkit-qa-driver: published 0.7.1 (crates.io) |
+| desktop-automation | `rightkit-automation` | advise | fingerprinted | 10 (0 block, 10 advise) | rightkit-automation: published 0.7.12 (crates.io) |
 | desktop-overlay | `rightkit-overlay` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-overlay: published 0.2.4 (crates.io) |
 | desktop-qa | `rightkit-qa` | advise | fingerprinted | 4 (0 block, 4 advise) | rightkit-qa: published 0.10.30 (crates.io) |
 | desktop-shell | `@rightkit/tauri-shell`, `rightkit-tauri-shell` | advise | declaration-only, fingerprinted | 6 (0 block, 6 advise) | @rightkit/tauri-shell: published 0.1.4 (npm); rightkit-tauri-shell: published 0.8.18 (crates.io) |
@@ -138,11 +137,11 @@ Capabilities: 313 (58 with fingerprints, 255 declaration-only). Internal owners 
 | disk-cleanup | `rightkit-disk-cleanup` | none | declaration-only | 0 | rightkit-disk-cleanup: published 0.2.5 (crates.io) |
 | doctor | `rightkit-doctor` | none | declaration-only | 0 | rightkit-doctor: published 0.2.0 (crates.io) |
 | document | `rightkit-docs` | none | declaration-only | 0 | rightkit-docs: published 0.1.8 (crates.io) |
-| document-core | `@rightkit/document-core` | none | declaration-only | 0 | @rightkit/document-core: published 0.3.3 (npm) |
+| document-core | `@rightkit/document-core` | none | declaration-only | 0 | @rightkit/document-core: published 0.3.4 (npm) |
 | document-io | `rightkit-docs` | advise | fingerprinted | 11 (0 block, 11 advise) | rightkit-docs: published 0.1.8 (crates.io) |
 | document-rendering | `@rightkit/doc-render` | advise | fingerprinted | 1 (0 block, 1 advise) | @rightkit/doc-render: published 0.2.2 (npm) |
 | document-workspace | `rightkit-document-workspace` | none | declaration-only | 0 | rightkit-document-workspace: published 0.3.3 (crates.io) |
-| document-workspace-ui | `@rightkit/document-workspace` | none | declaration-only | 0 | @rightkit/document-workspace: published 0.3.6 (npm) |
+| document-workspace-ui | `@rightkit/document-workspace` | none | declaration-only | 0 | @rightkit/document-workspace: published 0.3.8 (npm) |
 | docx | `rightkit-docs` | none | declaration-only | 0 | rightkit-docs: published 0.1.8 (crates.io) |
 | docx-editor | `@rightkit/docx-editor` | none | declaration-only | 0 | @rightkit/docx-editor: published 0.2.1 (npm) |
 | durable-memory | `rightkit-memory-store` | none | declaration-only | 0 | rightkit-memory-store: published 0.2.5 (crates.io) |
@@ -173,7 +172,7 @@ Capabilities: 313 (58 with fingerprints, 255 declaration-only). Internal owners 
 | governed-behavioral-learning | `rightkit-adapt` | none | declaration-only | 0 | rightkit-adapt: published 0.2.1 (crates.io) |
 | gpu | `rightkit-gpu` | none | declaration-only | 0 | rightkit-gpu: published 0.1.1 (crates.io) |
 | health-records | `rightkit-health` | none | declaration-only | 0 | rightkit-health: none recorded |
-| html-editor | `@rightkit/html-editor` | none | declaration-only | 0 | @rightkit/html-editor: published 0.3.1 (npm) |
+| html-editor | `@rightkit/html-editor` | none | declaration-only | 0 | @rightkit/html-editor: published 0.3.3 (npm) |
 | http-client | `rightkit-http` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-http: published 0.4.2 (crates.io) |
 | installation-identity | `rightkit-identity` | none | declaration-only | 0 | rightkit-identity: published 0.1.3 (crates.io) |
 | instance | `rightkit-instance` | none | declaration-only | 0 | rightkit-instance: published 0.2.0 (crates.io) |
@@ -211,7 +210,7 @@ Capabilities: 313 (58 with fingerprints, 255 declaration-only). Internal owners 
 | media-playback | `rightkit-playback` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-playback: published 0.3.2 (crates.io) |
 | media-production-pipelines | `rightkit-media-pipeline` | none | declaration-only | 0 | rightkit-media-pipeline: published 0.2.2 (crates.io) |
 | media-session-control | `rightkit-media-control` | none | declaration-only | 0 | rightkit-media-control: published 0.1.3 (crates.io) |
-| media-ui | `@rightkit/media-ui` | advise | fingerprinted | 1 (0 block, 1 advise) | @rightkit/media-ui: published 0.3.8 (npm) |
+| media-ui | `@rightkit/media-ui` | advise | fingerprinted | 1 (0 block, 1 advise) | @rightkit/media-ui: published 0.3.10 (npm) |
 | memory | `rightkit-memory` | none | declaration-only | 0 | rightkit-memory: published 0.3.1 (crates.io) |
 | mesh-ffi | `rightkit-mesh-ffi` | none | declaration-only | 0 | rightkit-mesh-ffi: none recorded |
 | ml-lab | `@rightkit/ml-lab` | none | declaration-only | 0 | @rightkit/ml-lab: none recorded |

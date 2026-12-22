@@ -6788,13 +6788,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rightkit-qa-driver"
-version = "0.7.2"
-dependencies = [
- "rightkit-automation",
-]
-
-[[package]]
 name = "rightkit-record"
 version = "0.4.1"
 dependencies = [
@@ -7142,7 +7135,6 @@ dependencies = [
  "rightkit-platform-rules",
  "rightkit-playback",
  "rightkit-qa",
- "rightkit-qa-driver",
  "rightkit-record",
  "rightkit-review",
  "rightkit-sandbox",

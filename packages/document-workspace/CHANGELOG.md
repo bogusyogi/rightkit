@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.8
+
+- Changed: the source editor and image tools use icons and plain names in place of short words such as `fmt` and `img`.
+- Fixed: source tools no longer overlap in a narrow window.
+
+## 0.3.7
+
+- Fixed: the replace row stays open after a replacement in a Word file.
+- Fixed: a PDF without an outline no longer shows an empty outline panel that could not be closed.
+- Changed: a failed save says that it was the save that failed.
+
 ## 0.3.6
 
 - Fixed: Save leaves an unchanged Word file or image as it is. It wrote the whole file again.

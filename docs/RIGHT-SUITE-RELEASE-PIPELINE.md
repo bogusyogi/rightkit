@@ -30,7 +30,7 @@ never a dev server. So the release tooling does not start a Vite dev server, doe
 app's own `pnpm dev` is the app's, outside the gate, and proves nothing about a build, QA or a release.
 
 The two checks below are the dev lane's, from before 2026-12-04. With no dev copy they have nothing to run on. The code that implements them is
-still in `packages/release` (`qa-web-pairing.mjs`, the `devFeatures` list of `stage-sidecar.mjs`, the dev self-check) and is the release lane's to
+still in `packages/release` (the `devFeatures` list of `stage-sidecar.mjs`, the dev self-check) and is the release lane's to
 delete or reduce (ADR-0005, "Contract and rule changes"). What the dev lane proved about itself after the install (rightkit#397, #1480; see
 `packages/release/README.md`, "Release switch scan"):
 

@@ -94,7 +94,6 @@ pub mod pdf;
 pub mod platform_rules;
 pub mod playback;
 pub mod qa;
-pub mod qa_driver;
 pub mod record;
 pub mod review;
 pub mod sandbox;
@@ -168,7 +167,6 @@ pub fn all() -> Vec<(&'static str, Probe)> {
     v.push(("rightkit-platform-rules", platform_rules::probe));
     v.push(("rightkit-playback", playback::probe));
     v.push(("rightkit-qa", qa::probe));
-    v.push(("rightkit-qa-driver", qa_driver::probe));
     v.push(("rightkit-record", record::probe));
     v.push(("rightkit-review", review::probe));
     v.push(("rightkit-sandbox", sandbox::probe));

@@ -91,14 +91,17 @@ function saveSucceeded(
   return savedPath;
 }
 
+function saveErrorMessage(error: unknown): string {
+  return `Couldn’t save. ${errorMessage(error)}`;
+}
+
 /** Shared performSave failure tail: surface the error and log it, returning null. */
 function saveFailed(
   setError: Dispatch<SetStateAction<string | null>>,
   startedAt: number,
   error: unknown,
 ): null {
-  const message = errorMessage(error);
-  setError(message);
+  setError(saveErrorMessage(error));
   logPerf("save:error", startedAt);
   return null;
 }
@@ -359,7 +362,7 @@ export function useDocumentSaver({
           clearDirty: () => clearImageDirty(doc.path),
         });
       } catch (e) {
-        setError(errorMessage(e));
+        setError(saveErrorMessage(e));
         return null;
       }
     },
@@ -644,7 +647,7 @@ export function useDocumentSaver({
           clearDirty: () => dropPathFromSet(setDocxDirty, doc.path),
         });
       } catch (e) {
-        setError(errorMessage(e));
+        setError(saveErrorMessage(e));
         return null;
       }
     },
@@ -711,7 +714,7 @@ export function useDocumentSaver({
         toast(`Saved ${baseName(target)}`, "success");
         return target;
       } catch (e) {
-        setError(errorMessage(e));
+        setError(saveErrorMessage(e));
         return null;
       }
     },

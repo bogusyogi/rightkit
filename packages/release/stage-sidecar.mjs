@@ -2329,6 +2329,9 @@ function currentStageReceipt(plan, ctx, runtimeRows = new Map()) {
     const planned = plan.entries.filter((entry) => !entry.skipped);
     if (receipt.mode !== undefined && receipt.mode !== plan.mode) return null;
     if (planned.some((entry) => entry.latest)) return null;
+    // The receipt records what was staged, not the source it came from: a crate changed since then shipped the old program (MailRight 0.1.1).
+    // Cargo, cmake or the entry's own command decides; an unchanged one costs seconds and its file is not rewritten.
+    if (planned.some((entry) => ["cargo-bin", "command", "cmake", "resource"].includes(entry.kind))) return null;
     const skipped = plan.entries.filter((entry) => entry.skipped).map((entry) => ({ kind: entry.kind, index: entry.index, platforms: entry.platforms }));
     if (JSON.stringify(skipped) !== JSON.stringify(receipt.skipped ?? [])) return null;
     if (receipt.files.length < planned.length) return null;

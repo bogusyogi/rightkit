@@ -8,11 +8,11 @@ Version columns: **Source** is the manifest version. **Published** is the latest
 
 Flags: `ok` means source, published and staged agree. `staged, not yet published` is in-flight work. `private` has no registry record by design. `MISMATCH` needs a release decision.
 
-Flagged mismatches: 1.
+Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (260)
+## Rust crates (259)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -216,7 +216,6 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-prompt-recipes` | crates.io | 0.2.1 | 0.2.1 | 0.2.1 | ok | prompt-recipes | Prompt contracts and validator, recipe composer, image workflow catalogue, character and LoRA lock data and video shot-contract templates over embedded JSON; host-supplied brands; optional studio command adapter over rightkit-media-gen. |
 | `rightkit-pty` | crates.io | 0.1.3 | 0.1.3 | 0.1.3 | ok | managed-pty | Async managed PTY child for Right Suite apps: owned tree, resize, bounded input, EOF, staged cancel, ConPTY and POSIX PTY. |
 | `rightkit-qa` | crates.io | 0.10.30 | 0.10.30 | 0.10.30 | ok | desktop-qa | Rust QA harness for Right Suite apps: engine black-box scenarios, hidden native UI driving (the in-app control server is the dev-only `control` feature), Rust-test scenario wrapper, dynamic paid-provider mocks, loudness/WAV/PNG/frame validators, run lock, orphan sweep, hashed evidence. |
-| `rightkit-qa-driver` | private | 0.7.2 | 0.7.1 |  | **MISMATCH published 0.7.1 != source 0.7.2** | desktop-control | Deprecated shim: use rightkit-qa (`control` feature) for the in-app QA control server and rightkit-automation for background input. Keeps the old rightkit-qa-driver paths, the WebDriver bridge and the macOS CLI. |
 | `rightkit-qa-host` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | qa-dev-entry | Dev-only: the session of an app's private dev entry point. Protects the owner's data, admits one agent session, and moves the original data back. |
 | `rightkit-record` | crates.io | 0.4.1 | 0.4.1 | 0.4.1 | ok | screen-recording | Per-window screen capture for any app, chosen by window id and pid: ScreenCaptureKit on macOS, Windows.Graphics.Capture on Windows. Record lifecycle, session bundles, redaction, verification and frame reader. Never sends input; needs Screen Recording permission. |
 | `rightkit-reframe` | crates.io | 0.2.1 | 0.2.1 | 0.2.1 | ok | video-reframe | Tracked 9:16 reframe for Right Suite video apps: ONNX face detection (YuNet; CoreML, DirectML or CPU), subject tracking, a smoothed crop path, and approval-gated crop plans. |
@@ -295,11 +294,11 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/ci` | npm | 0.5.4 | 0.5.4 | 0.5.4 | ok | right-git | github-workflows | Public-repo-only GitHub Actions workflow layer: templates, visibility gate, sync/drift/adopt/uninstall for right-git. |
 | `@rightkit/config` | npm | 0.1.1 | 0.1.1 | 0.1.1 | ok |  | shared-presets | Shared presets for desktop apps: TypeScript configs, a Vite base config, a flat ESLint preset and Rust toolchain, cargo-deny, cargo-audit, rustfmt and cargo-about templates. |
 | `@rightkit/doc-render` | npm | 0.2.2 | 0.2.2 | 0.2.2 | ok | rightkit-doc-render-check-katex | document-rendering | Brand-neutral, read-only document renderer (Markdown, sanitized HTML, safe email frame) for Right Suite readers. |
-| `@rightkit/document-core` | npm | 0.3.3 | 0.3.3 | 0.3.3 | ok |  | document-core | Shared base for the document editors and the document workspace: document types and format registry, host bridge, drafts, diagnostics, settings store, find, print and toolbar primitives, and the one host-identity store. |
-| `@rightkit/document-workspace` | npm | 0.3.6 | 0.3.6 | 0.3.6 | ok |  | document-workspace-ui | Host-configured multi-format document workspace shell: tabs, sidebar, document router, loaders, savers, actions, settings and the PDF editor pane. |
+| `@rightkit/document-core` | npm | 0.3.4 | 0.3.4 | 0.3.4 | ok |  | document-core | Shared base for the document editors and the document workspace: document types and format registry, host bridge, drafts, diagnostics, settings store, find, print and toolbar primitives, and the one host-identity store. |
+| `@rightkit/document-workspace` | npm | 0.3.8 | 0.3.8 | 0.3.8 | ok |  | document-workspace-ui | Host-configured multi-format document workspace shell: tabs, sidebar, document router, loaders, savers, actions, settings and the PDF editor pane. |
 | `@rightkit/docx-editor` | npm | 0.2.1 | 0.2.1 | 0.2.1 | ok |  | docx-editor | DOCX editing pane over @eigenpal/docx-editor with a host-owned toolbar, find, print and Markdown export. |
 | `@rightkit/hooks` | npm | 0.1.2 | 0.1.2 | 0.1.2 | ok | rightkit-hooks | lifecycle-hooks | Neutral lifecycle runtime shared by independently installable agent systems. |
-| `@rightkit/html-editor` | npm | 0.3.1 | 0.3.1 | 0.3.1 | ok |  | html-editor | HTML document editor and viewer: ProseMirror editing, sanitising and source view. |
+| `@rightkit/html-editor` | npm | 0.3.3 | 0.3.3 | 0.3.3 | ok |  | html-editor | HTML document editor and viewer: ProseMirror editing, sanitising and source view. |
 | `@rightkit/i18n` | npm | 0.2.1 | 0.2.1 | 0.2.1 | ok |  | localization | Shared locale catalog and React provider for Right Suite apps. |
 | `@rightkit/issues-tracker` | npm | 0.1.0 | 0.1.0 | 0.1.0 | ok | right-issues | issues-tracker | Writes issues.html at a repository root from its GitHub issues: grouped by feature, status chips from labels, offline, light and dark. |
 | `@rightkit/legal` | npm | 0.6.4 | 0.6.4 | 0.6.4 | ok | legal-snapshot, generate-npm-license-appendix, rightkit-legal | legal-assent | Legal manifest, assent receipt, and release-contract primitives for proprietary Right Suite desktop apps. |
@@ -311,7 +310,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/mail-ui` | npm | 0.4.2 | 0.4.2 | 0.4.2 | ok |  | mail-ui | Headless mail client: models, store, IPC client, sandboxed email frame and compose editor core. Screens belong to the app. |
 | `@rightkit/markdown-editor` | npm | 0.3.3 | 0.3.3 | 0.3.3 | ok |  | markdown-editor | Markdown and MDX editor: ProseMirror WYSIWYG, source mode, math, diagrams and properties panel. |
 | `@rightkit/media-gen-ui` | npm | 0.2.1 | 0.2.1 | 0.2.1 | ok |  | media-gen-ui | Media-generation UI components (generate form, jobs, gallery, voices, models, recipes and production panels) over a host-supplied engine client. |
-| `@rightkit/media-ui` | npm | 0.3.8 | 0.3.8 | 0.3.8 | ok |  | media-ui | Brand-neutral media player and image viewer/editor for Right Suite apps. |
+| `@rightkit/media-ui` | npm | 0.3.10 | 0.3.10 | 0.3.10 | ok |  | media-ui | Brand-neutral media player and image viewer/editor for Right Suite apps. |
 | `@rightkit/ml-lab` | private | 0.2.0 | none recorded |  | private | rk-asr-wer, rk-bundle-qualify | ml-lab | Private ASR model tooling: a bake-off adapter contract with ten model adapters, a WER scorer, a bundle-size qualifier, and CoreML conversion and benchmark scripts. |
 | `@rightkit/onboarding` | npm | 0.6.15 | 0.6.14 | 0.6.15 | staged, not yet published |  | onboarding-ui | First-run onboarding framework: ordered steps, progress, skip/resume, legal gate first, permissions, model download and licence/trial steps. |
 | `@rightkit/outdated` | npm | 0.3.1 | 0.3.1 | 0.3.1 | ok | right-update | dependency-updates | Per-repo dependency updater: check, apply, gate and land for cargo, pnpm, swiftpm and external-tool pins, plus a scheduled run (launchd, Task Scheduler). |
@@ -319,8 +318,8 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/platform-ui` | npm | 0.4.6 | 0.4.6 | 0.4.6 | ok |  | platform-ui | Brand-neutral platform, shortcut, and window-control primitives for Right Suite apps. |
 | `@rightkit/qa` | npm | 0.7.0 | 0.7.0 | 0.7.0 | ok | rightkit-qa-journeys | qa-evidence | Shared QA evidence, ownership, browser helpers, and release-backdoor guards for Right Suite apps. |
 | `@rightkit/qa-chrome` | npm | 0.2.0 | 0.1.12 | 0.2.0 | staged, not yet published | rightkit-qa-chrome | browser-qa | Zero-dependency Chrome for Testing resolver, launcher and graceful close for Right Suite QA harnesses. |
-| `@rightkit/react-shell` | npm | 0.9.2 | 0.9.0 | 0.9.2 | staged, not yet published |  | app-shell-ui | Brand-neutral React frame for Right Suite desktop apps: optional fused sidebar+titlebar layout with slots, command palette, shortcut registry/help, toasts, modals, context menus, ui kit, theme hooks. |
-| `@rightkit/release` | npm | 0.6.120-rc.26 | 0.6.118 | 0.6.120-rc.26 | staged, not yet published | right-release, rightkit-gate, rightkit-linux-setup | release-tooling | Portable release CLI/SDK with fail-closed public GitHub Releases and private R2 + RightApps distribution. |
+| `@rightkit/react-shell` | npm | 0.9.2 | 0.9.1 | 0.9.2 | staged, not yet published |  | app-shell-ui | Brand-neutral React frame for Right Suite desktop apps: optional fused sidebar+titlebar layout with slots, command palette, shortcut registry/help, toasts, modals, context menus, ui kit, theme hooks. |
+| `@rightkit/release` | npm | 0.6.120-rc.29 | 0.6.118 | 0.6.120-rc.29 | staged, not yet published | right-release, rightkit-gate, rightkit-linux-setup | release-tooling | Portable release CLI/SDK with fail-closed public GitHub Releases and private R2 + RightApps distribution. |
 | `@rightkit/send-ui` | npm | 0.1.0 | 0.1.0 | 0.1.0 | ok |  | send-ui | Nearby sharing UI for rightkit-send: devices, incoming requests, transfers and per-device trust, over the crate's JSON command surface. |
 | `@rightkit/settings-ui` | npm | 0.8.1 | 0.8.0 | 0.8.1 | staged, not yet published |  | settings-ui | Settings panel frame, search and standard sections (appearance, updates, license, legal, diagnostics, models, API keys, about) persisted through rightkit-app-settings. The panel shell and primitives (/core) need only React. |
 | `@rightkit/social-ui` | npm | 0.2.1 | 0.2.1 | 0.2.1 | ok |  | social-ui | Social media management UI: accounts, drafts, approvals and analytics screens with their data layer. |
@@ -331,7 +330,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/terminal-ui` | npm | 0.1.0 | 0.1.0 | 0.1.0 | ok |  | terminal-ui-components | Persistent terminal pane and its React hook. |
 | `@rightkit/theme` | npm | 0.3.5 | 0.3.5 | 0.3.5 | ok | rightkit-theme | theme-ui | Brand file to CSS tokens generator for Right Suite apps: light/dark/system, derived dark accent, WCAG contrast and hard-coded-colour checks, runtime brand application. |
 | `@rightkit/vault-extension-core` | npm | 0.2.0 | 0.2.0 | 0.2.0 | ok |  |  | Pure rules for the RightPass browser extension: frame and origin checks, lockdown state, pending captures, account choice, form classification, card and address fill plans, generation policy and site rules. |
-| `@rightkit/vault-ui` | npm | 0.1.0 | 0.1.0 | 0.1.0 | ok |  |  | Headless client logic for a password vault window: typed engine calls, item editing, approvals, sync state, pairing, timed reveal and clipboard. No copy, theme or components. |
+| `@rightkit/vault-ui` | npm | 0.1.1 | 0.1.1 | 0.1.1 | ok |  |  | Headless client logic for a password vault window: typed engine calls, item editing, approvals, sync state, pairing, timed reveal and clipboard. No copy, theme or components. |
 | `@rightkit/vault-web` | npm | 0.2.0 | 0.2.0 | 0.2.0 | ok |  |  | Browser vault client for Right Suite apps: the wasm vault core behind a crypto worker, a ciphertext-only store and a typed UI client. |
 | `@rightkit/video-ui` | npm | 0.2.2 | 0.2.2 | 0.2.2 | ok |  | video-ui | Video editing components (timeline, inspector, colour and caption inspectors, transcript, changes, native preview player) over a host-supplied video engine and preview session; CutRight's application UI on ./app and its Tauri host on ./tauri. |
 | `@rightkit/waitlist-worker` | npm | 0.1.1 | 0.1.1 | 0.1.1 | ok |  | waitlist-worker | Cloudflare Worker that captures waitlist email signups in KV, rate-limits per IP and sends an optional Resend confirmation email. |

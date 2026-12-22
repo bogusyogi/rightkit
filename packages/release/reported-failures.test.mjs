@@ -8,6 +8,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { FILES_ROWS } from "./admission-files.mjs";
+import { describeRegistryError } from "./admission.mjs";
 import { beforeCompile } from "./before-compile.mjs";
 import { assertCommittedCheckoutClean } from "./committed-source.mjs";
 import { completeProductionGroups, productionClosure } from "./npm-license-notices.mjs";
@@ -24,7 +25,7 @@ import { plantedTargets } from "./release-artifact-path.mjs";
 import { RightKitRegistryError } from "./rightkit-registry-resolver.mjs";
 import { refreshSignedAppManifests } from "./runtime-manifest-refresh.mjs";
 import { assertCleanSource } from "./source-gate.mjs";
-import { sidecarsMissingFromApp } from "./stage-sidecar.mjs";
+import { sidecarsMissingFromApp, stageSidecars } from "./stage-sidecar.mjs";
 import { restoreUnsignedApp, treeDigests } from "./unsigned-app.mjs";
 import { main as webBuild } from "./web-build.mjs";
 
@@ -90,29 +91,42 @@ test("L249: the finished app is refused when a declared sidecar is not in it, on
 
 test("L257 L258 L259: what a build refuses for its pins and packages is refused before anything compiles, by name", async () => {
   const root = checkout({
-    "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}", "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+    "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\",\"dependencies\":{\"@rightkit/theme\":\"0.3.1\"}}",
+    "pnpm-lock.yaml": `lockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    dependencies:\n      '@rightkit/theme':\n        specifier: 0.3.1\n        version: 0.3.1\n\npackages:\n\n  '@rightkit/theme@0.3.1':\n    resolution: {integrity: sha512-${"A".repeat(86)}==}\n\nsnapshots:\n\n  '@rightkit/theme@0.3.1': {}\n`,
     "src-tauri/Cargo.toml": "[package]\nname = \"demo\"\nversion = \"1.0.0\"\nedition = \"2021\"\n", "src-tauri/Cargo.lock": "version = 4\n", "src-tauri/src/main.rs": "fn main() {}\n", "src-tauri/tauri.conf.json": "{\"version\":\"1.0.0\"}",
     "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.0.0", buildInputs: { include: ["src-tauri", "package.json", "pnpm-lock.yaml"] }, distribution: { provider: "github-releases", repository: "bogusyogi/demo" }, targets: { mac: { macPackage: {}, notarize: { app: "Demo.app", file: "Demo.dmg" } } } }) });
   const ownership = (repo, options) => ownershipCheck(repo, { ...options, evidenceFactory: () => ({ ok: false, floor: { ok: true, problems: [] }, evidence: {}, result: { violations: [{ fingerprint: "dependency-not-allowlisted", name: "left-pad", file: "src-tauri/Cargo.toml", line: 0 }], problems: [], coverage: [], covered: [] } }) });
-  const run = (error) => beforeCompile({ cwd: root, configName: "right-release.config.json", platform: "mac", ownership, registry: async () => { throw error; } });
-  const refused = (await run(new RightKitRegistryError("stale-pin", "RightKit pins are behind the latest published version: @rightkit/theme 0.3.1"))).problems.join("\n");
-  assert.match(refused, /dependency-not-allowlisted \(left-pad\) at src-tauri\/Cargo\.toml/);
-  assert.match(refused, /rightkit-registry: .*@rightkit\/theme 0\.3\.1/s);
-  const silent = await run(new RightKitRegistryError("registry-outage", "registry unreachable", { recoverable: true }));
-  assert.ok(!silent.problems.some((p) => p.startsWith("rightkit-registry")), "no answer is not a refusal: the build asks again");
+  assert.match(ownership(root, {}).detail, /dependency-not-allowlisted \(left-pad\) at src-tauri\/Cargo\.toml/);
+  assert.match(describeRegistryError(new RightKitRegistryError("stale-pin", "RightKit pins are behind the latest published version: @rightkit/theme 0.3.1"), "demo"), /@rightkit\/theme 0\.3\.1/);
+  // The command itself, with the registries out of reach and a disk that is never large enough.
+  const env = { NODE_OPTIONS: `--import=data:text/javascript,globalThis.fetch=async()=>{throw%20new%20Error("offline")}`, RIGHT_RELEASE_MIN_FREE_GB: "999999999" };
+  const before = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]));
+  Object.assign(process.env, env);
+  try {
+    const { problems, output } = await beforeCompile({ cwd: root, configName: "right-release.config.json", platform: "mac" });
+    assert.ok(problems.some((p) => /^the build would refuse/.test(p)), problems.join("\n"));
+    assert.match(output, /\[FAIL\] disk: /, "L306: what packaging refuses on the machine is said before the compile");
+    assert.match(output, /rightkit-registry gave no answer, so the build asks it/, "no answer is not a refusal");
+    assert.doesNotMatch(output, /artifact-storage/, "what only a doctor reports stops no build");
+  } finally { for (const [name, value] of Object.entries(before)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; } }
 });
 
 test("L291: a version already sealed from another commit is refused before the compile", async () => {
   const root = checkout({ "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.2.3", targets: { mac: {} } }) });
-  const ask = async () => (await beforeCompile({ cwd: root, configName: "right-release.config.json", platform: "mac", ownership: () => ({ status: "ok", detail: "" }), registry: async () => undefined })).problems.join("\n");
+  const ask = async () => (await beforeCompile({ cwd: root, configName: "right-release.config.json", platform: "mac", worker: () => ({ status: 0, output: "" }) })).problems.join("\n");
   assert.doesNotMatch(await ask(), /already sealed/);
   const other = "a".repeat(40);
   put(root, { [`.right-release/sealed/demo-1.2.3-aaaaaaaa/mac/release-manifest.json`]: JSON.stringify({ app: "demo", version: "1.2.3", commit: other }) });
   assert.match(await ask(), /version-already-sealed: .*demo version 1\.2\.3 is already sealed from commit a{40}.*bump the version/s);
+  // MailRight and RightPass, 22 December: the config takes its version from another file.
+  const other2 = checkout({ "package.json": JSON.stringify({ version: "1.2.3" }), "right-release.config.mjs": `import { readFileSync } from "node:fs";\nconst { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));\nexport default { schema: 1, app: "demo", version, targets: { mac: {} } };\n` });
+  put(other2, { [`.right-release/sealed/demo-1.2.3-aaaaaaaa/mac/release-manifest.json`]: JSON.stringify({ app: "demo", version: "1.2.3", commit: other }) });
+  const loaded = await beforeCompile({ cwd: other2, configName: "right-release.config.mjs", platform: "mac", worker: () => ({ status: 0, output: "" }) });
+  assert.equal(loaded.problems.filter((p) => /^version-already-sealed: .*demo version 1\.2\.3 is already sealed/.test(p)).length, 1, loaded.problems.join("\n"));
 });
 
 test("L298: a folder named among the files to seal is refused before the compile", async () => {
-  const ask = async (artifacts) => (await beforeCompile({ cwd: checkout({ "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.2.3", targets: { win: { artifacts } } }) }), configName: "right-release.config.json", platform: "win", ownership: () => ({ status: "ok", detail: "" }), registry: async () => undefined })).problems.join("\n");
+  const ask = async (artifacts) => (await beforeCompile({ cwd: checkout({ "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.2.3", targets: { win: { artifacts } } }) }), configName: "right-release.config.json", platform: "win", worker: () => ({ status: 0, output: "" }) })).problems.join("\n");
   for (const folder of ["src-tauri/target/release/bundle/nsis", "out/portable/", { file: "bundle\\msi" }]) assert.match(await ask([folder]), /targets\.win\.artifacts names the folder/);
   assert.doesNotMatch(await ask(["out/bundle/nsis/Demo-setup.exe", { file: "out/demo" }]), /names the folder/);
 });
@@ -294,4 +308,50 @@ test("#722: signing the DMG leaves the runtime manifests of the stapled app alon
   refreshSignedAppManifests({ phase: "signing", entries: [app], manifests: [manifest] });
   assert.equal(JSON.parse(read()).files[0].sha256, sha("signed bytes"));
   assert.throws(() => refreshSignedAppManifests({ phase: "signing", entries: [dmg], manifests: [manifest] }), /needs a \.app entry/);
+});
+test("L305: a sidecar whose source changed since it was staged is built again, not taken from the last receipt", async () => {
+  const root = folder({ "Cargo.toml": "[package]\nname = \"core\"\nversion = \"0.1.0\"\n", "tool.txt": "one" });
+  const manifest = [{ kind: "resource", from: "tool.txt", to: "src-tauri/resources/tool.txt" }];
+  const stage = () => stageSidecars({ appRoot: root, manifest, target: "aarch64-apple-darwin", ifStale: true });
+  await stage();
+  const staged = path.join(root, "src-tauri/resources/tool.txt");
+  assert.equal(fs.readFileSync(staged, "utf8"), "one");
+  put(root, { "tool.txt": "two" });
+  await stage();
+  assert.equal(fs.readFileSync(staged, "utf8"), "two");
+});
+test("L306: a lockfile whose bytes are not the commit's is refused before the compile", async () => {
+  const root = checkout({ "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.2.3", targets: { mac: {} } }), "pnpm-lock.yaml": "lockfileVersion: '9.0'\n" });
+  const ask = async () => (await beforeCompile({ cwd: root, configName: "right-release.config.json", platform: "mac", worker: () => ({ status: 0, output: "" }) })).problems.join("\n");
+  assert.doesNotMatch(await ask(), /^lockfile: /m);
+  put(root, { "pnpm-lock.yaml": "lockfileVersion: '9.0'\r\n" });
+  assert.match(await ask(), /^lockfile: release lockfile pnpm-lock\.yaml: source bytes differ/m);
+});
+
+test("L307: a command, argument, event or permission the two sides of a Tauri app disagree on is refused before the compile", async () => {
+  const app = (over = {}) => checkout({
+    "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.2.3", targets: { mac: {} } }),
+    "package.json": "{\"name\":\"demo\",\"version\":\"1.2.3\"}", "src-tauri/tauri.conf.json": "{\"version\":\"1.2.3\",\"identifier\":\"app.demo\"}",
+    "src-tauri/build.rs": "fn main() { tauri_build::try_build(tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[\"save_note\", \"stop\"]))).unwrap(); }\n",
+    "src-tauri/capabilities/default.json": "{\"identifier\":\"default\",\"windows\":[\"main\"],\"permissions\":[\"allow-save-note\",\"allow-stop\"]}",
+    "src-tauri/src/lib.rs": `#[tauri::command]
+async fn save_note(note_id: String, tag: Option<String>, state: tauri::State<'_, Notes>, app: tauri::AppHandle) -> Result<(), String> { app.emit("note-saved", 1); Ok(()) }
+#[tauri::command]
+fn stop() {}
+pub fn run() { tauri::Builder::default().invoke_handler(tauri::generate_handler![save_note, stop]); }
+`,
+    "src/app.ts": `import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+void invoke<{ id: string; at: number }>("save_note", { noteId: "1" });
+void invoke("stop");
+void listen<number>("note-saved", () => {});
+`, ...over });
+  const ask = async (over) => (await beforeCompile({ cwd: app(over), configName: "right-release.config.json", platform: "mac", worker: () => ({ status: 0, output: "" }) })).problems.filter((p) => p.startsWith("tauri-contract")).join("\n");
+  assert.equal(await ask(), "");
+  const web = (text) => ({ "src/app.ts": `import { invoke } from "@tauri-apps/api/core";\nimport { listen } from "@tauri-apps/api/event";\n${text}\n` });
+  assert.match(await ask(web('invoke("save_notes", { noteId: "1" });')), /src\/app\.ts:3 calls the command save_notes, which src-tauri\/src\/lib\.rs:5 does not register/);
+  assert.match(await ask(web('invoke("save_note", { note_id: "1" });')), /calls save_note without noteId and with note_id, which it does not read/);
+  assert.match(await ask(web('void listen<number>("note-stored", () => {});')), /listens for the event note-stored, which nothing in the app sends/);
+  assert.match(await ask({ "src-tauri/capabilities/default.json": "{\"identifier\":\"default\",\"windows\":[\"main\"],\"permissions\":[\"allow-stop\"]}" }), /registers save_note, which no capability allows/);
+  assert.equal(await ask(web("const name = pick(); invoke(name, { any: 1 }); invoke(\"save_note\", given);")), "", "what is not written out is not judged");
 });

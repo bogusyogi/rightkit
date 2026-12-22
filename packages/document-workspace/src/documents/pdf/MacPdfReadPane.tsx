@@ -848,6 +848,9 @@ export function MacPdfReadPane({
   }, [active, loaded, registerSearchProvider]);
 
   const outline = useMemo(() => state?.outline ?? [], [state?.outline]);
+  const hasOutline = state?.hasOutline ?? outline.length > 0;
+  // The panel choice carries over between files. A PDF without an outline shows no empty panel.
+  const shownPanel = panel === "outline" && !hasOutline ? null : panel;
   const current = state?.page ?? initialView?.page ?? 1;
   const fit = state?.fit ?? initialView?.fit ?? null;
 
@@ -859,8 +862,8 @@ export function MacPdfReadPane({
             hairline instead of covering the bar. */}
         <div className="relative shrink-0">
           <PdfToolbar
-            panel={panel}
-            hasOutline={state?.hasOutline ?? outline.length > 0}
+            panel={shownPanel}
+            hasOutline={hasOutline}
             current={current}
             numPages={state?.numPages ?? 0}
             pageDraft={pageDraft}
@@ -912,7 +915,7 @@ export function MacPdfReadPane({
       </div>
 
       <div className="relative flex min-h-0 flex-1">
-        {panel && (
+        {shownPanel && (
           <aside
             className={`no-print shrink-0 overflow-hidden border-r border-line bg-panel ${panel === "outline" ? "w-64" : "w-44"}`}
             aria-label={panel === "outline" ? "PDF outline" : "PDF thumbnails"}

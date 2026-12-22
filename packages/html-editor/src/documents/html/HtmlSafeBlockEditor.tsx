@@ -664,15 +664,20 @@ export function HtmlSafeBlockEditor({
   };
   const dismissProperties = () => {
     setPropertiesOpen(false);
-    viewRef.current?.focus();
   };
+  // Every way out of a prompt (Apply, Cancel, Escape) puts the caret back in the text.
+  const overlayOpen = prompt !== null || propertiesOpen;
+  const overlayWasOpen = useRef(false);
+  useEffect(() => {
+    if (overlayWasOpen.current && !overlayOpen) viewRef.current?.focus();
+    overlayWasOpen.current = overlayOpen;
+  }, [overlayOpen]);
   const dismissOverlayOnEscape = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
     event.preventDefault();
     event.stopPropagation();
     if (propertiesOpen) setPropertiesOpen(false);
     else setPrompt(null);
-    viewRef.current?.focus();
   };
   // Same Escape and Alt+ArrowUp/Down rules as the standalone onKeyDown below. Read through a ref
   // because the in-frame listener is attached by the lifecycle effect and must not see stale state.
@@ -744,7 +749,6 @@ export function HtmlSafeBlockEditor({
                   event.preventDefault();
                   event.stopPropagation();
                   setPrompt(null);
-                  viewRef.current?.focus();
                 }
               }}
               onMouseDown={(event) => event.stopPropagation()}
@@ -982,7 +986,6 @@ export function HtmlSafeBlockEditor({
                 event.preventDefault();
                 event.stopPropagation();
                 setPrompt(null);
-                viewRef.current?.focus();
               }
             }}
             onMouseDown={(event) => event.stopPropagation()}
