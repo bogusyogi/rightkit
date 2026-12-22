@@ -798,23 +798,6 @@ func TestDefaultHostsListIsConsistent(t *testing.T) {
 	}
 }
 
-func TestDetectCurrentFromExecutable(t *testing.T) {
-	root := t.TempDir()
-	os.MkdirAll(filepath.Join(root, "bin"), 0o755)
-	os.MkdirAll(filepath.Join(root, "plugin"), 0o755)
-	if got := DetectCurrentFromExecutable(filepath.Join(root, "bin", "legion.exe")); got != root {
-		t.Fatalf("got %q", got)
-	}
-	if got := DetectCurrentFromExecutable(filepath.Join(root, "elsewhere", "legion.exe")); got != "" {
-		t.Fatalf("non-bin executable accepted: %q", got)
-	}
-	other := t.TempDir()
-	os.MkdirAll(filepath.Join(other, "bin"), 0o755)
-	if got := DetectCurrentFromExecutable(filepath.Join(other, "bin", "legion.exe")); got != "" {
-		t.Fatalf("payload without plugin accepted: %q", got)
-	}
-}
-
 func TestRunHostOperationRemovesPiLegacyPayloadRootEntry(t *testing.T) {
 	f := newHostFixture(t, "pi")
 	settings := filepath.Join(f.home, ".pi", "agent", "settings.json")

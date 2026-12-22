@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -22,7 +23,7 @@ type OldPlugin struct {
 
 // OldHook is an earlier registration of the product in a harness's user hook
 // file. A command matches when it ends with Suffix and holds every one of
-// Contains, in any case and with either slash.
+// Contains, in any case and with either slash. One of Contains names the product.
 type OldHook struct {
 	Harness  string   `json:"harness"`
 	Suffix   string   `json:"suffix,omitempty"`
@@ -31,12 +32,13 @@ type OldHook struct {
 
 // OldFinding is one earlier registration that is still there.
 type OldFinding struct {
-	Kind    string `json:"kind"` // plugin | marketplace | hooks
+	Kind    string `json:"kind"` // plugin | marketplace | hooks | unreadable
 	Name    string `json:"name,omitempty"`
 	Scope   string `json:"scope,omitempty"`
 	Project string `json:"project,omitempty"`
 	File    string `json:"file,omitempty"`
 	Count   int    `json:"count,omitempty"`
+	Reason  string `json:"reason,omitempty"`
 }
 
 // userHookFiles are the files a program can write hooks into without a plugin.
@@ -71,12 +73,8 @@ func (o OldHook) check(p Product) error {
 	if userHookFiles[o.Harness] == "" {
 		return fmt.Errorf("product %s: old hook: harness %q is not claude-code or codex", p.ID, o.Harness)
 	}
-	parts := slices.Clone(o.Contains)
-	if o.Suffix != "" {
-		parts = append(parts, o.Suffix)
-	}
-	if len(parts) == 0 || slices.ContainsFunc(parts, func(part string) bool { return len(strings.TrimSpace(part)) < 4 }) {
-		return fmt.Errorf("product %s: old hook: a rule needs a suffix or contains, each of four characters or more, or it would match the hooks of others", p.ID)
+	if !slices.ContainsFunc(o.Contains, func(part string) bool { return strings.Contains(strings.ToLower(part), p.ID) }) {
+		return fmt.Errorf("product %s: old hook: contains needs a part with %q in it, or the rule would match the hooks of others", p.ID, p.ID)
 	}
 	return nil
 }
@@ -151,11 +149,23 @@ func FindOld(spec HostSpec, env HostEnv) []OldFinding {
 			out = append(out, OldFinding{Kind: "marketplace", Name: marketplace})
 		}
 	}
+	if !slices.ContainsFunc(env.Product.OldHooks, func(o OldHook) bool { return o.Harness == spec.ID }) {
+		return out
+	}
 	file := env.ConfigPath(userHookFiles[spec.ID])
-	if raw, err := os.ReadFile(file); err == nil {
-		if _, n, err := withoutHooks(raw, oldHookMatch(env.Product, spec.ID), true); err == nil && n > 0 {
-			out = append(out, OldFinding{Kind: "hooks", File: file, Count: n})
-		}
+	raw, err := os.ReadFile(file)
+	if os.IsNotExist(err) {
+		return out
+	}
+	n := 0
+	if err == nil {
+		_, n, err = withoutHooks(raw, oldHookMatch(env.Product, spec.ID), false)
+	}
+	if err != nil {
+		return append(out, OldFinding{Kind: "unreadable", File: file, Reason: err.Error()})
+	}
+	if n > 0 {
+		out = append(out, OldFinding{Kind: "hooks", File: file, Count: n})
 	}
 	return out
 }
@@ -177,6 +187,9 @@ func marketplaceShared(spec HostSpec, env HostEnv, name string, registered []reg
 		}
 	}
 	m, err := readMarketplace(folder, spec.Probe.Kind)
+	if err != nil && !filepath.IsAbs(folder) {
+		return true // an address: what it offers is not on this computer
+	}
 	if err != nil {
 		_, gone := os.Stat(folder)
 		return !os.IsNotExist(gone)
@@ -200,6 +213,8 @@ func removeOld(specs []HostSpec, env HostEnv, op string, confirm bool, result *H
 		case op == OpUninstall:
 		case st.State != StateCurrent:
 			wait = "kept until the new registration reads back"
+		case st.Disabled:
+			wait = "kept while the new plugin is switched off in " + spec.DisplayName
 		case st.Approval == ApprovalPending:
 			wait = "kept until the new hooks are approved in Codex; run this again after that"
 		}
@@ -237,6 +252,8 @@ func removeOld(specs []HostSpec, env HostEnv, op string, confirm bool, result *H
 
 func (f OldFinding) String() string {
 	switch f.Kind {
+	case "unreadable":
+		return fmt.Sprintf("%s cannot be searched for old hooks: %s", f.File, f.Reason)
 	case "hooks":
 		return fmt.Sprintf("%d hook(s) in %s", f.Count, f.File)
 	case "plugin":
@@ -255,7 +272,7 @@ func (f OldFinding) String() string {
 func oldStep(spec HostSpec, env HostEnv, binary string, old OldFinding) HostStep {
 	step := HostStep{Host: spec.ID, Kind: "old", Status: "planned", Detail: "remove " + old.String()}
 	switch {
-	case old.Kind == "hooks":
+	case old.Kind == "hooks", old.Kind == "unreadable":
 		step.File = old.File
 	case old.Kind == "marketplace":
 		step.Argv = []string{binary, "plugin", "marketplace", "remove", old.Name}
@@ -292,7 +309,7 @@ func editOld(spec HostSpec, env HostEnv, old OldFinding, file string) error {
 		return err
 	}
 	var next []byte
-	if old.Kind == "hooks" {
+	if old.Kind != "plugin" {
 		next, _, err = withoutHooks(raw, oldHookMatch(env.Product, spec.ID), spec.ID == "codex")
 	} else {
 		next, err = dropClaudeEntries(raw, old.Name, func(e claudeStoreEntry) bool { return e.Scope == old.Scope && e.ProjectPath == old.Project })

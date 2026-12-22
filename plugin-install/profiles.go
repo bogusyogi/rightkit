@@ -80,7 +80,7 @@ func RunClaudeProfiles(specs []HostSpec, env HostEnv, op string, confirm bool, d
 		own := env.forClaudeProfile(dir)
 		one := ProfileOperation{Dir: dir}
 		if !hostDirectory(own.ConfigPath(".claude")) {
-			one.Operation, one.Confirmed, one.Status = op, confirm, "missing"
+			one.HostOperation = HostOperation{Operation: op, Confirmed: confirm, Status: "missing", Steps: []HostStep{}, Hosts: []HostStatus{}}
 			out = append(out, one)
 			continue
 		}

@@ -407,6 +407,9 @@ func hostWriteWithBackup(path string, before, next []byte, env HostEnv) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
+	if info, err := os.Stat(path); err == nil {
+		_ = os.Chmod(tmpName, info.Mode().Perm())
+	}
 	if again, err := os.ReadFile(path); err != nil || !bytes.Equal(again, before) {
 		return fmt.Errorf("%s changed while editing; leaving it untouched", path)
 	}

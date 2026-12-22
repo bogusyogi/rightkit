@@ -30,6 +30,8 @@ type HostStatus struct {
 	Notice string `json:"notice,omitempty"`
 	// Approval is set for a harness that asks the user before it runs hooks.
 	Approval Approval `json:"approval,omitempty"`
+	// Disabled is a plugin that is installed and switched off in Claude Code.
+	Disabled bool `json:"disabled,omitempty"`
 	// Old are the product's earlier registrations that are still there.
 	Old         []OldFinding `json:"old,omitempty"`
 	binaryError error
@@ -43,6 +45,7 @@ type hostProbeResult struct {
 	Stale           bool
 	Evidence        []string
 	Approval        Approval
+	Disabled        bool
 	Err             error
 }
 
@@ -320,7 +323,7 @@ func ProbeHost(spec HostSpec, env HostEnv) HostStatus {
 	st.Old = FindOld(spec, env)
 	res := probe(spec, env)
 	st.Scope, st.InstalledVersion, st.RecordedVersion = res.Scope, res.Version, res.RecordedVersion
-	st.RecordsVersion, st.Approval, st.Notice = spec.Probe.RecordsVersion, res.Approval, res.Approval.notice(env.Product)
+	st.RecordsVersion, st.Disabled, st.Approval, st.Notice = spec.Probe.RecordsVersion, res.Disabled, res.Approval, res.Approval.notice(env.Product)
 	st.Evidence = append(st.Evidence, res.Evidence...)
 	switch {
 	case res.Err != nil:
@@ -382,6 +385,13 @@ func probeClaudePlugins(spec HostSpec, env HostEnv) hostProbeResult {
 		}
 		return r
 	}
+	var settings struct {
+		EnabledPlugins map[string]any `json:"enabledPlugins"`
+	}
+	if raw, err := os.ReadFile(env.ConfigPath(".claude/settings.json")); err == nil {
+		_ = json.Unmarshal(raw, &settings)
+	}
+	r.Disabled = settings.EnabledPlugins[spec.Probe.Key] == false
 	source := env.SourceVersion()
 	marketplaceProblem := ""
 	if spec.Probe.Marketplace != "" {

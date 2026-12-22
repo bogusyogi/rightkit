@@ -3,7 +3,6 @@ package plugininstall
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -308,12 +307,6 @@ func planHost(spec HostSpec, env HostEnv, op string, before HostStatus, covered 
 func applyHostSteps(spec HostSpec, env HostEnv, steps []HostStep) ([]HostStep, bool) {
 	out := make([]HostStep, 0, len(steps))
 	failed := false
-	if spec.Probe.Kind == ProbeCodexConfig {
-		// Codex refuses a CODEX_HOME that does not exist.
-		if err := os.MkdirAll(env.ConfigPath(".codex"), 0o700); err != nil {
-			return append(out, HostStep{Host: spec.ID, Kind: "command", Status: "failed", Detail: err.Error()}), true
-		}
-	}
 	strayDone := false
 	for _, s := range steps {
 		switch s.Kind {
@@ -326,6 +319,9 @@ func applyHostSteps(spec HostSpec, env HostEnv, steps []HostStep) ([]HostStep, b
 			default:
 				if env.Progress != nil {
 					fmt.Fprintf(env.Progress, "%s: %s: running %s\n", env.Product.ID, spec.DisplayName, strings.Join(s.Argv, " "))
+				}
+				if spec.Probe.Kind == ProbeCodexConfig {
+					_ = os.MkdirAll(env.ConfigPath(".codex"), 0o700) // Codex refuses a CODEX_HOME that does not exist
 				}
 				res := env.run(s.Dir, s.Argv)
 				s.Output = truncateOutput(res.Output)
@@ -381,21 +377,4 @@ func truncateOutput(s string) string {
 		return s[:limit] + "..."
 	}
 	return s
-}
-
-// DetectCurrentFromExecutable returns the installed payload root when exe sits
-// in <root>/bin and <root> carries a plugin directory; otherwise "".
-func DetectCurrentFromExecutable(exe string) string {
-	if exe == "" {
-		return ""
-	}
-	bin := filepath.Dir(exe)
-	if filepath.Base(bin) != "bin" {
-		return ""
-	}
-	root := filepath.Dir(bin)
-	if info, err := os.Stat(filepath.Join(root, "plugin")); err != nil || !info.IsDir() {
-		return ""
-	}
-	return root
 }

@@ -86,10 +86,7 @@ func (a Approval) notice(p Product) string {
 func codexApproval(spec HostSpec, env HostEnv, config string) Approval {
 	keys, err := codexHookKeys(env.pluginDir(), spec.Probe.Key)
 	if err != nil {
-		if strings.Contains(config, `[hooks.state."`+spec.Probe.Key+`:`) {
-			return ApprovalGiven
-		}
-		return ApprovalPending
+		return ApprovalPending // hooks that cannot be listed are not known to be approved
 	}
 	if len(keys) == 0 {
 		return ""
@@ -109,20 +106,38 @@ func codexHookKeys(plugin, key string) ([]string, error) {
 		return nil, err
 	}
 	var manifest struct {
-		Hooks string `json:"hooks"`
+		Hooks json.RawMessage `json:"hooks"`
 	}
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		return nil, err
 	}
-	named := manifest.Hooks != ""
-	if !named {
-		manifest.Hooks = "hooks/hooks.json"
+	var files []string
+	if len(manifest.Hooks) == 0 {
+		if _, err := os.Stat(hostPath(plugin, "hooks/hooks.json")); os.IsNotExist(err) {
+			return nil, nil
+		}
+		files = []string{"hooks/hooks.json"}
+	} else if json.Unmarshal(manifest.Hooks, &files) != nil {
+		var file string
+		if err := json.Unmarshal(manifest.Hooks, &file); err != nil {
+			return nil, fmt.Errorf("the plugin names its hooks in a form this module does not read")
+		}
+		files = []string{file}
 	}
-	file := path.Clean(manifest.Hooks)
-	raw, err = os.ReadFile(hostPath(plugin, file))
-	if os.IsNotExist(err) && !named {
-		return nil, nil
+	var keys []string
+	for _, file := range files {
+		more, err := codexFileKeys(plugin, path.Clean(file), key)
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, more...)
 	}
+	sort.Strings(keys)
+	return keys, nil
+}
+
+func codexFileKeys(plugin, file, key string) ([]string, error) {
+	raw, err := os.ReadFile(hostPath(plugin, file))
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +157,6 @@ func codexHookKeys(plugin, key string) ([]string, error) {
 			}
 		}
 	}
-	sort.Strings(keys)
 	return keys, nil
 }
 
@@ -174,7 +188,8 @@ func deadCodexHook(env HostEnv) func(string) bool {
 // command in lower case with forward slashes. Codex keeps its approvals by
 // position (event:group:hook), so with keepPlaces a group left empty stays: without
 // it the hooks of other programs behind it would lose their approval. Measured
-// with hooks/list.
+// with hooks/list. A command with another program's hook behind it in its own group
+// cannot go without moving that one, and is an error.
 func withoutHooks(raw []byte, match func(string) bool, keepPlaces bool) ([]byte, int, error) {
 	taken := 0
 	root, err := hostParseObject(raw)
@@ -209,10 +224,14 @@ func withoutHooks(raw []byte, match func(string) bool, keepPlaces bool) ([]byte,
 					if err := json.Unmarshal(group[m].value, &hooks); err != nil {
 						return nil, 0, err
 					}
-					for _, hook := range hooks {
-						if !hookMatches(hook, match) {
-							kept = append(kept, hook)
+					for n, hook := range hooks {
+						if hookMatches(hook, match) {
+							continue
 						}
+						if keepPlaces && len(kept) < n {
+							return nil, 0, fmt.Errorf("a hook of %s has the hook of another program behind it in one group, and Codex keeps approvals by position; take it out by hand", event.key)
+						}
+						kept = append(kept, hook)
 					}
 					taken += len(hooks) - len(kept)
 					emptied = len(hooks) > 0 && len(kept) == 0
@@ -237,15 +256,16 @@ func withoutHooks(raw []byte, match func(string) bool, keepPlaces bool) ([]byte,
 // hookMatches tries the shell form, the form with separate arguments and the
 // command Codex has for Windows.
 func hookMatches(raw json.RawMessage, match func(string) bool) bool {
-	var hook struct {
-		Command        string   `json:"command"`
-		Args           []string `json:"args"`
-		CommandWindows string   `json:"commandWindows"`
-	}
+	var hook map[string]json.RawMessage
 	if json.Unmarshal(raw, &hook) != nil {
 		return false
 	}
-	for _, command := range []string{hook.Command, strings.Join(append([]string{hook.Command}, hook.Args...), " "), hook.CommandWindows} {
+	var shell, windows string
+	var args []string
+	_ = json.Unmarshal(hook["command"], &shell)
+	_ = json.Unmarshal(hook["args"], &args)
+	_ = json.Unmarshal(hook["commandWindows"], &windows)
+	for _, command := range []string{shell, strings.Join(append([]string{shell}, args...), " "), windows} {
 		if command != "" && match(strings.ToLower(strings.ReplaceAll(command, `\`, "/"))) {
 			return true
 		}

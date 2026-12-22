@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 type marketplaceFile struct {
@@ -87,19 +88,34 @@ func marketplaceFolder(spec HostSpec, env HostEnv, name string) string {
 	return ""
 }
 
-// marketplaceConflict reports a marketplace name that another product holds.
-// Registering under it would replace that product's folder.
+// marketplaceConflict reports a marketplace name that is registered for another
+// folder with plugins of others in it. To register or remove the name would take
+// those out.
 func marketplaceConflict(spec HostSpec, env HostEnv) string {
-	if spec.Probe.Marketplace == "" {
+	name := spec.Probe.Marketplace
+	if name == "" {
 		return ""
 	}
-	folder := marketplaceFolder(spec, env, spec.Probe.Marketplace)
+	folder := marketplaceFolder(spec, env, name)
 	if folder == "" || hostSamePath(folder, env.Current) {
 		return ""
 	}
-	m, err := readMarketplace(folder, spec.Probe.Kind)
-	if err != nil || slices.Contains(m.names(), env.Product.ID) {
+	there, err := readMarketplace(folder, spec.Probe.Kind)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Sprintf("the marketplace name %s belongs to %s, whose plugins cannot be read: %v", name, folder, err)
+	}
+	names := there.names()
+	for _, r := range registeredPlugins(spec, env) {
+		if plugin, ok := strings.CutSuffix(r.key, "@"+name); ok {
+			names = append(names, plugin)
+		}
+	}
+	own, _ := readMarketplace(env.Current, spec.Probe.Kind)
+	others := slices.DeleteFunc(names, func(plugin string) bool {
+		return plugin == env.Product.ID || slices.Contains(own.names(), plugin)
+	})
+	if len(others) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("the marketplace name %s belongs to %s, which offers %v; %s needs a name of its own", spec.Probe.Marketplace, folder, m.names(), env.Product.DisplayName)
+	return fmt.Sprintf("the marketplace name %s belongs to %s, which has %v; %s needs a name of its own", name, folder, others, env.Product.DisplayName)
 }

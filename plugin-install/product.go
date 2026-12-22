@@ -6,6 +6,7 @@ package plugininstall
 import (
 	"encoding/json"
 	"fmt"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -93,6 +94,9 @@ func (p Product) Check() error {
 	}
 	if (len(p.GrokHooks) > 0 || len(p.CodeRightHooks) > 0) && p.HookLauncher == "" {
 		return fmt.Errorf("product %s names hooks and no hookLauncher", p.ID)
+	}
+	if p.HookLauncher != "" && !strings.Contains(path.Base(p.HookLauncher), p.ID) {
+		return fmt.Errorf("product %s: the name of hookLauncher %q must hold %q, because its hooks are found again by it", p.ID, p.HookLauncher, p.ID)
 	}
 	if len(p.DeadMCPCommand) != 0 && len(p.DeadMCPCommand) != 2 {
 		return fmt.Errorf("product %s: deadMcpCommand is a pair of arguments", p.ID)

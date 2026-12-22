@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -46,7 +47,7 @@ func oldClaude(t *testing.T) (f *hostFixture, project string) {
 	t.Helper()
 	f = newHostFixture(t, "claude")
 	f.env.Product.OldPlugins = []OldPlugin{{Plugin: "legion@right-suite", RemoveMarketplace: true}}
-	f.env.Product.OldHooks = []OldHook{{Harness: "claude-code", Suffix: " _hook", Contains: []string{"/gate"}}}
+	f.env.Product.OldHooks = []OldHook{{Harness: "claude-code", Suffix: " _hook", Contains: []string{"/legion"}}}
 	project = t.TempDir()
 	store := filepath.Join(f.home, ".claude", "plugins", "installed_plugins.json")
 	market := filepath.Join(f.home, "right-plugins")
@@ -90,7 +91,7 @@ func oldClaude(t *testing.T) (f *hostFixture, project string) {
 			write()
 		}
 	}
-	writeFixtureFile(t, filepath.Join(f.home, ".claude", "settings.json"), `{"theme":"dark","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"\"C:\\Tools\\Gate\\gate.exe\" _hook"}]},{"hooks":[{"type":"command","command":"mine _hook"}]}],"Stop":[{"hooks":[{"type":"command","command":"/opt/gate","args":["_hook"]}]}]}}`)
+	writeFixtureFile(t, filepath.Join(f.home, ".claude", "settings.json"), `{"theme":"dark","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"\"C:\\Tools\\Legion\\legion.exe\" _hook"}]},{"hooks":[{"type":"command","command":"mine _hook"}]}],"Stop":[{"hooks":[{"type":"command","command":"/opt/legion","args":["_hook"]}]}]}}`)
 	return f, project
 }
 
@@ -127,7 +128,7 @@ func TestOldClaudePluginGoesInEveryScopeAfterTheNewOneReadsBack(t *testing.T) {
 		t.Fatalf("store: %s", store)
 	}
 	settings, _ := os.ReadFile(filepath.Join(f.home, ".claude", "settings.json"))
-	if strings.Contains(strings.ToLower(string(settings)), "gate") || !strings.Contains(string(settings), "mine _hook") || strings.Contains(string(settings), "Stop") || !strings.Contains(string(settings), `"theme": "dark"`) {
+	if strings.Contains(strings.ToLower(string(settings)), "legion") || !strings.Contains(string(settings), "mine _hook") || strings.Contains(string(settings), "Stop") || !strings.Contains(string(settings), `"theme": "dark"`) {
 		t.Fatalf("settings: %s", settings)
 	}
 }
@@ -177,18 +178,18 @@ func stateOldOf(f *hostFixture, id string) []OldFinding {
 
 func TestOldCodexHooksWorkUntilTheNewOnesAreApproved(t *testing.T) {
 	f := newHostFixture(t, "codex")
-	f.env.Product.OldHooks = []OldHook{{Harness: "codex", Contains: []string{"pulse", "chat-hook"}}}
+	f.env.Product.OldHooks = []OldHook{{Harness: "codex", Contains: []string{"legion", "chat-hook"}}}
 	f.codexHooks(`{"Stop":[{"hooks":[{"type":"command","command":"new"}]}]}`)
 	f.codexConfig(f.current, "true")
 	f.copyPlugin(filepath.Join(f.home, ".codex", "plugins", "cache", "legion", "legion", "1.0.1"), ".codex-plugin/plugin.json", "core/hooks/codex.json", "hooks.json")
 	file := filepath.Join(f.home, ".codex", "hooks.json")
-	writeFixtureFile(t, file, `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/Apps/Pulse/pulse chat-hook stop"}]},{"hooks":[{"type":"command","command":"other"}]}]}}`)
+	writeFixtureFile(t, file, `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/Apps/Legion/legion chat-hook stop"}]},{"hooks":[{"type":"command","command":"other"}]}]}}`)
 
 	res := f.operate(OpInstall, "codex")
 	if res.Status != "complete" || res.Hosts[0].Approval != ApprovalPending || oldSteps(res, "waiting") != 1 {
 		t.Fatalf("before approval: %+v", res)
 	}
-	if raw, _ := os.ReadFile(file); !strings.Contains(string(raw), "pulse chat-hook") {
+	if raw, _ := os.ReadFile(file); !strings.Contains(string(raw), "legion chat-hook") {
 		t.Fatalf("the working hook went before its successor was approved: %s", raw)
 	}
 
@@ -240,11 +241,12 @@ func TestAMarketplaceNameOfAnotherProductIsNotTaken(t *testing.T) {
 
 func TestAProductDescriptionThatReachesTooFarIsRefused(t *testing.T) {
 	good := `"id":"pulse","displayName":"Pulse","claudeMarketplace":"pulse","codexMarketplace":"pulse"`
-	if _, err := ParseProduct([]byte(`{` + good + `,"harnesses":["claude-code","codex","muse"],"oldPlugins":[{"plugin":"pulse@right-suite"}],"oldHooks":[{"harness":"codex","suffix":"_hook"}]}`)); err != nil {
+	if _, err := ParseProduct([]byte(`{` + good + `,"harnesses":["claude-code","codex","muse"],"oldPlugins":[{"plugin":"pulse@right-suite"}],"oldHooks":[{"harness":"codex","suffix":"_hook","contains":["/Pulse"]}]}`)); err != nil {
 		t.Fatal(err)
 	}
 	for _, more := range []string{
-		`"oldHooks":[{"harness":"codex"}]`, `"oldHooks":[{"harness":"codex","contains":[" "]}]`, `"oldHooks":[{"harness":"pi","suffix":"_hook"}]`,
+		`"oldHooks":[{"harness":"codex"}]`, `"oldHooks":[{"harness":"codex","suffix":"_hook"}]`, `"oldHooks":[{"harness":"codex","contains":["gate"]}]`, `"oldHooks":[{"harness":"pi","contains":["pulse"]}]`,
+		`"hookLauncher":"hooks/run"`,
 		`"oldPlugins":[{"plugin":"pulse"}]`, `"oldPlugins":[{"plugin":"pulse@pulse"}]`, `"oldPlugins":[{"plugin":"x@pulse","removeMarketplace":true}]`,
 		`"harnesses":["emacs"]`, `"harnesses":["grok"]`, `"codexKeep":["../../x"]`, `"unknown":1`,
 	} {
@@ -314,6 +316,96 @@ func TestACodexMarketplaceThatMovedIsRegisteredAgain(t *testing.T) {
 	}
 }
 
+func TestAnApprovalThatCannotBeCheckedIsPending(t *testing.T) {
+	const one = "[hooks.state.\"legion@legion:core/hooks/codex.json:stop:0:0\"]\ntrusted_hash = \"sha256:x\"\n"
+	spec, _ := FindHost(DefaultHosts(), "codex")
+	f := newHostFixture(t, "codex")
+	f.codexHooks(`{not json`)
+	if got := codexApproval(spec, f.env, one); got != ApprovalPending {
+		t.Errorf("a hook file that cannot be read: %q", got)
+	}
+	f.codexHooks(`{"Stop":[{"hooks":[{"type":"command","command":"a"}]}]}`)
+	manifest := filepath.Join(f.plugin, ".codex-plugin", "plugin.json")
+	for hooks, want := range map[string]Approval{
+		`["./core/hooks/codex.json"]`: ApprovalGiven, `["./core/hooks/codex.json","./more.json"]`: ApprovalPending, `{"Stop":[]}`: ApprovalPending,
+	} {
+		writeFixtureFile(t, filepath.Join(f.plugin, "more.json"), `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"b"}]}]}}`)
+		writeFixtureFile(t, manifest, `{"name":"legion","version":"1.0.1","hooks":`+hooks+`}`)
+		if got := codexApproval(spec, f.env, one); got != want {
+			t.Errorf("hooks %s: %q, want %q", hooks, got, want)
+		}
+	}
+}
+
+func TestACodexHookBehindAnOldOneInItsGroupDoesNotMove(t *testing.T) {
+	old := func(command string) bool { return strings.Contains(command, "old") }
+	const behind = `{"hooks":{"Stop":[{"hooks":[{"command":"old"},{"command":"other"}]}]}}`
+	if _, _, err := withoutHooks([]byte(behind), old, true); err == nil {
+		t.Fatal("the other program's hook moved from 0:1 to 0:0")
+	}
+	if _, n, err := withoutHooks([]byte(behind), old, false); err != nil || n != 1 {
+		t.Fatalf("Claude Code has no positions: %d %v", n, err)
+	}
+	next, n, err := withoutHooks([]byte(`{"hooks":{"Stop":[{"hooks":[{"command":"other"},{"command":"old","args":7}]}]}}`), old, true)
+	if err != nil || n != 1 || strings.Contains(string(next), "old") {
+		t.Fatalf("%d %v %s", n, err, next)
+	}
+}
+
+func TestAHookFileThatCannotBeReadIsNotCalledClean(t *testing.T) {
+	f, _ := oldClaude(t)
+	f.env.Product.OldPlugins = nil
+	settings := filepath.Join(f.home, ".claude", "settings.json")
+	const commented = "{\n  // mine\n  \"hooks\": {}\n}"
+	writeFixtureFile(t, settings, commented)
+	res := f.operate(OpInstall, "claude-code")
+	if res.Status != "registered" || len(res.Problems) != 1 || !strings.Contains(res.Problems[0], "cannot be searched") {
+		t.Fatalf("%+v", res)
+	}
+	if raw, _ := os.ReadFile(settings); string(raw) != commented {
+		t.Fatalf("the file was changed: %s", raw)
+	}
+}
+
+func TestOldRegistrationsStayWhileTheNewPluginIsSwitchedOff(t *testing.T) {
+	f, _ := oldClaude(t)
+	f.operate(OpInstall, "claude-code")
+	f.env.Product.OldHooks[0].Contains = []string{"legion-two"}
+	writeFixtureFile(t, filepath.Join(f.home, ".claude", "settings.json"), `{"enabledPlugins":{"legion@orthic-labs":false},"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/x/legion-two _hook"}]}]}}`)
+	res := f.operate(OpInstall, "claude-code")
+	if !res.Hosts[0].Disabled || oldSteps(res, "waiting") != 1 || len(res.Hosts[0].Old) != 1 {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestAComputerWithoutCodexStaysWithoutIt(t *testing.T) {
+	f := newHostFixture(t)
+	f.operate(OpInstall)
+	f.operate(OpUninstall)
+	if entries, _ := os.ReadDir(f.home); len(entries) != 0 {
+		t.Fatalf("made %v in a home that has no harness", entries)
+	}
+}
+
+func TestAMarketplaceSharedWithOthersIsNeverRemoved(t *testing.T) {
+	f := newHostFixture(t, "codex")
+	shared := t.TempDir()
+	writeFixtureFile(t, filepath.Join(shared, ".agents", "plugins", "marketplace.json"), `{"name":"legion","plugins":[{"name":"legion"},{"name":"genright"}]}`)
+	f.codexConfig(shared, "true")
+	for _, op := range []string{OpRefresh, OpUninstall} {
+		f.operate(op, "codex")
+	}
+	if got := strings.Join(f.runner.joined(), "|"); got != "codex plugin remove legion@legion" {
+		t.Fatalf("ran %q", got)
+	}
+	config := "[marketplaces.right-suite]\nsource_type = \"git\"\nsource = \"https://example.com/x.git\"\n\n[plugins.\"legion@right-suite\"]\nenabled = true\n"
+	writeFixtureFile(t, filepath.Join(f.home, ".codex", "config.toml"), config)
+	f.env.Product.OldPlugins = []OldPlugin{{Plugin: "legion@right-suite", RemoveMarketplace: true}}
+	if got := stateOldOf(f, "codex"); len(got) != 1 || got[0].Kind != "plugin" {
+		t.Fatalf("a marketplace from an address is taken for this product's own: %+v", got)
+	}
+}
+
 func TestTwoRunsDoNotOverlap(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "deep", "x.lock")
 	release, err := lockWait(path, 0)
@@ -334,10 +426,16 @@ func TestTwoBackupsInOneSecondAreBothKept(t *testing.T) {
 	f := newHostFixture(t)
 	file := filepath.Join(f.home, "settings.json")
 	writeFixtureFile(t, file, "1")
+	if err := os.Chmod(file, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	for _, step := range [][2]string{{"1", "2"}, {"2", "3"}} {
 		if err := hostWriteWithBackup(file, []byte(step[0]), []byte(step[1]), f.env); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if info, _ := os.Stat(file); runtime.GOOS != "windows" && info.Mode().Perm() != 0o644 {
+		t.Fatalf("the file's mode became %v", info.Mode())
 	}
 	if backups, _ := filepath.Glob(file + ".legion-backup-*"); len(backups) != 2 {
 		t.Fatalf("backups: %v", backups)
