@@ -616,7 +616,10 @@ export function PdfViewer({
       const hitUneditable = graph.islands.some(
         (island) => !island.editable && island.quads.some((q) => quadContainsPoint(q, pdfX, pdfY)),
       );
-      if (hitUneditable) return; // "Unsupported content remains viewable & unchanged" (§3.2)
+      if (hitUneditable) {
+        toast("This text can’t be edited. The PDF does not say which letters its font holds, or it mixes styles within the line.", "info");
+        return; // "Unsupported content remains viewable & unchanged" (§3.2)
+      }
       editSession.startAddTextDraft({
         id: crypto.randomUUID(),
         page,
