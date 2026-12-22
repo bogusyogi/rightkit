@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.1
+- Fix: a production build no longer carries the browser QA switch. `browserQaEnabled` is written so the bundler drops it, name included; the release check refused every app that shipped 0.4.0.
+
 ## 0.4.0
 - Fix: a reply opens without waiting for the send-as list (loaded on account activation, new store action `loadSendAs`); Reply all drops your own addresses and repeats; `mailto:` links held by the shell arrive (`<mailto event>-ready`); SVG `xlink:href` links open; Undo of archive, trash and spam on the open thread restores only the labels that changed, and a failure is reported; list relabel and snooze during a search use the rows on screen; single-thread snooze has Undo; an earlier draft can be edited and the forward shortcut skips drafts.
 - Fix: Undo of a slow archive, trash or spam is offered when its plain notice has already gone; a new message opened before the signature has loaded (`mailto:` at start-up) still gets it, and two opened at once are both kept.
