@@ -138,19 +138,19 @@ fn remove_account(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> 
     })())
 }
 
-/// The account limit in force now, `None` with Pro. Read before a write: it can wait on the OS
-/// credential store.
-fn account_limit() -> Option<usize> {
+/// The host's account limit without Pro, when `connected` accounts already reach it.
+fn limit_reached(connected: usize) -> Option<usize> {
     crate::host::host()
         .licence
         .free_accounts
-        .filter(|_| !crate::pro_gate::is_pro())
+        .filter(|limit| connected >= *limit)
 }
 
-/// Refuse one more account at the limit. Accounts already connected keep working over it.
-fn admit_account(limit: Option<usize>, connected: usize) -> Result<(), String> {
-    match limit {
-        Some(limit) if connected >= limit => Err(format!(
+/// Refuse one more account at the limit without Pro. Accounts already connected keep working over
+/// it. Call it without a database lock: the Pro check can wait on the OS credential store.
+fn admit_account(connected: usize) -> Result<(), String> {
+    match limit_reached(connected) {
+        Some(limit) if !crate::pro_gate::holds_pro()? => Err(format!(
             "The free plan covers {limit} Google accounts. Pro adds more. To sign in again to an account you already have, use Re-auth in Settings."
         )),
         _ => Ok(()),
@@ -162,7 +162,7 @@ fn admit_account(limit: Option<usize>, connected: usize) -> Result<(), String> {
 fn add_begin(ctx: &EngineCtx, _params: Value) -> Result<Value, EngineError> {
     finish((|| {
         let rows = ctx.read("add_account_limit", db::list_accounts)?;
-        admit_account(account_limit(), rows.len())?;
+        admit_account(rows.len())?;
         require_creds(ctx, "add_account_creds").map(|(client_id, client_secret)| FlowCreds {
             client_id,
             client_secret,
@@ -214,10 +214,10 @@ fn add_complete(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
         // Read first: a locked or unreadable database stores no token.
         let rows = ctx.read("add_account_prep", db::list_accounts)?;
         let existed = connected(&rows, &p.email);
-        let limit = account_limit();
         if !existed {
-            admit_account(limit, rows.len())?;
+            admit_account(rows.len())?;
         }
+        let admitted = rows.len();
         let previous = ctx.remote().refresh_token(&p.email);
         ctx.remote()
             .write_refresh_token(&p.email, &p.refresh_token)?;
@@ -228,8 +228,11 @@ fn add_complete(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
                 .map_err(|e| format!("add account: {e}"))?;
             // Again under the writer: two sign-ins can finish together.
             let rows = db::list_accounts(&tx)?;
-            if !connected(&rows, &email) {
-                admit_account(limit, rows.len())?;
+            if !connected(&rows, &email)
+                && rows.len() > admitted
+                && limit_reached(rows.len()).is_some()
+            {
+                return Err("Another account was just connected. Try again.".to_string());
             }
             db::upsert_account(&tx, &email)?;
             db::audit(&tx, "oauth", Some(&email), "account connected");
