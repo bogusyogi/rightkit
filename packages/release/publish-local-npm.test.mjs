@@ -11,7 +11,7 @@ const manifest = { name: "@rightkit/ci", version: "9.9.9" };
 
 function fakeHost({ packedManifest = manifest } = {}) {
   const calls = [];
-  let published = false; let sha1 = null;
+  let published = false; let sha1 = null; let tag = null;
   const run = (command, args, options = {}) => {
     calls.push({ command, args, env: options.env });
     if (command === "git") {
@@ -21,6 +21,8 @@ function fakeHost({ packedManifest = manifest } = {}) {
     }
     if (command === "curl") {
       if (!published) return { status: 0, stdout: "{}\n404" };
+      const { version } = packedManifest;
+      if (!args.at(-1).endsWith(`/${version}`) && !args.at(-1).endsWith(`/${manifest.version}`)) return { status: 0, stdout: JSON.stringify({ versions: { [version]: {} }, "dist-tags": { [tag ?? "latest"]: version } }) };
       return { status: 0, stdout: `${JSON.stringify({ version: manifest.version, dist: { shasum: sha1 } })}\n200` };
     }
     if (command === process.execPath) return { status: 0 };
@@ -29,6 +31,7 @@ function fakeHost({ packedManifest = manifest } = {}) {
     if (inner[0] === "npm" && inner[1] === "publish") {
       published = true;
       sha1 = sha1Of(fs.readFileSync(inner[2]));
+      tag = inner.includes("--tag") ? inner[inner.indexOf("--tag") + 1] : null;
       return { status: 0, stdout: "" };
     }
     return { status: 0, stdout: "" };

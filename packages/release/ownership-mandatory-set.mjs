@@ -219,7 +219,7 @@ export function carriedCargoOwners(root, facts) {
 
 // The app check judges an exported tree, which holds no .git; a checkout answers with the bytes of its last commit.
 function committedText(root, rel) {
-  const git = (...args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
+  const git = (...args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
   try { git("rev-parse", "--is-inside-work-tree"); } catch { return readFileSync(path.join(root, rel), "utf8"); }
   try { return git("show", `HEAD:./${rel}`); } catch { return null; }
 }
@@ -467,6 +467,9 @@ export function checkApp(root, { data = loadData(), profile, amendments = [], de
   const owners = [...requirements(applicable).values()].map((req) => {
     const result = judge(req, facts);
     const via = result.status === "missing" ? carried[req.ecosystem]?.get(req.name) : undefined;
+    // `or`: another RightKit package that does this owner's work in the row; it is judged by the same rule.
+    const other = result.status === "missing" && !via ? (req.or ?? []).map((o) => judge({ ...o, rows: req.rows }, facts)).find((r) => r.status === "ok") : undefined;
+    if (other) return { ...result, status: "ok", declarationStatus: "ok", declared: other.declared, evidence: [`${other.owner} ${other.declared} stands in for ${req.name}`] };
     if (!via) return { ...result, declarationStatus: result.status };
     const status = compareVersions(lowerBound(via.version), lowerBound(req.min)) >= 0 ? "ok" : "below-required";
     return { ...result, status, declarationStatus: status, declared: via.version, lockResolution: via.version, carriedBy: via.through, evidence: [`${via.lock}: ${via.version} through ${via.through}`] };

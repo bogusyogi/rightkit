@@ -101,6 +101,43 @@ features = "driver"
 [workspace.rightkit-vault-workload]
 features = "owner,broker"
 
+# The same for these: preflight refuses a crate whose tests sit behind a feature no step turns on (scripts/ci/unrun-tests.mjs).
+[workspace.rightkit-agent-coding-tools]
+features = "host"
+
+[workspace.rightkit-agent-tools]
+extra_tests = ["cargo test -p rightkit-agent-tools --locked --release --features demo --test demo_cli"]
+
+[workspace.rightkit-agents]
+features = "driver_host"
+
+[workspace.rightkit-android]
+features = "models"
+
+[workspace.rightkit-daemon]
+features = "remote-loopback"
+
+[workspace.rightkit-fs]
+features = "fs"
+
+[workspace.rightkit-hooks]
+features = "agent_hooks-host-env"
+
+[workspace.rightkit-job-queue]
+features = "serve"
+
+[workspace.rightkit-llm]
+features = "agent_providers"
+
+[workspace.rightkit-models]
+features = "rightapps"
+
+[workspace.rightkit-sync]
+features = "transcripts,history-recovery,transcript-host"
+
+[workspace.rightkit-transcript-library]
+features = "store"
+
 [workspace.qa-owner-go]
 dir = "qa/go"
 kind = "go"

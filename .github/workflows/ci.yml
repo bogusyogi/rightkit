@@ -220,18 +220,23 @@ jobs:
             ${{ runner.temp }}/gate-bin
             ${{ runner.temp }}/gate-home
             ${{ runner.temp }}/gate-cache
+            ~/.cache/RustRight
+            D:/RustRightGate/cache
             !${{ runner.temp }}/gate-home/logs
             !${{ runner.temp }}/gate-home/jobs
             !${{ runner.temp }}/gate-home/runs
             !${{ runner.temp }}/gate-home/cache
             !${{ runner.temp }}/gate-cache/*.lock
+            !~/.cache/RustRight/*.lock
+            !D:/RustRightGate/cache/*.lock
             !${{ runner.temp }}/gate-cache/active-users
+            !~/.cache/RustRight/active-users
+            !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
           key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}
           restore-keys: |
             rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
-            rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Check out the RustRight gate at its pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -281,12 +286,18 @@ jobs:
             ${{ runner.temp }}/gate-bin
             ${{ runner.temp }}/gate-home
             ${{ runner.temp }}/gate-cache
+            ~/.cache/RustRight
+            D:/RustRightGate/cache
             !${{ runner.temp }}/gate-home/logs
             !${{ runner.temp }}/gate-home/jobs
             !${{ runner.temp }}/gate-home/runs
             !${{ runner.temp }}/gate-home/cache
             !${{ runner.temp }}/gate-cache/*.lock
+            !~/.cache/RustRight/*.lock
+            !D:/RustRightGate/cache/*.lock
             !${{ runner.temp }}/gate-cache/active-users
+            !~/.cache/RustRight/active-users
+            !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
           key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}
@@ -366,18 +377,23 @@ jobs:
             ${{ runner.temp }}/gate-bin
             ${{ runner.temp }}/gate-home
             ${{ runner.temp }}/gate-cache
+            ~/.cache/RustRight
+            D:/RustRightGate/cache
             !${{ runner.temp }}/gate-home/logs
             !${{ runner.temp }}/gate-home/jobs
             !${{ runner.temp }}/gate-home/runs
             !${{ runner.temp }}/gate-home/cache
             !${{ runner.temp }}/gate-cache/*.lock
+            !~/.cache/RustRight/*.lock
+            !D:/RustRightGate/cache/*.lock
             !${{ runner.temp }}/gate-cache/active-users
+            !~/.cache/RustRight/active-users
+            !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
           key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}
           restore-keys: |
             rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
-            rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Check out the RustRight gate at its pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -427,12 +443,18 @@ jobs:
             ${{ runner.temp }}/gate-bin
             ${{ runner.temp }}/gate-home
             ${{ runner.temp }}/gate-cache
+            ~/.cache/RustRight
+            D:/RustRightGate/cache
             !${{ runner.temp }}/gate-home/logs
             !${{ runner.temp }}/gate-home/jobs
             !${{ runner.temp }}/gate-home/runs
             !${{ runner.temp }}/gate-home/cache
             !${{ runner.temp }}/gate-cache/*.lock
+            !~/.cache/RustRight/*.lock
+            !D:/RustRightGate/cache/*.lock
             !${{ runner.temp }}/gate-cache/active-users
+            !~/.cache/RustRight/active-users
+            !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
           key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}
@@ -507,18 +529,23 @@ jobs:
             ${{ runner.temp }}/gate-bin
             ${{ runner.temp }}/gate-home
             ${{ runner.temp }}/gate-cache
+            ~/.cache/RustRight
+            D:/RustRightGate/cache
             !${{ runner.temp }}/gate-home/logs
             !${{ runner.temp }}/gate-home/jobs
             !${{ runner.temp }}/gate-home/runs
             !${{ runner.temp }}/gate-home/cache
             !${{ runner.temp }}/gate-cache/*.lock
+            !~/.cache/RustRight/*.lock
+            !D:/RustRightGate/cache/*.lock
             !${{ runner.temp }}/gate-cache/active-users
+            !~/.cache/RustRight/active-users
+            !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
           key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}
           restore-keys: |
             rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
-            rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Check out the RustRight gate at its pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -568,12 +595,18 @@ jobs:
             ${{ runner.temp }}/gate-bin
             ${{ runner.temp }}/gate-home
             ${{ runner.temp }}/gate-cache
+            ~/.cache/RustRight
+            D:/RustRightGate/cache
             !${{ runner.temp }}/gate-home/logs
             !${{ runner.temp }}/gate-home/jobs
             !${{ runner.temp }}/gate-home/runs
             !${{ runner.temp }}/gate-home/cache
             !${{ runner.temp }}/gate-cache/*.lock
+            !~/.cache/RustRight/*.lock
+            !D:/RustRightGate/cache/*.lock
             !${{ runner.temp }}/gate-cache/active-users
+            !~/.cache/RustRight/active-users
+            !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
           key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}
@@ -646,18 +679,23 @@ jobs:
             ${{ runner.temp }}/gate-bin
             ${{ runner.temp }}/gate-home
             ${{ runner.temp }}/gate-cache
+            ~/.cache/RustRight
+            D:/RustRightGate/cache
             !${{ runner.temp }}/gate-home/logs
             !${{ runner.temp }}/gate-home/jobs
             !${{ runner.temp }}/gate-home/runs
             !${{ runner.temp }}/gate-home/cache
             !${{ runner.temp }}/gate-cache/*.lock
+            !~/.cache/RustRight/*.lock
+            !D:/RustRightGate/cache/*.lock
             !${{ runner.temp }}/gate-cache/active-users
+            !~/.cache/RustRight/active-users
+            !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
           key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}
           restore-keys: |
             rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
-            rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Check out the RustRight gate at its pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -707,12 +745,18 @@ jobs:
             ${{ runner.temp }}/gate-bin
             ${{ runner.temp }}/gate-home
             ${{ runner.temp }}/gate-cache
+            ~/.cache/RustRight
+            D:/RustRightGate/cache
             !${{ runner.temp }}/gate-home/logs
             !${{ runner.temp }}/gate-home/jobs
             !${{ runner.temp }}/gate-home/runs
             !${{ runner.temp }}/gate-home/cache
             !${{ runner.temp }}/gate-cache/*.lock
+            !~/.cache/RustRight/*.lock
+            !D:/RustRightGate/cache/*.lock
             !${{ runner.temp }}/gate-cache/active-users
+            !~/.cache/RustRight/active-users
+            !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
           key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}

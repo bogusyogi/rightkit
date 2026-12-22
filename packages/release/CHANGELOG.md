@@ -1,5 +1,14 @@
 # Changelog
-## Unreleased
+## 0.6.120-rc.23
+Every failure the apps reported on 22 December 2026 has a test (`reported-failures.test.mjs`), and what still failed is fixed.
+- New: `right-release before-compile [--platform mac|win]` answers in seconds what a build refuses from committed files, the registries and ownership, all findings in one report: stale pins, packages that need an exception, licence hashes, window permissions, an unpatched Tauri runtime, files bundled under a folder's name, a sidecar block the staging step would refuse (#2087), and switch names in the source. It compiles nothing.
+- `web-build` scans the web files for browser-QA mocks as soon as they are built, before the app around them is compiled.
+- `build-app` refuses a finished app that does not hold the sidecars its config declares, not only one whose sidecars were not staged.
+- A Windows build is seen as working by the CPU of all its processes and by the folder it compiles into, so it is not stopped as stalled. A Windows package may take 60 minutes, as a Mac one may.
+- `publish-local npm` says "published" only when an install can resolve the version and its tag. `publish-local cargo` waits as long as crates.io asks when it is rate limited.
+- An unchanged Windows identity file is left alone, so Tauri does not compile the app again. An old link that points at nothing no longer stops the stored app from being put back.
+- Legion's own files and a regenerated `AGENTS.md` do not make a checkout dirty. A model download without a token is reported as a download.
+- `@rightkit/tauri-shell` 0.1.4 or newer counts as `@rightkit/tauri`.
 - `mandatory-foundation` reads the owners an app reaches through a published RightKit crate from its `Cargo.lock`, for every Cargo row, at the same minimum version. The hand-kept `carriers` list is gone; it did not name `rightkit-db`, so MailRight was refused (#1655).
 - The same holds for npm: an owner reached through a published `@rightkit` package counts, read from the committed `pnpm-lock.yaml` at the same minimum version (#1658).
 

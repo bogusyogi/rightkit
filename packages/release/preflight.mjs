@@ -401,7 +401,7 @@ export function ownershipCheck(repoRoot, options = {}) {
   const detail = !floor.ok
     ? floor.problems.join("; ")
     : first
-      ? `${result.violations.length} own cop${result.violations.length === 1 ? "y" : "ies"} of RightKit capabilities, e.g. ${first.fingerprint} at ${first.file}${first.line ? `:${first.line}` : ""}`
+      ? `${result.violations.length} own cop${result.violations.length === 1 ? "y" : "ies"} of RightKit capabilities, e.g. ${first.fingerprint}${first.name ? ` (${first.name})` : ""} at ${first.file}${first.line ? `:${first.line}` : ""}`
       : result.problems[0] ?? result.coverage[0]?.reason ?? "ownership scan incomplete";
   return { ...fail("ownership", detail, "run: right-release ownership (move to RightKit, or add a dated entry to the repo exceptions file)"), evidence };
 }

@@ -1,4 +1,8 @@
 import path from "node:path";
+import { createHash } from "node:crypto";
+import { assertLegalReleaseContract } from "./legal-contract.mjs";
+import { denyNamesFor } from "./release-switch-scan.mjs";
+import { planSidecarStaging } from "./stage-sidecar.mjs";
 import { assertGitHubRepository, isSuiteUpdaterApp } from "./github-updater-release.mjs";
 import { validateAndroidTarget } from "./android-release.mjs";
 import { assertNsisInPlaceUpgradeContract } from "./nsis-upgrade-contract.mjs";
@@ -21,6 +25,14 @@ const asList = (value) => (Array.isArray(value) ? value : []);
 const app = (ctx) => ctx.config?.app ?? "app";
 
 const workdirOf = (ctx) => path.resolve(ctx.root, ctx.config?.workdir ?? ".");
+
+function rustSources(ctx, dir) {
+  if (!ctx.exists(dir)) return [];
+  return ctx.fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const at = path.join(dir, entry.name);
+    return entry.isDirectory() ? rustSources(ctx, at) : entry.name.endsWith(".rs") ? [at] : [];
+  });
+}
 
 export const FILES_ROWS = Object.freeze([
   {
@@ -252,6 +264,114 @@ export const FILES_ROWS = Object.freeze([
       return [ctx.target.mediaSidecar !== undefined
         ? "mediaSidecar on macOS needs an .app entry in sign.prePackageFiles"
         : "externalBin on macOS needs an .app entry in sign.prePackageFiles"];
+    },
+  },
+  // What a build, a signature or the release scan refuses later and committed files already show.
+  {
+    id: "legal-documents",
+    tier: "files",
+    needsTarget: false,
+    run(ctx) {
+      if (!ctx.config.legal) return { na: "the config declares no legal documents" };
+      const found = [];
+      try { assertLegalReleaseContract(ctx.root, ctx.config.legal, app(ctx), ctx.platform); } catch (error) { found.push(error.message); }
+      const manifest = path.resolve(ctx.root, String(ctx.config.legal.manifest ?? ""));
+      if (!ctx.exists(manifest)) return found;
+      const actual = createHash("sha256").update(ctx.fs.readFileSync(manifest)).digest("hex");
+      for (const file of rustSources(ctx, path.join(ctx.root, "src-tauri", "src"))) {
+        const compiled = /\bLEGAL_MANIFEST_SHA256\s*:\s*&(?:'static\s+)?str\s*=\s*"([0-9a-fA-F]{64})"/.exec(ctx.fs.readFileSync(file, "utf8"))?.[1];
+        if (compiled && compiled.toLowerCase() !== actual) found.push(`${path.relative(ctx.root, file).replaceAll("\\", "/")} compiles LEGAL_MANIFEST_SHA256 ${compiled}, but ${ctx.config.legal.manifest} is ${actual}: the app would refuse its own licence`);
+      }
+      return found;
+    },
+  },
+  {
+    id: "window-permissions",
+    tier: "files",
+    needsTarget: false,
+    run(ctx) {
+      if (ctx.config.devtools === "content-only") return { na: "the config allows content DevTools" };
+      const dir = path.join(ctx.root, "src-tauri", "capabilities");
+      if (!ctx.exists(dir)) return { na: "no src-tauri/capabilities" };
+      return ctx.fs.readdirSync(dir).filter((name) => /\.(?:json|toml)$/.test(name)).flatMap((name) => {
+        const text = ctx.fs.readFileSync(path.join(dir, name), "utf8");
+        return ["core:default", "core:webview:default"].filter((grant) => text.includes(`"${grant}"`))
+          .map((grant) => `src-tauri/capabilities/${name} grants ${grant}, which includes Tauri's devtools command; the release scan refuses it: list only the core permissions the window uses`);
+      });
+    },
+  },
+  {
+    id: "bundled-files",
+    tier: "files",
+    needsTarget: false,
+    run(ctx) {
+      const file = path.join(ctx.root, "src-tauri", "tauri.conf.json");
+      if (!ctx.exists(file)) return { na: "no src-tauri/tauri.conf.json" };
+      let resources;
+      try { resources = JSON.parse(ctx.fs.readFileSync(file, "utf8")).bundle?.resources; } catch { return { skipped: "an unreadable tauri.conf.json is reported by frontend-config-readable" }; }
+      if (!resources || typeof resources !== "object" || Array.isArray(resources)) return undefined;
+      const found = [];
+      const taken = new Map();
+      for (const [from, to] of Object.entries(resources)) {
+        const glob = /[*?[]/.test(from);
+        const isFile = !glob && ctx.exists(path.resolve(ctx.root, "src-tauri", from)) && !ctx.fs.readdirSync(path.dirname(path.resolve(ctx.root, "src-tauri", from)), { withFileTypes: true }).some((e) => e.name === path.basename(from) && e.isDirectory());
+        if (isFile && /[\\/]$/.test(to)) found.push(`src-tauri/tauri.conf.json bundles the file ${from} as ${JSON.stringify(to)}: Tauri takes that as the file's name, not as a folder; end it with the file's own name`);
+        else if (!glob && taken.has(to)) found.push(`src-tauri/tauri.conf.json bundles ${taken.get(to)} and ${from} as the same ${JSON.stringify(to)}: the last one replaces the other`);
+        taken.set(to, from);
+      }
+      return found;
+    },
+  },
+  {
+    // Refused by the stage-sidecar step only after the compile before it (playright, #2087).
+    id: "declared-sidecars",
+    tier: "files",
+    needsTarget: true,
+    run(ctx) {
+      const manifest = ctx.config.sidecars;
+      if (!manifest || Array.isArray(manifest)) return { na: "no sidecars block" };
+      const triples = ctx.platform === "mac" ? [ctx.target.macPackage?.triple ?? "aarch64-apple-darwin"] : [ctx.target.winPackage?.triple ?? "x86_64-pc-windows-msvc"];
+      const found = [];
+      for (const triple of triples) {
+        let staged;
+        try { staged = planSidecarStaging({ manifest, target: triple }).entries.filter((e) => !e.skipped).flatMap((e) => e.outputs ?? []); }
+        catch (error) { found.push(`sidecars: ${error.message}`); continue; }
+        const names = new Set([...staged.map((f) => path.posix.basename(f).replace(/\.exe$/, "").replace(`-${triple}`, "")), ...(ctx.target.externalBin?.names ?? [])]);
+        for (const conf of ["tauri.conf.json", ctx.platform === "mac" ? "tauri.macos.conf.json" : "tauri.windows.conf.json"]) {
+          const file = path.join(ctx.root, "src-tauri", conf);
+          let bins = [];
+          try { if (ctx.exists(file)) bins = JSON.parse(ctx.fs.readFileSync(file, "utf8")).bundle?.externalBin ?? []; } catch { continue; }
+          for (const bin of bins) if (!names.has(path.posix.basename(bin)) && !ctx.exists(path.join(ctx.root, "src-tauri", `${bin}-${triple}${ctx.platform === "win" ? ".exe" : ""}`))) found.push(`src-tauri/${conf} bundles ${bin}, which no sidecar of the release config puts in place`);
+        }
+      }
+      return found;
+    },
+  },
+  {
+    id: "switch-names-in-source",
+    tier: "files",
+    needsTarget: false,
+    run(ctx) {
+      const names = [...denyNamesFor().keys()];
+      return rustSources(ctx, path.join(ctx.root, "src-tauri", "src")).flatMap((file) => {
+        const text = ctx.fs.readFileSync(file, "utf8");
+        // Code a release leaves out (tests, debug builds, a feature) is judged in the linked program only.
+        if (/#!?\[cfg\((?:[^\]]*\b)?(?:test|debug_assertions|feature)\b/.test(text)) return [];
+        const code = text.replace(/^\s*\/\/.*$/gm, "");
+        return names.filter((name) => code.includes(`"${name}"`)).map((name) => `${path.relative(ctx.root, file).replaceAll("\\", "/")} holds the switch name "${name}", which no release program may contain`);
+      });
+    },
+  },
+  {
+    id: "tauri-runtime-patched",
+    tier: "files",
+    after: ["build-inputs"],
+    run(ctx) {
+      const lock = ctx.buildInputs().value?.nativeLayout?.lockPath;
+      if (!lock || !ctx.exists(lock)) return { na: "no native Cargo.lock" };
+      const entry = /\[\[package\]\]\r?\nname = "tauri-runtime-wry"\r?\nversion = "([^"]+)"\r?\nsource = "(registry\+[^"]+)"/.exec(ctx.fs.readFileSync(lock, "utf8"));
+      if (!entry) return undefined;
+      return [`${path.relative(ctx.root, lock).replaceAll("\\", "/")} locks the unpatched tauri-runtime-wry ${entry[1]}, which reads TAURI_WEBVIEW_AUTOMATION in a release build; the release scan refuses it: patch it to rightkit's trw tag under [patch.crates-io]`];
     },
   },
   {

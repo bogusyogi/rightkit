@@ -1,0 +1,104 @@
+// One test per failure an app or a publisher reported against RightKit's own checks on 22 December 2026
+// (ids: RUSTRIGHT-GATE-ARCHITECTURE-SSOT.md section 2).
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { parse as parseToml } from "../../packages/release/node_modules/smol-toml/dist/index.js";
+import { checkForeignSymbols, declaredForeign, missingSymbols } from "./foreign-symbols.mjs";
+import { managedInputs, selectedRange } from "./gate-preflight.mjs";
+import { unrunTests } from "./unrun-tests.mjs";
+import { parseYaml } from "./workflow-yaml.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const made = [];
+after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
+function folder(files = {}) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-ci-reported-")));
+  made.push(dir);
+  for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); }
+  return dir;
+}
+
+test("L254: a merge of main into a branch is compared with main, so what main changed is not called this branch's change", () => {
+  const dir = folder();
+  const git = (...args) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const commit = (m) => { git("commit", "--allow-empty", "-qm", m); return git("rev-parse", "HEAD"); };
+  git("init", "-q", "-b", "main");
+  commit("base");
+  git("checkout", "-qb", "branch");
+  const branch = commit("the branch's work");
+  git("checkout", "-q", "main");
+  const main = commit("main's work");
+  git("update-ref", "refs/remotes/origin/main", main);
+  git("checkout", "-q", "branch");
+  git("merge", "-q", "--no-ff", "-m", "main into the branch", "main");
+  const merged = git("rev-parse", "HEAD");
+  assert.deepEqual(selectedRange(dir, merged), { commit: merged, parent: main });
+  git("checkout", "-q", "main");
+  git("merge", "-q", "--no-ff", "-m", "the branch into main", branch);
+  const landed = git("rev-parse", "HEAD");
+  assert.deepEqual(selectedRange(dir, landed), { commit: landed, parent: main }, "a pull request merge keeps its first parent");
+});
+
+test("L255: tests behind a feature the gate leaves off are named; turning the feature on, a live feature and an ignored test are not", () => {
+  const files = {
+    "crates/a/Cargo.toml": "[package]\nname = \"a\"\n[features]\nhost = []\nall = [\"host\"]\nmail-live = []\n",
+    "crates/a/src/lib.rs": "#[cfg(feature = \"host\")]\npub mod host;\n#[cfg(feature = \"mail-live\")]\nmod mail;\n",
+    "crates/a/src/host.rs": "#[test]\nfn works() {}\n",
+    "crates/a/src/mail.rs": "#[test]\nfn sends() {}\n",
+    "crates/a/tests/by_hand.rs": "#![cfg(feature = \"host\")]\n#[ignore]\n#[test]\nfn hand() {}\n",
+  };
+  const judged = (gate) => { const dir = folder({ ...files, ".gate.toml": gate }); return unrunTests({ root: dir, files: Object.keys(files), parseToml }); };
+  assert.equal(judged("").length, 1);
+  assert.match(judged("")[0], /^a: the gate never runs the tests behind host \(src\/host\.rs\)/);
+  assert.deepEqual(judged("[workspace.a]\nfeatures = \"all\"\n"), []);
+});
+
+test("L255: no crate of this repository has tests the gate leaves out", () => {
+  const files = execFileSync("git", ["ls-files", "-z", "crates"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter((f) => f && fs.existsSync(path.join(root, f)));
+  assert.deepEqual(unrunTests({ root, files, parseToml }), []);
+});
+
+test("L265: a crate that declares a system function which does not exist is refused; one its own C source defines is not", () => {
+  const source = "#[link(name = \"CoreFoundation\", kind = \"framework\")]\nextern \"C\" {\n    fn CFDataCreateMutable();\n    fn CFMutableDataCreate();\n    fn own_helper();\n}\n";
+  assert.deepEqual(declaredForeign("crates/a/src/mac.rs", source).map((d) => d.name), ["CFDataCreateMutable", "CFMutableDataCreate", "own_helper"]);
+  const files = { "crates/a/src/mac.rs": source, "crates/a/native/helper.c": "void own_helper(void) {}\n" };
+  const found = missingSymbols({ root: folder(files), crates: new Map([["crates/a", Object.keys(files)]]), known: new Set(["CFDataCreateMutable"]) });
+  assert.equal(found.length, 1, found.join("\n"));
+  assert.match(found[0], /crates\/a\/src\/mac\.rs:4: CFMutableDataCreate is in no macOS or iOS SDK library/);
+});
+
+test("L265: every system function this repository's document crate declares exists in Apple's SDK", () => {
+  const answer = checkForeignSymbols({ root, only: ["rightkit-document-workspace"] });
+  assert.deepEqual(answer.problems ?? [], []);
+  assert.equal(Boolean(answer.notRun), process.platform !== "darwin" || answer.notRun === "no Apple SDK is installed");
+});
+
+test("L278: every CI job stores the folder the gate compiles into, never its live lock, and no shard takes another's store", () => {
+  const ci = parseYaml(fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8"));
+  const stores = Object.values(ci.jobs).flatMap((job) => job.steps ?? []).filter((s) => /gate and its build store/.test(s.name ?? ""));
+  assert.ok(stores.length >= 8, `${stores.length} store steps`);
+  for (const step of stores) {
+    const paths = step.with.path.split("\n").map((l) => l.trim()).filter(Boolean);
+    for (const dir of ["~/.cache/RustRight", "D:/RustRightGate/cache"]) {
+      assert.ok(paths.includes(dir), `${step.name}: ${dir}`);
+      assert.ok(paths.some((p) => p.startsWith(`!${dir}/`)), `${step.name}: the lock in ${dir} stays out`);
+    }
+    for (const line of String(step.with["restore-keys"] ?? "").split("\n").map((l) => l.trim()).filter(Boolean)) assert.ok(line.includes("${{ matrix.cacheKey }}"), `${step.name}: ${line} would take another shard's store`);
+  }
+});
+
+test("L283: the repository preflight finds its parser in the folder it runs in, with no copy's link file", () => {
+  const dir = folder({ "packages/release/node_modules/smol-toml/package.json": fs.readFileSync(path.join(root, "packages/release/node_modules/smol-toml/package.json"), "utf8") });
+  const git = (...args) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  git("init", "-q");
+  git("commit", "--allow-empty", "-qm", "one");
+  const parent = git("rev-parse", "HEAD");
+  git("commit", "--allow-empty", "-qm", "two");
+  const commit = git("rev-parse", "HEAD");
+  assert.deepEqual(managedInputs(dir, { GATE_COMMIT: commit, GATE_LANE: "check" }), { commit, parent, release: path.join(dir, "packages", "release") });
+});
