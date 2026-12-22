@@ -2,6 +2,12 @@
 
 ## 0.2.17
 
+- Fix: a message pushed into a Claude chat carries the sender's own permission mode (`from-mode="bypass"` or `"prompting"`); it was always `bypass`. The mode is what the sender's Claude hook last reported (`permission_mode`, kept in `chat/claude-hook-mode/<session>`, good for 10 minutes), taken only for a sending chat proven from its process. It travels in the envelope (`mode`, signed for ssh links by `mode_sig`; `sig` is unchanged, so older peers verify as before). An older receiver ignores it and still stamps `bypass`.
+- New: `chat claude-hook` accepts `PreToolUse`. It only records the mode: it claims and prints nothing and exits 0, so it never affects the tool's permission. A host app registers it for the tools that run commands (matcher `Bash|PowerShell`). Input with `agent_id` (a subagent) records nothing.
+- Change: a sender with no known mode (Codex, ChatGPT, a terminal, an older peer, an unproven or unverified sender, a reply that came back over the reply socket, no hook report in the last 10 minutes) no longer reaches an idle Claude chat at once: nothing is written to its socket, it is not woken, and the message waits in its chat inbox (`held`) until the chat runs `chat inbox`. A busy chat gets it through its hook when the hook route is open and claims it in time; otherwise it is taken back and held the same way.
+- Note: Claude's own hold for a different mode does not apply to text a hook hands over.
+- Known limit: the reported mode is not proof. `claude-hook` cannot tell a run Claude started from one started by a tool's shell, so a chat that pipes its own JSON into it, or writes the mode file (any process of the same user can), can claim `bypass`. A subagent's send carries the mode last reported by the chat itself, and a send by a tool outside the `PreToolUse` matcher carries the last report before it.
+- Change: `chat::vectors::wrap_content` takes the mode; `claude_frame` uses the envelope's `mode` and is empty without one.
 - Fix: every Claude hook run opened every saved reply route (up to 30 days of them) to find the last day's. `Store::reply_routes_since` now skips a file last written before the window without opening it. On the Dell on 2026-12-22, 164 of 4,002 files are now opened; Microsoft Defender scans each one opened.
 - New (bogusyogi/rightkit#2470): `chat inbox --id <message-id>` prints one message the calling chat's hook claimed or handed over; read only.
 - Fix (bogusyogi/rightkit#2470): the Codex wake line and the "nothing new is waiting" note name `chat inbox --id <message-id>`.

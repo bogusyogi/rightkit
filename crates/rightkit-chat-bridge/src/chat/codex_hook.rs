@@ -3,8 +3,9 @@
 //! One claim-and-print routine serves both tools; they differ only in folder names
 //! (`codex-inbox`/`codex-hook-seen`, `claude-inbox`/`claude-hook-seen`) and in the subagent
 //! guard. `<cli> chat claude-hook` is run by the host app plugin for Claude Code (UserPromptSubmit,
-//! PostToolUse, Stop; the output shapes are the same as Codex's). Nothing delivers into Claude
-//! through it unless `Store::claude_hook_delivery` is on (an explicit `claudeHookDelivery` key, or,
+//! PostToolUse, Stop, and PreToolUse for the permission mode only; the output shapes are the
+//! same as Codex's). Nothing delivers into Claude through it unless `Store::claude_hook_delivery`
+//! is on (an explicit `claudeHookDelivery` key, or,
 //! when the key is absent, a hook run here within 7 days; `deliver_claude::deliver_via` then uses
 //! `enqueue_claude`, only for a busy chat whose hook ran recently). If the plugin and the loose hooks
 //! both run for one session, the claim is a rename, so only one run gets each message.
@@ -145,6 +146,7 @@ fn give_back_late(dir: &Path, seen: Option<&Path>, session: &str, event: &str, h
         write_heartbeat(seen, session, "StopEnded");
     }
 }
+const MODE_MAX_AGE: Duration = Duration::from_secs(10 * 60);
 const PRUNE_AFTER: Duration = Duration::from_secs(24 * 3600);
 const PRUNE_TIME: Duration = Duration::from_secs(1);
 const PRUNE_EXAMINE: usize = 200;
@@ -478,6 +480,44 @@ fn prune_seen(seen: &Path) {
             let _ = std::fs::remove_file(path);
         }
     }
+}
+
+fn claude_mode_root() -> Option<PathBuf> {
+    Some(chat_root()?.join("claude-hook-mode"))
+}
+
+fn record_claude_mode(session: &str, reported: Option<&str>) {
+    let Some(root) = claude_mode_root() else {
+        return;
+    };
+    let path = root.join(session);
+    let mode = match reported {
+        Some("bypassPermissions") => "bypass",
+        Some("default" | "plan" | "acceptEdits" | "auto" | "dontAsk") => "prompting",
+        _ => {
+            let _ = std::fs::remove_file(path);
+            return;
+        }
+    };
+    let written = rightkit_fs::private_cached::ensure_dir(&root).is_ok()
+        && write_private(&path, format!("{} {mode}", now_secs()).as_bytes()).is_ok();
+    if written {
+        prune_seen(&root);
+    } else {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+pub(super) fn claude_mode(session: &str) -> Option<&'static str> {
+    if !safe_component(session) {
+        return None;
+    }
+    let text = std::fs::read_to_string(claude_mode_root()?.join(session)).ok()?;
+    let (recorded, mode) = parse_heartbeat(&text)?;
+    if now_secs().saturating_sub(recorded) > MODE_MAX_AGE.as_secs() {
+        return None;
+    }
+    super::envelope::known_mode(mode)
 }
 
 /// What a chat's last hook run says about it.
@@ -1205,6 +1245,12 @@ fn hook_output(
         hook_note(tool, "unsafe_session_id", 0);
         return None;
     }
+    if tool == Tool::Claude && event == "PreToolUse" {
+        if hook.agent_id.is_none() {
+            record_claude_mode(session, hook.raw["permission_mode"].as_str());
+        }
+        return None;
+    }
     // A subagent's tool call is not the chat's own turn: it must neither take the chat's
     // messages nor count as the chat being busy. (Seen: a chat between turns was reported
     // busy because its subagents' hooks kept refreshing the heartbeat.) Claude marks a
@@ -1261,6 +1307,9 @@ fn hook_output(
     }
     if beating && own_turn {
         write_heartbeat(&seen, session, event);
+    }
+    if tool == Tool::Claude && own_turn && hook.agent_id.is_none() {
+        record_claude_mode(session, hook.raw["permission_mode"].as_str());
     }
     if let Tool::Hook(name) = tool
         && own_turn

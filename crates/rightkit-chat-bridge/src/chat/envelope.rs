@@ -103,6 +103,10 @@ pub struct Envelope {
     /// this computer.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sig: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mode: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mode_sig: String,
     /// The paired device (its device-link id) this envelope arrived from over the device link,
     /// set only by the receiving engine from the mesh's authenticated stream
     /// (`chat::mesh::serve`), never by a sender: every ingress that is not the mesh clears it
@@ -169,6 +173,14 @@ const MAX_SIG_HEX: usize = 128;
 fn put_field(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
     out.extend_from_slice(bytes);
+}
+
+pub fn known_mode(mode: &str) -> Option<&'static str> {
+    match mode {
+        "bypass" => Some("bypass"),
+        "prompting" => Some("prompting"),
+        _ => None,
+    }
 }
 
 pub fn now_ms() -> u64 {
@@ -584,6 +596,8 @@ impl Envelope {
             said: Vec::new(),
             verified: false,
             sig: String::new(),
+            mode: String::new(),
+            mode_sig: String::new(),
             mesh: String::new(),
             mesh_owner: false,
             mesh_role: default_mesh_role(),
@@ -633,6 +647,13 @@ impl Envelope {
         out
     }
 
+    pub fn mode_signing_input(&self, receiver_device_id: &str) -> Vec<u8> {
+        let mut out = self.signing_input(receiver_device_id);
+        put_field(&mut out, b"mode");
+        put_field(&mut out, self.mode.as_bytes());
+        out
+    }
+
     /// This envelope with `turns` stamped in: the sending the host app's copy of the user's latest
     /// turns in the sender's chat (`said::stamp_for`), cut to the limits (at most
     /// `MAX_STAMP_TURNS`, the newest, each at most `MAX_STAMP_TURN_BYTES`, all within
@@ -674,8 +695,12 @@ impl Envelope {
             &self.from.device_id,
             &self.to.device,
             &self.to.session,
+            &self.mode,
         ];
-        if fields.iter().any(|f| f.len() > MAX_META_BYTES) || self.sig.len() > MAX_SIG_HEX {
+        if fields.iter().any(|f| f.len() > MAX_META_BYTES)
+            || self.sig.len() > MAX_SIG_HEX
+            || self.mode_sig.len() > MAX_SIG_HEX
+        {
             return Err(EnvelopeError::MetaOversize);
         }
         if self.attachment.as_ref().is_some_and(|a| !a.valid()) {

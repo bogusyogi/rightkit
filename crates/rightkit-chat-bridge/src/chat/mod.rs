@@ -364,9 +364,14 @@ pub fn chat_public_key(store: &Store) -> Option<String> {
 /// the envelope goes unsigned.
 pub(crate) fn seal(store: &Store, link: &links::Link, mut env: Envelope) -> Envelope {
     env.sig.clear();
+    env.mode_sig.clear();
     if let Some(key) = chat_key(store) {
-        let input = env.signing_input(link.device_id.as_deref().unwrap_or(""));
-        env.sig = rightkit_fs::digest::hex(key.sign(&input).as_ref());
+        let receiver = link.device_id.as_deref().unwrap_or("");
+        env.sig = rightkit_fs::digest::hex(key.sign(&env.signing_input(receiver)).as_ref());
+        if !env.mode.is_empty() {
+            env.mode_sig =
+                rightkit_fs::digest::hex(key.sign(&env.mode_signing_input(receiver)).as_ref());
+        }
     }
     env
 }
@@ -374,6 +379,10 @@ pub(crate) fn seal(store: &Store, link: &links::Link, mut env: Envelope) -> Enve
 /// Whether `env` carries a signature by the chat key `link` pinned, made for this computer.
 /// False for a link with no pinned key, an unsigned envelope or any signature that fails.
 fn signed_by(store: &Store, link: &links::Link, env: &Envelope) -> bool {
+    key_verifies(link, &env.signing_input(&local_device_id(store)), &env.sig)
+}
+
+fn key_verifies(link: &links::Link, input: &[u8], sig: &str) -> bool {
     use ring::signature::{ED25519, UnparsedPublicKey};
     let Some(key) = link
         .chat_key
@@ -382,11 +391,11 @@ fn signed_by(store: &Store, link: &links::Link, env: &Envelope) -> bool {
     else {
         return false;
     };
-    let Some(sig) = rightkit_fs::digest::unhex(&env.sig) else {
+    let Some(sig) = rightkit_fs::digest::unhex(sig) else {
         return false;
     };
     UnparsedPublicKey::new(&ED25519, key)
-        .verify(&env.signing_input(&local_device_id(store)), &sig)
+        .verify(input, &sig)
         .is_ok()
 }
 
@@ -1200,6 +1209,7 @@ struct FromChat {
     /// The process the calling command proved its chat runs in (`sender_process_of`), read where
     /// the caller was proved: a group send delivers on other threads, which hold no proof.
     sender: Option<store::SenderProcess>,
+    mode: Option<&'static str>,
 }
 
 impl FromChat {
@@ -1222,10 +1232,14 @@ impl FromChat {
         let stamp = from
             .detected
             .then(|| said::stamp_for(store, me, &harness, &from.id));
+        let mode = (from.detected && harness == "claude")
+            .then(|| codex_hook::claude_mode(&from.id))
+            .flatten();
         FromChat {
             harness,
             stamp,
             sender,
+            mode,
         }
     }
 }
@@ -1343,6 +1357,24 @@ pub fn origin_of(env: &Envelope) -> envelope::Origin {
         },
         attachment: attachment_note(env),
     }
+}
+
+pub(crate) fn sender_mode(env: &Envelope) -> Option<&'static str> {
+    let mode = envelope::known_mode(&env.mode)?;
+    if env.from.harness != "claude" || !origin_of(env).sender_verified {
+        return None;
+    }
+    let meshed = !env.mesh.is_empty() && env.mesh == env.from.device_id;
+    if !meshed {
+        let store = Store::open_default().ok()?;
+        if let Some(link) = sender_link(&store, env) {
+            let input = env.mode_signing_input(&local_device_id(&store));
+            if !key_verifies(&link, &input, &env.mode_sig) {
+                return None;
+            }
+        }
+    }
+    Some(mode)
 }
 
 /// Whether `env` names this computer as its sender: this computer's device id, or no id and
@@ -4460,6 +4492,7 @@ fn outgoing_envelope(
         None => env,
     };
     env.verified = from.detected;
+    env.mode = from_chat.mode.unwrap_or_default().to_string();
     Ok(env)
 }
 
