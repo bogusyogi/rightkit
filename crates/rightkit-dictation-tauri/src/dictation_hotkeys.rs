@@ -21,6 +21,9 @@ use crate::telemetry;
 
 const OPTIONAL_CHORD_WARNING_EVENT: &str = "hotkey_legacy_register_warning";
 
+/// Sends a chord status payload (`None`: no conflict) under an event name.
+pub type EmitStatus<R> = fn(&AppHandle<R>, &str, &Option<serde_json::Value>) -> Result<(), String>;
+
 /// What the host configures.
 pub struct DictationHotkeyConfig<R: Runtime> {
     pub toggle_chord: &'static str,
@@ -41,7 +44,7 @@ pub struct DictationHotkeyConfig<R: Runtime> {
     /// Renderer event for the optional chord's status.
     pub optional_conflict_event: &'static str,
     /// Sends a status payload (`None`: no conflict) to the renderer.
-    pub emit: fn(&AppHandle<R>, &str, &Option<serde_json::Value>) -> Result<(), String>,
+    pub emit: EmitStatus<R>,
     pub shell: fn(&AppHandle<R>) -> Shell,
     pub open_hub: fn(&AppHandle<R>),
 }
