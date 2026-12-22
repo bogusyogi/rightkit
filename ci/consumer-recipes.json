@@ -2134,7 +2134,7 @@
       "pkId": "PK03",
       "id": "ci/consumers/rightkit-credentials/src/main.rs",
       "files": {
-        "Cargo.toml": "7ac37142e7788b56b252fc243c03acd8f0d4dd92cffaed25aa980ee14b4ddee7",
+        "Cargo.toml": "550aab27ffd3c7b2709677553a9fb87b99daf36aa4bbf00b5c6065d33996bf25",
         "prepare_signed_helper.py": "5416b80b5b81ef50528033bbc9b91131a73c421a66764b3390331dd80fa0cd6c",
         "qualification-helper/entitlements.plist": "a6aa6260390ae45abe50cc5bed4d0dd2b922a67ac93f69bd58b86419666f123c",
         "qualification-helper/Info.plist": "8a865dfac7975ff5b0bd3315625676af43490ed611e3e31d2a823debc7b664ad",
@@ -2390,7 +2390,7 @@
       "id": "ci/consumers/rightkit-oauth/src/main.rs",
       "dependency": "rightkit-oauth = { version = \"=0.10.0\", default-features = false, features = [\"secrets\", \"server\"] }",
       "extraDependencies": [
-        "rightkit-credentials = { version = \"=0.5.16\", default-features = false }",
+        "rightkit-credentials = { version = \"=0.5.17\", default-features = false }",
         "rightkit-http = { version = \"0.3\", default-features = false }"
       ],
       "consumes": "rightkit-daemon-remote/src/remote/oauth.rs::FlowOAuthHandler; PK06-5 existing remote consumer; PK10-3 typed OAuth port is consumer-facing abstraction, not DB ownership",
@@ -2649,7 +2649,7 @@
       "id": "ci/consumers/rightkit-vault/src/main.rs",
       "dependency": "rightkit-vault = { version = \"=0.2.0\" }",
       "extraDependencies": [
-        "rightkit-credentials = { version = \"=0.5.16\" }"
+        "rightkit-credentials = { version = \"=0.5.17\" }"
       ],
       "gateEvidence": "no assets needed; deterministic, in-process; no ci/asset-gated.json entry needed",
       "consumes": "no app pins this version yet; publication unblocks adoption (recipe exercises the public API family named in its README)",
@@ -4108,7 +4108,7 @@
       "pkId": "PK174",
       "id": "ci/consumers/rightkit-app-lock/src/main.rs",
       "files": {
-        "Cargo.toml": "6ccfe86e963587c5c59ae08c35d89ba8fd4a7d1a8dbf47b26c58ce23660fc6c3",
+        "Cargo.toml": "f44727caf61b29840994ff99b0546ed4165cd78cf444df5f87778365684dfb3d",
         "README.md": "9cc7447052084fa1b4ab65aeb387567522dc9ebe32d50cefeda41da8fe1359be",
         "src/main.rs": "af73074f48e8e908b593a4b22d291d1dafc0fc0a1ce5ffccc1621c58383abd59"
       }
