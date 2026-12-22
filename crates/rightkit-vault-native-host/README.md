@@ -22,6 +22,17 @@ It fails closed: no key, an engine that is absent, unverified or refuses, a time
 
 `fill` now sends the page origin as `url` in the `vault.reveal` call, so an engine that limits the extension's reveal to a login the page matches can check it.
 
+## Registration (`register` module)
+
+A browser finds the host through a per-user manifest it reads from its own folder. `register::install` writes one copy of the bundled manifests per browser, with only `path` replaced by the host executable (parsed and serialised with serde_json; `rightkit_lockdown` is kept). `register::uninstall` and `register::status` act only on an entry whose `name` is the host name and whose `path` is the given host path; anything else is left and reported.
+
+* Source: a folder holding the bundled manifests `CHROMIUM_MANIFEST_FILE` and/or `FIREFOX_MANIFEST_FILE` (see `src/identity.rs`). Both checks (allowlist, lockdown) run before anything is written. A wildcard, a placeholder id, an empty allowlist or a bad manifest writes nothing. Neither file present is an error.
+* Host: an absolute path to an existing regular file.
+* Places, per user only: macOS under `Application Support` (`Google/Chrome`, `Chromium`, `BraveSoftware/Brave-Browser`, `Microsoft Edge`, `Mozilla`), Linux under `~/.config` and `~/.mozilla` (the folders `packaging/linux/install-native-hosts.sh` writes), and on Windows a caller-given folder plus `HKCU\Software\<vendor>\NativeMessagingHosts\<name>` default values. On Windows the Firefox file is `<name>.firefox.json`.
+* A browser whose profile folder is absent (macOS, Linux) is reported as `Skipped`; its profile folder is never created.
+* Writes are atomic (temporary file in the same folder, then rename; mode 0644 on Unix). A target that is a symbolic link is refused.
+* `Locations::current_user()` gives the real folders; tests pass temporary ones.
+
 ## What it refuses
 
 * A caller not named by the host manifests next to the executable (`com.rightpass.vault.json` `allowed_origins`, `com.rightpass.vault.firefox.json` `allowed_extensions`); wildcards or malformed ids make the manifest bad; an empty list admits nobody; ids are per browser family.
