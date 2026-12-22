@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.10
+
+- New module `store::encrypted` (feature `managed-store`; moved from HeardRight, heardright#349): `EncryptedHistory` opens a history in an encrypted database with its rebuild, quarantine and rotation rules. The host supplies its key and its recovery ledger. Additive.
+
 ## 0.1.9
 
 - Legacy `history.json` import: a verified import now shreds the plaintext source (overwrite, flush, delete) and logs `history_migration_shredded`. An unparseable source or a row-count mismatch renames it to `history.json.bak-<unix-ms>`, logs `history_migration_quarantined`, and the store still opens.

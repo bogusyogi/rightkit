@@ -289,6 +289,44 @@ impl Recorder {
         Ok(setup_id)
     }
 
+    /// The session whose capture is in progress. Waits for a `start` that is running.
+    pub fn active_session(&self) -> Option<String> {
+        self.active
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .as_ref()
+            .map(|capture| capture.setup_id.clone())
+    }
+
+    /// Discard the capture in progress, whichever session it belongs to, on a thread of its own:
+    /// for a window that hides while the user is recording. Does not block. Nothing is spawned when
+    /// none is in progress. Logs `onboarding_calibration_cancelled_hub_hidden` with the session and outcome.
+    pub fn cancel_when_hidden(&'static self) {
+        // Never wait here: `start` holds this lock while it opens the device, and the caller is
+        // the window's thread. A busy lock is a start or a stop in progress: let the thread see.
+        if matches!(self.active.try_lock().as_deref(), Ok(None)) {
+            return;
+        }
+        let spawned = std::thread::Builder::new()
+            .name("onboarding-calibration-hub-hidden".to_string())
+            .spawn(move || {
+                let Some(session_id) = self.active_session() else {
+                    return;
+                };
+                let outcome = self.cancel(&session_id, "hub_hidden");
+                (self.event_sink)(
+                    "onboarding_calibration_cancelled_hub_hidden",
+                    &format!("session_id={session_id} outcome={outcome:?}"),
+                );
+            });
+        if let Err(error) = spawned {
+            (self.event_sink)(
+                "onboarding_calibration_cancel_spawn_failed",
+                &error.to_string(),
+            );
+        }
+    }
+
     /// Idempotently discard an in-progress recording. The samples are dropped, never returned.
     pub fn cancel(&self, session_id: &str, restore_reason: &str) -> CancelOutcome {
         let _transition = self
@@ -408,4 +446,25 @@ pub fn selected_capture_device(
         device_id,
         platform_id: selected.and_then(|device| device_id.and_then(|_| device.platform_id.clone())),
     })
+}
+
+#[cfg(test)]
+mod hidden_window_tests {
+    use super::*;
+
+    #[test]
+    fn hiding_the_window_never_waits_for_a_start_in_progress() {
+        static RECORDER: Recorder = Recorder::new(|_, _| {});
+        assert_eq!(RECORDER.active_session(), None);
+        RECORDER.cancel_when_hidden();
+        let (done, finished) = std::sync::mpsc::channel();
+        let starting = RECORDER.active.lock().unwrap();
+        std::thread::spawn(move || {
+            RECORDER.cancel_when_hidden();
+            done.send(()).unwrap();
+        });
+        let returned = finished.recv_timeout(Duration::from_secs(5));
+        drop(starting);
+        assert!(returned.is_ok());
+    }
 }

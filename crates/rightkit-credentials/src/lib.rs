@@ -34,6 +34,7 @@ mod store;
 pub mod android;
 pub mod apple_helper;
 pub mod card_provider;
+pub mod database_key;
 #[cfg(feature = "db-adapter")]
 pub mod db_adapter;
 pub mod handoff;
@@ -67,6 +68,6 @@ pub use namespace::{
 pub use rotation::{RotationStatus, ROTATION_PENDING_SUFFIX};
 pub use secret::Secret;
 pub use store::{
-    create_rotation_lock_dir, Config, Diagnostics, GuardMode, Store, WriteIntent,
+    create_rotation_lock_dir, keyring_store, Config, Diagnostics, GuardMode, Store, WriteIntent,
     UNIVERSAL_GUARD_ENV,
 };

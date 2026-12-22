@@ -10,12 +10,50 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Create the directory a host passes to [`Config::rotation_lock_dir`] (and its parents) with the
-/// default permissions, and return it. The error is `"credential lock directory {dir}: {error}"`.
+/// and return it. On Unix the directory itself is made private to this user (`0700`), also when it
+/// already exists with wider permissions, because the rotation lock refuses any other. The error is
+/// `"credential lock directory {dir}: {error}"`.
 pub fn create_rotation_lock_dir(dir: impl Into<PathBuf>) -> std::result::Result<PathBuf, String> {
     let dir = dir.into();
-    std::fs::create_dir_all(&dir)
+    private_dir(&dir)
         .map_err(|err| format!("credential lock directory {}: {err}", dir.display()))?;
     Ok(dir)
+}
+
+fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        builder.mode(0o700);
+        builder.create(dir)?;
+        if std::fs::metadata(dir)?.permissions().mode() & 0o077 != 0 {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    builder.create(dir)
+}
+
+/// The store of `service` as the keyring crate lays credentials out ([`WindowsTarget::KeyringCompat`]),
+/// interactive and refused under a guard. The error is `"could not open secure store: {error}"`,
+/// or says that the platform has no secure storage.
+///
+/// [`WindowsTarget::KeyringCompat`]: crate::WindowsTarget::KeyringCompat
+pub fn keyring_store(service: &str) -> std::result::Result<Store, String> {
+    if !cfg!(any(windows, target_os = "macos", target_os = "linux")) {
+        return Err("secure storage is not supported on this platform".to_string());
+    }
+    let namespace = Namespace::new(service)
+        .map_err(|err| format!("could not open secure store: {err}"))?
+        .windows_target(crate::WindowsTarget::KeyringCompat);
+    Ok(Store::open(
+        Config::new(namespace)
+            .interaction(Interaction::Interactive)
+            .guard_mode(GuardMode::Deny),
+    ))
 }
 
 /// What a write may do to a credential that already exists. Every write a [`Store`] makes that

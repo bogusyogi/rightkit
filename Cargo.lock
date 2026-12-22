@@ -10728,7 +10728,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-audio"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "block2",
  "cpal",
@@ -11279,7 +11279,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-credentials"
-version = "0.5.14"
+version = "0.5.15"
 dependencies = [
  "block2",
  "getrandom 0.4.3",
@@ -11572,7 +11572,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-pill"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "core-foundation 0.10.1",
  "core-graphics",
@@ -11626,7 +11626,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-tauri"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "rightkit-audio",
  "rightkit-automation",
@@ -11647,11 +11647,12 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-telemetry"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "dirs",
  "libc 0.2.191",
  "objc2-foundation",
+ "rightkit-child-process",
  "rightkit-crash",
  "rightkit-dictation-core",
  "rightkit-feedback",
@@ -12645,7 +12646,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-overlay-win"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "rightkit-overlay",
  "windows-sys 0.61.2",
@@ -13262,9 +13263,10 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sync"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "rightkit-child-process",
+ "rightkit-db",
  "rightkit-fs",
  "rightkit-http",
  "rightkit-transcript-library",
@@ -13434,7 +13436,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-transcript-library"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "http",
  "rightkit-db",

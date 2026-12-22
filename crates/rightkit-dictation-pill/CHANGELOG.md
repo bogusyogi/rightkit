@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2
+
+- `clip_flow::{refresh_panel, dismissed_by_view, toggle_card}` and `host_glue::dispatch_route`, moved from HeardRight (heardright#349): resending a native panel its rows from one snapshot, the view's own dismissal, the open-or-close action of the recent card, and opening a route on the main thread with an answer that arrives exactly once. `ClipSource` converts from an `(id, primary, alternate)` row. Additive.
+- Uses `rightkit-overlay-win` 0.1.8.
+
 ## 0.3.1
 
 - Report-only mode (Prana SPK-1; additive). `session_policy::{PillMode, pill_mode, Reporter, dispatch_overlay_in_mode, dispatch_panel_in_mode, enforce_invariant_overlay_in_mode, enforce_invariant_panel_in_mode}`. `PillMode::Draw` reports then runs the existing `dispatch_*` / `enforce_*` unchanged; `PillMode::ReportOnly` reports and draws nothing and leaves `SessionFlags` alone. `pill_mode(notch_host_subscribed)` returns `ReportOnly` when a notch host that draws the session is subscribed. `Policy`, `Overlay`, `Panel` and `Facts` gain no field, so HeardRight's struct literals compile as before; HeardRight's pill keeps drawing until its host calls the new functions. `visibility_policy.rs` is not touched: the choice is made in `session_policy`. Not compiled here.
