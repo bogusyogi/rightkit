@@ -42,6 +42,7 @@ export function ImageViewerStage({
   panning,
   view,
   stageSize,
+  badgeSize,
   stageTransform,
   imageSize,
   tool,
@@ -80,6 +81,7 @@ export function ImageViewerStage({
   panning: boolean;
   view: ImageTransform;
   stageSize: ImageSize | null;
+  badgeSize: ImageSize | null;
   stageTransform: string;
   imageSize: ImageSize | null;
   tool: ImageTool;
@@ -201,9 +203,9 @@ export function ImageViewerStage({
           </div>
         </div>
       </div>
-      {stageSize && (
+      {badgeSize && (
         <div className="rk-iv-badge rk-iv-badge-left">
-          {stageSize.width} × {stageSize.height}
+          {badgeSize.width} × {badgeSize.height}
         </div>
       )}
       {siblingTotal > 1 && (
