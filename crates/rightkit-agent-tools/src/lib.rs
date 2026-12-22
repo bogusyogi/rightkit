@@ -29,6 +29,7 @@ pub mod installed_windows;
 mod journal;
 #[cfg(feature = "mcp-provider")]
 mod mcp_provider;
+mod model_commands;
 mod peer;
 mod spec;
 mod toolbox;
@@ -43,6 +44,7 @@ pub use backends::http::HttpEndpoint;
 pub use journal::{CompletedCall, CompletedCallJournal, JsonlJournal};
 #[cfg(feature = "mcp-provider")]
 pub use mcp_provider::ToolboxProvider;
+pub use model_commands::{CommandHostSlot, ModelCommands, MODEL_COMMAND_NAMES};
 pub use peer::CallContextExt;
 pub use spec::*;
 pub use toolbox::{

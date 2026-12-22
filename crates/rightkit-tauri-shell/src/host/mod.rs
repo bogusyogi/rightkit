@@ -66,8 +66,11 @@ pub mod app_update;
 #[cfg(all(feature = "host-services", feature = "crash"))]
 pub mod crash;
 pub mod legal;
+pub mod legal_fields;
 #[cfg(feature = "license")]
 pub mod license;
+#[cfg(feature = "license")]
+pub mod license_access;
 #[cfg(feature = "license")]
 pub mod license_runtime;
 #[cfg(feature = "models")]
@@ -75,6 +78,8 @@ pub mod models;
 pub mod policy;
 #[cfg(feature = "pro-bridge")]
 pub mod pro_bridge;
+#[cfg(feature = "pro-bridge")]
+pub mod pro_bridge_wiring;
 pub mod secrets;
 pub mod settings;
 

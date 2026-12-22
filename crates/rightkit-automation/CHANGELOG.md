@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.13
+
+- `log_window_queries_to`: a host-given sink for window query logs. Moved from HeardRight. (bogusyogi/heardright#349)
+
 ## 0.7.12
 
 - New `desktop::quick_fill` (Windows, feature `desktop-context`): the one-at-a-time fill flow over ports that the app supplies: pin the target, match, pick, prove the target again, reveal, type.

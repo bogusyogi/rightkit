@@ -41,6 +41,19 @@ pub fn native_drag_drop_payload(event: &tauri::DragDropEvent) -> Option<NativeDr
     }
 }
 
+/// Hand a native drag/drop event to `emit` as its renderer payload; an emit failure is logged.
+pub fn forward_drag_drop(
+    event: &tauri::DragDropEvent,
+    emit: impl FnOnce(&NativeDragDropPayload) -> Result<(), String>,
+    sink: fn(&str, &str),
+) {
+    if let Some(payload) = native_drag_drop_payload(event) {
+        if let Err(error) = emit(&payload) {
+            sink("native_drag_drop_emit_error", &error);
+        }
+    }
+}
+
 /// A host's renderer-event router: its route manifest, parsed once and kept. Declare it as a
 /// `static` and call [`RendererEvents::emit`].
 pub struct RendererEvents {

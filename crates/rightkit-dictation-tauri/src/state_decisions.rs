@@ -218,6 +218,16 @@ pub fn tray_look(state: &AppState) -> TrayLook {
     }
 }
 
+/// The state name of a tray look, as used in its icon file name.
+pub fn tray_state_name(look: TrayLook) -> &'static str {
+    match look {
+        TrayLook::Armed => "armed",
+        TrayLook::Recording => "recording",
+        TrayLook::Transcribing => "transcribing",
+        TrayLook::Disabled => "disabled",
+    }
+}
+
 /// What a committed state does to a "microphone is blocked" alert.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AlertSignal {

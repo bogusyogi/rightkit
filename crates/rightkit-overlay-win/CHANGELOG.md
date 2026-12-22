@@ -2,6 +2,7 @@
 
 ## 0.1.8
 
+- `arrange`, `layer_cache`, `splash_progress`, `SplashHandle::spawn_change`. Moved from HeardRight. (bogusyogi/heardright#349)
 - New module `splash` (moved from HeardRight, heardright#349): `SplashHost` opens one native splash card centred on the primary monitor and owns its window, loader clock, polling, hover and click regions, the shrink into a target rectangle and the order of retirement. The app gives its state (`SplashModel`), drawing (`SplashLook`) and actions (`SplashActions`).
 - New module `raster` (moved from HeardRight): a float raster for cached artwork, with CSS-style linear and radial gradients, a cover-fitted image, a frosted backdrop, a blurred glow, a disc and rounded corners.
 - New module `display_color` (moved from HeardRight): `DisplayTransform` maps sRGB pixels to a monitor's ICC profile, for layered windows that Windows does not colour manage.

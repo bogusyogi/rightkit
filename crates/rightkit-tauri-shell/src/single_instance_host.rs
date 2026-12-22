@@ -11,6 +11,22 @@ use crate::SingleInstanceGuard;
 use crate::{ClaimFailure, ClaimOptions, ClaimOutcome, InstanceMessage, SingleInstance};
 use std::sync::Mutex;
 
+/// Take the primary claim for a process that runs beside the app (a QA or developer session) and
+/// must not forward to it. A live copy is the error `running_message`; launches that arrive while
+/// the guard is held are ignored.
+pub fn hold(identifier: &str, running_message: &str) -> Result<SingleInstanceGuard, String> {
+    match SingleInstance::claim_with_options(
+        identifier,
+        ClaimOptions::with_legacy(identifier).holding_legacy(),
+        InstanceMessage::from_process(),
+        |_message| {},
+    ) {
+        ClaimOutcome::Primary(guard) => Ok(guard),
+        ClaimOutcome::Forwarded => Err(running_message.to_string()),
+        ClaimOutcome::Failed(failure) => Err(failure.to_string()),
+    }
+}
+
 /// Host event sink: `(event, detail)`.
 pub type EventSink = fn(&str, &str);
 

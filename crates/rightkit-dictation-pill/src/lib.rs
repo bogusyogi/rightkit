@@ -91,12 +91,14 @@ pub mod geometry;
 pub mod guardian;
 pub mod guardian_worker;
 pub mod hint;
+pub mod hint_catalog;
 pub mod hint_flow;
 pub mod hint_session;
 pub mod host_glue;
 pub(crate) mod lifecycle;
 pub mod look;
 pub mod native_view;
+pub mod painted_bars;
 pub(crate) mod pending;
 pub mod pill;
 pub mod regions;
@@ -106,6 +108,7 @@ pub mod screenshot_notice;
 pub mod session_host;
 pub mod session_policy;
 pub mod splash_handoff;
+pub mod splash_reveal;
 pub mod synth;
 pub mod text;
 pub mod tip;
@@ -129,6 +132,8 @@ pub mod noactivate;
 #[cfg(target_os = "windows")]
 pub mod supervisor;
 
+#[cfg(target_os = "macos")]
+pub mod appkit_window;
 #[cfg(target_os = "macos")]
 pub mod fullscreen_mac;
 #[cfg(target_os = "macos")]

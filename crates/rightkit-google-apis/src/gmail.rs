@@ -2,8 +2,10 @@ mod sync_full;
 pub use sync_full::FullSyncApi;
 pub use sync_full::{fetch_sync, fetch_sync_reporting, fetch_sync_with};
 mod pass_stats;
+mod quota;
 pub(crate) use pass_stats::observe_attempt;
 pub use pass_stats::SyncStats;
+use quota::Class;
 mod message_fetch;
 use message_fetch::{get_full, get_metadata};
 mod types;
@@ -178,7 +180,7 @@ pub async fn fetch_older(
     let ordered =
         batch_fetch::fetch_with_concurrency(&ids, batch_fetch::INITIAL_CONCURRENCY, |id| {
             let g = g.clone();
-            async move { get_full(&g, &id).await }
+            async move { get_full(&g, &id, Class::Person).await }
         })
         .await;
     let (messages, skipped) = batch_fetch::partition_outcome(ordered);
@@ -224,7 +226,7 @@ pub async fn list_labels(g: &Google) -> Result<Vec<LabelInfo>, GoogleError> {
 }
 
 /// Metadata-only fetch (`format=metadata`): headers + labels + date, NO body.
-/// Same 20 quota units as a full get, but no body bandwidth — used by the
+/// A third of the quota of a full get and no body bandwidth — used by the
 /// background backfill to make the list complete without downloading bodies.
 /// quota units per call.
 pub async fn list_message_page(
@@ -280,6 +282,16 @@ pub async fn fetch_full_batch(
     refresh_token: &str,
     ids: &[String],
 ) -> Result<SyncOutcome, String> {
+    full_batch(client_id, client_secret, refresh_token, ids, Class::Person).await
+}
+
+async fn full_batch(
+    client_id: &str,
+    client_secret: &str,
+    refresh_token: &str,
+    ids: &[String],
+    class: Class,
+) -> Result<SyncOutcome, String> {
     let g = Google::new(
         client_id.to_string(),
         client_secret.to_string(),
@@ -288,7 +300,7 @@ pub async fn fetch_full_batch(
     let ordered =
         batch_fetch::fetch_with_concurrency(ids, batch_fetch::INITIAL_CONCURRENCY, |id| {
             let g = g.clone();
-            async move { get_full(&g, &id).await }
+            async move { get_full(&g, &id, class).await }
         })
         .await;
     let (messages, skipped) = batch_fetch::partition_outcome(ordered);
@@ -297,17 +309,19 @@ pub async fn fetch_full_batch(
 
 /// [`fetch_full_batch`] that also reports the batch's rate-limit replies and the longest
 /// Retry-After among them, so a caller can wait that long before the next batch.
+/// For the archive download: it waits while the account's quota is needed elsewhere.
 pub async fn fetch_full_batch_reporting(
     client_id: &str,
     client_secret: &str,
     refresh_token: &str,
     ids: &[String],
 ) -> (Result<SyncOutcome, String>, SyncStats) {
-    pass_stats::collect(fetch_full_batch(
+    pass_stats::collect(full_batch(
         client_id,
         client_secret,
         refresh_token,
         ids,
+        Class::Archive,
     ))
     .await
 }
@@ -329,7 +343,7 @@ pub async fn fetch_metadata_batch(
     let ordered =
         batch_fetch::fetch_with_concurrency(ids, batch_fetch::INITIAL_CONCURRENCY, |id| {
             let g = g.clone();
-            async move { get_metadata(&g, &id).await }
+            async move { get_metadata(&g, &id, Class::Sync).await }
         })
         .await;
     let (messages, skipped) = batch_fetch::partition_outcome(ordered);

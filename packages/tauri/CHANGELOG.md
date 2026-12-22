@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.8
+
+- `showWindowUnless`. Moved from HeardRight; additive. (bogusyogi/heardright#349)
+
 ## 0.4.7
 Additive; existing exports unchanged.
 

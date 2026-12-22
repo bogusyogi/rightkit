@@ -19,6 +19,7 @@ mod redact;
 mod rotate;
 pub mod scrub;
 mod series;
+pub mod source_guard;
 #[cfg(feature = "tracing")]
 mod stderr_fmt;
 #[cfg(feature = "tracing")]

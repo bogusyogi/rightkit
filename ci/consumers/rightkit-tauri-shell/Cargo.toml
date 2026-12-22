@@ -7,4 +7,4 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-tauri-shell = { version = "=0.8.18", features = ["background-update", "menubar-helper", "logs"] }
+rightkit-tauri-shell = { version = "=0.8.19", features = ["background-update", "menubar-helper", "logs"] }

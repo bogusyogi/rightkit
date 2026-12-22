@@ -51,3 +51,18 @@ export function useFocusWhen<T extends HTMLElement = HTMLInputElement>(active: b
   }, [active]);
   return ref;
 }
+
+/** Props for the backdrop element of a host-drawn modal: a click on the backdrop itself or Escape closes. */
+export function backdropDismissProps(close: () => void): {
+  onClick(event: { target: EventTarget; currentTarget: EventTarget }): void;
+  onKeyDown(event: { key: string }): void;
+} {
+  return {
+    onClick: (event) => {
+      if (event.target === event.currentTarget) close();
+    },
+    onKeyDown: (event) => {
+      if (event.key === "Escape") close();
+    },
+  };
+}

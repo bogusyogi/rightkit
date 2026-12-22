@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.7
+
+- `reclaim_after_upgrade`: frees models an upgrade no longer uses. Moved from HeardRight. (bogusyogi/heardright#349)
+
 ## 0.3.6
 
 - Windows Whisper: the download pins `rightkit_models::suite::catalog::WHISPER_GGML_ARCHIVE_SHA256` (rightkit-models 0.7.4) instead of its own copy of the digest, and "installed" means the pinned `whisper_turbo_q5_k.bin` exists in the whisper dir. Before, only a `.gguf` file counted, so the shipped `.bin` archive installed and then failed with "Model archive did not contain the expected files". The prepared-marker fingerprint reads the same file.

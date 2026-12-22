@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+- Fix: `accounts.sync_all` stores a new account's 50 newest inbox messages and returns; the background loop runs the full sync. It used to wait for several hundred messages.
+- Fix: the archive download starts after an account's first full sync, and starts again after a later full sync to fetch the bodies that sync leaves out.
+
 ## 0.1.0
 - `drafts.send_email` errors that leave nothing in the outbox start with `not queued: `; a sent message whose outcome cannot be recorded says not to resend it.
 - `mail.list_attachments` fetches a listing stored without Content-IDs once more, and falls back to the stored one when Gmail cannot be asked.

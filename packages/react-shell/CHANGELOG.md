@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.2
+
+- `useHubSettings`, `useHubNavigation`, `playStateCue`, `createThemeAliases`, `markThemeMode`, `applyFontChoice` and headless `useTabList`. Moved from HeardRight; additive. (bogusyogi/heardright#349)
+
 ## 0.9.1
 No export or signature changes.
 

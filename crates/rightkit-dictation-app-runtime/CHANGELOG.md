@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.4
+
+- `host_bridges`: the media and telemetry bridges between the shell and the engine. Moved from HeardRight. (bogusyogi/heardright#349)
+- `supervisor_config_from_keys`: the engine supervisor's settings from the host's stored keys. Moved from HeardRight. (bogusyogi/heardright#349)
+
 ## 0.3.3
 
 - Add `host::app_binary_identity(version)`: the one-line app binary identity (version, executable file name, size, modification time) a host logs at startup. Additive only.

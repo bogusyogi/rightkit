@@ -91,7 +91,7 @@ export function useAccountSettings({ fallbackColor }: AccountSettingsOptions) {
     }),
     /** Null until the credentials are stored. */
     connect: hasCredentials
-      ? { disabled: !!busy, busy: busy === "connect", run: () => run("connect", addAccount) }
+      ? { disabled: !!busy && busy !== "sync", busy: busy === "connect", run: () => run("connect", addAccount) }
       : null,
   };
 }

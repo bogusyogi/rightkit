@@ -149,6 +149,22 @@ fn log_given_up(walk: &str, account_id: &str, outcome: &gmail::SyncOutcome) {
     ));
 }
 
+/// Store a sync result. A full sync brings headers only, so a finished archive download is
+/// started again: it walks from the newest mail and fetches just the messages without a body.
+pub(crate) fn apply_sync_work(
+    conn: &rightkit_db::rusqlite::Connection,
+    account_id: &str,
+    work: gmail::SyncWork,
+) -> Result<usize, String> {
+    let full = matches!(work, gmail::SyncWork::Full(_));
+    let stored = db::apply_sync_work(conn, account_id, work)?;
+    if full && db::get_setting(conn, &format!("full_archive:{account_id}"))?.as_deref() == Some("1")
+    {
+        db::set_setting(conn, &format!("download_all_active:{account_id}"), "1")?;
+    }
+    Ok(stored)
+}
+
 /// One bounded step of the "Download all mail" archive (T22): fetch FULL bodies
 /// for messages that don't have one yet, walking `messages.list` backward via a
 /// persistent cursor. Active only while `download_all_active:<acct>` is set

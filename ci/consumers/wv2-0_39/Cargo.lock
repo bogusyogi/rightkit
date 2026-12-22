@@ -3082,7 +3082,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-automation"
-version = "0.7.12"
+version = "0.7.13"
 dependencies = [
  "windows 0.62.2",
 ]
@@ -3118,7 +3118,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-control"
-version = "0.6.11"
+version = "0.6.12"
 dependencies = [
  "libc",
  "ring",
@@ -3285,7 +3285,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.18"
+version = "0.8.19"
 dependencies = [
  "block2",
  "libc",

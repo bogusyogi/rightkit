@@ -59,3 +59,18 @@ export function playTone(spec: ToneSpec, volumePercent = 50): void {
     // Best effort: an autoplay-suspended context skips the tone rather than blocking the UI.
   }
 }
+
+export interface PlayCueOptions<K> {
+  enabled: boolean | undefined;
+  /** Default 50. */
+  volume: number | undefined;
+  cueFor: (state: string | undefined) => K | null;
+  play: (cue: K, volume: number) => void;
+}
+
+/** Plays the cue of a state change when cues are on and the state has one. */
+export function playStateCue<K>(state: string | undefined, { enabled, volume, cueFor, play }: PlayCueOptions<K>): void {
+  if (!enabled) return;
+  const cue = cueFor(state);
+  if (cue) play(cue, volume ?? 50);
+}

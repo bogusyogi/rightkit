@@ -61,6 +61,9 @@ test("L255: tests behind a feature the gate leaves off are named; turning the fe
   assert.equal(judged("").length, 1);
   assert.match(judged("")[0], /^a: the gate never runs the tests behind host \(src\/host\.rs\)/);
   assert.deepEqual(judged("[workspace.a]\nfeatures = \"all\"\n"), []);
+  const built = (flag) => judged(`[workspace.a]\nextra_build = ["cargo test -p a --features host${flag}"]\n`);
+  assert.deepEqual(built(""), [], "a build step that runs the test counts");
+  assert.equal(built(" --no-run").length, 1, "one that only builds it does not");
 });
 
 test("L255: no crate of this repository has tests the gate leaves out", () => {

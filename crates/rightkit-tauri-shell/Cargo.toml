@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-tauri-shell"
-version = "0.8.18"
+version = "0.8.19"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Shared Tauri desktop shell for Right Suite apps: webview hardening, window state, native menu, tray, single instance, deep links, autostart, rich clipboard, watchdog and engine wiring."
@@ -40,7 +40,7 @@ logs = ["dep:rightkit-logs"]
 # Native event delivery rechecks each live webview; Tauri gates webview lookup behind unstable.
 host-services = ["dep:rightkit-app-settings", "dep:sha2", "tauri/unstable"]
 crash = ["dep:rightkit-crash"]
-license = ["host-services", "dep:rightkit-license"]
+license = ["host-services", "dep:rightkit-license", "dep:rightkit-credentials"]
 dialog = ["dep:tauri-plugin-dialog"]
 app-update = ["host-services", "dep:rightkit-app-update"]
 update = ["host-services", "dep:tauri-plugin-updater", "dep:reqwest", "dep:sha2", "dep:tokio", "dep:rustls"]
@@ -57,6 +57,8 @@ pro-bridge = ["license", "dep:rightkit-credentials"]
 app-lock = ["host-services", "dep:rightkit-credentials", "rightkit-credentials/os-auth"]
 # Authenticated macOS menu-helper & Shortcuts action transport; host supplies identities & actions.
 menubar-helper = []
+# PNG and desktop-wallpaper pixels for a natively painted surface (`image_pixels`).
+image-pixels = ["dep:image"]
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png", "image-ico"] }
@@ -64,9 +66,9 @@ rightkit-daemon = { version = "0.9.1", path = "../rightkit-daemon" }
 rightkit-job-queue = { version = "0.6.0", path = "../rightkit-job-queue", default-features = false, features = ["supervisor"], optional = true }
 rightkit-child-process = { version = "0.5.14", path = "../rightkit-child-process" }
 rightkit-app-settings = { version = "0.4.0", path = "../rightkit-app-settings", default-features = false, optional = true }
-rightkit-logs = { version = "0.4.0", path = "../rightkit-logs", default-features = false, optional = true }
-rightkit-crash = { version = "0.4.0", path = "../rightkit-crash", default-features = false, features = ["window-errors"], optional = true }
-rightkit-license = { version = "0.3.0", path = "../rightkit-license", default-features = false, features = ["update-auth"], optional = true }
+rightkit-logs = { version = "0.4.7", path = "../rightkit-logs", default-features = false, optional = true }
+rightkit-crash = { version = "0.4.5", path = "../rightkit-crash", default-features = false, features = ["window-errors"], optional = true }
+rightkit-license = { version = "0.3.6", path = "../rightkit-license", default-features = false, features = ["update-auth"], optional = true }
 rightkit-overlay = { version = "0.2.3", path = "../rightkit-overlay", optional = true }
 rightkit-pdf = { version = "0.3.3", path = "../rightkit-pdf", default-features = false, features = ["host"], optional = true }
 rightkit-models = { version = "0.7.0", path = "../rightkit-models", default-features = false, optional = true }
@@ -92,6 +94,7 @@ tokio = { version = "1", optional = true, features = ["macros", "time"] }
 # The release-status read builds its own client before any updater check has installed the ring provider.
 rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std"] }
 url = { version = "2", optional = true }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
