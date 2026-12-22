@@ -1,4 +1,5 @@
 import path from "node:path";
+import { COMMAND_TABLE, POLICY_TIERS } from "./command-table.mjs";
 import { classifyTokens, commandBaseName } from "./pipeline-tools.mjs";
 
 export class PipelineAdmissionError extends Error {
@@ -23,7 +24,10 @@ const ENV_INJECTION_KEYS = new Set(["env", "nodeOptions", "envFile", "shell"]);
 const SHELL_META = /[\0\r\n]|&&|\|\||[;|<>`]|\$\(|\$\{|\$[A-Za-z_]|%[A-Za-z_][A-Za-z0-9_]*%|\^\^/;
 export const hasShellMeta = (text) => SHELL_META.test(String(text));
 
+// The table's build-step commands, so a new one is admitted the day it exists, and the older ones named here. Never the whole table:
+// session-run runs any command it is given, and rustright-stage runs a script from the folder it is given.
 export const OWNER_SUBCOMMANDS = Object.freeze(new Set([
+  ...Object.keys(COMMAND_TABLE).filter((name) => COMMAND_TABLE[name][1] === POLICY_TIERS.gateOnly && name !== "rustright-stage"),
   "release", "build", "package", "publish", "upload", "deps", "publish-update", "hardening", "harden", "hardeningscan", "sign-windows",
   "sign-updater", "sign-mac-files", "sign-candidate", "engine-locate", "stage-sidecar", "init", "pe", "icons", "recipe-build",
   "signing-agent", "create-mac-updater", "mirror-root-artifact", "test", "web-build", "journeys-build", "windows-identity", "license-notices", "toolchain", "github",

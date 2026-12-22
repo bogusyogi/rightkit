@@ -1,4 +1,8 @@
 # Changelog
+## 0.6.120-rc.22
+- A new RightKit package needs no release of this tool before an app can use it. Admission asks crates.io who owns a `rightkit-*` crate the recorded versions do not hold, and admits it only when RightKit's publisher is its one owner; the `@rightkit` npm scope is RightKit's alone.
+- Every build-step command of the command table may be named in an app's release config. `provision-model` was refused as "not a known RightKit command" (MailRight).
+
 ## 0.6.120-rc.21
 - The ownership data lists the RightKit packages first published on 22 December 2026, among them `rightkit-vault-cli`, `rightkit-vault-engine`, `rightkit-vault-provider`, `rightkit-vault-workload`, `@rightkit/vault-extension-core`, `@rightkit/vault-web`, `rightkit-mail-engine` and `rightkit-mail-tauri`. Admission refused RightPass for using them.
 
