@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+Tests: the frame and lockdown checks the RightPass extension app ran from its `test/` folder now run in this package, in `src/frames.test.ts` and `src/lockdown.test.ts` (`pnpm run test`). Checks that repeated existing ones here were dropped, not copied.
+
 ## 0.1.0 (unpublished)
 
 New package. Pure rules for the RightPass browser extension (RP-C25, RP-C26, RP-C27, RP-C29, RP-C30, RP-C31, RP-C86). No runtime dependency, no `chrome.*` call, no theme, copy, layout or HTML; the app implements the browser side and renders.

@@ -4,6 +4,7 @@
 
 - New `register` module: `install`, `uninstall` and `status` register the host with each browser per user (macOS, Linux, Windows), from the bundled host manifests with only `path` replaced. `Locations::current_user()` gives the real folders. Writes are atomic and refuse symbolic link targets; a browser without its profile folder is skipped.
 - New `identity::Allowlist::{chromium_ids, firefox_ids}` accessors.
+- New `identity::manifest_dir`: where a program finds its host manifests (`Contents/Resources` in a packaged macOS app).
 - Windows only: new dependency `windows-registry` 0.6.
 
 ## 0.1.3

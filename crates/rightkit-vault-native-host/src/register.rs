@@ -105,6 +105,21 @@ pub enum Outcome {
     NotBundled,
 }
 
+impl Outcome {
+    /// A short lowercase label for reports.
+    pub fn label(self) -> &'static str {
+        match self {
+            Outcome::Written => "written",
+            Outcome::Removed => "removed",
+            Outcome::Present => "present",
+            Outcome::Absent => "absent",
+            Outcome::Foreign => "foreign",
+            Outcome::Skipped => "skipped",
+            Outcome::NotBundled => "not_bundled",
+        }
+    }
+}
+
 /// One result per browser, in [`BrowserTarget::ALL`] order.
 pub type Report = Vec<(BrowserTarget, Outcome)>;
 
