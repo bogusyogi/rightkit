@@ -36,6 +36,7 @@ where
         "rightkit_update_install",
         // An OS file and mailto association.
         "rk_shell_associations_set",
+        "mailto_set",
     ];
     move |invoke| {
         if held() {

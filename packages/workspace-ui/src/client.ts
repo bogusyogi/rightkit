@@ -187,7 +187,7 @@ export interface WorkspaceClient {
   // Drive
   listDriveFiles(accountId: string, folderId?: string, query?: string, pageToken?: string, shelf?: string, mimeFilter?: string): Promise<DriveListing>;
   driveStorageQuota(accountId: string): Promise<StorageQuota>;
-  driveUpload(accountId: string, filename: string, mimeType: string, data: number[], parentId?: string): Promise<DriveFile>;
+  driveUpload(accountId: string, filename: string, mimeType: string, dataB64: string, parentId?: string): Promise<DriveFile>;
   /** Downloads to the host's download folder and resolves to the saved path. */
   driveDownload(accountId: string, fileId: string, mimeType: string, filename: string): Promise<string>;
   driveCreateFolder(accountId: string, name: string, parentId?: string): Promise<DriveFile>;

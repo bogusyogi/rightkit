@@ -144,6 +144,7 @@ export { useAppSwitcher, mailWindowControlActions } from "./models/useAppSwitche
 export { useMailSearchBox } from "./models/useMailSearchBox.js";
 export type { SearchSuggestion } from "./models/useMailSearchBox.js";
 export { useAccountSwitcher } from "./models/useAccountSwitcher.js";
+export { useMailtoSetting } from "./models/useMailtoSetting.js";
 export { useMailSidebar } from "./models/useMailSidebar.js";
 export type { MailSidebarOptions } from "./models/useMailSidebar.js";
 export { useAccountSettings } from "./models/useAccountSettings.js";

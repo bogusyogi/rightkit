@@ -72,20 +72,19 @@ pub async fn drive_attach_file(
 const MAX_DRIVE_UPLOAD_BYTES: usize = 45 * 1024 * 1024;
 
 /// Upload a file to Drive (optionally under `parent_id`). SafeMutation (the new
-/// file is reversible via trash). The bytes go to the engine as base64.
+/// file is reversible via trash). The bytes arrive and go to the engine as base64.
 #[tauri::command]
 pub async fn drive_upload(
     engine: State<'_, rightkit_mail_engine::engine::Engine>,
     account_id: String,
     filename: String,
     mime_type: String,
-    data: Vec<u8>,
+    data_b64: String,
     parent_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    if data.len() > MAX_DRIVE_UPLOAD_BYTES {
+    if data_b64.len() > MAX_DRIVE_UPLOAD_BYTES.div_ceil(3) * 4 {
         return Err(format!("{filename} is too large to upload (max 45 MB)."));
     }
-    let data_b64 = rightkit_crypto::base64_encode(&data);
     rightkit_mail_engine::engine::forward(
         &engine,
         "workspace.drive_upload",

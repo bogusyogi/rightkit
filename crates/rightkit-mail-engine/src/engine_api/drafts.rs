@@ -26,6 +26,10 @@ use crate::runtime::timing::record;
 use crate::safety::{self, MutationClass};
 
 pub(crate) const SEND_EMAIL: &str = "drafts.send_email";
+/// `send_email` refused by the app lock before the outbox row exists, so the caller still holds the
+/// only copy and may send it again. A lock that lands later keeps the plain locked text, which must
+/// never be retried: the message may be queued or already sent. `useSend` matches this string.
+const SEND_NOT_ACCEPTED: &str = "not sent: the app locked before the message was accepted";
 pub(crate) const SCHEDULE_SEND: &str = "drafts.schedule_send";
 pub(crate) const SAVE_DRAFT: &str = "drafts.save_draft";
 pub(crate) const FIND_DRAFT_ID: &str = "drafts.find_draft_id";
@@ -209,11 +213,19 @@ fn send(ctx: &EngineCtx, req: &SendReq) -> Result<(), String> {
     let id = new_id();
     let aid = req.account_id.as_str();
 
-    let creds = ctx.write(|c| {
-        safety::guard(c, MutationClass::ReversibleMutation, "send", Some(aid))?;
-        db::outbox_enqueue(c, &id, aid, &raw)?;
-        Ok(read_creds_from_conn(c))
-    })?;
+    let creds = ctx
+        .write(|c| {
+            safety::guard(c, MutationClass::ReversibleMutation, "send", Some(aid))?;
+            db::outbox_enqueue(c, &id, aid, &raw)?;
+            Ok(read_creds_from_conn(c))
+        })
+        .map_err(|e| {
+            if crate::db_gate::is_locked_error(&e) {
+                SEND_NOT_ACCEPTED.to_string()
+            } else {
+                e
+            }
+        })?;
 
     let Some((cid, secret)) = creds else {
         fail_unsent(ctx, &id, "no credentials")?;
