@@ -1,6 +1,8 @@
 # RightKit CI
 
-Use [one gate entry](GATE-CONTRACT.md#public-gate-routes) for apps and agents. All four commands select a commit and run [preflight](GATE-PREFLIGHT.md). On a busy Dell or Mac, `rightkit-host-gate --to ci-only --commit HEAD` dispatches without taking the local compile lane. Use `--to ci` to require the local build first. Both wait for a successful matching run. See the [execution graph](PIPELINE-ARCHITECTURE.md#1-the-pipeline).
+**Local first; CI on request** (Adrian, 18 December 2026). Build, test and publish on the Mac or the Dell, and run CI only when he requests it. Use the Go `gate`: `gate fetch .`, `gate preflight .`, then `gate build . --workspace <crate>` for each crate named. When he requests CI, `gate ci . --workspace <crate>` compiles locally first and then watches the run; `gate remote .` skips the local compile and is only for a machine busy with other builds.
+
+`rightkit-host-gate`, `rightkit-gate` and `rustright cargo` are retired. Where a later section still names one, it describes the earlier gate; use the commands above.
 
 **Dispatch only.** Under [GC-T25](GATE-CONTRACT.md) a push, merge or pull request starts no workflow, including on `main`. Chrome archive pin recording also requires an explicit dispatch. The interim G17 exception ended on 13 December 2026 ([#2351](https://github.com/bogusyogi/rightkit/issues/2351)).
 
@@ -9,7 +11,7 @@ Use [one gate entry](GATE-CONTRACT.md#public-gate-routes) for apps and agents. A
 `publish.yml` qualifies sealed archives;
 `publish-direct.yml` uploads every green qualification run's sealed bytes as soon as it completes;
 `publish-reviewed.yml` promotes committed, reviewed candidates (locally qualified bytes).
-RightKit publishes from CI on request ([GC-T23](GATE-CONTRACT.md)): a gate-dispatched qualification that asks for publication publishes once every required check passes; a CI request without one publishes nothing. No publishing route requires a green `ci` run on any commit (GC-T23a): a publication is judged on the commit it publishes and the route's own checks (inputs, ancestry on main, seals, provenance, admission), and no route depends on push CI. Local qualification and publication stay available under GC-T22.
+RightKit publishes locally ([Publishing](#publishing)). When Adrian requests a CI publication instead ([GC-T23](GATE-CONTRACT.md)), a gate-dispatched qualification that asks for publication publishes once every required check passes; a CI request without one publishes nothing. No publishing route requires a green `ci` run on any commit (GC-T23a): a publication is judged on the commit it publishes and the route's own checks (inputs, ancestry on main, seals, provenance, admission), and no route depends on push CI. Local qualification and publication stay available under GC-T22.
 The public-repository guard rejects private forks.
 
 ## `@rightkit/release` tests: unit class and broker class
@@ -46,7 +48,7 @@ What is implemented today:
   generator) start only after class A passes. Content scans run on the exported HEAD. A required
   tool that is missing fails the scan.
 - `scripts/preflight.mjs` runs first: as the first step of `ci.yml`'s `plan` job on every run (every
-  other job needs `plan`; running it locally is optional and never a push precondition: no git hook runs it), at the start of `rk-pipeline preflight` and `loop` (before any canary, compile or dispatch)
+  other job needs `plan`; run it locally on the exact commit before every push too: Adrian requires it, rightkit#2199, and no git hook does it for you), at the start of `rk-pipeline preflight` and `loop` (before any canary, compile or dispatch)
   and as the first step of `publish.yml`'s `scans` job (every other job needs `scans`). It reads only the committed files of HEAD: no network, cargo, pnpm, broker or compile, a few
   seconds on any host. Its rules are the predicates the later stages already refuse with (consumer recipe hashes,
   npm surface & import closures, version copies, dispatcher helper digests, consumer locks, CRLF vs `.gitattributes`,
@@ -61,8 +63,8 @@ What is implemented today:
   (an unknown option, exit 2); CI's `plan` job runs preflight first and Class A runs in the gate's own local run before
   dispatch (G17) and in no hosted job. Native compile, clippy, rustdoc & package tests remain mandatory in publication qualification. The full gate
   `rightkit-gate [--base <ref>]` keeps full class A & B coverage; the local-build record
-  (`.rightkit-local-build.json`) grants local build & test, and RightKit publishes locally too (`right-release publish-local`, see Publishing below). On the Mac and the Dell cargo runs only through the broker: `rustright cargo`, or
-  the managed `cargo` shim (`cargo-guard.mjs`); plain cargo is refused. A deferred scan fails the gate. Each crate is its own
+  (`.rightkit-local-build.json`) grants local build & test, and RightKit publishes locally too (`right-release publish-local`, see Publishing below). Cargo runs only through the gate;
+  plain cargo is refused. A deferred scan fails the gate. Each crate is its own
   Cargo workspace with its own `crates/<x>/Cargo.lock`, `Cargo.toml`, `deny.toml` and `.cargo/audit.toml` (rightkit#1285): a change
   to one puts that crate and its path dependents in scope. A change to a root workspace file (toolchain, pnpm lock or workspace)
   puts every crate or package in scope.
@@ -294,15 +296,15 @@ gate report names it under "Now green" for removal in next commit.
 
 ## Working method
 
-1. Edit locally. Cargo, package test suites, installs & builds run locally through the gate, and CI qualifies.
+1. Edit locally. Cargo, package test suites, installs & builds run locally through the gate.
 2. Preview selection with `node scripts/ci/gate.mjs --plan --base <sha>`.
-3. Batch reviewed fixes, merge them, then dispatch the gate on the new main tip. Independent requests use separate concurrency groups.
+3. Run preflight on the exact commit, push your branch and merge its pull request. Dispatch CI only when Adrian requests it; independent requests use separate concurrency groups.
 4. Apply `fmt.patch` and `Cargo.lock.patch` (each changed `crates/*/Cargo.lock`) from the evidence with `git apply`, then commit.
 
 ## Two hosts, one owner
 
-- One integration owner owns HEAD, index, commits & pushes to `main`; workers edit disjoint paths in primary checkout.
-- Each dispatched native CI run qualifies its exact commit on both native runners. Owner reports commit & observed result.
+- `main` is protected: every change lands by pull request from its own branch (K18).
+- Each dispatched native CI run qualifies its exact commit on both native runners. Report the commit & observed result.
 - Green CI proves hosted qualification. Installed-build verification separately names installed commit.
 
 ## Publishing
@@ -319,7 +321,7 @@ only for a Linux-container origin (Adrian, 2026-11-25). The gate package `@right
 acceptance run admitted (`publish-local npm --archive`, GATE-CONTRACT NN31). Credentials, steps and who does what:
 `docs/PUBLISHING-CREDENTIALS.md`. The CI routes below serve a Linux origin only.
 
-Two routes, one uploader (`scripts/ci/upload.mjs`), and registry uploads exist only in Actions:
+Two CI routes, one uploader (`scripts/ci/upload.mjs`):
 
 - **GitHub qualification publishes directly** (Adrian, 2026-10-22: "As soon as the qualification passes on GitHub, GitHub can
   directly push it to npm and crates"). One dispatch of `publish.yml` from `main` of public `bogusyogi/rightkit`; when that run

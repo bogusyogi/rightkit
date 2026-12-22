@@ -4,6 +4,8 @@
 
 > **Locked 2026-10-28:** [docs/GATE-CONTRACT.md](GATE-CONTRACT.md) is the locked target-state contract; it changes only on Adrian's explicit reopen. This document & its tests describe current architecture/evidence until reconciliation is complete; the contract does not waive existing tests or invariants.
 >
+> **Current route (OD-01, 14 December 2026; local first, 18 December 2026):** agents build, test and publish on the Mac or the Dell through the Go `gate` (`gate fetch`, `gate preflight`, `gate build . --workspace <crate>`), and CI runs only when Adrian requests it. `rightkit-gate`, `rightkit-host-gate` and `rustright cargo` below describe the earlier launcher. Commands to use: [CI.md](CI.md).
+
 The [14 December gate amendment](GATE-CONTRACT.md#public-gate-routes) supersedes the older stage names throughout this history. The release tool owns packaging, installation, product QA and publication.
 
 The one path from a commit to a shipped package or app, for every repository that uses RightKit. Changed only by Adrian.
@@ -14,7 +16,7 @@ revision, because `scripts/ci/pipeline-contract.test.mjs`, which did, was delete
 
 ## 1. The pipeline
 
-Apps and agents call the launcher shipped in `@rightkit/release`. The trusted host command selects that same launcher. RustRight executes the committed step list. The app generator in `@rightkit/ci` selects the same engine and standard for hosted jobs. The reference Go CLI has no role in this route.
+Apps and agents call the launcher shipped in `@rightkit/release`. The trusted host command selects that same launcher. RustRight executes the committed step list. The app generator in `@rightkit/ci` selects the same engine and standard for hosted jobs.
 
 ```mermaid
 flowchart LR
@@ -78,7 +80,7 @@ broker enrollment) are reviewed by a person; no tool writes them.
 | Command | Step | Contract |
 |---|---|---|
 | `node scripts/preflight.mjs [--repo <dir>] [--commit <rev> \| --worktree] [--only <rule,...>] [--list] [--print-baseline]` | ① | Exit 0 pass, 1 findings, 2 could not run. Each finding is `FAIL <rule> (<Gnn>): <problem>`, then `     fix: <change>`; last line `preflight: …`. A finding listed in `ci/app-check-baseline.json` prints as `KNOWN <rule>: …` and does not fail; a listed one no longer found fails as `STALE baseline entry …`; `--print-baseline` prints the current identities for a person to paste. Never writes to the repository. |
-| *(no git hook)* | — | Commit and push run no gate and no local hook check (`docs/GATE-CONTRACT.md`): RightKit commits no `.githooks`, and `scripts/preflight.mjs` is optional locally and never a push precondition. CI's `plan` job runs it on explicit dispatch. Pushes and merges start no CI (GC-T25). |
+| *(no git hook)* | — | Commit and push run no gate and no local hook check (`docs/GATE-CONTRACT.md`): RightKit commits no `.githooks`. Agents run `scripts/preflight.mjs` themselves on the exact commit before every push (Adrian, rightkit#2199). CI's `plan` job runs it on explicit dispatch. Pushes and merges start no CI (GC-T25). |
 | `node scripts/ci/rk-pipeline.mjs preflight <unit...>` / `loop` | ①→② | Check of HEAD first; red starts no canary, compile or dispatch. Then `rk-preflight` / `rk-npm-preflight` per unit through the broker; receipts per unit and SHA. |
 | `node scripts/ci/rk-pipeline.mjs dispatch <unit...>` | ③ | Only with a green local receipt for HEAD, HEAD on origin; through the digest-pinned `rightkit-dispatch` adapter. |
 | `publish.yml` | ①→③ | `guard` → `scans` (preflight first) → `plan` → build lanes → `pack` → `verify` (windows-2025, xcode-27) → `verify-linux` → `qualified`. Every job needs `scans`. |
