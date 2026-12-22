@@ -172,8 +172,8 @@ impl Vault {
             .unwrap_or_default()
     }
 
-    /// A sealed record that belongs to this device's copy of the vault and is never synced: settings, generator
-    /// history, owner events. `None` if there is none.
+    /// A sealed record that belongs to this device's copy of the vault: settings, generator history, owner events. No
+    /// revision carries it, so it never syncs; a backup of the whole file does hold it. `None` if there is none.
     pub fn local_record(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>> {
         let root = &self.keys()?.root;
         let Some(value) = self

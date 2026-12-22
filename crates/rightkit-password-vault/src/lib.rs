@@ -34,20 +34,34 @@ pub mod device;
 #[cfg(feature = "engine")]
 pub mod engine;
 mod error;
+/// What the owner did with the vault, without its content.
+pub mod events;
+/// Generated passwords that were not saved, kept sealed on this device.
+pub mod generated;
 mod generator;
+pub mod hotp;
 mod keys;
 mod matcher;
 mod origin;
+pub mod passphrase;
 pub mod policy;
+pub mod recovery_codes;
+pub mod search;
 mod secret;
 pub mod template;
 pub mod totp;
+/// Collections kept off this device while travelling.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod travel;
+/// The vault files this device knows, and each one's defaults.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod accounts;
 mod vault;
 
 #[cfg(feature = "protected-unlock")]
 pub use device::{DeviceError, DeviceState, DeviceUnlock};
 pub use error::{Error, Result};
-pub use generator::{generate_password, PasswordOptions};
+pub use generator::{entropy_bits, generate_password, PasswordOptions, SitePolicy};
 pub use keys::{KdfParams, SecretKey};
 pub use matcher::{
     corpus_check, decide_app, fills_on_web, validate_rp_id, AppCase, AppId, AppSpec, Decision,
