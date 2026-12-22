@@ -91,6 +91,10 @@ extra_build = [
   { systems = ["macos"], cmd = "xcrun swiftc -O crates/rightkit-qa/macos/owner-pass-key/main.swift -o \"$GATE_TARGET_DIR/release/owner-pass-key\"", outputs = ["release/owner-pass-key"] },
 ]
 
+# The Quick Access fill plans and their tests are in the desktop module, off by default.
+[workspace.rightkit-automation]
+features = "desktop-context"
+
 # These three hold most of their code behind features that are off by default; the gate tests the sets their apps ship.
 [workspace.rightkit-password-vault]
 features = "engine,os-keystore,broker,client,protected-unlock,root-key"
