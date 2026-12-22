@@ -24,14 +24,17 @@ export function supportsNativePdfReading(): boolean {
   return isMac() && typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-type Props = ComponentProps<typeof LegacyPdfViewer>;
+type Props = ComponentProps<typeof LegacyPdfViewer> & {
+  /** Read with the system PDF view on macOS. Off by default: reading and editing share one renderer. */
+  systemReader?: boolean;
+};
 
 /** Native reading & PDF.js editing have separate document lifetimes. Once editing starts, keep
  * its renderer mounted so annotations, source commands & undo history retain their existing owner.
  */
-export function NativePdfDocument(props: Props) {
+export function NativePdfDocument({ systemReader = false, ...props }: Props) {
   const readOnly = props.readOnly ?? true;
-  const [legacy, setLegacy] = useState(() => !supportsNativePdfReading());
+  const [legacy, setLegacy] = useState(() => !systemReader || !supportsNativePdfReading());
   const [editingAction, setEditingAction] = useState<NativePdfEditingAction>();
   // Wave 2: Markup hands off to the PDF.js editor permanently for this document — the editor's
   // document lifetime rule (annotations, source commands & undo keep their existing owner) makes

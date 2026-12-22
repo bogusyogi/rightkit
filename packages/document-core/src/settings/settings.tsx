@@ -49,7 +49,7 @@ export interface Settings {
   /** Prose measure for the Markdown reading column (px). Wide tables and code fences may still
    *  break out of it; other formats keep their own surface sizing. */
   readingWidthPx: number;
-  /** Full available width by default; a centred reading column is opt-in. */
+  /** A centred reading column by default; full width is a choice in the Aa popover. */
   readingWidthMode: "full" | "column";
   /** Markdown-only overrides. Null follows the global Typography values above; see
    *  markdownReading.ts for the limits and the CSS variables they become. */
@@ -100,7 +100,7 @@ const DEFAULTS: Settings = {
   sourceFontSizePx: 12,
   lineHeight: 1.7,
   readingWidthPx: 700,
-  readingWidthMode: "full",
+  readingWidthMode: "column",
   markdownReadingWidthPx: MARKDOWN_READING_DEFAULTS.markdownReadingWidthPx,
   markdownFontSizePx: MARKDOWN_READING_DEFAULTS.markdownFontSizePx,
   markdownLineHeight: MARKDOWN_READING_DEFAULTS.markdownLineHeight,
@@ -142,7 +142,10 @@ function parseSettingsDocument(stored: SettingsValues): Settings {
     1100,
     Math.max(480, Number(merged.readingWidthPx) || DEFAULTS.readingWidthPx),
   );
-  merged.readingWidthMode = merged.readingWidthMode === "column" ? "column" : "full";
+  // Settings saved before the redesign carry a retired theme id and the old full-width default.
+  const retiredTheme = typeof stored.themeId === "string" && stored.themeId in REMOVED_THEME_IDS;
+  merged.readingWidthMode =
+    retiredTheme || merged.readingWidthMode === "column" ? "column" : "full";
   Object.assign(merged, normalizeMarkdownReading(merged));
   merged.motion = merged.motion === "reduce" || merged.motion === "full" ? merged.motion : "system";
   return merged;

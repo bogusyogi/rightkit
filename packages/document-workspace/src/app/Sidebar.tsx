@@ -81,7 +81,7 @@ function SidebarImpl({ mode, setOpen, ...props }: SidebarProps & {
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const sidebarWidth = dragWidth ?? savedWidth ?? mirrorWidth;
 
-  // Ctrl+E (App dispatches this) toggles the sidebar from anywhere in the app.
+  // Ctrl+\ (App dispatches this) toggles the sidebar from anywhere in the app.
   useEffect(() => {
     const toggle = () => setOpen((o) => !o);
     window.addEventListener(documentEvent("toggle-sidebar"), toggle);

@@ -389,7 +389,7 @@ export function ExplorerSections({
             >
               <span className="vr-x-caret" aria-hidden />
               <span className="vr-x-icn" aria-hidden>
-                <FileTypeIcon format={file.format} path={file.path ?? file.name} size={14} />
+                <FileTypeIcon format={file.format} path={file.path ?? file.name} size={22} />
               </span>
               <span className="vr-x-name">{file.name}</span>
             </button>
@@ -452,7 +452,7 @@ export function ExplorerSections({
                     >
                       <span className="vr-x-caret" aria-hidden />
                       <span className="vr-x-icn" aria-hidden>
-                        <FileTypeIcon format={r.format as DocFormat} path={description} size={14} />
+                        <FileTypeIcon format={r.format as DocFormat} path={description} size={22} />
                       </span>
                       <span className="vr-x-name">{r.displayName}</span>
                       {open && <span className="vr-x-open" title="Open in a tab" aria-hidden />}

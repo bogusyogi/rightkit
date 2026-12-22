@@ -15,7 +15,7 @@
 }
 
 /* Markdown Hybrid editor — ProseMirror owns editable prose, raw blocks stay source-only.
-   Full available width by default; an optional reading column uses Settings.readingWidthPx
+   A centred reading column (Settings.readingWidthPx) by default; full width is optional
    via --doc-measure, selectable in Aa. The document fills the scroller and insets its text
    with padding, so wide tables and code fences can break out of the measure a little — up to the
    edge margin, never past it, so the hidden-x scroller can't clip them. --vr-doc-pad/--vr-breakout

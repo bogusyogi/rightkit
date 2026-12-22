@@ -1,11 +1,9 @@
-// Wave 3 right-hand toolbar capsule: the "Aa" text-size popover (text formats) and the Info
-// inspector toggle. Sits in the title bar's right pill area next to the per-format mode controls.
+// The "Aa" text popover of the bottom bar (text formats only).
 // The Aa popover is document-only: it steps the same per-surface zoom setting the Ctrl/Cmd+wheel
 // handler in useDocumentZoom drives. App-wide look (theme, interface font) lives in the sidebar
 // footer's Appearance menu and Settings → Theme — not here.
 import { isMarkdownFormat } from "../../documents/capabilities.js";
 import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
-import { SidebarSimple } from "@phosphor-icons/react/dist/icons/SidebarSimple";
 import { TextAa } from "@phosphor-icons/react/dist/icons/TextAa";
 import type { LoadedDocument, ViewMode } from "@rightkit/document-core/documents/types";
 import { BUNDLED_FONTS } from "@rightkit/document-core/settings/fonts";
@@ -19,42 +17,11 @@ const AA_FORMATS = new Set<LoadedDocument["format"]>(["md", "mdx", "txt", "html"
 
 export const DocumentTools = memo(DocumentToolsImpl);
 
-function DocumentToolsImpl({
-  doc,
-  view,
-  inspectorOpen,
-  onToggleInspector,
-}: {
-  doc: LoadedDocument;
-  view: ViewMode;
-  inspectorOpen: boolean;
-  onToggleInspector: () => void;
-}) {
-  return (
-    <div className="flex items-center gap-0.5">
-      {AA_FORMATS.has(doc.format) ? <TextAppearanceButton doc={doc} view={view} /> : null}
-      <button
-        id="vr-inspector-toggle"
-        type="button"
-        aria-pressed={inspectorOpen}
-        aria-controls="vr-info-inspector"
-        aria-label={inspectorOpen ? "Hide document info" : "Show document info"}
-        title={inspectorOpen ? "Hide info" : "Show info"}
-        onClick={onToggleInspector}
-        className={`vr-press vr-focus flex h-7 w-7 items-center justify-center rounded-full ${
-          inspectorOpen
-            ? "bg-copper/[0.14] text-copper-hi"
-            : "text-muted-2 hover:bg-ink/40 hover:text-paper"
-        }`}
-      >
-        {/* Mirrored sidebar glyph — the panel docks on the right. */}
-        <SidebarSimple size={17} weight="regular" aria-hidden className="-scale-x-100" />
-      </button>
-    </div>
-  );
+function DocumentToolsImpl({ doc, view }: { doc: LoadedDocument; view: ViewMode }) {
+  return AA_FORMATS.has(doc.format) ? <TextAppearanceButton doc={doc} view={view} /> : null;
 }
 
-const capsuleBtn = "vr-press vr-focus flex h-7 w-7 items-center justify-center rounded-full";
+const capsuleBtn = "vr-press vr-focus flex h-[34px] w-[34px] items-center justify-center rounded-[10px]";
 
 function TextAppearanceButton({ doc, view }: { doc: LoadedDocument; view: ViewMode }) {
   const [open, setOpen] = useState(false);
@@ -138,7 +105,7 @@ function AppearancePopover({
         role="dialog"
         aria-label="Text"
         tabIndex={-1}
-        className={`vr-pop vr-pop-menu-tr${closing ? " vr-pop-exit" : ""} no-print vr-glass-panel absolute top-[calc(100%+8px)] right-0 z-[60] w-[220px] max-h-[calc(100vh-8rem)] overflow-y-auto rounded-[18px] p-3.5 outline-none`}
+        className={`vr-pop vr-pop-menu-tr${closing ? " vr-pop-exit" : ""} no-print vr-glass-panel absolute bottom-[calc(100%+8px)] right-0 z-[60] w-[220px] max-h-[calc(100vh-8rem)] overflow-y-auto rounded-[18px] p-3.5 outline-none`}
       >
         <h4 className="mb-1.5 font-sans text-chrome-xs font-semibold text-muted-2">Text size</h4>
         <div className="flex h-10 overflow-hidden rounded-xl bg-paper/5">

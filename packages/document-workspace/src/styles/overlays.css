@@ -1,0 +1,43 @@
+/* Shared overlay rules: dialogs, menus, toasts and the find bar. */
+
+/* Dialogs: 20px radius, sans title, actions at the right. */
+.vr-pop-modal {
+  border-radius: 20px;
+}
+/* Settings fills its dialog edge to edge. */
+.vr-pop-modal:has(> .vr-rk) {
+  padding: 0;
+}
+.vr-pop-modal h2 {
+  font-size: 18px;
+  font-weight: 550;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+}
+/* Toast action: a ringed pill that stays readable on the capsule. */
+.vr-toast-row button {
+  font-weight: 600;
+}
+
+/* Find bar pressed toggles keep an outline in forced colours. */
+@media (forced-colors: active) {
+  .vr-pop-modal,
+  .vr-capsule,
+  .vr-pop {
+    border: 1px solid CanvasText;
+  }
+  button[aria-pressed="true"],
+  button[aria-selected="true"],
+  button[aria-checked="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
+/* The find bar scrolls inside its own rounded box, so its shadow never shows square corners. */
+[data-vr-toolbar-find] {
+  border-radius: 22px;
+}
+[data-vr-toolbar-find] .vr-capsule {
+  background: var(--panel-2);
+}

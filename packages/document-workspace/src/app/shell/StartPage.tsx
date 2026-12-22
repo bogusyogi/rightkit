@@ -28,15 +28,15 @@ export function StartPage({
   onOpenRecent?: (entry: FileEntry) => void;
 }) {
   return (
-    <div className="flex min-h-full w-full min-w-0 max-w-full flex-col items-center justify-center gap-9 px-4 py-10 text-center sm:px-6">
+    <div className="vr-start">
       <section className="vr-rise flex w-full min-w-0 max-w-full flex-col items-center">
         <h1 className="[font-family:var(--font-wordmark)] text-[42px] leading-none tracking-[0.01em] text-paper">
-          View<span className="text-copper">Right</span>
+          View<span className="text-[color:var(--wordmark-accent)]">Right</span>
         </h1>
         <p className="mt-3 max-w-[440px] text-balance font-sans text-sm leading-relaxed text-muted">
           Open Markdown, text, HTML, Word documents, images and PDFs. Files stay on this computer.
         </p>
-        <div className="mt-6 flex w-full min-w-0 max-w-full flex-wrap items-center justify-center gap-2.5">
+        <div className="vr-start-open mt-6">
           <StartAction
             primary
             label="Open…"
@@ -44,6 +44,9 @@ export function StartPage({
             onClick={onOpenDialog}
             icon={<FolderOpen size={15} weight="regular" aria-hidden />}
           />
+          <p className="vr-start-drop">Drop files anywhere to open them</p>
+        </div>
+        <div className="vr-start-quick mt-4">
           <StartAction
             label="New document"
             hint="Ctrl+N"
@@ -65,15 +68,12 @@ export function StartPage({
         </div>
       </section>
       <section
-        className="vr-rise w-full min-w-0 max-w-[640px] rounded-2xl border border-dashed border-line p-4 sm:p-5"
+        className="vr-rise vr-start-recent"
         style={{ "--rise-delay": "90ms" } as CSSProperties}
       >
-        <div className="mb-3 flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-1 text-left">
-          <h2 className="font-sans text-chrome-md font-semibold text-paper">Recent</h2>
-          <span className="font-sans text-xs text-muted-2">Drop files anywhere to open them</span>
-        </div>
+        <h2 className="vr-start-heading">Recent</h2>
         {recents && recents.length > 0 && onOpenRecent ? (
-          <ul className="flex flex-col gap-0.5">
+          <ul className="vr-start-list">
             {recents.slice(0, 8).map((entry) => (
               <li key={entry.displayPath ?? entry.token}>
                 <RecentRow entry={entry} onOpen={() => onOpenRecent(entry)} />
@@ -81,9 +81,7 @@ export function StartPage({
             ))}
           </ul>
         ) : (
-          <p className="py-4 text-center font-sans text-xs text-muted-2">
-            Recently opened files appear here.
-          </p>
+          <p className="vr-start-empty">Recently opened files appear here.</p>
         )}
       </section>
     </div>
@@ -127,16 +125,12 @@ function StartAction({
       onClick={onClick}
       title={hint ? `${label} (${shortcutLabel(hintChord(hint))})` : label}
       aria-keyshortcuts={hint ? keyShortcutsAttr(hint) : undefined}
-      className={`vr-press vr-focus flex h-[34px] items-center gap-1.5 rounded-full border px-4 font-sans text-chrome-md font-medium ${
-        primary
-          ? "border-copper/40 bg-copper/15 text-copper-hi hover:bg-copper/25"
-          : "border-line bg-panel text-paper hover:border-muted-2 hover:bg-panel-2"
-      }`}
+      className={`vr-press vr-focus ${primary ? "vr-start-primary" : "vr-start-quiet"}`}
     >
       {icon}
       {label}
       {hint ? (
-        <kbd aria-hidden className="ml-1 font-mono text-chrome-xs opacity-60">
+        <kbd aria-hidden className="vr-start-kbd">
           {shortcutLabel(hintChord(hint))}
         </kbd>
       ) : null}
@@ -162,21 +156,15 @@ function RecentRow({ entry, onOpen }: { entry: FileEntry; onOpen: () => void }) 
       onClick={onOpen}
       title={entry.displayPath ?? entry.displayName}
       aria-label={`Open ${entry.displayName}`}
-      className="vr-press vr-focus flex h-9 w-full items-center gap-2.5 rounded-lg px-2 text-left hover:bg-panel-2"
+      className="vr-press vr-focus vr-recent-row"
     >
       {/* The icon carries its own role="img"+label; the button's aria-label already names the file. */}
-      <span aria-hidden className="flex w-5 shrink-0 justify-center text-muted-2">
+      <span aria-hidden className="vr-recent-tile">
         <FileTypeIcon format={entry.format} path={entry.displayPath ?? entry.displayName} size={16} />
       </span>
-      <span className="max-w-[38%] shrink-0 truncate font-sans text-chrome-sm font-medium text-paper">
-        {entry.displayName}
-      </span>
-      <span className="min-w-0 flex-1 truncate text-left font-mono text-chrome-xs text-muted-2">
-        {entry.displayPath}
-      </span>
-      {time && (
-        <span className="shrink-0 font-mono text-chrome-xs tabular-nums text-muted-2">{time}</span>
-      )}
+      <span className="vr-recent-name">{entry.displayName}</span>
+      <span className="vr-recent-path">{entry.displayPath}</span>
+      {time && <span className="vr-recent-time">{time}</span>}
     </button>
   );
 }

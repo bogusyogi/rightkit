@@ -33,7 +33,7 @@ const GROUPS: { title: string; items: [string, string][] }[] = [
       ["Ctrl Shift Tab", "Previous tab"],
       ["Ctrl 1–9", "Jump to tab (9 = last)"],
       ["Ctrl Shift A", "Show all tabs"],
-      ["Ctrl E", "Toggle sidebar"],
+      ["Ctrl E", "Edit, or finish editing"],
       ["Ctrl \\", "Toggle sidebar"],
     ],
   },

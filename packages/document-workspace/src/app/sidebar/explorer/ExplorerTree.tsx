@@ -311,7 +311,7 @@ function nodeIcon(node: ExplorerNodeSpec): ReactNode {
   }
   if (node.kind === "file") {
     return (
-      <FileTypeIcon format={(node.format ?? "unknown") as DocFormat} path={node.path} size={14} />
+      <FileTypeIcon format={(node.format ?? "unknown") as DocFormat} path={node.path} size={22} />
     );
   }
   return <File size={15} weight="regular" aria-hidden />;

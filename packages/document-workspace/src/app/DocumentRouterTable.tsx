@@ -8,7 +8,7 @@ import {
   type ComponentProps,
   type RefObject,
 } from "react";
-import { effectiveReadEdit } from "./shell/readEdit.js";
+import { effectiveReadEdit, type EditingTabs } from "./shell/readEdit.js";
 import { DocumentRouter } from "../documents/DocumentRouter.js";
 import { capabilitiesFor } from "../documents/capabilities.js";
 import { isUntitled } from "@rightkit/document-core/documents/types";
@@ -60,6 +60,7 @@ function DocumentRouterTableImpl({
   livePaths,
   renderedPaths,
   views,
+  editing,
   contentScrollRef,
   onContentScroll,
   onDocumentWheel,
@@ -102,7 +103,8 @@ function DocumentRouterTableImpl({
   livePaths: ReadonlySet<string>;
   renderedPaths: Set<string>;
   views: Record<string, ViewMode>;
-  /** Wave 2 ephemeral per-doc Read/Edit modes — absent means "read". */
+  /** Which open documents are being edited. */
+  editing: EditingTabs;
   contentScrollRef: RefObject<HTMLDivElement | null>;
   onContentScroll: (e: React.UIEvent<HTMLDivElement>) => void;
   onDocumentWheel: (e: React.WheelEvent<HTMLDivElement>) => void;
@@ -262,7 +264,7 @@ function DocumentRouterTableImpl({
                   doc={doc}
                   active={isActive}
                   view={dView}
-                  readEdit={effectiveReadEdit(doc)}
+                  readEdit={effectiveReadEdit(doc, editing)}
                   subscribeEdits={subscribeEdits}
                   getEditSnapshot={getEditSnapshot}
                   getExternalSeq={getExternalSeq}

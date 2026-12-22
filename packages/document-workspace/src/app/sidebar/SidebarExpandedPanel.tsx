@@ -14,6 +14,7 @@ import { Gear } from "@phosphor-icons/react/dist/icons/Gear";
 import { MagnifyingGlass } from "@phosphor-icons/react/dist/icons/MagnifyingGlass";
 import { Palette } from "@phosphor-icons/react/dist/icons/Palette";
 import { FolderOpen } from "@phosphor-icons/react/dist/icons/FolderOpen";
+import { BookOpen } from "@phosphor-icons/react/dist/icons/BookOpen";
 import { IconButton } from "@rightkit/react-shell/react";
 import { useDismiss } from "@rightkit/platform-ui/headless";
 import { AppearanceMenu } from "../../settings/AppearanceMenu.js";
@@ -98,8 +99,21 @@ export function SidebarExpandedPanel({
         </IconButton>
       </div>
 
-      {/* Slim action row (mockup .s-actions): New button (formats + Open file… menu) + search +
-          open-file affordances. */}
+      {/* Search field at the top (mockup .find), then the slim action row (mockup .s-actions):
+          New button (formats + Open file… menu) and the open-file affordance. */}
+      <div className="vr-x-find-row">
+        <IconButton
+          ref={searchButtonRef}
+          label="Search documents"
+          aria-expanded={searchOpen}
+          aria-controls="vr-sidebar-document-search"
+          className="vr-x-find vr-press vr-focus"
+          onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+        >
+          <MagnifyingGlass size={16} weight="regular" aria-hidden />
+          <span>Search documents</span>
+        </IconButton>
+      </div>
       <div className="vr-x-actions">
         <button
           type="button"
@@ -113,16 +127,6 @@ export function SidebarExpandedPanel({
           <PlusIcon /> New
         </button>
         <span className="flex-1" />
-        <IconButton
-          ref={searchButtonRef}
-          label="Search documents"
-          aria-expanded={searchOpen}
-          aria-controls="vr-sidebar-document-search"
-          className="vr-press vr-focus flex h-7 min-w-7 items-center justify-center rounded px-1 text-muted hover:bg-ink/40 hover:text-paper"
-          onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
-        >
-          <MagnifyingGlass size={14} weight="regular" />
-        </IconButton>
         <IconButton label="Open file…" onClick={onOpenDialog} className={HEADER_BTN}>
           <FolderOpen size={14} weight="regular" />
         </IconButton>
@@ -192,11 +196,16 @@ export function SidebarExpandedPanel({
 
       {/* Footer — wordmark on the left, settings + appearance as icon buttons on the right. */}
       <div className="relative flex items-center justify-between border-t border-line px-3 py-2">
-        <span
-          data-vr-sidebar-footer-brand
-          className="min-w-0 truncate px-1 [font-family:var(--font-wordmark)] text-xl leading-none tracking-[0.01em] text-paper"
-        >
-          View<span className="text-copper">Right</span>
+        <span className="flex min-w-0 items-center gap-2">
+          <span aria-hidden="true" className="vr-rail-mark">
+            <BookOpen size={17} weight="regular" />
+          </span>
+          <span
+            data-vr-sidebar-footer-brand
+            className="min-w-0 truncate px-1 [font-family:var(--font-wordmark)] text-xl leading-none tracking-[0.01em] text-paper"
+          >
+            View<span className="text-[color:var(--wordmark-accent)]">Right</span>
+          </span>
         </span>
         <div className="flex items-center gap-1">
           <IconButton

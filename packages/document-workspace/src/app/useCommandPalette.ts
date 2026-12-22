@@ -1,4 +1,5 @@
 import { createElement, useMemo, type ComponentType } from "react";
+import { PencilSimple } from "@phosphor-icons/react/dist/icons/PencilSimple";
 import { File } from "@phosphor-icons/react/dist/icons/File";
 import { ClockCounterClockwise } from "@phosphor-icons/react/dist/icons/ClockCounterClockwise";
 import { FilePlus } from "@phosphor-icons/react/dist/icons/FilePlus";
@@ -35,6 +36,8 @@ interface PaletteDeps {
   recents: FileEntry[];
   active: LoadedDocument | null;
   activeEditable: boolean;
+  editing: boolean;
+  toggleEdit: () => void;
   titleFor: (doc: LoadedDocument) => string;
   activate: (path: string) => void | Promise<void>;
   openRecent: (entry: FileEntry) => undefined | Promise<unknown>;
@@ -74,6 +77,8 @@ export function useCommandPalette(d: PaletteDeps): PaletteItem[] {
     recents,
     active,
     activeEditable,
+    editing,
+    toggleEdit,
     titleFor,
     activate,
     openRecent,
@@ -225,6 +230,13 @@ export function useCommandPalette(d: PaletteDeps): PaletteItem[] {
       }
       if (activeEditable) {
         cmds.push({
+          id: "cmd:toggle-edit",
+          label: editing ? "Done editing" : "Edit this document",
+          hint: shortcutLabel("mod+e"),
+          icon: ic(PencilSimple),
+          run: toggleEdit,
+        });
+        cmds.push({
           id: "cmd:save",
           label: "Save",
           hint: shortcutLabel("mod+s"),
@@ -293,6 +305,8 @@ export function useCommandPalette(d: PaletteDeps): PaletteItem[] {
     recents,
     active,
     activeEditable,
+    editing,
+    toggleEdit,
     titleFor,
     activate,
     openRecent,

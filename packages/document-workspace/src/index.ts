@@ -28,7 +28,7 @@ export * from "./app/documentDrafts.js";
 export * from "./app/draftResolution.js";
 export * from "./app/markdownPaletteActions.js";
 export * from "./app/setupRecovery.js";
-export * from "./app/shell/DocStatsPill.js";
+export * from "./app/shell/TitleTools.js";
 export * from "./app/shell/DocumentTools.js";
 export * from "./app/shell/InfoInspector.js";
 export * from "./app/shell/StartPage.js";

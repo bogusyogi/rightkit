@@ -26,7 +26,7 @@ export const DIALOG_SLOTS = {
 
 const BTN = "vr-press vr-focus rounded px-3 py-1.5 text-xs font-normal";
 const CANCEL_CLASS = `${BTN} border border-line bg-transparent text-muted hover:text-paper`;
-const DANGER_CLASS = `${BTN} border border-line bg-transparent text-muted hover:border-danger/60 hover:text-paper`;
+const DANGER_CLASS = `${BTN} border border-line bg-transparent text-danger hover:border-danger`;
 const PRIMARY_CLASS = `${BTN} border-0 bg-copper/20 text-copper-hi hover:bg-copper/30`;
 const SECONDARY_CLASS = `${BTN} border border-line bg-transparent text-muted hover:border-copper hover:text-copper-hi`;
 
