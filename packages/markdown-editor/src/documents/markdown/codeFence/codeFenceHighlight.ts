@@ -279,7 +279,8 @@ export function codeFenceHighlightPlugin(): Plugin<CodeFenceHighlightState> {
     state: {
       init: (_config, state) => ({
         docSignature: docSignature(state),
-        decorations: DecorationSet.empty,
+        // A page opened again finds its tokens in the cache, so it is coloured from the first paint.
+        decorations: buildDecorations(state),
       }),
       apply: (tr, value, _oldState, newState) => {
         const meta = tr.getMeta(HIGHLIGHT_META) as
@@ -356,19 +357,20 @@ export function codeFenceHighlightPlugin(): Plugin<CodeFenceHighlightState> {
               if (isActive || isFenceInViewport(view, site.pos)) visibleSites.push(site);
               else offscreenSites.push(site);
             }
-            if (visibleSites.length === 0 && offscreenSites.length === 0) {
+            if (sites.length === 0) {
               metrics.completedJobs++;
               return;
             }
+            const pending = visibleSites.length + offscreenSites.length > 0;
             const highlighterStartedAt = performance.now();
-            if (FENCE_SYNTAX_TOKENS_ENABLED) {
+            if (FENCE_SYNTAX_TOKENS_ENABLED && pending) {
               try {
                 await getShikiHighlighter();
               } catch {
                 // Each fence retries through tokenizeFence and falls back to plain text.
               }
             }
-            metrics.highlighterLoadMs ??= performance.now() - highlighterStartedAt;
+            if (pending) metrics.highlighterLoadMs ??= performance.now() - highlighterStartedAt;
             // Visible / active first — this is the first useful paint.
             for (const site of visibleSites) {
               if (cachedTokens(site.key)) continue;

@@ -157,7 +157,6 @@ export * from "./settings/sections/MacFileAssociationsBlock.js";
 export * from "./settings/sections/PrivacySection.js";
 export * from "./settings/sections/ThemeSection.js";
 export * from "./settings/sections/TypographySection.js";
-export * from "./settings/sections/onOff.js";
 export * from "./state/explorer.js";
 export * from "./state/legal.js";
 export * from "./state/legalReceipt.js";

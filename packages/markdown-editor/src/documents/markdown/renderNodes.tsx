@@ -134,7 +134,7 @@ const RenderNode = memo(function RenderNode({ node }: { node: RootContent }): Re
     case "paragraph": {
       const text = nodeText(node).trim().toLowerCase();
       if (text === "[toc]") return <TableOfContentsMarker />;
-      return <p className="my-3 text-pretty leading-relaxed">{inline(node.children)}</p>;
+      return <p className="my-3 text-pretty">{inline(node.children)}</p>;
     }
     case "footnoteReference": {
       const id = node.identifier;

@@ -1,5 +1,5 @@
 import { SegmentedControl } from "@rightkit/react-shell/react";
-import { SettingsGroup } from "@rightkit/settings-ui";
+import { SettingRow, SettingsGroup } from "@rightkit/settings-ui";
 import { FONT_SIZES } from "@rightkit/document-core/settings/fonts";
 import { useSettings } from "@rightkit/document-core/settings/settings";
 import { MARKDOWN_READING_LIMITS } from "@rightkit/document-core/settings/markdownReading";
@@ -27,14 +27,28 @@ function MarkdownSlider({
 }) {
   const shown = value ?? fallback;
   return (
-    <div className="mb-3 last:mb-0">
-      <div className="mb-1 flex items-center justify-between font-mono text-xs text-muted-2">
-        <span>{text}</span>
-        <span>
-          {shown === null ? "full" : `${shown.toFixed(digits)}${unit}`}
-          {value === null ? " (follows Typography)" : ""}
+    <SettingRow
+      label={text}
+      description={
+        <span className="flex min-h-6 items-center justify-between gap-3">
+          <span>
+            {shown === null ? "full" : `${shown.toFixed(digits)}${unit}`}
+            {value === null ? " (follows the settings above)" : ""}
+          </span>
+          {value !== null && (
+            <button
+              type="button"
+              aria-label={`${label}: follow Typography`}
+              onClick={() => onChange(null)}
+              className="vr-press vr-focus rounded px-1.5 py-0.5 hover:bg-panel-2 hover:text-paper"
+            >
+              Follow Typography
+            </button>
+          )}
         </span>
-      </div>
+      }
+      stacked
+    >
       <input
         type="range"
         aria-label={label}
@@ -45,17 +59,7 @@ function MarkdownSlider({
         onChange={(e) => onChange(Number(e.target.value))}
         className="w-full accent-[var(--copper)]"
       />
-      {value !== null && (
-        <button
-          type="button"
-          aria-label={`${label}: follow Typography`}
-          onClick={() => onChange(null)}
-          className="vr-press vr-focus rounded px-1.5 py-0.5 font-sans text-xs text-muted-2 hover:bg-panel-2 hover:text-paper"
-        >
-          Follow Typography
-        </button>
-      )}
-    </div>
+    </SettingRow>
   );
 }
 
@@ -64,33 +68,44 @@ export function TypographySection() {
 
   return (
     <>
-      <SettingsGroup title="Size">
-        <SegmentedControl
-          label="Size"
-          options={FONT_SIZES.map((s) => ({
-            value: String(s.px),
-            label: s.label,
-            title: `${s.label} reading size (${s.px}px)`,
-          }))}
-          value={String(settings.fontSizePx)}
-          onChange={(v) => update({ fontSizePx: Number(v) })}
-        />
-      </SettingsGroup>
-
-      <SettingsGroup title="Line height">
-        <input
-          type="range"
-          aria-label="Reading line height"
-          min={1.3}
-          max={2.1}
-          step={0.05}
-          value={settings.lineHeight}
-          // A drag fires onChange on every pixel of movement; the settings store applies each change
-          // optimistically, serialises the native commits, and applyTokens skips unchanged variables.
-          onChange={(e) => update({ lineHeight: Number(e.target.value) })}
-          className="w-full accent-[var(--copper)]"
-        />
-        <div className="mt-1 font-mono text-xs text-muted-2">{settings.lineHeight.toFixed(2)}</div>
+      <SettingsGroup title="All documents">
+        <SettingRow label="Size">
+          <SegmentedControl
+            label="Size"
+            options={FONT_SIZES.map((s) => ({
+              value: String(s.px),
+              label: s.label,
+              title: `${s.label} reading size (${s.px}px)`,
+            }))}
+            value={String(settings.fontSizePx)}
+            onChange={(v) => update({ fontSizePx: Number(v) })}
+          />
+        </SettingRow>
+        <SettingRow label="Line height" description={settings.lineHeight.toFixed(2)} stacked>
+          <input
+            type="range"
+            aria-label="Reading line height"
+            min={1.3}
+            max={2.1}
+            step={0.05}
+            value={settings.lineHeight}
+            // A drag fires onChange on every pixel of movement; the settings store applies each change
+            // optimistically, serialises the native commits, and applyTokens skips unchanged variables.
+            onChange={(e) => update({ lineHeight: Number(e.target.value) })}
+            className="w-full accent-[var(--copper)]"
+          />
+        </SettingRow>
+        <SettingRow label="Contrast">
+          <SegmentedControl
+            label="Contrast"
+            options={[
+              { value: "normal", label: "normal", title: "Normal reading contrast" },
+              { value: "high", label: "high", title: "High reading contrast" },
+            ]}
+            value={settings.contrast}
+            onChange={(v) => update({ contrast: v })}
+          />
+        </SettingRow>
       </SettingsGroup>
 
       <SettingsGroup
@@ -124,18 +139,6 @@ export function TypographySection() {
           value={settings.markdownLineHeight}
           fallback={settings.lineHeight}
           onChange={(v) => update({ markdownLineHeight: v })}
-        />
-      </SettingsGroup>
-
-      <SettingsGroup title="Contrast">
-        <SegmentedControl
-          label="Contrast"
-          options={[
-            { value: "normal", label: "normal", title: "Normal reading contrast" },
-            { value: "high", label: "high", title: "High reading contrast" },
-          ]}
-          value={settings.contrast}
-          onChange={(v) => update({ contrast: v })}
         />
       </SettingsGroup>
 

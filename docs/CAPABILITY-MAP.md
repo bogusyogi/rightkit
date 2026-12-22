@@ -138,11 +138,11 @@ Capabilities: 313 (58 with fingerprints, 255 declaration-only). Internal owners 
 | disk-cleanup | `rightkit-disk-cleanup` | none | declaration-only | 0 | rightkit-disk-cleanup: published 0.2.5 (crates.io) |
 | doctor | `rightkit-doctor` | none | declaration-only | 0 | rightkit-doctor: published 0.2.0 (crates.io) |
 | document | `rightkit-docs` | none | declaration-only | 0 | rightkit-docs: published 0.1.8 (crates.io) |
-| document-core | `@rightkit/document-core` | none | declaration-only | 0 | @rightkit/document-core: published 0.3.2 (npm) |
+| document-core | `@rightkit/document-core` | none | declaration-only | 0 | @rightkit/document-core: published 0.3.3 (npm) |
 | document-io | `rightkit-docs` | advise | fingerprinted | 11 (0 block, 11 advise) | rightkit-docs: published 0.1.8 (crates.io) |
 | document-rendering | `@rightkit/doc-render` | advise | fingerprinted | 1 (0 block, 1 advise) | @rightkit/doc-render: published 0.2.2 (npm) |
 | document-workspace | `rightkit-document-workspace` | none | declaration-only | 0 | rightkit-document-workspace: published 0.3.3 (crates.io) |
-| document-workspace-ui | `@rightkit/document-workspace` | none | declaration-only | 0 | @rightkit/document-workspace: published 0.3.3 (npm) |
+| document-workspace-ui | `@rightkit/document-workspace` | none | declaration-only | 0 | @rightkit/document-workspace: published 0.3.5 (npm) |
 | docx | `rightkit-docs` | none | declaration-only | 0 | rightkit-docs: published 0.1.8 (crates.io) |
 | docx-editor | `@rightkit/docx-editor` | none | declaration-only | 0 | @rightkit/docx-editor: published 0.2.1 (npm) |
 | durable-memory | `rightkit-memory-store` | none | declaration-only | 0 | rightkit-memory-store: published 0.2.5 (crates.io) |
@@ -173,7 +173,7 @@ Capabilities: 313 (58 with fingerprints, 255 declaration-only). Internal owners 
 | governed-behavioral-learning | `rightkit-adapt` | none | declaration-only | 0 | rightkit-adapt: published 0.2.1 (crates.io) |
 | gpu | `rightkit-gpu` | none | declaration-only | 0 | rightkit-gpu: published 0.1.1 (crates.io) |
 | health-records | `rightkit-health` | none | declaration-only | 0 | rightkit-health: none recorded |
-| html-editor | `@rightkit/html-editor` | none | declaration-only | 0 | @rightkit/html-editor: published 0.3.0 (npm) |
+| html-editor | `@rightkit/html-editor` | none | declaration-only | 0 | @rightkit/html-editor: published 0.3.1 (npm) |
 | http-client | `rightkit-http` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-http: published 0.4.2 (crates.io) |
 | installation-identity | `rightkit-identity` | none | declaration-only | 0 | rightkit-identity: published 0.1.3 (crates.io) |
 | instance | `rightkit-instance` | none | declaration-only | 0 | rightkit-instance: published 0.2.0 (crates.io) |
@@ -200,7 +200,7 @@ Capabilities: 313 (58 with fingerprints, 255 declaration-only). Internal owners 
 | mail-tauri | `rightkit-mail-tauri` | none | declaration-only | 0 | rightkit-mail-tauri: published 0.1.1 (crates.io) |
 | mail-ui | `@rightkit/mail-ui` | none | declaration-only | 0 | @rightkit/mail-ui: published 0.4.2 (npm) |
 | managed-pty | `rightkit-pty` | none | declaration-only | 0 | rightkit-pty: published 0.1.3 (crates.io) |
-| markdown-editor | `@rightkit/markdown-editor` | none | declaration-only | 0 | @rightkit/markdown-editor: published 0.3.2 (npm) |
+| markdown-editor | `@rightkit/markdown-editor` | none | declaration-only | 0 | @rightkit/markdown-editor: published 0.3.3 (npm) |
 | mcp | `rightkit-mcp` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-mcp: published 0.10.2 (crates.io) |
 | media-fetch | `rightkit-media-fetch` | none | declaration-only | 0 | rightkit-media-fetch: published 0.2.1 (crates.io) |
 | media-gen-approvals | `rightkit-media-gen-approvals` | none | declaration-only | 0 | rightkit-media-gen-approvals: published 0.1.2 (crates.io) |
@@ -227,7 +227,7 @@ Capabilities: 313 (58 with fingerprints, 255 declaration-only). Internal owners 
 | ocr | `rightkit-ocr` | advise | fingerprinted | 3 (0 block, 3 advise) | rightkit-ocr: published 0.3.0 (crates.io) |
 | onboarding-ui | `@rightkit/onboarding` | advise | fingerprinted | 7 (0 block, 7 advise) | @rightkit/onboarding: published 0.6.14 (npm) |
 | onnx-runtime | `rightkit-onnx` | advise | fingerprinted | 4 (0 block, 4 advise) | rightkit-onnx: published 0.3.2 (crates.io) |
-| os-credential-store | `RightKitSwift`, `rightkit-credentials` | advise | fingerprinted | 7 (0 block, 7 advise) | RightKitSwift: published 0.10.0 (SwiftPM); rightkit-credentials: published 0.5.16 (crates.io) |
+| os-credential-store | `RightKitSwift`, `rightkit-credentials` | advise | fingerprinted | 7 (0 block, 7 advise) | RightKitSwift: published 0.11.0 (SwiftPM); rightkit-credentials: published 0.5.16 (crates.io) |
 | os-sandbox | `rightkit-sandbox` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-sandbox: published 0.7.0 (crates.io) |
 | owned-processes | `rightkit-child-process` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-child-process: published 0.5.18 (crates.io) |
 | owner-approvals | `rightkit-owner-approvals` | none | declaration-only | 0 | rightkit-owner-approvals: published 0.1.5 (crates.io) |

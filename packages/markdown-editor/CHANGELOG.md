@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.3
+
+- Fixed: code blocks keep their colours when a page is opened again or an edit is undone.
+- Fixed: paragraphs follow the line spacing setting. They had a fixed spacing.
+
 ## 0.3.2
 
 - Fixed: an MDX page follows the dark theme. Its light text was drawn on a white page.

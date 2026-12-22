@@ -29,6 +29,7 @@ import { errorMessage } from "@rightkit/document-core/state/errors";
 import { useDocumentRuntimeEffects } from "./useDocumentRuntimeEffects.js";
 import { useFormatDirtyState } from "./useFormatDirtyState.js";
 import { useHtmlSession, type HtmlConfirmState, type HtmlConflictState } from "./useHtmlSession.js";
+import { toast } from "@rightkit/platform-ui/headless";
 import { useDocumentLoader } from "./useDocumentLoader.js";
 import { useDocumentSaver } from "./useDocumentSaver.js";
 import { useDocumentWatcher, pickNextActive } from "./useDocumentWatcher.js";
@@ -378,12 +379,42 @@ export function useDocuments(deps: {
   // in localStorage can't hold text older than what's about to hit disk if something inspects it
   // mid-save. clearDraft/clearFileDraft (called after a successful save) already cancel the pending
   // write outright, so this and that together fully close the window.
+  // Word and image saves rebuild the whole file from the editor. With nothing changed that would
+  // rewrite a document the user only read, so a Save command leaves the file alone. Closing and
+  // conflict handling call the savers directly and are not affected. PDF is left out because its save
+  // is also what commits text still being typed.
+  const isUnchangedFile = useCallback(
+    (path: string) => {
+      const doc = openDocsRef.current.find((candidate) => candidate.path === path);
+      return (
+        !!doc &&
+        !isUntitled(path) &&
+        (doc.format === "docx" || doc.format === "image") &&
+        !isDirty(doc)
+      );
+    },
+    [isDirty, openDocsRef],
+  );
   const onSaveFlushed = useCallback(
-    (doc: LoadedDocument, options?: { silent?: boolean }) => {
+    async (doc: LoadedDocument, options?: { silent?: boolean }) => {
+      if (isUnchangedFile(doc.path)) {
+        if (!options?.silent) toast("No changes to save");
+        return doc.path;
+      }
       flushDraft(doc.path);
       return onSave(doc, options);
     },
-    [onSave],
+    [isUnchangedFile, onSave],
+  );
+  const onDocxSaveCommand = useCallback(
+    async (path: string, buffer: ArrayBuffer) => {
+      if (isUnchangedFile(path)) {
+        toast("No changes to save");
+        return true;
+      }
+      return onDocxSave(path, buffer);
+    },
+    [isUnchangedFile, onDocxSave],
   );
   const onSaveAsFlushed = useCallback(
     (doc: LoadedDocument) => {
@@ -637,7 +668,7 @@ export function useDocuments(deps: {
     onDocxSaveAs,
     onPrint,
     onSaveAsPdf,
-    onDocxSave,
+    onDocxSave: onDocxSaveCommand,
     onDocxChange,
     onPdfDirtyChange,
     docxSaver,

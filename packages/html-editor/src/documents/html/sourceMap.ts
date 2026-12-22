@@ -478,8 +478,14 @@ export function resolveSafeBlockTarget(
   const endTag = locToRange(loc?.endTag);
   if (!range || !startTag || !endTag || endTag.start < startTag.end)
     return refuse("no-source-range");
-  const expected = `${tagName}|${eligible.attrs?.find((attribute) => attribute.name === "id")?.value ?? ""}|${eligible.attrs?.find((attribute) => attribute.name === "class")?.value ?? ""}`;
-  if (!target.fingerprint.startsWith(expected)) return refuse("fingerprint-tag-id-class");
+  const attribute = (name: string) =>
+    eligible.attrs?.find((candidate) => candidate.name === name)?.value ?? "";
+  // The Safe preview's sanitizer drops ids that shadow a DOM property (`target`, `title`, `images`),
+  // so a preview block without an id still matches; its path, class and text decide.
+  const matches = [attribute("id"), ""].some((id) =>
+    target.fingerprint.startsWith(`${tagName}|${id}|${attribute("class")}`),
+  );
+  if (!matches) return refuse("fingerprint-tag-id-class");
   const innerRange = { start: startTag.end, end: endTag.start };
   const outerChecksum = sourceChecksum(source.slice(range.start, range.end));
   const innerSlice = source.slice(innerRange.start, innerRange.end);

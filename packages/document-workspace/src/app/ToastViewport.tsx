@@ -58,7 +58,7 @@ export function ToastViewport() {
   return (
     <ShellToastViewport
       bus={defaultToastBus}
-      className="no-print pointer-events-none fixed bottom-4 left-1/2 z-[95] flex max-h-[calc(100vh-2rem)] w-[min(24rem,calc(100vw-2rem))] -translate-x-1/2 flex-col items-center gap-2 overflow-y-auto"
+      className="vr-toasts no-print pointer-events-none fixed left-1/2 z-[95] flex max-h-[calc(100vh-2rem)] w-[min(34rem,calc(100vw-2rem))] -translate-x-1/2 flex-col items-center gap-2 overflow-y-auto"
       roles={{ error: "alert", info: null, success: null, warning: null }}
       renderRow={renderToastRow}
     />
