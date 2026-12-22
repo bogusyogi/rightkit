@@ -1,7 +1,7 @@
 ﻿import type { SiteRootGrant } from "./htmlInline.js";
 import { readRelativeScript } from "@rightkit/document-core/state/tauriBridge";
 import { buildPreviewHtml, isLocalRelative, joinRel, siteRootRelativeReadPath } from "./htmlInline.js";
-import { bridgeScript } from "./htmlBridgeScript.js";
+import { activityScript, bridgeScript } from "./htmlBridgeScript.js";
 import { htmlThemeStyleHtml } from "./htmlTheme.js";
 import { HTML_INLINE_EDITABLE_SELECTOR, htmlElementPathFromBody } from "./sourceMap.js";
 import { hostAppName } from "../../appName.js";
@@ -190,6 +190,11 @@ export async function buildInteractivePreviewHtml(
   const themeStyle = new DOMParser().parseFromString(htmlThemeStyleHtml(), "text/html").head
     .firstElementChild;
   if (themeStyle) head.insertBefore(doc.importNode(themeStyle, true), csp.nextSibling);
+
+  const activity = doc.createElement("script");
+  activity.setAttribute("data-vr-activity", "");
+  activity.textContent = activityScript(sessionId);
+  head.insertBefore(activity, csp.nextSibling);
 
   const bridge = doc.createElement("script");
   bridge.setAttribute("data-vr-link-bridge", "");
