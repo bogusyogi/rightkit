@@ -1,6 +1,7 @@
 import type { Mark, Node as ProseMirrorNode } from "prosemirror-model";
 import { serializeGfmTable } from "../tables/markdownTableSerializer.js";
 import { parseCodeFenceSource, serializeCodeFence } from "../codeFenceModel.js";
+import { pmBlockPrefix, recordedBlockSource } from "./pmBlockSourceRecord.js";
 
 /** Serialize a `code_fence` PM node back to fenced Markdown. */
 export function pmCodeFenceToMarkdown(node: ProseMirrorNode): string {
@@ -58,18 +59,15 @@ export function pmDocToMarkdown(doc: ProseMirrorNode) {
   let markdown = "";
   let blockIndex = 0;
   doc.forEach((node) => {
-    const storedPrefix = node.attrs.prefix ?? "";
-    // Parsed blocks retain their exact source prefix. Blocks created inside ProseMirror (Enter,
-    // splitBlock, pasted slices) have no source prefix, so synthesize Markdown's paragraph separator
-    // instead of concatenating them and erasing the user's rendered-editor line breaks on save.
-    const prefix = blockIndex > 0 && storedPrefix === "" ? "\n\n" : storedPrefix;
-    markdown += prefix + pmBlockToMarkdown(node);
+    markdown += pmBlockPrefix(node, blockIndex) + pmBlockToMarkdown(node);
     blockIndex++;
   });
   return markdown + (doc.attrs.trailing ?? "");
 }
 
 export function pmBlockToMarkdown(node: ProseMirrorNode, preserveRaw = true) {
+  const recorded = preserveRaw ? recordedBlockSource(node) : undefined;
+  if (recorded !== undefined) return recorded;
   if (node.type.name === "raw_block") return node.attrs.rawSource ?? "";
   if (node.type.name === "code_fence") return pmCodeFenceToMarkdown(node);
   if (node.type.name === "table") return pmTableToMarkdown(node);

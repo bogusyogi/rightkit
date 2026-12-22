@@ -20,6 +20,7 @@ import type { MarkdownSourceMap, MarkdownSourceNode } from "../core/MarkdownSour
 import type { MarkdownDocumentCore } from "../core/MarkdownDocumentCore.js";
 import { markdownHash } from "../core/markdownHash.js";
 import { markdownToPmDoc } from "./pmFromMarkdown.js";
+import { recordProjectedBlocks } from "./pmBlockSource.js";
 import { markdownHybridSchema } from "../markdownHybridSchema.js";
 import { incProjectionRebuilds } from "@rightkit/document-core/documents/perfEventCounters";
 
@@ -57,8 +58,9 @@ export function buildMarkdownBlockV2Attrs(
   range: { from: number; to: number },
   prefixRange: { from: number; to: number },
   _core: MarkdownDocumentCore,
+  searchFrom = 0,
 ): MarkdownBlockV2Attrs {
-  const node = findNodeAtRange(sourceMap, range);
+  const node = findNodeAtRange(sourceMap, range, searchFrom);
   const blockId = node?.id ?? "";
   const raw = source.slice(range.from, range.to);
   return {
@@ -79,11 +81,11 @@ export function buildMarkdownBlockV2Attrs(
 export function findNodeAtRange(
   sourceMap: MarkdownSourceMap,
   range: { from: number; to: number },
+  start = 0,
 ): MarkdownSourceNode | null {
-  for (const node of sourceMap.nodes) {
-    if (node.range.from <= range.from && node.range.to >= range.to) {
-      return node;
-    }
+  for (let index = start; index < sourceMap.nodes.length; index++) {
+    const node = sourceMap.nodes[index];
+    if (node && node.range.from <= range.from && node.range.to >= range.to) return node;
   }
   return null;
 }
@@ -147,17 +149,34 @@ function projectMarkdownToPmUncached(core: MarkdownDocumentCore, schema: Schema)
   if (schema === markdownHybridSchema) {
     const projected = markdownToPmDoc(source);
     const children: ProseMirrorNode[] = [];
+    const sources: string[] = [];
+    const nodes = snapshot.sourceMap.nodes;
+    let passed = 0;
     let priorEnd = 0;
     projected.forEach((node) => {
       const start = priorEnd + String(node.attrs.prefix ?? "").length;
-      const end = start + String(node.attrs.rawSource ?? "").length;
+      // A block without a position owns no text of its own.
+      const own = Number(node.attrs.sourceFrom ?? -1) < 0 ? "" : String(node.attrs.rawSource ?? "");
+      sources.push(own);
+      const end = start + own.length;
       const range = { from: start, to: end };
       const prefixRange = { from: priorEnd, to: start };
-      const v2 = buildMarkdownBlockV2Attrs(source, snapshot.sourceMap, range, prefixRange, core);
+      // Blocks come in source order, so a node that ends before this block is behind for good.
+      while (nodes[passed] && nodes[passed].range.to < start) passed++;
+      const v2 = buildMarkdownBlockV2Attrs(
+        source,
+        snapshot.sourceMap,
+        range,
+        prefixRange,
+        core,
+        passed,
+      );
       children.push(node.type.create({ ...node.attrs, ...v2 }, node.content));
       priorEnd = end;
     });
-    return schema.nodes.doc.create({ ...projected.attrs }, children);
+    const doc = schema.nodes.doc.create({ ...projected.attrs }, children);
+    recordProjectedBlocks(doc, sources, source);
+    return doc;
   }
   const tree = (() => {
     try {

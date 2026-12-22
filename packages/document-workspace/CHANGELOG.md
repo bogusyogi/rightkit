@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.13
+
+- An HTML page that froze the app while it was starting opens with scripts off the next time, with a button to turn them on. Before, restoring its tab froze every launch.
+- Uses markdown-editor 0.4.0.
+
 ## 0.3.12
 
 - Fixed: Find no longer calls a valid pattern “Invalid”. It says “Too complex” when a pattern could take too long, and accepts more everyday patterns.

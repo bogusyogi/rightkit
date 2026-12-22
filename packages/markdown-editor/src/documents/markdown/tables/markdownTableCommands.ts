@@ -1,3 +1,4 @@
+import { pmBlockSourceRange } from "../projection/pmBlockSource.js";
 import { keymap } from "prosemirror-keymap";
 import { Plugin as ProseMirrorPlugin } from "prosemirror-state";
 import type { Command, EditorState, Plugin, Transaction } from "prosemirror-state";
@@ -157,7 +158,7 @@ export function getMarkdownTableContext(state: EditorState): MarkdownTableContex
   if (selectedNode) {
     const columns = selectedNode.firstChild?.childCount ?? 0;
     const rows = selectedNode.childCount;
-    const sourceRange = sourceRangeFromTable(selectedNode);
+    const sourceRange = sourceRangeFromTable(state.doc, selectedNode);
     return {
       rows,
       columns,
@@ -170,7 +171,7 @@ export function getMarkdownTableContext(state: EditorState): MarkdownTableContex
   }
   if (!isInTable(state)) return null;
   const rect = selectedRect(state);
-  const sourceRange = sourceRangeFromTable(rect.table);
+  const sourceRange = sourceRangeFromTable(state.doc, rect.table);
   return {
     rows: rect.map.height,
     columns: rect.map.width,
@@ -191,14 +192,15 @@ export function getMarkdownTableSourceRange(state: EditorState): MarkdownTableSo
       : isInTable(state)
         ? selectedRect(state).table
         : null;
-  return table ? sourceRangeFromTable(table) : null;
+  return table ? sourceRangeFromTable(state.doc, table) : null;
 }
 
-function sourceRangeFromTable(table: ProseMirrorNode): MarkdownTableSourceRange | null {
-  const from = Number(table.attrs.sourceFrom ?? -1);
-  const to = Number(table.attrs.sourceTo ?? -1);
-  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from) return null;
-  return { from, to };
+function sourceRangeFromTable(
+  doc: ProseMirrorNode,
+  table: ProseMirrorNode,
+): MarkdownTableSourceRange | null {
+  const range = pmBlockSourceRange(doc, table);
+  return range ? { from: range.from, to: range.to } : null;
 }
 
 function guardedTableCommand(

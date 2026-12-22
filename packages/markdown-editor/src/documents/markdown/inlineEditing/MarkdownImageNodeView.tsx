@@ -1,3 +1,4 @@
+import { pmBlockSourceRange } from "../projection/pmBlockSource.js";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import type { EditorView, NodeView } from "prosemirror-view";
 import { NodeSelection } from "prosemirror-state";
@@ -195,10 +196,17 @@ export class MarkdownImageNodeView implements NodeView {
     const source = snapshot.logicalSource;
     const sourceFrom = Number(this.node.attrs.sourceFrom ?? -1);
     const sourceTo = Number(this.node.attrs.sourceTo ?? -1);
-    const from = sourceFrom;
-    const to = sourceTo;
-    // Validate source range; if invalid or node was created in PM (no source), fall back to PM markup edit
-    if (from < 0 || to < from || to > source.length) {
+    // The range attrs date from projection: move them by how far the block has moved since. An image
+    // whose text is no longer there (its own block was edited, or it has no source) is changed in the
+    // editor instead.
+    const doc = this.view.state.doc;
+    const block = doc.childAfter(pos).node;
+    const live = block ? pmBlockSourceRange(doc, block) : null;
+    const moved = live && block ? live.from - Number(block.attrs.sourceFrom ?? -1) : 0;
+    const from = sourceFrom + moved;
+    const to = sourceTo + moved;
+    const raw = this.node.attrs.rawSource as string | undefined;
+    if (sourceFrom < 0 || to < from || !raw || source.slice(from, to) !== raw) {
       const tr = this.view.state.tr.setNodeMarkup(pos, undefined, {
         ...this.node.attrs,
         src: nextSrc,
@@ -210,9 +218,6 @@ export class MarkdownImageNodeView implements NodeView {
       // Also attempt to sync to core via PM->source patch path (commitPmTransactionToCore will handle fallback)
       return null;
     }
-    // Verify rawSource matches current logical slice (defensive against stale mapping)
-    const raw = this.node.attrs.rawSource as string | undefined;
-    if (raw && source.slice(from, to) !== raw) return "Image changed in Source; reopen its editor.";
     const newMarkdown = imageNodeToMarkdown(
       this.node.type.create({
         ...this.node.attrs,

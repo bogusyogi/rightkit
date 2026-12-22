@@ -295,7 +295,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/config` | npm | 0.1.1 | 0.1.1 | 0.1.1 | ok |  | shared-presets | Shared presets for desktop apps: TypeScript configs, a Vite base config, a flat ESLint preset and Rust toolchain, cargo-deny, cargo-audit, rustfmt and cargo-about templates. |
 | `@rightkit/doc-render` | npm | 0.2.2 | 0.2.2 | 0.2.2 | ok | rightkit-doc-render-check-katex | document-rendering | Brand-neutral, read-only document renderer (Markdown, sanitized HTML, safe email frame) for Right Suite readers. |
 | `@rightkit/document-core` | npm | 0.3.6 | 0.3.6 | 0.3.6 | ok |  | document-core | Shared base for the document editors and the document workspace: document types and format registry, host bridge, drafts, diagnostics, settings store, find, print and toolbar primitives, and the one host-identity store. |
-| `@rightkit/document-workspace` | npm | 0.3.12 | 0.3.12 | 0.3.12 | ok |  | document-workspace-ui | Host-configured multi-format document workspace shell: tabs, sidebar, document router, loaders, savers, actions, settings and the PDF editor pane. |
+| `@rightkit/document-workspace` | npm | 0.3.13 | 0.3.13 | 0.3.13 | ok |  | document-workspace-ui | Host-configured multi-format document workspace shell: tabs, sidebar, document router, loaders, savers, actions, settings and the PDF editor pane. |
 | `@rightkit/docx-editor` | npm | 0.2.1 | 0.2.1 | 0.2.1 | ok |  | docx-editor | DOCX editing pane over @eigenpal/docx-editor with a host-owned toolbar, find, print and Markdown export. |
 | `@rightkit/hooks` | npm | 0.1.2 | 0.1.2 | 0.1.2 | ok | rightkit-hooks | lifecycle-hooks | Neutral lifecycle runtime shared by independently installable agent systems. |
 | `@rightkit/html-editor` | npm | 0.3.6 | 0.3.6 | 0.3.6 | ok |  | html-editor | HTML document editor and viewer: ProseMirror editing, sanitising and source view. |
@@ -308,7 +308,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/lint` | npm | 0.2.3 | 0.2.3 | 0.2.3 | ok | rightkit-lint | lint-rules | The RightKit lint rule set, the no-comments ratchet and the agent-prose ratchet every app runs. |
 | `@rightkit/logs` | npm | 0.1.9 | 0.1.9 | 0.1.9 | ok |  | structured-logging | Local-only structured logging and diagnostics client for Right Suite apps. |
 | `@rightkit/mail-ui` | npm | 0.4.5 | 0.4.5 | 0.4.5 | ok |  | mail-ui | Headless mail client: models, store, IPC client, sandboxed email frame and compose editor core. Screens belong to the app. |
-| `@rightkit/markdown-editor` | npm | 0.3.3 | 0.3.3 | 0.3.3 | ok |  | markdown-editor | Markdown and MDX editor: ProseMirror WYSIWYG, source mode, math, diagrams and properties panel. |
+| `@rightkit/markdown-editor` | npm | 0.4.0 | 0.4.0 | 0.4.0 | ok |  | markdown-editor | Markdown and MDX editor: ProseMirror WYSIWYG, source mode, math, diagrams and properties panel. |
 | `@rightkit/media-gen-ui` | npm | 0.2.1 | 0.2.1 | 0.2.1 | ok |  | media-gen-ui | Media-generation UI components (generate form, jobs, gallery, voices, models, recipes and production panels) over a host-supplied engine client. |
 | `@rightkit/media-ui` | npm | 0.3.10 | 0.3.10 | 0.3.10 | ok |  | media-ui | Brand-neutral media player and image viewer/editor for Right Suite apps. |
 | `@rightkit/ml-lab` | private | 0.2.0 | none recorded |  | private | rk-asr-wer, rk-bundle-qualify | ml-lab | Private ASR model tooling: a bake-off adapter contract with ten model adapters, a WER scorer, a bundle-size qualifier, and CoreML conversion and benchmark scripts. |
