@@ -86,6 +86,26 @@ pub(super) fn setup_deep_link(
     emit_mailto(&rightkit_tauri_shell::open_url::current_urls());
 }
 
+/// Open a link clicked in an email: an address in the composer, a web page in the system browser.
+/// Anything else, and every web page while outside changes are held, opens nothing.
+pub(super) fn open_link(url: &str) {
+    if url.starts_with("mailto:") {
+        emit_mailto(&[url.to_owned()]);
+        return;
+    }
+    if rightkit_mail_engine::outside::refuse("external link").is_err() {
+        return;
+    }
+    let url = url.to_owned();
+    // The system handler can stall: keep it off the window's thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        use rightkit_tauri_shell::opener::{open_checked, SystemOpener};
+        if let Err(e) = open_checked(&SystemOpener, &url) {
+            rightkit_mail_engine::write_perf_diag(&format!("email link not opened: {e}"));
+        }
+    });
+}
+
 fn emit_mailto(urls: &[String]) {
     let Some((app, event)) = MAIL_LINKS.get() else {
         return;

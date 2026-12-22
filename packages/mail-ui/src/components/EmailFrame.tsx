@@ -60,6 +60,14 @@ function prepareBody(html: string, loadImages: boolean): string {
     const srcset = source.getAttribute("srcset") || "";
     if (/\bhttps?:|\bdata:image\//i.test(srcset)) source.removeAttribute("srcset");
   });
+  // Every link asks for a new window: the shell refuses the window and opens the address in the
+  // system browser. In-place navigation is blocked by the page's CSP, and WebKit runs no listener
+  // of ours in a frame without scripts, so nothing else can act on a click.
+  doc.querySelectorAll("a[href], area[href]").forEach((link) => {
+    if ((link.getAttribute("href") || "").trim().startsWith("#")) return;
+    link.setAttribute("target", "_blank");
+    link.setAttribute("rel", "noopener noreferrer");
+  });
   return doc.body.innerHTML;
 }
 
@@ -279,7 +287,8 @@ export function EmailFrame({
     <iframe
       ref={ref}
       className={className}
-      sandbox="allow-same-origin"
+      // allow-popups: a clicked link reaches the shell, which opens no window (see prepareBody).
+      sandbox="allow-same-origin allow-popups"
       srcDoc={buildReaderDoc(body, look ?? mailReaderDocument())}
       title={title}
       onLoad={() => {

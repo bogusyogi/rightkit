@@ -11408,7 +11408,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rightkit-deep-link"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
 ]
@@ -12277,7 +12277,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mail"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "rightkit-search",
  "serde",

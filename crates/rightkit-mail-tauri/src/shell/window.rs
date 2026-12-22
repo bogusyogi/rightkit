@@ -36,6 +36,14 @@ pub(super) fn app_setup(
             shell.traffic.set_inset(&win, x, y);
         }
     }
+    // A link in an email asks for a new window. macOS routes that through the shell's navigation
+    // policy; WebView2 would open a window of its own, so it is answered here.
+    if let Some(window) = app.get_webview_window(config.main_label) {
+        rightkit_tauri_shell::windows::route_new_windows_with(&window, |url| {
+            desktop::open_link(url);
+            true
+        });
+    }
     let default_window_icon = app.default_window_icon().cloned();
     for (label, window) in app.webview_windows() {
         apply_window_icon(&window, default_window_icon.clone(), &label);

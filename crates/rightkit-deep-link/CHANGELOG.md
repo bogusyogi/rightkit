@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 
 - Add `scheme_owner` (read-only) and `unregister_scheme`, which removes only the calling executable's own registration.
 

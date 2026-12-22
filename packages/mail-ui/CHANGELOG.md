@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.0
+- Links in an email open again: each asks for a new window, which the shell turns into the system browser. Scripts and forms stay blocked.
 - Fix: the thread list pages to the oldest local thread (`list_threads` cursor, unread, sort, limit; new `count_threads` / `countThreads`), then loads older mail from Gmail; `loadThreads(grow)` keeps loaded pages; `threads-invalidated` reloads.
 - Add `clearAttachmentCache`, `usePrivacySettings().attachments.clearCache` and the `attachmentCacheCleared` label.
 
