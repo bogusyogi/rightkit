@@ -300,7 +300,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/license` | npm | 0.3.6 | 0.3.6 | 0.3.6 | ok |  | licensing | Native licence invoke client & safe display views for Right Suite apps. |
 | `@rightkit/lint` | npm | 0.2.3 | 0.2.3 | 0.2.3 | ok | rightkit-lint | lint-rules | The RightKit lint rule set, the no-comments ratchet and the agent-prose ratchet every app runs. |
 | `@rightkit/logs` | npm | 0.1.8 | 0.1.8 | 0.1.8 | ok |  | structured-logging | Local-only structured logging and diagnostics client for Right Suite apps. |
-| `@rightkit/mail-ui` | npm | 0.3.0 | 0.2.2 | 0.3.0 | staged, not yet published |  | mail-ui | Mail client UI: inbox, reader, compose editor, recipients, attachments, account switcher and the mail store. |
+| `@rightkit/mail-ui` | npm | 0.3.0 | 0.3.0 | 0.3.0 | ok |  | mail-ui | Mail client UI: inbox, reader, compose editor, recipients, attachments, account switcher and the mail store. |
 | `@rightkit/markdown-editor` | npm | 0.2.0 | 0.2.0 | 0.2.0 | ok |  | markdown-editor | Markdown and MDX editor: ProseMirror WYSIWYG, source mode, math, diagrams and properties panel. |
 | `@rightkit/media-gen-ui` | npm | 0.2.1 | 0.2.1 | 0.2.1 | ok |  | media-gen-ui | Media-generation UI components (generate form, jobs, gallery, voices, models, recipes and production panels) over a host-supplied engine client. |
 | `@rightkit/media-ui` | npm | 0.3.6 | 0.3.6 | 0.3.6 | ok |  | media-ui | Brand-neutral media player and image viewer/editor for Right Suite apps. |
@@ -324,7 +324,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/theme` | npm | 0.3.5 | 0.3.5 | 0.3.5 | ok | rightkit-theme | theme-ui | Brand file to CSS tokens generator for Right Suite apps: light/dark/system, derived dark accent, WCAG contrast and hard-coded-colour checks, runtime brand application. |
 | `@rightkit/video-ui` | npm | 0.2.2 | 0.2.2 | 0.2.2 | ok |  | video-ui | Video editing components (timeline, inspector, colour and caption inspectors, transcript, changes, native preview player) over a host-supplied video engine and preview session; CutRight's application UI on ./app and its Tauri host on ./tauri. |
 | `@rightkit/waitlist-worker` | npm | 0.1.1 | 0.1.1 | 0.1.1 | ok |  | waitlist-worker | Cloudflare Worker that captures waitlist email signups in KV, rate-limits per IP and sends an optional Resend confirmation email. |
-| `@rightkit/workspace-ui` | npm | 0.3.0 | 0.2.1 | 0.3.0 | staged, not yet published |  | workspace-ui | Calendar, contacts, drive, tasks and meeting views and their navs, over a typed workspace client and state the host supplies. |
+| `@rightkit/workspace-ui` | npm | 0.3.0 | 0.3.0 | 0.3.0 | ok |  | workspace-ui | Calendar, contacts, drive, tasks and meeting views and their navs, over a typed workspace client and state the host supplies. |
 
 ## Version records without a manifest
 

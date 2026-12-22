@@ -1172,7 +1172,7 @@
       "@rightkit/license": "0.3.6",
       "@rightkit/lint": "0.2.3",
       "@rightkit/logs": "0.1.8",
-      "@rightkit/mail-ui": "0.2.2",
+      "@rightkit/mail-ui": "0.3.0",
       "@rightkit/markdown-editor": "0.2.0",
       "@rightkit/media-gen-ui": "0.2.1",
       "@rightkit/media-ui": "0.3.6",
@@ -1196,7 +1196,7 @@
       "@rightkit/updates": "0.2.5",
       "@rightkit/video-ui": "0.2.2",
       "@rightkit/waitlist-worker": "0.1.1",
-      "@rightkit/workspace-ui": "0.2.1"
+      "@rightkit/workspace-ui": "0.3.0"
     }
   },
   "legacyCargo": {
