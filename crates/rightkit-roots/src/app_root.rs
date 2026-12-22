@@ -905,6 +905,26 @@ impl AppRoot {
         self.migrate_impl(src, &opts, &make_link)
     }
 
+    /// Remove the temporary file a stopped migration of `src` left here, the one its state names,
+    /// without running the migration: for a caller that measures free space before it migrates.
+    /// Nothing happens when `src` does not exist or no migration of it is `Incomplete`. `src` is
+    /// not changed. Takes the writer lock.
+    pub fn remove_stopped_copy(&self, src: &Path) -> Result<(), AppRootError> {
+        if !src.is_absolute() || src.components().any(|c| c == Component::ParentDir) {
+            return Err(AppRootError::PathEscape(src.display().to_string()));
+        }
+        let csrc = match fs::canonicalize(src) {
+            Ok(c) => c,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        let _lock = self.lock_writer()?;
+        if let Some((MigrationState::Incomplete, state)) = self.read_state(&csrc)? {
+            self.remove_stopped_staging(&state)?;
+        }
+        Ok(())
+    }
+
     /// The completion state of the migration of `src` into this app root: `None` when no migration
     /// of `src` has started here (or `src` does not exist), otherwise what the last run left.
     /// `Incomplete` means the destination must not be used and the old root stays the authority. A
