@@ -467,6 +467,14 @@ export function HtmlViewer({
         const href = link?.getAttribute("data-viewright-href");
         if (href) openHref(href, false);
       }
+      // An image has no word to select, so a click on one shows only as focus (see `tabindex` in
+      // `neutralizePreviewLinks`). Focus is given back so the same image can be opened again.
+      const focused = attachedDoc?.activeElement;
+      if (focused?.tagName === "IMG" && !isInsideBlockEditor(focused)) {
+        (focused as HTMLElement).blur();
+        selectedElementRef.current = focused;
+        publishSelectedTarget();
+      }
       // Scriptless sandbox callbacks run normally in Chromium, but WKWebView blocks them. Its
       // parent and child focus APIs both remain false while native text selection is visibly active,
       // so selection itself is the only reliable signal. A one-node word range is WebKit's native
@@ -846,6 +854,10 @@ function neutralizePreviewLinks(html: string): string {
       anchor.setAttribute("href", broker.toString());
     }
   }
+  // A click on a linked image follows the link.
+  if (webKit)
+    for (const image of parsed.querySelectorAll("img[src]"))
+      if (!image.closest("a[href]")) image.setAttribute("tabindex", "-1");
   const doctype = parsed.doctype ? `<!doctype ${parsed.doctype.name}>` : "<!doctype html>";
   return `${doctype}${parsed.documentElement.outerHTML}`;
 }
