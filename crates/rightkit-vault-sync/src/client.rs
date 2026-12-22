@@ -356,6 +356,17 @@ impl SyncClient {
             .collect()
     }
 
+    /// How many of [`SyncClient::refused`] the log returned. The rest were written here and never sent.
+    pub fn refused_from_log(&self) -> usize {
+        let refused = self.st.derived.refused.keys();
+        refused
+            .filter(|id| {
+                let known = self.st.ops.get(*id);
+                known.is_some_and(|op| op.server_seq.is_some())
+            })
+            .count()
+    }
+
     /// Ids of the operations written here and not yet returned by the log.
     pub fn pending_ops(&self) -> Vec<String> {
         self.st
@@ -1077,6 +1088,7 @@ impl SyncClient {
         if self.st.self_revoked {
             return Err(Error::SelfRevoked);
         }
+        self.found_again()?;
         self.publish_roster(server, report)?;
         self.pull_wraps(server, report)?;
         let mut head = self.pull_ops(server, report)?;
@@ -1109,6 +1121,23 @@ impl SyncClient {
             .collect();
         report.rotation_demands = self.rotation_demands();
         report.refused_ops = self.refused();
+        Ok(())
+    }
+
+    /// The device that started the account queues its own enrolment again when a server refused it (a sign-in for
+    /// another account, say) and the account still has no device list. Without this one refusal would keep the account
+    /// from ever syncing.
+    fn found_again(&mut self) -> Result<()> {
+        if self.st.confirmed.head_seq() != 0
+            || !self.st.pending_roster.is_empty()
+            || self.st.roster.root() != self.keys.id()
+        {
+            return Ok(());
+        }
+        let entry = RosterEntry::bootstrap(&self.account, &self.keys);
+        self.st.roster.apply(&entry)?;
+        self.st.pending_roster.push(entry);
+        self.rederive();
         Ok(())
     }
 

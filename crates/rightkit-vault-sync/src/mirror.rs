@@ -232,7 +232,7 @@ impl Mirror {
             "pending_ops": self.client.pending_ops().len(),
             "conflicts": self.client.conflicts().len(),
             "delete_conflicts": delete_conflicts,
-            "refused_ops": self.client.refused().len(),
+            "refused_ops": self.client.refused_from_log(),
             "rotation_owed": self.client.rotation_demands().len(),
             "active_devices": self.client.roster().active_ids().len(),
             "deferred_exports": self.deferred.len(),
@@ -270,6 +270,27 @@ impl Mirror {
         }
         if report.purged_items > 0 {
             self.purge_due = true;
+        }
+        // Refused at the door: nothing of this device can be sent until its enrolment is taken.
+        if let Some((_, code)) = report.roster_refused.first() {
+            if !self.client.is_member() {
+                let another = code == "account_mismatch";
+                self.last = Last {
+                    code: if another {
+                        "account_mismatch"
+                    } else {
+                        "server_refused"
+                    },
+                    message: if another {
+                        "the sign-in is for another account than this vault's".to_string()
+                    } else {
+                        format!("the server refused this device: {code}")
+                    },
+                    at: self.last.at,
+                    retry_at: None,
+                };
+                return;
+            }
         }
         let waiting = report.deferred_until_ms;
         self.last = Last {

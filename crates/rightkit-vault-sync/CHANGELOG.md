@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.7
+
+- Fixed: when the server refused the first device of an account (a sign-in for another account), its enrolment was dropped for good. Nothing ever synced, even after the right sign-in, and the status still said `ok`. The enrolment is queued again on every pass, and the status is `account_mismatch`, or `server_refused` for another reason, until it is taken.
+- `refused_ops` in the status no longer counts this device's own unsent changes.
+
 ## 0.1.6
 
 - Making a recovery code starts from the newest device list and keys, so it no longer makes a key epoch beside another device's own. A second try sends every key again, to a device that joined in between as well.
