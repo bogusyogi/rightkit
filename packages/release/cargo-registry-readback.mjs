@@ -9,6 +9,23 @@ export function cargoIndexUrl(name) {
   return `https://index.crates.io/${prefix}/${lower}`;
 }
 
+/** The highest stable, unyanked version in a crate's index file; null when it has none. */
+export function newestStable(indexText) {
+  const stable = indexText.split(/\r?\n/).filter((line) => line.trim()).map((line) => JSON.parse(line))
+    .filter((record) => !record.yanked && /^\d+\.\d+\.\d+(\+|$)/.test(record.vers)).map((record) => record.vers);
+  const parts = (version) => version.split("+")[0].split(".").map(Number);
+  return stable.sort((a, b) => { const [x, y] = [parts(a), parts(b)]; return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; }).at(-1) ?? null;
+}
+
+/** Reads the index CDN, not crates.io/api: the API answers 429 when every crate is asked in one run. */
+export async function cargoIndexLatest(name, fetchImpl = fetch) {
+  const url = cargoIndexUrl(name);
+  const response = await fetchImpl(url, { headers: { accept: "text/plain", "user-agent": "rightkit-release" }, signal: AbortSignal.timeout(15_000) });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+  return newestStable(await response.text());
+}
+
 export async function verifyCargoRegistry({ name, version, sha256 }, deps = {}) {
   const fetchImpl = deps.fetch ?? fetch;
   const wait = deps.sleep ?? sleep;
