@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Requires `rightkit-password-vault` 0.3.0.
+
 ## 0.2.0 (unpublished)
 
 - Replaces the 0.1.0 passkey-rs adapter (#968), which had no origin, public-suffix or app-binding checks, with a platform-neutral core (RightPass W2-02, bogusyogi/rightkit#2021). `create`, `create_with`, `candidates`, `get`, `PasskeyCredential` (versioned JSON record that keeps unknown fields), `der_signature_from_raw`, `AAGUID`.

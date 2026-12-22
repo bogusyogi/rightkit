@@ -870,6 +870,8 @@ fn store(
         origins: Vec::new(),
         fields: BTreeMap::new(),
         secrets,
+        meta: None,
+        keep_history: false,
     };
     let saved = vault.save(draft, now).map_err(ve)?;
     *item = Some(saved.id);

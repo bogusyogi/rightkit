@@ -103,6 +103,8 @@ impl ImportedItem {
             origins: self.origins,
             fields: self.fields,
             secrets: self.secrets,
+            meta: None,
+            keep_history: true,
         }
     }
 }
