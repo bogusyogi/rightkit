@@ -3430,7 +3430,7 @@
       "pkId": "PK104",
       "id": "ci/consumers/rightkit-mail/src/main.rs",
       "files": {
-        "Cargo.toml": "859809746df5733cd29c256ed3501256bb629a6f8cc9c8828b754d44f8c06158",
+        "Cargo.toml": "0bd5213a3dc40af2d79730210cbcc75b07890ee82e85511db2d69bf26d2bf509",
         "README.md": "1e62d8d377f6cab0b814049bcb8ea95b9adca6f4bd5faec1aa8478f244bc1fd4",
         "src/main.rs": "cd820285e8c2994b194f01599a01de896de0ca1f2fb491e4d9f7e0d3c9d93974"
       }
@@ -3902,7 +3902,7 @@
       "pkId": "PK216",
       "id": "ci/consumers/rightkit-roots/src/main.rs",
       "files": {
-        "Cargo.toml": "ea200586444707bdf5b4e10a2e0d27d31b01f20f4cca87d610006ce1e14538f5",
+        "Cargo.toml": "a779b46e623b95dc2bc7a404a10af62581fafe11938f26c67047a0fbbc98611b",
         "README.md": "12b4b779080f18fb0a861dbb3d9d36024c55a81daf97c37404a97f4e8ea75dd5",
         "src/main.rs": "f03a9ef425aca03316582481fb87b64229d767481cd50f7a40520b9957b5f679"
       }
@@ -4254,7 +4254,7 @@
       "pkId": "PK196",
       "id": "ci/consumers/rightkit-deep-link/src/main.rs",
       "files": {
-        "Cargo.toml": "50c3c43280792d65afe4e564b402ae233cf9d31b13e09d626557186b46c1535e",
+        "Cargo.toml": "a8577f8d019cc6b5ea24a606a76eb9ad023e3ed38d4b47ab1c089ce52895b55b",
         "README.md": "02275ea0b2f651f9020caf97cfaccb1c47cd33c5fbdcc9d735ef8667a5e884c4",
         "src/main.rs": "46687d85b621e1a161c0985dce7fdc18d8cec10a6a8a2fb38f213ea50a79c0c7"
       }
@@ -4436,7 +4436,7 @@
       "files": {
         "Cargo.toml": "bc8e52f1f5ed44b564dfdc873e76536b047942a6743857801e1484f1ebad204d",
         "README.md": "0f77329789c07dd857fc7ab2986f18def96367f91be18ce927a9ecfd5800b09f",
-        "src/main.rs": "63d5c2c9d6ae287f5b0488addbc5a1bca17a2c98c91039664245905b3583f9e7"
+        "src/main.rs": "dfc5664914db61f8b44f9194e75b9d7e1f3cf970ffbd30b6358ffc3c54215d77"
       }
     },
     "rightkit-mail-gateway": {
