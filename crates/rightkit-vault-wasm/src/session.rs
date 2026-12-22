@@ -861,6 +861,8 @@ impl Core {
             origins,
             fields,
             secrets: secrets.into_secret_strings(),
+            meta: None,
+            keep_history: true,
         };
         let saved = self.vault.save(item_draft, now);
         let item = self.guard(saved)?;

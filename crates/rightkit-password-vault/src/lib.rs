@@ -40,6 +40,7 @@ mod matcher;
 mod origin;
 pub mod policy;
 mod secret;
+pub mod template;
 pub mod totp;
 mod vault;
 
@@ -59,6 +60,9 @@ pub use secret::RootKey;
 pub use secret::SecretString;
 pub use totp::TotpCode;
 pub use vault::{
-    Collection, CollectionKeyExport, Conflict, EmergencyKit, HeadInfo, ImportOutcome, ImportReport,
-    ItemDraft, ItemKind, ItemSummary, RevisionEnvelope, Vault, TOMBSTONE_RETENTION_SECS,
+    Collection, CollectionKeyExport, Conflict, CustomField, EmergencyKit, FieldKind, HeadInfo,
+    ImportOutcome, ImportReport, ItemDraft, ItemKind, ItemMeta, ItemPatch, ItemSummary,
+    RevisionEnvelope, RootRotation, Section, TrashedItem, Vault, VersionInfo,
+    MAX_LOCAL_RECORD_BYTES, MAX_VAULT_BYTES, MAX_VERSIONS, TOMBSTONE_RETENTION_SECS,
+    TRASH_RETENTION_SECS,
 };

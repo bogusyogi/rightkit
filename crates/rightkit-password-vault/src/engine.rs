@@ -419,6 +419,7 @@ fn vault_error(e: Error) -> JobError {
         Error::Format(_) => "vault_format",
         Error::Authentication => "vault_authentication",
         Error::Unknown(_) => "unknown",
+        Error::Conflict => "conflict",
         Error::Random => "random",
         Error::Io(_) => "vault_io",
     };
@@ -456,6 +457,8 @@ fn kind_name(kind: ItemKind) -> &'static str {
         ItemKind::Card => "card",
         ItemKind::Note => "note",
         ItemKind::Identity => "identity",
+        ItemKind::Password => "password",
+        ItemKind::Record => "record",
     }
 }
 
@@ -468,6 +471,8 @@ fn parse_kind(name: &str) -> JobResult<ItemKind> {
         ItemKind::Card,
         ItemKind::Note,
         ItemKind::Identity,
+        ItemKind::Password,
+        ItemKind::Record,
     ]
     .into_iter()
     .find(|k| kind_name(*k) == name)
@@ -507,11 +512,11 @@ fn head_json(head: &HeadInfo) -> Value {
 /// The id of the reserved agent collection, if the vault has one. A locked vault answers `locked`.
 fn agent_collection_id(vault: &Vault) -> JobResult<Option<String>> {
     Ok(vault
-        .collections()
+        .collection_names()
         .map_err(vault_error)?
         .into_iter()
-        .find(|c| c.name == AGENT_COLLECTION)
-        .map(|c| c.id))
+        .find(|(_, name)| name == AGENT_COLLECTION)
+        .map(|(id, _)| id))
 }
 
 /// Whether item `id` is in the reserved collection. An item that cannot be read (absent, locked) is not: the
@@ -983,6 +988,8 @@ impl VaultCommands {
                             origins,
                             fields: text_map(params, "fields")?,
                             secrets,
+                            meta: None,
+                            keep_history: true,
                         };
                         Ok(summary_json(
                             &vault.save(draft, now()).map_err(vault_error)?,
