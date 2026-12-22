@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.10
+
+- Fixed: after switching tabs, undoing every change in a PDF, Word file or picture now shows it as saved again. The Save button used to stay.
+- Fixed: the strip under a picture has the same colour as the area around it.
+
 ## 0.3.9
 
 - Fixed: pressing Escape on the “File changed on disk” question, or clicking outside it, no longer lets the next save replace the other program’s changes. The save asks again.
