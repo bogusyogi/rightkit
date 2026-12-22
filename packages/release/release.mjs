@@ -205,6 +205,7 @@ for (let i = 0; i < args.length; i++) {
   else if (arg === "--skip-checks") opts.skipChecks = true;
   else if (arg === "--skip-hardening") fail("--skip-hardening is forbidden; use exact artifact/source-bound hardeningAllowances");
   else if (arg === "--doctor") opts.doctor = true;
+  else if (arg === "--before-compile") opts.doctor = opts.gates = opts.beforeCompile = true; // what the build refuses, and nothing only a doctor reports
   else if (arg === "--gates") opts.gates = true;
   else if (arg === "--admission") opts.admission = true;
   else if (arg === "--inspect") opts.inspect = true;
@@ -325,7 +326,9 @@ try {
   }
 } catch (error) {
   rightKitResolution = null;
-  reject("rightkit-registry", describeRegistryError(error, config.app ?? path.basename(root)));
+  // Before a compile no answer is not a refusal: the build asks the registries again.
+  if (opts.beforeCompile && error.recoverable) { failedChecks.add("rightkit-registry"); notRunLines.push(`rightkit-registry gave no answer, so the build asks it: ${error.message}`); }
+  else reject("rightkit-registry", describeRegistryError(error, config.app ?? path.basename(root)));
 }
 if (rightKitResolution?.freshness) {
   const { newer, tasks, warnings, notes } = rightKitResolution.freshness;
@@ -526,7 +529,7 @@ if (opts.doctor) {
     if (target.publishBlocked) console.log(`publishBlocked: ${target.publishBlocked}`);
   }
   const managedRoot = process.env.RIGHTKIT_MANAGED_ROOT;
-  await check("artifact-storage", [], () => {
+  if (!opts.beforeCompile) await check("artifact-storage", [], () => {
     const installerCopyFindings = findInstallerCopyScripts({
       appRoot: root,
       workspaceRoot: process.env.RIGHTKIT_WORKSPACE_ROOT ?? path.resolve(doctorInvocation.repoRoot, ".."),

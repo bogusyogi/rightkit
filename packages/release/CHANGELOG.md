@@ -1,4 +1,8 @@
 # Changelog
+## 0.6.120-rc.28
+- Changed: `right-release before-compile` runs the release worker's own checks, with the gates the build runs on the source, instead of a second list of them. Anything the worker learns to refuse is refused in preflight from then on. Measured on six apps: 8 to 10 s each (rc.27: 12 to 16 s).
+- `release.mjs --before-compile` is the doctor with the build's gates and without `artifact-storage`, which stops no build. Registries that give no answer do not refuse: the build asks them again.
+
 ## 0.6.120-rc.27
 Every release refusal the Mac and the Dell recorded since July was compared with what runs before a compile (Adrian, 22 December 2026: "we shouldn't have to get that far to fail").
 - Fixed: a version already sealed from another commit is refused in preflight for an app whose release config reads its version from another file. The check searched the config's text, found no version there and passed silently (MailRight and RightPass, both refused only after a full build).

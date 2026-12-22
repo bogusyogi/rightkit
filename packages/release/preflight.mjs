@@ -144,7 +144,7 @@ function commandVersion(command, args = ["--version"]) {
 export function collectReleasePreflight({
   config, configPath, appRoot, repoRoot, platform, nativeLayout, target = config.targets?.[platform],
   pinnedCargoLocks = [], releaseSource = null, sourceRoot = repoRoot, artifactPaths = null,
-  signOnly = false, commit = releaseSource?.commit, ownership = true,
+  signOnly = false, commit = releaseSource?.commit,
 }) {
   let ownershipScope = null;
   let ownershipScopeError = null;
@@ -160,7 +160,7 @@ export function collectReleasePreflight({
   ])];
   const checks = collectPreflight({
     platform, appRoot, repoRoot, releaseSource, configPath, commit, signOnly,
-    app: config.app, version: config.version, splitTargets: artifactPaths, ownership,
+    app: config.app, version: config.version, splitTargets: artifactPaths,
     ownershipScope, ownershipScopeError, cargoLockPaths, nativeLayout, targetLink: nativeLayout?.targetLink,
     projectType: resolveProjectType({ appRoot, config, target }),
     rust: Boolean(nativeLayout) || cargoLockPaths.length > 0,

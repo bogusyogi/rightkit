@@ -8,6 +8,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { FILES_ROWS } from "./admission-files.mjs";
+import { describeRegistryError } from "./admission.mjs";
 import { beforeCompile } from "./before-compile.mjs";
 import { assertCommittedCheckoutClean } from "./committed-source.mjs";
 import { completeProductionGroups, productionClosure } from "./npm-license-notices.mjs";
@@ -90,21 +91,29 @@ test("L249: the finished app is refused when a declared sidecar is not in it, on
 
 test("L257 L258 L259: what a build refuses for its pins and packages is refused before anything compiles, by name", async () => {
   const root = checkout({
-    "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}", "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+    "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\",\"dependencies\":{\"@rightkit/theme\":\"0.3.1\"}}",
+    "pnpm-lock.yaml": `lockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    dependencies:\n      '@rightkit/theme':\n        specifier: 0.3.1\n        version: 0.3.1\n\npackages:\n\n  '@rightkit/theme@0.3.1':\n    resolution: {integrity: sha512-${"A".repeat(86)}==}\n\nsnapshots:\n\n  '@rightkit/theme@0.3.1': {}\n`,
     "src-tauri/Cargo.toml": "[package]\nname = \"demo\"\nversion = \"1.0.0\"\nedition = \"2021\"\n", "src-tauri/Cargo.lock": "version = 4\n", "src-tauri/src/main.rs": "fn main() {}\n", "src-tauri/tauri.conf.json": "{\"version\":\"1.0.0\"}",
     "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.0.0", buildInputs: { include: ["src-tauri", "package.json", "pnpm-lock.yaml"] }, distribution: { provider: "github-releases", repository: "bogusyogi/demo" }, targets: { mac: { macPackage: {}, notarize: { app: "Demo.app", file: "Demo.dmg" } } } }) });
   const ownership = (repo, options) => ownershipCheck(repo, { ...options, evidenceFactory: () => ({ ok: false, floor: { ok: true, problems: [] }, evidence: {}, result: { violations: [{ fingerprint: "dependency-not-allowlisted", name: "left-pad", file: "src-tauri/Cargo.toml", line: 0 }], problems: [], coverage: [], covered: [] } }) });
-  const run = (error) => beforeCompile({ cwd: root, configName: "right-release.config.json", platform: "mac", ownership, registry: async () => { throw error; } });
-  const refused = (await run(new RightKitRegistryError("stale-pin", "RightKit pins are behind the latest published version: @rightkit/theme 0.3.1"))).problems.join("\n");
-  assert.match(refused, /dependency-not-allowlisted \(left-pad\) at src-tauri\/Cargo\.toml/);
-  assert.match(refused, /rightkit-registry: .*@rightkit\/theme 0\.3\.1/s);
-  const silent = await run(new RightKitRegistryError("registry-outage", "registry unreachable", { recoverable: true }));
-  assert.ok(!silent.problems.some((p) => p.startsWith("rightkit-registry")), "no answer is not a refusal: the build asks again");
+  assert.match(ownership(root, {}).detail, /dependency-not-allowlisted \(left-pad\) at src-tauri\/Cargo\.toml/);
+  assert.match(describeRegistryError(new RightKitRegistryError("stale-pin", "RightKit pins are behind the latest published version: @rightkit/theme 0.3.1"), "demo"), /@rightkit\/theme 0\.3\.1/);
+  // The command itself, with the registries out of reach and a disk that is never large enough.
+  const env = { NODE_OPTIONS: `--import=data:text/javascript,globalThis.fetch=async()=>{throw%20new%20Error("offline")}`, RIGHT_RELEASE_MIN_FREE_GB: "999999999" };
+  const before = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]));
+  Object.assign(process.env, env);
+  try {
+    const { problems, output } = await beforeCompile({ cwd: root, configName: "right-release.config.json", platform: "mac" });
+    assert.ok(problems.some((p) => /^the build would refuse/.test(p)), problems.join("\n"));
+    assert.match(output, /\[FAIL\] disk: /, "L306: what packaging refuses on the machine is said before the compile");
+    assert.match(output, /rightkit-registry gave no answer, so the build asks it/, "no answer is not a refusal");
+    assert.doesNotMatch(output, /artifact-storage/, "what only a doctor reports stops no build");
+  } finally { for (const [name, value] of Object.entries(before)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; } }
 });
 
 test("L291: a version already sealed from another commit is refused before the compile", async () => {
   const root = checkout({ "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.2.3", targets: { mac: {} } }) });
-  const ask = async () => (await beforeCompile({ cwd: root, configName: "right-release.config.json", platform: "mac", ownership: () => ({ status: "ok", detail: "" }), registry: async () => undefined, tiers: ["files"], machine: () => [] })).problems.join("\n");
+  const ask = async () => (await beforeCompile({ cwd: root, configName: "right-release.config.json", platform: "mac", worker: () => ({ status: 0, output: "" }) })).problems.join("\n");
   assert.doesNotMatch(await ask(), /already sealed/);
   const other = "a".repeat(40);
   put(root, { [`.right-release/sealed/demo-1.2.3-aaaaaaaa/mac/release-manifest.json`]: JSON.stringify({ app: "demo", version: "1.2.3", commit: other }) });
@@ -112,12 +121,12 @@ test("L291: a version already sealed from another commit is refused before the c
   // MailRight and RightPass, 22 December: the config takes its version from another file.
   const other2 = checkout({ "package.json": JSON.stringify({ version: "1.2.3" }), "right-release.config.mjs": `import { readFileSync } from "node:fs";\nconst { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));\nexport default { schema: 1, app: "demo", version, targets: { mac: {} } };\n` });
   put(other2, { [`.right-release/sealed/demo-1.2.3-aaaaaaaa/mac/release-manifest.json`]: JSON.stringify({ app: "demo", version: "1.2.3", commit: other }) });
-  const loaded = await beforeCompile({ cwd: other2, configName: "right-release.config.mjs", platform: "mac", ownership: () => ({ status: "ok", detail: "" }), registry: async () => undefined, tiers: ["files"], machine: () => [] });
+  const loaded = await beforeCompile({ cwd: other2, configName: "right-release.config.mjs", platform: "mac", worker: () => ({ status: 0, output: "" }) });
   assert.equal(loaded.problems.filter((p) => /^version-already-sealed: .*demo version 1\.2\.3 is already sealed/.test(p)).length, 1, loaded.problems.join("\n"));
 });
 
 test("L298: a folder named among the files to seal is refused before the compile", async () => {
-  const ask = async (artifacts) => (await beforeCompile({ cwd: checkout({ "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.2.3", targets: { win: { artifacts } } }) }), configName: "right-release.config.json", platform: "win", ownership: () => ({ status: "ok", detail: "" }), registry: async () => undefined, tiers: ["files"], machine: () => [] })).problems.join("\n");
+  const ask = async (artifacts) => (await beforeCompile({ cwd: checkout({ "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.2.3", targets: { win: { artifacts } } }) }), configName: "right-release.config.json", platform: "win", worker: () => ({ status: 0, output: "" }) })).problems.join("\n");
   for (const folder of ["src-tauri/target/release/bundle/nsis", "out/portable/", { file: "bundle\\msi" }]) assert.match(await ask([folder]), /targets\.win\.artifacts names the folder/);
   assert.doesNotMatch(await ask(["out/bundle/nsis/Demo-setup.exe", { file: "out/demo" }]), /names the folder/);
 });
@@ -311,14 +320,10 @@ test("L305: a sidecar whose source changed since it was staged is built again, n
   await stage();
   assert.equal(fs.readFileSync(staged, "utf8"), "two");
 });
-test("L306: what packaging refuses on this machine, and a lockfile whose bytes are not the commit's, is said before the compile", async () => {
+test("L306: a lockfile whose bytes are not the commit's is refused before the compile", async () => {
   const root = checkout({ "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.2.3", targets: { mac: {} } }), "pnpm-lock.yaml": "lockfileVersion: '9.0'\n" });
-  const ask = async (machine) => (await beforeCompile({ cwd: root, configName: "right-release.config.json", platform: "mac", ownership: () => ({ status: "ok", detail: "" }), registry: async () => undefined, machine }));
-  const said = async (machine) => (await ask(machine)).problems.join("\n");
-  assert.ok((await ask(() => [])).lines.some((line) => line.includes("host-tools")), "the machine checks run in preflight");
-  assert.doesNotMatch(await said(() => []), /^(disk|lockfile|preflight): /m);
-  assert.match(await said(() => [{ name: "disk", status: "fail", detail: "12.6GB free on the build drive, below the 25GB floor", fix: "free space" }, { name: "runtime-budget", status: "warn", detail: "advice" }]), /^disk: 12\.6GB free .* fix: free space$/m);
-  assert.doesNotMatch(await said(() => [{ name: "runtime-budget", status: "warn", detail: "advice" }]), /advice/);
+  const ask = async () => (await beforeCompile({ cwd: root, configName: "right-release.config.json", platform: "mac", worker: () => ({ status: 0, output: "" }) })).problems.join("\n");
+  assert.doesNotMatch(await ask(), /^lockfile: /m);
   put(root, { "pnpm-lock.yaml": "lockfileVersion: '9.0'\r\n" });
-  assert.match(await said(() => []), /^lockfile: release lockfile pnpm-lock\.yaml: source bytes differ/m);
+  assert.match(await ask(), /^lockfile: release lockfile pnpm-lock\.yaml: source bytes differ/m);
 });
