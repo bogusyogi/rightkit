@@ -8,3 +8,5 @@ result, err := plugininstall.RunHostOperation(product.Hosts(), env, plugininstal
 ```
 
 Build and test it with `gate build . --workspace plugin-install-go`.
+
+Licensed under either of [Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT).
