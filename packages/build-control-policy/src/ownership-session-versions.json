@@ -687,7 +687,7 @@
     "rightkit-channel-memory": "0.2.3",
     "rightkit-chat-bridge": "0.2.16",
     "rightkit-child-process": "0.5.18",
-    "rightkit-clipboard": "0.1.1",
+    "rightkit-clipboard": "0.1.2",
     "rightkit-clipboard-history": "0.4.2",
     "rightkit-code-audit-commands": "0.2.0",
     "rightkit-code-audit-engine": "0.2.1",
@@ -1534,7 +1534,8 @@
       "0.5.17"
     ],
     "rightkit-clipboard": [
-      "0.1.0"
+      "0.1.0",
+      "0.1.1"
     ],
     "rightkit-clipboard-history": [
       "0.3.2",

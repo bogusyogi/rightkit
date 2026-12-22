@@ -4247,7 +4247,7 @@
       "pkId": "PK192",
       "id": "ci/consumers/rightkit-clipboard/src/main.rs",
       "files": {
-        "Cargo.toml": "763338c06938b5ae4a63c3bec715237308a3d04e8cc8dd9003328d315a3d9e57",
+        "Cargo.toml": "8ccca84af6f3fbba4b77aa28d9b72a38c744c3f184294ed12c4bca72b531bb3d",
         "README.md": "4bef9e59717288000fd8c361c517dfd700664d8386a825653e1910dcaf316178",
         "src/main.rs": "07d02a722a95758b351a599804b7a499f826bb357ff5bef4b360c6c8575d8789"
       }
