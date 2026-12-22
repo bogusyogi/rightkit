@@ -91,6 +91,4 @@ pub struct ShellCopy {
     /// After the reason the move failed.
     pub move_failed_footer: &'static str,
     pub old_left_title: &'static str,
-    /// The notice about an older mailbox, from its folder.
-    pub old_left_body: fn(&str) -> String,
 }

@@ -26,7 +26,7 @@ rightkit-app-lock = { version = "0.1.2", path = "../rightkit-app-lock" }
 rightkit-daemon = { version = "0.9.8", path = "../rightkit-daemon" }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 rightkit-fs = { version = "0.5.5", default-features = false, features = ["fs", "app-dirs"], path = "../rightkit-fs" }
-rightkit-roots = { version = "0.3.0", path = "../rightkit-roots" }
+rightkit-roots = { version = "0.3.1", path = "../rightkit-roots" }
 rightkit-crash = { version = "0.4.4", default-features = false, path = "../rightkit-crash" }
 rightkit-license = { version = "0.3.6", features = ["client", "update-auth"], path = "../rightkit-license" }
 rightkit-app-settings = { version = "0.4.6", default-features = false, path = "../rightkit-app-settings" }

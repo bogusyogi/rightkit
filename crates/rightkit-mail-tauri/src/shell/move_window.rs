@@ -83,29 +83,6 @@ fn source_stamps(old_dir: &Path, file: &str) -> Result<Vec<(String, u64, SystemT
     Ok(found)
 }
 
-/// The copies that interrupted runs left in the new folder or set aside there, for the messages.
-fn leftovers(root: &Path) -> String {
-    let stale = format!("{}.stale-", host().files.database);
-    let mut names = Vec::new();
-    let mut total = 0;
-    for entry in fs::read_dir(root).into_iter().flatten().flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.contains(".rktmp-") || name.starts_with(&stale) {
-            total += entry.metadata().map_or(0, |m| m.len());
-            names.push(name);
-        }
-    }
-    if names.is_empty() {
-        return String::new();
-    }
-    format!(
-        "\n\nUnfinished copies in {} use {}: {}",
-        root.display(),
-        gb(total),
-        names.join(", ")
-    )
-}
-
 /// Room for the copy (less what is already there) and the upgrade's backup, which the store makes
 /// at 1.1 times the database. An unknown figure is not enough.
 fn check_space(root: &Path, size: u64, copied: u64) -> Result<(), String> {
@@ -123,7 +100,7 @@ fn check_space(root: &Path, size: u64, copied: u64) -> Result<(), String> {
             "Moving your mail needs {} free and {} is available. Free some space first.{}",
             gb(need),
             gb(free),
-            leftovers(root)
+            data_move::leftovers(root)
         ));
     }
     Ok(())
@@ -167,6 +144,8 @@ fn copy(config: &ShellConfig, job: &Move) -> Result<(), String> {
     let failed = |e: AppRootError| format!("The copy failed: {e}");
     let before = source_stamps(&job.old_dir, file)?;
     let root = AppRoot::for_app(&job.new).map_err(failed)?;
+    // Before space is measured: a killed copy's part-file would count against its own retry.
+    data_move::remove_stopped_copy(job)?;
     let names: Vec<PathBuf> = before.iter().map(|(name, ..)| name.into()).collect();
     let size = before.iter().map(|(_, len, _)| len).sum();
     let mut may_set_aside = true;
@@ -234,7 +213,7 @@ fn prepare(config: &ShellConfig, window: &tauri::WebviewWindow) -> Result<(), St
     }
     let started = Instant::now();
     ipc::start(false, ipc::PREPARE_TIMEOUT, true).map_err(|e| {
-        let left = leftovers(&rightkit_mail_store::db::data_dir());
+        let left = data_move::leftovers(&rightkit_mail_store::db::data_dir());
         format!("Your mail could not be prepared: {e}{left}")
     })?;
     ipc::shutdown();
@@ -257,7 +236,7 @@ pub(super) fn tell_old_left(config: &ShellConfig, old_dir: &Path) {
     show_startup_error(
         config,
         config.copy.old_left_title,
-        &(config.copy.old_left_body)(&old_dir.display().to_string()),
+        &data_move::old_left_notice(old_dir, &rightkit_mail_store::db::data_dir()),
     );
     if let Err(e) = rightkit_fs::atomic::atomic_write(&told, b"") {
         write_startup_diag(&format!("the older-mailbox notice was not recorded: {e}"));
