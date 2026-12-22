@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 // Minimal brand-neutral toolbar primitives replacing app-specific shells.
 export function TBtn({
   round,
@@ -8,6 +9,8 @@ export function TBtn({
   onRun,
   title,
   label,
+  icon,
+  named,
 }: {
   round?: boolean;
   active?: boolean;
@@ -17,6 +20,9 @@ export function TBtn({
   onRun: () => void;
   title: string;
   label: string;
+  icon?: ReactNode;
+  /** Show the name beside the icon. */
+  named?: boolean;
 }) {
   return (
     <button
@@ -47,14 +53,16 @@ export function TBtn({
               onRun();
             }
       }
-      className={round ? "rk-iv-btn rk-iv-btn-round" : "rk-iv-btn"}
+      className={`rk-iv-btn${round ? " rk-iv-btn-round" : ""}${icon ? " rk-iv-btn-icon" : ""}`}
       style={{
-        width,
+        width: icon ? (named ? undefined : "var(--rk-iv-btn-size, 28px)") : width,
+        padding: icon && !named ? 0 : undefined,
         fontWeight: bold ? 700 : undefined,
       }}
       data-active={active || undefined}
     >
-      {label}
+      {icon}
+      {(!icon || named) && label}
     </button>
   );
 }

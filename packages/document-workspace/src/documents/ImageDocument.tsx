@@ -2,6 +2,20 @@
 // layout: tool panels in-flow above the stage inside the chrome toolbar, and only the capsule
 // docked into App's single document bar (via DocBar, which renders nothing for inactive panes).
 import { useMemo, useState } from "react";
+import { ArrowClockwise } from "@phosphor-icons/react/dist/icons/ArrowClockwise";
+import { ArrowCounterClockwise } from "@phosphor-icons/react/dist/icons/ArrowCounterClockwise";
+import { ArrowUUpLeft } from "@phosphor-icons/react/dist/icons/ArrowUUpLeft";
+import { ArrowUUpRight } from "@phosphor-icons/react/dist/icons/ArrowUUpRight";
+import { CornersOut } from "@phosphor-icons/react/dist/icons/CornersOut";
+import { Crop } from "@phosphor-icons/react/dist/icons/Crop";
+import { Eraser } from "@phosphor-icons/react/dist/icons/Eraser";
+import { FlipHorizontal } from "@phosphor-icons/react/dist/icons/FlipHorizontal";
+import { FlipVertical } from "@phosphor-icons/react/dist/icons/FlipVertical";
+import { Minus } from "@phosphor-icons/react/dist/icons/Minus";
+import { Plus } from "@phosphor-icons/react/dist/icons/Plus";
+import { Resize } from "@phosphor-icons/react/dist/icons/Resize";
+import { SlidersHorizontal } from "@phosphor-icons/react/dist/icons/SlidersHorizontal";
+import { TextT } from "@phosphor-icons/react/dist/icons/TextT";
 import { CaretLeft } from "@phosphor-icons/react/dist/icons/CaretLeft";
 import { CaretRight } from "@phosphor-icons/react/dist/icons/CaretRight";
 import type { ImageSaveFunction, MediaAdapters } from "@rightkit/media-ui";
@@ -29,6 +43,22 @@ const ADAPTERS: MediaAdapters = {
   icons: {
     caretLeft: <CaretLeft size={18} weight="regular" aria-hidden="true" />,
     caretRight: <CaretRight size={18} weight="regular" aria-hidden="true" />,
+  },
+  imageToolIcons: {
+    undo: <ArrowUUpLeft size={16} aria-hidden="true" />,
+    redo: <ArrowUUpRight size={16} aria-hidden="true" />,
+    crop: <Crop size={16} aria-hidden="true" />,
+    rotateLeft: <ArrowCounterClockwise size={16} aria-hidden="true" />,
+    rotateRight: <ArrowClockwise size={16} aria-hidden="true" />,
+    flipHorizontal: <FlipHorizontal size={16} aria-hidden="true" />,
+    flipVertical: <FlipVertical size={16} aria-hidden="true" />,
+    adjust: <SlidersHorizontal size={16} aria-hidden="true" />,
+    text: <TextT size={16} aria-hidden="true" />,
+    resize: <Resize size={16} aria-hidden="true" />,
+    reset: <Eraser size={16} aria-hidden="true" />,
+    fit: <CornersOut size={16} aria-hidden="true" />,
+    zoomIn: <Plus size={16} aria-hidden="true" />,
+    zoomOut: <Minus size={16} aria-hidden="true" />,
   },
   listImageSiblings: listSiblingImages,
   listSystemFonts,

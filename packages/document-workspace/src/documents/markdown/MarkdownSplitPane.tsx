@@ -15,6 +15,8 @@ import {
 import { PaneActiveContext, usePaneVisible } from "@rightkit/document-core/app/shell/docBar";
 import { useEditText } from "../../app/useEditText.js";
 import { useMirroredEditText } from "../useMirroredEditText.js";
+import { Keyboard } from "@phosphor-icons/react/dist/icons/Keyboard";
+import { Target } from "@phosphor-icons/react/dist/icons/Target";
 import { FullscreenIcon } from "../FullscreenIcon.js";
 import type { EditorView } from "@codemirror/view";
 import type { EditorView as ProseMirrorEditorView } from "prosemirror-view";
@@ -869,7 +871,7 @@ export function MarkdownSourceActions({
   return (
     <>
       {headings.length > 0 && (
-        <Dropdown label="outline" title="Jump to heading" minWidth={72} panelWidth={220}>
+        <Dropdown label="Outline" title="Jump to heading" minWidth={80} panelWidth={220}>
           {(close) =>
             headings.map((heading) => (
               <Item
@@ -889,18 +891,16 @@ export function MarkdownSourceActions({
       )}
       <Sep />
       <TBtn
-        label="focus"
+        label={<Target size={16} aria-hidden="true" />}
         title="Focus current source line"
         active={focusMode}
         onRun={onToggleFocus}
-        width={50}
       />
       <TBtn
-        label="type"
+        label={<Keyboard size={16} aria-hidden="true" />}
         title="Typewriter source mode"
         active={typewriterMode}
         onRun={onToggleTypewriter}
-        width={42}
       />
       {onToggleLinkScroll && (
         <TBtn

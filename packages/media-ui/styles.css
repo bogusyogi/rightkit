@@ -206,6 +206,7 @@
   padding: 0 8px;
 }
 :where(.rk-iv-btn-round) { border-radius: var(--_rkiv-btn-radius-round); }
+:where(.rk-iv-btn-icon) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 :where(.rk-iv-btn:hover) { color: var(--_rkiv-fg); background: var(--_rkiv-line); }
 :where(.rk-iv-btn[data-active]) { color: var(--rk-iv-active-fg, var(--_rkiv-accent)); background: var(--rk-iv-active-bg, transparent); }
 :where(.rk-iv-btn:disabled) { opacity: 0.35; cursor: default; }

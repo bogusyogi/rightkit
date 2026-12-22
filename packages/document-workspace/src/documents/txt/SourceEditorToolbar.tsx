@@ -1,3 +1,8 @@
+import { ArrowsInLineVertical } from "@phosphor-icons/react/dist/icons/ArrowsInLineVertical";
+import { ArrowsOutLineVertical } from "@phosphor-icons/react/dist/icons/ArrowsOutLineVertical";
+import { Hash } from "@phosphor-icons/react/dist/icons/Hash";
+import { MagicWand } from "@phosphor-icons/react/dist/icons/MagicWand";
+import { Paragraph } from "@phosphor-icons/react/dist/icons/Paragraph";
 import type { ReactNode } from "react";
 
 export function SourceEditorToolbar({
@@ -27,9 +32,9 @@ export function SourceEditorToolbar({
         title="Format source"
         aria-label="Format source"
         onClick={onFormat}
-        className="vr-press vr-focus rounded px-2 py-1 hover:bg-panel-2 hover:text-paper"
+        className="vr-press vr-focus shrink-0 rounded px-2 py-1 hover:bg-panel-2 hover:text-paper"
       >
-        fmt
+        <MagicWand size={16} aria-hidden="true" />
       </button>
       <span className="mx-1 h-5 w-px bg-line" />
       <button
@@ -38,18 +43,22 @@ export function SourceEditorToolbar({
         aria-label={folded ? "Unfold all" : "Fold all"}
         aria-pressed={folded}
         onClick={onToggleFold}
-        className={`vr-press vr-focus rounded px-2 py-1 hover:bg-panel-2 hover:text-paper ${folded ? "text-copper-hi" : ""}`}
+        className={`vr-press vr-focus shrink-0 rounded px-2 py-1 hover:bg-panel-2 hover:text-paper ${folded ? "text-copper-hi" : ""}`}
       >
-        {folded ? "unfold" : "fold"}
+        {folded ? (
+          <ArrowsOutLineVertical size={16} aria-hidden="true" />
+        ) : (
+          <ArrowsInLineVertical size={16} aria-hidden="true" />
+        )}
       </button>
       <button
         type="button"
         title="Go to line"
         aria-label="Go to line"
         onClick={onGoToLine}
-        className="vr-press vr-focus rounded px-2 py-1 hover:bg-panel-2 hover:text-paper"
+        className="vr-press vr-focus shrink-0 rounded px-2 py-1 hover:bg-panel-2 hover:text-paper"
       >
-        line
+        <Hash size={16} aria-hidden="true" />
       </button>
       <span className="mx-1 h-5 w-px bg-line" />
       <button
@@ -58,9 +67,9 @@ export function SourceEditorToolbar({
         aria-label={showInvisibles ? "Hide invisible characters" : "Show invisible characters"}
         aria-pressed={showInvisibles}
         onClick={onToggleInvisibles}
-        className={`vr-press vr-focus rounded px-2 py-1 hover:bg-panel-2 hover:text-paper ${showInvisibles ? "text-copper-hi" : ""}`}
+        className={`vr-press vr-focus shrink-0 rounded px-2 py-1 hover:bg-panel-2 hover:text-paper ${showInvisibles ? "text-copper-hi" : ""}`}
       >
-        marks
+        <Paragraph size={16} aria-hidden="true" />
       </button>
       {markdownControls && (
         <>
