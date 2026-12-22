@@ -1,7 +1,8 @@
 //! The renderer-facing log commands over `rightkit-logs` (feature `logs`, Orthic-Labs/rightkit#390).
 //!
 //! Shared renderer log commands:
-//! `rightkit_logs_write`, `rightkit_logs_collect` and `rightkit_logs_clear`, the names the
+//! `rightkit_logs_write`, `rightkit_logs_collect`, `rightkit_logs_clear`, `rightkit_logs_tail`,
+//! `rightkit_logs_clear_named` and `rightkit_logs_reveal`, the names the
 //! `@rightkit/logs` JS client invokes (`RIGHTKIT_LOGS_*_COMMAND`). They are shared here once. The
 //! renderer sends no path and no URL: everything that decides where logs live and what leaves them is
 //! configured natively on a [`LogsRuntime`] the app registers with [`install`].
@@ -10,10 +11,10 @@
 //! let mut config = LogsConfig::new("MyApp", env!("CARGO_PKG_VERSION"), app_data.join("logs/events.jsonl"));
 //! config.build = "release".into(); // there is no debug build
 //! logs_commands::install(app.handle(), config)?;           // in the app's setup
-//! // invoke_handler: rightkit_tauri_shell::handler![...]   // lists the three log commands itself
+//! // invoke_handler: rightkit_tauri_shell::handler![...]   // lists the log commands itself
 //! ```
 //!
-//! With the `logs` feature on, [`crate::handler!`] registers the three commands; an app no longer
+//! With the `logs` feature on, [`crate::handler!`] registers the log commands; an app no longer
 //! lists them (the candidate that asked apps to list them was never published).
 //!
 //! # What a write does
@@ -36,7 +37,8 @@
 //! [`LogsRuntime`] was registered. The check is [`crate::caller_gate::require_app_caller`] (an app
 //! webview only); when the app installed host services (feature `host-services`) it is the
 //! `logs` service's trust in the central `HostCallerPolicy` instead (trusted labels and origins,
-//! enabled actions `write`, `collect`, `clear`), which is never weaker than the app caller gate.
+//! enabled actions `write`, `collect`, `clear` (both clear commands), `tail`, `reveal`), which is
+//! never weaker than the app caller gate.
 //!
 //! # What a clear does
 //!
@@ -107,6 +109,26 @@ pub const MAX_EVENT_NAME_BYTES: usize = 128;
 /// arrival order. The wait is an acknowledgement bound, not a durability claim.
 pub const ORDER_FLUSH_TIMEOUT: Duration = Duration::from_millis(250);
 
+/// Largest tail `rightkit_logs_tail` returns from a [`NamedLog`], in bytes read from the file.
+pub const MAX_TAIL_BYTES: u64 = 1024 * 1024;
+
+/// A log file the window may tail, clear and reveal by name. The app names it natively; the window
+/// sends only the name and never a path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedLog {
+    pub name: String,
+    pub path: PathBuf,
+}
+
+impl NamedLog {
+    pub fn new(name: impl Into<String>, path: impl Into<PathBuf>) -> Self {
+        Self {
+            name: name.into(),
+            path: path.into(),
+        }
+    }
+}
+
 /// Key fragments the six hand-copied implementations all add on top of the default policy: a
 /// collected bundle never carries a path, root, URL, query, free text or command output field.
 pub const SUITE_KEY_FRAGMENTS: [&str; 6] = ["path", "root", "url", "query", "text", "output"];
@@ -152,6 +174,9 @@ pub struct LogsConfig {
     pub record_filter: Option<RecordFilter>,
     /// What the primary log is called in the bundle and in the [`ClearReport`]. Default `renderer`.
     pub primary_source_name: String,
+    /// The log files the window may tail, clear and reveal by name (see [`NamedLog`]). Empty by
+    /// default. When two entries share a name, the first one is used.
+    pub named_logs: Vec<NamedLog>,
 }
 
 impl fmt::Debug for LogsConfig {
@@ -173,6 +198,7 @@ impl fmt::Debug for LogsConfig {
             .field("sink", &self.sink.is_some())
             .field("record_filter", &self.record_filter.is_some())
             .field("primary_source_name", &self.primary_source_name)
+            .field("named_logs", &self.named_logs)
             .finish()
     }
 }
@@ -279,7 +305,16 @@ impl LogsConfig {
             sink: None,
             record_filter: None,
             primary_source_name: "renderer".into(),
+            named_logs: Vec::new(),
         }
+    }
+
+    /// Add log files the window may tail, clear and reveal by name (see [`NamedLog`]). Clearing
+    /// every log with [`LogsRuntime::clear`] does not include them: add a [`ClearSource`] for that.
+    #[must_use]
+    pub fn with_named_logs(mut self, logs: impl IntoIterator<Item = NamedLog>) -> Self {
+        self.named_logs.extend(logs);
+        self
     }
 }
 
@@ -378,6 +413,7 @@ pub struct LogsRuntime {
     sink: Option<Arc<dyn LogSink>>,
     record_filter: Option<RecordFilter>,
     primary_name: String,
+    named_logs: Vec<NamedLog>,
 }
 
 /// Replace every string leaf with its scrubbed form: free-text identifiers first
@@ -516,7 +552,63 @@ impl LogsRuntime {
             sink: config.sink,
             record_filter: config.record_filter,
             primary_name,
+            named_logs: config.named_logs,
         })
+    }
+
+    fn named_log(&self, name: &str) -> Result<&NamedLog, ShellError> {
+        self.named_logs
+            .iter()
+            .find(|log| log.name == name)
+            .ok_or_else(|| ShellError::Invalid("unknown log name".into()))
+    }
+
+    /// The end of the [`NamedLog`] called `name`: at most `max_bytes` (never more than
+    /// [`MAX_TAIL_BYTES`]) are read from the end of the file. A character cut by either edge of the
+    /// window is dropped, and other invalid UTF-8 reads as U+FFFD. A log that does not exist yet is
+    /// empty. The text is returned as the file holds it, with no redaction.
+    pub fn tail_named(&self, name: &str, max_bytes: u64) -> Result<String, ShellError> {
+        let log = self.named_log(name)?;
+        match std::fs::symlink_metadata(&log.path) {
+            Ok(meta) if !meta.is_file() => {
+                return Err(ShellError::Invalid("the log is not a regular file".into()));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
+            Err(error) => return Err(named_log_error("read", &error)),
+        }
+        let bytes = rightkit_logs::tail_bytes(&log.path, max_bytes.min(MAX_TAIL_BYTES))
+            .map_err(|error| named_log_error("read", &error))?;
+        Ok(tail_text(&bytes))
+    }
+
+    /// Remove the [`NamedLog`] called `name` and its `.1` rotated predecessor through
+    /// [`JsonlStore::clear`]. A log that is already absent clears successfully. This goes straight
+    /// to the files, not through the [`LogsConfig::sink`].
+    pub fn clear_named(&self, name: &str) -> Result<(), ShellError> {
+        let log = self.named_log(name)?;
+        JsonlStore::new(log.path.clone(), 0)
+            .clear()
+            .map_err(|error| named_log_error("clear", &error))
+    }
+
+    /// Show the [`NamedLog`] called `name` in the system file manager, or its folder when the file
+    /// does not exist yet.
+    pub fn reveal_named(&self, name: &str) -> Result<(), ShellError> {
+        use rightkit_child_process::reveal::{reveal, PathScope};
+
+        let log = self.named_log(name)?;
+        let folder = log
+            .path
+            .parent()
+            .ok_or_else(|| ShellError::Invalid("the log has no folder".into()))?;
+        let target = match std::fs::symlink_metadata(&log.path) {
+            Ok(_) => log.path.as_path(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => folder,
+            Err(error) => return Err(named_log_error("reveal", &error)),
+        };
+        let scope = PathScope::new([folder]).map_err(|error| named_log_error("reveal", &error))?;
+        reveal(target, &scope).map_err(|error| named_log_error("reveal", &error))
     }
 
     /// The app's diagnostics switch. Off: writes store nothing (errors included) and count nothing as
@@ -667,6 +759,37 @@ impl LogsRuntime {
     }
 }
 
+/// A failed operation on a named log. The text is scrubbed, so no user name leaves with it.
+fn named_log_error(action: &str, error: &io::Error) -> ShellError {
+    let message = format!(
+        "{action} log: {}",
+        redact_url_text(&scrub_text(&error.to_string()))
+    );
+    match error.kind() {
+        io::ErrorKind::NotFound => ShellError::FileNotFound(message),
+        io::ErrorKind::PermissionDenied => ShellError::PermissionDenied(message),
+        _ => ShellError::Io(message),
+    }
+}
+
+/// Text of a byte tail whose edges may fall inside a UTF-8 character.
+fn tail_text(bytes: &[u8]) -> String {
+    // A window that starts inside a character starts with up to three continuation bytes.
+    let start = bytes
+        .iter()
+        .take(3)
+        .take_while(|&&byte| byte & 0b1100_0000 == 0b1000_0000)
+        .count();
+    let mut bytes = &bytes[start..];
+    // A write in progress can leave the last character incomplete.
+    if let Err(error) = std::str::from_utf8(bytes) {
+        if error.error_len().is_none() {
+            bytes = &bytes[..error.valid_up_to()];
+        }
+    }
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
 /// Run one clear and record its outcome in `report`.
 fn attempt_clear(report: &mut ClearReport, name: &str, clear: impl FnOnce() -> io::Result<()>) {
     match catch_unwind(AssertUnwindSafe(clear)) {
@@ -815,4 +938,42 @@ pub async fn rightkit_logs_clear(
     authorize(&webview, "clear")?;
     runtime_of(&app)?;
     blocking(move || app.state::<LogsRuntime>().clear().into_result()).await
+}
+
+/// The end of a named log (`{ name, maxBytes }`, see [`LogsRuntime::tail_named`]).
+#[tauri::command]
+pub async fn rightkit_logs_tail(
+    webview: Webview<Wry>,
+    app: AppHandle<Wry>,
+    name: String,
+    max_bytes: u64,
+) -> Result<String, ShellError> {
+    authorize(&webview, "tail")?;
+    runtime_of(&app)?;
+    blocking(move || app.state::<LogsRuntime>().tail_named(&name, max_bytes)).await
+}
+
+/// Clear one named log (`{ name }`, see [`LogsRuntime::clear_named`]).
+#[tauri::command]
+pub async fn rightkit_logs_clear_named(
+    webview: Webview<Wry>,
+    app: AppHandle<Wry>,
+    name: String,
+) -> Result<(), ShellError> {
+    authorize(&webview, "clear")?;
+    runtime_of(&app)?;
+    blocking(move || app.state::<LogsRuntime>().clear_named(&name)).await
+}
+
+/// Show one named log in the system file manager (`{ name }`, see
+/// [`LogsRuntime::reveal_named`]).
+#[tauri::command]
+pub async fn rightkit_logs_reveal(
+    webview: Webview<Wry>,
+    app: AppHandle<Wry>,
+    name: String,
+) -> Result<(), ShellError> {
+    authorize(&webview, "reveal")?;
+    runtime_of(&app)?;
+    blocking(move || app.state::<LogsRuntime>().reveal_named(&name)).await
 }

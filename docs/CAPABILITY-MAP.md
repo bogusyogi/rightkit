@@ -8,7 +8,7 @@ Owners come from `packages/release/rightkit-ownership.json`, which the ownership
 - Detection: `fingerprinted` when the owner declares dependency or source fingerprints; `declaration-only` when it declares ownership without a precise fingerprint. A declared dependency alone does not prove integration.
 - Published availability: `published` means a registry version is recorded. `staged` means a version is prepared and unverified on the registry.
 
-Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 309 (58 with fingerprints, 251 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -191,6 +191,7 @@ Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners 
 | localization | `@rightkit/i18n` | advise | fingerprinted | 2 (0 block, 2 advise) | @rightkit/i18n: published 0.2.1 (npm) |
 | localization-catalog | `rightkit-catalog` | none | declaration-only | 0 | rightkit-catalog: published 0.1.0 (crates.io) |
 | localization-catalog-rust-runtime | `rightkit-i18n` | none | declaration-only | 0 | rightkit-i18n: published 0.1.0 (crates.io) |
+| mail-agent-cli | `rightkit-mail-agent-cli` | none | declaration-only | 0 | rightkit-mail-agent-cli: staged 0.1.0, not published |
 | mail-client-core | `rightkit-mail` | none | declaration-only | 0 | rightkit-mail: published 0.1.2 (crates.io) |
 | mail-gateway | `rightkit-mail-gateway` | none | declaration-only | 0 | rightkit-mail-gateway: published 0.2.0 (crates.io) |
 | mail-store | `rightkit-mail-store` | none | declaration-only | 0 | rightkit-mail-store: published 0.2.3 (crates.io) |

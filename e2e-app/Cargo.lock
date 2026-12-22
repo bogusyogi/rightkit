@@ -6335,7 +6335,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-credentials"
-version = "0.5.15"
+version = "0.5.16"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-child-process",
@@ -6358,7 +6358,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.7"
+version = "0.9.8"
 dependencies = [
  "core-foundation 0.10.1",
  "getrandom 0.4.3",
@@ -6376,7 +6376,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-db"
-version = "0.5.12"
+version = "0.5.13"
 dependencies = [
  "libc",
  "rightkit-fs",
@@ -6457,7 +6457,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-fs"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "libc",
  "sha2 0.11.1",
@@ -6561,7 +6561,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-logs"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -6923,7 +6923,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.15"
+version = "0.8.16"
 dependencies = [
  "block2",
  "libc",

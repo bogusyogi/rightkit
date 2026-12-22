@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.6
+
+- Added `KeyTokenRule` and `redact_key_tokens_with(text, rules, salt)` (feature `token-hash`): per-key rules with values that stay readable (`keep`), ASCII case-insensitive matching of keys and kept values (`ignore_case`), separate ASCII case folding of the hashed value (`fold_value`), values that run to the next whitespace so a comma, semicolon or ampersand never leaves a readable tail (`until_space`), and one token space for the aliases of a rule. `redact_key_tokens` is unchanged.
+
 ## 0.4.5
 
 - Added the optional `timeline` feature (`timeline::*`): bounded, snapshot-based timeline paging that retains duplicate legacy occurrences through log rotation. The first read freezes up to 3,500 projected rows; later pages keep the same occurrence identities even if the source rotates. Each cursor binds a canonical ordinal to 128 random bits and expires on restart, capacity eviction or two idle minutes; a fresh snapshot gives identical legacy copies fresh ids. Hosts supply their source projections and limits.

@@ -1,4 +1,4 @@
-// rightkit-engine-host 0.2.0 consumed by exact registry pin (default features), outside the workspace.
+// rightkit-engine-host 0.2.2 consumed by exact registry pin (default features), outside the workspace.
 use std::sync::Arc;
 
 use rightkit_engine_host::{

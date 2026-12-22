@@ -43,6 +43,10 @@ const FILE_ATTRIBUTE_TAG_INFO: i32 = 9;
 const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
 const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
 const FILE_DISPOSITION_INFO: i32 = 4;
+const FILE_DISPOSITION_INFO_EX: i32 = 21;
+const FILE_DISPOSITION_FLAG_DELETE: u32 = 0x1;
+const FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE: u32 = 0x10;
+const WRITE_ATTRIBUTES: u32 = 0x100;
 const FILE_RENAME_INFORMATION: i32 = 10;
 const FILE_ID_BOTH_DIRECTORY_INFO: i32 = 10;
 const FILE_ID_BOTH_DIRECTORY_RESTART_INFO: i32 = 11;
@@ -361,6 +365,27 @@ fn mark_delete(file: &File, name: &str) -> Result<()> {
             FILE_DISPOSITION_INFO,
             (&delete as *const u8).cast(),
             1,
+        )
+    } == 0
+    {
+        return Err(FsError::io(name, io::Error::last_os_error()));
+    }
+    Ok(())
+}
+
+/// [`mark_delete`] that also deletes an entry carrying the read-only attribute. The attribute is
+/// not changed, so other hard links of the same file keep it. A filesystem without
+/// `FileDispositionInfoEx` fails the call and the entry stays.
+fn mark_delete_read_only(file: &File, name: &str) -> Result<()> {
+    let flags: u32 = FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE;
+    // SAFETY: live child handle, opened without reparse traversal or delete sharing; the buffer
+    // is the one `u32` of `FILE_DISPOSITION_INFO_EX`.
+    if unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FILE_DISPOSITION_INFO_EX,
+            (&flags as *const u32).cast(),
+            size_of::<u32>() as u32,
         )
     } == 0
     {
@@ -838,6 +863,37 @@ impl Dir {
             Check::ReparseLink,
         )?;
         mark_delete(&link, name)
+    }
+
+    /// [`unlink`](Self::unlink), [`remove_dir`](Self::remove_dir) or
+    /// [`remove_link`](Self::remove_link) by `kind`, ignoring the read-only attribute. Each opens
+    /// the child with the same type and reparse checks as the call it stands in for.
+    pub fn delete_read_only(&self, name: &str, kind: EntryKind) -> Result<()> {
+        let access = DELETE | WRITE_ATTRIBUTES;
+        let entry = OsStr::new(name);
+        let file = match kind {
+            EntryKind::Dir => self.open_at(
+                entry,
+                access,
+                FILE_OPEN,
+                DIRECTORY_FILE | FILE_WRITE_THROUGH,
+            )?,
+            EntryKind::Symlink => self.open_at_with(
+                entry,
+                access,
+                FILE_OPEN,
+                FILE_WRITE_THROUGH,
+                SHARE_READ_WRITE_DELETE,
+                Check::ReparseLink,
+            )?,
+            EntryKind::File | EntryKind::Other => self.open_at(
+                entry,
+                access,
+                FILE_OPEN,
+                NON_DIRECTORY_FILE | FILE_WRITE_THROUGH,
+            )?,
+        };
+        mark_delete_read_only(&file, name)
     }
 
     /// There is no directory flush on Windows, so this does nothing and says so (`None`): the

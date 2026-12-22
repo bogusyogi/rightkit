@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+
+- Additive. `events::EventBroadcaster::stream(cx, emit, stop, after, topics)` is the body of an `events.subscribe` method on a `rightkit-daemon` host: the event log as `event` frames with a resume cursor, and a `dropped` frame when events may be lost. The engine names and registers the method. `close` now ends streams too (bogusyogi/rightkit#2008).
+- Requires `rightkit-job-queue` with features `serve` and `doctor` instead of `contract` and `doctor`. This crate uses no job store, so it no longer links the database (`rightkit-db`, bundled SQLite) into its consumers. A consumer that used `rightkit-job-queue` store or `contract` items without naming those features itself must now name them.
+
 ## 0.2.1
 
 - Adds the public module `events` (Pulse's engine event types, moved here; source in the same change). Version bump. Not compiled.

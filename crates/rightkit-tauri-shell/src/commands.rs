@@ -51,9 +51,10 @@ pub(crate) fn guard_command(webview: &Webview<Wry>, command: &str) -> Result<(),
 pub const MAX_EXTERNAL_URL_BYTES: usize = 4096;
 
 /// The URL policy of `rk_shell_open_external` beyond the scheme check in `opener::open_checked`:
-/// bounded, and free of control characters (no embedded newline or NUL reaches the OS handler).
+/// bounded, and free of spaces (any Unicode whitespace) and control characters (no embedded newline
+/// or NUL reaches the OS handler). A space in a real URL is written `%20`.
 pub fn external_url_shape_allowed(url: &str) -> bool {
-    url.len() <= MAX_EXTERNAL_URL_BYTES && !url.chars().any(char::is_control)
+    url.len() <= MAX_EXTERNAL_URL_BYTES && !url.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
 /// Open an `http`, `https` or `mailto` link in the OS handler. This is the one `rk_shell_*` command
@@ -68,7 +69,7 @@ pub fn rk_shell_open_external(
 ) -> Result<(), String> {
     guard_command(&webview, "rk_shell_open_external").map_err(|e| e.to_string())?;
     if !external_url_shape_allowed(&url) {
-        return Err("blocked: the link is too long or holds a control character".into());
+        return Err("blocked: the link is too long or holds a space or control character".into());
     }
     crate::opener::open_checked(state.opener.as_ref(), &url)
 }
@@ -232,13 +233,13 @@ pub fn rk_shell_force_close(
 ) -> Result<(), String> {
     guard_command(&webview, "rk_shell_force_close").map_err(|e| e.to_string())?;
     if state.close_hook.is_some() {
-        state
-            .close_approved
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(window.label().to_owned());
+        crate::lifecycle::approve_close(&state, window.label());
     }
-    window.close().map_err(|e| e.to_string())
+    window.close().map_err(|e| {
+        // No close request will come to use the approval up.
+        crate::lifecycle::forget_close_approval(&state, window.label());
+        e.to_string()
+    })
 }
 
 /// Take the one-shot payload the opener gave the calling window (`WindowSpec::payload`). The first
