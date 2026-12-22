@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.10
+- A refused patch no longer carries `reason: 'pro_required'` (`createNativeAutoUpdateClient` check; `createAutoUpdateClient` install-time recheck). Feature updates are unchanged.
+- `statusAction` answers `null` for an ineligible update without `pro_required`, and `UpdateOverlay` shows no detail for an ineligible update without a reason.
+- `createNativeAutoUpdateClient` option `keepReadyOnRelaunchFailure` (`./native`, default false): a failed `relaunch` keeps the status `ready` and calls `onError`.
+- `createNativeAutoUpdateClient` keeps the pending update when the install throws or is refused for a reason other than `stale` or `consumed`, so it can be tried again without a new download.
+- `UPDATES_PACKAGE_VERSION` matches the package version again (it still said `0.4.2`).
 ## 0.4.9
 
 Correctness fixes (audit R2 W2-05, bogusyogi/rightkit#2099).

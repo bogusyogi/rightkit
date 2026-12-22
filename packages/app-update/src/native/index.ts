@@ -228,8 +228,8 @@ export function createNativeUpdateClient(transport: NativeUpdateTransport): Nati
 
 
 /**
- * Refusals that mean the licence does not entitle this update: the update is shown as available but not eligible
- * (`pro_required`). `disabledNoPublicPatch` is an app without a licence product asked for a non-public update.
+ * Refusals that mean the licence does not entitle this update: the update is shown as available but not eligible,
+ * with reason `pro_required` for a feature update and no reason for a patch. `disabledNoPublicPatch` is an app without a licence product asked for a non-public update.
  */
 const licenceRefusals: ReadonlySet<UpdateRefusal> = new Set<UpdateRefusal>([
   'notLicensed', 'expired', 'revoked', 'tierIneligible', 'disabledNoPublicPatch',
@@ -261,6 +261,11 @@ export interface NativeAutoUpdateOptions {
   beginBootProbation?: (toVersion: string) => Promise<void> | void;
   /** Runs once the native install accepted the handle (state `installing`), so the install is already under way. */
   relaunch?: () => Promise<void> | void;
+  /**
+   * When true, a `relaunch` that fails leaves the status `ready`, since the install is already under way, and only
+   * calls `onError`. Default false: the failure becomes an `error` status.
+   */
+  keepReadyOnRelaunchFailure?: boolean;
   /** Receives every status, including `downloading` progress, as `createAutoUpdateClient` does. */
   onStatus?: (status: AutoUpdateStatus) => void;
   onError?: (error: unknown) => void;
@@ -326,7 +331,8 @@ export function createNativeAutoUpdateClient(native: NativeUpdateClient, options
       const tier = view.kind;
       if (!view.eligible) {
         if (licenceRefusals.has(view.refusal)) {
-          return emit({ kind: 'available', version, tier, eligible: false, reason: 'pro_required' });
+          // A patch is free for every install, so its refusal never prompts an upgrade.
+          return emit({ kind: 'available', version, tier, eligible: false, ...(tier === 'update' ? { reason: 'pro_required' as const } : {}) });
         }
         return emit({ kind: 'error', message: words(refusalMessages[view.refusal] ?? 'unknown') });
       }
@@ -399,17 +405,30 @@ export function createNativeAutoUpdateClient(native: NativeUpdateClient, options
       return emit({ kind: 'error', message: 'staged update is no longer current; check for updates again' });
     }
     current = null;
+    // An install that did not start leaves the update pending, so it can be tried again without a new download.
+    const keepPending = (): void => { if (generation === pending.generation) current = pending; };
     try {
-      if (options.beginBootProbation) await options.beginBootProbation(pending.version);
-      const result = await native.install(pending.handleId);
+      let result: UpdateInstallResult;
+      try {
+        if (options.beginBootProbation) await options.beginBootProbation(pending.version);
+        result = await native.install(pending.handleId);
+      } catch (error) {
+        keepPending();
+        throw error;
+      }
+      // `stale` and `consumed` say the host has no such handle any more.
+      if (result.state === 'refused' && result.reason !== 'stale' && result.reason !== 'consumed') keepPending();
       if (result.state === 'refused' && result.reason === 'deferred') {
-        // The host keeps the handle and its staged bytes while the app is busy: the same update installs later.
-        if (generation === pending.generation) current = pending;
         return emit({ kind: 'deferred', version: pending.version, tier: pending.tier, reason: words('deferred') });
       }
       if (result.state !== 'installing') return emit({ kind: 'error', message: words(result.message) });
       const ready = emit({ kind: 'ready', version: pending.version, tier: pending.tier });
-      if (options.relaunch) await options.relaunch();
+      try {
+        if (options.relaunch) await options.relaunch();
+      } catch (error) {
+        if (!options.keepReadyOnRelaunchFailure) throw error;
+        options.onError?.(error);
+      }
       return ready;
     } catch (error) {
       return fail(error);
