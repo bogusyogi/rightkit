@@ -7,15 +7,20 @@ use super::*;
 // `sqlite.rs` stays under the 400-line module cap.
 
 impl SqliteMailWriteRepo {
-    /// Housekeeping: drop snoozes whose time has passed. Narrow repo method
-    /// for `sync::purge_due_snoozes` (L7) — replaces a direct
-    /// `state.inner.lock()` in `sync.rs`.
-    pub fn purge_expired_snoozes(&self) -> Result<usize, String> {
+    /// Housekeeping: take the snoozes whose time has passed, for
+    /// `sync::take_due_snoozes` (L7).
+    pub fn take_due_snoozes(&self) -> Result<Vec<db::DueSnooze>, String> {
         let started = std::time::Instant::now();
         let app = &self.app;
-        let r = with_writer(app, db::purge_expired_snoozes);
+        let r = with_writer(app, db::take_due_snoozes);
         record(OP_PURGE_EXPIRED_SNOOZES, started);
         r
+    }
+
+    /// The account's new unread inbox mail since the last call (`db::take_new_mail`).
+    pub fn take_new_mail(&self, account_id: &str) -> Result<db::NewMail, String> {
+        let app = &self.app;
+        with_writer(app, |conn| db::take_new_mail(conn, account_id))
     }
 
     /// Append one audit_log row. Best-effort by convention at call sites

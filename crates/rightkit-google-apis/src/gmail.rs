@@ -295,6 +295,23 @@ pub async fn fetch_full_batch(
     Ok(SyncOutcome { messages, skipped })
 }
 
+/// [`fetch_full_batch`] that also reports the batch's rate-limit replies and the longest
+/// Retry-After among them, so a caller can wait that long before the next batch.
+pub async fn fetch_full_batch_reporting(
+    client_id: &str,
+    client_secret: &str,
+    refresh_token: &str,
+    ids: &[String],
+) -> (Result<SyncOutcome, String>, SyncStats) {
+    pass_stats::collect(fetch_full_batch(
+        client_id,
+        client_secret,
+        refresh_token,
+        ids,
+    ))
+    .await
+}
+
 /// Fetch metadata for a set of message ids (for backfill). Per-message failures
 /// are collected, never swallowed. See `fetch_full_batch` for the L12
 /// concurrency/backoff contract.

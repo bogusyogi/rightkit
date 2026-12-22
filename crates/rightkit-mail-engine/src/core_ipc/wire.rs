@@ -64,6 +64,16 @@ pub(crate) fn event_from_value(v: &Value) -> Option<RuntimeEvent> {
             error: text("error")?,
         },
         "threads_invalidated" => RuntimeEvent::ThreadsInvalidated,
+        "new_mail" => RuntimeEvent::NewMail {
+            account_id: text("account_id")?,
+            count: v.get("count")?.as_u64()? as usize,
+            from: text("from")?,
+            subject: text("subject")?,
+        },
+        "snooze_due" => RuntimeEvent::SnoozeDue {
+            account_id: text("account_id")?,
+            subject: text("subject")?,
+        },
         "service_degraded" => RuntimeEvent::ServiceDegraded {
             service: static_service(&text("service")?),
             error: text("error")?,

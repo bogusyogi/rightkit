@@ -4,6 +4,7 @@
 - Added `db::list_threads_page` / `db::ListPage` (keyset cursor, unread only, sort, limit) and `db::count_threads`; the Snoozed list is now newest first.
 
 - New `db::search_threads_sorted` and `db::SearchPage` for relevance-ordered search.
+- New `db::take_new_mail` and `db::take_due_snoozes` report each new unread inbox message and each ended snooze once; account removal clears the new-mail mark.
 - A retry after an interrupted schema upgrade reuses the finished backup of the same version when it still passes the check, and removes the partial backups of dead processes before it checks free space.
 - `db::outbox_begin_send` refuses a failed send that already has `db::MAX_SEND_ATTEMPTS` (5) attempts, so a refused message stops being retried and stays `failed`.
 - `db::outbox_update_status` takes a new status, `unsent`: a send that never reached the server is recorded `failed` without counting an attempt.

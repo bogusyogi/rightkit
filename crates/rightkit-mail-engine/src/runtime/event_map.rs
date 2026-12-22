@@ -7,6 +7,9 @@ use serde_json::{json, Value};
 use super::events::RuntimeEvent;
 use crate::host::host;
 
+/// Mail arrived or a snooze ended (`count` 0); `@rightkit/mail-ui` listens under this name.
+const MAIL_ARRIVED: &str = "mail-new";
+
 /// The window event name for a runtime event. Exhaustive on purpose: a new
 /// variant fails to compile until it is mapped.
 pub fn wire_name(event: &RuntimeEvent) -> &'static str {
@@ -16,6 +19,7 @@ pub fn wire_name(event: &RuntimeEvent) -> &'static str {
         RuntimeEvent::SyncCompleted { .. } => names.sync_complete,
         RuntimeEvent::SyncFailed { .. } => names.sync_failed,
         RuntimeEvent::ThreadsInvalidated => names.threads_invalidated,
+        RuntimeEvent::NewMail { .. } | RuntimeEvent::SnoozeDue { .. } => MAIL_ARRIVED,
         RuntimeEvent::ServiceDegraded { .. } => names.service_degraded,
         RuntimeEvent::ApprovalCreated { .. } => names.approval_pending,
         RuntimeEvent::LockChanged { .. } => names.lock_changed,
@@ -38,6 +42,13 @@ pub fn wire_message(event: &RuntimeEvent) -> (&'static str, Value) {
             json!({ "account_id": account_id, "error": error })
         }
         RuntimeEvent::ThreadsInvalidated => json!({}),
+        // Ids and counts only: sender and subject stay in the shell.
+        RuntimeEvent::NewMail {
+            account_id, count, ..
+        } => json!({ "account_id": account_id, "count": count }),
+        RuntimeEvent::SnoozeDue { account_id, .. } => {
+            json!({ "account_id": account_id, "count": 0 })
+        }
         // The serialized event itself (`kind`, `service`, `error`).
         RuntimeEvent::ServiceDegraded { .. } => {
             serde_json::to_value(event).unwrap_or_else(|_| json!({}))

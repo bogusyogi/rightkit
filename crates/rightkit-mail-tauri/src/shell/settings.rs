@@ -4,6 +4,8 @@
 //! The app supplies only the file, the namespace, the limits and the keys. Revisions,
 //! compare-and-set, size limits, change events and the newer-schema refusal are the owners'.
 
+use std::sync::{Arc, OnceLock};
+
 use rightkit_app_settings::Document;
 use rightkit_tauri_shell::host::{SettingsBridge, SettingsHostService, StaticSchema};
 use serde_json::{json, Map, Value};
@@ -116,6 +118,14 @@ fn ui_schema(config: &SettingsConfig) -> StaticSchema {
         })
 }
 
+/// The bridge of the registered settings service, for native code that obeys a preference.
+static BRIDGE: OnceLock<Arc<SettingsBridge>> = OnceLock::new();
+
+/// The stored value of one preference. `None` when it was never set or cannot be read.
+pub(crate) fn preference(key: &str) -> Option<Value> {
+    BRIDGE.get()?.get().ok()?.values.get(key).cloned()
+}
+
 /// The settings host service the shell registers: the document under the schema above. A fresh
 /// install has no file; the first patch creates it.
 pub(super) fn settings_service(config: &SettingsConfig) -> Result<SettingsHostService, String> {
@@ -124,8 +134,9 @@ pub(super) fn settings_service(config: &SettingsConfig) -> Result<SettingsHostSe
         config.namespace,
     )
     .map_err(|_| "the UI settings document could not be opened".to_string())?;
-    Ok(SettingsHostService::new(SettingsBridge::new(
-        document,
-        ui_schema(config),
-    )))
+    let service = SettingsHostService::new(SettingsBridge::new(document, ui_schema(config)));
+    if BRIDGE.set(Arc::clone(service.bridge())).is_err() {
+        rightkit_mail_engine::write_startup_diag("settings service registered twice");
+    }
+    Ok(service)
 }

@@ -11,7 +11,9 @@ mod app_lock;
 mod approval;
 mod bridge;
 mod commands;
+mod focus;
 mod image;
+mod new_mail;
 mod outside;
 mod quit;
 pub mod shell;
@@ -262,5 +264,6 @@ pub fn setup(
     let mut services = RuntimeHost::new();
     services.register_service(app_lock)?;
     app.manage(services);
+    focus::watch(app.handle(), config.main_label);
     Ok(())
 }

@@ -46,6 +46,12 @@ pub fn remove_account_tx(conn: &mut Connection, account_id: &str) -> Result<(), 
         [account_id],
     )
     .map_err(|e| format!("delete ai_summaries: {e}"))?;
+    // A re-added account starts its new-mail mark again, so its backfill is not announced.
+    tx.execute(
+        "DELETE FROM settings WHERE key = ?1",
+        [format!("new_mail_mark:{account_id}")],
+    )
+    .map_err(|e| format!("delete new mail mark: {e}"))?;
     tx.execute(
         "INSERT INTO audit_log(at, kind, account_id, detail) VALUES(?1, 'account', ?2, 'account removed')",
         rightkit_db::rusqlite::params![now_ms(), account_id],

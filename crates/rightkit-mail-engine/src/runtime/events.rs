@@ -23,6 +23,16 @@ pub enum RuntimeEvent {
     /// Issued by SyncService after a successful apply that mutated `threads`
     /// / `messages` / labels.
     ThreadsInvalidated,
+    /// New unread inbox mail, once per message; `from` and `subject` are the newest one's. They
+    /// reach the shell for its notification and are never forwarded to the window.
+    NewMail {
+        account_id: String,
+        count: usize,
+        from: String,
+        subject: String,
+    },
+    /// A snooze ended. `subject` as for `NewMail`.
+    SnoozeDue { account_id: String, subject: String },
     /// A service degraded but did not stop. `service` is the static service
     /// name (`"sync"`, `"outbox"`, …).
     ServiceDegraded {
@@ -50,7 +60,7 @@ pub trait EventSink: Send + Sync {
     fn emit(&self, event: RuntimeEvent);
 }
 
-/// The runtime event hub: the RightKit hub, unbounded (events carry ids and kinds only), whose
+/// The runtime event hub: the RightKit hub, unbounded (events are small and rare), whose
 /// first event for every subscriber is the `ThreadsInvalidated` snapshot. The snapshot takes no
 /// lock, so a publisher may hold any.
 pub fn event_hub() -> EventHub<RuntimeEvent> {

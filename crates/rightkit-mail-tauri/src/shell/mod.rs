@@ -9,7 +9,7 @@ mod legal;
 mod move_window;
 mod run;
 mod services;
-mod settings;
+pub(crate) mod settings;
 pub mod startup;
 mod window;
 

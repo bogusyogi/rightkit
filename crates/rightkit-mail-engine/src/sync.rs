@@ -18,19 +18,17 @@ use crate::{db, gmail};
 use std::time::Instant;
 const SLOW_SYNC_STEP_MS: u128 = 250;
 /// Housekeeping: drop snoozes whose time has passed (they already reappear via
-/// the time filter; this just keeps the table + Snoozed view tidy).
-///
-/// L7: routed through the repos facade (`write.purge_expired_snoozes`)
-/// instead of a direct `state.inner.lock()` — this was one of the four
-/// remaining sync-path lock holdouts.
-pub fn purge_due_snoozes(app: &crate::engine_api::StateRef) {
+/// the time filter; this just keeps the table + Snoozed view tidy) and return
+/// them so each can be announced.
+pub(crate) fn take_due_snoozes(app: &crate::engine_api::StateRef) -> Vec<db::DueSnooze> {
     let repos = crate::runtime::repos::build_repos(app.clone());
-    // Best effort: the next pass purges again.
-    if let Err(e) = repos.write.purge_expired_snoozes() {
+    // Best effort: the next pass takes them again.
+    repos.write.take_due_snoozes().unwrap_or_else(|e| {
         if !crate::db_gate::is_locked_error(&e) {
             crate::write_perf_diag(&format!("SYNC purge_snoozes_failed reason={e}"));
         }
-    }
+        Vec::new()
+    })
 }
 const MAX_PENDING_OP_ATTEMPTS: i64 = 5;
 const PENDING_OP_BATCH: i64 = 50;

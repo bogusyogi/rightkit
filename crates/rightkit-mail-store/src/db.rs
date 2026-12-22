@@ -39,6 +39,8 @@ mod pending_ops;
 pub use pending_ops::*;
 mod held_work;
 pub use held_work::*;
+mod new_mail;
+pub use new_mail::*;
 mod recipients;
 // Local semantic search (C5): embedder + sqlite-vec storage + hybrid query +
 // resumable index job. `pub` because commands/semantic.rs and the sync

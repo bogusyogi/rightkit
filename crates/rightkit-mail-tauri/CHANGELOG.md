@@ -2,6 +2,7 @@
 
 ## 0.1.0
 - `list_threads` takes an optional `page` (`unreadOnly`, `sort`, `before`, `limit`); new `count_threads` command.
+- Native notifications for new mail and ended snoozes, posted while the webview is suspended; they follow the `notify`, `sound` and `notifyAccounts` preferences and name no sender or subject while locked.
 
 - `search_threads` takes an optional `offset` for relevance order.
 - First release: Tauri command wrappers, event bridge, approval announcement, image protocol
