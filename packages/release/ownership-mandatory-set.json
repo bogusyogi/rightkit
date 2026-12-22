@@ -662,28 +662,6 @@
       "pendingOwners": []
     }
   ],
-  "carriers": [
-    {
-      "name": "rightkit-mail-engine",
-      "ecosystem": "cargo",
-      "min": "0.1.0",
-      "registryMax": "0.1.0",
-      "carries": [
-        "rightkit-app-settings",
-        "rightkit-child-process",
-        "rightkit-crash",
-        "rightkit-credentials",
-        "rightkit-daemon",
-        "rightkit-device",
-        "rightkit-fs",
-        "rightkit-http",
-        "rightkit-job-queue",
-        "rightkit-license",
-        "rightkit-logs",
-        "rightkit-sidecar"
-      ]
-    }
-  ],
   "applicabilityRecords": {
     "M22": {
       "name": "Agent surface",
