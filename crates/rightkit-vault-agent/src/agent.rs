@@ -34,18 +34,40 @@
 //! | `vault.agent.pair` | `{display_name, harness, peer: {executable, user?}, aliases?: [{alias, connector, item_id, secret_field?}], ssh_keys?: [item_id], principal_id?}` | `{principal_id, status}` |
 //! | `vault.agent.revoke` | `{principal_id}` | `{principal_id, status, grants_removed}` |
 //! | `vault.agent.receipts` | `{principal_id?, limit?}` | `{receipts: [...]}` |
+//! | `vault.agent.grants` | | `{grants: [{principal_id, display_name, service, host, methods, paths, uses_left, expires_at, last_used_at, active}], halted}` (no grant ID, no secret) |
+//! | `vault.agent.halt`, `vault.agent.resume` | | `{halted}` |
 //!
 //! `status` is one of `ok`, `approval_required`, `denied`, `unavailable`, `expired`, `invalid_request`,
-//! `upstream_error`, `transport_failure`, `response_rejected`, `cancelled`. `error_code` is one of a fixed
-//! set: `denied`, `rate_limited`, `too_many_pending`, `invalid`, `duplicate_key`, `key_reuse`, `expired`,
-//! `secret_unavailable`, `upstream_error`, `transport`, `response_rejected`, `withheld`, `unavailable`.
-//! An unknown alias and an alias outside the principal's pairing both answer `denied`.
+//! `upstream_error`, `transport_failure`, `response_rejected`, `cancelled`, `unknown_outcome`. `error_code` is one of a
+//! fixed set: `denied`, `rate_limited`, `too_many_pending`, `invalid`, `duplicate_key`, `key_reuse`, `expired`,
+//! `secret_unavailable`, `upstream_error`, `transport`, `response_rejected`, `withheld`, `unavailable`,
+//! `unknown_outcome`, `too_many_keys`, `repair_required`, `user_required`. An unknown alias and an alias outside the
+//! principal's pairing both answer `denied`.
+//!
+//! Refusals with a typed error (not an answer): `halted` (every agent method while the owner has halted access),
+//! `collection_conflict` (a vault collection is named like the agent collection but not exactly), `user_required`
+//! (a pairing without an OS user), `repair_required` (a stored pairing without an OS user; pair it again with one).
+//!
+//! # Owner halt
+//!
+//! [`AgentEngine::halt`] is the global kill switch. The host may call it, and the window reaches it with
+//! `vault.agent.halt`, also while the vault is locked. A halt bumps the epoch (an in-flight call cannot read its
+//! secret), clears live bindings, pending approvals and queued SSH waits, and refuses every agent method until
+//! [`AgentEngine::resume`]. The flag is in memory at once and is written into the sealed state at the next write, so a
+//! restart stays halted.
+//!
+//! # Idempotency keys
+//!
+//! A keyed call records `(principal, key)` as a hash (SHA-256 over the principal and the key, no parameters) with
+//! its receipt, for 24 hours. When that record is pruned, by age or by the 1000-record cap, 64 bits of its hash stay in
+//! the sealed state for 30 days. A key is never run again in that time; use a new key for a new call.
 //!
 //! # Where state lives
 //!
 //! Persistent state is two sealed items of the vault itself, in one reserved collection
 //! (`AGENT_COLLECTION`): a `Note` titled [`STATE_TITLE`] (principals, grants, idempotency keys) and a `Note`
-//! titled [`RECEIPTS_TITLE`] (the receipts log, 1000 entries or 90 days). Each holds its JSON in one
+//! titled [`RECEIPTS_TITLE`] (the receipts log, 1000 entries or 90 days). The state also holds the owner's halt flag
+//! and the pruned idempotency keys (format 2). Each holds its JSON in one
 //! *secret* field named `state`, so `vault.list` and `vault.get` show only the field name, and every write
 //! goes through `Vault::save`, so it is sealed under a fresh item key under the collection key under the
 //! root key and written atomically with the rest of the vault file. Nothing is written while the vault is
@@ -74,8 +96,8 @@
 //!
 //! # Identity
 //!
-//! A principal is paired by the owner's window with an OS peer expectation (an absolute executable path,
-//! optionally a user SID or uid). `hello` binds the principal to the connection only if the host's
+//! A principal is paired by the owner's window with an OS peer expectation (an absolute executable path and
+//! the user SID or uid it runs as; a pairing without a user is refused). `hello` binds the principal to the connection only if the host's
 //! [`PeerCheck`](rightkit_password_vault::engine::PeerCheck) confirms the peer is that executable; the binding is
 //! re-checked on every call, dropped
 //! when the connection closes, when the vault locks and when the principal is revoked. No method takes a
@@ -85,7 +107,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -117,7 +139,9 @@ pub const STATE_TITLE: &str = "rightpass-agent-state";
 /// Title of the sealed item that holds the receipts log.
 pub const RECEIPTS_TITLE: &str = "rightpass-agent-receipts";
 
-const FORMAT_VERSION: u32 = 1;
+/// The sealed state format. 2 adds `halted`, `pruned_keys` and a grant's `last_used_at`; a version 1 state is
+/// migrated in place by [`migrate`] and no grant record is dropped.
+const FORMAT_VERSION: u32 = 2;
 const POLICY_VERSION: u32 = 1;
 
 /// A pending request lives this long, in seconds.
@@ -146,6 +170,15 @@ const RECEIPT_CAP: usize = 1000;
 const RECEIPT_RETENTION_SECS: u64 = 90 * 24 * 60 * 60;
 const IDEM_CAP: usize = 1000;
 const IDEM_RETENTION_SECS: u64 = 24 * 60 * 60;
+/// Pruned keys kept over all principals, and by one of them, so one cannot use up the others' share. Full means a new
+/// keyed call is refused (`too_many_keys`). At `TOMB_CHARS` each they stay well inside one vault item.
+const TOMB_CAP: usize = 15_000;
+const TOMB_PRINCIPAL_CAP: usize = 5_000;
+/// A used key is refused for this many days. After that it is forgotten.
+const TOMB_DAYS: u64 = 30;
+/// One pruned key: 16 hex characters of its hash, then the day it was used as 4.
+const TOMB_HASH_CHARS: usize = 16;
+const TOMB_CHARS: usize = TOMB_HASH_CHARS + 4;
 /// How long the policy treats a `call` as current, in seconds of the engine's clock.
 const REQUEST_VALIDITY_SECS: u64 = 60;
 /// An SSH sign approval waits this long for the owner, in seconds. Shorter than `PENDING_TTL_SECS`: a worker
@@ -401,8 +434,10 @@ fn answer(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum RStatus {
-    /// Recorded before the request is sent. A receipt that stays here is an ambiguous outcome.
+    /// Recorded before the request is sent. Still open when the state is loaded only after a stop mid-call.
     Started,
+    /// A `Started` receipt found open at a load: the call may or may not have reached the service. Never `Ok`.
+    UnknownOutcome,
     Ok,
     ApprovalRequired,
     Denied,
@@ -418,6 +453,7 @@ impl RStatus {
     fn name(self) -> &'static str {
         match self {
             RStatus::Started => "started",
+            RStatus::UnknownOutcome => "unknown_outcome",
             RStatus::Ok => "ok",
             RStatus::ApprovalRequired => "approval_required",
             RStatus::Denied => "denied",
@@ -430,10 +466,10 @@ impl RStatus {
         }
     }
 
-    /// What an agent is told. A call that never reported back is an unknown outcome, never a success.
+    /// What an agent is told. A call that never reported back is an unknown outcome: never a failure, never a success.
     fn agent_name(self) -> &'static str {
         match self {
-            RStatus::Started => "transport_failure",
+            RStatus::Started | RStatus::UnknownOutcome => "unknown_outcome",
             other => other.name(),
         }
     }
@@ -456,7 +492,8 @@ impl RStatus {
     fn code(self) -> Option<&'static str> {
         match self {
             RStatus::Ok | RStatus::ApprovalRequired => None,
-            RStatus::Started | RStatus::TransportFailure => Some("transport"),
+            RStatus::Started | RStatus::UnknownOutcome => Some("unknown_outcome"),
+            RStatus::TransportFailure => Some("transport"),
             RStatus::Denied => Some("denied"),
             RStatus::Expired => Some("expired"),
             RStatus::InvalidRequest => Some("invalid"),
@@ -507,6 +544,9 @@ struct StoredGrant {
     alias: String,
     plan_hash: String,
     created_at: u64,
+    /// The last time a use of this grant reached the service (or failed after it was sent). Absent before format 2.
+    #[serde(default)]
+    last_used_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -529,6 +569,12 @@ struct Persisted {
     grants: Vec<StoredGrant>,
     #[serde(default)]
     idempotency: Vec<IdemRecord>,
+    /// The owner's global halt. Persisted so a restart stays halted.
+    #[serde(default)]
+    halted: bool,
+    /// Keys used and pruned, by principal: `TOMB_CHARS` characters each, oldest first. A key here is never run again.
+    #[serde(default)]
+    pruned_keys: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -794,13 +840,51 @@ fn corrupt() -> JobError {
     )
 }
 
+/// A collection named like the agent collection but not exactly (case or surrounding spaces) would make `store`
+/// fail later; it is refused here, by name only, before anything else is read.
+fn lookalike_collection(names: &[(String, String)]) -> bool {
+    let wanted = AGENT_COLLECTION.to_lowercase();
+    names
+        .iter()
+        .any(|(_, name)| name.as_str() != AGENT_COLLECTION && name.trim().to_lowercase() == wanted)
+}
+
+/// Bring a loaded state up to `FORMAT_VERSION`. Format 1 lacks `halted`, `pruned_keys` and `last_used_at`; all three
+/// default in serde, so the migration removes nothing: every principal, grant and key record is kept. Returns whether
+/// the stored version changed, so the caller writes it back.
+fn migrate(data: &mut Persisted) -> bool {
+    if data.version >= FORMAT_VERSION {
+        return false;
+    }
+    data.version = FORMAT_VERSION;
+    true
+}
+
+/// A receipt still `started` at a load was open when the process stopped: its call may or may not have reached the
+/// service. It becomes `unknown_outcome`, never `failed` and never `done`. Returns whether any changed.
+fn recover_open_receipts(receipts: &mut [ReceiptRecord]) -> bool {
+    let mut changed = false;
+    for r in receipts.iter_mut() {
+        if r.status == RStatus::Started {
+            r.status = RStatus::UnknownOutcome;
+            changed = true;
+        }
+    }
+    changed
+}
+
 fn load(vault: &Vault, inner: &mut Inner) -> JobResult<()> {
-    let collection = vault
-        .collections()
-        .map_err(ve)?
-        .into_iter()
-        .find(|c| c.name == AGENT_COLLECTION)
-        .map(|c| c.id);
+    let names = vault.collection_names().map_err(ve)?;
+    if lookalike_collection(&names) {
+        return Err(refuse(
+            "collection_conflict",
+            "a vault collection is named like the agent collection but not exactly; rename it",
+        ));
+    }
+    let collection = names
+        .iter()
+        .find(|(_, name)| name.as_str() == AGENT_COLLECTION)
+        .map(|(id, _)| id.clone());
     let mut data = Persisted::default();
     let mut log = ReceiptLog::default();
     let mut state_item = None;
@@ -832,6 +916,15 @@ fn load(vault: &Vault, inner: &mut Inner) -> JobResult<()> {
                 receipts_item = Some(item.id);
             }
         }
+    }
+    // Both checks mark the loaded copy dirty, so the next write stores the migrated state and the recovered
+    // receipts. Nothing is written by a load itself.
+    let migrated = migrate(&mut data);
+    if migrated && state_item.is_some() {
+        inner.dirty_state = true;
+    }
+    if recover_open_receipts(&mut log.receipts) {
+        inner.dirty_receipts = true;
     }
     inner.collection = collection;
     inner.state_item = state_item;
@@ -928,8 +1021,16 @@ pub struct AgentConfig {
 pub struct AgentEngine {
     gateway: Arc<Gateway>,
     clock: Clock,
-    /// Bumped by a lock and by a revocation. A call that began before a bump cannot read its secret.
+    /// Bumped by a lock, a revocation and a halt. A call that began before a bump cannot read its secret.
     epoch: Arc<AtomicU64>,
+    /// The owner's halt, in memory: set at once, even while the vault is locked.
+    halted: AtomicBool,
+    /// Set while `halted` may differ from the sealed copy. Cleared by a write that stored it. Only written under the
+    /// state lock, so a write sees a stable value.
+    halt_unsynced: AtomicBool,
+    /// Set once `halted` reflects a known state: an owner halt or resume, or the sealed state read at an unlock. A
+    /// process that starts locked does not know the stored halt until the next unlock.
+    halt_known: AtomicBool,
     skipped_definitions: usize,
     inner: Mutex<Inner>,
     /// Wakes an SSH signer that waits for the owner's decision. Paired with `inner`: the waiter holds that lock
@@ -960,6 +1061,9 @@ impl AgentEngine {
             gateway: Arc::new(gateway),
             clock,
             epoch: Arc::new(AtomicU64::new(0)),
+            halted: AtomicBool::new(false),
+            halt_unsynced: AtomicBool::new(false),
+            halt_known: AtomicBool::new(false),
             skipped_definitions: skipped,
             inner: Mutex::new(Inner::default()),
             decided: Condvar::new(),
@@ -991,12 +1095,19 @@ impl AgentEngine {
                 inner.loaded = false;
                 return Err(refuse("locked", "the vault is locked"));
             }
+            // The dirty flags are cleared before the load, which may set them (a migrated state, recovered receipts).
+            inner.dirty_state = false;
+            inner.dirty_receipts = false;
             if !inner.loaded {
                 load(vault, inner)?;
                 inner.loaded = true;
             }
-            inner.dirty_state = false;
-            inner.dirty_receipts = false;
+            self.sync_halt(inner);
+            // A halt (or resume) set while the vault was locked is stored at this unlock, whatever `f` answers.
+            if self.halt_unsynced.load(Ordering::SeqCst) {
+                persist(vault, inner, now)?;
+                self.halt_unsynced.store(false, Ordering::SeqCst);
+            }
             sweep(inner, now);
             let deferred = std::mem::take(&mut inner.deferred);
             for d in deferred {
@@ -1043,9 +1154,181 @@ impl AgentEngine {
     }
 }
 
+impl AgentEngine {
+    /// The owner's global kill switch. Every agent method is refused until [`AgentEngine::resume`]; queued
+    /// approvals, live bindings and queued SSH waits are cleared, and an in-flight call cannot read its secret.
+    /// Owner-side only: call it from the host's owner path, never from an agent method. It takes the vault lock
+    /// (through the handle `attach_vault` gave) after the state lock is released, so it must not be called with the
+    /// vault lock held. If the vault is locked the halt holds in memory and is stored at the next unlock.
+    pub fn halt(&self) {
+        {
+            let mut guard = lock(&self.inner);
+            self.halted.store(true, Ordering::SeqCst);
+            self.halt_unsynced.store(true, Ordering::SeqCst);
+            self.halt_known.store(true, Ordering::SeqCst);
+            guard.pending.clear();
+            guard.bindings.clear();
+        }
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+        self.decided.notify_all();
+        self.persist_halt();
+    }
+
+    /// Lift the halt. Principals must say hello again: the bindings were cleared by the halt.
+    /// Owner-side only, with the same locking rule as [`AgentEngine::halt`].
+    pub fn resume(&self) {
+        {
+            let _guard = lock(&self.inner);
+            self.halted.store(false, Ordering::SeqCst);
+            self.halt_unsynced.store(true, Ordering::SeqCst);
+            self.halt_known.store(true, Ordering::SeqCst);
+        }
+        self.persist_halt();
+    }
+
+    /// Is the owner's halt in force? While the vault is open this first syncs the sealed state, so a halt persisted by
+    /// an earlier run is seen after a restart. If the stored halt is not known yet (the process started locked and
+    /// has not unlocked since) this answers `true`: it fails closed, and [`AgentEngine::halt_state`] says `None`.
+    /// Agent methods are refused while locked anyway. Must not be called with the vault lock held.
+    pub fn is_halted(&self) -> bool {
+        self.persist_halt();
+        !self.halt_known.load(Ordering::SeqCst) || self.halted.load(Ordering::SeqCst)
+    }
+
+    /// The owner's halt as known now: `Some(true)` halted, `Some(false)` running, and `None` when a process that
+    /// started locked has not unlocked since, so the stored halt has not been read. Same locking rule as
+    /// [`AgentEngine::is_halted`].
+    pub fn halt_state(&self) -> Option<bool> {
+        self.persist_halt();
+        if self.halt_known.load(Ordering::SeqCst) {
+            Some(self.halted.load(Ordering::SeqCst))
+        } else {
+            None
+        }
+    }
+
+    /// Store an unsynced halt or resume now, if the vault is open. A failure leaves the flag unsynced: the next
+    /// successful write stores it.
+    fn persist_halt(&self) {
+        if let Some(handle) = self.vault_handle() {
+            let access = handle.access();
+            let _stored = self.write(&access, |_vault, _inner, _now| Ok(()));
+        }
+    }
+
+    /// The loaded state's `halted` follows the memory flag while a change is unsynced, and the memory flag follows
+    /// the loaded state otherwise. Runs under the state lock, inside `write`, after any load.
+    fn sync_halt(&self, inner: &mut Inner) {
+        if self.halt_unsynced.load(Ordering::SeqCst) {
+            inner.data.halted = self.halted.load(Ordering::SeqCst);
+            inner.dirty_state = true;
+        } else {
+            self.halted.store(inner.data.halted, Ordering::SeqCst);
+            self.halt_known.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// `vault.agent.grants`: the owner's list of grants. The grant ID is left out, and so is every secret.
+    fn grant_list(&self, access: &VaultAccess<'_>, caller: &Caller<'_>) -> JobResult<Value> {
+        self.window(access, caller, |_vault, inner, now| {
+            let grants: Vec<Value> = inner
+                .data
+                .grants
+                .iter()
+                .map(|g| {
+                    let who = inner
+                        .data
+                        .principals
+                        .iter()
+                        .find(|r| r.id == g.grant.principal_id);
+                    json!({
+                        "principal_id": g.grant.principal_id,
+                        "display_name": who.map(|r| r.display_name.clone()),
+                        "service": g.alias,
+                        "host": g.grant.audience,
+                        "methods": g.grant.allowed_methods,
+                        "paths": g.grant.path_templates,
+                        "uses_left": g.grant.use_budget,
+                        "expires_at": g.grant.expires_at,
+                        "last_used_at": g.last_used_at,
+                        "active": g.grant.expires_at > now && g.grant.use_budget > 0,
+                    })
+                })
+                .collect();
+            Ok(json!({ "grants": grants, "halted": inner.data.halted }))
+        })
+    }
+}
+
+/// The halt refusal, for every agent method.
+fn halted() -> JobError {
+    refuse("halted", "agent access is halted by the owner")
+}
+
+/// A principal paired without an OS user. Its grants are not used until it is paired again with one.
+fn repair_required() -> JobError {
+    refuse(
+        "repair_required",
+        "the principal must be paired again with its OS user before its grants are used",
+    )
+}
+
+/// The part of a key's hash that a pruned key keeps. Two keys that share it only refuse a call, never run one twice.
+fn tomb_hash(key_hash: &str) -> &str {
+    key_hash.get(..TOMB_HASH_CHARS).unwrap_or(key_hash)
+}
+
+fn tomb_day(at: u64) -> u64 {
+    (at / (24 * 60 * 60)).min(0xffff)
+}
+
+/// The pruned keys of one principal, as (hash, day).
+fn tombs(stored: &str) -> impl Iterator<Item = (&str, u64)> {
+    (0..stored.len() / TOMB_CHARS).filter_map(move |n| {
+        let one = stored.get(n * TOMB_CHARS..(n + 1) * TOMB_CHARS)?;
+        let (hash, day) = one.split_at_checked(TOMB_HASH_CHARS)?;
+        Some((hash, u64::from_str_radix(day, 16).ok()?))
+    })
+}
+
+fn bury(data: &mut Persisted, record: &IdemRecord) {
+    let entry = data
+        .pruned_keys
+        .entry(record.principal_id.clone())
+        .or_default();
+    entry.push_str(&format!("{:0<16}", tomb_hash(&record.key_hash)));
+    entry.push_str(&format!("{:04x}", tomb_day(record.at)));
+}
+
+/// Moves every record older than the retention to the pruned keys, and forgets those older than `TOMB_DAYS`.
+fn idem_prune(inner: &mut Inner, now: u64) {
+    let (old, live): (Vec<IdemRecord>, Vec<IdemRecord>) =
+        std::mem::take(&mut inner.data.idempotency)
+            .into_iter()
+            .partition(|i| now.saturating_sub(i.at) >= IDEM_RETENTION_SECS);
+    inner.data.idempotency = live;
+    old.iter().for_each(|record| bury(&mut inner.data, record));
+    let before: usize = inner.data.pruned_keys.values().map(String::len).sum();
+    let today = tomb_day(now);
+    for stored in inner.data.pruned_keys.values_mut() {
+        *stored = tombs(stored)
+            .filter(|(_, day)| day + TOMB_DAYS >= today)
+            .map(|(hash, day)| format!("{hash}{day:04x}"))
+            .collect();
+    }
+    inner.data.pruned_keys.retain(|_, stored| !stored.is_empty());
+    let after: usize = inner.data.pruned_keys.values().map(String::len).sum();
+    if !old.is_empty() || before != after {
+        inner.dirty_state = true;
+    }
+}
+
 /// The caller's principal: bound by `hello` to this connection, still active, and the OS still says the
 /// peer is the paired program. A failure drops the binding.
 fn authenticate(inner: &mut Inner, caller: &Caller<'_>) -> JobResult<PrincipalRecord> {
+    if inner.data.halted {
+        return Err(halted());
+    }
     let id = inner
         .bindings
         .get(&caller.conn)
@@ -1289,8 +1572,20 @@ impl AgentEngine {
         let http_status = outcome.receipt.http_status;
         let receipt_id = ticket.receipt_id.clone();
         let grant_id = ticket.grant_id.clone();
-        let finished = self.write(access, |_vault, inner, _now| {
+        let finished = self.write(access, |_vault, inner, now| {
             update_receipt(inner, &receipt_id, status, http_status);
+            if !unsent {
+                // The use reached the service (or failed after it was sent): it is the grant's last use.
+                if let Some(g) = inner
+                    .data
+                    .grants
+                    .iter_mut()
+                    .find(|g| g.grant.id == grant_id)
+                {
+                    g.last_used_at = Some(now);
+                    inner.dirty_state = true;
+                }
+            }
             if unsent {
                 if let Some(g) = inner
                     .data
@@ -1328,6 +1623,15 @@ impl AgentEngine {
         a: &CallArgs,
     ) -> JobResult<Step> {
         let rec = authenticate(inner, caller)?;
+        if rec.peer.user.is_none() {
+            return Ok(Step::Done(answer(
+                "denied",
+                None,
+                None,
+                Some("repair_required"),
+                None,
+            )));
+        }
         if !rate_take(inner, format!("{}:heavy", rec.id), now, HEAVY_PER_WINDOW) {
             return Ok(Step::Done(answer(
                 "unavailable",
@@ -1422,15 +1726,10 @@ impl AgentEngine {
 
         // At-most-once per (principal, key): a repeated key never runs the call again.
         let key_hash = a.key.as_ref().map(|k| sha_hex(&[&rec.id, k]));
+        // A pruned key (its record aged out or was evicted) is refused like a live one, and is never run again.
+        // A new key is refused while the pruned list is full: a bounded memory that fails closed.
         if let Some(kh) = &key_hash {
-            let before = inner.data.idempotency.len();
-            inner
-                .data
-                .idempotency
-                .retain(|i| now.saturating_sub(i.at) < IDEM_RETENTION_SECS);
-            if inner.data.idempotency.len() != before {
-                inner.dirty_state = true;
-            }
+            idem_prune(inner, now);
             let seen = inner
                 .data
                 .idempotency
@@ -1448,6 +1747,34 @@ impl AgentEngine {
                     Some(&request_id),
                     Some(&previous),
                     Some(code),
+                    None,
+                )));
+            }
+            let own = inner.data.pruned_keys.get(&rec.id).map_or("", String::as_str);
+            if tombs(own).any(|(hash, _)| hash == tomb_hash(kh)) {
+                return Ok(Step::Done(answer(
+                    "invalid_request",
+                    Some(&request_id),
+                    None,
+                    Some("duplicate_key"),
+                    None,
+                )));
+            }
+            let mine = inner
+                .data
+                .idempotency
+                .iter()
+                .filter(|i| i.principal_id == rec.id)
+                .count();
+            let all: usize = inner.data.pruned_keys.values().map(String::len).sum();
+            if mine + own.len() / TOMB_CHARS >= TOMB_PRINCIPAL_CAP
+                || inner.data.idempotency.len() + all / TOMB_CHARS >= TOMB_CAP
+            {
+                return Ok(Step::Done(answer(
+                    "unavailable",
+                    Some(&request_id),
+                    None,
+                    Some("too_many_keys"),
                     None,
                 )));
             }
@@ -1520,7 +1847,9 @@ impl AgentEngine {
                         at: now,
                     });
                     if inner.data.idempotency.len() > IDEM_CAP {
-                        inner.data.idempotency.remove(0);
+                        // Evicted, not forgotten: its key moves to the pruned list.
+                        let evicted = inner.data.idempotency.remove(0);
+                        bury(&mut inner.data, &evicted);
                     }
                 }
                 inner
@@ -1638,6 +1967,9 @@ impl AgentEngine {
     ) -> JobResult<Value> {
         let id = ident(params, "principal_id", 128)?.to_string();
         self.write(access, |_vault, inner, _now| {
+            if inner.data.halted {
+                return Err(halted());
+            }
             let record = inner
                 .data
                 .principals
@@ -1735,6 +2067,9 @@ impl AgentEngine {
         let requested = opt_u64(params, "duration_seconds")?.map(|s| s.clamp(1, MAX_GRANT_SECONDS));
         self.write(access, |_vault, inner, now| {
             let rec = authenticate(inner, caller)?;
+            if rec.peer.user.is_none() {
+                return Ok(answer("denied", None, None, Some("repair_required"), None));
+            }
             if !rate_take(inner, format!("{}:heavy", rec.id), now, HEAVY_PER_WINDOW) {
                 return Ok(answer(
                     "unavailable",
@@ -2098,9 +2433,16 @@ fn bound_entry(
     principal: &str,
     key_id: &str,
 ) -> Result<KeyEntry, Refusal> {
+    // Halted reads as locked to the signer: nothing is signed while the owner has halted agent access.
+    if inner.data.halted {
+        return Err(Refusal::Locked);
+    }
+    // A pairing without an OS user must be paired again before it signs (`repair_required`, as for calls). The
+    // SSH refusal set has no repair variant, so it answers like an unpaired key: nothing is signed.
     let paired = inner.data.principals.iter().any(|p| {
         p.id == principal
             && p.status == PrincipalStatus::Active
+            && p.peer.user.is_some()
             && p.ssh_keys.iter().any(|k| k == key_id)
     });
     if !paired {
@@ -2287,11 +2629,14 @@ impl AgentEngine {
     /// one short read, so it must not be called with that lock held (the host's reconcile thread calls it).
     pub fn ssh_principals(&self) -> Vec<String> {
         self.ssh_write(|vault, inner, now| {
+            if inner.data.halted {
+                return Ok(Vec::new());
+            }
             Ok(inner
                 .data
                 .principals
                 .iter()
-                .filter(|p| p.status == PrincipalStatus::Active)
+                .filter(|p| p.status == PrincipalStatus::Active && p.peer.user.is_some())
                 .filter(|p| {
                     p.ssh_keys.iter().any(|k| {
                         ssh_entry(vault, k)
@@ -2313,7 +2658,11 @@ impl AgentEngine {
                     .data
                     .principals
                     .iter()
-                    .any(|p| p.id == principal && p.status == PrincipalStatus::Active))
+                    .any(|p| {
+                        p.id == principal
+                            && p.status == PrincipalStatus::Active
+                            && p.peer.user.is_some()
+                    }))
             })
             .ok()?;
         if !active {
@@ -2372,11 +2721,18 @@ impl SshSigner for PrincipalSigner {
     fn identities(&self) -> Vec<Identity> {
         self.engine
             .ssh_write(|vault, inner, now| {
+                if inner.data.halted {
+                    return Err(Refusal::Locked);
+                }
                 let rec = inner
                     .data
                     .principals
                     .iter()
-                    .find(|p| p.id == self.principal && p.status == PrincipalStatus::Active)
+                    .find(|p| {
+                        p.id == self.principal
+                            && p.status == PrincipalStatus::Active
+                            && p.peer.user.is_some()
+                    })
                     .ok_or(Refusal::UnknownKey)?;
                 Ok(rec
                     .ssh_keys
@@ -2607,6 +2963,15 @@ impl AgentEngine {
                     "uses": 1,
                 }));
             }
+            // A principal paired without an OS user gets no new grant until it is paired again.
+            if inner
+                .data
+                .principals
+                .iter()
+                .any(|r| r.id == p.principal_id && r.peer.user.is_none())
+            {
+                return Err(repair_required());
+            }
             let still_paired = inner.data.principals.iter().any(|r| {
                 r.id == p.principal_id
                     && r.status == PrincipalStatus::Active
@@ -2650,6 +3015,7 @@ impl AgentEngine {
                 alias: p.alias.clone(),
                 plan_hash: p.plan_hash.clone(),
                 created_at: now,
+                last_used_at: None,
             });
             inner
                 .data
@@ -2745,9 +3111,16 @@ impl AgentEngine {
             Some(e) if valid_exe(e) => e.to_string(),
             _ => return Err(invalid()),
         };
+        // A pairing names the OS user the peer runs as. Without one it is refused, new or repaired; a stored pairing
+        // without one is repaired by pairing it again with one.
         let user = match peer.get("user") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(u)) if valid_user(u) => Some(u.clone()),
+            None | Some(Value::Null) => {
+                return Err(refuse(
+                    "user_required",
+                    "a pairing needs the OS user the peer runs as",
+                ))
+            }
+            Some(Value::String(u)) if valid_user(u) => u.clone(),
             Some(_) => return Err(invalid()),
         };
         let aliases = parse_aliases(params.get("aliases"))?;
@@ -2787,7 +3160,10 @@ impl AgentEngine {
                     });
                 }
             }
-            let peer = PeerExpectation { executable, user };
+            let peer = PeerExpectation {
+                executable,
+                user: Some(user),
+            };
             let id = match existing {
                 Some(id) => {
                     let rec = inner
@@ -2855,6 +3231,8 @@ impl AgentEngine {
             inner.data.grants.retain(|g| g.grant.principal_id != id);
             let removed = before - inner.data.grants.len();
             inner.data.idempotency.retain(|i| i.principal_id != id);
+            // A revoked principal is refused before any key is read, so its pruned keys are of no use.
+            inner.data.pruned_keys.remove(&id);
             for p in inner.pending.iter_mut() {
                 if p.principal_id == id && p.state == ReqState::Pending {
                     p.state = ReqState::Cancelled;
@@ -2910,6 +3288,18 @@ impl AgentHook for AgentEngine {
                 "vault.agent.pair" => self.pair(vault, caller, params),
                 "vault.agent.revoke" => self.revoke(vault, caller, params),
                 "vault.agent.receipts" => self.receipts(vault, caller, params),
+                "vault.agent.grants" => self.grant_list(vault, caller),
+                "vault.agent.halt" | "vault.agent.resume" => {
+                    if lock(&self.inner).bindings.contains_key(&caller.conn) {
+                        return Err(forbidden());
+                    }
+                    if method == "vault.agent.halt" {
+                        self.halt();
+                    } else {
+                        self.resume();
+                    }
+                    Ok(json!({ "halted": self.is_halted() }))
+                }
                 _ => Err(refuse("unknown_method", "unknown method")),
             };
             // A decision, a revocation or a changed pairing may release or cancel a waiting SSH signer. The
@@ -2965,5 +3355,55 @@ impl AgentHook for AgentEngine {
     /// Only the SSH side uses it, and only inside `ssh_write`.
     fn attach_vault(&self, handle: VaultHandle) {
         *lock(&self.vault) = Some(handle);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DAY: u64 = 24 * 60 * 60;
+
+    fn used(principal: &str, key: &str, at: u64) -> IdemRecord {
+        IdemRecord {
+            principal_id: principal.into(),
+            key_hash: sha_hex(&[principal, key]),
+            plan_hash: String::new(),
+            receipt_id: String::new(),
+            at,
+        }
+    }
+
+    #[test]
+    fn a_pruned_key_is_remembered_for_thirty_days_and_no_longer() {
+        let mut inner = Inner::default();
+        let start = 20_000 * DAY;
+        inner.data.idempotency = vec![used("pr_a", "one", start), used("pr_b", "two", start + DAY)];
+        idem_prune(&mut inner, start + DAY);
+        assert_eq!(inner.data.idempotency.len(), 1);
+        let hash = sha_hex(&["pr_a", "one"]);
+        let known = |inner: &Inner| {
+            inner
+                .data
+                .pruned_keys
+                .get("pr_a")
+                .is_some_and(|keys| tombs(keys).any(|(h, _)| h == tomb_hash(&hash)))
+        };
+        assert!(known(&inner));
+        idem_prune(&mut inner, start + TOMB_DAYS * DAY);
+        assert!(known(&inner));
+        idem_prune(&mut inner, start + (TOMB_DAYS + 1) * DAY);
+        assert!(!known(&inner));
+    }
+
+    #[test]
+    fn the_most_pruned_keys_leave_room_in_the_state_item() {
+        let mut data = Persisted::default();
+        for n in 0..TOMB_CAP {
+            bury(&mut data, &used(&format!("pr_{}", n % 3), &n.to_string(), DAY));
+        }
+        let kept: usize = data.pruned_keys.values().map(String::len).sum();
+        assert_eq!(kept, TOMB_CAP * TOMB_CHARS);
+        assert!(kept < 320 * 1024);
     }
 }
