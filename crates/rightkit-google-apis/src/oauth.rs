@@ -216,6 +216,10 @@ pub fn sealed_file_store(
 /// refresh token + the account email. Does NOT touch the DB or credential store — the
 /// caller persists.
 pub async fn run_flow(client_id: String, client_secret: String) -> Result<OauthResult, String> {
+    // A sign-in creates a grant at Google, so `google::hold_writes` refuses it.
+    if crate::google::writes_held() {
+        return Err(crate::google::WRITES_HELD.to_string());
+    }
     let (tokens, email) =
         tokio::task::spawn_blocking(move || -> Result<(TokenSet, String), String> {
             let client = google_client(&client_id, &client_secret).map_err(|e| e.to_string())?;

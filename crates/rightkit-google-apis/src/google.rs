@@ -26,6 +26,7 @@ use rightkit_http::{
 };
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -39,6 +40,44 @@ const BULK_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Response cap for bulk downloads, above rightkit-http's 32 MiB default.
 const BULK_MAX_BYTES: usize = 256 * 1024 * 1024;
+
+/// The body of a refused write while [`hold_writes`] is in force.
+pub const WRITES_HELD: &str = "Not done: outside changes are held in this session.";
+
+/// The one POST that only reads: Calendar freeBusy.
+pub(crate) const FREE_BUSY_URL: &str = "https://www.googleapis.com/calendar/v3/freeBusy";
+
+static HOLD_WRITES: AtomicBool = AtomicBool::new(false);
+
+/// Refuse, for the rest of this process, everything this crate would change at Google. There is
+/// no way to release it. Call it before any work that could reach Google starts: a request
+/// already on the wire is not recalled.
+///
+/// Every request through [`Google`] other than a GET or the Calendar freeBusy POST then fails
+/// before any network use, token refresh included, as `GoogleError::Http { status: 403, body }`
+/// with [`WRITES_HELD`] as the body. Nothing was sent, so `delivery_uncertain` is false and the
+/// crate does not retry it. [`crate::oauth::run_flow`] is refused too. Token refresh for reads
+/// still happens. A caller's own requests through [`http_client`] are not covered.
+pub fn hold_writes() {
+    HOLD_WRITES.store(true, Ordering::SeqCst);
+}
+
+pub(crate) fn writes_held() -> bool {
+    HOLD_WRITES.load(Ordering::SeqCst)
+}
+
+/// The refusal of [`hold_writes`] for one request.
+fn refuse_held_write(req: &Request) -> Result<(), GoogleError> {
+    let reads = req.method == Method::Get
+        || (req.method == Method::Post && req.url == FREE_BUSY_URL);
+    if reads || !writes_held() {
+        return Ok(());
+    }
+    Err(GoogleError::Http {
+        status: 403,
+        body: WRITES_HELD.to_string(),
+    })
+}
 
 /// Build a transport for the OS proxy, falling back to the environment proxy.
 /// `ProxyMode::System` refuses some Windows setups (a PAC script, per-scheme routes,
@@ -474,6 +513,11 @@ impl Google {
     where
         F: Fn(&str) -> Request,
     {
+        // A held write is refused before the token is minted. The request is built only to
+        // read its method and URL.
+        if writes_held() {
+            refuse_held_write(&build(""))?;
+        }
         let access = self.access_token().await?;
         match self.send_with_backoff(&build, &access).await {
             Err(GoogleError::Http { status: 401, .. }) => {
@@ -500,6 +544,8 @@ impl Google {
         // Gmail accepted a send would otherwise duplicate the message. A 429 still
         // surfaces as RateLimitedAfter for the batch backoff.
         let req = build(access).retry(gmail_retry_policy());
+        // Checked again here, at the one network call, for a hold set while the token was minted.
+        refuse_held_write(&req)?;
         let resp = http_client()
             .map_err(GoogleError::Transient)?
             .send_any(&req)
