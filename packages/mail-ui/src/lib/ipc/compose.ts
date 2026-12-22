@@ -202,6 +202,9 @@ export interface OutboxRow {
   send_at: number | null;
   last_error: string | null;
   created_at: number;
+  attempts: number;
+  /** Failed with every attempt used: only "Send again" sends it. */
+  given_up: boolean;
 }
 /** Scheduled/failed outbox rows (the Outbox view). */
 export function listOutbox(): Promise<OutboxRow[]> {
@@ -210,6 +213,10 @@ export function listOutbox(): Promise<OutboxRow[]> {
 /** Cancel a scheduled/failed outbox row before it sends. */
 export function cancelOutbox(id: string): Promise<void> {
   return invoke<void>("cancel_outbox", { id });
+}
+/** Send a given-up row again, with its attempts reset. */
+export function outboxSendAgain(id: string): Promise<void> {
+  return invoke<void>("outbox_send_again", { id });
 }
 
 // ── Filter builder ──────────────────────────────────────────────────────────

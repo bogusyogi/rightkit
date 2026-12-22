@@ -182,6 +182,7 @@ mail_commands! {
     commands::free_busy,
     commands::list_outbox,
     commands::cancel_outbox,
+    commands::outbox_send_again,
     commands::delete_drafts,
     commands::create_filter_full,
     commands::translate_text,

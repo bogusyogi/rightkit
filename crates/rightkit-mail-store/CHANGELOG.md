@@ -4,6 +4,9 @@
 
 - A retry after an interrupted schema upgrade reuses the finished backup of the same version when it still passes the check, and removes the partial backups of dead processes before it checks free space.
 - `db::outbox_begin_send` refuses a failed send that already has `db::MAX_SEND_ATTEMPTS` (5) attempts, so a refused message stops being retried and stays `failed`.
+- `db::outbox_update_status` takes a new status, `unsent`: a send that never reached the server is recorded `failed` without counting an attempt.
+- New `db::outbox_send_again` claims a `failed` send that used up its attempts and resets its count. `db::list_outbox` lists such rows after the other live ones, ahead of held rows.
+- Breaking: `db::OutboxRow` gains `attempts` and `given_up`.
 - New `db::start_search_rebuild`, `db::stop_search_rebuild` and `db::SearchRebuildEvent`: a single background worker that finishes the v15 search index rebuild in bounded batches, borrowing the host's writer for one step at a time (bogusyogi/rightkit#1515).
 - `db::fts_index::rebuild_step` no longer re-indexes after another caller has swapped the new index in, which left the old index undropped; a batch size of zero counts as one (bogusyogi/rightkit#1564).
 - Breaking: `MailStoreHost` replaces `get_or_create_db_key`, `read_pending_db_key`, `promote_pending_db_key`, `new_db_key` and `begin_key_rotation` with `key_store() -> Arc<dyn ProtectedKeyStore>`; `KeyRotation` is removed. The protected-storage types are re-exported from `host`.

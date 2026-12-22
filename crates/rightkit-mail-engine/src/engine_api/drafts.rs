@@ -1,7 +1,7 @@
 //! Group 5, drafts, outbox and send: `send_email`, `schedule_send`,
-//! `save_draft`, `find_draft_id`, `delete_drafts`, `list_outbox` and
-//! `cancel_outbox`. Each moved from the command layer with the same gate,
-//! guard class, audit lines, outbox state machine and error strings.
+//! `save_draft`, `find_draft_id`, `delete_drafts`, `list_outbox`,
+//! `cancel_outbox` and `outbox_send_again`. All but the last moved from the command layer with
+//! the same gate, guard class, audit lines, outbox state machine and error strings.
 //!
 //! Nothing here sends on its own: every send path starts from an explicit
 //! command (a Send click, a scheduled row the user created). Agent-originated
@@ -32,15 +32,17 @@ pub(crate) const FIND_DRAFT_ID: &str = "drafts.find_draft_id";
 pub(crate) const DELETE_DRAFTS: &str = "drafts.delete_drafts";
 pub(crate) const LIST_OUTBOX: &str = "drafts.list_outbox";
 pub(crate) const CANCEL_OUTBOX: &str = "drafts.cancel_outbox";
+pub(crate) const OUTBOX_SEND_AGAIN: &str = "drafts.outbox_send_again";
 
 // Timing labels match the repository layer's, so existing timing greps hold.
 const OP_LIST_OUTBOX: &str = "list_outbox";
 const OP_OUTBOX_SCHEDULE: &str = "outbox_schedule";
 const OP_OUTBOX_CANCEL: &str = "outbox_cancel";
+const OP_OUTBOX_SEND_AGAIN: &str = "outbox_send_again";
 
 /// Register every method of this group. One line in `method_table` calls it.
 pub(super) fn register(table: &mut HashMap<&'static str, Handler>) {
-    let methods: [(&'static str, Handler); 7] = [
+    let methods: [(&'static str, Handler); 8] = [
         (SEND_EMAIL, send_email as Handler),
         (SCHEDULE_SEND, schedule_send as Handler),
         (SAVE_DRAFT, save_draft as Handler),
@@ -48,6 +50,7 @@ pub(super) fn register(table: &mut HashMap<&'static str, Handler>) {
         (DELETE_DRAFTS, delete_drafts as Handler),
         (LIST_OUTBOX, list_outbox as Handler),
         (CANCEL_OUTBOX, cancel_outbox as Handler),
+        (OUTBOX_SEND_AGAIN, outbox_send_again as Handler),
     ];
     super::register_methods(table, methods);
 }
@@ -157,10 +160,10 @@ fn mark(ctx: &EngineCtx, id: &str, status: &str, err: Option<&str>) -> Result<()
     })
 }
 
-/// Mark a row that was never sent as failed. When that cannot be written the row is still
+/// Mark a row that was never sent as failed, using up no attempt. When that cannot be written the row is still
 /// queued, so it is withdrawn, and the error says whether it could be.
 fn fail_unsent(ctx: &EngineCtx, id: &str, reason: &str) -> Result<(), String> {
-    mark(ctx, id, "failed", Some(reason)).map_err(|e| {
+    mark(ctx, id, "unsent", Some(reason)).map_err(|e| {
         let withdrawn = ctx.write(|c| db::cancel_outbox(c, id));
         unclaimed_send_error(&e, withdrawn)
     })
@@ -263,12 +266,7 @@ fn send(ctx: &EngineCtx, req: &SendReq) -> Result<(), String> {
             // A send whose delivery is unknown is parked, not "failed": failed rows are retried
             // automatically, and a retry here could send the message twice.
             let uncertain = crate::gmail::is_uncertain_send(&e);
-            let parked = mark(
-                ctx,
-                &id,
-                if uncertain { "uncertain" } else { "failed" },
-                Some(&e),
-            );
+            let parked = mark(ctx, &id, crate::sync::failure_status(&e), Some(&e));
             let audited = ctx.write(|c| {
                 db::audit(
                     c,
@@ -333,7 +331,31 @@ fn cancel_outbox(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
     finish(res)
 }
 
-// ─── save_draft, find_draft_id ─────────────────────────────────────────────
+/// "Send again" for a send that used up its attempts. Refused while outside changes are held or
+/// the app is locked, and for every other row. The store resets and claims the row in one write,
+/// so no drain or second click can send it as well.
+fn outbox_send_again(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
+    let p: CancelParams = parse(OUTBOX_SEND_AGAIN, params)?;
+    finish(send_given_up(ctx, &p.id))
+}
+
+fn send_given_up(ctx: &EngineCtx, id: &str) -> Result<(), String> {
+    crate::outside::refuse("outbox send again")?;
+    let started = Instant::now();
+    let claimed = crate::db_gate::with_writer_mut_gated(ctx.state(), |c| {
+        safety::guard(
+            c,
+            MutationClass::ReversibleMutation,
+            "outbox_send_again",
+            None,
+        )?;
+        db::outbox_send_again(c, id)
+    });
+    record(OP_OUTBOX_SEND_AGAIN, started);
+    super::held::send_released(ctx, &claimed?)
+}
+
+// ─── save_draft, find_draft_id─────────────────────────────────────────────
 
 /// Save the compose as a Gmail draft (create, or update when a draft id is
 /// given). SafeMutation. Returns the Gmail draft id.

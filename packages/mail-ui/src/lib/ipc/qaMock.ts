@@ -329,6 +329,7 @@ export async function qaInvoke<T = unknown>(
     case "gmail_set_label_color":
     case "update_vacation":
     case "cancel_outbox":
+    case "outbox_send_again":
     case "create_filter_full":
     case "update_event":
     case "delete_event":
