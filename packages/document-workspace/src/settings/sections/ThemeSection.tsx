@@ -124,7 +124,7 @@ function ThemeSwatch({
         <span
           aria-hidden
           data-vr-theme-selected
-          className="absolute right-2 top-2 flex h-4 w-4 items-center justify-center rounded-full bg-copper text-[10px] font-bold leading-none text-ink"
+          className="absolute right-2 top-2 flex h-4 w-4 items-center justify-center rounded-full bg-copper text-[11px] font-bold leading-none text-ink"
         >
           ✓
         </span>

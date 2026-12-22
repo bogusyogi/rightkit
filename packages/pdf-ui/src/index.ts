@@ -2,7 +2,7 @@ export { PdfViewer, PdfSearchContext, PdfTruncationNotice, usePdfSearch, createP
 export { isSafeExternalUrl } from "./linkService.js";
 export { configurePdfJs, ensurePdfWorker, pdfWasmUrl } from "./pdfJs.js";
 export { acquirePdfRenderKeepalive } from "./renderKeepalive.js";
-export { boundedCanvasDpr, clampScale, highlightSpan, renderPageLimit, viewportRotation, withTimeout, ZOOM_MAX, ZOOM_MIN } from "./shared.js";
+export { boundedCanvasDpr, clampScale, highlightSpan, highlightTextLayer, renderPageLimit, viewportRotation, withTimeout, ZOOM_MAX, ZOOM_MIN } from "./shared.js";
 export { PdfPasswordCancelledError, MAX_PASSWORD_ATTEMPTS, attachPasswordHandler, createLoadTimer } from "./password.js";
 export { pdfDocumentInit } from "./loader.js";
 export { pdfTextContentSource, readPdfPageText, renderPdfTextLayer } from "./textLayer.js";

@@ -41,8 +41,10 @@ function charAt(text: string, index: number): string | undefined {
  *  so the position of every folded unit maps back to the character that made it. */
 function foldChar(ch: string, matchCase: boolean): string {
   if (matchCase) return ch;
+  // A capital dotted I is found by a plain `i`, as in other apps.
+  if (ch === "\u0130") return "i";
   // `toLowerCase` is locale independent: the same text matches in every locale. A length-changing
-  // fold (U+0130 becomes `i` plus a combining dot) is fine, because each folded unit remembers its
+  // fold is fine, because each folded unit remembers its
   // source character.
   const lower = ch.toLowerCase();
   // The final sigma only appears in context (`toLowerCase` of one capital sigma is the medial form);
@@ -190,13 +192,39 @@ function repeatLength(chars: string[], index: number): number {
   return 0;
 }
 
+const SINGLE_ESCAPE = /^\\(?:[pPu]\{[^}]*\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|c[a-zA-Z]|[\s\S])/;
+const disjointAtoms = new Map<string, boolean>();
+let everyCharacter = "";
+
+/** True when no character matches both single-character atoms (checked over the Basic Multilingual Plane). */
+function areDisjoint(left: string, right: string): boolean {
+  const key = `${left}\n${right}`;
+  const known = disjointAtoms.get(key);
+  if (known !== undefined) return known;
+  if (!everyCharacter) {
+    for (let code = 0; code < 0x10000; code += 1) {
+      if (code < 0xd800 || code > 0xdfff) everyCharacter += String.fromCharCode(code);
+    }
+  }
+  let disjoint = false;
+  try {
+    disjoint = !new RegExp(`(?=${left})${right}`, "isu").test(everyCharacter);
+  } catch {
+    // An atom that does not compile on its own proves nothing.
+  }
+  if (disjointAtoms.size > 500) disjointAtoms.clear();
+  disjointAtoms.set(key, disjoint);
+  return disjoint;
+}
+
 /**
  * Checks a user-supplied regex source before it is compiled. Returns a reason it is refused, or
  * null when it is accepted. Refused: sources longer than `MAX_REGEX_PATTERN_LENGTH`, backreferences,
  * and invalid syntax. The "strict" policy (default; used wherever matching runs synchronously on the
  * calling thread) also refuses a repeat applied to a group that repeats or contains alternation at any
  * depth (`(a+)+`, `(?:(a|aa))+`), more than `MAX_REGEX_REPEATS` unbounded repeat (`a*a*b`), and
- * repeat bounds above `MAX_REGEX_BOUND`. JavaScript has no step budget, so strict is a structural
+ * repeat bounds above `MAX_REGEX_BOUND`. A repeat whose next character can never belong to it (`\\d+-`) ends in
+ * one place only, so it is not counted. JavaScript has no step budget, so strict is a structural
  * mitigation only; unbounded execution is prevented by `findRegexMatchesBounded`, which runs the
  * "basic" policy inside a terminable Worker. The pattern is only ever compiled with `RegExp`.
  */
@@ -208,24 +236,39 @@ export function regexPatternError(pattern: string, policy: "strict" | "basic" = 
   let repeats = 0;
   let afterRepeat = false;
   let i = 0;
+  // The single-character atom just read, and the one whose unbounded repeat was just counted.
+  let atom: string | null = null;
+  let open: string | null = null;
+  const readAtom = (source: string, next: number) => {
+    const optional = chars[next] === "*" || chars[next] === "?" || /^\{0+[,}]/.test(chars.slice(next, next + 24).join(""));
+    if (open !== null && !optional && areDisjoint(open, source)) repeats -= 1;
+    open = null;
+    atom = source;
+  };
   while (i < chars.length) {
     const ch = chars[i];
     if (ch === "\\") {
       const next = chars[i + 1];
       if (next !== undefined && (/[1-9k]/.test(next))) return "backreferences are not allowed";
-      i += 2;
+      const source = SINGLE_ESCAPE.exec(chars.slice(i, i + 64).join(""))?.[0] ?? "\\";
+      i += Array.from(source).length;
+      if (next === "b" || next === "B") atom = open = null;
+      else readAtom(source, i);
       afterRepeat = false;
       continue;
     }
     if (ch === "[") {
+      const from = i;
       i += 1;
       if (chars[i] === "^") i += 1;
       while (i < chars.length && chars[i] !== "]") i += chars[i] === "\\" ? 2 : 1;
       i += 1;
+      readAtom(chars.slice(from, i).join(""), i);
       afterRepeat = false;
       continue;
     }
     if (ch === "(") {
+      atom = open = null;
       stack.push({ quantified: false, alternation: false });
       i += 1;
       if (chars[i] === "?") {
@@ -246,6 +289,7 @@ export function regexPatternError(pattern: string, policy: "strict" | "basic" = 
     if (ch === ")") {
       if (stack.length === 1) break;
       const frame = stack.pop() as GroupFrame;
+      atom = open = null;
       i += 1;
       const next = chars[i];
       if (strict && (next === "*" || next === "+" || next === "{") && repeatLength(chars, i) > 0 && (frame.quantified || frame.alternation)) {
@@ -259,6 +303,7 @@ export function regexPatternError(pattern: string, policy: "strict" | "basic" = 
     }
     if (ch === "|") {
       stack[stack.length - 1].alternation = true;
+      atom = open = null;
       i += 1;
       afterRepeat = false;
       continue;
@@ -272,7 +317,10 @@ export function regexPatternError(pattern: string, policy: "strict" | "basic" = 
         continue;
       }
       const token = chars.slice(i, i + length).join("");
-      if (ch === "*" || ch === "+" || /^\{\d+,\}$/.test(token)) repeats += 1;
+      if (ch === "*" || ch === "+" || /^\{\d+,\}$/.test(token)) {
+        repeats += 1;
+        open = atom;
+      }
       stack[stack.length - 1].quantified = true;
       if (strict && repeats > MAX_REGEX_REPEATS) return `more than ${MAX_REGEX_REPEATS} unbounded repeat is not allowed`;
       if (strict && ch === "{") {
@@ -285,6 +333,8 @@ export function regexPatternError(pattern: string, policy: "strict" | "basic" = 
     }
     afterRepeat = false;
     i += 1;
+    if (ch === "^" || ch === "$") atom = open = null;
+    else readAtom(ch, i);
   }
   try {
     new RegExp(pattern, "u");

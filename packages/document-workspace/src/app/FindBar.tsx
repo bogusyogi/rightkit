@@ -5,7 +5,7 @@ import { MagnifyingGlass } from "@phosphor-icons/react/dist/icons/MagnifyingGlas
 import { Swap } from "@phosphor-icons/react/dist/icons/Swap";
 import { useDismiss } from "@rightkit/platform-ui/headless";
 import { createShortcutRegistry } from "@rightkit/react-shell";
-import { isValidSearchRegex } from "@rightkit/document-core/documents/searchUtils";
+import { searchRegexProblem } from "@rightkit/document-core/documents/searchUtils";
 import type { SearchOptions, SearchProvider, SearchResult } from "@rightkit/document-core/documents/types";
 import { documentEvent } from "@rightkit/document-core/host";
 
@@ -68,7 +68,8 @@ export function FindBar({
   const showWordToggle = !!provider?.supportsWholeWord;
   const showRegexToggle = !!provider?.supportsRegex;
   const regexActive = regex && showRegexToggle;
-  const regexInvalid = regexActive && query !== "" && !isValidSearchRegex(query);
+  const regexProblem = regexActive && query !== "" ? searchRegexProblem(query) : null;
+  const regexInvalid = regexProblem !== null;
 
   // Focus + select the query field the moment the bar opens, so keystrokes after Ctrl+F land in the
   // search box, not the document body. useLayoutEffect (not useEffect) runs synchronously before
@@ -139,7 +140,7 @@ export function FindBar({
     const run = async () => {
       // An invalid pattern matches nothing: clear provider highlights via an empty query.
       const res =
-        regexActive && query && !isValidSearchRegex(query)
+        regexActive && query && searchRegexProblem(query)
           ? await provider.find("", opts)
           : await provider.find(query, opts);
       if (current) setResult(query ? res : EMPTY);
@@ -196,7 +197,9 @@ export function FindBar({
 
   const resultStatus =
     regexInvalid
-      ? "Invalid regular expression"
+      ? regexProblem === "invalid"
+        ? "Invalid regular expression"
+        : "This pattern could take too long to search"
       : result.count > 0
       ? `Match ${result.activeIndex + 1} of ${result.count}`
       : query.trim()
@@ -269,7 +272,9 @@ export function FindBar({
           </datalist>
           <span className="shrink-0 whitespace-nowrap pl-1 text-chrome-xs text-muted tabular-nums">
             {regexInvalid
-              ? "Invalid"
+              ? regexProblem === "invalid"
+                ? "Invalid"
+                : "Too complex"
               : result.count > 0
                 ? `${result.activeIndex + 1} / ${result.count}`
                 : "0 / 0"}

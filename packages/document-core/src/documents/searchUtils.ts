@@ -12,6 +12,17 @@ export function isValidSearchRegex(pattern: string): boolean {
   return regexPatternError(pattern) === null;
 }
 
+/** Why `pattern` cannot be searched: a syntax error, or a pattern that could take too long to run. */
+export function searchRegexProblem(pattern: string): "invalid" | "too-complex" | null {
+  if (isValidSearchRegex(pattern)) return null;
+  try {
+    new RegExp(pattern, "u");
+    return "too-complex";
+  } catch {
+    return "invalid";
+  }
+}
+
 export interface TextNodeMapping {
   node: Text;
   start: number; // offset in flat text

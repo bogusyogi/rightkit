@@ -27,9 +27,10 @@ export async function renderPdfTextLayer(
   return textLayer;
 }
 
-/** The text of a page as the viewer's find reads it: item strings joined by a space. Marked-content
- *  markers carry no `str` and add nothing (they used to add an empty part, so a doubled space). In
- *  `"streamTextContent"` mode the stream is read to its end, so find sees the same text source the
+/** The text of a page as the viewer's find reads it: item strings joined as pdf.js's own viewer joins
+ *  them, with a line break after an item that ends a line. pdf.js reports the gaps between words as
+ *  items of their own, so a word drawn in two pieces stays one word. Marked-content markers carry no
+ *  `str` and add nothing. In `"streamTextContent"` mode the stream is read to its end, so find sees the same text source the
  *  text layer renders from. With `signal`, an abort cancels the stream reader mid-read and the call
  *  rejects with an `AbortError` `DOMException`; `"getTextContent"` mode checks the signal before and
  *  after its one request. */
@@ -41,7 +42,10 @@ export async function readPdfPageText(
   const parts: string[] = [];
   const collect = (items: ReadonlyArray<unknown>) => {
     for (const item of items) {
-      if (typeof item === "object" && item !== null && "str" in item) parts.push(String((item as { str: unknown }).str));
+      if (typeof item !== "object" || item === null || !("str" in item)) continue;
+      const { str, hasEOL } = item as { str: unknown; hasEOL?: boolean };
+      parts.push(String(str));
+      if (hasEOL) parts.push("\n");
     }
   };
   const aborted = () => new DOMException("Text read canceled", "AbortError");
@@ -71,5 +75,5 @@ export async function readPdfPageText(
     collect((await page.getTextContent()).items);
     if (signal?.aborted) throw aborted();
   }
-  return parts.join(" ");
+  return parts.join("");
 }

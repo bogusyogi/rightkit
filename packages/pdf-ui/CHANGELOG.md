@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2
+
+- Changed: everyday patterns such as `\d+-\d+` and `\w+\s+\w+` are accepted. A repeat no longer counts towards the limit when the next character can never belong to it. Patterns that could freeze the page are still refused.
+- Fixed: a word that a PDF draws in two pieces, for example where the font changes, is found again. `readPdfPageText` no longer puts a space between the pieces.
+- Fixed: `i` finds a capital dotted `İ` when case is ignored.
+- Added: `highlightTextLayer` marks matches over the text of a whole page, so a match that crosses spans is marked too.
+
 ## 0.3.1
 
 - **`readPdfPageText(page, mode?, signal?)`**: new optional `signal` cancels the stream reader mid-read and rejects with an `AbortError`. Fixed: items without `str` (marked-content markers) no longer add an empty part, so the joined text has no doubled spaces where a marker sat; a multi-word query now matches across such a marker.
