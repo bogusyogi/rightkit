@@ -59,6 +59,42 @@ final class TranscriptStoreTests: XCTestCase {
         XCTAssertEqual(Array(zip.suffix(22).prefix(4)), [0x50, 0x4b, 0x05, 0x06])
     }
 
+    @MainActor
+    func testClearAllRemovesNothingWhenTheLedgerCannotRecordIt() throws {
+        let json = """
+        [{"id":"11111111-1111-1111-1111-111111111111","text":"Hello","rawText":"hello",
+          "createdAt":"2026-01-02T03:04:05Z","updatedAt":"2026-01-02T03:04:06Z","source":"iPhone",
+          "audioRelativePath":null,"tags":[],"metadata":{}}]
+        """
+        try Data(json.utf8).write(to: root.appendingPathComponent("TranscriptLibrary.json"))
+        let library = library()
+        let ledger = TranscriptLedger(defaults: nil, configuration: TranscriptLedgerConfiguration(
+            appGroup: "test.\(UUID().uuidString)", lockName: "test.lock",
+            keys: TranscriptLedgerKeys(
+                cloudScope: "cloudScope",
+                tombstones: "tombstones",
+                aliases: "aliases",
+                pendingCloudDeletionIDs: "pendingCloudDeletionIDs",
+                mutationEpoch: "mutationEpoch",
+                latestTranscript: "latestTranscript",
+                latestRawTranscript: "latestRawTranscript",
+                latestSessionID: "latestSessionID",
+                latestRecordID: "latestRecordID",
+                recentRawTranscripts: "recentRawTranscripts",
+                recentRecords: "recentRecords",
+                selectedPolishMode: "selectedPolishMode",
+                advancedCleanupEnabled: "advancedCleanupEnabled",
+                aiPolishEnabled: "aiPolishEnabled"
+            ),
+            maxRecentTranscripts: 5, polish: { raw, _, _ in raw }
+        ))
+        let history = TranscriptHistory(
+            ledger: ledger, library: library, sources: TranscriptHistorySources(local: "phone", sessionPrefixes: [])
+        )
+        XCTAssertNil(history.clearAll(visible: [], onHydrating: { _ in }))
+        XCTAssertEqual(library.all().count, 1)
+    }
+
     func testLedgerModelsDecodeExistingDefaultsData() throws {
         let record = """
         {"id":"11111111-1111-1111-1111-111111111111","rawText":"hi","createdAt":700000000,"engine":"local_model"}

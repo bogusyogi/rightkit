@@ -8,6 +8,7 @@ Additive: logic moved from HeardRight's iPhone, Watch and Mac apps (bogusyogi/he
 - RightKitStore, RightKitImportQueue, RightKitCloudSync, RightKitLLM: transcript ledger, file library, import and export, usage insights, share imports, transcript history sync, text rules, local cleanup and provider polish.
 - RightKitWatchBridge, RightKitHotkeys, RightKitAudio: Watch capture and transfer, hardware push-to-talk, the recording session engine, audio policy and recording owner claim.
 - RightKitDictationPill: process host, wire kinds, sound settings and sweep tone.
+- `TranscriptHistory.clearAll` returns nil and removes nothing when the ledger cannot record the deletions, and image text recognition always finishes, also when Vision refuses the request.
 
 ## 0.11.0 - 2026-12-22
 

@@ -44,16 +44,20 @@ public enum DocumentTextExtractor {
     private static func recognize(image: UIImage) async throws -> String {
         guard let cgImage = image.cgImage else { throw DocumentTextError.noText }
         return try await withCheckedThrowingContinuation { continuation in
-            let request = VNRecognizeTextRequest { request, error in
-                if let error { continuation.resume(throwing: error); return }
-                let text = (request.results as? [VNRecognizedTextObservation])?.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n") ?? ""
+            DispatchQueue.global(qos: .userInitiated).async {
+                // `perform` returns after the request ends, so each path resumes exactly once.
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .accurate
+                request.usesLanguageCorrection = true
+                do {
+                    try VNImageRequestHandler(cgImage: cgImage, options: [:]).perform([request])
+                } catch {
+                    continuation.resume(throwing: error)
+                    return
+                }
+                let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
                 if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continuation.resume(throwing: DocumentTextError.noText) }
                 else { continuation.resume(returning: text) }
-            }
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = true
-            DispatchQueue.global(qos: .userInitiated).async {
-                try? VNImageRequestHandler(cgImage: cgImage, options: [:]).perform([request])
             }
         }
     }

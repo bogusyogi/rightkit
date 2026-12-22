@@ -135,7 +135,9 @@ public final class TranscriptHistory {
 
     /// Deletes every transcript this device knows about and returns how many there were.
     /// `visible` adds the rows on screen that are not in the ledger or the library yet.
-    public func clearAll(visible: Set<UUID>, onHydrating: (Bool) -> Void) -> Int {
+    /// Returns nil, with nothing removed, when the ledger could not record every deletion: a row
+    /// removed without its record would come back on the next reload.
+    public func clearAll(visible: Set<UUID>, onHydrating: (Bool) -> Void) -> Int? {
         let ids = Set(library.all().map(\.id))
             .union(ledger.recentTranscriptItems.map(\.id))
             .union(visible)
@@ -143,8 +145,8 @@ public final class TranscriptHistory {
             ledger.clearTranscripts()
             return 0
         }
+        guard ledger.markTranscriptsDeleted(ids) == ids.count else { return nil }
         invalidate(onHydrating: onHydrating)
-        _ = ledger.markTranscriptsDeleted(ids)
         ledger.clearTranscripts()
         library.replaceAll([])
         return ids.count
