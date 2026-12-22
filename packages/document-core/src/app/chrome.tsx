@@ -349,8 +349,8 @@ export function OpenUrlDialog({
 export function AppErrorNotice({ message, onClose }: { message: string; onClose: () => void }) {
   return (
     <ActionDialog
-      title="Couldn’t open that"
-      ariaLabel="Couldn’t open that"
+      title="Something went wrong"
+      ariaLabel="Something went wrong"
       description={message}
       onClose={onClose}
       width={560}

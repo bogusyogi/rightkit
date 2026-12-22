@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.7
+
+- Fixed: the replace row stays open after a replacement in a Word file.
+- Fixed: a PDF without an outline no longer shows an empty outline panel that could not be closed.
+- Changed: a failed save says that it was the save that failed.
+
 ## 0.3.6
 
 - Fixed: Save leaves an unchanged Word file or image as it is. It wrote the whole file again.

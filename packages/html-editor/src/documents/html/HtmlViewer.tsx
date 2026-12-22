@@ -384,9 +384,7 @@ export function HtmlViewer({
     let lastWebKitSelection = "";
     let raf = 0;
     let attempts = 0;
-    const isScriptlessWebKit =
-      /AppleWebKit/i.test(navigator.userAgent) &&
-      !/(Chrome|Chromium|Edg)/i.test(navigator.userAgent);
+    const isScriptlessWebKit = isWebKit();
     const isNativeScriptlessWebKit =
       isScriptlessWebKit && typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
     const publishSelectedTarget = (capturedSelection?: HtmlTextSelection) => {
@@ -457,6 +455,18 @@ export function HtmlViewer({
       return true;
     };
     const watchWebKitSelection = () => {
+      // The same block drops link clicks. A local link leaves its marker in the frame's address.
+      const marker = attachedWin?.location.hash ?? "";
+      if (attachedWin && marker.startsWith(LINK_MARKER)) {
+        const { scrollX, scrollY } = attachedWin;
+        const link = Array.from(attachedDoc?.querySelectorAll("a[href]") ?? []).find(
+          (anchor) => anchor.getAttribute("href") === `about:srcdoc${marker}`,
+        );
+        attachedWin.location.hash = "";
+        attachedWin.scrollTo(scrollX, scrollY);
+        const href = link?.getAttribute("data-viewright-href");
+        if (href) openHref(href, false);
+      }
       // Scriptless sandbox callbacks run normally in Chromium, but WKWebView blocks them. Its
       // parent and child focus APIs both remain false while native text selection is visibly active,
       // so selection itself is the only reliable signal. A one-node word range is WebKit's native
@@ -515,13 +525,7 @@ export function HtmlViewer({
     // Broker link navigation: the sandboxed preview never navigates itself. Same-page #anchors work
     // natively; local relative links open as the host app file tabs; http(s) links open as the host app web
     // tabs. mailto/other supported external schemes still go through the OS allowlist.
-    const routeAnchor = (e: MouseEvent): boolean => {
-      const anchor = anchorFromEvent(e);
-      if (!anchor) return false;
-      const href = anchor.getAttribute("data-viewright-href") || anchor.getAttribute("href") || "";
-      if (!href || href.startsWith("#")) return false; // in-page anchor → native scroll
-      e.preventDefault();
-      const newTab = e.button === 1 || e.metaKey || e.ctrlKey;
+    const openHref = (href: string, newTab: boolean) => {
       if (isLocalRelative(href)) {
         const base = docPathRef.current;
         if (base) {
@@ -541,6 +545,15 @@ export function HtmlViewer({
         // iframe — so the OS browser is the correct target for an external link from a document.
         void openExternal(href);
       }
+    };
+    const routeAnchor = (e: MouseEvent): boolean => {
+      const anchor = anchorFromEvent(e);
+      if (!anchor) return false;
+      const href = anchor.getAttribute("data-viewright-href") || anchor.getAttribute("href") || "";
+      if (!href || href.startsWith("#")) return false; // in-page anchor → native scroll
+      e.preventDefault();
+      const newTab = e.button === 1 || e.metaKey || e.ctrlKey;
+      openHref(href, newTab);
       return true;
     };
     const onClick = (e: MouseEvent) => {
@@ -800,15 +813,33 @@ function anchorFromEvent(event: MouseEvent): HTMLAnchorElement | null {
   return null;
 }
 
+/** Frame address a local link gets on WebKit; `watchWebKitSelection` reads it & opens the link. */
+const LINK_MARKER = "#vr-link-";
+
+function isWebKit(): boolean {
+  return (
+    /AppleWebKit/i.test(navigator.userAgent) && !/(Chrome|Chromium|Edg)/i.test(navigator.userAgent)
+  );
+}
+
 /** Keep preview links focusable while making self-navigation impossible if WebKit drops listeners. */
 function neutralizePreviewLinks(html: string): string {
   const parsed = new DOMParser().parseFromString(html, "text/html");
-  for (const anchor of parsed.querySelectorAll<HTMLAnchorElement>("a[href]")) {
+  // WebKit runs no click handler in a scriptless frame & resolves "#" against the app's own
+  // address, which loads the app inside the preview. "about:srcdoc#" stays in the page.
+  const webKit = isWebKit();
+  for (const [index, anchor] of parsed.querySelectorAll<HTMLAnchorElement>("a[href]").entries()) {
     const href = anchor.getAttribute("href") || "";
-    if (!href || href.startsWith("#")) continue;
+    if (!href) continue;
+    if (href.startsWith("#")) {
+      if (!webKit) continue;
+      anchor.setAttribute("data-viewright-href", href);
+      anchor.setAttribute("href", `about:srcdoc${href}`);
+      continue;
+    }
     anchor.setAttribute("data-viewright-href", href);
     if (isLocalRelative(href)) {
-      anchor.setAttribute("href", "#");
+      anchor.setAttribute("href", webKit ? `about:srcdoc${LINK_MARKER}${index}` : "#");
     } else {
       const broker = new URL("https://open.viewright.invalid/");
       broker.searchParams.set("target", href);

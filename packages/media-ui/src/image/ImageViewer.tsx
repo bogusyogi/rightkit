@@ -539,7 +539,7 @@ export function ImageViewer(props: ImageViewerProps) {
     [withReadyState],
   );
   const reset = useCallback(() => {
-    if (edited && !window.confirm("Reset all image edits?")) return;
+    // No question first: Undo brings the edits back.
     if (edited) {
       pushBounded(undoStackRef.current, edit);
       redoStackRef.current = [];
