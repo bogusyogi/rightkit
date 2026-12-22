@@ -12,7 +12,8 @@ the engine. The owner approves it in the app window, and the crate polls the ans
 - `envfile::parse` reads a `.env`-style profile. A value that is a secret reference
   (`<scheme>://[collection/]item/field`) becomes `Setting::Secret`. Other values are
   `Setting::Plain`. Names that change how programs load code (for example `LD_*`, `PATH`,
-  `NODE_OPTIONS`) are refused whatever their value.
+  `NODE_OPTIONS`) are refused whatever their value. The list cannot be complete, so use a profile only
+  if you trust it as much as the command it runs.
 - `template::plan` lists the distinct references in a text. `template::render` writes the
   text with each reference replaced by its value. A value is written once and never
   scanned, so a value that looks like a placeholder stays as it is.

@@ -204,6 +204,12 @@ struct Idle {
     armed: bool,
 }
 
+/// Only the owner's own window keeps the vault unlocked. An agent or a command line may run unattended, and any page can make
+/// the extension call by itself. A lock counts from anywhere.
+fn delays_idle_lock(channel: Channel, method: &str) -> bool {
+    channel == Channel::Window || method == "vault.lock"
+}
+
 /// Records that the owner did something. A passive method changes nothing here.
 fn touch(idle: &Mutex<Idle>, method: &str) {
     if PASSIVE_METHODS.contains(&method) || OWNER_LINE_METHODS.contains(&method) {
@@ -298,14 +304,7 @@ impl Handler for VaultHandler {
             .commands
             .dispatch_as(&caller, method, params)
             .map_err(service_error);
-        // Only the owner's own activity keeps the vault unlocked. An agent or a command line may run unattended, and the
-        // extension looks a page up by itself; a lock still counts from anywhere.
-        let owner_acted = match channel {
-            Channel::Window => true,
-            Channel::Extension => !matches!(method, "vault.matches" | "vault.fill.list"),
-            _ => method == "vault.lock",
-        };
-        if owner_acted {
+        if delays_idle_lock(channel, method) {
             touch(&self.idle, method);
         }
         // The peer may have gone while this call ran, after its close was handled: leave nothing waiting for it.
@@ -473,6 +472,17 @@ impl Drop for Broker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_window_delays_the_idle_lock() {
+        assert!(delays_idle_lock(Channel::Window, "vault.list"));
+        for channel in [Channel::Extension, Channel::Agent, Channel::Other] {
+            for method in ["vault.generate", "vault.fill.reveal", "vault.reveal"] {
+                assert!(!delays_idle_lock(channel, method));
+            }
+            assert!(delays_idle_lock(channel, "vault.lock"));
+        }
+    }
 
     #[test]
     fn a_poll_never_delays_the_idle_lock() {

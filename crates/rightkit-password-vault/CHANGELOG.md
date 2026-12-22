@@ -6,7 +6,7 @@
 - `vault.totp` from the browser extension waits for the window: it answers `approval_pending`, then the code once or `denied`. A program that only claims to be the browser could otherwise take the password and the code.
 - `AgentHook::agent_at_work`: while it is true the extension is refused `vault.reveal`, `vault.totp`, `vault.capture` and `vault.fill.reveal` with `agent_active`, whatever the extension itself checked.
 - A passkey's record (its private key) is never revealed and is one of `hidden_fields`. The approval for a card or an identity names every field that would be filled.
-- Calls from a command line, and the extension's own page look-ups, no longer put off the idle lock.
+- Only the window's calls put off the idle lock. A page can make the extension call by itself, and an agent or a command line may run unattended.
 - Item summaries carry `codes: {totp, hotp, recovery}`: which code commands the item can answer.
 - `vault.templates`: each field has `generate`, true for a `password` secret only, and each template has `managed_fields` (`hotp_counter` and `recovery_used`), the plain fields only the engine writes.
 - `vault.validate` takes `stored`: the secret names an item already holds. A required secret among them is present without a value.

@@ -3,7 +3,7 @@
 //! * **Where the vault is**: [`Layout`] names the vault directory, the file and the field names the host uses. The
 //!   reserved agent collection is the vault package's own constant. Nothing else about the host's names is built in.
 //! * **Opening**: [`Session::open`] takes this process's claim and unlocks the file with a 32-byte root key the host
-//!   released after its own user verification. A claim waits for another thread's claim; the same thread answers `locked`. [`Session::open_read_only`] and
+//!   released after its own user verification. A claim waits up to ten seconds for another thread's; the same thread answers `locked`. [`Session::open_read_only`] and
 //!   [`Session::open_from_bytes`] take no claim and never write: a read-only copy (the AutoFill extension's) has no method
 //!   that could.
 //! * **Logins**: [`ops::list_logins`], [`ops::reveal_login`], [`ops::save_login`]. A page is believed only through the

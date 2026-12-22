@@ -471,7 +471,7 @@ fn issue(host: &Arc<SyncHost>, kind: Issue) -> JobResult<Value> {
     match SyncHost::enroll_code(host, &code) {
         Some(Ok(())) => {}
         // It may have got as far as ending the old code's device: the mark stays, and status says to rotate.
-        Some(Err(error)) => return Err(error),
+        Some(Err(error)) => return Err(old_code_note(error, &state, "may have stopped working")),
         None => {
             update(host, &facts.account, |s| {
                 if s.pending == Some(chosen) {
@@ -481,8 +481,13 @@ fn issue(host: &Arc<SyncHost>, kind: Issue) -> JobResult<Value> {
             return Err(host.not_running());
         }
     }
-    let token =
-        token_source(&host.store, &server, &facts.account).map_err(|m| refuse("key_store", m))?;
+    let token = token_source(&host.store, &server, &facts.account).map_err(|m| {
+        old_code_note(
+            refuse("key_store", m),
+            &state,
+            "has already stopped working",
+        )
+    })?;
     match register(&server, &token, &verifier, &facts.header.to_value(), chosen) {
         Ok(accepted) => {
             let saved = update(host, &facts.account, |s| {
@@ -503,13 +508,8 @@ fn issue(host: &Arc<SyncHost>, kind: Issue) -> JobResult<Value> {
                 "show_once": true,
             }))
         }
-        Err(mut error) => {
-            if state.registered.is_some() {
-                error.message = format!(
-                    "{}. The old recovery code has already stopped working: make a new one",
-                    error.message
-                );
-            }
+        Err(error) => {
+            let error = old_code_note(error, &state, "has already stopped working");
             // Only an answer that never came leaves the worker's state unknown; a refusal changed nothing.
             if error.code != UNSURE {
                 // Best effort: if the state file cannot be written the pending marker stays and is retried.
@@ -527,6 +527,17 @@ fn issue(host: &Arc<SyncHost>, kind: Issue) -> JobResult<Value> {
             Err(error)
         }
     }
+}
+
+/// A replacement that failed after the old code's device was touched says what became of the old code.
+fn old_code_note(mut error: JobError, state: &State, became: &str) -> JobError {
+    if state.registered.is_some() {
+        error.message = format!(
+            "{}. The old recovery code {became}: make a new one",
+            error.message
+        );
+    }
+    error
 }
 
 // ---- the worker -------------------------------------------------------------------------------------------------
@@ -563,7 +574,7 @@ fn post_register(
     let response = client.send_any(&request).map_err(|_| {
         refuse(
             UNSURE,
-            "the sync server could not be reached; the recovery code was not set",
+            "the sync server could not be reached; the recovery code may not have been set",
         )
     })?;
     match response.status {
@@ -705,8 +716,10 @@ fn export(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
         .vault_handle()
         .ok_or_else(|| refuse("locked", "the vault is locked"))?;
     let left_out = with_vault(&handle, |v| {
+        let trashed = v.trashed()?;
         Ok(v.list()?
             .iter()
+            .chain(trashed.iter().map(|item| &item.summary))
             .flat_map(|item| &item.secret_fields)
             .filter(|field| field.starts_with(FIELD_PREFIX))
             .count())

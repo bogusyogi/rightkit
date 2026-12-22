@@ -9,8 +9,24 @@ pub const MAX_PROFILE_BYTES: usize = 256 * 1024;
 /// Largest accepted number of `NAME=value` entries.
 pub const MAX_PROFILE_ENTRIES: usize = 200;
 
-/// Names that change how a program loads code or searches for it. Refused in any profile,
-/// whatever their value. Prefixes `LD_` and `DYLD_` are refused too.
+/// Families of names that change how a program loads code or searches for it. Refused in any
+/// profile, whatever their value, as are [`FORBIDDEN_NAMES`]. No such list is complete: a profile
+/// is as trusted as the command it is used with.
+const FORBIDDEN_PREFIXES: &[&str] = &[
+    "BASH_FUNC_",
+    "CARGO_BUILD_",
+    "CARGO_TARGET_",
+    "CORECLR_",
+    "COR_",
+    "DYLD_",
+    "GIT_CONFIG_",
+    "LD_",
+    "LUA_",
+    "OPENSSL_",
+    "RUSTC_",
+];
+
+/// Single names refused for the same reason. npm reads `npm_config_*` in either case.
 const FORBIDDEN_NAMES: &[&str] = &[
     "PATH",
     "NODE_OPTIONS",
@@ -53,6 +69,62 @@ const FORBIDDEN_NAMES: &[&str] = &[
     "BASHOPTS",
     "PROMPT_COMMAND",
     "ZDOTDIR",
+    "SSLKEYLOGFILE",
+    "NPM_CONFIG_GLOBALCONFIG",
+    "NPM_CONFIG_NODE_GYP",
+    "NPM_CONFIG_NODE_OPTIONS",
+    "NPM_CONFIG_PREFIX",
+    "NPM_CONFIG_SCRIPT_SHELL",
+    "NPM_CONFIG_SHELL",
+    "NPM_CONFIG_USERCONFIG",
+    "BROWSER",
+    "BUNDLE_GEMFILE",
+    "CARGO_ENCODED_RUSTFLAGS",
+    "CC",
+    "CLASSPATH",
+    "COMSPEC",
+    "CXX",
+    "DOTNET_ADDITIONAL_DEPS",
+    "DOTNET_SHARED_STORE",
+    "EDITOR",
+    "ELECTRON_RUN_AS_NODE",
+    "GEM_HOME",
+    "GEM_PATH",
+    "GIO_EXTRA_MODULES",
+    "GRADLE_OPTS",
+    "GTK_MODULES",
+    "GTK_PATH",
+    "JAVA_OPTS",
+    "JULIA_LOAD_PATH",
+    "JULIA_PROJECT",
+    "LESSCLOSE",
+    "LESSOPEN",
+    "MAKEFLAGS",
+    "MANPAGER",
+    "MAVEN_OPTS",
+    "PAGER",
+    "PATHEXT",
+    "PERL5SHELL",
+    "PHP_INI_SCAN_DIR",
+    "PSMODULEPATH",
+    "PYTHONBREAKPOINT",
+    "PYTHONEXECUTABLE",
+    "PYTHONINSPECT",
+    "PYTHONPLATLIBDIR",
+    "PYTHONWARNINGS",
+    "QT_PLUGIN_PATH",
+    "QT_QPA_PLATFORM_PLUGIN_PATH",
+    "QML2_IMPORT_PATH",
+    "R_ENVIRON",
+    "R_PROFILE",
+    "RUBYSHELL",
+    "RUSTC",
+    "RUSTDOC",
+    "RUSTDOCFLAGS",
+    "RUSTFLAGS",
+    "SHELL",
+    "TCLLIBPATH",
+    "VISUAL",
 ];
 
 /// One parsed profile: entries in file order.
@@ -197,8 +269,9 @@ fn valid_name(name: &str) -> bool {
 
 fn forbidden_name(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
-    upper.starts_with("LD_")
-        || upper.starts_with("DYLD_")
+    FORBIDDEN_PREFIXES
+        .iter()
+        .any(|family| upper.starts_with(family))
         || FORBIDDEN_NAMES.contains(&upper.as_str())
 }
 
@@ -233,6 +306,24 @@ mod tests {
         match parse(text, SCHEME) {
             Err(EnvError::Line { line, .. }) => Some(line),
             _ => None,
+        }
+    }
+
+    #[test]
+    fn names_that_load_code_are_refused_in_any_case() {
+        for name in [
+            "OPENSSL_CONF",
+            "LUA_CPATH",
+            "LUA_INIT_5_4",
+            "CORECLR_PROFILER_PATH",
+            "RUSTC_WORKSPACE_WRAPPER",
+            "npm_config_node_options",
+            "Git_Config_Key_0",
+        ] {
+            assert_eq!(refused_at(&format!("{name}=x")), Some(1), "{name}");
+        }
+        for name in ["API_URL", "NPM_CONFIG_REGISTRY", "CARGO_REGISTRY_TOKEN"] {
+            assert_eq!(refused_at(&format!("{name}=x")), None, "{name}");
         }
     }
 

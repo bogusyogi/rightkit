@@ -16,7 +16,7 @@
 //! never created.
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use rightkit_password_vault::attachment::{Attachment, FIELD_PREFIX, MAX_ATTACHMENT_BYTES};
 use rightkit_password_vault::engine::attachment_dir;
@@ -215,7 +215,13 @@ pub fn start_if_due(host: &Arc<SyncHost>) {
     }
 }
 
+/// One backup at a time: two that overlap would each spare only their own file and delete the other's.
+static RUNNING: Mutex<()> = Mutex::new(());
+
 pub fn run(host: &Arc<SyncHost>) -> JobResult<Value> {
+    let _alone = RUNNING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let plan =
         plan(host).ok_or_else(|| refuse("not_configured", "choose a backup folder first"))?;
     let facts = read_vault(host)?;
@@ -378,7 +384,7 @@ fn prune(folder: &Path, prefix: &str, keep: u64, newest: &Path) -> std::io::Resu
     let extra = found.len().saturating_sub(others);
     for old in found.iter().take(extra) {
         match std::fs::remove_file(old) {
-            // A scheduled backup and one asked for can both prune.
+            // Somebody else removed it.
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
             _ => {}
         }

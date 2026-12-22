@@ -17,6 +17,7 @@
 use std::path::Path;
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::thread::ThreadId;
+use std::time::Duration;
 
 use base64ct::{Base64UrlUnpadded, Encoding};
 use rightkit_passkeys as pk;
@@ -74,9 +75,13 @@ fn claim_state() -> MutexGuard<'static, ClaimState> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Claims the vault files for this process. A claim from another thread waits until that thread releases its claim. A claim
-/// from the thread that already holds one answers `locked` at once.
-fn claim_process() -> Result<ProcessClaim, Failure> {
+/// How long a claim waits for another thread's. A handle nobody closed must not hang every later call. Tests share one
+/// claim, so theirs may queue for longer.
+const CLAIM_WAIT: Duration = Duration::from_secs(if cfg!(test) { 120 } else { 10 });
+
+/// Claims the vault files for this process. A claim from another thread waits up to `wait` for that thread to release its
+/// claim, then answers `locked`. A claim from the thread that already holds one answers `locked` at once.
+fn claim_process(wait: Duration) -> Result<ProcessClaim, Failure> {
     let me = std::thread::current().id();
     let mut state = claim_state();
     if state.held && state.holder == Some(me) {
@@ -85,10 +90,14 @@ fn claim_process() -> Result<ProcessClaim, Failure> {
             "the vault is already open on this thread",
         ));
     }
-    while state.held {
-        state = VAULT_RELEASED
-            .wait(state)
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    (state, _) = VAULT_RELEASED
+        .wait_timeout_while(state, wait, |state| state.held)
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if state.held {
+        return Err(Failure::new(
+            "locked",
+            "the vault is still open on another thread",
+        ));
     }
     state.held = true;
     state.holder = Some(me);
@@ -189,7 +198,7 @@ impl Session {
     pub fn open(path: &Path, layout: &Layout, root_key: &[u8]) -> Result<Session, Failure> {
         layout.validate()?;
         let key = root_key_from(root_key)?;
-        let claim = claim_process()?;
+        let claim = claim_process(CLAIM_WAIT)?;
         let mut vault = Vault::open(path)?;
         vault.unlock_with_root_key(key)?;
         Ok(Session {
@@ -861,6 +870,13 @@ mod tests {
             Session::open(&path, &layout, &f.root).err().map(|e| e.code),
             Some("locked")
         );
+        // Another thread gives up when the claim is not released in time.
+        let refused = std::thread::spawn(|| {
+            claim_process(Duration::from_millis(20))
+                .err()
+                .map(|e| e.code)
+        });
+        assert_eq!(refused.join().ok().flatten(), Some("locked"));
         // Another thread waits for the release and then opens; it is not refused.
         let waiting = {
             let path = path.clone();
