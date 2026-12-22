@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1
+
+- Pictures stored next to a Markdown file show on the page again, at their own size. They stayed hidden after a first failed attempt.
+- A picture that cannot be found says so instead of leaving a gap.
+- A note box has the same quiet outline as other boxes.
+
 ## 0.4.0
 
 - Editing one block leaves every other block's text exactly as written. Pressing Enter, or typing in a block with escapes, used to rewrite the rest of the file: `\*` escapes were dropped, tables were re-spaced and trailing spaces removed.

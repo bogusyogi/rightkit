@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.7
+
+- `FileGone`: the dialog for a file that can no longer be found while its tab has unsaved edits.
+
 ## 0.3.6
 
 - Added: `searchRegexProblem` says whether a pattern has a syntax error or could take too long to run.
