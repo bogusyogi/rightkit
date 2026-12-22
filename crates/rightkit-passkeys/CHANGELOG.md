@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2
+
+- Adds `plugin::ceremony`, the two passkey ceremonies moved out of the Windows app: `make_credential` and `get_assertion` in the enforced order, `vault_unlocked`, the in-flight `Registry` with its replay guard and `CancelToken`, the `RequestVerifier` and `Prompter` seams with `Prompt` and `Verdict`, the `Refusal` codes with `hresult()`, the `E_*` and `NTE_*` values, and `for_display`. `Deps` takes the app's `Methods` and `ResponseFraming`, so the package names no service method and no product.
+- Adds `plugin::engine`, the `Engine` seam over the app's connection, `EngineFailure`, `Methods` (the four method names the app supplies), `PROOF_VERIFICATION`, the wire parameter builders, and the strict parsers of the service's answers (`parse_status`, `parse_candidates`, `parse_created`, `parse_assertion`).
+- No change to the existing `plugin` codec, `plugin::answer` or the crate's top-level API.
+
 ## 0.2.1
 
 - Adds `plugin::answer`, the WebAuthn checks on the signing service's answers (RP ID hash, UP and UV, the attested-credential flag, the registered AAGUID and reported credential id, the requested credential, and the P-256 DER signature shape), moved out of the Windows app. Each check returns `AnswerError` and releases nothing on refusal.

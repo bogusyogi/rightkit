@@ -12898,7 +12898,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-passkeys"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "base64ct",
  "getrandom 0.4.3",

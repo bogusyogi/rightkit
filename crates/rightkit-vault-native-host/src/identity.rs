@@ -15,7 +15,7 @@
 use std::fmt;
 use std::fs::File;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -251,6 +251,15 @@ fn read_manifest(path: &Path) -> Result<Option<String>, IdentityError> {
         return Err(IdentityError::BadManifest);
     }
     Ok(Some(text))
+}
+
+/// The folder that holds the host manifests of a program in `program_dir`. A packaged macOS app keeps them in the
+/// bundle's `Contents/Resources`, where the app's signature seals them; everywhere else they are beside the program.
+pub fn manifest_dir(program_dir: &Path) -> PathBuf {
+    match program_dir.parent() {
+        Some(contents) if program_dir.ends_with("Contents/MacOS") => contents.join("Resources"),
+        _ => program_dir.to_path_buf(),
+    }
 }
 
 /// Read the allowlist from the manifests in `dir`, the directory of the host executable.

@@ -640,3 +640,18 @@ fn installed_manifest_names_match_the_browser_family() -> TestResult {
         )
     }
 }
+
+#[test]
+fn a_packaged_mac_app_keeps_its_manifests_in_resources() -> TestResult {
+    use crate::identity::manifest_dir;
+    ensure_eq(
+        manifest_dir(Path::new("/Applications/Some.app/Contents/MacOS")),
+        PathBuf::from("/Applications/Some.app/Contents/Resources"),
+        "bundle",
+    )?;
+    ensure_eq(
+        manifest_dir(Path::new("/opt/some/MacOS")),
+        PathBuf::from("/opt/some/MacOS"),
+        "plain folder",
+    )
+}
