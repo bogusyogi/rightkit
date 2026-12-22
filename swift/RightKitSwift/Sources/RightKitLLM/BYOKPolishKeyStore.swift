@@ -35,12 +35,15 @@ public struct BYOKPolishKeyStore {
     private let lastOutcomeKey: String
     private let defaultProvider: String
     private let legacyService: String
+    private let consentKeyPrefix: String?
     private let credentials: CredentialHandles
 
+    /// `consentKeyPrefix` plus a provider ID is the preference that records permission to send text to that provider.
+    /// Without a prefix no permission can be recorded and `hasCloudConsent` is always false.
     public init(
         providerIDs: [String], defaults: UserDefaults = .standard,
         selectedProviderKey: String, lastOutcomeKey: String, defaultProvider: String,
-        legacyService: String, credentials: CredentialHandles
+        legacyService: String, consentKeyPrefix: String? = nil, credentials: CredentialHandles
     ) {
         self.providerIDs = providerIDs
         self.defaults = defaults
@@ -48,6 +51,7 @@ public struct BYOKPolishKeyStore {
         self.lastOutcomeKey = lastOutcomeKey
         self.defaultProvider = defaultProvider
         self.legacyService = legacyService
+        self.consentKeyPrefix = consentKeyPrefix
         self.credentials = credentials
     }
 
@@ -69,7 +73,22 @@ public struct BYOKPolishKeyStore {
         try credentials.write(key, provider)
     }
     /// Only explicit user deletion calls this; disabling sync must never use it.
-    public func deleteKey(for provider: String) { credentials.removeEverywhere(provider) }
+    /// It also withdraws the provider's cloud permission, so a key added later asks again.
+    public func deleteKey(for provider: String) {
+        revokeCloudConsent(for: provider)
+        credentials.removeEverywhere(provider)
+    }
+
+    public func hasCloudConsent(for provider: String) -> Bool {
+        consentKeyPrefix.map { defaults.bool(forKey: $0 + provider) } ?? false
+    }
+    public func grantCloudConsent(for provider: String) {
+        if let consentKeyPrefix { defaults.set(true, forKey: consentKeyPrefix + provider) }
+    }
+    public func revokeCloudConsent(for provider: String) {
+        if let consentKeyPrefix { defaults.removeObject(forKey: consentKeyPrefix + provider) }
+    }
+
     public func savedProviders() -> Set<String> { Set(providerIDs.filter { hasKey(for: $0) }) }
 
     /// Returns credentials through RightKitLLM's existing Sendable one-shot source.
