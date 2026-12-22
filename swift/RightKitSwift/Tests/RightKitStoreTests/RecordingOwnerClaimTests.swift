@@ -14,7 +14,7 @@ final class RecordingOwnerClaimTests: XCTestCase {
         }
         let configuration = AppGroupConfiguration(groupID: suite, lockDirectory: directory, defaultsOverride: defaults)
         let first = RecordingOwnerClaim(configuration: configuration, ttl: 30, owner: "a#1")
-        let second = RecordingOwnerClaim(configuration: configuration, ttl: 30, owner: "b#2")
+        let second = RecordingOwnerClaim(configuration: configuration, ttl: 30, owner: "b#\(ProcessInfo.processInfo.processIdentifier)")
 
         try first.claim(sessionID: "s1")
         XCTAssertThrowsError(try second.claim(sessionID: "s2")) {
