@@ -4,8 +4,8 @@
 use axum::response::{IntoResponse, Response};
 use rightkit_agents::claude::{
     control_query_frame, next_request_id, parse_control_answer, set_model_frame,
-    user_content_frame, ContextDetail, ControlAnswer, ControlQuery, UserContent,
-    MAX_ATTACHMENT_BYTES, MAX_USER_CONTENT_BYTES,
+    user_content_frame, ContextDetail, ControlAnswer, ControlQuery, InitializeResponse,
+    UserContent, MAX_ATTACHMENT_BYTES, MAX_USER_CONTENT_BYTES,
 };
 
 use super::*;
@@ -91,6 +91,8 @@ pub(crate) enum SessionQueryKind {
     SessionCost,
     Models,
     McpStatus,
+    /// What Claude Code answered to `initialize` at start: account, models and commands.
+    Initialize,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -174,6 +176,18 @@ pub(crate) async fn query_session(
 ) -> axum::response::Result<Json<Value>> {
     owned_claude_binding(&state, &session_id, &headers, &body.binding_id).await?;
     let query = match body.query {
+        SessionQueryKind::Initialize => {
+            let answer = state
+                .driver_host
+                .initialize_answer(&body.binding_id)
+                .await
+                .map_err(control_failure)?;
+            return Ok(Json(json!({
+                "bindingId": body.binding_id,
+                "query": body.query,
+                "answer": answer.map_or(Value::Null, initialize_answer_json),
+            })));
+        }
         SessionQueryKind::ContextUsage => ControlQuery::ContextUsage {
             detail: body.detail.map(|detail| match detail {
                 SessionQueryDetail::Summary => ContextDetail::Summary,
@@ -204,6 +218,27 @@ pub(crate) async fn query_session(
         "query": body.query,
         "answer": control_answer_json(answer),
     })))
+}
+
+fn initialize_answer_json(answer: InitializeResponse) -> Value {
+    json!({
+        "account": answer.account.map(|account| json!({
+            "email": account.email,
+            "organization": account.organization,
+            "plan": account.plan,
+            "subscriptionType": account.subscription_type,
+            "tokenSource": account.token_source,
+            "apiKeySource": account.api_key_source,
+        })),
+        "models": answer.models,
+        "commands": answer.commands.into_iter()
+            .map(|command| json!({
+                "name": command.name,
+                "description": command.description,
+                "argumentHint": command.argument_hint,
+            }))
+            .collect::<Vec<_>>(),
+    })
 }
 
 fn control_answer_json(answer: ControlAnswer) -> Value {

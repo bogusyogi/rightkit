@@ -44,7 +44,7 @@ pub(super) const ENDPOINT_GROUP_13_DRIVERS: [ApiEndpoint; 33] = [
     ApiEndpoint {
         method: "POST",
         path: "/sessions/{id}/driver/query",
-        summary: "Read a running Claude Code session's context usage, cost, models or tool-server status (owner only)",
+        summary: "Read a running Claude Code session's context usage, cost, models, tool-server status or initialize answer (owner only)",
     },
     ApiEndpoint {
         method: "POST",

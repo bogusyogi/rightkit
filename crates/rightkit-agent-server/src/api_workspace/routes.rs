@@ -19,6 +19,10 @@ use std::path::Path;
 use crate::api::DaemonState;
 use crate::api_permissions::enforce_trusted_source_authority;
 
+use super::entries::{
+    post_workspace_entry_handler, post_workspace_entry_rename_handler,
+    post_workspace_trash_handler, post_workspace_trash_restore_handler,
+};
 use super::policy::{
     derive_trust_root, format_mode, looks_binary, permission_mode,
     resolve_directory_within_trust_root, resolve_within_trust_root,
@@ -45,6 +49,16 @@ pub fn workspace_routes() -> Router<DaemonState> {
         )
         .route("/workspace/file", get(get_workspace_file_handler))
         .route("/workspace/file", put(put_workspace_file_handler))
+        .route("/workspace/entries", post(post_workspace_entry_handler))
+        .route(
+            "/workspace/entries/rename",
+            post(post_workspace_entry_rename_handler),
+        )
+        .route("/workspace/trash", post(post_workspace_trash_handler))
+        .route(
+            "/workspace/trash/restore",
+            post(post_workspace_trash_restore_handler),
+        )
         .route("/workspace/search", post(post_workspace_search_handler))
         .route("/workspace/artifacts", get(get_workspace_artifacts_handler))
         .route("/workspace/recent", get(get_workspace_recent_handler))

@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.4.0
+- New routes for the file tree: `POST /workspace/entries` (create a file or folder), `/workspace/entries/rename`, `/workspace/trash` and `/workspace/trash/restore`. Deleted items go to the `trash` folder of the workspace's state directory, one folder per item, and restore moves them back. Nothing is overwritten (409), links, `.git`, secret files and paths outside the workspace are refused, and a restore batch comes back whole or not at all (bogusyogi/coderight#661).
+- A Claude Code driver process is sent `initialize` when it starts, and its answer (account, models, commands) is kept. The terminal app and headless run send it before each turn's prompt and keep the answer with the conversation. `POST /sessions/{id}/driver/query` with `"query": "initialize"` reads it; the answer is null until Claude Code has replied (rightkit#2413).
+- When `system/init` names a credential (`apiKeySource`) of another kind than the account chosen for the session (an API key under a subscription account, or a signed-in login or another key under an API-key account), the session stream carries a `providerRouteUpdated` event with state `credentialMismatch` and the reason in `detail`, and the terminal app prints it (rightkit#2410).
 
 - The daemon's hook runner serves URL and MCP-tool hooks only. `PostToolUse` and `PostToolUseFailure` command hooks run in the engine, which waits for them (`rightkit-agent-engine-core` 0.3.0). A process a hook leaves in the background no longer holds up the turn.
 - A role run reports its outcome in plain words ("Run finished. Sign-off passed and 2 of 2 reviewers approved.") instead of internal scores; the headless exit code recognises the new and the old wording (bogusyogi/coderight#289).

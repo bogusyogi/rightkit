@@ -157,7 +157,7 @@ pub(crate) fn driver_query_request_schema() -> Value {
         "required": ["bindingId", "query"],
         "properties": {
             "bindingId": {"type": "string", "minLength": 1},
-            "query": {"type": "string", "enum": ["contextUsage", "sessionCost", "models", "mcpStatus"]},
+            "query": {"type": "string", "enum": ["contextUsage", "sessionCost", "models", "mcpStatus", "initialize"]},
             "detail": {"type": ["string", "null"], "enum": ["summary", "full", null]}
         },
         "additionalProperties": false

@@ -6,8 +6,9 @@
 use async_trait::async_trait;
 use rightkit_agent_engine_protocol::ApprovalCardDetails;
 use rightkit_agents::claude::{
-    parse_control_response, parse_unhandled_control_request, unhandled_control_reply,
-    user_content_frame, UserContent,
+    initialize_frame, next_request_id, parse_control_response, parse_initialize_response,
+    parse_unhandled_control_request, unhandled_control_reply, user_content_frame,
+    InitializeResponse, UserContent,
 };
 use rightkit_agents::driver_host::cli_runtime::{
     CliPrompt, CliProviderAdapter, CliTransport, CreateVendorSession, LoadVendorSession,
@@ -49,6 +50,19 @@ fn lock_controls(
     controls
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The `initialize` request a Claude Code process was sent at start, and its answer once read.
+#[derive(Default)]
+struct Initialize {
+    request_id: String,
+    answer: Option<InitializeResponse>,
+}
+
+type InitializeSlot = Arc<std::sync::Mutex<Initialize>>;
+
+fn lock_initialize(slot: &InitializeSlot) -> std::sync::MutexGuard<'_, Initialize> {
+    slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Removes a pending control request however the wait ends.
@@ -149,6 +163,7 @@ struct ManagedDriver {
     stdin: StdinHandle,
     ready: watch::Receiver<bool>,
     controls: PendingControls,
+    initialize: InitializeSlot,
     #[cfg(windows)]
     _windows_job: rightkit_agent_coding_tools::sandbox::WindowsJob,
 }
@@ -256,6 +271,10 @@ impl DriverHostRuntime {
         let (ready_tx, ready_rx) = watch::channel(false);
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
         let controls = PendingControls::default();
+        let initialize = InitializeSlot::default();
+        if kind == DriverKind::Claude {
+            lock_initialize(&initialize).request_id = next_request_id("initialize");
+        }
         let managed = Arc::new(ManagedDriver {
             kind,
             generation,
@@ -263,6 +282,7 @@ impl DriverHostRuntime {
             stdin: stdin.clone(),
             ready: ready_rx,
             controls: controls.clone(),
+            initialize: initialize.clone(),
             #[cfg(windows)]
             _windows_job: windows_job,
         });
@@ -291,6 +311,7 @@ impl DriverHostRuntime {
                     stdin: stdin.clone(),
                     approvals: self.approvals.clone(),
                     controls,
+                    initialize: initialize.clone(),
                     reply_error: None,
                 },
             },
@@ -304,6 +325,19 @@ impl DriverHostRuntime {
             self.processes.clone(),
             generation,
         );
+
+        // Ahead of any prompt: the CLI answers with the account, models and commands. A
+        // failed write is not a failed start; the exit monitor reports a dead process.
+        if kind == DriverKind::Claude {
+            let request_id = lock_initialize(&initialize).request_id.clone();
+            let sent = match serde_json::from_str::<Value>(&initialize_frame(&request_id, None)) {
+                Ok(frame) => write_json(&stdin, &frame).await,
+                Err(error) => Err(DriverRuntimeError::Write(error.to_string())),
+            };
+            if let Err(error) = sent {
+                tracing::warn!(binding_id = %binding_id, %error, "initialize could not be sent");
+            }
+        }
 
         Ok(StartedDriver {
             info: DriverProcessInfo {
@@ -390,6 +424,17 @@ impl DriverHostRuntime {
         decide: impl FnOnce() -> T,
     ) -> Option<T> {
         self.approvals.unless_withdrawn(call_id, decide)
+    }
+
+    /// What a running Claude Code process answered to `initialize`. `None` until the answer
+    /// has been read.
+    pub async fn initialize_answer(
+        &self,
+        binding_id: &str,
+    ) -> Result<Option<InitializeResponse>, DriverRuntimeError> {
+        let process = self.process(binding_id).await?;
+        let answer = lock_initialize(&process.initialize).answer.clone();
+        Ok(answer)
     }
 
     /// Send a control request to a running Claude Code process and wait for its answer.
@@ -877,7 +922,7 @@ impl rightkit_agents::driver_host::cli_runtime::CliDriverHostBridge for DaemonCl
                 return Err(rightkit_agents::driver_host::cli_runtime::BridgeError::new(
                     "generic_provider_supervisor_unavailable",
                     "generic provider transport supervision is not wired in daemon bridge",
-                ))
+                ));
             }
         };
         // The account the program runs on is the one whose folder the launch pins
@@ -1257,6 +1302,7 @@ struct ClaudeReader {
     stdin: StdinHandle,
     approvals: ApprovalLedger,
     controls: PendingControls,
+    initialize: InitializeSlot,
     /// The last reply error, stated on the turn that then fails.
     reply_error: Option<AssistantError>,
 }
@@ -1325,6 +1371,20 @@ impl ClaudeReader {
                 return Ok(Vec::new());
             }
             if let Some(response) = parse_control_response(&value) {
+                {
+                    let mut initialize = lock_initialize(&self.initialize);
+                    if initialize.request_id == response.request_id {
+                        match response.outcome {
+                            ControlOutcome::Success { payload } => {
+                                initialize.answer = Some(parse_initialize_response(&payload));
+                            }
+                            ControlOutcome::Error { message } => {
+                                tracing::warn!(%message, "Claude Code refused initialize");
+                            }
+                        }
+                        return Ok(Vec::new());
+                    }
+                }
                 let waiting = lock_controls(&self.controls).remove(&response.request_id);
                 if let Some(waiting) = waiting {
                     let _ = waiting.send(response.outcome);

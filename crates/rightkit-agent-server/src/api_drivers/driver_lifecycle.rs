@@ -10,6 +10,8 @@
 //! formats, and authorization boundaries are unchanged — only the item's
 //! source file moved.
 
+use rightkit_agent_config::accounts::{account_kind_of, AccountKind, AccountStore};
+
 use super::*;
 
 pub(crate) async fn start_driver(
@@ -1019,6 +1021,31 @@ pub(crate) fn publish_driver_event_to_session(
         } => {
             tracing::warn!(binding_id, call_id, is_error, content = %content, "driver MCP tool call completed");
         }
+        // Claude Code states which credential it is using. Say so when that is not the
+        // account the user chose for this session.
+        NormalizedEventKind::SessionStarted {
+            init: Some(init), ..
+        } => {
+            let detail = init.api_key_source.as_deref().and_then(|source| {
+                let chosen = chosen_account_kind(session_id, &live.workspace_root)?;
+                credential_mismatch(chosen, source)
+            });
+            if let Some(detail) = detail {
+                tracing::warn!(session_id, binding_id, "{detail}");
+                live.conduit.emit(|seq| {
+                    rightkit_agent_engine_protocol::ProtocolEvent::ProviderRouteUpdated {
+                        session_id: session_id.to_string(),
+                        seq,
+                        created_at: now,
+                        state: "credentialMismatch".into(),
+                        provider: "claude".into(),
+                        model: String::new(),
+                        failure_kind: "credential_mismatch".into(),
+                        detail,
+                    }
+                });
+            }
+        }
         // Account telemetry becomes a durable session stream event so the UI can show
         // "account X capped until T" and offer a manual continue-on-another-account.
         kind @ (NormalizedEventKind::RateLimit { .. }
@@ -1195,6 +1222,53 @@ pub(crate) async fn apply_normalized_driver_event(
         .mark_driver_event_processed(binding_id, &event.event_key, "processed", &unix_key(0))
         .map_err(|error| error.to_string())?;
     Ok(())
+}
+
+/// The kind of account the user chose for this session (session selection, else project
+/// default). `None` when they chose none.
+fn chosen_account_kind(session_id: &str, workspace_root: &str) -> Option<AccountKind> {
+    let chosen = AccountStore::default_location()
+        .ok()?
+        .resolve(Some(session_id), Some(workspace_root))
+        .ok()??;
+    account_kind_of(&chosen)
+}
+
+/// What to tell the user when the credential Claude Code reports (`apiKeySource` of
+/// `system/init`) is not of the kind they chose. `none` and `oauth` are a signed-in login.
+pub(crate) fn credential_mismatch(chosen: AccountKind, api_key_source: &str) -> Option<String> {
+    let login = matches!(api_key_source, "none" | "oauth");
+    let found = match chosen {
+        AccountKind::Subscription if !login => "an API key",
+        AccountKind::ApiKey if login => "a signed-in login",
+        AccountKind::ApiKey if matches!(api_key_source, "apiKeyHelper" | "/login managed key") => {
+            "another API key"
+        }
+        _ => return None,
+    };
+    let chosen = match chosen {
+        AccountKind::Subscription => "a subscription account",
+        AccountKind::ApiKey => "an API key account",
+    };
+    Some(format!(
+        "You chose {chosen}, but Claude Code is using {found} (apiKeySource: {api_key_source})."
+    ))
+}
+
+#[cfg(test)]
+mod credential_tests {
+    use super::{credential_mismatch, AccountKind};
+
+    #[test]
+    fn only_a_credential_of_the_other_kind_is_reported() {
+        for source in ["none", "oauth"] {
+            assert!(credential_mismatch(AccountKind::Subscription, source).is_none());
+            assert!(credential_mismatch(AccountKind::ApiKey, source).is_some());
+        }
+        assert!(credential_mismatch(AccountKind::Subscription, "ANTHROPIC_API_KEY").is_some());
+        assert!(credential_mismatch(AccountKind::ApiKey, "ANTHROPIC_API_KEY").is_none());
+        assert!(credential_mismatch(AccountKind::ApiKey, "apiKeyHelper").is_some());
+    }
 }
 
 struct AccountStamp {
