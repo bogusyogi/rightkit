@@ -17,6 +17,10 @@ Status: written without compiling or running anything (design: heardright `docs/
 | Logcat sink | `src/logcat.rs` | `log_debug`; off unless `RightKit.init(debugLogging = true)`. Debug only; JSONL (`rightkit-logs`) stays the record. |
 | Panic capture | `src/crash.rs` | `install_panic_recorder(dir)` writes a bounded report per Rust panic (location and thread, never the message) to `AppPaths::crash_dir()`; `pending_reports`, `read_report`, `clear_reports` for the next launch. Native signal crashes and AAudio capture are deferred (#156). |
 | Gradle module | `android/` | Packages `jniLibs/<abi>/*.so` and the generated Kotlin; ABIs `arm64-v8a` and `x86_64`; minSdk 28 (a choice, the plan names none). |
+| Autofill | `android/.../autofill/` | `FormParser` (the form and page of an `AssistStructure`; visible fields only, https pages only) and `PendingSave` (one save held in memory, taken once, two-minute limit). |
+| Items | `android/.../items/` | `ItemIndex`, `ListItem`, `RowKind`: the rows of a fill-items answer and their search. |
+| Provider | `android/.../provider/` | `AssetLinks` (the relying party's assetlinks file: https, no redirect, size cap, no cache) and `CallerPreparation` (the early refusal before a prompt). |
+| Unlock | `android/.../unlock/` | `DeviceUnlockKey` (a biometric Keystore key around a root key; the app supplies alias, blob location and associated data as `DeviceUnlockConfig`) and `UnlockController` (lock, unlock and enrolment; the app maps `UnlockNotice` to its wording). `androidx.biometric` brings its own biometric permissions into the app's merged manifest. |
 | Scripts | `scripts/` | Toolchain bootstrap and build, both PowerShell and sh, one pins file. See `TOOLCHAIN.md`. |
 
 ## Using it from an app
@@ -66,6 +70,8 @@ The bridge sits above them; they never depend on it.
 ## Tests
 
 Host-runnable (no JVM): path validation, ABI and triple table, pin-file parsing and drift against `build.gradle.kts` and `TOOLCHAIN.md`, logcat formatting, JNI error and exception-code mapping, "before init" behaviour of the exported functions and the Keystore bridge, the Kotlin/Rust class and code-name agreement. Not run yet.
+
+Kotlin JVM unit tests for the autofill, items, provider and unlock packages are in `android/src/test/kotlin/`. They use JUnit 4 and need a real `org.json` on the test classpath, which `build.gradle.kts` declares.
 
 ## Unverified
 

@@ -1,6 +1,6 @@
-# rightkit-vault-engine 0.1.0 registry consumer
+# rightkit-vault-engine 0.2.0 registry consumer
 
-Standalone consumer, outside the workspace, pinning `rightkit-vault-engine =0.1.0` exactly. It installs the crate from the sealed archive through the offline directory registry and runs `src/main.rs`, which exits non-zero on the first failed assertion.
+Standalone consumer, outside the workspace, pinning `rightkit-vault-engine =0.2.0` exactly. It installs the crate from the sealed archive through the offline directory registry and runs `src/main.rs`, which exits non-zero on the first failed assertion.
 
 It proves, over a vault file with made-up data: the import, export and health methods are in the window's command set and not in the vault's own; a preview shows no secret; an import saves; a report names reuse without a password; an open export needs a yes.
 

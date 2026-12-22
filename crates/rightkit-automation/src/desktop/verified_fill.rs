@@ -115,12 +115,14 @@ impl std::fmt::Display for FillRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             FillRefusal::NoForeground => f.write_str("there is no app in front to fill"),
-            FillRefusal::OwnProcess => f.write_str("the app in front is RightPass itself"),
+            FillRefusal::OwnProcess => {
+                f.write_str("the app in front is the filling program itself")
+            }
             FillRefusal::FrameHosted => {
                 f.write_str("this app is hosted by Windows and cannot be identified")
             }
             FillRefusal::ElevatedTarget => {
-                f.write_str("the app in front runs as administrator; RightPass will not fill it")
+                f.write_str("the app in front runs as administrator and will not be filled")
             }
             FillRefusal::IdentityUnreadable(why) => {
                 write!(f, "the app in front could not be identified ({why})")

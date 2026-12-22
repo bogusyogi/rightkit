@@ -8,6 +8,7 @@
 # Build output and local tool state (previously covered by the workspace .gitignore)
 node_modules/
 dist/
+dist-test/
 target/
 .audit/
 .vite/

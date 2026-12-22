@@ -7,6 +7,8 @@
 //! | [`passkey`] | `vault.passkey.*` for the app's own passkey provider program |
 //! | [`browser`] | `vault.browser.lockdown` for the app's own browser host: is an agent at work? |
 //! | [`ssh`] | one SSH agent endpoint for each paired agent |
+//! | [`agent_ssh`] | the agent hook that wakes those endpoints after a change, and their directory |
+//! | [`session`] | locks the vault on session lock, suspend and sign-out |
 //!
 //! The first two are [`WindowModule`]s: [`hook`] gives one the vault, [`commands`] adds its methods to the window's
 //! command set and to nothing else. The next two are served to one program each ([`SiblingService`]). The app supplies the
@@ -14,10 +16,12 @@
 //!
 //! A module takes the vault lock for short pieces only. Parsing, key derivation, analysis and requests run without it.
 
+pub mod agent_ssh;
 pub mod browser;
 pub mod health;
 pub mod import;
 pub mod passkey;
+pub mod session;
 mod sibling;
 pub mod ssh;
 mod window;

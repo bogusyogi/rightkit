@@ -41,9 +41,11 @@ export interface CommandMap {
   acknowledge_revision: { params: { revisionId: string }; result: { acknowledged: true } };
   /**
    * One sync pass with the server. Refused while another runs, and after a rollback until the vault is locked and
-   * unlocked. Needs the vault unlocked and a browser that is a device of the account.
+   * unlocked. Needs the vault unlocked and a browser that is a device of the account. `serverRefused` is true only when
+   * the server answered a request of this pass with 401 or 403; no answer, a 429 or a 5xx leave it false. `roster` is
+   * the signed roster the pass verified, or null; give it to `Revocation.reconcilePass`.
    */
-  "sync.pass": { params: Record<string, never>; result: { status: SyncStatus } };
+  "sync.pass": { params: Record<string, never>; result: { status: SyncStatus; serverRefused: boolean; roster: string | null } };
   /**
    * Recovery into a browser that holds no vault. Stores the record, the header, the device keys and the pin, and only
    * then returns the entry to send. The new recovery code is not returned here: `recovery.finish` returns it.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- **Breaking:** the ABI is 4. A pass report carries `roster`: the verified entries as JSON after an `ok` or `self_revoked` pass, otherwise null.
+
 ## 0.1.6
 
 - Recovery works (RP-C08): `RecoveryNew.start(code, account)`, `acceptBundle` and `prepare` replace the stub, and `VaultSync.finishRecovery` takes the collection keys over from the old code's device and replaces that device by the new code's. A recovery that is cut at any request is finished by the next tab from the sealed `record`, which also holds the new code: `finishRecovery(core, record, acceptMissing, fetch, nowMs)` returns it as `newRecoveryCode` once `finished` is true. `missingKeys` says how many collection keys the old code can no longer open; the recovery waits for them unless `acceptMissing` is true. The used code's device stays active until `finished`.

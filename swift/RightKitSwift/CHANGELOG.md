@@ -1,7 +1,9 @@
 # RightKitSwift changelog
 
-## Unreleased
+## 0.11.0 - 2026-12-22
 
+- New target and product `RightKitVaultProvider` (tests `RightKitVaultProviderTests`, Swift 5 language mode): the credential-provider core for password and passkey vaults on iOS and macOS. Answer checks, strict https-origin parser, identity-store sync, engine passkey backend with fallback, vault-copy enrolment and root-key store, and `VaultProviderController`; hosts supply names, wording and views. Internationalised hosts (non-ASCII or `xn--`) are refused. Additive; written, not compiled.
+- `RightKitVaultProvider` accepts internationalised hosts in their canonical `xn--` form, and a refresh that a lock, a sign-out or an invalidated key overtook writes no identity and holds no key.
 - RightKitLLM: `BYOKPolishKeyStore` takes an optional `consentKeyPrefix` and gains `hasCloudConsent(for:)`, `grantCloudConsent(for:)` and `revokeCloudConsent(for:)`. `deleteKey(for:)` also withdraws the provider's permission, so a key added later asks again before any text is sent. Additive; a host without a prefix is unchanged. Written, not compiled.
 
 ## 0.10.0 - 2026-12-19

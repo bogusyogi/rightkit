@@ -231,6 +231,20 @@ export interface SyncPin {
 /** The core's status object for a sync step, passed through to the UI unchanged. */
 export type SyncStatus = Readonly<Record<string, unknown>>;
 
+/**
+ * The status codes a sync caller must act on. `self_revoked` and `server_contradicts_roster` are the core's verdict after it
+ * re-read the signed roster. `auth` is unverified: the server refused this device, or sign-in failed, with or without an
+ * answer, so `syncRefusal` names it only when the `sync.pass` result's `serverRefused` is true.
+ */
+export type SyncRefusal = "self_revoked" | "server_contradicts_roster" | "auth";
+
+/** The refusal named by a `sync.pass` result, or undefined. Only `status.code` and `serverRefused` are read. */
+export function syncRefusal(pass: { readonly status: SyncStatus; readonly serverRefused: boolean }): SyncRefusal | undefined {
+  const code = pass.status["code"];
+  if (code === "self_revoked" || code === "server_contradicts_roster") return code;
+  return code === "auth" && pass.serverRefused ? code : undefined;
+}
+
 export function isSyncPin(v: unknown): v is SyncPin {
   return isRecord(v) && hasOnly(v, ["rootDevice", "rosterSeq", "rosterHash", "generation"]) && isId(v["rootDevice"]) &&
     isSafeCount(v["rosterSeq"]) && isHex(v["rosterHash"]) && isSafeCount(v["generation"]);

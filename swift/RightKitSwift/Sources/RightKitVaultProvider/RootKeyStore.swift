@@ -1,0 +1,27 @@
+import Foundation
+
+// The root key of the vault copy. Reading it is the one place a fill's user verification happens on the vault-copy path.
+
+/// How well the stored key is bound to the person's biometry.
+public enum RootKeyProtection: Int, Comparable, Sendable {
+    /// The item carries `.userPresence` (biometry or the device passcode) and the store evaluates a biometrics-only policy
+    /// first and hands that authenticated context to the Keychain read. A person without Face ID or Touch ID cannot use it.
+    case userPresenceWithBiometricGate = 1
+    /// The item is created with `.biometryCurrentSet`: only the enrolled fingers or face open it, and a change of the
+    /// enrolled set invalidates it.
+    case biometryCurrentSet = 2
+
+    public static func < (lhs: RootKeyProtection, rhs: RootKeyProtection) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
+public protocol RootKeyStore: Sendable {
+    var protection: RootKeyProtection { get }
+    /// Stores (or replaces) the 32-byte root key.
+    func store(_ key: Data) throws
+    /// Verifies the person with biometry NOW and returns the key. A fresh context per call: nothing is reused.
+    func read(reason: String) async throws -> Data
+    /// Whether the item exists, decided without a prompt.
+    func exists() -> Bool
+    /// Removes the item. Throws when it cannot.
+    func remove() throws
+}

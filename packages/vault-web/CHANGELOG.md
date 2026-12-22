@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+- **Breaking:** `openIndexedDb` takes the database name and the wording, and the lock channel name is a parameter. An app keeps its current names, or its browsers lose their stored vault.
+- New: pairing, recovery sign-in, the enrollment store, passkey enrollment and revocation, with their worker (`startEnrollWorker`, `EnrollClient`, `RecoveryAttempt`, `finishRecovery`, `createRevocation`), and `startAutoLock`.
+- New `parseHttpsOrigins` and `syncRefusal`. `sync.pass` says whether the server refused the sign-in (`serverRefused`): an outage no longer reads as a refusal.
+- Needs the wasm core at ABI 4. `sync.pass` carries the verified `roster`, and `Revocation.reconcilePass` wipes and locks only on a verified revocation of this device.
+- Fixed: a browser that joined by pairing had no sync records, so it could not sync. One paired earlier has to be set up again.
+
 ## 0.1.0 (unpublished)
 
 - First release. The vault client moved out of `web/src` of the RightPass app, behaviour kept: `crypto/{client,protocol,types,wasm,worker}.ts` and `storage/store.ts`, with no copy, theme or UI.

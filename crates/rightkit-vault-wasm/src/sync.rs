@@ -207,8 +207,8 @@ impl WebSync {
         })
     }
 
-    /// One pass. Returns `{ status, state, persisted }` as JSON: what the window shows, and the two records storage must
-    /// replace in ONE transaction. After it the queue is empty, because the sync state holds what is still to be sent.
+    /// One pass. Returns `{ status, roster, state, persisted }` as JSON: what the window shows, the signed device list to
+    /// check for this browser's revocation, and the two records storage must replace in ONE transaction. After it the queue is empty, because the sync state holds what is still to be sent.
     pub fn pass(&mut self, core: &mut Core, fetch: Fetch<'_>, now_ms: f64) -> Result<String> {
         let now = crate::session::seconds(now_ms)?;
         core.check_open()?;
@@ -242,14 +242,33 @@ impl WebSync {
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .ok_or_else(CoreError::internal)?;
         let persisted: PersistedWire = core.persisted(&self.meta)?;
+        let status = self.mirror.status();
+        // Only a pass that ended well, or in a revocation the signed list proves, hands the list out.
+        let roster = match status.get("code").and_then(Value::as_str) {
+            Some("ok" | "self_revoked") => self.verified_roster()?,
+            _ => None,
+        };
         let text = json_text(&json!({
-            "status": self.mirror.status(),
+            "status": status,
+            "roster": roster,
             "state": state,
             "persisted": persisted,
         }))?;
         // Only now is everything queued held by the state above.
         core.clear_queue();
         Ok(text)
+    }
+
+    /// The entries this client verified from its anchor, as the JSON array `roster_verify` reads. Entries this device
+    /// drafted and the server has not returned are not among them.
+    fn verified_roster(&self) -> Result<Option<String>> {
+        let entries = self.mirror.client().confirmed_roster().entries();
+        if entries.is_empty() {
+            return Ok(None);
+        }
+        serde_json::to_string(entries)
+            .map(Some)
+            .map_err(|_| CoreError::internal())
     }
 
     /// Tells the server the new code's sign-in again. It stored that with the recovery entry, unless it stopped half way:

@@ -25,7 +25,7 @@ import {
 } from "./types.js";
 
 /** The boundary version. The app's wasm build must report the same number, or the vault is refused. */
-export const WASM_ABI_VERSION = 3;
+export const WASM_ABI_VERSION = 4;
 
 /** Ceiling on the wasm heap, in bytes. The Argon2id working set at the recommended cost is 64 MiB; the rest is the vault. */
 export const WASM_HEAP_CEILING_BYTES = 256 * 1024 * 1024;
@@ -113,6 +113,8 @@ export interface WasmBindings {
 /** One sync step's answer: the status to show, the sync state and the whole vault, for one storage write. */
 export interface SyncReport {
   readonly status: SyncStatus;
+  /** The signed roster this pass verified, as `reconcile_roster`'s `entriesJson`. Null when the pass verified none. */
+  readonly roster: string | null;
   readonly state: string;
   readonly persisted: Omit<PersistedVault, "queue">;
 }
@@ -277,8 +279,9 @@ function syncReport(raw: unknown): SyncReport {
   if (!isRecord(raw)) throw unreadable();
   const status = raw["status"];
   const state = raw["state"];
-  if (!isRecord(status) || typeof state !== "string") throw unreadable();
-  return { status, state, persisted: decodePersisted(raw["persisted"]) };
+  const roster = raw["roster"];
+  if (!isRecord(status) || typeof state !== "string" || (roster !== null && typeof roster !== "string")) throw unreadable();
+  return { status, roster, state, persisted: decodePersisted(raw["persisted"]) };
 }
 
 function wrapSync(handle: VaultSyncHandle, core: VaultCoreHandle): SyncAdapter {
@@ -363,12 +366,12 @@ function checkSize(persisted: PersistedVault): void {
 }
 
 /**
- * Bind the vault operations to a loader. The loader runs once, on first use: it instantiates the module (the app's
- * `init()`) and returns its bindings. A module whose ABI differs from `WASM_ABI_VERSION` is refused.
+ * Run a loader once, on first use, and keep its bindings. A module whose `abi_version()` differs from `WASM_ABI_VERSION`
+ * is refused, and a failed load is not kept, so the next call tries again.
  */
-export function bindVaultWasm(load: () => Promise<WasmBindings>): VaultWasm {
-  let ready: Promise<WasmBindings> | undefined;
-  const bindings = (): Promise<WasmBindings> => {
+export function loadedBindings<T extends WasmBindings>(load: () => Promise<T>): () => Promise<T> {
+  let ready: Promise<T> | undefined;
+  return () => {
     ready ??= (async () => {
       const loaded = await load();
       if (loaded.abi_version() !== WASM_ABI_VERSION) throw new CoreError("abi", "The vault core and this web build do not match.");
@@ -379,6 +382,14 @@ export function bindVaultWasm(load: () => Promise<WasmBindings>): VaultWasm {
     });
     return ready;
   };
+}
+
+/**
+ * Bind the vault operations to a loader. The loader runs once, on first use: it instantiates the module (the app's
+ * `init()`) and returns its bindings. A module whose ABI differs from `WASM_ABI_VERSION` is refused.
+ */
+export function bindVaultWasm(load: () => Promise<WasmBindings>): VaultWasm {
+  const bindings = loadedBindings(load);
   return {
     async createVault(password, kdf, deviceId, nowSeconds) {
       const wasm = await bindings();

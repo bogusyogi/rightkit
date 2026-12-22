@@ -737,6 +737,13 @@ fn shown(text: &str) -> (String, bool) {
     (clean, whole)
 }
 
+/// The exact query and body of a one-time request as the owner sees them, and whether that is all of them.
+fn shown_once(plan: &RequestPlan) -> (String, String, bool) {
+    let (query, all_query) = shown(plan.query());
+    let (body, all_body) = shown(&String::from_utf8_lossy(plan.body().unwrap_or_default()));
+    (query, body, all_query && all_body)
+}
+
 fn rate_take(inner: &mut Inner, key: String, now: u64, max: usize) -> bool {
     let queue = inner.rate.entry(key).or_default();
     while queue
@@ -3037,10 +3044,8 @@ impl AgentEngine {
                         .iter()
                         .find(|r| r.id == p.principal_id);
                     let once = p.once.as_ref().map(|once| {
-                        let body = once.plan.body().unwrap_or_default();
-                        let (query, all_query) = shown(once.plan.query());
-                        let (body, all_body) = shown(&String::from_utf8_lossy(body));
-                        json!({ "query": query, "body": body, "complete": all_query && all_body })
+                        let (query, body, complete) = shown_once(&once.plan);
+                        json!({ "query": query, "body": body, "complete": complete })
                     });
                     json!({
                         "once": once,
@@ -3171,7 +3176,14 @@ impl AgentEngine {
                     "the principal or the alias is no longer paired",
                 ));
             }
-            if p.once.is_some() {
+            if let Some(once) = &p.once {
+                // The owner cannot approve text the window could not show in full, whatever the window sends.
+                if !shown_once(&once.plan).2 {
+                    return Err(refuse(
+                        "not_shown_in_full",
+                        "the request is too long or has hidden characters, so it cannot be approved",
+                    ));
+                }
                 if uses.is_some_and(|n| n != 1) {
                     return Err(invalid());
                 }

@@ -50,6 +50,13 @@ impl SshWake {
     pub fn poke(&self) {
         let _sent = self.0.send(()).is_ok();
     }
+
+    /// A wake with no host behind it, and the end that sees each poke.
+    #[cfg(test)]
+    pub(crate) fn channel() -> (SshWake, mpsc::Receiver<()>) {
+        let (wake, woken) = mpsc::channel();
+        (SshWake(wake), woken)
+    }
 }
 
 /// The running endpoints. [`SshHost::shutdown`] stops them; dropping the host does the same.

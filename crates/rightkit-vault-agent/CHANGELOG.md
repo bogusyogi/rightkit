@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- `vault.agent.decide` refuses to approve a one-time request the owner could not see in full (cut, or with hidden
+  characters), with `not_shown_in_full`. Before, only the window's own button stopped it.
+
 ## 0.2.0
 
 - Requires `rightkit-password-vault` 0.3.0.
