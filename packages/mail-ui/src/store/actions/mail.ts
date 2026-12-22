@@ -24,7 +24,7 @@ import {
 } from "../../lib/ipc.js";
 import { appendPage, fetchNextSearchPage } from "../../lib/searchPaging.js";
 import type { AppState } from "../types.js";
-import { BULK_INVERSE, BULK_LABEL } from "../types.js";
+import { BULK_INVERSE } from "../types.js";
 import type { ThreadRef } from "../../lib/ipc/mail.js";
 import type { StoreGet } from "../mk.js";
 import { showDialog } from "../../hooks/dialog.js";
@@ -42,6 +42,7 @@ import {
   SLOW_SCOPE_MS,
 } from "./mail/helpers.js";
 import { hostAppName } from "../../appName.js";
+import { mailLabels } from "../../lib/host.js";
 
 // Progress guard for "load older" pagination. `load_older` returns the count of
 // messages UPSERTED (re-fetched duplicates included), so a `before:<oldest>`
@@ -51,8 +52,8 @@ import { hostAppName } from "../../appName.js";
 // scope, and stop if a fetch doesn't move it.
 let lastOlderFetch: { scope: string; oldest: number } | null = null;
 let loadThreadsSeq = 0;
-const PERMANENT_DELETE_DISABLED =
-  `Permanent delete is not available yet. ${hostAppName()} keeps Trash and Spam recoverable until the broader Gmail delete scope is configured.`;
+// Name and words are read at the time of use: the host configures itself after this module loads.
+const permanentDeleteDisabled = () => mailLabels().permanentDeleteDisabled(hostAppName());
 type MailActions = Pick<
   AppState,
   | "refresh"
@@ -181,24 +182,22 @@ export function mailActions(get: StoreGet): MailActions {
         RISKY_EXT.test(label) &&
         (await showDialog({
           kind: "confirm",
-          message: `"${label}" is an executable or script type that can harm your computer. Download anyway?`,
+          message: mailLabels().downloadRiskyConfirm(label),
         })) !== "ok"
       )
         return;
       download()
         .then((path) => {
-          s.showUndo(`Saved ${label} — scanning…`, [], "");
+          s.showUndo(mailLabels().downloadScanning(label), [], "");
           scanFile(path)
             .then((verdict) => {
               if (verdict === "threat")
-                s.setErr(
-                  `Warning: Antivirus scan flagged a threat in ${label}.`,
-                );
+                s.setErr(mailLabels().downloadThreat(label));
               else
                 s.showUndo(
                   verdict === "clean"
-                    ? `Saved ${label} (scanned clean)`
-                    : `Saved ${label} (AV scan unavailable)`,
+                    ? mailLabels().downloadClean(label)
+                    : mailLabels().downloadNotScanned(label),
                   [],
                   "",
                 );
@@ -293,19 +292,18 @@ export function mailActions(get: StoreGet): MailActions {
         .catch(() => {});
       const inverse = BULK_INVERSE[action];
       if (inverse)
-        s.showUndo(`${BULK_LABEL[action] ?? ""} ${refs.length}`, refs, inverse);
+        s.showUndo(mailLabels().bulkDone(action, refs.length), refs, inverse);
     },
     emptyFolderFlow: async (label, count) => {
       const s = get();
-      const where = label === "TRASH" ? "Trash" : "Spam";
       s.setErr(
-        `${where} has ${count} message${count === 1 ? "" : "s"} selected for permanent deletion, but ${PERMANENT_DELETE_DISABLED}`,
+        mailLabels().emptyFolderRefused(label === "TRASH" ? "trash" : "spam", count, permanentDeleteDisabled()),
       );
     },
     deleteForeverFlow: async (refs) => {
       const s = get();
       if (refs.length === 0) return;
-      s.setErr(PERMANENT_DELETE_DISABLED);
+      s.setErr(permanentDeleteDisabled());
     },
     navTo: (delta) => {
       const s = get();
@@ -348,8 +346,14 @@ export function mailActions(get: StoreGet): MailActions {
               .then(s.setDraftCount)
               .catch(() => {});
           })
-          .catch(() => {});
-        s.showUndo("Draft discarded", [ref], "untrash");
+          .catch((e) => {
+            // The draft is still there: report it, drop the "discarded" toast and bring the row back.
+            if (get().undo?.refs[0] === ref) s.clearUndo();
+            s.setErr(String(e));
+            s.setReloadKey((k) => k + 1);
+          });
+        // `drafts.delete` is permanent, so the toast offers no Undo.
+        s.showUndo(mailLabels().threadDraftDiscarded, [ref], "");
         advance();
         return;
       }
@@ -395,7 +399,7 @@ const actArchive: ActOnOpenFn = (get, ref) => {
         .catch(() => {});
     })
     .catch(() => {});
-  s.showUndo("Archived", [ref], "unarchive");
+  s.showUndo(mailLabels().threadArchived, [ref], "unarchive");
   advance();
 };
 
@@ -412,7 +416,7 @@ const actTrash: ActOnOpenFn = (get, ref) => {
         .catch(() => {});
     })
     .catch(() => {});
-  s.showUndo("Moved to Trash", [ref], "untrash");
+  s.showUndo(mailLabels().threadTrashed, [ref], "untrash");
   advance();
 };
 
@@ -429,7 +433,7 @@ const actSpam: ActOnOpenFn = (get, ref) => {
         .catch(() => {});
     })
     .catch(() => {});
-  s.showUndo("Reported spam", [ref], "unspam");
+  s.showUndo(mailLabels().threadSpammed, [ref], "unspam");
   advance();
 };
 

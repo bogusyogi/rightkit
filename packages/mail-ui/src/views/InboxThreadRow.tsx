@@ -3,66 +3,10 @@ import { memo, type ReactNode } from "react";
 import AttachmentTypeIcon from "../components/AttachmentTypeIcon.js";
 import Icon from "../components/Icons.js";
 import { useAppStore } from "../store/index.js";
-import { relativeTimeFrom } from "@rightkit/platform-ui";
-import { colorFor, initialOf, threadSenders } from "../lib/mail.js";
-import { splitHighlightSentinels } from "../lib/highlightSnippet.js";
 import type { Thread } from "../lib/ipc.js";
+import { useThreadRow, type HighlightSegment } from "../models/useThreadRow.js";
 
-function searchTerms(query: string): string[] {
-  return query
-    .split(/\s+/)
-    .filter((token) => !token.includes(":"))
-    .map((token) => token.replace(/["*()]/g, "").trim())
-    .filter((token) => token.length > 0);
-}
-
-// Compile highlight regex once per query instead of on every row render.
-const highlightRegexCache = new Map<string, { pattern: RegExp; terms: string[] } | null>();
-
-function getHighlightPattern(query: string): { pattern: RegExp; terms: string[] } | null {
-  if (highlightRegexCache.has(query)) return highlightRegexCache.get(query)!;
-  const terms = searchTerms(query);
-  if (terms.length === 0) {
-    highlightRegexCache.set(query, null);
-    return null;
-  }
-  const pattern = new RegExp( // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
-    `(${terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`,
-    "ig",
-  );
-  const result = { pattern, terms };
-  highlightRegexCache.set(query, result);
-  return result;
-}
-
-function highlightText(text: string, query: string): ReactNode {
-  if (!text) return text;
-  const cached = getHighlightPattern(query);
-  if (!cached) return text;
-  const { pattern, terms } = cached;
-  pattern.lastIndex = 0;
-  const parts = text.split(pattern);
-  return parts.map((part, i) =>
-    terms.some(
-      (term) =>
-        part.localeCompare(term, undefined, { sensitivity: "accent" }) === 0,
-    ) ? (
-      <mark className="search-hit" key={i}>
-        {part}
-      </mark>
-    ) : (
-      part
-    ),
-  );
-}
-
-// L11 sends a server-ranked snippet with its own sentinel-delimited match
-// spans (see src/lib/highlightSnippet.ts) — render THOSE spans directly
-// instead of re-running the client-side term regex above. Never inserts raw
-// HTML: the sentinel string is split into typed segments and matched spans
-// get the same `.search-hit` <mark> styling as the client-side highlighter.
-function highlightSnippetSegments(raw: string): ReactNode {
-  const segments = splitHighlightSentinels(raw);
+function marked(segments: HighlightSegment[]): ReactNode {
   return segments.map((seg, i) =>
     seg.matched ? (
       <mark className="search-hit" key={i}>
@@ -91,18 +35,9 @@ export const ThreadRow = memo(function ThreadRow({
   openingAttachmentKey: string | null;
   query: string;
 }) {
-  const openThreadView = useAppStore((s) => s.openThreadView);
-  const setCtx = useAppStore((s) => s.setCtx);
-  const toggleSelect = useAppStore((s) => s.toggleSelect);
-  const toggleStarRow = useAppStore((s) => s.toggleStarRow);
+  const row = useThreadRow(t, { labelNameOf, onOpenAttachment, openingAttachmentKey, query });
   const density = useAppStore((s) => s.density);
-  const snippet = t.matching_message_excerpt || t.snippet;
-  // L11's FTS snippet() carries its own match spans — prefer it over the
-  // client-side regex highlighter when present (more accurate: it reflects
-  // what the backend actually matched, e.g. stemmed/tokenized hits the
-  // client regex can't see).
-  const serverSnippet = t.matching_message_snippet;
-  const hasAttachments = t.attachment_names.length > 0;
+  const { hasAttachments, snippet } = row;
   const compact = density === "compact";
   return (
     <div
@@ -126,20 +61,9 @@ export const ThreadRow = memo(function ThreadRow({
         .filter(Boolean)
         .join(" ")}
       draggable
-      onClick={() => openThreadView(t)}
-      onDragStart={(e) => {
-        e.dataTransfer.effectAllowed = "move";
-        e.dataTransfer.setData(
-          "application/mailright-thread",
-          JSON.stringify({ account_id: t.account_id, thread_id: t.thread_id }),
-        );
-        e.dataTransfer.setData("text/plain", t.subject || t.from_name);
-      }}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        setCtx({ x: e.clientX, y: e.clientY, kind: "thread", t });
-      }}
+      onClick={row.open}
+      onDragStart={row.onDragStart}
+      onContextMenu={row.openContextMenu}
     >
       <Button variant="ghost" className="hit-overlay" aria-label={`Open ${t.subject || t.from_name}`} />
       {/* Checkbox + star share one full-height zone that absorbs clicks, so
@@ -153,8 +77,8 @@ export const ThreadRow = memo(function ThreadRow({
           .join(" ")}
         onClick={(e) => e.stopPropagation()}
       >
-        <span onKeyDown={(e) => e.stopPropagation()} title="Select">
-          <Checkbox label={<span className="sr-only">Select</span>} checked={isSelected} onChange={() => toggleSelect(t)} />
+        <span onKeyDown={row.stopKeys} title="Select">
+          <Checkbox label={<span className="sr-only">Select</span>} checked={isSelected} onChange={row.toggleSelected} />
         </span>
         <IconButton label={t.starred ? "Unstar" : "Star"}
           className={[
@@ -164,8 +88,8 @@ export const ThreadRow = memo(function ThreadRow({
             .filter(Boolean)
             .join(" ")}
           title={t.starred ? "Unstar" : "Star"}
-          onClick={() => toggleStarRow(t)}
-          onKeyDown={(e) => e.stopPropagation()}
+          onClick={row.toggleStar}
+          onKeyDown={row.stopKeys}
         >
           <Icon name="star" size={15} filled={t.starred} />
         </IconButton>
@@ -191,9 +115,9 @@ export const ThreadRow = memo(function ThreadRow({
         ]
           .filter(Boolean)
           .join(" ")}
-        style={{ background: colorFor(t.from_name) }}
+        style={{ background: row.avatarColor }}
       >
-        {initialOf(t.from_name)}
+        {row.initial}
       </span>
       <span
         className={[
@@ -206,11 +130,11 @@ export const ThreadRow = memo(function ThreadRow({
           .join(" ")}
       >
         <span className="t-from-name min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
-          {threadSenders(t.participants, t.from_name)}
+          {row.senders}
         </span>
-        {t.message_count > 1 && (
+        {row.messageCount > 0 && (
           <span className="t-count ml-1.5 inline-block flex-none rounded-lg border border-mr-line px-[5px] text-[11px] tabular-nums text-mr-muted-2">
-            {t.message_count}
+            {row.messageCount}
           </span>
         )}
       </span>
@@ -234,19 +158,16 @@ export const ThreadRow = memo(function ThreadRow({
               .filter(Boolean)
               .join(" ")}
           >
-            {highlightText(t.subject, query)}
+            {marked(row.subject)}
           </span>
-          {t.labels.slice(0, 2).map((l) => {
-            const n = labelNameOf(l);
-            return n && n !== l ? (
-              <span
-                className="t-chip mr-1.5 inline whitespace-nowrap rounded-[10px] bg-[color-mix(in_srgb,var(--copper)_14%,transparent)] px-[7px] py-px align-middle text-[11px] text-mr-muted-2"
-                key={l}
-              >
-                {n}
-              </span>
-            ) : null;
-          })}
+          {row.chips.map((chip) => (
+            <span
+              className="t-chip mr-1.5 inline whitespace-nowrap rounded-[10px] bg-[color-mix(in_srgb,var(--copper)_14%,transparent)] px-[7px] py-px align-middle text-[11px] text-mr-muted-2"
+              key={chip.id}
+            >
+              {chip.name}
+            </span>
+          ))}
           {snippet && (
             <>
               <span className="t-sep flex-none text-mr-muted-2">-</span>
@@ -258,9 +179,9 @@ export const ThreadRow = memo(function ThreadRow({
                   .filter(Boolean)
                   .join(" ")}
               >
-                {serverSnippet ? highlightSnippetSegments(serverSnippet) : highlightText(snippet, query)}
-                {query.trim() && (t.match_count ?? 0) > 1 && (
-                  <span className="match-badge">{t.match_count} matches</span>
+                {marked(snippet)}
+                {row.matchCount > 0 && (
+                  <span className="match-badge">{row.matchCount} matches</span>
                 )}
               </span>
             </>
@@ -268,10 +189,7 @@ export const ThreadRow = memo(function ThreadRow({
         </span>
         {hasAttachments && (
           <span className="t-attachments flex min-w-0 items-center gap-1.5 overflow-hidden text-[12px] leading-[1.15] text-mr-muted-2">
-            {t.attachment_names.slice(0, 2).map((name) => {
-              const attachmentKey = `${t.account_id}:${t.thread_id}:${name}`;
-              const opening = openingAttachmentKey === attachmentKey;
-              return (
+            {row.attachments.map(({ name, opening, open }) => (
               <Button variant="ghost"
                 type="button"
                 className="t-att-item inline-flex max-w-[220px] min-w-0 items-center gap-[5px] overflow-hidden bg-transparent p-0 text-mr-muted-2"
@@ -279,23 +197,18 @@ export const ThreadRow = memo(function ThreadRow({
                 title={`Open ${name}`}
                 aria-label={`Open attachment ${name}`}
                 disabled={opening}
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onOpenAttachment(t, name);
-                }}
-                onKeyDown={(e) => e.stopPropagation()}
+                onClick={open}
+                onKeyDown={row.stopKeys}
               >
                 <AttachmentTypeIcon filename={name} size="sm" />
                 <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
                   {opening ? "Opening..." : name}
                 </span>
               </Button>
-              );
-            })}
-            {t.attachment_names.length > 2 && (
+            ))}
+            {row.moreAttachments > 0 && (
               <span className="t-att-more flex-none text-[11px] text-mr-muted-2">
-                +{t.attachment_names.length - 2}
+                +{row.moreAttachments}
               </span>
             )}
           </span>
@@ -309,7 +222,7 @@ export const ThreadRow = memo(function ThreadRow({
           .filter(Boolean)
           .join(" ")}
       >
-        {t.has_attachments && t.attachment_names.length === 0 && (
+        {row.unnamedAttachments && (
           <Icon
             name="paperclip"
             size={14}
@@ -324,7 +237,7 @@ export const ThreadRow = memo(function ThreadRow({
             .filter(Boolean)
             .join(" ")}
         >
-          {relativeTimeFrom(t.last_message_at)}
+          {row.time}
         </span>
       </span>
     </div>

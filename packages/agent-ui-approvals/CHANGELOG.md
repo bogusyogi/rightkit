@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Add `useApprovalCardModel` and `useAgentsSettingsModel` for hosts that draw their own approval card and agent settings. `AgentApprovalCard` renders over the same model.
+- Mount the caller of `useApprovalCardModel` only while the app is unlocked.
+- **Breaking:** `@rightkit/mail-ui`, `@rightkit/platform-ui`, `@rightkit/react-shell` and `@rightkit/settings-ui` are peers now, so the host resolves one copy of each.
+
 ## 0.2.2
 
 - Customization points on the three remote views Pulse copied (pulse#838, rightkit#2099 W5), so an app composes them instead of copying:

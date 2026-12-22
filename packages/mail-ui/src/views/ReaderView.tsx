@@ -1,163 +1,104 @@
 // ReaderView — the open-thread shell: find bar, toolbar, snooze picker, subject,
 // label chips, trust/AI/draft banners, and the message list. Each message renders
-// via ReaderMessage (which owns the ⋯ menu via ReaderMoreMenu). Prop-less: reads
-// state from the store and handlers from useThreadView.
+// via ReaderMessage (which owns the ⋯ menu via ReaderMoreMenu). Prop-less: the
+// behaviour is useReaderView.
 import { memo } from "react";
 import { FindBar } from "../components/FindBar.js";
-import { unsubUrl, labelChip } from "../lib/mail.js";
-import { useThreadView } from "../hooks/useThreadView.js";
-import { openExternal } from "../lib/ipc.js";
-import { useAppStore } from "../store/index.js";
-import { useReaderFindProvider } from "../hooks/useReaderFindProvider.js";
+import { useReaderView } from "../models/useReaderView.js";
 import { ReaderToolbar } from "./ReaderToolbar.js";
 import { ReaderMessage } from "./ReaderMessage.js";
 import { Button, SkeletonRows, Input } from "@rightkit/react-shell/react";
 
 function ReaderViewInner() {
-  const findOpen = useAppStore((s) => s.findOpen);
-  const setFindOpen = useAppStore((s) => s.setFindOpen);
-
-  const { findProvider, registerFind } = useReaderFindProvider(findOpen);
-
-  const { snoozeOpen, openDraftForEdit } = useThreadView();
-  const aiSummary = useAppStore((s) => s.aiSummary);
-  const customSnoozeAt = useAppStore((s) => s.customSnoozeAt);
-  const customSnoozeOpen = useAppStore((s) => s.customSnoozeOpen);
-  const folder = useAppStore((s) => s.folder);
-  const labels = useAppStore((s) => s.labels);
-  const openLabels = useAppStore((s) => s.openLabels);
-  const openThread = useAppStore((s) => s.openThread);
-  const setAiSummary = useAppStore((s) => s.setAiSummary);
-  const setCustomSnoozeAt = useAppStore((s) => s.setCustomSnoozeAt);
-  const setCustomSnoozeOpen = useAppStore((s) => s.setCustomSnoozeOpen);
-  const setErr = useAppStore((s) => s.setErr);
-  const threadMsgs = useAppStore((s) => s.threadMsgs);
-  const trustReport = useAppStore((s) => s.trustReport);
+  const reader = useReaderView();
 
   // Rendered only when a thread is open (App gates on `openThread`); narrow here.
-  if (!openThread) return null;
-
-  const unsubLink =
-    threadMsgs.map((m) => unsubUrl(m.list_unsubscribe)).find(Boolean) ?? null;
-
-  // Chip text resolving custom Label_NN ids to their real names via the catalog.
-  function chipText(l: string): string | null {
-    if (/^Label_\d+$/.test(l)) {
-      const n = labels.find((x) => x.id === l)?.name ?? l;
-      return n === l ? null : n; // unresolved id → hide
-    }
-    return labelChip(l);
-  }
+  if (!reader) return null;
+  const { find, snooze, chips, unsubscribe, trust, aiSummary, draft } = reader;
 
   return (
     <div className="reader">
-      {findOpen && (
-        <FindBar provider={findProvider} onClose={() => setFindOpen(false)} />
+      {find.open && (
+        <FindBar provider={find.provider} onClose={find.close} />
       )}
       <ReaderToolbar />
-      {customSnoozeOpen && (
+      {snooze.open && (
         <div className="custom-snooze">
           <span>Snooze until</span>
           <Input
             type="datetime-local"
-            value={customSnoozeAt}
-            onChange={(e) => setCustomSnoozeAt(e.target.value)}
+            value={snooze.value}
+            onChange={(e) => snooze.setValue(e.target.value)}
           />
           <Button
             variant="primary" size="sm"
-            onClick={() => {
-              if (!customSnoozeAt) {
-                setErr("Pick a date and time to snooze until.");
-                return;
-              }
-              const ts = new Date(customSnoozeAt).getTime();
-              if (Number.isNaN(ts)) {
-                setErr("Invalid date format.");
-                return;
-              }
-              if (ts <= Date.now()) {
-                setErr("Snooze time must be in the future.");
-                return;
-              }
-              snoozeOpen(ts);
-              setCustomSnoozeOpen(false);
-            }}
+            onClick={snooze.submit}
           >
             Snooze
           </Button>
           <Button
             variant="ghost" size="sm"
-            onClick={() => setCustomSnoozeOpen(false)}
+            onClick={snooze.cancel}
           >
             Cancel
           </Button>
         </div>
       )}
-      <h1 className="reader-subject">{openThread.subject || "(no subject)"}</h1>
-      {(openLabels.map(chipText).filter(Boolean).length > 0 || unsubLink) && (
+      <h1 className="reader-subject">{reader.subject || "(no subject)"}</h1>
+      {(chips.length > 0 || unsubscribe) && (
         <div className="reader-chips">
-          {openLabels.map((l) => {
-            const text = chipText(l);
-            return text ? (
-              <span className="label-chip" key={l}>
-                {text}
-              </span>
-            ) : null;
-          })}
-          {unsubLink && (
+          {chips.map((chip) => (
+            <span className="label-chip" key={chip.id}>
+              {chip.text}
+            </span>
+          ))}
+          {unsubscribe && (
             <Button variant="ghost"
               className="unsub-btn"
-              title={unsubLink}
-              onClick={() =>
-                openExternal(unsubLink).catch((e) => setErr(String(e)))
-              }
+              title={unsubscribe.url}
+              onClick={unsubscribe.run}
             >
               Unsubscribe
             </Button>
           )}
         </div>
       )}
-      {trustReport && trustReport.level !== "info" && (
-        <div className={`trust-banner ${trustReport.level}`}>
-          {trustReport.findings
-            .filter((f) => f.level !== "info")
-            .map((f, i) => (
-              <span key={i}>{f.message}</span>
-            ))}
+      {trust && (
+        <div className={`trust-banner ${trust.level}`}>
+          {trust.findings.map((f, i) => (
+            <span key={i}>{f.message}</span>
+          ))}
         </div>
       )}
       {aiSummary && (
         <div className="ai-summary">
           <div className="ai-summary-head">
             <span>AI summary</span>
-            <Button variant="ghost" size="sm" onClick={() => setAiSummary(null)}>
+            <Button variant="ghost" size="sm" onClick={aiSummary.dismiss}>
               Dismiss
             </Button>
           </div>
-          <div className="ai-summary-body">{aiSummary}</div>
+          <div className="ai-summary-body">{aiSummary.text}</div>
         </div>
       )}
-      {folder === "drafts" && threadMsgs.length > 0 && (
+      {draft && (
         <div className="draft-banner">
           <span>This is a draft.</span>
           <Button
             variant="primary" size="sm"
-            onClick={() => openDraftForEdit(threadMsgs[threadMsgs.length - 1])}
+            onClick={draft.edit}
           >
             Edit draft
           </Button>
         </div>
       )}
-      {threadMsgs.length === 0 && <SkeletonRows rows={5} />}
-      {/* Newest message on top (Kiwi-style). Iterate indices in reverse but keep
-          the ORIGINAL index `i`, so expand/details/more-menu state (all keyed by
-          i) stays correct. */}
-      {[...threadMsgs.keys()].reverse().map((i) => (
+      {reader.loading && <SkeletonRows rows={5} />}
+      {reader.messages.map(({ key, index, message }) => (
         <ReaderMessage
-          key={`${openThread.account_id}:${openThread.thread_id}:${threadMsgs[i].message_id}`}
-          m={threadMsgs[i]}
-          i={i}
-          registerFind={registerFind}
+          key={key}
+          m={message}
+          i={index}
+          registerFind={find.register}
         />
       ))}
     </div>

@@ -1,6 +1,7 @@
-import { useMemo } from "react";
 import { ContextMenu, type MenuItem } from "@rightkit/react-shell/react";
-import { useDrive } from "../hooks/useDrive.js";
+import type { useDrive } from "../hooks/useDrive.js";
+import { driveFileActions } from "../lib/driveFiles.js";
+import { useViewLabels } from "./viewLabels.js";
 import { useWorkspaceClient, useWorkspaceHost } from "../host.js";
 import type { DriveFile } from "../client.js";
 
@@ -19,26 +20,14 @@ export function DriveFileMenu({ f, anchor, onClose, onPreview, drive, onMove, on
   const { openExternal } = useWorkspaceClient();
   const setErr = useWorkspaceHost().reportError;
 
-  const items = useMemo<MenuItem[]>(() => {
-    const list: MenuItem[] = [];
-    if (!f.is_folder) list.push({ id: "preview", label: "Preview", run: onPreview });
-    if (f.web_view_link) {
-      list.push({
-        id: "open",
-        label: "Open in Drive",
-        run: () => { openExternal(f.web_view_link).catch((e) => setErr(String(e))); },
-      });
-    }
-    if (!f.is_folder) list.push({ id: "download", label: "Download", run: () => drive.download(f) });
-    if (!f.is_folder && f.web_view_link) {
-      list.push({ id: "link", label: "Insert link in email", run: () => drive.insertDriveLink(f) });
-    }
-    list.push({ id: "rename", label: "Rename", separatorBefore: list.length > 0, run: () => drive.rename(f) });
-    list.push({ id: "move", label: "Move", run: () => onMove(f) });
-    list.push({ id: "share", label: "Share", run: () => onShare(f) });
-    list.push({ id: "trash", label: "Move to trash", danger: true, run: () => drive.trash(f) });
-    return list;
-  }, [f, drive, onPreview, onMove, onShare, setErr]);
+  const items: MenuItem[] = driveFileActions(f, {
+    labels: useViewLabels(),
+    drive,
+    onPreview,
+    onMove,
+    onShare,
+    openLink: (url) => { openExternal(url).catch((e) => setErr(String(e))); },
+  });
 
   return (
     // Portal events bubble through the React tree; keep them off the card's open handler.

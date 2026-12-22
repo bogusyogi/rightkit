@@ -11,6 +11,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { EMPTY_IMG_SRC, isSafeDataImageSrc, isLocalCachedImg } from "../lib/imageTrust.js";
 import { sanitizeHtml } from "../lib/html.js";
 import { getEmailFrameShortcuts } from "../lib/emailFrameShortcuts.js";
+import { mailHost, mailLabels, mailReaderDocument, type ReaderDocumentLook } from "../lib/host.js";
 import {
   applyHighlights,
   clearHighlights,
@@ -22,38 +23,33 @@ import {
   type TextMatch,
 } from "../lib/searchUtils.js";
 
-function cssVar(name: string, fallback: string): string {
-  if (typeof window === "undefined") return fallback;
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
-}
-
 /** Sanitize email HTML (strip scripts, handlers, javascript: URLs) and remove
  * any direct remote img source. Remote images only render after Rust fetches
  * and rewrites them to data: URLs; the iframe CSP is the security boundary.
  * Inline data: images are kept. */
 function prepareBody(html: string, loadImages: boolean): string {
-  const clean = sanitizeHtml(html);
+  const clean = sanitizeHtml(html, { imageScheme: mailHost().imageScheme });
   const doc = new DOMParser().parseFromString(clean, "text/html");
   const quote = doc.querySelector(".gmail_quote, blockquote");
   if (quote && quote.parentElement && !quote.closest("details")) {
     const details = doc.createElement("details");
     const summary = doc.createElement("summary");
-    summary.textContent = "Show quoted text";
+    summary.textContent = mailLabels().emailShowQuoted;
     details.appendChild(summary);
     quote.parentElement.insertBefore(details, quote);
     details.appendChild(quote);
   }
   const hideImage = (img: HTMLImageElement, reason: string) => {
     img.setAttribute("src", EMPTY_IMG_SRC);
-    img.setAttribute("data-mailright-image-blocked", reason);
+    img.setAttribute(mailHost().blockedImageAttribute, reason);
   };
   doc.querySelectorAll("img").forEach((img) => {
     const src = (img.getAttribute("src") || "").trim();
     const srcset = img.getAttribute("srcset") || "";
     if (/\bhttps?:|\bdata:image\//i.test(srcset)) img.removeAttribute("srcset");
     if (isLocalCachedImg(src)) {
-      // Already fetched + normalized by Rust and served via our protocol
-      // (mailright-img:// or, on Windows, http://mailright-img.localhost/).
+      // Already fetched + normalized by Rust and served via the host's image protocol
+      // (<scheme>:// or, on Windows, http://<scheme>.localhost/).
     } else if (/^https?:/i.test(src)) {
       hideImage(img, loadImages ? "loading" : "blocked");
     } else if (/^data:image\//i.test(src) && !isSafeDataImageSrc(src)) {
@@ -69,24 +65,27 @@ function prepareBody(html: string, loadImages: boolean): string {
 
 /** Wrap an email HTML body in a locked-down document: sandboxed iframe + a CSP
  * that blocks scripts, fetches, forms, and direct remote image loads. */
-function buildReaderDoc(body: string): string {
+function buildReaderDoc(body: string, look: ReaderDocumentLook): string {
+  const { imageScheme, blockedImageAttribute } = mailHost();
   const csp =
-    "default-src 'none'; img-src data: mailright-img: http://mailright-img.localhost; style-src 'unsafe-inline'; font-src data:";
-  const copper = cssVar("--copper", "#c46a3d");
-  const paper = cssVar("--paper", "#faf8f4");
+    `default-src 'none'; img-src data: ${imageScheme}: http://${imageScheme}.localhost; style-src 'unsafe-inline'; font-src data:`;
+  const activeText = look.highlightActiveText ?? look.background;
+  const quoteToggle = look.quoteToggle ?? `color-mix(in srgb, ${look.text} 55%, transparent)`;
+  const quoteRule = look.quoteRule ?? `color-mix(in srgb, ${look.text} 20%, transparent)`;
   const reset =
-    "html,body{margin:0;padding:0;background:#fff}" +
-    "body{font:14px/1.5 Inter,system-ui,-apple-system,sans-serif;color:#1a1a1a;" +
+    `html,body{margin:0;padding:0;background:${look.background}}` +
+    `body{font:14px/1.5 ${look.fontFamily};color:${look.text};` +
     "word-wrap:break-word;overflow-wrap:break-word}" +
+    (look.link ? `a{color:${look.link}}` : "") +
     "img{max-width:100%;height:auto}" +
-    "img[data-mailright-image-blocked]{display:none!important}" +
-    "summary{cursor:pointer;color:#8a8a8a;font-size:13px;margin:8px 0;list-style:none}" +
+    `img[${blockedImageAttribute}]{display:none!important}` +
+    `summary{cursor:pointer;color:${quoteToggle};font-size:13px;margin:8px 0;list-style:none}` +
     "summary::-webkit-details-marker{display:none}" +
-    "details>*:not(summary){border-left:2px solid #e5e0d6;padding-left:10px;margin-top:6px}" +
+    `details>*:not(summary){border-left:2px solid ${quoteRule};padding-left:10px;margin-top:6px}` +
     // Find-in-page highlights (the iframe is its own document — the app's
     // ::highlight rules don't reach it).
-    `::highlight(search-match){background-color:color-mix(in srgb, ${copper} 38%, transparent)}` +
-    `::highlight(search-match-active){background-color:${copper};color:${paper}}`;
+    `::highlight(search-match){background-color:${look.highlight}}` +
+    `::highlight(search-match-active){background-color:${look.highlightActive};color:${activeText}}`;
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>${reset}</style></head><body>${body}</body></html>`;
 }
 
@@ -97,6 +96,8 @@ export function EmailFrame({
   loadImages,
   findId,
   registerFind,
+  className = "msg-html",
+  look,
 }: {
   html: string;
   title: string;
@@ -105,6 +106,10 @@ export function EmailFrame({
   findId?: string;
   /** Register/unregister this frame's per-iframe search surface. */
   registerFind?: (id: string, api: IframeFind | null) => void;
+  /** Class of the iframe element. */
+  className?: string;
+  /** The email document's look; defaults to the host's `readerDocument`. */
+  look?: ReaderDocumentLook;
 }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const obs = useRef<ResizeObserver | null>(null);
@@ -263,9 +268,9 @@ export function EmailFrame({
   return (
     <iframe
       ref={ref}
-      className="msg-html"
+      className={className}
       sandbox="allow-same-origin"
-      srcDoc={buildReaderDoc(prepareBody(html, loadImages))}
+      srcDoc={buildReaderDoc(prepareBody(html, loadImages), look ?? mailReaderDocument())}
       title={title}
       onLoad={() => {
         fit();

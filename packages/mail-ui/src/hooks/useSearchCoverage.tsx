@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { archiveProgress, type ArchiveProgress } from "../lib/ipc.js";
+import { mailHost } from "../lib/host.js";
 
 /**
  * Backs the search-coverage honesty banner (Lane C2). Fetches ArchiveProgress
@@ -34,7 +35,7 @@ export function useSearchCoverage({
     if (!activeAccount) return;
     let live = true;
     const unlistenPromise = listen<{ account_id: string; ok: boolean }>(
-      "mailright-sync-complete",
+      mailHost().events.syncComplete,
       (event) => {
         if (!live) return;
         if (event.payload.account_id !== activeAccount || !event.payload.ok) return;

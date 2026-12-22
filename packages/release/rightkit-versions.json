@@ -13,7 +13,7 @@
     "@rightkit/updates": "0.2.3"
   },
   "stagedNpm": {
-    "@rightkit/agent-ui-approvals": "0.2.2",
+    "@rightkit/agent-ui-approvals": "0.3.0",
     "@rightkit/agent-ui-components": "0.1.2",
     "@rightkit/agent-ui-core": "0.1.5",
     "@rightkit/agent-ui-hooks": "0.1.1",
@@ -39,7 +39,7 @@
     "@rightkit/license": "0.3.6",
     "@rightkit/lint": "0.2.3",
     "@rightkit/logs": "0.1.8",
-    "@rightkit/mail-ui": "0.2.2",
+    "@rightkit/mail-ui": "0.3.0",
     "@rightkit/markdown-editor": "0.2.0",
     "@rightkit/media-gen-ui": "0.2.1",
     "@rightkit/media-ui": "0.3.6",
@@ -61,14 +61,12 @@
     "@rightkit/theme": "0.3.5",
     "@rightkit/video-ui": "0.2.2",
     "@rightkit/waitlist-worker": "0.1.1",
-    "@rightkit/workspace-ui": "0.2.1"
+    "@rightkit/workspace-ui": "0.3.0"
   },
   "legacyNpm": {
-    "@rightkit/waitlist-worker": [
-      "0.1.0"
-    ],
     "@rightkit/agent-ui-approvals": [
-      "0.2.1"
+      "0.2.1",
+      "0.2.2"
     ],
     "@rightkit/agent-ui-core": [
       "0.1.4"
@@ -230,7 +228,8 @@
       "0.1.7"
     ],
     "@rightkit/mail-ui": [
-      "0.2.1"
+      "0.2.1",
+      "0.2.2"
     ],
     "@rightkit/media-ui": [
       "0.1.0",
@@ -592,6 +591,12 @@
       "0.2.4"
     ],
     "@rightkit/video-ui": [
+      "0.2.1"
+    ],
+    "@rightkit/waitlist-worker": [
+      "0.1.0"
+    ],
+    "@rightkit/workspace-ui": [
       "0.2.1"
     ]
   },

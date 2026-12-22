@@ -5,7 +5,7 @@ Mail client UI: inbox, reader, compose editor, recipients, attachments, account 
 | Item | Value |
 |---|---|
 | Where it runs | App webview UI (React) |
-| Version | 0.2.2 |
+| Version | 0.3.0 |
 | License | MIT OR Apache-2.0 |
 
 ## Entry points
@@ -18,7 +18,16 @@ Mail client UI: inbox, reader, compose editor, recipients, attachments, account 
 
 ## Peer dependencies
 
-`react`
+`react`, `@rightkit/react-shell`, `@rightkit/platform-ui`, `@rightkit/settings-ui` and `@rightkit/workspace-ui`.
+The last four keep state the host shares (toast bus, Escape stack, contexts), so there must be one copy of each.
+
+## Required host commands
+
+`openExternal` calls `rk_shell_open_external` of `rightkit-tauri-shell`, which the host must register (0.8.15 does).
+It refuses links longer than 4096 bytes.
+
+`HeldWorkBar` (with `HeldWorkDialog`, over `useHeldWork`) calls `held_work_list`, `held_work_send_again` and
+`held_work_discard`. The host mounts the bar. A host without the commands shows nothing.
 
 ## Host data
 
@@ -32,6 +41,35 @@ Legal and version data stay in the host app. Alias `@rightkit-host` to the host 
 User-facing copy reads the product name from `hostAppName()` (default `"App"`). Call
 `setHostAppName("Your App")` (exported from the root and from `appName`) once at startup, before
 rendering.
+
+## Host configuration and headless models
+`await configureMailHost({ ... })` once, before preferences are read and before the first use of the mail store.
+It takes the product name, event, menu, scheme and storage names, the email document's look, the avatar palette
+and optional `labels` (neutral English by default). A host that does not call it keeps the earlier values.
+
+To draw a screen with its own markup, words and styles a host uses: `useComposeModel` with `useSend`,
+`useRecipientField`, `useComposeEditor` with `ComposeEditorContent`, `useFindBar` with `useReaderFindProvider`,
+`useAttachmentPreview` with `useAttachmentPdfPreview` and `AttachmentPdfViewer`, and `useAliasSignatureDraft`.
+The email reader stays the package's `EmailFrame`, which owns the sandbox and content policy; restyle it with
+`className` and `look`. All are root exports.
+
+The other screens, also root exports:
+
+- App: `useMailApp` (view, app lock, hash routes), `useMailBanners`, `useAppSwitcher`, `useAccountSwitcher`,
+  `useMailSearchBox`, `useMailSidebar`, `useMailShortcuts`, `useShortcutHelp`, `useShortcutBindings`,
+  `useBuildInfo` and `startMailStoreTrace`.
+- List: `useInboxModel`, with `useThreadRow` for each row.
+- Reader: `useReaderView`, `useReaderToolbar`, `useReaderMessage`, `useMessageMenu`.
+- Over the window: `useMailContextMenu`, `useSendToasts`, `usePresendCheck`, `useOriginalMessage`.
+- Settings: `useSettingsView`, `useAccountSettings`, `useReadingSettings`, `useNotificationSettings`,
+  `useComposeDefaults`, `useAiSettings`, `usePrivacySettings`, `useLocalDataSettings`, `useSemanticSettings`,
+  `useRuntimeHealth`, `useLabelVisibility`, `useVacationSettings`, `useForwardingSettings`, `useFilterSettings`,
+  and `createMailSecrets` and `createSemanticModelsBackend` for the shared settings sections. Compose extras
+  and storage stay on `@rightkit/mail-ui/compose-settings` and `/storage-settings`.
+- `reportFailure` and `reportRenderError` for errors the host catches.
+
+A model returns ids, states and actions. The host words the screen; only toasts, dialogs and errors the package
+raises itself come from `labels`.
 
 ## Sidebar behavior
 

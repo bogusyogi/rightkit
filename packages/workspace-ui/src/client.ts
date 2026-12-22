@@ -135,6 +135,8 @@ export interface ContactGroup {
 /** The event editor's form state (the calendar view's create/edit dialog). */
 export type EventForm = {
   id?: string;
+  /** The calendar of the event being edited; unset for a new one, which goes to the selected calendar. */
+  calendarId?: string;
   summary: string;
   start: string;
   end: string;

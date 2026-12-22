@@ -25,6 +25,7 @@ import {
   Video,
   type LucideIcon,
 } from "lucide-react";
+import { useWorkspaceLook } from "./host.js";
 
 const GLYPHS = {
   calendar: Calendar,
@@ -64,6 +65,8 @@ export const Icon = memo(function Icon({
   className?: string;
   style?: CSSProperties;
 }) {
+  const look = useWorkspaceLook();
+  if (look?.icon) return <>{look.icon(name)}</>;
   const Glyph = GLYPHS[name];
   return <Glyph size={size} className={className} style={style} strokeWidth={1.75} aria-hidden="true" focusable="false" />;
 });

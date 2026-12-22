@@ -204,6 +204,16 @@ importers:
       '@rightkit/app-update':
         specifier: workspace:^
         version: link:../app-update
+      '@rightkit/system-ui':
+        specifier: workspace:^
+        version: link:../system-ui
+      '@tauri-apps/api':
+        specifier: ^2.12.4
+        version: 2.12.4
+      lucide-react:
+        specifier: ^1.57.0
+        version: 1.66.0(@types/react@19.3.0)(react@19.3.1)
+    devDependencies:
       '@rightkit/mail-ui':
         specifier: workspace:^
         version: link:../mail-ui
@@ -216,16 +226,6 @@ importers:
       '@rightkit/settings-ui':
         specifier: workspace:^
         version: link:../settings-ui
-      '@rightkit/system-ui':
-        specifier: workspace:^
-        version: link:../system-ui
-      '@tauri-apps/api':
-        specifier: ^2.12.4
-        version: 2.12.4
-      lucide-react:
-        specifier: ^1.57.0
-        version: 1.66.0(@types/react@19.3.0)(react@19.3.1)
-    devDependencies:
       '@types/node':
         specifier: ^26.6.6
         version: 26.6.6
@@ -1084,21 +1084,9 @@ importers:
       '@rightkit/pdf-ui':
         specifier: workspace:^
         version: link:../pdf-ui
-      '@rightkit/platform-ui':
-        specifier: workspace:^
-        version: link:../platform-ui
-      '@rightkit/react-shell':
-        specifier: workspace:^
-        version: link:../react-shell
-      '@rightkit/settings-ui':
-        specifier: workspace:^
-        version: link:../settings-ui
       '@rightkit/theme':
         specifier: workspace:^
         version: link:../theme
-      '@rightkit/workspace-ui':
-        specifier: workspace:^
-        version: link:../workspace-ui
       '@tanstack/react-virtual':
         specifier: ^3.14.21
         version: 3.14.24(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -1136,6 +1124,18 @@ importers:
         specifier: ^5.0.15
         version: 5.0.16(@types/react@19.3.0)(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1))
     devDependencies:
+      '@rightkit/platform-ui':
+        specifier: workspace:^
+        version: link:../platform-ui
+      '@rightkit/react-shell':
+        specifier: workspace:^
+        version: link:../react-shell
+      '@rightkit/settings-ui':
+        specifier: workspace:^
+        version: link:../settings-ui
+      '@rightkit/workspace-ui':
+        specifier: workspace:^
+        version: link:../workspace-ui
       '@types/node':
         specifier: ^26.6.6
         version: 26.6.6
@@ -1741,16 +1741,16 @@ importers:
 
   packages/workspace-ui:
     dependencies:
+      lucide-react:
+        specifier: ^1.57.0
+        version: 1.66.0(@types/react@19.3.0)(react@19.3.1)
+    devDependencies:
       '@rightkit/react-shell':
         specifier: workspace:^
         version: link:../react-shell
       '@rightkit/settings-ui':
         specifier: workspace:^
         version: link:../settings-ui
-      lucide-react:
-        specifier: ^1.57.0
-        version: 1.66.0(@types/react@19.3.0)(react@19.3.1)
-    devDependencies:
       '@types/node':
         specifier: ^26.6.6
         version: 26.6.6

@@ -20,23 +20,26 @@ export const startOfDay = (ms: number) => {
   return d.getTime();
 };
 
-export const startOfWeek = (ms: number) => {
-  const d = new Date(startOfDay(ms));
-  return d.getTime() - d.getDay() * DAY;
+/** Local midnight `n` calendar days from `ms`'s day. A day is not always `DAY` long, so never step by it. */
+export const addDays = (ms: number, n: number) => {
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n).getTime();
 };
+
+export const startOfWeek = (ms: number) => addDays(ms, -new Date(ms).getDay());
 
 export const sameDay = (a: number, b: number) => startOfDay(a) === startOfDay(b);
 
 export function rangeFor(cursor: number, view: "month" | "week" | "day"): [number, number] {
-  if (view === "day") return [startOfDay(cursor), startOfDay(cursor) + DAY];
+  if (view === "day") return [startOfDay(cursor), addDays(cursor, 1)];
   if (view === "week") {
     const s = startOfWeek(cursor);
-    return [s, s + 7 * DAY];
+    return [s, addDays(s, 7)];
   }
   const d = new Date(cursor);
   const first = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
   const gridStart = startOfWeek(first);
-  return [gridStart, gridStart + 42 * DAY];
+  return [gridStart, addDays(gridStart, 42)];
 }
 
 export function eventDay(e: CalEvent): number {

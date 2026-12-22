@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- Add headless models for the inbox, reader, compose, search, sidebar, settings and shortcuts, for hosts that draw their own screens. The packaged views render over the same models. Hosts pass their own labels.
+- Add held work: `useHeldWork`, `HeldWorkBar` and `HeldWorkDialog` list mail and label changes an earlier version left queued. The person sends each one again or discards it.
+- Changing the From identity swaps only the signature block. It is found inside formatted text, quoted and forwarded text is left alone, and a block edited by hand is kept without adding a second one.
+- **Breaking:** `tailLog`, `clearLog` and `revealInExplorer` are gone; use `createNamedLogs` from `@rightkit/logs`.
+- Discarding a draft no longer offers Undo, because Gmail deletes drafts permanently.
+- **Breaking:** `@rightkit/platform-ui`, `@rightkit/react-shell`, `@rightkit/settings-ui` and `@rightkit/workspace-ui` are peers now, so the host resolves one copy of each.
+
 ## 0.2.2
 
 - Export the sidebar interaction model used by the existing Sidebar. Hosts can compose label trees, collapse and saved searches, selection and drag targets with their own presentation.

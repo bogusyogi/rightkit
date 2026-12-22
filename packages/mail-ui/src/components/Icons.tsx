@@ -68,6 +68,28 @@ const P: Record<string, ReactElement> = {
       <path d="M10 11v6M14 11v6" />
     </>
   ),
+  // lucide "file-x": discard a draft.
+  "file-x": (
+    <>
+      <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+      <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+      <path d="m14.5 12.5-5 5M9.5 12.5l5 5" />
+    </>
+  ),
+  // lucide "octagon-x": delete forever.
+  "octagon-x": (
+    <>
+      <path d="M2.586 16.726A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2h6.624a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586z" />
+      <path d="m15 9-6 6M9 9l6 6" />
+    </>
+  ),
+  // lucide "flag": important.
+  flag: (
+    <>
+      <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+      <path d="M4 22v-7" />
+    </>
+  ),
   // ---- Toolbar / reader actions ----
   refresh: (
     <>

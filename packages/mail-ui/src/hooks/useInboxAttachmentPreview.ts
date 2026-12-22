@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import {
   type AttachmentPreviewPayload,
-} from "../components/AttachmentPreviewModal.js";
+} from "../models/useAttachmentPreview.js";
 import {
   downloadAttachment,
   getThread,
@@ -10,8 +10,9 @@ import {
   type AttachmentMeta,
   type Thread,
 } from "../lib/ipc.js";
+import { mailLabels } from "../lib/host.js";
 
-interface InboxAttachmentPreview extends AttachmentPreviewPayload {
+export interface InboxAttachmentPreview extends AttachmentPreviewPayload {
   accountId: string;
   messageId: string;
   attachmentId: string;
@@ -47,7 +48,7 @@ export function useInboxAttachmentPreview({
           );
         if (loose) return { messageId: msg.message_id, attachment: loose };
       }
-      throw new Error(`Attachment not found: ${filename}`);
+      throw new Error(mailLabels().attachmentNotFound(filename));
     },
     [],
   );

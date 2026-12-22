@@ -8,8 +8,8 @@ const recipeId = 'workspace-ui-root-export-consumer';
 const result = { recipeId, schemaVersion: 1, ok: false, host: { platform: process.platform, arch: process.arch, node: process.version }, artifact: null, scenarios: [], errors: [], nativeHostQualified: false };
 const failure = error => ({ name: error?.name ?? 'Error', message: String(error?.message ?? error) });
 const required = name => { assert(process.env[name], `${name} is required`); return process.env[name]; };
-const surface = [".", "./client", "./host", "./lib/avatar", "./lib/calendarUtils", "./package.json"];
-const expected = ["buildVcf", "parseVcf", "parseContactsCsv", "WorkspaceHostProvider", "useWorkspaceHost", "useWorkspaceState", "CalendarView", "ContactsView", "DriveView", "TasksView", "MeetView", "CalendarNav", "DriveNav", "useDrive", "colorFor", "WEEKDAYS", "MISSING_WORKSPACE_HOST_PROVIDER"];
+const surface = [".", "./client", "./host", "./lib/avatar", "./lib/calendarUtils", "./models", "./package.json"];
+const expected = ["buildVcf", "parseVcf", "parseContactsCsv", "WorkspaceHostProvider", "useWorkspaceHost", "useWorkspaceState", "CalendarView", "ContactsView", "DriveView", "TasksView", "MeetView", "CalendarNav", "DriveNav", "useDrive", "colorFor", "WEEKDAYS", "MISSING_WORKSPACE_HOST_PROVIDER", "useCalendarModel", "useDriveModel", "useTasksModel"];
 
 try {
   const archive = path.resolve(required('RIGHTKIT_CONSUMER_ARTIFACT'));

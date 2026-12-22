@@ -15,6 +15,7 @@
 import type { SettingsBackend, SettingsSnapshot } from "@rightkit/settings-ui/core";
 import type { SavedSearch } from "../store/types.js";
 import type { ImageRule } from "./imageTrust.js";
+import { mailLabels } from "./host.js";
 
 interface Def<T> {
   make(): T;
@@ -177,7 +178,7 @@ function persist(key: string, value: unknown): void {
     async (e) => {
       settle(key);
       await restore();
-      for (const handler of errorHandlers) handler(`A setting could not be saved: ${message(e)}`);
+      for (const handler of errorHandlers) handler(mailLabels().preferenceNotSaved(message(e)));
     },
   );
 }

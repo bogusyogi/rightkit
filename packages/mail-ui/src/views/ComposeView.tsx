@@ -5,9 +5,8 @@ import { useRef } from "react";
 import Icon from "../components/Icons.js";
 import { ComposeEditor } from "../components/ComposeEditor.js";
 import { RecipientField } from "../components/RecipientField.js";
-import { useAppStore, composeEditorRef } from "../store/index.js";
-import { useCompose } from "../hooks/useCompose.js";
-import { plainToHtml } from "../lib/html.js";
+import { renderRecipientSuggestions } from "../components/RecipientSuggestions.js";
+import { useComposeModel } from "../models/useComposeModel.js";
 
 import { Button, ContextMenu, IconButton, Input, SearchIcon, Select } from "@rightkit/react-shell/react";
 interface Props {
@@ -22,49 +21,12 @@ interface Props {
 export function ComposeView({
   sendCompose, sendComposeArchive, doSaveDraft, scheduleCompose, closeCompose, scheduleAutosave,
 }: Props) {
-  const {
-    addComposeAttachments,
-    attachDriveFile,
-    backDriveFolder,
-    driveFiles,
-    driveLoading,
-    drivePath,
-    drivePickerOpen,
-    driveQuery,
-    openDriveFolder,
-    openDrivePicker,
-    removeComposeAttachment,
-    searchDrivePicker,
-    setDrivePickerOpen,
-    setDriveQuery,
-    insertSnippet,
-    onRecipientChange,
-    onRecipientKeyDown,
-    recipSuggest,
-    runComposeAi,
-  } = useCompose();
+  const model = useComposeModel();
+  const { ai, drive, recipients, schedule, snippets } = model;
   const aiBtnRef = useRef<HTMLButtonElement>(null);
   const snippetBtnRef = useRef<HTMLButtonElement>(null);
   const attachRef = useRef<HTMLInputElement>(null);
-  const activeAccount = useAppStore((s) => s.activeAccount);
-  const aiBusy = useAppStore((s) => s.aiBusy);
-  const aiMenuOpen = useAppStore((s) => s.aiMenuOpen);
-  const aliases = useAppStore((s) => s.aliases);
-  const compose = useAppStore((s) => s.compose);
-  const scheduleAt = useAppStore((s) => s.scheduleAt);
-  const scheduleOpen = useAppStore((s) => s.scheduleOpen);
-  const sending = useAppStore((s) => s.sending);
-  const setAiMenuOpen = useAppStore((s) => s.setAiMenuOpen);
-  const setCompose = useAppStore((s) => s.setCompose);
-  const setErr = useAppStore((s) => s.setErr);
-  const setRecipientSug = useAppStore((s) => s.setRecipientSug);
-  const setScheduleAt = useAppStore((s) => s.setScheduleAt);
-  const setScheduleOpen = useAppStore((s) => s.setScheduleOpen);
-  const setSnippetOpen = useAppStore((s) => s.setSnippetOpen);
-  const sigFor = useAppStore((s) => s.sigFor);
-  const showPro = useAppStore((s) => s.showPro);
-  const snippetOpen = useAppStore((s) => s.snippetOpen);
-  const snippets = useAppStore((s) => s.snippets);
+  const compose = model.draft;
 
   // Rendered only when a compose is open (App gates on `compose`); narrow here.
   if (!compose) return null;
@@ -87,47 +49,25 @@ export function ComposeView({
                 className="compose-from"
                 label="From"
                 value={compose.from}
-                options={(aliases.length
-                  ? aliases
-                  : [{ email: activeAccount ?? "", name: "", is_default: true }]
-                ).map((a) => ({ value: a.email, label: a.name ? `${a.name} <${a.email}>` : a.email }))}
-                onChange={(newFrom) => {
-                  const oldSig = sigFor(compose.from, compose.accountId);
-                  const newSig = sigFor(newFrom, compose.accountId);
-                  const editor = composeEditorRef.current;
-                  if (editor && oldSig !== newSig) {
-                    let html = editor.getHTML();
-                    if (oldSig) {
-                      const sentinel = "-- ";
-                      const idx = html.lastIndexOf(sentinel);
-                      if (idx !== -1) {
-                        html = html.slice(0, idx);
-                      }
-                    }
-                    if (newSig) {
-                      html += `<p>-- <br>${newSig.replace(/\n/g, "<br>")}</p>`;
-                    }
-                    editor.setHTML(html);
-                  }
-                  setCompose({ ...compose, from: newFrom });
-                }}
+                options={model.fromOptions}
+                onChange={model.setFrom}
               />
             </label>
             <label className="compose-row">
               <span className="cl">To</span>
               <RecipientField
                 value={compose.to}
-                onChange={(v) => onRecipientChange("to", v)}
-                onKeyDown={(e) => onRecipientKeyDown("to", e)}
-                onBlur={() => window.setTimeout(() => setRecipientSug(null), 180)}
+                onChange={(v) => recipients.change("to", v)}
+                onKeyDown={(e) => recipients.keyDown("to", e)}
+                onBlur={recipients.blur}
                 placeholder="recipient@example.com"
               >
-                {recipSuggest("to")}
+                {renderRecipientSuggestions(recipients.suggestions("to"))}
               </RecipientField>
               {!compose.showCc && (
                 <Button
                   variant="ghost" size="sm"
-                  onClick={() => setCompose({ ...compose, showCc: true })}
+                  onClick={model.showCcBcc}
                 >
                   Cc/Bcc
                 </Button>
@@ -139,22 +79,22 @@ export function ComposeView({
                   <span className="cl">Cc</span>
                   <RecipientField
                     value={compose.cc}
-                    onChange={(v) => onRecipientChange("cc", v)}
-                    onKeyDown={(e) => onRecipientKeyDown("cc", e)}
-                    onBlur={() => window.setTimeout(() => setRecipientSug(null), 180)}
+                    onChange={(v) => recipients.change("cc", v)}
+                    onKeyDown={(e) => recipients.keyDown("cc", e)}
+                    onBlur={recipients.blur}
                   >
-                    {recipSuggest("cc")}
+                    {renderRecipientSuggestions(recipients.suggestions("cc"))}
                   </RecipientField>
                 </label>
                 <label className="compose-row">
                   <span className="cl">Bcc</span>
                   <RecipientField
                     value={compose.bcc}
-                    onChange={(v) => onRecipientChange("bcc", v)}
-                    onKeyDown={(e) => onRecipientKeyDown("bcc", e)}
-                    onBlur={() => window.setTimeout(() => setRecipientSug(null), 180)}
+                    onChange={(v) => recipients.change("bcc", v)}
+                    onKeyDown={(e) => recipients.keyDown("bcc", e)}
+                    onBlur={recipients.blur}
                   >
-                    {recipSuggest("bcc")}
+                    {renderRecipientSuggestions(recipients.suggestions("bcc"))}
                   </RecipientField>
                 </label>
               </>
@@ -162,13 +102,13 @@ export function ComposeView({
             <Input
               className="compose-subject"
               value={compose.subject}
-              onChange={(e) => setCompose({ ...compose, subject: e.target.value })}
+              onChange={(e) => model.setSubject(e.target.value)}
               placeholder="Subject"
             />
             <ComposeEditor
-              key={compose.nonce}
-              ref={composeEditorRef}
-              initialHtml={compose.bodyHtml ?? plainToHtml(compose.body)}
+              key={model.editor.key}
+              ref={model.editor.ref}
+              initialHtml={model.editor.initialHtml}
             />
             {compose.attachments.length > 0 && (
               <div className="compose-attachments">
@@ -179,7 +119,7 @@ export function ComposeView({
                     <IconButton label="Remove"
                       className="att-x"
                       title="Remove"
-                      onClick={() => removeComposeAttachment(idx)}
+                      onClick={() => model.removeAttachment(idx)}
                     >
                       ✕
                     </IconButton>
@@ -189,13 +129,13 @@ export function ComposeView({
             )}
           </div>
           <div className="compose-foot">
-            <Button variant="primary" disabled={sending} onClick={sendCompose}>
-              {sending ? "Sending…" : "Send"}
+            <Button variant="primary" disabled={model.sending} onClick={sendCompose}>
+              {model.sending ? "Sending…" : "Send"}
             </Button>
-            {compose.threadId && (
+            {model.canSendArchive && (
               <Button
                 variant="ghost" size="sm"
-                disabled={sending}
+                disabled={model.sending}
                 title="Send this reply and archive the conversation"
                 onClick={sendComposeArchive}
               >
@@ -205,77 +145,68 @@ export function ComposeView({
             <Button variant="ghost" size="sm" onClick={() => doSaveDraft(true)}>
               Save draft
             </Button>
-            {showPro && (
+            {ai.available && (
               <span className="ai-wrap">
                 <Button
                   ref={aiBtnRef}
                   variant="ghost" size="sm"
-                  disabled={aiBusy}
-                  onClick={() => setAiMenuOpen((o) => !o)}
+                  disabled={ai.busy}
+                  onClick={ai.toggle}
                   title="AI writing help (BYOK)"
                 >
-                  {aiBusy ? "AI…" : "AI"}
+                  {ai.busy ? "AI…" : "AI"}
                 </Button>
-                {aiMenuOpen && aiBtnRef.current && (
+                {ai.open && aiBtnRef.current && (
                   <ContextMenu
                     anchor={aiBtnRef.current}
                     placement="top-start"
                     label="AI writing help"
                     showLead={false}
-                    onClose={() => setAiMenuOpen(false)}
-                    items={[
-                      { id: "proofread", label: "Proofread", run: () => runComposeAi("proofread") },
-                      { id: "shorter", label: "Make shorter", run: () => runComposeAi("shorter") },
-                      { id: "warmer", label: "Warmer", run: () => runComposeAi("warmer") },
-                      { id: "more_direct", label: "More direct", run: () => runComposeAi("more_direct") },
-                    ]}
+                    onClose={ai.close}
+                    items={ai.items}
                   />
                 )}
               </span>
             )}
-            {snippets.length > 0 && (
+            {snippets.items.length > 0 && (
               <span className="ai-wrap">
                 <Button
                   ref={snippetBtnRef}
                   variant="ghost" size="sm"
-                  onClick={() => setSnippetOpen((o) => !o)}
+                  onClick={snippets.toggle}
                   title="Insert a saved snippet"
                 >
                   Snippets
                 </Button>
-                {snippetOpen && snippetBtnRef.current && (
+                {snippets.open && snippetBtnRef.current && (
                   <ContextMenu
                     anchor={snippetBtnRef.current}
                     placement="top-start"
                     label="Snippets"
                     showLead={false}
-                    onClose={() => setSnippetOpen(false)}
-                    items={snippets.map((sn, i) => ({ id: String(i), label: sn.name, run: () => insertSnippet(sn) }))}
+                    onClose={snippets.close}
+                    items={snippets.items}
                   />
                 )}
               </span>
             )}
             <Button
               variant="ghost" size="sm"
-              onClick={() => setScheduleOpen((o) => !o)}
+              onClick={schedule.toggle}
               title="Schedule send"
             >
               Schedule
             </Button>
-            {scheduleOpen && (
+            {schedule.open && (
               <span className="schedule-inline">
                 <Input
                   type="datetime-local"
-                  value={scheduleAt}
-                  onChange={(e) => setScheduleAt(e.target.value)}
+                  value={schedule.at}
+                  onChange={(e) => schedule.setAt(e.target.value)}
                 />
                 <Button
                   variant="primary" size="sm"
-                  onClick={() =>
-                    scheduleAt
-                      ? scheduleCompose(new Date(scheduleAt).getTime())
-                      : setErr("Pick a time to schedule.")
-                  }
+                  onClick={() => schedule.confirm(scheduleCompose)}
                 >
                   Set
                 </Button>
@@ -294,58 +225,56 @@ export function ComposeView({
               multiple
               style={{ display: "none" }}
               onChange={(e) => {
-                addComposeAttachments(e.target.files);
+                model.addAttachments(e.target.files);
                 e.currentTarget.value = "";
               }}
             />
             <span className="ai-wrap">
-              <IconButton label="Attach from Drive" className="attach-btn" onClick={openDrivePicker}>
+              <IconButton label="Attach from Drive" className="attach-btn" onClick={drive.toggle}>
                 <Icon name="drive" size={17} />
               </IconButton>
-              {drivePickerOpen && (
+              {drive.open && (
                 <div className="drive-picker">
                   <div className="drive-picker-head">
                     <IconButton
                       label="Back"
-                      disabled={drivePath.length <= 1 || driveLoading}
-                      onClick={backDriveFolder}
+                      disabled={!drive.canGoBack}
+                      onClick={drive.back}
                     >
                       <Icon name="chevron-left" size={15} />
                     </IconButton>
-                    <span>{drivePath[drivePath.length - 1]?.name ?? "My Drive"}</span>
+                    <span>{drive.title}</span>
                     <IconButton
                       label="Close"
-                      onClick={() => setDrivePickerOpen(false)}
+                      onClick={drive.close}
                     >
                       <Icon name="close" size={14} />
                     </IconButton>
                   </div>
                   <div className="drive-picker-search">
                     <Input
-                      value={driveQuery}
-                      onChange={(e) => setDriveQuery(e.target.value)}
+                      value={drive.query}
+                      onChange={(e) => drive.setQuery(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") searchDrivePicker();
+                        if (e.key === "Enter") drive.search();
                       }}
                       placeholder="Search Drive"
                     />
-                    <IconButton label="Search" onClick={searchDrivePicker}>
+                    <IconButton label="Search" onClick={drive.search}>
                       <SearchIcon />
                     </IconButton>
                   </div>
                   <div className="drive-picker-list">
-                    {driveLoading ? (
+                    {drive.loading ? (
                       <div className="drive-picker-empty">Loading…</div>
-                    ) : driveFiles.length === 0 ? (
+                    ) : drive.files.length === 0 ? (
                       <div className="drive-picker-empty">No files</div>
                     ) : (
-                      driveFiles.slice(0, 30).map((file) => (
+                      drive.files.map((file) => (
                         <Button variant="ghost"
                           className="drive-picker-item"
                           key={file.id}
-                          onClick={() =>
-                            file.is_folder ? openDriveFolder(file) : attachDriveFile(file)
-                          }
+                          onClick={() => drive.select(file)}
                         >
                           <Icon name={file.is_folder ? "folder" : "doc"} size={15} />
                           <span>{file.name}</span>

@@ -25,6 +25,7 @@ import {
   isInitialRefreshSettled,
   subscribeInitialRefreshSettled,
 } from "../lib/initialRefresh.js";
+import { mailHost } from "../lib/host.js";
 
 export function useAppDataEffects() {
   const view = useAppStore((s) => s.view);
@@ -122,7 +123,7 @@ export function useAppDataEffects() {
       if (shouldReplayHiddenSync(gate, document.visibilityState)) schedule();
     };
     const unlistenVis = listen<{ account_id: string; changed: number; ok: boolean }>(
-      "mailright-sync-complete",
+      mailHost().events.syncComplete,
       (event) => {
         if (!live || !event.payload.ok || event.payload.changed === 0) return;
         noteSyncAccount(gate, event.payload.account_id);

@@ -1,16 +1,17 @@
 // Drive — the file grid. Mirrors drive.google.com: a breadcrumb/title header
 // with type filter + search + grid/list toggle, then a grid (or list) of file
 // cards with thumbnails or colored type tiles, each with a hover ⋮ menu.
-// Shelf nav + storage live in DriveNav; shared Drive logic in useDrive.
-import { memo, useEffect, useState } from "react";
+// Shelf nav + storage live in DriveNav; behaviour lives in models/drive.
+import { memo, useState } from "react";
 import { Icon } from "../icons.js";
 import { Button, Dialog, IconButton, Skeleton, SegmentedControl, Input, Select } from "@rightkit/react-shell/react";
-import { useDrive, FOLDER_MIME } from "../hooks/useDrive.js";
+import { useDriveModel } from "../models/drive.js";
+import { useViewLabels } from "./viewLabels.js";
 import { DriveFileMenu } from "./DriveFileMenu.js";
 import { DrivePreviewModal } from "./DrivePreviewModal.js";
 import { fileGlyph } from "./driveFileGlyph.js";
-import { HostAccountSwitcher, useWorkspaceClient, useWorkspaceHost, useWorkspaceState } from "../host.js";
-import type { DriveFile, DrivePermission } from "../client.js";
+import { HostAccountSwitcher } from "../host.js";
+import type { DriveFile } from "../client.js";
 
 /** Native button that carries the keyboard/AT semantics of a file card or row;
  *  the mouse click is handled by the card itself. */
@@ -29,103 +30,24 @@ const FILE_OPEN_STYLE = {
   cursor: "pointer",
 } as const;
 
-const SHELF_LABEL: Record<string, string> = {
-  recent: "Recent",
-  shared: "Shared with me",
-  starred: "Starred",
-  trash: "Trash",
-};
 function DriveViewInner() {
-  const drive = useDrive();
-  const { listDriveFiles, driveStorageQuota, driveMove, driveShare, driveListPermissions, driveRevokePermission } = useWorkspaceClient();
-  const setPref = useWorkspaceHost().savePreference;
-  const setErr = useWorkspaceHost().reportError;
-  const showUndo = useWorkspaceHost().notify;
-  const setDrivePath = useWorkspaceState((s) => s.setDrivePath);
-  const setDriveQuery = useWorkspaceState((s) => s.setDriveQuery);
-  const driveFiles = useWorkspaceState((s) => s.driveFiles);
-  const setDriveFiles = useWorkspaceState((s) => s.setDriveFiles);
-  const driveToken = useWorkspaceState((s) => s.driveToken);
-  const setDriveToken = useWorkspaceState((s) => s.setDriveToken);
-  const drivePreview = useWorkspaceState((s) => s.drivePreview);
-  const setDrivePreview = useWorkspaceState((s) => s.setDrivePreview);
-  const driveViewMode = useWorkspaceState((s) => s.driveViewMode);
-  const setDriveViewMode = useWorkspaceState((s) => s.setDriveViewMode);
-  const setDriveQuota = useWorkspaceState((s) => s.setDriveQuota);
-  const driveBusy = useWorkspaceState((s) => s.driveBusy);
-  const { activeAccount, driveShelf, drivePath, driveQuery, driveType } = drive;
-  // Transient UI state: the open ⋮ menu, the move/share modals, drag-over state.
+  const model = useDriveModel({ labels: useViewLabels() });
+  const { drive, title, viewMode: driveViewMode, busy: driveBusy, files: driveFiles, openItem, preview, move, share } = model;
+  // Transient UI state: the open ⋮ menu and drag-over.
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [menuAnchor, setMenuAnchor] = useState<Element | null>(null);
   const openMenuFor = (id: string, anchor: Element) => { setMenuAnchor(anchor); setMenuFor(id); };
   const [dragOver, setDragOver] = useState(false);
-  const [moveFile, setMoveFile] = useState<DriveFile | null>(null);
-  const [moveFolders, setMoveFolders] = useState<DriveFile[]>([]);
-  const [shareFile, setShareFile] = useState<DriveFile | null>(null);
-  const [perms, setPerms] = useState<DrivePermission[]>([]);
-  const [shareEmail, setShareEmail] = useState("");
-  const [shareRole, setShareRole] = useState("reader");
-  // Load My Drive root + storage quota on mount / account change.
-  useEffect(() => {
-    setDrivePath([]);
-    setDriveQuery("");
-    drive.reload(undefined, "");
-    if (activeAccount) driveStorageQuota(activeAccount).then(setDriveQuota).catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- setDrivePath/setDriveQuery/drive.reload/setDriveQuota are store setters or a method on the `drive` object recreated every render; tracking them would reload Drive's root on every render instead of only on account change.
-  }, [activeAccount]);
   function openMoveDialog(f: DriveFile) {
-    if (!activeAccount) return;
+    if (!model.activeAccount) return;
     setMenuFor(null);
-    setMoveFile(f);
-    setMoveFolders([]);
-    listDriveFiles(activeAccount, undefined, undefined, undefined, undefined, FOLDER_MIME)
-      .then((l) => setMoveFolders(l.files.filter((x) => x.id !== f.id)))
-      .catch((e) => setErr(String(e)));
-  }
-  function doMove(targetId: string, targetName: string) {
-    if (!activeAccount || !moveFile) return;
-    const oldParent = driveShelf === "my" ? drive.currentFolderId() ?? "root" : undefined;
-    driveMove(activeAccount, moveFile.id, targetId, oldParent)
-      .then(() => {
-        showUndo(`Moved to ${targetName}`);
-        setMoveFile(null);
-        drive.refresh();
-      })
-      .catch((e) => setErr(String(e)));
+    model.openMove(f);
   }
   function openShareDialog(f: DriveFile) {
-    if (!activeAccount) return;
+    if (!model.activeAccount) return;
     setMenuFor(null);
-    setShareFile(f);
-    setPerms([]);
-    setShareEmail("");
-    setShareRole("reader");
-    driveListPermissions(activeAccount, f.id).then(setPerms).catch((e) => setErr(String(e)));
+    model.openShare(f);
   }
-  function addShare() {
-    if (!activeAccount || !shareFile || !shareEmail.trim()) return;
-    driveShare(activeAccount, shareFile.id, shareEmail.trim(), shareRole)
-      .then(() => {
-        showUndo(`Shared with ${shareEmail.trim()} (${shareRole})`);
-        setShareEmail("");
-        driveListPermissions(activeAccount, shareFile.id).then(setPerms).catch(() => {});
-      })
-      .catch((e) => setErr(String(e)));
-  }
-  function revokeShare(permId: string) {
-    if (!activeAccount || !shareFile) return;
-    driveRevokePermission(activeAccount, shareFile.id, permId)
-      .then(() => {
-        setPerms((prev) => prev.filter((p) => p.id !== permId));
-        showUndo("Access removed");
-      })
-      .catch((e) => setErr(String(e)));
-  }
-  function openItem(f: DriveFile) {
-    if (f.is_folder) drive.openFolder(f);
-    else setDrivePreview(f);
-  }
-  const title = driveShelf === "my" ? null : SHELF_LABEL[driveShelf];
   return (
     <div className="driveview" onClick={() => setMenuFor(null)}>
       <div className="drive-bar">
@@ -133,54 +55,45 @@ function DriveViewInner() {
           <h2 className="drive-title">{title}</h2>
         ) : (
           <div className="drive-crumbs">
-            <Button variant="ghost" className="crumb" onClick={() => drive.breadcrumbTo(-1)}>
-              My Drive
-            </Button>
-            {drivePath.map((p, i) => (
-              <span key={p.id} className="crumb-wrap">
-                <Icon name="chevron-right" size={14} className="crumb-sep" />
-                <Button variant="ghost" className="crumb" onClick={() => drive.breadcrumbTo(i)}>
-                  {p.name}
+            {model.breadcrumbs.map((crumb, i) =>
+              i === 0 ? (
+                <Button variant="ghost" key={crumb.id} className="crumb" onClick={crumb.open}>
+                  {crumb.name}
                 </Button>
-              </span>
-            ))}
+              ) : (
+                <span key={crumb.id} className="crumb-wrap">
+                  <Icon name="chevron-right" size={14} className="crumb-sep" />
+                  <Button variant="ghost" className="crumb" onClick={crumb.open}>
+                    {crumb.name}
+                  </Button>
+                </span>
+              ),
+            )}
           </div>
         )}
         <div className="drive-bar-spacer" />
         <Input
           className="drive-search"
           placeholder="Search in Drive…"
-          value={driveQuery}
-          onChange={(e) => drive.setDriveQuery(e.target.value)}
+          value={model.query}
+          onChange={(e) => model.setQuery(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") drive.reload(undefined, driveQuery);
+            if (e.key === "Enter") model.search();
           }}
         />
         <Select
           className="drive-typefilter"
-          value={driveType}
+          value={model.typeFilter}
           label="Filter by type"
-          options={[
-            { value: "", label: "All types" },
-            { value: FOLDER_MIME, label: "Folders" },
-            { value: "document", label: "Docs" },
-            { value: "spreadsheet", label: "Sheets" },
-            { value: "presentation", label: "Slides" },
-            { value: "application/pdf", label: "PDFs" },
-            { value: "image/", label: "Images" },
-            { value: "video/", label: "Video" },
-          ]}
-          onChange={drive.setTypeFilter}
+          options={model.typeOptions}
+          onChange={model.setTypeFilter}
         />
         <div className="drive-toggle">
           <SegmentedControl
             label="Drive view"
             value={driveViewMode}
-            options={[
-              { value: "list", label: <Icon name="list" size={18} />, title: "List view" },
-              { value: "grid", label: <Icon name="grid" size={18} />, title: "Grid view" },
-            ]}
-            onChange={(m) => { setDriveViewMode(m); setPref("driveViewMode", m); }}
+            options={model.viewModeOptions.map((o) => ({ ...o, label: <Icon name={o.value} size={18} /> }))}
+            onChange={model.setViewMode}
           />
         </div>
         <HostAccountSwitcher />
@@ -192,13 +105,13 @@ function DriveViewInner() {
         onDrop={(e) => {
           e.preventDefault();
           setDragOver(false);
-          if (e.dataTransfer.files?.length) drive.upload(e.dataTransfer.files);
+          if (e.dataTransfer.files?.length) model.upload(e.dataTransfer.files);
         }}
       >
         {dragOver && (
           <div className="drive-dropzone">
             <Icon name="upload" size={40} />
-            <span>Drop files to upload to {driveShelf === "my" && drivePath.length ? drivePath[drivePath.length - 1].name : "My Drive"}</span>
+            <span>{model.dropHint}</span>
           </div>
         )}
         {driveBusy ? (
@@ -218,9 +131,7 @@ function DriveViewInner() {
         ) : driveFiles.length === 0 ? (
           <div className="drive-empty">
             <Icon name="drive" size={44} />
-            <p className="hint">
-              {driveShelf === "trash" ? "Trash is empty." : driveQuery ? "No matching files." : "Nothing here yet."}
-            </p>
+            <p className="hint">{model.emptyText}</p>
           </div>
         ) : driveViewMode === "grid" ? (
           <div className="drive-grid">
@@ -256,7 +167,7 @@ function DriveViewInner() {
 </IconButton>
                   </div>
                   {menuFor === f.id && menuAnchor && <DriveFileMenu f={f} anchor={menuAnchor} onClose={() => setMenuFor(null) }
-                    onPreview={() => setDrivePreview(f)} drive={drive}
+                    onPreview={() => model.setPreview(f)} drive={drive}
                     onMove={openMoveDialog} onShare={openShareDialog} />}
                 </div>
               );
@@ -285,91 +196,72 @@ function DriveViewInner() {
 <Icon name="more" size={16} />
 </IconButton>
                   {menuFor === f.id && menuAnchor && <DriveFileMenu f={f} anchor={menuAnchor} onClose={() => setMenuFor(null)}
-                    onPreview={() => setDrivePreview(f)} drive={drive}
+                    onPreview={() => model.setPreview(f)} drive={drive}
                     onMove={openMoveDialog} onShare={openShareDialog} />}
                 </div>
               );
             })}
           </div>
         )}
-        {driveToken && !driveBusy && (
+        {model.canLoadMore && (
           <Button variant="ghost"
             className="label-more drive-loadmore"
-            onClick={() => {
-              if (!activeAccount) return;
-              listDriveFiles(
-                activeAccount,
-                driveShelf === "my" && drivePath.length ? drivePath[drivePath.length - 1].id : undefined,
-                driveQuery || undefined,
-                driveToken,
-                driveShelf === "my" ? undefined : driveShelf,
-                driveType || undefined
-              )
-                .then((l) => {
-                  setDriveFiles((prev) => [...prev, ...l.files]);
-                  setDriveToken(l.next_page_token);
-                })
-                .catch((e) => setErr(String(e)));
-            }}
+            onClick={model.loadMore}
           >
             Load more
           </Button>
         )}
       </div>
-      {drivePreview && (
-        <DrivePreviewModal drivePreview={drivePreview} setDrivePreview={setDrivePreview} drive={drive} />
+      {preview && (
+        <DrivePreviewModal drivePreview={preview.file} setDrivePreview={model.setPreview} drive={drive} />
       )}
-      {moveFile && (
-        <Dialog title={`Move “${moveFile.name}” to…`} width={480} onClose={() => setMoveFile(null)}>
+      {move && (
+        <Dialog title={move.title} width={480} onClose={move.close}>
             <div className="drive-dialog-list">
-              <Button variant="ghost" className="ws-row drive-pick" onClick={() => doMove("root", "My Drive")}>
+              <Button variant="ghost" className="ws-row drive-pick" onClick={move.toRoot}>
                 <Icon name="drive" size={16} className="ws-ic" />
-                <span className="ws-title">My Drive (root)</span>
+                <span className="ws-title">{move.rootLabel}</span>
               </Button>
-              {moveFolders.map((folder) => (
-                <Button variant="ghost" key={folder.id} className="ws-row drive-pick" onClick={() => doMove(folder.id, folder.name)}>
+              {move.folders.map((folder) => (
+                <Button variant="ghost" key={folder.id} className="ws-row drive-pick" onClick={() => move.to(folder)}>
                   <Icon name="folder" size={16} className="ws-ic" />
                   <span className="ws-title">{folder.name}</span>
                 </Button>
               ))}
-              {moveFolders.length === 0 && <p className="hint">No folders found.</p>}
+              {move.folders.length === 0 && <p className="hint">No folders found.</p>}
             </div>
         </Dialog>
       )}
-      {shareFile && (
-        <Dialog title={`Share “${shareFile.name}”`} width={480} onClose={() => setShareFile(null)}>
+      {share && (
+        <Dialog title={share.title} width={480} onClose={share.close}>
             <div className="share-add">
               <Input
                 className="drive-search"
                 placeholder="Add person by email…"
-                value={shareEmail}
-                onChange={(e) => setShareEmail(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") addShare(); }}
+                value={share.email}
+                onChange={(e) => share.setEmail(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") share.add(); }}
               />
               <Select
                 className="workspace-select"
                 label="Access level"
-                value={shareRole}
-                options={[
-                  { value: "reader", label: "Viewer" },
-                  { value: "commenter", label: "Commenter" },
-                  { value: "writer", label: "Editor" },
-                ]}
-                onChange={setShareRole}
+                value={share.role}
+                options={share.roleOptions}
+                onChange={share.setRole}
               />
-              <Button variant="primary" size="sm" onClick={addShare} disabled={!shareEmail.trim()}>Share</Button>
+              <Button variant="primary" size="sm" onClick={share.add} disabled={!share.canAdd}>Share</Button>
             </div>
             <div className="drive-dialog-list">
-              {perms.length === 0 ? (
+              {share.people.length === 0 ? (
                 <p className="hint">No one else has access yet.</p>
               ) : (
-                perms.map((p) => (
+                share.people.map((p) => (
                   <div className="ws-row" key={p.id}>
                     <Icon name="people" size={15} className="ws-ic" />
-                    <span className="ws-title">{p.email || p.display_name || p.kind || "—"}</span>
+                    <span className="ws-title">{p.name}</span>
                     <span className="ws-sub">{p.role}</span>
-                    {p.role !== "owner" && (
-                      <Button variant="danger" size="sm" onClick={() => revokeShare(p.id)}>Remove</Button>
+                    {p.canRemove && (
+                      <Button variant="danger" size="sm" onClick={p.remove}>Remove</Button>
                     )}
                   </div>
                 ))

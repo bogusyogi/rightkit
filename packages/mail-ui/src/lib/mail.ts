@@ -1,5 +1,7 @@
 // Pure mail-domain constants + formatting helpers extracted from App.tsx.
 // No React, no app state, no IPC — safe to import anywhere and unit-test.
+import { colorFor as defaultColorFor, initialOf } from "@rightkit/workspace-ui/lib/avatar";
+import { mailHost, mailLabels } from "./host.js";
 
 /** Per-account unread count lookup. Used by the titlebar account switcher,
  *  Settings → Accounts, and the contextual sidebar (which uses the active
@@ -111,13 +113,22 @@ export function labelChip(l: string): string | null {
   if (/^Label_\d+$/.test(l)) return null;
   if (l.startsWith("CATEGORY_")) {
     const m = l.slice("CATEGORY_".length).toLowerCase();
-    return m.charAt(0).toUpperCase() + m.slice(1);
+    return mailLabels().systemLabelName(l, m.charAt(0).toUpperCase() + m.slice(1));
   }
-  return LABEL_NAMES[l] ?? l;
+  const name = LABEL_NAMES[l];
+  return name ? mailLabels().systemLabelName(l, name) : l;
 }
 
 // Avatars are the people helpers of @rightkit/workspace-ui (one copy).
-export { colorFor, initialOf } from "@rightkit/workspace-ui/lib/avatar";
+export { initialOf };
+/** Stable per-person avatar colour: from the host's palette when it gave one, else the shared one. */
+export function colorFor(s: string): string {
+  const palette = mailHost().avatarPalette;
+  if (!palette) return defaultColorFor(s);
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return palette[h % palette.length];
+}
 
 /** Executable / script extensions that warrant a download warning.
  *  Covers Windows (exe/msi/bat/…), macOS (dmg/pkg/app/command), and

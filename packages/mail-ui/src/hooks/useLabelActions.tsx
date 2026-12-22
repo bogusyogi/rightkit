@@ -4,6 +4,7 @@
 import { useAppStore } from "../store/index.js";
 import { showDialog } from "./dialog.js";
 import { setPref } from "../lib/preferences.js";
+import { mailLabels } from "../lib/host.js";
 import {
   listLabels,
   gmailCreateLabel,
@@ -40,7 +41,7 @@ export function useLabelActions() {
   /** Create a custom label from a prompt ("Parent/Child" nests). */
   async function createLabelUi() {
     if (!activeAccount) return;
-    const name = await showDialog({ kind: "prompt", message: 'New label name (use Parent/Child to nest)' });
+    const name = await showDialog({ kind: "prompt", message: mailLabels().labelNewPrompt });
     if (!name || !name.trim()) return;
     gmailCreateLabel(activeAccount, name.trim())
       .then(reloadLabels)
@@ -49,7 +50,7 @@ export function useLabelActions() {
   async function renameLabelUi(labelId: string) {
     if (!activeAccount) return;
     const cur = labels.find((l) => l.id === labelId)?.name ?? "";
-    const name = await showDialog({ kind: "prompt", message: "Rename label", initial: cur });
+    const name = await showDialog({ kind: "prompt", message: mailLabels().labelRenamePrompt, initial: cur });
     if (!name || !name.trim() || name.trim() === cur) return;
     gmailRenameLabel(activeAccount, labelId, name.trim())
       .then(reloadLabels)
@@ -57,9 +58,9 @@ export function useLabelActions() {
   }
   async function deleteLabelUi(labelId: string) {
     if (!activeAccount) return;
-    const cur = labels.find((l) => l.id === labelId)?.name ?? "this label";
+    const cur = labels.find((l) => l.id === labelId)?.name ?? mailLabels().labelFallbackName;
     if (
-      (await showDialog({ kind: "confirm", message: `Delete "${cur}"? It's removed from all messages — the messages themselves stay.` })) !== "ok"
+      (await showDialog({ kind: "confirm", message: mailLabels().labelDeleteConfirm(cur) })) !== "ok"
     )
       return;
     gmailDeleteLabel(activeAccount, labelId)
@@ -83,7 +84,7 @@ export function useLabelActions() {
   function dropThreadOnLabel(ref: ThreadRef, labelId: string, labelName: string) {
     relabel([ref], [labelId], [])
       .then(() => {
-        useAppStore.getState().showUndo(`Added label ${labelName}`, [ref], `unlabel:${labelId}`);
+        useAppStore.getState().showUndo(mailLabels().labelAdded(labelName), [ref], `unlabel:${labelId}`);
         useAppStore.getState().loadThreads();
       })
       .catch((e) => setErr(String(e)));

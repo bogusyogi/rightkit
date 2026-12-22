@@ -1,24 +1,16 @@
 // A single message in the reader — collapsed preview or expanded card with head,
 // sender card, details, per-message actions, body (sandboxed iframe), translation
-// panel, Meet banner, and attachments. Prop-light: reads handlers/state from the
-// store + useThreadView; takes the message, its thread index, and the find-bar
-// callbacks (those are owned by ReaderView, which hosts the FindBar).
-import { type ComponentProps, type CSSProperties, useRef, useState } from "react";
+// panel, Meet banner, and attachments. The behaviour is useReaderMessage; it takes
+// the message, its thread index, and the find-bar callback (owned by ReaderView,
+// which hosts the FindBar).
+import { type ComponentProps, type CSSProperties, useRef } from "react";
 import { Button, IconButton, Popover } from "@rightkit/react-shell/react";
 import Icon from "../components/Icons.js";
 import { EmailFrame } from "../components/EmailFrame.js";
-import {
-  AttachmentPreviewModal,
-  type AttachmentPreviewPayload,
-} from "../components/AttachmentPreviewModal.js";
-import { authBadge } from "../lib/auth.js";
-import { emailDomain, trackerNoteFor } from "../lib/imageTrust.js";
-import { relativeTimeFrom } from "@rightkit/platform-ui";
-import { colorFor, initialOf, findMeetLink } from "../lib/mail.js";
-import { htmlToText, rewriteCids, rewriteRemoteImgs } from "../lib/html.js";
-import { useThreadView } from "../hooks/useThreadView.js";
-import { openExternal, previewAttachment, type AttachmentMeta, type ThreadMessage } from "../lib/ipc.js";
-import { useAppStore } from "../store/index.js";
+import { AttachmentPreviewModal } from "../components/AttachmentPreviewModal.js";
+import { trackerNoteFor } from "../lib/imageTrust.js";
+import type { ThreadMessage } from "../lib/ipc.js";
+import { useReaderMessage } from "../models/useReaderMessage.js";
 import { ReaderMoreMenu } from "./ReaderMoreMenu.js";
 
 type EmailFrameProps = ComponentProps<typeof EmailFrame>;
@@ -32,145 +24,80 @@ type Props = {
 const COLLAPSIBLE_HEAD_STYLE: CSSProperties = { cursor: "pointer" };
 
 export function ReaderMessage({ m, i, registerFind }: Props) {
-  const expandedMsgs = useAppStore((s) => s.expandedMsgs);
-  const threadMsgs = useAppStore((s) => s.threadMsgs);
-  const openThread = useAppStore((s) => s.openThread);
-  const senderCard = useAppStore((s) => s.senderCard);
-  const detailMsgs = useAppStore((s) => s.detailMsgs);
-  const moreOpenIdx = useAppStore((s) => s.moreOpenIdx);
-  const setMoreOpenIdx = useAppStore((s) => s.setMoreOpenIdx);
-  const openStarred = useAppStore((s) => s.openStarred);
-  const translated = useAppStore((s) => s.translated);
-  const showImages = useAppStore((s) => s.showImages);
-  const inlineMap = useAppStore((s) => s.inlineMap);
-  const remoteImgMap = useAppStore((s) => s.remoteImgMap);
-  const remoteImgBlockedCount = useAppStore((s) => s.remoteImgBlockedCount);
-  const msgAttach = useAppStore((s) => s.msgAttach);
-  const setErr = useAppStore((s) => s.setErr);
-  const openReply = useAppStore((s) => s.openReply);
-  const openForward = useAppStore((s) => s.openForward);
-  const toggleStar = useAppStore((s) => s.toggleStar);
+  const msg = useReaderMessage(m, i);
   const moreBtnRef = useRef<HTMLButtonElement>(null);
   const detailsBtnRef = useRef<HTMLButtonElement>(null);
-  const { toggleExpand, toggleDetails, openSenderCard, downloadAtt, saveAttToDrive, clearTranslation } =
-    useThreadView();
-  const [attachmentPreview, setAttachmentPreview] = useState<
-    (AttachmentPreviewPayload & { attachment: AttachmentMeta }) | null
-  >(null);
 
-  function openAttachmentPreview(a: AttachmentMeta) {
-    if (!openThread) return;
-    previewAttachment(
-      openThread.account_id,
-      m.message_id,
-      a.attachment_id,
-      a.filename,
-      a.mime_type,
-    )
-      .then((preview) =>
-        setAttachmentPreview({
-          filename: preview.filename,
-          mimeType: preview.mime_type,
-          dataB64: preview.data_b64,
-          attachment: a,
-        }),
-      )
-      .catch((e) => setErr(String(e)));
-  }
-
-  function recipientLine(): string {
-    const to = (m.to_addrs || "").trim();
-    if (!to) return "";
-    const acct = openThread?.account_id ?? "";
-    if (acct && to.toLowerCase().includes(acct.toLowerCase())) {
-      return to.includes(",") ? "to me, others" : "to me";
-    }
-    return `to ${to}`;
-  }
-
-  const open = expandedMsgs.has(i);
-  if (!open) {
-    const preview = (m.is_html ? htmlToText(m.body) : m.body)
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 140);
+  if (!msg.open) {
     return (
       <Button variant="ghost"
         type="button"
-        className={`msg collapsed ${m.unread ? "unread" : ""}`}
-        onClick={() => toggleExpand(i)}
+        className={`msg collapsed ${msg.unread ? "unread" : ""}`}
+        onClick={msg.toggle}
       >
         <span
           className="msg-avatar"
-          style={{ background: colorFor(m.from_addr || m.from_name) }}
+          style={{ background: msg.avatar.color }}
         >
-          {initialOf(m.from_name || m.from_addr)}
+          {msg.avatar.initial}
         </span>
         <span className="msg-from">{m.from_name}</span>
-        <span className="msg-collapsed-preview">{preview}</span>
-        <span className="msg-time">{relativeTimeFrom(m.internal_date)}</span>
+        <span className="msg-collapsed-preview">{msg.preview}</span>
+        <span className="msg-time">{msg.time}</span>
       </Button>
     );
   }
 
-  const meetLink = findMeetLink(m.body);
-  const collapsible = threadMsgs.length > 1;
+  const { badge, recipient, translation, meeting, details } = msg;
+  const sender = msg.senderCard.shown;
+  const trackerNote = trackerNoteFor(msg.blockedTrackers > 0, msg.blockedTrackers);
   return (
     <div className="msg">
       <div
         className="msg-head"
-        style={collapsible ? COLLAPSIBLE_HEAD_STYLE : undefined}
-        onClick={(e) => {
-          if (!collapsible) return;
-          if (
-            (e.target as HTMLElement).closest(
-              "button,[role=button],a,input,select,.sender-card,.msg-details"
-            )
-          )
-            return;
-          toggleExpand(i);
-        }}
+        style={msg.collapsible ? COLLAPSIBLE_HEAD_STYLE : undefined}
+        onClick={(e) => msg.onHeadClick(e, ".sender-card,.msg-details")}
       >
         <div className="msg-sender-wrap">
           <span
             className="msg-avatar msg-avatar-btn"
-            style={{ background: colorFor(m.from_addr || m.from_name) }}
+            style={{ background: msg.avatar.color }}
             role="button"
             tabIndex={0}
             title="Contact info"
-            onClick={() => openSenderCard(m.from_addr)}
+            onClick={msg.senderCard.toggle}
           >
-            {initialOf(m.from_name || m.from_addr)}
+            {msg.avatar.initial}
           </span>
-          {senderCard && senderCard.email === m.from_addr && (
+          {sender && (
             <div className="sender-card">
-              {senderCard.loading ? (
+              {sender.loading ? (
                 <span className="hint">Looking up…</span>
-              ) : senderCard.card ? (
+              ) : sender.card ? (
                 <>
-                  {senderCard.card.photo_url ? (
+                  {sender.card.photo_url ? (
                     <img
                       className="sender-card-photo"
-                      src={senderCard.card.photo_url}
+                      src={sender.card.photo_url}
                       alt=""
                     />
                   ) : (
                     <span
                       className="sender-card-photo sender-card-initial"
-                      style={{ background: colorFor(m.from_addr) }}
+                      style={{ background: sender.color }}
                     >
-                      {initialOf(senderCard.card.display_name || m.from_addr)}
+                      {sender.initial}
                     </span>
                   )}
                   <div className="sender-card-meta">
                     <span className="sender-card-name">
-                      {senderCard.card.display_name || m.from_name || m.from_addr}
+                      {sender.card.display_name || m.from_name || m.from_addr}
                     </span>
                     <span className="sender-card-email">
-                      {senderCard.card.email || m.from_addr}
+                      {sender.card.email || m.from_addr}
                     </span>
-                    {senderCard.card.org_title && (
-                      <span className="sender-card-org">{senderCard.card.org_title}</span>
+                    {sender.card.org_title && (
+                      <span className="sender-card-org">{sender.card.org_title}</span>
                     )}
                   </div>
                 </>
@@ -184,31 +111,34 @@ export function ReaderMessage({ m, i, registerFind }: Props) {
           <span className="msg-line1">
             <span className="msg-from">{m.from_name}</span>
             <span className="msg-addr">&lt;{m.from_addr}&gt;</span>
-            {(() => {
-              const b = authBadge(m.auth);
-              return b ? (
-                <span className={`auth-badge ${b.level}`} title={b.title}>
-                  {b.label}
-                </span>
-              ) : null;
-            })()}
+            {badge ? (
+              <span className={`auth-badge ${badge.level}`} title={badge.title}>
+                {badge.label}
+              </span>
+            ) : null}
           </span>
           <div className="msg-details-wrap">
             <Button variant="ghost"
               ref={detailsBtnRef}
               className="msg-to msg-details-toggle"
-              onClick={() => toggleDetails(i)}
+              onClick={details.toggle}
               title="Message details"
             >
-              {recipientLine() || "Details"}{" "}
-              <span className="caret">{detailMsgs.has(i) ? "▴" : "▾"}</span>
+              {!recipient
+                ? "Details"
+                : recipient.kind === "me"
+                  ? "to me"
+                  : recipient.kind === "me-and-others"
+                    ? "to me, others"
+                    : `to ${recipient.to}`}{" "}
+              <span className="caret">{details.open ? "▴" : "▾"}</span>
             </Button>
-            {detailMsgs.has(i) && detailsBtnRef.current && (
+            {details.open && detailsBtnRef.current && (
               // Portal events bubble through the React tree; keep them off .msg-head.
               <span style={{ display: "contents" }} onClick={(e) => e.stopPropagation()}>
                 <Popover
                   anchor={detailsBtnRef.current}
-                  onClose={() => toggleDetails(i)}
+                  onClose={details.toggle}
                   label="Message details"
                   width={420}
                   className="msg-details"
@@ -216,9 +146,9 @@ export function ReaderMessage({ m, i, registerFind }: Props) {
                   <div>
                     <span className="md-label">From:</span> {m.from_name} &lt;{m.from_addr}&gt;
                   </div>
-                  {emailDomain(m.from_addr) && (
+                  {msg.mailedBy && (
                     <div>
-                      <span className="md-label">Mailed-by:</span> {emailDomain(m.from_addr)}
+                      <span className="md-label">Mailed-by:</span> {msg.mailedBy}
                     </div>
                   )}
                   {m.to_addrs && (
@@ -238,7 +168,7 @@ export function ReaderMessage({ m, i, registerFind }: Props) {
                   )}
                   <div>
                     <span className="md-label">Date:</span>{" "}
-                    {new Date(m.internal_date).toLocaleString()}
+                    {msg.date}
                   </div>
                   {m.auth && (
                     <div>
@@ -252,97 +182,94 @@ export function ReaderMessage({ m, i, registerFind }: Props) {
           </div>
         </div>
         <div className="msg-head-actions">
-          <span className="msg-time" title={new Date(m.internal_date).toLocaleString()}>
-            {relativeTimeFrom(m.internal_date)}
+          <span className="msg-time" title={msg.date}>
+            {msg.time}
           </span>
-          {threadMsgs.length > 1 && (
-            <IconButton label="Collapse" onClick={() => toggleExpand(i)}>
+          {msg.collapsible && (
+            <IconButton label="Collapse" onClick={msg.toggle}>
               ▴
             </IconButton>
           )}
           <IconButton
-            label={openStarred ? "Unstar" : "Star"} pressed={openStarred}
-            onClick={toggleStar}
+            label={msg.starred ? "Unstar" : "Star"} pressed={msg.starred}
+            onClick={msg.toggleStar}
           >
-            <Icon name="star" size={16} filled={openStarred} />
+            <Icon name="star" size={16} filled={msg.starred} />
           </IconButton>
-          <IconButton label="Reply" onClick={() => openReply(m, false)}>
+          <IconButton label="Reply" onClick={msg.reply}>
             <Icon name="reply" size={16} />
           </IconButton>
-          <IconButton label="Forward" onClick={() => openForward(m)}>
+          <IconButton label="Forward" onClick={msg.forward}>
             <Icon name="forward" size={16} />
           </IconButton>
-          <IconButton label="Print" onClick={() => window.print()}>
+          <IconButton label="Print" onClick={msg.print}>
             <Icon name="print" size={16} />
           </IconButton>
           <div className="more-wrap">
             <IconButton
               ref={moreBtnRef}
               label="More"
-              onClick={() => setMoreOpenIdx(moreOpenIdx === i ? null : i)}
+              onClick={msg.menu.toggle}
             >
               <Icon name="more" size={16} />
             </IconButton>
-            {moreOpenIdx === i && moreBtnRef.current && <ReaderMoreMenu m={m} anchor={moreBtnRef.current} />}
+            {msg.menu.open && moreBtnRef.current && <ReaderMoreMenu m={m} anchor={moreBtnRef.current} />}
           </div>
         </div>
       </div>
-      {translated[m.message_id] && (
+      {translation && (
         <div className="translated-panel">
           <div className="translated-head">
             <span>
               Translated
-              {translated[m.message_id].source
-                ? ` from ${translated[m.message_id].source.toUpperCase()}`
+              {translation.source
+                ? ` from ${translation.source.toUpperCase()}`
                 : ""}
             </span>
-            <Button variant="ghost" size="sm" onClick={() => clearTranslation(m.message_id)}>
+            <Button variant="ghost" size="sm" onClick={translation.dismiss}>
               Show original
             </Button>
           </div>
-          <div className="translated-body">{translated[m.message_id].text}</div>
+          <div className="translated-body">{translation.text}</div>
         </div>
       )}
-      {meetLink && (
+      {meeting && (
         <div className="meet-banner">
           <Icon name="video" size={16} />
           <span>Google Meet</span>
           <Button
             variant="primary" size="sm"
-            onClick={() => openExternal(meetLink).catch((e) => setErr(String(e)))}
+            onClick={meeting.join}
           >
             Join
           </Button>
         </div>
       )}
-      {m.is_html ? (
+      {msg.html ? (
         <EmailFrame
-          html={rewriteRemoteImgs(
-            rewriteCids(m.body, inlineMap[m.message_id]),
-            showImages ? remoteImgMap[m.message_id] : undefined
-          )}
+          html={msg.html.html}
           title={`message-${i}`}
-          loadImages={showImages}
-          findId={m.message_id}
+          loadImages={msg.html.loadImages}
+          findId={msg.html.findId}
           registerFind={registerFind}
         />
       ) : (
-        <div className="msg-body">{m.body}</div>
+        <div className="msg-body">{msg.text}</div>
       )}
-      {trackerNoteFor(showImages, remoteImgBlockedCount[m.message_id]) && (
+      {trackerNote && (
         <div className="tracker-note">
           <Icon name="lock" size={13} />
-          <span>{trackerNoteFor(showImages, remoteImgBlockedCount[m.message_id])}</span>
+          <span>{trackerNote}</span>
         </div>
       )}
-      {(msgAttach[m.message_id]?.length ?? 0) > 0 && (
+      {msg.attachments.length > 0 && (
         <div className="att-strip">
-          {msgAttach[m.message_id].map((a) => (
-            <span className="att-group" key={a.attachment_id}>
+          {msg.attachments.map((a) => (
+            <span className="att-group" key={a.id}>
               <Button variant="ghost"
                 className="att-chip"
                 title={`Preview ${a.filename}`}
-                onClick={() => openAttachmentPreview(a)}
+                onClick={a.preview}
               >
                 <Icon name="folder" size={14} />
                 <span className="att-name">{a.filename}</span>
@@ -351,7 +278,7 @@ export function ReaderMessage({ m, i, registerFind }: Props) {
                 className="att-chip att-chip-icon"
                 title={`Download ${a.filename}`}
                 aria-label={`Download ${a.filename}`}
-                onClick={() => downloadAtt(m.message_id, a)}
+                onClick={a.download}
               >
                 <Icon name="download" size={14} />
               </IconButton>
@@ -359,7 +286,7 @@ export function ReaderMessage({ m, i, registerFind }: Props) {
                 className="att-chip att-chip-icon"
                 title={`Save ${a.filename} to Drive`}
                 aria-label={`Save ${a.filename} to Drive`}
-                onClick={() => saveAttToDrive(m.message_id, a)}
+                onClick={a.saveToDrive}
               >
                 <Icon name="drive" size={14} />
               </IconButton>
@@ -367,11 +294,11 @@ export function ReaderMessage({ m, i, registerFind }: Props) {
           ))}
         </div>
       )}
-      {attachmentPreview && (
+      {msg.attachmentPreview && (
         <AttachmentPreviewModal
-          preview={attachmentPreview}
-          onClose={() => setAttachmentPreview(null)}
-          onDownload={() => downloadAtt(m.message_id, attachmentPreview.attachment)}
+          preview={msg.attachmentPreview.attachment}
+          onClose={msg.attachmentPreview.close}
+          onDownload={msg.attachmentPreview.download}
         />
       )}
     </div>

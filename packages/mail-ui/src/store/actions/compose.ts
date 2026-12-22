@@ -1,6 +1,7 @@
 // Compose store actions: signature resolution, alias/contact-group warm-up, and
 // opening the compose drawer for a new message, reply, reply-all, or forward.
 import { htmlToText } from "../../lib/html.js";
+import { mailLabels } from "../../lib/host.js";
 import {
   getSignature,
   listAliases,
@@ -24,7 +25,7 @@ function quoteBody(m: ThreadMessage): string {
     .split("\n")
     .map((l) => `> ${l}`)
     .join("\n");
-  return `On ${when}, ${who} wrote:\n${quoted}`;
+  return `${mailLabels().replyQuoteHeader(when, who)}\n${quoted}`;
 }
 
 function baseCompose(accountId: string, overrides: Partial<ComposeState>): ComposeState {
@@ -144,7 +145,7 @@ export function composeActions(get: StoreGet): ComposeActions {
       const to = (m.reply_to && m.reply_to.trim()) || m.from_addr;
       const subj = /^re:/i.test(thread.subject)
         ? thread.subject
-        : `Re: ${thread.subject}`;
+        : mailLabels().replySubject(thread.subject);
       const cc = all ? [m.to_addrs, m.cc_addrs].filter((x) => x && x.trim()).join(", ") : "";
       const sigv = await resolveComposeSignature(get(), accountId, accountId, loadAccountSignature);
       const currentThread = get().openThread;
@@ -170,14 +171,12 @@ export function composeActions(get: StoreGet): ComposeActions {
       s.loadAliases(accountId);
       const subj = /^fwd:/i.test(thread.subject)
         ? thread.subject
-        : `Fwd: ${thread.subject}`;
+        : mailLabels().forwardSubject(thread.subject);
       const text = (m.is_html ? htmlToText(m.body) : m.body).trim();
+      const date = new Date(m.internal_date).toLocaleString();
       const hdr =
-        `---------- Forwarded message ----------\n` +
-        `From: ${m.from_name} <${m.from_addr}>\n` +
-        `Date: ${new Date(m.internal_date).toLocaleString()}\n` +
-        `Subject: ${thread.subject}\n` +
-        `To: ${m.to_addrs}\n\n`;
+        `${mailLabels().forwardMarker}\n` +
+        `${mailLabels().forwardFields(m.from_name, m.from_addr, date, thread.subject, m.to_addrs)}\n\n`;
       const sigv = await resolveComposeSignature(get(), accountId, accountId, loadAccountSignature);
       const currentThread = get().openThread;
       if (!currentThread || currentThread.thread_id !== thread.thread_id || currentThread.account_id !== accountId) {

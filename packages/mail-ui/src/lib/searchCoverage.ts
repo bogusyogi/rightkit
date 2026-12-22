@@ -1,4 +1,5 @@
 import type { ArchiveProgress } from "./ipc.js";
+import { mailLabels } from "./host.js";
 
 /**
  * Search-coverage honesty indicator (Lane C2).
@@ -15,8 +16,5 @@ export function searchCoverageBannerText(
 ): string | null {
   if (!progress || progress.full_archive) return null;
   const { with_body, total, active } = progress;
-  const progressPart = active
-    ? `${with_body.toLocaleString()} of ${total.toLocaleString()} messages downloaded, download in progress`
-    : `${with_body.toLocaleString()} of ${total.toLocaleString()} messages downloaded`;
-  return `Searched the local archive — ${progressPart}. Older mail may not appear yet.`;
+  return mailLabels().searchCoverage(with_body, total, active);
 }
