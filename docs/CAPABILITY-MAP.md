@@ -279,7 +279,7 @@ Capabilities: 313 (58 with fingerprints, 255 declaration-only). Internal owners 
 | spend-ledger | `rightkit-spend` | none | declaration-only | 0 | rightkit-spend: published 0.2.4 (crates.io) |
 | spreadsheet | `rightkit-docs` | none | declaration-only | 0 | rightkit-docs: published 0.1.7 (crates.io) |
 | sqlite-storage | `rightkit-db` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-db: published 0.5.13 (crates.io) |
-| structured-logging | `@rightkit/logs`, `rightkit-logs` | advise | fingerprinted | 8 (0 block, 8 advise) | @rightkit/logs: published 0.1.8 (npm); rightkit-logs: published 0.4.6 (crates.io) |
+| structured-logging | `@rightkit/logs`, `rightkit-logs` | advise | fingerprinted | 8 (0 block, 8 advise) | @rightkit/logs: published 0.1.9 (npm); rightkit-logs: published 0.4.6 (crates.io) |
 | sync-key-management | `rightkit-sync-keys` | none | declaration-only | 0 | rightkit-sync-keys: published 0.1.0 (crates.io) |
 | sync-worker | `@rightkit/sync-worker` | none | declaration-only | 0 | @rightkit/sync-worker: none recorded |
 | sysmem | `rightkit-sysmem` | none | declaration-only | 0 | rightkit-sysmem: published 0.1.0 (crates.io) |
@@ -305,7 +305,7 @@ Capabilities: 313 (58 with fingerprints, 255 declaration-only). Internal owners 
 | vault-import-export | `rightkit-vault-import` | none | declaration-only | 0 | rightkit-vault-import: published 0.2.0 (crates.io) |
 | vault-native-host | `rightkit-vault-native-host` | none | declaration-only | 0 | rightkit-vault-native-host: published 0.1.3 (crates.io) |
 | vault-ssh-agent | `rightkit-vault-ssh` | none | declaration-only | 0 | rightkit-vault-ssh: published 0.2.0 (crates.io) |
-| vault-sync | `rightkit-vault-sync` | none | declaration-only | 0 | rightkit-vault-sync: published 0.1.4 (crates.io) |
+| vault-sync | `rightkit-vault-sync` | none | declaration-only | 0 | rightkit-vault-sync: published 0.1.5 (crates.io) |
 | vault-wasm-binding | `rightkit-vault-wasm` | none | declaration-only | 0 | rightkit-vault-wasm: published 0.1.6 (crates.io) |
 | video-autoedit | `rightkit-autoedit` | none | declaration-only | 0 | rightkit-autoedit: published 0.2.1 (crates.io) |
 | video-captions | `rightkit-captions` | none | declaration-only | 0 | rightkit-captions: published 0.1.1 (crates.io) |
@@ -323,5 +323,5 @@ Capabilities: 313 (58 with fingerprints, 255 declaration-only). Internal owners 
 | win32-ui-toolkit | `rightkit-win-ui` | none | declaration-only | 0 | rightkit-win-ui: published 0.1.3 (crates.io) |
 | windows-native-overlay-renderer | `rightkit-overlay-win` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-overlay-win: published 0.1.7 (crates.io) |
 | workflow-connector-gen | `rightkit-connector-gen` | none | declaration-only | 0 | rightkit-connector-gen: published 0.1.0 (crates.io) |
-| workspace-ui | `@rightkit/workspace-ui` | none | declaration-only | 0 | @rightkit/workspace-ui: published 0.3.0 (npm) |
+| workspace-ui | `@rightkit/workspace-ui` | none | declaration-only | 0 | @rightkit/workspace-ui: published 0.4.0 (npm) |
 | xlsx | `rightkit-docs` | none | declaration-only | 0 | rightkit-docs: published 0.1.7 (crates.io) |

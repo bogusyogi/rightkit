@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6
+
+- Making a recovery code starts from the newest device list and keys, so it no longer makes a key epoch beside another device's own. A second try sends every key again, to a device that joined in between as well.
+- Waiting for the other device in a pairing (`poll`) no longer counts as activity for the idle lock.
+
 ## 0.1.5
 
 - Fixed: a recovery code made while another device changed the device list was shown although its device had been dropped from the list, and the older code had stopped working. The code is now enrolled again on the new list, and shown only when the list holds it.
