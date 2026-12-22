@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// One diagnostics record. Values are redacted on the way in, not on the way out — a log that has to
@@ -303,7 +304,7 @@ public struct JSONLDiagnosticStore: Sendable {
         try record.withUnsafeBytes { raw in
             var offset = 0
             while offset < raw.count {
-                let n = write(fd, raw.baseAddress! + offset, raw.count - offset)
+                let n = Darwin.write(fd, raw.baseAddress! + offset, raw.count - offset)
                 if n < 0 && errno == EINTR { continue }
                 guard n > 0 else { throw CocoaError(.fileWriteUnknown) }
                 offset += n

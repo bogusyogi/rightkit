@@ -10,6 +10,7 @@ node_modules/
 dist/
 dist-test/
 target/
+.build/
 .audit/
 .vite/
 .DS_Store
