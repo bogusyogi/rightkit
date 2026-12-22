@@ -24,11 +24,13 @@ import { publishLocalCargo, rateLimitWaitMs } from "./publish-local-cargo.mjs";
 import { installable, publishLocalNpm } from "./publish-local-npm.mjs";
 import { ensureLegacyTargetLink } from "./release-cache-mode.mjs";
 import { plantedTargets } from "./release-artifact-path.mjs";
+import { CONTENT_ONLY_MARKER, QA_RULES } from "./qa-control-scan.mjs";
 import { RightKitRegistryError } from "./rightkit-registry-resolver.mjs";
 import { refreshSignedAppManifests } from "./runtime-manifest-refresh.mjs";
 import { assertCleanSource } from "./source-gate.mjs";
 import { sidecarsMissingFromApp, stageSidecars } from "./stage-sidecar.mjs";
 import { restoreUnsignedApp, treeDigests } from "./unsigned-app.mjs";
+import { buildStapledSwiftMacDmg } from "./swift-mac-dmg.mjs";
 import { main as webBuild } from "./web-build.mjs";
 
 const made = [];
@@ -387,4 +389,20 @@ test("L309: the check before a compile runs in any checkout, at any commit; the 
   assert.doesNotMatch(before, /primary Git/, before);
   assert.match(before, /preflight found/, "the checks themselves were asked");
   assert.match(ask("--doctor"), /detached HEAD is forbidden/);
+});
+
+test("L310: the installer of the one app that may inspect its content is built; no other app gets that, nor that app without its marker", { skip: process.platform !== "darwin" }, async () => {
+  const tmp = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "rk-dmg-")); made.push(tmp);
+  const devtools = QA_RULES.find((rule) => rule.id === "tauri-devtools").signatures.map((signature) => signature.text);
+  const dmg = async (name, texts, options) => {
+    const app = path.join(tmp, name, "App.app"), out = path.join(tmp, name, "App.dmg");
+    fs.mkdirSync(path.join(app, "Contents", "MacOS"), { recursive: true });
+    fs.writeFileSync(path.join(app, "Contents", "Info.plist"), '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleExecutable</key><string>app</string></dict></plist>\n');
+    fs.writeFileSync(path.join(app, "Contents", "MacOS", "app"), Buffer.concat([Buffer.from([0xcf, 0xfa, 0xed, 0xfe]), Buffer.alloc(64), Buffer.from(texts.join("\0"))]));
+    await buildStapledSwiftMacDmg({ app, out, options: { volname: "App" } }, { run: () => ({ status: 0 }), log: () => {}, ...options });
+    return fs.existsSync(out);
+  };
+  assert.equal(await dmg("allowed", [...devtools, CONTENT_ONLY_MARKER], { allowContentOnlyDevtools: true }), true);
+  await assert.rejects(dmg("other", [...devtools, CONTENT_ONLY_MARKER], {}), /Tauri devtools/);
+  await assert.rejects(dmg("unmarked", devtools, { allowContentOnlyDevtools: true }), /Tauri devtools/);
 });
