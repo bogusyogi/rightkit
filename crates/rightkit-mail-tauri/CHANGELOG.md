@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Uses rightkit-tauri-shell 0.8.20, whose Windows builds `right-release` accepts again. (rightkit#2472)
+
 ## 0.2.0
 
 - Breaking: `LegalConfig` no longer has `manifest_sha256`. The receipt is checked against the documents the user agrees to, so a new version with new third-party notices does not ask for the agreement again. Use with `@rightkit/onboarding` 0.6.16. (bogusyogi/mailright#70)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.20
+
+- Fix: a Windows app that uses `webview2_env` or `boot` was refused by `right-release` for "remote-debugging enablement baked into the binary". `webview2_env` spelled the name of the WebView2 browser-arguments variable, which it only removes or sets after validation. The name is now put together at run time, like the ones in `devtools`. The constant `ENV_ADDITIONAL_BROWSER_ARGUMENTS` is replaced by the function `env_additional_browser_arguments()`. (rightkit#2472)
+
 ## 0.8.19
 
 - `image_pixels` (feature `image-pixels`), `AnchorMorph`, `HubController::park_idle`, `webview_data_directory_if_creatable`, `SinkCaller::AnyWebview`. Moved from HeardRight. (bogusyogi/heardright#349)
