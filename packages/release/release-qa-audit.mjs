@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
 import { hardenQaReceipt } from "./release-qa-hardening.mjs";
@@ -77,6 +77,20 @@ export function admitInstalledQa(opts, { provider, recordResult = true, now = ()
   }
   // The verified receipt object is returned for L18 only; it is never written to qa-installed.json.
   return { ...record, verifiedReceipt };
+}
+
+// QA informs the owner and never decides a publication (docs/design/SUITE-QA-ARCHITECTURE.md, section 4): a missing or
+// refused receipt is reported here, and the publisher goes on.
+export function reportInstalledQa({ sealedPackageSha256, ...opts }, { log = (line) => console.log(line), ...hooks } = {}) {
+  let problem;
+  try {
+    const admitted = admitInstalledQa(opts, hooks);
+    problem = sealedL18Problem({ verifiedReceipt: admitted.verifiedReceipt, platform: opts.platform, sealedPackageSha256 });
+  } catch (error) { problem = error.message; }
+  // An earlier run's "passed" must not outlive the receipt it was read from.
+  if (problem && hooks.recordResult !== false) rmSync(installedQaRecordPath({ repoRoot: opts.repoRoot, releaseId: opts.manifest.releaseId, platform: opts.platform }), { force: true });
+  log(`[right-release] installed QA: ${problem ? `not passed (${problem})` : "passed"}; publication does not depend on it`);
+  return { passed: !problem, problem: problem ?? null };
 }
 
 // L18 evaluates the receipt object that admitInstalledQa verified, never a second read of the file on disk.

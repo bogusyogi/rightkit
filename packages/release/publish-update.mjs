@@ -10,7 +10,7 @@ import { defaultReleaseConfigFile } from "./release-config.mjs";
 import { verifyPublicationRelease, PublicationError, assertArtifactUnchanged, digestBytes } from "./publication-artifacts.mjs";
 import { verifyPlatformTrust } from "./github-release.mjs";
 import { gateAdmissionRefusal, readGateStored } from "./gate-release-admission.mjs";
-import { admitInstalledQa, sealedL18Problem } from "./release-qa-audit.mjs";
+import { reportInstalledQa } from "./release-qa-audit.mjs";
 import { desktopUpdaterTrust } from "./desktop-updater-trust.mjs";
 import { assertAssetName, assertGitHubRepository, assertUpdaterKeyId, assertUpdaterPlatform, assertUpdaterSignature, buildLatestJson, githubAssetUrl, githubTag, publishGitHubUpdaterRelease } from "./github-updater-release.mjs";
 import { QA_RECEIPT_RETIRED } from "./step1c.mjs";
@@ -69,9 +69,7 @@ export async function publishUpdate(source, { tier, dryRun = false }) {
   });
   if (admissionRefusal) fail(`gate admission refused: ${admissionRefusal}`);
   const sealedDigests = [digestBytes(readFileSync(sealed.manifestPath)), ...(sealed.manifest.files ?? []).map((item) => item.sha256)];
-  const admitted = admitInstalledQa({ repoRoot, manifest: sealed.manifest, platform, configName: configPath, releaseConfigSha256: digestBytes(readFileSync(configPath)) }, { provider: githubLane ? "github-releases" : "r2", recordResult: !dryRun });
-  const receiptProblem = sealedL18Problem({ verifiedReceipt: admitted.verifiedReceipt, platform, sealedPackageSha256: sealedDigests });
-  if (receiptProblem) fail(`${receiptProblem}; publish of ${releaseId} refused`);
+  reportInstalledQa({ repoRoot, manifest: sealed.manifest, platform, configName: configPath, releaseConfigSha256: digestBytes(readFileSync(configPath)), sealedPackageSha256: sealedDigests }, { provider: githubLane ? "github-releases" : "r2", recordResult: !dryRun });
 
   const artifactFile = (declared) => {
     const artifact = sealed.artifacts.get(path.basename(declared));

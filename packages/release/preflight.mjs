@@ -9,7 +9,6 @@ import { appRuntimeBudgetAdoptionCheck } from "./runtime-budgets.mjs";
 import { isSwiftProject, resolveProjectType, targetUsesMsix } from "./project-type.mjs";
 import { preflightOwnershipScope } from "./ownership-scope.mjs";
 import { assertVersionCommit } from "./release-version.mjs";
-import { checkInstalledQaInputs } from "./release-qa-inputs.mjs";
 import { desktopUpdaterTrust } from "./desktop-updater-trust.mjs";
 
 export const PREFLIGHT_OK = "ok";
@@ -174,15 +173,6 @@ export function collectReleasePreflight({
       checks.push(ok("updater-trust", "resolved the updater signing key for " + platform));
     } catch (error) {
       checks.push(fail("updater-trust", error.message, "align the selected client's updater public key with the release signing key"));
-    }
-  }
-  // The native sign half is the first operation that could consume a
-  // version. Resolve prerequisites here, before any installer is signed.
-  if (signOnly) {
-    try {
-      checks.push(ok("installed-qa", checkInstalledQaInputs({ qa: config.qa, appRoot, platform, release: releaseSource })));
-    } catch (error) {
-      checks.push(fail("installed-qa", error.message, "check qa, critical journeys and the approved runner on the signing host"));
     }
   }
   return checks;

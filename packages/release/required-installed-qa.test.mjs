@@ -9,7 +9,7 @@ import {
 } from "./release-qa-fixtures.mjs";
 
 for (const platform of ["mac", "win"]) {
-  test("matching installed QA permits publication on " + platform, (t) => {
+  test("matching installed QA is reported as passed on " + platform, (t) => {
     const root = gitFixture();
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const releaseId = releaseIdOf(root);
@@ -22,7 +22,7 @@ for (const platform of ["mac", "win"]) {
     assert.equal(accepted.receiptDigest, receipt.digest);
   });
 
-  test("installed QA is mandatory for desktop publication on " + platform, (t) => {
+  test("an installed QA receipt that does not match is not called passed on " + platform, (t) => {
     const root = gitFixture();
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const releaseId = releaseIdOf(root);

@@ -62,10 +62,9 @@ test("loadAdmissionPolicy loads host approvals when dir is a symlink to the runn
   const body = { sha256: sha("b"), version: "0.10.26", platform: "mac", set_by: "adrian", since: "2026-12-19" };
   const mac = createHmac("sha256", key).update(`rightkit-qa-runner-approval/1\n${canonicalJson(body)}`).digest("hex");
   const approvalsFile = path.join(support, HOST_RUNNER_APPROVALS_FILE);
-  fs.writeFileSync(path.join(support, "qa-receipt-key.token"), key);
   fs.writeFileSync(approvalsFile, `${JSON.stringify({ schema: 1, approvedRunners: [{ ...body, mac }] }, null, 2)}\n`);
   try {
-    const loaded = loadAdmissionPolicy({ dir: link, baseline: false, env: { ...process.env, HOME: home, USERPROFILE: home, APPDATA: path.dirname(support) } });
+    const loaded = loadAdmissionPolicy({ dir: link, baseline: false, approvalKey: key, env: { ...process.env, HOME: home, USERPROFILE: home, APPDATA: path.dirname(support) } });
     assert.equal(loaded.hostApprovals, 1, "symlinked dir must resolve to here via realpathSync");
     assert.ok(loaded.policy.approvedRunners.some((runner) => runner.sha256 === sha("b") && runner.source === "host"));
   } finally {

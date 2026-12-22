@@ -4,10 +4,11 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import fs from "node:fs";
 import { spawnSync } from "./background-process.mjs";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { CommandSpecError, loadAppConfig, resolveInvocation, validateStep } from "./command-spec.mjs";
 import { defaultReleaseConfigFile } from "./release-config.mjs";
 import { doorRefusal } from "./door.mjs";
+import { resolveCommand } from "./command-resolve.mjs";
 import { doorContextFor } from "./source-split.mjs";
 
 export function parseWebBuildArgs(argv) {
@@ -37,33 +38,16 @@ export function webBuildDoorRefusal({ appRoot, env = process.env, spawnSyncFn = 
   return requireDoor({ cwd: appRoot, env, run: spawnSyncFn, command: "right-release web-build", stage: "check" });
 }
 
-export function typecheckOnlyTsc(invocation, { readFile = (f) => readFileSync(f, "utf8") } = {}) {
-  const script = String(invocation.args?.find((a) => /(^|[\\/])typescript[\\/]bin[\\/]tsc$/.test(String(a))) ?? "");
-  if (!script) return false;
-  const args = invocation.args.slice(invocation.args.indexOf(script) + 1).map(String);
-  if (args.includes("--noEmit")) return true;
-  if (args.some((a) => a === "--build" || a === "-b")) return false;
-  const p = args.indexOf("-p") >= 0 ? args.indexOf("-p") : args.indexOf("--project");
-  let file = p >= 0 ? args[p + 1] : "tsconfig.json";
-  if (!file) return false;
-  file = path.resolve(invocation.cwd ?? ".", file);
-  if (!/\.json$/i.test(file)) file = path.join(file, "tsconfig.json");
-  try {
-    const text = readFile(file).replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"])\/\/.*$/gm, "$1").replace(/,(\s*[}\]])/g, "$1");
-    return JSON.parse(text)?.compilerOptions?.noEmit === true;
-  } catch { return false; }
-}
-
-export const directWebLaunch = (cmd, args) => ({ command: cmd, args });
+export const directWebLaunch = (cmd, args, { env = process.env, cwd, platform = process.platform } = {}) =>
+  platform === "win32" && cmd === "pnpm" ? resolveCommand(cmd, args, { root: cwd, env, platform }) : { command: cmd, args };
 
 function doorError(refusal) { const error = new Error(refusal); error.code = "RK_DOOR"; return error; }
 
-export function runWebBuild(steps, { appRoot, env = process.env, dryRun = false, spawnSyncFn = spawnSync, requireDoor = doorRefusal, log = console.log, door = directWebLaunch, readFile } = {}) {
+export function runWebBuild(steps, { appRoot, env = process.env, dryRun = false, spawnSyncFn = spawnSync, requireDoor = doorRefusal, log = console.log, door = directWebLaunch } = {}) {
   const refusal = webBuildDoorRefusal({ appRoot, env, spawnSyncFn, requireDoor });
   if (refusal) throw doorError(refusal);
   for (const step of steps) {
     const invocation = resolveInvocation(step, { appRoot, baseEnv: env });
-    if (typecheckOnlyTsc(invocation, readFile ? { readFile } : {})) { log(`skipped (type-check only; Class A ran tsc for this commit): ${[invocation.cmd, ...invocation.args].join(" ")}`); continue; }
     log(`${dryRun ? "[dry-run] " : ""}${[invocation.cmd, ...invocation.args].join(" ")}`);
     if (dryRun) continue;
     const target = door(invocation.cmd, invocation.args, { env: invocation.env, stepEnv: step.env, cwd: invocation.cwd, exists: existsSync });

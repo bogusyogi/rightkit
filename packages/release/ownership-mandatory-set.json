@@ -380,6 +380,15 @@
       "id": "M20",
       "name": "QA",
       "profile": "desktop",
+      "satisfiedBy": [
+        {
+          "name": "rightkit-qa-host",
+          "ecosystem": "cargo",
+          "min": "0.1.0",
+          "registryMax": "0.1.0",
+          "allowDev": true
+        }
+      ],
       "owners": [
         {
           "name": "rightkit-qa",
@@ -539,6 +548,15 @@
       "id": "M20",
       "name": "QA",
       "profile": "cli",
+      "satisfiedBy": [
+        {
+          "name": "rightkit-qa-host",
+          "ecosystem": "cargo",
+          "min": "0.1.0",
+          "registryMax": "0.1.0",
+          "allowDev": true
+        }
+      ],
       "owners": [
         {
           "name": "rightkit-qa",

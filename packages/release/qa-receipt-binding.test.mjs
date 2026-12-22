@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { QA_RECEIPT_RETIRED, qaReceiptFromSealed, qaReceiptProblem, sealedQaReceiptProblem } from "./step1c.mjs";
-import { admitInstalledQa, installedQaRecordPath, sealedL18Problem } from "./release-qa-audit.mjs";
+import { admitInstalledQa, installedQaRecordPath, reportInstalledQa, sealedL18Problem } from "./release-qa-audit.mjs";
 import { qaReceiptPath, readQaReceipt } from "./release-qa-receipt.mjs";
 import { gateOpts, gitFixture, manifestOf, policyWith, releaseIdOf, SHA, writeHardenedReceipt } from "./release-qa-fixtures.mjs";
 import { COMPILE_TIER_IDS, RULES, tierOf } from "./app-check.mjs";
@@ -69,12 +69,12 @@ test("L18: a receipt file swapped after admission does not change what L18 evalu
   } finally { fs.rmSync(fx, { recursive: true, force: true }); }
 });
 
-test("L18: upload-release, publish-update and github-release refuse --qa-receipt and read the sealed receipt after the policy-mode admission", () => {
+test("L18: upload-release, publish-update and github-release refuse --qa-receipt and report the sealed receipt without deciding on it", () => {
   for (const file of ["upload-release.mjs", "publish-update.mjs", "github-release.mjs"]) {
     const src = fs.readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
     assert.match(src, /--qa-receipt.*QA_RECEIPT_RETIRED/, `${file} refuses --qa-receipt`);
-    assert.match(src, /sealedL18Problem\(\{ verifiedReceipt: admitted\.verifiedReceipt,[^}]*sealedPackageSha256: sealedDigests \}\)/, `${file} binds the sealed receipt to the sealed digests`);
-    assert.ok(src.indexOf("admitInstalledQa({") < src.indexOf("sealedL18Problem({"), `${file} derives L18 from the receipt admitInstalledQa verified`);
+    assert.match(src, /^ *reportInstalledQa\(\{[^}]*sealedPackageSha256: sealedDigests \}/m, `${file} reports on the sealed digests`);
+    assert.doesNotMatch(src, /admitInstalledQa|sealedL18Problem/, `${file} takes no refusal from QA`);
     assert.doesNotMatch(src, /qaReceiptFileProblem/, `${file} no longer reads an unsealed receipt file`);
   }
   assert.equal(QA_RECEIPT_RETIRED, "--qa-receipt is retired: L18 reads the sealed installed receipt");
@@ -86,4 +86,23 @@ test("GC-A30: commit-citations, version-already-sealed, sign-receipt-in-snapshot
     assert.ok(COMPILE_TIER_IDS.has(id), `${id} is compile tier`);
     assert.equal(tierOf(RULES.find((rule) => rule.id === id)), "compile");
   }
+});
+
+test("publication goes on without a passing QA receipt and says so", () => {
+  const fx = gitFixture();
+  try {
+    const releaseId = releaseIdOf(fx);
+    const manifest = manifestOf(fx, releaseId);
+    const lines = [];
+    const report = (digests) => reportInstalledQa({ ...gateOpts(fx, releaseId, "mac", { manifest }), sealedPackageSha256: digests }, { policy: policyWith(), pid: 1111, provider: "r2", log: (line) => lines.push(line) });
+    assert.match(report([SHA("a")]).problem, /no installed QA receipt/);
+    writeHardenedReceipt(fx, { platform: "mac", releaseId });
+    assert.deepEqual(report([SHA("a")]), { passed: true, problem: null });
+    const record = installedQaRecordPath({ repoRoot: fx, releaseId, platform: "mac" });
+    assert.equal(fs.existsSync(record), true);
+    assert.match(report([SHA("9")]).problem, /not the sealed package/);
+    assert.equal(fs.existsSync(record), false, "a passed record does not outlive a receipt that no longer passes");
+    assert.equal(lines.length, 3);
+    for (const line of lines) assert.match(line, /publication does not depend on it$/);
+  } finally { fs.rmSync(fx, { recursive: true, force: true }); }
 });

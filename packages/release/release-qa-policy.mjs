@@ -199,7 +199,7 @@ function approveOnHost(entry, { file = hostRunnerApprovalsPath(), key = hostKey(
  * The shipped policy, plus this host's approvals when it is the running package's own policy (`host` unset and `dir` the package), or
  * when `host` names the file and key. A policy read from another directory (a checkout being edited) is shown as written.
  */
-export function loadAdmissionPolicy({ dir = here, baseline, baselineRef, env = process.env, gitRunner, host } = {}) {
+export function loadAdmissionPolicy({ dir = here, baseline, baselineRef, env = process.env, gitRunner, host, approvalKey = hostKey(env) } = {}) {
   const file = path.join(dir, QA_ADMISSION_POLICY_FILE);
   if (!existsSync(file)) throw new QaPolicyError(`QA admission policy is missing (${QA_ADMISSION_POLICY_FILE}); it ships with @rightkit/release and is never optional`);
   const policy = parsePolicyText(readFileSync(file, "utf8"), QA_ADMISSION_POLICY_FILE);
@@ -219,7 +219,7 @@ export function loadAdmissionPolicy({ dir = here, baseline, baselineRef, env = p
     if (problems.length) throw new QaPolicyError(`QA admission policy weakens its baseline: ${problems.join("; ")}`);
   }
   const hostSource = host === undefined ? (realOrResolve(dir) === realOrResolve(here) ? {} : false) : host;
-  const hostRunners = hostSource === false ? [] : loadHostRunnerApprovals({ file: hostSource.file ?? hostRunnerApprovalsPath({ env }), key: hostSource.key ?? hostKey(env) });
+  const hostRunners = hostSource === false ? [] : loadHostRunnerApprovals({ file: hostSource.file ?? hostRunnerApprovalsPath({ env }), key: hostSource.key ?? approvalKey });
   const shipped = new Set(policy.approvedRunners.map(runnerKey));
   const approvedRunners = [...policy.approvedRunners, ...hostRunners.filter((runner) => !shipped.has(runnerKey(runner)))]
     .filter((runner) => !policy.revokedRunners?.includes(runner.sha256));

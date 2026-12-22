@@ -8,7 +8,7 @@ Owners come from `packages/release/rightkit-ownership.json`, which the ownership
 - Detection: `fingerprinted` when the owner declares dependency or source fingerprints; `declaration-only` when it declares ownership without a precise fingerprint. A declared dependency alone does not prove integration.
 - Published availability: `published` means a registry version is recorded. `staged` means a version is prepared and unverified on the registry.
 
-Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 310 (58 with fingerprints, 252 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -158,6 +158,7 @@ Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners 
 | evidence-governance | `rightkit-evidence-governance` | none | declaration-only | 0 | rightkit-evidence-governance: published 0.1.1 (crates.io) |
 | evidence-report | `rightkit-evidence-report` | none | declaration-only | 0 | rightkit-evidence-report: published 0.1.1 (crates.io) |
 | feed-parse | `rightkit-feed` | none | declaration-only | 0 | rightkit-feed: published 0.1.0 (crates.io) |
+| feedback-transport | `rightkit-feedback` | none | declaration-only | 0 | rightkit-feedback: published 0.1.0 (crates.io) |
 | file-index | `rightkit-fsindex` | advise | fingerprinted | 4 (0 block, 4 advise) | rightkit-fsindex: published 0.6.5 (crates.io) |
 | file-watching | `rightkit-file-watch` | advise | fingerprinted | 3 (0 block, 3 advise) | rightkit-file-watch: published 0.4.4 (crates.io) |
 | finance-ledger | `rightkit-ledger` | none | declaration-only | 0 | rightkit-ledger: none recorded |
@@ -244,6 +245,7 @@ Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners 
 | presence | `rightkit-presence` | none | declaration-only | 0 | rightkit-presence: published 0.1.2 (crates.io) |
 | privileged-helper | `rightkit-privileged-helper` | none | declaration-only | 0 | rightkit-privileged-helper: published 0.2.1 (crates.io) |
 | prompt-recipes | `rightkit-prompt-recipes` | none | declaration-only | 0 | rightkit-prompt-recipes: published 0.2.1 (crates.io) |
+| qa-dev-entry | `rightkit-qa-host` | none | declaration-only | 0 | rightkit-qa-host: published 0.1.0 (crates.io) |
 | qa-evidence | `@rightkit/qa` | advise | fingerprinted | 2 (0 block, 2 advise) | @rightkit/qa: published 0.7.0 (npm) |
 | release-tooling | `@rightkit/release` | advise | fingerprinted | 10 (0 block, 10 advise) | @rightkit/release: published 0.6.118 (npm) |
 | remote-agent-gateway | `rightkit-remote-gateway` | none | declaration-only | 0 | rightkit-remote-gateway: published 0.1.11 (crates.io) |

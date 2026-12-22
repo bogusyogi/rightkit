@@ -355,6 +355,11 @@ export function checkApp(root, { data = loadData(), profile, amendments = [], de
     }
     if (record.role && record.role !== "absent" && declaredNa) problems.push(`${id}: notApplicable.${id} is declared but the applicability record says role ${record.role}`);
   }
+  // A row's successor stands in for all of its owners once the app declares it.
+  for (const row of applicable) {
+    const successor = (row.satisfiedBy ?? []).filter((o) => judge({ ...o, rows: [row.id] }, facts).status === "ok");
+    if (successor.length) row.owners = successor;
+  }
   const owners = [...requirements(applicable).values()].map((req) => { const result = judge(req, facts); return { ...result, declarationStatus: result.status }; });
   const profileStatus = !data.profiles[active] ? "unknown-profile" : (data.profiles[active].ratified === false || !data.rows.some((r) => r.profile === active)) ? "unratified" : null;
   if (profileStatus) {

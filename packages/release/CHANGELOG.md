@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.120-rc.17
+
+- QA no longer decides a release (docs/design/SUITE-QA-ARCHITECTURE.md, section 4). `publish-update`, `upload-release` and `github` print whether an installed QA receipt passed and go on; packaging has no `installed-qa` check; `ship` runs no QA step. `right-release qa` and its receipt checks are unchanged.
+- `rightkit-qa-host` in an app's dev entry stands in for `rightkit-qa`, `@rightkit/qa` and `@rightkit/qa-chrome` (row M20) and is a QA lane for packaging's adoption check. It and `rightkit-feedback` are in the ownership list, so an app may depend on them.
+- `right-release web-build` runs a type-check-only `tsc` step. It skipped one because Class A was said to have run it, and no gate check runs `tsc`.
+- On Windows a `pnpm` step in `web.build` starts pnpm's own script, so it no longer ends with `ENOENT`.
+
 ## 0.6.120-rc.16
 
 - `right-release session-run` registers its Windows task at normal priority. Tasks it started before ran below normal, and so did every build inside them.

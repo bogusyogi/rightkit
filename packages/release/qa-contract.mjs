@@ -62,6 +62,7 @@ export const QA_EXEMPTIONS_FILE = "qa-adoption-exemptions.json";
 const NPM_QA = "@rightkit/qa";
 const NPM_QA_CHROME = "@rightkit/qa-chrome";
 const CARGO_QA = "rightkit-qa";
+const CARGO_QA_HOST = "rightkit-qa-host";
 const NPM_SECTIONS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
 const SKIP_DIRS = /^(node_modules(\..*)?|target|vendor|dist|build|\.build|\.git|\.cache|\.right-release)$/;
 const MAX_DEPTH = 6;
@@ -206,17 +207,17 @@ export function evaluateQaAdoption({ appRoot, repoRoot, app }, deps = {}) {
       try { manifest = JSON.parse(text); } catch { unreadable.push(`${file}: not valid JSON`); continue; }
       for (const name of [NPM_QA, NPM_QA_CHROME]) for (const pin of npmQaPins(manifest, name)) pins.push({ ecosystem: "npm", name, file, ...pin });
     } else {
-      for (const pin of cargoQaPins(text)) pins.push({ ecosystem: "cargo", name: CARGO_QA, file, ...pin });
+      for (const name of [CARGO_QA, CARGO_QA_HOST]) for (const pin of cargoQaPins(text, name)) pins.push({ ecosystem: "cargo", name, file, ...pin });
     }
   }
   const label = app ?? "this app";
-  const adopted = [...new Set(pins.filter((pin) => pin.name === NPM_QA || pin.name === CARGO_QA).map((pin) => pin.name))];
+  const adopted = [...new Set(pins.filter((pin) => pin.name !== NPM_QA_CHROME && (pin.name !== CARGO_QA_HOST || pin.version)).map((pin) => pin.name))];
   const nativeApple = deps.nativeAppleLanes ?? nativeAppleUiTestLanes(appRoot, deps);
   const lane = [...(exists(path.join(appRoot, "right-qa.config.mjs")) ? ["native wdio lane (right-qa.config.mjs)"] : []), ...nativeApple, ...adopted];
   const refusals = [];
   const warnings = [];
   if (lane.length === 0) {
-    refusals.push(`RightKit QA is mandatory for every Orthic Labs app, and ${label} has no QA lane: no right-qa.config.mjs, no XCUITest target, no ${NPM_QA} in a package.json, no ${CARGO_QA} in a Cargo.toml${unreadable.length ? ` (unreadable: ${unreadable.join("; ")})` : ""}. Adopt it: add ${NPM_QA} to devDependencies (plus ${NPM_QA_CHROME} for a web UI) and/or ${CARGO_QA} to Cargo.toml [dev-dependencies], add the rightkit-qa floor run (smoke.launch, journey), see docs/ADOPTION.md, then run: node rightkit-drift.mjs --apply. Only a repository that is not an app is exempt (${QA_EXEMPTIONS_FILE}); an app cannot opt out`);
+    refusals.push(`RightKit QA is mandatory for every Orthic Labs app, and ${label} has no QA lane: no right-qa.config.mjs, no XCUITest target, no ${NPM_QA} in a package.json, no ${CARGO_QA_HOST} in a Cargo.toml${unreadable.length ? ` (unreadable: ${unreadable.join("; ")})` : ""}. Adopt it: add ${CARGO_QA_HOST} to the app's private dev entry crate (docs/design/SUITE-QA-ARCHITECTURE.md). Only a repository that is not an app is exempt (${QA_EXEMPTIONS_FILE}); an app cannot opt out`);
   }
   const lagging = pins
     .map((pin) => ({ ...pin, latest: pin.version && latestFor(versions, pin.ecosystem, pin.name) }))
