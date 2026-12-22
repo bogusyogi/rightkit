@@ -103,7 +103,7 @@ export function beginArtifactLease({ app, version, managedRoot, now = Date.now()
       if (keepCreatedAt && previous.app === app && previous.version === version && Number.isFinite(previous.createdAt) && previous.createdAt <= now) createdAt = previous.createdAt;
       const state = leaseOwnerState(previous, { host: ownerHost, processIdentity });
       const sameOwner = previous.ownerPid === ownerPid && (!previous.ownerHost || previous.ownerHost === ownerHost)
-        && (!previous.ownerStartTime || !identity.startTime || previous.ownerStartTime === identity.startTime);
+        && (!previous.ownerStartTime || !identity.startTime || sameStart(previous.ownerStartTime, identity.startTime));
       if (state !== "dead-pid" && state !== "pid-reused" && isActiveLease(previous, now, { host: ownerHost, processIdentity }) && !sameOwner) {
         throw new Error(`artifact lease is held by PID ${previous.ownerPid}: ${app}@${version}`);
       }
@@ -349,11 +349,14 @@ function safeRemove(target) {
   rmSync(target, { recursive: true, force: true });
 }
 
+// On Windows the fallback reading below ends one digit earlier than `StartTime` (100 ns ticks cut to microseconds).
+const startKey = (value) => (/^\d{18}$/.test(value) ? value.slice(0, -1) : value);
+const sameStart = (a, b) => startKey(a) === startKey(b);
 function leaseOwnerState(marker, { host = os.hostname(), processIdentity = artifactProcessIdentity } = {}) {
   if (Number(marker.ownerPid) <= 0 || (marker.ownerHost && marker.ownerHost !== host)) return "unknown";
   const identity = processIdentity(marker.ownerPid);
   if (!identity.alive) return "dead-pid";
-  if (marker.ownerStartTime && identity.startTime && marker.ownerStartTime !== identity.startTime) return "pid-reused";
+  if (marker.ownerStartTime && identity.startTime && !sameStart(marker.ownerStartTime, identity.startTime)) return "pid-reused";
   return "live";
 }
 
@@ -368,7 +371,8 @@ export function artifactProcessIdentity(pid, { platform = process.platform, run 
   if (!alive(pid)) return { alive: false, startTime: null };
   const result = platform === "win32"
     ? run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-      `(Get-Process -Id ${Number(pid)} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`], { encoding: "utf8", timeout: 3000, shell: false })
+      // `StartTime` is refused for a process of another user or an elevated one; the process list still names its creation time.
+      `$t = try { (Get-Process -Id ${Number(pid)} -ErrorAction Stop).StartTime } catch { $null }; if (-not $t) { $t = (Get-CimInstance Win32_Process -Filter 'ProcessId=${Number(pid)}' -ErrorAction Stop).CreationDate }; $t.ToUniversalTime().Ticks`], { encoding: "utf8", timeout: 8000, shell: false })
     : run("/bin/ps", ["-p", String(pid), "-o", "lstart="], {
       encoding: "utf8", timeout: 1000, shell: false, env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
     });

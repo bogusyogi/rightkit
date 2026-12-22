@@ -19,7 +19,7 @@ import { assertSecurityPolicy } from "./security-policy.mjs";
 import { refreshRuntimeManifests, validateRuntimeManifestPaths } from "./runtime-manifest-refresh.mjs";
 import { assertStageReceiptGuard, validateStageReceiptConfig } from "./stage-receipt.mjs";
 import { assertPluginMatchesApp } from "./plugin-delivery.mjs";
-import { DECLARED_UNRELATED_POLICY, declaredUnrelatedRefusal, releaseArtifactPaths } from "./hosted-workflow-policy.mjs";
+import { DECLARED_UNRELATED_POLICY, declaredUnrelatedRefusal, isGateHomePruneJob, releaseArtifactPaths } from "./hosted-workflow-policy.mjs";
 import { assertNativeIosPrepareHasManifest, assertPrimaryReleaseCheckout, dirtyBuildInputs, resolveReleaseBuildInputs } from "./release-invocation.mjs";
 import { gitRootOf, isSnapshotSource, resolveReleaseSource, sourceRootOf } from "./release-source-identity.mjs";
 import { lockfileDigestsForBuild, verifyLockfileDigestForSeal } from "./sealed-file-binding.mjs";
@@ -1704,6 +1704,8 @@ async function validateHostedWorkflows(root, appName, workflows, policy, artifac
       && manifest?.concurrency?.mainPushes !== "queue"
       && SUPERSEDE_JOB_HEAD.test(supersedeSource)
       && !/^\s*-?\s*uses:/m.test(supersedeSource);
+    const pruneSpan = workflow === "ci.yml" ? jobSpan("gate-home-prune") : null;
+    const protectedPrune = pruneSpan !== null && isGateHomePruneJob(source.slice(pruneSpan.start, pruneSpan.end));
     const signExistingSpan = workflow === "sign-existing.yml" ? jobSpan("sign-existing") : null;
     let protectedSignExisting = false;
     if (workflow === "sign-existing.yml") {
@@ -1731,6 +1733,7 @@ async function validateHostedWorkflows(root, appName, workflows, policy, artifac
       || writePermissions.some(({ name, index }) => {
         if (protectedRegenerate && inside(index, regenerateSpan) && allowedRegeneratePermissions.has(name)) return false;
         if (protectedSupersede && inside(index, supersedeSpan) && name === "actions") return false;
+        if (protectedPrune && inside(index, pruneSpan) && name === "actions") return false;
         return name === "id-token"
           ? !(protectedWindowsSigning && inside(index, windowsSpan))
           : name !== "contents" || !protectedReleasePublish || !inside(index, publishSpan);

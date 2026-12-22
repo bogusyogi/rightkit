@@ -8,7 +8,7 @@ import { typecheckCommand } from "./scan-steps.mjs";
 
 // An app with a frontend in web/, a package it declares in shared/, and a folder it does not name in other/.
 function app() {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-typecheck-")));
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "rk-typecheck-"))); // .native also expands a Windows short name (RUNNER~1)
   const write = (rel, text) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
   write("web/package.json", '{"name":"web"}\n');
   write("web/tsconfig.json", '{"compilerOptions":{"strict":true},"include":["src"]}\n');

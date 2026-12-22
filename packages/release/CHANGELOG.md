@@ -1,4 +1,9 @@
 # Changelog
+## 0.6.120-rc.18
+- Packaging accepts the `gate-home-prune` job that `@rightkit/ci` 0.5.4 renders into a managed `ci.yml`. Its `actions: write` deletes old caches; it was refused as a release permission.
+- An artifact lease held by a process that ended is released when Windows gave its process number to a system process (#2490). A build started over SSH and seen from the desktop still counts as live.
+- A Mac app's sidecar is built with the app's minimum macOS version. Without it, Cargo recompiled every shared C and Objective-C crate for the sidecar and again for the app, in every build.
+- `publish-local cargo` on Windows unpacks with the system's own `tar.exe`, also from Git Bash, and its refusal carries tar's message (#1972).
 
 ## 0.6.120-rc.17
 
