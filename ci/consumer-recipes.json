@@ -1353,7 +1353,7 @@
           "@rightkit/license": "0.3.6",
           "@rightkit/logs": "0.1.9",
           "@rightkit/markdown-editor": "0.3.1",
-          "@rightkit/media-ui": "0.3.7",
+          "@rightkit/media-ui": "0.3.8",
           "@rightkit/onboarding": "0.6.14",
           "@rightkit/outdated": "0.3.1",
           "@rightkit/pdf-ui": "0.3.1",
@@ -1388,7 +1388,7 @@
       "files": {
         "ci/consumers/npm/document-workspace/README.md": "b42f51dec6c13e377372b9611a5af357e8baa15d9c89e7f7a314107ee49082b8",
         "ci/consumers/npm/document-workspace/consumer.mjs": "15828ba90bbadefb4611d85d0a4a24c5a19f5a4361ad1473bb7859622b227a41",
-        "ci/consumers/npm/document-workspace/package.json": "fcbd3c63b14695727b5b75c511864fb5d4a2f54af4f77aef8b445af34a8c1b15",
+        "ci/consumers/npm/document-workspace/package.json": "cf0ca38a6746fff873646286fb051f3b6105804c11c71efe00e7eb946e6d2046",
         "ci/consumers/npm/document-workspace/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -1541,7 +1541,7 @@
           "react": "19.3.1",
           "react-dom": "19.3.1",
           "@rightkit/doc-render": "0.2.2",
-          "@rightkit/media-ui": "0.3.7",
+          "@rightkit/media-ui": "0.3.8",
           "@rightkit/platform-ui": "0.4.1",
           "@rightkit/react-shell": "0.7.4",
           "@rightkit/tauri-shell": "0.1.4",
@@ -1557,7 +1557,7 @@
       "files": {
         "ci/consumers/npm/library-ui/README.md": "3ba58ef3d084af9c401a1cf333eaa8cb84bf6fe7bbb672b2dfa4f94c7eaa24f9",
         "ci/consumers/npm/library-ui/consumer.mjs": "9c3421ad31bf85c65178686b246af182a2b8ae2ed7bbc2f14c20a9bf7d3d0d1f",
-        "ci/consumers/npm/library-ui/package.json": "5c8f09e3d310555f5b28f155cbfe9f15b0450de8a381260168b06de37c1fc978",
+        "ci/consumers/npm/library-ui/package.json": "7bd1e5806a9b7649663c5a8280d70fcdc99aad553c9db8418c2d01d82cbd8ee1",
         "ci/consumers/npm/library-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -1729,7 +1729,7 @@
           "@rightkit/legal-ui": "0.4.2",
           "@rightkit/license": "0.3.2",
           "@rightkit/logs": "0.1.6",
-          "@rightkit/media-ui": "0.3.7",
+          "@rightkit/media-ui": "0.3.8",
           "@rightkit/onboarding": "0.6.5",
           "@rightkit/platform-ui": "0.4.1",
           "@rightkit/react-shell": "0.7.4",
@@ -1745,7 +1745,7 @@
       "files": {
         "ci/consumers/npm/media-gen-ui/README.md": "8ed3997aa069bd5cc71166db28764263f74408ec4b48f160dd03f1795b4f0675",
         "ci/consumers/npm/media-gen-ui/consumer.mjs": "7964c962df0dc90460cdb31fd00a3d09c7d7d7280b4f9e25b5d6e339079ca5e7",
-        "ci/consumers/npm/media-gen-ui/package.json": "80ae5bb2fdbcc7875d15f0a8d7bfb00b8dccff90b8f3f213aea66a966a79d2fb",
+        "ci/consumers/npm/media-gen-ui/package.json": "05e077dcb0a9546a75844912fe10dbadd1f11563cfea6fef7e7b40f489a3216f",
         "ci/consumers/npm/media-gen-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -1885,7 +1885,7 @@
           "@rightkit/legal-ui": "0.4.2",
           "@rightkit/license": "0.3.2",
           "@rightkit/logs": "0.1.6",
-          "@rightkit/media-ui": "0.3.7",
+          "@rightkit/media-ui": "0.3.8",
           "@rightkit/onboarding": "0.6.5",
           "@rightkit/outdated": "0.3.1",
           "@rightkit/platform-ui": "0.4.1",
@@ -1906,7 +1906,7 @@
       "files": {
         "ci/consumers/npm/video-ui/README.md": "0e5cb292a347610536a5c607fa116041fd24c6f408d139b0b574e4e7d1216464",
         "ci/consumers/npm/video-ui/consumer.mjs": "7329042092039db176a181f15825821273a6e9b04cec85beb4d76d1b5a237b8e",
-        "ci/consumers/npm/video-ui/package.json": "526c96369be2f10023c233f7c0e16af5056043f41b53835d8488265797fb5617",
+        "ci/consumers/npm/video-ui/package.json": "d41f1880e20ef0e7dce6ab4a2cbe68c3a3e71fed89c7f1190fc2c5dfa5ccc66a",
         "ci/consumers/npm/video-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
