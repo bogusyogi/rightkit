@@ -2,6 +2,7 @@
 
 ## 0.9.0
 
+- #1128: the ChatGPT sign-in builds its pasted-code and callback exchange with `rightkit-oauth` (`authorization_request_for`, `exchange_form`), still sent through the host's `FormPoster`; its own request body and token parser are removed. Needs the `rightkit-oauth` release that adds `exchange_form`. Not compiled.
 - **Breaking:** `ProviderHostOptions` gains `forward_malformed_tool_calls` (exhaustive struct literals must add it): a finished streamed reply delivers a call with bad JSON arguments instead of failing (bogusyogi/coderight#756).
 - `ProviderHostOptions::surface_cut_tool_calls` (new field, off by default): an Anthropic stream delivers each closed tool block at once, so a cut stream names the calls it carried (bogusyogi/coderight#556).
 - With `truncated_tool_call_recovery`, a Codex Responses reply cut inside a call's arguments drops that call and ends with the limit reason instead of failing (bogusyogi/coderight#548).

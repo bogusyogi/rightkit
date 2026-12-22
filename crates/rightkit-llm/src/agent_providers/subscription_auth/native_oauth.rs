@@ -10,8 +10,7 @@ use std::sync::Arc;
 use rightkit_http::{percent_decode, percent_encode as form_encode, CancelToken, Secret};
 use rightkit_oauth::callback::{CallbackBind, CallbackListener, CallbackOptions, LoopbackHost};
 use rightkit_oauth::pkce::{generate_state, Pkce};
-use rightkit_oauth::{OAuthConfig, OAuthError, TokenSet};
-use serde::Deserialize;
+use rightkit_oauth::{AuthorizationRequest, OAuthClient, OAuthConfig, OAuthError, TokenSet};
 
 use crate::agent_providers::subscription_auth::eligibility::SubscriptionEligibility;
 use crate::agent_providers::subscription_auth::types::{
@@ -36,8 +35,8 @@ pub const COMMAND_CODE_AUTH_TIMEOUT_MS: u64 = 120_000;
 pub const COMMAND_CODE_KEY_LIFETIME_MS: i64 = 10 * 365 * 24 * 60 * 60 * 1000;
 
 /// RightKit OAuth configuration for the OpenAI / ChatGPT (Codex) sign-in, built from the
-/// constants above. Used by `rightkit_oauth::credentials::Resolver` for the refresh; the
-/// interactive login in this file keeps its own authorization-code exchange (P-4).
+/// constants above. Used by `rightkit_oauth::credentials::Resolver` for the refresh and by the
+/// interactive login in this file for its authorization-code exchange.
 pub fn openai_oauth_config() -> OAuthConfig {
     let mut config = OAuthConfig::new(OPENAI_CLIENT_ID, OPENAI_AUTHORIZE_URL, OPENAI_TOKEN_URL)
         .with_redirect("localhost", OPENAI_CALLBACK_PORT, OPENAI_CALLBACK_PATH);
@@ -161,30 +160,6 @@ impl FormPoster for HttpFormPoster {
     }
 }
 
-#[derive(Debug, Deserialize)]
-struct OAuthTokenResponse {
-    access_token: String,
-    refresh_token: String,
-    expires_in: i64,
-}
-
-fn parse_token_response(body: &str, provider: &str) -> Result<OAuthTokenResponse, AuthError> {
-    let token: OAuthTokenResponse = serde_json::from_str(body).map_err(|error| {
-        AuthError::oauth(format!(
-            "{provider} token response was invalid JSON: {error}"
-        ))
-    })?;
-    if token.access_token.trim().is_empty()
-        || token.refresh_token.trim().is_empty()
-        || token.expires_in <= 0
-    {
-        return Err(AuthError::oauth(format!(
-            "{provider} token response omitted required fields"
-        )));
-    }
-    Ok(token)
-}
-
 fn parse_query(input: &str, name: &str) -> Option<String> {
     input
         .split_once('?')
@@ -235,34 +210,50 @@ fn authorization_url(state: &str, challenge: &str, originator: &str) -> String {
     format!("{OPENAI_AUTHORIZE_URL}?{query}")
 }
 
-// RIGHTKIT-SERIOUS: OAuthClient::exchange_code cannot take a pasted code with our own verifier, so sign-in fails when port 1455 is busy (report P-4)
-async fn exchange_openai_code(
+/// The `rightkit-oauth` client that owns this flow's exchange request and token parsing. The
+/// request itself goes through [`FormPoster`], so its HTTP client is never used.
+fn openai_exchange_client() -> Result<OAuthClient, AuthError> {
+    OAuthClient::new(
+        openai_oauth_config(),
+        rightkit_http::Client::new(rightkit_http::ClientConfig::default()),
+    )
+    .map_err(|error| AuthError::oauth(error.to_string()))
+}
+
+/// Exchange the code, from the loopback listener or pasted by the person, for tokens.
+async fn redeem_openai_code(
     poster: &dyn FormPoster,
+    client: &OAuthClient,
+    request: &AuthorizationRequest,
     code: &str,
-    verifier: &str,
     signal: AuthSignal,
 ) -> Result<TokenSet, AuthError> {
-    let body = BTreeMap::from([
-        ("grant_type".into(), "authorization_code".into()),
-        ("client_id".into(), OPENAI_CLIENT_ID.into()),
-        ("code".into(), code.into()),
-        ("code_verifier".into(), verifier.into()),
-        ("redirect_uri".into(), OPENAI_REDIRECT_URI.into()),
-    ]);
+    let failed =
+        |error: String| AuthError::oauth(format!("OpenAI Codex token exchange failed: {error}"));
+    let body = client
+        .exchange_form(request, code)
+        .map_err(|error| failed(error.to_string()))?
+        .into_iter()
+        .collect();
     let text = poster
         .post_form(OPENAI_TOKEN_URL, body, signal)
         .await
-        .map_err(|error| {
-            AuthError::oauth(format!("OpenAI Codex token exchange failed: {error}"))
-        })?;
-    let token = parse_token_response(&text, "OpenAI Codex")?;
+        .map_err(failed)?;
+    let tokens =
+        OAuthClient::parse_token_response(&text).map_err(|error| failed(error.to_string()))?;
+    let (Some(refresh), Some(lifetime)) = (&tokens.refresh_token, tokens.expires_in) else {
+        return Err(failed("token response omitted required fields".into()));
+    };
+    if lifetime.is_zero() {
+        return Err(failed("token response omitted required fields".into()));
+    }
     // Sign-in is refused without the routing claim every later request needs.
-    crate::agent_providers::client::openai_account_id_from_token(&token.access_token)
+    crate::agent_providers::client::openai_account_id_from_token(tokens.access_token.expose())
         .ok_or_else(|| AuthError::oauth("OpenAI Codex token did not contain chatgpt_account_id"))?;
     Ok(token_set(
-        token.access_token,
-        Some(token.refresh_token),
-        std::time::Duration::from_secs(token.expires_in.max(1) as u64),
+        tokens.access_token.expose().to_string(),
+        Some(refresh.expose().to_string()),
+        lifetime,
     ))
 }
 
@@ -432,7 +423,11 @@ impl SubscriptionLogin for OpenAICodexOAuth {
                 verifier,
                 challenge,
             } = Pkce::generate().map_err(|error| AuthError::oauth(error.to_string()))?;
-            let state = generate_state().map_err(|error| AuthError::oauth(error.to_string()))?;
+            let client = openai_exchange_client()?;
+            let request = client
+                .authorization_request_for(OPENAI_REDIRECT_URI, verifier.expose())
+                .map_err(|error| AuthError::oauth(error.to_string()))?;
+            let state = request.state.clone();
             let originator = self
                 .originator
                 .as_deref()
@@ -462,10 +457,11 @@ impl SubscriptionLogin for OpenAICodexOAuth {
                 }
             }
             let code = code.ok_or_else(|| AuthError::oauth("Missing authorization code"))?;
-            exchange_openai_code(
+            redeem_openai_code(
                 self.poster.as_ref(),
+                &client,
+                &request,
                 &code,
-                verifier.expose(),
                 interaction.signal(),
             )
             .await

@@ -717,6 +717,38 @@ impl OAuthClient {
         authorization: &AuthorizationRequest,
         code: &str,
     ) -> Result<TokenSet, OAuthError> {
+        let pairs = self.exchange_pairs(authorization, code)?;
+        self.token_request(&pairs, None)
+    }
+
+    /// The form fields [`Self::exchange_code`] posts to the token endpoint, for a host that sends
+    /// the request over its own transport and reads the answer with
+    /// [`Self::parse_token_response`]. The fields hold the code and the PKCE verifier: never log
+    /// them. A confidential client's secret is not among them.
+    pub fn exchange_form(
+        &self,
+        authorization: &AuthorizationRequest,
+        code: &str,
+    ) -> Result<Vec<(String, String)>, OAuthError> {
+        Ok(self
+            .exchange_pairs(authorization, code)?
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect())
+    }
+
+    /// Read a token endpoint's 2xx JSON body as [`Self::exchange_code`] does.
+    pub fn parse_token_response(body: &str) -> Result<TokenSet, OAuthError> {
+        let value: serde_json::Value = serde_json::from_str(body)
+            .map_err(|_| OAuthError::Callback("token response was not JSON".into()))?;
+        parse_tokens(&value, None)
+    }
+
+    fn exchange_pairs<'a>(
+        &'a self,
+        authorization: &'a AuthorizationRequest,
+        code: &'a str,
+    ) -> Result<Vec<(&'a str, &'a str)>, OAuthError> {
         if code.is_empty() {
             return Err(OAuthError::InvalidConfig(
                 "authorization code is empty".into(),
@@ -730,7 +762,7 @@ impl OAuthClient {
             ("code_verifier", authorization.verifier.as_str()),
         ];
         self.push_token_params(&mut pairs);
-        self.token_request(&pairs, None)
+        Ok(pairs)
     }
 
     /// Refresh an access token. A missing refresh token is a reauthorization requirement.
