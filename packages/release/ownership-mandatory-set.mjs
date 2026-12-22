@@ -3,7 +3,9 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "n
 import { loadTomlParse } from "./toml-parser.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
 import { requiresDesktopAgentSurface } from "./ownership-applicability.mjs";
+import { parsePnpmYaml, pnpmProjectDocument } from "./ownership-lockfiles.mjs";
 
 const parseToml = (text) => loadTomlParse()(text);
 
@@ -172,9 +174,9 @@ export function resolveWorkspaceInheritance(manifests) {
 const CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index";
 const fromCratesIo = (pkg) => pkg?.source === CRATES_IO && pkg.name.startsWith("rightkit-");
 
-function nearestLock(root, file) {
+function nearestLock(root, file, name = "Cargo.lock") {
   for (let dir = path.posix.dirname(file); ; dir = path.posix.dirname(dir)) {
-    const rel = dir === "." ? "Cargo.lock" : `${dir}/Cargo.lock`;
+    const rel = dir === "." ? name : `${dir}/${name}`;
     if (existsSync(path.join(root, rel))) return rel;
     if (dir === ".") return null;
   }
@@ -209,6 +211,60 @@ export function carriedCargoOwners(root, facts) {
           const best = carried.get(name);
           if (!best || compareVersions(lowerBound(pkg.version), lowerBound(best.version)) < 0) carried.set(name, { version: pkg.version, through: fact.owner, lock });
         }
+      }
+    }
+  }
+  return carried;
+}
+
+// The app check judges an exported tree, which holds no .git; a checkout answers with the bytes of its last commit.
+function committedText(root, rel) {
+  const git = (...args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
+  try { git("rev-parse", "--is-inside-work-tree"); } catch { return readFileSync(path.join(root, rel), "utf8"); }
+  try { return git("show", `HEAD:./${rel}`); } catch { return null; }
+}
+
+function readPnpmLock(root, rel) {
+  try {
+    const text = committedText(root, rel);
+    const lock = text === null ? null : parsePnpmYaml(pnpmProjectDocument(text));
+    return lock && /^9(?:\.|$)/.test(String(lock.lockfileVersion)) && lock.importers ? lock : null;
+  } catch { return null; }
+}
+
+// The @rightkit packages the app reaches from its own runtime dependencies, each with the version its committed
+// pnpm-lock.yaml holds: the npm side of carriedCargoOwners, with the same limits. An optional peer carries nothing, and a
+// package the app itself lists only for development is not carried, because pnpm hands that copy to whoever asks for the peer.
+export function carriedNpmOwners(root, facts) {
+  const carried = new Map();
+  const locks = new Map();
+  const published = (lock, name, ref) => {
+    if (!name.startsWith("@rightkit/") || typeof ref !== "string" || !/^\d/.test(ref)) return null;
+    const version = ref.split("(")[0], resolution = lock.packages?.[`${name}@${version}`]?.resolution;
+    return resolution?.integrity && !resolution.tarball && !resolution.directory && !resolution.type ? { id: `${name}@${ref}`, name, version } : null;
+  };
+  const npm = facts.filter((fact) => fact.ecosystem === "npm");
+  for (const fact of npm) {
+    if (fact.kind !== "registry" || fact.dev || fact.peer) continue;
+    const rel = nearestLock(root, fact.file, "pnpm-lock.yaml");
+    if (!rel) continue;
+    if (!locks.has(rel)) locks.set(rel, readPnpmLock(root, rel));
+    const lock = locks.get(rel);
+    if (!lock) continue;
+    const importer = lock.importers[path.posix.relative(path.posix.dirname(rel), path.posix.dirname(fact.file)) || "."];
+    const direct = importer?.dependencies?.[fact.owner];
+    const start = direct?.specifier === fact.spec ? published(lock, fact.owner, direct.version) : null;
+    if (!start) continue;
+    const devOnly = new Set(npm.filter((f) => f.file === fact.file && f.dev).map((f) => f.owner));
+    const queue = [start], seen = new Set([start.id]);
+    while (queue.length) {
+      for (const [name, ref] of Object.entries(lock.snapshots?.[queue.shift().id]?.dependencies ?? {})) {
+        const pkg = published(lock, name, ref);
+        if (!pkg || devOnly.has(name) || seen.has(pkg.id)) continue;
+        seen.add(pkg.id);
+        queue.push(pkg);
+        const best = carried.get(name);
+        if (!best || compareVersions(lowerBound(pkg.version), lowerBound(best.version)) < 0) carried.set(name, { version: pkg.version, through: fact.owner, lock: rel });
       }
     }
   }
@@ -406,11 +462,11 @@ export function checkApp(root, { data = loadData(), profile, amendments = [], de
     const successor = (row.satisfiedBy ?? []).filter((o) => judge({ ...o, rows: [row.id] }, facts).status === "ok");
     if (successor.length) row.owners = successor;
   }
-  // An owner the app reaches through a published RightKit crate counts as if the app declared it.
-  const carried = carriedCargoOwners(root, facts);
+  // An owner the app reaches through a published RightKit package counts as if the app declared it.
+  const carried = { cargo: carriedCargoOwners(root, facts), npm: carriedNpmOwners(root, facts) };
   const owners = [...requirements(applicable).values()].map((req) => {
     const result = judge(req, facts);
-    const via = result.status === "missing" && req.ecosystem === "cargo" ? carried.get(req.name) : undefined;
+    const via = result.status === "missing" ? carried[req.ecosystem]?.get(req.name) : undefined;
     if (!via) return { ...result, declarationStatus: result.status };
     const status = compareVersions(lowerBound(via.version), lowerBound(req.min)) >= 0 ? "ok" : "below-required";
     return { ...result, status, declarationStatus: status, declared: via.version, lockResolution: via.version, carriedBy: via.through, evidence: [`${via.lock}: ${via.version} through ${via.through}`] };
