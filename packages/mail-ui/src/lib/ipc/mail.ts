@@ -24,6 +24,8 @@ export interface Thread {
    *  spans wrapped in the sentinel pair from src/lib/highlightSnippet.ts. */
   matching_message_snippet?: string | null;
   match_count?: number;
+  /** Position in a ranked search result; set by the client, not the server. */
+  search_rank?: number;
 }
 
 export interface ThreadListPage {
@@ -208,6 +210,8 @@ export function searchThreads(
   label: string | null = null,
   category: string | null = null,
   before: SearchCursor | null = null,
+  /** Set for relevance order: threads to skip. Null is newest first, paged by `before`. */
+  offset: number | null = null,
 ): Promise<Thread[]> {
   return invoke<Thread[]>("search_threads", {
     query,
@@ -215,6 +219,7 @@ export function searchThreads(
     label,
     category,
     before,
+    offset,
   });
 }
 

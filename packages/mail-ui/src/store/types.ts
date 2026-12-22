@@ -194,6 +194,14 @@ export interface AppFields {
   /** Short note under the search box when meaning results fell back to keywords. */
   meaningNote: string | null;
   searchFocused: boolean;
+  /** Search only the folder or label on screen instead of all mail. */
+  searchHere: boolean;
+  /** Order search results newest first instead of by relevance. */
+  searchNewest: boolean;
+  /** The parser's message for a query it rejects. */
+  searchError: string | null;
+  /** Bumped to run the current search again. */
+  searchRun: number;
   recentSearches: string[];
   savedSearches: SavedSearch[];
   counts: UnreadCounts;

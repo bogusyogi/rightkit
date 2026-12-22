@@ -7,6 +7,7 @@ import { useInboxAttachmentPreview } from "../hooks/useInboxAttachmentPreview.js
 import { useSearchCoverage } from "../hooks/useSearchCoverage.js";
 import { FOLDER_LABEL, keyOf, computeListSource, hasInboxCategories } from "../lib/mail.js";
 import type { Thread } from "../lib/ipc.js";
+import { actionScope } from "../lib/folderActions.js";
 import {
   INBOX_SEARCH_OPERATORS,
   inboxCategoryTabs,
@@ -57,6 +58,10 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
   const setCategory = useAppStore((s) => s.setCategory);
   const setOpenThread = useAppStore((s) => s.setOpenThread);
   const setQuery = useAppStore((s) => s.setQuery);
+  const searchHere = useAppStore((s) => s.searchHere);
+  const setSearchHere = useAppStore((s) => s.setSearchHere);
+  const searchNewest = useAppStore((s) => s.searchNewest);
+  const setSearchNewest = useAppStore((s) => s.setSearchNewest);
   const setView = useAppStore((s) => s.setView);
   const clientIdSet = useAppStore((s) => s.clientIdSet);
   const clientSecretSet = useAppStore((s) => s.clientSecretSet);
@@ -179,6 +184,8 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
     query.trim(),
     unreadOnly ? "unread" : "all",
     sortMode,
+    searchHere ? "here" : "",
+    searchNewest ? "date" : "",
   ].join("|");
   const prevListScopeKey = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -234,6 +241,7 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
     deleteForeverFlow,
     destructiveOn,
     folder,
+    actionScope: actionScope(folder, query, searchHere, activeLabel),
     listLength: listSource.length,
     loadOlderMessages,
     loadingOlder,
@@ -248,6 +256,7 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
     setUnreadOnly,
     someSelected,
     sortMode,
+    searchOrder: query.trim() ? { newest: searchNewest, setNewest: setSearchNewest } : undefined,
     toggleSelectAll,
     totalMore,
     unreadOnly,
@@ -265,7 +274,9 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
     unreadOnly,
   };
   const categoryInput = { category, labelById, setCategory, setOpenThread };
-  const bannerInput = { destructiveOn, emptyFolderFlow, folder, listLength: listSource.length };
+  // Over a search, the banner shows only when the search is narrowed to that folder.
+  const bannerFolder = !query.trim() || (searchHere && !activeLabel) ? folder : "";
+  const bannerInput = { destructiveOn, emptyFolderFlow, folder: bannerFolder, listLength: listSource.length };
 
   return {
     /** False while a thread is open without a reading pane; show only the preview then. */
@@ -285,6 +296,12 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
       : null,
     hasOp,
     toggleOp,
+    /** Search narrowed to the folder or label on screen. */
+    searchHere,
+    toggleSearchHere: () => {
+      setSearchHere((v) => !v);
+      setOpenThread(null);
+    },
     searching,
     folderBanner: inboxFolderBanner(bannerInput),
     toolbar: inboxToolbarModel(toolbarInput),

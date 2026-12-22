@@ -73,8 +73,10 @@ export function searchThreads(args: InvokeArgs) {
       .toLowerCase();
     return textTerms.every((term) => haystack.includes(term));
   });
+  // A set `offset` is relevance paging; the mock keeps date order and skips that many.
+  const offset = typeof args?.offset === "number" ? args.offset : null;
   return matches
-    .filter(afterCursor)
+    .filter((thread) => offset !== null || afterCursor(thread))
     .sort(
       (a, b) =>
         b.last_message_at - a.last_message_at ||
@@ -82,7 +84,7 @@ export function searchThreads(args: InvokeArgs) {
           `${b.account_id}:${b.thread_id}`,
         ),
     )
-    .slice(0, 200);
+    .slice(offset ?? 0, (offset ?? 0) + 200);
 }
 
 export function getThread(args: InvokeArgs) {

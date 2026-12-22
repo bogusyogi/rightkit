@@ -3,6 +3,7 @@
 ## 0.4.0
 - Fix: the thread list pages to the oldest local thread (`list_threads` cursor, unread, sort, limit; new `count_threads` / `countThreads`), then loads older mail from Gmail; `loadThreads(grow)` keeps loaded pages; `threads-invalidated` reloads.
 
+- Search covers all mail but Spam and Trash by default (`searchHere` narrows), ranks by relevance, reports rejected queries (`searchError`), debounces about 200 ms; `useMeaningReady` no longer polls.
 - Add `outboxSendAgain` and `sendQueuedAgain` for a send that used up its attempts; `OutboxRow` gains `attempts` and `given_up`.
 - **Breaking:** the screens left the package; the app draws its own over the models. Removed: the inbox, reader, compose and sidebar views, `Icons`, `AccountSwitcher`, `AttachmentPreviewModal`, `AttachmentPdfPreview`, `AttachmentTypeIcon`, `FindBar`, `ComposeEditor`, `RecipientField`, `RecipientSuggestions`, `BuildInfoLine`, `HeldWorkBar`, `HeldWorkDialog` (the `useHeldWork` model stays), `useCompose`, the five wrapped workspace views and all page CSS. `./components/AccountSwitcher` and `./components/Icons` are no longer exported.
 - `MailWorkspaceProvider` takes an optional `AccountSwitcher`; without it the workspace screens show none.

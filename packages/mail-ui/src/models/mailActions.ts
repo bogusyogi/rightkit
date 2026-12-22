@@ -21,6 +21,7 @@ export async function undoLastAction(): Promise<void> {
   }
   await refresh();
   setReloadKey((k) => k + 1);
+  useAppStore.getState().setSearchRun((n) => n + 1);
 }
 
 /** The recipient, subject and body of a mailto: URL. Throws on a malformed percent escape. */
@@ -49,6 +50,7 @@ export function applyMailView(query: string): void {
   setView("inbox");
   setActiveLabel(null);
   setOpenThread(null);
+  useAppStore.getState().setSearchHere(false);
   setQuery(query);
 }
 

@@ -3,6 +3,7 @@
 ## 0.1.0
 - `mail.list_threads` pages by cursor with optional `unread_only`, `sort`, `limit`; new `mail.count_threads`.
 
+- `mail.search_threads` takes an optional `offset` for relevance order.
 - A scheduled send that failed, offline included, is retried by the sync loop once its time has passed; only the quit drain retried it.
 - Each background sync writes one timing line to the performance log: duration, peak parallel fetches, rate-limit replies and waits.
 - First release: the UI-free engine of a desktop mail app behind a host-supplied configuration.

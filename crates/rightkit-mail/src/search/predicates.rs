@@ -363,5 +363,18 @@ pub fn thread_level_negation(q: &SearchTerms) -> (String, Vec<String>) {
         p.extend(params);
     }
 
+    // `-in:folder` drops the thread as `-label:` does; `anywhere` and unknown names exclude nothing.
+    for folder in &q.negated_in {
+        let label = match folder.as_str() {
+            "DRAFTS" => "DRAFT",
+            "INBOX" | "SENT" | "DRAFT" | "SPAM" | "TRASH" | "STARRED" | "IMPORTANT" => folder,
+            _ => continue,
+        };
+        let (clause, params) = negated_label_clause(label);
+        sql.push_str(" AND ");
+        sql.push_str(&clause);
+        p.extend(params);
+    }
+
     (sql, p)
 }

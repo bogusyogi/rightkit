@@ -174,6 +174,8 @@ export function mailActions(get: StoreGet): MailActions {
         s.setLoadingOlder(true);
         try {
           const page = await fetchNextSearchPage();
+          // A replaced search's page says nothing about the new one.
+          if (page === "superseded") return;
           if (page) s.setResults((prev) => appendPage(prev, page.rows));
           if (!page || page.done) s.setNoMoreOlder(true);
         } catch (e) {
@@ -442,6 +444,7 @@ export function mailActions(get: StoreGet): MailActions {
             if (get().undo?.refs[0] === ref) s.clearUndo();
             s.setErr(String(e));
             s.setReloadKey((k) => k + 1);
+            s.setSearchRun((n) => n + 1);
           });
         // `drafts.delete` is permanent, so the toast offers no Undo.
         s.showUndo(mailLabels().threadDraftDiscarded, [ref], "");

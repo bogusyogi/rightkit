@@ -184,7 +184,9 @@ export function keyOf(t: { account_id: string; thread_id: string }): string {
   return `${t.account_id}:${t.thread_id}`;
 }
 
-export function computeListSource<T extends { unread: boolean; last_message_at: number }>(
+export function computeListSource<
+  T extends { unread: boolean; last_message_at: number; search_rank?: number },
+>(
   threads: T[],
   results: T[],
   query: string,
@@ -193,6 +195,10 @@ export function computeListSource<T extends { unread: boolean; last_message_at: 
 ): T[] {
   const base = query.trim() ? results : threads;
   const filtered = unreadOnly ? base.filter((t) => t.unread) : base;
+  // Ranked search rows stay in the server's order unless oldest first is chosen.
+  if (query.trim() && sortMode === "newest" && filtered.every((t) => t.search_rank !== undefined)) {
+    return [...filtered].sort((a, b) => (a.search_rank ?? 0) - (b.search_rank ?? 0));
+  }
   return [...filtered].sort((a, b) =>
     sortMode === "oldest"
       ? a.last_message_at - b.last_message_at

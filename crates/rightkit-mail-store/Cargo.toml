@@ -24,7 +24,7 @@ base64 = "0.22"
 getrandom = "0.4"
 rightkit-db = { version = "0.5.13", default-features = false, features = ["bundled", "cipher", "statement-cache", "encrypted-lifecycle"], path = "../rightkit-db" }
 rightkit-search = { version = "0.4.1", default-features = false, path = "../rightkit-search" }
-rightkit-mail = { version = "0.1.1", path = "../rightkit-mail" }
+rightkit-mail = { version = "0.1.2", path = "../rightkit-mail" }
 mail-parser = "1.0.6"
 rightkit-google-apis = { version = "0.2.0", path = "../rightkit-google-apis" }
 rightkit-cache = { version = "0.2.3", path = "../rightkit-cache" }

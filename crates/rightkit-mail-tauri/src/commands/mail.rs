@@ -120,6 +120,7 @@ pub async fn search_threads(
     label: Option<String>,
     category: Option<String>,
     before: Option<SearchCursor>,
+    offset: Option<usize>,
 ) -> Result<serde_json::Value, String> {
     let before = before.map(|c| {
         serde_json::json!({
@@ -137,6 +138,7 @@ pub async fn search_threads(
             "label": label,
             "category": category,
             "before": before,
+            "offset": offset,
         }),
     )
     .await
