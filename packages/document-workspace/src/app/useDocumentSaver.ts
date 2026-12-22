@@ -35,8 +35,8 @@ import {
   getImageEditSnapshot,
 } from "@rightkit/media-ui";
 import { clearDraft, clearFileDraft, reloadCount } from "./documentDrafts.js";
-import { errorMessage } from "@rightkit/document-core/state/errors";
 import { logEvent, logPerf, type DiagnosticEvent } from "@rightkit/document-core/state/diagnostics";
+import { pdfEditRefusal } from "../documents/pdf/pdfEditRefusal.js";
 import { toast } from "@rightkit/platform-ui/headless";
 import { incDiskWrites } from "@rightkit/document-core/documents/perfEventCounters";
 import type { ImageSaveFunction, ImageSavePayload } from "@rightkit/media-ui";
@@ -92,7 +92,7 @@ function saveSucceeded(
 }
 
 function saveErrorMessage(error: unknown): string {
-  return `Couldn’t save. ${errorMessage(error)}`;
+  return `Couldn’t save. ${pdfEditRefusal(error)}`;
 }
 
 /** Shared performSave failure tail: surface the error and log it, returning null. */

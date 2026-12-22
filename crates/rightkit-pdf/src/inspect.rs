@@ -1083,24 +1083,204 @@ fn font_program_is_embedded(doc: &Document, font_dict: &Dictionary) -> bool {
         .is_some_and(|d| d.has(b"FontFile") || d.has(b"FontFile2") || d.has(b"FontFile3"))
 }
 
-/// Codes listed in a `/Differences` array (mirrors the engine's own cursor rule: an integer sets
-/// the next code, every name takes one code and advances).
-fn differences_codes(items: &[Object]) -> HashSet<u32> {
-    let mut codes = HashSet::new();
+/// Most decoded bytes of one embedded font program, and most glyph names read from it.
+const MAX_FONT_PROGRAM_BYTES: usize = 32 * 1024 * 1024;
+const MAX_FONT_GLYPH_NAMES: usize = 4096;
+
+/// The codes of a simple font whose glyphs its embedded program really holds. `None` when no
+/// program is embedded, so there is nothing to check. A subset holds only the glyphs its document
+/// used; writing any other code shows an empty box. A program that cannot be read holds nothing.
+fn drawn_codes(
+    doc: &Document,
+    font_dict: &Dictionary,
+    unicode: &HashMap<u32, String>,
+) -> Option<HashSet<u32>> {
+    let descriptor = font_dict
+        .get(b"FontDescriptor")
+        .ok()
+        .and_then(|o| deref_obj(doc, o))
+        .and_then(|o| o.as_dict().ok())?;
+    let program = |key: &[u8]| {
+        descriptor
+            .get(key)
+            .ok()
+            .and_then(|o| deref_obj(doc, o))
+            .and_then(|o| o.as_stream().ok())
+    };
+    let single = |text: &str| {
+        let mut chars = text.chars();
+        chars.next().filter(|_| chars.next().is_none())
+    };
+    if let Some(stream) = program(b"FontFile2") {
+        let bytes = font_program_bytes(stream);
+        let codes: Vec<(u32, char)> = unicode
+            .iter()
+            .filter_map(|(code, text)| Some((*code, single(text)?)))
+            .collect();
+        return Some(true_type_codes(&bytes, &codes));
+    }
+    let names = if let Some(stream) = program(b"FontFile3") {
+        compact_font_names(&font_program_bytes(stream))
+    } else {
+        program(b"FontFile")?;
+        HashSet::new()
+    };
+    let names = if names.is_empty() {
+        charset_names(descriptor)
+    } else {
+        names
+    };
+    let chars: HashSet<char> = names
+        .iter()
+        .filter_map(|name| glyph_name_char(doc, name))
+        .collect();
+    let differences = font_dict
+        .get(b"Encoding")
+        .ok()
+        .and_then(|o| deref_obj(doc, o))
+        .and_then(|o| o.as_dict().ok())
+        .and_then(|d| d.get(b"Differences").ok())
+        .and_then(|o| deref_obj(doc, o))
+        .and_then(|o| o.as_array().ok())
+        .map(|items| differences_names(items))
+        .unwrap_or_default();
+    Some(
+        unicode
+            .iter()
+            .filter(|(code, text)| match differences.get(code) {
+                Some(name) => names.contains(*name),
+                None => single(text).is_some_and(|ch| chars.contains(&ch)),
+            })
+            .map(|(code, _)| *code)
+            .collect(),
+    )
+}
+
+fn font_program_bytes(stream: &lopdf::Stream) -> Vec<u8> {
+    stream
+        .decompressed_content_with_limit(MAX_FONT_PROGRAM_BYTES)
+        .unwrap_or_default()
+}
+
+/// Codes whose glyph a TrueType program draws. Looks a code up in every character map a viewer may
+/// use for a simple font (ISO 32000-1, 9.6.6.4).
+#[cfg(feature = "fonts")]
+fn true_type_codes(program: &[u8], codes: &[(u32, char)]) -> HashSet<u32> {
+    use ttf_parser::PlatformId;
+    let Ok(face) = ttf_parser::Face::parse(program, 0) else {
+        return HashSet::new();
+    };
+    let Some(cmap) = face.tables().cmap else {
+        return HashSet::new();
+    };
+    codes
+        .iter()
+        .filter(|(code, ch)| {
+            cmap.subtables.into_iter().any(|table| {
+                let glyph = match (table.platform_id, table.encoding_id) {
+                    (PlatformId::Windows, 0) => table
+                        .glyph_index(0xF000 + code)
+                        .or_else(|| table.glyph_index(*code)),
+                    (PlatformId::Macintosh, _) => table.glyph_index(*code),
+                    _ => table.glyph_index(*ch as u32),
+                };
+                glyph.is_some_and(|glyph| {
+                    glyph.0 != 0 && (ch.is_whitespace() || face.glyph_bounding_box(glyph).is_some())
+                })
+            })
+        })
+        .map(|(code, _)| *code)
+        .collect()
+}
+
+/// Glyph names of a compact font program: bare CFF (`/Type1C`) or CFF inside OpenType.
+#[cfg(feature = "fonts")]
+fn compact_font_names(program: &[u8]) -> HashSet<Vec<u8>> {
+    let read = |cff: &ttf_parser::cff::Table| {
+        (1..cff.number_of_glyphs())
+            .take(MAX_FONT_GLYPH_NAMES)
+            .filter_map(|glyph| cff.glyph_name(ttf_parser::GlyphId(glyph)))
+            .map(|name| name.as_bytes().to_vec())
+            .collect()
+    };
+    if let Some(cff) = ttf_parser::cff::Table::parse(program) {
+        return read(&cff);
+    }
+    ttf_parser::Face::parse(program, 0)
+        .ok()
+        .and_then(|face| face.tables().cff.as_ref().map(read))
+        .unwrap_or_default()
+}
+
+#[cfg(not(feature = "fonts"))]
+fn true_type_codes(_program: &[u8], _codes: &[(u32, char)]) -> HashSet<u32> {
+    HashSet::new()
+}
+
+#[cfg(not(feature = "fonts"))]
+fn compact_font_names(_program: &[u8]) -> HashSet<Vec<u8>> {
+    HashSet::new()
+}
+
+/// Glyph names a font descriptor's `/CharSet` lists: `(/space/A/B)`.
+fn charset_names(descriptor: &Dictionary) -> HashSet<Vec<u8>> {
+    descriptor
+        .get(b"CharSet")
+        .ok()
+        .and_then(|o| o.as_str().ok())
+        .unwrap_or_default()
+        .split(|byte| *byte == b'/')
+        .map(<[u8]>::trim_ascii)
+        .filter(|name| !name.is_empty())
+        .take(MAX_FONT_GLYPH_NAMES)
+        .map(<[u8]>::to_vec)
+        .collect()
+}
+
+/// The character a glyph name stands for, by the PDF library's own name table.
+fn glyph_name_char(doc: &Document, name: &[u8]) -> Option<char> {
+    let mut encoding = Dictionary::new();
+    encoding.set("Type", Object::Name(b"Encoding".to_vec()));
+    encoding.set(
+        "Differences",
+        Object::Array(vec![Object::Integer(1), Object::Name(name.to_vec())]),
+    );
+    let mut font = Dictionary::new();
+    font.set("Type", Object::Name(b"Font".to_vec()));
+    font.set("Encoding", Object::Dictionary(encoding));
+    let decoded = font
+        .get_font_encoding_with_limit(doc, MAX_FONT_ENCODING_BYTES)
+        .ok()?;
+    let text = Document::decode_text(&decoded, &[1]).ok()?;
+    let mut chars = text.chars();
+    chars
+        .next()
+        .filter(|ch| *ch != '\u{FFFD}' && chars.next().is_none())
+}
+
+/// Code to glyph name of a `/Differences` array (mirrors the engine's own cursor rule: an integer
+/// sets the next code, every name takes one code and advances).
+fn differences_names(items: &[Object]) -> HashMap<u32, &Vec<u8>> {
+    let mut names = HashMap::new();
     let mut current: i64 = 0;
     for item in items {
         match item {
             Object::Integer(code) => current = *code,
-            Object::Name(_) => {
+            Object::Name(name) => {
                 if (0..=255).contains(&current) {
-                    codes.insert(current as u32);
+                    names.insert(current as u32, name);
                 }
                 current += 1;
             }
             _ => {}
         }
     }
-    codes
+    names
+}
+
+/// Codes listed in a `/Differences` array.
+fn differences_codes(items: &[Object]) -> HashSet<u32> {
+    differences_names(items).into_keys().collect()
 }
 
 /// Decides which codes of a *simple* font the file defines exactly. `decoded` is what the PDF
@@ -1319,7 +1499,14 @@ fn resolve_page_fonts(doc: &Document, page_id: ObjectId) -> HashMap<Vec<u8>, Rc<
                 }
                 reject_missing_metrics |= widths_1000.is_empty() && default_width_1000 <= 0.0;
             }
-            let reverse = ReverseTable::build(1, &unicode, &widths_1000, &code_policy);
+            // A width is no proof of a glyph: producers list widths for all 256 codes of a subset.
+            let drawn = drawn_codes(doc, font_dict, &unicode);
+            let drawn_widths = widths_1000
+                .iter()
+                .filter(|(code, _)| drawn.as_ref().is_none_or(|drawn| drawn.contains(code)))
+                .map(|(code, width)| (*code, *width))
+                .collect();
+            let reverse = ReverseTable::build(1, &unicode, &drawn_widths, &code_policy);
             BuiltFont {
                 id: font_id,
                 code_width: 1,

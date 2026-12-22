@@ -21,6 +21,8 @@ interface PdfPreviewRecomposeDeps {
   renderedRef: MutableRefObject<Map<number, () => void>>;
   /** Indirection to the per-page renderer so this path never grows renderPage's dep list. */
   renderPageRef: MutableRefObject<(n: number) => Promise<void>>;
+  /** The newest edit cannot be made. The edits before it could. */
+  onRefused: (error: unknown) => void;
 }
 
 /**
@@ -39,7 +41,11 @@ export function usePdfPreviewRecompose({
   previewPagesRef,
   renderedRef,
   renderPageRef,
+  onRefused,
 }: PdfPreviewRecomposeDeps) {
+  const onRefusedRef = useRef(onRefused);
+  onRefusedRef.current = onRefused;
+  const composedCountRef = useRef(0);
   const onPublish = editSession.onPublish;
   // Mirrors editSession.session.sourceCommands on every render. `publish()` (from commitDraft, or
   // from the addCommands `post` above on undo/redo) fires SYNCHRONOUSLY inside the same call that
@@ -202,12 +208,23 @@ export function usePdfPreviewRecompose({
       }
       let task: ReturnType<typeof pdfjs.getDocument> | null = null;
       try {
+        const commands = sourceCommandsRef.current;
         const composed = await recomposePdfPreview(
           { composePdfPreview },
           documentPath,
           sha,
-          sourceCommandsRef.current,
-        );
+          commands,
+        ).catch((error: unknown) => {
+          if (
+            isCurrent() &&
+            previewSeqRef.current === seq &&
+            commands.length > composedCountRef.current
+          ) {
+            onRefusedRef.current(error);
+          }
+          throw error;
+        });
+        composedCountRef.current = commands.length;
         if (!isCurrent() || previewSeqRef.current !== seq) return; // superseded while composing
         task = pdfjs.getDocument(
           pdfDocumentInit(composed.candidateBytes.slice(), { wasmUrl: pdfWasmUrl() }),
