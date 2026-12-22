@@ -8,13 +8,17 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::report::{HealthReport, ItemHealth, Summary};
 use crate::strength::assess;
-use crate::twofa::{offers_2fa, site_key, site_label};
+use crate::twofa::{site_key, site_label, TwoFactorSites};
 
 /// One item as the engine hands it over. The password is a zeroizing secret that the engine revealed for this call.
 pub struct HealthInput {
+    /// The id the engine gave the item; it is the only identity that reaches the report.
     pub item_id: String,
+    /// The item's site origins, in the order the engine stores them.
     pub origins: Vec<String>,
+    /// The login name, if the item has one.
     pub username: Option<String>,
+    /// The password for this call only; it is zeroed when the input is dropped.
     pub password: Zeroizing<String>,
     /// Seconds since the current revision was saved; `None` when unknown (never old).
     pub age_secs: Option<u64>,
@@ -23,6 +27,7 @@ pub struct HealthInput {
 }
 
 impl HealthInput {
+    /// An item with the given id and password and no origin, username, age or TOTP seed. Set those fields after.
     pub fn new(item_id: impl Into<String>, password: Zeroizing<String>) -> HealthInput {
         HealthInput {
             item_id: item_id.into(),
@@ -46,6 +51,7 @@ impl fmt::Debug for HealthInput {
     }
 }
 
+/// Thresholds for one analysis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Options {
     /// A revision this old or older is `old`. Default 365 days.
@@ -60,6 +66,7 @@ impl Default for Options {
     }
 }
 
+/// Analyzes the items with the default options and the builtin two-factor list. The breach fields stay `null`.
 pub fn analyze(items: &[HealthInput]) -> HealthReport {
     analyze_with(items, &Options::default())
 }
@@ -96,7 +103,7 @@ fn reuse_groups(items: &[HealthInput]) -> HashMap<usize, usize> {
     // The key exists only to keep the digests out of reach of an offline guess if they were ever read from memory.
     // If the system generator fails the grouping is still exact; only that extra protection is lost.
     let mut key = Zeroizing::new([0u8; 32]);
-    let _ = getrandom::fill(&mut key[..]);
+    drop(getrandom::fill(&mut key[..]));
     let mut prints: Vec<(usize, [u8; 32])> = items
         .iter()
         .enumerate()
@@ -167,7 +174,17 @@ fn duplicate_groups(items: &[HealthInput]) -> HashMap<usize, usize> {
     out
 }
 
+/// Analyzes the items with the given options and the builtin two-factor list.
 pub fn analyze_with(items: &[HealthInput], options: &Options) -> HealthReport {
+    analyze_with_sites(items, options, &TwoFactorSites::builtin())
+}
+
+/// As [`analyze_with`], with the two-factor site list given by the caller (for example a newer list from JSON).
+pub fn analyze_with_sites(
+    items: &[HealthInput],
+    options: &Options,
+    sites: &TwoFactorSites,
+) -> HealthReport {
     let reused = reuse_groups(items);
     let dups = duplicate_groups(items);
 
@@ -193,7 +210,7 @@ pub fn analyze_with(items: &[HealthInput], options: &Options) -> HealthReport {
             weak_reasons: strength.reasons,
             breached: None,
             old: it.age_secs.is_some_and(|a| a >= options.old_after_secs),
-            missing_2fa_hint: !it.has_totp && it.origins.iter().any(|o| offers_2fa(o)),
+            missing_2fa_hint: !it.has_totp && it.origins.iter().any(|o| sites.offers_2fa(o)),
         });
     }
 
@@ -207,9 +224,57 @@ pub fn analyze_with(items: &[HealthInput], options: &Options) -> HealthReport {
         old: out.iter().filter(|h| h.old).count(),
         missing_2fa_hint: out.iter().filter(|h| h.missing_2fa_hint).count(),
         breached: None,
+        lookups_failed: 0,
     };
     HealthReport {
         items: out,
         summary,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::twofa::SiteListError;
+
+    fn login(id: &str, password: &str, origin: &str) -> HealthInput {
+        let mut input = HealthInput::new(id, Zeroizing::new(password.to_string()));
+        input.origins = vec![origin.to_string()];
+        input
+    }
+
+    #[test]
+    fn an_unchecked_report_has_no_breach_answer_and_no_failures() -> Result<(), SiteListError> {
+        let items = vec![login("a", "Xq7!vR2#mT9@pL4$", "https://example.org")];
+        let report = analyze(&items);
+        assert_eq!(report.summary.breached, None);
+        assert_eq!(report.summary.lookups_failed, 0);
+        assert!(report.items.iter().all(|h| h.breached.is_none()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_newer_site_list_adds_a_two_factor_hint_the_builtin_list_does_not(
+    ) -> Result<(), SiteListError> {
+        let items = vec![login("a", "Xq7!vR2#mT9@pL4$", "https://example.org")];
+        let builtin = analyze(&items);
+        assert_eq!(builtin.summary.missing_2fa_hint, 0);
+
+        let newer = TwoFactorSites::builtin()
+            .upgrade_from_json(r#"{"version": 2, "domains": ["example.org"]}"#)?;
+        let report = analyze_with_sites(&items, &Options::default(), &newer);
+        assert_eq!(report.summary.missing_2fa_hint, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn age_alone_is_reported_as_old_without_any_weakness_flag() -> Result<(), SiteListError> {
+        let mut input = login("a", "Xq7!vR2#mT9@pL4$", "https://example.org");
+        input.age_secs = Some(400 * 24 * 60 * 60);
+        let report = analyze(&[input]);
+        let item = report.items.first();
+        assert_eq!(item.map(|h| h.old), Some(true));
+        assert_eq!(item.map(|h| h.weak), Some(false));
+        Ok(())
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-health"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Local vault health for RightPass: reused, duplicate, weak and old credential detection with ids and scores only, plus an opt-in Pwned Passwords k-anonymity breach check behind a trait the engine can disable."
