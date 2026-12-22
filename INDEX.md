@@ -8,11 +8,11 @@ Version columns: **Source** is the manifest version. **Published** is the latest
 
 Flags: `ok` means source, published and staged agree. `staged, not yet published` is in-flight work. `private` has no registry record by design. `MISMATCH` needs a release decision.
 
-Flagged mismatches: 1.
+Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (260)
+## Rust crates (259)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -216,7 +216,6 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-prompt-recipes` | crates.io | 0.2.1 | 0.2.1 | 0.2.1 | ok | prompt-recipes | Prompt contracts and validator, recipe composer, image workflow catalogue, character and LoRA lock data and video shot-contract templates over embedded JSON; host-supplied brands; optional studio command adapter over rightkit-media-gen. |
 | `rightkit-pty` | crates.io | 0.1.3 | 0.1.3 | 0.1.3 | ok | managed-pty | Async managed PTY child for Right Suite apps: owned tree, resize, bounded input, EOF, staged cancel, ConPTY and POSIX PTY. |
 | `rightkit-qa` | crates.io | 0.10.30 | 0.10.30 | 0.10.30 | ok | desktop-qa | Rust QA harness for Right Suite apps: engine black-box scenarios, hidden native UI driving (the in-app control server is the dev-only `control` feature), Rust-test scenario wrapper, dynamic paid-provider mocks, loudness/WAV/PNG/frame validators, run lock, orphan sweep, hashed evidence. |
-| `rightkit-qa-driver` | private | 0.7.2 | 0.7.1 |  | **MISMATCH published 0.7.1 != source 0.7.2** | desktop-control | Deprecated shim: use rightkit-qa (`control` feature) for the in-app QA control server and rightkit-automation for background input. Keeps the old rightkit-qa-driver paths, the WebDriver bridge and the macOS CLI. |
 | `rightkit-qa-host` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | qa-dev-entry | Dev-only: the session of an app's private dev entry point. Protects the owner's data, admits one agent session, and moves the original data back. |
 | `rightkit-record` | crates.io | 0.4.1 | 0.4.1 | 0.4.1 | ok | screen-recording | Per-window screen capture for any app, chosen by window id and pid: ScreenCaptureKit on macOS, Windows.Graphics.Capture on Windows. Record lifecycle, session bundles, redaction, verification and frame reader. Never sends input; needs Screen Recording permission. |
 | `rightkit-reframe` | crates.io | 0.2.1 | 0.2.1 | 0.2.1 | ok | video-reframe | Tracked 9:16 reframe for Right Suite video apps: ONNX face detection (YuNet; CoreML, DirectML or CPU), subject tracking, a smoothed crop path, and approval-gated crop plans. |
