@@ -21,7 +21,6 @@ export function useReaderView() {
   const aiSummary = useAppStore((s) => s.aiSummary);
   const customSnoozeAt = useAppStore((s) => s.customSnoozeAt);
   const customSnoozeOpen = useAppStore((s) => s.customSnoozeOpen);
-  const folder = useAppStore((s) => s.folder);
   const labels = useAppStore((s) => s.labels);
   const openLabels = useAppStore((s) => s.openLabels);
   const openThread = useAppStore((s) => s.openThread);
@@ -68,23 +67,11 @@ export function useReaderView() {
   const shown = [...threadMsgs.keys()].slice(hidden);
   if (!oldestFirst) shown.reverse();
 
-  // Answer the latest message that is not an unsent draft. When that is the account's own, the answer
-  // goes to the people it was sent to (To, else Cc), not back to the account. With neither, the
-  // recipient is left for the user: openReply falls back to from_addr, so that is blanked.
+  // Answer the latest message that is not an unsent draft; openReply picks the recipients.
   const latest = [...threadMsgs].reverse().find((m) => !m.draft);
-  let target = latest;
-  if (latest && latest.from_addr.toLowerCase() === openThread.account_id.toLowerCase()) {
-    const toBlank = !latest.to_addrs.trim();
-    const sentTo = toBlank ? latest.cc_addrs : latest.to_addrs;
-    target = {
-      ...latest,
-      reply_to: sentTo,
-      to_addrs: "",
-      cc_addrs: toBlank ? "" : latest.cc_addrs,
-      from_name: latest.from_name || latest.from_addr,
-      from_addr: "",
-    };
-  }
+  // The banner follows the message, whatever view the thread was opened from.
+  const last = threadMsgs[threadMsgs.length - 1];
+  const draftMsg = last?.draft ? last : null;
 
   return {
     subject: openThread.subject,
@@ -118,10 +105,7 @@ export function useReaderView() {
         ? { level: trustReport.level, findings: trustReport.findings.filter((f) => f.level !== "info") }
         : null,
     aiSummary: aiSummary ? { text: aiSummary, dismiss: () => setAiSummary(null) } : null,
-    draft:
-      folder === "drafts" && threadMsgs.length > 0
-        ? { edit: () => openDraftForEdit(threadMsgs[threadMsgs.length - 1]) }
-        : null,
+    draft: draftMsg ? { edit: () => openDraftForEdit(draftMsg) } : null,
     loading: threadMsgs.length === 0,
     // In reading order. `index` is the original position: expand, details and menu state are keyed by it.
     messages: shown.map((index) => ({
@@ -133,12 +117,12 @@ export function useReaderView() {
     earlier: hidden
       ? { count: hidden, show: () => setRevealed({ thread: threadKey, count: extra + MESSAGE_PAGE }) }
       : null,
-    /** For the end of the conversation; null while loading and in Drafts. */
+    /** For the end of the conversation; null while loading and when it ends in a draft. */
     respond:
-      folder !== "drafts" && latest && target
+      !draftMsg && latest
         ? {
-            reply: () => openReply(target, false),
-            replyAll: () => openReply(target, true),
+            reply: () => openReply(latest, false),
+            replyAll: () => openReply(latest, true),
             forward: () => openForward(latest),
           }
         : null,

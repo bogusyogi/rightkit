@@ -12,7 +12,7 @@ use rightkit_tauri_shell::update::{
 };
 use tauri::AppHandle;
 
-use super::{legal, settings, ShellConfig};
+use super::{desktop, legal, settings, ShellConfig};
 
 /// Whole-download deadline of the native updater (it is also the check's timeout).
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -181,12 +181,29 @@ pub(super) fn install_host_services(app: &AppHandle, config: &ShellConfig) -> Re
 }
 
 /// The shell's own link routes (`rk_shell_open_external`, new windows, external navigation) do
-/// not pass through `open_external`: while outside changes are held they open nothing.
+/// not pass through `open_external`. An address goes to the composer (on macOS a click in an email
+/// arrives here); while outside changes are held every other link opens nothing.
 pub fn hold_external_links(
     shell: rightkit_tauri_shell::ShellBuilder,
 ) -> rightkit_tauri_shell::ShellBuilder {
-    shell.external_open_policy(|_| {
+    shell.opener(MailOpener).external_open_policy(|url| {
+        if desktop::is_mailto(url) {
+            return Ok(());
+        }
         rightkit_mail_engine::outside::refuse("external link")
             .map_err(rightkit_tauri_shell::ExternalRefusal)
     })
+}
+
+/// The system handler for everything but `mailto:`, which stays in this app.
+struct MailOpener;
+
+impl rightkit_tauri_shell::ExternalOpener for MailOpener {
+    fn open(&self, target: &str) -> Result<(), String> {
+        if desktop::is_mailto(target) {
+            desktop::emit_mailto(&[target.to_owned()]);
+            return Ok(());
+        }
+        rightkit_tauri_shell::SystemOpener.open(target)
+    }
 }

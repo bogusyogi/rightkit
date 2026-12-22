@@ -30,6 +30,10 @@ pub(crate) const SEND_EMAIL: &str = "drafts.send_email";
 /// only copy and may send it again. A lock that lands later keeps the plain locked text, which must
 /// never be retried: the message may be queued or already sent. `useSend` matches this string.
 const SEND_NOT_ACCEPTED: &str = "not sent: the app locked before the message was accepted";
+/// Prefix of every other `send_email` error after which the outbox holds nothing, so the caller may
+/// give the message back to its writer. An error without it may mean queued or sent. `useSend` matches
+/// and strips it.
+const SEND_NOT_QUEUED: &str = "not queued: ";
 pub(crate) const SCHEDULE_SEND: &str = "drafts.schedule_send";
 pub(crate) const SAVE_DRAFT: &str = "drafts.save_draft";
 pub(crate) const FIND_DRAFT_ID: &str = "drafts.find_draft_id";
@@ -350,13 +354,17 @@ fn send_failure(error: String, uncertain: bool, parked: Result<(), String>) -> S
     }
 }
 
+fn not_queued(error: String) -> String {
+    format!("{SEND_NOT_QUEUED}{error}")
+}
+
 fn send(
     ctx: &EngineCtx,
     req: &SendReq,
     local_draft_id: Option<&str>,
     gmail_draft_id: Option<&str>,
 ) -> Result<(), String> {
-    require_recipient(req)?;
+    require_recipient(req).map_err(not_queued)?;
     let raw = req.raw_mime(reference_chain(ctx, req).as_deref());
     let id = new_id();
     let aid = req.account_id.as_str();
@@ -377,7 +385,7 @@ fn send(
             if crate::db_gate::is_locked_error(&e) {
                 SEND_NOT_ACCEPTED.to_string()
             } else {
-                e
+                not_queued(e)
             }
         })?;
 
@@ -394,7 +402,9 @@ fn send(
     // claim cannot be written nothing is sent, and the still-unsent row is withdrawn.
     if let Err(claim) = ctx.write(|c| db::outbox_begin_send(c, &id)) {
         let withdrawn = withdraw(ctx, &id, kept.as_ref());
-        return Err(unclaimed_send_error(&claim, withdrawn));
+        let gone = withdrawn.is_ok();
+        let error = unclaimed_send_error(&claim, withdrawn);
+        return Err(if gone { not_queued(error) } else { error });
     }
     let remote = ctx.remote();
     match remote.send_message(&cid, &secret, &refresh, &raw, req.thread_id.as_deref()) {
@@ -405,6 +415,11 @@ fn send(
                     db::audit(c, "send", Some(aid), "message sent");
                     Ok(())
                 })
+            })
+            .map_err(|w| {
+                format!(
+                    "the message was sent but this could not be recorded ({w}); do not resend: check Sent and the Outbox"
+                )
             })?;
             // The message is out: its Gmail draft must not stay behind. Best-effort.
             match ctx.write(|c| take_outbox_draft(c, &id)) {

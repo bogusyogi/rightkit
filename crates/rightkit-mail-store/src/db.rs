@@ -540,40 +540,108 @@ fn upsert_messages(
             )
             .map_err(|e| format!("insert body(html): {e}"))?;
         }
-        // Gmail issues new attachment ids on every fetch of the same message. The first ones are
-        // kept: a second set would duplicate the rows and orphan the cached bytes.
-        if !m.attachments.is_empty()
-            && list_message_attachments(conn, account_id, &m.id)?.is_empty()
-        {
-            for a in &m.attachments {
-                let row = (&*a.attachment_id, &*a.filename, &*a.mime_type, a.size);
-                insert_attachment(conn, account_id, &m.id, row)?;
-            }
+        if !m.attachments.is_empty() {
+            let rows: Vec<AttachmentRow<'_>> = m
+                .attachments
+                .iter()
+                .map(|a| AttachmentRow {
+                    attachment_id: &a.attachment_id,
+                    filename: &a.filename,
+                    mime_type: &a.mime_type,
+                    size: a.size,
+                    content_id: a.content_id.as_deref(),
+                })
+                .collect();
+            store_attachment_rows(conn, account_id, &m.id, &rows)?;
         }
     }
     Ok(())
 }
-fn insert_attachment(
+struct AttachmentRow<'a> {
+    attachment_id: &'a str,
+    filename: &'a str,
+    mime_type: &'a str,
+    size: i64,
+    content_id: Option<&'a str>,
+}
+
+/// Store a fetched listing. Gmail issues new attachment ids on every fetch of the same message, so
+/// the first rows are kept: a second set would duplicate them and orphan the cached bytes. Kept rows
+/// from before schema 23 only gain their Content-ID, matched by name, type and size in listing
+/// order. A stored empty Content-ID means "none"; NULL means "never recorded".
+fn store_attachment_rows(
     conn: &Connection,
     account_id: &str,
     message_id: &str,
-    (attachment_id, filename, mime_type, size): (&str, &str, &str, i64),
+    rows: &[AttachmentRow<'_>],
 ) -> Result<(), String> {
+    let failed = |e: rightkit_db::rusqlite::Error| format!("store attachments: {e}");
+    if list_message_attachments(conn, account_id, message_id)?.is_empty() {
+        for a in rows {
+            conn.execute(
+                "INSERT OR REPLACE INTO attachments
+                   (account_id, message_id, attachment_id, filename, mime_type, size, content_id)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    account_id,
+                    message_id,
+                    a.attachment_id,
+                    a.filename,
+                    a.mime_type,
+                    a.size,
+                    a.content_id.unwrap_or("")
+                ],
+            )
+            .map_err(failed)?;
+        }
+        return Ok(());
+    }
+    if !attachment_content_ids_unknown(conn, account_id, message_id)? {
+        return Ok(());
+    }
+    for a in rows {
+        conn.execute(
+            "UPDATE attachments SET content_id = ?6
+              WHERE rowid = (
+                SELECT rowid FROM attachments
+                 WHERE account_id = ?1 AND message_id = ?2 AND content_id IS NULL
+                   AND COALESCE(filename, '') = ?3 AND COALESCE(mime_type, '') = ?4
+                   AND COALESCE(size, 0) = ?5
+                 ORDER BY rowid LIMIT 1)",
+            params![
+                account_id,
+                message_id,
+                a.filename,
+                a.mime_type,
+                a.size,
+                a.content_id.unwrap_or("")
+            ],
+        )
+        .map_err(failed)?;
+    }
+    // A row the listing no longer matches has nothing to learn: do not ask Gmail again.
     conn.execute(
-        "INSERT OR REPLACE INTO attachments
-           (account_id, message_id, attachment_id, filename, mime_type, size)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-        params![
-            account_id,
-            message_id,
-            attachment_id,
-            filename,
-            mime_type,
-            size
-        ],
+        "UPDATE attachments SET content_id = ''
+          WHERE account_id = ?1 AND message_id = ?2 AND content_id IS NULL",
+        params![account_id, message_id],
     )
-    .map_err(|e| format!("insert attachment: {e}"))?;
+    .map_err(failed)?;
     Ok(())
+}
+
+/// Whether a stored row predates the Content-ID column, so its listing has to be fetched once more.
+pub fn attachment_content_ids_unknown(
+    conn: &Connection,
+    account_id: &str,
+    message_id: &str,
+) -> Result<bool, String> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attachments
+          WHERE account_id = ?1 AND message_id = ?2 AND content_id IS NULL)",
+        params![account_id, message_id],
+        |r| r.get(0),
+    )
+    .map_err(|e| format!("list attachments: {e}"))
 }
 /// Earlier versions stored a message's attachments again under new ids on each fetch. Such rows
 /// cannot be told from two real files with the same name, type and size, so, once, every message
@@ -606,7 +674,7 @@ pub fn list_message_attachments(
     let mut stmt = conn
         .prepare_cached(
             "SELECT attachment_id, COALESCE(filename, ''), COALESCE(mime_type, ''),
-                    COALESCE(size, 0)
+                    COALESCE(size, 0), NULLIF(content_id, '')
                FROM attachments
               WHERE account_id = ?1 AND message_id = ?2
               ORDER BY rowid",
@@ -619,12 +687,14 @@ pub fn list_message_attachments(
                 filename: r.get(1)?,
                 mime_type: r.get(2)?,
                 size: r.get(3)?,
+                content_id: r.get(4)?,
             })
         })
         .map_err(failed)?;
     rows.collect::<Result<_, _>>().map_err(failed)
 }
-/// Keep a listing fetched from Gmail for a stored message that has none, so it opens offline.
+/// Keep a listing fetched from Gmail for a stored message, so it opens offline: added when the
+/// message has none, else used to fill in Content-IDs never recorded.
 pub fn save_message_attachments(
     conn: &Connection,
     account_id: &str,
@@ -638,14 +708,20 @@ pub fn save_message_attachments(
             |r| r.get(0),
         )
         .map_err(|e| format!("list attachments: {e}"))?;
-    if !stored || !list_message_attachments(conn, account_id, message_id)?.is_empty() {
+    if !stored {
         return Ok(());
     }
-    for a in attachments {
-        let row = (&*a.attachment_id, &*a.filename, &*a.mime_type, a.size);
-        insert_attachment(conn, account_id, message_id, row)?;
-    }
-    Ok(())
+    let rows: Vec<AttachmentRow<'_>> = attachments
+        .iter()
+        .map(|a| AttachmentRow {
+            attachment_id: &a.attachment_id,
+            filename: &a.filename,
+            mime_type: &a.mime_type,
+            size: a.size,
+            content_id: a.content_id.as_deref(),
+        })
+        .collect();
+    store_attachment_rows(conn, account_id, message_id, &rows)
 }
 /// Delete message rows (+ bodies) by id. Caller must hold a txn; rollups are
 /// rebuilt afterward by rebuild_rollups.

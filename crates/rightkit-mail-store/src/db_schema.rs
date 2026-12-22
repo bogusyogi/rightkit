@@ -301,7 +301,7 @@ pub const V19_ATTACHMENT_DIGEST: &str = "TEXT";
 // means unknown, so those accounts re-embed once.
 pub const V20_PIPELINE_KEY: &str = "TEXT";
 
-pub const SCHEMA_VERSION: i64 = 22;
+pub const SCHEMA_VERSION: i64 = 23;
 
 pub const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS accounts (

@@ -8,6 +8,7 @@ import {
   listAliases,
   warmPeopleCache,
   listContactGroups,
+  type SendAsInfo,
   type ThreadMessage,
 } from "../../lib/ipc.js";
 import type { AppState, ComposeState } from "../types.js";
@@ -122,6 +123,18 @@ export async function resolveComposeSignature(
 
 export function composeActions(get: StoreGet): ComposeActions {
   const signatureLoads = new Map<string, Promise<string>>();
+  // Send-as identities by account: the last list that arrived, and the load under way. The store's
+  // `aliases` can still hold another account's.
+  const sendAs = new Map<string, SendAsInfo[]>();
+  const sendAsLoads = new Map<string, Promise<SendAsInfo[]>>();
+
+  /** Whether `address` is the account or one of its send-as identities. */
+  const isOwn = async (address: string, accountId: string): Promise<boolean> => {
+    const from = address.toLowerCase();
+    if (from === accountId.toLowerCase()) return true;
+    const known = sendAs.get(accountId) ?? (await sendAsLoads.get(accountId)?.catch(() => [])) ?? [];
+    return known.some((a) => a.email.toLowerCase() === from);
+  };
 
   const loadAccountSignature = (accountId: string): Promise<string> => {
     const existing = get().accountSigs[accountId];
@@ -164,7 +177,14 @@ export function composeActions(get: StoreGet): ComposeActions {
       const { activeAccount, setAliases, setContactGroups } = get();
       const target = accountId || activeAccount;
       if (!target) return;
-      listAliases(target).then(setAliases).catch(() => setAliases([]));
+      const load = listAliases(target);
+      sendAsLoads.set(target, load);
+      load
+        .then((list) => {
+          sendAs.set(target, list);
+          setAliases(list);
+        })
+        .catch(() => setAliases([]));
       warmPeopleCache(target).catch(() => {});
       listContactGroups(target).then(setContactGroups).catch(() => setContactGroups([]));
       loadAccountSignature(target).catch(() => {});
@@ -207,17 +227,25 @@ export function composeActions(get: StoreGet): ComposeActions {
         ...(sigv ? seeded(body ? `${body}\n\n` : "\n\n", sigv, "") : { body }),
       }));
     },
-    openReply: async (m, all) => {
+    openReply: async (message, all) => {
       const s = get();
       if (!s.openThread) return;
       const thread = s.openThread;
       const accountId = thread.account_id;
+      // An unsent draft is never what is answered: the latest message that is not one is.
+      const m = message.draft ? [...s.threadMsgs].reverse().find((x) => !x.draft) : message;
+      if (!m) return;
       s.loadAliases(accountId);
-      const to = (m.reply_to && m.reply_to.trim()) || m.from_addr;
       const subj = /^re:/i.test(thread.subject)
         ? thread.subject
         : mailLabels().replySubject(thread.subject);
-      const cc = all ? [m.to_addrs, m.cc_addrs].filter((x) => x && x.trim()).join(", ") : "";
+      // An answer to the account's own message goes to the people it was sent to (To, else Cc), not
+      // back to the account. With neither, the recipient is left for the user.
+      const own = await isOwn(m.from_addr, accountId);
+      const toBlank = !m.to_addrs.trim();
+      const to = own ? (toBlank ? m.cc_addrs : m.to_addrs) : (m.reply_to && m.reply_to.trim()) || m.from_addr;
+      const others = own ? [toBlank ? "" : m.cc_addrs] : [m.to_addrs, m.cc_addrs];
+      const cc = all ? others.filter((x) => x && x.trim()).join(", ") : "";
       const sigv = await resolveComposeSignature(get(), accountId, accountId, loadAccountSignature);
       const currentThread = get().openThread;
       if (!currentThread || currentThread.thread_id !== thread.thread_id || currentThread.account_id !== accountId) {

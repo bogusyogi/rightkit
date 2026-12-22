@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- Schema 23: attachment rows keep their Content-ID, so a stored listing carries `content_id`; new `db::attachment_content_ids_unknown` reports rows stored before it, which `db::save_message_attachments` fills in.
 - Added `db::list_threads_page` / `db::ListPage` (keyset cursor, unread only, sort, limit) and `db::count_threads`; the Snoozed list is now newest first.
 
 - New `db::search_threads_sorted` and `db::SearchPage` for relevance-ordered search.

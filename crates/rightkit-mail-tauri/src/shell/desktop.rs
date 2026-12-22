@@ -2,7 +2,7 @@
 //! second-launch notice. Tray, menu, badge, window reveal, close-to-tray and the quit gate belong
 //! to `rightkit-tauri-shell`; this module only answers the app's part of them.
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use tauri::{AppHandle, Emitter, Listener};
 
@@ -10,6 +10,11 @@ use super::startup;
 
 /// The app handle and the event that carries a `mailto:` URL to the renderer.
 static MAIL_LINKS: OnceLock<(AppHandle, &'static str)> = OnceLock::new();
+/// `mailto:` URLs kept for a renderer that cannot open them yet: events are not buffered, and a
+/// link that starts the app arrives before the page listens. `None` once the renderer is ready.
+static WAITING_LINKS: Mutex<Option<Vec<String>>> = Mutex::new(Some(Vec::new()));
+/// The most links kept waiting; later ones are not.
+const MAX_WAITING_LINKS: usize = 8;
 static NOTIFICATIONS: OnceLock<rightkit_tauri_shell::notify::NotificationState> = OnceLock::new();
 
 /// The shell menu callback: bring the window up for the items in `ids`, which open something in
@@ -81,6 +86,8 @@ pub(super) fn setup_deep_link(
             "deep link already set up; the first window handle stays",
         );
     }
+    // The renderer emits `<mailto_event>-ready` once it listens and has an account to write from.
+    app.listen_any(format!("{mailto_event}-ready"), |_| send_waiting_links());
     rightkit_tauri_shell::notify::set_app_id(toast_app_id);
     rightkit_tauri_shell::open_url::on_open_url(emit_mailto);
     emit_mailto(&rightkit_tauri_shell::open_url::current_urls());
@@ -89,7 +96,7 @@ pub(super) fn setup_deep_link(
 /// Open a link clicked in an email: an address in the composer, a web page in the system browser.
 /// Anything else, and every web page while outside changes are held, opens nothing.
 pub(super) fn open_link(url: &str) {
-    if url.starts_with("mailto:") {
+    if is_mailto(url) {
         emit_mailto(&[url.to_owned()]);
         return;
     }
@@ -106,16 +113,43 @@ pub(super) fn open_link(url: &str) {
     });
 }
 
-fn emit_mailto(urls: &[String]) {
+/// Whether `url` is an address for the composer rather than a page.
+pub(super) fn is_mailto(url: &str) -> bool {
+    url.starts_with("mailto:")
+}
+
+/// Send each address to the renderer. Until it is ready a copy is kept and sent again then.
+pub(super) fn emit_mailto(urls: &[String]) {
+    for url in urls.iter().filter(|url| is_mailto(url)) {
+        let mut waiting = WAITING_LINKS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(links) = waiting.as_mut() {
+            if links.len() < MAX_WAITING_LINKS {
+                links.push(url.clone());
+            }
+        }
+        drop(waiting);
+        send_link(url);
+    }
+}
+
+fn send_waiting_links() {
+    let waiting = WAITING_LINKS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    for url in waiting.iter().flatten() {
+        send_link(url);
+    }
+}
+
+fn send_link(url: &str) {
     let Some((app, event)) = MAIL_LINKS.get() else {
         return;
     };
-    for url in urls.iter().filter(|url| url.starts_with("mailto:")) {
-        if let Err(e) = app.emit(event, url.clone()) {
-            rightkit_mail_engine::write_perf_diag(&format!(
-                "mailto link not handed to the window: {e}"
-            ));
-        }
+    if let Err(e) = app.emit(event, url.to_owned()) {
+        rightkit_mail_engine::write_perf_diag(&format!(
+            "mailto link not handed to the window: {e}"
+        ));
     }
 }
 

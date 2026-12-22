@@ -288,8 +288,8 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
     unreadOnly,
   };
   const categoryInput = { category, labelById, setCategory, setOpenThread };
-  // Over a search, the banner shows only when the search is narrowed to that folder.
-  const bannerInput = { folder: !query.trim() || (searchHere && !activeLabel) ? folder : "" };
+  // A label view has no folder banner. Over a search, it shows only when narrowed to that folder.
+  const bannerInput = { folder: !activeLabel && (!query.trim() || searchHere) ? folder : "" };
 
   return {
     /** False while a thread is open without a reading pane; show only the preview then. */

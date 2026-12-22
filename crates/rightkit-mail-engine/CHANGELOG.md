@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.0
+- `drafts.send_email` errors that leave nothing in the outbox start with `not queued: `; a sent message whose outcome cannot be recorded says not to resend it.
+- `mail.list_attachments` fetches a listing stored without Content-IDs once more, and falls back to the stored one when Gmail cannot be asked.
 - `mail.list_threads` pages by cursor with optional `unread_only`, `sort`, `limit`; new `mail.count_threads`.
 - Mail is polled every 15 s while the window is focused (`sync.set_focus`); new unread inbox mail and ended snoozes are events (`NewMail`, `SnoozeDue`); download-all runs in its own loop at 150 messages a minute per account and waits when Gmail asks.
 - Attachment lists and inline images work offline, `mail.clear_attachment_cache` is new, the cache key is kept in the OS credential store and saved files are marked as downloaded on macOS.

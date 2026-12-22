@@ -46,6 +46,8 @@ import { reportFailure } from "../lib/reportFailure.js";
 
 /** The engine's refusal of a send it has not taken (`SEND_NOT_ACCEPTED` in rightkit-mail-engine). */
 const SEND_NOT_ACCEPTED = "not sent: the app locked before the message was accepted";
+/** Prefix of the engine's other send errors after which nothing is queued (`SEND_NOT_QUEUED`). */
+const SEND_NOT_QUEUED = "not queued: ";
 
 const LOCAL_SAVE_MS = 400;
 const GMAIL_SAVE_MS = 2500;
@@ -84,19 +86,23 @@ async function keepCurrent(): Promise<void> {
   await saveLocal(c);
 }
 
-/** After a failed send or schedule: the local copy is removed in the step that queues the message,
- *  so a copy that is still there (or cannot be asked for) means nothing was queued. */
-async function recoverUnsent(draft: ComposeState, saved: boolean): Promise<void> {
+/** Give a message that was not queued back to its writer. */
+function restore(draft: ComposeState): void {
+  thaw(draft.nonce);
+  setAside(draft);
+  void saveLocal(draft);
+}
+
+/** After a failed schedule, which writes its outbox row in one step: a local copy that is still there
+ *  (or cannot be asked for) means nothing was queued. Never for a send. */
+async function recoverUnscheduled(draft: ComposeState, saved: boolean): Promise<void> {
   const queuedNowhere =
     !saved ||
     (await getLocalDraft(draft.accountId, String(draft.nonce)).then(
       (text) => text !== null,
       () => true,
     ));
-  if (!queuedNowhere) return;
-  thaw(draft.nonce);
-  setAside(draft);
-  void saveLocal(draft);
+  if (queuedNowhere) restore(draft);
 }
 
 export function useSend() {
@@ -129,6 +135,7 @@ export function useSend() {
   const restoredRef = useRef(false);
   const quittingRef = useRef(false);
   const refusedSendRef = useRef<SendReq | null>(null); // held send the app lock turned away
+  const unconfirmedRef = useRef<ComposeState[]>([]); // failed sends that may or may not be queued
 
   useEffect(() => {
     pendingSendRef.current = pendingSend;
@@ -319,7 +326,7 @@ export function useSend() {
         });
         showUndo(mailLabels().sendScheduled, [], "");
       } catch (e) {
-        await recoverUnsent(draft, saved);
+        await recoverUnscheduled(draft, saved);
         setErr(String(e));
       }
     })();
@@ -421,6 +428,28 @@ export function useSend() {
     beginSend(true);
   }
 
+  /** After a send that failed without saying whether it was queued. Queuing removes the local copy, so
+   *  only a copy that can be read proves it was not. Until it can be asked for, the draft stays frozen
+   *  and off the screen. */
+  async function restoreIfKept(draft: ComposeState): Promise<void> {
+    try {
+      if ((await getLocalDraft(draft.accountId, String(draft.nonce))) !== null) restore(draft);
+    } catch (readError) {
+      unconfirmedRef.current.push(draft);
+      reportFailure("app.send-check", readError);
+      try {
+        setAppLock(await appLockStatus()); // so that a missed lock event still ends in a retry
+      } catch (statusError) {
+        reportFailure("app.lock-status", statusError);
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (!unlocked) return;
+    for (const draft of unconfirmedRef.current.splice(0)) void restoreIfKept(draft);
+  }, [unlocked]);
+
   /** Dispatch a held send once the undo window elapses. */
   async function fireSend(pending: PendingSend) {
     const { req, draft } = pending;
@@ -430,7 +459,7 @@ export function useSend() {
     setSending(true);
     let holdAgain = false;
     const work = (async () => {
-      const saved = await pending.saved;
+      await pending.saved;
       freeze(draft.nonce);
       try {
         await sendEmail(req, {
@@ -439,10 +468,13 @@ export function useSend() {
         });
       } catch (e) {
         // Turned away by the app lock, it is held again below and its draft stays with it.
-        holdAgain = String(e) === SEND_NOT_ACCEPTED && !pendingSendRef.current;
+        const error = String(e);
+        const notQueued = error.startsWith(SEND_NOT_QUEUED);
+        holdAgain = error === SEND_NOT_ACCEPTED && !pendingSendRef.current;
         if (holdAgain) thaw(draft.nonce);
-        else await recoverUnsent(draft, saved);
-        throw e;
+        else if (notQueued || error === SEND_NOT_ACCEPTED) restore(draft);
+        else await restoreIfKept(draft);
+        throw notQueued ? error.slice(SEND_NOT_QUEUED.length) : e;
       }
       showUndo(mailLabels().sendDone, [], "");
       // The backend mirrors the sent message locally (fetch_metadata_batch +

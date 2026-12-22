@@ -41,10 +41,11 @@ export type ThreadAction =
 /** A folder, or "search": rows from anywhere but Spam and Trash. */
 export type ActionScope = Folder | "search";
 
-/** Whose actions fit the rows on screen. While searching that is the query's `in:`, else the
- *  folder only when the search is narrowed to it. */
+/** Whose actions fit the rows on screen. A label view takes the inbox actions, not those of the
+ *  folder visited before it. While searching it is the query's `in:`, else the folder only when
+ *  the search is narrowed to it. */
 export function actionScope(folder: Folder, query: string, here: boolean, activeLabel: string | null): ActionScope {
-  if (!query.trim()) return folder;
+  if (!query.trim()) return activeLabel ? "all" : folder;
   // Quoted text is searched for, not obeyed; `-in:` excludes. The last `in:` wins, as in the engine.
   const named = [...query.replace(/"[^"]*"/g, " ").matchAll(/(?:^|[\s({])in:([a-z]+)/gi)].pop()?.[1].toLowerCase();
   if (named === "trash" || named === "spam" || named === "sent" || named === "inbox") return named;

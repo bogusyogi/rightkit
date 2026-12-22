@@ -7,7 +7,7 @@ import { chordSteps } from "@rightkit/react-shell";
 import { useAppStore, APP_OF } from "../store/index.js";
 import { computeListSource, keyOf, type Folder } from "../lib/mail.js";
 import type { Thread } from "../lib/ipc.js";
-import { getListToolbarActions } from "../lib/folderActions.js";
+import { actionScope, getListToolbarActions } from "../lib/folderActions.js";
 import { mailHost, mailLabels, type AppViewId } from "../lib/host.js";
 import {
   APP_SWITCHER_VIEW_BY_ID,
@@ -103,7 +103,8 @@ export function useMailShortcuts(options: MailShortcutOptions) {
       shortcutDef("snooze", byView(() => st().setCustomSnoozeOpen(true), () => {
         // In the list: the selection, else the focused thread, and the date picker over it.
         const s = st();
-        if (!getListToolbarActions(s.folder).includes("snooze")) return false;
+        const scope = actionScope(s.folder, s.query, s.searchHere, s.activeLabel);
+        if (!getListToolbarActions(scope).includes("snooze")) return false;
         const t = focused();
         if (s.selected.size === 0) {
           if (!t) return false;

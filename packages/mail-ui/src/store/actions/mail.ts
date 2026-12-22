@@ -27,7 +27,7 @@ import {
   type LabelChange,
   type Thread,
 } from "../../lib/ipc.js";
-import { bulkLeavesScope } from "../../lib/folderActions.js";
+import { actionScope, bulkLeavesScope } from "../../lib/folderActions.js";
 import { appendPage, fetchNextSearchPage } from "../../lib/searchPaging.js";
 import type { AppState } from "../types.js";
 import type { ThreadRef } from "../../lib/ipc/mail.js";
@@ -365,7 +365,12 @@ export function mailActions(get: StoreGet): MailActions {
     runBulk: async (action, refs) => {
       const s = get();
       if (refs.length === 0) return;
-      const scope = s.activeLabel ?? FOLDER_LABEL[s.folder];
+      // The Gmail label of the rows on screen: over a search that is not the sidebar folder.
+      const acting = actionScope(s.folder, s.query, s.searchHere, s.activeLabel);
+      const scope =
+        s.activeLabel && (!s.query.trim() || (acting === "search" && s.searchHere))
+          ? s.activeLabel
+          : FOLDER_LABEL[acting === "search" ? "allmail" : acting];
       // Already in Trash: there is no further delete to do.
       if (action === "trash" && scope === "TRASH") return;
       const keys = new globalThis.Set(refs.map(keyOf));

@@ -228,26 +228,46 @@ pub(crate) fn save_download(
 fn list_attachments(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
     let p: MessageRef = parse(LIST_ATTACHMENTS, params)?;
     let local = local_attachments(ctx, &p.account_id, &p.message_id);
-    if !local.is_empty() {
+    // Rows stored without a Content-ID are fetched once more: a reopened draft needs it to tell an
+    // embedded image from an attached file.
+    let complete = !local.is_empty()
+        && ctx
+            .read("list_attachments", |c| {
+                db::attachment_content_ids_unknown(c, &p.account_id, &p.message_id)
+            })
+            .is_ok_and(|unknown| !unknown);
+    if complete {
         return finish(Ok::<_, String>(local));
     }
-    finish(
-        workspace_creds(ctx, &p.account_id).and_then(|(cid, secret, refresh)| {
-            let fetched = block_on(crate::attachments::list_attachments(
-                &cid,
-                &secret,
-                &refresh,
-                &p.message_id,
-            ))?;
+    let fetched = workspace_creds(ctx, &p.account_id).and_then(|(cid, secret, refresh)| {
+        block_on(crate::attachments::list_attachments(
+            &cid,
+            &secret,
+            &refresh,
+            &p.message_id,
+        ))
+    });
+    finish(match fetched {
+        Ok(fetched) => {
             // Best effort: the caller has the listing either way.
-            if let Err(e) = ctx
+            match ctx
                 .write(|c| db::save_message_attachments(c, &p.account_id, &p.message_id, &fetched))
             {
-                crate::write_perf_diag(&format!("list_attachments store_failed reason={e}"));
+                // Stored rows keep their first ids, which the cache is keyed by.
+                Ok(()) if !local.is_empty() => {
+                    Ok(local_attachments(ctx, &p.account_id, &p.message_id))
+                }
+                Ok(()) => Ok(fetched),
+                Err(e) => {
+                    crate::write_perf_diag(&format!("list_attachments store_failed reason={e}"));
+                    Ok(fetched)
+                }
             }
-            Ok(fetched)
-        }),
-    )
+        }
+        // Gmail cannot be asked (offline, signed out): the stored listing still opens.
+        Err(_) if !local.is_empty() => Ok(local),
+        Err(e) => Err(e),
+    })
 }
 
 /// The inline (cid:) images of a message, raw. The shell caches them for the image-scheme

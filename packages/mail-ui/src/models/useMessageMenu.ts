@@ -5,7 +5,7 @@ import { useThreadView } from "../hooks/useThreadView.js";
 import { useImageTrust } from "../hooks/useImageTrust.js";
 import { useAppStore } from "../store/index.js";
 import type { ThreadMessage } from "../lib/ipc.js";
-import { SNOOZE_PRESETS, type SnoozePreset } from "../lib/folderActions.js";
+import { actionScope, SNOOZE_PRESETS, type SnoozePreset } from "../lib/folderActions.js";
 
 export type MessageMenuId =
   | "reply-all"
@@ -48,6 +48,9 @@ export function useMessageMenu(m: ThreadMessage) {
   const actOnOpen = useAppStore((s) => s.actOnOpen);
   const openReply = useAppStore((s) => s.openReply);
   const folder = useAppStore((s) => s.folder);
+  const query = useAppStore((s) => s.query);
+  const searchHere = useAppStore((s) => s.searchHere);
+  const activeLabel = useAppStore((s) => s.activeLabel);
   const openLabels = useAppStore((s) => s.openLabels);
   const showPro = useAppStore((s) => s.showPro);
   const senderImageTrust = useAppStore((s) => s.senderImageTrust);
@@ -75,10 +78,11 @@ export function useMessageMenu(m: ThreadMessage) {
   const domainRule = senderDomain ? domainImageTrust[senderDomain] : undefined;
 
   // The toolbar above hides the wrong actions per folder; this per-message menu needs the same gates.
-  const isDraft = folder === "drafts";
-  const isSent = folder === "sent";
-  const isTrash = folder === "trash";
-  const isSpam = folder === "spam";
+  const scope = actionScope(folder, query, searchHere, activeLabel);
+  const isDraft = scope === "drafts";
+  const isSent = scope === "sent";
+  const isTrash = scope === "trash";
+  const isSpam = scope === "spam";
   const incoming = !isDraft && !isSent && !isTrash && !isSpam;
   // Trash keeps "mark unread": restoring should not lose unread state.
   const showMarkUnread = !isDraft && !isSent && !isSpam;
@@ -120,7 +124,7 @@ export function useMessageMenu(m: ThreadMessage) {
     for (const p of SNOOZE_PRESETS) add("snooze", () => snoozeOpen(p.at()), { key: p.key, preset: p.preset });
     add("snooze-custom", () => setCustomSnoozeOpen(true));
   }
-  if (folder === "snoozed") add("unsnooze", () => unsnoozeOpen());
+  if (scope === "snoozed") add("unsnooze", () => unsnoozeOpen());
 
   return { items, close: () => setMoreOpenIdx(null) };
 }

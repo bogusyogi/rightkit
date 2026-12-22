@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.0
+- On macOS an address clicked in an email opens the composer, not the default mail program.
+- A `mailto:` link that starts the app is kept until the renderer emits `<mailto_event>-ready`.
 - A link clicked in an email opens in the system browser on Windows too, and an address opens the composer; WebView2 opened a window of its own.
 - `list_threads` takes an optional `page` (`unreadOnly`, `sort`, `before`, `limit`); new `count_threads` command.
 - Native notifications for new mail and ended snoozes, posted while the webview is suspended; they follow the `notify`, `sound` and `notifyAccounts` preferences and name no sender or subject while locked.

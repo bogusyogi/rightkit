@@ -36,7 +36,7 @@ struct InlineRef {
 }
 
 /// Pull the `Content-ID` header off a part and strip the surrounding `<>`.
-fn content_id(p: &Part) -> Option<String> {
+pub(crate) fn content_id(p: &Part) -> Option<String> {
     p.headers
         .iter()
         .find(|h| h.name.eq_ignore_ascii_case("content-id"))

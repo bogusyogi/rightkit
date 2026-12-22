@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.4.0
+- Fix: a failed send comes back as a draft only when nothing was queued; when that cannot be told yet (app locked), it is checked again after unlock, so a sent message is not offered for sending again.
+- Fix: Reply and Reply all to your own message, also from the message, its menu and the keyboard, address the people it was sent to, send-as aliases included; an unsent draft is never answered.
+- Fix: label views and searches take the toolbar, reader, message menu, banner, snooze shortcut and bulk scope of the rows on screen, not of the sidebar folder; the draft banner follows the message.
 - Links in an email open again: each asks for a new window, which the shell turns into the system browser. Scripts and forms stay blocked.
 - Fix: the thread list pages to the oldest local thread (`list_threads` cursor, unread, sort, limit; new `count_threads` / `countThreads`), then loads older mail from Gmail; `loadThreads(grow)` keeps loaded pages; `threads-invalidated` reloads.
 - Add `clearAttachmentCache`, `usePrivacySettings().attachments.clearCache` and the `attachmentCacheCleared` label.
