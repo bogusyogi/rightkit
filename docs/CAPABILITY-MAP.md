@@ -68,7 +68,7 @@ Capabilities: 312 (57 with fingerprints, 255 declaration-only). Internal owners 
 | app-host | `rightkit-app-host` | none | declaration-only | 0 | rightkit-app-host: published 0.1.3 (crates.io) |
 | app-lock | `rightkit-app-lock` | none | declaration-only | 0 | rightkit-app-lock: published 0.1.2 (crates.io) |
 | app-manager | `rightkit-app-manager` | none | declaration-only | 0 | rightkit-app-manager: published 0.2.5 (crates.io) |
-| app-shell-ui | `@rightkit/react-shell` | advise | fingerprinted | 10 (0 block, 10 advise) | @rightkit/react-shell: published 0.9.1 (npm) |
+| app-shell-ui | `@rightkit/react-shell` | advise | fingerprinted | 10 (0 block, 10 advise) | @rightkit/react-shell: published 0.9.2 (npm) |
 | appkit-autorelease-pool | `rightkit-ownership` | none | declaration-only | 0 | rightkit-ownership: published 0.4.7 (crates.io) |
 | apple-ops | `rightkit-apple-ops` | none | declaration-only | 0 | rightkit-apple-ops: published 0.2.0 (crates.io) |
 | application-icon-extraction | `rightkit-app-icon` | none | declaration-only | 0 | rightkit-app-icon: published 0.1.1 (crates.io) |
@@ -112,7 +112,7 @@ Capabilities: 312 (57 with fingerprints, 255 declaration-only). Internal owners 
 | decimal-compare | `rightkit-decimal` | none | declaration-only | 0 | rightkit-decimal: published 0.1.0 (crates.io) |
 | deep-link | `rightkit-deep-link` | none | declaration-only | 0 | rightkit-deep-link: published 0.1.2 (crates.io) |
 | dependency-updates | `@rightkit/outdated` | none | declaration-only | 0 | @rightkit/outdated: published 0.3.1 (npm) |
-| desktop-automation | `rightkit-automation` | advise | fingerprinted | 10 (0 block, 10 advise) | rightkit-automation: published 0.7.12 (crates.io) |
+| desktop-automation | `rightkit-automation` | advise | fingerprinted | 10 (0 block, 10 advise) | rightkit-automation: published 0.7.13 (crates.io) |
 | desktop-overlay | `rightkit-overlay` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-overlay: published 0.2.4 (crates.io) |
 | desktop-qa | `rightkit-qa` | advise | fingerprinted | 4 (0 block, 4 advise) | rightkit-qa: published 0.10.30 (crates.io) |
 | desktop-shell | `@rightkit/tauri-shell`, `rightkit-tauri-shell` | advise | declaration-only, fingerprinted | 6 (0 block, 6 advise) | @rightkit/tauri-shell: published 0.1.4 (npm); rightkit-tauri-shell: published 0.8.19 (crates.io) |
@@ -224,7 +224,7 @@ Capabilities: 312 (57 with fingerprints, 255 declaration-only). Internal owners 
 | now-playing | `rightkit-now-playing` | none | declaration-only | 0 | rightkit-now-playing: published 0.1.0 (crates.io) |
 | oauth-sign-in | `rightkit-oauth` | block | fingerprinted | 8 (3 block, 5 advise) | rightkit-oauth: published 0.11.1 (crates.io) |
 | ocr | `rightkit-ocr` | advise | fingerprinted | 3 (0 block, 3 advise) | rightkit-ocr: published 0.3.0 (crates.io) |
-| onboarding-ui | `@rightkit/onboarding` | advise | fingerprinted | 7 (0 block, 7 advise) | @rightkit/onboarding: published 0.6.14 (npm) |
+| onboarding-ui | `@rightkit/onboarding` | advise | fingerprinted | 7 (0 block, 7 advise) | @rightkit/onboarding: published 0.6.15 (npm) |
 | onnx-runtime | `rightkit-onnx` | advise | fingerprinted | 4 (0 block, 4 advise) | rightkit-onnx: published 0.3.3 (crates.io) |
 | os-credential-store | `RightKitSwift`, `rightkit-credentials` | advise | fingerprinted | 7 (0 block, 7 advise) | RightKitSwift: published 0.11.0 (SwiftPM); rightkit-credentials: published 0.5.16 (crates.io) |
 | os-sandbox | `rightkit-sandbox` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-sandbox: published 0.7.0 (crates.io) |
@@ -266,7 +266,7 @@ Capabilities: 312 (57 with fingerprints, 255 declaration-only). Internal owners 
 | secret-vault | `rightkit-vault` | none | declaration-only | 0 | rightkit-vault: published 0.3.0 (crates.io) |
 | send-ui | `@rightkit/send-ui` | none | declaration-only | 0 | @rightkit/send-ui: published 0.1.0 (npm) |
 | settings-persistence | `rightkit-app-settings` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-app-settings: published 0.4.6 (crates.io) |
-| settings-ui | `@rightkit/settings-ui` | none | declaration-only | 0 | @rightkit/settings-ui: published 0.8.1 (npm) |
+| settings-ui | `@rightkit/settings-ui` | none | declaration-only | 0 | @rightkit/settings-ui: published 0.8.2 (npm) |
 | shared-presets | `@rightkit/config` | none | declaration-only | 0 | @rightkit/config: published 0.1.1 (npm) |
 | shared-speech-service | `rightkit-speech-client` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-speech-client: published 0.5.3 (crates.io) |
 | signal | `rightkit-signal` | none | declaration-only | 0 | rightkit-signal: published 0.1.0 (crates.io) |
@@ -284,7 +284,7 @@ Capabilities: 312 (57 with fingerprints, 255 declaration-only). Internal owners 
 | sysmem | `rightkit-sysmem` | none | declaration-only | 0 | rightkit-sysmem: published 0.1.0 (crates.io) |
 | system-monitor | `rightkit-system-monitor` | none | declaration-only | 0 | rightkit-system-monitor: published 0.3.4 (crates.io) |
 | system-ui | `@rightkit/system-ui` | none | declaration-only | 0 | @rightkit/system-ui: published 0.2.2 (npm) |
-| tauri-host-adapters | `@rightkit/tauri`, `rightkit-device` | advise | fingerprinted | 2 (0 block, 2 advise) | @rightkit/tauri: published 0.4.7 (npm); rightkit-device: published 0.5.3 (crates.io) |
+| tauri-host-adapters | `@rightkit/tauri`, `rightkit-device` | advise | fingerprinted | 2 (0 block, 2 advise) | @rightkit/tauri: published 0.4.8 (npm); rightkit-device: published 0.5.3 (crates.io) |
 | terminal-ui | `rightkit-terminal-ui` | none | declaration-only | 0 | rightkit-terminal-ui: published 0.2.1 (crates.io) |
 | terminal-ui-components | `@rightkit/terminal-ui` | none | declaration-only | 0 | @rightkit/terminal-ui: published 0.1.0 (npm) |
 | text-polish | `rightkit-text-polish` | none | declaration-only | 0 | rightkit-text-polish: published 0.1.4 (crates.io) |

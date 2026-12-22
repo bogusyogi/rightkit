@@ -29,7 +29,7 @@ function fakeHost({ packedManifest = manifest } = {}) {
       return { status: 0, stdout: `${JSON.stringify({ version: manifest.version, dist: { shasum: sha1 } })}\n200` };
     }
     if (command === process.execPath) return { status: 0 };
-    if (command === "tar") return { status: 0, stdout: JSON.stringify(packedManifest) };
+    if (/(^|\\)tar(\.exe)?$/.test(command)) return { status: 0, stdout: JSON.stringify(packedManifest) };
     const inner = command.endsWith("cmd.exe") ? args.slice(3) : [command, ...args];
     if (inner[0] === "npm" && inner[1] === "publish") {
       published = true;
@@ -69,6 +69,9 @@ test("Windows publishes with the account's own npm sign-in file and never reads 
   assert.equal(pub.args[pub.args.indexOf("--userconfig") + 1], "C:\\Users\\someone\\.npmrc");
   assert.equal(pub.env, undefined);
   assert.equal(out.version, "9.9.9");
+  // Git Bash puts its own tar first on PATH, and that one cannot open a Windows path.
+  const tars = host.calls.map((c) => c.command).filter((command) => /tar(\.exe)?$/.test(command));
+  assert.ok(tars.length > 0 && tars.every((command) => /\\System32\\tar\.exe$/.test(command)), tars.join(", "));
 });
 
 test("Windows without an npm sign-in, and any host other than the Mac or Windows, publish nothing", () => {
