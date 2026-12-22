@@ -73,7 +73,7 @@ test("the real 0.6.120 split: static pass, a real gate build using RightKit unsi
   const { root, head, projectType } = fixture(t);
   const gateHome = fs.mkdtempSync(path.join(os.tmpdir(), "rk-gate-home-"));
   t.after(() => fs.rmSync(gateHome, { recursive: true, force: true }));
-  const home = { GATE_HOME: gateHome };
+  const home = { GATE_HOME: gateHome, GATE_CACHE_DIR: `${gateHome}-cache` }; // its own compile lane: it must not wait for the machine's other builds
   Object.assign(process.env, home);
   t.after(() => { delete process.env.GATE_HOME; });
   const hostEnv = Object.fromEntries(Object.entries({ ...process.env, ...home }).filter(([k]) => !["GATE_COMMIT", "GATE_WORKSPACE", "GATE_LANE", "GATE_TARGET_DIR"].includes(k)));
@@ -172,7 +172,7 @@ test("FROZEN_V2: real CLI resolves --config repository and HEAD when invoked fro
   assert.equal(beforeRun.status, 2);
   assert.match(beforeRun.stderr, /refused at entry:/);
   assert.doesNotMatch(beforeRun.stderr, /not null/, "CLI must resolve the 40-hex HEAD of --config repo, never null from outside cwd");
-  const gateRun = (...args) => spawnSync(gate, args, { cwd: root, encoding: "utf8", env: { ...process.env, GATE_HOME: gateHome }, timeout: 60_000 });
+  const gateRun = (...args) => spawnSync(gate, args, { cwd: root, encoding: "utf8", env: { ...process.env, GATE_HOME: gateHome, GATE_CACHE_DIR: `${gateHome}-cache` }, timeout: 60_000 });
   assert.equal(gateRun("preflight", ".", "--commit", head2).status, 0);
   assert.equal(gateRun("build", ".", "--commit", head2, "--workspace", "app", "--to", "package").status, 0);
   const afterRun = cliOut("package", "--platform", "mac", "--config", cfgFile);
