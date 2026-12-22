@@ -4187,7 +4187,7 @@
       "pkId": "PK185",
       "id": "ci/consumers/rightkit-mail-store/src/main.rs",
       "files": {
-        "Cargo.toml": "9168891b95de69c4d81597b4088e138b6658450aec756fad0ca7f3166c453cdc",
+        "Cargo.toml": "40b65f2b49b30f55cfe06f2cc5b92fc0b5b257c055a905b94619ae53dc40f5fa",
         "README.md": "8d0739214d3ca20893deafb426494063c2f1f7bb2f0a21e27ddd61263789a8d4",
         "src/main.rs": "857ba00cdcb217d6a4e5132bcd00f0502022ced22491ec102759ac62b22ff954"
       }
