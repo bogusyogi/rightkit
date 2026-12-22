@@ -6,6 +6,7 @@
 - New module `raster` (moved from HeardRight): a float raster for cached artwork, with CSS-style linear and radial gradients, a cover-fitted image, a frosted backdrop, a blurred glow, a disc and rounded corners.
 - New module `display_color` (moved from HeardRight): `DisplayTransform` maps sRGB pixels to a monitor's ICC profile, for layered windows that Windows does not colour manage.
 - `PaintCtx::stroke_svg_arc`: the short clockwise arc of an SVG path between two points.
+- `present_to(hwnd, &PaintCtx, x, y)` publishes a canvas into a layered window the caller created, so Pulse can drop its own `UpdateLayeredWindow` code (closes #914).
 - Additive: nothing existing changed.
 
 ## 0.1.7

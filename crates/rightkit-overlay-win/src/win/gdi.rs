@@ -165,6 +165,26 @@ pub(crate) fn present(
     }
 }
 
+/// See [`crate::present_to`].
+pub(crate) fn present_to(
+    hwnd: HWND,
+    width: usize,
+    height: usize,
+    pixels: &[u32],
+    x: i32,
+    y: i32,
+) -> bool {
+    let Some(mut surface) = Surface::new(width, height) else {
+        return false;
+    };
+    let canvas = surface.pixels_mut();
+    if canvas.len() != pixels.len() {
+        return false;
+    }
+    canvas.copy_from_slice(pixels);
+    present(hwnd, &surface, x, y, width, height)
+}
+
 // ---- text ----------------------------------------------------------------------------------
 
 /// Widest line the scratch surface will grow to.

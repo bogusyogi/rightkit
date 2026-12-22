@@ -97,7 +97,7 @@ pub use paint::{
 };
 pub use path::{parse_svg_path, rounded_rect_path, transform as transform_path, PathCmd};
 pub use window::{
-    Backdrop, OverlayConfig, OverlayError, OverlayHandle, OverlayWindow, Painter,
+    present_to, Backdrop, OverlayConfig, OverlayError, OverlayHandle, OverlayWindow, Painter,
     EVENT_CHANNEL_CAPACITY,
 };
 
