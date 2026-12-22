@@ -31,6 +31,14 @@ pub fn remove_account_tx(conn: &mut Connection, account_id: &str) -> Result<(), 
     // 2b. the outbox and pending_ops job tables carry no foreign key, so the
     //     account's queued rows go in this same transaction.
     crate::db::job_tables::delete_account_rows(&tx, account_id)?;
+    // 2c. locally kept compose drafts are settings rows.
+    let drafts = format!("{}{account_id}:", crate::db::COMPOSE_DRAFT_PREFIX);
+    for (key, _) in crate::db::list_settings(&tx, &drafts)? {
+        crate::db::remove_setting(&tx, &key)?;
+    }
+    for (key, _) in crate::db::list_settings(&tx, &super::held_reply_key(account_id, ""))? {
+        crate::db::remove_setting(&tx, &key)?;
+    }
     tx.execute(
         "DELETE FROM message_bodies WHERE account_id = ?1",
         [account_id],
@@ -46,6 +54,12 @@ pub fn remove_account_tx(conn: &mut Connection, account_id: &str) -> Result<(), 
         [account_id],
     )
     .map_err(|e| format!("delete ai_summaries: {e}"))?;
+    // A re-added account starts its new-mail mark again, so its backfill is not announced.
+    tx.execute(
+        "DELETE FROM settings WHERE key = ?1",
+        [format!("new_mail_mark:{account_id}")],
+    )
+    .map_err(|e| format!("delete new mail mark: {e}"))?;
     tx.execute(
         "INSERT INTO audit_log(at, kind, account_id, detail) VALUES(?1, 'account', ?2, 'account removed')",
         rightkit_db::rusqlite::params![now_ms(), account_id],

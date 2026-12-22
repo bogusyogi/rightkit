@@ -43,6 +43,7 @@ export function useAppDataEffects() {
   const activeLabel = useAppStore((s) => s.activeLabel);
   const unreadOnly = useAppStore((s) => s.unreadOnly);
   const category = useAppStore((s) => s.category);
+  const sortMode = useAppStore((s) => s.sortMode);
   const setCategory = useAppStore((s) => s.setCategory);
   const labels = useAppStore((s) => s.labels);
   const setLabels = useAppStore((s) => s.setLabels);
@@ -55,6 +56,7 @@ export function useAppDataEffects() {
   const setFocusIdx = useAppStore((s) => s.setFocusIdx);
   const setNoMoreOlder = useAppStore((s) => s.setNoMoreOlder);
   const clearUndo = useAppStore((s) => s.clearUndo);
+  const loadSendAs = useAppStore((s) => s.loadSendAs);
   const refreshSettled = useSyncExternalStore(
     subscribeInitialRefreshSettled,
     isInitialRefreshSettled,
@@ -130,11 +132,21 @@ export function useAppDataEffects() {
         schedule();
       },
     ).catch(() => null);
+    // The engine dropped or missed events: reload, or keep it for when the window shows.
+    const unlistenStale = listen(
+      mailHost().events.threadsInvalidated ?? "threads-invalidated",
+      () => {
+        if (!live) return;
+        gate.pendingWhileHidden = true;
+        schedule();
+      },
+    ).catch(() => null);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       live = false;
       document.removeEventListener("visibilitychange", onVisibility);
       schedule.cancel();
+      unlistenStale.then((u) => { if (u) u(); }).catch(() => {});
       if (unlistenVis) unlistenVis.then((u) => { if (u) u(); }).catch(() => {});
     };
   }, [refreshAfterSync, loadThreads, query, appUnlocked]);
@@ -177,6 +189,7 @@ export function useAppDataEffects() {
     category,
     activeLabel,
     unreadOnly,
+    sortMode,
     isInboxView,
     hasCategories,
     appUnlocked,
@@ -221,6 +234,10 @@ export function useAppDataEffects() {
       .then(setFilters)
       .catch(() => setFilters([]));
   }, [view, activeAccount, setFilters, setForwarding, setVacation]);
+
+  useEffect(() => {
+    if (appUnlocked && activeAccount) void loadSendAs(activeAccount);
+  }, [activeAccount, appUnlocked, loadSendAs]);
 
   useEffect(() => () => clearUndo(), [clearUndo]);
 }

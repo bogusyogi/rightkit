@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 
 interface PendingSavePathsDeps {
   /** The raw DOCX persist (useFormatDirtyState's onDocxSave) — wrapped here with pending tracking. */
-  persistDocx: (path: string, buffer: ArrayBuffer) => Promise<void>;
+  persistDocx: (path: string, buffer: ArrayBuffer) => Promise<boolean>;
   /** useDocumentSaver's own pending set (text/image saves in flight). */
   saverPendingSavePaths: ReadonlySet<string>;
 }
@@ -43,7 +43,7 @@ export function usePendingSavePaths({ persistDocx, saverPendingSavePaths }: Pend
       pendingSavePathsRef.current = pendingNow;
       setPendingDocxSavePaths((prev) => (prev.has(path) ? prev : new Set(prev).add(path)));
       try {
-        await persistDocx(path, buffer);
+        return await persistDocx(path, buffer);
       } finally {
         const remaining = (pendingDocxSaveCounts.current.get(path) ?? 1) - 1;
         if (remaining > 0) pendingDocxSaveCounts.current.set(path, remaining);

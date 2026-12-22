@@ -26,6 +26,7 @@ export function useLabelActions() {
   const setCategory = useAppStore((s) => s.setCategory);
   const setView = useAppStore((s) => s.setView);
   const setOpenThread = useAppStore((s) => s.setOpenThread);
+  const setQuery = useAppStore((s) => s.setQuery);
 
   /** Open a custom label view (clears folder highlight; label takes precedence). */
   function openLabel(id: string) {
@@ -33,6 +34,7 @@ export function useLabelActions() {
     setCategory(null);
     setView("inbox");
     setOpenThread(null);
+    setQuery("");
   }
   /** Reload the active account's label catalog (after a create/rename/delete). */
   function reloadLabels() {
@@ -83,8 +85,9 @@ export function useLabelActions() {
 
   function dropThreadOnLabel(ref: ThreadRef, labelId: string, labelName: string) {
     relabel([ref], [labelId], [])
-      .then(() => {
-        useAppStore.getState().showUndo(mailLabels().labelAdded(labelName), [ref], `unlabel:${labelId}`);
+      .then((changes) => {
+        // A thread that already had the label changed nothing, so there is nothing to undo.
+        useAppStore.getState().showUndo(mailLabels().labelAdded(labelName), [ref], changes.length ? "revert" : "", changes);
         useAppStore.getState().loadThreads();
       })
       .catch((e) => setErr(String(e)));

@@ -1,23 +1,34 @@
+import { documentEvent } from "@rightkit/document-core/host";
+import { useLatest } from "@rightkit/platform-ui/headless";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { createShortcutRegistry } from "@rightkit/react-shell";
 import * as pdfjs from "pdfjs-dist";
 import type { PDFDocumentProxy, PageViewport } from "pdfjs-dist";
+import "pdfjs-dist/web/pdf_viewer.css"; // .textLayer positioning + annotation styles
 import type { SearchProvider, ViewMeta } from "@rightkit/document-core/documents/types";
 import { boundedCanvasDpr, highlightSpan, viewportRotation } from "./pdfShared.js";
 import { PdfToolbar } from "./PdfToolbar.js";
 import { PdfViewerBody } from "./PdfViewerBody.js";
-import { PdfPasswordPrompt } from "@rightkit/pdf-ui";
+import { PdfPasswordPrompt, pdfDocumentInit, pdfWasmUrl } from "@rightkit/pdf-ui";
 import { usePdfDocumentLoader } from "./usePdfDocumentLoader.js";
 import { usePdfPreviewRecompose } from "./usePdfPreviewRecompose.js";
-import { usePdfSavePlan } from "./usePdfSavePlan.js";
+import {
+  invalidatePdfPreview,
+  usePdfSavePlan,
+  withPdfRevisionCacheBust,
+} from "./usePdfSavePlan.js";
 import { usePdfFit } from "./usePdfFit.js";
 import {
   acquirePdfRenderKeepalive,
   createPdfLinkService,
   type PdfLinkActions,
 } from "@rightkit/pdf-ui";
-import { openExternal } from "@rightkit/document-core/state/tauriBridge";
+import {
+  openExternal,
+  openFileDialog,
+  saveFileDialog,
+} from "@rightkit/document-core/state/tauriBridge";
 import { usePdfSearch } from "./usePdfSearch.js";
 import { usePdfOcr } from "./usePdfOcr.js";
 import type { NativePdfEditingAction } from "./macPdfNativeBridge.js";
@@ -28,9 +39,41 @@ import { usePdfEditor } from "./usePdfEditor.js";
 import { createPdfEditorTextLayerAdapter, SOURCE_TEXT_COMMAND } from "./pdfEditor.js";
 import { usePdfEditSession, type PdfEditSessionBridge } from "./usePdfEditSession.js";
 import { PdfInlineTextEditor } from "./PdfInlineTextEditor.js";
+import { usePaneVisible } from "@rightkit/document-core/app/shell/docBar";
+import { PdfSidePanel, type PdfSidePanelKind } from "./PdfSidePanel.js";
+import { PdfNotesPanel } from "./notes/PdfNotesPanel.js";
+import { usePdfNotes } from "./notes/usePdfNotes.js";
+import { PdfPresentation } from "./notes/PdfPresentation.js";
+import { PdfSignatureDialog } from "./notes/PdfSignatureDialog.js";
+import { PdfMarkupOverlay } from "./notes/PdfMarkupOverlay.js";
+import { buildSelectionMarkups, queueMarkupCommands } from "./notes/textMarkup.js";
+import { PdfPageOrganizer } from "./pages/PdfPageOrganizer.js";
+import { PdfFormPanel } from "./forms/PdfFormPanel.js";
+import {
+  listPdfFormFields,
+  prepareFormFillSave,
+  saveStagedPdfForm,
+  type PdfFormField,
+  type PdfFormFieldInput,
+} from "./forms/pdfFormsBridge.js";
+import { describePdfError } from "./forms/pdfStagedSave.js";
+import { PdfRedactBar } from "./redact/PdfRedactBar.js";
+import { PdfRedactOverlay, type CssBox } from "./redact/PdfRedactOverlay.js";
+import { applyRedaction } from "./redact/pdfRedactSave.js";
+import {
+  MAX_REDACT_AREAS,
+  type PdfUserRect,
+  type RedactArea,
+} from "./redact/pdfRedactModel.js";
+import { PdfSearchableSaveButton } from "./searchable/PdfSearchableSaveButton.js";
+import { saveSearchablePdf } from "./searchable/pdfSearchableSave.js";
+import type { PdfSearchableReport } from "./searchable/pdfSearchableBridge.js";
+import { isPdfAddMarkup } from "./pdfEditModel.js";
 import type {
   PdfColor,
+  PdfCommitResult,
   PdfEditCommand,
+  PdfMarkupKind,
   PdfPageGraph,
   PdfQuad8,
   PdfRect,
@@ -42,22 +85,11 @@ import type {
 // tauriBridge.ts at Dispatch D2 — this lane imports them by name against the frozen type contract
 // in pdfEditModel.ts, per the dispatch brief ("D2 is responsible for making those exports real").
 import { inspectPdfPage, listPdfFonts } from "./pdfBridge.js";
-// Worker-src setup lives in pdfPrinting.ts (module side effect), the one shared resolution point
-// for both the viewer and the print path — see its comment for why the worker URL must never be
-// resolved twice through different chunks.
-import "./pdfPrinting.js";
 import { printPdfDocument } from "./pdfPrinting.js";
 import { acquireResource } from "@rightkit/document-core/app/resourceCensus";
 import { logError, logPerf } from "@rightkit/document-core/state/diagnostics";
 import { errorMessage } from "@rightkit/document-core/state/errors";
-import {
-  isPdfBenchEnabled,
-  markPdfBenchError,
-  markPdfBenchFirstCanvasPaint,
-  registerPdfBenchLatePageNavigator,
-} from "./pdfBench.js";
 import { nearestVisiblePdfPage } from "./nearestVisiblePdfPage.js";
-import { documentEvent } from "@rightkit/document-core/host";
 
 // pdf.js's own bundled code (build/pdf.mjs) has at least one call site — converting an existing
 // Stamp annotation into an editable `StampEditor` object, which `AnnotationEditorLayer`'s
@@ -95,7 +127,7 @@ const COSTLY_RENDER_MS = 250;
 // dimensions already include devicePixelRatio, so this is the device-pixel backing-store size.
 // There is deliberately no per-count cap: the byte budget is the only bound.
 const MAX_KEPT_CANVAS_BYTES = 32 * 1024 * 1024;
-// Virtualization hysteresis (#138): pages render when within RENDER_ROOT_MARGIN of the viewport
+// Virtualization hysteresis: pages render when within RENDER_ROOT_MARGIN of the viewport
 // and unload only after leaving the wider UNLOAD_ROOT_MARGIN, so direction reversals near the
 // render edge do not churn rasters.
 const RENDER_ROOT_MARGIN = "50% 0px";
@@ -150,6 +182,12 @@ function islandPdfBounds(island: PdfTextIsland): PdfRect {
   }
   if (!Number.isFinite(minX)) return { x: 0, y: 0, width: 0, height: 0 };
   return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
+/** Screen box of a black-out area on this page, in CSS pixels relative to the page slot. */
+function redactCssBox(area: RedactArea, viewport: PageViewport): CssBox {
+  const box = pdfRectToViewport(area.rect, viewport);
+  return { id: area.id, left: box.x, top: box.y, width: box.width, height: box.height };
 }
 
 /** Converts a PDF-space rect to a screen-space (CSS px) rect via the page's current pdf.js
@@ -210,7 +248,7 @@ export function PdfViewer({
   initialEditingAction?: NativePdfEditingAction;
   onViewState?: (m: ViewMeta) => void;
   /** Register a print function that uses THIS pane's already-loaded PDFDocumentProxy — see
-   *  documents/pdf/pdfPrinting.ts printPdfDocument. */
+   *  documentPrinting.ts printPdfDocument. */
   registerPrint?: (fn: (() => Promise<boolean>) | null) => void;
   registerSearchProvider?: (provider: SearchProvider | null) => void;
   /** Shared FindBar element, floated over content below toolbar triggers. */
@@ -233,8 +271,6 @@ export function PdfViewer({
   readOnly?: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const benchmarkEnabled = isPdfBenchEnabled();
-  const effectiveInitialView = benchmarkEnabled ? undefined : initialView;
   const restoredRef = useRef(false); // applied initialView page once per document
   const reportReadyRef = useRef(false); // gate reporting until after the initial restore
   const slotRefs = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -244,19 +280,18 @@ export function PdfViewer({
   const rasterPresentRef = useRef<Set<number>>(new Set());
   const rasterPendingRef = useRef<Set<number>>(new Set());
   const visibleRef = useRef<Set<number>>(new Set());
-  const benchmarkRenderRef = useRef<Set<number>>(new Set());
   // Pages whose last canvas render exceeded COSTLY_RENDER_MS, → last-touched
   // timestamp. Used to exempt them from scroll-out unload (see the observer).
   const costlyRef = useRef<Map<number, number>>(new Map());
   const pdfRef = useRef<PDFDocumentProxy | null>(null);
   // Pane activation is intentionally separate from PDF document lifetime. Pure-view panes may
   // release page rasters while hidden, but an initialized editor keeps its layers/history alive.
-  const activeRef = useRef(active);
-  activeRef.current = active;
-  const previousActiveRef = useRef(active);
+  // Page pictures follow visibility: side by side shows this pane while another one is active.
+  const shown = usePaneVisible(active);
+  const shownRef = useLatest(shown);
+  const previousShownRef = useRef(shown);
   // Census attribution only; renderPage must not re-create itself when the URL changes.
-  const documentPathRef = useRef(documentPath);
-  documentPathRef.current = documentPath;
+  const documentPathRef = useLatest(documentPath);
 
   // §4/§9.4: per-page pdf.js viewport (for hit-testing + on-screen placement), the Rust source
   // graph (cached per page so repeated clicks on an already-inspected page skip the round trip),
@@ -302,13 +337,24 @@ export function PdfViewer({
   const [scale, setScale] = useState(1);
   const [rotation, setRotation] = useState(0); // 0 | 90 | 180 | 270, applied to every page
   const [current, setCurrent] = useState(1);
-  const currentRef = useRef(current);
-  currentRef.current = current;
+  const currentRef = useLatest(current);
   const [pageDraft, setPageDraft] = useState<string | null>(null); // in-progress page-box edit
   const [pageShake, setPageShake] = useState(false); // brief shake on an invalid page-box entry
   const [fitMode, setFitMode] = useState<"width" | "page" | null>("width");
   const [scaleDraft, setScaleDraft] = useState(() => String(Math.round(100 * 100)));
   const [ocrCorrectionError, setOcrCorrectionError] = useState<string | null>(null);
+  // Right-hand tool panel (one at a time), presentation, signature dialog and file-write state.
+  const [sidePanel, setSidePanel] = useState<PdfSidePanelKind | null>(null);
+  const [panelSha, setPanelSha] = useState<string | null>(null);
+  const [presenting, setPresenting] = useState(false);
+  const [signatureOpen, setSignatureOpen] = useState(false);
+  const [writeBusy, setWriteBusy] = useState(false);
+  const [writeError, setWriteError] = useState<string | null>(null);
+  const [viewerProblem, setViewerProblem] = useState<string | null>(null);
+  const [notesRevision, setNotesRevision] = useState(0);
+  const [formFields, setFormFields] = useState<PdfFormField[]>([]);
+  const [redactAreas, setRedactAreas] = useState<RedactArea[]>([]);
+  const [searchReport, setSearchReport] = useState<PdfSearchableReport | null>(null);
   const currentRaf = useRef<number | null>(null);
 
   const [panel, setPanel] = useState<null | "outline" | "thumbs">(() => {
@@ -339,7 +385,7 @@ export function PdfViewer({
   } = usePdfDocumentLoader({
     documentPath,
     url,
-    initialView: effectiveInitialView,
+    initialView,
     pdfRef,
     renderedRef,
     slotRefs,
@@ -367,6 +413,7 @@ export function PdfViewer({
   // UIManager lifecycle and docs/ENGINEERING-FINDINGS-2026-08.md §4 for why this needs its own
   // hook rather than a flag flip.
   const pdfEditor = usePdfEditor({ pdfDoc, containerRef: scrollRef });
+  const notes = usePdfNotes(pdfDoc, sidePanel === "notes", notesRevision);
 
   // §5-§10: source-text edit session (mode/tool/selection/draft/history, checkpointing). Bridge
   // functions are the §5.2/§7.2 backend commands, imported by name from tauriBridge.ts per the
@@ -763,6 +810,205 @@ export function PdfViewer({
     [numPages],
   );
 
+  // ---------------------------------------------------------------------------------------------
+  // Notes, presentation, markup and the tools that write the file (pages, forms, black out,
+  // searchable). A writing tool refuses while edits are pending, saves through its own bridge, then
+  // reloads the saved revision the way usePdfSavePlan does, keeping the current page and zoom.
+  // ---------------------------------------------------------------------------------------------
+  const pendingEdits = editSession.dirty || pdfEditor.dirty;
+  const restorePageRef = useRef<{ page: number; scale: number; fitMode: "width" | "page" | null } | null>(null);
+
+  const currentSha = useCallback(async (): Promise<string> => {
+    if (sourceShaRef.current) return sourceShaRef.current;
+    const graph = await inspectPdfPage(documentPath, 1);
+    sourceShaRef.current = graph.documentSha256;
+    return graph.documentSha256;
+  }, [documentPath]);
+
+  const openSidePanel = useCallback(
+    (kind: PdfSidePanelKind) => {
+      setWriteError(null);
+      setPanelSha(null);
+      setSidePanel((current) => (current === kind ? null : kind));
+      if (kind !== "notes") {
+        void currentSha().then(setPanelSha, () =>
+          setWriteError("This document could not be read. Try again."),
+        );
+      }
+    },
+    [currentSha],
+  );
+
+  const closeSidePanel = useCallback(() => {
+    setSidePanel(null);
+    setWriteError(null);
+    setPanelSha(null);
+  }, []);
+
+  // Black-out areas only live while their panel is open.
+  useEffect(() => {
+    if (sidePanel !== "redact") setRedactAreas([]);
+  }, [sidePanel]);
+
+  // Escape closes the open right-hand panel. Keys handled inside the panel stop before this.
+  useEffect(() => {
+    if (sidePanel === null) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !signatureOpen && !presenting) {
+        setSidePanel(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sidePanel, signatureOpen, presenting]);
+
+  // Fillable fields decide whether "Fill form" is offered. An unreadable file offers nothing.
+  useEffect(() => {
+    let live = true;
+    setFormFields([]);
+    if (readOnly) return;
+    listPdfFormFields(documentPath).then(
+      (fields) => {
+        if (live) setFormFields(fields);
+      },
+      () => {
+        logError("pdf:forms-list");
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [documentPath, readOnly, notesRevision]);
+
+  // Reload the saved revision from disk after one of this viewer's own saves (see usePdfSavePlan).
+  const reloadAfterOwnSave = async (result: PdfCommitResult): Promise<void> => {
+    restorePageRef.current = { page: currentRef.current, scale, fitMode };
+    invalidatePdfPreview(previewSeqRef, previewLoadingTaskRef, previewDocRef, previewPagesRef);
+    pageGraphsRef.current = new Map();
+    pageGraphsGenRef.current += 1;
+    sourceShaRef.current = result.committedSha256;
+    editSession.resetForDocument();
+    editSession.checkpoint();
+    if (!url) {
+      throw new Error("The saved file could not be reloaded here. Reopen the document to see the change.");
+    }
+    const task = pdfjs.getDocument(
+      pdfDocumentInit(withPdfRevisionCacheBust(url, result.committedSha256), {
+        wasmUrl: pdfWasmUrl(),
+      }),
+    );
+    let fresh: PDFDocumentProxy;
+    try {
+      fresh = await task.promise;
+    } catch {
+      void task.destroy();
+      throw new Error("The saved file could not be reloaded. Reopen the document to see the change.");
+    }
+    replaceDocument(fresh, task);
+    setNotesRevision((n) => n + 1);
+  };
+
+  // Restore page and zoom once the reloaded document is the one on screen.
+  useEffect(() => {
+    const saved = restorePageRef.current;
+    if (!saved || !pdfDoc) return;
+    restorePageRef.current = null;
+    setScale(saved.scale);
+    setFitMode(saved.fitMode);
+    requestAnimationFrame(() => goToPage(saved.page));
+  }, [pdfDoc, goToPage]);
+
+  // Runs one file write. Returns true only when the write and the reload both succeeded.
+  const runWrite = async (write: () => Promise<PdfCommitResult>): Promise<boolean> => {
+    if (pendingEdits) {
+      setWriteError("Save or discard your unsaved edits first, then open this tool again.");
+      return false;
+    }
+    setWriteBusy(true);
+    setWriteError(null);
+    setSaveLocked(true);
+    try {
+      let result: PdfCommitResult;
+      try {
+        result = await write();
+      } catch (error) {
+        setWriteError(describePdfError(error));
+        return false;
+      }
+      try {
+        await reloadAfterOwnSave(result);
+      } catch (error) {
+        setWriteError(`The file was saved. ${describePdfError(error)}`);
+        return false;
+      }
+      return true;
+    } finally {
+      setWriteBusy(false);
+      setSaveLocked(false);
+    }
+  };
+
+  const saveForm = async (inputs: PdfFormFieldInput[]) => {
+    const ok = await runWrite(async () => {
+      const sha = panelSha ?? (await currentSha());
+      const staged = await prepareFormFillSave(documentPath, sha, inputs);
+      return saveStagedPdfForm(staged.token);
+    });
+    if (ok) closeSidePanel();
+  };
+
+  const addRedactArea = (page: number, rect: PdfUserRect) => {
+    if (redactAreas.length >= MAX_REDACT_AREAS) {
+      setWriteError(`You can mark up to ${MAX_REDACT_AREAS} areas before saving.`);
+      return;
+    }
+    setRedactAreas((previous) => [...previous, { id: crypto.randomUUID(), page, rect }]);
+  };
+
+  const confirmRedact = async () => {
+    const ok = await runWrite(async () => {
+      const sha = panelSha ?? (await currentSha());
+      const applied = await applyRedaction(documentPath, sha, redactAreas);
+      return applied.commit;
+    });
+    if (ok) closeSidePanel();
+  };
+
+  const saveSearchable = async () => {
+    await runWrite(async () => {
+      const sha = panelSha ?? (await currentSha());
+      const applied = await saveSearchablePdf(documentPath, sha, pdfOcr.linesByPage);
+      setSearchReport(applied.report);
+      return applied.commit;
+    });
+  };
+
+  const markSelection = useCallback(
+    (markup: PdfMarkupKind) => {
+      const selection = window.getSelection();
+      if (!selection) return;
+      const slots = Array.from(scrollRef.current?.querySelectorAll<HTMLElement>("[data-page]") ?? []);
+      const result = buildSelectionMarkups({
+        selection,
+        slots,
+        viewports: viewportsRef.current,
+        markup,
+        makeId: (page) => `markup-${page}-${crypto.randomUUID()}`,
+      });
+      if (result.problem !== null) {
+        setViewerProblem(result.problem);
+        return;
+      }
+      queueMarkupCommands(result.commands, editSession, registerCommittedSourceCommand);
+      selection.removeAllRanges();
+      setViewerProblem(null);
+    },
+    [editSession, registerCommittedSourceCommand],
+  );
+
+  const pendingMarkups = editSession.session.sourceCommands.filter(isPdfAddMarkup);
+
+
   // Link service for the per-page annotation layer. The service object must stay stable (it is
   // captured by renderPage, whose dependency list must not grow), so it delegates through a ref
   // that an effect below keeps pointed at the live navigation callbacks.
@@ -785,7 +1031,14 @@ export function PdfViewer({
 
   // Find lives in its own hook (owns the match model + committed query). It returns the committed
   // query (highlight re-render dependency) and a ref the per-page render reads to apply <mark>s.
-  const { queryRef, optionsRef, setPageText, invalidatePageText, rehighlight } = usePdfSearch({
+  const {
+    queryRef,
+    optionsRef,
+    setPageText,
+    setPageTexts,
+    invalidatePageText,
+    rehighlight,
+  } = usePdfSearch({
     url,
     pdfRef,
     slotRefs,
@@ -805,13 +1058,16 @@ export function PdfViewer({
     rehighlight,
   });
   const appliedInitialActionRef = useRef(false);
+  // Cover colour for the open source-edit draft, sampled once per draft and placement rather than on
+  // every render (each keystroke re-renders this component).
+  const draftCoverRef = useRef<{ key: string; color: PdfColor | null } | null>(null);
   const [initialActionError, setInitialActionError] = useState<string | null>(null);
   useEffect(() => {
     if (!initialEditingAction || appliedInitialActionRef.current || !active || !pdfDoc || !base) {
       return;
     }
     // Restore the native reader's page before tools/OCR use the editor's current page.
-    const target = Math.max(1, Math.min(numPages, effectiveInitialView?.page ?? 1));
+    const target = Math.max(1, Math.min(numPages, initialView?.page ?? 1));
     if (current !== target) return;
     if (
       initialEditingAction.kind !== "ocr" &&
@@ -856,7 +1112,7 @@ export function PdfViewer({
     active,
     base,
     current,
-    effectiveInitialView?.page,
+    initialView?.page,
     handleSetAnnotationMode,
     initialEditingAction,
     numPages,
@@ -871,10 +1127,13 @@ export function PdfViewer({
   );
   ocrSourceLinesRef.current = pdfOcr.linesByPage;
   useEffect(() => {
-    for (const [page, lines] of effectiveOcrLinesByPage) {
-      setPageText(page, lines.map((line) => line.text).join(" "));
-    }
-  }, [effectiveOcrLinesByPage, setPageText]);
+    setPageTexts(
+      Array.from(effectiveOcrLinesByPage, ([page, lines]) => [
+        page,
+        lines.map((line) => line.text).join(" "),
+      ] as const),
+    );
+  }, [effectiveOcrLinesByPage, setPageTexts]);
 
   const ocrErrorMessage =
     ocrCorrectionError ??
@@ -902,7 +1161,7 @@ export function PdfViewer({
   // biome-ignore lint/correctness/useExhaustiveDependencies: see comment above.
   const renderPage = useCallback(
     async (n: number) => {
-      if (!activeRef.current) return;
+      if (!shownRef.current) return;
       // §9.4: pages in the committed-but-unsaved candidate set render from the in-memory preview
       // document instead of the on-disk one, so unsaved source edits show as edited truth rather
       // than a DOM overlay (§3.2's "Committed, unsaved source edits display as edited").
@@ -998,11 +1257,11 @@ export function PdfViewer({
       renderedRef.current.set(n, cleanup);
       rasterPendingRef.current.add(n);
       const requestRaster = async (): Promise<void> => {
-        if (disposed || !activeRef.current || rasterPainted || !initialRenderSettled) return;
+        if (disposed || !shownRef.current || rasterPainted || !initialRenderSettled) return;
         if (rasterRepaint) {
           const pending = rasterRepaint;
           await pending;
-          if (!disposed && activeRef.current && !rasterPresentRef.current.has(n)) {
+          if (!disposed && shownRef.current && !rasterPresentRef.current.has(n)) {
             await requestRaster();
           }
           return;
@@ -1027,9 +1286,9 @@ export function PdfViewer({
           let keepaliveRelease: (() => void) | null = null;
           try {
             await previousRender;
-            if (disposed || !activeRef.current || generation !== rasterGeneration) return;
+            if (disposed || !shownRef.current || generation !== rasterGeneration) return;
             page = await currentPdf.getPage(n);
-            if (disposed || !activeRef.current || generation !== rasterGeneration) return;
+            if (disposed || !shownRef.current || generation !== rasterGeneration) return;
             const dpr = boundedCanvasDpr(viewport, window.devicePixelRatio || 1);
             const canvas = document.createElement("canvas");
             pageCanvas = canvas;
@@ -1048,17 +1307,16 @@ export function PdfViewer({
             });
             const ctx = canvas.getContext("2d");
             if (!ctx) return;
-            const renderIntent = isPdfBenchEnabled() ? "print" : "display";
-            keepaliveRelease = renderIntent === "display" ? acquirePdfRenderKeepalive() : null;
+            keepaliveRelease = acquirePdfRenderKeepalive();
             renderTask = page.render({
               canvas,
               canvasContext: ctx,
               viewport,
               transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
-              intent: renderIntent,
+              intent: "display",
             });
             await renderTask.promise;
-            if (disposed || !activeRef.current || generation !== rasterGeneration) return;
+            if (disposed || !shownRef.current || generation !== rasterGeneration) return;
             rasterPainted = true;
             rasterPresentRef.current.add(n);
             logPerf("pdf:page-render", startedAt);
@@ -1103,7 +1361,7 @@ export function PdfViewer({
       try {
         await previousRender;
         if (disposed) return;
-        if (!activeRef.current) {
+        if (!shownRef.current) {
           cleanup();
           return;
         }
@@ -1114,7 +1372,7 @@ export function PdfViewer({
           page.cleanup();
           return;
         }
-        if (!activeRef.current) {
+        if (!shownRef.current) {
           page.cleanup();
           cleanup();
           return;
@@ -1164,28 +1422,25 @@ export function PdfViewer({
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
         const renderStart = performance.now();
-        const renderIntent = isPdfBenchEnabled() ? "print" : "display";
-        const releaseKeepalive = renderIntent === "display" ? acquirePdfRenderKeepalive() : null;
+        const releaseKeepalive = acquirePdfRenderKeepalive();
         try {
           renderTask = page.render({
             canvas,
             canvasContext: ctx,
             viewport,
             transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
-            // Bench renders use print intent for deterministic headless timing. Installed display
-            // renders keep display semantics; scoped keepalive advances pdf.js only when WKWebView
-            // pauses animation frames behind another app.
-            intent: renderIntent,
+            // Display semantics; scoped keepalive advances pdf.js only when WKWebView pauses
+            // animation frames behind another app.
+            intent: "display",
           });
           await renderTask.promise;
         } finally {
-          releaseKeepalive?.();
+          releaseKeepalive();
         }
         if (disposed || rasterGeneration !== initialRasterGeneration) return;
         rasterPainted = true;
         rasterPresentRef.current.add(n);
         rasterPendingRef.current.delete(n);
-        markPdfBenchFirstCanvasPaint(documentPathRef.current, n);
         logPerf("pdf:page-render", renderStart);
         // An expensive render marks the page for scroll-out keep-alive; a page
         // that later renders fast again (e.g. after a zoom-out shrank the raster
@@ -1296,7 +1551,6 @@ export function PdfViewer({
             await editorLayer.render({ viewport: layerViewport });
             if (disposed || rasterGeneration !== initialRasterGeneration) return;
           } catch (editorError) {
-            if (benchmarkEnabled) markPdfBenchError(documentPathRef.current, editorError);
             // Previously silent (no console/diagnostics trail at all) — degrading to "no editor
             // layer" is the right recovery, but a page silently losing its editor layer (ink/
             // highlight/stamp become uninteractable, with no visible error) still needs to be
@@ -1307,7 +1561,6 @@ export function PdfViewer({
         }
       } catch (e) {
         if (!disposed && rasterGeneration === initialRasterGeneration) {
-          if (benchmarkEnabled) markPdfBenchError(documentPathRef.current, e);
           const message = String((e as { message?: unknown })?.message ?? e);
           setRenderErrors((prev) => {
             const next = new Map(prev);
@@ -1325,12 +1578,12 @@ export function PdfViewer({
         releaseRender();
         if (!rasterPainted && rasterGeneration === initialRasterGeneration) dropRaster();
         initialRenderSettled = true;
-        if (!disposed && activeRef.current && !rasterPresentRef.current.has(n)) {
+        if (!disposed && shownRef.current && !rasterPresentRef.current.has(n)) {
           void requestRaster();
         }
       }
     },
-    [benchmarkEnabled, scale, rotation, setPageSizes, setRenderErrors, pdfEditor.uiManagerRef],
+    [scale, rotation, setPageSizes, setRenderErrors, pdfEditor.uiManagerRef],
   );
   renderPageRef.current = renderPage;
 
@@ -1339,7 +1592,7 @@ export function PdfViewer({
   // canvases, releases census bytes & calls page.cleanup(). Initialized editor panes retain their
   // layers/history/UIManager, but drop only base canvases and repaint them after activation.
   useEffect(() => {
-    if (active) {
+    if (shown) {
       if (pdfEditor.uiManagerRef.current) {
         renderedRef.current.forEach((_cleanup, n) => {
           if (!rasterPresentRef.current.has(n)) {
@@ -1356,7 +1609,7 @@ export function PdfViewer({
     } else {
       renderedRef.current.forEach((cleanup) => cleanup());
     }
-  }, [active, pdfEditor.uiManagerRef]);
+  }, [shown, pdfEditor.uiManagerRef]);
 
   // The UIManager finishes constructing one tick after pdfDoc loads (see usePdfEditor.ts), which
   // can land after the first visible pages already rendered without an editor layer. Re-render
@@ -1406,41 +1659,16 @@ export function PdfViewer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pdfEditor.ready, pdfDoc]);
 
-  // Native transport measurements must not depend on WKWebView's occlusion-throttled observer.
-  // Render page 1 explicitly; renderedRef keeps this idempotent with normal visible-page delivery.
-  useEffect(() => {
-    if (!benchmarkEnabled || !base || numPages <= 0) return;
-    benchmarkRenderRef.current.add(1);
-    void renderPage(1).finally(() => benchmarkRenderRef.current.delete(1));
-  }, [base, benchmarkEnabled, numPages, renderPage]);
-
-  // The dev-only PDF benchmark asks the live viewer to visit a late page after first paint. Force
-  // that exact page through the same renderer as a visible intersection: WKWebView may throttle
-  // IntersectionObserver while an unattended benchmark window is occluded, which otherwise turns
-  // transport timing into a foreground-focus measurement. Keep ownership on this mounted document
-  // so a stale pane cannot navigate or render a later tab.
-  useEffect(() => {
-    registerPdfBenchLatePageNavigator((requested) => {
-      if (numPages <= 0 || !Number.isFinite(requested)) return null;
-      const page = Math.max(1, Math.min(numPages, Math.trunc(requested)));
-      if (page !== current) goToPage(page);
-      benchmarkRenderRef.current.add(page);
-      void renderPage(page).finally(() => benchmarkRenderRef.current.delete(page));
-      return page;
-    });
-    return () => registerPdfBenchLatePageNavigator(null);
-  }, [current, goToPage, numPages, renderPage]);
-
   // --- Virtualization: render pages near the viewport, drop the rest --------------
   // NB: committedQuery is intentionally NOT a dependency. Tearing down + re-rasterizing every
   // rendered page on each query change caused a visible page jitter while typing in find. Highlights
   // are now applied in place by usePdfSearch (and by renderPage for pages that scroll in fresh).
   useEffect(() => {
-    const reactivated = active && !previousActiveRef.current;
-    previousActiveRef.current = active;
+    const reactivated = shown && !previousShownRef.current;
+    previousShownRef.current = shown;
     const root = scrollRef.current;
     if (!root || !base) return;
-    if (!active) return;
+    if (!shown) return;
     // Activation must not tear down initialized editor layers: their DOM owns live annotation
     // interaction while UIManager owns pending edits/history. Pure-view panes were already cleaned
     // by the inactive effect above, so only those need a fresh raster pass here.
@@ -1468,7 +1696,6 @@ export function PdfViewer({
         for (const e of entries) {
           if (e.isIntersecting) continue;
           const n = Number((e.target as HTMLElement).dataset.page);
-          if (benchmarkRenderRef.current.has(n)) continue;
           if (costlyRef.current.has(n)) {
             // Keep expensive pages rendered across scroll-out — re-rendering
             // one costs seconds, not the ~20 ms the unload strategy assumes.
@@ -1501,7 +1728,7 @@ export function PdfViewer({
       renderObs.disconnect();
       unloadObs.disconnect();
     };
-  }, [active, base, pdfEditor.ready, renderPage]);
+  }, [shown, base, pdfEditor.ready, renderPage]);
 
   const updateCurrentPage = useCallback(() => {
     const root = scrollRef.current;
@@ -1563,7 +1790,7 @@ export function PdfViewer({
   useEffect(() => {
     if (restoredRef.current || !base || numPages === 0) return;
     restoredRef.current = true;
-    const page = effectiveInitialView?.page;
+    const page = initialView?.page;
     if (!page || page <= 1) {
       reportReadyRef.current = true;
       return;
@@ -1584,14 +1811,14 @@ export function PdfViewer({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [base, numPages, effectiveInitialView?.page]);
+  }, [base, numPages, initialView?.page]);
 
   // Report page/zoom/fit/rotation upward so the app can persist it (debounced there). Gated until
   // the initial restore ran so we don't immediately overwrite the saved position with the default.
   useEffect(() => {
-    if (benchmarkEnabled || !reportReadyRef.current || !onViewState) return;
+    if (!reportReadyRef.current || !onViewState) return;
     onViewState({ page: current, scale, fit: fitMode, rotation });
-  }, [benchmarkEnabled, current, scale, fitMode, rotation, onViewState]);
+  }, [current, scale, fitMode, rotation, onViewState]);
 
   if (!url) {
     return (
@@ -1612,10 +1839,26 @@ export function PdfViewer({
   // them; fresh add-text drafts sit on empty page space and stay transparent.
   let draftCoverColor: PdfColor | null = null;
   if (draft?.kind === "sourceEdit" && draftSlot && draftScreenRect) {
-    const canvas = draftSlot.querySelector("canvas");
-    draftCoverColor =
-      (canvas && sampleCanvasRectBackground(canvas, draftScreenRect, draftSlot.clientWidth)) ??
-      WHITE_COVER;
+    const key = [
+      draft.page,
+      draftScreenRect.x,
+      draftScreenRect.y,
+      draftScreenRect.width,
+      draftScreenRect.height,
+      draftSlot.clientWidth,
+    ].join(":");
+    const cached = draftCoverRef.current;
+    if (cached?.key === key) {
+      draftCoverColor = cached.color;
+    } else {
+      const canvas = draftSlot.querySelector("canvas");
+      const sampled =
+        canvas && sampleCanvasRectBackground(canvas, draftScreenRect, draftSlot.clientWidth);
+      draftCoverColor = sampled ?? WHITE_COVER;
+      draftCoverRef.current = sampled ? { key, color: sampled } : null;
+    }
+  } else {
+    draftCoverRef.current = null;
   }
 
   return (
@@ -1643,6 +1886,11 @@ export function PdfViewer({
         {initialActionError && (
           <div role="alert" className="px-3 py-2 text-sm text-copper-hi">
             {initialActionError}
+          </div>
+        )}
+        {viewerProblem && (
+          <div role="alert" className="px-3 py-2 text-sm text-copper-hi">
+            {viewerProblem}
           </div>
         )}
         <PdfToolbar
@@ -1681,6 +1929,12 @@ export function PdfViewer({
           freeTextSize={pdfEditor.freeTextSize}
           onFreeTextSizeChange={pdfEditor.setFreeTextSize}
           onAddImageStamp={pdfEditor.addImageStamp}
+          sidePanel={sidePanel}
+          onToggleSidePanel={openSidePanel}
+          onPresent={() => setPresenting(true)}
+          onMarkSelection={readOnly ? undefined : markSelection}
+          onOpenSignature={readOnly ? undefined : () => setSignatureOpen(true)}
+          hasFormFields={formFields.length > 0}
           textEditActive={editSession.session.mode === "edit"}
           onToggleTextEdit={
             readOnly ? undefined : () => setTextEditActive(editSession.session.mode !== "edit")
@@ -1688,6 +1942,7 @@ export function PdfViewer({
           readOnly={readOnly}
         />
 
+        <div className="flex min-h-0 flex-1">
         <PdfViewerBody
           panel={panel}
           outline={outline}
@@ -1706,6 +1961,79 @@ export function PdfViewer({
           onSelectPage={goToPage}
           onWheel={onWheelZoom}
         />
+        {sidePanel !== null && (
+          <PdfSidePanel kind={sidePanel} onClose={closeSidePanel}>
+            {sidePanel === "notes" && <PdfNotesPanel state={notes} onJump={goToPage} />}
+            {sidePanel !== "notes" && pendingEdits && (
+              <p role="alert" className="pt-2 text-sm">
+                Save or discard your unsaved edits first, then open this tool again.
+              </p>
+            )}
+            {sidePanel !== "notes" && !pendingEdits && panelSha === null && (
+              <p role="status" className="pt-2 text-sm">
+                Reading the document…
+              </p>
+            )}
+            {sidePanel === "pages" && !pendingEdits && panelSha !== null && pdfDoc && (
+              <PdfPageOrganizer
+                key={`${documentPath}-${panelSha}`}
+                documentPath={documentPath}
+                pageCount={numPages}
+                pdf={pdfDoc}
+                sourceSha256={panelSha}
+                pickMergeSource={() => openFileDialog()}
+                pickSplitTarget={(name) => saveFileDialog(name, "pdf")}
+                onSaved={(result) => {
+                  void runWrite(async () => result).then((ok) => {
+                    if (ok) closeSidePanel();
+                  });
+                }}
+                onClose={closeSidePanel}
+              />
+            )}
+            {sidePanel === "forms" && !pendingEdits && panelSha !== null && (
+              formFields.length === 0 ? (
+                <p className="pt-2 text-sm">This file has no fillable fields.</p>
+              ) : (
+                <PdfFormPanel
+                  key={documentPath}
+                  fields={formFields}
+                  busy={writeBusy}
+                  error={writeError}
+                  onSave={(inputs) => void saveForm(inputs)}
+                  onClose={closeSidePanel}
+                />
+              )
+            )}
+            {sidePanel === "redact" && !pendingEdits && panelSha !== null && (
+              <>
+                <p className="pt-2 text-xs" style={{ color: "var(--muted)" }}>
+                  Drag on a page to mark an area, or Tab to a page's keyboard area: arrow keys move,
+                  Shift with arrow keys resizes, Enter adds.
+                </p>
+                <PdfRedactBar
+                  areas={redactAreas}
+                  busy={writeBusy}
+                  error={writeError}
+                  onRemove={(id) => setRedactAreas((previous) => previous.filter((area) => area.id !== id))}
+                  onConfirm={() => void confirmRedact()}
+                  onClose={closeSidePanel}
+                />
+              </>
+            )}
+            {sidePanel === "searchable" && !pendingEdits && panelSha !== null && (
+              <PdfSearchableSaveButton
+                pagesWithText={pdfOcr.linesByPage.size}
+                busy={writeBusy}
+                disabled={writeBusy}
+                error={writeError}
+                report={searchReport}
+                onSave={() => void saveSearchable()}
+              />
+            )}
+          </PdfSidePanel>
+        )}
+        </div>
 
         {editSession.session.mode === "edit" && !draft && (
           <div className="no-print pointer-events-none absolute bottom-4 left-1/2 z-30 -translate-x-1/2 rounded-full border border-line bg-panel/95 px-3 py-1.5 text-xs text-paper shadow-lg">
@@ -1747,6 +2075,67 @@ export function PdfViewer({
             </>,
             draftSlot,
           )}
+
+        {/* Pending markup: drawn over its page until the save writes it into the file. */}
+        {pendingMarkups.length > 0 &&
+          Array.from(new Set(pendingMarkups.map((command) => command.page))).map((page) => {
+            const slot = slotRefs.current.get(page);
+            const viewport = viewportsRef.current.get(page);
+            if (!slot || !viewport) return null;
+            return createPortal(
+              <PdfMarkupOverlay
+                key={`markup-${page}`}
+                commands={pendingMarkups.filter((command) => command.page === page)}
+                viewport={viewport}
+                width={viewport.width}
+                height={viewport.height}
+              />,
+              slot,
+            );
+          })}
+
+        {/* Black-out areas: one overlay on the current page and on every page with an area. */}
+        {sidePanel === "redact" &&
+          !pendingEdits &&
+          Array.from(new Set([current, ...redactAreas.map((area) => area.page)])).map((page) => {
+            const slot = slotRefs.current.get(page);
+            const viewport = viewportsRef.current.get(page);
+            if (!slot || !viewport) return null;
+            return createPortal(
+              <PdfRedactOverlay
+                key={`redact-${page}`}
+                pageNumber={page}
+                boxes={redactAreas
+                  .filter((area) => area.page === page)
+                  .map((area) => redactCssBox(area, viewport))}
+                toPdfPoint={(x, y) => {
+                  const [pdfX = 0, pdfY = 0] = viewport.convertToPdfPoint(x, y);
+                  return { x: pdfX, y: pdfY };
+                }}
+                onAdd={(rect) => addRedactArea(page, rect)}
+                disabled={writeBusy}
+              />,
+              slot,
+            );
+          })}
+
+        {presenting && pdfDoc && (
+          <PdfPresentation
+            pdf={pdfDoc}
+            startPage={current}
+            onExit={(problem) => {
+              setPresenting(false);
+              setViewerProblem(problem);
+            }}
+          />
+        )}
+
+        {signatureOpen && (
+          <PdfSignatureDialog
+            onPlace={(file) => pdfEditor.addImageStamp(file)}
+            onClose={() => setSignatureOpen(false)}
+          />
+        )}
 
         {pwPrompt && (
           <PdfPasswordPrompt

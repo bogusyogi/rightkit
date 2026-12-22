@@ -55,13 +55,13 @@ pub use privacy_scan::{
 pub use recent::RecentJsonl;
 pub use redact::RedactionPolicy;
 pub use rotate::{rotated_generation_path, RotatedNaming};
-#[cfg(feature = "token-hash")]
-pub use scrub::redact_key_tokens;
 pub use scrub::{
     redact_json_pairs, redact_json_pairs_with_marker, redact_quoted, redact_url_text,
     redact_value_with_keys, scrub_text, scrub_text_counted, scrub_text_report, scrub_text_with,
     scrub_value, scrub_value_counted, RedactionCounts, ScrubOptions,
 };
+#[cfg(feature = "token-hash")]
+pub use scrub::{redact_key_tokens, redact_key_tokens_with, KeyTokenRule};
 pub use series::{
     MetricsConfig, MetricsStore, Point, Sample, SeriesKind, Tier, LATENCY_BUCKETS_MS,
 };

@@ -1,35 +1,14 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { sanitizeMermaidSvg } from "./mermaidSvgSanitize.js";
+import type { MermaidTheme } from "./mermaidFrameEntry.js";
+import { acquireMermaidRenderer, renderMermaid } from "./mermaidRenderer.js";
 import { MarkdownRenderTrackerContext } from "./export/MarkdownRenderTracker.js";
+import "./ProtectedBlock.css";
 import { acquireMarkdownResource, createMarkdownWork } from "./markdownResourceLifecycle.js";
 import {
   isMarkdownDocumentActive,
   subscribeMarkdownDocumentActivity,
 } from "./markdownDocumentActivity.js";
 import { hostAppName } from "../../appName.js";
-
-// Lazy-load mermaid; render with strict security (no script/HTML injection from diagram source).
-let mermaidPromise: Promise<typeof import("mermaid").default> | null = null;
-function getMermaid() {
-  if (!mermaidPromise) {
-    mermaidPromise = import("mermaid").then((m) => m.default);
-  }
-  return mermaidPromise;
-}
-
-let counter = 0;
-let mermaidRenderQueue: Promise<void> = Promise.resolve();
-
-interface MermaidTheme {
-  key: string;
-  dark: boolean;
-  background: string;
-  panel: string;
-  text: string;
-  border: string;
-  accent: string;
-  fontFamily: string;
-}
 
 function cssToken(styles: CSSStyleDeclaration, name: string, fallback: string): string {
   return styles.getPropertyValue(name).trim() || fallback;
@@ -70,53 +49,6 @@ function useMermaidTheme(): MermaidTheme {
   }, []);
 
   return theme;
-}
-
-function renderMermaid(code: string, theme: MermaidTheme, isCancelled: () => boolean) {
-  const task = mermaidRenderQueue.then(async () => {
-    if (isCancelled()) throw new Error("Mermaid render cancelled.");
-    const mermaid = await getMermaid();
-    if (isCancelled()) throw new Error("Mermaid render cancelled.");
-    // Mermaid configuration is global. Keep initialize + render in one queue so concurrently mounted
-    // diagrams cannot borrow another tab's theme between those two calls.
-    mermaid.initialize({
-      startOnLoad: false,
-      securityLevel: "strict",
-      theme: "base",
-      darkMode: theme.dark,
-      // Mermaid's math labels require XHTML foreignObject output so its bundled KaTeX can emit
-      // MathML. sanitizeMermaidSvg narrows that XHTML surface before it reaches the DOM.
-      htmlLabels: true,
-      flowchart: { htmlLabels: true, padding: 18, useMaxWidth: false },
-      themeVariables: {
-        darkMode: theme.dark,
-        background: theme.background,
-        primaryColor: theme.panel,
-        primaryTextColor: theme.text,
-        primaryBorderColor: theme.border,
-        lineColor: theme.accent,
-        secondaryColor: theme.background,
-        tertiaryColor: theme.panel,
-        textColor: theme.text,
-        titleColor: theme.text,
-        edgeLabelBackground: theme.background,
-        noteBkgColor: theme.panel,
-        noteTextColor: theme.text,
-        noteBorderColor: theme.border,
-        clusterBkg: theme.panel,
-        clusterBorder: theme.border,
-        fontFamily: theme.fontFamily,
-      },
-      themeCSS: `.label text, .nodeLabel, .edgeLabel { color: ${theme.text}; fill: ${theme.text}; } .edgePath .path { stroke: ${theme.accent}; }`,
-    });
-    if (isCancelled()) throw new Error("Mermaid render cancelled.");
-    return mermaid.render(`mmd-${counter++}`, code);
-  });
-  mermaidRenderQueue = task.then(
-    () => undefined,
-    () => undefined,
-  );
-  return task;
 }
 
 type SvgBounds = { x: number; y: number; width: number; height: number };
@@ -202,7 +134,14 @@ export function MermaidBlock({ code, documentPath }: { code: string; documentPat
     return subscribeMarkdownDocumentActivity(documentPath, sync);
   }, [documentPath]);
 
-  useEffect(() => acquireMarkdownResource("mermaid"), []);
+  useEffect(() => {
+    const releaseResource = acquireMarkdownResource("mermaid");
+    const releaseRenderer = acquireMermaidRenderer();
+    return () => {
+      releaseResource();
+      releaseRenderer();
+    };
+  }, []);
 
   useEffect(() => {
     if (!active) return;
@@ -213,12 +152,8 @@ export function MermaidBlock({ code, documentPath }: { code: string; documentPat
     setSvg(null);
     setErr(null);
     renderMermaid(code, theme, work.isCancelled)
-      .then(({ svg }) => {
-        // Keep the <style> block Mermaid injects (node fills, stroke, label colors) — without it
-        // the SVG profile strips it and every node renders as a solid black box. Safe: the SVG is
-        // our own mermaid output rendered with securityLevel:"strict" (no diagram-sourced HTML/JS).
+      .then((clean) => {
         if (!work.isCancelled()) {
-          const clean = sanitizeMermaidSvg(svg);
           setSvg(clean);
           completedKeyRef.current = renderKey;
         }
@@ -278,7 +213,7 @@ export function MermaidBlock({ code, documentPath }: { code: string; documentPat
       ref={hostRef}
       data-vr-export-state="ready"
       className="vr-mermaid my-4 overflow-auto rounded-lg border border-line bg-[var(--reader-surface)] p-4"
-      // biome-ignore lint/security/noDangerouslySetInnerHtml: Mermaid returns SVG markup and the app injects it only into this isolated diagram host.
+      // biome-ignore lint/security/noDangerouslySetInnerHtml: The renderer sanitizes SVG before returning it from its network-restricted frame.
       dangerouslySetInnerHTML={{ __html: svg }}
     />
   );

@@ -156,10 +156,12 @@ export class MarkdownTextBuffer {
       );
 
       const retainBom = edit.from === 0 && this.logicalSource.startsWith(BOM);
+      // The resolved insert is the logical payload the source received, so
+      // replay, the change-map and the inverse all measure the same text.
       const forwardEdit: MarkdownResolvedTextEdit = {
         from: edit.from,
         to: edit.to,
-        insert: edit.insert,
+        insert: insertLogical,
         insertLineEndings: insertEndings,
         retainsLeadingBom: retainBom,
       };
@@ -467,13 +469,13 @@ function computeInverseEdits(
   for (let i = 0; i < forward.length; i++) {
     const edit = forward[i];
     newPositions.push(edit.from + runningDelta);
-    runningDelta += edit.insert.length - (edit.to - edit.from);
+    runningDelta += resolved[i].insert.length - (edit.to - edit.from);
   }
   const inverses: MarkdownResolvedTextEdit[] = [];
   for (let i = 0; i < forward.length; i++) {
     const edit = forward[i];
     const newFrom = newPositions[i];
-    const newTo = newFrom + edit.insert.length;
+    const newTo = newFrom + resolved[i].insert.length;
     const removedText = originalLogical.slice(edit.from, edit.to);
     const removedEndings =
       originalLineEndings && originalOffsets

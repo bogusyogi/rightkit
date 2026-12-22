@@ -1,5 +1,5 @@
 import type { AppState } from "../store/types.js";
-import { cancelOutbox, listOutbox, setSignature } from "../lib/ipc/compose.js";
+import { cancelOutbox, listOutbox, outboxSendAgain, setSignature } from "../lib/ipc/compose.js";
 import { setPref } from "../lib/preferences.js";
 
 /** Compose settings state & actions, without presentation. */
@@ -17,6 +17,7 @@ export function useComposeSettingsModel(useStore: <T>(selector: (state: AppState
   const setAliasSigs = useStore((s) => s.setAliasSigs);
   const snippets = useStore((s) => s.snippets);
   const setSnippets = useStore((s) => s.setSnippets);
+  const setAccountSigs = useStore((s) => s.setAccountSigs);
   const snipName = useStore((s) => s.snipName);
   const snipBody = useStore((s) => s.snipBody);
   const setSnipName = useStore((s) => s.setSnipName);
@@ -26,8 +27,17 @@ export function useComposeSettingsModel(useStore: <T>(selector: (state: AppState
   const cancelQueuedSend = (id: string) => {
     void cancelOutbox(id).then(() => listOutbox().then(setOutbox)).catch((e) => setErr(String(e)));
   };
+  const sendQueuedAgain = (id: string) => {
+    // A failed try changes the row too, so the list is read again either way.
+    void outboxSendAgain(id)
+      .catch((e) => setErr(String(e)))
+      .then(() => listOutbox().then(setOutbox))
+      .catch((e) => setErr(String(e)));
+  };
   const saveSignature = () => {
-    if (activeAccount) void setSignature(activeAccount, signature).catch((e) => setErr(String(e)));
+    if (!activeAccount) return;
+    setAccountSigs((prev) => ({ ...prev, [activeAccount]: signature }));
+    void setSignature(activeAccount, signature).catch((e) => setErr(String(e)));
   };
   const saveAliasSignature = (text: string) => {
     const next = { ...aliasSigs, [aliasKey]: text };
@@ -48,6 +58,6 @@ export function useComposeSettingsModel(useStore: <T>(selector: (state: AppState
   return {
     activeAccount, outbox, signature, setSignatureState, aliases, aliasKey, setSigAlias,
     aliasSignature: aliasSigs[aliasKey] ?? "", snippets, snipName, snipBody, setSnipName,
-    setSnipBody, cancelQueuedSend, saveSignature, saveAliasSignature, deleteSnippet, addSnippet,
+    setSnipBody, cancelQueuedSend, sendQueuedAgain, saveSignature, saveAliasSignature, deleteSnippet, addSnippet,
   };
 }

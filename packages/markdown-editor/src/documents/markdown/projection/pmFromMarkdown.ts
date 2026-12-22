@@ -8,19 +8,22 @@ import { parseGfmTable } from "../tables/markdownTableParser.js";
 import { parseCodeFenceSource } from "../codeFenceModel.js";
 import { incParseCount } from "@rightkit/document-core/documents/perfEventCounters";
 import { normalizeSoftWraps } from "./pmToMarkdown.js";
+import { ByteBoundedLru } from "./byteBoundedLru.js";
 
 type Mdastish = Root | RootContent;
 
 /** Byte-bounded LRU projection cache. Mounted renderers share recent source projections without
- * retaining every cold tab's full document tree. Each entry is charged a fixed estimate per source
- * unit (the key string plus a projected tree of the same order), and the least recently used
- * entries are evicted until the total fits PM_DOC_CACHE_MAX_BYTES (24 MiB). A single document
- * over the budget is projected but not cached. */
-const PM_DOC_CACHE_MAX_BYTES = 24 * 1024 * 1024;
-const PM_DOC_CACHE_BYTES_PER_UNIT = 4;
-type PmDocCacheEntry = { doc: ReturnType<typeof markdownToPmDocUncached>; bytes: number };
-const pmDocCache = new Map<string, PmDocCacheEntry>();
-let pmDocCacheBytes = 0;
+ * retaining every cold tab's full document tree. The newest projection is always kept. */
+export const PM_DOC_CACHE_MAX_BYTES = 24 * 1024 * 1024;
+/** Approximate retained bytes of one projection: the source is held as the key and again in the
+ * raw attrs of the nodes (UTF-16, so 2 bytes a char each), plus per-node overhead over the
+ * document's size in positions. */
+export function estimatePmDocBytes(sourceLength: number, docSize: number): number {
+  return sourceLength * 2 * 3 + docSize * 48;
+}
+const pmDocCache = new ByteBoundedLru<string, ReturnType<typeof markdownToPmDocUncached>>(
+  PM_DOC_CACHE_MAX_BYTES,
+);
 
 function markdownToPmDocUncached(source: string) {
   let tree: Root;
@@ -66,24 +69,10 @@ function markdownToPmDocUncached(source: string) {
 
 export function markdownToPmDoc(source: string) {
   const cached = pmDocCache.get(source);
-  if (cached) {
-    pmDocCache.delete(source);
-    pmDocCache.set(source, cached);
-    return cached.doc;
-  }
+  if (cached) return cached;
   incParseCount(1);
   const doc = markdownToPmDocUncached(source);
-  const bytes = source.length * PM_DOC_CACHE_BYTES_PER_UNIT;
-  if (bytes <= PM_DOC_CACHE_MAX_BYTES) {
-    pmDocCache.set(source, { doc, bytes });
-    pmDocCacheBytes += bytes;
-    while (pmDocCacheBytes > PM_DOC_CACHE_MAX_BYTES) {
-      const oldest = pmDocCache.keys().next().value;
-      if (oldest === undefined) break;
-      pmDocCacheBytes -= pmDocCache.get(oldest)?.bytes ?? 0;
-      pmDocCache.delete(oldest);
-    }
-  }
+  pmDocCache.set(source, doc, estimatePmDocBytes(source.length, doc.nodeSize));
   return doc;
 }
 
@@ -361,9 +350,7 @@ function inlineContentFromMdast(
     );
   }
   if (node.type === "inlineCode") {
-    return node.value
-      ? [markdownHybridSchema.text(node.value, [markdownHybridSchema.marks.code.create()])]
-      : [];
+    return node.value ? [markdownHybridSchema.text(node.value, withMark(marks, "code"))] : [];
   }
   if (node.type === "break") {
     return [markdownHybridSchema.text("\n", marks)];

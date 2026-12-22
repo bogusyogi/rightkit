@@ -1,0 +1,39 @@
+# rightkit-vault-provider
+
+The shared core of a vault's platform providers, in safe Rust. It holds the logic that the Android Credential Manager and Autofill provider, the Apple AutoFill extension and the Apple app all need: enrol a device with the password and Secret Key, open the vault file with a root key, list and reveal logins for a verified target, save a login, generate a password, create and sign passkeys through `rightkit-passkeys`, fill a card and an address, and the read-only identity and assertion calls of an AutoFill copy.
+
+The crate has no JNI, no C ABI and no JSON transport of its own beyond the `ops::envelope` text shape. An app's boundary (its JNI exports, its C functions, its Swift wrapper) stays in the app and calls these functions. Every operation takes the vault file's path, which the host builds with `Layout::vault_path`.
+
+| Module | What it does |
+| --- | --- |
+| `layout::Layout` | The host's names: vault directory and file, and the field names of a passkey item and a login. The reserved agent collection comes from `rightkit-password-vault`. |
+| `session::Session` | `open` (holds the process claim, read-write), `open_read_only` and `open_from_bytes` (no lock, no write method). `identities_json`, `password_fill_json`, `passkey_assert_json`, `fill_items`, `card_fill`, `address_fill`. |
+| `ops` | `enrol`, `generate`, `list_logins`, `reveal_login`, `save_login`, `list_passkeys`, `create_passkey`, `get_assertion`, `fill_items`, `card_fill`, `address_fill`, `relying_party`, `decide_app_binding`, `envelope`, `envelope_secret`. |
+| `caller` | The caller's facts, what the platform established, and the passkey core's context. |
+| `logins` | The target's facts, the scope, and the matcher decision for an item. |
+| `assetlinks`, `webauthn` | Digital Asset Links and privileged-browser lists; WebAuthn request and response JSON. |
+| `status::Status`, `error::Failure` | The numeric status an ABI reports, and the stable refusal code a host branches on. |
+
+## Enrolment and the root key
+
+`ops::enrol` opens an existing vault file, unlocks it with the password and the Secret Key, and returns the 32-byte Account Root Key **once**, in a `Zeroizing` buffer that wipes itself when dropped. The host must seal those bytes under its own platform key (Android Keystore, Apple Keychain or Secure Enclave wrap) and then zero **its own copy** (the Java `byte[]`, the Swift `Data` or the C buffer). This crate keeps no copy. `enrol` writes nothing and takes no process lock.
+
+Every other operation takes the root key as an argument for one call and keeps nothing after it returns, except the open `Session` of the `open` path, which holds the key for its own life.
+
+## Rules
+
+- A caller is validated before the vault file is read. A refused caller never makes the file be opened.
+- A page is believed only through the matcher's `WebBinding` (exact origin plus explicit aliases). A native app only through `decide_app` and its own listed package and certificate.
+- A device-bound passkey's signature counter is stored before its signature is released. A read-only copy refuses such a passkey, because it cannot store the count.
+- A wrong root key, a wrong password or Secret Key and an altered file answer the same code, `unlock_failed`. A root key that is not 32 bytes is `unlock_failed` with the status `InvalidArgument`.
+- A card's number and security code are released only by `card_fill`, for a record of kind card, after the host verified the person. `fill_items` lists the non-secret card and address fields only.
+- No error, status or envelope carries a key, a password, a card number or a request value.
+- The names of the fields, the vault file and the directory come from the host's `Layout`. The library names none of its host's products.
+
+## Limits
+
+- The process claim serialises the calls of one process only. Another process writing the same file is not excluded.
+- A read-write `Session` holds the process claim for its life. A call that opens the file from another thread (`ops::save_login`, `ops::create_passkey`, `ops::get_assertion`, `ops::list_logins`, a second `Session::open`) waits until the claim is released. The same thread answers `locked` at once, because it would wait for itself: a host must close a handle before it writes by path on that thread. The claim is a flag, not a guard, so a handle may be closed on another thread. `enrol`, `generate` and the read-only copy take no claim.
+- The replies of `generate`, `reveal_login`, `card_fill` and `Session::password_fill_json` are JSON bytes in a `Zeroizing` buffer of exactly their length, written without a growing intermediate. The buffer zeroes itself; `envelope_secret` wraps one for a host and keeps the same buffer. A host that copies a reply into a Java `String`, a Swift `String` or a log line has left the zeroing guarantee behind, and must not.
+- `card_fill` releases the number and the security code only when the caller has verified the person; the crate cannot see that verification, so the host enforces it.
+- Not reviewed by an outside specialist. Use synthetic data until it is.

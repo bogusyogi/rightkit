@@ -36,6 +36,8 @@ export interface SidebarFolderActions<T> {
   setCategory: (category: null) => void;
   setView: (view: "inbox") => void;
   setOpenThread: (thread: null) => void;
+  /** Clears an active search, so the opened folder is what the list shows. */
+  setQuery?: (query: "") => void;
 }
 
 /** Select a folder and clear the previous inbox selection in order. */
@@ -45,6 +47,7 @@ export function selectSidebarFolder<T>(folder: T, actions: SidebarFolderActions<
   actions.setCategory(null);
   actions.setView("inbox");
   actions.setOpenThread(null);
+  actions.setQuery?.("");
 }
 
 /** The host owns presentation, selection policy, storage and transfer format. */

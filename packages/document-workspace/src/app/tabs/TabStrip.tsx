@@ -10,6 +10,8 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -28,10 +30,15 @@ import { FileTypeIcon } from "../../documents/FileTypeIcon.js";
 import { shortcutLabel, isMac } from "@rightkit/document-core/platform";
 import { LiveTitle } from "../LiveTitle.js";
 import { useTabDirty } from "./useTabDirty.js";
-import { DocumentMenu } from "../sidebar/SidebarDocumentMenu.js";
+import { TabContextMenu } from "./TabContextMenu.js";
+import { TabPreview, previewExcerpt } from "./TabPreview.js";
+import { TAB_PIN_LIMIT, setTabPinned, useTabPins } from "./tabPinStore.js";
+import "../../styles/tabs.css";
+import "./tabStripExtras.css";
 import { TabFuseCurves } from "./TabFuseCurves.js";
 import { TabOverview } from "./TabOverview.js";
 import { documentEvent } from "@rightkit/document-core/host";
+import { scrollBehaviorForMotion } from "@rightkit/document-core/state/motion";
 
 /**
  * Everything the strip needs, supplied by the shell (App builds this once so the
@@ -48,7 +55,6 @@ export interface TabStripProps {
   /** Goes through the existing dirty-confirm flow (requestClose). */
   onRequestClose: (path: string) => void;
   onCloseAll: () => void;
-  onCloseOthers: (path: string) => void;
   onCloseRight: (path: string) => void;
   onReorderTabs: (fromPath: string, toPath: string, position?: "before" | "after") => void;
   /** New untitled txt buffer (Ctrl/Cmd+T). */
@@ -70,7 +76,23 @@ export interface TabStripProps {
    *  "Close all" footer uses it; dirty docs still go through the unsaved-changes
    *  chooser). */
   onClosePaths: (paths: string[]) => void;
+  /** Open `path` beside the active document. Omit to hide "Open beside" in the tab menu. */
+  onOpenBeside?: (path: string) => void;
+  /** The two documents of the current side-by-side view, or null when showing one page. */
+  besideSides?: readonly [string, string] | null;
+  /** End the side-by-side view, keeping `keepPath` open as the single page. Omit to hide "Show single
+   *  page" in the tab menu. */
+  onCloseSplit?: (keepPath: string) => void;
 }
+
+/** Hover delay (ms) before the tab preview card appears. */
+const HOVER_PREVIEW_DELAY = 600;
+/** Gap (px) between a tab and its preview card, and the card's margin from the window edge. */
+const PREVIEW_GAP = 6;
+const PREVIEW_EDGE = 8;
+const PREVIEW_WIDTH = 264;
+
+type HoverPreview = { path: string; left: number; top: number };
 
 /** Pointer distance (px) before a tab press becomes a drag-reorder. */
 const DRAG_THRESHOLD = 4;
@@ -98,7 +120,6 @@ function TabStripImpl({
   onActivate,
   onRequestClose,
   onCloseAll,
-  onCloseOthers,
   onCloseRight,
   onReorderTabs,
   onTogglePin,
@@ -114,6 +135,9 @@ function TabStripImpl({
   overviewOpen,
   onOverviewOpenChange,
   onClosePaths,
+  onOpenBeside,
+  besideSides,
+  onCloseSplit,
 }: TabStripProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const overviewBtnRef = useRef<HTMLButtonElement>(null);
@@ -128,7 +152,55 @@ function TabStripImpl({
   const [docMenu, setDocMenu] = useState<{ doc: LoadedDocument; x: number; y: number } | null>(
     null,
   );
+  // Pinned tabs (tabPinStore): the strip shows them first and narrow; the lifecycle keeps them first.
+  const tabPins = useTabPins();
+  const pinnedTabs = useMemo(() => new Set(tabPins), [tabPins]);
+  // Tab preview: `hoverPreview` after the pointer rests on a tab; `cyclePath` while Ctrl+Tab is held.
+  const [hoverPreview, setHoverPreview] = useState<HoverPreview | null>(null);
+  const hoverTimer = useRef<number | undefined>(undefined);
+  const [cyclePath, setCyclePath] = useState<string | null>(null);
+  const [cycleAnchor, setCycleAnchor] = useState<{ left: number; top: number } | null>(null);
   const mac = isMac();
+  // Chrome-style close: a pointer close freezes the surviving tabs at their widths so the
+  // next × lands under the pointer; the widths relax when the pointer leaves the strip or
+  // when the tabs change any other way (keyboard, menu, palette).
+  const skipRelax = useRef(false);
+
+  const freezeTabWidths = useCallback(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const tabs = [...list.querySelectorAll<HTMLElement>("[data-vr-tab]")];
+    const widths = tabs.map((el) => el.getBoundingClientRect().width);
+    const listWidth = list.getBoundingClientRect().width;
+    tabs.forEach((el, i) => {
+      el.style.flex = `0 0 ${widths[i]}px`;
+    });
+    list.style.flex = `0 0 ${listWidth}px`;
+    list.dataset.vrFrozen = "";
+  }, []);
+
+  const relaxTabWidths = useCallback(() => {
+    const list = listRef.current;
+    if (!list || !("vrFrozen" in list.dataset)) return;
+    delete list.dataset.vrFrozen;
+    list.style.flex = "";
+    for (const el of list.querySelectorAll<HTMLElement>("[data-vr-tab]")) el.style.flex = "";
+    syncScrolledEdge(list);
+  }, []);
+
+  const closeWithPointer = useCallback(
+    (path: string) => {
+      freezeTabWidths();
+      skipRelax.current = true;
+      onRequestClose(path);
+    },
+    [freezeTabWidths, onRequestClose],
+  );
+
+  const onStripPointerLeave = useCallback(() => {
+    skipRelax.current = false;
+    relaxTabWidths();
+  }, [relaxTabWidths]);
 
   const tabElFor = useCallback((path: string): HTMLElement | null => {
     const list = listRef.current;
@@ -170,6 +242,96 @@ function TabStripImpl({
       activePath && docs.some((d) => d.path === activePath) ? activePath : docs[0]?.path;
     if (replacement) tabElFor(replacement)?.focus();
   }, [docs, activePath, tabElFor]);
+
+  // ── Tab preview: hover after a short rest, and Ctrl+Tab held ─────────────────
+  const previewAnchorFor = useCallback(
+    (path: string): { left: number; top: number } | null => {
+      const box = tabElFor(path)?.getBoundingClientRect();
+      if (!box) return null;
+      const maxLeft = window.innerWidth - PREVIEW_WIDTH - PREVIEW_EDGE;
+      return {
+        left: Math.max(PREVIEW_EDGE, Math.min(box.left, maxLeft)),
+        top: box.bottom + PREVIEW_GAP,
+      };
+    },
+    [tabElFor],
+  );
+
+  const cancelHoverPreview = useCallback(() => {
+    window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = undefined;
+    setHoverPreview(null);
+  }, []);
+
+  const onHoverStart = useCallback(
+    (path: string) => {
+      window.clearTimeout(hoverTimer.current);
+      hoverTimer.current = window.setTimeout(() => {
+        hoverTimer.current = undefined;
+        const anchor = previewAnchorFor(path);
+        if (anchor) setHoverPreview({ path, ...anchor });
+      }, HOVER_PREVIEW_DELAY);
+    },
+    [previewAnchorFor],
+  );
+
+  useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
+
+  // Ctrl+Tab held: each Tab press moves the preview one tab along, as the switch itself does. The
+  // Window-menu route (next-tab / prev-tab events) is covered too; a keydown just before such an event
+  // is the same press, so it is counted once.
+  useEffect(() => {
+    let lastKeyTabAt = Number.NEGATIVE_INFINITY;
+    const step = (dir: 1 | -1) => {
+      if (docs.length < 2) return;
+      setCyclePath((current) => {
+        const base = current && docs.some((d) => d.path === current) ? current : activePath;
+        const at = docs.findIndex((d) => d.path === base);
+        const n = docs.length;
+        return docs[((((at < 0 ? 0 : at) + dir) % n) + n) % n]?.path ?? current;
+      });
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Tab" || !event.ctrlKey || event.altKey || event.metaKey) return;
+      lastKeyTabAt = performance.now();
+      step(event.shiftKey ? -1 : 1);
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === "Control") setCyclePath(null);
+    };
+    const onNextTab = () => {
+      if (performance.now() - lastKeyTabAt > 150) step(1);
+    };
+    const onPrevTab = () => {
+      if (performance.now() - lastKeyTabAt > 150) step(-1);
+    };
+    const clear = () => setCyclePath(null);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", clear);
+    window.addEventListener(documentEvent("next-tab"), onNextTab);
+    window.addEventListener(documentEvent("prev-tab"), onPrevTab);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", clear);
+      window.removeEventListener(documentEvent("next-tab"), onNextTab);
+      window.removeEventListener(documentEvent("prev-tab"), onPrevTab);
+    };
+  }, [docs, activePath]);
+
+  useLayoutEffect(() => {
+    setCycleAnchor(cyclePath ? previewAnchorFor(cyclePath) : null);
+  }, [cyclePath, previewAnchorFor]);
+
+  // Any tab change that was not a pointer close (keyboard, menu, palette) relaxes at once.
+  useEffect(() => {
+    if (skipRelax.current) {
+      skipRelax.current = false;
+      return;
+    }
+    relaxTabWidths();
+  }, [docs, relaxTabWidths]);
 
   // Keep the selected tab in view (activations via Ctrl+Tab / menu / palette too).
   // biome-ignore lint/correctness/useExhaustiveDependencies: docs is the trigger so a reordered active tab re-scrolls into view
@@ -326,7 +488,11 @@ function TabStripImpl({
     if (delta) el.scrollLeft += delta;
   }, []);
 
-  const onScroll = useCallback(() => syncScrolledEdge(listRef.current), []);
+  // A preview anchored to a tab that scrolls away is dropped rather than left floating.
+  const onScroll = useCallback(() => {
+    syncScrolledEdge(listRef.current);
+    cancelHoverPreview();
+  }, [cancelHoverPreview]);
 
   // ── Keyboard: roving tabindex + automatic activation (ARIA tabs pattern) ──
   const onListKeyDown = useCallback(
@@ -395,18 +561,36 @@ function TabStripImpl({
     (doc: LoadedDocument, event: ReactMouseEvent) => {
       event.preventDefault();
       onOverviewOpenChange(false);
+      cancelHoverPreview();
       setDocMenu({ doc, x: event.clientX, y: event.clientY });
     },
-    [onOverviewOpenChange],
+    [onOverviewOpenChange, cancelHoverPreview],
+  );
+
+  // Close other tabs keeps pinned tabs: only unpinned tabs other than `path` go.
+  const closeOthersOf = useCallback(
+    (path: string) => {
+      onClosePaths(docs.filter((d) => d.path !== path && !pinnedTabs.has(d.path)).map((d) => d.path));
+    },
+    [docs, onClosePaths, pinnedTabs],
+  );
+
+  const toggleTabPin = useCallback(
+    (path: string) => {
+      setTabPinned(path, !pinnedTabs.has(path));
+    },
+    [pinnedTabs],
   );
 
   // Bound to the menu's doc so the same menu instance works for any tab.
-  const closeMenuOthers = useCallback(() => {
-    if (docMenu) onCloseOthers(docMenu.doc.path);
-  }, [docMenu, onCloseOthers]);
   const closeMenuRight = useCallback(() => {
     if (docMenu) onCloseRight(docMenu.doc.path);
   }, [docMenu, onCloseRight]);
+
+  const previewPath = cyclePath ?? hoverPreview?.path ?? null;
+  const previewDoc =
+    previewPath && !docMenu ? docs.find((d) => d.path === previewPath) : undefined;
+  const previewPos = cyclePath ? cycleAnchor : hoverPreview;
 
   return (
     <div className="vr-tabstrip" data-tauri-drag-region>
@@ -452,6 +636,7 @@ function TabStripImpl({
         onWheel={onWheel}
         onScroll={onScroll}
         onKeyDown={onListKeyDown}
+        onPointerLeave={onStripPointerLeave}
       >
         <div
           role="tablist"
@@ -459,10 +644,12 @@ function TabStripImpl({
           aria-orientation="horizontal"
           className="vr-tabs-list"
         >
-          {docs.map((doc) => (
+          {docs.map((doc, index) => (
             <Tab
               key={doc.tabKey ?? doc.path}
               doc={doc}
+              // The first tab's left curve would sit on the sidebar edge while it is open.
+              leftCurve={!(index === 0 && !sidebarCollapsed)}
               title={titleFor(doc)}
               titleNode={
                 isUntitled(doc.path) ? (
@@ -481,13 +668,16 @@ function TabStripImpl({
               tabbable={doc.path === rovingPath}
               dragging={draggingPath === doc.path}
               dropPosition={dropTarget?.toPath === doc.path ? dropTarget.position : undefined}
+              pinned={pinnedTabs.has(doc.path)}
               onActivate={onActivate}
-              onRequestClose={onRequestClose}
+              onPointerClose={closeWithPointer}
               onPointerDragStart={beginPointerTabDrag}
               onConsumeSuppressedClick={consumeSuppressedClick}
               onContextMenu={openDocMenu}
               onFocused={onTabFocused}
               onBlurred={onTabBlurred}
+              onHoverStart={onHoverStart}
+              onHoverEnd={cancelHoverPreview}
             />
           ))}
         </div>
@@ -521,18 +711,40 @@ function TabStripImpl({
         />
       )}
       {docMenu && (
-        <DocumentMenu
+        <TabContextMenu
           menu={docMenu}
           openLocalPaths={openLocalPaths}
-          pinned={pinnedPaths.has(docMenu.doc.path)}
+          pinned={pinnedTabs.has(docMenu.doc.path)}
+          pinLimitReached={tabPins.length >= TAB_PIN_LIMIT}
+          sidebarPinned={pinnedPaths.has(docMenu.doc.path)}
+          onOpenBeside={
+            onOpenBeside &&
+            docs.length > 1 &&
+            docMenu.doc.path !== activePath &&
+            !besideSides?.includes(docMenu.doc.path)
+              ? onOpenBeside
+              : undefined
+          }
+          onCloseSplit={onCloseSplit && besideSides?.includes(docMenu.doc.path) ? onCloseSplit : undefined}
           onClose={() => setDocMenu(null)}
           onActivate={onActivate}
           onCloseDoc={onRequestClose}
-          onCloseAll={onCloseAll}
-          onTogglePin={onTogglePin}
-          titleFor={titleFor}
-          onCloseOthers={closeMenuOthers}
+          onCloseOthers={closeOthersOf}
           onCloseRight={closeMenuRight}
+          onCloseAll={onCloseAll}
+          onTogglePin={toggleTabPin}
+          onToggleSidebarPin={onTogglePin}
+          titleFor={titleFor}
+        />
+      )}
+      {previewDoc && previewPos && (
+        <TabPreview
+          doc={previewDoc}
+          title={titleFor(previewDoc)}
+          dirty={isDirty(previewDoc)}
+          excerpt={previewExcerpt(previewDoc, getEditSnapshot(previewDoc.path))}
+          left={previewPos.left}
+          top={previewPos.top}
         />
       )}
     </div>
@@ -555,13 +767,17 @@ function TabImpl({
   tabbable,
   dragging,
   dropPosition,
+  leftCurve,
+  pinned,
   onActivate,
-  onRequestClose,
+  onPointerClose,
   onPointerDragStart,
   onConsumeSuppressedClick,
   onContextMenu,
   onFocused,
   onBlurred,
+  onHoverStart,
+  onHoverEnd,
 }: {
   doc: LoadedDocument;
   title: string;
@@ -573,17 +789,32 @@ function TabImpl({
   tabbable: boolean;
   dragging: boolean;
   dropPosition?: "before" | "after";
+  leftCurve: boolean;
+  /** A pinned tab is a narrow slot with only its file tile; it is not closed by middle-click. */
+  pinned: boolean;
   onActivate: (path: string) => void;
-  onRequestClose: (path: string) => void;
+  /** Close from the pointer (×): the strip keeps widths while it lasts. */
+  onPointerClose: (path: string) => void;
   onPointerDragStart: (path: string, event: ReactPointerEvent) => void;
   onConsumeSuppressedClick: (path: string, event: ReactMouseEvent) => boolean;
   onContextMenu: (doc: LoadedDocument, event: ReactMouseEvent) => void;
   onFocused: (path: string) => void;
   onBlurred: (relatedTarget: EventTarget | null) => void;
+  onHoverStart: (path: string) => void;
+  onHoverEnd: () => void;
 }) {
   const dirty = useTabDirty(doc, dirtyHint, isDirty, subscribeDirty);
   const accessibleTitle = `${title}${dirty ? " — Unsaved edits" : ""}`;
   const tooltip = doc.format === "web" ? (doc.web?.url ?? doc.path) : doc.path;
+  const classes = [
+    "vr-tab",
+    active ? "vr-tab-active" : "",
+    dirty ? "vr-tab-dirty" : "",
+    dragging ? "vr-tab-dragging" : "",
+    pinned ? "vr-tab-pinned" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
     <div
       role="tab"
@@ -596,8 +827,14 @@ function TabImpl({
       data-vr-tab
       data-vr-tab-path={doc.path}
       data-vr-tab-active={active || undefined}
-      className={`vr-tab${active ? " vr-tab-active" : ""}${dirty ? " vr-tab-dirty" : ""}${dragging ? " vr-tab-dragging" : ""}`}
-      onPointerDown={(event) => onPointerDragStart(doc.path, event)}
+      data-vr-tab-pinned={pinned || undefined}
+      className={classes}
+      onPointerDown={(event) => {
+        onHoverEnd();
+        onPointerDragStart(doc.path, event);
+      }}
+      onPointerEnter={() => onHoverStart(doc.path)}
+      onPointerLeave={onHoverEnd}
       onClick={(event) => {
         if ((event.target as HTMLElement | null)?.closest?.("[data-vr-tab-action]")) {
           return;
@@ -606,34 +843,48 @@ function TabImpl({
         onActivate(doc.path);
       }}
       onAuxClick={(event) => {
-        // Middle-click closes — anywhere on the tab, including over the ×.
+        // Middle-click closes an unpinned tab, anywhere on it including over the ×. A pinned tab
+        // stays open: it is closed from its menu or the keyboard.
         if (event.button !== 1) return;
         event.preventDefault();
-        onRequestClose(doc.path);
+        if (pinned) return;
+        onPointerClose(doc.path);
       }}
       onContextMenu={(event) => onContextMenu(doc, event)}
       onFocus={() => onFocused(doc.path)}
       onBlur={(event) => onBlurred(event.relatedTarget)}
     >
-      {active && <TabFuseCurves size={12} />}
+      {active && <TabFuseCurves size={12} left={leftCurve} />}
       <span className="vr-tab-ficon" aria-hidden="true">
-        <FileTypeIcon format={doc.format} path={doc.path} size={16} />
+        <FileTypeIcon format={doc.format} path={doc.path} size={24} />
       </span>
-      <span className="vr-tab-name">{titleNode ?? title}</span>
-      <span className="vr-tab-dot" data-vr-tab-dirty-indicator={dirty || undefined} />
-      <button
-        type="button"
-        data-vr-tab-action
-        className="vr-tab-x vr-press vr-focus"
-        aria-label={`Close ${title}`}
-        title="Close"
-        onClick={(event) => {
-          event.stopPropagation();
-          onRequestClose(doc.path);
-        }}
-      >
-        <X size={12} weight="bold" />
-      </button>
+      {pinned && dirty && (
+        <span
+          className="vr-tab-dot vr-tab-pinned-dot"
+          data-vr-tab-dirty-indicator=""
+          aria-hidden="true"
+        />
+      )}
+      {!pinned && (
+        <>
+          <span className="vr-tab-name">{titleNode ?? title}</span>
+          <span className="vr-tab-dot" data-vr-tab-dirty-indicator={dirty || undefined} />
+          <button
+            type="button"
+            data-vr-tab-action
+            tabIndex={-1}
+            className="vr-tab-x vr-press vr-focus"
+            aria-label={`Close ${title}`}
+            title="Close"
+            onClick={(event) => {
+              event.stopPropagation();
+              onPointerClose(doc.path);
+            }}
+          >
+            <X size={12} weight="bold" />
+          </button>
+        </>
+      )}
       {dropPosition && (
         <span className="vr-tab-dropbar" data-pos={dropPosition} aria-hidden="true" />
       )}
@@ -668,5 +919,8 @@ function revealTab(scroller: HTMLElement | null, tab: HTMLElement | null | undef
 /** Page the strip by most of its visible width (the ‹ › buttons shown while tabs overflow). */
 function scrollStrip(el: HTMLElement | null, direction: -1 | 1) {
   if (!el) return;
-  el.scrollBy({ left: direction * Math.max(120, el.clientWidth * 0.7), behavior: "smooth" });
+  el.scrollBy({
+    left: direction * Math.max(120, el.clientWidth * 0.7),
+    behavior: scrollBehaviorForMotion(),
+  });
 }

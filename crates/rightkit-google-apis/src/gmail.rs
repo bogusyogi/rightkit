@@ -1,6 +1,9 @@
 mod sync_full;
 pub use sync_full::FullSyncApi;
-pub use sync_full::{fetch_sync, fetch_sync_with};
+pub use sync_full::{fetch_sync, fetch_sync_reporting, fetch_sync_with};
+mod pass_stats;
+pub(crate) use pass_stats::observe_attempt;
+pub use pass_stats::SyncStats;
 mod message_fetch;
 use message_fetch::{get_full, get_metadata};
 mod types;
@@ -14,7 +17,7 @@ mod deadline;
 
 use crate::google::{Google, GoogleError};
 mod mime;
-pub use mime::{build_raw_mime, OutgoingAttachment};
+pub use mime::{build_raw_mime, invalid_recipient, OutgoingAttachment};
 pub use mime::{decode_b64url, encode_raw, Part};
 mod compose_api;
 pub use compose_api::*;
@@ -290,6 +293,23 @@ pub async fn fetch_full_batch(
         .await;
     let (messages, skipped) = batch_fetch::partition_outcome(ordered);
     Ok(SyncOutcome { messages, skipped })
+}
+
+/// [`fetch_full_batch`] that also reports the batch's rate-limit replies and the longest
+/// Retry-After among them, so a caller can wait that long before the next batch.
+pub async fn fetch_full_batch_reporting(
+    client_id: &str,
+    client_secret: &str,
+    refresh_token: &str,
+    ids: &[String],
+) -> (Result<SyncOutcome, String>, SyncStats) {
+    pass_stats::collect(fetch_full_batch(
+        client_id,
+        client_secret,
+        refresh_token,
+        ids,
+    ))
+    .await
 }
 
 /// Fetch metadata for a set of message ids (for backfill). Per-message failures

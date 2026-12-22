@@ -12,10 +12,15 @@ import {
   type ReactNode,
   type UIEvent,
 } from "react";
+import "../../../styles/explorer.css";
 import { CaretDown } from "@phosphor-icons/react/dist/icons/CaretDown";
 import { FileTypeIcon } from "../../../documents/FileTypeIcon.js";
 import { baseName, formatFromPath, type DocFormat } from "@rightkit/document-core/documents/types";
-import { explorerLocations, type ExplorerLocation } from "../../../state/explorer.js";
+import {
+  explorerLocations,
+  explorerOpenFile,
+  type ExplorerLocation,
+} from "../../../state/explorer.js";
 import type { FileEntry, PinEntry } from "../../../state/library.js";
 import {
   ancestorDirs,
@@ -32,6 +37,8 @@ const RECENT_LIMIT = 5;
 
 export interface ExplorerSectionsProps {
   searchQuery?: string;
+  /** "Search in this folder" from a folder's context menu. */
+  onSearchDir?: (path: string) => void;
   activePath: string | null;
   openPaths: ReadonlySet<string>;
   recents: FileEntry[];
@@ -83,6 +90,7 @@ function Section({
 
 export function ExplorerSections({
   searchQuery = "",
+  onSearchDir,
   activePath,
   openPaths,
   recents,
@@ -160,11 +168,16 @@ export function ExplorerSections({
     setSections((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
 
-  // Supported files: focus the tab when already open, else open through the broker-granted path.
+  // Supported files: focus the tab when already open, else grant the listed path (listing grants
+  // nothing) and open the granted path. A refused grant still goes to onOpenPath, whose read fails
+  // the same way it does for any row that cannot be opened, so the error shows in the same place.
   const activateFile = useCallback(
     (path: string) => {
-      if (openPaths.has(path)) onActivate(path);
-      else onOpenPath(path);
+      if (openPaths.has(path)) {
+        onActivate(path);
+        return;
+      }
+      void explorerOpenFile(path).then(onOpenPath, () => onOpenPath(path));
     },
     [openPaths, onActivate, onOpenPath],
   );
@@ -180,19 +193,17 @@ export function ExplorerSections({
         x,
         y,
         name: node.name,
-        path: node.path,
-        isDir,
-        kind: node.kind === "file" ? (node.format ?? "file") : node.kind,
+        target: { kind: node.kind, path: node.path },
         pinned: pinnedPaths.has(node.path),
-        canPin: node.kind !== "other",
         onOpen: isDir
           ? () => tree.expandDir(node.path)
           : node.kind === "file"
             ? () => activateFile(node.path)
             : undefined,
+        onSearch: isDir && onSearchDir ? () => onSearchDir(node.path) : undefined,
       });
     },
-    [pinnedPaths, tree, activateFile],
+    [pinnedPaths, tree, activateFile, onSearchDir],
   );
 
   const openRecentMenu = useCallback(
@@ -201,11 +212,8 @@ export function ExplorerSections({
         x,
         y,
         name: entry.displayName,
-        path: entry.token,
-        isDir: false,
-        kind: entry.format,
-        pinned: pinnedPaths.has(entry.token),
-        canPin: true,
+        target: { kind: "recent", token: entry.token, displayPath: entry.displayPath },
+        pinned: !!entry.displayPath && pinnedPaths.has(entry.displayPath),
         onOpen: () => void onOpenRecent(entry),
       });
     },
@@ -275,7 +283,7 @@ export function ExplorerSections({
 
   // A pinned file never appears in Recent again — one row per file, Pinned wins.
   const recentFiles = useMemo(
-    () => recents.filter((r) => !pinnedPaths.has(r.token)),
+    () => recents.filter((r) => !r.displayPath || !pinnedPaths.has(r.displayPath)),
     [recents, pinnedPaths],
   );
   const visibleRecents = showAllRecent ? recentFiles : recentFiles.slice(0, RECENT_LIMIT);
@@ -284,7 +292,7 @@ export function ExplorerSections({
   const searchResults = useMemo(() => {
     const files = new Map<
       string,
-      { path: string; name: string; format: DocFormat; open: () => void }
+      { path?: string; name: string; format: DocFormat; open: () => void }
     >();
     for (const pin of pinnedEntries) {
       if (pin.kind !== "file") continue;
@@ -296,13 +304,14 @@ export function ExplorerSections({
       });
     }
     for (const entry of recents) {
-      const path = entry.displayPath ?? entry.token;
-      if (files.has(path)) continue;
-      files.set(path, {
+      const path = entry.displayPath;
+      const key = path ?? entry.token;
+      if (files.has(key)) continue;
+      files.set(key, {
         path,
         name: entry.displayName,
         format: entry.format,
-        open: () => (openPaths.has(path) ? onActivate(path) : void onOpenRecent(entry)),
+        open: () => void onOpenRecent(entry),
       });
     }
     for (const listing of tree.dirs.values()) {
@@ -326,7 +335,7 @@ export function ExplorerSections({
       });
     }
     const query = searchQuery.trim().toLocaleLowerCase();
-    return [...files.values()].filter((file) => file.name.toLocaleLowerCase().includes(query));
+    return [...files.entries()].filter(([, file]) => file.name.toLocaleLowerCase().includes(query));
   }, [
     searchQuery,
     pinnedEntries,
@@ -346,7 +355,7 @@ export function ExplorerSections({
     pinnedEntries.some(
       (p) => p.path === activePath || (p.kind === "dir" && pathInside(p.path, activePath)),
     );
-  const activeInRecent = !!activePath && recentFiles.some((r) => r.token === activePath);
+  const activeInRecent = !!activePath && recentFiles.some((r) => r.displayPath === activePath);
   const pinnedActivePath = activeInPinned ? activePath : null;
   const recentActivePath = !activeInPinned && activeInRecent ? activePath : null;
   const locationsActivePath = !activeInPinned && !activeInRecent ? activePath : null;
@@ -372,11 +381,11 @@ export function ExplorerSections({
               ? `${searchResults.length} ${searchResults.length === 1 ? "document" : "documents"}`
               : "No matching documents"}
           </p>
-          {searchResults.map((file) => (
+          {searchResults.map(([key, file]) => (
             <button
               type="button"
-              key={file.path}
-              title={file.path}
+              key={key}
+              title={file.path ?? file.name}
               data-vr-document-search-path={file.path}
               aria-current={file.path === activePath || undefined}
               className={`vr-x-row vr-x-lrow w-full text-left${file.path === activePath ? " vr-x-sel" : ""}`}
@@ -384,7 +393,7 @@ export function ExplorerSections({
             >
               <span className="vr-x-caret" aria-hidden />
               <span className="vr-x-icn" aria-hidden>
-                <FileTypeIcon format={file.format} path={file.path} size={14} />
+                <FileTypeIcon format={file.format} path={file.path ?? file.name} size={22} />
               </span>
               <span className="vr-x-name">{file.name}</span>
             </button>
@@ -424,18 +433,20 @@ export function ExplorerSections({
             ) : (
               <>
                 {visibleRecents.map((r) => {
-                  const open = r.token !== recentActivePath && openPaths.has(r.token);
+                  const selected = !!recentActivePath && r.displayPath === recentActivePath;
+                  const open = !selected && !!r.displayPath && openPaths.has(r.displayPath);
+                  const description = r.displayPath ?? r.displayName;
                   return (
                     <div
-                      key={r.token}
+                      key={r.displayPath ?? r.token}
                       role="button"
                       tabIndex={0}
-                      title={r.token}
+                      title={description}
                       aria-label={r.displayName}
-                      aria-description={open ? `${r.token} (open in a tab)` : r.token}
-                      data-vr-recent-path={r.token}
-                      aria-current={r.token === recentActivePath || undefined}
-                      className={`vr-x-row vr-x-lrow${r.token === recentActivePath ? " vr-x-sel" : ""}`}
+                      aria-description={open ? `${description} (open in a tab)` : description}
+                      data-vr-recent-path={r.displayPath}
+                      aria-current={selected || undefined}
+                      className={`vr-x-row vr-x-lrow${selected ? " vr-x-sel" : ""}`}
                       onClick={() => void onOpenRecent(r)}
                       onKeyDown={onRecentKey(r)}
                       onContextMenu={(e) => {
@@ -445,7 +456,7 @@ export function ExplorerSections({
                     >
                       <span className="vr-x-caret" aria-hidden />
                       <span className="vr-x-icn" aria-hidden>
-                        <FileTypeIcon format={r.format as DocFormat} path={r.token} size={14} />
+                        <FileTypeIcon format={r.format as DocFormat} path={description} size={22} />
                       </span>
                       <span className="vr-x-name">{r.displayName}</span>
                       {open && <span className="vr-x-open" title="Open in a tab" aria-hidden />}

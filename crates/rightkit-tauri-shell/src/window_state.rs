@@ -51,7 +51,7 @@ impl MonitorSnapshot {
             1.0
         };
         let work = m.work_area();
-        let mut snapshot = Self {
+        let snapshot = Self {
             x: f64::from(m.position().x) / scale,
             y: f64::from(m.position().y) / scale,
             width: f64::from(m.size().width) / scale,
@@ -62,13 +62,17 @@ impl MonitorSnapshot {
             work_width: f64::from(work.size.width) / scale,
             work_height: f64::from(work.size.height) / scale,
         };
-        if snapshot.work_width <= 0.0 || snapshot.work_height <= 0.0 {
-            snapshot.work_x = snapshot.x;
-            snapshot.work_y = snapshot.y;
-            snapshot.work_width = snapshot.width;
-            snapshot.work_height = snapshot.height;
+        snapshot.with_work_area()
+    }
+    /// The full monitor stands in for a work area that is absent or empty.
+    pub(crate) fn with_work_area(mut self) -> Self {
+        if self.work_width <= 0.0 || self.work_height <= 0.0 {
+            self.work_x = self.x;
+            self.work_y = self.y;
+            self.work_width = self.width;
+            self.work_height = self.height;
         }
-        snapshot
+        self
     }
     fn center(self) -> (f64, f64) {
         (self.x + self.width / 2.0, self.y + self.height / 2.0)
@@ -171,7 +175,9 @@ fn distance_to_center(m: &MonitorSnapshot, p: (f64, f64)) -> f64 {
     distance(m.center().0, m.center().1, p.0, p.1)
 }
 
-/// Pure geometry projection: where should a saved window land on the current monitors?
+/// Pure geometry projection: where should a saved window land on the current monitors? The size is
+/// no larger than the target monitor's work area. The position keeps the top edge inside it and a
+/// strip of the window reachable; a window saved low or half off the side stays there (#1022).
 pub fn restoreable_state(state: &WindowState, monitors: &[MonitorSnapshot]) -> LogicalRect {
     let saved_monitor = state.monitor;
     let w = LogicalRect {
@@ -213,32 +219,49 @@ pub fn restoreable_state(state: &WindowState, monitors: &[MonitorSnapshot]) -> L
             })
             .expect("non-empty monitors")
     });
+    let target = target.with_work_area();
     let mut x = w.x + target.x - saved_monitor.x;
     let mut y = w.y + target.y - saved_monitor.y;
-    let width = w.width.min(target.width).max(MIN_WIDTH.min(target.width));
-    let height = w
-        .height
-        .min(target.height)
-        .max(MIN_HEIGHT.min(target.height));
-    let max_x = target.x + target.width - CLAMP_MARGIN_X;
-    let max_y = target.y + target.height - CLAMP_MARGIN_Y;
-    let min_x = target.x - (width - CLAMP_MARGIN_X).max(0.0);
+    let (wx, wy, ww, wh) = (
+        target.work_x,
+        target.work_y,
+        target.work_width,
+        target.work_height,
+    );
+    let width = w.width.min(ww).max(MIN_WIDTH.min(ww));
+    let height = w.height.min(wh).max(MIN_HEIGHT.min(wh));
+    let max_x = wx + ww - CLAMP_MARGIN_X;
+    let max_y = wy + wh - CLAMP_MARGIN_Y;
+    let min_x = wx - (width - CLAMP_MARGIN_X).max(0.0);
     x = if min_x <= max_x {
         x.clamp(min_x, max_x)
     } else {
-        target.x
+        wx
     };
-    y = if target.y <= max_y {
-        y.clamp(target.y, max_y)
-    } else {
-        target.y
-    };
+    y = if wy <= max_y { y.clamp(wy, max_y) } else { wy };
     LogicalRect {
         x,
         y,
         width,
         height,
     }
+}
+
+/// Logical size of the window's frame: its outer size less its inner size.
+pub(crate) fn frame_size<R: Runtime>(
+    window: &tauri::WebviewWindow<R>,
+) -> Result<(f64, f64), String> {
+    let scale = window.scale_factor().map_err(|e| format!("scale: {e}"))?;
+    let outer = window
+        .outer_size()
+        .map_err(|e| format!("outer_size: {e}"))?;
+    let inner = window
+        .inner_size()
+        .map_err(|e| format!("inner_size: {e}"))?;
+    Ok((
+        f64::from(outer.width.saturating_sub(inner.width)) / scale,
+        f64::from(outer.height.saturating_sub(inner.height)) / scale,
+    ))
 }
 
 /// Result of [`WindowStateStore::import_legacy`].
@@ -402,7 +425,17 @@ impl WindowStateStore {
         let monitors = window
             .available_monitors()
             .map_err(|e| format!("available_monitors: {e}"))?;
-        let snapshots: Vec<_> = monitors.iter().map(MonitorSnapshot::from_monitor).collect();
+        // The saved size is the inner one; the frame has to fit in the work area with it.
+        let (frame_width, frame_height) = frame_size(&window)?;
+        let snapshots: Vec<_> = monitors
+            .iter()
+            .map(|monitor| {
+                let mut snapshot = MonitorSnapshot::from_monitor(monitor);
+                snapshot.work_width = (snapshot.work_width - frame_width).max(1.0);
+                snapshot.work_height = (snapshot.work_height - frame_height).max(1.0);
+                snapshot
+            })
+            .collect();
         let state = self.saved(label).filter(|_| !snapshots.is_empty());
         let mut target = WindowTarget(&window);
         match state {

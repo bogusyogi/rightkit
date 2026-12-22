@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.4.0
+- Fix: a reply opens without waiting for the send-as list (loaded on account activation, new store action `loadSendAs`); Reply all drops your own addresses and repeats; `mailto:` links held by the shell arrive (`<mailto event>-ready`); SVG `xlink:href` links open; Undo of archive, trash and spam on the open thread restores only the labels that changed, and a failure is reported; list relabel and snooze during a search use the rows on screen; single-thread snooze has Undo; an earlier draft can be edited and the forward shortcut skips drafts.
+- Fix: Undo of a slow archive, trash or spam is offered when its plain notice has already gone; a new message opened before the signature has loaded (`mailto:` at start-up) still gets it, and two opened at once are both kept.
+- Fix: a draft with images in its body does not reopen while the Content-IDs of its stored attachments are unknown, so no image is attached twice.
+- Add `useLocalLogs({ logs, supportAddress, labels })`, the headless model of the local-log screen (tail, copy, reveal, clear, support mail), and `LOCAL_LOG_MAX_BYTES`.
+- Fix: a failed send comes back as a draft only when nothing was queued; when that cannot be told yet (app locked), it is checked again after unlock, so a sent message is not offered for sending again.
+- Fix: Reply and Reply all to your own message, also from the message, its menu and the keyboard, address the people it was sent to, send-as aliases included; an unsent draft is never answered.
+- Fix: label views and searches take the toolbar, reader, message menu, banner, snooze shortcut and bulk scope of the rows on screen, not of the sidebar folder; the draft banner follows the message.
+- Links in an email open again: each asks for a new window, which the shell turns into the system browser. Scripts and forms stay blocked.
+- Fix: the thread list pages to the oldest local thread (`list_threads` cursor, unread, sort, limit; new `count_threads` / `countThreads`), then loads older mail from Gmail; `loadThreads(grow)` keeps loaded pages; `threads-invalidated` reloads.
+- Add `clearAttachmentCache`, `usePrivacySettings().attachments.clearCache` and the `attachmentCacheCleared` label.
+
+- Search covers all mail but Spam and Trash by default (`searchHere` narrows), ranks by relevance, reports rejected queries (`searchError`), debounces about 200 ms; `useMeaningReady` no longer polls.
+- `useNewMailPoll` no longer polls or notifies: it follows the shell's `mail-new` event, refreshes counts and chimes only when desktop notifications are off.
+- **Breaking:** `bulkAction` and `relabel` return the `LabelChange`s made and `undoLabels` reverses them; permanent-delete actions are gone; add `useBulkLabels`, list snooze, mark important and the Forums tab; a bulk action removes rows only when they leave the list, keeps keyboard focus, and Undo restores earlier snooze times.
+- Reader: oldest-first preference, end-of-thread reply actions and paged long threads; find follows opened messages, plain text included (`useTextFind`); bodies are prepared once; a malformed `cid:` no longer throws; `openExternal` writes spaces as %20.
+- A send the app lock turns away stays held and goes after unlock, with its undo window.
+- Add `useMailtoSetting`, `usePrivacySettings().appLock.setAutoLockMinutes` and the `autoLockMinutes` preference; `driveUpload` takes base64; remote images are off until the saved choice is read.
+- Add `useMessageInvite`, filter editing in `useFilterSettings`, and the invite's time in "Create event".
+- Compose never drops text: encrypted local drafts, several minimised drafts, `useSend` gains `discardCompose` and `minimizeCompose` (`closeCompose` now saves), recipient checks, undo of Send & Archive unarchives, file drop, HTML signatures.
+- Add `outboxSendAgain` and `sendQueuedAgain` for a send that used up its attempts; `OutboxRow` gains `attempts` and `given_up`.
+- **Breaking:** the screens left the package; the app draws its own over the models. Removed: the inbox, reader, compose and sidebar views, `Icons`, `AccountSwitcher`, `AttachmentPreviewModal`, `AttachmentPdfPreview`, `AttachmentTypeIcon`, `FindBar`, `ComposeEditor`, `RecipientField`, `RecipientSuggestions`, `BuildInfoLine`, `HeldWorkBar`, `HeldWorkDialog` (the `useHeldWork` model stays), `useCompose`, the five wrapped workspace views and all page CSS. `./components/AccountSwitcher` and `./components/Icons` are no longer exported.
+- `MailWorkspaceProvider` takes an optional `AccountSwitcher`; without it the workspace screens show none.
+- `styles.css` now only imports the PDF viewer's stylesheet. `tailwindcss` is no longer a dependency.
+- The `@rightkit/workspace-ui` peer is `>=0.4.0`.
+
 ## 0.3.1
 - Fix: `useHeldWork` calls the host only once the lock state is known and unlocked, empties its list on lock and does not show the locked refusal as an error.
 - Fix: no mail or app-switcher shortcut fires while a modal dialog is open. This includes dialogs the host marks `aria-modal`, such as a settings modal or a lock screen.

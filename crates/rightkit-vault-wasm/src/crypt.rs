@@ -182,3 +182,36 @@ pub(crate) fn open_device_keys(
     let plain = open_envelope(&key, &device_keys_aad(account, device_id), envelope)?;
     (plain.len() == 64).then_some(plain)
 }
+
+/// The device id under which a recovery code is sealed. No device can have it: an id is 32 hex digits.
+const RECOVERY_CODE_SLOT: &str = "recovery-code";
+
+/// Seal a new recovery code under the key of the device key sets, bound to the account and to a slot of its own.
+pub(crate) fn seal_recovery_code(
+    root: &[u8; 32],
+    account: &str,
+    code: &str,
+) -> Result<EnvelopeWire> {
+    let key = hkdf32(None, root.as_slice(), DEVICE_KEYS_KEY_INFO)?;
+    seal_envelope(
+        &key,
+        &device_keys_aad(account, RECOVERY_CODE_SLOT),
+        code.as_bytes(),
+    )
+}
+
+pub(crate) fn open_recovery_code(
+    root: &[u8; 32],
+    account: &str,
+    envelope: &EnvelopeWire,
+) -> Option<Zeroizing<String>> {
+    let key = hkdf32(None, root.as_slice(), DEVICE_KEYS_KEY_INFO).ok()?;
+    let plain = open_envelope(
+        &key,
+        &device_keys_aad(account, RECOVERY_CODE_SLOT),
+        envelope,
+    )?;
+    core::str::from_utf8(&plain)
+        .ok()
+        .map(|code| Zeroizing::new(code.to_string()))
+}

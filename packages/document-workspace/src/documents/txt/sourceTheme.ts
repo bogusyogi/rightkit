@@ -56,6 +56,19 @@ export const sourceHighlightStyle = HighlightStyle.define([
   { tag: t.strikethrough, textDecoration: "line-through" },
 ]);
 
+/** Code and data files: the file-type inks, which are readable on the page in light and dark. */
+export const codeHighlightStyle = HighlightStyle.define([
+  { tag: [t.keyword, t.operatorKeyword, t.modifier, t.controlKeyword], color: "var(--kind-img-ink)" },
+  { tag: [t.tagName, t.typeName, t.className, t.namespace], color: "var(--kind-docx-ink)" },
+  { tag: [t.propertyName, t.attributeName, t.definition(t.variableName)], color: "var(--kind-docx-ink)" },
+  { tag: [t.function(t.variableName), t.function(t.propertyName)], color: "var(--kind-docx-ink)" },
+  { tag: [t.string, t.special(t.string), t.attributeValue, t.url], color: "var(--kind-md-ink)" },
+  { tag: [t.number, t.bool, t.null, t.atom, t.escape], color: "var(--kind-html-ink)" },
+  { tag: [t.regexp, t.invalid, t.deleted], color: "var(--kind-pdf-ink)" },
+  { tag: [t.comment, t.docComment, t.meta], color: "var(--kind-data-ink)", fontStyle: "italic" },
+  { tag: [t.heading], fontWeight: "700" },
+]);
+
 function editorDensity(language: SourceLanguage, useReadingFont: boolean) {
   // Plain text has no toolbar above it (unlike Markdown/source), so the first line would otherwise
   // butt right against the window titlebar. Give it a generous top inset to clear the titlebar.

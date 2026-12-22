@@ -1,4 +1,5 @@
 import {
+  Fragment,
   memo,
   useEffect,
   useLayoutEffect,
@@ -8,7 +9,9 @@ import {
   type ComponentProps,
   type RefObject,
 } from "react";
-import { effectiveReadEdit } from "./shell/readEdit.js";
+import { splitSideStyle } from "./split/splitGeometry.js";
+import "./split/split.css";
+import { effectiveReadEdit, type EditingTabs } from "./shell/readEdit.js";
 import { DocumentRouter } from "../documents/DocumentRouter.js";
 import { capabilitiesFor } from "../documents/capabilities.js";
 import { isUntitled } from "@rightkit/document-core/documents/types";
@@ -19,8 +22,8 @@ import type { MarkdownExportApi } from "@rightkit/markdown-editor/documents/mark
 import type { SourceEditorViewState } from "../documents/txt/TxtEditor.js";
 import type { PdfSaveFunction } from "../documents/pdf/pdfEditor.js";
 import type { PdfSavePlan } from "../documents/pdf/pdfEditModel.js";
-import { PaneActiveContext } from "@rightkit/document-core/app/shell/docBar";
-import { hostAppName } from "../appName.js";
+import { PaneActiveContext, PaneVisibleContext } from "@rightkit/document-core/app/shell/docBar";
+import { hostAppName } from "@rightkit/document-core/host";
 
 // Inactive DOCX/PDF panes must not publish toolbar or view-state updates, but their callbacks also
 // must not change identity on every App render (their effects depend on these props).
@@ -60,6 +63,7 @@ function DocumentRouterTableImpl({
   livePaths,
   renderedPaths,
   views,
+  editing,
   contentScrollRef,
   onContentScroll,
   onDocumentWheel,
@@ -95,6 +99,8 @@ function DocumentRouterTableImpl({
   onOpenPath,
   trackMdxGrant,
   htmlPropsFor,
+  split,
+  onActivatePath,
 }: {
   mountedDocs: LoadedDocument[];
   activePath: string | null;
@@ -102,7 +108,8 @@ function DocumentRouterTableImpl({
   livePaths: ReadonlySet<string>;
   renderedPaths: Set<string>;
   views: Record<string, ViewMode>;
-  /** Wave 2 ephemeral per-doc Read/Edit modes — absent means "read". */
+  /** Which open documents are being edited. */
+  editing: EditingTabs;
   contentScrollRef: RefObject<HTMLDivElement | null>;
   onContentScroll: (e: React.UIEvent<HTMLDivElement>) => void;
   onDocumentWheel: (e: React.WheelEvent<HTMLDivElement>) => void;
@@ -136,6 +143,11 @@ function DocumentRouterTableImpl({
   onChangeView: (view: ViewMode) => void;
   toggleFind: (replace: boolean) => void;
   closeFind: () => void;
+  /** The side-by-side pair and the left share of the width, or null when one page is shown. Both sides
+   *  are visible; only `activePath` is active (owns the scroll ref, wheel, find bar and toolbars). */
+  split: { sides: readonly [string, string]; ratio: number } | null;
+  /** Makes a visible, inactive side the active one. Called by the veil that covers that side. */
+  onActivatePath: (path: string) => void;
   onOpenPath: (path: string, opts?: { background?: boolean }) => void;
   trackMdxGrant: (entryPath: string, grantedPath: string) => void;
   htmlPropsFor: (entryPath: string) => ComponentProps<typeof DocumentRouter>["html"] | undefined;
@@ -185,17 +197,23 @@ function DocumentRouterTableImpl({
         // Background/restored tabs stay as lightweight shells. Active bypasses deferred bookkeeping:
         // its router mounts in this same commit, so first visit and cold revisit never paint an empty
         // shell. App defers only eviction/cleanup after activation has settled.
+        // Visible is a separate notion from active: in a side-by-side view both sides are visible, and
+        // only the active one is interactive. A side's index places its pane (splitSideStyle).
+        const sideIndex = split ? split.sides.indexOf(doc.path) : -1;
+        const visible = isActive || sideIndex >= 0;
+        const sideGeometry =
+          sideIndex === 0 || sideIndex === 1 ? splitSideStyle(sideIndex, split?.ratio ?? 0.5) : {};
         const hasRendered = isActive || renderedPaths.has(doc.path);
         const isLive =
-          isActive ||
+          visible ||
           doc.path === transitionPreviousPath ||
           (hasRendered && livePaths.has(doc.path));
         // Keep only the immediately previous pane paint-warm. Warming every rendered document makes
         // each resize reflow every open Markdown/HTML tree & blocks window IPC for seconds.
         const isPaintWarm = !resizeActive && doc.path === transitionPreviousPath;
         return (
+          <Fragment key={`${doc.tabKey ?? doc.path}:${doc.reloadSeq ?? 0}`}>
           <div
-            key={doc.tabKey ?? doc.path}
             // Hide inactive panes with VISIBILITY, never `display:none`: WebView2/Chromium reloads a
             // srcdoc iframe when its subtree goes display:none→visible (the React component stays
             // mounted, but the iframe content is discarded and re-run — the "reload on switch" bug).
@@ -213,8 +231,9 @@ function DocumentRouterTableImpl({
             onWheelCapture={isActive ? onDocumentWheel : undefined}
             {...(isActive && !markdownOwnsScroll ? { "data-document-scroll": "" } : {})}
             style={
-              isActive
+              visible
                 ? {
+                    ...sideGeometry,
                     contentVisibility: "visible",
                     visibility: "visible",
                     opacity: 1,
@@ -241,6 +260,7 @@ function DocumentRouterTableImpl({
           >
             {isLive ? (
               <PaneActiveContext.Provider value={isActive}>
+              <PaneVisibleContext.Provider value={visible}>
                 {dTextLike && doc.lossy ? (
                   <div className="mx-4 mt-4 rounded border border-copper/40 bg-copper/5 p-3 font-sans text-xs text-muted">
                     This file couldn’t be decoded cleanly even after detecting its encoding (
@@ -262,7 +282,7 @@ function DocumentRouterTableImpl({
                   doc={doc}
                   active={isActive}
                   view={dView}
-                  readEdit={effectiveReadEdit(doc)}
+                  readEdit={effectiveReadEdit(doc, editing)}
                   subscribeEdits={subscribeEdits}
                   getEditSnapshot={getEditSnapshot}
                   getExternalSeq={getExternalSeq}
@@ -320,9 +340,22 @@ function DocumentRouterTableImpl({
                   onMdxImportGranted={trackMdxGrant}
                   html={doc.format === "html" ? htmlPropsFor(doc.path) : undefined}
                 />
+              </PaneVisibleContext.Provider>
               </PaneActiveContext.Provider>
             ) : null}
           </div>
+          {sideIndex >= 0 && !isActive && (
+            // The veil is a sibling of the inert pane, so it still takes the first click: a press on the
+            // visible inactive side makes that side active before anything else happens.
+            <div
+              aria-hidden="true"
+              className="vr-split-veil"
+              data-vr-split-veil=""
+              style={sideGeometry}
+              onPointerDown={() => onActivatePath(doc.path)}
+            />
+          )}
+          </Fragment>
         );
       })}
     </>

@@ -4,10 +4,7 @@
   margin: 1.15em 0;
   overflow-x: auto;
   overflow-y: hidden;
-  border: 1px solid var(--reader-line);
-  border-radius: 0.65rem;
-  background: color-mix(in srgb, var(--reader-surface) 92%, var(--reader-line));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--paper) 8%, transparent);
+  border-block: 1px solid var(--reader-line);
   scrollbar-color: var(--reader-line) transparent;
 }
 
@@ -25,7 +22,6 @@
 
 .vr-pm-markdown-doc .vr-pm-table-cell {
   min-width: 8rem;
-  border-right: 1px solid var(--reader-line);
   border-bottom: 1px solid var(--reader-line);
   padding: 0.55rem 0.72rem;
   vertical-align: top;
@@ -36,17 +32,12 @@
   border-bottom: 0;
 }
 
-.vr-pm-markdown-doc .vr-pm-table-cell:last-child {
-  border-right: 0;
-}
-
 /* Sentence-case headers (polish pass): a quiet medium-weight label row, not tracked capitals. */
 .vr-pm-markdown-doc .vr-pm-table-header {
   color: var(--muted);
   font-family: var(--font-sans);
   font-size: 0.8em;
   font-weight: 500;
-  background: color-mix(in srgb, var(--reader-line) 34%, transparent);
 }
 
 .vr-pm-markdown-doc .vr-pm-table-cell:focus-within {

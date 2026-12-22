@@ -1,0 +1,1923 @@
+//! The host of client sync in an app's engine process (feature `driver`): this crate between the unlocked vault and the sync worker.
+//!
+//! One [`SyncHost`] lives for the engine process. It owns no keys. While the vault is unlocked it runs ONE actor
+//! thread that owns the `SyncClient` (device keys, roster, operation log, offline queue) and does all the work:
+//! it exports every vault revision as the engine writes it, queues it with `put_revision`, runs a sync pass on a
+//! bounded schedule, imports the verified remote revisions into the vault, and answers the window-only
+//! `vault.sync.*` methods. When the vault locks (`AgentHook::on_lock`, which runs under the vault lock and so only
+//! signals) the actor finishes what it holds, writes its state and exits: no thread exists while locked.
+//!
+//! Lock order. The actor is the only owner of the client, so there is no client lock. The vault lock is taken by the
+//! actor for short pieces only and never while a request waits on the network. Nothing that holds the vault lock
+//! (the vault's own dispatch, `on_lock`) ever waits for the actor.
+//!
+//! Where the pieces come from:
+//! * The vault: the `VaultHandle` the vault command set gives its installed hook, passed on by [`SyncHook`].
+//! * Writes: [`SyncCommands`] wraps the window's command set. After `vault.save`, `vault.delete` and
+//!   `vault.resolve` succeed it exports the revision that was just written (only a head keeps sealed content) and
+//!   sends it to the actor. A full reconcile against the vault (at start, on `vault.sync.now` and every tenth pass)
+//!   catches any write that did not pass through here.
+//! * Settings: `<data>/sync/settings.json`, `{"host": "<bare DNS name>"}`. No file, no sync: status says
+//!   `not_configured`. `vault.sync.configure` sets or clears the host; `vault.sync.set_token` stores or clears the
+//!   bearer token (write-only: no method returns it). The bearer token is read from the OS credential store on every
+//!   request.
+//! * Pairing: the approver half is here (`pair_begin`, `pair_confirm`), the joining half is `join` (a device with no
+//!   vault yet), the message transport is `relay` and the bundle bytes are [`crate::enroll`]. Either side can carry its
+//!   messages through the worker's pairing relay or by copy and paste.
+//! * Recovery and backup: `recovery` holds the access recovery code, the Emergency Kit view, the stale-state check
+//!   and the encrypted backup, as window-only `vault.recovery.*` and `vault.backup.*` methods.
+//! * Automatic backups: `backup`, started when the window learns that the vault is unlocked and one is due.
+//! * Attached files: `files` carries the sealed bytes after a pass that finished.
+//! * Device keys: 64 random bytes in the OS credential store, never in a file.
+//! * State: `<vault file>.sync`, owner-only, written whole with an atomic replace.
+//! * Travel: `travel` takes collections and the sync state off the device together and keeps sync off until they return.
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::http::base64_decode;
+use crate::mirror::{
+    code_for, encode_state, export_head, load_error as boot_error, Door, Export, Fail, LoadError,
+    Mirror,
+};
+use crate::{
+    Action, ApproverSession, Config as SyncConfig, DeviceId, DeviceKeys, Error as SyncError,
+    FileStore, HttpSyncServer, PairingOffer, PairingRequest, PairingReveal, RosterEntry,
+    SyncClient, SyncServer, TokenSource, TransportError, MAX_WRONG_CODES,
+};
+use rightkit_credentials::Store;
+use rightkit_password_vault::engine::{
+    AgentHook, Caller, CommandSet, JobError, JobResult, SecretKeyStore, Sink, VaultAccess,
+    VaultHandle, AGENT_COLLECTION,
+};
+use rightkit_password_vault::{RootKey, Vault};
+use serde_json::{json, Value};
+use zeroize::Zeroizing;
+
+mod backup;
+mod files;
+mod header;
+mod join;
+mod recovery;
+mod relay;
+mod travel;
+
+use crate::{recovery_device_keys, seal_bundle, BundleContents, EnrollTranscript};
+use header::{
+    hex_array, hex_decode, hex_encode, nonce16, random_array, sha256, usable_enc_key, Header,
+};
+use relay::{Credential, Invitation, Relay, RelayError, Role};
+
+/// Window-only methods. They are registered on the window's stdio command set only: the broker lists none of them,
+/// so neither the CLI label nor the agent label can reach them.
+pub const SYNC_METHODS: &[&str] = &[
+    "vault.sync.status",
+    "vault.sync.now",
+    "vault.sync.devices",
+    "vault.sync.pair_begin",
+    "vault.sync.pair_confirm",
+    "vault.sync.revoke",
+    "vault.sync.configure",
+    "vault.sync.set_token",
+    "vault.sync.join_begin",
+    "vault.sync.join_offer",
+    "vault.sync.join_confirm",
+    "vault.sync.join_countersign",
+    "vault.sync.join_finish",
+    "vault.recovery.kit",
+    "vault.recovery.status",
+    "vault.recovery.setup",
+    "vault.recovery.rotate",
+    "vault.backup.export",
+    "vault.backup.restore",
+    "vault.backup.configure",
+    "vault.backup.status",
+    "vault.backup.run",
+    "vault.backup.drill",
+    "vault.travel.status",
+    "vault.travel.leave",
+    "vault.travel.return",
+];
+
+/// The part of [`SYNC_METHODS`] a window may ask by itself, on a timer. It does not keep the vault unlocked.
+const WATCHING_METHODS: &[&str] = &[
+    "vault.sync.status",
+    "vault.sync.devices",
+    "vault.recovery.status",
+    "vault.backup.status",
+    "vault.travel.status",
+];
+
+/// How often a recovery code's device is put on the device list again after another device changed the list first.
+const RECOVERY_TRIES: usize = 3;
+
+/// The part of [`SYNC_METHODS`] that is the recovery lifecycle and backup (`recovery`). They run with no sync actor.
+const RECOVERY_METHODS: &[&str] = &[
+    "vault.recovery.kit",
+    "vault.recovery.status",
+    "vault.recovery.setup",
+    "vault.recovery.rotate",
+    "vault.backup.export",
+    "vault.backup.restore",
+    "vault.backup.configure",
+    "vault.backup.status",
+    "vault.backup.run",
+    "vault.backup.drill",
+];
+
+/// The part of [`SYNC_METHODS`] that joins this device to an existing account. They run with no vault and no sync actor.
+const JOIN_METHODS: &[&str] = &[
+    "vault.sync.join_begin",
+    "vault.sync.join_offer",
+    "vault.sync.join_confirm",
+    "vault.sync.join_countersign",
+    "vault.sync.join_finish",
+];
+
+/// The longest bearer token `vault.sync.set_token` stores.
+const MAX_TOKEN_BYTES: usize = 4096;
+
+/// The accounts in `DriverConfig::store` for this device's sync keys and the sync bearer token.
+const DEVICE_KEY_ACCOUNT: &str = "device-keys";
+const TOKEN_ACCOUNT: &str = "sync-token";
+
+const SETTINGS_FILE: &str = "settings.json";
+
+/// The vault's own methods that write one item, named by `id`. The revision they wrote is exported right after.
+const ITEM_WRITES: &[&str] = &[
+    "vault.edit",
+    "vault.version.restore",
+    "vault.versions.clear",
+    "vault.trash",
+    "vault.trash.restore",
+    "vault.attachment.add",
+    "vault.attachment.remove",
+    "vault.hotp",
+    "vault.recovery_code.take",
+    "vault.recovery_code.replace",
+];
+/// The ones that can write or delete more than one thing: the whole vault is compared again.
+const WIDE_WRITES: &[&str] = &["vault.trash.purge", "vault.collection.add"];
+
+/// Longest wait between two sync passes while unlocked.
+const TICK: Duration = Duration::from_secs(60);
+/// Shortest gap between two passes when a write asks for one.
+const MIN_GAP: Duration = Duration::from_secs(5);
+/// How long a window call waits for the actor (a pass in flight is bounded by the HTTP client's timeouts).
+const REPLY_WAIT: Duration = Duration::from_secs(120);
+/// A pairing session that is not finished in this time is dropped.
+const PAIRING_TTL: Duration = Duration::from_secs(600);
+
+// ---- small helpers --------------------------------------------------------------------------------------------
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
+fn refuse(code: &str, message: impl Into<String>) -> JobError {
+    JobError::new(code, message)
+}
+
+fn text<'a>(params: &'a Value, name: &str) -> JobResult<&'a str> {
+    params
+        .get(name)
+        .and_then(Value::as_str)
+        .ok_or_else(|| refuse("invalid", format!("missing text parameter `{name}`")))
+}
+
+/// The new device's request: the web form (`account`, `signKey`, `encKey`, `commit`, hex keys) or the crate's own
+/// (`sign_key`, `enc_key`).
+fn parse_request(value: &Value) -> Option<PairingRequest> {
+    let key = |camel: &str, snake: &str| -> Option<[u8; 32]> {
+        value
+            .get(camel)
+            .or_else(|| value.get(snake))
+            .and_then(Value::as_str)
+            .and_then(hex_array::<32>)
+    };
+    Some(PairingRequest {
+        account: value.get("account")?.as_str()?.to_string(),
+        sign_key: key("signKey", "sign_key")?,
+        enc_key: key("encKey", "enc_key")?,
+        commit: value.get("commit")?.as_str()?.to_string(),
+    })
+}
+
+/// The new device's reveal: `{"nonceNew": hex}` (the web form) or the crate's own `{"nonce_new": [..]}`.
+fn parse_reveal(value: &Value) -> Option<PairingReveal> {
+    let nonce = value.get("nonceNew").or_else(|| value.get("nonce_new"))?;
+    Some(PairingReveal {
+        nonce_new: nonce16(nonce)?,
+    })
+}
+
+/// The offer as the web vault reads it (`OfferWire` in `rightkit-vault-wasm`): camelCase, the nonce as hex.
+fn offer_value(offer: &PairingOffer) -> Value {
+    json!({
+        "approver": offer.approver.as_str(),
+        "root": offer.root.as_str(),
+        "nonceApprover": hex_encode(&offer.nonce_approver),
+    })
+}
+
+/// A countersignature: hex (what the web vault and `vault.sync.join_countersign` write) or base64 (what the first
+/// pairing screen asked for).
+fn decode_signature(text: &str) -> Option<Vec<u8>> {
+    let text = text.trim();
+    hex_decode(text).or_else(|| base64_decode(text))
+}
+
+fn off_status(configured: bool, code: &str, message: &str) -> Value {
+    json!({ "configured": configured, "state": "off", "code": code, "message": message })
+}
+
+fn sync_refusal(error: SyncError) -> JobError {
+    let code = match &error {
+        SyncError::Pairing(_) => "pairing",
+        other => code_for(other),
+    };
+    refuse(code, error.to_string())
+}
+
+/// Overwrites a buffer that held key material. Best effort: the compiler is asked not to drop the stores.
+fn wipe(buffer: &mut [u8]) {
+    for byte in buffer.iter_mut() {
+        *byte = 0;
+    }
+    std::hint::black_box(buffer);
+}
+
+impl Door for VaultHandle {
+    fn with<R>(&mut self, step: impl FnOnce(&mut Vault) -> Result<R, Fail>) -> Result<R, Fail> {
+        with_vault(self, step)
+    }
+}
+
+impl Fail {
+    fn from_job(error: JobError) -> Fail {
+        if error.code == "locked" {
+            Fail::Locked
+        } else {
+            Fail::Other(error.message)
+        }
+    }
+
+    fn text(&self) -> String {
+        match self {
+            Fail::Locked => "the vault is locked".to_string(),
+            Fail::Other(message) => message.clone(),
+        }
+    }
+
+    fn into_job(self) -> JobError {
+        match self {
+            Fail::Locked => refuse("locked", "the vault is locked"),
+            Fail::Other(message) => refuse("error", message),
+        }
+    }
+}
+
+/// Runs `f` on the vault under the vault lock, for `f` only.
+fn with_vault<R>(
+    handle: &VaultHandle,
+    f: impl FnOnce(&mut Vault) -> Result<R, Fail>,
+) -> Result<R, Fail> {
+    match handle.access().with(|vault| Ok(f(vault))) {
+        Ok(inner) => inner,
+        Err(job) => Err(Fail::from_job(job)),
+    }
+}
+
+// ---- what travels between the engine's threads ----------------------------------------------------------------
+
+enum Cmd {
+    /// A revision the vault just wrote.
+    Put(Export),
+    /// An item the vault just deleted.
+    Delete {
+        collection: String,
+        item: String,
+    },
+    /// A conflict the user just resolved in the vault: the merge revision, or `None` when the merge is a delete.
+    Resolve {
+        collection: String,
+        item: String,
+        export: Option<Export>,
+    },
+    Window {
+        method: String,
+        params: Value,
+        reply: Sender<JobResult<Value>>,
+    },
+    /// Make this code the account's recovery code: its device replaces the one before it.
+    Recovery {
+        code: Zeroizing<String>,
+        reply: Sender<Result<(), (JobError, bool)>>,
+    },
+    /// The vault changed somewhere this driver does not watch.
+    Reconcile,
+    Stop,
+}
+
+// ---- the host -------------------------------------------------------------------------------------------------
+
+struct Running {
+    id: u64,
+    tx: Sender<Cmd>,
+    stop: Arc<AtomicBool>,
+    thread: JoinHandle<()>,
+}
+
+/// Opens the sync server at a host name, with the token read before every request.
+pub type Connect =
+    Arc<dyn Fn(&str, TokenSource) -> Result<Box<dyn SyncServer>, String> + Send + Sync>;
+
+/// What an app decides about its sync host.
+pub struct DriverConfig {
+    /// The vault file. The sync and recovery state files sit beside it.
+    pub vault_file: PathBuf,
+    /// The folder of the sync settings file.
+    pub settings_dir: PathBuf,
+    /// The credential store namespace of this device's sync keys and the bearer token.
+    pub store: Store,
+    /// Where the vault command set keeps the device Secret Key; joining and restoring save it there.
+    pub secret_key: Arc<dyn SecretKeyStore>,
+    /// The app's name in its file formats: `<prefix>-sync/1`, `<prefix>-recovery-state/1`, `<prefix>-backup/1`.
+    pub format_prefix: String,
+    /// Told what could not be saved when no caller is waiting for an answer. Never a secret.
+    pub notice: fn(&str),
+    /// [`https`] in an app.
+    pub connect: Connect,
+}
+
+/// The sync worker over HTTPS ([`HttpSyncServer`]).
+pub fn https() -> Connect {
+    Arc::new(|host, token| {
+        HttpSyncServer::first_party(host, token)
+            .map(|server| Box::new(server) as Box<dyn SyncServer>)
+            .map_err(|e| e.to_string())
+    })
+}
+
+/// The sync host as the settings file names it, or why the file could not be used.
+struct Settings {
+    host: Option<String>,
+    error: Option<String>,
+}
+
+/// The engine-wide sync state. Cheap and inert while the vault is locked.
+pub struct SyncHost {
+    snapshot_path: PathBuf,
+    /// The vault file: a join writes it, and refuses to when it exists.
+    vault_path: PathBuf,
+    settings_path: PathBuf,
+    settings: Mutex<Settings>,
+    store: Store,
+    secret_key: Arc<dyn SecretKeyStore>,
+    format_prefix: String,
+    notice: fn(&str),
+    connect: Connect,
+    /// The join in progress on this device, if any (it has no vault, so no actor owns it).
+    join: Mutex<Option<join::Join>>,
+    join_seq: AtomicU64,
+    handle: Mutex<Option<VaultHandle>>,
+    ctl: Mutex<Option<Running>>,
+    status: Mutex<Value>,
+    runs: AtomicU64,
+    /// Held by a run from before it reads the state file until it has written it. A run that is still finishing a request
+    /// when the vault is unlocked again would otherwise write its older state over the next run's.
+    turn: Mutex<()>,
+    /// The actor could not start (unreadable state, bad settings, a fork found on restore): not retried until the
+    /// vault locks and unlocks again.
+    boot_failed: AtomicBool,
+    /// A scheduled backup is being made.
+    backing_up: AtomicBool,
+}
+
+impl SyncHost {
+    pub fn new(config: DriverConfig) -> Arc<SyncHost> {
+        let settings_path = config.settings_dir.join(SETTINGS_FILE);
+        let (server_host, config_error) = read_settings(&settings_path);
+        let status = match (&server_host, &config_error) {
+            (_, Some(message)) => off_status(false, "not_configured", message),
+            (None, None) => off_status(false, "not_configured", "no sync server is configured"),
+            (Some(_), None) => off_status(true, "locked", "sync runs while the vault is unlocked"),
+        };
+        Arc::new(SyncHost {
+            snapshot_path: config.vault_file.with_extension("rkpv.sync"),
+            vault_path: config.vault_file,
+            settings_path,
+            settings: Mutex::new(Settings {
+                host: server_host,
+                error: config_error,
+            }),
+            store: config.store,
+            secret_key: config.secret_key,
+            format_prefix: config.format_prefix,
+            notice: config.notice,
+            connect: config.connect,
+            join: Mutex::new(None),
+            join_seq: AtomicU64::new(0),
+            handle: Mutex::new(None),
+            ctl: Mutex::new(None),
+            status: Mutex::new(status),
+            runs: AtomicU64::new(0),
+            turn: Mutex::new(()),
+            boot_failed: AtomicBool::new(false),
+            backing_up: AtomicBool::new(false),
+        })
+    }
+
+    fn state_format(&self) -> String {
+        format!("{}-sync/1", self.format_prefix)
+    }
+
+    /// The vault was written by something other than the window's command set (an import, a passkey, an agent):
+    /// sync compares the vault again. Call it with no vault lock held.
+    pub fn changed(&self) {
+        self.send(Cmd::Reconcile);
+    }
+
+    /// Wraps the hook the vault command set is given, so sync sees the vault handle and every lock.
+    pub fn hook(self: &Arc<Self>, inner: Arc<dyn AgentHook>) -> Arc<dyn AgentHook> {
+        Arc::new(SyncHook {
+            inner,
+            host: Arc::clone(self),
+        })
+    }
+
+    /// Wraps the window's command set: adds the `vault.sync.*` methods and watches the write path.
+    pub fn commands(self: &Arc<Self>, inner: Arc<dyn CommandSet>) -> Arc<dyn CommandSet> {
+        Arc::new(SyncCommands {
+            inner,
+            host: Arc::clone(self),
+        })
+    }
+
+    fn attach(&self, handle: VaultHandle) {
+        if let Ok(mut slot) = self.handle.lock() {
+            *slot = Some(handle);
+        }
+    }
+
+    fn vault_handle(&self) -> Option<VaultHandle> {
+        match self.handle.lock() {
+            Ok(slot) => slot.clone(),
+            Err(_) => None,
+        }
+    }
+
+    /// The configured sync host, if the settings name one.
+    fn server_host(&self) -> Option<String> {
+        match self.settings.lock() {
+            Ok(settings) => settings.host.clone(),
+            Err(_) => None,
+        }
+    }
+
+    /// Why the settings file could not be used, if it could not.
+    fn config_error(&self) -> Option<String> {
+        match self.settings.lock() {
+            Ok(settings) => settings.error.clone(),
+            Err(_) => None,
+        }
+    }
+
+    /// Sets (a bare DNS name, already checked) or clears the sync host: the settings file first, then the copy the
+    /// host and the actor read.
+    fn apply_host(&self, host: Option<String>) -> JobResult<()> {
+        match &host {
+            Some(name) => {
+                if let Some(dir) = self.settings_path.parent() {
+                    rightkit_fs::ensure_private_dir(dir)
+                        .map_err(|e| refuse("settings", e.to_string()))?;
+                }
+                let bytes = serde_json::to_vec(&json!({ "host": name }))
+                    .map_err(|_| refuse("settings", "the settings could not be encoded"))?;
+                rightkit_fs::atomic::atomic_write_private(&self.settings_path, &bytes).map_err(
+                    |e| {
+                        refuse(
+                            "settings",
+                            format!("the settings could not be written: {e}"),
+                        )
+                    },
+                )?;
+            }
+            None => match std::fs::remove_file(&self.settings_path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(refuse(
+                        "settings",
+                        format!("the settings could not be cleared: {e}"),
+                    ))
+                }
+            },
+        }
+        let mut settings = self
+            .settings
+            .lock()
+            .map_err(|_| refuse("settings", "the settings are unavailable"))?;
+        settings.host = host;
+        settings.error = None;
+        Ok(())
+    }
+
+    /// `vault.sync.configure {host}`: a bare DNS name sets the sync host, an empty or absent `host` clears it. A running
+    /// sync moves to the new host at once (its pins and checkpoints stay, so a different server is checked against
+    /// what this device has already verified); clearing the host stops it.
+    fn configure(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
+        let requested = match params.get("host") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(name)) => Some(name.trim()).filter(|name| !name.is_empty()),
+            Some(_) => return Err(refuse("invalid", "`host` must be text")),
+        };
+        let checked = match requested {
+            Some(name) => Some(relay::checked_host(name).map_err(|m| refuse("invalid", m))?),
+            None => None,
+        };
+        host.apply_host(checked.clone())?;
+        match checked {
+            Some(name) => {
+                if host.running() {
+                    let (reply, answer) = mpsc::channel();
+                    let cmd = Cmd::Window {
+                        method: "vault.sync.configure".to_string(),
+                        params: json!({ "host": name }),
+                        reply,
+                    };
+                    if host.send(cmd) {
+                        if let Ok(Err(error)) = answer.recv_timeout(REPLY_WAIT) {
+                            return Err(error);
+                        }
+                    }
+                } else {
+                    host.boot_failed.store(false, Ordering::SeqCst);
+                    SyncHost::ensure_started(host);
+                }
+            }
+            None => {
+                host.stop();
+                host.publish(off_status(
+                    false,
+                    "not_configured",
+                    "no sync server is configured",
+                ));
+            }
+        }
+        Ok(host.status_report())
+    }
+
+    /// `vault.sync.set_token {token}`: stores the bearer token in the OS credential store (account `sync-token`), or
+    /// clears it when `token` is empty or absent. Write-only: the token is never returned or logged, and the status
+    /// says only whether one is stored.
+    fn set_token(&self, params: &Value) -> JobResult<Value> {
+        let token = match params.get("token") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(token)) => {
+                Some(Zeroizing::new(token.trim().to_string())).filter(|token| !token.is_empty())
+            }
+            Some(_) => return Err(refuse("invalid", "`token` must be text")),
+        };
+        match token {
+            Some(token) => {
+                if token.len() > MAX_TOKEN_BYTES || token.chars().any(char::is_control) {
+                    return Err(refuse("invalid", "that is not a sync token"));
+                }
+                self.store
+                    .set_str(TOKEN_ACCOUNT, &token)
+                    .map_err(|e| refuse("key_store", e.to_string()))?;
+            }
+            None => {
+                self.store
+                    .delete(TOKEN_ACCOUNT)
+                    .map_err(|e| refuse("key_store", e.to_string()))?;
+            }
+        }
+        // A sync that was waiting on a token tries again at once.
+        self.boot_failed.store(false, Ordering::SeqCst);
+        Ok(json!({ "token_present": self.token_present() }))
+    }
+
+    fn token_present(&self) -> bool {
+        self.store.exists(TOKEN_ACCOUNT).unwrap_or(false)
+    }
+
+    /// The status the window reads: the actor's, plus the configured host (also while sync is off) and whether a token
+    /// is stored.
+    fn status_report(&self) -> Value {
+        let mut status = self.status_value();
+        if let Some(map) = status.as_object_mut() {
+            map.insert("token_present".to_string(), json!(self.token_present()));
+            if map.get("host").is_none_or(Value::is_null) {
+                map.insert("host".to_string(), json!(self.server_host()));
+            }
+        }
+        status
+    }
+
+    fn publish(&self, status: Value) {
+        if let Ok(mut slot) = self.status.lock() {
+            *slot = status;
+        }
+    }
+
+    fn status_value(&self) -> Value {
+        match self.status.lock() {
+            Ok(slot) => slot.clone(),
+            Err(_) => off_status(false, "error", "sync state is unavailable"),
+        }
+    }
+
+    /// The vault locked. Signals the actor and returns at once: this runs with the vault lock held.
+    fn stop(&self) {
+        self.boot_failed.store(false, Ordering::SeqCst);
+        if let Ok(mut ctl) = self.ctl.lock() {
+            if let Some(run) = ctl.take() {
+                run.stop.store(true, Ordering::SeqCst);
+                let _sent = run.tx.send(Cmd::Stop).is_ok();
+            }
+        }
+        if self.server_host().is_some() {
+            self.publish(off_status(
+                true,
+                "locked",
+                "sync runs while the vault is unlocked",
+            ));
+        }
+    }
+
+    /// Stops the actor and waits until it has written its state. Never call it with the vault lock held.
+    fn stop_and_wait(&self) -> JobResult<()> {
+        let run = match self.ctl.lock() {
+            Ok(mut ctl) => ctl.take(),
+            Err(_) => return Err(refuse("error", "the sync state is unavailable")),
+        };
+        if let Some(run) = run {
+            run.stop.store(true, Ordering::SeqCst);
+            let _sent = run.tx.send(Cmd::Stop).is_ok();
+            run.thread
+                .join()
+                .map_err(|_| refuse("error", "the sync thread failed"))?;
+        }
+        // A run that a lock ended is not in `ctl` any more and may still be writing.
+        drop(self.turn.lock());
+        Ok(())
+    }
+
+    /// The actor ended: forget it if it is still the current run.
+    fn finish(&self, run: u64) {
+        if let Ok(mut ctl) = self.ctl.lock() {
+            if ctl.as_ref().is_some_and(|r| r.id == run) {
+                *ctl = None;
+            }
+        }
+    }
+
+    fn running(&self) -> bool {
+        match self.ctl.lock() {
+            Ok(ctl) => ctl.is_some(),
+            Err(_) => false,
+        }
+    }
+
+    fn send(&self, cmd: Cmd) -> bool {
+        match self.ctl.lock() {
+            Ok(ctl) => ctl.as_ref().is_some_and(|run| run.tx.send(cmd).is_ok()),
+            Err(_) => false,
+        }
+    }
+
+    /// Starts the actor if sync is configured, the vault is unlocked and none runs. Call it with no vault lock held.
+    fn ensure_started(host: &Arc<SyncHost>) {
+        if host.server_host().is_none() {
+            let message = host
+                .config_error()
+                .unwrap_or_else(|| "no sync server is configured".to_string());
+            host.publish(off_status(false, "not_configured", &message));
+            return;
+        }
+        if travel::is_away(host) {
+            host.publish(off_status(true, "travel", travel::AWAY_MESSAGE));
+            return;
+        }
+        if host.boot_failed.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(handle) = host.vault_handle() else {
+            return;
+        };
+        if !matches!(with_vault(&handle, |v| Ok(v.is_unlocked())), Ok(true)) {
+            return;
+        }
+        let Ok(mut ctl) = host.ctl.lock() else {
+            return;
+        };
+        if ctl.is_some() {
+            return;
+        }
+        let id = host.runs.fetch_add(1, Ordering::SeqCst) + 1;
+        let (tx, rx) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_host = Arc::clone(host);
+        let thread_stop = Arc::clone(&stop);
+        let spawned = std::thread::Builder::new()
+            .name("vault-sync".into())
+            .spawn(move || actor_main(thread_host, id, handle, rx, thread_stop));
+        match spawned {
+            Ok(thread) => {
+                *ctl = Some(Running {
+                    id,
+                    tx,
+                    stop,
+                    thread,
+                });
+                host.publish(json!({
+                    "configured": true, "state": "starting", "code": "starting",
+                    "message": "sync is starting",
+                }));
+            }
+            Err(e) => host.publish(json!({
+                "configured": true, "state": "off", "code": "error",
+                "message": format!("the sync thread did not start: {e}"),
+            })),
+        }
+    }
+
+    /// Why a window method cannot run now: locked, or sync is off.
+    fn not_running(&self) -> JobError {
+        let unlocked = match self.vault_handle() {
+            Some(handle) => matches!(with_vault(&handle, |v| Ok(v.is_unlocked())), Ok(true)),
+            None => false,
+        };
+        if !unlocked {
+            return refuse("locked", "the vault is locked");
+        }
+        let status = self.status_value();
+        let message = status
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("sync is off");
+        refuse("sync_off", message)
+    }
+
+    /// One of [`SYNC_METHODS`].
+    fn window_call(host: &Arc<SyncHost>, method: &str, params: &Value) -> JobResult<Value> {
+        if JOIN_METHODS.contains(&method) {
+            return join::call(host, method, params);
+        }
+        if RECOVERY_METHODS.contains(&method) {
+            return recovery::call(host, method, params);
+        }
+        match method {
+            "vault.sync.configure" => return SyncHost::configure(host, params),
+            "vault.sync.set_token" => return host.set_token(params),
+            "vault.travel.status" => return Ok(travel::status(host)),
+            "vault.travel.leave" => return travel::leave(host, params),
+            "vault.travel.return" => return travel::come_back(host, params),
+            _ => {}
+        }
+        SyncHost::ensure_started(host);
+        if method == "vault.sync.status" {
+            return Ok(host.status_report());
+        }
+        let (reply, answer) = mpsc::channel();
+        let cmd = Cmd::Window {
+            method: method.to_string(),
+            params: params.clone(),
+            reply,
+        };
+        if !host.send(cmd) {
+            return Err(host.not_running());
+        }
+        match answer.recv_timeout(REPLY_WAIT) {
+            Ok(result) => result,
+            Err(RecvTimeoutError::Timeout) => Err(refuse(
+                "sync_busy",
+                "sync is still working; try again in a moment",
+            )),
+            Err(RecvTimeoutError::Disconnected) => Err(host.not_running()),
+        }
+    }
+
+    /// Hands a new recovery code to the actor. `None` when none runs, so nothing was tried.
+    fn enroll_code(
+        host: &Arc<SyncHost>,
+        code: &Zeroizing<String>,
+    ) -> Option<Result<(), (JobError, bool)>> {
+        SyncHost::ensure_started(host);
+        let (reply, answer) = mpsc::channel();
+        let code = code.clone();
+        if !host.send(Cmd::Recovery { code, reply }) {
+            return None;
+        }
+        Some(match answer.recv_timeout(REPLY_WAIT) {
+            Ok(result) => result,
+            // It goes on without an answer: assume an older code was replaced.
+            Err(RecvTimeoutError::Timeout) => Err((
+                refuse("sync_busy", "sync is still working; try again in a moment"),
+                true,
+            )),
+            Err(RecvTimeoutError::Disconnected) => Err((host.not_running(), true)),
+        })
+    }
+
+    /// Collection of `item`, read before the vault deletes or merges it. `None` when sync is not running.
+    fn collection_of(&self, item: &str) -> Option<String> {
+        if !self.running() {
+            return None;
+        }
+        let handle = self.vault_handle()?;
+        with_vault(&handle, |v| Ok(v.collection_of(item)?)).ok()
+    }
+
+    /// The window just saved `item`: export the revision it wrote and hand it to the actor.
+    fn after_save(&self, item: &str) {
+        if let Some(export) = self.export_now(item) {
+            self.send(Cmd::Put(export));
+        }
+    }
+
+    fn after_delete(&self, collection: Option<String>, item: &str) {
+        if let Some(collection) = collection {
+            self.send(Cmd::Delete {
+                collection,
+                item: item.to_string(),
+            });
+        }
+    }
+
+    fn after_resolve(&self, collection: Option<String>, item: &str, merged_live: bool) {
+        let Some(collection) = collection else {
+            return;
+        };
+        let export = if merged_live {
+            match self.export_now(item) {
+                Some(export) => Some(export),
+                // Nothing was exported: do not turn a live merge into a delete. A reconcile picks the head up.
+                None => return,
+            }
+        } else {
+            None
+        };
+        self.send(Cmd::Resolve {
+            collection,
+            item: item.to_string(),
+            export,
+        });
+    }
+
+    fn export_now(&self, item: &str) -> Option<Export> {
+        if !self.running() {
+            return None;
+        }
+        let handle = self.vault_handle()?;
+        with_vault(&handle, |v| export_head(v, item, None)).unwrap_or_default()
+    }
+}
+
+/// `(host, error)` from the settings file. No file is "not configured", not an error.
+fn read_settings(path: &Path) -> (Option<String>, Option<String>) {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (None, None),
+        Err(e) => {
+            return (
+                None,
+                Some(format!("the sync settings could not be read: {e}")),
+            )
+        }
+    };
+    let doc: Value = match serde_json::from_slice(&bytes) {
+        Ok(doc) => doc,
+        Err(_) => {
+            return (
+                None,
+                Some("the sync settings file is not valid JSON".to_string()),
+            )
+        }
+    };
+    match doc.get("host").and_then(Value::as_str).map(str::trim) {
+        Some(host) if !host.is_empty() => (Some(host.to_string()), None),
+        _ => (None, Some("the sync settings name no `host`".to_string())),
+    }
+}
+
+// ---- hooks into the vault command set -------------------------------------------------------------------------
+
+/// Forwards to the engine's own hook and tells sync about the vault handle and every lock.
+struct SyncHook {
+    inner: Arc<dyn AgentHook>,
+    host: Arc<SyncHost>,
+}
+
+impl AgentHook for SyncHook {
+    fn call(
+        &self,
+        caller: &Caller<'_>,
+        method: &str,
+        params: &Value,
+        vault: &VaultAccess<'_>,
+    ) -> JobResult<Value> {
+        self.inner.call(caller, method, params, vault)
+    }
+
+    /// Runs with the vault lock held: signal only.
+    fn on_lock(&self) {
+        self.inner.on_lock();
+        self.host.stop();
+    }
+
+    fn connection_closed(&self, conn: u64) {
+        self.inner.connection_closed(conn);
+    }
+
+    fn attach_vault(&self, handle: VaultHandle) {
+        self.host.attach(handle.clone());
+        self.inner.attach_vault(handle);
+    }
+}
+
+/// The window's command set plus the `vault.sync.*` methods.
+struct SyncCommands {
+    inner: Arc<dyn CommandSet>,
+    host: Arc<SyncHost>,
+}
+
+impl CommandSet for SyncCommands {
+    fn methods(&self) -> Vec<String> {
+        let mut methods = self.inner.methods();
+        methods.extend(SYNC_METHODS.iter().map(|m| (*m).to_string()));
+        methods
+    }
+
+    /// A pass or a pairing step can take a while: they run off the request loop so other calls stay live.
+    fn is_long(&self, method: &str, params: &Value) -> bool {
+        SYNC_METHODS.contains(&method) || self.inner.is_long(method, params)
+    }
+
+    fn call(&self, method: &str, params: &Value, dry_run: bool, emit: &Sink) -> JobResult<Value> {
+        if SYNC_METHODS.contains(&method) {
+            if dry_run {
+                return Ok(json!({ "dry_run": true, "method": method }));
+            }
+            let result = SyncHost::window_call(&self.host, method, params);
+            let polled = params.get("poll").and_then(Value::as_bool) == Some(true);
+            if !polled && !WATCHING_METHODS.contains(&method) {
+                // The window's own command set counts its calls as activity for the idle lock, and never sees this one.
+                // Without it the vault locks in the middle of a pairing.
+                let _listed = self
+                    .inner
+                    .call("vault.collections", &json!({}), false, emit);
+            }
+            return result;
+        }
+        if dry_run {
+            return self.inner.call(method, params, dry_run, emit);
+        }
+        let item = params.get("id").and_then(Value::as_str);
+        match method {
+            "vault.save" => {
+                let result = self.inner.call(method, params, dry_run, emit)?;
+                if let Some(saved) = result.get("id").and_then(Value::as_str) {
+                    self.host.after_save(saved);
+                }
+                Ok(result)
+            }
+            "vault.delete" => {
+                let collection = item.and_then(|id| self.host.collection_of(id));
+                let result = self.inner.call(method, params, dry_run, emit)?;
+                if let Some(id) = item {
+                    self.host.after_delete(collection, id);
+                }
+                Ok(result)
+            }
+            "vault.resolve" => {
+                let collection = item.and_then(|id| self.host.collection_of(id));
+                let result = self.inner.call(method, params, dry_run, emit)?;
+                if let Some(id) = item {
+                    let live = result.get("item").is_some_and(|v| !v.is_null());
+                    self.host.after_resolve(collection, id, live);
+                }
+                Ok(result)
+            }
+            method if ITEM_WRITES.contains(&method) => {
+                let result = self.inner.call(method, params, dry_run, emit)?;
+                if let Some(id) = item {
+                    self.host.after_save(id);
+                }
+                Ok(result)
+            }
+            method if WIDE_WRITES.contains(&method) => {
+                let result = self.inner.call(method, params, dry_run, emit)?;
+                self.host.changed();
+                Ok(result)
+            }
+            // A password change is a recovery generation step, and the header the worker holds is now the old one.
+            "vault.change_password" => {
+                let result = self.inner.call(method, params, dry_run, emit)?;
+                recovery::password_changed(&self.host);
+                Ok(result)
+            }
+            "vault.create" | "vault.unlock" | "vault.unlock_device" => {
+                let result = self.inner.call(method, params, dry_run, emit)?;
+                SyncHost::ensure_started(&self.host);
+                Ok(result)
+            }
+            // The window polls this: it also catches an unlock that did not come through here.
+            "vault.status" => {
+                let result = self.inner.call(method, params, dry_run, emit)?;
+                if result.get("unlocked").and_then(Value::as_bool) == Some(true) {
+                    SyncHost::ensure_started(&self.host);
+                    backup::start_if_due(&self.host);
+                }
+                Ok(result)
+            }
+            _ => self.inner.call(method, params, dry_run, emit),
+        }
+    }
+
+    fn connection_closed(&self, conn: u64) {
+        self.inner.connection_closed(conn);
+    }
+
+    fn shutdown(&self) {
+        self.host.stop();
+        self.inner.shutdown();
+    }
+}
+
+// ---- the actor ------------------------------------------------------------------------------------------------
+
+/// The approver's end of the pairing relay: the mailbox and the number of the last message of the new device used.
+struct PairRelay {
+    relay: Relay,
+    last_n: u64,
+}
+
+struct Pairing {
+    id: String,
+    /// Made when the new device's request is in: at once when it was carried by hand, from the relay otherwise.
+    session: Option<ApproverSession>,
+    started: Instant,
+    wrong: u32,
+    draft: Option<RosterEntry>,
+    dead: bool,
+    relay: Option<PairRelay>,
+    /// What both sides put in the bundle transcript: the relay slot, or `join::PASTE_SLOT` when carried by hand.
+    slot: String,
+    /// The short code to show, once the new device's reveal is in.
+    code: Option<String>,
+    confirmed: bool,
+    /// The recovery generation sealed into the bundle (the web vault pins it; 0 when none was registered).
+    generation: u64,
+    /// The answer of the enrollment once it is done, and the bundle that the relay has not taken yet.
+    finished: Option<Value>,
+    outbox: Option<String>,
+}
+
+struct Actor {
+    stop: Arc<AtomicBool>,
+    files: files::Files,
+    /// A file round stopped at its budget: go on soon.
+    more_files: bool,
+    host: Arc<SyncHost>,
+    handle: VaultHandle,
+    mirror: Mirror,
+    server: Box<dyn SyncServer>,
+    account: String,
+    pairing: Option<Pairing>,
+    pairing_seq: u64,
+    syncing: bool,
+}
+
+/// The device's keys, from the OS credential store (created on first use).
+fn device_keys(store: &Store) -> Result<DeviceKeys, String> {
+    let (secret, _created) = store
+        .get_or_create_key(DEVICE_KEY_ACCOUNT, 64)
+        .map_err(|e| e.to_string())?;
+    let encoded = secret.expose_str().map_err(|e| e.to_string())?;
+    let mut raw = base64_decode(encoded).ok_or("the stored device key is not readable")?;
+    let keys = match (raw.get(..32), raw.get(32..64)) {
+        (Some(sign), Some(enc)) => match (<[u8; 32]>::try_from(sign), <[u8; 32]>::try_from(enc)) {
+            (Ok(mut sign), Ok(mut enc)) => {
+                let made = DeviceKeys::from_seeds(&sign, &enc).map_err(|e| e.to_string());
+                wipe(&mut sign);
+                wipe(&mut enc);
+                made
+            }
+            _ => Err("the stored device key has the wrong length".to_string()),
+        },
+        _ => Err("the stored device key has the wrong length".to_string()),
+    };
+    wipe(&mut raw);
+    keys
+}
+
+/// The bearer token: a short session this device signs in for with its own key. Until the server knows the device the
+/// token in the OS credential store is used, read before every request.
+fn token_source(store: &Store, server: &str, account: &str) -> Result<TokenSource, String> {
+    let kept = store.clone();
+    let stored: TokenSource = Box::new(move || kept.get_text(TOKEN_ACCOUNT).ok().flatten());
+    crate::device_tokens(server, account, device_keys(store)?, stored).map_err(|e| e.to_string())
+}
+
+type BootError = LoadError;
+
+fn actor_main(
+    host: Arc<SyncHost>,
+    run: u64,
+    handle: VaultHandle,
+    rx: Receiver<Cmd>,
+    stop: Arc<AtomicBool>,
+) {
+    let _turn = host
+        .turn
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Stopped while it waited: the state file may have been moved away since, and a run without one starts afresh.
+    if stop.load(Ordering::SeqCst) {
+        host.finish(run);
+        return;
+    }
+    match Actor::boot(&host, handle, Arc::clone(&stop)) {
+        Ok(mut actor) => actor.run(&rx, &stop),
+        Err((code, message)) => {
+            host.boot_failed.store(true, Ordering::SeqCst);
+            host.publish(json!({
+                "configured": true, "state": "off", "code": code, "message": message,
+            }));
+        }
+    }
+    host.finish(run);
+}
+
+impl Actor {
+    fn boot(
+        host: &Arc<SyncHost>,
+        handle: VaultHandle,
+        stop: Arc<AtomicBool>,
+    ) -> Result<Actor, BootError> {
+        let server_host = host
+            .server_host()
+            .ok_or_else(|| boot_error("not_configured", "no sync server is configured"))?;
+        let account = with_vault(&handle, |v| Ok(v.account().to_string()))
+            .map_err(|f| boot_error("locked", f.text()))?;
+        let keys = device_keys(&host.store).map_err(|m| boot_error("key_store", m))?;
+        let server = token_source(&host.store, &server_host, &account)
+            .and_then(|token| (host.connect)(&server_host, token))
+            .map_err(|e| boot_error("settings", e))?;
+        let reserved = Some(AGENT_COLLECTION);
+        let mirror = match std::fs::read(&host.snapshot_path) {
+            Ok(bytes) => Mirror::load(&bytes, &host.state_format(), &account, keys, reserved)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Mirror::new(
+                SyncClient::create(&account, keys, SyncConfig::default())
+                    .map_err(|e| boot_error(code_for(&e), e.to_string()))?,
+                reserved,
+            ),
+            Err(e) => {
+                return Err(boot_error(
+                    "state",
+                    format!("the sync state could not be read: {e}"),
+                ))
+            }
+        };
+        Ok(Actor {
+            stop,
+            files: files::Files::default(),
+            more_files: false,
+            host: Arc::clone(host),
+            handle,
+            mirror,
+            server,
+            account,
+            pairing: None,
+            pairing_seq: 0,
+            syncing: false,
+        })
+    }
+
+    /// The actor's loop: wait for a command or the next pass, whichever comes first. Ends on `stop`, on a closed
+    /// channel or when the vault locked under it, then writes its state.
+    fn run(&mut self, rx: &Receiver<Cmd>, stop: &AtomicBool) {
+        let mut last_pass: Option<Instant> = None;
+        let mut soon = false;
+        while !stop.load(Ordering::SeqCst) && !self.mirror.locked {
+            if self.mirror.unsaved {
+                self.persist();
+            }
+            let now = Instant::now();
+            let due = match last_pass {
+                None => now,
+                Some(at) => at + if soon { MIN_GAP } else { TICK },
+            };
+            if now >= due {
+                self.pass(false);
+                last_pass = Some(Instant::now());
+                soon = self.more_files;
+                continue;
+            }
+            match rx.recv_timeout(due - now) {
+                Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+                Ok(cmd) => {
+                    if self.handle(cmd) || self.more_files {
+                        soon = true;
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            self.expire_pairing();
+        }
+        // Whatever was queued while the vault was locking still reaches the offline queue (it needs no vault).
+        while let Ok(cmd) = rx.try_recv() {
+            if !matches!(cmd, Cmd::Window { .. } | Cmd::Recovery { .. } | Cmd::Stop) {
+                self.handle(cmd);
+            }
+        }
+        self.persist();
+    }
+
+    /// Applies one command. `true` when a sync pass should follow soon.
+    fn handle(&mut self, cmd: Cmd) -> bool {
+        match cmd {
+            Cmd::Put(export) => {
+                self.mirror.enqueue(&mut self.handle, export);
+                self.changed();
+                true
+            }
+            Cmd::Delete { collection, item } => {
+                self.mirror.delete(&collection, &item);
+                self.changed();
+                true
+            }
+            Cmd::Resolve {
+                collection,
+                item,
+                export,
+            } => {
+                self.mirror
+                    .resolve(&mut self.handle, &collection, &item, export);
+                self.changed();
+                true
+            }
+            Cmd::Window {
+                method,
+                params,
+                reply,
+            } => {
+                let result = self.window(&method, &params);
+                let _sent = reply.send(result).is_ok();
+                false
+            }
+            Cmd::Recovery { code, reply } => {
+                let result = self.recovery_code(&code);
+                let _sent = reply.send(result).is_ok();
+                false
+            }
+            Cmd::Reconcile => {
+                if let Err(fail) = self.mirror.reconcile(&mut self.handle) {
+                    self.mirror.fail(fail);
+                }
+                self.changed();
+                true
+            }
+            Cmd::Stop => false,
+        }
+    }
+
+    fn changed(&mut self) {
+        self.mirror.unsaved = true;
+        self.publish();
+    }
+
+    // ---- the window methods -----------------------------------------------------------------------------------
+
+    fn window(&mut self, method: &str, params: &Value) -> JobResult<Value> {
+        match method {
+            "vault.sync.now" => {
+                self.pass(true);
+                Ok(self.status())
+            }
+            "vault.sync.devices" => Ok(self.devices()),
+            "vault.sync.pair_begin" => self.pair_begin(params),
+            "vault.sync.pair_confirm" => self.pair_confirm(params),
+            "vault.sync.revoke" => self.revoke(params),
+            "vault.sync.configure" => self.move_to_host(params),
+            other => Err(refuse("unknown_method", format!("unknown method: {other}"))),
+        }
+    }
+
+    /// The roster: every enrolled device, this one marked, revoked ones with who revoked them.
+    fn devices(&self) -> Value {
+        let roster = self.mirror.client.roster();
+        let me = self.mirror.client.id();
+        let list: Vec<Value> = roster
+            .entries()
+            .iter()
+            .filter(|entry| entry.action == Action::Enroll)
+            .map(|entry| {
+                let revoked = roster
+                    .device(&entry.device)
+                    .and_then(|record| record.revoked.as_ref());
+                json!({
+                    "id": entry.device.as_str(),
+                    "this_device": entry.device == *me,
+                    "root": entry.device == *roster.root(),
+                    "recovery": roster.is_recovery(&entry.device),
+                    "enrolled_seq": entry.seq,
+                    "approved_by": entry.signer.as_str(),
+                    "status": if revoked.is_some() { "revoked" } else { "active" },
+                    "revoked_by": revoked.map(|r| r.by.as_str()),
+                    "revoked_seq": revoked.map(|r| r.roster_seq),
+                })
+            })
+            .collect();
+        json!({
+            "devices": list,
+            "roster_seq": roster.head_seq(),
+            "pending_changes": self.mirror.client.pending_roster_entries().len(),
+        })
+    }
+
+    /// Moves a running sync to the host `vault.sync.configure` just saved.
+    fn move_to_host(&mut self, params: &Value) -> JobResult<Value> {
+        let name = text(params, "host")?;
+        self.server = token_source(&self.host.store, name, &self.account)
+            .and_then(|token| (self.host.connect)(name, token))
+            .map_err(|e| refuse("invalid", e))?;
+        self.pass(true);
+        Ok(self.status())
+    }
+
+    /// Approver side, step 1. With the new device's `request` (carried by hand) the answer is the offer to carry back.
+    /// Without one the pairing goes through the sync worker's relay: a slot is opened and the answer is the invitation
+    /// text for the new device; `pair_confirm {poll: true}` then moves the pairing along. `generation` (optional) is
+    /// the recovery generation sealed into the bundle for the web vault's pin.
+    fn pair_begin(&mut self, params: &Value) -> JobResult<Value> {
+        let generation = params
+            .get("generation")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let by_hand = match params.get("request") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                parse_request(value)
+                    .ok_or_else(|| refuse("invalid", "`request` is not a pairing request"))?,
+            ),
+        };
+        self.pairing_seq = self.pairing_seq.saturating_add(1);
+        let id = format!("pair-{}", self.pairing_seq);
+        let mut pairing = Pairing {
+            id: id.clone(),
+            session: None,
+            started: Instant::now(),
+            wrong: 0,
+            draft: None,
+            dead: false,
+            relay: None,
+            slot: join::PASTE_SLOT.to_string(),
+            code: None,
+            confirmed: false,
+            generation,
+            finished: None,
+            outbox: None,
+        };
+        let reply = match by_hand {
+            Some(request) => {
+                let (session, offer) = self
+                    .mirror
+                    .client
+                    .begin_pairing(&request)
+                    .map_err(sync_refusal)?;
+                pairing.session = Some(session);
+                json!({
+                    "session": id, "offer": offer_value(&offer),
+                    "expires_in": PAIRING_TTL.as_secs(), "relay": false,
+                })
+            }
+            None => {
+                if !self.mirror.client.is_member() {
+                    return Err(sync_refusal(SyncError::NotEnrolled));
+                }
+                let name = self.host.server_host().ok_or_else(|| {
+                    refuse(
+                        "not_configured",
+                        "set the sync host to pair through the relay, or pair by hand",
+                    )
+                })?;
+                let slot = random_array::<16>().map_err(|m| refuse("error", m))?;
+                let secret = random_array::<16>().map_err(|m| refuse("error", m))?;
+                let slot = hex_encode(&slot);
+                let relay = Relay::new(
+                    &name,
+                    &slot,
+                    Role::Approver,
+                    Credential::Bearer(
+                        token_source(&self.host.store, &name, &self.account)
+                            .map_err(|m| refuse("key_store", m))?,
+                    ),
+                )
+                .map_err(|m| refuse("invalid", m))?;
+                relay
+                    .open(&hex_encode(&sha256(&secret)))
+                    .map_err(RelayError::into_job)?;
+                let invitation = Invitation {
+                    account: self.account.clone(),
+                    slot: slot.clone(),
+                    secret: hex_encode(&secret),
+                };
+                pairing.slot = slot;
+                pairing.relay = Some(PairRelay { relay, last_n: 0 });
+                json!({
+                    "session": id, "invitation": invitation.text(),
+                    "expires_in": PAIRING_TTL.as_secs(), "relay": true,
+                })
+            }
+        };
+        self.pairing = Some(pairing);
+        Ok(reply)
+    }
+
+    /// Approver side, steps 2 to 4, told apart by the parameter that is present:
+    /// `reveal` (the new device's reveal) answers the short code to show; `code` (what the person read off the new
+    /// device) answers the draft roster entry for the new device to countersign; `countersignature` (hex) enrolls the
+    /// device, wraps the collection keys to it and seals the Account Root Key and the vault header to it: the answer
+    /// carries the `bundle` to take to the new device.
+    /// With the relay (`pair_begin` without a request) `poll: true` takes the new device's messages from it and sends the
+    /// approver's: the answer says which `step` the pairing is at (`waiting_request`, `waiting_reveal`, `code` with
+    /// the digits to show, `waiting_countersignature`) and, when the new device is enrolled, the same answer as
+    /// `countersignature` without the bundle, which the relay carried. `code` then also sends the draft through it.
+    fn pair_confirm(&mut self, params: &Value) -> JobResult<Value> {
+        let id = text(params, "session")?;
+        let mut pairing = match self.pairing.take() {
+            Some(p) if p.id == id => p,
+            other => {
+                self.pairing = other;
+                return Err(refuse(
+                    "pairing_unknown",
+                    "no pairing is in progress with that id",
+                ));
+            }
+        };
+        if pairing.started.elapsed() > PAIRING_TTL {
+            return Err(refuse(
+                "pairing_expired",
+                "the pairing took too long: start again",
+            ));
+        }
+        match self.pair_step(&mut pairing, params) {
+            Ok((value, keep)) => {
+                if keep {
+                    self.pairing = Some(pairing);
+                }
+                Ok(value)
+            }
+            Err(e) => {
+                if !pairing.dead {
+                    self.pairing = Some(pairing);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    fn pair_step(&mut self, pairing: &mut Pairing, params: &Value) -> JobResult<(Value, bool)> {
+        if pairing.finished.is_some() {
+            return self.pair_flush(pairing);
+        }
+        if params.get("poll").and_then(Value::as_bool) == Some(true) {
+            return self.pair_poll(pairing);
+        }
+        let not_ready = |message: &'static str| refuse("pairing_order", message);
+        if let Some(reveal) = params.get("reveal") {
+            let reveal = parse_reveal(reveal)
+                .ok_or_else(|| refuse("invalid", "`reveal` is not a pairing reveal"))?;
+            let session = pairing
+                .session
+                .as_mut()
+                .ok_or_else(|| not_ready("the new device's request has not arrived"))?;
+            let code = session.receive_reveal(&reveal).map_err(sync_refusal)?;
+            pairing.code = Some(code.clone());
+            return Ok((json!({ "session": pairing.id, "code": code }), true));
+        }
+        if let Some(typed) = params.get("code").and_then(Value::as_str) {
+            let session = pairing
+                .session
+                .as_mut()
+                .ok_or_else(|| not_ready("the new device's request has not arrived"))?;
+            if let Err(e) = session.confirm_code(typed) {
+                pairing.wrong += 1;
+                if pairing.wrong >= MAX_WRONG_CODES {
+                    pairing.dead = true;
+                    return Err(refuse(
+                        "pairing_burned",
+                        "too many wrong codes: start again",
+                    ));
+                }
+                return Err(sync_refusal(e));
+            }
+            let draft = self
+                .mirror
+                .client
+                .draft_enrollment(session)
+                .map_err(sync_refusal)?;
+            let encoded = serde_json::to_value(&draft)
+                .map_err(|_| refuse("error", "the draft could not be encoded"))?;
+            if let Some(link) = &pairing.relay {
+                link.relay
+                    .post(relay::DRAFT, &encoded.to_string())
+                    .map_err(RelayError::into_job)?;
+            }
+            pairing.confirmed = true;
+            pairing.draft = Some(draft);
+            return Ok((
+                json!({
+                    "session": pairing.id, "draft": encoded,
+                    "relay": pairing.relay.is_some(),
+                }),
+                true,
+            ));
+        }
+        if let Some(signature) = params.get("countersignature").and_then(Value::as_str) {
+            let signature = decode_signature(signature)
+                .ok_or_else(|| refuse("invalid", "`countersignature` is not hex or base64"))?;
+            return self.enroll(pairing, signature);
+        }
+        Err(refuse(
+            "invalid",
+            "send `reveal`, `code`, `countersignature` or `poll`",
+        ))
+    }
+
+    /// The relay's side of the pairing: take what the new device has sent and answer it, in order. A message that is
+    /// not the one expected next ends the pairing (a correct device never sends one).
+    fn pair_poll(&mut self, pairing: &mut Pairing) -> JobResult<(Value, bool)> {
+        let messages = match &pairing.relay {
+            Some(link) => link
+                .relay
+                .fetch(link.last_n)
+                .map_err(RelayError::into_job)?,
+            None => {
+                return Err(refuse(
+                    "invalid",
+                    "this pairing carries its messages by hand: use `reveal`, `code` and `countersignature`",
+                ))
+            }
+        };
+        for message in messages {
+            match message.kind.as_str() {
+                relay::REQUEST if pairing.session.is_none() => {
+                    let request = serde_json::from_str::<Value>(&message.body)
+                        .ok()
+                        .and_then(|value| parse_request(&value))
+                        .ok_or_else(|| {
+                            refuse("invalid", "the new device's request is not valid")
+                        })?;
+                    let (session, offer) = self
+                        .mirror
+                        .client
+                        .begin_pairing(&request)
+                        .map_err(sync_refusal)?;
+                    if let Some(link) = &pairing.relay {
+                        link.relay
+                            .post(relay::OFFER, &offer_value(&offer).to_string())
+                            .map_err(RelayError::into_job)?;
+                    }
+                    pairing.session = Some(session);
+                }
+                relay::REVEAL if pairing.session.is_some() && pairing.code.is_none() => {
+                    let reveal = serde_json::from_str::<Value>(&message.body)
+                        .ok()
+                        .and_then(|value| parse_reveal(&value))
+                        .ok_or_else(|| refuse("invalid", "the new device's reveal is not valid"))?;
+                    if let Some(session) = pairing.session.as_mut() {
+                        pairing.code = Some(session.receive_reveal(&reveal).map_err(sync_refusal)?);
+                    }
+                }
+                relay::COUNTERSIGNATURE if pairing.draft.is_some() => {
+                    let signature = hex_decode(&message.body).ok_or_else(|| {
+                        refuse("invalid", "the new device's countersignature is not valid")
+                    })?;
+                    // The cursor stays: a call that fails before the device is enrolled reads this message again.
+                    return self.enroll(pairing, signature);
+                }
+                _ => {
+                    pairing.dead = true;
+                    return Err(refuse(
+                        "pairing_order",
+                        "the new device sent a message out of order",
+                    ));
+                }
+            }
+            if let Some(link) = pairing.relay.as_mut() {
+                link.last_n = message.n;
+            }
+        }
+        let step = match (&pairing.session, &pairing.code, pairing.confirmed) {
+            (None, _, _) => "waiting_request",
+            (Some(_), None, _) => "waiting_reveal",
+            (Some(_), Some(_), false) => "code",
+            (Some(_), Some(_), true) => "waiting_countersignature",
+        };
+        let code = pairing.code.as_ref().filter(|_| !pairing.confirmed);
+        Ok((
+            json!({ "session": pairing.id, "step": step, "code": code }),
+            true,
+        ))
+    }
+
+    /// The enrollment is done; send the bundle the relay did not take yet and give the answer again.
+    fn pair_flush(&mut self, pairing: &mut Pairing) -> JobResult<(Value, bool)> {
+        if let (Some(body), Some(link)) = (&pairing.outbox, &pairing.relay) {
+            link.relay
+                .post(relay::BUNDLE, body)
+                .map_err(RelayError::into_job)?;
+        }
+        pairing.outbox = None;
+        let reply = pairing
+            .finished
+            .clone()
+            .ok_or_else(|| refuse("error", "the pairing has no result"))?;
+        Ok((reply, false))
+    }
+
+    /// The Account Root Key and the vault's public header, read under the vault lock for this call only.
+    fn enrollment_material(&self) -> JobResult<(RootKey, Header)> {
+        let (root, file) = with_vault(&self.handle, |v| Ok((v.export_root_key()?, v.to_bytes()?)))
+            .map_err(Fail::into_job)?;
+        let header = Header::from_file(&file).filter(|h| h.vault_id == self.account);
+        let header = header.ok_or_else(|| {
+            refuse(
+                "error",
+                "this vault's file is not in a format a new device can be sent",
+            )
+        })?;
+        Ok((root, header))
+    }
+
+    /// The last step of the approver: the new device's countersignature enrolls it, the collection keys are wrapped to
+    /// it, and the Account Root Key and the vault header are sealed to its encryption key (see `enroll`). Everything
+    /// that can fail without a trace is checked first; once the entry is appended the device is enrolled, and a bundle
+    /// the relay did not take is kept and sent by the next call.
+    fn enroll(&mut self, pairing: &mut Pairing, signature: Vec<u8>) -> JobResult<(Value, bool)> {
+        let draft = pairing
+            .draft
+            .clone()
+            .ok_or_else(|| refuse("pairing_order", "confirm the code first"))?;
+        let proof = pairing
+            .session
+            .as_ref()
+            .ok_or_else(|| refuse("pairing_order", "the new device's request has not arrived"))?
+            .proof()
+            .map_err(sync_refusal)?;
+        if !usable_enc_key(&draft.enc_key) {
+            return Err(refuse("invalid", "the new device's key is not usable"));
+        }
+        let (root, header) = self.enrollment_material()?;
+        let entry = self
+            .mirror
+            .client
+            .finish_enrollment(draft, signature)
+            .map_err(sync_refusal)?;
+        pairing.draft = None;
+        self.mirror.unsaved = true;
+        let granted = self
+            .mirror
+            .client
+            .grant_keys(&entry.device)
+            .map_err(sync_refusal)?;
+        let roster = self.mirror.client.roster();
+        let transcript = EnrollTranscript {
+            slot: &pairing.slot,
+            account: &self.account,
+            approver: self.mirror.client.id().as_str(),
+            new_device: entry.device.as_str(),
+            root_device: roster.root().as_str(),
+            nonce_new: proof.nonce_new,
+            nonce_approver: proof.nonce_approver,
+            roster_seq: roster.head_seq(),
+            roster_head: roster.head_hash(),
+        };
+        let contents = BundleContents {
+            root: Zeroizing::new(*root.expose()),
+            generation: pairing.generation,
+            header_json: serde_json::to_vec(&header.to_value())
+                .map_err(|_| refuse("bundle_failed", "the vault header could not be encoded"))?,
+        };
+        let sealed = seal_bundle(&entry.enc_key, &transcript, &contents).map_err(|_| {
+            refuse(
+                "bundle_failed",
+                "the keys could not be sealed to the new device",
+            )
+        })?;
+        let entries = serde_json::to_value(roster.entries())
+            .map_err(|_| refuse("error", "the device list could not be encoded"))?;
+        let bundle = json!({ "roster": entries, "sealed": hex_encode(&sealed) });
+        let mut reply = json!({
+            "enrolled": entry.device.as_str(), "granted_keys": granted,
+            "step": "done", "relay": pairing.relay.is_some(),
+        });
+        if pairing.relay.is_none() {
+            if let Some(map) = reply.as_object_mut() {
+                map.insert("bundle".to_string(), bundle.clone());
+            }
+        }
+        pairing.finished = Some(reply.clone());
+        self.publish();
+        if let Some(link) = &pairing.relay {
+            let body = bundle.to_string();
+            if let Err(error) = link.relay.post(relay::BUNDLE, &body) {
+                pairing.outbox = Some(body);
+                return Err(error.into_job());
+            }
+        }
+        // The roster entry reaches the server now, so the new device's first sync finds it.
+        self.pass(true);
+        Ok((reply, false))
+    }
+
+    fn expire_pairing(&mut self) {
+        if self
+            .pairing
+            .as_ref()
+            .is_some_and(|p| p.started.elapsed() > PAIRING_TTL)
+        {
+            self.pairing = None;
+        }
+    }
+
+    /// Revokes another device, then gives every collection the revoked device could read a new key epoch (D.9).
+    fn revoke(&mut self, params: &Value) -> JobResult<Value> {
+        let target = DeviceId::parse(text(params, "device")?).map_err(sync_refusal)?;
+        if target == *self.mirror.client.id() {
+            return Err(refuse(
+                "invalid",
+                "a device cannot revoke itself: use another device",
+            ));
+        }
+        self.mirror.client.revoke(&target).map_err(sync_refusal)?;
+        self.mirror.unsaved = true;
+        let rotated = match self.mirror.rotations(&mut self.handle) {
+            Ok(count) => count,
+            Err(fail) => {
+                self.persist();
+                return Err(refuse(
+                    "rotation_owed",
+                    format!(
+                        "the device is revoked here, but its collections still need a new key: {}",
+                        fail.text()
+                    ),
+                ));
+            }
+        };
+        self.pass(true);
+        Ok(json!({ "revoked": target.as_str(), "rotated_collections": rotated }))
+    }
+
+    /// Enrolls the code's device and waits until the server has it: a code that is shown must work. A failure says
+    /// whether the device list held an older code, made here or on another device.
+    fn recovery_code(&mut self, code: &str) -> Result<(), (JobError, bool)> {
+        let mut older = false;
+        self.enroll_recovery_code(code, &mut older)
+            .map_err(|error| (error, older))
+    }
+
+    fn enroll_recovery_code(&mut self, code: &str, older: &mut bool) -> JobResult<()> {
+        let root =
+            with_vault(&self.handle, |v| Ok(v.export_root_key()?)).map_err(Fail::into_job)?;
+        let keys =
+            recovery_device_keys(code, root.expose(), &self.account).map_err(sync_refusal)?;
+        // Starts from the newest list and keys: a key epoch made beside another device's own is one the two never share.
+        self.pass(true);
+        self.recovery_settled()?;
+        for again in 0..RECOVERY_TRIES {
+            *older |= !self.mirror.client.roster().recovery_devices().is_empty();
+            let replaced = self.mirror.replace_recovery(&mut self.handle, &keys);
+            let granted = match replaced {
+                // The keys the dropped try made did not reach a device that joined in between.
+                Ok(()) if again > 0 => self.grant_everyone().map_err(sync_refusal),
+                other => other.map_err(Fail::into_job),
+            };
+            self.persist();
+            granted?;
+            self.pass(true);
+            self.recovery_settled()?;
+            // Another device that changed the list first makes the pass drop this change and still end well.
+            let roster = self.mirror.client.roster();
+            if roster.is_active(keys.id()) && roster.is_recovery(keys.id()) {
+                return Ok(());
+            }
+            // Listed and ended again: another device made a code after this one, and that code stays.
+            if roster.entries().iter().any(|e| e.device == *keys.id()) {
+                break;
+            }
+        }
+        Err(refuse(
+            "sync_first",
+            "the recovery code was not set: another device is changing the device list. Try again in a moment",
+        ))
+    }
+
+    fn recovery_settled(&self) -> JobResult<()> {
+        if self.mirror.settled() {
+            return Ok(());
+        }
+        Err(refuse(
+            "sync_first",
+            format!(
+                "the recovery code was not set: {}. Try again when sync works",
+                self.mirror.last.message
+            ),
+        ))
+    }
+
+    fn grant_everyone(&mut self) -> crate::Result<()> {
+        let me = self.mirror.client.id().clone();
+        for id in self.mirror.client.roster().active_ids() {
+            if id != me {
+                self.mirror.client.grant_keys(&id)?;
+            }
+        }
+        Ok(())
+    }
+
+    // ---- one sync pass ----------------------------------------------------------------------------------------
+
+    fn pass(&mut self, manual: bool) {
+        if !self.mirror.may_pass(manual) {
+            self.publish();
+            return;
+        }
+        self.syncing = true;
+        self.mirror.problem = None;
+        self.publish();
+        self.mirror
+            .pass(&mut self.handle, self.server.as_ref(), manual, now_ms());
+        // Files go last: they are named by what the pass just settled.
+        self.more_files = false;
+        if self.mirror.settled() && !self.mirror.locked {
+            if let Some(store) = self.server.files() {
+                let position = self.mirror.client().applied_seq();
+                self.more_files = self.files.pass(
+                    &self.host,
+                    &self.handle,
+                    store,
+                    position,
+                    manual,
+                    &self.stop,
+                );
+            }
+        }
+        self.syncing = false;
+        self.persist();
+        self.publish();
+    }
+
+    // ---- status and state -------------------------------------------------------------------------------------
+
+    fn status(&self) -> Value {
+        let mut status = self.mirror.status();
+        if self.syncing {
+            status["state"] = json!("syncing");
+        }
+        status["configured"] = json!(true);
+        status["host"] = json!(self.host.server_host());
+        status["pairing"] = json!(self.pairing.is_some());
+        status["files"] = self.files.status();
+        status
+    }
+
+    fn publish(&self) {
+        self.host.publish(self.status());
+    }
+
+    /// Writes the state file: the client's snapshot, which collections are registered, and any halt.
+    fn persist(&mut self) {
+        let bytes = match self.mirror.save(&self.host.state_format()) {
+            Ok(bytes) => bytes,
+            Err(message) => {
+                self.mirror.problem = Some(message);
+                return;
+            }
+        };
+        match rightkit_fs::atomic::atomic_write_private(&self.host.snapshot_path, &bytes) {
+            Ok(()) => self.mirror.unsaved = false,
+            Err(e) => {
+                self.mirror.problem = Some(format!("the sync state could not be written: {e}"))
+            }
+        }
+    }
+}

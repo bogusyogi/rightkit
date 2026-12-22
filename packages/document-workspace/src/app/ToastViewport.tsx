@@ -33,7 +33,7 @@ function renderToastRow({ toast, leaving, dismiss, role }: ToastRowContext) {
             toast.action?.run();
             dismiss();
           }}
-          className="vr-press vr-focus flex h-6 shrink-0 items-center rounded-full px-2.5 text-copper hover:bg-ink/40 hover:text-paper"
+          className="vr-press vr-focus flex h-7 shrink-0 items-center rounded-full px-2.5 font-semibold text-copper ring-1 ring-inset ring-current hover:bg-ink/40 hover:text-paper"
         >
           {toast.action.label}
         </button>

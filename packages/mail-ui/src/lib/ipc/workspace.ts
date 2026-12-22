@@ -57,6 +57,37 @@ export function rsvpEvent(
   return invoke<void>("rsvp_event", { accountId, calendarId, eventId, selfEmail, response });
 }
 
+/** A calendar invite carried by a mail. All strings are plain text. */
+export interface MessageInvite {
+  method: string;
+  title: string;
+  location: string;
+  organizer: string;
+  /** RFC 3339 with an offset, `YYYY-MM-DD` (all day), or a local time in `time_zone`. */
+  start: string;
+  end: string;
+  all_day: boolean;
+  time_zone: string;
+  /** The zone of a local `end`, which may differ from the start's (a flight). */
+  end_time_zone: string;
+  recurring: boolean;
+  replies: Attendee[];
+  my_response: string;
+  can_answer: boolean;
+  html_link: string;
+  note: string;
+}
+
+export type InviteResponse = "accepted" | "tentative" | "declined";
+
+export function messageInvite(accountId: string, messageId: string): Promise<MessageInvite | null> {
+  return invoke<MessageInvite | null>("message_invite", { accountId, messageId });
+}
+
+export function answerInvite(accountId: string, messageId: string, response: InviteResponse): Promise<MessageInvite> {
+  return invoke<MessageInvite>("answer_invite", { accountId, messageId, response });
+}
+
 export function freeBusy(
   accountId: string,
   calendarIds: string[],
@@ -156,14 +187,14 @@ export function driveUpload(
   accountId: string,
   filename: string,
   mimeType: string,
-  data: number[],
+  dataB64: string,
   parentId?: string
 ): Promise<DriveFile> {
   return invoke<DriveFile>("drive_upload", {
     accountId,
     filename,
     mimeType,
-    data,
+    dataB64,
     parentId: parentId ?? null,
   });
 }

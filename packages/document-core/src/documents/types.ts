@@ -15,7 +15,7 @@ export type DocFormat =
 // default) + `preview` (Safe) — its source is an in-place drawer, not a mode. Legacy persisted
 // `visual` degrades to interactive via normalizeViewMode(), so it never reaches this type.
 // md/html also override the restored mode on open; other formats ignore view entirely.
-export type ViewMode = "preview" | "source" | "interactive";
+export type ViewMode = "preview" | "source" | "interactive" | "both";
 
 /** Per-document Read/Edit (PDF: "Markup") mode from the Wave 2 shell. Ephemeral — defaults to
  *  "read" on open, never persisted (unlike ViewMode, which saveViewState restores per tab). */
@@ -28,6 +28,7 @@ export function normalizeViewMode(raw: string | null | undefined): ViewMode | un
     case "preview":
     case "source":
     case "interactive":
+    case "both":
       return raw;
     case "visual":
       return "interactive";
@@ -49,6 +50,8 @@ export type WebDocument = { kind: "url"; url: string };
  *  JSON in the DB per recent file. */
 export interface ViewMeta {
   scroll?: number;
+  /** Markdown caret/selection as logical source offsets; clamped to the source on restore. */
+  selection?: { anchor: number; head: number };
   page?: number;
   scale?: number;
   fit?: "width" | "page" | null;
@@ -62,6 +65,9 @@ export interface LoadedDocument {
   /** Stable identity for the tab slot. The backing `path` can change after Save As or image paging,
    *  but the pane should stay mounted unless the user really opened a different tab. */
   tabKey?: string;
+  /** Raised when a reload must replace the mounted viewer, because that viewer still holds content
+   *  from before the reload. */
+  reloadSeq?: number;
   path: string;
   displayName: string;
   format: DocFormat;
@@ -216,8 +222,6 @@ const BINARY_EXTS = new Set([
   "exe",
   "dll",
   "bin",
-  "tif",
-  "tiff",
   "mp3",
   "wav",
   "flac",
@@ -234,7 +238,7 @@ export function isUnsupportedBinary(path: string): boolean {
   return BINARY_EXTS.has(ext);
 }
 
-/** Find options shared across formats. Regex is intentionally not exposed (yet). */
+/** Find options shared across formats. */
 export interface SearchOptions {
   matchCase: boolean;
   wholeWord: boolean;

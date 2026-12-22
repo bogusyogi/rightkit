@@ -43,8 +43,12 @@ const stable = (value) => {
   return JSON.stringify(value);
 };
 
-export function ownedRightKitNames(versions = {}, ownership = {}) {
+// Who publishes RightKit crates. Anyone can publish a crate named rightkit-*, so crates.io is asked who owns a name the recorded
+// versions do not hold yet. Nobody else can publish in the @rightkit npm scope, so that name is enough.
+const CRATE_OWNERS = new Set(["bogusyogi"]);
+export function ownedRightKitNames(versions = {}, ownership = {}, confirmed = []) {
   const owned = { cargo: new Set(), npm: new Set() };
+  for (const entry of confirmed) owned[entry.ecosystem]?.add(entry.name);
   for (const key of ["npm", "stagedNpm", "legacyNpm"]) for (const name of Object.keys(versions[key] ?? {})) owned.npm.add(name);
   for (const name of Object.keys(versions.registry?.npm ?? {})) owned.npm.add(name);
   for (const key of ["cargo", "stagedCargo", "legacyCargo"]) for (const name of Object.keys(versions[key] ?? {})) owned.cargo.add(name);
@@ -220,7 +224,7 @@ export function coverageProblems(declared, lockedEntries) {
 function lockProblems(entry, owned, versions) {
   const label = `${entry.name} ${entry.version}`;
   const where = `(${path.basename(entry.lockFile)})`;
-  if (!owned[entry.ecosystem].has(entry.name)) return [`${label} ${where} is not a RightKit-owned package in the ownership data (a ${entry.ecosystem === "cargo" ? "rightkit-" : "@rightkit/"} prefix alone does not establish ownership)`];
+  if (!owned[entry.ecosystem].has(entry.name)) return [`${label} ${where} is not a RightKit package: crates.io does not name RightKit's publisher as its only owner (a rightkit- prefix alone does not establish ownership)`];
   const problems = [];
   if (entry.ecosystem === "cargo" ? !CRATES_IO_SOURCES.has(entry.source) : entry.source !== "registry") problems.push(`${label} ${where} does not resolve from the canonical ${entry.ecosystem === "cargo" ? "crates.io" : "npm"} registry (path, git, tarball and directory sources are refused)`);
   if (!EXACT_SEMVER.test(String(entry.version))) problems.push(`${label} ${where} is not an exact version`);
@@ -285,6 +289,18 @@ function makeCache(dir, warn) {
   };
 }
 
+// Adds the locked RightKit names the recorded versions do not hold: an @rightkit package, and a crate whose every owner on
+// crates.io is RightKit's publisher. A crate anyone else owns, or that does not exist, stays unowned and is refused.
+async function confirmOwners(locked, owned, client) {
+  const unknown = [...new Map(locked.filter((e) => !owned[e.ecosystem].has(e.name)).map((e) => [`${e.ecosystem}\0${e.name}`, e])).values()];
+  await pool(unknown, async ({ ecosystem, name }) => {
+    if (ecosystem === "npm") { owned.npm.add(name); return; }
+    const answer = await client.getJson(`${REGISTRIES.cargoApi}${name}/owners`);
+    const owners = answer.body?.users;
+    if (Array.isArray(owners) && owners.length && owners.every((owner) => owner?.kind === "user" && CRATE_OWNERS.has(owner.login))) owned.cargo.add(name);
+  });
+}
+
 export async function resolveRightKitPins({
   root, extraLocks = [], versions, ownership, releaseVersion = "",
   fetchImpl = globalThis.fetch, sleep = defaultSleep, now = () => Date.now(),
@@ -293,6 +309,8 @@ export async function resolveRightKitPins({
 }) {
   const owned = ownedRightKitNames(versions, ownership);
   const { lockFiles, entries: locked, inRepoSources } = collectLockedRightKit(root, owned, { extraLocks });
+  const client = makeClient({ fetchImpl, sleep, attempts, timeoutMs });
+  await confirmOwners(locked, owned, client);
   if (inRepoSources.length) warn(`TEST SEAL: ${inRepoSources.length} RightKit source(s) come from this checkout by path (RightKit's own test app); a release sealed from them is never uploaded`);
   const problems = [...locked.flatMap((entry) => lockProblems(entry, owned, versions)), ...coverageProblems(declaredRightKitDependencies(root, owned, extraLocks), locked)];
   if (problems.length) throw new RightKitRegistryError("refused", `RightKit pins refused:\n${[...new Set(problems)].map((p) => `- ${p}`).join("\n")}`, { problems });
@@ -307,7 +325,6 @@ export async function resolveRightKitPins({
   }
   if (problems.length) throw new RightKitRegistryError("digest-mismatch", `RightKit pins refused:\n${problems.map((p) => `- ${p}`).join("\n")}`, { problems });
 
-  const client = makeClient({ fetchImpl, sleep, attempts, timeoutMs });
   const cache = makeCache(cacheDir, warn);
   const observedAt = new Date(now()).toISOString();
   const packuments = new Map();
@@ -493,7 +510,7 @@ export function assertAdmissionSnapshot(snapshot) {
 }
 
 export function assertSnapshotCoversLocks(snapshot, { root, versions, ownership, extraLocks = [] }) {
-  const owned = ownedRightKitNames(versions, ownership);
+  const owned = ownedRightKitNames(versions, ownership, snapshot.entries);
   const { entries, inRepoSources } = collectLockedRightKit(root, owned, { extraLocks });
   const bound = new Map(snapshot.entries.map((e) => [key3(e), e]));
   const problems = [...coverageProblems(declaredRightKitDependencies(root, owned, extraLocks), entries)];
@@ -679,7 +696,7 @@ export async function prepareRightKitResolution({ root, snapshotFile = null, bou
   let declared = null;
   try {
     declared = new Map();
-    for (const d of declaredRightKitDependencies(root, ownedRightKitNames(versions, ownership), options.extraLocks ?? [])) {
+    for (const d of declaredRightKitDependencies(root, ownedRightKitNames(versions, ownership, snapshot.entries), options.extraLocks ?? [])) {
       const key = `${d.ecosystem}\0${d.name}`;
       declared.set(key, [...(declared.get(key) ?? []), d.requirement ?? null]);
     }

@@ -16,8 +16,16 @@
 // substitution, the db relocation participant, separate-process host, takeover across
 // processes, or any non-default feature. Approvals (PK07-4) left this crate in 0.8.0 for
 // `rightkit-approvals`, whose recipe covers them.
+// Also proves the 0.9.8 `subscription` module: a bounded `EventHub` reports lost events and keeps
+// required ones, and `serve_subscription` + `Subscription::spawn` deliver the first snapshot, the
+// initial events and a later event over a verified connection, then stop.
 // State: per-run private temp suites, removed on drop. No network/TCP, no real user data.
 use rightkit_daemon::contract::{MethodPolicy, MethodTable};
+use rightkit_daemon::stop::{StopSource, StopToken};
+use rightkit_daemon::subscription::{
+    serve_subscription, EventHub, Overflow, Received, Subscription, SubscriptionConfig,
+    SubscriptionUpdate,
+};
 use rightkit_daemon::{
     valid_app_name, Allowlist, CallContext, Client, ClientConfig, ConnectError, CutoverError,
     CutoverParticipant, CutoverPhase, Emit, FsMove, Handler, HostExpectation, HostIdentityReason,
@@ -27,7 +35,9 @@ use rightkit_daemon::{
 use serde_json::{json, Value};
 use std::error::Error;
 use std::fs;
+use std::sync::mpsc;
 use std::sync::Arc;
+use std::time::Duration;
 
 struct Echo;
 
@@ -44,6 +54,95 @@ impl Handler for Echo {
             _ => Err(ServiceError::new("unknown_method", method)),
         }
     }
+}
+
+struct Feed {
+    hub: Arc<EventHub<String>>,
+    stop: StopToken,
+}
+
+impl Handler for Feed {
+    fn call(
+        &self,
+        cx: &CallContext,
+        _method: &str,
+        _params: &Value,
+        emit: &Emit,
+    ) -> Result<Value, ServiceError> {
+        serve_subscription(
+            cx,
+            emit,
+            &self.stop,
+            self.hub.subscribe(),
+            || vec!["pending".to_string()],
+            |item| match item {
+                Received::Event(event) => Some(json!(event)),
+                Received::Lagged { lost } => Some(json!({ "lost": lost })),
+            },
+        )
+    }
+}
+
+fn overflow() {
+    let hub = EventHub::new(Overflow::Bounded {
+        capacity: 1,
+        required: |event: &String| event == "approval",
+    })
+    .with_snapshot(|| "snapshot".to_string());
+    let rx = hub.subscribe();
+    for event in ["a", "approval", "b"] {
+        hub.publish(event.to_string());
+    }
+    drop(hub);
+    let got: Vec<_> = std::iter::from_fn(|| rx.recv()).collect();
+    let event = |name: &str| Received::Event(name.to_string());
+    assert_eq!(
+        got,
+        vec![
+            event("approval"),
+            Received::Lagged { lost: 1 },
+            event("snapshot"),
+            event("b")
+        ]
+    );
+}
+
+fn subscription() -> Result<(), Box<dyn Error>> {
+    let suite = Suite::per_run_temp("consumer-sub")?;
+    let hub = Arc::new(EventHub::new(Overflow::Unbounded).with_snapshot(|| "snapshot".to_string()));
+    let source = StopSource::new();
+    let service = Service::builder()
+        .methods(MethodTable::new().method("feed", MethodPolicy::local(["alpha"])))
+        .handler(Arc::new(Feed {
+            hub: hub.clone(),
+            stop: source.token(),
+        }))
+        .local(
+            &suite,
+            ServiceConfig::new("rkfeed", "test", 5, "0.0.0", Allowlist::new()),
+            HostOptions::new(),
+        )
+        .start()?;
+    let config = ClientConfig::new("rkfeed", "alpha").suite(suite.clone());
+    let expect = HostExpectation::executable(std::env::current_exe()?);
+    let (tx, rx) = mpsc::channel();
+    let client = Subscription::spawn(
+        SubscriptionConfig::new("feed"),
+        move || Client::connect_expecting(&config, &expect),
+        move |update| {
+            if let SubscriptionUpdate::Event(event) = update {
+                let _ = tx.send(event.clone());
+            }
+        },
+    )?;
+    let next = || rx.recv_timeout(Duration::from_secs(10));
+    assert_eq!(next()?, json!("snapshot"));
+    assert_eq!(next()?, json!("pending"));
+    hub.publish("later".to_string());
+    assert_eq!(next()?, json!("later"));
+    client.stop();
+    service.shutdown();
+    Ok(())
 }
 
 fn service_r2() -> Result<(), Box<dyn Error>> {
@@ -183,6 +282,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
 
     service_r2()?;
+    overflow();
+    subscription()?;
 
     println!("OK rightkit-daemon 0.9.0 (registry consumer, PK07-3 root cutover + PK07 R2 service)");
     Ok(())

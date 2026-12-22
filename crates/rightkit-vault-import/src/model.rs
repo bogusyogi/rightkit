@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use rightkit_password_vault::{ItemDraft, ItemKind, SecretString};
+use rightkit_password_vault::{ItemDraft, ItemKind, ItemMeta, SecretString};
 use serde::Serialize;
 
 use crate::error::{Error, Result};
@@ -43,12 +43,38 @@ pub enum SourceFormat {
     OnePasswordPux,
     BitwardenCsv,
     BitwardenJson,
+    /// Bitwarden's password-protected JSON export. Needs a password: use `import_with_password`.
+    BitwardenEncryptedJson,
     /// KeePass 2.x "KeePass XML (2.x)" export. A `.kdbx` database is not read; see `Error::Unsupported`.
     KeePassXml,
+    /// A KeePass KDBX 3.1 or 4 database. Needs a password or key file: use `import_with_password`.
+    KeepassKdbx,
     /// FIDO Credential Exchange Format, JSON form (version 1.x).
     CredentialExchangeJson,
     /// This crate's own passphrase-sealed export.
     RightPassExport,
+    /// Chrome's password export (`name,url,username,password,note`).
+    ChromeCsv,
+    /// Microsoft Edge's password export, the same columns as Chrome's.
+    EdgeCsv,
+    /// Brave's password export, the same columns as Chrome's.
+    BraveCsv,
+    /// Opera's password export, the same columns as Chrome's.
+    OperaCsv,
+    /// Firefox's logins export (`url,username,password,httpRealm,formActionOrigin,...`).
+    FirefoxCsv,
+    /// Apple Passwords (iCloud Keychain) export (`Title,URL,Username,Password,Notes,OTPAuth`).
+    AppleCsv,
+    /// LastPass export (`url,username,password,totp,extra,name,grouping,fav`).
+    LastpassCsv,
+    /// Dashlane's CSV exports: passwords, secure notes, payment cards and identities, told apart by header.
+    DashlaneCsv,
+    /// Keeper's CSV export, which has no header row: title, login, password, URL, notes, then name and value pairs.
+    KeeperCsv,
+    /// RoboForm's CSV export (`Name,Url,Login,Pwd,MatchUrl,Note,Folder`).
+    RoboformCsv,
+    /// Proton Pass's JSON export, alone or inside the export zip.
+    ProtonPassJson,
 }
 
 impl SourceFormat {
@@ -59,10 +85,55 @@ impl SourceFormat {
             SourceFormat::OnePasswordPux => "1password_1pux",
             SourceFormat::BitwardenCsv => "bitwarden_csv",
             SourceFormat::BitwardenJson => "bitwarden_json",
+            SourceFormat::BitwardenEncryptedJson => "bitwarden_encrypted_json",
             SourceFormat::KeePassXml => "keepass_xml",
+            SourceFormat::KeepassKdbx => "keepass_kdbx",
             SourceFormat::CredentialExchangeJson => "fido_cxf_json",
             SourceFormat::RightPassExport => "rightpass_export",
+            SourceFormat::ChromeCsv => "chrome_csv",
+            SourceFormat::EdgeCsv => "edge_csv",
+            SourceFormat::BraveCsv => "brave_csv",
+            SourceFormat::OperaCsv => "opera_csv",
+            SourceFormat::FirefoxCsv => "firefox_csv",
+            SourceFormat::AppleCsv => "apple_csv",
+            SourceFormat::LastpassCsv => "lastpass_csv",
+            SourceFormat::DashlaneCsv => "dashlane_csv",
+            SourceFormat::KeeperCsv => "keeper_csv",
+            SourceFormat::RoboformCsv => "roboform_csv",
+            SourceFormat::ProtonPassJson => "proton_pass_json",
         }
+    }
+
+    /// The format a name names: its `as_str` form or a product name (`chrome`, `kdbx`, `proton`). Case and
+    /// surrounding space are ignored; any other text gives `None`.
+    pub fn from_alias(alias: &str) -> Option<SourceFormat> {
+        let key = alias.trim().to_ascii_lowercase();
+        Some(match key.as_str() {
+            "nordpass_csv" | "nordpass" => SourceFormat::NordPassCsv,
+            "1password_csv" | "1password" => SourceFormat::OnePasswordCsv,
+            "1password_1pux" | "1pux" => SourceFormat::OnePasswordPux,
+            "bitwarden_csv" => SourceFormat::BitwardenCsv,
+            "bitwarden_json" | "bitwarden" => SourceFormat::BitwardenJson,
+            "bitwarden_encrypted_json" | "bitwarden_encrypted" => {
+                SourceFormat::BitwardenEncryptedJson
+            }
+            "keepass_xml" | "keepass_xml_2" => SourceFormat::KeePassXml,
+            "keepass_kdbx" | "keepass" | "kdbx" => SourceFormat::KeepassKdbx,
+            "fido_cxf_json" | "cxf" => SourceFormat::CredentialExchangeJson,
+            "rightpass_export" => SourceFormat::RightPassExport,
+            "chrome_csv" | "chrome" => SourceFormat::ChromeCsv,
+            "edge_csv" | "edge" => SourceFormat::EdgeCsv,
+            "brave_csv" | "brave" => SourceFormat::BraveCsv,
+            "opera_csv" | "opera" => SourceFormat::OperaCsv,
+            "firefox_csv" | "firefox" => SourceFormat::FirefoxCsv,
+            "apple_csv" | "apple" | "icloud_passwords" => SourceFormat::AppleCsv,
+            "lastpass_csv" | "lastpass" => SourceFormat::LastpassCsv,
+            "dashlane_csv" | "dashlane" => SourceFormat::DashlaneCsv,
+            "keeper_csv" | "keeper" => SourceFormat::KeeperCsv,
+            "roboform_csv" | "roboform" => SourceFormat::RoboformCsv,
+            "proton_pass_json" | "proton_pass" | "proton" => SourceFormat::ProtonPassJson,
+            _ => return None,
+        })
     }
 }
 
@@ -89,6 +160,8 @@ pub struct ImportedItem {
     pub secrets: BTreeMap<String, SecretString>,
     /// The source folder path (`A/B`). The owner chooses whether it becomes a tag or a collection; see `ImportReport::folders`.
     pub folder: Option<String>,
+    /// Tags, sections, template and favorite mark the source gave. `folder` above is where the source filed the item.
+    pub meta: ItemMeta,
 }
 
 impl ImportedItem {
@@ -103,6 +176,8 @@ impl ImportedItem {
             origins: self.origins,
             fields: self.fields,
             secrets: self.secrets,
+            meta: Some(self.meta),
+            keep_history: true,
         }
     }
 }
@@ -224,5 +299,66 @@ impl ImportBatch {
             .map(|item| item.into_draft(collection))
             .collect();
         (drafts, self.report)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EVERY_FORMAT: [SourceFormat; 21] = [
+        SourceFormat::NordPassCsv,
+        SourceFormat::OnePasswordCsv,
+        SourceFormat::OnePasswordPux,
+        SourceFormat::BitwardenCsv,
+        SourceFormat::BitwardenJson,
+        SourceFormat::BitwardenEncryptedJson,
+        SourceFormat::KeePassXml,
+        SourceFormat::KeepassKdbx,
+        SourceFormat::CredentialExchangeJson,
+        SourceFormat::RightPassExport,
+        SourceFormat::ChromeCsv,
+        SourceFormat::EdgeCsv,
+        SourceFormat::BraveCsv,
+        SourceFormat::OperaCsv,
+        SourceFormat::FirefoxCsv,
+        SourceFormat::AppleCsv,
+        SourceFormat::LastpassCsv,
+        SourceFormat::DashlaneCsv,
+        SourceFormat::KeeperCsv,
+        SourceFormat::RoboformCsv,
+        SourceFormat::ProtonPassJson,
+    ];
+
+    #[test]
+    fn every_format_name_reads_back_to_its_format() -> Result<()> {
+        for format in EVERY_FORMAT {
+            assert_eq!(SourceFormat::from_alias(format.as_str()), Some(format));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_product_name_is_an_alias_and_case_and_space_are_ignored() -> Result<()> {
+        assert_eq!(
+            SourceFormat::from_alias("  KDBX "),
+            Some(SourceFormat::KeepassKdbx)
+        );
+        assert_eq!(
+            SourceFormat::from_alias("Chrome"),
+            Some(SourceFormat::ChromeCsv)
+        );
+        assert_eq!(
+            SourceFormat::from_alias("proton"),
+            Some(SourceFormat::ProtonPassJson)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_unknown_name_gives_no_format() -> Result<()> {
+        assert_eq!(SourceFormat::from_alias("keychain"), None);
+        assert_eq!(SourceFormat::from_alias(""), None);
+        Ok(())
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-logs"
-version = "0.4.5"
+version = "0.4.6"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Privacy-safe local JSONL logging and diagnostics for Right Suite desktop apps."
@@ -22,7 +22,7 @@ tracing = ["dep:tracing", "dep:tracing-subscriber"]
 # Forward `log`-crate records (for example from dependencies and apps that use `log::`) into
 # `tracing`, so they reach the `install_tracing` file logs: `init_log_bridge`.
 log-bridge = ["tracing", "dep:tracing-log"]
-# `scrub::redact_key_tokens`: stable salted tokens for `key=value` pairs in text lines (rightkit#520).
+# `scrub::redact_key_tokens` and `redact_key_tokens_with`: stable salted tokens for `key=value` pairs in text lines (rightkit#520).
 token-hash = ["dep:rightkit-crypto"]
 # `timeline`: bounded, snapshot-based timeline paging over logs (frozen occurrence windows, random-bound cursors).
 timeline = ["dep:rightkit-crypto"]

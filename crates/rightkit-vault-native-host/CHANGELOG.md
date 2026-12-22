@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.4
+
+- New `register` module: `install`, `uninstall` and `status` register the host with each browser per user (macOS, Linux, Windows), from the bundled host manifests with only `path` replaced. `Locations::current_user()` gives the real folders. Writes are atomic and refuse symbolic link targets; a browser without its profile folder is skipped.
+- New `identity::Allowlist::{chromium_ids, firefox_ids}` accessors.
+- Windows only: new dependency `windows-registry` 0.6.
+
+## 0.1.3
+
+- New methods `totp`, `generate`, `profiles` and `profile_fill`. Each checks the page as `fill` does, except `generate`, which names no page. Answers are rebuilt field by field.
+- `profile_fill` waits for the owner in the app: it answers `approval_pending` until then (ask again), then `denied` or the fields. New `Code` and `UpstreamError` values for these, and the engine's `no_match` and `no_secret` are no longer reported as `internal`.
+- Requires `rightkit-password-vault` 0.3.1.
+
+## 0.1.2
+
+- Requires `rightkit-password-vault` 0.3.0.
+
 ## 0.1.1
 
 * `lockdown` method (RightPass W4-07): asks the engine whether an agent session is active, on a service, app label and method named by the host manifests (`rightkit_lockdown`; no built-in default), and returns exactly `{locked, agent_sessions, epoch}`. Fails closed: no target, an unreachable or unverified engine, an error or a malformed or inconsistent answer all give `{locked: true, agent_sessions: 0, epoch: 0}`.

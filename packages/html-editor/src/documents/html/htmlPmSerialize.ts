@@ -47,9 +47,11 @@ function openMark(mark: PmMark): string {
     case "code":
       return "<code>";
     case "link": {
-      const href = escapeAttr(mark.attrs.href ?? "");
+      const href = mark.attrs.kept
+        ? `data-vr-href="${escapeAttr(mark.attrs.kept)}"`
+        : `href="${escapeAttr(mark.attrs.href ?? "")}"`;
       const title = mark.attrs.title ? ` title="${escapeAttr(mark.attrs.title)}"` : "";
-      return `<a href="${href}"${title}>`;
+      return `<a ${href}${title}>`;
     }
     case "strong":
       return "<strong>";
@@ -116,6 +118,22 @@ function serializeInlineContent(node: PmNode): string {
   return out;
 }
 
+const isBare = (node: PmNode | null | undefined): boolean =>
+  node?.type.name === "paragraph" && !!node.attrs.bare;
+
+/** Loose text is written without a <p>, unless a new line was started in it: then each part needs one. */
+function serializeBlocks(parent: PmNode): string {
+  let html = "";
+  parent.forEach((child, _offset, i) => {
+    const loose =
+      isBare(child) &&
+      !isBare(i > 0 ? parent.child(i - 1) : null) &&
+      !isBare(parent.maybeChild(i + 1));
+    html += loose ? serializeInlineContent(child) : serializeNode(child);
+  });
+  return html;
+}
+
 function serializeNode(node: PmNode, includeOwnMarks = true): string {
   if (includeOwnMarks && node.isInline && !node.isText && node.marks.length) {
     let html = serializeNode(node, false);
@@ -137,11 +155,7 @@ function serializeNode(node: PmNode, includeOwnMarks = true): string {
   switch (type) {
     case "doc": {
       if (node.inlineContent) return serializeInlineContent(node);
-      let html = "";
-      node.forEach((child) => {
-        html += serializeNode(child);
-      });
-      return html;
+      return serializeBlocks(node);
     }
     case "paragraph": {
       return `<p>${serializeInlineContent(node)}</p>`;
@@ -151,32 +165,16 @@ function serializeNode(node: PmNode, includeOwnMarks = true): string {
       return `<h${level}>${serializeInlineContent(node)}</h${level}>`;
     }
     case "blockquote": {
-      let inner = "";
-      node.forEach((child) => {
-        inner += serializeNode(child);
-      });
-      return `<blockquote>${inner}</blockquote>`;
+      return `<blockquote>${serializeBlocks(node)}</blockquote>`;
     }
     case "article": {
-      let inner = "";
-      node.forEach((child) => {
-        inner += serializeNode(child);
-      });
-      return `<article>${inner}</article>`;
+      return `<article>${serializeBlocks(node)}</article>`;
     }
     case "section": {
-      let inner = "";
-      node.forEach((child) => {
-        inner += serializeNode(child);
-      });
-      return `<section>${inner}</section>`;
+      return `<section>${serializeBlocks(node)}</section>`;
     }
     case "html_div": {
-      let inner = "";
-      node.forEach((child) => {
-        inner += serializeNode(child);
-      });
-      return `<div>${inner}</div>`;
+      return `<div>${serializeBlocks(node)}</div>`;
     }
     case "html_span": {
       return `<span>${serializeInlineContent(node)}</span>`;
@@ -198,15 +196,11 @@ function serializeNode(node: PmNode, includeOwnMarks = true): string {
       return `<ol${start}>${inner}</ol>`;
     }
     case "list_item": {
-      let inner = "";
-      node.forEach((child) => {
-        inner += serializeNode(child);
-      });
-      return `<li>${inner}</li>`;
+      return `<li>${serializeBlocks(node)}</li>`;
     }
     case "code_block": {
       const text = escapeHtml(node.textContent);
-      return `<pre><code>${text}</code></pre>`;
+      return node.attrs.plain ? `<pre>${text}</pre>` : `<pre><code>${text}</code></pre>`;
     }
     case "horizontal_rule": {
       return `<hr>`;
@@ -215,11 +209,13 @@ function serializeNode(node: PmNode, includeOwnMarks = true): string {
       return `<br>`;
     }
     case "image": {
-      const src = escapeAttr(node.attrs.src ?? "");
+      const src = node.attrs.kept
+        ? `data-vr-src="${escapeAttr(node.attrs.kept)}"`
+        : `src="${escapeAttr(node.attrs.src ?? "")}"`;
       const alt = escapeAttr(node.attrs.alt ?? "");
       const title = node.attrs.title ? ` title="${escapeAttr(node.attrs.title)}"` : "";
       const altAttr = ` alt="${alt}"`;
-      return `<img src="${src}"${altAttr}${title}>`;
+      return `<img ${src}${altAttr}${title}>`;
     }
     case "table": {
       let inner = "";
@@ -279,6 +275,7 @@ function serializeNode(node: PmNode, includeOwnMarks = true): string {
         : "";
       return `<th${colspan}${rowspan}${align}>${serializeInlineContent(node)}</th>`;
     }
+    case "raw_html_inline":
     case "raw_html_island": {
       // Raw islands are not re-serialized from the Visual tree; emit the
       // preserved raw source verbatim.

@@ -1,5 +1,11 @@
-import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
-import { isMarkdownFormat } from "../documents/capabilities.js";
+import {
+  useCallback,
+  useRef,
+  type Dispatch,
+  type MutableRefObject,
+  type SetStateAction,
+} from "react";
+import { capabilitiesFor, isMarkdownFormat } from "../documents/capabilities.js";
 import {
   isUnsupportedBinary,
   type LoadedDocument,
@@ -15,7 +21,7 @@ import {
 import { openFileDialog, readDocument, grantKnownFileToken } from "@rightkit/document-core/state/tauriBridge";
 import { recordRecent, type FileEntry } from "../state/library.js";
 import type { DocumentTabs } from "./useDocumentTabs.js";
-import { readFileDraft, clearFileDraft } from "./documentDrafts.js";
+import { readFileDraft, clearFileDraft, keepDraftBase } from "./documentDrafts.js";
 import { errorMessage } from "@rightkit/document-core/state/errors";
 import { logError, logEvent, logPerf } from "@rightkit/document-core/state/diagnostics";
 import { hostAppName } from "../appName.js";
@@ -42,6 +48,7 @@ interface DocumentLoaderDeps {
   viewMetaRef: MutableRefObject<Record<string, ViewMeta>>;
   writeEdits: DocumentTabs["writeEdits"];
   setError: Dispatch<SetStateAction<string | null>>;
+  setConflict: (path: string | null) => void;
   setOpeningPath: Dispatch<SetStateAction<string | null>>;
   setActivePath: DocumentTabs["setActivePath"];
   fingerprints: MutableRefObject<Map<string, { mtimeMs: number; size: number }>>;
@@ -67,6 +74,7 @@ export function useDocumentLoader({
   viewMetaRef,
   writeEdits,
   setError,
+  setConflict,
   setOpeningPath,
   setActivePath,
   fingerprints,
@@ -76,6 +84,8 @@ export function useDocumentLoader({
   clearImageDirty,
   withTabKey,
 }: DocumentLoaderDeps) {
+  const openDocsRef = useRef(openDocs);
+  openDocsRef.current = openDocs;
   const activate = useCallback(
     async (path: string) => {
       // Pure state change. Every open file is watched (App's watch effect re-arms on the open set), so an
@@ -103,6 +113,14 @@ export function useDocumentLoader({
       try {
         const loaded = await readDocument(path);
         logPerf("open:read", startedAt);
+        // Notepad-style restore for file-backed text (txt, md, mdx, html — the formats whose edits are
+        // drafted in useDocumentCreation). Unsaved edits from the last session come back as edits. If
+        // the file changed on disk meanwhile, the user picks a version in the conflict dialog; until
+        // then the source hash is one no file has, so a save cannot replace the newer file unasked.
+        const draft = capabilitiesFor(loaded.format).canReplace ? readFileDraft(path) : null;
+        const restored = draft && draft.text !== loaded.content ? draft : null;
+        const staleDraft = restored !== null && restored.base !== loaded.content;
+        if (staleDraft) loaded.sourceSha256 = "stale-draft";
         if (loaded.fingerprint) fingerprints.current.set(path, loaded.fingerprint);
         setOpenDocs((prev) => {
           const existing = prev.find((d) => d.path === path);
@@ -110,19 +128,13 @@ export function useDocumentLoader({
           const docs = existing ? prev.map((d) => (d.path === path ? next : d)) : [...prev, next];
           return opts.arrange ? opts.arrange(docs) : docs;
         });
-        // Notepad-style restore for file-backed txt: if the user left unsaved edits last session and
-        // the file hasn't changed on disk since, silently restore the in-progress text. If the file
-        // changed on disk (base mismatch), the draft is stale — discard it so the user sees fresh disk.
-        if (loaded.format === "txt") {
-          const draft = readFileDraft(path);
-          if (draft) {
-            if (draft.base === loaded.content && draft.text !== loaded.content) {
-              writeEdits((e) => ({ ...e, [path]: draft.text }));
-            } else {
-              clearFileDraft(path); // stale — file changed on disk; discard silently
-            }
+        if (restored) {
+          writeEdits((e) => ({ ...e, [path]: restored.text }));
+          if (staleDraft) {
+            keepDraftBase(path, restored.base);
+            setConflict(path);
           }
-        }
+        } else if (draft) clearFileDraft(path);
         // HTML always opens in Interactive; Markdown always opens in Preview. Source is a within-session
         // drawer toggle, NOT a sticky per-file default — so neither format restores a persisted source/
         // split view (you always land on the rendered view; hit the switch for source).
@@ -221,6 +233,7 @@ export function useDocumentLoader({
       fingerprints,
       writeEdits,
       setError,
+      setConflict,
       setOpeningPath,
     ],
   );
@@ -264,12 +277,22 @@ export function useDocumentLoader({
 
   const openRecent = useCallback(
     async (entry: FileEntry) => {
-      const path = await grantKnownFileToken(entry.token);
-      if (!path) return;
-      if (openDocs.some((d) => d.path === path)) return activate(path);
-      return open(path);
+      try {
+        const loaded = openDocs.find((doc) => doc.path === entry.displayPath);
+        if (loaded) return await activate(loaded.path);
+        try {
+          const path = await grantKnownFileToken(entry.token);
+          if (!path) return;
+          if (openDocs.some((doc) => doc.path === path)) await activate(path);
+          else await open(path, { deferLibraryRefresh: true });
+        } finally {
+          await refreshLibrary();
+        }
+      } catch (error) {
+        setError(errorMessage(error));
+      }
     },
-    [openDocs, activate, open],
+    [openDocs, activate, open, refreshLibrary, setError],
   );
 
   const onOpenDialog = useCallback(async () => {
@@ -285,12 +308,13 @@ export function useDocumentLoader({
   const openImageSibling = useCallback(
     async (currentPath: string, targetPath: string) => {
       if (targetPath === currentPath) return;
-      const cur = openDocs.find((d) => d.path === currentPath);
+      // The router can hold a stale copy of this callback, so read the live tab list at call time.
+      const cur = openDocsRef.current.find((d) => d.path === currentPath);
       if (cur && isDirty(cur)) {
         await open(targetPath);
         return;
       }
-      if (openDocs.some((d) => d.path === targetPath)) {
+      if (openDocsRef.current.some((d) => d.path === targetPath)) {
         await activate(targetPath);
         return;
       }
@@ -313,7 +337,6 @@ export function useDocumentLoader({
       }
     },
     [
-      openDocs,
       isDirty,
       open,
       activate,

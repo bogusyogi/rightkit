@@ -2116,6 +2116,13 @@ export function planSidecarStaging({ manifest, target, env = process.env } = {})
   return { target: t.triple, platform: t.platform, mode: resolveBuildMode(env), stageDir: plan.stageDir, receiptPath: plan.receiptPath, wipeStageDir: plan.wipeStageDir, nestedBrokerRisk: needsBroker(plan) && isNestedBrokerContext(env), entries };
 }
 
+/** The files a release config declares under `sidecars` for this target that no step of the build put in place. */
+export function unstagedSidecars({ appRoot, manifest, target, env = process.env }) {
+  if (manifest === undefined) return [];
+  const present = (file) => { try { const s = nodeFs.statSync(path.resolve(appRoot, file)); return s.isDirectory() || s.size > 0; } catch { return false; } };
+  return planSidecarStaging({ manifest, target, env }).entries.flatMap((entry) => entry.outputs ?? []).filter((file) => !file.includes("<") && !present(file));
+}
+
 export async function stageSidecars({ appRoot, manifest, target, cacheRoot, ifStale = false, prebuildOnly = false, deps = {} } = {}) {
   if (typeof appRoot !== "string" || !path.isAbsolute(appRoot)) fail("STAGE_SIDECAR_CONFIG_INVALID", "appRoot must be an absolute path");
   if (cacheRoot !== undefined && (typeof cacheRoot !== "string" || !path.isAbsolute(cacheRoot))) fail("STAGE_SIDECAR_CONFIG_INVALID", "cacheRoot must be an absolute path");

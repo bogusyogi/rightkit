@@ -99,6 +99,7 @@ pub fn actions() -> Vec<ActionSpec> {
             headers: fixed_headers(),
             auth: AuthHeader::bearer(),
             response: shape,
+            owner_confirms_each_use: false,
             max_response_bytes: 256 * 1024,
             timeout_secs: 15,
         }
@@ -148,21 +149,25 @@ pub fn actions() -> Vec<ActionSpec> {
                 max_items: 1,
             },
         ),
-        base(
-            "pr.create",
-            HttpMethod::Post,
-            "/repos/{owner}/{repo}/pulls",
-            create_params,
-            ResponseShape {
-                list: false,
-                items_path: None,
-                fields: fields(&[
-                    "number", "title", "state", "draft", "html_url", "head.ref", "base.ref",
-                ]),
-                top_fields: Vec::new(),
-                max_items: 1,
-            },
-        ),
+        // It publishes the agent's own text under the owner's name, so the owner sees and confirms each one.
+        ActionSpec {
+            owner_confirms_each_use: true,
+            ..base(
+                "pr.create",
+                HttpMethod::Post,
+                "/repos/{owner}/{repo}/pulls",
+                create_params,
+                ResponseShape {
+                    list: false,
+                    items_path: None,
+                    fields: fields(&[
+                        "number", "title", "state", "draft", "html_url", "head.ref", "base.ref",
+                    ]),
+                    top_fields: Vec::new(),
+                    max_items: 1,
+                },
+            )
+        },
     ]
 }
 

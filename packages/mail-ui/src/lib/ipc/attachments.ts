@@ -6,6 +6,10 @@ export interface AttachmentMeta {
   filename: string;
   mime_type: string;
   size: number;
+  /** Set when the body can reference the part as `cid:`. */
+  content_id?: string | null;
+  /** The stored listing never recorded Content-IDs: `content_id` is unknown, not absent. */
+  content_id_unknown?: boolean;
 }
 
 export interface AttachmentPreview {
@@ -25,8 +29,9 @@ export interface InlineImageRef {
   data_b64: string;
 }
 
-export function inlineImageRefs(accountId: string, messageId: string): Promise<InlineImageRef[]> {
-  return invoke<InlineImageRef[]>("inline_image_refs", { accountId, messageId });
+/** `rawData` returns every image's own bytes in `data_b64`, uncached. */
+export function inlineImageRefs(accountId: string, messageId: string, rawData?: boolean): Promise<InlineImageRef[]> {
+  return invoke<InlineImageRef[]>("inline_image_refs", { accountId, messageId, rawData });
 }
 
 export interface RemoteImage {

@@ -150,6 +150,9 @@ pub fn clear_if_matches(board: &Board, expected_text: &str) -> Result<bool, Stri
     imp::clear_if(board, |current| current == Some(expected_text))
 }
 
+mod concealed;
+pub use concealed::{copy_secret, on_exit, SecretCopy};
+
 /// Process-local guard for concealed secret copies (`RP-C87`).
 ///
 /// Retains only a per-process keyed hash of the last secret copied — never the plaintext — so an

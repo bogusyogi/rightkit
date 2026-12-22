@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.1
+
+- Changed: `suite-dark` has a lighter frame around a darker page.
+- Added: `PaneVisibleContext` and `usePaneVisible`, for a pane that is on screen while another one is active.
+- Added: `savePrintHostAsPdf` and `saveCurrentWebviewAsPdf` write the print layout to a PDF through the host command `save_page_as_pdf`.
+- Added: the `both` view (page and source side by side) and the TIFF and HEIC/HEIF formats.
+- Added: `printImage` takes the page style, so a picture prints fitted or at actual size.
+
+## 0.3.0
+
+- Changed (breaking): two themes, `suite-light` and `suite-dark`, replace the earlier set, with a green accent by default. Saved ids move to the matching one. The reading column is on by default; settings saved with a retired theme get it once.
+- Changed: toolbar menus open upward when there is no room below.
+- Added: `documents/findCompute` (the one find engine, for previews that run it inside a frame), `settings/markdownReading` (reading width, size and font settings), `state/shellClient` (the typed native shell client) and `documents/preview/previewFrame` as public subpaths.
+- Changed (breaking): `state/tauriBridge` no longer exports `openDevtools`, `setInspectableHtmlPreview`, `releaseInspectableHtmlPreview` and `setDevtoolsShortcutScope`. DevTools open for one preview frame through `htmlDevtoolsAction`, never for the app window.
+- Changed (breaking): `revokePreview` takes the preview kind before the token.
+- Removed (breaking): the QA read-outs in `perfEventCounters` and the `qaPlatform` address override in `platform`. Shipped packages carry no test hooks.
+- Dependency added: `dompurify`.
+- Fixed: a find pattern whose repeats could run for minutes, such as `(a+)+`, is reported as invalid instead of freezing the page.
+- Fixed: a find reply that arrives after the wait still corrects the count.
+- Fixed: turning diagnostics off holds at the next start even when settings could not be cached.
+- Added: `LoadedDocument.reloadSeq`, raised when a reload must replace the mounted viewer, and `ViewMeta.selection`, the saved caret.
+
 ## 0.2.0 (unpublished)
 
 Shape review 2026-11-11 (`docs/audits/2026-11-11-shape-matrix/reports/family-documents.md`; design in `reports/documents-redraw-design.md`). Taken on the recommended option, pending the owner's confirmation.

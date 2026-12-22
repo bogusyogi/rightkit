@@ -1,6 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { tabDomId } from "./tabs/tabIds.js";
-import { DocStatsPill } from "./shell/DocStatsPill.js";
+import { PencilSimple } from "@phosphor-icons/react/dist/icons/PencilSimple";
+import { shortcutLabel } from "@rightkit/document-core/platform";
 import { DocumentTools } from "./shell/DocumentTools.js";
 import { DocBarSlotContext } from "@rightkit/document-core/app/shell/docBar";
 import { InfoInspector } from "./shell/InfoInspector.js";
@@ -8,24 +9,24 @@ import { StartPage } from "./shell/StartPage.js";
 import { OpeningProgress } from "./OpeningProgress.js";
 import { BlockDraftProvider } from "@rightkit/document-core/app/BlockDraftContext";
 import { DocumentRouterTable } from "./DocumentRouterTable.js";
-import type { useSettings } from "@rightkit/document-core/settings/settings";
+import { SplitLayout } from "./split/SplitLayout.js";
 import type { LoadedDocument } from "@rightkit/document-core/documents/types";
-import type { DocxMenuApi } from "@rightkit/docx-editor/documents/docx/menuApi";
 
-type StatsProps = ComponentProps<typeof DocStatsPill>;
+type InspectorProps = ComponentProps<typeof InfoInspector>;
 type RouterProps = ComponentProps<typeof DocumentRouterTable>;
 
 export type DocumentPaneProps = {
   active: LoadedDocument | null;
   activeIndex: number;
   activeEditable: boolean;
+  editing: boolean;
+  onToggleEdit: () => void;
   view: ComponentProps<typeof DocumentTools>["view"];
   distractionFree: boolean;
   docBarSlot: HTMLElement | null;
   setDocBarSlot: (el: HTMLElement | null) => void;
   modeSlot: ReactNode;
   inspectorOpen: boolean;
-  toggleInspector: () => void;
   closeInspector: () => void;
   findBarEl: ReactNode;
   zoom: {
@@ -40,53 +41,19 @@ export type DocumentPaneProps = {
   startPage: ComponentProps<typeof StartPage>;
   blockDrafts: ComponentProps<typeof BlockDraftProvider>["registry"];
   router: RouterProps;
-  subscribeEdits: StatsProps["subscribeEdits"];
-  getEditSnapshot: StatsProps["getEditSnapshot"];
-  dirtyPaths: Set<string>;
-  isDirty: (doc: LoadedDocument) => boolean;
-  subscribeDirty: (path: string, listener: () => void) => () => void;
-  docxMenu: DocxMenuApi | null;
-  onHtmlSave: (path: string) => unknown;
-  onSave: (doc: LoadedDocument) => unknown;
-  settings: ReturnType<typeof useSettings>["settings"];
-  update: ReturnType<typeof useSettings>["update"];
+  /** Side-by-side chrome (headers and divider) over the plane; null when one page is shown. */
+  splitChrome: ComponentProps<typeof SplitLayout> | null;
+  subscribeEdits: InspectorProps["subscribeEdits"];
+  getEditSnapshot: InspectorProps["getEditSnapshot"];
 };
 
-/** The document column: docked format bar, the content plane (find bar, zoom pill, opening/restore
- * indicators, start page, router table), the status row, and the Info inspector. Extracted
- * verbatim from App.tsx. */
+/** The document column: the content plane (find bar, zoom pill, opening/restore indicators, start
+ * page, router table), the tool bar under it, and the Info inspector. */
 export function DocumentPane(p: DocumentPaneProps) {
   const { active, distractionFree, zoom } = p;
   return (
-    <div className="flex min-h-0 min-w-0 flex-1">
-      {/* Search belongs below the docked bar, independent of its centre column. */}
+    <div data-vr-sheet={distractionFree ? undefined : ""} className="flex min-h-0 min-w-0 flex-1">
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        {/* The page's curved top-left corner belongs to the top of the page — the docked bar. */}
-        <svg data-vr-content-corner viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path d="M0 24V0H24A24 24 0 0 0 0 24Z" />
-        </svg>
-        {/* One quiet toolbar row (polish pass): the active format's tools on the left —
-            portalled in via <DocBar> and wrapping to extra rows at narrow widths — the view
-            tools (mode switch, Aa, info) on the right. No nested capsules; the bottom status
-            row carries path + stats + save state. Content starts below. */}
-        {active && !distractionFree && (
-          <div
-            data-vr-doc-bar
-            className="no-print relative z-30 flex shrink-0 items-center gap-2 border-b border-[color-mix(in_srgb,var(--reader-line)_62%,transparent)] bg-[var(--reader-surface)] py-1 pl-3.5 pr-3"
-          >
-            <div ref={p.setDocBarSlot} className="flex min-w-0 flex-1 items-center" />
-            <div className="flex shrink-0 items-center gap-1.5">
-              {p.modeSlot}
-              {p.modeSlot && <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-line" />}
-              <DocumentTools
-                doc={active}
-                view={p.view}
-                inspectorOpen={p.inspectorOpen}
-                onToggleInspector={p.toggleInspector}
-              />
-            </div>
-          </div>
-        )}
         <DocBarSlotContext.Provider value={distractionFree ? null : p.docBarSlot}>
           <div
             data-vr-content-plane
@@ -156,38 +123,37 @@ export function DocumentPane(p: DocumentPaneProps) {
           React keeps their state (DOM, iframe, scroll), and WebView2 doesn't discard srcdoc
           iframes the way it can on display:none transitions. Only the active pane owns the
           shared scroll ref + wheel/scroll handlers. */}
+            {p.splitChrome && <SplitLayout {...p.splitChrome} />}
             <BlockDraftProvider registry={p.blockDrafts}>
               <DocumentRouterTable {...p.router} />
             </BlockDraftProvider>
           </div>
         </DocBarSlotContext.Provider>
-        {/* Bottom status row: file path (left) + doc stats / save / autosave (right).
-            Outside the scrolling content plane, docked to the page's bottom edge. */}
+        {/* One bar under the page: the format's own tools (portalled in through <DocBar>), then how the
+            document is shown, then Edit or Done. Outside the scrolling plane, so it covers nothing. */}
         {active && !distractionFree && (
-          <div data-vr-doc-status-bar className="no-print shrink-0 justify-between font-sans">
-            <div className="vr-doc-path min-w-0 flex-1 opacity-80">{active.path}</div>
-            <DocStatsPill
-              doc={active}
-              subscribeEdits={p.subscribeEdits}
-              getEditSnapshot={p.getEditSnapshot}
-              status={
-                p.activeEditable
-                  ? {
-                      dirtyHint: p.dirtyPaths.has(active.path),
-                      isDirty: p.isDirty,
-                      subscribeDirty: p.subscribeDirty,
-                      onSave: () =>
-                        active.format === "docx" && p.docxMenu
-                          ? p.docxMenu.save()
-                          : active.format === "html"
-                            ? p.onHtmlSave(active.path)
-                            : p.onSave(active),
-                      autoSave: p.settings.autoSave,
-                      onToggleAutoSave: () => p.update({ autoSave: !p.settings.autoSave }),
-                    }
-                  : undefined
-              }
-            />
+          <div data-vr-dock={active.format} className="no-print">
+            <div data-vr-doc-bar>
+              <div ref={p.setDocBarSlot} data-vr-dock-tools />
+              {p.modeSlot}
+              <DocumentTools doc={active} view={p.view} />
+              {p.activeEditable && (
+                <button
+                  type="button"
+                  data-vr-edit-toggle={p.editing ? "done" : "edit"}
+                  title={
+                    p.editing
+                      ? `Finish editing (${shortcutLabel("mod+e")})`
+                      : `Edit this document (${shortcutLabel("mod+e")})`
+                  }
+                  onClick={p.onToggleEdit}
+                  className="vr-press vr-focus"
+                >
+                  {!p.editing && <PencilSimple size={16} aria-hidden />}
+                  {p.editing ? "Done" : "Edit"}
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>

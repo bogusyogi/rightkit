@@ -25,7 +25,7 @@ pub struct MigrationReport {
     /// The destination is not a durable store ([`Store::is_durable`]: a guard put it in memory or
     /// deny mode, or its backend does not say it is durable). Nothing was copied and nothing was
     /// removed: deleting the persistent source after copying into process memory would lose the
-    /// secret on exit.
+    /// secret on exit. A read-only destination ([`crate::Config::read_only`]) is refused too.
     pub refused: Vec<String>,
 }
 
@@ -42,7 +42,7 @@ pub struct MigrationReport {
 /// that does it.
 pub fn migrate_between(from: &Store, to: &Store, accounts: &[&str]) -> MigrationReport {
     let mut r = MigrationReport::default();
-    if !to.is_durable() {
+    if !to.is_durable() || to.is_read_only() {
         r.refused = accounts.iter().map(|a| (*a).to_string()).collect();
         return r;
     }
@@ -97,7 +97,8 @@ fn remove_copied_source(
     account: &str,
     copied: &Secret,
 ) -> Result<ConditionalDelete> {
-    if !to.is_durable() {
+    // A read-only source keeps its item: the copy is reported as retained, not failed.
+    if !to.is_durable() || from.is_read_only() {
         return Ok(ConditionalDelete::Unsupported);
     }
     match to.get(account)? {
@@ -116,7 +117,8 @@ impl Store {
         accounts: &[&str],
         marker: Option<&Path>,
     ) -> Result<Option<MigrationReport>> {
-        if self.guard_active() || marker.is_some_and(|m| m.exists()) {
+        // A read-only store migrates nothing and writes no marker, so a later launch still can.
+        if self.guard_active() || self.is_read_only() || marker.is_some_and(|m| m.exists()) {
             return Ok(None);
         }
         let mut total = MigrationReport::default();

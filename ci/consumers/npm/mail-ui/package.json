@@ -14,7 +14,7 @@
     "@rightkit/legal": "0.6.4",
     "@rightkit/legal-ui": "0.4.2",
     "@rightkit/license": "0.3.6",
-    "@rightkit/logs": "0.1.8",
+    "@rightkit/logs": "0.1.9",
     "@rightkit/onboarding": "0.6.14",
     "@rightkit/outdated": "0.3.1",
     "@rightkit/pdf-ui": "0.3.1",
@@ -23,6 +23,6 @@
     "@rightkit/release": "0.6.52",
     "@rightkit/settings-ui": "0.8.0",
     "@rightkit/theme": "0.3.5",
-    "@rightkit/workspace-ui": "0.3.0"
+    "@rightkit/workspace-ui": "0.4.0"
   }
 }

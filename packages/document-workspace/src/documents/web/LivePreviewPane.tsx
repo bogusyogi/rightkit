@@ -1,13 +1,13 @@
-﻿import { useEffect, useState } from "react";
+﻿import { documentEvent, hostAppName } from "@rightkit/document-core/host";
+import { useContext, useEffect, useState } from "react";
+import { useLatest } from "@rightkit/platform-ui/headless";
+import { PaneActiveContext } from "@rightkit/document-core/app/shell/docBar";
 import type { LoadedDocument, WebDocument } from "@rightkit/document-core/documents/types";
-import { openDevtools } from "@rightkit/document-core/state/tauriBridge";
 import { isHostAppOrigin } from "@rightkit/document-core/documents/web/webUrl";
 import { PreviewMessage } from "@rightkit/document-core/documents/PreviewMessage";
 import { viewportWidthPx, type Viewport } from "@rightkit/document-core/documents/previewViewport";
 import { PreviewChrome } from "@rightkit/document-core/documents/PreviewChrome";
 import { acquireResource } from "@rightkit/document-core/app/resourceCensus";
-import { hostAppName } from "../../appName.js";
-import { documentEvent } from "@rightkit/document-core/host";
 
 interface Props {
   doc: LoadedDocument;
@@ -45,9 +45,14 @@ function LiveUrlPreview({ web, documentPath }: { web: WebDocument; documentPath:
   }, [blockedOwnOrigin, documentPath]);
 
   // Ctrl+R / F5 (dispatched from the global shortcut handler as documentEvent("web-reload")) remounts the
-  // iframe — same as the chrome reload button — so the URL re-fetches from its server.
+  // iframe — same as the chrome reload button — so the URL re-fetches from its server. The event is
+  // window-wide, so only the active pane takes it: a visible inactive side must not reload.
+  const paneActive = useContext(PaneActiveContext);
+  const activeRef = useLatest(paneActive);
   useEffect(() => {
-    const onReload = () => setReloadKey((n) => n + 1);
+    const onReload = () => {
+      if (activeRef.current) setReloadKey((n) => n + 1);
+    };
     window.addEventListener(documentEvent("web-reload"), onReload);
     return () => window.removeEventListener(documentEvent("web-reload"), onReload);
   }, []);
@@ -79,11 +84,6 @@ function LiveUrlPreview({ web, documentPath }: { web: WebDocument; documentPath:
         viewport={viewport}
         onViewport={setViewport}
         onReload={() => setReloadKey((n) => n + 1)}
-        trailing={{
-          label: "devtools",
-          ariaLabel: "Open DevTools",
-          onClick: () => void openDevtools(),
-        }}
       />
       {blockedOwnOrigin ? (
         <PreviewMessage

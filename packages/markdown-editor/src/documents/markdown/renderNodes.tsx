@@ -23,6 +23,7 @@ import { shortcutLabel } from "@rightkit/document-core/platform";
 import type { MarkdownIndexedFile } from "./references/folderIndex.js";
 import { defaultWikiLinkDisplay, resolveWikiLink } from "./wikiLinkResolver.js";
 import { MarkdownRenderTrackerContext } from "./export/MarkdownRenderTracker.js";
+import { isMarkdownRemoteImage, MarkdownRemoteImage } from "./remoteImages.js";
 import { documentEvent } from "@rightkit/document-core/host";
 
 export const MarkdownLinkContext = createContext<{
@@ -291,14 +292,37 @@ const RenderNode = memo(function RenderNode({ node }: { node: RootContent }): Re
 function MarkdownImage({ node }: { node: Extract<RootContent, { type: "image" }> }) {
   const markdownLinks = useContext(MarkdownLinkContext);
   const tracker = useContext(MarkdownRenderTrackerContext);
+  if (isMarkdownRemoteImage(node.url)) {
+    return (
+      <MarkdownRemoteImage
+        source={node.url}
+        documentPath={markdownLinks?.documentPath}
+        exportMode={tracker !== null}
+        alt={node.alt ?? ""}
+        title={node.title ?? undefined}
+        className="my-4 max-w-full rounded"
+      />
+    );
+  }
+  return <LocalMarkdownImage node={node} documentPath={markdownLinks?.documentPath} />;
+}
+
+function LocalMarkdownImage({
+  node,
+  documentPath,
+}: {
+  node: Extract<RootContent, { type: "image" }>;
+  documentPath?: string;
+}) {
+  const tracker = useContext(MarkdownRenderTrackerContext);
   const [src, setSrc] = useState(node.url);
 
   useEffect(() => {
     let cancelled = false;
     setSrc(node.url);
-    if (!isMarkdownLocalRelative(node.url) || !markdownLinks?.documentPath) return;
+    if (!isMarkdownLocalRelative(node.url) || !documentPath) return;
     const finish = tracker?.begin(`Image: ${node.url}`);
-    void readRelativeAsset(markdownLinks.documentPath, node.url)
+    void readRelativeAsset(documentPath, node.url)
       .then((asset) => {
         if (!cancelled && asset) setSrc(`data:${asset.mime};base64,${asset.base64}`);
       })
@@ -308,7 +332,7 @@ function MarkdownImage({ node }: { node: Extract<RootContent, { type: "image" }>
       cancelled = true;
       finish?.();
     };
-  }, [node.url, markdownLinks?.documentPath, tracker]);
+  }, [node.url, documentPath, tracker]);
 
   return (
     <img

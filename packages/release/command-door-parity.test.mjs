@@ -7,6 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { COMMAND_TABLE, DISPATCH_SCRIPTS, INLINE_COMMANDS, POLICY_TIERS, SCRIPT_TABLE } from "./command-table.mjs";
+import { admitInvocation } from "./pipeline-admission.mjs";
 import { classifyCommand, commandAdmission, conflictingFlags } from "./command-policy.mjs";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -122,4 +123,12 @@ test("every script cli/right-release.mjs can spawn exists, addon subcommands mat
   assert.equal(COMMAND_TABLE["addon"][1], SCRIPT_TABLE["addon-command.mjs"], "addon default table tier and addon-command.mjs script tier must agree");
   const strippedCli = cliSource.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
   assert.match(strippedCli, /\bcommandAdmission\s*\(/, "cli/right-release.mjs must call commandAdmission() at runtime");
+});
+
+test("an app's release config may name every build-step command, and never one that runs a command or script it is given", () => {
+  const step = (...args) => admitInvocation({ cmd: "pnpm", args: ["exec", "right-release", ...args] }, { cwd: "." });
+  const refused = Object.keys(COMMAND_TABLE).filter((name) => COMMAND_TABLE[name][1] === POLICY_TIERS.gateOnly && !step(name).admitted);
+  assert.deepEqual(refused, ["rustright-stage"]); // MailRight's provision-model was refused as "not a known RightKit command"
+  assert.equal(step("session-run", "--", "node", "x.mjs").admitted, false);
+  assert.equal(step("no-such-command").admitted, false);
 });

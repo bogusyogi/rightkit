@@ -1,5 +1,4 @@
 import { acquireResource, type ResourceKind } from "@rightkit/document-core/app/resourceCensus";
-import { exposePerfFamilyForQa } from "@rightkit/document-core/documents/perfEventCounters";
 
 /** Deterministic HTML resource accounting used by lifecycle tests & diagnostics. */
 export interface HtmlResourceCounters {
@@ -21,16 +20,6 @@ const counters: HtmlResourceCounters = {
   cancelledBuilds: 0,
 };
 const mountedPaths = new Set<string>();
-export function getHtmlResourceCounters(): Readonly<HtmlResourceCounters> {
-  return { ...counters };
-}
-export function resetHtmlResourceCounters(): void {
-  for (const key of Object.keys(counters) as Array<keyof HtmlResourceCounters>) counters[key] = 0;
-  mountedPaths.clear();
-  for (const stack of Object.values(censusHandles)) {
-    while (stack.length) stack.pop()?.();
-  }
-}
 export function trackHtmlMount(remount = false): void {
   counters.mounts += 1;
   if (remount) counters.remounts += 1;
@@ -124,8 +113,3 @@ export function clearHtmlResourceCaches(): void {
   htmlSrcDocCache.clear();
   htmlColdStateCache.clear();
 }
-
-exposePerfFamilyForQa("htmlResources", {
-  read: getHtmlResourceCounters,
-  reset: resetHtmlResourceCounters,
-});

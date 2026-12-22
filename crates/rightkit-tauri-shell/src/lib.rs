@@ -28,6 +28,7 @@ pub use rightkit_signal as signal;
 pub mod b64;
 #[cfg(feature = "background-update")]
 pub mod background_update;
+pub mod boot;
 pub mod broker;
 pub mod caller_gate;
 pub mod clipboard;
@@ -85,6 +86,7 @@ pub mod print;
 pub mod quit;
 pub mod recovery;
 pub mod relaunch;
+pub mod save_pdf;
 pub mod self_test;
 pub mod shortcut_routing;
 pub mod single_instance_host;
@@ -150,7 +152,7 @@ pub use menu::{
 pub use modules::{Module, ModuleSet, ShellPlugin, ShellPluginBuilder};
 pub use nav::{NavDecision, NavPolicy};
 pub use open_paths::EVENT_OPEN_PATHS;
-pub use opener::{ExternalOpener, SystemOpener};
+pub use opener::{ExternalOpener, ExternalRefusal, PolicyOpener, SystemOpener};
 pub use os_settings::SettingsPane;
 pub use presence::{AutoPrefs, PresenceState};
 #[cfg(feature = "viewer")]
@@ -364,6 +366,7 @@ pub struct ShellBuilder {
     broker_only_navigation: bool,
     extra_internal_schemes: Vec<String>,
     opener: Arc<dyn ExternalOpener>,
+    external_open_policy: Option<opener::ExternalOpenPolicy>,
     single_instance: bool,
     close_to_tray: bool,
     hide_to_background: bool,
@@ -438,6 +441,7 @@ impl Shell {
             broker_only_navigation: false,
             extra_internal_schemes: Vec::new(),
             opener: Arc::new(SystemOpener),
+            external_open_policy: None,
             single_instance: true,
             close_to_tray: false,
             hide_to_background: false,
@@ -555,6 +559,19 @@ impl ShellBuilder {
     /// Replace the system link handler (tests, or an app that routes links itself).
     pub fn opener(mut self, o: impl ExternalOpener) -> Self {
         self.opener = Arc::new(o);
+        self
+    }
+    /// Ask the host before the shell opens a link outside the app: `rk_shell_open_external`, a
+    /// top-level navigation or `window.open` sent to the system browser (content webviews and the
+    /// PDF view included) and an allowed protocol-consent link. `Err` opens nothing, and
+    /// `rk_shell_open_external` rejects with the refusal text. It wraps [`ShellBuilder::opener`]
+    /// whatever order they are called in. Without this call every link the shell's own rules admit
+    /// is opened, as before.
+    pub fn external_open_policy(
+        mut self,
+        policy: impl Fn(&str) -> Result<(), ExternalRefusal> + Send + Sync + 'static,
+    ) -> Self {
+        self.external_open_policy = Some(Arc::new(policy));
         self
     }
     pub fn single_instance(mut self, on: bool) -> Self {
@@ -1022,7 +1039,11 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
             .expect("rightkit-tauri-shell: internal_scheme");
     }
     let nav = Arc::new(nav_policy);
-    let opener = Arc::clone(&cfg.opener);
+    // Every link hand-off reads this one opener, so the host policy covers them all.
+    let opener: Arc<dyn ExternalOpener> = match cfg.external_open_policy.clone() {
+        Some(policy) => Arc::new(PolicyOpener::from_shared(Arc::clone(&cfg.opener), policy)),
+        None => Arc::clone(&cfg.opener),
+    };
     let hardening = cfg.hardening.clone();
     let script_scope = cfg.hardening_script;
     let (nav_hook, opener_hook) = (Arc::clone(&nav), Arc::clone(&opener));
@@ -1963,6 +1984,9 @@ macro_rules! __rk_handler_logs {
             $crate::logs_commands::rightkit_logs_write,
             $crate::logs_commands::rightkit_logs_collect,
             $crate::logs_commands::rightkit_logs_clear,
+            $crate::logs_commands::rightkit_logs_tail,
+            $crate::logs_commands::rightkit_logs_clear_named,
+            $crate::logs_commands::rightkit_logs_reveal,
             $($cmd)*
         ]
     };

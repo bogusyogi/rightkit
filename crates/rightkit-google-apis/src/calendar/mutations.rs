@@ -241,9 +241,9 @@ pub async fn free_busy(
     );
     let items: Vec<Value> = calendar_ids.iter().map(|id| json!({ "id": id })).collect();
     let body = json!({ "timeMin": time_min, "timeMax": time_max, "items": items });
-    let url = format!("{BASE}/freeBusy");
+    let url = crate::google::FREE_BUSY_URL;
     let resp: Value = g
-        .post_json::<Value, Value>(&url, &body)
+        .post_json::<Value, Value>(url, &body)
         .await
         .map_err(String::from)?;
 

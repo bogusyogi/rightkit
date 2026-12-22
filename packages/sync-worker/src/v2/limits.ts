@@ -19,6 +19,10 @@ export const MAX_ACTIVE_DEVICES = 32;
 /** A signed checkpoint as JSON. */
 export const MAX_CHECKPOINT_BYTES = 4 * 1024;
 
+/** Sealed attachments (files.ts). `MAX_ATTACHMENT_BYTES` of rightkit-password-vault plus a 16-byte tag for each 64 KiB. */
+export const MAX_FILE_BYTES = 50 * 1_048_576 + 800 * 16;
+export const MAX_FILES = 1000;
+
 /** Pairing mailbox (client contract: transport.ts). */
 export const PAIR_TTL_MS = 10 * 60_000;
 export const PAIR_MAX_MESSAGES = 8;
@@ -35,11 +39,19 @@ export const PAIR_REQUEST_PER_IP = 10;
 export const PAIR_REQUEST_PER_ACCOUNT = 10;
 
 /** Recovery. */
+/** Device sign-in (device.ts). A device renews about every 9 minutes. */
+export const DEVICE_CHALLENGE_TTL_MS = 2 * 60_000;
+export const DEVICE_SESSION_TTL_S = 10 * 60;
+export const DEVICE_IP_PER_MIN = 60;
+export const DEVICE_ACCOUNT_PER_MIN = 60;
+
 export const RECOVERY_CHALLENGE_TTL_MS = 2 * 60_000;
 export const RECOVERY_SESSION_TTL_MS = 15 * 60_000;
 export const RECOVERY_IP_PER_MIN = 30;
 export const RECOVERY_ACCOUNT_PER_MIN = 20;
 /** Failed proofs before the lockout starts; it then doubles from 1 minute up to a day. A quiet day resets it. */
+/** How far one registration may raise the generation. A device counts password changes it never sent. */
+export const RECOVERY_MAX_STEP = 10_000;
 export const RECOVERY_LOCK_AFTER = 5;
 export const RECOVERY_LOCK_BASE_MS = 60_000;
 export const RECOVERY_LOCK_MAX_MS = 24 * 3600_000;
@@ -64,4 +76,5 @@ export const DOMAIN = {
   rosterHash: 'rightkit-vault-sync/roster-hash/1',
   checkpoint: 'rightkit-vault-sync/checkpoint/1',
   deviceId: 'rightkit-vault-sync/device-id/1',
+  deviceSession: 'rightkit-vault-sync/device-session/1',
 } as const;

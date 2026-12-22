@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/document-core",
-  "version": "0.2.0",
+  "version": "0.3.1",
   "description": "Shared base for the document editors and the document workspace: document types and format registry, host bridge, drafts, diagnostics, settings store, find, print and toolbar primitives, and the one host-identity store.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -11,6 +11,7 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./styles.css": "./dist/styles.css",
     "./app/BlockDraftContext": {
       "types": "./dist/app/BlockDraftContext.d.ts",
       "import": "./dist/app/BlockDraftContext.js"
@@ -83,9 +84,17 @@
       "types": "./dist/documents/documentFormats.d.ts",
       "import": "./dist/documents/documentFormats.js"
     },
+    "./documents/findCompute": {
+      "types": "./dist/documents/findCompute.d.ts",
+      "import": "./dist/documents/findCompute.js"
+    },
     "./documents/perfEventCounters": {
       "types": "./dist/documents/perfEventCounters.d.ts",
       "import": "./dist/documents/perfEventCounters.js"
+    },
+    "./documents/preview/previewFrame": {
+      "types": "./dist/documents/preview/previewFrame.d.ts",
+      "import": "./dist/documents/preview/previewFrame.js"
     },
     "./documents/preview/usePreviewFrameSrc": {
       "types": "./dist/documents/preview/usePreviewFrameSrc.d.ts",
@@ -123,7 +132,6 @@
       "types": "./dist/host.d.ts",
       "import": "./dist/host.js"
     },
-    "./package.json": "./package.json",
     "./platform": {
       "types": "./dist/platform.d.ts",
       "import": "./dist/platform.js"
@@ -131,6 +139,10 @@
     "./settings/fonts": {
       "types": "./dist/settings/fonts.d.ts",
       "import": "./dist/settings/fonts.js"
+    },
+    "./settings/markdownReading": {
+      "types": "./dist/settings/markdownReading.d.ts",
+      "import": "./dist/settings/markdownReading.js"
     },
     "./settings/settings": {
       "types": "./dist/settings/settings.d.ts",
@@ -160,11 +172,15 @@
       "types": "./dist/state/recentUrls.d.ts",
       "import": "./dist/state/recentUrls.js"
     },
+    "./state/shellClient": {
+      "types": "./dist/state/shellClient.d.ts",
+      "import": "./dist/state/shellClient.js"
+    },
     "./state/tauriBridge": {
       "types": "./dist/state/tauriBridge.d.ts",
       "import": "./dist/state/tauriBridge.js"
     },
-    "./styles.css": "./dist/styles.css"
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
@@ -186,7 +202,8 @@
     "@rightkit/settings-ui": "workspace:^",
     "@rightkit/tauri-shell": "workspace:^",
     "@rightkit/theme": "workspace:^",
-    "@tauri-apps/api": "^2.12.2"
+    "@tauri-apps/api": "^2.12.2",
+    "dompurify": "^3.4.18"
   },
   "peerDependencies": {
     "react": ">=18 <21",

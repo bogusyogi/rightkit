@@ -1,5 +1,8 @@
 import { useRef, useState, type ReactNode } from "react";
 import type { DocxHostToolbarContext } from "./eigenpalReact.js";
+import type { DocxRailTab } from "./DocxReviewRail.js";
+import type { DocxEditMode } from "./docxTrackChanges.js";
+import type { HeaderFooterKind } from "./docxHeaderFooter.js";
 import { useDocxCommandBridge } from "./useDocxCommandBridge.js";
 import { shortcutLabel } from "@rightkit/document-core/platform";
 import { DocumentToolbarSearch, type DocumentSearchMode } from "@rightkit/document-core/documents/DocumentToolbarFind";
@@ -87,6 +90,14 @@ interface Props {
   findMode?: DocumentSearchMode;
   onRequestFind?: () => void;
   onRequestReplace?: () => void;
+  /** Open review panel tab, or null when the rail is closed. */
+  railTab?: DocxRailTab | null;
+  onSelectRailTab?: (tab: DocxRailTab) => void;
+  /** Current editing mode, and the setter. Omit the setter to hide the Suggest control. */
+  editMode?: DocxEditMode;
+  onSetEditMode?: (mode: DocxEditMode) => void;
+  /** Opens the current page's header or footer for editing. Omit in Read mode. */
+  onOpenHeaderFooter?: (kind: HeaderFooterKind) => void;
 }
 
 export function HostDocxToolbar({
@@ -98,6 +109,11 @@ export function HostDocxToolbar({
   findMode,
   onRequestFind,
   onRequestReplace,
+  railTab = null,
+  onSelectRailTab,
+  editMode = "editing",
+  onSetEditMode,
+  onOpenHeaderFooter,
 }: Props) {
   const cmd = useDocxCommandBridge(context);
   const f = context.selectionFormatting;
@@ -132,6 +148,35 @@ export function HostDocxToolbar({
                 round
               />
             )}
+            {/* Review panels — open in Read too, because they only read until a change is made. */}
+            {onSelectRailTab && (
+              <>
+                <Sep />
+                <Group>
+                  <TBtn
+                    label="Changes"
+                    title="Tracked changes"
+                    onRun={() => onSelectRailTab("changes")}
+                    active={railTab === "changes"}
+                    width={74}
+                  />
+                  <TBtn
+                    label="Comments"
+                    title="Comments"
+                    onRun={() => onSelectRailTab("comments")}
+                    active={railTab === "comments"}
+                    width={82}
+                  />
+                  <TBtn
+                    label="Notes"
+                    title="Footnotes and endnotes"
+                    onRun={() => onSelectRailTab("notes")}
+                    active={railTab === "notes"}
+                    width={62}
+                  />
+                </Group>
+              </>
+            )}
             {/* Editing group — hidden in Read. */}
             {!readOnly && (
               <>
@@ -153,6 +198,22 @@ export function HostDocxToolbar({
                     round
                   />
                 </Group>
+                {onSetEditMode && (
+                  <Group>
+                    <TBtn
+                      label="Suggest"
+                      ariaLabel="Suggest edits"
+                      title={
+                        editMode === "suggesting"
+                          ? "Suggesting is on: edits are tracked changes. Click to stop."
+                          : "Suggest edits: edits become tracked changes for review"
+                      }
+                      active={editMode === "suggesting"}
+                      onRun={() => onSetEditMode(editMode === "suggesting" ? "editing" : "suggesting")}
+                      width={76}
+                    />
+                  </Group>
+                )}
                 <Sep />
 
                 {/* Paragraph style */}
@@ -466,6 +527,28 @@ export function HostDocxToolbar({
                         >
                           Page break
                         </Item>
+                        {onOpenHeaderFooter && (
+                          <>
+                            <Item
+                              title="Opens this page's header for editing. Press Escape or click the text to return."
+                              onRun={() => {
+                                onOpenHeaderFooter("header");
+                                close();
+                              }}
+                            >
+                              Header
+                            </Item>
+                            <Item
+                              title="Opens this page's footer for editing. Press Escape or click the text to return."
+                              onRun={() => {
+                                onOpenHeaderFooter("footer");
+                                close();
+                              }}
+                            >
+                              Footer
+                            </Item>
+                          </>
+                        )}
                         <Item
                           onRun={() => {
                             cmd.insertTOC();

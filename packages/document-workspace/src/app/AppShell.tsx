@@ -5,8 +5,11 @@ import { DocumentContextMenu } from "./DocumentContextMenu.js";
 import { ToastViewport } from "./ToastViewport.js";
 import { AppDialogsHost } from "./AppDialogsHost.js";
 import { DocumentPane } from "./DocumentPane.js";
+import { TitleTools } from "./shell/TitleTools.js";
 import { DropOverlay } from "./useFileDragOverlay.js";
 import { useAppContext } from "./AppProvider.js";
+import "../styles/start.css";
+import "../styles/overlays.css";
 
 /** Layout shell: renders the sidebar, toolbar, document pane, and dialogs from the composed app state. */
 export function AppShell() {
@@ -29,12 +32,18 @@ export function AppShell() {
   openFromClipboard,
   newDocument,
   handleOpenSettings,
-  setSidebarCollapsed,
+  sidebarMode,
+  setSidebarOpen,
   menuSlot,
   modeSlot,
   active,
   activeIndex,
   activeEditable,
+  activeReadEdit,
+  editing,
+  toggleEdit,
+  canOpenFind,
+  findOpen,
   titleBarTitle,
   titleBarTitleFor,
   subscribeEdits,
@@ -76,8 +85,6 @@ export function AppShell() {
   htmlPropsFor,
   sourceViewStateRef,
   docxMenu,
-  settings,
-  update,
   docContextMenu,
   closeDocContextMenu,
   copyContents,
@@ -93,8 +100,36 @@ export function AppShell() {
   quitDirtyDocs,
   open,
   openLiveUrl,
-  fullscreenConfirm
+  fullscreenConfirm,
+  split,
+  splitNarrow,
   } = useAppContext();
+  // Side-by-side: both sides are shown unless the window is narrow, when only the active side is.
+  const splitRouter =
+    split.sides && !splitNarrow ? { sides: split.sides, ratio: split.ratio } : null;
+  const splitSideTitle = (path: string): string => {
+    const doc = openDocs.find((d) => d.path === path);
+    return doc ? titleBarTitleFor(doc) : path;
+  };
+  const splitChrome =
+    split.sides && splitRouter
+      ? {
+          ratio: split.ratio,
+          onRatioChange: split.setRatio,
+          left: {
+            title: splitSideTitle(split.sides[0]),
+            active: split.activeSide === 0,
+            onSelect: () => void activate(split.sides?.[0] ?? ""),
+            onClose: () => split.closeSide(0),
+          },
+          right: {
+            title: splitSideTitle(split.sides[1]),
+            active: split.activeSide === 1,
+            onSelect: () => void activate(split.sides?.[1] ?? ""),
+            onClose: () => split.closeSide(1),
+          },
+        }
+      : null;
   return (
     <AppFrame>
       <div
@@ -124,7 +159,8 @@ export function AppShell() {
             onOpenClipboard={openFromClipboard}
             onNew={newDocument}
             onOpenSettings={handleOpenSettings}
-            onCollapsedChange={setSidebarCollapsed}
+            mode={sidebarMode}
+            setOpen={setSidebarOpen}
             titlebarSlot={menuSlot}
           />
         )}
@@ -143,6 +179,27 @@ export function AppShell() {
                 dirtyPaths={dirtyPaths}
                 subscribeDirty={subscribeDirty}
                 tabs={tabStripProps}
+                modeSlot={
+                  active && (
+                    <TitleTools
+                      doc={active}
+                      editable={activeEditable}
+                      dirtyHint={dirtyPaths.has(active.path)}
+                      isDirty={isDirty}
+                      subscribeDirty={subscribeDirty}
+                      onSave={() => {
+                        if (active.format === "docx" && docxMenu) void docxMenu.save();
+                        else if (active.format === "html") docs.onHtmlSaveShortcut(active.path);
+                        else onSave(active);
+                      }}
+                      canFind={canOpenFind}
+                      findOpen={findOpen}
+                      onToggleFind={() => toggleFind(false)}
+                      inspectorOpen={inspectorOpen}
+                      onToggleInspector={toggleInspector}
+                    />
+                  )
+                }
               />
             )}
             {/* The Info inspector is a flex SIBLING of the content plane — the plane shrinks so the
@@ -151,19 +208,21 @@ export function AppShell() {
               active={active}
               activeIndex={activeIndex}
               activeEditable={activeEditable}
+              editing={activeReadEdit === "edit"}
+              onToggleEdit={toggleEdit}
               view={view}
               distractionFree={distractionFree}
               docBarSlot={docBarSlot}
               setDocBarSlot={setDocBarSlot}
               modeSlot={modeSlot}
               inspectorOpen={inspectorOpen}
-              toggleInspector={toggleInspector}
               closeInspector={closeInspector}
               findBarEl={findBarEl}
               zoom={zoom}
               openingPath={docs.openingPath}
               restoringSession={restoringSession}
               openDocs={openDocs}
+              splitChrome={splitChrome}
               startPage={{
                 onNew: newDocument,
                 onOpenDialog,
@@ -179,6 +238,7 @@ export function AppShell() {
                 livePaths,
                 renderedPaths,
                 views,
+                editing,
                 contentScrollRef,
                 onContentScroll: viewState.onContentScroll,
                 onDocumentWheel: zoom.onDocumentWheel,
@@ -214,17 +274,11 @@ export function AppShell() {
                 onOpenPath: onOpenPathForRouter,
                 trackMdxGrant: docs.trackMdxGrant,
                 htmlPropsFor,
+                split: splitRouter,
+                onActivatePath: (path: string) => void activate(path),
               }}
               subscribeEdits={subscribeEdits}
               getEditSnapshot={getEditSnapshot}
-              dirtyPaths={dirtyPaths}
-              isDirty={isDirty}
-              subscribeDirty={subscribeDirty}
-              docxMenu={docxMenu}
-              onHtmlSave={docs.onHtmlSaveShortcut}
-              onSave={onSave}
-              settings={settings}
-              update={update}
             />
           </main>
         </Plane>

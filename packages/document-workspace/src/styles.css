@@ -2,6 +2,8 @@
 @import "@rightkit/onboarding/onboarding.css";
 @import "./styles/explorer.css";
 @import "./styles/tabs.css";
+@import "./styles/start.css";
+@import "./styles/overlays.css";
 @import "@rightkit/media-ui/styles.css";
 @import "pdfjs-dist/web/pdf_viewer.css";
 @import "@rightkit/pdf-ui/styles.css";

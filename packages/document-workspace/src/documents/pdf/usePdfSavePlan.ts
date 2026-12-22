@@ -15,7 +15,7 @@ import type { usePdfEditor } from "./usePdfEditor.js";
  * Forces a fresh native stream fetch after a successful same-path commit. Tauri's stream URL can
  * remain byte-cacheable inside WKWebView even when its handler reads current disk bytes; binding
  * URL identity to committed revision prevents a second edit from inspecting stale pre-commit PDF
- * bytes. Browser QA reloads from its byte store instead and must keep its static URL unchanged.
+ * bytes.
  */
 export function withPdfRevisionCacheBust(url: string, revision: string): string {
   const hashIndex = url.indexOf("#");
@@ -121,6 +121,9 @@ export function usePdfSavePlan({
   const reloadRequiredRef = useRef(false);
   const reloadPendingNewerEditsRef = useRef(false);
   const preservedUnsavedEditsRef = useRef(false);
+  // Ids of markup commands already written to disk by a successful save. Such a mark is never sent
+  // again, so a second save cannot write it twice even if the session still lists it.
+  const writtenMarkupIdsRef = useRef<Set<string>>(new Set());
   // biome-ignore lint/correctness/useExhaustiveDependencies: refs arrive as stable hook params
   const buildSavePlan = useCallback(async (): Promise<PdfSavePlan> => {
     if (reloadRequiredRef.current) {
@@ -135,11 +138,14 @@ export function usePdfSavePlan({
     const initialAnnotationState = pdfEditor.annotationStateToken();
     const committed = handleCommitDraft(); // §10.1 step 1: commit active valid draft first
     const latestCommands = latestSourceCommands(editSession);
-    const sourceCommands =
+    const allCommands =
       committed && !latestCommands.some((command) => command.id === committed.id)
         ? [...latestCommands, committed]
         : latestCommands;
-    const savedSourceSignature = sourceCommandSignature(sourceCommands);
+    const sourceCommands = allCommands.filter(
+      (command) => !(command.kind === "addMarkup" && writtenMarkupIdsRef.current.has(command.id)),
+    );
+    const savedSourceSignature = sourceCommandSignature(allCommands);
     const savedEditSignature = latestEditSignature(editSession);
     // An annotation-only save (or a save right after Save As, before any page was ever clicked for
     // source editing) never populated sourceShaRef via handlePageClick's inspectPage call — inspect
@@ -158,9 +164,12 @@ export function usePdfSavePlan({
     // non-empty raw body on WKWebView's successful response path, so source-only saves send one
     // sentinel byte while real annotation saves serialize their actual PDF bytes.
     const hasAnnotationEdits = pdfEditor.dirty;
-    const annotationPdfBytes = hasAnnotationEdits
-      ? ((await pdfEditor.saveBytes()) ?? new Uint8Array())
-      : new Uint8Array([0]);
+    const serializedAnnotationBytes = hasAnnotationEdits ? await pdfEditor.saveBytes() : null;
+    if (hasAnnotationEdits && !serializedAnnotationBytes) {
+      setSaveLocked?.(false);
+      throw new Error("PDF annotation edits could not be serialized; save again");
+    }
+    const annotationPdfBytes = serializedAnnotationBytes ?? new Uint8Array([0]);
     // pdf.js may normalize an editor while synchronously building save bytes (FreeText updates
     // its serialized hash without representing a user edit). Use that exact post-serialization
     // token as the save baseline when available. A null token means saveBytes observed a mutation
@@ -245,7 +254,10 @@ export function usePdfSavePlan({
         // them and leave the next annotation save serializing an obsolete base.
         pageGraphsRef.current = new Map();
         pageGraphsGenRef.current++;
-        sourceShaRef.current = result.revision.documentSha256;
+        for (const command of sourceCommands) {
+          if (command.kind === "addMarkup") writtenMarkupIdsRef.current.add(command.id);
+        }
+        sourceShaRef.current = result.committedSha256;
         if (newerSourceEdits || !annotationsCheckpointed) {
           reloadRequiredRef.current = true;
           reloadPendingNewerEditsRef.current = true;
@@ -258,6 +270,7 @@ export function usePdfSavePlan({
         editSession.checkpoint();
         let reloaded = false;
         if (url) {
+          let freshTask: ReturnType<typeof pdfjs.getDocument> | null = null;
           try {
             // The backend stream `url` is a revocable token that re-resolves to the same
             // (now-committed) file (see tauriBridge's stream-token comment) — re-fetching it gives
@@ -266,10 +279,10 @@ export function usePdfSavePlan({
             // disposing the stale task until React has committed this fresh `pdfDoc`, so pages
             // still rendering off the old document mid-swap can't crash against a destroyed worker.
             //
-            // Native reloads bind URL identity to committed revision below so WKWebView cannot
-            // hand the next edit session cached pre-commit bytes.
-            const freshTask = pdfjs.getDocument(
-              pdfDocumentInit(withPdfRevisionCacheBust(url, result.revision.documentSha256), {
+            // Reloads bind URL identity to the committed revision so WKWebView cannot hand the
+            // next edit session cached pre-commit bytes.
+            freshTask = pdfjs.getDocument(
+              pdfDocumentInit(withPdfRevisionCacheBust(url, result.committedSha256), {
                 wasmUrl: pdfWasmUrl(),
               }),
             );
@@ -291,6 +304,7 @@ export function usePdfSavePlan({
             replaceDocument(fresh, freshTask);
             reloaded = true;
           } catch {
+            if (freshTask && !freshTask.destroyed) void freshTask.destroy();
             logError("pdf-editor:reload");
           }
         }
@@ -354,7 +368,7 @@ export function usePdfSavePlan({
     } finally {
       setSaveLocked?.(false);
     }
-  }, [documentPath, replaceDocument, setSaveLocked, url]);
+  }, [replaceDocument, setSaveLocked, url]);
 
   useEffect(() => {
     if (!registerPdfSavePlan) return;

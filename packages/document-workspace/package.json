@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/document-workspace",
-  "version": "0.2.1",
+  "version": "0.3.1",
   "description": "Host-configured multi-format document workspace shell: tabs, sidebar, document router, loaders, savers, actions, settings and the PDF editor pane.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -12,6 +12,7 @@
       "import": "./dist/index.js"
     },
     "./styles.css": "./dist/styles.css",
+    "./theme.css": "./dist/styles/index.css",
     "./package.json": "./package.json"
   },
   "files": [
@@ -30,6 +31,7 @@
     "@codemirror/lang-html": "^6.4.12",
     "@codemirror/lang-javascript": "^6.2.5",
     "@codemirror/lang-markdown": "^6.5.2",
+    "@codemirror/language-data": "6.5.2",
     "@codemirror/language": "^6.13.1",
     "@codemirror/lint": "^6.9.7",
     "@codemirror/search": "^6.7.2",

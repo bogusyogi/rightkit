@@ -10,6 +10,18 @@ import {
 } from "react";
 import { DocxEditor, type DocxEditorRef, type DocxHostToolbarContext } from "./eigenpalReact.js";
 import { setGoogleFontsEnabled } from "@eigenpal/docx-editor-core";
+import type { Comment } from "@eigenpal/docx-editor-core/types/content";
+import type { EditorView } from "prosemirror-view";
+import { DocxReviewRail, type DocxRailTab } from "./DocxReviewRail.js";
+import type { DocxEditMode } from "./docxTrackChanges.js";
+import {
+  effectiveReviewName,
+  loadReviewName,
+  MAX_REVIEW_NAME_CHARS,
+  saveReviewName,
+} from "./docxReviewName.js";
+import { docxPageSource, saveDocxAsPdf, suggestedPdfName } from "./docxSavePdf.js";
+import { openHeaderFooterArea, type HeaderFooterKind } from "./docxHeaderFooter.js";
 import { resolveAccentColors, resolveTheme, useSettings } from "@rightkit/document-core/settings/settings";
 import { buildEigenpalThemeCss } from "./eigenpalTheme.js";
 import { HostDocxToolbar } from "./HostDocxToolbar.js";
@@ -18,9 +30,11 @@ import type { SearchProvider } from "@rightkit/document-core/documents/types";
 import { createDocxFindController, type DocxFindController } from "./docxFind.js";
 import { detectBlankDocxRender } from "./docxFallback.js";
 import { base64ToBuffer } from "./blankDocx.js";
+import { docxEditCount, markDocxExport, noteDocxEdit } from "./docxExports.js";
 import { docxPrintMarkup } from "./docxPrint.js";
 import { printHtmlMarkup } from "@rightkit/document-core/app/documentPrinting";
 import { assertDocxWithinBudget } from "./docxBudget.js";
+import { repairDocxSectionGeometry } from "./docxSectionRepair.js";
 import { logError } from "@rightkit/document-core/state/diagnostics";
 import { toast } from "@rightkit/platform-ui/headless";
 import { acquireResource, updateResource } from "@rightkit/document-core/app/resourceCensus";
@@ -75,6 +89,40 @@ export function DocxPane({
   readOnly = false,
 }: Props) {
   const ref = useRef<DocxEditorRef>(null);
+  const exportingRef = useRef(false);
+  const lastExportRef = useRef<Promise<unknown>>(Promise.resolve());
+  // The one way the host reads the document bytes. The editor's own save() also calls onSave, which
+  // would write the file a second time (and, for Save As, write the original), so that call is
+  // ignored while this runs. Exports queue so two never overlap.
+  const exportDocx = useCallback((): Promise<ArrayBuffer | null> => {
+    const run = async (): Promise<ArrayBuffer | null> => {
+      const editCount = docxEditCount(documentPath);
+      exportingRef.current = true;
+      let out: unknown;
+      try {
+        out = await ref.current?.save();
+      } finally {
+        exportingRef.current = false;
+      }
+      let bytes: ArrayBuffer | null = null;
+      if (out instanceof Blob) bytes = await out.arrayBuffer();
+      else if (out instanceof ArrayBuffer) bytes = out;
+      // Slice to the view's own range — a pooled/sub-view Uint8Array's .buffer can be larger than
+      // the document bytes, which would otherwise write garbage past the end of the file.
+      else if (out instanceof Uint8Array)
+        bytes = out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer;
+      if (bytes) markDocxExport(bytes, editCount);
+      return bytes;
+    };
+    const next = lastExportRef.current.then(run, run);
+    lastExportRef.current = next;
+    return next;
+  }, [documentPath]);
+  const saveRef = useRef<() => Promise<void>>(async () => {});
+  saveRef.current = async () => {
+    const bytes = await exportDocx();
+    if (bytes) onSave(bytes);
+  };
   const paneRef = useRef<HTMLDivElement | null>(null);
   const [buffer, setBuffer] = useState<ArrayBuffer | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -86,6 +134,36 @@ export function DocxPane({
   // toggle and with the vendor's floating button hidden — so it's docked like the PDF outline, not
   // a floating icon overlapping the page. `showOutline` is a live-controlled vendor prop.
   const [outlineOpen, setOutlineOpen] = useState(false);
+  // Editing or suggesting. Read mode is a separate switch (`readOnly`) and overrides this value.
+  const [editMode, setEditMode] = useState<DocxEditMode>("editing");
+  // Name on comments and tracked changes. The raw typed value is kept (bounded); the effective name
+  // falls back to the default when blank, and is what the editor and comments write.
+  const [reviewNameInput, setReviewNameInput] = useState(loadReviewName);
+  const reviewName = effectiveReviewName(reviewNameInput);
+  const changeReviewName = useCallback((raw: string) => {
+    const kept = Array.from(raw).slice(0, MAX_REVIEW_NAME_CHARS).join("");
+    setReviewNameInput(kept);
+    if (!saveReviewName(kept)) {
+      logError("docx:review-name:not-saved");
+      toast("Couldn't remember your name. It applies until you close this document.", "error");
+    }
+  }, []);
+  // Review rail: which panel is open, the live editor view it reads, comment threads (host-owned,
+  // so they can be listed and changed), and a counter that re-reads the document after an edit.
+  const [railTab, setRailTab] = useState<DocxRailTab | null>(null);
+  const railOpenRef = useRef(false);
+  railOpenRef.current = railTab !== null;
+  const [editorView, setEditorView] = useState<EditorView | null>(null);
+  const [comments, setComments] = useState<Comment[]>([]);
+  const [docVersion, setDocVersion] = useState(0);
+  // Bumped per loaded buffer so the editor remounts with a clean comment list and view.
+  const [loadKey, setLoadKey] = useState(0);
+  const loadBuffer = useCallback((next: ArrayBuffer) => {
+    setComments([]);
+    setEditorView(null);
+    setLoadKey((k) => k + 1);
+    setBuffer(next);
+  }, []);
 
   // One EigenPal editor per live DOCX pane. DOCX has no external owner for its in-editor OOXML
   // state yet, so a dirty pane reports as pinned — that is exactly the residency the pack defers
@@ -104,16 +182,26 @@ export function DocxPane({
     };
   }, [documentPath]);
 
+  // Every edit path (typing, find/replace, accept or reject, comment actions) runs through here.
+  const markEdited = useCallback(() => {
+    noteDocxEdit(documentPath);
+    if (censusRef.current) updateResource(censusRef.current, { dirty: true, stateExternalized: false });
+    onChange();
+    if (railOpenRef.current) setDocVersion((v) => v + 1);
+  }, [documentPath, onChange]);
+
   // Latest bridge context, captured each time the editor renders its toolbar slot.
   const ctxRef = useRef<DocxHostToolbarContext | null>(null);
   // Stable menu API (created once) — lazily reads the live context at click time, so the
   // app-level File/Format/Insert/Help menus never hold a stale handler or re-render the app.
+  // Menu callbacks are created once, so they read the current path through a ref.
+  const pathRef = useRef(documentPath);
+  pathRef.current = documentPath;
   const menuApi = useMemo<DocxMenuApi>(
     () => ({
-      // In-place save via the editor's imperative ref (handleSave → onSave → write to disk).
       // NOT ctx.save: the host-toolbar ctx.save maps to the vendor's "download document" flow, which
       // also drops a redundant .docx into the browser Downloads folder on every Ctrl+S.
-      save: () => void ref.current?.save(),
+      save: () => void saveRef.current(),
       // NOT ctx.print: the vendor's own print path calls `window.open('', '_blank')` to build a
       // detached print preview window, which Tauri's WKWebView returns null/unusable for — a silent
       // no-op. Clone the rendered pages into the app's own print host and use the native print
@@ -123,12 +211,7 @@ export function DocxPane({
       // Selector list is ordered most- to least-specific; the pane itself is the last resort so the
       // user always gets either a print sheet or an explicit error.
       print: () => {
-        const pane = paneRef.current;
-        const source =
-          pane?.querySelector(".paged-editor__pages") ??
-          pane?.querySelector("[class*='paged-editor']") ??
-          pane?.querySelector(".layout-page")?.parentElement ??
-          pane;
+        const source = docxPageSource(paneRef.current);
         if (!source) {
           logError("print:failed:docx-no-pages");
           toast("Couldn't open print dialog", "error");
@@ -145,6 +228,19 @@ export function DocxPane({
             toast("Couldn't open print dialog", "error");
           });
       },
+      saveAsPdf: () => {
+        const source = docxPageSource(paneRef.current);
+        if (!source) {
+          logError("save-pdf:failed:docx-no-pages");
+          toast("Couldn't save the PDF", "error");
+          return;
+        }
+        // A cancelled save dialog resolves false and is not an error, so nothing is shown for it.
+        void saveDocxAsPdf(source, suggestedPdfName(pathRef.current)).catch(() => {
+          logError("save-pdf:failed:docx");
+          toast("Couldn't save the PDF", "error");
+        });
+      },
       pageSetup: () => ctxRef.current?.pageSetup(),
       format: (a) => ctxRef.current?.format(a),
       insertTable: (r, c) => ctxRef.current?.insertTable(r, c),
@@ -158,6 +254,17 @@ export function DocxPane({
     registerMenu?.(menuApi);
     return () => registerMenu?.(null);
   }, [registerMenu, menuApi]);
+
+  // Opens a header or footer for editing. The toolbar offers it in editing mode only.
+  const openHeaderFooter = useCallback((kind: HeaderFooterKind) => {
+    const pagesRoot = paneRef.current?.querySelector(".paged-editor__pages") ?? null;
+    const page = ref.current?.getCurrentPage() ?? 1;
+    ref.current?.scrollToPage(page);
+    if (!pagesRoot || !openHeaderFooterArea(pagesRoot, kind, page)) {
+      logError("docx:header-footer:not-rendered");
+      toast(`Couldn't open the ${kind} on this page`, "error");
+    }
+  }, []);
 
   const onWheelZoom = useCallback((event: ReactWheelEvent<HTMLDivElement>) => {
     if (!(event.ctrlKey || event.metaKey)) return;
@@ -194,6 +301,7 @@ export function DocxPane({
         NonNullable<React.ComponentProps<typeof DocxEditor>["onEditorViewReady"]>
       >[0],
     ) => {
+      setEditorView(view);
       const controller = createDocxFindController(view, (pos) =>
         ref.current?.scrollToPosition(pos),
       );
@@ -207,8 +315,9 @@ export function DocxPane({
         find: (q, o) => controller.find(q, o),
         next: () => controller.next(),
         prev: () => controller.previous(),
-        replace: (r) => controller.replace(r),
-        replaceAll: (r) => controller.replaceAll(r),
+        // Replace writes to the document, so it is refused in Read mode even if a caller asks.
+        replace: (r) => (readOnlyRef.current ? controller.getState() : controller.replace(r)),
+        replaceAll: (r) => (readOnlyRef.current ? controller.getState() : controller.replaceAll(r)),
         close: () => controller.clear(),
       };
       providerRef.current = provider;
@@ -252,19 +361,27 @@ export function DocxPane({
   // Stream the .docx bytes from the asset URL (broker-scoped) instead of decoding base64 IPC.
   useEffect(() => {
     if (initialBase64) {
-      try {
-        const decoded = base64ToBuffer(initialBase64);
-        assertDocxWithinBudget(decoded);
-        setBuffer(decoded);
-        setLoadError(null);
-      } catch (error) {
-        setBuffer(null);
-        setLoadError(
-          `could not load Word document (${error instanceof Error ? error.message : String(error)})`,
-        );
-      }
+      let initialCancelled = false;
       setTextFallback(null);
-      return;
+      void (async () => {
+        try {
+          const decoded = base64ToBuffer(initialBase64);
+          assertDocxWithinBudget(decoded);
+          const repaired = await repairDocxSectionGeometry(decoded);
+          if (initialCancelled) return;
+          loadBuffer(repaired);
+          setLoadError(null);
+        } catch (error) {
+          if (initialCancelled) return;
+          setBuffer(null);
+          setLoadError(
+            `could not load Word document (${error instanceof Error ? error.message : String(error)})`,
+          );
+        }
+      })();
+      return () => {
+        initialCancelled = true;
+      };
     }
     if (!url) {
       setBuffer(null);
@@ -283,10 +400,12 @@ export function DocxPane({
         if (!r.ok) throw new Error(`could not load Word document (${r.status})`);
         return r.arrayBuffer();
       })
-      .then((b) => {
+      .then(async (b) => {
         if (cancelled) return;
         assertDocxWithinBudget(b);
-        setBuffer(b);
+        const repaired = await repairDocxSectionGeometry(b);
+        if (cancelled) return;
+        loadBuffer(repaired);
       })
       .catch((e) => {
         if (!cancelled) {
@@ -297,22 +416,12 @@ export function DocxPane({
     return () => {
       cancelled = true;
     };
-  }, [url, initialBase64]);
+  }, [url, initialBase64, loadBuffer]);
 
   useEffect(() => {
-    registerSave(async () => {
-      const out = (await ref.current?.save()) as unknown;
-      if (!out) return null;
-      if (out instanceof Blob) return await out.arrayBuffer();
-      if (out instanceof ArrayBuffer) return out;
-      // Slice to the view's own range — a pooled/sub-view Uint8Array's .buffer can be larger than
-      // the document bytes, which would otherwise write garbage past the end of the file.
-      if (out instanceof Uint8Array)
-        return out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer;
-      return null;
-    });
+    registerSave(exportDocx);
     return () => registerSave(null);
-  }, [registerSave]);
+  }, [exportDocx, registerSave]);
 
   if (!url && !initialBase64) {
     return (
@@ -336,45 +445,76 @@ export function DocxPane({
 
   return (
     <div className="relative h-full w-full">
-      {/* The tool bar is docked in its own row inside the vendor layout (renderToolbar), so the
-          paged viewport starts below it in both modes. */}
-      <div className="vr-docx h-full w-full overflow-auto" onWheel={onWheelZoom}>
-        <style>{epThemeCss}</style>
-        <div ref={paneRef} className="h-full w-full">
-          <Suspense fallback={null}>
-          <DocxEditor
-            ref={ref}
-            documentBuffer={buffer}
-            mode={readOnly ? "viewing" : "editing"}
-            onSave={onSave}
-            onChange={() => {
-              if (censusRef.current)
-                updateResource(censusRef.current, { dirty: true, stateExternalized: false });
-              onChange();
-            }}
-            showOutline={outlineOpen}
-            showOutlineButton={false}
-            disableFindReplaceShortcuts
-            onEditorViewReady={onEditorViewReady}
-            renderToolbar={(context) => {
-              ctxRef.current = context;
-              return (
-                <HostDocxToolbar
-                  context={context}
-                  readOnly={readOnly}
-                  outlineOpen={outlineOpen}
-                  onToggleOutline={() => setOutlineOpen((o) => !o)}
-                  findBar={findBar}
-                  findMode={findMode}
-                  onRequestFind={onRequestFind}
-                  onRequestReplace={onRequestReplace}
-                />
-              );
-            }}
-          />
-          </Suspense>
+      <div className="flex h-full w-full">
+        {/* The tool bar is docked in its own row inside the vendor layout (renderToolbar), so the
+            paged viewport starts below it in both modes. */}
+        <div className="vr-docx h-full min-w-0 flex-1 overflow-auto" onWheel={onWheelZoom}>
+          <style>{epThemeCss}</style>
+          <div ref={paneRef} className="h-full w-full">
+            <Suspense fallback={null}>
+            <DocxEditor
+              key={loadKey}
+              ref={ref}
+              documentBuffer={buffer}
+              mode={readOnly ? "viewing" : editMode}
+              onModeChange={(next) => {
+                if (next !== "viewing") setEditMode(next);
+              }}
+              author={reviewName}
+              comments={comments}
+              onCommentsChange={setComments}
+              onSave={(bytes) => {
+                if (exportingRef.current) return;
+                markDocxExport(bytes, docxEditCount(documentPath));
+                onSave(bytes);
+              }}
+              onChange={markEdited}
+              showOutline={outlineOpen}
+              showOutlineButton={false}
+              disableFindReplaceShortcuts
+              onEditorViewReady={onEditorViewReady}
+              renderToolbar={(context) => {
+                ctxRef.current = context;
+                return (
+                  <HostDocxToolbar
+                    context={context}
+                    readOnly={readOnly}
+                    outlineOpen={outlineOpen}
+                    onToggleOutline={() => setOutlineOpen((o) => !o)}
+                    findBar={findBar}
+                    findMode={findMode}
+                    onRequestFind={onRequestFind}
+                    onRequestReplace={onRequestReplace}
+                    railTab={railTab}
+                    onSelectRailTab={(tab) => setRailTab((open) => (open === tab ? null : tab))}
+                    editMode={editMode}
+                    onSetEditMode={readOnly ? undefined : setEditMode}
+                    onOpenHeaderFooter={readOnly ? undefined : openHeaderFooter}
+                  />
+                );
+              }}
+            />
+            </Suspense>
+          </div>
+          {textFallback && <DocxTextFallback text={textFallback} />}
         </div>
-        {textFallback && <DocxTextFallback text={textFallback} />}
+        {railTab && (
+          <DocxReviewRail
+            tab={railTab}
+            onSelectTab={setRailTab}
+            onClose={() => setRailTab(null)}
+            view={editorView}
+            editorRef={ref}
+            editable={!readOnly}
+            suggesting={editMode === "suggesting"}
+            version={docVersion}
+            comments={comments}
+            onCommentsChange={setComments}
+            onEdited={markEdited}
+            reviewName={reviewNameInput}
+            onReviewNameChange={changeReviewName}
+          />
+        )}
       </div>
     </div>
   );

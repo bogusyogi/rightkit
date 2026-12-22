@@ -43,11 +43,14 @@ window and the CLI are thin clients.
 - Every call checks that the caller is signed by `signer` (`PeerPolicy`: macOS team identifier, Windows Authenticode
   signer). The `hello` app label only picks the method list.
 - The window app may call every `vault.*` method except the agent endpoint's. The CLI app may call `CLI_METHODS` only:
-  `vault.status`, `vault.lock`, `vault.list`, `vault.matches`, `vault.generate`. It can never reveal, unlock, save or
-  delete, and it gets no `vault.agent.*` method.
+  `vault.status`, `vault.lock`, `vault.list`, `vault.matches`, `vault.generate`. It can never unlock, save or
+  delete, and it gets no `vault.agent.*` method. Beside them it has `OWNER_LINE_METHODS`: it asks for named fields with
+  `vault.owner.request`, the window shows the request (`vault.owner.pending`) and answers it (`vault.owner.decide`), and
+  `vault.owner.result` gives the values once, on that connection, within two minutes. The program and arguments of a run are
+  the caller's own words: the window must say so.
 - `BrokerConfig::agent_app(label)` adds the agent endpoint (the MCP server). That label may call `AGENT_METHODS` only and
   none of the window's or the CLI's methods; its calls do not refresh the idle lock. Unset, there is no agent endpoint.
-- `BrokerConfig::extension_app(label)` adds the browser extension's endpoint (the native messaging host). That label may call `EXTENSION_METHODS` only: `vault.status`, `vault.matches`, `vault.reveal` and `vault.capture`. The engine limits its `vault.reveal` to the `password` of a login the `url` parameter matches exactly, and `vault.capture` only queues a login in memory for the owner (the window empties the queue with `vault.capture.take`). An empty, `*` or colliding label is ignored. Unset, there is no extension endpoint.
+- `BrokerConfig::extension_app(label)` adds the browser extension's endpoint (the native messaging host). That label may call `EXTENSION_METHODS` only: `vault.status`, `vault.matches`, `vault.reveal`, `vault.totp`, `vault.capture`, `vault.generate`, `vault.fill.list` and `vault.fill.reveal`. The engine limits its `vault.reveal` to the `password` of a login the `url` parameter matches exactly, and `vault.capture` only queues a login in memory for the owner (the window empties the queue with `vault.capture.take`). An empty, `*` or colliding label is ignored. Unset, there is no extension endpoint.
 - The keys drop after `idle_lock` without a call (5 minutes by default; checked every 5 s), on `Broker::lock_now` (call it
   on session lock, suspend and user switch) and when the broker drops.
 
@@ -102,6 +105,12 @@ window and the CLI are thin clients.
 
 Every sealed value is XChaCha20-Poly1305 with a fresh random nonce. Its associated data binds the format, account, purpose, collection, item and revision, so a record moved to another slot fails authentication. `KdfParams` is bounded both ways: a file asking for less than 19 MiB or more than 1 GiB of Argon2id memory is refused.
 
+## Attachments
+
+`attachment::Attachment::seal(name, input, output)` seals a file of up to 50 MB in 64 KiB chunks: STREAM over XChaCha20-Poly1305 (`aead-stream`), with a new random key for each file. `open` and `verify` refuse a file that was changed, cut short, reordered or added to. The key, name and size go into a secret field of the item, `attachment.<id>`.
+
+The engine keeps the sealed files in `<vault file name>.attachments`, each named by a random id. Anyone who can read that folder sees how many there are and how large each is. A sealed file is deleted when no item and no earlier version refers to it.
+
 ## What the file shows
 
 Item ids, revision counters, update times and which collection an item is in. Kind, title, user name, origins, fields, secrets and collection names are sealed.
@@ -110,9 +119,9 @@ Item ids, revision counters, update times and which collection an item is in. Ki
 
 - Sync, sharing, device rosters and recovery beyond the Secret Key.
 - Passkeys (`rightkit-passkeys`) and OS-bound key release (`rightkit-credentials` `protected-key`). A host keeps the Secret Key with `SecretKey::expose_bytes` and `from_bytes` in its own credential store.
-- Tombstones and history: `delete` removes the item from the file.
+- Moving sealed attachments between devices.
 - Protection against code running as the same OS user while the vault is unlocked.
 
 ## Dependencies
 
-`argon2`, `chacha20poly1305`, `hkdf`, `sha2`, `getrandom`, `zeroize`, `serde`, `serde_json`, `thiserror`, and `rightkit-fs` for the private atomic write. Optional: `rightkit-job-queue` (`engine`), `rightkit-credentials` (`os-keystore`).
+`argon2`, `chacha20poly1305`, `aead-stream`, `hkdf`, `sha2`, `getrandom`, `zeroize`, `serde`, `serde_json`, `thiserror`, and `rightkit-fs` for the private atomic write. Optional: `rightkit-job-queue` (`engine`), `rightkit-credentials` (`os-keystore`).

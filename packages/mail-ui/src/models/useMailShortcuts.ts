@@ -7,6 +7,7 @@ import { chordSteps } from "@rightkit/react-shell";
 import { useAppStore, APP_OF } from "../store/index.js";
 import { computeListSource, keyOf, type Folder } from "../lib/mail.js";
 import type { Thread } from "../lib/ipc.js";
+import { actionScope, getListToolbarActions } from "../lib/folderActions.js";
 import { mailHost, mailLabels, type AppViewId } from "../lib/host.js";
 import {
   APP_SWITCHER_VIEW_BY_ID,
@@ -99,7 +100,18 @@ export function useMailShortcuts(options: MailShortcutOptions) {
       shortcutDef("archive", byView(() => st().actOnOpen("archive"), bulkOnList("archive")), { when: inboxReady }),
       shortcutDef("trash", byView(() => st().actOnOpen("trash"), bulkOnList("trash")), { when: inboxReady }),
       shortcutDef("spam", byView(() => st().actOnOpen("spam")), { when: inboxReady }),
-      shortcutDef("snooze", byView(() => st().setCustomSnoozeOpen(true)), { when: inboxReady }),
+      shortcutDef("snooze", byView(() => st().setCustomSnoozeOpen(true), () => {
+        // In the list: the selection, else the focused thread, and the date picker over it.
+        const s = st();
+        const scope = actionScope(s.folder, s.query, s.searchHere, s.activeLabel);
+        if (!getListToolbarActions(scope).includes("snooze")) return false;
+        const t = focused();
+        if (s.selected.size === 0) {
+          if (!t) return false;
+          s.toggleSelect(t);
+        }
+        s.setListSnoozeOpen(true);
+      }), { when: inboxReady }),
       shortcutDef("star", byView(() => st().toggleStar(), () => { const t = focused(); if (t) st().toggleStarRow(t); }), { when: inboxReady }),
       shortcutDef("label", byView(() => st().setLabelPickerOpen(true)), { when: inboxReady }),
       shortcutDef("markRead", readUnread("read"), { when: inboxReady }),
@@ -113,13 +125,14 @@ export function useMailShortcuts(options: MailShortcutOptions) {
       shortcutDef("compose", () => st().openCompose(), { when: () => inboxReady() && st().accounts.length > 0 }),
       shortcutDef("reply", replyTo(false), { when: inboxReady }),
       shortcutDef("replyAll", replyTo(true), { when: inboxReady }),
-      shortcutDef("forward", byView(() => { const m = lastMsg(); if (m) st().openForward(m); }), { when: inboxReady }),
+      shortcutDef("forward", byView(() => { const m = [...st().threadMsgs].reverse().find((x) => !x.draft); if (m) st().openForward(m); }), { when: inboxReady }),
       shortcutDef("composeEscape", () => L().closeCompose(), { when: () => !!st().compose, allowInInput: true }),
       ...GO_FOLDERS.map(([id, folder]) =>
         shortcutDef(id, () => {
           st().setFolder(folder);
           st().setActiveLabel(null);
           st().setOpenThread(null);
+          st().setQuery("");
         }, { when: inboxReady }),
       ),
     ];

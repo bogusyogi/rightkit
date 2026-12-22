@@ -3,7 +3,7 @@ import { useCommandPalette } from "./useCommandPalette.js";
 import { useDistractionFree } from "./useDistractionFree.js";
 import { useGlobalShortcuts } from "./useGlobalShortcuts.js";
 import { buildCopyAsMarkdown, buildCopyRendered, buildExportMarkdown } from "./markdownPaletteActions.js";
-import type { LoadedDocument } from "@rightkit/document-core/documents/types";
+import type { LoadedDocument, ReadEditMode } from "@rightkit/document-core/documents/types";
 import type { createBlockDraftRegistry } from "@rightkit/document-core/app/blockDrafts";
 import type { useDocuments } from "./useDocuments.js";
 import type { useFormatApis } from "./useFormatApis.js";
@@ -28,6 +28,9 @@ export interface AppCommandsInput {
   recents: ReturnType<typeof useLibrary>["recents"];
   active: LoadedDocument | null;
   activeEditable: boolean;
+  activeReadEdit: ReadEditMode;
+  toggleEdit: () => void;
+  beginEdit: () => void;
   activeTextLike: boolean;
   activeText: string;
   copyContents: (() => void) | null;
@@ -37,6 +40,7 @@ export interface AppCommandsInput {
   docxMenu: Formats["docxMenu"];
   markdownExport: Formats["markdownExport"];
   handlePrint: Formats["handlePrint"];
+  handleSaveAsPdf: Formats["handleSaveAsPdf"];
   openFromClipboard: ReturnType<typeof useOpenFromClipboard>;
   cycleTab: Tab["cycleTab"];
   jumpToTab: Tab["jumpToTab"];
@@ -66,6 +70,9 @@ export function useAppCommands({
   recents,
   active,
   activeEditable,
+  activeReadEdit,
+  toggleEdit,
+  beginEdit,
   activeTextLike,
   activeText,
   copyContents,
@@ -75,6 +82,7 @@ export function useAppCommands({
   docxMenu,
   markdownExport,
   handlePrint,
+  handleSaveAsPdf,
   openFromClipboard,
   cycleTab,
   jumpToTab,
@@ -98,6 +106,8 @@ export function useAppCommands({
     recents,
     active,
     activeEditable,
+    editing: activeReadEdit === "edit",
+    toggleEdit,
     titleFor: docs.titleFor,
     activate: docs.activate,
     openRecent: docs.openRecent,
@@ -107,6 +117,7 @@ export function useAppCommands({
     onSave: docs.onSave,
     onSaveAs: docs.onSaveAs,
     onPrint: handlePrint,
+    onSaveAsPdf: handleSaveAsPdf,
     docxMenu,
     onChangeView,
     settings,
@@ -130,6 +141,8 @@ export function useAppCommands({
   useGlobalShortcuts({
     active,
     activeEditable,
+    toggleEdit,
+    beginEdit,
     searchProvider,
     canOpenFind,
     docxMenu,

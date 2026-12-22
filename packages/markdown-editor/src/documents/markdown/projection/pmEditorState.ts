@@ -34,6 +34,7 @@ import {
   type MarkdownTableContext,
 } from "../tables/markdownTableCommands.js";
 import { codeFenceHighlightPlugin } from "../codeFence/codeFenceHighlight.js";
+import { markdownFocusTypewriterPlugin } from "../focusTypewriter/markdownFocusTypewriter.js";
 import {
   canMoveMarkdownBlock,
   computeMoveMarkdownBlock,
@@ -263,6 +264,7 @@ export function createStateFromMergedDoc(
       keymap(baseKeymap),
       ...markdownTablePlugins(),
       codeFenceHighlightPlugin(),
+      markdownFocusTypewriterPlugin(),
     ],
   });
 }

@@ -1,0 +1,22 @@
+# Changelog
+
+## 0.1.0
+- `drafts.send_email` errors that leave nothing in the outbox start with `not queued: `; a sent message whose outcome cannot be recorded says not to resend it.
+- `mail.list_attachments` fetches a listing stored without Content-IDs once more, and falls back to the stored one when Gmail cannot be asked.
+- `mail.list_threads` pages by cursor with optional `unread_only`, `sort`, `limit`; new `mail.count_threads`.
+- Mail is polled every 15 s while the window is focused (`sync.set_focus`); new unread inbox mail and ended snoozes are events (`NewMail`, `SnoozeDue`); download-all runs in its own loop at 150 messages a minute per account and waits when Gmail asks.
+- Attachment lists and inline images work offline, `mail.clear_attachment_cache` is new, the cache key is kept in the OS credential store and saved files are marked as downloaded on macOS.
+
+- `mail.search_threads` takes an optional `offset` for relevance order.
+- `mail.bulk_action` takes `mute`; it and `mail.relabel` report the labels they changed, and the new `mail.undo_labels` reverses exactly those, offline included; `mail.snooze_thread` and `mail.unsnooze_thread` return the wake time they replaced.
+- `drafts.send_email` refused by the app lock before the outbox row exists says so in its own words, apart from a lock that lands later.
+- Remote images load by default only for a profile that saved that choice.
+- Add `workspace.message_invite`, `workspace.answer_invite` and `settings.replace_filter`.
+- Compose safety: encrypted local drafts (`drafts.local_*`), `drafts.discard_gmail_draft`, a sent message's Gmail draft is removed, recipients are checked before a send, and replies carry RFC 822 Message-IDs.
+- A scheduled send that failed, offline included, is retried by the sync loop once its time has passed; only the quit drain retried it.
+- Each background sync writes one timing line to the performance log: duration, peak parallel fetches, rate-limit replies and waits.
+- `LicencePolicy::free_accounts`: the engine refuses a new account at that count without Pro; connected accounts and re-authorisation are unaffected.
+- First release: the UI-free engine of a desktop mail app behind a host-supplied configuration.
+- `data_move`: `remove_stopped_copy`, `leftovers` (backups included) and `old_left_notice` for the shell; a side file in a new folder with no database is refused unless the move records it.
+- A send that never reached Gmail uses up none of its attempts, given-up sends take no place in the retry sweep or
+  the quit drain, and `drafts.outbox_send_again` sends a given-up one again.

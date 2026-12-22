@@ -6,12 +6,10 @@ import { invoke } from "./invoke.js";
 
 /** Open a web/mailto URL in the system browser (Unsubscribe links, etc.), through the shell. */
 export function openExternal(url: string): Promise<void> {
-  const target = url.trim();
-  // A space can smuggle extra arguments to shell-backed URL handlers on some platforms; the shell
-  // command checks the scheme, the length and control characters, not the space.
-  if (target.includes(" ")) {
-    return Promise.reject("refusing to open a URL containing whitespace or control characters");
-  }
+  // A space can smuggle extra arguments to shell-backed URL handlers on some platforms, so none
+  // reaches the shell: each is written %20. The shell command still checks the scheme, the length,
+  // control characters and any other whitespace.
+  const target = url.trim().replace(/ /g, "%20");
   return invoke<void>("rk_shell_open_external", { url: target });
 }
 

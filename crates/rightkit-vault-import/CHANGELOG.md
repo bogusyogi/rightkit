@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0
+
+- Requires `rightkit-password-vault` 0.3.0.
+- **Breaking:** `ImportedItem` has `meta` (tags, sections, template, favourite). `SourceFormat` has new formats.
+- Reads KeePass KDBX 3.1 and 4 (password, key file or both), password-protected Bitwarden JSON, and Apple Passwords, Chrome, Firefox, LastPass, Dashlane, Keeper, Proton Pass and RoboForm exports. A database that asks for more than 1 GiB of memory, or for far more work than a real one, is refused before any key is derived.
+- `commit::plan` and `commit::commit`: put a batch in a vault, saving only what is missing. The same account with other content is never overwritten or dropped without a report.
+- `to_cxf` writes a FIDO Credential Exchange document and lists every field it could not carry. `export_encrypted_reported` does the same for the sealed export, which now keeps item details. `to_cxf` takes the exporting app's name.
+- Attached files are not exported. `not_carried` names each one, and their keys are left out of every export.
+- An item counts as already present only when the vault's copy has every one of its origins.
+
 ## 0.1.1
 
 - Aligned `rightkit-password-vault` dependency to `0.2.4` for compatibility with TOTP and CAS edit support (RightPass RP-C42..RP-C46).

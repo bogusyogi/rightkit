@@ -54,7 +54,12 @@ export function useHtmlBlockDrafts({
     draftPageRef.current = activePath;
     if (previousPath !== activePath) {
       const previousIdentity = { documentPath: entryPath, pagePath: previousPath };
-      void blockDrafts.resolve(previousIdentity, "view-change", "discard");
+      // Typed text is never dropped here: a modified draft stays open for its own Done/save path.
+      void blockDrafts.resolve(
+        previousIdentity,
+        "view-change",
+        blockDrafts.hasModifiedDraft(previousIdentity) ? "stay" : "discard",
+      );
       if (safeTarget?.pagePath === previousPath) {
         setSafeTarget(null);
         restoreInteractiveAfterTransientEdit();
@@ -95,18 +100,20 @@ export function useHtmlBlockDrafts({
     setSafeTarget,
   ]);
 
-  // Entering Read mid-edit: the authoring row and overlay unmount, so discard the transient
-  // draft, release the safe target, drop any pending interactive→safe handoff, and close the
-  // drawer state so it can't spring back open on return to Edit via a stale pending range.
+  // Entering Read mid-edit: the authoring row and overlay unmount, so drop the transient draft
+  // (a draft with typed text is kept), release the safe target, drop any pending interactive→safe
+  // handoff, and close the drawer state so it can't spring back open on return to Edit via a stale
+  // pending range.
   useEffect(() => {
     if (!readOnly) return;
     pendingSafeTargetRef.current = null;
     if (drawerOpen) setDrawerOpen(false);
     if (safeTarget) {
+      const identity = { documentPath: entryPath, pagePath: activePath };
       void blockDrafts.resolve(
-        { documentPath: entryPath, pagePath: activePath },
+        identity,
         "view-change",
-        "discard",
+        blockDrafts.hasModifiedDraft(identity) ? "stay" : "discard",
       );
       setSafeTarget(null);
       restoreInteractiveAfterTransientEdit();

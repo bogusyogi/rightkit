@@ -1,4 +1,4 @@
-import type { ReactEventHandler } from "react";
+import type { CSSProperties, ReactEventHandler } from "react";
 import ReactCrop, { type PercentCrop } from "react-image-crop";
 import "react-image-crop/dist/ReactCrop.css";
 import type { CropRect } from "./imageEdit.js";
@@ -35,7 +35,15 @@ export function ImageCropTool({
       ruleOfThirds
       onChange={(_, percent) => onChange(fromPercentCrop(percent, imageSize))}
       className="rk-iv-crop"
-      style={{ width: imageSize.width, height: imageSize.height }}
+      // The library's own handle and selection focus colour is a fixed blue; point it at the viewer's
+      // focus colour so keyboard focus on a crop handle matches the other image controls.
+      style={
+        {
+          width: imageSize.width,
+          height: imageSize.height,
+          "--rc-focus-color": "var(--_rkiv-input-focus)",
+        } as CSSProperties
+      }
     >
       <img
         src={src}

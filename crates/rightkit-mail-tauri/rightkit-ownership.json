@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-mail-tauri",
+  "capabilities": [
+    {
+      "capability": "mail-tauri",
+      "summary": "Tauri commands for a desktop mail app over rightkit-mail-engine: invoke handler, event bridge, approval announcement, image protocol, app-lock commands and quit hand-off.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

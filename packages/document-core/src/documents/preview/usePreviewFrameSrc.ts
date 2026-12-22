@@ -24,6 +24,7 @@ export type PreviewFrameSource =
 export function usePreviewFrameSrc(kind: PreviewKind, html: string): PreviewFrameSource {
   const native = inTauriWebview();
   const [entry, setEntry] = useState<{
+    kind: PreviewKind;
     html: string;
     result: { src: string; token: string } | { message: string };
   } | null>(null);
@@ -35,24 +36,24 @@ export function usePreviewFrameSrc(kind: PreviewKind, html: string): PreviewFram
     registeredPreviewSrc(kind, html).then(
       (registered) => {
         if (cancelled) {
-          void revokePreview(registered.token);
+          void revokePreview(registered.token, kind);
           return;
         }
         token = registered.token;
-        setEntry({ html, result: { src: registered.src, token: registered.token } });
+        setEntry({ kind, html, result: { src: registered.src, token: registered.token } });
       },
       (error) => {
-        if (!cancelled) setEntry({ html, result: { message: errorMessage(error) } });
+        if (!cancelled) setEntry({ kind, html, result: { message: errorMessage(error) } });
       },
     );
     return () => {
       cancelled = true;
-      if (token) void revokePreview(token);
+      if (token) void revokePreview(token, kind);
     };
   }, [native, kind, html]);
 
   if (!native) return { mode: "srcdoc" };
-  if (!entry || entry.html !== html) return { mode: "pending" };
+  if (!entry || entry.kind !== kind || entry.html !== html) return { mode: "pending" };
   return "src" in entry.result
     ? { mode: "src", src: entry.result.src, token: entry.result.token }
     : { mode: "failed", message: entry.result.message };

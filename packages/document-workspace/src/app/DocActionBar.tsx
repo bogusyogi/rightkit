@@ -20,6 +20,8 @@ interface Props {
   onSave: () => void;
   onSaveAs: () => void;
   onPrint: () => void;
+  /** Absent for formats that are already a PDF or cannot be laid out for print. */
+  onSaveAsPdf?: () => void;
   onClose: () => void;
   onChangeView: (v: ViewMode) => void;
   onEditImageExternal?: () => void;
@@ -42,6 +44,7 @@ function DocumentMenusImpl({
   onSave,
   onSaveAs,
   onPrint,
+  onSaveAsPdf,
   onClose,
   onChangeView,
   onEditImageExternal,
@@ -54,6 +57,7 @@ function DocumentMenusImpl({
   | "onSave"
   | "onSaveAs"
   | "onPrint"
+  | "onSaveAsPdf"
   | "onClose"
   | "onChangeView"
   | "onEditImageExternal"
@@ -69,6 +73,7 @@ function DocumentMenusImpl({
         onSave={onSave}
         onSaveAs={onSaveAs}
         onPrint={onPrint}
+        onSaveAsPdf={onSaveAsPdf}
         onClose={onClose}
         onChangeView={onChangeView}
         onEditImageExternal={onEditImageExternal}
@@ -86,6 +91,7 @@ function DocumentMenusImpl({
       onSave={onSave}
       onSaveAs={onSaveAs}
       onPrint={onPrint}
+        onSaveAsPdf={onSaveAsPdf}
       onClose={onClose}
       onChangeView={onChangeView}
       onEditImageExternal={onEditImageExternal}
@@ -203,6 +209,8 @@ function NativeDocumentMenus(
     | "onSave"
     | "onSaveAs"
     | "onPrint"
+    | "onSaveAsPdf"
+  | "onSaveAsPdf"
     | "onClose"
     | "onChangeView"
     | "onEditImageExternal"
@@ -234,18 +242,15 @@ function DocumentModeControlsImpl({
   onChangeView,
   readOnly = false,
 }: Pick<Props, "doc" | "view" | "onChangeView" | "readOnly">) {
-  // Read mode: the md "source" button and the mdx preview/source switch only reach editing
-  // surfaces — hide them. HTML's scripts ON/OFF knob is a viewing control and stays.
-  // Markdown's format bar carries its own Source button, so the title bar only offers the way back
-  // to the live editor while the raw source is open. Read-only MDX hides its switch too.
-  // One fixed view switch (right capsule of the document bar) in every mode — it never moves
-  // between the format bar and the title bar. Read-only MDX hides it.
-  const hideViewSwitch = readOnly && doc.format === "mdx";
+  // The switch stays in the same place while reading; raw source only shows while editing, so
+  // reading always marks the page side as current.
   return (
     <div className="flex min-w-0 items-center gap-2 font-sans text-chrome-sm text-muted-2">
-      {!hideViewSwitch && (
-        <ViewSwitch format={doc.format} view={view} onChangeView={onChangeView} />
-      )}
+      <ViewSwitch
+        format={doc.format}
+        view={readOnly ? "preview" : view}
+        onChangeView={onChangeView}
+      />
       <ScriptsSwitch format={doc.format} view={view} onChangeView={onChangeView} />
     </div>
   );
@@ -312,6 +317,14 @@ function DocxMenus({
               }}
             >
               Print
+            </Item>
+            <Item
+              onRun={() => {
+                api.saveAsPdf();
+                close();
+              }}
+            >
+              Save as PDF…
             </Item>
             <Item
               hint={shortcutLabel("mod+w")}
@@ -464,6 +477,7 @@ function TextMenus({
   onSave,
   onSaveAs,
   onPrint,
+  onSaveAsPdf,
   onClose,
   onChangeView,
   onEditImageExternal,
@@ -474,6 +488,8 @@ function TextMenus({
   onSave: () => void;
   onSaveAs: () => void;
   onPrint: () => void;
+  /** Absent for formats that are already a PDF or cannot be laid out for print. */
+  onSaveAsPdf?: () => void;
   onClose: () => void;
   onChangeView: (v: ViewMode) => void;
   onEditImageExternal?: () => void;
@@ -554,6 +570,16 @@ function TextMenus({
             >
               Print
             </Item>
+            {onSaveAsPdf && (
+              <Item
+                onRun={() => {
+                  onSaveAsPdf();
+                  close();
+                }}
+              >
+                Save as PDF…
+              </Item>
+            )}
             <Item
               hint={shortcutLabel("mod+w")}
               onRun={() => {
@@ -749,8 +775,10 @@ function ViewSwitch({
 }) {
   // Segmented two-way switch that stays in one place: Markdown Editor | Source, MDX Preview | Source.
   if (format !== "md" && format !== "mdx") return null;
-  const first = format === "md" ? "Editor" : "Preview";
+  const first = "Page";
   const sourceOpen = view === "source";
+  const bothOn = view === "both";
+  const pageOn = !sourceOpen && !bothOn;
   const seg = (on: boolean) =>
     `vr-press vr-focus h-7 rounded-full px-2.5 ${
       on ? "bg-copper/[0.14] text-copper-hi" : "text-muted-2 hover:bg-ink/40 hover:text-paper"
@@ -759,14 +787,26 @@ function ViewSwitch({
     <div role="group" aria-label="View" className="flex items-center gap-0.5 select-none">
       <button
         type="button"
-        aria-pressed={!sourceOpen}
+        aria-pressed={pageOn}
         aria-label={format === "md" ? "Show live editor" : "Show MDX preview"}
         title={format === "md" ? "Live editor" : "Preview"}
         onClick={() => onChangeView("preview")}
-        className={seg(!sourceOpen)}
+        className={seg(pageOn)}
       >
         {first}
       </button>
+      {format === "md" && (
+        <button
+          type="button"
+          aria-pressed={bothOn}
+          aria-label="Show page and Markdown source side by side"
+          title="Page and source side by side"
+          onClick={() => onChangeView("both")}
+          className={seg(bothOn)}
+        >
+          Both
+        </button>
+      )}
       <button
         type="button"
         aria-pressed={sourceOpen}

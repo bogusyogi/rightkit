@@ -10,21 +10,24 @@ import {
 import {
   unreadCounts,
   listThreads,
+  countThreads,
   loadOlder,
   markThreadRead,
   markThreadUnread,
   scanFile,
   bulkAction,
-  archiveThread,
-  trashThread,
   folderCount,
   appendDiag,
   deleteDrafts,
+  relabel,
+  snoozeThread,
+  unsnoozeThread,
+  type LabelChange,
   type Thread,
 } from "../../lib/ipc.js";
+import { actionScope, bulkLeavesScope } from "../../lib/folderActions.js";
 import { appendPage, fetchNextSearchPage } from "../../lib/searchPaging.js";
 import type { AppState } from "../types.js";
-import { BULK_INVERSE } from "../types.js";
 import type { ThreadRef } from "../../lib/ipc/mail.js";
 import type { StoreGet } from "../mk.js";
 import { showDialog } from "../../hooks/dialog.js";
@@ -41,19 +44,51 @@ import {
   perfVisibility,
   SLOW_SCOPE_MS,
 } from "./mail/helpers.js";
-import { hostAppName } from "../../appName.js";
 import { mailLabels } from "../../lib/host.js";
 
 // Progress guard for "load older" pagination. `load_older` returns the count of
 // messages UPSERTED (re-fetched duplicates included), so a `before:<oldest>`
 // query that re-returns the same boundary rows reports count > 0 forever — which
 // the infinite-scroll effect turns into an endless reload loop (the "Loading
-// older…" hang at Drafts). We remember the boundary we last fetched at, per
-// scope, and stop if a fetch doesn't move it.
-let lastOlderFetch: { scope: string; oldest: number } | null = null;
+// older…" hang at Drafts). We remember the boundaries we last fetched at, per
+// scope, and stop if a fetch doesn't move them.
+let lastOlderFetch: string | null = null;
 let loadThreadsSeq = 0;
-// Name and words are read at the time of use: the host configures itself after this module loads.
-const permanentDeleteDisabled = () => mailLabels().permanentDeleteDisabled(hostAppName());
+const PAGE_SIZE = 100;
+/** The backend's largest page. */
+const MAX_PAGE = 500;
+// The scope the store's `threads` belong to, and whether they reach its last local row.
+let loaded = { scope: "", localDone: false };
+// Counts pages appended by scrolling, so a reload that started before one runs again.
+let appended = 0;
+
+/** The list query of the current view. */
+function listScope(s: ReturnType<StoreGet>) {
+  const label = s.activeLabel ?? FOLDER_LABEL[s.folder];
+  const account = s.activeLabel
+    ? s.activeAccount
+    : s.folder === "all"
+      ? null
+      : s.activeAccount;
+  const isInboxView =
+    !s.activeLabel && (s.folder === "all" || s.folder === "inbox");
+  const cat = isInboxView && !s.unreadOnly ? s.category : null;
+  const unreadOnly = s.unreadOnly;
+  const sort = s.sortMode;
+  const key = [s.folder, s.activeLabel ?? "", account ?? "*", cat ?? "", unreadOnly, sort].join("|");
+  return { label, account, cat, unreadOnly, sort, key };
+}
+
+const cursorOf = (t: Thread | undefined) =>
+  t ? { last_message_at: t.last_message_at, account_id: t.account_id, thread_id: t.thread_id } : null;
+
+/** True once `row` is at or past `mark` in the backend's (time, account, thread) order. */
+function reached(row: Thread, mark: Thread, sort: "newest" | "oldest"): boolean {
+  if (row.last_message_at !== mark.last_message_at)
+    return (row.last_message_at < mark.last_message_at) === (sort === "newest");
+  if (row.account_id !== mark.account_id) return row.account_id > mark.account_id;
+  return row.thread_id >= mark.thread_id;
+}
 type MailActions = Pick<
   AppState,
   | "refresh"
@@ -68,48 +103,86 @@ type MailActions = Pick<
   | "toggleSelect"
   | "toggleSelectAll"
   | "runBulk"
-  | "emptyFolderFlow"
-  | "deleteForeverFlow"
+  | "runRelabel"
+  | "snoozeRows"
+  | "unsnoozeRows"
   | "navTo"
   | "actOnOpen"
 >;
+
+/** The Gmail label of the rows on screen: over a search that is not the sidebar folder. */
+function rowsLabel(s: ReturnType<StoreGet>): string {
+  const acting = actionScope(s.folder, s.query, s.searchHere, s.activeLabel);
+  return s.activeLabel && (!s.query.trim() || (acting === "search" && s.searchHere))
+    ? s.activeLabel
+    : FOLDER_LABEL[acting === "search" ? "allmail" : acting];
+}
+
+/** Re-read the rows in view after a change. Unlike bumping reloadKey, this leaves the
+ *  selection and keyboard focus alone. A search runs again. */
+function reloadRows(get: StoreGet) {
+  const s = get();
+  if (s.query.trim()) s.setSearchRun((n) => n + 1);
+  else void s.loadThreads();
+}
 
 export function mailActions(get: StoreGet): MailActions {
   return {
     refresh: () => refreshAction(get),
     refreshAfterSync: () => refreshAfterSyncAction(get),
     refreshStaticSettings: () => refreshStaticSettingsAction(get),
-    loadThreads: async () => {
+    loadThreads: async (grow = 0) => {
       const s = get();
       const seq = ++loadThreadsSeq;
       const started = nowMs();
-      const label = s.activeLabel ?? FOLDER_LABEL[s.folder];
-      const account = s.activeLabel
-        ? s.activeAccount
-        : s.folder === "all"
-          ? null
-          : s.activeAccount;
-      const isInboxView =
-        !s.activeLabel && (s.folder === "all" || s.folder === "inbox");
-      const cat = isInboxView && !s.unreadOnly ? s.category : null;
+      const scope = listScope(s);
+      const { label, account, cat, unreadOnly, sort } = scope;
+      // A reload of the same scope reads back as far as the pages already shown.
+      const same = loaded.scope === scope.key;
+      const shown = same ? s.threads : [];
+      const mark = shown[shown.length - 1];
+      const want = Math.max(PAGE_SIZE, shown.length + grow);
+      const appendedBefore = appended;
+      if (!same) s.setThreadTotal(null);
       s.setThreadsLoading(true);
+      countThreads(account, label, cat, unreadOnly)
+        .then((n) => {
+          if (seq === loadThreadsSeq) s.setThreadTotal(n);
+        })
+        .catch(() => {});
       try {
-        const next = await listThreads(account, label, cat);
+        let rows: Thread[] = [];
+        let done = false;
+        while (!done && (rows.length < want || (mark && !reached(rows[rows.length - 1], mark, sort)))) {
+          const limit = Math.min(MAX_PAGE, Math.max(PAGE_SIZE, want - rows.length));
+          const before = cursorOf(rows[rows.length - 1]);
+          const page = await listThreads(account, label, cat, { unreadOnly, sort, before, limit });
+          if (seq !== loadThreadsSeq) return;
+          rows = rows.concat(page);
+          done = page.length < limit;
+        }
         const ms = Math.round(nowMs() - started);
         if (ms >= SLOW_SCOPE_MS) {
           appendSlowDiag(
-            `THREAD load_threads ms=${ms} rows=${next.length} account=${account ?? "*"} label=${label} category=${cat ?? "-"} visibility=${perfVisibility()}`,
+            `THREAD load_threads ms=${ms} rows=${rows.length} account=${account ?? "*"} label=${label} category=${cat ?? "-"} visibility=${perfVisibility()}`,
           );
         }
-        if (seq !== loadThreadsSeq) return;
-        s.setThreads((prev) => mergeThreadRows(prev, next));
+        if (appended !== appendedBefore) return get().loadThreads(grow);
+        let end = Math.min(rows.length, want);
+        if (mark) {
+          const at = rows.findIndex((r, i) => i >= want - 1 && reached(r, mark, sort));
+          end = at < 0 ? rows.length : at + 1;
+        }
+        loaded = { scope: scope.key, localDone: done && end === rows.length };
+        if (!loaded.localDone && !s.query.trim()) s.setNoMoreOlder(false);
+        s.setThreads((prev) => mergeThreadRows(prev, rows.slice(0, end)));
       } catch (e) {
         if (seq === loadThreadsSeq) s.setErr(String(e));
       } finally {
         if (seq === loadThreadsSeq) s.setThreadsLoading(false);
       }
     },
-    loadOlderMessages: async () => {
+    loadOlderMessages: async (auto) => {
       const s = get();
       if (s.loadingOlder || s.noMoreOlder) return;
       if (s.query.trim()) {
@@ -117,6 +190,8 @@ export function mailActions(get: StoreGet): MailActions {
         s.setLoadingOlder(true);
         try {
           const page = await fetchNextSearchPage();
+          // A replaced search's page says nothing about the new one.
+          if (page === "superseded") return;
           if (page) s.setResults((prev) => appendPage(prev, page.rows));
           if (!page || page.done) s.setNoMoreOlder(true);
         } catch (e) {
@@ -127,20 +202,37 @@ export function mailActions(get: StoreGet): MailActions {
         }
         return;
       }
-      const label = s.activeLabel ?? FOLDER_LABEL[s.folder];
-      if (s.threads.length === 0) return;
-      const oldestMs = Math.min(...s.threads.map((t) => t.last_message_at));
-      const scope = `${s.folder}|${s.activeLabel ?? ""}|${s.activeAccount ?? ""}|${s.category ?? ""}|${s.unreadOnly ? "unread" : "all"}`;
-      // Reset the boundary memo when the scope changes (new folder/account/label).
-      if (lastOlderFetch && lastOlderFetch.scope !== scope)
-        lastOlderFetch = null;
-      // We already fetched at this exact boundary and it didn't move — the server
-      // is re-returning the same messages. Stop, or we loop forever.
-      if (lastOlderFetch && lastOlderFetch.oldest === oldestMs) {
+      const scope = listScope(s);
+      const { label, account, cat, unreadOnly, sort } = scope;
+      // The shown rows still belong to another scope while its first page loads.
+      if (loaded.scope !== scope.key) return;
+      // Local rows first.
+      if (!loaded.localDone) {
+        s.setLoadingOlder(true);
+        try {
+          const before = cursorOf(s.threads[s.threads.length - 1]);
+          const page = await listThreads(account, label, cat, { unreadOnly, sort, before, limit: PAGE_SIZE });
+          if (loaded.scope !== scope.key) return;
+          loaded.localDone = page.length < PAGE_SIZE;
+          appended++;
+          s.setThreads((prev) => {
+            const have = new globalThis.Set(prev.map(keyOf));
+            return prev.concat(page.filter((t) => !have.has(keyOf(t))));
+          });
+        } catch (e) {
+          s.setErr(String(e));
+          s.setNoMoreOlder(true);
+        } finally {
+          s.setLoadingOlder(false);
+        }
+        return;
+      }
+      // Oldest first ends at the newest mail, and a fetch adds rows above it, so only
+      // the button asks Gmail. `=== true`: a click handler passes its event here.
+      if (auto === true && sort === "oldest") return;
+      // Then Gmail. Snoozes exist only on this computer.
+      if (label === "SNOOZED") {
         s.setNoMoreOlder(true);
-        appendDiag(
-          `load-older: no progress at ${oldestMs} (${scope}) — halting`,
-        ).catch(() => {});
         return;
       }
       const ids = s.activeLabel
@@ -156,18 +248,33 @@ export function mailActions(get: StoreGet): MailActions {
       s.setLoadingOlder(true);
       const started = nowMs();
       try {
+        // Each account's own oldest local mail in the folder, whatever the view filters.
+        const oldest = await Promise.all(
+          ids.map(async (id) => {
+            const [row] = await listThreads(id, label, null, { sort: "oldest", limit: 1 });
+            return row?.last_message_at ?? Date.now();
+          }),
+        );
+        const boundary = `${scope.key}|${oldest.join(",")}`;
+        // We already fetched at these boundaries and they didn't move — the server
+        // is re-returning the same messages. Stop, or we loop forever.
+        if (lastOlderFetch === boundary) {
+          s.setNoMoreOlder(true);
+          appendDiag(`load-older: no progress (${boundary}) — halting`).catch(() => {});
+          return;
+        }
         const counts = await Promise.all(
-          ids.map((id) => loadOlder(id, label, oldestMs, 50)),
+          ids.map((id, i) => loadOlder(id, label, oldest[i], 50)),
         );
         const ms = Math.round(nowMs() - started);
         if (ms >= SLOW_SCOPE_MS) {
           appendSlowDiag(
-            `THREAD load_older ms=${ms} counts=${counts.join(",")} scope=${scope} visibility=${perfVisibility()}`,
+            `THREAD load_older ms=${ms} counts=${counts.join(",")} scope=${scope.key} visibility=${perfVisibility()}`,
           );
         }
-        lastOlderFetch = { scope, oldest: oldestMs };
+        lastOlderFetch = boundary;
         if (counts.reduce((a, b) => a + b, 0) === 0) s.setNoMoreOlder(true);
-        else s.setReloadKey((k) => k + 1);
+        else await get().loadThreads(PAGE_SIZE);
       } catch (e) {
         s.setErr(String(e));
         s.setNoMoreOlder(true);
@@ -264,46 +371,131 @@ export function mailActions(get: StoreGet): MailActions {
     runBulk: async (action, refs) => {
       const s = get();
       if (refs.length === 0) return;
+      const scope = rowsLabel(s);
+      // Already in Trash: there is no further delete to do.
+      if (action === "trash" && scope === "TRASH") return;
       const keys = new globalThis.Set(refs.map(keyOf));
-      if (action === "read" || action === "unread") {
-        const u = action === "unread";
-        s.setThreads((prev) =>
-          prev.map((x) => (keys.has(keyOf(x)) ? { ...x, unread: u } : x)),
-        );
-        s.setResults((prev) =>
-          prev.map((x) => (keys.has(keyOf(x)) ? { ...x, unread: u } : x)),
-        );
-      } else {
-        // archive / trash / untrash all remove the thread from the current folder.
-        s.setThreads((prev) => prev.filter((x) => !keys.has(keyOf(x))));
-        s.setResults((prev) => prev.filter((x) => !keys.has(keyOf(x))));
+      const patch: Partial<Thread> | null =
+        action === "read" || action === "unread"
+          ? { unread: action === "unread" }
+          : action === "star" || action === "unstar"
+            ? { starred: action === "star" }
+            : null;
+      if (patch) {
+        const apply = (prev: Thread[]) =>
+          prev.map((x) => (keys.has(keyOf(x)) ? { ...x, ...patch } : x));
+        s.setThreads(apply);
+        s.setResults(apply);
+      }
+      if (bulkLeavesScope(action, scope)) {
+        const drop = (prev: Thread[]) => prev.filter((x) => !keys.has(keyOf(x)));
+        s.setThreads(drop);
+        // Search still finds archived and muted mail.
+        if (action !== "archive" && action !== "mute") s.setResults(drop);
       }
       s.setSelected(new globalThis.Set());
+      let changes: LabelChange[] = [];
       try {
-        await bulkAction(refs, action);
+        changes = await bulkAction(refs, action);
       } catch (e) {
         s.setErr(String(e));
       }
+      reloadRows(get);
       unreadCounts()
         .then(s.setCounts)
         .catch(() => {});
       folderCount("DRAFT", s.activeAccount)
         .then(s.setDraftCount)
         .catch(() => {});
-      const inverse = BULK_INVERSE[action];
-      if (inverse)
-        s.showUndo(mailLabels().bulkDone(action, refs.length), refs, inverse);
+      if (changes.length)
+        s.showUndo(mailLabels().bulkDone(action, refs.length), refs, "revert", changes);
     },
-    emptyFolderFlow: async (label, count) => {
+    runRelabel: async (done, groups) => {
       const s = get();
-      s.setErr(
-        mailLabels().emptyFolderRefused(label === "TRASH" ? "trash" : "spam", count, permanentDeleteDisabled()),
+      const refs = groups.flatMap((g) => g.refs);
+      if (refs.length === 0) return;
+      const scope = rowsLabel(s);
+      const gone = new globalThis.Set(
+        groups.filter((g) => g.remove.includes(scope)).flatMap((g) => g.refs.map(keyOf)),
       );
+      const marks = new globalThis.Map<string, boolean>();
+      for (const g of groups) {
+        if (!g.add.includes("IMPORTANT") && !g.remove.includes("IMPORTANT")) continue;
+        for (const r of g.refs) marks.set(keyOf(r), g.add.includes("IMPORTANT"));
+      }
+      const mark = (prev: Thread[]) =>
+        prev.map((x) => {
+          const important = marks.get(keyOf(x));
+          return important === undefined ? x : { ...x, important };
+        });
+      s.setThreads((prev) => mark(prev).filter((x) => !gone.has(keyOf(x))));
+      if (marks.size) s.setResults(mark);
+      s.setSelected(new globalThis.Set());
+      const changes: LabelChange[] = [];
+      try {
+        for (const g of groups) changes.push(...(await relabel(g.refs, g.add, g.remove)));
+      } catch (e) {
+        s.setErr(String(e));
+      }
+      reloadRows(get);
+      unreadCounts()
+        .then(s.setCounts)
+        .catch(() => {});
+      if (changes.length)
+        s.showUndo(mailLabels().bulkDone(done, refs.length), refs, "revert", changes);
     },
-    deleteForeverFlow: async (refs) => {
+    snoozeRows: async (refs, untilMs) => {
+      const s = get();
+      s.setListSnoozeOpen(false);
+      if (refs.length === 0) return;
+      const keys = new globalThis.Set(refs.map(keyOf));
+      if (bulkLeavesScope("snooze", rowsLabel(s))) {
+        const drop = (prev: Thread[]) => prev.filter((x) => !keys.has(keyOf(x)));
+        s.setThreads(drop);
+        s.setResults(drop);
+      }
+      s.setSelected(new globalThis.Set());
+      const snoozed: (ThreadRef & { until_ms: number | null })[] = [];
+      try {
+        for (const r of refs) {
+          const before = await snoozeThread(r.account_id, r.thread_id, untilMs);
+          snoozed.push({ ...r, until_ms: before });
+        }
+      } catch (e) {
+        s.setErr(String(e));
+      }
+      reloadRows(get);
+      unreadCounts()
+        .then(s.setCounts)
+        .catch(() => {});
+      if (snoozed.length)
+        s.showUndo(mailLabels().bulkDone("snooze", snoozed.length), snoozed, "unsnooze");
+    },
+    unsnoozeRows: async (refs) => {
       const s = get();
       if (refs.length === 0) return;
-      s.setErr(permanentDeleteDisabled());
+      const keys = new globalThis.Set(refs.map(keyOf));
+      if (bulkLeavesScope("unsnooze", rowsLabel(s))) {
+        const drop = (prev: Thread[]) => prev.filter((x) => !keys.has(keyOf(x)));
+        s.setThreads(drop);
+        s.setResults(drop);
+      }
+      s.setSelected(new globalThis.Set());
+      const woken: (ThreadRef & { until_ms: number | null })[] = [];
+      try {
+        for (const r of refs) {
+          const before = await unsnoozeThread(r.account_id, r.thread_id);
+          woken.push({ ...r, until_ms: before });
+        }
+      } catch (e) {
+        s.setErr(String(e));
+      }
+      reloadRows(get);
+      unreadCounts()
+        .then(s.setCounts)
+        .catch(() => {});
+      if (woken.length)
+        s.showUndo(mailLabels().bulkDone("unsnooze", woken.length), woken, "unsnooze");
     },
     navTo: (delta) => {
       const s = get();
@@ -327,6 +519,8 @@ export function mailActions(get: StoreGet): MailActions {
     actOnOpen: (kind) => {
       const s = get();
       if (!s.openThread) return;
+      // Already in Trash: moving it there again would only claim a delete that did not happen.
+      if (kind === "trash" && s.openLabels.includes("TRASH")) return;
       // Gmail 1:1: drafts are deleted via `drafts.delete`, not `messages.modify
       // TRASH`. If the open thread carries the DRAFT label, trash becomes
       // discard. This catches every entry point (toolbar trash button, more
@@ -351,6 +545,7 @@ export function mailActions(get: StoreGet): MailActions {
             if (get().undo?.refs[0] === ref) s.clearUndo();
             s.setErr(String(e));
             s.setReloadKey((k) => k + 1);
+            s.setSearchRun((n) => n + 1);
           });
         // `drafts.delete` is permanent, so the toast offers no Undo.
         s.showUndo(mailLabels().threadDraftDiscarded, [ref], "");
@@ -381,61 +576,48 @@ const sameAsRef = (ref: ThreadRef) => (x: Thread) =>
   x.account_id === ref.account_id && x.thread_id === ref.thread_id;
 
 const refreshCounts = (s: ReturnType<StoreGet>) => {
+  if (!s.query.trim()) void s.loadThreads();
   unreadCounts()
     .then(s.setCounts)
     .catch(() => {});
 };
 
-const actArchive: ActOnOpenFn = (get, ref) => {
+/** Take the open thread out of the list, offering an Undo of exactly the labels that changed. */
+function moveOpen(get: StoreGet, ref: ThreadRef, action: "archive" | "trash" | "spam", done: string) {
   const s = get();
   const advance = nextThreadAfter(s, ref);
   s.setThreads((prev) => prev.filter((x) => !sameAsRef(ref)(x)));
   s.setResults((prev) => prev.filter((x) => !sameAsRef(ref)(x)));
-  archiveThread(ref.account_id, ref.thread_id)
-    .then(() => {
+  // Whether the toast on screen is still this move's.
+  const toasted = () => get().undo?.refs[0] === ref;
+  // Whether it is, or has timed out: a slow call still gets its Undo, never over another toast.
+  const free = () => !get().undo || toasted();
+  bulkAction([ref], action)
+    .then((changes) => {
+      if (free()) {
+        if (changes.length) s.showUndo(done, [ref], "revert", changes);
+        else s.clearUndo();
+      }
       refreshCounts(s);
       folderCount("DRAFT", s.activeAccount)
         .then(s.setDraftCount)
         .catch(() => {});
     })
-    .catch(() => {});
-  s.showUndo(mailLabels().threadArchived, [ref], "unarchive");
+    .catch((e) => {
+      // The thread is still there: report it and bring the row back.
+      if (toasted()) s.clearUndo();
+      s.setErr(String(e));
+      s.setReloadKey((k) => k + 1);
+      s.setSearchRun((n) => n + 1);
+    });
+  // A plain notice until the changes to reverse are known.
+  s.showUndo(done, [ref], "");
   advance();
-};
+}
 
-const actTrash: ActOnOpenFn = (get, ref) => {
-  const s = get();
-  const advance = nextThreadAfter(s, ref);
-  s.setThreads((prev) => prev.filter((x) => !sameAsRef(ref)(x)));
-  s.setResults((prev) => prev.filter((x) => !sameAsRef(ref)(x)));
-  trashThread(ref.account_id, ref.thread_id)
-    .then(() => {
-      refreshCounts(s);
-      folderCount("DRAFT", s.activeAccount)
-        .then(s.setDraftCount)
-        .catch(() => {});
-    })
-    .catch(() => {});
-  s.showUndo(mailLabels().threadTrashed, [ref], "untrash");
-  advance();
-};
-
-const actSpam: ActOnOpenFn = (get, ref) => {
-  const s = get();
-  const advance = nextThreadAfter(s, ref);
-  s.setThreads((prev) => prev.filter((x) => !sameAsRef(ref)(x)));
-  s.setResults((prev) => prev.filter((x) => !sameAsRef(ref)(x)));
-  bulkAction([ref], "spam")
-    .then(() => {
-      refreshCounts(s);
-      folderCount("DRAFT", s.activeAccount)
-        .then(s.setDraftCount)
-        .catch(() => {});
-    })
-    .catch(() => {});
-  s.showUndo(mailLabels().threadSpammed, [ref], "unspam");
-  advance();
-};
+const actArchive: ActOnOpenFn = (get, ref) => moveOpen(get, ref, "archive", mailLabels().threadArchived);
+const actTrash: ActOnOpenFn = (get, ref) => moveOpen(get, ref, "trash", mailLabels().threadTrashed);
+const actSpam: ActOnOpenFn = (get, ref) => moveOpen(get, ref, "spam", mailLabels().threadSpammed);
 
 const actRead: ActOnOpenFn = (get, ref) => {
   const s = get();

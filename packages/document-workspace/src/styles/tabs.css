@@ -76,31 +76,33 @@
 /* ── Tab ────────────────────────────────────────────────────────────────── */
 .vr-tab {
   position: relative;
-  /* An explicit width (not just flex-basis) so the shrink-to-fit scroller sizes itself from
-     220px tabs rather than from each tab's text. */
-  flex: 0 1 auto;
-  width: 220px;
-  min-width: 104px;
-  height: 40px;
+  /* Explicit width as well as basis so the shrink-to-fit scroller sizes itself from the
+     200px tabs rather than from each tab's text. Tabs shrink before the strip scrolls. */
+  flex: 0 1 200px;
+  width: 200px;
+  min-width: 44px;
+  height: 36px;
+  margin-bottom: 4px;
+  /* Narrow tabs hide their name, dirty dot and close (mockup container query). */
+  container: tab / inline-size;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 10px 0 11px;
-  border-radius: 10px 10px 0 0;
+  gap: 8px;
+  padding: 0 6px 0 10px;
+  border-radius: 10px;
   /* Muted but readable: a step toward --paper from the raw chrome-muted token. */
   color: color-mix(in srgb, var(--muted) 72%, var(--paper));
   white-space: nowrap;
   font-family: var(--app-font);
   font-size: var(--vr-text-sm);
+  font-weight: 500;
   user-select: none;
   -webkit-user-select: none;
 }
-/* Hover lifts an inactive tab into a floating chip (mockup .tab:not(.active):hover). */
+/* Hover turns an inactive tab into a rounded chip (mockup .tab:not(.on):hover). */
 .vr-tab:not(.vr-tab-active):hover {
-  background: var(--ink);
-  border-radius: 9px;
-  height: 34px;
-  margin-bottom: 3px;
+  background: var(--chrome-hover);
+  border-radius: 10px;
   color: var(--paper);
 }
 /* Quiet hairline between adjacent inactive tabs, hidden next to the active or a
@@ -124,11 +126,28 @@
 /* The active tab is reader-surface (fuses into the page — the concave corner curves
    are the TabFuseCurves SVG children). Its min-width relaxes so it can still shrink
    on very narrow windows (mockup .tab.active). */
+/* The 1px outline runs across the top and both sides; the curves (TabFuseCurves) carry it
+   round the bottom corners. Inset shadow keeps it inside the box. */
 .vr-tab-active {
   background: var(--reader-surface);
   color: var(--reader-text);
-  z-index: 2;
-  min-width: min(170px, 30%);
+  z-index: 36;
+  height: 43px;
+  margin-bottom: -1px;
+  min-width: 124px;
+  border-radius: 12px 12px 0 0;
+  box-shadow:
+    inset 0 1px 0 var(--line),
+    inset 1px 0 0 var(--line),
+    inset -1px 0 0 var(--line);
+}
+/* Narrow tabs keep only the icon (mockup container query at 76px). */
+@container tab (max-width: 76px) {
+  .vr-tab .vr-tab-name,
+  .vr-tab-dot,
+  .vr-tab:not(.vr-tab-active) .vr-tab-x {
+    display: none;
+  }
 }
 .vr-tab:focus-visible {
   outline: none;
@@ -173,7 +192,8 @@
   right: 14px;
 }
 .vr-tab:not(.vr-tab-dirty) .vr-tab-dot,
-.vr-tab-dirty:hover .vr-tab-dot {
+.vr-tab-dirty:hover .vr-tab-dot,
+.vr-tab-dirty:focus-within .vr-tab-dot {
   display: none;
 }
 
@@ -300,22 +320,23 @@
 /* Search field — focused on open; narrows by filename AND parent folder. */
 .vr-ov-q {
   width: 100%;
-  height: 30px;
+  height: 44px;
   flex: none;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--panel);
-  padding: 0 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  padding: 0 8px;
   color: var(--paper);
   font-family: var(--app-font);
-  font-size: var(--vr-text-sm);
+  font-size: 15px;
 }
 .vr-ov-q::placeholder {
   color: var(--muted);
 }
 .vr-ov-q:focus-visible {
   outline: none;
-  border-color: var(--copper);
+  box-shadow: inset 0 -2px 0 var(--copper);
 }
 
 /* Type chips with counts; zero-count chips aren't rendered. */
@@ -327,11 +348,12 @@
   margin: 8px 0;
 }
 .vr-ov-chip {
-  height: 24px;
-  padding: 0 10px;
+  height: 28px;
+  padding: 0 11px;
   border-radius: 999px;
-  font-size: var(--vr-text-sm);
-  background: var(--panel);
+  font-size: 12.5px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  background: transparent;
   color: var(--muted);
 }
 .vr-ov-chip:hover {
@@ -357,24 +379,27 @@
 .vr-ov-row {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 12px;
   width: 100%;
-  min-height: 40px;
-  padding: 4px 8px;
-  border-radius: 8px;
+  min-height: 44px;
+  padding: 7px 10px;
+  border-radius: 9px;
   text-align: left;
   color: var(--paper);
 }
 .vr-ov-row:hover {
-  background: var(--ink);
+  background: var(--chrome-hover);
 }
 .vr-ov-row:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 2px var(--copper);
+  box-shadow: inset 3px 0 0 var(--copper);
+  background: var(--pick);
 }
+/* The open tab's row takes the selected look (mockup .pal .res button[aria-selected]). */
 .vr-ov-row-active {
-  background: var(--ink);
-  font-weight: 600;
+  background: var(--pick);
+  box-shadow: inset 3px 0 0 var(--copper);
+  font-weight: 540;
 }
 .vr-ov-row-ficon {
   flex: none;
@@ -464,4 +489,16 @@
 .vr-tabstrip:not(:has(.vr-tabs[data-vr-more-end])) .vr-tab-arrow-end {
   opacity: 0.35;
   pointer-events: none;
+}
+
+/* Forced colours drop box-shadow and background, so the active tab keeps an outline. */
+@media (forced-colors: active) {
+  .vr-tab-active {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+  .vr-tab-dropbar {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
 }

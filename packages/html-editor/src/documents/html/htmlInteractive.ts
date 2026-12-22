@@ -133,7 +133,9 @@ export async function buildInteractivePreviewHtml(
           return;
         }
         const inline = doc.createElement("script");
-        inline.textContent = text;
+        // A raw end-script tag in the source would close this element early; `<\/` is the same
+        // character inside string and regex literals, so the script's value does not change.
+        inline.textContent = text.replace(/<\/(script)/gi, "<\\/$1");
         for (const attr of Array.from(script.attributes)) {
           if (attr.name.toLowerCase() !== "src") inline.setAttribute(attr.name, attr.value);
         }

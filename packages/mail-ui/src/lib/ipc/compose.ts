@@ -1,5 +1,5 @@
 import { invoke } from "./invoke.js";
-import type { ThreadRef } from "./mail.js";
+import type { LabelChange, ThreadRef } from "./mail.js";
 
 export interface OutAttachment {
   filename: string;
@@ -22,8 +22,41 @@ export interface SendReq {
 }
 
 /** Send a message (explicit user action — outbox-tracked, guarded). */
-export function sendEmail(req: SendReq): Promise<void> {
-  return invoke<void>("send_email", { req });
+export function sendEmail(req: SendReq, drafts: SendDrafts = {}): Promise<void> {
+  return invoke<void>("send_email", { req, ...drafts });
+}
+
+/** The drafts a send takes over: the local one goes when the send is queued, Gmail's when it is sent. */
+export interface SendDrafts {
+  localDraftId?: string | null;
+  gmailDraftId?: string | null;
+}
+
+/** Delete one Gmail draft by its draft id. */
+export function discardGmailDraft(accountId: string, draftId: string): Promise<void> {
+  return invoke<void>("discard_gmail_draft", { accountId, draftId });
+}
+
+// ---- Compose drafts kept in the encrypted database, never in web storage or files ----
+export interface LocalDraftKey {
+  account_id: string;
+  id: string;
+}
+
+export function putLocalDraft(accountId: string, id: string, draft: string): Promise<void> {
+  return invoke<void>("local_draft_put", { accountId, id, draft });
+}
+
+export function listLocalDrafts(): Promise<LocalDraftKey[]> {
+  return invoke<LocalDraftKey[]>("local_draft_list");
+}
+
+export function getLocalDraft(accountId: string, id: string): Promise<string | null> {
+  return invoke<string | null>("local_draft_get", { accountId, id });
+}
+
+export function deleteLocalDraft(accountId: string, id: string): Promise<void> {
+  return invoke<void>("local_draft_delete", { accountId, id });
 }
 
 // ---- Backlog: attachments / drafts / relabel / signature / block / workspace write ----
@@ -43,26 +76,27 @@ export function findDraftId(
   return invoke<string | null>("find_draft_id", { accountId, messageId });
 }
 
-/** Snooze a thread until untilMs (epoch ms) — hidden from all views but Snoozed. */
+/** Snooze a thread until untilMs (epoch ms) — hidden from all views but Snoozed.
+ *  Returns the wake time it replaced, if any. */
 export function snoozeThread(
   accountId: string,
   threadId: string,
   untilMs: number,
-): Promise<void> {
-  return invoke<void>("snooze_thread", { accountId, threadId, untilMs });
+): Promise<number | null> {
+  return invoke<number | null>("snooze_thread", { accountId, threadId, untilMs });
 }
 
-/** Wake a snoozed thread now. */
+/** Wake a snoozed thread now. Returns the wake time it cleared, if any. */
 export function unsnoozeThread(
   accountId: string,
   threadId: string,
-): Promise<void> {
-  return invoke<void>("unsnooze_thread", { accountId, threadId });
+): Promise<number | null> {
+  return invoke<number | null>("unsnooze_thread", { accountId, threadId });
 }
 
 /** Schedule a message to send at sendAt (epoch ms); fires while the app runs. */
-export function scheduleSend(req: SendReq, sendAt: number): Promise<void> {
-  return invoke<void>("schedule_send", { req, sendAt });
+export function scheduleSend(req: SendReq, sendAt: number, drafts: SendDrafts = {}): Promise<void> {
+  return invoke<void>("schedule_send", { req, sendAt, ...drafts });
 }
 
 /** Move-to / Label-as: add/remove arbitrary labels on threads. */
@@ -70,8 +104,8 @@ export function relabel(
   refs: ThreadRef[],
   addLabels: string[],
   removeLabels: string[],
-): Promise<void> {
-  return invoke<void>("relabel", { refs, addLabels, removeLabels });
+): Promise<LabelChange[]> {
+  return invoke<LabelChange[]>("relabel", { refs, addLabels, removeLabels });
 }
 
 export function getSignature(accountId: string): Promise<string> {
@@ -94,6 +128,8 @@ export interface FilterInfo {
   from: string;
   to: string;
   subject: string;
+  query: string;
+  has_attachment: boolean;
   add_labels: string[];
   remove_labels: string[];
 }
@@ -202,6 +238,9 @@ export interface OutboxRow {
   send_at: number | null;
   last_error: string | null;
   created_at: number;
+  attempts: number;
+  /** Failed with every attempt used: only "Send again" sends it. */
+  given_up: boolean;
 }
 /** Scheduled/failed outbox rows (the Outbox view). */
 export function listOutbox(): Promise<OutboxRow[]> {
@@ -210,6 +249,10 @@ export function listOutbox(): Promise<OutboxRow[]> {
 /** Cancel a scheduled/failed outbox row before it sends. */
 export function cancelOutbox(id: string): Promise<void> {
   return invoke<void>("cancel_outbox", { id });
+}
+/** Send a given-up row again, with its attempts reset. */
+export function outboxSendAgain(id: string): Promise<void> {
+  return invoke<void>("outbox_send_again", { id });
 }
 
 // ── Filter builder ──────────────────────────────────────────────────────────
@@ -226,6 +269,31 @@ export function createFilterFull(
 ): Promise<void> {
   return invoke<void>("create_filter_full", {
     accountId,
+    from,
+    to,
+    subject,
+    query,
+    hasAttachment,
+    addLabels,
+    removeLabels,
+  });
+}
+
+/** Change a filter: the new one is created first, then the old one is deleted. */
+export function replaceFilter(
+  accountId: string,
+  filterId: string,
+  from: string,
+  to: string,
+  subject: string,
+  query: string,
+  hasAttachment: boolean,
+  addLabels: string[],
+  removeLabels: string[],
+): Promise<void> {
+  return invoke<void>("replace_filter", {
+    accountId,
+    filterId,
     from,
     to,
     subject,

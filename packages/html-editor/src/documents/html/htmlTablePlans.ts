@@ -52,6 +52,8 @@ interface TableGrid {
   columnCount: number;
 }
 
+const MAX_GRID_SLOTS = 100000;
+
 function readSpanAttr(
   source: string,
   cell: HtmlElementLocation,
@@ -81,6 +83,9 @@ function buildTableGrid(
   const slots: Array<Map<number, GridSlot>> = [];
   const gridRows: TableGridRow[] = [];
   let columnCount = 0;
+  // Each span is clamped to 1000, but their product is not: cap the total slots written so a
+  // table of many maximally spanned cells cannot stall the UI thread.
+  let slotWork = 0;
   for (let r = 0; r < rows.length; r++) {
     const row = rows[r];
     const cells = cellsOfRow(source, row);
@@ -95,6 +100,9 @@ function buildTableGrid(
       while (rowMap.has(col)) col++; // skip columns covered by a rowspan from above
       const colspan = readSpanAttr(source, cell, "colspan");
       const rowspan = readSpanAttr(source, cell, "rowspan");
+      slotWork += colspan * rowspan;
+      if (slotWork > MAX_GRID_SLOTS)
+        throw new HtmlOperationError("unsupported", "Table is too large to edit safely.");
       const gridStart = col;
       const gridEnd = col + colspan;
       for (let c = col; c < gridEnd; c++)
@@ -158,6 +166,20 @@ export function tableInsertRowPlan(
   if (!anchor || anchor.tagName !== "tr")
     throw new HtmlOperationError("target-unresolved", "Anchor row does not resolve in source.");
   const grid = buildTableGrid(source, tableRange, table);
+  const rowIndex = grid.rows.findIndex((gridRow) => gridRow.row.range.start === anchor.range.start);
+  if (rowIndex === -1)
+    throw new HtmlOperationError("target-unresolved", "Anchor row is not in the target table.");
+  // A row inserted at a boundary that some rowspan crosses lands inside that span, which
+  // stretches the spanning cell and shifts the cells beside it. Refuse, as the row delete does.
+  const boundary = position === "after" ? rowIndex + 1 : rowIndex;
+  const crossesRowspan =
+    boundary > 0 &&
+    boundary < grid.rows.length &&
+    Array.from(grid.slots[boundary - 1]?.values() ?? []).some((above) =>
+      Array.from(grid.slots[boundary]?.values() ?? []).some((below) => below.cell === above.cell),
+    );
+  if (crossesRowspan)
+    throw new HtmlOperationError("ambiguous", "Row insert would split a rowspan; refusing.");
   // Use the grid's full column count (spans expanded), not the anchor row's authored
   // cell count, so the inserted row is never ragged against a spanned table.
   const columns = Math.max(1, grid.columnCount || cellCount(anchor, source));

@@ -815,6 +815,56 @@ pub enum PdfEditCommand {
         cover_color: PdfColor,
         background_proof: PdfOcrBackgroundProof,
     },
+    /// Underline or strikeout over selected text: a standard `/Underline` or `/StrikeOut`
+    /// annotation written by the composer. `quads` holds eight PDF user-space numbers per quad
+    /// (four x/y corners in the order QuadPoints uses), at most [`MAX_MARKUP_QUADS`] quads.
+    AddMarkup {
+        id: String,
+        page: u32,
+        markup: PdfMarkupKind,
+        quads: Vec<f64>,
+        color: PdfColor,
+    },
+}
+
+/// Largest number of quads one markup command may carry (one per selected line, in practice).
+pub const MAX_MARKUP_QUADS: usize = 256;
+/// Longest accepted command id; it is written into the annotation's NM entry.
+pub const MAX_MARKUP_ID_BYTES: usize = 128;
+
+/// Which text-markup annotation a command writes.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PdfMarkupKind {
+    Underline,
+    StrikeOut,
+}
+
+/// Checks markup geometry and colour before any byte is written: a whole number of quads, within
+/// the quad cap, every number finite, colour channels and alpha within 0..=1, and a bounded id.
+/// Returns the quad count on success.
+pub fn validate_markup(id: &str, quads: &[f64], color: &PdfColor) -> Result<usize, PdfEditError> {
+    if id.is_empty() || id.len() > MAX_MARKUP_ID_BYTES {
+        return Err(PdfEditError::MalformedContent);
+    }
+    if quads.is_empty() || !quads.len().is_multiple_of(8) {
+        return Err(PdfEditError::MalformedContent);
+    }
+    let count = quads.len() / 8;
+    if count > MAX_MARKUP_QUADS {
+        return Err(PdfEditError::MalformedContent);
+    }
+    if !quads.iter().all(|value| value.is_finite()) {
+        return Err(PdfEditError::MalformedContent);
+    }
+    let channels = [color.r, color.g, color.b, color.alpha];
+    if !channels
+        .iter()
+        .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
+    {
+        return Err(PdfEditError::MalformedContent);
+    }
+    Ok(count)
 }
 
 /// Returns commands that remain active after collapsing OCR corrections by line identity. The

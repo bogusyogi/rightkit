@@ -3,6 +3,7 @@ import {
   lazy,
   Suspense,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -11,6 +12,7 @@ import {
   type RefObject,
   type UIEventHandler,
 } from "react";
+import { PaneActiveContext, usePaneVisible } from "@rightkit/document-core/app/shell/docBar";
 import { useEditText } from "../../app/useEditText.js";
 import { useMirroredEditText } from "../useMirroredEditText.js";
 import { FullscreenIcon } from "../FullscreenIcon.js";
@@ -36,7 +38,13 @@ import type { MarkdownExportApi } from "@rightkit/markdown-editor/documents/mark
 import { useSettings } from "@rightkit/document-core/settings/settings";
 import { logicalSourceToPmPosition, postPmSelectionToCore } from "@rightkit/markdown-editor/documents/markdown/projection/pmSelectionBridge";
 import { publishMarkdownDocumentActivity } from "@rightkit/markdown-editor/documents/markdown/markdownDocumentActivity";
+import { useMarkdownRemoteImageSession } from "@rightkit/markdown-editor/documents/markdown/remoteImages";
 import { documentEvent } from "@rightkit/document-core/host";
+import { MarkdownPaneDivider } from "./MarkdownPaneDivider.js";
+import { useMarkdownScrollLink } from "./MarkdownScrollLink.js";
+
+/** Below this container width the Both view shows the rendered page alone. */
+const SPLIT_MIN_WIDTH = 900;
 
 // Source editor (CodeMirror) is lazy so md OPEN stays light — only the preview loads. DocumentRouter
 // prefetches this chunk when a md doc opens, so by the time the drawer is opened it's already warm
@@ -83,6 +91,21 @@ export function selectAndScrollSourceRange(view: EditorView, range: MarkdownSour
   view.focus();
 }
 
+/**
+ * Re-runs an outline jump on the next frame and after 80 and 250 ms, but only while the
+ * selection still holds what the first jump set. A caret move or edit by the user ends the retries.
+ */
+function retryJumpWhileUnchanged(view: EditorView, jump: () => void) {
+  const { anchor, head } = view.state.selection.main;
+  const retry = () => {
+    const current = view.state.selection.main;
+    if (current.anchor === anchor && current.head === head) jump();
+  };
+  requestAnimationFrame(retry);
+  window.setTimeout(retry, 80);
+  window.setTimeout(retry, 250);
+}
+
 interface Props {
   text: string;
   documentPath?: string;
@@ -112,6 +135,9 @@ interface Props {
   sourceViewStateRef?: RefObject<Record<string, SourceEditorViewState>>;
   scrollContainerRef?: RefObject<HTMLDivElement | null>;
   onScroll?: UIEventHandler<HTMLDivElement>;
+  /** Caret or selection saved with the document, as logical source offsets. */
+  restoredSelection?: { anchor: number; head: number };
+  onSelectionChange?: (selection: { anchor: number; head: number }) => void;
   /**
    * Optional: Markdown document core to wire edits through. When
    * supplied, the source editor applies edits via the core instead
@@ -119,6 +145,8 @@ interface Props {
    * default to preserve existing behavior.
    */
   markdownCore?: import("@rightkit/markdown-editor/documents/markdown/core/MarkdownDocumentCore").MarkdownDocumentCore;
+  /** Side by side (Both): the source pane sits beside the page, and a divider resizes them. */
+  sideBySide?: boolean;
 }
 
 export function MarkdownSourceDrawer({
@@ -148,6 +176,10 @@ export function MarkdownSourceDrawer({
   restoreTitle,
   expandTitle,
   showFullscreenToggle = true,
+  linkScroll,
+  onToggleLinkScroll,
+  order,
+  onFocusCapture,
   className = `relative flex min-h-0 min-w-0 flex-col bg-panel ${sourceFullscreen ? "-ml-px flex-1" : "shrink-0 border-l border-line"}`,
 }: {
   documentPath?: string;
@@ -177,11 +209,21 @@ export function MarkdownSourceDrawer({
   expandTitle?: string;
   showFullscreenToggle?: boolean;
   className?: string;
+  /** Side-by-side only: whether the page and the source scroll together. Omit outside that layout. */
+  linkScroll?: boolean;
+  onToggleLinkScroll?: () => void;
+  /** Flex order inside the split row. Side by side places the source before the page. */
+  order?: number;
+  onFocusCapture?: () => void;
 }) {
   return (
     <section
       className={className}
-      style={sourceFullscreen ? undefined : { width: `${sourceWidth}%` }}
+      onFocusCapture={onFocusCapture}
+      style={{
+        ...(sourceFullscreen ? undefined : { width: `${sourceWidth}%` }),
+        order,
+      }}
     >
       <div className="min-h-0 flex-1">
         <Suspense fallback={<MarkdownSourceFallback text={text} />}>
@@ -210,6 +252,8 @@ export function MarkdownSourceDrawer({
                 restoreTitle={restoreTitle}
                 expandTitle={expandTitle}
                 showFullscreenToggle={showFullscreenToggle}
+                linkScroll={linkScroll}
+                onToggleLinkScroll={onToggleLinkScroll}
               />
             }
             initialViewState={initialViewState}
@@ -254,19 +298,13 @@ export function useMarkdownSourceDrawer(
     const view = sourceEditorRef.current;
     if (!view) return;
     selectAndScrollSourceLine(view, lineNumber);
-    requestAnimationFrame(() => selectAndScrollSourceLine(view, lineNumber));
-    window.setTimeout(() => selectAndScrollSourceLine(view, lineNumber), 80);
-    window.setTimeout(() => selectAndScrollSourceLine(view, lineNumber), 250);
+    retryJumpWhileUnchanged(view, () => selectAndScrollSourceLine(view, lineNumber));
   }, []);
   const jumpSourceToRange = useCallback((range: MarkdownSourceRange) => {
-    const jump = () => {
-      const view = sourceEditorRef.current;
-      if (view) selectAndScrollSourceRange(view, range);
-    };
-    jump();
-    requestAnimationFrame(jump);
-    window.setTimeout(jump, 80);
-    window.setTimeout(jump, 250);
+    const view = sourceEditorRef.current;
+    if (!view) return;
+    selectAndScrollSourceRange(view, range);
+    retryJumpWhileUnchanged(view, () => selectAndScrollSourceRange(view, range));
   }, []);
 
   const drawerProps = {
@@ -327,7 +365,10 @@ export function MarkdownSplitPane({
   sourceViewStateRef,
   scrollContainerRef,
   onScroll,
+  restoredSelection,
+  onSelectionChange,
   markdownCore,
+  sideBySide = false,
 }: Props) {
   const { settings } = useSettings();
   // When the core is supplied, mirror its snapshot into local state
@@ -335,6 +376,8 @@ export function MarkdownSplitPane({
   // source editor's own updates route back through the core via the
   // legacy `onChange` path; the core is the source of truth.
   const contextCore = useMarkdownCoreOptional();
+  const shown = usePaneVisible(active);
+  useMarkdownRemoteImageSession(documentPath, shown);
   const resolvedCore = markdownCore ?? contextCore;
   const coreSnapshot = useMarkdownCoreSubscription(resolvedCore ?? undefined);
   const liveText = useEditText(
@@ -386,15 +429,28 @@ export function MarkdownSplitPane({
     [commitSurfaceChange],
   );
   const renderedText = coreSnapshot?.logicalSource ?? legacyText;
-  const mappedHeadings = useMemo(
-    () =>
-      coreSnapshot
-        ? collectSourceMapHeadings(coreSnapshot.logicalSource, coreSnapshot.sourceMap)
-        : undefined,
-    [coreSnapshot],
-  );
+  // Headings feed only the source drawer's outline, so they are built while the drawer is open.
+  const sourceDrawerOpen = showSource && !readOnly;
+  const mappedHeadings = useMemo(() => {
+    if (!sourceDrawerOpen) return [];
+    return coreSnapshot
+      ? collectSourceMapHeadings(coreSnapshot.logicalSource, coreSnapshot.sourceMap)
+      : undefined;
+  }, [coreSnapshot, sourceDrawerOpen]);
   const [caretOffset, setCaretOffset] = useState(0);
+  // Focus and typewriter aids for the rendered page. They are separate from the source drawer's
+  // own toggles, which stay on the CodeMirror surface.
+  const [renderedFocusMode, setRenderedFocusMode] = useState(false);
+  const [renderedTypewriterMode, setRenderedTypewriterMode] = useState(false);
+  const toggleRenderedFocus = useCallback(() => setRenderedFocusMode((value) => !value), []);
+  const toggleRenderedTypewriter = useCallback(
+    () => setRenderedTypewriterMode((value) => !value),
+    [],
+  );
   const [tableContext, setTableContext] = useState<MarkdownTableContext | null>(null);
+  // Side by side shows both editors but one toolbar: the one for the side being edited.
+  const paneActive = useContext(PaneActiveContext);
+  const [toolbarSide, setToolbarSide] = useState<"source" | "page">("source");
   const [toolbarState, setToolbarState] = useState<MarkdownToolbarState>({
     headingLevel: null,
     bold: false,
@@ -462,6 +518,7 @@ export function MarkdownSplitPane({
           fallbackTitle,
           theme: options?.theme ?? "current",
           remoteImages: options?.remoteImages ?? "preserve",
+          displayedImage: options?.displayedImage,
           safeHtmlEnabled: settings.markdownSafeHtml,
         });
       },
@@ -470,7 +527,8 @@ export function MarkdownSplitPane({
     return () => registerMarkdownExport(null);
   }, [active, documentPath, registerMarkdownExport, resolvedCore, settings.markdownSafeHtml]);
   const pendingSourceRangeRef = useRef<MarkdownSourceRange | null>(null);
-  const { sourceEditorRef, jumpSourceToRange, drawerProps } = useMarkdownSourceDrawer(
+  const { sourceEditorRef, sourceWidth, setSourceWidth, jumpSourceToRange, drawerProps } =
+    useMarkdownSourceDrawer(
     renderedText,
     (view, _jumpLine, jumpRange) => {
       if (view && pendingSourceRangeRef.current) {
@@ -490,7 +548,34 @@ export function MarkdownSplitPane({
   const sourceProviderRef = useRef<SearchProvider | null>(null);
   // Read mode keeps the drawer closed even if a persisted view asks for "source" — the drawer is
   // the editing surface, and Read never exposes one.
-  const drawer = showSource && !readOnly;
+  // Side by side needs two panes. Below SPLIT_MIN_WIDTH the source drawer stays closed and the page
+  // shows alone; the chosen view is kept, so widening the window brings the split back.
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [rootWidth, setRootWidth] = useState(0);
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const measure = () => setRootWidth(el.getBoundingClientRect().width);
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const roomForSplit = rootWidth === 0 || rootWidth >= SPLIT_MIN_WIDTH;
+  const drawer = showSource && !readOnly && !(sideBySide && !roomForSplit);
+  // Both panes are visible only in the side-by-side view. The page stays mounted in every case.
+  const split = drawer && sideBySide;
+  const [linkScroll, setLinkScroll] = useState(true);
+  const toggleLinkScroll = useCallback(() => setLinkScroll((value) => !value), []);
+  useMarkdownScrollLink({
+    enabled: split && linkScroll,
+    pageViewRef: hybridEditorRef,
+    sourceViewRef: sourceEditorRef,
+  });
   useCloseFindOnSurfaceChange(drawer, !!findMode, onCloseFind);
   const showSourceRef = useRef(drawer);
   showSourceRef.current = drawer;
@@ -553,9 +638,9 @@ export function MarkdownSplitPane({
   );
 
   useEffect(() => {
-    publishMarkdownDocumentActivity(documentPath, active ?? true);
+    publishMarkdownDocumentActivity(documentPath, shown);
     return () => publishMarkdownDocumentActivity(documentPath, false);
-  }, [active, documentPath]);
+  }, [shown, documentPath]);
 
   // Read mode: undo/redo mutate the doc — the listeners stay off entirely (the Edit menu that
   // fires these events is hidden too, so nothing is lost).
@@ -596,14 +681,17 @@ export function MarkdownSplitPane({
   }, [caretOffset, sourceEditorRef]);
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 bg-ink">
+    <div ref={rootRef} className="flex h-full min-h-0 min-w-0 bg-ink">
       {/* Hybrid render is ALWAYS mounted; source hides it via CSS
           so the ProseMirror view stays mounted and pointer-movement caching
-          remains free. The section's parent chain never changes shape. */}
+          remains free. The section's parent chain never changes shape. Side by side,
+          the source drawer takes a flex order before this section, so nothing remounts. */}
       <section
-        className={drawer ? "hidden" : "min-h-0 min-w-0 flex-1"}
-        aria-hidden={drawer ? true : undefined}
+        className={drawer && !split ? "hidden" : "min-h-0 min-w-0 flex-1"}
+        aria-hidden={drawer && !split ? true : undefined}
+        onFocusCapture={split ? () => setToolbarSide("page") : undefined}
       >
+        <PaneActiveContext.Provider value={paneActive && (!split || toolbarSide === "page")}>
         {/* resolvedCore is fixed for a mounted tab, and chromeHidden only hides the panel's own
               chrome — the editor's parent chain never changes shape, so toggling the source drawer
               can NEVER remount the hybrid editor (the DocumentRouter md invariant, one level down). */}
@@ -620,7 +708,7 @@ export function MarkdownSplitPane({
             tableContext={tableContext}
             toolbarState={toolbarState}
             onInsertImage={() => setImageDialogRequest((request) => request + 1)}
-            chromeHidden={drawer}
+            chromeHidden={drawer && !split}
             readOnly={readOnly}
             onToggleSource={() => onChangeView?.("source")}
             captureSelection={captureHybridSelection}
@@ -630,6 +718,10 @@ export function MarkdownSplitPane({
             findMode={findMode}
             onRequestFind={onRequestFind}
             onRequestReplace={onRequestReplace}
+            focusMode={renderedFocusMode}
+            onToggleFocus={toggleRenderedFocus}
+            typewriterMode={renderedTypewriterMode}
+            onToggleTypewriter={toggleRenderedTypewriter}
           >
             <MarkdownEditor
               text={renderedText}
@@ -638,9 +730,11 @@ export function MarkdownSplitPane({
               documentPath={documentPath}
               onOpenPath={onOpenPath}
               onSourceJump={readOnly ? revealInHybrid : openSourceAtRange}
+              restoredSelection={restoredSelection}
               onCaretOffsetChange={setCaretOffset}
               onSelectionRangeChange={(selection) => {
                 selectionRangeRef.current = selection;
+                onSelectionChange?.(selection);
               }}
               onEditorReady={(view) => {
                 hybridEditorRef.current = view;
@@ -662,7 +756,9 @@ export function MarkdownSplitPane({
               core={resolvedCore}
               mappedHeadings={mappedHeadings}
               requestImageDialog={imageDialogRequest}
-              surfaceHidden={drawer || !active}
+              focusMode={renderedFocusMode}
+              typewriterMode={renderedTypewriterMode}
+              surfaceHidden={(drawer && !split) || !shown}
               active={active}
               readOnly={readOnly}
             />
@@ -675,24 +771,43 @@ export function MarkdownSplitPane({
             documentPath={documentPath}
             onOpenPath={onOpenPath}
             onSourceJump={readOnly ? revealInHybrid : openSourceAtRange}
+              restoredSelection={restoredSelection}
             onCaretOffsetChange={setCaretOffset}
             onSelectionRangeChange={(selection) => {
               selectionRangeRef.current = selection;
+                onSelectionChange?.(selection);
             }}
             onEditorReady={(view) => {
               hybridEditorRef.current = view;
             }}
             registerSearchProvider={registerHybridProvider}
             core={resolvedCore}
-            surfaceHidden={!active}
+            focusMode={renderedFocusMode}
+            typewriterMode={renderedTypewriterMode}
+            surfaceHidden={!shown}
             active={active}
             readOnly={readOnly}
           />
         )}
+        </PaneActiveContext.Provider>
       </section>
 
+      {split && (
+        <div className="flex min-h-0 shrink-0" style={{ order: -1 }}>
+          <MarkdownPaneDivider
+            value={sourceWidth}
+            min={20}
+            max={80}
+            containerRef={rootRef}
+            onChange={setSourceWidth}
+          />
+        </div>
+      )}
+
       {drawer && (
+        <PaneActiveContext.Provider value={paneActive && (!split || toolbarSide === "source")}>
         <MarkdownSourceDrawer
+          onFocusCapture={split ? () => setToolbarSide("source") : undefined}
           documentPath={documentPath}
           text={renderedText}
           onChange={handleSourceChange}
@@ -704,10 +819,19 @@ export function MarkdownSplitPane({
           onRequestFind={onRequestFind}
           onRequestReplace={onRequestReplace}
           {...drawerProps}
-          sourceFullscreen
-          showFullscreenToggle={false}
+          sourceFullscreen={!split}
+          showFullscreenToggle={!split}
+          className={
+            split
+              ? "relative flex min-h-0 min-w-0 flex-col bg-panel shrink-0 border-r border-line"
+              : undefined
+          }
+          order={split ? -2 : undefined}
+          linkScroll={linkScroll}
+          onToggleLinkScroll={split ? toggleLinkScroll : undefined}
           markdownCore={resolvedCore ?? undefined}
         />
+        </PaneActiveContext.Provider>
       )}
     </div>
   );
@@ -725,6 +849,8 @@ export function MarkdownSourceActions({
   restoreTitle = "Restore markdown split",
   expandTitle = "Expand markdown source",
   showFullscreenToggle = true,
+  linkScroll,
+  onToggleLinkScroll,
 }: {
   headings: ReturnType<typeof collectMarkdownHeadings>;
   focusMode: boolean;
@@ -737,6 +863,8 @@ export function MarkdownSourceActions({
   restoreTitle?: string;
   expandTitle?: string;
   showFullscreenToggle?: boolean;
+  linkScroll?: boolean;
+  onToggleLinkScroll?: () => void;
 }) {
   return (
     <>
@@ -774,6 +902,15 @@ export function MarkdownSourceActions({
         onRun={onToggleTypewriter}
         width={42}
       />
+      {onToggleLinkScroll && (
+        <TBtn
+          label="Link scroll"
+          title="Link scrolling between source and page"
+          active={linkScroll}
+          onRun={onToggleLinkScroll}
+          width={84}
+        />
+      )}
       {showFullscreenToggle && (
         <TBtn
           label={<FullscreenIcon restore={sourceFullscreen} />}

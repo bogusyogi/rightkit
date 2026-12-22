@@ -1,12 +1,14 @@
 // Compose store actions: signature resolution, alias/contact-group warm-up, and
 // opening the compose drawer for a new message, reply, reply-all, or forward.
-import { htmlToText } from "../../lib/html.js";
+import { htmlToText, isHtmlSignature, plainToHtml, signatureHtml } from "../../lib/html.js";
+import { dropLocal, entryAddress, hasContent, recipientEntries, releaseEditor, saveGmail, saveLocal, snapshot, toSendReq, track } from "../../lib/composeSession.js";
 import { mailLabels } from "../../lib/host.js";
 import {
   getSignature,
   listAliases,
   warmPeopleCache,
   listContactGroups,
+  type SendAsInfo,
   type ThreadMessage,
 } from "../../lib/ipc.js";
 import type { AppState, ComposeState } from "../types.js";
@@ -14,8 +16,64 @@ import type { StoreGet } from "../mk.js";
 
 type ComposeActions = Pick<
   AppState,
-  "sigFor" | "loadAliases" | "openCompose" | "openComposeTo" | "openReply" | "openForward"
+  | "sigFor"
+  | "loadAliases"
+  | "loadSendAs"
+  | "openCompose"
+  | "openComposeTo"
+  | "openReply"
+  | "openForward"
+  | "openDraft"
+  | "minimizeCompose"
+  | "restoreCompose"
 >;
+
+/** A compose body of `before`, the signature block, `after`. An HTML signature also needs the
+ *  body as HTML; the plain text stays as the fallback. */
+function seeded(before: string, signature: string, after: string): Partial<ComposeState> {
+  const body = `${before}${signature ? `-- \n${signature}` : ""}${after}`;
+  if (!signature || !isHtmlSignature(signature)) return { body };
+  return { body, bodyHtml: `${plainToHtml(before)}-- <br>${signatureHtml(signature)}${plainToHtml(after)}` };
+}
+
+/** Record a finished Gmail save on the draft wherever it now is, and write its current version
+ *  (never the one that was sent to Gmail: it may have been edited since). */
+export function recordSaved(get: StoreGet, nonce: number, gmailDraftId: string | null): Promise<unknown> {
+  const note = (c: ComposeState) =>
+    c.nonce === nonce && c.gmailDraftId !== gmailDraftId ? { ...c, gmailDraftId, keep: true } : c;
+  get().setCompose((c) => (c ? note(c) : c));
+  if (get().minimized.some((d) => d.nonce === nonce)) get().setMinimized((all) => all.map(note));
+  const { compose, minimized } = get();
+  const now = compose?.nonce === nonce ? snapshot(compose) : minimized.find((d) => d.nonce === nonce);
+  return now?.keep ? saveLocal(now) : Promise.resolve();
+}
+
+/** Save a draft that is no longer on screen, locally and at Gmail. */
+export function persist(get: StoreGet, draft: ComposeState): void {
+  void saveLocal(draft);
+  void track(
+    saveGmail(draft, toSendReq(draft, draft.accountId, get().aliases)).then((id) =>
+      recordSaved(get, draft.nonce, id),
+    ),
+  ).catch(() => {
+    /* the local copy holds the text */
+  });
+}
+
+/** Set the open compose aside: kept as a draft when it holds something, dropped when not. */
+function stash(get: StoreGet): void {
+  const open = get().compose;
+  if (!open) return;
+  const draft = snapshot(open);
+  releaseEditor();
+  if (!hasContent(draft)) {
+    void dropLocal(draft);
+    return;
+  }
+  const kept = { ...draft, keep: true };
+  get().setMinimized((all) => [...all.filter((d) => d.nonce !== kept.nonce), kept]);
+  persist(get, kept);
+}
 
 function quoteBody(m: ThreadMessage): string {
   const when = new Date(m.internal_date).toLocaleString();
@@ -27,6 +85,30 @@ function quoteBody(m: ThreadMessage): string {
     .join("\n");
   return `${mailLabels().replyQuoteHeader(when, who)}\n${quoted}`;
 }
+
+/** How long a failed send-as load is remembered before the network is asked again. */
+const SEND_AS_RETRY_MS = 30_000;
+
+/** Who a reply-all goes to: the account's own addresses and repeats are dropped, and Cc holds
+ *  nothing already in To. An own address stays only when nobody else is there. */
+function replyAllRecipients(to: string, cc: string, isOwn: (address: string) => boolean) {
+  const seen = new Set<string>();
+  const others = (list: string) =>
+    recipientEntries(list).filter((entry) => {
+      const address = entryAddress(entry).trim().toLowerCase();
+      if (!address.includes("@") || isOwn(address) || seen.has(address)) return false;
+      seen.add(address);
+      return true;
+    });
+  const toList = others(to);
+  const ccList = others(cc);
+  if (toList.length) return { to: toList.join(", "), cc: ccList.join(", ") };
+  return { to: ccList.length ? ccList.join(", ") : to, cc: "" };
+}
+
+// Two composers opened within one millisecond (queued mailto links) must not share a nonce: the
+// second would replace the first without setting it aside.
+let lastNonce = 0;
 
 function baseCompose(accountId: string, overrides: Partial<ComposeState>): ComposeState {
   return {
@@ -40,7 +122,7 @@ function baseCompose(accountId: string, overrides: Partial<ComposeState>): Compo
     threadId: null,
     inReplyTo: null,
     showCc: false,
-    nonce: Date.now(),
+    nonce: (lastNonce = Math.max(Date.now(), lastNonce + 1)),
     attachments: [],
     gmailDraftId: null,
     ...overrides,
@@ -66,6 +148,42 @@ export async function resolveComposeSignature(
 
 export function composeActions(get: StoreGet): ComposeActions {
   const signatureLoads = new Map<string, Promise<string>>();
+  // Send-as identities by account: the last list that arrived, the load under way and the last
+  // failure. The store's `aliases` can still hold another account's.
+  const sendAs = new Map<string, SendAsInfo[]>();
+  const sendAsLoads = new Map<string, Promise<SendAsInfo[]>>();
+  const sendAsFailed = new Map<string, number>();
+
+  /** Ask for an account's send-as list. Never rejects: a failure answers with what is known. */
+  const fetchSendAs = (accountId: string): Promise<SendAsInfo[]> => {
+    const inFlight = sendAsLoads.get(accountId);
+    if (inFlight) return inFlight;
+    const known = () => sendAs.get(accountId) ?? [];
+    if (Date.now() - (sendAsFailed.get(accountId) ?? -Infinity) < SEND_AS_RETRY_MS) {
+      return Promise.resolve(known());
+    }
+    const load = listAliases(accountId)
+      .then((list) => {
+        sendAs.set(accountId, list);
+        sendAsFailed.delete(accountId);
+        return list;
+      })
+      .catch(() => {
+        sendAsFailed.set(accountId, Date.now());
+        return known();
+      })
+      .finally(() => sendAsLoads.delete(accountId));
+    sendAsLoads.set(accountId, load);
+    return load;
+  };
+
+  /** Whether `address` is the account or one of its send-as identities, as far as they are loaded:
+   *  a reply never waits on the network. */
+  const isOwn = (address: string, accountId: string): boolean => {
+    const from = address.toLowerCase();
+    if (from === accountId.toLowerCase()) return true;
+    return (sendAs.get(accountId) ?? []).some((a) => a.email.toLowerCase() === from);
+  };
 
   const loadAccountSignature = (accountId: string): Promise<string> => {
     const existing = get().accountSigs[accountId];
@@ -81,12 +199,8 @@ export function composeActions(get: StoreGet): ComposeActions {
         if (accountId === get().activeAccount) s.setSignatureState(sig);
         return sig;
       })
-      .catch(() => {
-        const s = get();
-        s.setAccountSigs((prev) => ({ ...prev, [accountId]: "" }));
-        if (accountId === get().activeAccount) s.setSignatureState("");
-        return "";
-      })
+      // Not kept: the next compose reads it again.
+      .catch(() => "")
       .finally(() => signatureLoads.delete(accountId));
 
     signatureLoads.set(accountId, promise);
@@ -108,10 +222,28 @@ export function composeActions(get: StoreGet): ComposeActions {
       const { activeAccount, setAliases, setContactGroups } = get();
       const target = accountId || activeAccount;
       if (!target) return;
-      listAliases(target).then(setAliases).catch(() => setAliases([]));
+      fetchSendAs(target).then(setAliases).catch(() => {});
       warmPeopleCache(target).catch(() => {});
       listContactGroups(target).then(setContactGroups).catch(() => setContactGroups([]));
       loadAccountSignature(target).catch(() => {});
+    },
+    loadSendAs: (accountId) => {
+      const known = sendAs.get(accountId);
+      return known ? Promise.resolve(known) : fetchSendAs(accountId);
+    },
+    openDraft: (next) => {
+      if (get().compose?.nonce !== next.nonce) stash(get);
+      get().setCompose(next);
+    },
+    minimizeCompose: () => {
+      stash(get);
+      get().setCompose(null);
+    },
+    restoreCompose: (nonce) => {
+      const draft = get().minimized.find((d) => d.nonce === nonce);
+      if (!draft) return;
+      get().setMinimized((all) => all.filter((d) => d.nonce !== nonce));
+      get().openDraft(draft);
     },
     openCompose: () => {
       const s = get();
@@ -119,45 +251,61 @@ export function composeActions(get: StoreGet): ComposeActions {
       s.loadAliases();
       const from = s.defaultAlias || s.activeAccount;
       const sig = s.sigFor(from, s.activeAccount);
-      s.setCompose(baseCompose(s.activeAccount, {
+      s.openDraft(baseCompose(s.activeAccount, {
         from,
-        body: sig ? `\n\n-- \n${sig}` : "",
+        ...(sig ? seeded("\n\n", sig, "") : {}),
       }));
     },
     openComposeTo: (to, subject, body) => {
       const s = get();
-      if (!s.activeAccount) return;
+      const accountId = s.activeAccount;
+      if (!accountId) return;
       s.loadAliases();
-      const sigv = s.sigFor(s.activeAccount, s.activeAccount);
-      const sig = sigv ? `\n\n-- \n${sigv}` : "";
-      s.setCompose(baseCompose(s.activeAccount, {
-        to,
-        subject,
-        body: body ? `${body}${sig}` : sig,
-      }));
+      // A mailto: link is untrusted: no line break or other control character reaches a header.
+      const oneLine = (v: string) => v.replace(/\p{Cc}+/gu, " ").trim();
+      const open = (sigv: string) =>
+        get().openDraft(baseCompose(accountId, {
+          to: oneLine(to),
+          subject: oneLine(subject),
+          ...(sigv ? seeded(body ? `${body}\n\n` : "\n\n", sigv, "") : { body }),
+        }));
+      // At a cold start the store's `signature` is still empty, not known to be empty: wait for the
+      // account's own, a local read.
+      const cached = s.aliasSigs[accountId] ?? s.accountSigs[accountId];
+      if (cached !== undefined) open(cached);
+      else void loadAccountSignature(accountId).then(open);
     },
-    openReply: async (m, all) => {
+    openReply: async (message, all) => {
       const s = get();
       if (!s.openThread) return;
       const thread = s.openThread;
       const accountId = thread.account_id;
+      // An unsent draft is never what is answered: the latest message that is not one is.
+      const m = message.draft ? [...s.threadMsgs].reverse().find((x) => !x.draft) : message;
+      if (!m) return;
       s.loadAliases(accountId);
-      const to = (m.reply_to && m.reply_to.trim()) || m.from_addr;
       const subj = /^re:/i.test(thread.subject)
         ? thread.subject
         : mailLabels().replySubject(thread.subject);
-      const cc = all ? [m.to_addrs, m.cc_addrs].filter((x) => x && x.trim()).join(", ") : "";
+      // An answer to the account's own message goes to the people it was sent to (To, else Cc), not
+      // back to the account. With neither, the recipient is left for the user.
+      const own = isOwn(m.from_addr, accountId);
+      const toBlank = !m.to_addrs.trim();
+      const direct = own ? (toBlank ? m.cc_addrs : m.to_addrs) : (m.reply_to && m.reply_to.trim()) || m.from_addr;
+      const others = own ? [toBlank ? "" : m.cc_addrs] : [m.to_addrs, m.cc_addrs];
+      const { to, cc } = all
+        ? replyAllRecipients(direct, others.filter((x) => x && x.trim()).join(", "), (a) => isOwn(a, accountId))
+        : { to: direct, cc: "" };
       const sigv = await resolveComposeSignature(get(), accountId, accountId, loadAccountSignature);
       const currentThread = get().openThread;
       if (!currentThread || currentThread.thread_id !== thread.thread_id || currentThread.account_id !== accountId) {
         return;
       }
-      const sig = sigv ? `-- \n${sigv}\n` : "";
-      get().setCompose(baseCompose(accountId, {
+      get().openDraft(baseCompose(accountId, {
         to,
         cc,
         subject: subj,
-        body: `\n\n${sig}\n${quoteBody(m)}`,
+        ...seeded("\n\n", sigv, `${sigv ? "\n\n" : "\n"}${quoteBody(m)}`),
         threadId: thread.thread_id,
         inReplyTo: m.message_id,
         showCc: !!cc,
@@ -182,10 +330,9 @@ export function composeActions(get: StoreGet): ComposeActions {
       if (!currentThread || currentThread.thread_id !== thread.thread_id || currentThread.account_id !== accountId) {
         return;
       }
-      const sig = sigv ? `-- \n${sigv}\n\n` : "";
-      get().setCompose(baseCompose(accountId, {
+      get().openDraft(baseCompose(accountId, {
         subject: subj,
-        body: `\n\n${sig}${hdr}${text}`,
+        ...seeded("\n\n", sigv, `${sigv ? "\n\n" : ""}${hdr}${text}`),
       }));
     },
   };

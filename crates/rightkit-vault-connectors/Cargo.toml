@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-connectors"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Typed service connectors for the RightPass broker: GitHub pull requests, Stripe invoice reads and owner-defined custom actions, each one fixed host, method and path template, policy-gated, request-forgery guarded, with allow-listed redacted responses and a receipt per call."
@@ -13,7 +13,7 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 
 [dependencies]
 rightkit-http = { version = "0.4.1", path = "../rightkit-http", default-features = false }
-rightkit-password-vault = { version = "0.2.0", path = "../rightkit-password-vault", default-features = false }
+rightkit-password-vault = { version = "0.3.0", path = "../rightkit-password-vault", default-features = false }
 thiserror = "2"
 zeroize = "1.9"
 serde = { version = "1", features = ["derive"] }

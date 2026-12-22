@@ -13,7 +13,8 @@ use std::io::Write;
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
-use rightkit_password_vault::{ItemKind, KdfParams, SecretString, Vault};
+use rightkit_password_vault::attachment::FIELD_PREFIX;
+use rightkit_password_vault::{ItemKind, ItemMeta, KdfParams, SecretString, Vault};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zeroize::Zeroizing;
@@ -41,10 +42,42 @@ pub struct ExportItem {
     pub origins: Vec<String>,
     pub fields: BTreeMap<String, String>,
     pub secrets: BTreeMap<String, SecretString>,
+    /// The item's filing and layout: folder, tags, favourite and custom-field sections.
+    pub meta: ItemMeta,
+    /// Earlier versions the item holds. They are never exported; the count is reported.
+    pub versions_left_out: usize,
+    /// Attached files by field name. No export here carries a file, so its key is not exported either.
+    pub attachments_left_out: Vec<String>,
 }
 
-/// Read every item out of an unlocked vault, secrets included (one `reveal` per secret field). Fails with the vault's
-/// own error when it is locked.
+impl ExportItem {
+    pub(crate) fn lost_files(&self) -> impl Iterator<Item = NotCarried> + '_ {
+        self.attachments_left_out.iter().map(|field| NotCarried {
+            item: self.title.clone(),
+            field: field.clone(),
+        })
+    }
+}
+
+/// What an export left out. Names are item titles and field names, never values.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ExportReport {
+    pub items: usize,
+    /// Earlier versions, which no export here carries.
+    pub versions_left_out: usize,
+    /// Attached files, which no export here carries, and fields the format has no place for.
+    pub not_carried: Vec<NotCarried>,
+}
+
+/// One field of one item that an export could not carry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NotCarried {
+    pub item: String,
+    pub field: String,
+}
+
+/// Read every item out of an unlocked vault, secrets included (one `reveal` per secret field). Earlier versions are
+/// not read; their count goes to `versions_left_out`. Attached files are named, not read. Fails with the vault's own error when it is locked.
 pub fn collect_from_vault(vault: &Vault) -> Result<Vec<ExportItem>> {
     let names: HashMap<String, String> = vault
         .collections()?
@@ -54,9 +87,15 @@ pub fn collect_from_vault(vault: &Vault) -> Result<Vec<ExportItem>> {
     let mut out = Vec::new();
     for summary in vault.list()? {
         let mut secrets = BTreeMap::new();
-        for field in &summary.secret_fields {
+        let (files, fields): (Vec<String>, Vec<String>) = summary
+            .secret_fields
+            .iter()
+            .cloned()
+            .partition(|name| name.starts_with(FIELD_PREFIX));
+        for field in &fields {
             secrets.insert(field.clone(), vault.reveal(&summary.id, field)?);
         }
+        let versions_left_out = vault.versions(&summary.id)?.len();
         out.push(ExportItem {
             collection: names.get(&summary.collection).cloned().unwrap_or_default(),
             kind: summary.kind,
@@ -65,6 +104,9 @@ pub fn collect_from_vault(vault: &Vault) -> Result<Vec<ExportItem>> {
             origins: summary.origins,
             fields: summary.fields,
             secrets,
+            meta: summary.meta,
+            versions_left_out,
+            attachments_left_out: files,
         });
     }
     Ok(out)
@@ -80,6 +122,12 @@ struct WireItem<'a> {
     origins: &'a [String],
     fields: &'a BTreeMap<String, String>,
     secrets: BTreeMap<&'a str, &'a str>,
+    #[serde(skip_serializing_if = "meta_is_plain")]
+    meta: &'a ItemMeta,
+}
+
+fn meta_is_plain(meta: &&ItemMeta) -> bool {
+    **meta == ItemMeta::default()
 }
 
 #[derive(Serialize)]
@@ -106,6 +154,15 @@ impl Write for Counter {
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
+}
+
+/// Serialises `value` into a buffer of exactly its size, so no growth leaves a copy of the plaintext behind.
+pub(crate) fn json_exact<T: Serialize>(value: &T) -> Result<Zeroizing<Vec<u8>>> {
+    let mut counter = Counter(0);
+    serde_json::to_writer(&mut counter, value).map_err(|_| Error::Crypto("serialising items"))?;
+    let mut out = Zeroizing::new(Vec::<u8>::with_capacity(counter.0));
+    serde_json::to_writer(&mut *out, value).map_err(|_| Error::Crypto("serialising items"))?;
+    Ok(out)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -152,6 +209,15 @@ fn aad(kdf: KdfParams, salt: &[u8]) -> Vec<u8> {
 
 /// Seal `items` under `passphrase`. The result is a JSON document that holds no plaintext.
 pub fn export_encrypted(items: &[ExportItem], passphrase: &str, kdf: KdfParams) -> Result<Vec<u8>> {
+    export_encrypted_reported(items, passphrase, kdf).map(|(sealed, _)| sealed)
+}
+
+/// As [`export_encrypted`], with the report of what was left out (earlier versions, counted, and attached files, named).
+pub fn export_encrypted_reported(
+    items: &[ExportItem],
+    passphrase: &str,
+    kdf: KdfParams,
+) -> Result<(Vec<u8>, ExportReport)> {
     if passphrase.chars().count() < MIN_PASSPHRASE_CHARS {
         return Err(Error::Invalid {
             what: "passphrase",
@@ -164,6 +230,7 @@ pub fn export_encrypted(items: &[ExportItem], passphrase: &str, kdf: KdfParams) 
             .iter()
             .map(|i| WireItem {
                 collection: &i.collection,
+                meta: &i.meta,
                 kind: i.kind,
                 title: &i.title,
                 username: i.username.as_deref(),
@@ -207,7 +274,14 @@ pub fn export_encrypted(items: &[ExportItem], passphrase: &str, kdf: KdfParams) 
         nonce: hex(&nonce),
         ciphertext: hex(&sealed),
     };
-    serde_json::to_vec_pretty(&header).map_err(|_| Error::Crypto("serialising header"))
+    let sealed_json =
+        serde_json::to_vec_pretty(&header).map_err(|_| Error::Crypto("serialising header"))?;
+    let report = ExportReport {
+        items: items.len(),
+        versions_left_out: items.iter().map(|i| i.versions_left_out).sum(),
+        not_carried: items.iter().flat_map(ExportItem::lost_files).collect(),
+    };
+    Ok((sealed_json, report))
 }
 
 /// Open an export made by `export_encrypted` and return its items as an `ImportBatch` (a restore, or a move to another vault).
@@ -224,7 +298,7 @@ pub fn import_encrypted_export(
     let header: Header = serde_json::from_slice(bytes).map_err(|e| {
         Error::format(
             format!("line {} column {}", e.line(), e.column()),
-            "not a RightPass export header",
+            "not a sealed vault export header",
         )
     })?;
     if header.format != EXPORT_FORMAT {
@@ -321,6 +395,12 @@ fn batch_from_plaintext(plaintext: &[u8], limits: &Limits) -> Result<ImportBatch
                 }
             }
         }
+        if let Some(meta) = w.obj("meta") {
+            match serde_json::from_value::<ItemMeta>(meta.clone()) {
+                Ok(meta) => work.meta = meta,
+                Err(_) => work.unmapped("meta"),
+            }
+        }
         work.unmapped_all(w.leftover(""));
         c.accept(work)?;
     }
@@ -381,6 +461,7 @@ fn other_secrets_json(item: &ExportItem) -> Result<Zeroizing<Vec<u8>>> {
 ///   the migration procedure requires an encrypted, unsynced volume and destruction afterwards.
 /// * Values are not altered for spreadsheets. A cell that begins with `=`, `+`, `-` or `@` is written as it is, so do not
 ///   open the file in a spreadsheet.
+/// * Attached files are not carried: `ExportItem::attachments_left_out` names them.
 /// * Columns: title, type, collection, url (the origins, space separated), username, password, totp_seed, note,
 ///   other_secrets_json (every other secret by name), fields_json (the non-secret fields).
 pub fn plaintext_csv_for_migration(
@@ -437,4 +518,148 @@ pub fn plaintext_csv_for_migration(
         out.push(b'\n');
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_password_vault::{CustomField, FieldKind, ItemDraft, Section};
+
+    const PASSPHRASE: &str = "a passphrase of twelve or more";
+    const KINDS: [ItemKind; 9] = [
+        ItemKind::Login,
+        ItemKind::Passkey,
+        ItemKind::ApiCredential,
+        ItemKind::SshKey,
+        ItemKind::Card,
+        ItemKind::Note,
+        ItemKind::Identity,
+        ItemKind::Password,
+        ItemKind::Record,
+    ];
+
+    fn draft(collection: &str, kind: ItemKind, title: &str) -> ItemDraft {
+        ItemDraft {
+            id: None,
+            collection: collection.to_string(),
+            kind,
+            title: title.to_string(),
+            username: Some("ada".to_string()),
+            origins: Vec::new(),
+            fields: BTreeMap::new(),
+            secrets: BTreeMap::from([(
+                "password".to_string(),
+                SecretString::new("pw-one-7".to_string()),
+            )]),
+            meta: None,
+            keep_history: true,
+        }
+    }
+
+    fn vault() -> Result<(Vault, String)> {
+        let (vault, _kit) = Vault::create_in_memory(
+            "correct horse battery staple",
+            "Personal",
+            KdfParams::minimum(),
+        )?;
+        let collection = vault.collections()?.remove(0).id;
+        Ok((vault, collection))
+    }
+
+    #[test]
+    fn every_kind_custom_field_and_meta_survive_the_sealed_export() -> Result<()> {
+        let (mut vault, collection) = vault()?;
+        for kind in KINDS {
+            vault.save(draft(&collection, kind, &format!("{kind:?}")), 10)?;
+        }
+        let mut bank = draft(&collection, ItemKind::Login, "Bank");
+        bank.secrets.insert(
+            "x.pin_code".to_string(),
+            SecretString::new("4321-custom".to_string()),
+        );
+        bank.meta = Some(ItemMeta {
+            folder: Some("Finance".to_string()),
+            tags: vec!["money".to_string()],
+            sections: vec![Section {
+                title: "Extra".to_string(),
+                fields: vec![CustomField {
+                    id: "pin_code".to_string(),
+                    label: "PIN".to_string(),
+                    kind: FieldKind::Secret,
+                    sensitive: true,
+                }],
+            }],
+            ..ItemMeta::default()
+        });
+        vault.save(bank, 10)?;
+        let first = vault.save(draft(&collection, ItemKind::Note, "Edited"), 10)?;
+        let mut second = draft(&collection, ItemKind::Note, "Edited");
+        second.id = Some(first.id);
+        for value in second.secrets.values_mut() {
+            *value = SecretString::new("edited".to_string());
+        }
+        vault.save(second, 20)?;
+
+        let mut filed = draft(&collection, ItemKind::Note, "Filed");
+        let key = SecretString::new("file-key-9".to_string());
+        filed.secrets.insert("attachment.f1".to_string(), key);
+        vault.save(filed, 10)?;
+
+        let items = collect_from_vault(&vault)?;
+        let ack = PlaintextAck::i_understand_this_writes_every_secret_unencrypted();
+        let csv = plaintext_csv_for_migration(&items, ack)?;
+        assert!(!csv.windows(10).any(|w| w == b"file-key-9"));
+        let (sealed, report) = export_encrypted_reported(&items, PASSPHRASE, KdfParams::minimum())?;
+        assert_eq!(report.items, KINDS.len() + 3);
+        assert_eq!(report.versions_left_out, 1);
+        assert_eq!(report.not_carried.len(), 1);
+        assert_eq!(
+            report.not_carried.first().map(|n| n.field.as_str()),
+            Some("attachment.f1")
+        );
+
+        let back = import_encrypted_export(&sealed, PASSPHRASE, &Limits::default())?;
+        assert_eq!(back.items.len(), KINDS.len() + 3);
+        for kind in KINDS {
+            assert!(
+                back.items.iter().any(|item| item.kind == kind),
+                "{kind:?} did not come back"
+            );
+        }
+        let bank = back.items.iter().find(|item| item.title == "Bank");
+        assert_eq!(
+            bank.and_then(|b| b.secrets.get("x.pin_code"))
+                .map(|s| s.expose()),
+            Some("4321-custom")
+        );
+        assert_eq!(bank.and_then(|b| b.meta.folder.as_deref()), Some("Finance"));
+        assert_eq!(
+            bank.map(|b| b.meta.tags.clone()),
+            Some(vec!["money".to_string()])
+        );
+        let section = bank.and_then(|b| b.meta.sections.first());
+        assert_eq!(section.map(|s| s.title.as_str()), Some("Extra"));
+        let pin = section.and_then(|s| s.fields.first());
+        assert_eq!(pin.map(|f| f.id.as_str()), Some("pin_code"));
+        assert_eq!(pin.map(|f| f.label.as_str()), Some("PIN"));
+        assert_eq!(pin.map(|f| f.sensitive), Some(true));
+        Ok(())
+    }
+
+    #[test]
+    fn a_short_passphrase_and_a_wrong_one_are_refused() -> Result<()> {
+        let (mut vault, collection) = vault()?;
+        vault.save(draft(&collection, ItemKind::Login, "Example"), 10)?;
+        let items = collect_from_vault(&vault)?;
+        assert!(matches!(
+            export_encrypted(&items, "too short", KdfParams::minimum()),
+            Err(Error::Invalid { .. })
+        ));
+        let sealed = export_encrypted(&items, PASSPHRASE, KdfParams::minimum())?;
+        assert!(matches!(
+            import_encrypted_export(&sealed, "another passphrase, wrong", &Limits::default()),
+            Err(Error::Open)
+        ));
+        Ok(())
+    }
 }

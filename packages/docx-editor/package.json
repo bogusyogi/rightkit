@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/docx-editor",
-  "version": "0.1.2",
+  "version": "0.2.1",
   "description": "DOCX editing pane over @eigenpal/docx-editor with a host-owned toolbar, find, print and Markdown export.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -19,6 +19,10 @@
     "./documents/docx/blankDocx": {
       "types": "./dist/documents/docx/blankDocx.d.ts",
       "import": "./dist/documents/docx/blankDocx.js"
+    },
+    "./documents/docx/docxExports": {
+      "types": "./dist/documents/docx/docxExports.d.ts",
+      "import": "./dist/documents/docx/docxExports.js"
     },
     "./documents/docx/docxToMarkdown": {
       "types": "./dist/documents/docx/docxToMarkdown.d.ts",
@@ -48,6 +52,7 @@
     "@rightkit/document-core": "workspace:^",
     "@rightkit/platform-ui": "workspace:^",
     "@rightkit/theme": "workspace:^",
+    "jszip": "3.10.2",
     "prosemirror-commands": "^1.7.2",
     "prosemirror-dropcursor": "^1.8.4",
     "prosemirror-history": "^1.5.1",

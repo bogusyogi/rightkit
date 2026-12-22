@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-mail-store"
-version = "0.2.3"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Mail store over SQLCipher: encrypted open with key candidates and lifetime lock, versioned schema and migration gate with backup, accounts, labels, threads, search adapter, outbox and pending queues, sync apply and the local semantic index."
@@ -13,12 +13,22 @@ include = ["src/**", "data/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LIC
 name = "rightkit_mail_store"
 path = "src/lib.rs"
 
+# Exactly one SQLCipher provider. A host that needs the system one turns default features off.
+[features]
+default = ["sqlcipher-libtomcrypt"]
+sqlcipher-libtomcrypt = ["rightkit-db/sqlcipher-libtomcrypt"]
+sqlcipher-system = ["rightkit-db/sqlcipher-system"]
+
 [dependencies]
-rightkit-db = { version = "0.5.3", default-features = false, features = ["bundled", "cipher", "statement-cache"], path = "../rightkit-db" }
+base64 = "0.22"
+getrandom = "0.4"
+rightkit-db = { version = "0.5.13", default-features = false, features = ["bundled", "cipher", "statement-cache", "encrypted-lifecycle"], path = "../rightkit-db" }
 rightkit-search = { version = "0.4.1", default-features = false, path = "../rightkit-search" }
-rightkit-mail = { version = "0.1.1", path = "../rightkit-mail" }
+rightkit-mail = { version = "0.1.3", path = "../rightkit-mail" }
+mail-parser = "1.0.6"
 rightkit-google-apis = { version = "0.2.0", path = "../rightkit-google-apis" }
 rightkit-cache = { version = "0.2.3", path = "../rightkit-cache" }
+rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 rightkit-embed = { version = "0.7.0", path = "../rightkit-embed" }
 rightkit-models = { version = "0.7.0", path = "../rightkit-models" }
 rightkit-onnx = { version = "0.3.0", default-features = false, path = "../rightkit-onnx" }

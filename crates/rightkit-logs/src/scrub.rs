@@ -352,6 +352,158 @@ pub fn redact_key_tokens(text: &str, keys: &[&str], salt: &[u8]) -> String {
     out
 }
 
+/// How [`redact_key_tokens_with`] treats the `key=value` pairs of one group of keys.
+///
+/// The keys of one rule are aliases: their tokens are computed under the first key, so the same
+/// value written under any of them gets the same token.
+#[cfg(feature = "token-hash")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KeyTokenRule<'a> {
+    /// Key names, without the `=`. An empty name never matches.
+    pub keys: &'a [&'a str],
+    /// Whole values left readable, for example fixed system identifiers or a `*` wildcard. A
+    /// value that only starts with a kept value is replaced.
+    pub keep: &'a [&'a str],
+    /// Match the keys and `keep` ignoring ASCII case. This does not change the token: see
+    /// `fold_value`.
+    pub ignore_case: bool,
+    /// Compute the token over the value in ASCII lowercase, so `Work` and `work` share one (for
+    /// values that name the same thing in any case, such as e-mail addresses). When `false` they
+    /// get different tokens, whatever `ignore_case` says.
+    pub fold_value: bool,
+    /// End an unquoted value at whitespace only, so no part of a value that contains `,`, `;` or
+    /// `&` is left in the text. Trailing `,`, `;`, `)` and `]` stay outside the value. A quoted
+    /// value with other text attached after its closing quote is taken whole, quotes included.
+    /// When `false`, a value ends as it does in [`redact_key_tokens`], and whatever follows such a
+    /// delimiter stays readable.
+    pub until_space: bool,
+}
+
+#[cfg(feature = "token-hash")]
+impl KeyTokenRule<'_> {
+    /// Length of the key that `rest` starts with, when `=` follows it.
+    fn key_len(&self, rest: &[u8]) -> Option<usize> {
+        self.keys.iter().map(|key| key.as_bytes()).find_map(|key| {
+            if key.is_empty() || rest.get(key.len()) != Some(&b'=') {
+                return None;
+            }
+            self.same(&rest[..key.len()], key).then_some(key.len())
+        })
+    }
+
+    fn same(&self, left: &[u8], right: &[u8]) -> bool {
+        if self.ignore_case {
+            left.eq_ignore_ascii_case(right)
+        } else {
+            left == right
+        }
+    }
+
+    /// The value that starts at `start` and the offset where the replaced span ends.
+    fn value<'t>(&self, text: &'t str, start: usize) -> (&'t str, usize) {
+        const TRAILING: [char; 4] = [',', ';', ')', ']'];
+        let run_end = |from: usize| {
+            text[from..]
+                .find(char::is_whitespace)
+                .map_or(text.len(), |n| from + n)
+        };
+        if text.as_bytes().get(start) == Some(&b'"') {
+            let Some(close) = closing_quote(text.as_bytes(), start) else {
+                return (&text[start + 1..], text.len());
+            };
+            let after = close + 1;
+            if self.until_space {
+                let stop = run_end(after);
+                if !text[after..stop].chars().all(|c| TRAILING.contains(&c)) {
+                    let value = text[start..stop].trim_end_matches(TRAILING);
+                    return (value, start + value.len());
+                }
+            }
+            return (&text[start + 1..close], after);
+        }
+        let value = if self.until_space {
+            text[start..run_end(start)].trim_end_matches(TRAILING)
+        } else {
+            let end = text[start..]
+                .find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '&'))
+                .map_or(text.len(), |n| start + n);
+            &text[start..end]
+        };
+        (value, start + value.len())
+    }
+}
+
+/// [`redact_key_tokens`] with per-key rules: values that stay readable, case-insensitive matching,
+/// case folding of the value, and values that run to the next whitespace. Each replaced value becomes `tok_<24 hex>`, the first 12 bytes
+/// of HMAC-SHA256 under `salt` over the rule's first key, a NUL and the value.
+///
+/// `salt` has the requirements of [`redact_key_tokens`]; with fewer than 16 bytes every value that
+/// is not kept becomes `<redacted>`.
+///
+/// A key matches at the start of the text or after any character other than an ASCII letter, digit
+/// or `_`, so `user.account=` and `x-account=` match the key `account`. The first rule that has the
+/// key wins. An empty value is left as written, and other text is copied unchanged: run
+/// [`scrub_text`] on the result to cover values that are not written as `key=value`.
+///
+/// An unquoted value never extends past whitespace. A value that may contain spaces has to be
+/// written quoted.
+#[cfg(feature = "token-hash")]
+pub fn redact_key_tokens_with(text: &str, rules: &[KeyTokenRule<'_>], salt: &[u8]) -> String {
+    let weak = salt.len() < 16;
+    let bytes = text.as_bytes();
+    let is_name = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut out = String::with_capacity(text.len());
+    let mut flushed = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let hit = if i == 0 || !is_name(bytes[i - 1]) {
+            rules
+                .iter()
+                .find_map(|rule| rule.key_len(&bytes[i..]).map(|len| (rule, len)))
+        } else {
+            None
+        };
+        let Some((rule, key_len)) = hit else {
+            i += 1;
+            continue;
+        };
+        let value_start = i + key_len + 1;
+        let (value, value_end) = rule.value(text, value_start);
+        if value.is_empty() {
+            i = value_start;
+            continue;
+        }
+        i = value_end;
+        if rule
+            .keep
+            .iter()
+            .any(|kept| rule.same(value.as_bytes(), kept.as_bytes()))
+        {
+            continue;
+        }
+        out.push_str(&text[flushed..value_start]);
+        if weak {
+            out.push_str("<redacted>");
+        } else {
+            let name = rule.keys.first().copied().unwrap_or_default();
+            let mut msg = Vec::with_capacity(name.len() + 1 + value.len());
+            msg.extend_from_slice(name.as_bytes());
+            msg.push(0);
+            if rule.fold_value {
+                msg.extend_from_slice(value.to_ascii_lowercase().as_bytes());
+            } else {
+                msg.extend_from_slice(value.as_bytes());
+            }
+            let mac = rightkit_crypto::hmac_sha256(salt, &msg);
+            out.push_str("tok_");
+            out.push_str(&rightkit_crypto::hex_encode(&mac[..12]));
+        }
+        flushed = value_end;
+    }
+    out.push_str(&text[flushed..]);
+    out
+}
+
 /// Index of the quote that closes the string opened at `open`, skipping escaped characters.
 fn closing_quote(bytes: &[u8], open: usize) -> Option<usize> {
     let mut k = open + 1;

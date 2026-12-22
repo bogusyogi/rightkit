@@ -13,6 +13,9 @@ export function qaWorkspaceInvoke(command: string, args?: InvokeArgs): { handled
         access_role: "owner",
       }];
       break;
+    case "message_invite":
+      value = null;
+      break;
     case "list_events":
       value = [];
       break;

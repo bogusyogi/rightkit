@@ -93,23 +93,23 @@ async function compileContainedModule(
   if (seen.has(moduleId)) return;
   seen.add(moduleId);
 
-  const imports = await collectResolvedImports(module.source, {
-    documentPath: module.path,
-    rootPath,
-    onGrant,
-  });
-  for (const child of imports) {
-    await compileContainedModule(child, rootPath, modules, seen, onGrant);
-  }
+  const ctx: CompileContext = { documentPath: module.path, rootPath, onGrant };
 
   if (isMdxLike(module.path)) {
+    // Specifiers come from the parsed ESM blocks, so a multi-line import is found and a fenced code
+    // block is not. Compiling does not need the imported modules, so one compile pass is enough.
+    const specs: string[] = [];
     const compile = await loadCompile();
     const code = await compile(module.source, {
       outputFormat: "function-body",
       development: false,
       baseUrl: moduleId,
-      remarkPlugins: [remarkFrontmatter, remarkGfm, remarkMath],
+      remarkPlugins: [remarkFrontmatter, remarkGfm, remarkMath, collectEsmSpecifiers(specs)],
+      recmaPlugins: [rewriteImportExpressions],
     });
+    for (const child of await resolveSpecifiers(specs, ctx)) {
+      await compileContainedModule(child, rootPath, modules, seen, onGrant);
+    }
     modules[moduleId] = {
       kind: "mdx",
       code: rewriteCompiledMdx(String(code)),
@@ -117,12 +117,16 @@ async function compileContainedModule(
     return;
   }
 
+  for (const child of await collectResolvedImports(module.source, ctx)) {
+    await compileContainedModule(child, rootPath, modules, seen, onGrant);
+  }
   modules[moduleId] = {
     kind: "cjs",
     code: await transpileScriptModule(module.source, module.path),
   };
 }
 
+// Script modules only (.js/.ts and friends); MDX specifiers come from the parsed tree.
 async function collectResolvedImports(
   source: string,
   ctx: CompileContext,
@@ -132,6 +136,13 @@ async function collectResolvedImports(
     const spec = match[2];
     if (spec) specs.push(spec);
   }
+  return resolveSpecifiers(specs, ctx);
+}
+
+async function resolveSpecifiers(
+  specs: string[],
+  ctx: CompileContext,
+): Promise<ResolvedModule[]> {
   // Each spec's resolution is an independent broker round-trip (grant_relative_file /
   // read_relative_script) — resolve them concurrently instead of one at a time. Promise.all
   // rejects with the first spec whose resolution errors, preserving the original throw-on-error
@@ -177,7 +188,71 @@ async function transpileScriptModule(source: string, fileName: string): Promise<
 }
 
 function rewriteCompiledMdx(code: string): string {
-  return `const __vrRequire = arguments[1];\n${code.replace(/await import\(/g, "__vrRequire(")}`;
+  return `const __vrRequire = arguments[1];\n${code}`;
+}
+
+/** Remark plugin: records the specifiers of top-level import/export statements. mdxjsEsm blocks
+ *  carry their parsed statements in data.estree; fenced code is never an mdxjsEsm node. */
+function collectEsmSpecifiers(specs: string[]) {
+  return () => (tree: unknown): void => {
+    const children = isRecord(tree) && Array.isArray(tree.children) ? tree.children : [];
+    for (const node of children) {
+      if (!isRecord(node) || node.type !== "mdxjsEsm" || !isRecord(node.data)) continue;
+      const program = node.data.estree;
+      if (!isRecord(program) || !Array.isArray(program.body)) continue;
+      for (const statement of program.body) {
+        if (!isRecord(statement)) continue;
+        if (
+          statement.type !== "ImportDeclaration" &&
+          statement.type !== "ExportNamedDeclaration" &&
+          statement.type !== "ExportAllDeclaration"
+        ) {
+          continue;
+        }
+        const source = statement.source;
+        if (isRecord(source) && typeof source.value === "string") specs.push(source.value);
+      }
+    }
+  };
+}
+
+/** Recma plugin: a compiled `await import(spec)` becomes a synchronous `__vrRequire(spec)`. Only real
+ *  ImportExpression nodes change, so string and template text with the same words is left alone. */
+function rewriteImportExpressions() {
+  return (tree: unknown): void => {
+    rewriteEstreeImports(tree);
+  };
+}
+
+function rewriteEstreeImports(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) value[i] = rewriteEstreeImports(value[i]);
+    return value;
+  }
+  if (!isRecord(value)) return value;
+  const argument = value.argument;
+  if (
+    value.type === "AwaitExpression" &&
+    isRecord(argument) &&
+    argument.type === "ImportExpression"
+  ) {
+    return requireCall(argument);
+  }
+  for (const key of Object.keys(value)) value[key] = rewriteEstreeImports(value[key]);
+  return value;
+}
+
+function requireCall(importNode: Record<string, unknown>): Record<string, unknown> {
+  return {
+    type: "CallExpression",
+    callee: { type: "Identifier", name: "__vrRequire" },
+    arguments: [rewriteEstreeImports(importNode.source)],
+    optional: false,
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
 }
 
 function typedError(
@@ -232,11 +307,13 @@ function isMdxLike(path: string): boolean {
 }
 
 export function syntheticModuleId(documentPath: string): string {
-  const path = documentPath.replace(/\\/g, "/").replace(/^\/*/, "");
-  return `https://viewright.invalid/${encodeURI(path || "document.mdx")}`;
+  const path = documentPath.replace(/\\/g, "/").replace(/^\/*/, "") || "document.mdx";
+  // Parsed the way the runtime parses import specifiers (`new URL(spec, parentId)`), so both sides
+  // produce the same key. encodeURI leaves `[`/`]` unescaped in the runtime's URL and broke the lookup.
+  return new URL(`./${path}`, "https://rk-document.invalid/").href;
 }
 
 export function resolveSyntheticModuleId(spec: string, parentId: string): string {
-  if (/^https:\/\/viewright\.invalid\//i.test(spec)) return spec;
+  if (/^https:\/\/rk-document\.invalid\//i.test(spec)) return spec;
   return new URL(spec, parentId).href;
 }

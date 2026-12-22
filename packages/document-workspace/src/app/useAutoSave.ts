@@ -14,7 +14,7 @@ interface AutoSaveDeps {
   activePathRef: MutableRefObject<string | null>;
   isDirty: (doc: LoadedDocument) => boolean;
   docxSaver: MutableRefObject<(() => Promise<ArrayBuffer | null>) | null>;
-  onDocxSave: (path: string, buffer: ArrayBuffer) => Promise<void>;
+  onDocxSave: (path: string, buffer: ArrayBuffer) => Promise<boolean>;
   onSave: (
     doc: LoadedDocument,
     options?: { silent?: boolean; resolveDrafts?: boolean },

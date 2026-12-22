@@ -167,7 +167,27 @@ export type PdfOcrCorrection = {
   backgroundProof: "nearUniform";
 };
 
-export type PdfEditCommand = PdfSourceEdit | PdfAddText | PdfOcrCorrection;
+/** Text markup kinds the composer writes as standard `/Underline` or `/StrikeOut` annotations. */
+export type PdfMarkupKind = "underline" | "strikeOut";
+
+/** Largest number of quads one markup command may carry; the Rust composer refuses more. */
+export const PDF_MARKUP_MAX_QUADS = 256;
+/** Longest accepted command id, in UTF-8 bytes (the Rust side checks bytes, not characters). */
+export const PDF_MARKUP_MAX_ID_BYTES = 128;
+
+/** Underline or strikeout over selected text (`kind: "addMarkup"`). `quads` is a flat list of eight
+ *  PDF user-space numbers per quad (four x/y corners, QuadPoints order). Every number must be
+ *  finite; `color` channels and `alpha` are in 0..1. */
+export type PdfAddMarkup = {
+  kind: "addMarkup";
+  id: string;
+  page: number;
+  markup: PdfMarkupKind;
+  quads: number[];
+  color: PdfColor;
+};
+
+export type PdfEditCommand = PdfSourceEdit | PdfAddText | PdfOcrCorrection | PdfAddMarkup;
 
 /** Narrows `command` to `PdfSourceEdit`. Trivial given the `kind` discriminant, but kept as a named
  *  helper so call sites read intent rather than re-deriving the literal each time. */
@@ -182,6 +202,34 @@ export function isPdfAddText(command: PdfEditCommand): command is PdfAddText {
 
 export function isPdfOcrCorrection(command: PdfEditCommand): command is PdfOcrCorrection {
   return command.kind === "correctOcrText";
+}
+
+/** Narrows `command` to `PdfAddMarkup`. */
+export function isPdfAddMarkup(command: PdfEditCommand): command is PdfAddMarkup {
+  return command.kind === "addMarkup";
+}
+
+/** Runtime check that a markup command is safe to send: id length, whole quads within the cap,
+ *  every number finite, colour channels in 0..1. Returns the problem in plain words, or null. */
+export function markupCommandProblem(command: PdfAddMarkup): string | null {
+  if (command.id.length === 0 || new TextEncoder().encode(command.id).length > PDF_MARKUP_MAX_ID_BYTES) {
+    return "The markup could not be saved because its identifier is not valid.";
+  }
+  if (command.quads.length === 0 || command.quads.length % 8 !== 0) {
+    return "The markup could not be saved because its selection geometry is incomplete.";
+  }
+  if (command.quads.length / 8 > PDF_MARKUP_MAX_QUADS) {
+    return "This selection spans too many lines to mark at once. Mark it in smaller parts.";
+  }
+  if (!command.quads.every((value) => Number.isFinite(value))) {
+    return "The markup could not be saved because a position is not a number.";
+  }
+  const { r, g, b, alpha } = command.color;
+  const channels = [r, g, b, alpha];
+  if (!channels.every((value) => Number.isFinite(value) && value >= 0 && value <= 1)) {
+    return "The markup could not be saved because its colour is not valid.";
+  }
+  return null;
 }
 
 export type PdfEditSession = {
@@ -407,7 +455,8 @@ export interface PdfCommitResult {
   committedPath: string;
   committedSha256: string;
   affectedPages: readonly number[];
-  revision: PdfDocumentRevision;
+  /** Absent when the backend returns no page graph; readers use `committedSha256` instead. */
+  revision?: PdfDocumentRevision;
   /** Disk commit succeeded while newer in-memory edits remain unsaved in active document. */
   preservedUnsavedEdits?: boolean;
 }

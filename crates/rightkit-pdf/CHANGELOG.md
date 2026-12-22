@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.7
+
+- Added: underline and strikethrough markup (`AddMarkup`) written as standard PDF annotations with appearances.
+- Added `host::pages` (move, delete, rotate, merge and split pages), `host::forms_fill` (list and fill form fields), `host::redact_apply` (remove the content under marked areas and verify the result) and `host::searchable_layer` (invisible text over scanned pages). They work on bytes; saving stays with the staged save.
+- Added: a staged save can be restricted to a new file. Committing it over its own source is refused.
+
 ## 0.3.6
 
 - Released with the `rightkit-fs` 0.5 dependency already on main (the published previous version still required `rightkit-fs` ^0.4, so consumers carried two `rightkit-fs` versions; bogusyogi/pulse#643).

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.6
+
+- Recovery works (RP-C08): `RecoveryNew.start(code, account)`, `acceptBundle` and `prepare` replace the stub, and `VaultSync.finishRecovery` takes the collection keys over from the old code's device and replaces that device by the new code's. A recovery that is cut at any request is finished by the next tab from the sealed `record`, which also holds the new code: `finishRecovery(core, record, acceptMissing, fetch, nowMs)` returns it as `newRecoveryCode` once `finished` is true. `missingKeys` says how many collection keys the old code can no longer open; the recovery waits for them unless `acceptMissing` is true. The used code's device stays active until `finished`.
+- `VaultSync`: the browser syncs as a device of the account with the engine the desktop runs (`rightkit-vault-sync` `mirror` and `wire`), signing in with its own key. New error code `sync`.
+- `abi_version` is 3. No specialist review of the recovery construction.
+
+## 0.1.5
+
+- Fixes RP-C03: a head replaced while a queued sync operation still names it is no longer deleted. The core keeps the set of queued revisions (`build_delta` adds on enqueue, `acknowledge` removes) and rebuilds it on `open` and `open_with_prf` from the stored queue.
+- New `VaultCore.acknowledge(revisionId)` (native `Core::acknowledge`): returns `{putCollections, putRevisions, deleteRevisionIds, enqueue, dequeue}` as JSON. It dequeues the operation, and deletes the revision only when it is no longer a head. It refuses a revision that is not queued.
+- `PersistedWire` gains `queue` (optional, so a store written before this version opens with none). A queued revision missing its row refuses the open.
+- `DeltaWire` gains `dequeue`. `abi_version` is 2: a web build that needs `acknowledge` refuses an older core.
+- Tests in `src/session_tests.rs`: save twice and three times before sending, delete after save, acknowledge out of order, reopen between steps, refusals.
+
+## 0.1.4
+
+- Requires `rightkit-password-vault` 0.3.0.
+
 ## 0.1.3
 
 - Fix-forward for 0.1.2 (Reviewer BLOCK 7677763704, patch 7677786309): `RecoveryKeys` keeps its redacted `Debug` impl, and `recovery.rs` rejects ids that `valid_id` rejects (such as `a@b`) before delegating to `rightkit_vault_sync::recovery`, as `session.rs` and `pairing.rs` do. Regression test added.

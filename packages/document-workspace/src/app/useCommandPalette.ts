@@ -1,5 +1,5 @@
 import { createElement, useMemo, type ComponentType } from "react";
-import { File } from "@phosphor-icons/react/dist/icons/File";
+import { PencilSimple } from "@phosphor-icons/react/dist/icons/PencilSimple";
 import { ClockCounterClockwise } from "@phosphor-icons/react/dist/icons/ClockCounterClockwise";
 import { FilePlus } from "@phosphor-icons/react/dist/icons/FilePlus";
 import { FolderOpen } from "@phosphor-icons/react/dist/icons/FolderOpen";
@@ -14,9 +14,11 @@ import { Copy } from "@phosphor-icons/react/dist/icons/Copy";
 import { ClipboardText } from "@phosphor-icons/react/dist/icons/ClipboardText";
 import { Export } from "@phosphor-icons/react/dist/icons/Export";
 import { FloppyDisk } from "@phosphor-icons/react/dist/icons/FloppyDisk";
+import { FilePdf } from "@phosphor-icons/react/dist/icons/FilePdf";
 import { Printer } from "@phosphor-icons/react/dist/icons/Printer";
 import { Eye } from "@phosphor-icons/react/dist/icons/Eye";
 import { Code } from "@phosphor-icons/react/dist/icons/Code";
+import { FileTypeIcon } from "../documents/FileTypeIcon.js";
 import { capabilitiesFor } from "../documents/capabilities.js";
 import { displayTitle, type LoadedDocument, type ViewMode } from "@rightkit/document-core/documents/types";
 import { BASE_THEME_IDS, themeById } from "@rightkit/document-core/settings/themes";
@@ -35,6 +37,8 @@ interface PaletteDeps {
   recents: FileEntry[];
   active: LoadedDocument | null;
   activeEditable: boolean;
+  editing: boolean;
+  toggleEdit: () => void;
   titleFor: (doc: LoadedDocument) => string;
   activate: (path: string) => void | Promise<void>;
   openRecent: (entry: FileEntry) => undefined | Promise<unknown>;
@@ -44,6 +48,7 @@ interface PaletteDeps {
   onSave: (doc: LoadedDocument) => undefined | Promise<unknown>;
   onSaveAs: (doc: LoadedDocument) => undefined | Promise<unknown>;
   onPrint: (doc: LoadedDocument | null) => void;
+  onSaveAsPdf: (doc: LoadedDocument | null) => void;
   docxMenu: DocxMenuApi | null;
   onChangeView: (next: ViewMode) => void | Promise<void>;
   settings: Settings;
@@ -74,6 +79,8 @@ export function useCommandPalette(d: PaletteDeps): PaletteItem[] {
     recents,
     active,
     activeEditable,
+    editing,
+    toggleEdit,
     titleFor,
     activate,
     openRecent,
@@ -83,6 +90,7 @@ export function useCommandPalette(d: PaletteDeps): PaletteItem[] {
     onSave,
     onSaveAs,
     onPrint,
+    onSaveAsPdf,
     docxMenu,
     onChangeView,
     settings,
@@ -101,7 +109,7 @@ export function useCommandPalette(d: PaletteDeps): PaletteItem[] {
       id: `tab:${doc.path}`,
       label: titleFor(doc),
       hint: "open tab",
-      icon: ic(File),
+      icon: createElement(FileTypeIcon, { format: doc.format, path: doc.path, size: 24 }),
       run: () => void activate(doc.path),
     }));
     const recentItems: PaletteItem[] = recents.map((r) => ({
@@ -225,6 +233,13 @@ export function useCommandPalette(d: PaletteDeps): PaletteItem[] {
       }
       if (activeEditable) {
         cmds.push({
+          id: "cmd:toggle-edit",
+          label: editing ? "Done editing" : "Edit this document",
+          hint: shortcutLabel("mod+e"),
+          icon: ic(PencilSimple),
+          run: toggleEdit,
+        });
+        cmds.push({
           id: "cmd:save",
           label: "Save",
           hint: shortcutLabel("mod+s"),
@@ -241,6 +256,13 @@ export function useCommandPalette(d: PaletteDeps): PaletteItem[] {
           run: () => void onSaveAs(active),
         });
       }
+      if (c.canPrintInApp && active.format !== "pdf")
+        cmds.push({
+          id: "cmd:save-as-pdf",
+          label: "Save as PDF…",
+          icon: ic(FilePdf),
+          run: () => onSaveAsPdf(active),
+        });
       if (c.canPrintInApp)
         cmds.push({
           id: "cmd:print",
@@ -293,6 +315,8 @@ export function useCommandPalette(d: PaletteDeps): PaletteItem[] {
     recents,
     active,
     activeEditable,
+    editing,
+    toggleEdit,
     titleFor,
     activate,
     openRecent,
@@ -302,6 +326,7 @@ export function useCommandPalette(d: PaletteDeps): PaletteItem[] {
     onSave,
     onSaveAs,
     onPrint,
+    onSaveAsPdf,
     docxMenu,
     onChangeView,
     settings,

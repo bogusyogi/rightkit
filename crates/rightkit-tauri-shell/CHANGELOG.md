@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.17
+
+- Added `save_pdf::save_webview_pdf`: writes the window's print layout to a PDF file without a dialog, through AppKit on macOS and WebView2 on Windows. The file is written beside its destination and moved into place only when it is complete.
+
+## 0.8.16
+
+- `window_state::restoreable_state` clamps a restored window's size and position against the monitor's work area, not the whole monitor, and `restore` leaves room for the window frame. `windows::fit_to_work_area` takes the window frame off before it sets the size, so a fitted window with a title bar no longer grows, and it sets the size only when that changes (rightkit#1022).
+- `webview2_env::apply` removes inherited WebView2 loader variables first, so they are gone also when it returns an error (rightkit#938).
+- A close approval from `rk_shell_force_close` now belongs to the window that asked for it: it is used once, a repeated request does not add a second one, and it is dropped when the close fails or the window is destroyed, so a later window with the same label asks the close hook again (bogusyogi/rightkit#1685).
+- Add named logs (feature `logs`): `logs_commands::NamedLog`, `LogsConfig::with_named_logs` (new field `named_logs`), `LogsRuntime::{tail_named, clear_named, reveal_named}` and the commands `rightkit_logs_tail`, `rightkit_logs_clear_named` and `rightkit_logs_reveal`, which `handler!` registers. The window sends a name, never a path. A tail reads at most `MAX_TAIL_BYTES` (1 MiB) from the end of the file. A host that restricts the `logs` service with `ServiceTrust::with_actions` enables them with `tail`, `clear` and `reveal`.
+- Add `boot::begin(BootOptions, before_claim, claim)`: the DevTools process-start guard, the WebView2 profile (Windows), the app's pre-claim step and the app's own instance claim, in that order; `claim_instance: false` skips only the claim. The profile's user data folder is given to the debug-port check.
+- Add `single_instance_host::claim_or_exit_with`: `claim_or_exit` whose callback receives the second launch's arguments and folder. `claim_or_exit` is unchanged.
+- Add `ShellBuilder::external_open_policy` with `ExternalRefusal` and `PolicyOpener`: the host can refuse any link the shell would open outside the app. Without a policy every admitted link is opened.
+- `rk_shell_open_external` and `commands::external_url_shape_allowed` now refuse a URL that holds a space or other whitespace; a clicked link has its spaces encoded first.
+
 ## 0.8.15
 
 - F12 (audit R2 W2-05, bogusyogi/rightkit#2099): opening an external link from navigation, restoring a window's saved placement and showing the main window on ready no longer discard their errors; each failure is written to stderr with the window label. Behaviour is otherwise unchanged.

@@ -1,0 +1,879 @@
+//! The driver over real vault command sets and a server in memory that can turn hostile. Nothing leaves the process:
+//! the credential store, the server and the vaults are synthetic and live in a temporary folder.
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use rightkit_credentials::{
+    Backend, Config as StoreConfig, Interaction, Namespace, Result as StoreResult, Secret, Store,
+};
+use rightkit_password_vault::engine::{
+    AgentHook, Caller, CommandSet, JobError, JobResult, SecretKeyStore, Sink, VaultAccess,
+    VaultCommands, VaultHandle,
+};
+use rightkit_password_vault::KdfParams;
+use rightkit_vault_sync::driver::{DriverConfig, SyncHost};
+use rightkit_vault_sync::{
+    chain_link, AppendOutcome, DeviceId, FileStore, Hash, KeyWrap, OpPage, PushItem, PushOutcome,
+    RefusalCode, Roster, RosterEntry, ServerOp, SignedCheckpoint, StoredFile, SyncServer,
+    TransportError, ZERO_HASH,
+};
+use serde_json::{json, Value};
+use zeroize::Zeroizing;
+
+type R<T = ()> = Result<T, String>;
+
+const PASSPHRASE: &str = "made up words for a test";
+
+fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+// ---- a sync server in memory --------------------------------------------------------------------------------------
+
+#[derive(Default, Clone)]
+struct Log {
+    roster: Vec<RosterEntry>,
+    ops: Vec<ServerOp>,
+    links: Vec<Hash>,
+    checkpoints: BTreeMap<DeviceId, SignedCheckpoint>,
+    wraps: Vec<KeyWrap>,
+    files: BTreeMap<String, Vec<u8>>,
+    /// Another device's entries, which arrive just before the next one that is appended.
+    late: Vec<RosterEntry>,
+}
+
+impl Log {
+    fn head(&self) -> u64 {
+        self.ops.len() as u64
+    }
+    fn link_at(&self, seq: u64) -> Hash {
+        let at = usize::try_from(seq).unwrap_or(0);
+        at.checked_sub(1)
+            .and_then(|i| self.links.get(i))
+            .copied()
+            .unwrap_or(ZERO_HASH)
+    }
+}
+
+#[derive(Default, Clone)]
+struct MemServer(Arc<Mutex<Log>>);
+
+type Answer<T> = Result<T, TransportError>;
+
+impl SyncServer for MemServer {
+    fn files(&self) -> Option<&dyn FileStore> {
+        Some(self)
+    }
+    fn roster_since(&self, after: u64) -> Answer<Vec<RosterEntry>> {
+        let log = held(&self.0);
+        Ok(log
+            .roster
+            .iter()
+            .filter(|e| e.seq > after)
+            .cloned()
+            .collect())
+    }
+    fn roster_append(&self, entry: &RosterEntry) -> Answer<AppendOutcome> {
+        let mut log = held(&self.0);
+        let late = std::mem::take(&mut log.late);
+        log.roster.extend(late);
+        match log.roster.iter().find(|e| e.seq == entry.seq) {
+            Some(known) if known.hash() == entry.hash() => Ok(AppendOutcome::AlreadyPresent),
+            Some(_) => Ok(AppendOutcome::SeqTaken),
+            None => {
+                log.roster.push(entry.clone());
+                Ok(AppendOutcome::Appended)
+            }
+        }
+    }
+    fn ops_since(&self, cursor: u64, limit: usize, device: &DeviceId) -> Answer<OpPage> {
+        let log = held(&self.0);
+        let from = usize::try_from(cursor.min(log.head())).unwrap_or(0);
+        let ops: Vec<ServerOp> = log.ops.iter().skip(from).take(limit).cloned().collect();
+        Ok(OpPage {
+            more: ((from + ops.len()) as u64) < log.head(),
+            ops,
+            head_seq: log.head(),
+            head_link: log.link_at(log.head()),
+            prev_link: log.link_at(cursor),
+            floor: log.checkpoints.get(device).map_or(0, |c| c.server_seq),
+            account_floor: log
+                .checkpoints
+                .values()
+                .map(|c| c.server_seq)
+                .max()
+                .unwrap_or(0),
+        })
+    }
+    fn ops_push(&self, items: &[PushItem]) -> Answer<Vec<PushOutcome>> {
+        let mut log = held(&self.0);
+        let mut out = Vec::new();
+        for item in items {
+            let id = item.op.compute_id();
+            if let Some(at) = log.ops.iter().position(|s| s.op.compute_id() == id) {
+                let server_seq = at as u64 + 1;
+                out.push(PushOutcome::Duplicate {
+                    server_seq,
+                    link: log.link_at(server_seq),
+                });
+                continue;
+            }
+            if item.seq != log.head() + 1 || item.prev_link != log.link_at(log.head()) {
+                out.push(PushOutcome::Rejected {
+                    permanent: false,
+                    code: RefusalCode::SeqTaken,
+                    reason: "taken".into(),
+                });
+                continue;
+            }
+            let link = chain_link(&item.prev_link, item.seq, &item.op.envelope_hash());
+            log.links.push(link);
+            log.ops.push(ServerOp {
+                server_seq: item.seq,
+                op: item.op.clone(),
+            });
+            out.push(PushOutcome::Accepted {
+                server_seq: item.seq,
+                link,
+            });
+        }
+        Ok(out)
+    }
+    fn checkpoint_put(&self, checkpoint: &SignedCheckpoint) -> Answer<()> {
+        held(&self.0)
+            .checkpoints
+            .insert(checkpoint.device.clone(), checkpoint.clone());
+        Ok(())
+    }
+    fn checkpoints(&self) -> Answer<Vec<SignedCheckpoint>> {
+        Ok(held(&self.0).checkpoints.values().cloned().collect())
+    }
+    fn wraps_put(&self, wraps: &[KeyWrap]) -> Answer<()> {
+        held(&self.0).wraps.extend(wraps.iter().cloned());
+        Ok(())
+    }
+    fn wraps_for(&self, recipient: &DeviceId) -> Answer<Vec<KeyWrap>> {
+        let log = held(&self.0);
+        Ok(log
+            .wraps
+            .iter()
+            .filter(|w| w.recipient == *recipient)
+            .cloned()
+            .collect())
+    }
+}
+
+impl FileStore for MemServer {
+    fn list(&self) -> Answer<Vec<StoredFile>> {
+        let one = |(id, sealed): (&String, &Vec<u8>)| StoredFile {
+            id: id.clone(),
+            size: sealed.len() as u64,
+            uploaded: 1,
+        };
+        Ok(held(&self.0).files.iter().map(one).collect())
+    }
+    fn get(&self, id: &str, _: u64) -> Answer<Vec<u8>> {
+        let missing = || TransportError::Rejected("no such file".into());
+        held(&self.0).files.get(id).cloned().ok_or_else(missing)
+    }
+    fn put(&self, id: &str, _: &str, sealed: Vec<u8>) -> Answer<()> {
+        held(&self.0).files.insert(id.into(), sealed);
+        Ok(())
+    }
+    fn delete(&self, ids: &[String]) -> Answer<()> {
+        held(&self.0).files.retain(|id, _| !ids.contains(id));
+        Ok(())
+    }
+}
+
+// ---- a device -----------------------------------------------------------------------------------------------------
+
+#[derive(Default)]
+struct MemKeychain(Mutex<BTreeMap<String, Vec<u8>>>);
+
+impl Backend for MemKeychain {
+    fn name(&self) -> &'static str {
+        "memory"
+    }
+    fn get(&self, _: &Namespace, account: &str, _: Interaction) -> StoreResult<Option<Secret>> {
+        Ok(held(&self.0)
+            .get(account)
+            .map(|v| Secret::from_bytes(v.clone())))
+    }
+    fn exists(&self, _: &Namespace, account: &str, _: Interaction) -> StoreResult<bool> {
+        Ok(held(&self.0).contains_key(account))
+    }
+    fn set(&self, _: &Namespace, account: &str, v: &Secret, _: Interaction) -> StoreResult<()> {
+        held(&self.0).insert(account.into(), v.expose_bytes().to_vec());
+        Ok(())
+    }
+    fn add_if_absent(
+        &self,
+        ns: &Namespace,
+        account: &str,
+        v: &Secret,
+        mode: Interaction,
+    ) -> StoreResult<bool> {
+        if self.exists(ns, account, mode)? {
+            return Ok(false);
+        }
+        self.set(ns, account, v, mode).map(|()| true)
+    }
+    fn delete(&self, _: &Namespace, account: &str, _: Interaction) -> StoreResult<bool> {
+        Ok(held(&self.0).remove(account).is_some())
+    }
+}
+
+#[derive(Default, Clone)]
+struct MemSecretKey(Arc<Mutex<Option<Vec<u8>>>>);
+
+impl SecretKeyStore for MemSecretKey {
+    fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        Ok(held(&self.0).clone().map(Zeroizing::new))
+    }
+    fn save(&self, key: &[u8]) -> Result<(), String> {
+        *held(&self.0) = Some(key.to_vec());
+        Ok(())
+    }
+}
+
+struct NoAgent;
+
+impl AgentHook for NoAgent {
+    fn call(
+        &self,
+        _: &Caller<'_>,
+        method: &str,
+        _: &Value,
+        _: &VaultAccess<'_>,
+    ) -> JobResult<Value> {
+        Err(JobError::new("unknown_method", method))
+    }
+    fn on_lock(&self) {}
+    fn connection_closed(&self, _: u64) {}
+    fn attach_vault(&self, _: VaultHandle) {}
+}
+
+struct Device {
+    folder: PathBuf,
+    store: Store,
+    key: MemSecretKey,
+    commands: Arc<dyn CommandSet>,
+}
+
+impl Device {
+    fn new(name: &str, server: &MemServer) -> R<Device> {
+        let mut tag = [0u8; 8];
+        getrandom::fill(&mut tag).map_err(|e| e.to_string())?;
+        let folder = std::env::temp_dir().join(format!(
+            "rk-vault-sync-{name}-{:016x}",
+            u64::from_le_bytes(tag)
+        ));
+        std::fs::create_dir_all(folder.join("data")).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(folder.join("away")).map_err(|e| e.to_string())?;
+        let namespace = Namespace::new("app.example.sync-test").map_err(|e| e.to_string())?;
+        let keychain = Arc::new(MemKeychain::default());
+        Device::open(
+            folder,
+            Store::open(StoreConfig::new(namespace).backend(keychain)),
+            MemSecretKey::default(),
+            server.clone(),
+        )
+    }
+
+    fn open(folder: PathBuf, store: Store, key: MemSecretKey, server: MemServer) -> R<Device> {
+        let vault_file = folder.join("data").join("personal.rkpv");
+        let host = SyncHost::new(DriverConfig {
+            vault_file: vault_file.clone(),
+            settings_dir: folder.join("data").join("sync"),
+            store: store.clone(),
+            secret_key: Arc::new(key.clone()),
+            format_prefix: "example".into(),
+            notice: |_| {},
+            connect: Arc::new(move |_, _| Ok(Box::new(server.clone()))),
+        });
+        let kdf = KdfParams {
+            memory_kib: 19 * 1024,
+            iterations: 2,
+            lanes: 1,
+        };
+        let vault = VaultCommands::new(vault_file, kdf, Box::new(key.clone()))
+            .with_agent(host.hook(Arc::new(NoAgent)));
+        Ok(Device {
+            folder,
+            store,
+            key,
+            commands: host.commands(Arc::new(vault)),
+        })
+    }
+
+    fn try_run(&self, method: &str, params: Value) -> JobResult<Value> {
+        let sink: Sink = Arc::new(|_| {});
+        self.commands.call(method, &params, false, &sink)
+    }
+    fn run(&self, method: &str, params: Value) -> R<Value> {
+        self.try_run(method, params)
+            .map_err(|e| format!("{method}: {} {}", e.code, e.message))
+    }
+    /// One full pass, which must succeed.
+    fn sync(&self) -> R<Value> {
+        let status = self.run("vault.sync.now", json!({}))?;
+        if status["code"] == "ok" && status["problem"].is_null() {
+            Ok(status)
+        } else {
+            Err(format!("sync did not finish: {status}"))
+        }
+    }
+    fn first_collection(&self) -> R<String> {
+        let listed = self.run("vault.collections", json!({}))?;
+        text(&listed["collections"][0], "id")
+    }
+    fn save(&self, id: Option<&str>, collection: &str, title: &str) -> R<String> {
+        let mut params = json!({
+            "collection": collection, "kind": "login", "title": title,
+            "origins": [], "fields": {}, "secrets": { "password": "made-up" },
+        });
+        if let Some(id) = id {
+            params["id"] = json!(id);
+        }
+        text(&self.run("vault.save", params)?, "id")
+    }
+    fn titles(&self) -> R<Vec<String>> {
+        let listed = self.run("vault.list", json!({}))?;
+        let mut titles: Vec<String> = listed["items"]
+            .as_array()
+            .ok_or("no items")?
+            .iter()
+            .filter_map(|i| i["title"].as_str().map(str::to_string))
+            .collect();
+        titles.sort();
+        Ok(titles)
+    }
+    fn file(&self, extension: &str) -> PathBuf {
+        self.folder
+            .join("data")
+            .join("personal.rkpv")
+            .with_extension(extension)
+    }
+}
+
+impl Drop for Device {
+    fn drop(&mut self) {
+        self.commands.shutdown();
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+fn text(value: &Value, name: &str) -> R<String> {
+    value[name]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| format!("no `{name}` in {value}"))
+}
+
+fn first_device(server: &MemServer) -> R<Device> {
+    let device = Device::new("first", server)?;
+    device.run("vault.create", json!({ "password": PASSPHRASE }))?;
+    device.run(
+        "vault.sync.configure",
+        json!({ "host": "sync.example.com" }),
+    )?;
+    device.sync()?;
+    Ok(device)
+}
+
+/// Joins a new device by carrying every message by hand.
+fn join(approver: &Device, server: &MemServer) -> R<Device> {
+    let new = Device::new("second", server)?;
+    new.run(
+        "vault.sync.configure",
+        json!({ "host": "sync.example.com" }),
+    )?;
+    let kit = approver.run("vault.recovery.kit", json!({ "reveal": true }))?;
+    let begun = new.run(
+        "vault.sync.join_begin",
+        json!({ "account": kit["account"] }),
+    )?;
+    let here = text(&begun, "session")?;
+    let offered = approver.run(
+        "vault.sync.pair_begin",
+        json!({ "request": begun["request"] }),
+    )?;
+    let there = text(&offered, "session")?;
+    let step = |device: &Device, method: &str, session: &str, name: &str, value: &Value| {
+        let mut params = json!({ "session": session });
+        params[name] = value.clone();
+        device.run(method, params)
+    };
+    let shown = step(
+        &new,
+        "vault.sync.join_offer",
+        &here,
+        "offer",
+        &offered["offer"],
+    )?;
+    let approve = "vault.sync.pair_confirm";
+    let code = step(approver, approve, &there, "reveal", &shown["reveal"])?;
+    assert_eq!(code["code"], shown["code"]);
+    let draft = step(approver, approve, &there, "code", &shown["code"])?;
+    step(
+        &new,
+        "vault.sync.join_confirm",
+        &here,
+        "code",
+        &code["code"],
+    )?;
+    let signed = step(
+        &new,
+        "vault.sync.join_countersign",
+        &here,
+        "draft",
+        &draft["draft"],
+    )?;
+    let done = step(
+        approver,
+        approve,
+        &there,
+        "countersignature",
+        &signed["countersignature"],
+    )?;
+    let mut last = json!({
+        "session": here, "roster": done["bundle"]["roster"],
+        "sealed_bundle": done["bundle"]["sealed"],
+        "password": "not the password", "secret_key_kit": kit["secret_key"],
+    });
+    let wrong = new.try_run("vault.sync.join_finish", last.clone());
+    assert_eq!(
+        wrong.err().map(|e| e.code).as_deref(),
+        Some("unlock_failed")
+    );
+    assert!(!new.file("rkpv").exists());
+    last["password"] = json!(PASSPHRASE);
+    let joined = new.run("vault.sync.join_finish", last)?;
+    assert_eq!(joined["joined"], true);
+    new.sync()?;
+    Ok(new)
+}
+
+#[test]
+fn edits_trash_and_deletes_reach_the_other_device_without_a_conflict() -> R {
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    let collection = first.first_collection()?;
+    let item = first.save(None, &collection, "one")?;
+    first.sync()?;
+    let second = join(&first, &server)?;
+    second.sync()?;
+    assert_eq!(second.titles()?, ["one"]);
+
+    // Changed twice while sync is off: the other device still sees one clean replacement.
+    first.run("vault.sync.configure", json!({}))?;
+    first.save(Some(&item), &collection, "two")?;
+    first.save(Some(&item), &collection, "three")?;
+    first.run(
+        "vault.sync.configure",
+        json!({ "host": "sync.example.com" }),
+    )?;
+    let status = first.sync()?;
+    assert_eq!(status["deferred_exports"], 0);
+    let status = second.sync()?;
+    assert_eq!(second.titles()?, ["three"]);
+    assert_eq!(status["conflicts"], 0);
+
+    // Trash travels as an edit: the item is gone from the list and can be restored on the other device.
+    first.run("vault.trash", json!({ "id": item }))?;
+    first.sync()?;
+    second.sync()?;
+    assert!(second.titles()?.is_empty());
+    second.run("vault.trash.restore", json!({ "id": item }))?;
+    second.sync()?;
+    first.sync()?;
+    assert_eq!(first.titles()?, ["three"]);
+
+    first.run("vault.delete", json!({ "id": item }))?;
+    first.sync()?;
+    second.sync()?;
+    assert!(second.titles()?.is_empty());
+    let trash = second.run("vault.trash.list", json!({}))?;
+    assert!(!trash.to_string().contains(&item));
+    Ok(())
+}
+
+#[test]
+fn a_server_that_goes_back_in_time_stops_sync_until_the_person_acts() -> R {
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    let collection = first.first_collection()?;
+    first.save(None, &collection, "one")?;
+    first.sync()?;
+    let old = held(&server.0).clone();
+    first.save(None, &collection, "two")?;
+    first.sync()?;
+    *held(&server.0) = old;
+    let status = first.run("vault.sync.now", json!({}))?;
+    assert_eq!(status["state"], "halted", "{status}");
+    assert_eq!(status["code"], "rollback");
+    // The finding survives a lock, and the vault itself is untouched.
+    first.run("vault.lock", json!({}))?;
+    first.run("vault.unlock", json!({ "password": PASSPHRASE }))?;
+    let status = first.run("vault.sync.now", json!({}))?;
+    assert_eq!(status["code"], "rollback");
+    assert_eq!(first.titles()?, ["one", "two"]);
+    Ok(())
+}
+
+#[test]
+fn a_collection_away_on_travel_is_not_deleted_and_not_brought_back_by_sync() -> R {
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    let added = first.run("vault.collection.add", json!({ "name": "Private" }))?;
+    let private = text(&added, "id")?;
+    first.save(None, &private, "hidden")?;
+    first.sync()?;
+    let second = join(&first, &server)?;
+    second.sync()?;
+    assert_eq!(second.titles()?, ["hidden"]);
+
+    let away = first.folder.join("away");
+    let go = json!({ "folder": away, "collections": [private] });
+    let left = first.run("vault.travel.leave", go)?;
+    assert_eq!(left["sync_state"], true);
+    assert!(!first.file("rkpv.sync").exists());
+    assert!(first.titles()?.is_empty());
+    let code_after_unlock = |device: &Device| -> R<Value> {
+        device.run("vault.lock", json!({}))?;
+        device.run("vault.unlock", json!({ "password": PASSPHRASE }))?;
+        Ok(device.run("vault.sync.status", json!({}))?["code"].clone())
+    };
+    assert_eq!(code_after_unlock(&first)?, "travel");
+    let refused = first.try_run("vault.sync.now", json!({}));
+    assert_eq!(refused.err().map(|e| e.code).as_deref(), Some("sync_off"));
+
+    second.save(None, &private, "added meanwhile")?;
+    second.sync()?;
+    assert_eq!(second.titles()?, ["added meanwhile", "hidden"]);
+
+    // An empty folder brings nothing back and leaves sync off.
+    let empty = first.folder.join("empty");
+    std::fs::create_dir_all(&empty).map_err(|e| e.to_string())?;
+    let missing = first.try_run("vault.travel.return", json!({ "folder": empty }));
+    assert_eq!(
+        missing.err().map(|e| e.code).as_deref(),
+        Some("sync_state_missing")
+    );
+    assert!(first.file("rkpv.away").exists());
+
+    let back = first.run("vault.travel.return", json!({ "folder": away }))?;
+    assert_eq!(back["returned"], json!([private]));
+    first.sync()?;
+    assert_eq!(first.titles()?, ["added meanwhile", "hidden"]);
+    second.sync()?;
+    assert_eq!(second.titles()?, ["added meanwhile", "hidden"]);
+    Ok(())
+}
+
+#[test]
+fn a_backup_with_its_files_is_checked_rotated_and_restores_on_an_empty_device() -> R {
+    let io = |e: std::io::Error| e.to_string();
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    let collection = first.first_collection()?;
+    let id = first.save(None, &collection, "passport")?;
+    let scan = first.folder.join("scan.pdf");
+    std::fs::write(&scan, b"made-up scan").map_err(io)?;
+    let item = first.run("vault.get", json!({ "id": id }))?;
+    first.run(
+        "vault.attachment.add",
+        json!({ "id": id, "expected_revision": item["revision"], "path": scan }),
+    )?;
+
+    let inside = json!({ "folder": first.folder.join("data") });
+    assert!(first.try_run("vault.backup.configure", inside).is_err());
+    let drive = first.folder.join("drive");
+    std::fs::create_dir_all(&drive).map_err(io)?;
+    let set = first.run(
+        "vault.backup.configure",
+        json!({ "folder": drive, "every_hours": 1, "keep": 1 }),
+    )?;
+    assert_eq!(set["due"], true);
+    let made = first.run("vault.backup.run", json!({}))?;
+    assert_eq!(made["items"], 1);
+    assert_eq!(made["attachments"], 1);
+    assert_eq!(made["attachments_missing"], 0);
+    let status = first.run("vault.backup.status", json!({}))?;
+    assert_eq!(status["due"], false);
+    assert!(status["last_error"].is_null());
+
+    // An older backup goes, a file that is not ours stays.
+    let name = text(&made, "file")?;
+    let stamp = name.len() - "000000000000.rkbackup".len();
+    let older = drive.join(format!("{}000000000001.rkbackup", &name[..stamp]));
+    std::fs::copy(drive.join(&name), &older).map_err(io)?;
+    std::fs::write(drive.join("notes.rkbackup"), b"mine").map_err(io)?;
+    let made = first.run("vault.backup.run", json!({}))?;
+    assert!(!older.exists());
+    assert!(drive.join("notes.rkbackup").exists());
+
+    let kit = first.run("vault.recovery.kit", json!({ "reveal": true }))?;
+    let backup = drive.join(text(&made, "file")?);
+    let opened_with = |phrase: &str| json!({ "path": backup, "password": phrase, "secret_key_kit": kit["secret_key"] });
+    let wrong = first.try_run("vault.backup.drill", opened_with("not the phrase"));
+    assert!(wrong.is_err());
+    let status = first.run("vault.backup.status", json!({}))?;
+    assert!(status["last_drill_at"].is_null());
+    let drill = first.run("vault.backup.drill", opened_with(PASSPHRASE))?;
+    assert_eq!(drill["attachments_missing"], 0);
+
+    let empty = Device::new("restored", &server)?;
+    empty.run("vault.backup.restore", opened_with(PASSPHRASE))?;
+    empty.run("vault.unlock", json!({ "password": PASSPHRASE }))?;
+    assert_eq!(empty.titles()?, ["passport"]);
+    let listed = empty.run("vault.attachments", json!({ "id": id }))?;
+    let copy = empty.folder.join("copy.pdf");
+    empty.run(
+        "vault.attachment.save",
+        json!({ "id": id, "attachment": listed["attachments"][0]["id"], "path": copy }),
+    )?;
+    assert_eq!(std::fs::read(&copy).map_err(io)?, b"made-up scan");
+
+    // The drive is gone: said, not created.
+    std::fs::rename(&drive, first.folder.join("unplugged")).map_err(io)?;
+    let failed = first.try_run("vault.backup.run", json!({}));
+    assert_eq!(
+        failed.err().map(|e| e.code).as_deref(),
+        Some("backup_folder")
+    );
+    assert!(!drive.exists());
+    let status = first.run("vault.backup.status", json!({}))?;
+    assert!(status["last_error"].is_string());
+    Ok(())
+}
+
+/// The vault file is lost, its sync state is not, and an older backup goes back in its place.
+#[test]
+fn an_older_backup_beside_newer_sync_state_deletes_nothing_elsewhere() -> R {
+    let io = |e: std::io::Error| e.to_string();
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    let collection = first.first_collection()?;
+    first.save(None, &collection, "old")?;
+    first.sync()?;
+    let second = join(&first, &server)?;
+    let backup = first.folder.join("backup.rkbackup");
+    first.run("vault.backup.export", json!({ "path": backup }))?;
+    let older = std::fs::read(first.file("rkpv")).map_err(io)?;
+    first.save(None, &collection, "new")?;
+    first.sync()?;
+    second.sync()?;
+    assert_eq!(second.titles()?, ["new", "old"]);
+    let kit = first.run("vault.recovery.kit", json!({ "reveal": true }))?;
+    first.run("vault.lock", json!({}))?;
+    let again = || {
+        Device::open(
+            first.folder.clone(),
+            first.store.clone(),
+            first.key.clone(),
+            server.clone(),
+        )
+    };
+
+    // Put back by hand: the items the file does not know are reported, not deleted.
+    std::fs::write(first.file("rkpv"), older).map_err(io)?;
+    let by_hand = again()?;
+    by_hand.run("vault.unlock", json!({ "password": PASSPHRASE }))?;
+    let status = by_hand.run("vault.sync.now", json!({}))?;
+    assert!(status["problem"].is_string(), "{status}");
+    second.sync()?;
+    assert_eq!(second.titles()?, ["new", "old"]);
+
+    // Restored: the old state and the old device are out of use, and sync is off.
+    std::fs::remove_file(first.file("rkpv")).map_err(io)?;
+    let done = by_hand.run(
+        "vault.backup.restore",
+        json!({ "path": backup, "password": PASSPHRASE, "secret_key_kit": kit["secret_key"] }),
+    )?;
+    assert!(std::path::Path::new(&text(&done, "old_sync_state")?).exists());
+    assert!(!first.file("rkpv.sync").exists());
+    let restored = again()?;
+    restored.run("vault.unlock", json!({ "password": PASSPHRASE }))?;
+    assert_eq!(restored.titles()?, ["old"]);
+    let status = restored.run("vault.sync.status", json!({}))?;
+    assert_eq!(status["code"], "not_configured", "{status}");
+
+    // Switched on again by the person, it is a stranger to the account and changes nothing there.
+    let ops = held(&server.0).ops.len();
+    let host = json!({ "host": "sync.example.com" });
+    restored.run("vault.sync.configure", host)?;
+    let status = restored.run("vault.sync.now", json!({}))?;
+    assert_ne!(status["code"], "ok", "{status}");
+    assert_eq!(held(&server.0).ops.len(), ops);
+    second.sync()?;
+    assert_eq!(second.titles()?, ["new", "old"]);
+    Ok(())
+}
+
+/// The server cannot take the new code's sign-in. The old code no longer works, and status must not say it does.
+#[test]
+fn a_code_that_was_not_finished_is_shown_as_stale() -> R {
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    // The device list takes the code; nothing answers at the sign-in route.
+    let nowhere = json!({ "host": "sync.example.invalid" });
+    first.run("vault.sync.configure", nowhere)?;
+    // With no way to sign in, nothing was sent: there is no code, and setup is offered again.
+    assert!(first.try_run("vault.recovery.setup", json!({})).is_err());
+    let status = first.run("vault.recovery.status", json!({}))?;
+    assert_eq!(status["state"], "not_set", "{status}");
+    assert_eq!(status["offer"], "setup");
+    // Sent, and no answer came: the server may hold it.
+    first.run("vault.sync.set_token", json!({ "token": "made-up" }))?;
+    assert!(first.try_run("vault.recovery.setup", json!({})).is_err());
+    let status = first.run("vault.recovery.status", json!({}))?;
+    assert_eq!(status["state"], "stale", "{status}");
+    assert_eq!(status["offer"], "rotate");
+    // Locked, nothing was tried, so nothing changed.
+    let before = first.run("vault.recovery.status", json!({}))?;
+    first.run("vault.sync.configure", json!({}))?;
+    assert!(first.try_run("vault.recovery.rotate", json!({})).is_err());
+    assert_eq!(
+        first.run("vault.recovery.status", json!({}))?["state"],
+        before["state"]
+    );
+    Ok(())
+}
+
+/// Two devices make a code, and the second has not seen the first's. The device list must end with the second's code,
+/// and the second must say that an older one is gone.
+#[test]
+fn a_code_made_while_another_device_changes_the_list_is_enrolled() -> R {
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    let second = join(&first, &server)?;
+    let code_devices = || -> R<Vec<DeviceId>> {
+        let log = held(&server.0);
+        let root = log.roster.first().ok_or("no device list")?;
+        let mut roster = Roster::new(&root.account, root.device.clone());
+        for entry in &log.roster {
+            roster.apply(entry).map_err(|e| e.to_string())?;
+        }
+        Ok(roster.recovery_devices())
+    };
+    // The sign-in route has no token, so each setup fails after the device list took the code.
+    assert!(first.try_run("vault.recovery.setup", json!({})).is_err());
+    let firsts = code_devices()?;
+    assert_eq!(firsts.len(), 1);
+    let error = second
+        .try_run("vault.recovery.setup", json!({}))
+        .err()
+        .ok_or("the setup had no way to finish")?;
+    let seconds = code_devices()?;
+    assert_eq!(seconds.len(), 1);
+    assert_ne!(
+        seconds, firsts,
+        "the new code never reached the device list"
+    );
+    assert!(
+        error.message.contains("Any older recovery code"),
+        "{}",
+        error.message
+    );
+    // The first device makes another one, which the second has not seen: replaced as well.
+    assert!(first.try_run("vault.recovery.setup", json!({})).is_err());
+    let thirds = code_devices()?;
+    assert!(second.try_run("vault.recovery.setup", json!({})).is_err());
+    let fourths = code_devices()?;
+    assert_eq!(fourths.len(), 1);
+    assert_ne!(fourths, thirds);
+    // Changed at the worst moment: between the second device's look at the list and its own entry.
+    let known = held(&server.0).roster.len();
+    let account = first_change(&first, &server, known)?;
+    assert!(second.try_run("vault.recovery.setup", json!({})).is_err());
+    let last = code_devices()?;
+    assert_eq!(last.len(), 1);
+    assert_ne!(last, account, "the late change won over the new code");
+    assert_ne!(last, fourths);
+    // Both devices still read what the other writes.
+    first.sync()?;
+    second.sync()?;
+    let collection = first.first_collection()?;
+    first.save(None, &collection, "from the first")?;
+    first.sync()?;
+    second.sync()?;
+    second.save(None, &collection, "from the second")?;
+    second.sync()?;
+    first.sync()?;
+    assert_eq!(first.titles()?, ["from the first", "from the second"]);
+    assert_eq!(second.titles()?, first.titles()?);
+    Ok(())
+}
+
+/// Makes a code on `device` and holds its list entries back until the next append. Returns that code's device.
+fn first_change(device: &Device, server: &MemServer, known: usize) -> R<Vec<DeviceId>> {
+    assert!(device.try_run("vault.recovery.setup", json!({})).is_err());
+    let mut log = held(&server.0);
+    let late = log.roster.split_off(known);
+    let made = late.last().map(|e| e.device.clone()).ok_or("no change")?;
+    log.late = late;
+    Ok(vec![made])
+}
+
+#[test]
+fn an_attached_file_reaches_the_other_device_and_leaves_the_server_long_after_its_item() -> R {
+    let io = |e: std::io::Error| e.to_string();
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    let second = join(&first, &server)?;
+    let collection = first.first_collection()?;
+    let id = first.save(None, &collection, "passport")?;
+    let scan = first.folder.join("scan.pdf");
+    std::fs::write(&scan, b"made-up scan").map_err(io)?;
+    let item = first.run("vault.get", json!({ "id": id }))?;
+    let added = first.run(
+        "vault.attachment.add",
+        json!({ "id": id, "expected_revision": item["revision"], "path": scan }),
+    )?;
+    let file = text(&added["attachment"], "id")?;
+
+    // The item can be there before its file.
+    first.sync()?;
+    let sealed = held(&server.0).files.remove(&file).ok_or("not sent")?;
+    assert!(!sealed.windows(7).any(|w| w == b"made-up"));
+    let status = second.sync()?;
+    assert_eq!(status["files"]["waiting"], 1);
+    let listed = second.run("vault.attachments", json!({ "id": id }))?;
+    assert_eq!(listed["attachments"][0]["stored"], false);
+
+    // A damaged copy is refused, a good one opens.
+    let mut damaged = sealed.clone();
+    damaged[0] ^= 1;
+    held(&server.0).files.insert(file.clone(), damaged);
+    let status = second.sync()?;
+    assert!(status["files"]["problem"].is_string());
+    held(&server.0).files.insert(file.clone(), sealed);
+    let status = second.sync()?;
+    assert_eq!(status["files"], json!({ "waiting": 0, "problem": null }));
+    let copy = second.folder.join("copy.pdf");
+    second.run(
+        "vault.attachment.save",
+        json!({ "id": id, "attachment": file, "path": copy }),
+    )?;
+    assert_eq!(std::fs::read(&copy).map_err(io)?, b"made-up scan");
+
+    // Deleted: the server's copy stays for the grace, then goes. An id nobody here knows stays.
+    let stranger = "f".repeat(32);
+    held(&server.0).files.insert(stranger.clone(), vec![1]);
+    first.run("vault.delete", json!({ "id": id }))?;
+    first.sync()?;
+    assert!(held(&server.0).files.contains_key(&file));
+    let known = first.file("rkpv.files");
+    let state: Value =
+        serde_json::from_slice(&std::fs::read(&known).map_err(io)?).map_err(|e| e.to_string())?;
+    let since = state[&file].as_u64().ok_or("no end recorded")?;
+    let long_ago = json!({ &file: since - 31 * 24 * 3600 });
+    std::fs::write(&known, long_ago.to_string()).map_err(io)?;
+    first.sync()?;
+    let left: Vec<String> = held(&server.0).files.keys().cloned().collect();
+    assert_eq!(left, [stranger]);
+    Ok(())
+}

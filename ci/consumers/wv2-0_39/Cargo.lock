@@ -3107,12 +3107,13 @@ dependencies = [
 
 [[package]]
 name = "rightkit-clipboard"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
  "windows 0.62.2",
+ "zeroize",
 ]
 
 [[package]]
@@ -3130,7 +3131,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-credentials"
-version = "0.5.15"
+version = "0.5.16"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-child-process",
@@ -3153,7 +3154,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.7"
+version = "0.9.8"
 dependencies = [
  "core-foundation",
  "getrandom 0.4.3",
@@ -3171,14 +3172,14 @@ dependencies = [
 
 [[package]]
 name = "rightkit-deep-link"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "rightkit-fs"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "libc",
  "sha2 0.11.1",
@@ -3260,7 +3261,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-roots"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-fs",
@@ -3284,7 +3285,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.15"
+version = "0.8.17"
 dependencies = [
  "block2",
  "libc",

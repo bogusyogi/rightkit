@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.16
+
+- `Config::read_only()` and `Store::is_read_only()`: a store that refuses `set`, `add_if_absent`, `delete`, `delete_if_equals`, `set_isolated`, slot and key-slot writes and every rotation step with the new `Error::ReadOnly { op }`, before the OS store or the rotation lock is touched. Reads are unchanged, and a read that would have to create a key is refused. `migrate_between` reports a read-only destination as `refused` and keeps a read-only source (`retained`); `migrate_legacy_namespaces` does nothing and writes no marker. Stores are writable unless asked otherwise. Code that matches every `Error` variant needs an arm for the new one.
+
 ## 0.5.15
 
 - New module `database_key` (moved from HeardRight, heardright#349): `DatabaseKey` binds the one key slot of an application's encrypted database and answers `state`, `get_or_create`, `mint` and, with `db-adapter`, `key_store`. The app gives its names, lock folder and waits in `DatabaseKeySpec`.

@@ -92,7 +92,7 @@ export async function throttleIp(env: Env, req: Request, scope: string, limit: n
   await bump(await shardOf(env, 'throttle', key), `ip_${scope}`, key, limit, nowMs);
 }
 
-/** Count one request for this account against `limit` per minute, on the account's home shard. */
-export async function throttleAccount(env: Env, app: string, accountId: string, scope: string, limit: number, nowMs: number): Promise<void> {
-  await bump(await homeShard(env, app, accountId), `acct_${scope}`, `${app}|${accountId}`, limit, nowMs);
+/** Count one request for this account, or for `part` of it, against `limit` per minute, on the account's home shard. */
+export async function throttleAccount(env: Env, app: string, accountId: string, scope: string, limit: number, nowMs: number, part = ''): Promise<void> {
+  await bump(await homeShard(env, app, accountId), `acct_${scope}`, `${app}|${accountId}${part && `|${part}`}`, limit, nowMs);
 }

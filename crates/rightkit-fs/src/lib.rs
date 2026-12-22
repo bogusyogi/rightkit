@@ -2,6 +2,8 @@
 //!
 //! - [`atomic`]: temp + `fsync` + rename replacement, streaming writer, crash-orphan sweep.
 //!   [`atomic_write`] is the one-call entry point.
+//! - [`download`] (feature `fs`): [`publish_download`], a scanned, atomic save into a chosen folder
+//!   that never overwrites.
 //! - [`lock`]: OS advisory cross-process locks with owner/stale reporting. Two primitives:
 //!   [`FileLock::acquire`] / [`FileLock::try_acquire`] take the exclusive lock, and
 //!   [`FileLock::acquire_shared`] takes a shared (reader) lock. [`LockKind`] picks POSIX record
@@ -68,6 +70,8 @@ pub mod contain;
 #[cfg(any(feature = "digest", feature = "blake3"))]
 pub mod digest;
 #[cfg(feature = "fs")]
+pub mod download;
+#[cfg(feature = "fs")]
 pub mod error;
 #[cfg(feature = "fs")]
 pub mod file_key;
@@ -103,6 +107,8 @@ pub mod profile_home;
 pub mod publish_dir;
 #[cfg(feature = "fs")]
 pub mod purge_once;
+#[cfg(feature = "fs")]
+pub mod quarantine;
 #[cfg(feature = "fs")]
 pub mod rename_case;
 #[cfg(feature = "fs")]
@@ -165,6 +171,8 @@ pub use confined_copy::{copy_tree_confined, ConfinedCopy};
 pub use contain::{contain, contain_lenient, is_within, ContainError, Roots};
 #[cfg(feature = "fs")]
 pub use contain::{open_confined, ConfinedOptions};
+#[cfg(feature = "fs")]
+pub use download::{publish_download, PublishDownloadError};
 #[cfg(feature = "fs")]
 pub use error::{FsError, PostPublishStep, Result};
 #[cfg(feature = "fs")]

@@ -55,7 +55,8 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Assign one owner per capability, migrate consumers, verify them & retire superseded paths in the same change.
 
 ## Working
-- Work on `main` in the primary checkout unless branch protection or another active agent in the same repo requires an isolated branch or worktree.
+- Work in the primary checkout, on `main` or one branch; commit before `gate preflight|build` & leave that folder unedited until the run ends or you `gate cancel` it (OD-20).
+- Use worktrees only for a swarm, never to build; whoever merges its branches builds in the primary checkout & removes the worktrees in that same piece of work, once they hold nothing unmerged (OD-21).
 - Write code & do routine work yourself; use lower-cost agents only for independent slices whose result you can check, never where a mistake could pass the checks.
 - Treat another agent's objection as a claim to check: fix it if it holds, or cite the line that disproves it & finish. Required gates, owner rulings & Adrian's limits still bind.
 - Read files and repo state before asking; message peer chats only through Pulse chat (`/Applications/Pulse.app/Contents/Helpers/pulse chat peers|send|reply`), never native agent lists.

@@ -42,7 +42,7 @@ export function PdfViewerBody({
   onWheel?: WheelEventHandler<HTMLDivElement>;
 }) {
   return (
-    <div className="relative flex min-h-0 flex-1">
+    <div className="relative flex min-h-0 min-w-0 flex-1">
       {panel && (
         <aside
           className={`no-print shrink-0 overflow-hidden border-r border-line bg-panel ${panel === "outline" ? "w-64" : "w-44"}`}

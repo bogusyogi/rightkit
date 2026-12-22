@@ -14,13 +14,30 @@ import { Gear } from "@phosphor-icons/react/dist/icons/Gear";
 import { MagnifyingGlass } from "@phosphor-icons/react/dist/icons/MagnifyingGlass";
 import { Palette } from "@phosphor-icons/react/dist/icons/Palette";
 import { FolderOpen } from "@phosphor-icons/react/dist/icons/FolderOpen";
+import { BookOpen } from "@phosphor-icons/react/dist/icons/BookOpen";
+import { ArrowLeft } from "@phosphor-icons/react/dist/icons/ArrowLeft";
 import { IconButton } from "@rightkit/react-shell/react";
 import { useDismiss } from "@rightkit/platform-ui/headless";
+import { formatFromPath } from "@rightkit/document-core/documents/types";
 import { AppearanceMenu } from "../../settings/AppearanceMenu.js";
+import { explorerOpenFile } from "../../state/explorer.js";
 import type { SidebarProps } from "../Sidebar.js";
 import { PanelIcon, PlusIcon } from "./SidebarIcons.js";
 import { NewOpenMenu } from "./SidebarMenus.js";
 import { ExplorerSections } from "./explorer/ExplorerSections.js";
+import { FolderSearchPanel } from "./search/FolderSearchPanel.js";
+import type { FolderSearchOptions } from "./search/folderSearchModel.js";
+import {
+  sameDisplayPath,
+  setPendingSearchJump,
+} from "./search/pendingSearchJump.js";
+import { pathBase, pathFolder } from "./SidebarPathUtils.js";
+
+/** Markdown, MDX and HTML results open in Source, where the text editor shows the line. */
+function needsSourceView(path: string): boolean {
+  const format = formatFromPath(path);
+  return format === "md" || format === "mdx" || format === "html";
+}
 
 const HEADER_BTN =
   "vr-press vr-focus flex h-7 min-w-7 items-center justify-center rounded px-1 font-sans text-xs text-muted hover:bg-ink/40 hover:text-paper";
@@ -46,15 +63,43 @@ export function SidebarExpandedPanel({
   sidebarWidth,
   startWidthResize,
   setOpen,
+  searchFolder,
+  onSearchFolder,
   SIDEBAR_MIN_WIDTH,
   SIDEBAR_MAX_WIDTH,
 }: SidebarProps & {
   sidebarWidth: number;
   startWidthResize: (event: ReactPointerEvent<HTMLDivElement>) => void;
   setOpen: (open: boolean) => void;
+  searchFolder: string | null;
+  onSearchFolder: (folder: string | null) => void;
   SIDEBAR_MIN_WIDTH: number;
   SIDEBAR_MAX_WIDTH: number;
 }): ReactNode {
+  const activeFolder = activePath ? pathFolder(activePath) : null;
+  const backButtonRef = useRef<HTMLButtonElement>(null);
+  const leaveSearch = () => {
+    onSearchFolder(null);
+  };
+  // Open a search hit: queue the jump first (the editor may mount during activation), then open the
+  // file the way the explorer does. An already-open file is activated under its own spelling.
+  const openSearchMatch = (
+    path: string,
+    line: number,
+    query: string,
+    options: FolderSearchOptions,
+  ) => {
+    setPendingSearchJump({
+      path,
+      line,
+      query,
+      options,
+      view: needsSourceView(path) ? "source" : "keep",
+    });
+    const openedPath = [...openPaths].find((open) => sameDisplayPath(open, path));
+    if (openedPath !== undefined) onActivate(openedPath);
+    else void explorerOpenFile(path).then(onOpenPath, () => onOpenPath(path));
+  };
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -93,13 +138,38 @@ export function SidebarExpandedPanel({
         className="relative flex h-[52px] items-center justify-end gap-1 px-3"
       >
         {titlebarSlot && <div className="mr-auto flex min-w-0 items-center">{titlebarSlot}</div>}
+        <IconButton
+          label={activeFolder ? "Search text in this folder" : "Open a document to search its folder"}
+          data-vr-tooltip={activeFolder ? "Search text in this folder" : "Open a document to search its folder"}
+          data-vr-tooltip-side="bottom"
+          disabled={!activeFolder}
+          onClick={() => {
+            if (activeFolder) onSearchFolder(activeFolder);
+          }}
+          className={HEADER_BTN}
+        >
+          <MagnifyingGlass size={14} weight="regular" aria-hidden />
+        </IconButton>
         <IconButton label="Collapse sidebar" onClick={() => setOpen(false)} className={HEADER_BTN}>
           <PanelIcon />
         </IconButton>
       </div>
 
-      {/* Slim action row (mockup .s-actions): New button (formats + Open file… menu) + search +
-          open-file affordances. */}
+      {/* Search field at the top (mockup .find), then the slim action row (mockup .s-actions):
+          New button (formats + Open file… menu) and the open-file affordance. */}
+      <div className="vr-x-find-row">
+        <IconButton
+          ref={searchButtonRef}
+          label="Search documents"
+          aria-expanded={searchOpen}
+          aria-controls="vr-sidebar-document-search"
+          className="vr-x-find vr-press vr-focus"
+          onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+        >
+          <MagnifyingGlass size={16} weight="regular" aria-hidden />
+          <span>Search documents</span>
+        </IconButton>
+      </div>
       <div className="vr-x-actions">
         <button
           type="button"
@@ -113,16 +183,6 @@ export function SidebarExpandedPanel({
           <PlusIcon /> New
         </button>
         <span className="flex-1" />
-        <IconButton
-          ref={searchButtonRef}
-          label="Search documents"
-          aria-expanded={searchOpen}
-          aria-controls="vr-sidebar-document-search"
-          className="vr-press vr-focus flex h-7 min-w-7 items-center justify-center rounded px-1 text-muted hover:bg-ink/40 hover:text-paper"
-          onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
-        >
-          <MagnifyingGlass size={14} weight="regular" />
-        </IconButton>
         <IconButton label="Open file…" onClick={onOpenDialog} className={HEADER_BTN}>
           <FolderOpen size={14} weight="regular" />
         </IconButton>
@@ -163,7 +223,7 @@ export function SidebarExpandedPanel({
                 }
               }
             }}
-            className="min-w-0 flex-1 bg-transparent py-1.5 font-sans text-xs text-paper outline-none placeholder:text-muted"
+            className="min-w-0 flex-1 bg-transparent py-1.5 font-sans text-xs text-paper placeholder:text-muted focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-copper-hi"
           />
           <IconButton
             label="Close document search"
@@ -175,6 +235,31 @@ export function SidebarExpandedPanel({
         </div>
       )}
 
+      {searchFolder !== null ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden pt-1">
+          <div className="flex min-w-0 items-center gap-2 px-3">
+            <button
+              ref={backButtonRef}
+              type="button"
+              onClick={leaveSearch}
+              className="vr-press vr-focus flex h-7 shrink-0 items-center gap-1 rounded px-1 font-sans text-xs text-muted hover:bg-ink/40 hover:text-paper"
+            >
+              <ArrowLeft size={14} aria-hidden />
+              Back
+            </button>
+            <span className="min-w-0 truncate font-sans text-xs text-paper" title={searchFolder}>
+              {pathBase(searchFolder)}
+            </span>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <FolderSearchPanel
+              key={searchFolder}
+              folderPath={searchFolder}
+              onOpenMatch={openSearchMatch}
+            />
+          </div>
+        </div>
+      ) : (
       <ExplorerSections
         searchQuery={searchQuery}
         activePath={activePath}
@@ -188,15 +273,22 @@ export function SidebarExpandedPanel({
         onTogglePin={onTogglePin}
         onTogglePinDir={onTogglePinDir}
         onClearRecents={onClearRecents}
+        onSearchDir={(path) => onSearchFolder(path)}
       />
+      )}
 
       {/* Footer — wordmark on the left, settings + appearance as icon buttons on the right. */}
       <div className="relative flex items-center justify-between border-t border-line px-3 py-2">
-        <span
-          data-vr-sidebar-footer-brand
-          className="min-w-0 truncate px-1 [font-family:var(--font-wordmark)] text-xl leading-none tracking-[0.01em] text-paper"
-        >
-          View<span className="text-copper">Right</span>
+        <span className="flex min-w-0 items-center gap-2">
+          <span aria-hidden="true" className="vr-rail-mark">
+            <BookOpen size={17} weight="regular" />
+          </span>
+          <span
+            data-vr-sidebar-footer-brand
+            className="min-w-0 truncate px-1 [font-family:var(--font-wordmark)] text-xl leading-none tracking-[0.01em] text-paper"
+          >
+            View<span className="text-[color:var(--wordmark-accent)]">Right</span>
+          </span>
         </span>
         <div className="flex items-center gap-1">
           <IconButton

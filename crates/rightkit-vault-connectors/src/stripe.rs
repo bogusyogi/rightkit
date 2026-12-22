@@ -61,6 +61,7 @@ pub fn actions() -> Vec<ActionSpec> {
             top_fields: words(&["has_more"]),
             max_items: 100,
         },
+        owner_confirms_each_use: false,
         max_response_bytes: 512 * 1024,
         timeout_secs: 15,
     }]

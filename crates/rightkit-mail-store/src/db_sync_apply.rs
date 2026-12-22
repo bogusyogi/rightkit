@@ -202,11 +202,40 @@ pub fn apply_delta(
             thread_ids.insert(m.thread_id.clone());
         }
         delete_message_rows(conn, account_id, deleted)?;
+        note_download_deleted(conn, account_id, deleted)?;
         upsert_messages(conn, account_id, changed)?;
         rebuild_threads_for_ids(conn, account_id, &thread_ids)?;
         rebuild_fts_for_message_ids(conn, account_id, &changed_message_ids)
     })?;
     Ok((changed.len(), deleted.len()))
+}
+fn download_deleted_key(account_id: &str) -> String {
+    format!("download_all_deleted:{account_id}")
+}
+/// While download-all runs beside sync, remember what sync deleted, so a page fetched before the
+/// deletion does not store the message again.
+fn note_download_deleted(
+    conn: &Connection,
+    account_id: &str,
+    deleted: &[String],
+) -> Result<(), String> {
+    let active = get_setting(conn, &format!("download_all_active:{account_id}"))?;
+    if deleted.is_empty() || active.as_deref() != Some("1") {
+        return Ok(());
+    }
+    let mut ids = download_deleted(conn, account_id)?;
+    ids.extend(deleted.iter().cloned());
+    let raw = serde_json::to_string(&ids).map_err(|e| format!("download deleted ids: {e}"))?;
+    set_setting(conn, &download_deleted_key(account_id), &raw)
+}
+/// Start a new download-all page: forget the deletions noted before its fetch.
+pub fn reset_download_deleted(conn: &Connection, account_id: &str) -> Result<(), String> {
+    set_setting(conn, &download_deleted_key(account_id), "[]")
+}
+/// The message ids sync deleted since [`reset_download_deleted`].
+pub fn download_deleted(conn: &Connection, account_id: &str) -> Result<HashSet<String>, String> {
+    let raw = get_setting(conn, &download_deleted_key(account_id))?.unwrap_or_default();
+    Ok(serde_json::from_str(&raw).unwrap_or_default())
 }
 fn delta_failures_key(account_id: &str) -> String {
     format!("delta_failed_ids:{account_id}")
@@ -214,22 +243,25 @@ fn delta_failures_key(account_id: &str) -> String {
 fn read_delta_failures(
     conn: &Connection,
     account_id: &str,
-) -> Result<HashMap<String, i64>, String> {
+) -> Result<HashMap<String, (i64, i64)>, String> {
     let raw = get_setting(conn, &delta_failures_key(account_id))?.unwrap_or_default();
     if raw.trim().is_empty() {
         return Ok(HashMap::new());
     }
     Ok(serde_json::from_str(&raw).unwrap_or_default())
 }
+/// A failing message is counted at most once in this long, however often mail is polled, so
+/// giving it up takes minutes rather than a few fast passes.
+const DELTA_FAILURE_COUNT_GAP_MS: i64 = 60_000;
 /// Maximum number of message_ids kept in the delta_failures blob (a2-09).
 const DELTA_FAILURE_MAX_ENTRIES: usize = 500;
 fn write_delta_failures(
     conn: &Connection,
     account_id: &str,
-    failures: &HashMap<String, i64>,
+    failures: &HashMap<String, (i64, i64)>,
 ) -> Result<(), String> {
-    let pruned: HashMap<&String, &i64> = if failures.len() > DELTA_FAILURE_MAX_ENTRIES {
-        let mut sorted: Vec<(&String, &i64)> = failures.iter().collect();
+    let pruned: HashMap<&String, &(i64, i64)> = if failures.len() > DELTA_FAILURE_MAX_ENTRIES {
+        let mut sorted: Vec<(&String, &(i64, i64))> = failures.iter().collect();
         sorted.sort_by(|a, b| b.1.cmp(a.1));
         sorted.into_iter().take(DELTA_FAILURE_MAX_ENTRIES).collect()
     } else {
@@ -243,6 +275,7 @@ fn update_delta_failure_counts(
     account_id: &str,
     successful_ids: &[String],
     failed_ids: &[String],
+    throttled: bool,
 ) -> Result<bool, String> {
     let mut failures = read_delta_failures(conn, account_id)?;
     for id in successful_ids {
@@ -252,12 +285,19 @@ fn update_delta_failure_counts(
         write_delta_failures(conn, account_id, &failures)?;
         return Ok(false);
     }
+    let now = now_ms();
     for id in failed_ids {
-        *failures.entry(id.clone()).or_insert(0) += 1;
+        let (count, counted_at) = failures.entry(id.clone()).or_insert((0, 0));
+        if now.saturating_sub(*counted_at) >= DELTA_FAILURE_COUNT_GAP_MS {
+            *count += 1;
+            *counted_at = now;
+        }
     }
-    let exhausted = failed_ids
-        .iter()
-        .all(|id| failures.get(id).copied().unwrap_or_default() >= DELTA_FAILURE_ADVANCE_THRESHOLD);
+    // A rate-limited message is not in `failed_ids`, and the cursor never moves past it.
+    let exhausted = !throttled
+        && failed_ids.iter().all(|id| {
+            failures.get(id).copied().unwrap_or_default().0 >= DELTA_FAILURE_ADVANCE_THRESHOLD
+        });
     if exhausted {
         for id in failed_ids {
             failures.remove(id);
@@ -288,8 +328,13 @@ pub fn apply_sync_work(
         }
         rightkit_google_apis::gmail::SyncWork::Delta(d) => {
             let successful_ids: Vec<String> = d.changed.iter().map(|m| m.id.clone()).collect();
-            let exhausted_failures =
-                update_delta_failure_counts(conn, account_id, &successful_ids, &d.failed_ids)?;
+            let exhausted_failures = update_delta_failure_counts(
+                conn,
+                account_id,
+                &successful_ids,
+                &d.failed_ids,
+                d.failed > d.failed_ids.len(),
+            )?;
             if !d.changed.is_empty() || !d.deleted.is_empty() {
                 let (changed, deleted) = apply_delta(conn, account_id, &d.changed, &d.deleted)?;
                 let note = if d.failed > 0 {

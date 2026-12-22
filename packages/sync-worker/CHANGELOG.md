@@ -1,8 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
+- Account erase: once the account has a device list, `DELETE /v1/sync/account` takes a token of a device still on the list or one with the claim `act: "erase"` (`401 erase_token_needed`). A revoked device that kept a backend token could delete everything. An erase token opens no other route (`403 erase_only`). Accounts with no device list are unchanged.
+- Self-hosted: the per-address limits use the connection's address, or the last address of the header named by `SELFHOST_CLIENT_IP_HEADER`. A `cf-connecting-ip` sent by the client is no longer believed.
+- Sealed attachments (`/v2/files`, `src/v2/files.ts`, RP-C51): list, fetch, store and delete by random id, checked against the SHA-256 the client names, under the account's own prefix so an account erase removes them. New setting `FILE_STORAGE_CAP_BYTES` (1 GiB). Self-host: the blob directory has `head`, sizes and times.
+- Device sign-in (`POST /v2/device/challenge`, `POST /v2/device/session`, `src/v2/device.ts`, RP-C08): an enrolled, unrevoked device signs a single-use challenge with its own key and gets a sync token of 10 minutes, so no long-lived token has to be kept on it. The token names its device and stops working on every route when that device is revoked. Every failure is `401 device_refused`. The per-minute limit counts one device, so an account id alone cannot use it up. No migration.
+- `/v2/files` and `POST /v2/recovery/register` refuse a token of the account backend once the account has a device list (`401 device_token_needed`). One registration raises the recovery generation by at most 10,000 (`422 generation_too_high`).
 - Docs: corrected the `sync-worker` README signature paragraph (RP-C10/C11, #2357). A runtime without Ed25519 refuses writes with `503 ed25519_unavailable` by default, and signatures are only recorded when `REQUIRE_ED25519=false`.
+- Decision record `docs/ADR-SYNC-WORKER-STORAGE.md` (RP-C70): the Worker stays on sharded D1 with R2 for large bodies, not a Durable Object per account. It states the code facts (shard choice, atomic batch, unique op ids, per-account keys, caps, rate limits), what would change the decision, that `SHARD_COUNT` cannot change without a data move, and that `REQUIRE_ED25519=false` is for local development only.
+- Refusal (RP-C11): while `REQUIRE_ED25519=false`, every v2 write addressed to a host other than `localhost`, `127.0.0.1` or `[::1]` answers `503 dev_signatures_refused` (`src/v2/dev-host.ts`). Reads and health are unchanged.
+- Self-hosted build (`src/selfhost/`, RP-C11): the same Worker on one Node process, with a D1-compatible adapter over the built-in `node:sqlite` (`prepare`, `bind`, `first`, `all`, `run`, `batch` as one transaction), a directory-backed R2 stand-in whose file names are SHA-256 hashes of the object keys, a migration runner that records applied migrations per shard, an HTTP front bound to `127.0.0.1` by default, and the scheduled compaction on a timer. Configured by `SELFHOST_*` variables and refuses unsafe settings. Build with `pnpm build:selfhost`; run `node dist/selfhost/main.js`. No new dependency.
+- Tests (`pnpm test:selfhost`, `test/selfhost/`): `node:test` suites over the self-hosted adapter, offline and on synthetic data. They cover account and app isolation, the storage and rate caps at and past the limit, one order for concurrent appends, duplicate op ids, roster atomicity, bad signatures, recovery proofs that are expired, replayed, forged or locked out, the development-host refusal and the compaction run.
 
 ## 0.2.0
 
