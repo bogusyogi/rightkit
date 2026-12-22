@@ -9,7 +9,7 @@ publish = false
 # Offline staging consumer. The crate under test is a path dependency until it is published; the registry
 # recipe then pins it exactly (`=0.1.0`) like the other consumers. No committed Cargo.lock.
 [dependencies]
-rightkit-passkeys = { version = "=0.2.1" }
+rightkit-passkeys = { version = "=0.2.2" }
 # Independent verification of what the crate produced.
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pem", "std"] }
 sha2 = "0.11"
