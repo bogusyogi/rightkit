@@ -35,7 +35,7 @@ env = [
 
 [ci]
 workflow = "ci.yml"
-ref = "claude/hr-eight-crates-ci"
+ref = "mailright/crates-ci"
 
 [[check]]
 id = "repository-preflight"
