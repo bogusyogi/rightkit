@@ -379,6 +379,9 @@ mod tests {
     }
 
     impl ProtectedKeySession for EmptyAuthority {
+        fn ensure_writable(&mut self) -> Result<(), KeyStoreError> {
+            Ok(())
+        }
         fn read_primary(&mut self) -> Result<Option<Key>, KeyStoreError> {
             Ok(None)
         }

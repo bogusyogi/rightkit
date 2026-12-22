@@ -7,4 +7,4 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-db = { version = "=0.5.12", features = ["bundled"] }
+rightkit-db = { version = "=0.5.12", features = ["bundled", "sqlcipher-libtomcrypt", "encrypted-lifecycle"] }

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+- Breaking: `MailStoreHost` replaces `get_or_create_db_key`, `read_pending_db_key`, `promote_pending_db_key`, `new_db_key` and `begin_key_rotation` with `key_store() -> Arc<dyn ProtectedKeyStore>`; `KeyRotation` is removed. The protected-storage types are re-exported from `host`.
+- Breaking: `db::rekey(writer: &mut Option<Connection>, db_path, RekeyOptions)` replaces `rekey(&Connection)`. It closes the writer, drops the store lock, rotates through rightkit-db and reopens. The previous key is retained by default.
+- Breaking: `db::open_at` mints a key only when the database file does not exist. An existing file with no stored key is refused.
+- Breaking: features `sqlcipher-libtomcrypt` (default) and `sqlcipher-system` select the SQLCipher provider.
+- Breaking: `key_store()` returns `Result`; `OpenResult` gains `degraded`; `rekey` returns `Result<Option<String>, String>` (the degraded reason of the reopen); `RekeyOptions` gains `drop_retained`, and a rotation that would destroy a different retained key is refused without it.
+- New held-work API for a store carried over from an older install: `db::hold_carried_over(&mut Connection)` marks every queued, scheduled and failed send and every queued label change, once, so none goes out until the person decides; `db::held_list`, `db::held_send_again` and `db::held_discard` review, release and remove them (`HeldWork`, `HeldMessage`, `HeldChange`, `HeldSend`).
+- Breaking: `db::list_outbox` and `db::count_outbox_status` report a new status, `held`, and `list_outbox` sorts held rows after all others.
+- New `db::current_key()`: the key that opened the held database, else the stored primary key; never minted.
+- Open and rekey run on rightkit-db's encrypted lifecycle. Existing keys and a `.rotation-pending` marker stay readable through rightkit-credentials' `CredentialsKeyStore`.
+
 ## 0.2.3
 
 - The doc comment of `set_download_base_url` no longer shows `option_env!` in its example: it now says the host passes a URL it baked in at its own build or read at run time. Documentation only; no code or API change.

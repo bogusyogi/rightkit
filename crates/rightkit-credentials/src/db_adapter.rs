@@ -172,6 +172,16 @@ impl Session {
 }
 
 impl ProtectedKeySession for Session {
+    fn ensure_writable(&mut self) -> Result<(), KeyStoreError> {
+        if self.store.is_read_only() {
+            return Err(KeyStoreError::new(
+                KeyStoreErrorKind::Denied,
+                "the credential store is read-only",
+            ));
+        }
+        Ok(())
+    }
+
     fn read_primary(&mut self) -> Result<Option<Key>, KeyStoreError> {
         self.with_store(|store| {
             store

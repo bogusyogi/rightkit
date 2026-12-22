@@ -448,6 +448,7 @@ impl RelocationCore {
             id: next_id(),
             old_root: RootIdentity::capture_present(&self.cfg.db.path)?,
             new_root: Some(RootIdentity::try_capture(&self.plan.new_path)?),
+            keys: None,
             relocation: Some(RelocationJournal {
                 candidate: RootIdentity::try_capture(candidate)?,
                 transaction_root: RootIdentity::capture_present(root)?,
