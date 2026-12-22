@@ -8,7 +8,7 @@
  * Response:  { "ok": true }                                             (new signup)
  *            { "ok": true, "already_subscribed": true }                 (duplicate)
  *            { "ok": true, "already_subscribed": true, "updated": true } (details saved on a duplicate)
- *            { "error": "invalid_email" | "rate_limited" | "invalid_json" | "method_not_allowed" }
+ *            { "error": "invalid_email" | "rate_limited" | "invalid_json" | "method_not_allowed" | "server_error" }
  */
 
 /** The subset of the Workers KV API the worker uses. */
@@ -150,68 +150,83 @@ async function sendConfirmationEmail(config: WaitlistConfig, toEmail: string, ap
 export function createWaitlistWorker(config: WaitlistConfig) {
   const limit = config.rateLimitPerHour ?? 10;
   const recordSource = config.recordSource ?? true;
-  return {
-    async fetch(request: Request, env: WaitlistEnv, ctx: WaitlistExecutionContext): Promise<Response> {
-      const origin = request.headers.get("Origin");
-      const json = (body: unknown, status: number) =>
-        new Response(JSON.stringify(body), {
-          status,
-          headers: { "Content-Type": "application/json", ...corsHeaders(origin, config, env) },
-        });
+  const handle = async (
+    request: Request,
+    env: WaitlistEnv,
+    ctx: WaitlistExecutionContext,
+    json: (body: unknown, status: number) => Response,
+  ): Promise<Response> => {
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: corsHeaders(request.headers.get("Origin"), config, env) });
+    }
+    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
-      if (request.method === "OPTIONS") {
-        return new Response(null, { status: 204, headers: corsHeaders(origin, config, env) });
-      }
-      if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
-
-      const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-      if (env.RATELIMIT) {
-        const rateKey = `rl:${ip}`;
+    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+    const ipHash = await hashIp(ip, env.IP_HASH_SECRET);
+    if (env.RATELIMIT) {
+      try {
+        const rateKey = `rl:${ipHash}`;
         const count = Number.parseInt((await env.RATELIMIT.get(rateKey)) || "0", 10);
         if (count >= limit) return json({ error: "rate_limited" }, 429);
         await env.RATELIMIT.put(rateKey, String(count + 1), { expirationTtl: 3600 });
+      } catch (err) {
+        // The limit is soft: a failing counter store must not lose a signup.
+        console.error(`Rate limit store failed: ${(err as Error).message}`);
       }
+    }
+    let payload: Record<string, unknown>;
+    try {
+      payload = (await request.json()) as Record<string, unknown>;
+    } catch {
+      return json({ error: "invalid_json" }, 400);
+    }
+    if (!payload || typeof payload !== "object") return json({ error: "invalid_json" }, 400);
+    if (!isValidEmail(payload.email)) return json({ error: "invalid_email" }, 400);
+    const normalized = payload.email.trim().toLowerCase();
 
-      let payload: Record<string, unknown>;
+    const details: Record<string, string> = {};
+    for (const field of config.detailFields ?? []) {
+      const value = cleanText(payload[field.name], field.maxLength);
+      if (value) details[field.name] = value;
+    }
+
+    const existing = await env.WAITLIST.get(normalized);
+    if (existing) {
+      if (Object.keys(details).length > 0) {
+        const updated = { ...(JSON.parse(existing) as WaitlistRecord), ...details, details_updated_at: new Date().toISOString() };
+        await env.WAITLIST.put(normalized, JSON.stringify(updated));
+        return json({ ok: true, already_subscribed: true, updated: true }, 200);
+      }
+      return json({ ok: true, already_subscribed: true }, 200);
+    }
+
+    const record: WaitlistRecord = {
+      email: normalized,
+      signed_up_at: new Date().toISOString(),
+      ...(recordSource ? { source: typeof payload.source === "string" ? payload.source.slice(0, 40) : "site" } : {}),
+      country: request.headers.get("CF-IPCountry") || "unknown",
+      user_agent: (request.headers.get("User-Agent") || "").slice(0, 200),
+      referrer: (request.headers.get("Referer") || "").slice(0, 200),
+      ip_hash: ipHash,
+      ...details,
+    };
+    await env.WAITLIST.put(normalized, JSON.stringify(record));
+    ctx.waitUntil(sendConfirmationEmail(config, normalized, env.RESEND_API_KEY));
+    return json({ ok: true }, 200);
+  };
+  return {
+    async fetch(request: Request, env: WaitlistEnv, ctx: WaitlistExecutionContext): Promise<Response> {
+      const json = (body: unknown, status: number) =>
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { "Content-Type": "application/json", ...corsHeaders(request.headers.get("Origin"), config, env) },
+        });
       try {
-        payload = (await request.json()) as Record<string, unknown>;
-      } catch {
-        return json({ error: "invalid_json" }, 400);
+        return await handle(request, env, ctx, json);
+      } catch (err) {
+        console.error(`Waitlist request failed: ${(err as Error).message}`);
+        return json({ error: "server_error" }, 500);
       }
-      if (!payload || typeof payload !== "object" || !isValidEmail(payload.email)) {
-        return json({ error: "invalid_email" }, 400);
-      }
-      const normalized = payload.email.trim().toLowerCase();
-
-      const details: Record<string, string> = {};
-      for (const field of config.detailFields ?? []) {
-        const value = cleanText(payload[field.name], field.maxLength);
-        if (value) details[field.name] = value;
-      }
-
-      const existing = await env.WAITLIST.get(normalized);
-      if (existing) {
-        if (Object.keys(details).length > 0) {
-          const updated = { ...(JSON.parse(existing) as WaitlistRecord), ...details, details_updated_at: new Date().toISOString() };
-          await env.WAITLIST.put(normalized, JSON.stringify(updated));
-          return json({ ok: true, already_subscribed: true, updated: true }, 200);
-        }
-        return json({ ok: true, already_subscribed: true }, 200);
-      }
-
-      const record: WaitlistRecord = {
-        email: normalized,
-        signed_up_at: new Date().toISOString(),
-        ...(recordSource ? { source: typeof payload.source === "string" ? payload.source.slice(0, 40) : "site" } : {}),
-        country: request.headers.get("CF-IPCountry") || "unknown",
-        user_agent: (request.headers.get("User-Agent") || "").slice(0, 200),
-        referrer: (request.headers.get("Referer") || "").slice(0, 200),
-        ip_hash: await hashIp(ip, env.IP_HASH_SECRET),
-        ...details,
-      };
-      await env.WAITLIST.put(normalized, JSON.stringify(record));
-      ctx.waitUntil(sendConfirmationEmail(config, normalized, env.RESEND_API_KEY));
-      return json({ ok: true }, 200);
     },
   };
 }
