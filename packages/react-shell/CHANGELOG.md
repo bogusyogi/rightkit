@@ -1,8 +1,14 @@
 # Changelog
 
-## 0.9.1
+## 0.9.2
 
 - `useHubSettings`, `useHubNavigation`, `playStateCue`, `createThemeAliases`, `markThemeMode`, `applyFontChoice` and headless `useTabList`. Moved from HeardRight; additive. (bogusyogi/heardright#349)
+
+## 0.9.1
+No export or signature changes.
+
+- The sidebar list's scrollbar is on the window's edge, no longer between the list and the page, so the selected row joins the page while the list scrolls. It takes the theme's scrollbar colour; with none set, macOS drew it near white.
+- `NavList` sets `--rk-nav-gutter` to the width the bar takes, and the rows keep their place under the search box.
 
 ## 0.9.0
 Additive; no existing export or signature changes, and an app that sets none of the new props renders as before. Built, typechecked and screenshotted in Chromium (light and dark) through CodeRight's desktop app.

@@ -272,12 +272,16 @@ html.os-windows { font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, 
 .rk-search input { border: 0; outline: 0; background: none; color: var(--rk-ink); font: inherit; }
 .rk-search .rightkit-kbd-chord { gap: var(--rightkit-kbd-gap, 2px); margin-left: auto; }
 .rk-search .rightkit-kbd-key { font: 11px -apple-system, system-ui, sans-serif; color: var(--rk-ink-3); }
-.rk-nav { padding: 0 0 14px; scrollbar-width: thin; }
+/* The bar is on the window's edge, never between the list and the page the active row joins, and in the theme's colour: with none set, macOS
+   drew it near white. */
+.rk-nav { padding: 0 0 14px; direction: rtl; scrollbar-width: thin; scrollbar-color: var(--rk-scrollbar-thumb) transparent; }
+/* NavList sets --rk-nav-gutter to the width the bar takes, so the rows keep their place under the search box when the list scrolls. */
+.rk-nav > * { --rk-nav-tuck: clamp(0px, var(--rk-nav-gutter, 0px) - 8px, 8px); direction: ltr; margin-left: calc(-1 * min(8px, var(--rk-nav-gutter, 0px))); }
 .rk-group { margin-top: 14px; }
-.rk-group h6 { margin: 0 8px 3px; padding: 0 10px; font-size: 11px; font-weight: 600; color: var(--rk-ink-3); }
+.rk-group h6 { margin: 0 8px 3px; padding: 0 10px 0 calc(10px - var(--rk-nav-tuck, 0px)); font-size: 11px; font-weight: 600; color: var(--rk-ink-3); }
 /* The active row extends to the plane edge and joins it with concave 12px
    radial-mask corners — never a detached pill. */
-.rk-item { gap: 8px; width: calc(100% - 16px); height: 30px; margin: 0 8px; padding: 0 8px 0 10px; border: 0; background: none; border-radius: 8px; color: var(--rk-ink); text-align: left; font-size: 13px; transition: var(--rk-item-transition, background-color .12s); }
+.rk-item { gap: 8px; width: calc(100% - 16px); height: 30px; margin: 0 8px; padding: 0 8px 0 calc(10px - var(--rk-nav-tuck, 0px)); border: 0; background: none; border-radius: 8px; color: var(--rk-ink); text-align: left; font-size: 13px; transition: var(--rk-item-transition, background-color .12s); }
 .rk-item:hover { background: var(--rk-fill); }
 .rk-item:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: -2px; }
 .rk-item > svg:not(.rk-fuse) { width: 16px; height: 16px; color: var(--rk-accent); }
