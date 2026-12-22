@@ -42,11 +42,28 @@ export function parseSessionRunArgs(argv) {
   return opts;
 }
 
-export function sessionTaskAction(wrapperPath) {
+const xml = (text) => String(text).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+// `schtasks /Create /TR` always registers priority 7: below-normal processor, disk and memory priority, inherited by every
+// child. On a busy Dell a Gate build started that way waited minutes for its first processor time. 5 is normal priority, and
+// only an XML definition can set it.
+export function sessionTaskXml(wrapperPath, user) {
   if (/["\r\n]/.test(wrapperPath)) fail("the state folder path must not contain a quote or a line break");
-  return `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${wrapperPath}"`;
+  const args = `-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${wrapperPath}"`;
+  return `<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Principals><Principal id="Author"><UserId>${xml(user)}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>5</Priority>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>${xml(args)}</Arguments></Exec></Actions>
+</Task>
+`;
 }
-
 export async function runInInteractiveSession(opts, deps = {}) {
   const { run = spawnSync, fs = { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }, platform = process.platform, env = process.env, user = os.userInfo().username, pid = process.pid, now = Date.now, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), log = (line) => console.error(line), write = (text) => process.stdout.write(text) } = deps;
   if (platform !== "win32") fail("session-run is for Windows: it uses a one-shot scheduled task in the interactive logon session");
@@ -57,12 +74,14 @@ export async function runInInteractiveSession(opts, deps = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const wrapper = path.join(dir, "run.ps1");
   fs.writeFileSync(wrapper, SESSION_WRAPPER);
+  const definition = path.join(dir, "task.xml");
+  fs.writeFileSync(definition, `\ufeff${sessionTaskXml(wrapper, user)}`, "utf16le");
   fs.writeFileSync(path.join(dir, "job.json"), JSON.stringify({ command: opts.command[0], args: opts.command.slice(1) }));
   const schtasks = (args) => run("schtasks.exe", args, { encoding: "utf8", windowsHide: true, shell: false });
   const must = (result, what) => { if (result?.error || result?.status !== 0) fail(`${what} failed (${result?.error?.message ?? `exit ${result?.status}`}): ${String(result?.stderr ?? result?.stdout ?? "").trim()}`); };
   let registered = false;
   try {
-    must(schtasks(["/Create", "/TN", task, "/SC", "ONCE", "/ST", "23:59", "/RU", user, "/IT", "/RL", "LIMITED", "/F", "/TR", sessionTaskAction(wrapper)]), "registering the one-shot task");
+    must(schtasks(["/Create", "/TN", task, "/XML", definition, "/F"]), "registering the one-shot task");
     registered = true;
     must(schtasks(["/Run", "/TN", task]), "starting the one-shot task (is the user logged on to the desktop?)");
     const deadline = now() + opts.timeoutMs;
