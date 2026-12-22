@@ -1,4 +1,4 @@
-//! Offline proof for `rightkit-mail-tauri` 0.1.0: the public API only. No window is opened.
+//! Offline proof for `rightkit-mail-tauri` 0.1.1: the public API only. No window is opened.
 use std::collections::BTreeSet;
 
 use rightkit_mail_tauri::{command_names, invoke_handler, MailTauriConfig, StartupLock};
