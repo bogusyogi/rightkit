@@ -1,0 +1,33 @@
+[package]
+name = "rightkit-vault-cli"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Library for a vault command-line program: secret references, .env profiles, template rendering, owner-approved reads, runs and injection, and shell completions. Every secret use waits for the vault owner to approve it in the app."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["password-manager", "cli", "secrets", "vault"]
+categories = ["command-line-utilities", "authentication"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_vault_cli"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-child-process = { version = "0.5.18", path = "../rightkit-child-process" }
+serde_json = "1"
+zeroize = "1.9"
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "no thread, timer or listener: a call polls the engine, or waits for the program it started, until that ends, through the wait function its caller gives it."
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"

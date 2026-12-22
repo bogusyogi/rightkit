@@ -35,6 +35,7 @@ pub struct RequestPlan {
     pub(crate) shape: ResponseShape,
     pub(crate) max_response_bytes: usize,
     pub(crate) timeout_secs: u64,
+    pub(crate) owner_confirms_each_use: bool,
 }
 
 impl RequestPlan {
@@ -84,6 +85,29 @@ impl RequestPlan {
 
     pub fn timeout_secs(&self) -> u64 {
         self.timeout_secs
+    }
+
+    /// Does the owner confirm each use of this action? When it does, the gateway sends the request
+    /// only if `PolicyContext::confirmed` holds this same request.
+    pub fn owner_confirms_each_use(&self) -> bool {
+        self.owner_confirms_each_use
+    }
+
+    /// Would both plans send the same request: connector, action, method, URL, headers and body?
+    pub fn same_request(&self, other: &RequestPlan) -> bool {
+        self.connector == other.connector
+            && self.action == other.action
+            && self.method == other.method
+            && self.host == other.host
+            && self.path == other.path
+            && self.query == other.query
+            && self.headers == other.headers
+            && self.body == other.body
+    }
+
+    /// Does the request change state at the service (POST, PUT, PATCH, DELETE)?
+    pub fn is_write(&self) -> bool {
+        self.method.is_write()
     }
 
     /// The final URL: `https://<host><path>[?<query>]`.

@@ -91,6 +91,16 @@ extra_build = [
   { systems = ["macos"], cmd = "xcrun swiftc -O crates/rightkit-qa/macos/owner-pass-key/main.swift -o \"$GATE_TARGET_DIR/release/owner-pass-key\"", outputs = ["release/owner-pass-key"] },
 ]
 
+# These three hold most of their code behind features that are off by default; the gate tests the sets their apps ship.
+[workspace.rightkit-password-vault]
+features = "engine,os-keystore,broker,client,protected-unlock,root-key"
+
+[workspace.rightkit-vault-sync]
+features = "driver"
+
+[workspace.rightkit-vault-workload]
+features = "owner,broker"
+
 [workspace.qa-owner-go]
 dir = "qa/go"
 kind = "go"

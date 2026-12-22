@@ -6,13 +6,14 @@
 //!   zeroed, as soon as they are used. The Secret Key leaves only in the one-time `create` result.
 //! * A secret leaves only as the return value of `reveal`, `totp`, `generate_password` or `create`, as `Zeroizing`.
 //!   Lists, items and deltas hold names and ciphertext, never secret values.
-//! * Everything stored by the browser is ciphertext: the header, the collection wraps and one revision envelope per head.
+//! * Everything stored by the browser is ciphertext: the header, the collection wraps, one revision envelope per head and
+//!   per queued revision (a queued revision keeps its row until `acknowledge`).
 //! * Every input is bounded before it is parsed.
 //! * A write that fails after the vault changed in memory poisons the `Core`: its keys are dropped and every later
 //!   call answers `locked`, so memory and storage can never disagree. The worker reopens from storage.
 #![deny(unsafe_code)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
 use data_encoding::HEXLOWER;
@@ -29,8 +30,8 @@ use crate::prf::{self, Bound, PrfInput, VaultSeal};
 use crate::totp;
 use crate::wire::{
     Bytes, CollectionInfoWire, CollectionWire, DeltaWire, DraftWire, EnvelopeTime, EpochKeyWire,
-    FileCollection, FileEpochKey, FileHeaderProbe, FileKdf, FileKdfProbe, FileSkeleton, HeaderWire,
-    ImportResultWire, KdfWire, MetaWire, OptionsWire, PendingOpWire, PersistedWire,
+    FileCollection, FileEpochKey, FileFront, FileHeaderProbe, FileKdf, FileKdfProbe, FileSkeleton,
+    HeaderWire, ImportResultWire, KdfWire, MetaWire, OptionsWire, PendingOpWire, PersistedWire,
     RemoveResultWire, RevisionWire, SaveResultWire, SummaryWire, TotpWire,
 };
 use crate::{
@@ -387,6 +388,7 @@ pub fn generate_password(options_json: &str) -> Result<Zeroizing<String>> {
         upper: wire.upper.unwrap_or(default.upper),
         digits: wire.digits.unwrap_or(default.digits),
         symbols: wire.symbols.unwrap_or(default.symbols),
+        ..default
     };
     let secret = vault_generate_password(options).map_err(from_vault)?;
     Ok(Zeroizing::new(secret.expose().to_string()))
@@ -401,6 +403,52 @@ pub struct Core {
     root: Option<RootKey>,
     /// The device the stored header names, when the core was opened from the browser's records.
     device_id: Option<String>,
+    /// Every revision a queued sync operation still names, with the operation id and the item the revision belongs
+    /// to. Kept by the core, not the caller, so a head replaced while it is queued is never in a delete list. Built
+    /// by `build_delta` (enqueue), removed by `acknowledge`, rebuilt by `open` from the stored queue.
+    pending: BTreeMap<String, Queued>,
+}
+
+/// A queued revision: the id of its sync operation and the item it belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Queued {
+    op_id: String,
+    item: String,
+}
+
+/// The queue a stored vault opens with. Each queued operation must name a stored revision: its row holds the bytes the
+/// operation sends, so a queued operation whose row is missing refuses the open rather than sending nothing. The
+/// item of each revision comes from its row. A revision queued twice refuses the open.
+fn rebuild_queue(
+    queue: &[PendingOpWire],
+    revisions: &[RevisionWire],
+) -> Result<BTreeMap<String, Queued>> {
+    if queue.len() > MAX_REVISIONS {
+        return Err(CoreError::new(
+            Code::Memory,
+            "This vault has more queued changes than this build will open.",
+        ));
+    }
+    let items: BTreeMap<&str, &str> = revisions
+        .iter()
+        .map(|r| (r.revision_id.as_str(), r.item_id.as_str()))
+        .collect();
+    let mut pending = BTreeMap::new();
+    for op in queue {
+        check_id(&op.op_id)?;
+        check_id(&op.revision_id)?;
+        let item = items.get(op.revision_id.as_str()).ok_or_else(|| {
+            CoreError::format("A queued revision is missing from the stored vault.")
+        })?;
+        let queued = Queued {
+            op_id: op.op_id.clone(),
+            item: (*item).to_string(),
+        };
+        if pending.insert(op.revision_id.clone(), queued).is_some() {
+            return Err(CoreError::format("A revision is queued twice."));
+        }
+    }
+    Ok(pending)
 }
 
 impl Core {
@@ -449,6 +497,7 @@ impl Core {
             },
             collections: file.collections.into_iter().map(collection_wire).collect(),
             revisions: Vec::new(),
+            queue: Vec::new(),
         };
         let persisted_json = to_json(&persisted)?;
 
@@ -477,6 +526,7 @@ impl Core {
                 input_bytes: 0,
                 root: None,
                 device_id: None,
+                pending: BTreeMap::new(),
             },
             result,
         ))
@@ -505,12 +555,14 @@ impl Core {
         for stored in &persisted.revisions {
             replay(&mut vault, stored)?;
         }
+        let pending = rebuild_queue(&persisted.queue, &persisted.revisions)?;
         Ok(Core {
             vault,
             poisoned: false,
             input_bytes: persisted_json.len() as u64,
             root: Some(root),
             device_id: Some(persisted.meta.device_id),
+            pending,
         })
     }
 
@@ -550,23 +602,28 @@ impl Core {
         for stored in &persisted.revisions {
             replay(&mut vault, stored)?;
         }
+        let pending = rebuild_queue(&persisted.queue, &persisted.revisions)?;
         Ok(Core {
             vault,
             poisoned: false,
             input_bytes: persisted_json.len() as u64,
             root: None,
             device_id: Some(persisted.meta.device_id),
+            pending,
         })
     }
 
-    /// The vault's own file form: ciphertext only, the same bytes `rightkit-password-vault` writes to disk. Keep it
-    /// in IndexedDB or a file; `from_bytes` opens it.
+    /// The vault's own file form: ciphertext only, the same bytes `rightkit-password-vault` writes to disk. It holds
+    /// no revision rows and no sync queue, so it is not the browser's store: a browser keeps the `PersistedWire` JSON
+    /// that `create` returns and reopens it with `open`. `from_bytes` opens this file form only.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         self.ready()?;
         self.vault.to_bytes().map_err(from_vault)
     }
 
-    /// Open a vault from `to_bytes` output (or a vault file). Same checks and errors as `open`.
+    /// Open a vault from `to_bytes` output (or a vault file). Same checks and errors as `open`. The core starts with
+    /// an empty queue because the file form stores none: `pending` protects only queued revisions that `open` rebuilt
+    /// from the stored queue, so this core must not be used as the browser's store.
     pub fn from_bytes(
         bytes: &[u8],
         password: Zeroizing<String>,
@@ -592,6 +649,7 @@ impl Core {
             input_bytes: bytes.len() as u64,
             root: Some(root),
             device_id: None,
+            pending: BTreeMap::new(),
         })
     }
 
@@ -826,6 +884,57 @@ impl Core {
 
     // ---- writing -----------------------------------------------------------------------------------------------
 
+    pub(crate) fn check_open(&self) -> Result<()> {
+        self.ready()
+    }
+
+    pub(crate) fn vault_mut(&mut self) -> &mut Vault {
+        &mut self.vault
+    }
+
+    /// The Account Root Key of the open vault, for the device keys sealed under it.
+    pub(crate) fn root_key(&self) -> Result<RootKey> {
+        self.ready()?;
+        self.vault.export_root_key().map_err(from_vault)
+    }
+
+    /// The sync state now holds every queued revision.
+    pub(crate) fn clear_queue(&mut self) {
+        self.pending.clear();
+    }
+
+    /// Everything the browser stores, written whole: a sync pass can change any item, a collection or its keys. One
+    /// envelope per head, tombstones included, and no queue.
+    pub(crate) fn persisted(&mut self, meta: &MetaWire) -> Result<PersistedWire> {
+        self.ready()?;
+        let bytes = self.vault.to_bytes().map_err(from_vault)?;
+        let file: FileFront = serde_json::from_slice(&bytes).map_err(|_| CoreError::internal())?;
+        let mut revisions = Vec::new();
+        for item in &file.items {
+            for id in self.head_set(&item.id)? {
+                let envelope = self
+                    .vault
+                    .export_revision(&item.id, &id)
+                    .map_err(from_vault)?;
+                revisions.push(RevisionWire {
+                    revision_id: id,
+                    item_id: item.id.clone(),
+                    collection_id: envelope.collection().to_string(),
+                    epoch: envelope.epoch(),
+                    tombstone: envelope.is_tombstone(),
+                    parents: envelope.parents().to_vec(),
+                    bytes: Bytes(envelope.to_bytes().map_err(from_vault)?),
+                });
+            }
+        }
+        Ok(PersistedWire {
+            meta: meta.clone(),
+            collections: file.collections.into_iter().map(collection_wire).collect(),
+            revisions,
+            queue: Vec::new(),
+        })
+    }
+
     /// Create an item or write a new revision. Returns `{item, delta}` as JSON: the item's non-secret view and what to
     /// store (the new head envelope, the head it replaced, one queued sync operation).
     pub fn save(&mut self, draft_json: Zeroizing<String>, now_seconds: f64) -> Result<String> {
@@ -861,6 +970,8 @@ impl Core {
             origins,
             fields,
             secrets: secrets.into_secret_strings(),
+            meta: None,
+            keep_history: true,
         };
         let saved = self.vault.save(item_draft, now);
         let item = self.guard(saved)?;
@@ -987,18 +1098,56 @@ impl Core {
                 bytes: Bytes(bytes),
             });
             if enqueue {
+                let op_id = random_op_id()?;
                 delta.enqueue.push(PendingOpWire {
-                    op_id: random_op_id()?,
+                    op_id: op_id.clone(),
                     revision_id: id.clone(),
                     attempts: 0,
                     created_at: now,
                 });
+                self.pending.insert(
+                    id.clone(),
+                    Queued {
+                        op_id,
+                        item: item.to_string(),
+                    },
+                );
             }
         }
+        // A replaced head that a queued operation still names stays in storage until that operation is acknowledged.
         for id in before.difference(&after) {
-            delta.delete_revision_ids.push(id.clone());
+            if !self.pending.contains_key(id) {
+                delta.delete_revision_ids.push(id.clone());
+            }
         }
         Ok(delta)
+    }
+
+    /// Acknowledge a queued revision: the sync layer delivered it and the server took it. Returns `DeltaWire` JSON
+    /// that dequeues its operation and, when the revision is no longer a head, deletes its row. Refuses a revision
+    /// that is not queued, so a second acknowledgement or a made-up id changes nothing.
+    ///
+    /// Why this order cannot lose data: the queue entry leaves memory only after the head set has been read, and the
+    /// caller writes the returned delta (queue row and row delete) in one storage transaction. Until that transaction
+    /// commits, the queue row and the revision row both still exist, so a page that closes at any step leaves the
+    /// revision in storage and still queued. Once it commits, nothing queued remains without its bytes, and the
+    /// revision is gone only when no head needs it. A reopen rebuilds the same queue from the stored queue rows.
+    pub fn acknowledge(&mut self, revision_id: &str) -> Result<String> {
+        self.ready()?;
+        check_id(revision_id)?;
+        let queued = self
+            .pending
+            .get(revision_id)
+            .cloned()
+            .ok_or_else(|| CoreError::invalid("That revision is not queued."))?;
+        let heads = self.head_set(&queued.item)?;
+        self.pending.remove(revision_id);
+        let mut delta = DeltaWire::default();
+        delta.dequeue.push(queued.op_id);
+        if !heads.contains(revision_id) {
+            delta.delete_revision_ids.push(revision_id.to_string());
+        }
+        self.seal(&delta)
     }
 }
 
@@ -1044,3 +1193,7 @@ impl core::fmt::Debug for Core {
         f.write_str("Core(..)")
     }
 }
+
+#[cfg(test)]
+#[path = "session_tests.rs"]
+mod tests;

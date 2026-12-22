@@ -8,13 +8,13 @@
 //!   [`BrokerConfig::signer`] names (macOS team identifier, Windows Authenticode signer), pinned to that
 //!   connection. The `hello` app label only selects the method list; it is not trusted on its own.
 //! * **What each client may call.** The window app gets every `vault.*` method except the agent endpoint's. The CLI
-//!   app gets [`CLI_METHODS`]: status, lock, list, match and generate. It can never reveal a secret, unlock, save or
-//!   delete.
+//!   app gets [`CLI_METHODS`]: status, lock, list, match and generate. It can never unlock, save or delete, and gets a
+//!   secret only through [`OWNER_LINE_METHODS`], once, after the window approved that request.
 //! * **The agent endpoint** ([`BrokerConfig::agent_app`]) gets [`AGENT_METHODS`] and nothing else; it can never decide,
 //!   pair, revoke, list approvals or read receipts of other principals.
 //! * **The browser extension** ([`BrokerConfig::extension_app`]) gets [`EXTENSION_METHODS`] and nothing else: status,
-//!   matches, a reveal that the engine limits to the password of a login the page matches exactly, and the capture
-//!   queue. It can never list, save, delete, lock, unlock, reach an agent method or take the queued captures.
+//!   matches, a reveal that the engine limits to the password of a login the page matches exactly, the capture queue, a
+//!   generated password, and the form fields of a card or identity the person picked. It can never list, save, delete, lock, unlock, reach an agent method or take the queued captures.
 //! * **Locking.** The keys are dropped after [`BrokerConfig::idle_lock`] without a call (5 minutes by default), on
 //!   [`Broker::lock_now`] (the host calls it on session lock, suspend and user switch), and when the broker stops.
 use std::sync::{Arc, Mutex};
@@ -33,10 +33,18 @@ use serde_json::{json, Value};
 pub use crate::engine::EXTENSION_METHODS;
 use crate::engine::{
     Caller, Channel, JobError, PeerCheck, VaultCommands, AGENT_METHODS, EXTENSION_ONLY_METHODS,
-    METHODS,
+    METHODS, OWNER_LINE_METHODS,
 };
 
-/// What the CLI may call. No method here returns a secret or changes the vault's contents.
+/// Methods of one label only, which neither the window nor the CLI's plain list has.
+fn of_one_label(method: &str) -> bool {
+    AGENT_METHODS.contains(&method)
+        || EXTENSION_ONLY_METHODS.contains(&method)
+        || OWNER_LINE_METHODS.contains(&method)
+}
+
+/// What the CLI may call at any time. No method here returns a secret or changes the vault's contents. Beside them it has
+/// [`OWNER_LINE_METHODS`], which give a value only after the window approved that request.
 pub const CLI_METHODS: &[&str] = &[
     "vault.status",
     "vault.lock",
@@ -47,6 +55,15 @@ pub const CLI_METHODS: &[&str] = &[
 
 /// The default idle lock: five minutes without a call (`02_Architecture.md`, memory hygiene).
 pub const DEFAULT_IDLE_LOCK: Duration = Duration::from_secs(5 * 60);
+
+/// Methods a program repeats by itself: the window's polls and a command line waiting for its answer. They say nothing
+/// about whether the owner is there, so they never delay the idle lock.
+const PASSIVE_METHODS: &[&str] = &[
+    "vault.status",
+    "vault.owner.pending",
+    "vault.agent.approvals",
+    "vault.capture.take",
+];
 
 /// How often the idle lock looks at the clock. A lock happens at most this long after the idle limit.
 const IDLE_CHECK: Duration = Duration::from_secs(5);
@@ -138,6 +155,8 @@ impl BrokerConfig {
                     Some(app) => vec![app.to_string()],
                     None => return table,
                 }
+            } else if OWNER_LINE_METHODS.contains(method) {
+                vec![self.cli_app.clone()]
             } else if EXTENSION_ONLY_METHODS.contains(method) {
                 match self.extension_label() {
                     Some(app) => vec![app.to_string()],
@@ -162,12 +181,12 @@ impl BrokerConfig {
         let list = Allowlist::new()
             .allow(
                 &self.window_app,
-                METHODS
-                    .iter()
-                    .copied()
-                    .filter(|m| !AGENT_METHODS.contains(m) && !EXTENSION_ONLY_METHODS.contains(m)),
+                METHODS.iter().copied().filter(|m| !of_one_label(m)),
             )
-            .allow(&self.cli_app, CLI_METHODS.iter().copied());
+            .allow(
+                &self.cli_app,
+                CLI_METHODS.iter().chain(OWNER_LINE_METHODS).copied(),
+            );
         let list = match self.agent_label() {
             Some(app) => list.allow(app, AGENT_METHODS.iter().copied()),
             None => list,
@@ -183,6 +202,17 @@ struct Idle {
     last_call: Instant,
     /// A call has run since the last lock, so the keys may be held.
     armed: bool,
+}
+
+/// Records that the owner did something. A passive method changes nothing here.
+fn touch(idle: &Mutex<Idle>, method: &str) {
+    if PASSIVE_METHODS.contains(&method) || OWNER_LINE_METHODS.contains(&method) {
+        return;
+    }
+    if let Ok(mut idle) = idle.lock() {
+        idle.last_call = Instant::now();
+        idle.armed = method != "vault.lock";
+    }
 }
 
 struct VaultHandler {
@@ -268,12 +298,19 @@ impl Handler for VaultHandler {
             .commands
             .dispatch_as(&caller, method, params)
             .map_err(service_error);
-        // Agent traffic is not the owner's activity: it must not keep the vault unlocked.
-        if channel != Channel::Agent {
-            if let Ok(mut idle) = self.idle.lock() {
-                idle.last_call = Instant::now();
-                idle.armed = method != "vault.lock";
-            }
+        // Only the owner's own activity keeps the vault unlocked. An agent or a command line may run unattended, and the
+        // extension looks a page up by itself; a lock still counts from anywhere.
+        let owner_acted = match channel {
+            Channel::Window => true,
+            Channel::Extension => !matches!(method, "vault.matches" | "vault.fill.list"),
+            _ => method == "vault.lock",
+        };
+        if owner_acted {
+            touch(&self.idle, method);
+        }
+        // The peer may have gone while this call ran, after its close was handled: leave nothing waiting for it.
+        if cx.peer_closed() {
+            self.commands.owner_connection_closed(cx.conn_id());
         }
         result
     }
@@ -284,7 +321,7 @@ impl Handler for VaultHandler {
 }
 
 /// The broker's vault as a `rightkit-job-queue` command set, for the window's own channel to the engine (stdio). It
-/// is the same vault the service serves, and every call through it counts as activity for the idle lock, so a vault
+/// is the same vault the service serves, and every call the owner makes through it counts as activity for the idle lock (a poll does not), so a vault
 /// unlocked from the window still locks when the window goes quiet. The window is the engine's own parent, so no
 /// signature check applies here.
 struct WindowCommands {
@@ -298,7 +335,7 @@ impl crate::engine::CommandSet for WindowCommands {
     fn methods(&self) -> Vec<String> {
         METHODS
             .iter()
-            .filter(|m| !AGENT_METHODS.contains(m) && !EXTENSION_ONLY_METHODS.contains(m))
+            .filter(|m| !of_one_label(m))
             .map(|m| (*m).to_string())
             .collect()
     }
@@ -314,10 +351,7 @@ impl crate::engine::CommandSet for WindowCommands {
             return Ok(json!({ "dry_run": true, "method": method }));
         }
         let result = self.commands.dispatch(method, params);
-        if let Ok(mut idle) = self.idle.lock() {
-            idle.last_call = Instant::now();
-            idle.armed = method != "vault.lock";
-        }
+        touch(&self.idle, method);
         result
     }
 
@@ -433,5 +467,31 @@ impl Drop for Broker {
         }
         self.service.shutdown();
         let _locked = lock(&self.commands, &self.idle).is_ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_poll_never_delays_the_idle_lock() {
+        let long_ago = Instant::now()
+            .checked_sub(Duration::from_secs(60))
+            .unwrap_or_else(Instant::now);
+        let idle = Mutex::new(Idle {
+            last_call: long_ago,
+            armed: true,
+        });
+        let seen = || idle.lock().map(|i| (i.last_call, i.armed)).ok();
+        for method in PASSIVE_METHODS.iter().chain(OWNER_LINE_METHODS) {
+            assert!(METHODS.contains(method), "{method}");
+            touch(&idle, method);
+            assert_eq!(seen(), Some((long_ago, true)), "{method}");
+        }
+        touch(&idle, "vault.list");
+        assert!(seen().is_some_and(|(at, armed)| at > long_ago && armed));
+        touch(&idle, "vault.lock");
+        assert!(seen().is_some_and(|(_, armed)| !armed));
     }
 }

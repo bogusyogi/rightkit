@@ -6,13 +6,19 @@
 //! - [`Connector`], [`SpecConnector`]: the trait and its one implementation.
 //! - [`github`]: `pr.list`, `pr.read`, `pr.create` on `api.github.com`.
 //! - [`stripe`]: `invoice.list` (read-only) on `api.stripe.com`.
-//! - [`custom::load_custom`]: owner-declared actions from data, validated at load by the same check.
+//! - [`gitlab`]: `mr.list` (read-only) on `gitlab.com`, with the `PRIVATE-TOKEN` header.
+//! - [`cloudflare`]: `zone.list` (read-only) on `api.cloudflare.com`.
+//! - [`custom::load_custom`]: owner-declared actions from data, validated at load by the same
+//!   check.
+//!   A PUT, PATCH or DELETE action must set `owner_confirms_each_use`; such an action needs the
+//!   owner's approval on every call.
 //! - [`ActionSpec::plan`], [`RequestPlan`], [`PreparedRequest`]: request building, separate from
 //!   sending and offline; the final URL and redacted headers can be asserted without a network.
 //! - [`Transport`], [`HttpTransport`]: the only code that sends, over `rightkit-http`.
 //! - [`Gateway`]: `policy::authorize` first, the secret only after an allow, a [`Receipt`] always.
 //!
-//! The secret goes into the declared auth header and nowhere else. It is registered for redaction by
+//! The secret goes into the declared auth header and nowhere else. It is registered for redaction
+//! by
 //! value, refused when too short to redact or not printable ASCII, and never appears in an error, a
 //! `Debug` output, a receipt or a result.
 
@@ -20,11 +26,13 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 pub mod action;
+pub mod cloudflare;
 pub mod connector;
 pub mod custom;
 pub mod error;
 pub mod gateway;
 pub mod github;
+pub mod gitlab;
 pub mod params;
 pub mod plan;
 pub mod shape;

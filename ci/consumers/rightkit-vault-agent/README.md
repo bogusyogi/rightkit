@@ -1,8 +1,8 @@
-# rightkit-vault-agent 0.1.0 registry consumer (draft, W4-04 to W4-06)
+# rightkit-vault-agent 0.2.0 registry consumer (draft, W4-04 to W4-06)
 
-Standalone consumer, outside the workspace, pinning `rightkit-vault-agent =0.1.0` exactly, with
-`rightkit-password-vault =0.2.0` (features `engine`, `broker`), `rightkit-vault-connectors =0.1.0` (the `Transport`
-types of its recording transport), `rightkit-vault-ssh =0.1.0` and `rightkit-daemon =0.9.5`. It builds a real vault, a
+Standalone consumer, outside the workspace, pinning `rightkit-vault-agent =0.2.0` exactly, with
+`rightkit-password-vault =0.3.0` (features `engine`, `broker`), `rightkit-vault-connectors =0.2.0` (the `Transport`
+types of its recording transport), `rightkit-vault-ssh =0.2.0` and `rightkit-daemon =0.9.5`. It builds a real vault, a
 real `VaultCommands` with the agent module installed through `with_agent`, a recording transport and an injected clock,
 and proves from outside the crates that no secret reaches an agent. Synthetic values only: an API token canary and
 synthetic ed25519 seeds.
@@ -11,7 +11,7 @@ What it proves:
 
 - **Method lists.** `METHODS` holds every `AGENT_METHODS` and `AGENT_WINDOW_METHODS` entry and no other `vault.agent.*`.
 - **Broker labels.** A real `Broker` with `agent_app`: the agent label's allowed set is exactly `AGENT_METHODS` (compared
-  with the service record's method list) and it gets `request_not_allowed` on the six window-only agent methods and on
+  with the service record's method list) and it gets `request_not_allowed` on the nine window-only agent methods and on
   `vault.reveal`, `save`, `list`, `unlock`, `lock`, `status`, `delete`, `generate`, `unlock_device`; the window and CLI
   labels get none of the agent endpoint's methods; the CLI list is unchanged. The consumer is unsigned, so a call a label
   may make reaches the handler and is refused `forbidden`.

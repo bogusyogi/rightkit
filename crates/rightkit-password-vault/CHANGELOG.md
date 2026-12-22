@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.3.1
+
+- Item summaries and earlier versions carry `hidden_fields`: the names in `secret_fields` that no plain row shows (an `attachment.*` secret, `recovery_codes`, `totp_seed`, `totp` and `hotp_seed`).
+- `vault.totp` from the browser extension waits for the window: it answers `approval_pending`, then the code once or `denied`. A program that only claims to be the browser could otherwise take the password and the code.
+- `AgentHook::agent_at_work`: while it is true the extension is refused `vault.reveal`, `vault.totp`, `vault.capture` and `vault.fill.reveal` with `agent_active`, whatever the extension itself checked.
+- A passkey's record (its private key) is never revealed and is one of `hidden_fields`. The approval for a card or an identity names every field that would be filled.
+- Calls from a command line, and the extension's own page look-ups, no longer put off the idle lock.
+- Item summaries carry `codes: {totp, hotp, recovery}`: which code commands the item can answer.
+- `vault.templates`: each field has `generate`, true for a `password` secret only, and each template has `managed_fields` (`hotp_counter` and `recovery_used`), the plain fields only the engine writes.
+- `vault.validate` takes `stored`: the secret names an item already holds. A required secret among them is present without a value.
+- `vault.reveal` and `vault.version.reveal` refuse TOTP and HOTP seeds and attachment secrets with `not_revealable`. So does `vault.owner.request`; its field `totp` gives the current code. The engine reads them itself for codes and file access.
+- `vault.save` and `vault.edit` refuse an `attachment.*` secret, set or removed, and any change to `hotp_counter` or `recovery_used`, with `invalid`. Attachment commands, HOTP, recovery codes, import, sync, passkeys and the agent call the vault directly and are unchanged.
+- The browser extension may call `vault.generate` (the password is kept in the generated history; refused while locked) and two new methods of its own: `vault.fill.list` and `vault.fill.reveal`, for one card or identity the person picked (RP-C26, RP-C27). A card's security code is given only when asked for; its PIN, a date of birth and every other field never. Every reveal waits for the window: it answers `approval_pending` until the owner decides, then `denied` or the fields, once.
+- The idle lock no longer restarts on methods a program repeats by itself: `vault.status`, `vault.owner.pending`, `vault.agent.approvals`, `vault.capture.take` and the command line's three request methods. Before, a window polling its status kept the vault open for ever.
+- The owner's command line (RP-C73): `vault.owner.request`, `vault.owner.result` and `vault.owner.cancel` for the CLI label, `vault.owner.pending` and `vault.owner.decide` for the window. Values leave once, for the one request and connection the window approved. A connection may have two requests waiting; what the caller says it runs is shown with control and direction characters escaped. New `OWNER_LINE_METHODS` and `VaultClient::owner_call`.
+- `Vault::attachment_seals`: every attachment the vault refers to, with the SHA-256 and length of its sealed bytes.
+
+## 0.3.0
+
+- **Breaking:** `ItemDraft` has `meta` (`None` keeps the stored details) and `keep_history` (`false` for a program's own state). `ItemSummary` has `meta`. `ItemKind` has `Password` and `Record`. `Error` has `Conflict`.
+- Record details: template, favourite, tags, folder, sections and custom fields.
+- Earlier versions of an item, sealed with it: list, reveal, restore, clear. A restore keeps spent recovery codes spent, the HOTP counter where it is and files attached since. `Vault::edit` changes part of an item and refuses a stale revision.
+- A recoverable trash. Trashed items are left out of every list, read and search until restored.
+- `rotate_root` replaces the secret key and every collection key and seals every item again.
+- A small record that stays on this device, sealed under the root. No revision carries it, so it does not sync; a backup of the whole file holds it.
+- Collections can be detached from the file and attached again (travel mode).
+- **Breaking:** `PasswordOptions` has `exclude`, a minimum per class, `allowed_symbols` and `avoid_ambiguous`; use `..PasswordOptions::default()`. Passwords are drawn uniformly from those the options allow.
+- `template`: item templates, validation, card and address helpers. `search`: ranked search and filters over the listed items, never over a secret.
+- `passphrase` (EFF large wordlist, CC BY 3.0 US) and usernames; `SitePolicy`; `entropy_bits`; `generated`, the last 50 generated values for 30 days, in this device's record.
+- `hotp` (RFC 4226) and `recovery_codes`: the counter or the used mark is saved before a code leaves. `totp::describe` and `code_at`.
+- `accounts` (several vault files in one folder, defaults for new items), `events` (what the owner did, no names or content) and `travel`.
+- Engine: `vault.edit`, `vault.versions`, `vault.trash`, `vault.search`, `vault.validate`, `vault.hotp`, `vault.recovery_code.*`, `vault.generate.*`, `vault.generated.*`, `vault.events`, `vault.defaults.*`. `VaultCommands::record_event` lets the host add an event.
+- `attachment`: files up to 50 MB sealed in 64 KiB chunks (STREAM over XChaCha20-Poly1305, `aead-stream`). The key, name and size are a secret field of the item; the sealed file is beside the vault file. Engine: `vault.attachments`, `vault.attachment.add`, `.save` and `.remove`. A sealed file is deleted when no item and no earlier version refers to it.
+- The window may also call `vault.agent.grants`, `vault.agent.halt` and `vault.agent.resume`, which the agent module answers.
+- Fixed: a file altered to name another collection for an item is refused. Before, the item was listed there.
+- `export_superseding`: an item changed more than once between two syncs reaches the other devices without a false conflict.
+- An item larger than one synced revision can carry (250 KiB before sealing) is refused when saved.
+- `add_collection` refuses a name already in use. A failed write leaves the open vault as it was.
+
 ## 0.2.4
 
 - Added RFC 6238 TOTP module (`totp`, `TotpCode`) supporting HMAC-SHA1, HMAC-SHA256 and HMAC-SHA512 from raw Base32 or `otpauth://totp/...` URIs with zeroized pads, exposed via `Vault::totp` and `vault.totp` with exact-origin enforcement on `Channel::Extension` (RightPass RP-C21).

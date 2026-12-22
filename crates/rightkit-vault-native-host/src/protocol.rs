@@ -11,6 +11,10 @@
 //! | `status` | none | `exists`, `unlocked` |
 //! | `matches` | page | `items`: `{ id, title, username }` of the logins the matcher offers for the page |
 //! | `fill` | page, `item_id` | `{ username, password }` of one item the matcher offers for the page |
+//! | `totp` | page, `item_id` | `{ code, valid_for_seconds, period }` of one login the matcher offers for the page |
+//! | `generate` | `length`?, `lower`?, `upper`?, `digits`?, `symbols`?, `allowed_symbols`? | `{ value }`, kept in the vault's generated history |
+//! | `profiles` | page, `kind`: `card` or `identity` | `items`: `{ id, title, label, address }` to pick from |
+//! | `profile_fill` | page, `kind`, `item_id`, `address`?, `cvc`? | the form fields of the one the person picked |
 //! | `capture` | page, `username`, `password`, `title`?, `item_id`? | `{ queued: true }` |
 //! | `lockdown` | none | `{ locked, agent_sessions, epoch }`, exactly the engine's three fields |
 //!
@@ -28,7 +32,7 @@
 //! app. With an `item_id` it proposes an update of that item, which must be one the matcher offers for the page; the
 //! engine still shows the owner the change and never overwrites silently.
 use rightkit_password_vault::{MatchPolicy, Refusal, WebBinding, WebOrigin};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
@@ -61,6 +65,10 @@ pub enum Code {
     NoMatch,
     /// The item has no password to fill.
     NoSecret,
+    /// The owner is being asked in the app. The extension asks again with the same request.
+    ApprovalPending,
+    /// The owner refused this fill.
+    Denied,
     Locked,
     NoVault,
     EngineUnavailable,
@@ -80,6 +88,8 @@ impl Code {
             Code::OriginRefused(_) => "origin_refused",
             Code::NoMatch => "no_match",
             Code::NoSecret => "no_secret",
+            Code::ApprovalPending => "approval_pending",
+            Code::Denied => "denied",
             Code::Locked => "locked",
             Code::NoVault => "no_vault",
             Code::EngineUnavailable => "engine_unavailable",
@@ -95,6 +105,10 @@ impl From<UpstreamError> for Code {
     fn from(error: UpstreamError) -> Code {
         match error {
             UpstreamError::Locked => Code::Locked,
+            UpstreamError::NoMatch => Code::NoMatch,
+            UpstreamError::NoSecret => Code::NoSecret,
+            UpstreamError::ApprovalPending => Code::ApprovalPending,
+            UpstreamError::Denied => Code::Denied,
             UpstreamError::NoVault => Code::NoVault,
             UpstreamError::Unavailable => Code::EngineUnavailable,
             UpstreamError::Refused => Code::EngineRefused,
@@ -131,6 +145,54 @@ struct FillParams {
     top_origin: String,
     frame_id: u64,
     item_id: String,
+}
+
+/// What a site's password rules may set. Absent means the engine's own default.
+#[derive(Deserialize, Serialize, Default)]
+#[serde(deny_unknown_fields)]
+struct GenerateParams {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    length: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lower: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    upper: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    digits: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    symbols: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    allowed_symbols: Option<String>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum ProfileKind {
+    Card,
+    Identity,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProfilesParams {
+    origin: String,
+    top_origin: String,
+    frame_id: u64,
+    kind: ProfileKind,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProfileFillParams {
+    origin: String,
+    top_origin: String,
+    frame_id: u64,
+    kind: ProfileKind,
+    item_id: String,
+    #[serde(default)]
+    address: Option<String>,
+    #[serde(default)]
+    cvc: bool,
 }
 
 #[derive(Deserialize)]
@@ -188,6 +250,40 @@ fn no_params(params: &Value) -> Result<(), Code> {
 
 fn parse_params<T: for<'de> Deserialize<'de>>(params: Value) -> Result<T, Code> {
     serde_json::from_value(params).map_err(|_| Code::BadRequest)
+}
+
+/// A card's form fields; the security code is last, so a fill without it takes the others.
+const CARD_FIELDS: [&str; 5] = ["holder", "number", "expiry_month", "expiry_year", "cvc"];
+const IDENTITY_FIELDS: [&str; 9] = [
+    "full_name",
+    "email",
+    "phone",
+    "line1",
+    "line2",
+    "city",
+    "region",
+    "postal_code",
+    "country",
+];
+
+/// A text the engine must have given.
+fn answer_text<'a>(answer: &'a Value, name: &str) -> Result<&'a str, Code> {
+    answer
+        .get(name)
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or(Code::Internal)
+}
+
+/// The named texts of an answer and nothing else; one that is missing or not text is null.
+fn pick(answer: &Value, names: &[&str]) -> Value {
+    let text = |name: &str| answer.get(name).filter(|v| v.is_string()).cloned();
+    Value::Object(
+        names
+            .iter()
+            .map(|name| ((*name).to_string(), text(name).unwrap_or(Value::Null)))
+            .collect(),
+    )
 }
 
 /// One login the matcher offers for the page.
@@ -307,6 +403,18 @@ impl<U: Upstream> Host<U> {
             }
             "fill" => self.fill(parse_params(envelope.params)?),
             "capture" => self.capture(parse_params(envelope.params)?),
+            "totp" => self.totp(parse_params(envelope.params)?),
+            "generate" => {
+                let p: GenerateParams = match envelope.params {
+                    Value::Null => GenerateParams::default(),
+                    params => parse_params(params)?,
+                };
+                let params = serde_json::to_value(p).map_err(|_| Code::Internal)?;
+                let made = self.upstream.call("vault.generate", params)?;
+                Ok(json!({ "value": answer_text(&made, "value")? }))
+            }
+            "profiles" => self.profiles(parse_params(envelope.params)?),
+            "profile_fill" => self.profile_fill(parse_params(envelope.params)?),
             _ => Err(Code::UnknownMethod),
         }
     }
@@ -390,6 +498,77 @@ impl<U: Upstream> Host<U> {
         Ok(json!({ "username": item.username, "password": password }))
     }
 
+    fn totp(&self, p: FillParams) -> Result<Value, Code> {
+        let page = page_origin(&p.origin, &p.top_origin, p.frame_id)?;
+        if !valid_item_id(&p.item_id) {
+            return Err(Code::BadRequest);
+        }
+        if !self.offered(&page)?.iter().any(|o| o.id == p.item_id) {
+            return Err(Code::NoMatch);
+        }
+        let code = self.upstream.call(
+            "vault.totp",
+            json!({ "id": p.item_id, "url": page.to_string() }),
+        )?;
+        let number = |name: &str| code.get(name).and_then(Value::as_u64).ok_or(Code::Internal);
+        Ok(json!({
+            "code": answer_text(&code, "code")?,
+            "valid_for_seconds": number("valid_for_seconds")?,
+            "period": number("period")?,
+        }))
+    }
+
+    /// The cards or identities to pick from: names, a card's last four digits and an address's city and country, never a value.
+    fn profiles(&self, p: ProfilesParams) -> Result<Value, Code> {
+        let page = page_origin(&p.origin, &p.top_origin, p.frame_id)?;
+        let answer = self.upstream.call(
+            "vault.fill.list",
+            json!({ "url": page.to_string(), "kind": p.kind }),
+        )?;
+        let items: Vec<Value> = answer
+            .get("items")
+            .and_then(Value::as_array)
+            .ok_or(Code::Internal)?
+            .iter()
+            .filter(|item| {
+                item.get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(valid_item_id)
+            })
+            .take(MAX_MATCHES)
+            .map(|item| pick(item, &["id", "title", "label", "address"]))
+            .collect();
+        Ok(json!({ "items": items }))
+    }
+
+    /// The fields of the one the person picked, rebuilt field by field: nothing else the engine said passes.
+    fn profile_fill(&self, p: ProfileFillParams) -> Result<Value, Code> {
+        let page = page_origin(&p.origin, &p.top_origin, p.frame_id)?;
+        let card = p.kind == ProfileKind::Card;
+        let address_ok = p.address.as_deref().is_none_or(valid_item_id);
+        if !valid_item_id(&p.item_id)
+            || !address_ok
+            || (card && p.address.is_some())
+            || (!card && p.cvc)
+        {
+            return Err(Code::BadRequest);
+        }
+        let answer = self.upstream.call(
+            "vault.fill.reveal",
+            json!({ "url": page.to_string(), "kind": p.kind, "id": p.item_id, "address": p.address,
+                "cvc": p.cvc }),
+        )?;
+        let fields: &[&str] = match (card, p.cvc) {
+            (true, false) => &CARD_FIELDS[..4],
+            (true, true) => &CARD_FIELDS,
+            _ => &IDENTITY_FIELDS,
+        };
+        if card {
+            answer_text(&answer, "number").map_err(|_| Code::NoSecret)?;
+        }
+        Ok(pick(&answer, fields))
+    }
+
     fn capture(&self, p: CaptureParams) -> Result<Value, Code> {
         let page = page_origin(&p.origin, &p.top_origin, p.frame_id)?;
         let password = Zeroizing::new(p.password);
@@ -454,3 +633,7 @@ fn reply(id: Option<&str>, outcome: Result<Value, Code>) -> Zeroizing<Vec<u8>> {
     };
     Zeroizing::new(serde_json::to_vec(&error_body(id, code)).unwrap_or_default())
 }
+
+#[cfg(test)]
+#[path = "protocol_tests.rs"]
+mod tests;

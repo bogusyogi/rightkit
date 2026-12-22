@@ -31,6 +31,7 @@ mod prf;
 mod recovery;
 mod roster;
 mod session;
+mod sync;
 mod totp;
 mod wire;
 
@@ -43,10 +44,11 @@ pub use prf::{canary_open, canary_seal, PrfInput};
 pub use recovery::RecoveryKeys;
 pub use roster::roster_verify;
 pub use session::{generate_password, seconds, Core};
+pub use sync::{Call, Fetch, RecoverySession, Reply, WebSync};
 
 /// The boundary version. `web/src/crypto/wasm.ts` `WASM_ABI_VERSION` must equal it; bump both with any change to
 /// `pkg.d.ts`.
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 3;
 
 /// The vault file format a stored header must carry (`web/src/crypto/types.ts` `VAULT_FORMAT`).
 pub const VAULT_FORMAT: &str = "rightkit-password-vault/2";
