@@ -2,12 +2,29 @@
 //! Other platforms report the lock as unavailable.
 
 #[cfg(target_os = "windows")]
+/// Keeps the process's multithreaded apartment open for good. The `windows` crate caches each class's factory; if the
+/// apartment closed with the short thread below, the next call would go through that pointer into an unloaded library.
+pub(crate) fn keep_apartment() -> Result<(), String> {
+    use std::sync::OnceLock;
+    static KEPT: OnceLock<bool> = OnceLock::new();
+    // SAFETY: takes no input. The cookie is dropped without `CoDecrementMTAUsage`, so the apartment stays.
+    let kept =
+        *KEPT.get_or_init(|| unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() }.is_ok());
+    if kept {
+        Ok(())
+    } else {
+        Err("Windows Hello could not start.".into())
+    }
+}
+
+#[cfg(target_os = "windows")]
 /// Whether the platform can verify the user right now; the error says why not.
 pub fn native_available() -> Result<(), String> {
     use windows::Security::Credentials::UI::{
         UserConsentVerifier, UserConsentVerifierAvailability,
     };
 
+    keep_apartment()?;
     let availability = UserConsentVerifier::CheckAvailabilityAsync()
         .map_err(|err| format!("Windows Hello availability check failed: {err}"))?
         .join()
@@ -220,4 +237,26 @@ pub fn verify_user_for_window(hwnd: Option<isize>, reason: &str) -> Result<bool,
 #[cfg(not(target_os = "windows"))]
 pub fn verify_user_for_window(_hwnd: Option<isize>, reason: &str) -> Result<bool, String> {
     verify_user(reason)
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    /// Asked on short threads, as `verify_user` does. The second question used to end the process. Shows no prompt.
+    #[test]
+    fn asking_again_after_the_first_thread_ended_is_answered() {
+        for _ in 0..5 {
+            let asked = std::thread::spawn(|| {
+                use windows::Win32::System::WinRT::{
+                    RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED,
+                };
+                let initialised = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok();
+                let _ = super::native_available();
+                if initialised {
+                    unsafe { RoUninitialize() };
+                }
+            });
+            assert!(asked.join().is_ok());
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
 }

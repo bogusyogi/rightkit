@@ -95,6 +95,9 @@ extra_build = [
 [workspace.rightkit-automation]
 features = "desktop-context"
 
+[workspace.rightkit-credentials]
+features = "os-auth,protected-key"
+
 # These three hold most of their code behind features that are off by default; the gate tests the sets their apps ship.
 [workspace.rightkit-password-vault]
 features = "engine,os-keystore,broker,client,protected-unlock,root-key"
