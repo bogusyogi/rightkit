@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Requires `rightkit-password-vault` 0.3.0.
+
 ## 0.1.1
 
 - Aligned `rightkit-password-vault` dependency to `0.2.4` for compatibility with TOTP and CAS edit support (RightPass RP-C42..RP-C46).

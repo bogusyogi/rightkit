@@ -151,6 +151,9 @@ pub(crate) fn from_vault(error: VaultError) -> CoreError {
                 CoreError::invalid(reason)
             }
         }
+        VaultError::Conflict => {
+            CoreError::new(Code::Conflict, "The item was changed since it was read.")
+        }
         VaultError::Random
         | VaultError::AlreadyExists
         | VaultError::NotFound

@@ -26,6 +26,8 @@ pub(crate) fn kind_key(kind: ItemKind) -> &'static str {
         ItemKind::Card => "card",
         ItemKind::Note => "note",
         ItemKind::Identity => "identity",
+        ItemKind::Password => "password",
+        ItemKind::Record => "record",
     }
 }
 
