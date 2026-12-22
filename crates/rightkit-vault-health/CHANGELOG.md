@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+- `Summary` gains `lookups_failed: u32`. `breached` is `null` when no lookup answered, so an unchecked vault is never reported as safe; a lookup that fails leaves its item `null`.
+- `Strength` gains `estimate: f64`, the base-2 log of the estimated guesses. The estimate is the cheapest cover by tokens: characters, repeats, sequences and keyboard runs, plausible dates and years, common words with leet substitutions, and the account name. `WeakReason` names are unchanged. `Strength` no longer implements `Eq`, because of the `f64`.
+- `TwoFactorSites`: the two-factor site list is versioned (`BUILTIN_VERSION`). `TwoFactorSites::upgrade_from_json` accepts a strictly newer list as JSON, at most 64 KiB and 1024 domains, with no escapes and no other keys. The newer list replaces the one in use in full. No network code is involved. `analyze_with_sites` takes the list in use.
+- `advise` and `Advice` (`ChangePassword`, `EnableTwoFactor`, `AddPasskey`, `None`), each with an `AdviceReason`. Age alone never gives `ChangePassword`, and an unchecked breach is never a reason to change a password.
+- `scan` with `Consent` (built from the roots the owner chose) and `Limits` (entries and depth). It finds `.env` files, unencrypted private keys, loose key permissions, credentials files and expired JWTs. It reads at most 64 KiB of a file, only to classify it, through a handle that must be the file that was listed, and never returns, logs or keeps content; the read buffer is zeroed in full. An expiry is the top-level `exp` key only. Symbolic links are not followed, `.git`, `node_modules` and `target` are skipped, and a scan that reaches a bound fails instead of returning a partial list.
+
 ## 0.1.0
 
 - First release (RightPass W5-01). `analyze` / `analyze_with` over `HealthInput` (item id, origins, username, password as `Zeroizing<String>`, age, TOTP flag) give a `HealthReport` of ids, group labels, booleans and scores only.
