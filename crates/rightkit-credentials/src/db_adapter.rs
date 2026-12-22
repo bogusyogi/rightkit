@@ -35,9 +35,10 @@ struct Session {
 
 fn mapped(error: Error) -> KeyStoreError {
     let kind = match error {
-        Error::Denied | Error::InteractionRequired | Error::Guarded { .. } => {
-            KeyStoreErrorKind::Denied
-        }
+        Error::Denied
+        | Error::InteractionRequired
+        | Error::Guarded { .. }
+        | Error::ReadOnly { .. } => KeyStoreErrorKind::Denied,
         // An OS mutation worker outlives its caller's bounded wait. Never let transient
         // readback after this error authorize rollback or deletion of either viable key.
         Error::Timeout { .. } | Error::InProgress { .. } => KeyStoreErrorKind::Unsettled,
