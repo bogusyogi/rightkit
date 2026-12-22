@@ -8,6 +8,7 @@
 //!   The webview, OAuth and app-lock service halves are the shell's and stay in the command.
 //! * `archive.progress`, `archive.start_download_all`, `archive.cancel_download_all`,
 //!   `archive.folder_count`: the download-all archive controls and the folder badge count.
+//! * `sync.set_focus`: the shell says whether its window is focused, which sets the poll pace.
 //!
 //! Every handler keeps the command's gate: a locked app answers with the locked text (health
 //! methods report it instead of failing, as before). UI-free.
@@ -31,10 +32,11 @@ pub(crate) const ARCHIVE_PROGRESS: &str = "archive.progress";
 pub(crate) const START_DOWNLOAD_ALL: &str = "archive.start_download_all";
 pub(crate) const CANCEL_DOWNLOAD_ALL: &str = "archive.cancel_download_all";
 pub(crate) const FOLDER_COUNT: &str = "archive.folder_count";
+pub(crate) const SET_SYNC_FOCUS: &str = "sync.set_focus";
 
 /// Register every method of this group. One line in `method_table` calls it.
 pub(super) fn register(table: &mut HashMap<&'static str, Handler>) {
-    let methods: [(&'static str, Handler); 7] = [
+    let methods: [(&'static str, Handler); 8] = [
         (DB_HEALTH, db_health as Handler),
         (WRITER_BUSY, writer_busy as Handler),
         (RUNTIME_HEALTH, runtime_health as Handler),
@@ -42,8 +44,23 @@ pub(super) fn register(table: &mut HashMap<&'static str, Handler>) {
         (START_DOWNLOAD_ALL, start_download_all as Handler),
         (CANCEL_DOWNLOAD_ALL, cancel_download_all as Handler),
         (FOLDER_COUNT, folder_count as Handler),
+        (SET_SYNC_FOCUS, set_sync_focus as Handler),
     ];
     super::register_methods(table, methods);
+}
+
+#[derive(Deserialize)]
+struct SyncFocus {
+    focused: bool,
+}
+
+/// Touches no database, so it answers while locked.
+fn set_sync_focus(_ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
+    let p: SyncFocus = parse(SET_SYNC_FOCUS, params)?;
+    if let Some(sync) = SyncService::installed() {
+        sync.set_focused(p.focused);
+    }
+    Ok(Value::Null)
 }
 
 #[derive(Debug, Serialize)]

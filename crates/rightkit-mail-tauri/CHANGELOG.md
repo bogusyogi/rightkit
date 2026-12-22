@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.0
+- Native notifications for new mail and ended snoozes, posted while the webview is suspended; they follow the `notify`, `sound` and `notifyAccounts` preferences and name no sender or subject while locked.
 
 - First release: Tauri command wrappers, event bridge, approval announcement, image protocol
   responder, app-lock commands and quit hand-off over `rightkit-mail-engine`.

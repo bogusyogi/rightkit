@@ -28,6 +28,21 @@ impl EventSink for ShellEventBridge {
             crate::approval::announce(&self.app, &self.config, approval_id);
             return;
         }
+        match &event {
+            RuntimeEvent::NewMail {
+                account_id,
+                count,
+                from,
+                subject,
+            } => crate::new_mail::announce(account_id, *count, from, subject),
+            RuntimeEvent::SnoozeDue {
+                account_id,
+                subject,
+            } => crate::new_mail::announce_snooze(account_id, subject),
+            // A replaced engine starts as unfocused: say it again while the window has focus.
+            RuntimeEvent::SyncCompleted { .. } => crate::focus::resend(&self.app),
+            _ => {}
+        }
         let (name, payload) = wire_message(&event);
         // Best effort: the UI reads the store again on its next refresh.
         if let Err(e) = self.app.emit(name, payload) {

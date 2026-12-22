@@ -79,6 +79,15 @@ pub fn is_rate_limited(e: &GoogleError) -> bool {
     )
 }
 
+/// A reply that is certainly Gmail's rate limit. Unlike [`is_rate_limited`], a 403 counts only
+/// when its body names a rate limit, so a refused message is not mistaken for one.
+pub(crate) fn is_throttled(e: &GoogleError) -> bool {
+    match e {
+        GoogleError::Http { status: 403, body } => body.contains("ateLimitExceeded"),
+        other => is_rate_limited(other),
+    }
+}
+
 type Fetched = (usize, String, Result<FetchedMessage, GoogleError>);
 
 /// Shared scheduler state for one batch.
@@ -224,7 +233,11 @@ pub fn partition_outcome(
             Ok(m) => messages.push(m),
             Err(e) => skipped.push(super::SkipInfo {
                 id,
-                reason: e.class().to_string(),
+                reason: if is_throttled(&e) {
+                    "rate_limited".to_string()
+                } else {
+                    e.class().to_string()
+                },
             }),
         }
     }

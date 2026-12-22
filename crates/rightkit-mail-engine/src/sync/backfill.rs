@@ -154,16 +154,22 @@ fn log_given_up(walk: &str, account_id: &str, outcome: &gmail::SyncOutcome) {
 /// persistent cursor. Active only while `download_all_active:<acct>` is set
 /// (clearing it cancels). When the listing is exhausted it sets
 /// `full_archive:<acct>` so local search becomes the default (T21) and stops.
-/// Smaller batch than metadata backfill (full bodies are bigger): 25 gets +
-/// 1 list ≈ 505 quota units/pass, ≤ once per poll pass.
+/// One page is 50 gets (20 units each) + 1 list ≈ 1,005 quota units; the
+/// download loop runs one page per account every 20 s, about 3,000 units/min of
+/// the 6,000 per-user cap. `backoff` is set when the next page should wait, and
+/// `retry_after` to the wait Gmail named, which normal sync honours too.
 pub(crate) async fn run_download_all_step(
     app: &crate::engine_api::StateRef,
     client_id: &str,
     client_secret: &str,
     account_id: &str,
     refresh: &str,
+    backoff: &mut Option<std::time::Duration>,
+    retry_after: &mut std::time::Duration,
 ) {
-    const DL_BATCH: u32 = 25;
+    const DL_BATCH: u32 = 50;
+    /// The wait after a failed or rate-limited page that named none.
+    const DEFAULT_BACKOFF: std::time::Duration = std::time::Duration::from_secs(60);
     let active_key = format!("download_all_active:{account_id}");
     let token_key = format!("download_all_token:{account_id}");
     let full_key = format!("full_archive:{account_id}");
@@ -203,7 +209,10 @@ pub(crate) async fn run_download_all_step(
     .await
     {
         Ok(r) => r,
-        Err(_) => return,
+        Err(_) => {
+            *backoff = Some(DEFAULT_BACKOFF);
+            return;
+        }
     };
 
     let missing: Vec<String> = {
@@ -214,6 +223,10 @@ pub(crate) async fn run_download_all_step(
         let Some(conn) = guard.conn.as_ref() else {
             return;
         };
+        // Deletions noted from here on are not stored again by this page.
+        if let Err(e) = db::reset_download_deleted(conn, account_id) {
+            return note_store_error("download_all_deleted_reset", &e);
+        }
         // Fetch full bodies for ids not yet mirrored OR mirrored without a body.
         match db::messages_missing_body(conn, account_id, &ids) {
             Ok(missing) => missing,
@@ -222,14 +235,23 @@ pub(crate) async fn run_download_all_step(
     };
     if !missing.is_empty() {
         // On any failure the cursor stays, so the next pass retries this page.
-        let outcome =
-            match gmail::fetch_full_batch(client_id, client_secret, refresh, &missing).await {
-                Ok(outcome) => outcome,
-                Err(e) => {
-                    crate::write_perf_diag(&format!("SYNC download_all_fetch_failed reason={e}"));
-                    return;
-                }
-            };
+        let (fetched, stats) =
+            gmail::fetch_full_batch_reporting(client_id, client_secret, refresh, &missing).await;
+        let rate_limited = stats.rate_limit_replies > 0
+            || fetched
+                .as_ref()
+                .is_ok_and(|o| o.skipped.iter().any(|s| s.reason == "rate_limited"));
+        *retry_after = stats.longest_retry_after;
+        if rate_limited || fetched.is_err() {
+            *backoff = Some(stats.longest_retry_after.max(DEFAULT_BACKOFF));
+        }
+        let outcome = match fetched {
+            Ok(outcome) => outcome,
+            Err(e) => {
+                crate::write_perf_diag(&format!("SYNC download_all_fetch_failed reason={e}"));
+                return;
+            }
+        };
         if !outcome.skipped.is_empty() {
             crate::write_perf_diag(&format!(
                 "SYNC download_all_fetch{}",
@@ -252,7 +274,19 @@ pub(crate) async fn run_download_all_step(
             // step (every poll pass while active) inside the held writer
             // lock, extending the critical section. Pass-boundary +
             // quit/lock/open checkpoints keep the WAL bounded.
-            db::apply_search_messages(conn, account_id, &outcome.messages)
+            // Sync runs beside this loop: what it stored during the fetch is newer
+            // than this copy, so only messages still without a body are applied.
+            let ids: Vec<String> = outcome.messages.iter().map(|m| m.id.clone()).collect();
+            db::messages_missing_body(conn, account_id, &ids).and_then(|still| {
+                let deleted = db::download_deleted(conn, account_id)?;
+                let fresh: Vec<_> = outcome
+                    .messages
+                    .iter()
+                    .filter(|m| still.contains(&m.id) && !deleted.contains(&m.id))
+                    .cloned()
+                    .collect();
+                db::apply_search_messages(conn, account_id, &fresh)
+            })
         };
         if let Err(e) = applied {
             crate::write_perf_diag(&format!("SYNC download_all_apply_failed reason={e}"));
@@ -292,7 +326,11 @@ pub(crate) async fn run_download_all_step(
         };
         match step {
             PageStep::Advance => {}
-            PageStep::Hold(_) => return,
+            PageStep::Hold(_) => {
+                // The same page is fetched again, so not at once.
+                *backoff = Some(backoff.unwrap_or(DEFAULT_BACKOFF));
+                return;
+            }
             PageStep::GiveUp => log_given_up("download_all", account_id, &outcome),
         }
     }

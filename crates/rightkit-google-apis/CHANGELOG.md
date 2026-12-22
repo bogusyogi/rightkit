@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.6
+- Added `gmail::fetch_full_batch_reporting` (additive): `fetch_full_batch` plus its rate-limit replies and longest Retry-After.
 
 - Added `gmail::is_unsent_send(error)` (additive): true when a failed send provably never reached Gmail.
 - `google::classify_send_error` follows `HttpError::request_may_have_been_delivered`, so a non-idempotent call that failed after the server answered (refused redirect, oversized or unreadable body) is `Uncertain`, not `Transient`.

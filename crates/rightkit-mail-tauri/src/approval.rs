@@ -68,7 +68,7 @@ pub(crate) fn announce(app: &tauri::AppHandle, config: &MailTauriConfig, approva
     // The notification can wait on an OS permission prompt: keep it off the
     // transport thread so the agent's reply is not delayed.
     std::thread::spawn(move || {
-        if let Err(e) = post(title, body) {
+        if let Err(e) = post(title, body, true) {
             rightkit_mail_engine::write_perf_diag(&format!("approval notification not shown: {e}"));
         }
     });
@@ -76,13 +76,13 @@ pub(crate) fn announce(app: &tauri::AppHandle, config: &MailTauriConfig, approva
 
 /// Post a native notification on the calling thread, which must not be the main thread: macOS may
 /// wait on the permission prompt. The app sets the toast id (`notify::set_app_id`).
-fn post(title: &str, body: &str) -> Result<(), String> {
+pub(crate) fn post(title: &str, body: &str, sound: bool) -> Result<(), String> {
     let state = NOTIFICATIONS.get_or_init(NotificationState::new);
     let request = NotificationRequest {
         title: title.to_string(),
         body: body.to_string(),
         navigate_path: None,
-        sound_enabled: true,
+        sound_enabled: sound,
         sound_name: None,
         bypass_do_not_disturb: false,
     };
