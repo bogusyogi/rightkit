@@ -787,8 +787,10 @@ export function bridgeScript(sessionId: string, pagePath = ""): string {
       setPageZoom(1);
     } else if (data.type === scrollTopType) {
       try {
+        // The app sends the in-app Motion choice (see scrollBehaviorForMotion); the OS rule is the fallback.
         const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
+        const behavior = data.behavior === "auto" || data.behavior === "smooth" ? data.behavior : (reduceMotion ? "auto" : "smooth");
+        window.scrollTo({ top: 0, behavior: behavior });
       } catch (_) { window.scrollTo(0, 0); }
     } else if (data.type === inspectModeType) {
       inspectActive = !!data.active;

@@ -14,6 +14,7 @@
 - Fixed: the MDX preview keeps its state while the source fills the window.
 - Added: `./theme.css`, the workspace's look for hosts that bundle with Tailwind, and the legal receipt provider in the main entry.
 - Added: a Markdown document reopens with the caret where it was.
+- Fixed: the Motion setting wins over the system preference everywhere, in both directions.
 - Fixed: a PDF that changed on disk asks before the save instead of failing with an error.
 - Fixed: choosing the version on disk for a Word, PDF or image file clears its unsaved mark, and a save already running cannot write the replaced content back.
 - Fixed: several files that changed on disk are asked about one after the other, and an unanswered question is asked again at the next start.

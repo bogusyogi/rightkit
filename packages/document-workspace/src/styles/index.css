@@ -470,9 +470,14 @@ body {
   transition-delay: 0ms;
 }
 
+/* In-app Motion setting (data-motion on the root): "reduce" forces these off, "full" overrides the OS rule below. */
+:root[data-motion="reduce"] .vr-collapsed-tab-close,
+:root[data-motion="reduce"] .vr-icon-tooltip::after {
+  transition: none;
+}
 @media (prefers-reduced-motion: reduce) {
-  .vr-collapsed-tab-close,
-  .vr-icon-tooltip::after {
+  :root:not([data-motion="full"]) .vr-collapsed-tab-close,
+  :root:not([data-motion="full"]) .vr-icon-tooltip::after {
     transition: none;
   }
 }
@@ -739,8 +744,9 @@ body {
   80% { transform: translateX(3px); }
 }
 .vr-shake { animation: vr-shake 0.34s ease-in-out; }
+:root[data-motion="reduce"] .vr-shake { animation: none; }
 @media (prefers-reduced-motion: reduce) {
-  .vr-shake { animation: none; }
+  :root:not([data-motion="full"]) .vr-shake { animation: none; }
 }
 
 /* Skip-to-content — off-screen until focused, then a copper pill at the top-left. */
@@ -1462,10 +1468,20 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   display: none;
 }
 
+/* Global reduced-motion reset (splits, panes, outline, tabs and smooth scroll), driven by the in-app
+   Motion setting first: "reduce" always applies it, "full" opts out of the OS rule. */
+:root[data-motion="reduce"] *,
+:root[data-motion="reduce"] *::before,
+:root[data-motion="reduce"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+  transition-duration: 0.01ms !important;
+}
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  :root:not([data-motion="full"]) *,
+  :root:not([data-motion="full"]) *::before,
+  :root:not([data-motion="full"]) *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;

@@ -1,4 +1,5 @@
 import type { SearchOptions } from "@rightkit/document-core/documents/types";
+import { scrollBehaviorForMotion } from "@rightkit/document-core/state/motion";
 import type { HtmlSafeBlockTarget } from "./sourceMap.js";
 
 // The postMessage wire protocol between the app (parent) and the sandboxed interactive HTML preview
@@ -138,12 +139,12 @@ export function postInteractiveSelectAll(
   postInteractive(iframe, INTERACTIVE_HTML_SELECT_ALL, sessionId);
 }
 
-/** Scroll the sandboxed preview document back to the top. */
+/** Scroll the sandboxed preview document back to the top, with the app's in-app Motion choice. */
 export function postInteractiveScrollTop(
   iframe: HTMLIFrameElement | null,
   sessionId: string,
 ): void {
-  postInteractive(iframe, INTERACTIVE_HTML_SCROLL_TOP, sessionId);
+  postInteractive(iframe, INTERACTIVE_HTML_SCROLL_TOP, sessionId, { behavior: scrollBehaviorForMotion() });
 }
 
 /** Ask the frame to scroll the most-recently right-clicked element back into view (after View source). */
