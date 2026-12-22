@@ -29,6 +29,7 @@ export const HEAVY_WRITE_RULES = Object.freeze([
 const DYN = Symbol('dynamic');
 const UNSET = Symbol('unset');
 const UNEXPORTED = '\0unexported:';
+const EARLIER_LINE = '\0earlier-line:';
 const GIT_PROBE_VARS = ['HOME', 'XDG_CONFIG_HOME'];
 const UNKNOWN_EXPORT = '\0unknown-export:';
 const HEAVY_PROGRAMS = /simctl|xcodebuild/i;
@@ -392,7 +393,7 @@ const requiredFor = {
   path: `Write on the agent volume instead: ${SCRATCH_EXAMPLE}/ for run output, ${DERIVED_DATA} for DerivedData, or the RightKit-configured agent store for caches and models. ${AGENT_NOTE}`,
 };
 const refuse = (why, hint) => violation('undeterminable-destination', why, `${hint} ${AGENT_NOTE}`);
-const SPLIT = 'Split it into separate simple commands and use absolute paths or literal values (for example "cd /Volumes/D/x && cmd", or "VAR=value" on its own line before the command); the guard refuses constructs it cannot resolve exactly.';
+const SPLIT = 'Split it into separate simple commands and use absolute paths or literal values (for example "cd /Volumes/D/x && cmd", or "VAR=value; command" on one line); the guard refuses constructs it cannot resolve exactly.';
 
 const QUERY_FLAGS = new Set(['-help', '-usage', '-version', '-list', '-showsdks', '-showbuildsettings', '-showbuildsettingsforindex', '-showdestinations', '-showtestplans', '-checkfirstlaunchstatus']);
 const XCODEBUILD_VALUE_FLAGS = new Set(['-project', '-workspace', '-scheme', '-target', '-configuration', '-sdk', '-arch', '-destination', '-destination-timeout', '-xcconfig', '-testplan', '-toolchain', '-jobs', '-scmprovider', '-exportoptionsplist', '-resultbundleversion', '-maximum-concurrent-test-device-destinations', '-maximum-concurrent-test-simulator-destinations', '-test-iterations', '-testlanguage', '-testregion', '-enablecodecoverage', '-parallel-testing-enabled', '-parallel-testing-worker-count', '-testproductspath', '-xctestrun', '-defaultpackageregistryurl', '-packagedependencyscmtoscm', '-authenticationkeypath', '-authenticationkeyid', '-authenticationkeyissuerid']);
@@ -909,16 +910,18 @@ function analyzeText(text, ctx, state, depth) {
     return refuse(`the command cannot be parsed (${error.message}), so its write destinations cannot be determined`, SPLIT);
   }
   const stack = [];
+  let newlines = 0;
   for (let index = 0; index < segments.length; index += 1) {
     const seg = segments[index];
     if (seg.marker === 'open') {
       const body = segments[index + 1]; const before = segments[index - 1];
       if (body && !body.marker && !body.words.length && segments[index + 2]?.marker === 'close' && before && !before.marker && before.words.length) state.compound = true;
-      stack.push({ vars: new Map(state.vars), cwd: state.cwd, chainCd: state.chainCd }); state.chainCd = false; continue;
+      stack.push({ vars: new Map(state.vars), cwd: state.cwd, chainCd: state.chainCd, newlines }); state.chainCd = false; continue;
     }
-    if (seg.marker === 'close') { const saved = stack.pop(); if (saved) { state.vars = saved.vars; state.cwd = saved.cwd; state.chainCd = saved.chainCd; } continue; }
+    if (seg.marker === 'close') { const saved = stack.pop(); if (saved) { state.vars = saved.vars; state.cwd = saved.cwd; state.chainCd = saved.chainCd; if (newlines > saved.newlines) markEarlierLine(state); } continue; }
     const found = analyzeSegment(seg, ctx, state, depth, heavyText);
     if (found) return found;
+    if (seg.endOp === '\n') { newlines += 1; markEarlierLine(state); }
     if (seg.endOp !== '&&' && state.chainCd) { state.cwd = null; state.chainCd = false; }
   }
   return null;
@@ -927,7 +930,9 @@ function analyzeText(text, ctx, state, depth) {
 const forkState = (state, vars = state.vars, cwd = state.cwd) => ({ vars: new Map(vars), cwd, home: state.home, chainCd: false, compound: state.compound, unknownAll: state.unknownAll });
 function poison(state) { state.vars = new Map(); state.unknownAll = true; state.chainCd = false; state.cwd = null; }
 const certainRun = (ops, state) => !state.compound && [null, ';', '\n'].includes(ops?.startOp ?? null) && [null, ';', '\n', '&&', '||'].includes(ops?.endOp ?? null);
-function assignVar(state, ops, name, value) { state.vars.set(name, certainRun(ops, state) ? value : DYN); }
+// A redirect may use a variable only when it was assigned on the redirect's own line (rk#2319).
+function markEarlierLine(state) { for (const name of [...state.vars.keys()]) if (!name.startsWith('\0')) state.vars.set(EARLIER_LINE + name, true); }
+function assignVar(state, ops, name, value) { state.vars.set(name, certainRun(ops, state) ? value : DYN); state.vars.delete(EARLIER_LINE + name); }
 function exportState(state, ctx, name) {
   if (!GIT_PROBE_VARS.includes(name)) return true;
   if (state.vars.has(UNKNOWN_EXPORT + name)) return 'unknown';
@@ -986,6 +991,7 @@ function analyzeSegment(seg, ctx, state, depth, heavyText) {
     if (assignedNames.length && variablesOf(redirect.target).some((name) => assignedNames.includes(name))) return refuse('a redirect target uses a variable assigned in the same command (the shell expands it before the assignment applies)', SPLIT);
     const target = resolveWord(redirect.target, pre);
     if (/&/.test(redirect.op) && /^(?:\d+|-)$/.test(target.v)) continue;
+    if (variablesOf(redirect.target).some((name) => pre.vars.has(EARLIER_LINE + name))) return refuse('a redirect target uses a variable assigned on another line', 'Assign it on the same line as the redirect (VAR=/Volumes/D/scratch/x; command > "$VAR/file"), or write the literal path.');
     const found = protectedWrite(target, pre, ctx, `the redirect "${redirect.op} ${target.dyn ? '(unevaluated)' : target.v}"`);
     if (found) return found;
   }
@@ -1207,6 +1213,8 @@ const GIT_LOCAL_WRITERS = new Set(['add', 'commit', 'checkout', 'switch', 'resto
 const GIT_CODE_OPTIONS = /^--(upload-pack|receive-pack|exec|exec-path|open-files-in-pager)(=|$)/;
 const GIT_HARMLESS_ENV = [/^GIT_TERMINAL_PROMPT$/, /^GIT_PAGER$/, /^GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL|DATE)$/];
 const GIT_BUDGET_MS = 5000;
+// `git apply` writes only inside the work tree: git itself refuses a patch path that leaves it unless --unsafe-paths is given.
+const GIT_APPLY = { shortArg: 'pC', shortFlag: 'Rvqz3N', longArg: ['directory', 'exclude', 'include', 'whitespace'], longFlag: ['stat', 'numstat', 'summary', 'check', 'index', 'intent-to-add', '3way', 'ours', 'theirs', 'union', 'reverse', 'reject', 'unidiff-zero', 'apply', 'no-add', 'binary', 'allow-binary-replacement', 'ignore-space-change', 'ignore-whitespace', 'inaccurate-eof', 'verbose', 'quiet', 'recount', 'cached', 'allow-empty'], allowNo: true, strict: true };
 
 function gitEnvViolation(scope, ctx) {
   const bad = (name, value) => name.startsWith('GIT_') && !GIT_HARMLESS_ENV.some((pattern) => pattern.test(name)) && !(name === 'GIT_EDITOR' && (value === 'true' || value === ':')) && !(name === 'GIT_OPTIONAL_LOCKS' && value === '0');
@@ -1457,6 +1465,15 @@ function parseGitConfigArgs(words) {
   return { options, operands };
 }
 
+function gitApplyRefusal(after) {
+  if (after.some((word) => word.dyn)) return 'every argument must be literal, because an expansion or glob could add a flag such as --unsafe-paths';
+  const parsed = parseOptions(after, GIT_APPLY);
+  if (parsed.error) return `${parsed.error} (--unsafe-paths and --build-fake-ancestor are not allowed)`;
+  if (parsed.opts.some((opt) => opt.name === 'directory' && (opt.value.v.startsWith('/') || opt.value.v.split('/').includes('..')))) return '--directory must be a relative path inside the repository, without ".."';
+  if (!parsed.operands.length || parsed.operands.some((word) => !word.v.startsWith('/'))) return 'name each patch file by its absolute path';
+  return null;
+}
+
 function gitRule(rest, scope, ctx) {
   const refuseGit = (why) => refuse(`git: ${why}`, 'Run git with literal options and an absolute destination, for example "git clone URL /Volumes/D/scratch/<name>/<repo>" after `right-release disk run-root <name>`.');
   const globals = parseOptions(rest, GIT_GLOBAL);
@@ -1693,6 +1710,10 @@ function gitRule(rest, scope, ctx) {
     if (name === 'reflog' && after.some((word) => word.dyn || ['expire', 'delete'].includes(word.v))) return writer();
     if (gitTouchesIndex(name, after) && !optionalLocksOff) return writer();
     return finish();
+  }
+  if (name === 'apply') {
+    const refused = gitApplyRefusal(after);
+    return refused ? refuseGit(`apply: ${refused}`) : writer();
   }
   if (GIT_LOCAL_WRITERS.has(name)) return writer();
   return refuseGit(`the subcommand "${name}" is not modelled (it may be an alias, a hook-running command or a writer the guard cannot place)`);
