@@ -14,7 +14,14 @@ export type {
   HeadlessSegmentedControl,
 } from "./react/headless.js";
 
-export { playTone, type ToneSpec } from "./tone.js";
+export { playTone, playStateCue, type ToneSpec, type PlayCueOptions } from "./tone.js";
+export { useTabList } from "./tab-list.js";
+export {
+  useHubNavigation,
+  useHubSettings,
+  type UseHubNavigationOptions,
+  type UseHubSettingsOptions,
+} from "./hub-navigation.js";
 
 export {
   featureReelControlState,

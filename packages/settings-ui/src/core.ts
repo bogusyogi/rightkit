@@ -100,7 +100,9 @@ export { useSettingsPage, visibleTabSections, settingPatcher, settingString, set
 export type { SettingsPageState, UseSettingsPageOptions } from "./settings-page.js";
 export { mapLegacyValue, flagKeyChoiceValue, writeFlagKeyChoice, withSelection } from "./setting-choices.js";
 export type { FlagKeyChoice, WriteFlagKeyChoiceOptions } from "./setting-choices.js";
-export { onEnterKey, removalDialogProps, useFocusWhen } from "./form-handlers.js";
+export { backdropDismissProps, onEnterKey, removalDialogProps, useFocusWhen } from "./form-handlers.js";
+export { featureChipState, readSyncPair, syncChipState } from "./status-chips.js";
+export type { SyncChipState } from "./status-chips.js";
 export type { RemovalDialogProps } from "./form-handlers.js";
 export { bridgeChannelLabels } from "./device-sync.js";
 export type { BridgeChannelLabels } from "./device-sync.js";

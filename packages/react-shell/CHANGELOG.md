@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1
+
+- `useHubSettings`, `useHubNavigation`, `playStateCue`, `createThemeAliases`, `markThemeMode`, `applyFontChoice` and headless `useTabList`. Moved from HeardRight; additive. (bogusyogi/heardright#349)
+
 ## 0.9.0
 Additive; no existing export or signature changes, and an app that sets none of the new props renders as before. Built, typechecked and screenshotted in Chromium (light and dark) through CodeRight's desktop app.
 

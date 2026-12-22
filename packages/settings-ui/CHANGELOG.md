@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1
+
+- `readSyncPair`, `syncChipState`, `featureChipState` and `backdropDismissProps`. Moved from HeardRight; additive. (bogusyogi/heardright#349)
+
 ## 0.8.0
 Additive props and a suite restyle; no export removed. Built and screenshotted in Chromium (light) through CodeRight's desktop app.
 

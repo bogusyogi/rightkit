@@ -111,3 +111,27 @@ export async function resetLegalAcceptance({ settings, legalReceipt }: { setting
   next.completed = next.completed.filter((id) => id !== "legal");
   await settings.patch({ [key]: next }, snapshot.revision);
 }
+
+/**
+ * Records an acceptance, then runs the follow-up steps in order, ignoring their failures (`false` skips one).
+ * A failed receipt rejects and no step runs.
+ */
+export async function createLegalReceiptThen(
+  port: { create(request: LegalReceiptCreateRequest): unknown },
+  request: LegalReceiptCreateRequest,
+  followUps: ReadonlyArray<false | (() => Promise<unknown>)> = [],
+): Promise<void> {
+  await port.create(request);
+  for (const step of followUps) {
+    if (step) await step().catch(() => undefined);
+  }
+}
+
+/** Quits the app, swallowing a refused exit so the gate stays up. */
+export async function quitFromLegalGate(quit: () => Promise<unknown>): Promise<void> {
+  try {
+    await quit();
+  } catch {
+    return;
+  }
+}
