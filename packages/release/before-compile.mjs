@@ -6,17 +6,22 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatAdmission, runAdmission } from "./admission.mjs";
 import { BUILD_REFUSES, runAppCheck } from "./app-check.mjs";
+import { sealedElsewhere, sealedSets } from "./early-checks.mjs";
 import { invokedDirectly } from "./invoked-directly.mjs";
 import { preflightOwnershipScope } from "./ownership-scope.mjs";
-import { PREFLIGHT_FAIL, ownershipCheck } from "./preflight.mjs";
+import { PREFLIGHT_FAIL, collectReleasePreflight, ownershipCheck } from "./preflight.mjs";
+import { ArtifactPathError, assertSplitCommandPaths, releaseCommandSteps, splitArtifactContext } from "./release-artifact-path.mjs";
 import { defaultReleaseConfigFile, importReleaseConfig } from "./release-config.mjs";
 import { gitRootOf, resolveReleaseSource, sourceRootOf } from "./release-source-identity.mjs";
+import { resolveReleaseBuildInputs } from "./release-invocation.mjs";
 import { RightKitRegistryError, prepareRightKitResolution, rightKitLockInventory } from "./rightkit-registry-resolver.mjs";
+import { lockfileDigestsForBuild } from "./sealed-file-binding.mjs";
+import { isSplitTarget } from "./sign-half.mjs";
 
 const TOOL_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const shipped = (name) => JSON.parse(readFileSync(path.join(TOOL_ROOT, name), "utf8"));
 
-export async function beforeCompile({ cwd = process.cwd(), configName = defaultReleaseConfigFile(), platform, registry = prepareRightKitResolution, ownership = ownershipCheck }) {
+export async function beforeCompile({ cwd = process.cwd(), configName = defaultReleaseConfigFile(), platform, registry = prepareRightKitResolution, ownership = ownershipCheck, machine = collectReleasePreflight, tiers = ["files", "network", "host"] }) {
   const configPath = path.resolve(cwd, configName);
   const root = path.dirname(configPath);
   const releaseSource = resolveReleaseSource({ cwd: root });
@@ -25,7 +30,7 @@ export async function beforeCompile({ cwd = process.cwd(), configName = defaultR
   const config = await importReleaseConfig(configPath);
   let unreachable = null;
   const result = await runAdmission({
-    root, repoRoot: sourceRoot, releaseSource, configPath, config, platform, commit: releaseSource.commit, tiers: ["files", "network"],
+    root, repoRoot: sourceRoot, releaseSource, configPath, config, platform, commit: releaseSource.commit, tiers, mode: "doctor",
     registry: async (ctx) => {
       const inputs = ctx.buildInputs();
       if (!inputs.ok) return undefined;
@@ -48,11 +53,34 @@ export async function beforeCompile({ cwd = process.cwd(), configName = defaultR
     const file = typeof artifact === "string" ? artifact : artifact?.file;
     if (typeof file === "string" && (/[\\/]$/.test(file) || /(^|[\\/])(bundle|nsis|msi|dmg|macos|deb|rpm|appimage)$/i.test(file))) problems.push(`artifacts: targets.${platform}.artifacts names the folder ${file}. fix: name each file in it, or leave it out when installer.artifacts already names the installer`);
   }
+  // What `build-app` and `package` ask of this machine and of the lockfiles: disk, signing tools, the updater's key, files planted in the
+  // target folder, a lockfile whose bytes are not the commit's (CRLF on Windows). Each was refused after the compile.
+  try {
+    const target = config.targets?.[platform];
+    let inputs = {}; // what cannot be resolved is named by the build-inputs row already
+    try { inputs = resolveReleaseBuildInputs({ repoRoot: sourceRoot, appRoot: root, configPath, config, target }); } catch {}
+    const { nativeLayout = null, cargoLockPaths: pinnedCargoLocks = [] } = inputs;
+    let artifactPaths = null;
+    if (nativeLayout && isSplitTarget(platform, config)) {
+      artifactPaths = splitArtifactContext({ cwd: root, nativeLayout, config, target, snapshotRoot: sourceRoot, resolve: false, env: { ...process.env, RK_GATE_CHECKOUT: repoRoot } });
+      try { assertSplitCommandPaths(releaseCommandSteps({ target, config, root }), artifactPaths); } catch (error) { if (!(error instanceof ArtifactPathError)) throw error; problems.push(`target: ${error.message}`); }
+    }
+    for (const row of machine({ config, configPath, appRoot: root, repoRoot, platform, nativeLayout, pinnedCargoLocks, artifactPaths, ownership: false, commit: releaseSource.commit })) {
+      if (row.status === PREFLIGHT_FAIL && row.name !== "version") problems.push(`${row.name}: ${row.detail}${row.fix ? ` fix: ${row.fix}` : ""}`);
+    }
+  } catch (error) { problems.push(`preflight: ${error.message}`); }
+  try { lockfileDigestsForBuild({ repoRoot, sourceRoot, commit: releaseSource.commit }); } catch (error) {
+    if (error.code !== "RK_LOCKFILE_DRIFT") throw error;
+    problems.push(`lockfile: ${error.message}. fix: check the file out as the commit has it (a "text eol=lf" line in .gitattributes for it), or commit the change`);
+  }
   let scope = null;
   try { scope = preflightOwnershipScope({ repoRoot: sourceRoot, appRoot: root, platform, target: config.targets?.[platform], nativeAssembly: config.nativeAssembly }); }
   catch (error) { problems.push(`ownership: ${error.message}`); }
-  // What build-app itself refuses first, a version already sealed from another commit among it: that came after 239 s of compiling.
-  const rules = runAppCheck({ repo: repoRoot, commit: releaseSource.commit, only: [...BUILD_REFUSES], refuse: BUILD_REFUSES, label: "before-compile" });
+  // The config as it loads, not its text: MailRight and RightPass take the version from another file, so the text search below found none and
+  // their locked version was refused only after the whole build.
+  const file = path.relative(repoRoot, configPath).split(path.sep).join("/");
+  for (const base of new Set([repoRoot, root])) problems.push(...sealedElsewhere({ sets: sealedSets(base), file, app: config.app, version: config.version, commit: releaseSource.commit }).map((f) => `version-already-sealed: ${f.problem} fix: ${f.fix}`));
+  const rules = runAppCheck({ repo: repoRoot, commit: releaseSource.commit, only: BUILD_REFUSES.filter((id) => id !== "version-already-sealed"), refuse: BUILD_REFUSES, label: "before-compile" });
   if (rules.exitCode === 2) problems.push(rules.errText);
   problems.push(...rules.findings.map((f) => `${f.rule ?? f.id}: ${f.problem} fix: ${f.fix}`));
   const owned = ownership(repoRoot, { scope });

@@ -1,4 +1,10 @@
 # Changelog
+## 0.6.120-rc.27
+Every release refusal the Mac and the Dell recorded since July was compared with what runs before a compile (Adrian, 22 December 2026: "we shouldn't have to get that far to fail").
+- Fixed: a version already sealed from another commit is refused in preflight for an app whose release config reads its version from another file. The check searched the config's text, found no version there and passed silently (MailRight and RightPass, both refused only after a full build).
+- Fixed: a Mac package no longer ships an old helper program. `stage-sidecar --if-stale` compared the staged file with its own receipt and never with its source; an entry built or copied from the app's source (`cargo-bin`, `command`, `cmake`, `resource`) is now staged again, and an unchanged one costs seconds (MailRight 0.1.1).
+- Changed: `right-release before-compile` also asks what `build-app` and `package` refuse on the machine: tools and their versions, signing, the updater key, credentials, disk space, the app's declared checks, files committed into the target folder, and a lockfile whose bytes are not the commit's (CRLF on the Dell).
+
 ## 0.6.120-rc.26
 - Changed: `right-release package` and `ship` accept an app the gate reused from an earlier commit (Adrian, 22 December 2026). A commit that changes no input of the app, such as one of test files, no longer stops the package. The gate's reply for the commit being packaged must still list every file with its SHA-256, and the seal names both commits: `commit` and `producer.builtCommit` (CodeRight).
 - Fixed: `right-release check` without `--workspace` says which workspaces to name, and its help lists only what it takes (CodeRight).

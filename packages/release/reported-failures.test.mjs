@@ -24,7 +24,7 @@ import { plantedTargets } from "./release-artifact-path.mjs";
 import { RightKitRegistryError } from "./rightkit-registry-resolver.mjs";
 import { refreshSignedAppManifests } from "./runtime-manifest-refresh.mjs";
 import { assertCleanSource } from "./source-gate.mjs";
-import { sidecarsMissingFromApp } from "./stage-sidecar.mjs";
+import { sidecarsMissingFromApp, stageSidecars } from "./stage-sidecar.mjs";
 import { restoreUnsignedApp, treeDigests } from "./unsigned-app.mjs";
 import { main as webBuild } from "./web-build.mjs";
 
@@ -104,15 +104,20 @@ test("L257 L258 L259: what a build refuses for its pins and packages is refused 
 
 test("L291: a version already sealed from another commit is refused before the compile", async () => {
   const root = checkout({ "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.2.3", targets: { mac: {} } }) });
-  const ask = async () => (await beforeCompile({ cwd: root, configName: "right-release.config.json", platform: "mac", ownership: () => ({ status: "ok", detail: "" }), registry: async () => undefined })).problems.join("\n");
+  const ask = async () => (await beforeCompile({ cwd: root, configName: "right-release.config.json", platform: "mac", ownership: () => ({ status: "ok", detail: "" }), registry: async () => undefined, tiers: ["files"], machine: () => [] })).problems.join("\n");
   assert.doesNotMatch(await ask(), /already sealed/);
   const other = "a".repeat(40);
   put(root, { [`.right-release/sealed/demo-1.2.3-aaaaaaaa/mac/release-manifest.json`]: JSON.stringify({ app: "demo", version: "1.2.3", commit: other }) });
   assert.match(await ask(), /version-already-sealed: .*demo version 1\.2\.3 is already sealed from commit a{40}.*bump the version/s);
+  // MailRight and RightPass, 22 December: the config takes its version from another file.
+  const other2 = checkout({ "package.json": JSON.stringify({ version: "1.2.3" }), "right-release.config.mjs": `import { readFileSync } from "node:fs";\nconst { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));\nexport default { schema: 1, app: "demo", version, targets: { mac: {} } };\n` });
+  put(other2, { [`.right-release/sealed/demo-1.2.3-aaaaaaaa/mac/release-manifest.json`]: JSON.stringify({ app: "demo", version: "1.2.3", commit: other }) });
+  const loaded = await beforeCompile({ cwd: other2, configName: "right-release.config.mjs", platform: "mac", ownership: () => ({ status: "ok", detail: "" }), registry: async () => undefined, tiers: ["files"], machine: () => [] });
+  assert.equal(loaded.problems.filter((p) => /^version-already-sealed: .*demo version 1\.2\.3 is already sealed/.test(p)).length, 1, loaded.problems.join("\n"));
 });
 
 test("L298: a folder named among the files to seal is refused before the compile", async () => {
-  const ask = async (artifacts) => (await beforeCompile({ cwd: checkout({ "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.2.3", targets: { win: { artifacts } } }) }), configName: "right-release.config.json", platform: "win", ownership: () => ({ status: "ok", detail: "" }), registry: async () => undefined })).problems.join("\n");
+  const ask = async (artifacts) => (await beforeCompile({ cwd: checkout({ "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.2.3", targets: { win: { artifacts } } }) }), configName: "right-release.config.json", platform: "win", ownership: () => ({ status: "ok", detail: "" }), registry: async () => undefined, tiers: ["files"], machine: () => [] })).problems.join("\n");
   for (const folder of ["src-tauri/target/release/bundle/nsis", "out/portable/", { file: "bundle\\msi" }]) assert.match(await ask([folder]), /targets\.win\.artifacts names the folder/);
   assert.doesNotMatch(await ask(["out/bundle/nsis/Demo-setup.exe", { file: "out/demo" }]), /names the folder/);
 });
@@ -294,4 +299,26 @@ test("#722: signing the DMG leaves the runtime manifests of the stapled app alon
   refreshSignedAppManifests({ phase: "signing", entries: [app], manifests: [manifest] });
   assert.equal(JSON.parse(read()).files[0].sha256, sha("signed bytes"));
   assert.throws(() => refreshSignedAppManifests({ phase: "signing", entries: [dmg], manifests: [manifest] }), /needs a \.app entry/);
+});
+test("L305: a sidecar whose source changed since it was staged is built again, not taken from the last receipt", async () => {
+  const root = folder({ "Cargo.toml": "[package]\nname = \"core\"\nversion = \"0.1.0\"\n", "tool.txt": "one" });
+  const manifest = [{ kind: "resource", from: "tool.txt", to: "src-tauri/resources/tool.txt" }];
+  const stage = () => stageSidecars({ appRoot: root, manifest, target: "aarch64-apple-darwin", ifStale: true });
+  await stage();
+  const staged = path.join(root, "src-tauri/resources/tool.txt");
+  assert.equal(fs.readFileSync(staged, "utf8"), "one");
+  put(root, { "tool.txt": "two" });
+  await stage();
+  assert.equal(fs.readFileSync(staged, "utf8"), "two");
+});
+test("L306: what packaging refuses on this machine, and a lockfile whose bytes are not the commit's, is said before the compile", async () => {
+  const root = checkout({ "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.2.3", targets: { mac: {} } }), "pnpm-lock.yaml": "lockfileVersion: '9.0'\n" });
+  const ask = async (machine) => (await beforeCompile({ cwd: root, configName: "right-release.config.json", platform: "mac", ownership: () => ({ status: "ok", detail: "" }), registry: async () => undefined, machine }));
+  const said = async (machine) => (await ask(machine)).problems.join("\n");
+  assert.ok((await ask(() => [])).lines.some((line) => line.includes("host-tools")), "the machine checks run in preflight");
+  assert.doesNotMatch(await said(() => []), /^(disk|lockfile|preflight): /m);
+  assert.match(await said(() => [{ name: "disk", status: "fail", detail: "12.6GB free on the build drive, below the 25GB floor", fix: "free space" }, { name: "runtime-budget", status: "warn", detail: "advice" }]), /^disk: 12\.6GB free .* fix: free space$/m);
+  assert.doesNotMatch(await said(() => [{ name: "runtime-budget", status: "warn", detail: "advice" }]), /advice/);
+  put(root, { "pnpm-lock.yaml": "lockfileVersion: '9.0'\r\n" });
+  assert.match(await said(() => []), /^lockfile: release lockfile pnpm-lock\.yaml: source bytes differ/m);
 });
