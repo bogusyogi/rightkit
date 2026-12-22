@@ -3,7 +3,8 @@ import { closeBrackets } from "@codemirror/autocomplete";
 import { history, redo, undo } from "@codemirror/commands";
 import { bracketMatching, indentOnInput, syntaxHighlighting } from "@codemirror/language";
 import { highlightSelectionMatches } from "@codemirror/search";
-import { Compartment, EditorState, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, type ChangeSet, type Extension } from "@codemirror/state";
+import { toast } from "@rightkit/platform-ui/headless";
 import {
   dropCursor,
   EditorView,
@@ -100,6 +101,8 @@ export function useCodeMirrorSourceEditor(args: UseCodeMirrorSourceEditorArgs) {
   const completionCompartment = useMemo(() => new Compartment(), []);
   const diagnosticsCompartment = useMemo(() => new Compartment(), []);
   const invisiblesCompartment = useMemo(() => new Compartment(), []);
+  // Plain-text path only: true when the loaded text used CRLF, so onChange can hand it back that way.
+  const crlfRef = useRef(false);
 
   useEffect(() => {
     const previousRegister = args.registerSearchProviderRef.current;
@@ -116,6 +119,10 @@ export function useCodeMirrorSourceEditor(args: UseCodeMirrorSourceEditorArgs) {
     const host = args.hostRef.current;
     if (!host) return;
     let applyingFromCore = false;
+    const detectedCrlf = crlfLineEndings(args.textRef.current);
+    if (detectedCrlf !== null) crlfRef.current = detectedCrlf;
+    // Change sets applied while a paste waits on its asset saves; they place the paste range.
+    const pendingPastes = new Set<ChangeSet[]>();
     const handleSmartPaste = async (event: ClipboardEvent, view: EditorView) => {
       const core = args.markdownCore;
       if (!core || args.language !== "markdown") return false;
@@ -133,9 +140,12 @@ export function useCodeMirrorSourceEditor(args: UseCodeMirrorSourceEditorArgs) {
         import("@rightkit/markdown-editor/documents/markdown/assets/markdownAsset"),
       ]);
       const selection = view.state.selection.main;
-      const snapshot = core.snapshot();
+      const selected = view.state.sliceDoc(selection.from, selection.to);
       const client = new NativeMarkdownAssetClient();
       const saved: string[] = [];
+      const pastingChanges: ChangeSet[] = [];
+      pendingPastes.add(pastingChanges);
+      let applied = false;
       try {
         const result = await smartPaste({
           html,
@@ -157,18 +167,30 @@ export function useCodeMirrorSourceEditor(args: UseCodeMirrorSourceEditorArgs) {
             return savedAsset.relativePath;
           },
         });
-        const edits = result.edits.map((edit) => ({ ...edit, to: selection.to }));
+        // Map the captured range through every change made meanwhile, then read the revision.
+        const collapsed = selection.empty;
+        const start = mapPositionThroughChanges(selection.from, pastingChanges, collapsed ? 1 : -1);
+        const to = mapPositionThroughChanges(selection.to, pastingChanges, 1);
+        // Text typed over the selection meanwhile is newer than the paste, so the paste goes after it.
+        const from = view.state.sliceDoc(start, to) === selected ? start : to;
+        const edits = result.edits.map((edit) => ({ ...edit, from, to }));
         core.applyCommand({
           edits,
-          expectedRevision: snapshot.revision,
+          expectedRevision: core.snapshot().revision,
           origin: "source",
           label: "Paste",
           isolateHistory: true,
         });
-        await Promise.all(saved.map((token) => client.commit(token)));
+        applied = true;
       } catch {
-        await Promise.all(saved.map((token) => client.rollback(token)));
+        // Nothing was applied: release the saved images.
+        await Promise.allSettled(saved.map((token) => client.rollback(token)));
+        toast("Couldn't paste. Try again.", "error");
+      } finally {
+        pendingPastes.delete(pastingChanges);
       }
+      // The text is in the document now, so the images it references must stay.
+      if (applied) await Promise.allSettled(saved.map((token) => client.commit(token)));
       return true;
     };
     const extensions: Extension[] = [
@@ -208,11 +230,14 @@ export function useCodeMirrorSourceEditor(args: UseCodeMirrorSourceEditorArgs) {
             assoc: selection.head >= selection.anchor ? -1 : 1,
           });
         }
-        if (update.selectionSet && args.sourceTypewriterMode) {
+        // Read the live flag: `args` here is the mount-time snapshot and the effect never re-runs for the toggle.
+        const live = constructionArgsRef.current;
+        if (update.selectionSet && live.sourceTypewriterMode) {
           const head = update.state.selection.main.head;
           update.view.dispatch({ effects: EditorView.scrollIntoView(head, { y: "center" }) });
         }
         if (!update.docChanged) return;
+        for (const pending of pendingPastes) pending.push(update.changes);
         // Feed CodeMirror's change set directly to the core to avoid
         // the whole-string LCS diff on every keystroke. This keeps the
         // hot path O(edits) instead of O(n*m) for large documents.
@@ -220,7 +245,7 @@ export function useCodeMirrorSourceEditor(args: UseCodeMirrorSourceEditorArgs) {
         args.textRef.current = next;
         if (args.suppressChangeRef.current || applyingFromCore) return;
         if (!core) {
-          args.onChangeRef.current(next);
+          args.onChangeRef.current(crlfRef.current ? next.replace(/\n/g, "\r\n") : next);
           return;
         }
         const snapshot = core.snapshot();
@@ -614,14 +639,38 @@ export function useCodeMirrorSourceEditor(args: UseCodeMirrorSourceEditorArgs) {
   useEffect(() => {
     const view = args.viewRef.current;
     if (!view) return;
-    if (args.textRef.current === args.text && view.state.doc.toString() === args.text) return;
+    const detectedCrlf = crlfLineEndings(args.text);
+    if (detectedCrlf !== null) crlfRef.current = detectedCrlf;
+    // CodeMirror keeps LF and splits on CR, CRLF and LF alike, so compare the same normalised text.
+    const incoming = args.text.replace(/\r\n?/g, "\n");
+    if (view.state.doc.toString() === incoming) {
+      args.textRef.current = incoming;
+      return;
+    }
     args.suppressChangeRef.current = true;
-    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: args.text } });
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: incoming } });
     args.suppressChangeRef.current = false;
-    args.textRef.current = args.text;
+    args.textRef.current = incoming;
     if (args.searchRef.current.query)
       args.runFind(args.searchRef.current.query, args.searchRef.current.options);
   }, [args.runFind, args.searchRef, args.suppressChangeRef, args.text, args.textRef, args.viewRef]);
+}
+
+function mapPositionThroughChanges(
+  pos: number,
+  changes: readonly ChangeSet[],
+  assoc: -1 | 1,
+): number {
+  let mapped = pos;
+  for (const change of changes) mapped = change.mapPos(mapped, assoc);
+  return mapped;
+}
+
+/** True when every line break is CRLF, false when mixed or LF, null when the text has no line break. */
+function crlfLineEndings(text: string): boolean | null {
+  const lf = text.split("\n").length - 1;
+  if (lf === 0) return null;
+  return text.split("\r\n").length - 1 === lf;
 }
 
 function mapSelectionThroughChanges(

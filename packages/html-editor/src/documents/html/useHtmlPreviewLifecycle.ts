@@ -112,6 +112,8 @@ export function useHtmlPreviewLifecycle({
   // live-preview effect; this effect is gated to avoid double counting.
   // biome-ignore lint/correctness/useExhaustiveDependencies: reload ownership is the source checksum; refs are read on purpose
   useEffect(() => {
+    // A sub-page still loading reads as "" here; wait for its bytes instead of applying that.
+    if (!subLoaded) return;
     const next = activeBufferRef.current;
     const checksum = sourceChecksum(next);
     // External full-source replacement invalidates prior inverse patches — clear even while

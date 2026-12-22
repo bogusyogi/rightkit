@@ -1,24 +1,18 @@
-import { openDevtools } from "@rightkit/document-core/state/tauriBridge";
 import type { HtmlInspectTarget } from "./sourceMap.js";
 import { useRef } from "react";
 import { floatingPanelStyle, useDismiss } from "@rightkit/platform-ui/headless";
 
-/**
- * The Safe-mode context menu overlay: Copy / Open link in new tab / Copy link / Copy image address /
- * View source / Open DevTools. This is the interaction surface for jumping from rendered content back
- * into the editable source drawer. Extracted verbatim from HtmlDocument — no behavior change.
- *
- * (Interactive mode uses WebView2's native context menu instead — a grafted "View source" item; see
- * context_menu.rs and docs/HTML_SECURITY_INVARIANTS.md. This component is the Safe-mode equivalent.)
- */
+/** Context actions for rendered HTML. Only active Interactive HTML offers DevTools. */
 export function HtmlDocumentEdit({
   inspectMenu,
+  onOpenDevtools,
   onClose,
   onCopyValue,
   onOpenLinkNewTab,
   onViewSource,
 }: {
   inspectMenu: { target: HtmlInspectTarget; x: number; y: number };
+  onOpenDevtools?: () => void;
   onClose: () => void;
   onCopyValue: (value: string) => void;
   onOpenLinkNewTab: (href: string) => void;
@@ -95,10 +89,6 @@ export function HtmlDocumentEdit({
             Copy image address
           </button>
         )}
-        {/* Safe-mode menu (scriptless render). "View source" = jump to this element in the host app
-            editable, save-to-file source drawer. "Open DevTools" opens the Chromium inspector.
-            (Interactive mode uses WebView2's native menu instead — native Inspect + a grafted
-            "View source" item; see context_menu.rs.) */}
         <button
           type="button"
           className="vr-press vr-focus block w-full rounded px-2.5 py-1 text-left text-muted hover:bg-panel-2 hover:text-paper"
@@ -106,16 +96,18 @@ export function HtmlDocumentEdit({
         >
           View source
         </button>
-        <button
-          type="button"
-          className="vr-press vr-focus block w-full rounded px-2.5 py-1 text-left text-muted hover:bg-panel-2 hover:text-paper"
-          onClick={() => {
-            onClose();
-            void openDevtools();
-          }}
-        >
-          Open DevTools
-        </button>
+        {onOpenDevtools && (
+          <button
+            type="button"
+            className="vr-press vr-focus block w-full rounded px-2.5 py-1 text-left text-muted hover:bg-panel-2 hover:text-paper"
+            onClick={() => {
+              onClose();
+              onOpenDevtools();
+            }}
+          >
+            Open DevTools
+          </button>
+        )}
       </div>
     </>
   );

@@ -45,10 +45,8 @@ export function useFileDragOverlay() {
 
 export function DropOverlay() {
   return (
-    <div className="fixed inset-0 z-[100] pointer-events-none flex items-center justify-center bg-copper/10 border-2 border-dashed border-copper/50">
-      <div className="rounded-lg bg-panel-2 px-6 py-4 shadow-2xl border border-copper/30 font-sans text-sm text-copper-hi">
-        Drop to open
-      </div>
+    <div className="vr-drop-overlay">
+      <p className="vr-drop-line">Drop to open</p>
     </div>
   );
 }

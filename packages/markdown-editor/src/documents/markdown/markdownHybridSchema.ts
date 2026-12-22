@@ -1,5 +1,6 @@
 import { type Node as PmNode, type NodeSpec, Schema } from "prosemirror-model";
 import { markdownTableNodeSpecs } from "./tables/markdownTableSchema.js";
+import { isMarkdownRemoteImage, MARKDOWN_REMOTE_IMAGE_ATTR } from "./remoteImages.js";
 
 export const markdownHybridSchema = new Schema({
   nodes: {
@@ -178,8 +179,9 @@ export const markdownHybridSchema = new Schema({
         prefixTo: { default: -1 },
       },
       toDOM(node: PmNode) {
+        const src = String(node.attrs.src ?? "");
         const attrs: Record<string, string> = {
-          src: String(node.attrs.src ?? ""),
+          [isMarkdownRemoteImage(src) ? MARKDOWN_REMOTE_IMAGE_ATTR : "src"]: src,
           alt: String(node.attrs.alt ?? ""),
         };
         const title = node.attrs.title as string | null;

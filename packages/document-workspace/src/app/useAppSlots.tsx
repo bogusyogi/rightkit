@@ -33,7 +33,7 @@ export function useAppSlots({
   activeReadEdit,
 }: AppSlotsInput) {
   const { onSave, onSaveAs, requestClose, open } = docs;
-  // Stabilized chrome props so the memoized Sidebar/Toolbar/DocStatsPill skip the per-keystroke
+  // Stabilized chrome props so the memoized Sidebar/Toolbar skip the per-keystroke
   // App re-render — slots are memoized on the data they actually read.
   const closeActive = useCallback(() => {
     if (active) requestClose(active.path);

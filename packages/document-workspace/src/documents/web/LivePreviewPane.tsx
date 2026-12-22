@@ -1,13 +1,11 @@
-﻿import { useEffect, useState } from "react";
+﻿import { documentEvent, hostAppName } from "@rightkit/document-core/host";
+import { useEffect, useState } from "react";
 import type { LoadedDocument, WebDocument } from "@rightkit/document-core/documents/types";
-import { openDevtools } from "@rightkit/document-core/state/tauriBridge";
 import { isHostAppOrigin } from "@rightkit/document-core/documents/web/webUrl";
 import { PreviewMessage } from "@rightkit/document-core/documents/PreviewMessage";
 import { viewportWidthPx, type Viewport } from "@rightkit/document-core/documents/previewViewport";
 import { PreviewChrome } from "@rightkit/document-core/documents/PreviewChrome";
 import { acquireResource } from "@rightkit/document-core/app/resourceCensus";
-import { hostAppName } from "../../appName.js";
-import { documentEvent } from "@rightkit/document-core/host";
 
 interface Props {
   doc: LoadedDocument;
@@ -79,11 +77,6 @@ function LiveUrlPreview({ web, documentPath }: { web: WebDocument; documentPath:
         viewport={viewport}
         onViewport={setViewport}
         onReload={() => setReloadKey((n) => n + 1)}
-        trailing={{
-          label: "devtools",
-          ariaLabel: "Open DevTools",
-          onClick: () => void openDevtools(),
-        }}
       />
       {blockedOwnOrigin ? (
         <PreviewMessage

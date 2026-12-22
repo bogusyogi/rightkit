@@ -1,4 +1,5 @@
 import type { SearchOptions } from "@rightkit/document-core/documents/types";
+import { scrollBehaviorForMotion } from "@rightkit/document-core/state/motion";
 import type { HtmlSafeBlockTarget } from "./sourceMap.js";
 
 // The postMessage wire protocol between the app (parent) and the sandboxed interactive HTML preview
@@ -108,6 +109,7 @@ export function postInteractiveFindQuery(
     query,
     matchCase: options.matchCase,
     wholeWord: options.wholeWord,
+    regex: options.regex === true,
   });
 }
 
@@ -137,12 +139,12 @@ export function postInteractiveSelectAll(
   postInteractive(iframe, INTERACTIVE_HTML_SELECT_ALL, sessionId);
 }
 
-/** Scroll the sandboxed preview document back to the top. */
+/** Scroll the sandboxed preview document back to the top, with the app's in-app Motion choice. */
 export function postInteractiveScrollTop(
   iframe: HTMLIFrameElement | null,
   sessionId: string,
 ): void {
-  postInteractive(iframe, INTERACTIVE_HTML_SCROLL_TOP, sessionId);
+  postInteractive(iframe, INTERACTIVE_HTML_SCROLL_TOP, sessionId, { behavior: scrollBehaviorForMotion() });
 }
 
 /** Ask the frame to scroll the most-recently right-clicked element back into view (after View source). */
@@ -270,6 +272,8 @@ export function isInteractiveFindResult(
   requestId: number;
   count: number;
   activeIndex: number;
+  /** The frame rejected a regex pattern (it then reports zero matches). */
+  invalid?: boolean;
 } {
   if (!isObject(data)) return false;
   const msg = data as {
@@ -278,13 +282,15 @@ export function isInteractiveFindResult(
     requestId?: unknown;
     count?: unknown;
     activeIndex?: unknown;
+    invalid?: unknown;
   };
   return (
     msg.type === INTERACTIVE_HTML_FIND_RESULT &&
     msg.sessionId === sessionId &&
     typeof msg.requestId === "number" &&
     typeof msg.count === "number" &&
-    typeof msg.activeIndex === "number"
+    typeof msg.activeIndex === "number" &&
+    (msg.invalid === undefined || typeof msg.invalid === "boolean")
   );
 }
 

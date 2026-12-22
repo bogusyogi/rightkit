@@ -15,22 +15,27 @@ export function DiagnosticsSection() {
   const [copied, setCopied] = useState<"" | "copied" | "failed">("");
 
   const refresh = () => setLog(getDiagnostics());
-  const copyLog = async () => {
+  const copyLog = async (): Promise<boolean> => {
+    let ok = false;
     try {
       await writeClipboardText(await collectDiagnosticsText());
-      setCopied("copied");
+      ok = true;
     } catch {
-      setCopied("failed");
+      ok = false;
     }
+    setCopied(ok ? "copied" : "failed");
     setTimeout(() => setCopied(""), 1800);
+    return ok;
   };
   const supportEmail = workspaceConfig().supportEmail;
   const emailLog = async () => {
     if (!supportEmail) return;
-    await copyLog();
+    const copiedOk = await copyLog();
     const subject = encodeURIComponent(`${hostAppName()} ${workspaceConfig().appVersion} diagnostics`);
     const body = encodeURIComponent(
-      "The diagnostics log has been copied to your clipboard — please paste it below this line, then send.\n\n----\n",
+      copiedOk
+        ? "The diagnostics log has been copied to your clipboard — please paste it below this line, then send.\n\n----\n"
+        : "The diagnostics log could not be copied to the clipboard. Describe the problem below this line, then send.\n\n----\n",
     );
     window.location.href = `mailto:${supportEmail}?subject=${subject}&body=${body}`;
   };

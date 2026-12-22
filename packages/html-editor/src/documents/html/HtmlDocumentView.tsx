@@ -1,5 +1,5 @@
 import type { SiteRootGrant } from "./htmlInline.js";
-import { useCallback, useEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, type ReactNode, type RefObject } from "react";
 import { HtmlViewer } from "./HtmlViewer.js";
 import { BackToTopButton } from "@rightkit/document-core/documents/BackToTopButton";
 import { appColorScheme } from "./htmlInline.js";
@@ -7,11 +7,7 @@ import { PreviewMessage } from "@rightkit/document-core/documents/PreviewMessage
 import { formatFromPath, type SearchProvider } from "@rightkit/document-core/documents/types";
 import { sourceChecksum, type HtmlInspectTarget, type HtmlSafeBlockTarget } from "./sourceMap.js";
 import { trackHtmlIframe } from "./htmlResourceLifecycle.js";
-import {
-  releaseInspectableHtmlPreview,
-  setDevtoolsShortcutScope,
-  setInspectableHtmlPreview,
-} from "@rightkit/document-core/state/tauriBridge";
+import { closeHtmlPreviewInspector } from "@rightkit/document-core/documents/preview/previewFrame";
 import { usePreviewFrameSrc } from "@rightkit/document-core/documents/preview/usePreviewFrameSrc";
 
 function InteractiveHtmlFrame({
@@ -30,35 +26,17 @@ function InteractiveHtmlFrame({
   // preview_protocol.rs), so the main window needs no 'unsafe-eval' or remote script allowance.
   // srcdoc is only the plain-browser (browser QA) fallback.
   const frameSource = usePreviewFrameSrc("interactive", srcDoc);
-  const ownsDevtoolsScopeRef = useRef(false);
-  const iframeFocusedRef = useRef(false);
-  const iframeHoveredRef = useRef(false);
-  const syncDevtoolsScope = useCallback(
-    (nextActive = active) => {
-      const shouldOwn = nextActive && (iframeFocusedRef.current || iframeHoveredRef.current);
-      if (shouldOwn === ownsDevtoolsScopeRef.current) return;
-      ownsDevtoolsScopeRef.current = shouldOwn;
-      void setDevtoolsShortcutScope(shouldOwn);
-    },
-    [active],
-  );
   useEffect(() => {
     trackHtmlIframe(1);
     return () => {
-      if (ownsDevtoolsScopeRef.current) void setDevtoolsShortcutScope(false);
       trackHtmlIframe(-1);
     };
   }, []);
-  useEffect(() => {
-    syncDevtoolsScope(active);
-  }, [active, syncDevtoolsScope]);
   // DevTools opens this frame's registered document (separate no-IPC content window).
-  const devtoolsToken = frameSource.mode === "src" ? frameSource.token : null;
+  const devtoolsToken = active && frameSource.mode === "src" ? frameSource.token : undefined;
   useEffect(() => {
-    if (!active || !devtoolsToken) return;
-    setInspectableHtmlPreview(devtoolsToken);
-    return () => releaseInspectableHtmlPreview(devtoolsToken);
-  }, [active, devtoolsToken]);
+    return devtoolsToken ? () => void closeHtmlPreviewInspector(devtoolsToken) : undefined;
+  }, [devtoolsToken]);
   if (frameSource.mode === "pending") {
     return <div className="h-full w-full" style={{ background: "var(--ink)" }} aria-hidden />;
   }
@@ -71,26 +49,11 @@ function InteractiveHtmlFrame({
       // Chromium on the boot document after source/tab transitions. Tab switches keep this key.
       key={`interactive:${nonce}:${frameRevision}`}
       ref={iframeRef}
+      data-vr-inspector-token={devtoolsToken}
       title="Interactive HTML preview"
       // Opaque origin: never allow-same-origin for user content.
       sandbox="allow-scripts"
       {...(frameSource.mode === "src" ? { src: frameSource.src } : { srcDoc })}
-      onFocus={() => {
-        iframeFocusedRef.current = true;
-        syncDevtoolsScope();
-      }}
-      onBlur={() => {
-        iframeFocusedRef.current = false;
-        syncDevtoolsScope();
-      }}
-      onMouseEnter={() => {
-        iframeHoveredRef.current = true;
-        syncDevtoolsScope();
-      }}
-      onMouseLeave={() => {
-        iframeHoveredRef.current = false;
-        syncDevtoolsScope();
-      }}
       className="h-full w-full border-0"
       style={{ colorScheme: appColorScheme(), background: "var(--ink)" }}
     />

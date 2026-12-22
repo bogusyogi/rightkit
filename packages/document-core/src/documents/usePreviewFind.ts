@@ -33,7 +33,8 @@ interface PreviewFindDeps {
  * A SearchProvider that drives an in-frame find engine (interactive HTML or MDX preview) over
  * postMessage. The sandboxed (opaque-origin) frame can't be read by the app, so each find/step posts a
  * requestId and the matching FIND_RESULT — routed in by the caller via the returned `resolveFindResult`
- * — settles the FindBar's promise; stragglers time out at 1500 ms. `useHtmlPreviewFind` and
+ * — settles the FindBar's promise. A reply later than 1500 ms counts as no matches, but a late reply to
+ * the newest request is pushed through `subscribe` so the count corrects. `useHtmlPreviewFind` and
  * `useMdxPreviewFind` are thin wrappers that supply the per-kind protocol + activation condition.
  */
 export function usePreviewFind({
@@ -57,16 +58,29 @@ export function usePreviewFind({
 
   useEffect(() => {
     if (!enabled) return;
-    const post = (send: (id: number) => void): Promise<SearchResult> =>
+    const listeners = new Set<(query: string, result: SearchResult) => void>();
+    // The newest request that timed out. Its reply may still arrive and is pushed to listeners.
+    let lateId: number | null = null;
+    let lastQuery = "";
+    const post = (query: string, send: (id: number) => void): Promise<SearchResult> =>
       new Promise((resolve) => {
         const id = ++findReqRef.current;
+        // A newer request makes an earlier late reply stale.
+        if (lateId !== null) findPendingRef.current.delete(lateId);
+        lateId = null;
+        let timedOut = false;
         const timeout = window.setTimeout(() => {
-          findPendingRef.current.delete(id);
+          timedOut = true;
+          if (id === findReqRef.current) lateId = id;
+          else findPendingRef.current.delete(id);
           resolve({ count: 0, activeIndex: -1 });
         }, 1500);
         findPendingRef.current.set(id, (r) => {
           window.clearTimeout(timeout);
           resolve(r);
+          if (timedOut) {
+            for (const listener of listeners) listener(query, r);
+          }
         });
         send(id);
       });
@@ -77,15 +91,22 @@ export function usePreviewFind({
       supportsWholeWord: true,
       supportsRegex: true,
       find: (q, options) => {
+        lastQuery = q;
         if (!q) {
           protocol.clear(iframeRef.current, sessionId);
           return { count: 0, activeIndex: -1 };
         }
-        return post((id) => protocol.query(iframeRef.current, sessionId, id, q, options));
+        return post(q, (id) => protocol.query(iframeRef.current, sessionId, id, q, options));
       },
-      next: () => post((id) => protocol.step(iframeRef.current, sessionId, id, 1)),
-      prev: () => post((id) => protocol.step(iframeRef.current, sessionId, id, -1)),
+      next: () => post(lastQuery, (id) => protocol.step(iframeRef.current, sessionId, id, 1)),
+      prev: () => post(lastQuery, (id) => protocol.step(iframeRef.current, sessionId, id, -1)),
       close: () => protocol.clear(iframeRef.current, sessionId),
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
     };
     registerSearchProvider(provider);
     return () => {

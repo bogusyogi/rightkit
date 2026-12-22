@@ -163,6 +163,15 @@ export function Dropdown({
   useLayoutEffect(() => {
     if (!open || !pos || !panelRef.current) return;
     const rect = panelRef.current.getBoundingClientRect();
+    const trigger = triggerRef.current?.getBoundingClientRect();
+    // No room below the trigger (a bar at the bottom of the window): open above it.
+    if (trigger && pos.top > trigger.top && trigger.bottom + 10 + rect.height > window.innerHeight) {
+      const above = trigger.top - 2 - rect.height;
+      if (above >= 8) {
+        setPos({ ...pos, top: above });
+        return;
+      }
+    }
     const fitted = floatingPanelStyle({
       x: pos.left,
       y: pos.top,

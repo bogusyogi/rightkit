@@ -65,7 +65,46 @@ export function diffLogicalMarkdown(
   if (m > MAX_LOGICAL_DIFF_CHARS || n > MAX_LOGICAL_DIFF_CHARS) {
     return [{ from: 0, to: m, insert: newSource, inheritMode: "preserve" }];
   }
-  return lcsEdits(oldSource, newSource);
+  return diffTrimmedEnds(oldSource, newSource);
+}
+
+/**
+ * LCS table budget in cells (one Uint16 each, so about 8 MiB). A changed middle beyond it is
+ * replaced as one edit rather than allocating a table that stalls the UI thread.
+ */
+const MAX_LCS_CELLS = 4 * 1024 * 1024;
+
+/**
+ * Strips the common prefix and suffix, then diffs only the changed middle. A table command
+ * touches a small span, so the LCS table stays small for typical inputs.
+ */
+function diffTrimmedEnds(oldSource: string, newSource: string): MarkdownTextEdit[] {
+  const m = oldSource.length;
+  const n = newSource.length;
+  const shorter = Math.min(m, n);
+  let prefix = 0;
+  while (prefix < shorter && oldSource.charCodeAt(prefix) === newSource.charCodeAt(prefix)) {
+    prefix++;
+  }
+  let suffix = 0;
+  while (
+    suffix < shorter - prefix &&
+    oldSource.charCodeAt(m - 1 - suffix) === newSource.charCodeAt(n - 1 - suffix)
+  ) {
+    suffix++;
+  }
+  const oldEnd = m - suffix;
+  const newEnd = n - suffix;
+  const oldMiddle = oldSource.slice(prefix, oldEnd);
+  const newMiddle = newSource.slice(prefix, newEnd);
+  if ((oldMiddle.length + 1) * (newMiddle.length + 1) > MAX_LCS_CELLS) {
+    return [{ from: prefix, to: oldEnd, insert: newMiddle, inheritMode: "preserve" }];
+  }
+  return lcsEdits(oldMiddle, newMiddle).map((edit) => ({
+    ...edit,
+    from: edit.from + prefix,
+    to: edit.to + prefix,
+  }));
 }
 
 /**

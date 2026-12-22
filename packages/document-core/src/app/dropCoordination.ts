@@ -1,4 +1,3 @@
-import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "@rightkit/platform-ui";
 
 export interface NativeDropPosition {
@@ -147,12 +146,17 @@ export async function routeNativeDrop(
 
 export async function listenForNativeDrops(
   open: (path: string) => Promise<unknown> | unknown,
+  // Only this window routes drops: the host emits native drops to it alone, so a second window
+  // listening globally would route each drop twice.
+  windowLabel = "main",
 ): Promise<() => void> {
   if (!isTauriRuntime()) return () => {};
-  const unlisten = await listen<unknown>("native-drop", (event) => {
-    void routeNativeDrop(event.payload, open);
+  const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
+  const workspace = getCurrentWebviewWindow();
+  if (workspace.label !== windowLabel) return () => {};
+  return workspace.listen<unknown>("native-drop", ({ payload }) => {
+    void routeNativeDrop(payload, open);
   });
-  return unlisten;
 }
 
 /** Test cleanup; also protects hot-reload from retaining stale editor targets. */

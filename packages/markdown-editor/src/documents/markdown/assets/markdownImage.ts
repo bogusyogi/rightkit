@@ -115,7 +115,7 @@ function escapeImageTitle(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
-function mapPositionThroughSummaries(
+export function mapPositionThroughSummaries(
   pos: number,
   summaries: readonly MarkdownCommitSummary[],
   assoc: -1 | 1 = 1,

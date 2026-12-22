@@ -2,9 +2,8 @@
 import { createWindowControlLabels } from "@rightkit/platform-ui";
 import { usePlatform } from "@rightkit/platform-ui/react";
 import { Titlebar } from "@rightkit/react-shell/react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { LoadedDocument } from "@rightkit/document-core/documents/types";
-import { inTauri } from "@rightkit/document-core/state/tauriBridge";
+import { getShell, inTauri } from "@rightkit/document-core/state/tauriBridge";
 import { LiveTitle } from "./LiveTitle.js";
 import { useTabDirty } from "./tabs/useTabDirty.js";
 import { TabStrip, type TabStripProps } from "./tabs/TabStrip.js";
@@ -48,12 +47,6 @@ export const KIND_LABEL: Record<LoadedDocument["format"], string> = {
   image: "Image",
   web: "Web Preview",
   unknown: "Document",
-};
-
-const windowAdapter = {
-  minimize: () => getCurrentWindow().minimize(),
-  toggleMaximize: () => getCurrentWindow().toggleMaximize(),
-  close: () => getCurrentWindow().close(),
 };
 
 const windowControlLabels = createWindowControlLabels({
@@ -105,7 +98,7 @@ function ToolbarImpl({
     <Titlebar
       className="no-print vr-chrome relative bg-panel"
       startWidth="auto"
-      windowControls={inTauri() ? windowAdapter : undefined}
+      windowControls={inTauri() ? getShell().window : undefined}
       windowControlLabels={windowControlLabels}
       slots={{
         side: `relative z-10 min-w-0 ${menuPadding}`,

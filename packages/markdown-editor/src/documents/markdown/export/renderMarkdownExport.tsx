@@ -86,7 +86,10 @@ export function renderMarkdownExport(
       const article = host.querySelector<HTMLElement>("[data-vr-markdown-document]");
       if (!article) throw new Error("Markdown export document did not mount");
       await decodeImages(article);
-      const dom = snapshotMarkdownDom(article, { remoteImages: request.remoteImages });
+      const dom = snapshotMarkdownDom(article, {
+        remoteImages: request.remoteImages,
+        displayedImage: request.displayedImage,
+      });
       const title = titleFor(request);
       return {
         revision: request.snapshot.revision,

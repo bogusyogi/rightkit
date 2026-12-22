@@ -26,12 +26,23 @@ export async function registerPreview(kind: PreviewKind, html: string): Promise<
   return invoke<PreviewHandle>(PREVIEW_COMMANDS.register, { kind, html });
 }
 
-export async function revokePreview(token: string): Promise<void> {
+/** Retire a registration. Pass `kind` so an interactive preview's inspector is closed as well. */
+export async function revokePreview(token: string, kind?: PreviewKind): Promise<void> {
   try {
     const { invoke } = await import("@tauri-apps/api/core");
     await invoke(PREVIEW_COMMANDS.revoke, { token });
   } catch {
-    /* best-effort: the token dies with the process */
+    // Registration expires in the host. Still retire its inspector during teardown.
+  }
+  if (kind === "interactive") await closeHtmlPreviewInspector(token);
+}
+
+export async function closeHtmlPreviewInspector(token: string): Promise<void> {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("close_html_devtools", { token });
+  } catch {
+    // The native window may already be shutting down.
   }
 }
 
@@ -43,7 +54,7 @@ export async function registeredPreviewSrc(
   // The host builds the URL from its own scheme. Re-check the shape anyway: a token that is not the
   // 64-hex form, or a URL outside the preview origin, never reaches an iframe.
   if (!/^[0-9a-f]{64}$/.test(token) || !isPreviewUrl(url, token)) {
-    void revokePreview(token);
+    void revokePreview(token, kind);
     throw new Error("invalid preview registration");
   }
   return { token, src: url };

@@ -22,6 +22,7 @@ import type { DocumentTabs } from "./useDocumentTabs.js";
 import {
   clearFileDraft,
   flushDraft,
+  releaseDraftBase,
 } from "./documentDrafts.js";
 import { errorMessage } from "@rightkit/document-core/state/errors";
 import { useDocumentRuntimeEffects } from "./useDocumentRuntimeEffects.js";
@@ -111,7 +112,23 @@ export function useDocuments(deps: {
   const untitledSeq = useRef(1);
   const hydrated = useRef(false); // becomes true once the launch restore has read the saved session
   const [confirmClose, setConfirmClose] = useState<string | null>(null);
-  const [conflict, setConflict] = useState<string | null>(null); // file changed on disk while dirty
+  // Files that changed on disk while they had unsaved edits, asked about one at a time.
+  const [conflicts, setConflicts] = useState<string[]>([]);
+  const conflict = conflicts[0] ?? null;
+  const clearConflict = useCallback(
+    (path: string) =>
+      setConflicts((paths) => (paths.includes(path) ? paths.filter((p) => p !== path) : paths)),
+    [],
+  );
+  /** Queue a file, or drop the one being asked about with null. */
+  const setConflict = useCallback(
+    (path: string | null) =>
+      setConflicts((paths) => {
+        if (path === null) return paths.slice(1);
+        return paths.includes(path) ? paths : [...paths, path];
+      }),
+    [],
+  );
   // HTML session dialogs: the page-aware close/save chooser, and a sub-page on-disk conflict. State
   // lives here (not in useHtmlSession) because requestClose opens the chooser before that hook runs.
   const [htmlConfirm, setHtmlConfirm] = useState<HtmlConfirmState>(null);
@@ -167,10 +184,12 @@ export function useDocuments(deps: {
   // forwarding callbacks never change identity, so downstream memoization is unaffected.
   const saverHandlesRef = useRef<{
     markSelfSaved: (path: string) => void;
-    refreshFingerprint: (path: string) => void;
+    refreshFingerprint: (path: string) => Promise<void>;
+    changedOnDisk: (path: string) => Promise<boolean>;
   }>({
     markSelfSaved: () => {},
-    refreshFingerprint: () => {},
+    refreshFingerprint: async () => {},
+    changedOnDisk: async () => false,
   });
   const markSelfSavedForward = useCallback(
     (path: string) => saverHandlesRef.current.markSelfSaved(path),
@@ -178,6 +197,10 @@ export function useDocuments(deps: {
   );
   const refreshFingerprintForward = useCallback(
     (path: string) => saverHandlesRef.current.refreshFingerprint(path),
+    [],
+  );
+  const changedOnDiskForward = useCallback(
+    (path: string) => saverHandlesRef.current.changedOnDisk(path),
     [],
   );
 
@@ -202,6 +225,8 @@ export function useDocuments(deps: {
     setImageDirty,
     markSelfSaved: markSelfSavedForward,
     refreshFingerprint: refreshFingerprintForward,
+    changedOnDisk: changedOnDiskForward,
+    setConflict,
     onDirty: queueAutoSave,
   });
 
@@ -245,6 +270,7 @@ export function useDocuments(deps: {
     viewMetaRef,
     writeEdits,
     setError,
+    setConflict,
     setOpeningPath,
     setActivePath,
     fingerprints,
@@ -287,6 +313,7 @@ export function useDocuments(deps: {
     onDocxSaveAs,
     markSelfSaved,
     refreshFingerprint,
+    changedOnDisk,
     selfSaved,
     pendingSavePaths: saverPendingSavePaths = EMPTY_PENDING_SAVE_PATHS,
     pendingSavePathsRef: saverPendingSavePathsRef,
@@ -304,6 +331,7 @@ export function useDocuments(deps: {
   });
   saverHandlesRef.current.markSelfSaved = markSelfSaved;
   saverHandlesRef.current.refreshFingerprint = refreshFingerprint;
+  saverHandlesRef.current.changedOnDisk = changedOnDisk;
 
   // T2-1 data-loss guard, explicit save path: flush any pending debounced draft write for this doc
   // before saving. Save itself reads the live editsRef (always current, unaffected by the draft
@@ -414,6 +442,7 @@ export function useDocuments(deps: {
     setConfirmClose,
     confirmClose,
     setConflict,
+    clearConflict,
     onSave,
     onDocxSave,
     docxSaver,
@@ -444,8 +473,17 @@ export function useDocuments(deps: {
     async (path: string) => {
       const doc = openDocs.find((candidate) => candidate.path === path);
       if (doc && !["txt", "md", "mdx", "html"].includes(doc.format)) {
-        // Binary/PDF saves have no source hash guard; preserve their existing Keep behavior.
-        setConflict(null);
+        clearConflict(path);
+        if (doc.format === "pdf") {
+          // PDF edits are positions in the bytes that were opened, so they cannot go onto another
+          // version of the file. They stay in the tab, and a save asks again.
+          setError(
+            "This PDF changed on disk, so your edits can't be saved to it. They stay open here until you reload.",
+          );
+          return;
+        }
+        // Accept the file as it is on disk now, so the next save replaces exactly that version.
+        await refreshFingerprint(path);
         return;
       }
       try {
@@ -466,12 +504,13 @@ export function useDocuments(deps: {
               : doc,
           ),
         );
-        setConflict(null);
+        releaseDraftBase(path);
+        clearConflict(path);
       } catch (error) {
         setError(errorMessage(error));
       }
     },
-    [openDocs, setOpenDocs],
+    [openDocs, refreshFingerprint, setOpenDocs, clearConflict],
   );
 
   // Bulk Close All + the Save-All/Discard-All quit flow — extracted to useCloseAll. The hook also

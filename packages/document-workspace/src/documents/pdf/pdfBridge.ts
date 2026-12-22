@@ -193,16 +193,10 @@ export const preparePdfSave: PreparePdfSave = async (
 
 /** §10.3 `commit_pdf_save`. Consumes the single-use save token and atomically writes the staged
  *  candidate to `targetPath` (or back to the original source path for a same-path Save). The
- *  backend's `PdfCommitResult` (`pdf_save.rs`) carries only `{ targetPath, documentSha256 }` — it
- *  has no `revision`/`affectedPages` fields, unlike the richer shape `pdfEditModel.ts` sketches as
- *  "inferred" (that file's own comment flags this exact field set as not given anywhere in the
- *  contract text). Rather than fabricate an `affectedPages`/`revision` this command never returns,
- *  this bridge function follows the caller-refresh pattern already used elsewhere in this file
- *  (e.g. `readDocument`'s post-write re-read): the caller (`pdfSave.ts`) is expected to re-run
- *  `inspectPdfPage` per page after a successful commit to obtain a fresh revision, rather than this
- *  bridge inventing data. `committedPath`/`committedSha256` map 1:1 from the backend's
- *  `targetPath`/`documentSha256`; `affectedPages` is returned empty and `revision` as an
- *  empty-pages placeholder so the return type still satisfies `PdfCommitResult` structurally. */
+ *  backend's `PdfCommitResult` (`pdf_save.rs`) carries only `{ targetPath, documentSha256 }`, so
+ *  this returns no `revision` and no page list rather than inventing them. `committedPath` and
+ *  `committedSha256` map 1:1 from the backend's `targetPath` and `documentSha256`; `affectedPages`
+ *  is empty because the backend does not report it (`usePdfSavePlan` derives pages locally). */
 export const commitPdfSave: CommitPdfSave = async (
   token: string,
   targetPath?: string,
@@ -216,6 +210,5 @@ export const commitPdfSave: CommitPdfSave = async (
     committedPath: result.targetPath,
     committedSha256: result.documentSha256,
     affectedPages: [],
-    revision: { documentSha256: result.documentSha256, pageCount: 0, pages: [] },
   };
 };

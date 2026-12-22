@@ -29,8 +29,12 @@ import {
 } from "@rightkit/document-core/state/tauriBridge";
 import { recordRecent } from "../state/library.js";
 import type { DocumentTabs } from "./useDocumentTabs.js";
-import { defaultImageSaveName, editableImageOutputForPath } from "@rightkit/media-ui";
-import { clearDraft, clearFileDraft } from "./documentDrafts.js";
+import {
+  defaultImageSaveName,
+  editableImageOutputForPath,
+  getImageEditSnapshot,
+} from "@rightkit/media-ui";
+import { clearDraft, clearFileDraft, reloadCount } from "./documentDrafts.js";
 import { errorMessage } from "@rightkit/document-core/state/errors";
 import { logEvent, logPerf, type DiagnosticEvent } from "@rightkit/document-core/state/diagnostics";
 import { toast } from "@rightkit/platform-ui/headless";
@@ -130,7 +134,7 @@ interface DocumentSaverDeps {
   setActivePath: DocumentTabs["setActivePath"];
   setViews: Dispatch<SetStateAction<Record<string, ViewMode>>>;
   setError: Dispatch<SetStateAction<string | null>>;
-  setConflict?: Dispatch<SetStateAction<string | null>>;
+  setConflict?: (path: string | null) => void;
   fingerprints: MutableRefObject<Map<string, { mtimeMs: number; size: number }>>;
   refreshLibrary: () => Promise<void>;
   imageSaver: MutableRefObject<ImageSaveFunction | null>;
@@ -140,7 +144,11 @@ interface DocumentSaverDeps {
   pdfSaversRef: MutableRefObject<Map<string, PdfSaveFunction>>;
   pdfSavePlansRef: MutableRefObject<Map<string, () => Promise<PdfSavePlan>>>;
   clearImageDirty: (path: string) => void;
-  writeImagePayload: (path: string, payload: ImageSavePayload) => Promise<void>;
+  writeImagePayload: (
+    path: string,
+    payload: ImageSavePayload,
+    isLatest?: () => boolean,
+  ) => Promise<boolean>;
   releaseReplacedBackingPath: (oldPath: string, newPath: string) => void;
   withTabKey: <T extends LoadedDocument>(doc: T, existingKey?: string) => T;
   blockDrafts?: BlockDraftRegistry;
@@ -241,7 +249,7 @@ export function useDocumentSaver({
   // Capture a file's current fingerprint after our own write so a later activation doesn't mistake
   // our save for an external change. A miss just means the next activation reloads.
   const refreshFingerprint = useCallback(
-    (path: string) => {
+    (path: string): Promise<void> => {
       const refresh = fileFingerprint(path)
         .then((fp) => {
           // A miss must not leave the pre-write fingerprint behind: the watcher would read it as
@@ -258,8 +266,23 @@ export function useDocumentSaver({
         if (pendingFingerprintRefreshes.current.get(path) === refresh)
           pendingFingerprintRefreshes.current.delete(path);
       });
+      return refresh;
     },
     [fingerprints],
+  );
+
+  // Word, image and PDF saves carry no source hash, so an in-place save compares the file's
+  // fingerprint with the one stored at read or last save. Waits for a refresh still running from the
+  // previous save, which would otherwise make our own write look external.
+  const changedOnDisk = useCallback(
+    async (path: string): Promise<boolean> => {
+      await waitForFingerprint(path);
+      const known = fingerprints.current.get(path);
+      if (!known) return false;
+      const current = await fileFingerprint(path);
+      return !!current && (current.mtimeMs !== known.mtimeMs || current.size !== known.size);
+    },
+    [fingerprints, waitForFingerprint],
   );
 
   // Post-write bookkeeping for an in-place save: suppress the watcher echo and refresh the stored
@@ -267,7 +290,7 @@ export function useDocumentSaver({
   const markSavedInPlace = useCallback(
     (path: string) => {
       markSelfSaved(path);
-      refreshFingerprint(path);
+      void refreshFingerprint(path);
     },
     [markSelfSaved, refreshFingerprint],
   );
@@ -377,6 +400,11 @@ export function useDocumentSaver({
       const buildPlan = pdfSavePlansRef.current.get(doc.path);
       if (buildPlan) {
         try {
+          if (target === undefined && (await changedOnDisk(doc.path))) {
+            setConflict?.(doc.path);
+            logPerf("save:conflict", startedAt);
+            return null;
+          }
           const result = await runPdfSavePlan(buildPlan, target);
           if (result.preservedUnsavedEdits) {
             if (target === undefined || result.committedPath === doc.path)
@@ -390,6 +418,12 @@ export function useDocumentSaver({
           return await succeed(result.committedPath, result.committedPath);
         } catch (e) {
           restorePathToSet(setPdfDirty, doc.path, wasDirty);
+          // The edits belong to the bytes that were opened, and the file now holds others.
+          if (["stale_source", "write_conflict"].includes(parseHostError(e).code)) {
+            setConflict?.(doc.path);
+            logPerf("save:conflict", startedAt);
+            return null;
+          }
           return saveFailed(setError, startedAt, e);
         }
       }
@@ -427,6 +461,12 @@ export function useDocumentSaver({
       }
       try {
         const savedPath = target ?? doc.path;
+        if (target === undefined && (await changedOnDisk(savedPath))) {
+          restorePathToSet(setPdfDirty, doc.path, wasDirty);
+          setConflict?.(doc.path);
+          logPerf("save:conflict", startedAt);
+          return null;
+        }
         await writeDocumentBytes(savedPath, bytes.slice().buffer);
         incDiskWrites(1);
         return await succeed(savedPath);
@@ -436,11 +476,13 @@ export function useDocumentSaver({
       }
     },
     [
+      changedOnDisk,
       finishSaveAsSwap,
       markSavedInPlace,
       pdfDirtyRef,
       pdfSaversRef,
       pdfSavePlansRef,
+      setConflict,
       setError,
       setPdfDirty,
     ],
@@ -466,13 +508,31 @@ export function useDocumentSaver({
         if (!output) return onImageSaveAs(doc);
         // Lifecycle routes can save a background tab. Its mounted saver remains registered by path,
         // while imageSaver only mirrors the active tab.
+        const exportedEdit = getImageEditSnapshot(doc.path)?.edit;
+        const reloadsBefore = reloadCount(doc.path);
         const payload = await (imageSaversRef.current.get(doc.path) ?? imageSaver.current)?.(
           output,
         );
         if (!payload) return null;
         try {
-          await writeImagePayload(doc.path, payload);
+          if (await changedOnDisk(doc.path)) {
+            setConflict?.(doc.path);
+            logPerf("save:conflict", startedAt);
+            return null;
+          }
+          if (reloadCount(doc.path) !== reloadsBefore) return null;
+          const complete = await writeImagePayload(
+            doc.path,
+            payload,
+            () => getImageEditSnapshot(doc.path)?.edit === exportedEdit,
+          );
           incDiskWrites(1);
+          if (!complete) {
+            logPerf("save:image", startedAt);
+            if (!options.silent)
+              toast(`Saved ${baseName(doc.path)}; newer edits remain`, "success");
+            return null;
+          }
           return saveSucceeded("save:image", startedAt, doc.path, options.silent);
         } catch (e) {
           return saveFailed(setError, startedAt, e);
@@ -483,6 +543,15 @@ export function useDocumentSaver({
       }
       const text = editsRef.current[doc.path] ?? doc.content;
       if (isUntitled(doc.path)) return onSaveAsRef.current?.(doc) ?? null;
+      // A lossy decode already holds U+FFFD where the original bytes were undecodable, so writing it
+      // back in place would destroy those bytes. Refuse (autosave included) and leave Save As as the path.
+      if (doc.lossy) {
+        if (!options.silent)
+          setError(
+            "This file couldn’t be decoded cleanly, so saving over it would overwrite its original bytes. Use Save As to write a copy.",
+          );
+        return null;
+      }
       try {
         const result = writeResult(
           await writeDocument(doc.path, text, doc.encoding, doc.sourceSha256),
@@ -511,6 +580,14 @@ export function useDocumentSaver({
           ),
         );
         if (!typedDuringSave) writeEdits((e) => ({ ...e, [doc.path]: text }));
+        // Newer text is still unsaved, so this is not a complete save: report null so callers
+        // (close, quit, Close All) keep the tab open instead of tearing down the newer keystrokes.
+        if (typedDuringSave) {
+          logPerf("save:text", startedAt);
+          if (!options.silent)
+            toast(`Saved ${baseName(doc.path)}; newer edits remain`, "success");
+          return null;
+        }
         return saveSucceeded("save:text", startedAt, doc.path, options.silent);
       } catch (e) {
         if (parseHostError(e).code === "write_conflict") {
@@ -606,7 +683,7 @@ export function useDocumentSaver({
         const written = result.encoding;
         incDiskWrites(1);
         markSelfSaved(target); // suppress the watcher echo from our own write on the newly-watched target
-        refreshFingerprint(target);
+        void refreshFingerprint(target);
         releaseReplacedBackingPath(doc.path, target);
         const newDoc: LoadedDocument = {
           path: target,
@@ -668,6 +745,7 @@ export function useDocumentSaver({
     onImageSaveAs,
     markSelfSaved,
     refreshFingerprint,
+    changedOnDisk,
     selfSaved,
     pendingSavePaths,
     pendingSavePathsRef,

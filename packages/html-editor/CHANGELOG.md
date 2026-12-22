@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0
+
+- Fixed: editing one block keeps the rest of the page as it was written. Elements the visual editor cannot edit travel as locked pieces in place, table parts the parser adds are not written back, link addresses the sanitiser drops are restored, and only the characters that changed are replaced. A block that cannot be kept exactly opens in Source.
+- Removed (breaking): `initialSourceDrawerOpen` and the QA resource counters.
+- Fixed: a page script can no longer open links or developer tools without a click.
+- Fixed: Escape and Alt+Up/Down work while editing a block inside the page.
+- Fixed: "Back to top" in the preview follows the Motion setting.
+- Fixed: very deeply nested pages no longer overflow while they are indexed.
+- Fixed: leaving the properties panel returns the caret to the block.
+- Fixed: an edit that would drop a script or style block inside the edited block is refused.
+
 ## 0.2.0 (unpublished)
 
 Shape review 2026-11-11 (`docs/audits/2026-11-11-shape-matrix/reports/family-documents.md`; design in `reports/documents-redraw-design.md`). Taken on the recommended option, pending the owner's confirmation.
