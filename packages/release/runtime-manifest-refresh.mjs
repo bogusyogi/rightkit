@@ -68,3 +68,11 @@ export function refreshRuntimeManifests({ base, manifests, fs = {}, log = () => 
     return result;
   });
 }
+
+/** Refresh the manifests inside each app of a macOS signing pass. The DMG is signed in a pass of its own, holds no app entry and leaves them alone. */
+export function refreshSignedAppManifests({ phase, entries, manifests, log }) {
+  if (phase !== "signing" || !manifests.length) return;
+  const apps = entries.filter((entry) => /\.app\/?$/.test(entry.file));
+  if (!apps.length) fail("sign.runtimeManifests needs a .app entry in sign.prePackageFiles to resolve its paths against");
+  for (const entry of apps) refreshRuntimeManifests({ base: entry.file, manifests, log });
+}

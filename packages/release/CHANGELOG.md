@@ -1,4 +1,7 @@
 # Changelog
+## 0.6.120-rc.25
+- Fixed: a Mac app that declares `sign.runtimeManifests` can make its DMG. The manifests are refreshed while the app is signed, not again while the DMG is, which holds no app to refresh and stopped the package after notarizing (MailRight).
+
 ## 0.6.120-rc.24
 The last of the RightKit hook code is gone (Adrian, 20 and 22 December 2026). Every checkout on the Mac and the Dell was searched: none registers or calls it.
 - Removed: the `rightkit-agent-hook` command, `rightkit-gate install-hook`, `right-release hooks install`, and the `rightkit-hooks-retired` check. An app that still calls one of them has to drop the call.

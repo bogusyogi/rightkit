@@ -16,7 +16,7 @@ import { assertCargoProfileContract } from "./cargo-profile-contract.mjs";
 import { assertQaAdoption, assertQaBackdoorContract } from "./qa-contract.mjs";
 import { assertLegalReleaseContract } from "./legal-contract.mjs";
 import { assertSecurityPolicy } from "./security-policy.mjs";
-import { refreshRuntimeManifests, validateRuntimeManifestPaths } from "./runtime-manifest-refresh.mjs";
+import { refreshRuntimeManifests, refreshSignedAppManifests, validateRuntimeManifestPaths } from "./runtime-manifest-refresh.mjs";
 import { assertStageReceiptGuard, validateStageReceiptConfig } from "./stage-receipt.mjs";
 import { assertPluginMatchesApp } from "./plugin-delivery.mjs";
 import { DECLARED_UNRELATED_POLICY, declaredUnrelatedRefusal, isGateHomePruneJob, releaseArtifactPaths } from "./hosted-workflow-policy.mjs";
@@ -1918,10 +1918,8 @@ async function signMacos(entries, root, phase = "signing", nestedCode = [], nest
     verifyMacosSigningSettings(nestedReceipt, nested);
     nestedPolicies = JSON.parse(readFileSync(nestedReceipt, "utf8")).files.filter((item) => item.codePolicy);
   }
-  if (runtimeManifests.length && !opts.dryRun) {
-    const apps = entries.filter((entry) => /\.app\/?$/.test(entry.file));
-    if (!apps.length) fail("sign.runtimeManifests needs a .app entry in sign.prePackageFiles to resolve its paths against");
-    try { for (const entry of apps) refreshRuntimeManifests({ base: entry.file, manifests: runtimeManifests, log: (line) => console.log(line) }); } catch (error) { fail(error.message); }
+  if (!opts.dryRun) {
+    try { refreshSignedAppManifests({ phase, entries, manifests: runtimeManifests, log: (line) => console.log(line) }); } catch (error) { fail(error.message); }
   }
   const args = macSignInvocation(entries, receipt, opts.dryRun ? ["--dry-run"] : []);
   if (!opts.dryRun && existsSync(receipt)) unlinkSync(receipt);
