@@ -1,0 +1,72 @@
+import Foundation
+
+/// A row of the visible transcript history. A read-only row (mirrored from another device) is shown,
+/// but can never be selected for deletion.
+public protocol TranscriptHistoryItem {
+    var id: UUID { get }
+    var text: String { get }
+    var isReadOnly: Bool { get }
+}
+
+/// Search, selection and baseline rules over a newest-first history.
+public enum TranscriptHistoryList {
+    /// Case- and diacritic-insensitive search. A blank query returns every row.
+    public static func matching<Item: TranscriptHistoryItem>(_ items: [Item], query: String) -> [Item] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return items }
+        return items.filter { $0.text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+    }
+
+    public static func writable<Item: TranscriptHistoryItem>(_ items: [Item]) -> [Item] {
+        items.filter { !$0.isReadOnly }
+    }
+
+    public static func deletableIDs<Item: TranscriptHistoryItem>(_ items: [Item]) -> Set<UUID> {
+        Set(writable(items).map(\.id))
+    }
+
+    public static func toggling(_ id: UUID, in selection: Set<UUID>) -> Set<UUID> {
+        selection.symmetricDifference([id])
+    }
+
+    public static func allSelected(_ visible: Set<UUID>, in selection: Set<UUID>) -> Bool {
+        !visible.isEmpty && visible.isSubset(of: selection)
+    }
+
+    /// "Select all" when some visible row is unselected, otherwise "Deselect all".
+    public static func togglingAll(_ visible: Set<UUID>, in selection: Set<UUID>) -> Set<UUID> {
+        allSelected(visible, in: selection) ? selection.subtracting(visible) : selection.union(visible)
+    }
+
+    /// The newest text that arrived after `baseline`; without a baseline, the newest text.
+    public static func newestText<Item: TranscriptHistoryItem>(in items: [Item], after baseline: UUID?) -> String {
+        guard let baseline else { return items.first?.text ?? "" }
+        return items.prefix { $0.id != baseline }.first?.text ?? ""
+    }
+}
+
+/// A deletion the user has asked for and not yet confirmed. The host shows the confirmation.
+public enum TranscriptDeletionRequest: Identifiable, Equatable, Sendable {
+    case all(ids: Set<UUID>)
+    case selected(ids: Set<UUID>)
+    case single(id: UUID)
+
+    public var ids: Set<UUID> {
+        switch self {
+        case let .all(ids), let .selected(ids): return ids
+        case let .single(id): return [id]
+        }
+    }
+
+    public var count: Int { ids.count }
+
+    public var id: String {
+        let kind: String
+        switch self {
+        case .all: kind = "all"
+        case .selected: kind = "selected"
+        case .single: kind = "single"
+        }
+        return "\(kind)-\(ids.map(\.uuidString).sorted().joined(separator: ","))"
+    }
+}

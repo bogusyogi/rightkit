@@ -1098,6 +1098,11 @@ public struct LicenseMessages: Equatable, Sendable {
     /// 404/410 (the server no longer knows this device). Default nil: the original message (the
     /// record's message or `refreshed` for a renewal, the error text for a legacy refresh).
     public var deviceRemoved: String? = nil
+    /// When set (controllers with device state), a `remove()` whose local delete fails reports this
+    /// prefix plus the error, lets the bridge be consumed again, queues nothing and keeps the
+    /// license; the owed removal is queued only after the delete succeeded. Default nil: the
+    /// removal is queued first and a failed local delete is ignored.
+    public var removeFailedPrefix: String? = nil
     public init() {}
 }
 
@@ -1153,15 +1158,17 @@ public final class LicenseController: ObservableObject {
     ///   - deviceState: device-only storage (never synced).
     ///   - namespace: key prefix; defaults to the client's app id.
     ///   - messages: user-facing strings; defaults are the original ones.
+    ///   - bridgeState: separate storage for the bridge-consumption flag; nil uses `deviceState`.
     public init(
         client: LicenseActivationClient, deviceState: any LicenseDeviceStateStoring, namespace: String? = nil,
-        messages: LicenseMessages = LicenseMessages()
+        messages: LicenseMessages = LicenseMessages(),
+        bridgeState: (any LicenseDeviceStateStoring)? = nil
     ) {
         let scope = namespace ?? client.configuration.app
         self.client = client
         self.messages = messages
         self.pendingRemovals = PendingLicenseRemovalQueue(storage: deviceState, namespace: scope)
-        self.bridgeConsumption = BridgeConsumptionGate(storage: deviceState, namespace: scope)
+        self.bridgeConsumption = BridgeConsumptionGate(storage: bridgeState ?? deviceState, namespace: scope)
         operationTail = Task { [weak self] in
             let loaded = await client.load()
             guard let self else { return }
@@ -1348,7 +1355,20 @@ public final class LicenseController: ObservableObject {
         }
         bridgeConsumption?.suppress()
         let current = await client.load()
-        if let current, let owed = PendingLicenseRemoval.owed(by: current) { await pendingRemovals.enqueue(owed) }
+        let owed = current.flatMap { PendingLicenseRemoval.owed(by: $0) }
+        if let prefix = messages.removeFailedPrefix {
+            do { try await client.store.remove() } catch {
+                bridgeConsumption?.allow()
+                message = prefix + error.localizedDescription
+                return
+            }
+            license = nil
+            message = messages.removed
+            if let owed { await pendingRemovals.enqueue(owed) }
+            await deliverPendingRemovals()
+            return
+        }
+        if let owed { await pendingRemovals.enqueue(owed) }
         try? await client.store.remove()
         license = nil
         message = messages.removed

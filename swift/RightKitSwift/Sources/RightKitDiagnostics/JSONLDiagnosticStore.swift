@@ -53,6 +53,8 @@ public struct StoreOptions: Sendable {
     /// Receives each sealed batch on `drain()`. The URL is valid only until the call returns; the
     /// uploader must finish reading it before returning, and the store deletes it on success.
     public var uploader: (@Sendable (URL) async throws -> Void)?
+    /// False keeps the newest `retainBytes` exactly, which may start the file mid-record.
+    public var trimsOnLineBoundary: Bool = true
 
     public init(
         fileProtection: FileProtectionType? = nil,
@@ -60,6 +62,7 @@ public struct StoreOptions: Sendable {
         maxBytes: Int = 256 * 1024,
         retainBytes: Int? = nil,
         uploader: (@Sendable (URL) async throws -> Void)? = nil,
+        trimsOnLineBoundary: Bool = true,
     ) {
         self.fileProtection = fileProtection
         self.redaction = redaction
@@ -67,6 +70,7 @@ public struct StoreOptions: Sendable {
         // A retain target at or above the cap would trim almost nothing and rewrite the file on every record.
         self.retainBytes = retainBytes.map { min(max(0, $0), self.maxBytes) }
         self.uploader = uploader
+        self.trimsOnLineBoundary = trimsOnLineBoundary
     }
 }
 
@@ -117,6 +121,22 @@ public struct JSONLDiagnosticStore: Sendable {
     @discardableResult
     public func record(_ event: DiagnosticEvent) -> Bool {
         guard let line = encode(event) else { return false }
+        return write(line: line)
+    }
+
+    /// One line for a JSON object with typed values, written as given. Nil when a value is not JSON.
+    static func objectLine(event: String, fields: [String: Any], timestamp: Date) -> Data? {
+        var payload = fields
+        payload["event"] = event
+        payload["timestamp"] = ISO8601DateFormatter().string(from: timestamp)
+        guard JSONSerialization.isValidJSONObject(payload),
+              var line = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+        else { return nil }
+        line.append(0x0A)
+        return line
+    }
+
+    func write(line: Data) -> Bool {
         do {
             try FileManager.default.createDirectory(
                 at: fileURL.deletingLastPathComponent(),
@@ -304,7 +324,7 @@ public struct JSONLDiagnosticStore: Sendable {
         let retain = min(max(0, options.retainBytes ?? options.maxBytes / 2), data.count)
         let cut = data.index(data.endIndex, offsetBy: -retain)
         var boundary = cut
-        if cut > data.startIndex, data[data.index(before: cut)] != 0x0A {
+        if options.trimsOnLineBoundary, cut > data.startIndex, data[data.index(before: cut)] != 0x0A {
             boundary = data[cut...].firstIndex(of: 0x0A).map { data.index(after: $0) } ?? data.endIndex
         }
         try Data(data[boundary...]).write(to: target, options: .atomic)

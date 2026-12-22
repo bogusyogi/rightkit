@@ -33,6 +33,13 @@ public enum WatchBackgroundProcessing {
         #endif
         try schedule(identifier: identifier, earliestBeginDate: earliestBeginDate)
     }
+    /// Schedules from a synchronous caller; `onFailure` receives a submission error.
+    public static func scheduleDetached(identifier: String,
+                                        onFailure: @escaping @Sendable (Error) -> Void) {
+        Task {
+            do { try await scheduleAsync(identifier: identifier) } catch { onFailure(error) }
+        }
+    }
     public static func schedule(identifier: String, earliestBeginDate: Date = Date(timeIntervalSinceNow: 1)) throws {
         try BGTaskScheduler.shared.submit(processingRequest(identifier: identifier, earliestBeginDate: earliestBeginDate))
     }

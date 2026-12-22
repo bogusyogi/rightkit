@@ -1,0 +1,72 @@
+import XCTest
+@testable import RightKitStore
+
+final class TranscriptStoreTests: XCTestCase {
+    private var root: URL!
+
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private func library() -> TranscriptFileLibrary {
+        TranscriptFileLibrary(configuration: TranscriptLibraryConfiguration(
+            directory: root, fileName: "TranscriptLibrary.json", audioDirectoryName: "Audio",
+            defaultSource: "phone", didMutate: Notification.Name("test.did-mutate"), markdownTitle: "History",
+            dedupeDoneKey: "test.dedupe", dedupeSource: "Watch", deviceID: { "this-device" }
+        ))
+    }
+
+    /// The on-disk shape written by earlier app releases, including a record without an origin.
+    func testDecodesExistingLibraryFile() throws {
+        let json = """
+        [{"id":"11111111-1111-1111-1111-111111111111","text":"Hello","rawText":"hello",
+          "createdAt":"2026-01-02T03:04:05Z","updatedAt":"2026-01-02T03:04:06Z","source":"iPhone",
+          "audioRelativePath":"Audio/a.wav","tags":["work"],"metadata":{"importState":"completed"}}]
+        """
+        try Data(json.utf8).write(to: root.appendingPathComponent("TranscriptLibrary.json"))
+        let record = try XCTUnwrap(library().all().first)
+        XCTAssertEqual(record.rawText, "hello")
+        XCTAssertEqual(record.audioRelativePath, "Audio/a.wav")
+        XCTAssertNil(record.folder)
+        XCTAssertNil(record.originDeviceID)
+    }
+
+    func testUnreadableFileIsNeverOverwritten() throws {
+        let file = root.appendingPathComponent("TranscriptLibrary.json")
+        try Data("not json".utf8).write(to: file)
+        XCTAssertThrowsError(try library().upsert(text: "new"))
+        XCTAssertEqual(try Data(contentsOf: file), Data("not json".utf8))
+    }
+
+    func testImportKeepsNewerLocalCopy() throws {
+        let store = library()
+        let saved = try store.upsert(text: "local")
+        var older = saved
+        older.text = "older"
+        older.updatedAt = saved.updatedAt.addingTimeInterval(-100)
+        XCTAssertEqual(try store.importJSON(store.exportJSON([older])), 1)
+        XCTAssertEqual(store.all().first?.text, "local")
+    }
+
+    func testZipHasLocalHeaderAndEndRecord() throws {
+        let zip = StoredZIPArchive.make(entries: [("a.txt", Data("a".utf8))])
+        XCTAssertEqual(Array(zip.prefix(4)), [0x50, 0x4b, 0x03, 0x04])
+        XCTAssertEqual(Array(zip.suffix(22).prefix(4)), [0x50, 0x4b, 0x05, 0x06])
+    }
+
+    func testLedgerModelsDecodeExistingDefaultsData() throws {
+        let record = """
+        {"id":"11111111-1111-1111-1111-111111111111","rawText":"hi","createdAt":700000000,"engine":"local_model"}
+        """
+        XCTAssertEqual(try JSONDecoder().decode(TranscriptLedgerRecord.self, from: Data(record.utf8)).engine, .localModel)
+        let tombstone = """
+        {"id":"11111111-1111-1111-1111-111111111111","deletedAt":700000000,"remoteRecordNames":["a"]}
+        """
+        XCTAssertEqual(try JSONDecoder().decode(TranscriptTombstone.self, from: Data(tombstone.utf8)).remoteRecordNames, ["a"])
+    }
+}

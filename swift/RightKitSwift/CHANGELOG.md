@@ -1,5 +1,14 @@
 # RightKitSwift changelog
 
+## 0.12.0 - 2026-12-22
+
+Additive: logic moved from HeardRight's iPhone, Watch and Mac apps (bogusyogi/heardright#349).
+
+- RightKitLicense, RightKitPurchases, RightKitAppleCredentials, RightKitAccount: `ProEntitlementResolver`, device-state stores, `TieredProStoreController`, legacy credential migration, Apple identity-token helpers.
+- RightKitStore, RightKitImportQueue, RightKitCloudSync, RightKitLLM: transcript ledger, file library, import and export, usage insights, share imports, transcript history sync, text rules, local cleanup and provider polish.
+- RightKitWatchBridge, RightKitHotkeys, RightKitAudio: Watch capture and transfer, hardware push-to-talk, the recording session engine, audio policy and recording owner claim.
+- RightKitDictationPill: process host, wire kinds, sound settings and sweep tone.
+
 ## 0.11.0 - 2026-12-22
 
 - New target and product `RightKitVaultProvider` (tests `RightKitVaultProviderTests`, Swift 5 language mode): the credential-provider core for password and passkey vaults on iOS and macOS. Answer checks, strict https-origin parser, identity-store sync, engine passkey backend with fallback, vault-copy enrolment and root-key store, and `VaultProviderController`; hosts supply names, wording and views. Internationalised hosts (non-ASCII or `xn--`) are refused. Additive; written, not compiled.
