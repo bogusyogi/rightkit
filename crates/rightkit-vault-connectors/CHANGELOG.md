@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - `gitlab` connector: `mr.list`, read-only, on `gitlab.com`, with the `PRIVATE-TOKEN` header, an integer project id and a state enum. Keeps `iid`, `title`, `state` and `web_url`.
 - `cloudflare` connector: `zone.list`, read-only, on `api.cloudflare.com`, with `Authorization: Bearer`, `page` (1 to 100) and `per_page` (1 to 50). Keeps `id`, `name`, `status` and the total count.

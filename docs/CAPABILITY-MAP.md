@@ -318,5 +318,5 @@ Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners 
 | win32-ui-toolkit | `rightkit-win-ui` | none | declaration-only | 0 | rightkit-win-ui: published 0.1.3 (crates.io) |
 | windows-native-overlay-renderer | `rightkit-overlay-win` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-overlay-win: published 0.1.7 (crates.io) |
 | workflow-connector-gen | `rightkit-connector-gen` | none | declaration-only | 0 | rightkit-connector-gen: published 0.1.0 (crates.io) |
-| workspace-ui | `@rightkit/workspace-ui` | none | declaration-only | 0 | @rightkit/workspace-ui: published 0.2.1 (npm) |
+| workspace-ui | `@rightkit/workspace-ui` | none | declaration-only | 0 | @rightkit/workspace-ui: published 0.3.0 (npm) |
 | xlsx | `rightkit-docs` | none | declaration-only | 0 | rightkit-docs: published 0.1.7 (crates.io) |

@@ -10,7 +10,7 @@
 //     window-only agent methods or any window or CLI method (`request_not_allowed`); the window and the CLI labels get
 //     none of the agent endpoint's methods; the CLI list is unchanged. (This process is unsigned, so a call a label may
 //     make reaches the handler and is refused `forbidden`: the per-call signature check runs for every label.)
-//  3. At hook level: the agent channel and a window channel on a bound connection are `forbidden` on the six window
+//  3. At hook level: the agent channel and a window channel on a bound connection are `forbidden` on the nine window
 //     methods; the window and the CLI channels are `forbidden` on every agent method.
 //  4. `decide` succeeds only with the request's `plan_hash` (`plan_mismatch` otherwise), and only once (`already_decided`).
 //  5. After pairing, approving and running `vault.agent.call`, no answer, error or receipt of any `vault.agent.*` method
@@ -161,14 +161,17 @@ impl SecretKeyStore for MemoryKeys {
     }
 }
 
-/// The OS peer check of the host, as a stub: true only for the paired executable and no user constraint.
+/// The made-up OS user the paired program runs as.
+const USER: &str = "1000";
+
+/// The OS peer check of the host, as a stub: true only for the paired executable and user.
 struct Peer {
     exe: String,
 }
 
 impl PeerCheck for Peer {
     fn is(&self, executable: &str, user: Option<&str>) -> bool {
-        executable == self.exe && user.is_none()
+        executable == self.exe && user == Some(USER)
     }
 }
 
@@ -403,7 +406,7 @@ impl World {
         let mut params = json!({
             "display_name": name,
             "harness": "consumer",
-            "peer": { "executable": self.peer.exe },
+            "peer": { "executable": self.peer.exe, "user": USER },
         });
         if let (Some(map), Some(more)) = (params.as_object_mut(), extra.as_object()) {
             for (k, v) in more {
@@ -451,7 +454,7 @@ impl World {
 
 fn method_lists() {
     assert_eq!(AGENT_METHODS.len(), 9);
-    assert_eq!(AGENT_WINDOW_METHODS.len(), 6);
+    assert_eq!(AGENT_WINDOW_METHODS.len(), 9);
     let agent_family: Vec<&str> = METHODS
         .iter()
         .copied()
@@ -629,10 +632,13 @@ fn window_calls(principal: &str, exe: &str) -> Vec<(&'static str, Value)> {
         ("vault.agent.principals", json!({})),
         (
             "vault.agent.pair",
-            json!({"display_name": "x", "harness": "h", "peer": {"executable": exe}}),
+            json!({"display_name": "x", "harness": "h", "peer": {"executable": exe, "user": USER}}),
         ),
         ("vault.agent.revoke", json!({"principal_id": principal})),
         ("vault.agent.receipts", json!({})),
+        ("vault.agent.grants", json!({})),
+        ("vault.agent.halt", json!({})),
+        ("vault.agent.resume", json!({})),
     ]
 }
 
@@ -684,7 +690,7 @@ fn agent_access() {
         "the agent is not told which vault item holds the credential"
     );
 
-    // 3. The six window methods are `forbidden` to the agent channel, and to a window channel on a bound connection.
+    // 3. The nine window methods are `forbidden` to the agent channel, and to a window channel on a bound connection.
     let window_only = window_calls(&pid, &exe);
     assert_eq!(
         window_only.iter().map(|(m, _)| *m).collect::<BTreeSet<_>>(),
@@ -1005,6 +1011,7 @@ fn ctx_unbound() -> ssh::SignContext {
         forwarded: false,
         client: ssh::PeerInfo::default(),
         claimed: None,
+        kind: ssh::RequestKind::SessionAuth,
     }
 }
 
@@ -1015,6 +1022,7 @@ fn ctx_bound() -> ssh::SignContext {
         forwarded: false,
         client: ssh::PeerInfo::default(),
         claimed: None,
+        kind: ssh::RequestKind::SessionAuth,
     }
 }
 

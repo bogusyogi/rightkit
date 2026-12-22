@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-ssh"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The RightPass SSH signing agent: the ssh-agent wire protocol (draft-miller-ssh-agent) as a sign-only server over any stream. It lists only keys the owner marked exposable, signs ed25519 and ecdsa-sha2-nistp256 through an engine-implemented trait, records and verifies session-bind@openssh.com, enforces per-key host, session-bind, confirm-each-use and expiry policy, and answers FAILURE to every add, remove, lock, unlock and unknown request. The private key never leaves the engine."

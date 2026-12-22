@@ -32,8 +32,8 @@ rightkit-daemon = { version = "0.9.7", path = "../rightkit-daemon", optional = t
 rightkit-fs = { version = "0.5.4", path = "../rightkit-fs", features = ["fs"], optional = true }
 rightkit-http = { version = "0.4.1", path = "../rightkit-http", default-features = false, optional = true }
 rightkit-password-vault = { version = "0.3.0", path = "../rightkit-password-vault", features = ["engine"], optional = true }
-rightkit-vault-agent = { version = "0.1.1", path = "../rightkit-vault-agent", optional = true }
-rightkit-vault-connectors = { version = "0.1.1", path = "../rightkit-vault-connectors", optional = true }
+rightkit-vault-agent = { version = "0.2.0", path = "../rightkit-vault-agent", optional = true }
+rightkit-vault-connectors = { version = "0.2.0", path = "../rightkit-vault-connectors", optional = true }
 base64 = "0.23"
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
 ed25519-dalek = "3"

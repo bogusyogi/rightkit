@@ -1,0 +1,102 @@
+// UI-thread side of the crypto worker. It holds a Worker handle and a table of waiting calls, and nothing else: no keys,
+// no plaintext cache. `lock()` terminates the worker, which discards the wasm instance with its memory. The app passes
+// the factory that creates the worker, so the bundler decides where the worker script comes from.
+import type { CommandMap, CommandName, WorkerReady, WorkerReply, WorkerRequest } from "./protocol";
+
+export class VaultCallError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "VaultCallError";
+  }
+}
+
+export const isLockedError = (e: unknown): boolean => e instanceof VaultCallError && e.code === "locked";
+
+/** The cross-tab message carries the word "lock" and nothing else: no keys, tokens or plaintext. */
+export const LOCK_CHANNEL = "rightpass-lock";
+
+/** Creates the dedicated worker that runs `startVaultWorker`. Called again after a lock. */
+export type WorkerFactory = () => Worker;
+
+interface Waiting {
+  resolve(value: unknown): void;
+  reject(error: Error): void;
+}
+
+export class VaultClient {
+  private worker: Worker | undefined;
+  private ready: Promise<Worker> | undefined;
+  /** Rejects the start in progress, so a call awaiting it settles when the worker is torn down before it is ready. */
+  private abortStart: ((error: Error) => void) | undefined;
+  private seq = 0;
+  private readonly waiting = new Map<number, Waiting>();
+
+  constructor(private readonly createWorker: WorkerFactory) {}
+
+  /** Start the worker if there is none. A lock followed by a call starts a fresh one with no memory of the last. */
+  private start(): Promise<Worker> {
+    this.ready ??= new Promise<Worker>((resolve, reject) => {
+      this.abortStart = reject;
+      const worker = this.createWorker();
+      this.worker = worker;
+      const onFirst = (event: MessageEvent<unknown>) => {
+        const data = event.data as Partial<WorkerReady>;
+        if (data.ready !== true) return;
+        worker.removeEventListener("message", onFirst);
+        worker.addEventListener("message", (e: MessageEvent<WorkerReply>) => this.onReply(e.data));
+        this.abortStart = undefined;
+        resolve(worker);
+      };
+      worker.addEventListener("message", onFirst);
+      worker.addEventListener("error", () => {
+        reject(new VaultCallError("unavailable", "The vault worker could not start in this browser."));
+        this.teardown("unavailable", "The vault worker stopped.");
+      });
+    });
+    return this.ready;
+  }
+
+  private onReply(reply: WorkerReply): void {
+    const waiter = this.waiting.get(reply.seq);
+    if (!waiter) return;
+    this.waiting.delete(reply.seq);
+    if (reply.ok) waiter.resolve(reply.result);
+    else waiter.reject(new VaultCallError(reply.code, reply.message));
+  }
+
+  async call<C extends CommandName>(command: C, params: CommandMap[C]["params"]): Promise<CommandMap[C]["result"]> {
+    const worker = await this.start();
+    const seq = ++this.seq;
+    return new Promise((resolve, reject) => {
+      this.waiting.set(seq, { resolve: resolve as (v: unknown) => void, reject });
+      worker.postMessage({ seq, command, params } satisfies WorkerRequest<C>);
+    });
+  }
+
+  private teardown(code: string, message: string): void {
+    this.worker?.terminate();
+    this.worker = undefined;
+    this.ready = undefined;
+    const abort = this.abortStart;
+    this.abortStart = undefined;
+    abort?.(new VaultCallError(code, message));
+    const waiters = [...this.waiting.values()];
+    this.waiting.clear();
+    for (const w of waiters) w.reject(new VaultCallError(code, message));
+  }
+
+  /**
+   * Lock: reject everything waiting and terminate the worker. Termination is the lock. Keys, the decrypted search
+   * index and the wasm heap go with the thread; the next unlock starts from ciphertext.
+   */
+  lock(): void {
+    this.teardown("locked", "The vault locked.");
+  }
+
+  get running(): boolean {
+    return this.worker !== undefined;
+  }
+}

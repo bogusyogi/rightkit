@@ -2396,6 +2396,13 @@ fn parse_constraints(raw: Option<&String>) -> KeyConstraints {
         None | Some(Value::Null) => {}
         Some(v) => c.expires_at = Some(v.as_u64().unwrap_or(0)),
     }
+    // Namespaces the owner allowed to sign without a prompt. Anything unreadable allows none.
+    if let Some(Value::Array(list)) = o.get("sshsig_namespaces") {
+        c.sshsig_namespaces = list
+            .iter()
+            .filter_map(|n| n.as_str().map(str::to_string))
+            .collect();
+    }
     c
 }
 

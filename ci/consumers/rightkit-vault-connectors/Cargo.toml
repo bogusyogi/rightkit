@@ -7,6 +7,6 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-vault-connectors = { version = "=0.1.1" }
+rightkit-vault-connectors = { version = "=0.2.0" }
 
 serde_json = "1"

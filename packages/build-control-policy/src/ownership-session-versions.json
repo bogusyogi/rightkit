@@ -61,7 +61,7 @@
     "@rightkit/theme": "0.3.5",
     "@rightkit/video-ui": "0.2.2",
     "@rightkit/waitlist-worker": "0.1.1",
-    "@rightkit/workspace-ui": "0.2.1"
+    "@rightkit/workspace-ui": "0.3.0"
   },
   "legacyNpm": {
     "@rightkit/waitlist-worker": [
@@ -593,6 +593,9 @@
     ],
     "@rightkit/video-ui": [
       "0.2.1"
+    ],
+    "@rightkit/workspace-ui": [
+      "0.2.1"
     ]
   },
   "cargo": {
@@ -729,6 +732,7 @@
     "rightkit-docs": "0.1.7",
     "rightkit-doctor": "0.2.0",
     "rightkit-document-workspace": "0.2.1",
+    "rightkit-email-alias": "0.1.0",
     "rightkit-embed": "0.7.2",
     "rightkit-engine-host": "0.2.1",
     "rightkit-evidence": "0.1.1",
@@ -844,15 +848,15 @@
     "rightkit-typeset": "0.1.2",
     "rightkit-vad": "0.2.0",
     "rightkit-vault": "0.3.0",
-    "rightkit-vault-agent": "0.1.1",
-    "rightkit-vault-connectors": "0.1.1",
+    "rightkit-vault-agent": "0.2.0",
+    "rightkit-vault-connectors": "0.2.0",
     "rightkit-vault-health": "0.1.0",
-    "rightkit-vault-import": "0.1.2",
+    "rightkit-vault-import": "0.2.0",
     "rightkit-vault-mcp": "0.1.0",
     "rightkit-vault-native-host": "0.1.2",
-    "rightkit-vault-ssh": "0.1.0",
+    "rightkit-vault-ssh": "0.2.0",
     "rightkit-vault-sync": "0.1.2",
-    "rightkit-vault-wasm": "0.1.4",
+    "rightkit-vault-wasm": "0.1.5",
     "rightkit-vault-workload": "0.1.0",
     "rightkit-video-project": "0.1.4",
     "rightkit-voice-commands": "0.1.3",
@@ -1191,7 +1195,7 @@
       "@rightkit/updates": "0.2.5",
       "@rightkit/video-ui": "0.2.2",
       "@rightkit/waitlist-worker": "0.1.1",
-      "@rightkit/workspace-ui": "0.2.1"
+      "@rightkit/workspace-ui": "0.3.0"
     }
   },
   "legacyCargo": {
@@ -2472,6 +2476,9 @@
     "rightkit-vault-native-host": [
       "0.1.0",
       "0.1.1"
+    ],
+    "rightkit-vault-ssh": [
+      "0.1.0"
     ],
     "rightkit-vault-sync": [
       "0.1.0",

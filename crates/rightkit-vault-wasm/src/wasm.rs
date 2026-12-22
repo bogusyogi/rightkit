@@ -121,6 +121,12 @@ impl VaultCore {
         self.inner.remove(item_id, now_seconds).map_err(thrown)
     }
 
+    /// A queued revision the server took: returns `{dequeue, deleteRevisionIds}` as JSON, to be written in one
+    /// transaction. Refuses a revision that is not queued.
+    pub fn acknowledge(&mut self, revision_id: &str) -> Result<String, JsError> {
+        self.inner.acknowledge(revision_id).map_err(thrown)
+    }
+
     pub fn collections(&self) -> Result<String, JsError> {
         self.inner.collections().map_err(thrown)
     }

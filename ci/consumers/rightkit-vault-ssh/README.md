@@ -1,6 +1,6 @@
-# rightkit-vault-ssh 0.1.0 registry consumer
+# rightkit-vault-ssh 0.2.0 registry consumer
 
-Standalone consumer, outside the workspace. Staged with a path dependency; once the crate is published it pins `rightkit-vault-ssh =0.1.0` exactly and runs `src/main.rs` through the offline directory registry. The program exits non-zero on the first failed assertion.
+Standalone consumer, outside the workspace. Staged with a path dependency; once the crate is published it pins `rightkit-vault-ssh =0.2.0` exactly and runs `src/main.rs` through the offline directory registry. The program exits non-zero on the first failed assertion.
 
 All keys are synthetic: fixed seeds written in the source. No socket, no process, no network, no file. Requests are byte frames fed to `serve` through an in-memory stream, and replies are decoded here with an independent encoder and the signature libraries used directly.
 
