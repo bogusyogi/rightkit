@@ -467,8 +467,13 @@ export function checkApp(root, { data = loadData(), profile, amendments = [], de
   const owners = [...requirements(applicable).values()].map((req) => {
     const result = judge(req, facts);
     const via = result.status === "missing" ? carried[req.ecosystem]?.get(req.name) : undefined;
-    // `or`: another RightKit package that does this owner's work in the row; it is judged by the same rule.
-    const other = result.status === "missing" && !via ? (req.or ?? []).map((o) => judge({ ...o, rows: req.rows }, facts)).find((r) => r.status === "ok") : undefined;
+    // `or`: another RightKit package that does this owner's work in the row; it is judged by the same rule,
+    // so one the app reaches through a published RightKit package counts too.
+    const reached = (o) => {
+      const held = carried[o.ecosystem]?.get(o.name);
+      return held && compareVersions(lowerBound(held.version), lowerBound(o.min)) >= 0 ? { owner: o.name, status: "ok", declared: held.version } : undefined;
+    };
+    const other = result.status === "missing" && !via ? (req.or ?? []).map((o) => { const own = judge({ ...o, rows: req.rows }, facts); return own.status === "missing" ? reached(o) ?? own : own; }).find((r) => r.status === "ok") : undefined;
     if (other) return { ...result, status: "ok", declarationStatus: "ok", declared: other.declared, evidence: [`${other.owner} ${other.declared} stands in for ${req.name}`] };
     if (!via) return { ...result, declarationStatus: result.status };
     const status = compareVersions(lowerBound(via.version), lowerBound(req.min)) >= 0 ? "ok" : "below-required";

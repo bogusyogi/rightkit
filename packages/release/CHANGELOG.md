@@ -2,6 +2,7 @@
 ## 0.6.120-rc.24
 The last of the RightKit hook code is gone (Adrian, 20 and 22 December 2026). Every checkout on the Mac and the Dell was searched: none registers or calls it.
 - Removed: the `rightkit-agent-hook` command, `rightkit-gate install-hook`, `right-release hooks install`, and the `rightkit-hooks-retired` check. An app that still calls one of them has to drop the call.
+- Fixed: OW-05 also accepts `@rightkit/tauri-shell` in place of `@rightkit/tauri` when the app reaches it through a published RightKit package (ViewRight reaches it through `@rightkit/document-core`).
 
 ## 0.6.120-rc.23
 Every failure the apps reported on 22 December 2026 has a test (`reported-failures.test.mjs`), and what still failed is fixed.
