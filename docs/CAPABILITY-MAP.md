@@ -313,7 +313,7 @@ Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners 
 | video-ui | `@rightkit/video-ui` | none | declaration-only | 0 | @rightkit/video-ui: published 0.2.2 (npm) |
 | voice-activity-detection | `rightkit-vad` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-vad: published 0.2.0 (crates.io) |
 | voice-commands | `rightkit-voice-commands` | none | declaration-only | 0 | rightkit-voice-commands: published 0.1.3 (crates.io) |
-| waitlist-worker | `@rightkit/waitlist-worker` | none | declaration-only | 0 | @rightkit/waitlist-worker: published 0.1.0 (npm) |
+| waitlist-worker | `@rightkit/waitlist-worker` | none | declaration-only | 0 | @rightkit/waitlist-worker: published 0.1.1 (npm) |
 | web-session | `rightkit-web-session` | none | declaration-only | 0 | rightkit-web-session: published 0.1.3 (crates.io) |
 | win32-ui-toolkit | `rightkit-win-ui` | none | declaration-only | 0 | rightkit-win-ui: published 0.1.3 (crates.io) |
 | windows-native-overlay-renderer | `rightkit-overlay-win` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-overlay-win: published 0.1.7 (crates.io) |
