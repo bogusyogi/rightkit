@@ -101,7 +101,7 @@ func marketplaceConflict(spec HostSpec, env HostEnv) string {
 		return ""
 	}
 	if !filepath.IsAbs(folder) {
-		return fmt.Sprintf("the marketplace name %s is registered from %s, and what else comes from there cannot be read here; take it out in %s if %s alone uses it", name, folder, spec.DisplayName, env.Product.DisplayName)
+		return fmt.Sprintf("take the marketplace %s out in %s if %s alone uses it: the name is registered from %s, and what else comes from there cannot be read here", name, spec.DisplayName, env.Product.DisplayName, folder)
 	}
 	there, err := readMarketplace(folder, spec.Probe.Kind)
 	if err != nil && !os.IsNotExist(err) {

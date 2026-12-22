@@ -340,16 +340,47 @@ func TestAnApprovalThatCannotBeCheckedIsPending(t *testing.T) {
 
 func TestACodexHookBehindAnOldOneInItsGroupDoesNotMove(t *testing.T) {
 	old := func(command string) bool { return strings.Contains(command, "old") }
-	const behind = `{"hooks":{"Stop":[{"hooks":[{"command":"old"},{"command":"other"}]}]}}`
-	if _, _, err := withoutHooks([]byte(behind), old, true); err == nil {
-		t.Fatal("the other program's hook moved from 0:1 to 0:0")
+	const body = `{"hooks":{"Stop":[{"hooks":[{"command":"old1"},{"command":"other"},{"command":"old2","args":7}]}],"PreToolUse":[{"hooks":[{"command":"old3"}]}],"PreCompact":[{"hooks":[{"command":"old4"},{"command":"other"}]}]}}`
+	next, n, behind, err := withoutHooks([]byte(body), old, true)
+	if err != nil || n != 2 || !slices.Equal(behind, []string{"Stop", "PreCompact"}) {
+		t.Fatalf("%d %v %v", n, behind, err)
 	}
-	if _, n, err := withoutHooks([]byte(behind), old, false); err != nil || n != 1 {
-		t.Fatalf("Claude Code has no positions: %d %v", n, err)
+	for command, stays := range map[string]bool{"old1": true, "old2": false, "old3": false, "old4": true} {
+		if strings.Contains(string(next), command) != stays {
+			t.Errorf("%s stays: %v, want %v: %s", command, !stays, stays, next)
+		}
 	}
-	next, n, err := withoutHooks([]byte(`{"hooks":{"Stop":[{"hooks":[{"command":"other"},{"command":"old","args":7}]}]}}`), old, true)
-	if err != nil || n != 1 || strings.Contains(string(next), "old") {
-		t.Fatalf("%d %v %s", n, err, next)
+	if next, n, behind, err := withoutHooks([]byte(body), old, false); err != nil || n != 4 || len(behind) != 0 || strings.Contains(string(next), "old") {
+		t.Fatalf("Claude Code has no positions: %d %v %v", n, behind, err)
+	}
+}
+
+func TestOneOldCodexHookThatMustStayDoesNotKeepTheOthers(t *testing.T) {
+	f := newHostFixture(t, "codex")
+	f.env.Product.OldHooks = []OldHook{{Harness: "codex", Contains: []string{"/legion-old"}}}
+	file := filepath.Join(f.home, ".codex", "hooks.json")
+	writeFixtureFile(t, file, `{"hooks":{"Stop":[{"hooks":[{"command":"/legion-old a"},{"command":"other"}]}],"PreCompact":[{"hooks":[{"command":"/legion-old b"}]}]}}`)
+	spec, _ := FindHost(DefaultHosts(), "codex")
+	for range 2 {
+		err := editOld(spec, f.env, OldFinding{Kind: "hooks", File: file}, file)
+		if err == nil || !strings.Contains(err.Error(), "old hooks of Stop out by hand") {
+			t.Fatalf("%v", err)
+		}
+	}
+	if raw, _ := os.ReadFile(file); !strings.Contains(string(raw), "legion-old a") || strings.Contains(string(raw), "legion-old b") {
+		t.Fatalf("%s", raw)
+	}
+	if backups, _ := filepath.Glob(file + ".*-backup-*"); len(backups) != 1 {
+		t.Fatalf("a run with nothing to take out wrote the file: %v", backups)
+	}
+}
+
+func TestAMarketplaceFromAnAddressStartsWithTheRemedy(t *testing.T) {
+	f := newHostFixture(t, "codex")
+	f.codexConfig("https://example.com/plugins.git", "true")
+	res := f.operate(OpInstall, "codex")
+	if res.Status != "failed" || len(f.runner.calls) != 0 || !strings.HasPrefix(res.Steps[0].Detail, "take the marketplace legion out in Codex") {
+		t.Fatalf("%+v", res)
 	}
 }
 
@@ -396,6 +427,21 @@ func TestADeadCodexHookInFrontOfAnotherIsReportedAndLeft(t *testing.T) {
 	}
 	if raw, _ := os.ReadFile(file); string(raw) != body {
 		t.Fatalf("the file was changed: %s", raw)
+	}
+}
+
+func TestOneDeadCodexHookThatMustStayDoesNotKeepTheOthers(t *testing.T) {
+	f := newHostFixture(t, "codex")
+	file := filepath.Join(f.home, ".codex", "hooks.json")
+	dead, _ := json.Marshal(`sh "` + f.current + `/core/hooks/gone" codex x`)
+	blocked := `[{"hooks":[{"type":"command","command":` + string(dead) + `},{"type":"command","command":"other"}]}]`
+	writeFixtureFile(t, file, `{"hooks":{"Stop":`+blocked+`,"PreCompact":`+blocked+`,"SessionStart":[{"hooks":[{"type":"command","command":`+string(dead)+`}]}]}}`)
+	res := f.operate(OpUninstall, "codex")
+	if got := res.Hosts[0].Stray; len(got) != 1 || !got[0].Blocked || !strings.Contains(got[0].Detail, "Stop, PreCompact") || len(res.Problems) != 1 || res.Status != "complete" {
+		t.Fatalf("%+v", res)
+	}
+	if raw, _ := os.ReadFile(file); strings.Count(string(raw), "gone") != 2 {
+		t.Fatalf("the dead hook of SessionStart stays: %s", raw)
 	}
 }
 
