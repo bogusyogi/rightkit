@@ -3,11 +3,12 @@
 // themselves: npm for `registry.npm`, crates.io for `registry.cargo`. The record had been edited by hand in release commits, so
 // it fell behind (it said @rightkit/release 0.6.104 while npm had 0.6.118). Run after a publish; commit the result.
 //   node scripts/refresh-registry-record.mjs [--check] [--only <name>]...
-// --check exits 1 when the record differs from the registries and writes nothing. Network: pnpm view (the npm registry) and the crates.io API only.
+// --check exits 1 when the record differs from the registries and writes nothing. Network: pnpm view (the npm registry) and the crates.io index only.
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { cargoIndexLatest } from "../packages/release/cargo-registry-readback.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const RECORD = path.join(root, "packages/release/rightkit-versions.json");
@@ -21,12 +22,11 @@ export function npmLatest(name, run = spawnSync) {
   return semver.test(v) ? { version: v } : { error: `pnpm view returned ${JSON.stringify(v)}` };
 }
 export async function cratesLatest(name, get = fetch) {
-  const res = await get(`https://crates.io/api/v1/crates/${encodeURIComponent(name)}`, { headers: { "user-agent": "rightkit-registry-record" } });
-  if (!res.ok) return { error: `crates.io HTTP ${res.status}` };
-  const v = (await res.json())?.crate?.max_stable_version ?? null;
-  return v && semver.test(v) ? { version: v } : { error: `crates.io returned ${JSON.stringify(v)}` };
+  try {
+    const v = await cargoIndexLatest(name, get);
+    return v ? { version: v } : { error: `the crates.io index has no stable version of ${name}` };
+  } catch (error) { return { error: error.message }; }
 }
-
 /** The registry record with every recorded entry set to what its registry serves; never adds or removes a name. */
 export async function refreshed(record, { npm = npmLatest, crates = cratesLatest, only = [] } = {}) {
   const next = structuredClone(record);

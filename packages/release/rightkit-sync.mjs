@@ -2,6 +2,7 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { cargoIndexLatest } from "./cargo-registry-readback.mjs";
 
 const packageRoot = path.dirname(fileURLToPath(import.meta.url));
 const rightkitRoot = path.resolve(packageRoot, "..", "..");
@@ -102,14 +103,14 @@ async function fetchJson(fetchImpl, url) {
 
 export async function registryLatest({ crates, packages }, { fetchImpl = fetch, concurrency = 6 } = {}) {
   const jobs = [
-    ...crates.map((name) => ({ registry: "cargo", name, url: `https://crates.io/api/v1/crates/${name}`, pick: (body) => body?.crate?.max_stable_version ?? null })),
+    ...crates.map((name) => ({ registry: "cargo", name })),
     ...packages.map((name) => ({ registry: "npm", name, url: `https://registry.npmjs.org/${name.replace("/", "%2f")}`, pick: (body) => body?.["dist-tags"]?.latest ?? null })),
   ];
   const results = []; let cursor = 0;
   const worker = async () => {
     while (cursor < jobs.length) {
       const job = jobs[cursor]; cursor += 1;
-      results.push({ registry: job.registry, name: job.name, version: job.pick(await fetchJson(fetchImpl, job.url)) });
+      results.push({ registry: job.registry, name: job.name, version: job.registry === "cargo" ? await cargoIndexLatest(job.name, fetchImpl) : job.pick(await fetchJson(fetchImpl, job.url)) });
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, worker));
