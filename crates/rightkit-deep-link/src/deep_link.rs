@@ -155,11 +155,9 @@ pub fn scheme_owner(scheme: &str, executable: &std::path::Path) -> SchemeOwner {
 /// Remove the current user's registration of `scheme`, only when it is `executable`'s own.
 /// `Ok(false)` means there was nothing of ours to remove.
 pub fn unregister_scheme(scheme: &str, executable: &std::path::Path) -> Result<bool, String> {
-    if scheme_owner(scheme, executable) != SchemeOwner::Ours {
-        return Ok(false);
-    }
+    let ours = scheme_owner(scheme, executable) == SchemeOwner::Ours;
     #[cfg(windows)]
-    {
+    if ours {
         use std::os::windows::process::CommandExt;
         let out = std::process::Command::new("reg.exe")
             .creation_flags(0x0800_0000)
@@ -170,7 +168,7 @@ pub fn unregister_scheme(scheme: &str, executable: &std::path::Path) -> Result<b
             return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
         }
     }
-    Ok(true)
+    Ok(ours)
 }
 
 #[cfg(windows)]
