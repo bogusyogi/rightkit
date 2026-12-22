@@ -42,7 +42,7 @@ export const FIND_COMPUTE_SOURCE = String.raw`function vrFindCompute(text, q, op
     var lo = s.toLowerCase();
     if (lo.length === s.length) return lo;
     var parts = "";
-    for (var ch of s) { var l = ch.toLowerCase(); parts += l.length === ch.length ? l : ch; }
+    for (var ch of s) { var l = ch === "\u0130" ? "i" : ch.toLowerCase(); parts += l.length === ch.length ? l : ch; }
     return parts;
   };
   var hay = matchCase ? text : fold(text);

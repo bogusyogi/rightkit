@@ -1,6 +1,9 @@
 // Shared PDF viewer primitives: @rightkit/pdf-ui's zoom/DPR/rotation/timeout helpers plus
 // the host app brand find-highlight colors, text-layer highlighter, and thumbnail width.
-import { highlightSpan as highlightSpanWithMarks } from "@rightkit/pdf-ui";
+import {
+  highlightSpan as highlightSpanWithMarks,
+  highlightTextLayer as highlightTextLayerWithMarks,
+} from "@rightkit/pdf-ui";
 
 export {
   boundedCanvasDpr,
@@ -32,11 +35,26 @@ export interface Match {
 export function highlightSpan(
   span: HTMLElement,
   q: string,
-  options?: { matchCase?: boolean; wholeWord?: boolean },
+  options?: { matchCase?: boolean; wholeWord?: boolean; regex?: boolean },
 ) {
   highlightSpanWithMarks(span, q, {
     matchCase: options?.matchCase,
     wholeWord: options?.wholeWord,
+    regex: options?.regex,
+    markBg: MARK_BG,
+  });
+}
+
+/** Mark every match in a pdf.js text layer, also one that crosses spans. */
+export function highlightTextLayer(
+  layer: HTMLElement,
+  q: string,
+  options?: { matchCase?: boolean; wholeWord?: boolean; regex?: boolean },
+) {
+  highlightTextLayerWithMarks(layer, q, {
+    matchCase: options?.matchCase,
+    wholeWord: options?.wholeWord,
+    regex: options?.regex,
     markBg: MARK_BG,
   });
 }

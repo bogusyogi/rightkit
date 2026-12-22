@@ -41,6 +41,9 @@ import type { HtmlDocumentProps } from "./HtmlDocumentProps.js";
 
 export type { HtmlDocumentProps } from "./HtmlDocumentProps.js";
 
+/** A link or asset that starts at the site root (`/style.css`), but not `//host`. */
+const ROOT_RELATIVE_LINK = /(?:=\s*["']?|url\(\s*["']?)\/(?![/>])/i;
+
 /**
  * One tab = one local-site session. The tab is identified by `entryPath`; `activePath` is the page
  * currently shown and may roam to sub-pages as the user navigates (always under the entry folder —
@@ -637,7 +640,8 @@ export function HtmlDocument({
         hoveredLink,
         pickingRoot,
         onChooseSiteRoot: () => void handleChooseSiteRoot(),
-        showSiteRootNotice: !!siteRoot && siteRoot.markerFound === false,
+        showSiteRootNotice:
+          siteRoot?.markerFound === false && ROOT_RELATIVE_LINK.test(activeBuffer ?? ""),
         error,
         nonce,
         srcDoc,

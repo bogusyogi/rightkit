@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.6
+
+- Fixed: a web page can no longer open the print dialog on its own; only a print the person asked for is accepted.
+
 ## 0.3.5
 
 - Fixed: a web page in a hidden tab now really slows down. Its timers used to keep running at full speed, because the page started them before the rule was in place.

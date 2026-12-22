@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.6
+
+- Added: `searchRegexProblem` says whether a pattern has a syntax error or could take too long to run.
+- Fixed: `i` finds a capital dotted `İ` in web pages and MDX when case is ignored.
+
 ## 0.3.5
 
 - Fixed: Escape, or a click outside, on the “File changed on disk” question no longer counts as “Keep my changes”. A host passes `onDismiss` to tell the two apart.
