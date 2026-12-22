@@ -66,6 +66,33 @@ function makeGoGateSnapshot({ gateHome, repo, commit = repo.commit, rkey = goGat
   return real(snapshot);
 }
 
+test("a gate step in the repository's own folder builds from that folder, and a folder at another commit does not", () => {
+  const tmp = real(fs.mkdtempSync(path.join(os.tmpdir(), "rk-go-in-place-")));
+  try {
+    const repo = makePrimaryRepo(path.join(tmp, "heardright"));
+    const appRoot = path.join(repo.root, "tauri-app-next");
+    const target = path.join(tmp, "gate-home", "builds", goGateRepoKey(repo.commonDir), "out", "tauri-app-next");
+    const env = { GATE_COMMIT: repo.commit, GATE_HOME: path.join(tmp, "gate-home"), GATE_WORKSPACE: "tauri-app-next", GATE_LANE: "build", CARGO_TARGET_DIR: target };
+    const split = readSourceSplit({ env, cwd: appRoot });
+    assert.deepEqual({ ...split }, {
+      checkout: repo.root, snapshot: repo.root, commit: repo.commit, tree: repo.tree, appDir: "tauri-app-next", commonDir: repo.commonDir,
+      appRoot, checkoutAppRoot: appRoot, stage: "build",
+    });
+    const source = resolveReleaseSource({ cwd: appRoot, env });
+    assert.doesNotThrow(() => assertReleaseSource(source, { commandId: "right-release build", env, skipCleanCheck: true }));
+    assert.doesNotThrow(() => assertInsideSource(source, path.join(appRoot, "right-release.config.mjs"), "the release config"));
+    // The build output is outside the app, in the gate's own folder: ViewRight's first build on disk was refused for that.
+    assert.equal(isSplitArtifactEnv(env, appRoot), true);
+    const context = splitArtifactContext({ cwd: appRoot, env, resolveTargetRoot: () => target });
+    assert.equal(resolveArtifactPath("src-tauri/target/release/app", context), path.join(target, "release", "app"));
+
+    fs.writeFileSync(path.join(repo.root, "later.txt"), "later\n");
+    git(repo.root, ["add", "."]);
+    git(repo.root, ["commit", "-q", "-m", "later"]);
+    assert.equal(readSourceSplit({ env, cwd: path.join(appRoot, "src-tauri") }), null);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 test("readSourceSplit and resolveReleaseSource recognize Go gate linkGit snapshot for both GATE_LANE=package and GATE_LANE=build", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rk-go-split-"));
   try {
@@ -126,7 +153,7 @@ test("readSourceSplit and resolveReleaseSource recognize Go gate linkGit snapsho
       fs.mkdirSync(gateCargoTarget, { recursive: true });
       const gateTargetEnv = { ...env, CARGO_TARGET_DIR: gateCargoTarget };
       assert.equal(isSplitArtifactEnv(gateTargetEnv, snapshotAppRoot), true);
-      assert.equal(isSplitArtifactEnv(gateTargetEnv, repo.root), false);
+      assert.equal(isSplitArtifactEnv(gateTargetEnv, tmp), false);
       const artifactCtx = splitArtifactContext({
         cwd: snapshotAppRoot,
         env: gateTargetEnv,
@@ -190,10 +217,10 @@ test("readSourceSplit fails closed on Go gate snapshot HEAD mismatch, repoKey sp
       null,
     );
 
-    // 2. Running in primary checkout (outside $GATE_HOME/builds/<rkey>/src) returns null.
+    // 2. Running in no checkout at all returns null.
     assert.equal(
       readSourceSplit({
-        cwd: repo.root,
+        cwd: tmp,
         env: { GATE_COMMIT: repo.commit, GATE_HOME: gateHome, GATE_WORKSPACE: "tauri-app-next", GATE_LANE: "package" },
       }),
       null,

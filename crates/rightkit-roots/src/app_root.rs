@@ -35,6 +35,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use rightkit_fs::{AtomicWriteOptions, AtomicWriter, FsError, ReplaceMode};
 
@@ -486,6 +487,10 @@ pub struct MigrateOptions {
     optional_link: Option<OptionalLinkPolicy>,
     excluded: Vec<PathBuf>,
     pub(crate) included: Option<Vec<PathBuf>>,
+    /// [`AppRoot::migrate_at_launch`]: an interrupted copy is removed & made again.
+    restart: bool,
+    /// What the destination held before the first copy, so a restart removes only copied entries.
+    before: Option<Vec<PathBuf>>,
 }
 
 impl fmt::Debug for MigrateOptions {
@@ -536,6 +541,9 @@ impl MigrateOptions {
         if let Some(roots) = &self.included {
             body["version"] = serde_json::json!(SELECTED_STATE_VERSION);
             body["selected_roots"] = serde_json::json!(roots);
+        }
+        if let Some(before) = &self.before {
+            body["destination_before"] = serde_json::json!(before);
         }
         body
     }
@@ -925,6 +933,74 @@ impl AppRoot {
         Ok(())
     }
 
+    /// [`AppRoot::migrate_from`] for an app's startup, before any store opens. A launch is not
+    /// refused for something the next launch would not meet either:
+    ///
+    /// * a finished migration returns `AlreadyMigrated` without taking the writer lock, so launches
+    ///   at the same moment do not refuse each other;
+    /// * a root that already holds `store` (the app's main file, relative to the root) and has no
+    ///   recorded migration of `src` is in use: nothing is copied over it (`NothingToMigrate`);
+    /// * while another launch migrates, this one waits up to `wait`, then returns `WriterBusy`;
+    /// * a copy that stopped part way is removed and made again, because `src` may have changed
+    ///   since. Only entries the copy added are removed: what the destination held before is
+    ///   recorded in the state file. A partial copy recorded by an earlier version has no such
+    ///   record, so it is finished the way `migrate_from` does.
+    ///
+    /// A destination file that was there before and differs is still `Collision`, never replaced.
+    pub fn migrate_at_launch(
+        &self,
+        src: &Path,
+        store: impl AsRef<Path>,
+        wait: Duration,
+    ) -> Result<MigrationOutcome, AppRootError> {
+        let store = self.path(store)?;
+        let deadline = Instant::now() + wait;
+        let mut opts = MigrateOptions::strict();
+        opts.restart = true;
+        loop {
+            match self.migration_state(src)? {
+                Some(state) if state.is_usable() => return Ok(MigrationOutcome::AlreadyMigrated),
+                None if store.try_exists()? => return Ok(MigrationOutcome::NothingToMigrate),
+                _ => {}
+            }
+            match self.migrate_impl(src, &opts, &make_link) {
+                Err(AppRootError::WriterBusy(_)) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                result => return result.map(MigrationReport::into_outcome),
+            }
+        }
+    }
+
+    /// Everything under the root except the migration's own files & the writer lock.
+    fn held(&self) -> Result<Vec<Entry>, AppRootError> {
+        let opts = MigrateOptions::strict()
+            .preserve_links(true)
+            .skip_ephemeral_specials(true)
+            .skip_reparse_points(true)
+            .exclude(WRITER_LOCK);
+        let mut entries = Vec::new();
+        collect(&self.root, Path::new(""), &opts, &mut entries)?;
+        Ok(entries)
+    }
+
+    /// Remove what an interrupted copy added; `before` stays. The caller holds the writer lock.
+    fn remove_copied(&self, before: &[PathBuf]) -> Result<(), AppRootError> {
+        // A directory is listed before its contents, so the reverse order empties it first.
+        for entry in self.held()?.iter().rev() {
+            let rel = entry.rel();
+            if before.iter().any(|kept| kept == rel) {
+                continue;
+            }
+            let path = self.root.join(rel);
+            match entry {
+                Entry::Dir { .. } => fs::remove_dir(path)?,
+                _ => fs::remove_file(path)?,
+            }
+        }
+        Ok(())
+    }
+
     /// The completion state of the migration of `src` into this app root: `None` when no migration
     /// of `src` has started here (or `src` does not exist), otherwise what the last run left.
     /// `Incomplete` means the destination must not be used and the old root stays the authority. A
@@ -1166,6 +1242,23 @@ impl AppRoot {
                     .map_err(|_| AppRootError::PathEscape("invalid selected scope".into()))?;
                 roots.extend(previous);
                 *roots = normalize_roots(std::mem::take(roots))?;
+            }
+        }
+        if effective.restart {
+            effective.before = match &prior {
+                Some((MigrationState::Incomplete, state)) => state
+                    .get("destination_before")
+                    .and_then(|before| serde_json::from_value(before.clone()).ok()),
+                Some(_) => None,
+                // `None` when a name cannot be written down: then nothing is ever removed.
+                None => self
+                    .held()?
+                    .iter()
+                    .map(|entry| entry.rel().to_str().map(PathBuf::from))
+                    .collect(),
+            };
+            if let (Some(_), Some(before)) = (&prior, &effective.before) {
+                self.remove_copied(before)?;
             }
         }
         let opts = &effective;

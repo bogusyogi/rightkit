@@ -360,7 +360,16 @@ export function checkApp(root, { data = loadData(), profile, amendments = [], de
     const successor = (row.satisfiedBy ?? []).filter((o) => judge({ ...o, rows: [row.id] }, facts).status === "ok");
     if (successor.length) row.owners = successor;
   }
-  const owners = [...requirements(applicable).values()].map((req) => { const result = judge(req, facts); return { ...result, declarationStatus: result.status }; });
+  // A package whose published dependencies include an owner declares it for the app; only the cargo owners it names.
+  const carried = new Map();
+  for (const carrier of data.carriers ?? []) {
+    if (judge({ ...carrier, rows: [] }, facts).status === "ok") for (const owner of carrier.carries) carried.set(owner, carrier.name);
+  }
+  const owners = [...requirements(applicable).values()].map((req) => {
+    const result = judge(req, facts);
+    if (result.status === "missing" && req.ecosystem === "cargo" && carried.has(req.name)) return { ...result, status: "ok", declarationStatus: "ok", carriedBy: carried.get(req.name) };
+    return { ...result, declarationStatus: result.status };
+  });
   const profileStatus = !data.profiles[active] ? "unknown-profile" : (data.profiles[active].ratified === false || !data.rows.some((r) => r.profile === active)) ? "unratified" : null;
   if (profileStatus) {
     problems.push(`profile "${active}" is ${profileStatus === "unratified" ? "unratified or has no rows" : "unknown"}; no mandatory set is checked`);

@@ -802,7 +802,8 @@ if (opts.platform === "mac" && runMacPhase("package")) {
   }
 }
 if (command && (opts.platform !== "mac" || runMacPhase("package"))) await runCommand(signStored ? installerCommand(command) : command, root);
-assertNoWebBundleMocksInFrontend("post-package", { required: !opts.dryRun });
+// The sign half compiles nothing: `build-app` read the web files where it built them, and the checkout it signs from may hold none.
+assertNoWebBundleMocksInFrontend("post-package", { required: !opts.dryRun && !signStored });
 
 for (const rel of target.artifacts ?? []) {
   await mustExist(resolveReleaseArtifactPath(root, rel), `missing release artifact: ${rel}`);
@@ -1229,6 +1230,7 @@ async function endBuildHalf(plans) {
 
 // The build half's last act: copy the unsigned payload into `$GATE_TARGET_DIR/app` with unsigned-app.json. The gate stores that folder.
 async function finishBuildApp({ sidecarPlan, externalPlan }) {
+  assertNoWebBundleMocksInFrontend("built", { required: true });
   if (opts.dryRun) { console.log("dry-run: would write the unsigned app and unsigned-app.json to $GATE_TARGET_DIR/app"); return; }
   // The paths the sign half will have: the same target expanded as a plain checkout expands it, with no Cargo target setting.
   let declaredTarget;

@@ -55,8 +55,25 @@ function locateGoGateSnapshot(cwd, env = process.env) {
   };
 }
 
+const inPlaceAnswers = new Map();
+/** The checkout a gate step works in, when the gate runs it in the repository's own folder (Gate after 0.6.12): the checkout is then also
+ * the snapshot, since the gate holds the folder at the commit while the step runs. Null when `cwd` is in no checkout at GATE_COMMIT. */
+function gateCheckoutAt(cwd, env, run) {
+  if (!hasGoGateSnapshotEnv(env)) return null;
+  const commit = String(env.GATE_COMMIT).trim();
+  const key = `${commit} ${cwd}`;
+  if (run === spawnSync && inPlaceAnswers.has(key)) return inPlaceAnswers.get(key);
+  const asked = run("git", ["rev-parse", "HEAD", "HEAD^{tree}", "--show-toplevel", "--git-common-dir"], { cwd, encoding: "utf8", windowsHide: true });
+  const [head, tree, top, common] = asked?.status === 0 ? String(asked.stdout ?? "").split(/\r?\n/) : [];
+  const answer = head === commit && OBJECT_ID.test(tree ?? "") && top && common
+    ? { checkout: real(top), tree, commonDir: real(path.resolve(cwd, common)), appDir: path.relative(real(top), real(cwd)).split(path.sep).join("/") || "." }
+    : null;
+  if (run === spawnSync) inPlaceAnswers.set(key, answer);
+  return answer;
+}
+
 export function isGoGateSnapshotCwd(cwd = process.cwd(), env = process.env) {
-  return locateGoGateSnapshot(cwd, env) !== null;
+  return locateGoGateSnapshot(cwd, env) !== null || gateCheckoutAt(cwd, env, spawnSync) !== null;
 }
 
 function readGoGateSourceSplit({ env, cwd, run, readFile }) {
@@ -68,7 +85,15 @@ function readGoGateSourceSplit({ env, cwd, run, readFile }) {
   if (!path.isAbsolute(gateHome)) throw new SourceSplitError(`GATE_HOME must be an absolute path (got ${JSON.stringify(gateHome)})`);
 
   const located = locateGoGateSnapshot(cwd, env);
-  if (!located) return null;
+  if (!located) {
+    const here = gateCheckoutAt(cwd, env, run);
+    if (!here) return null;
+    const appRoot = here.appDir === "." ? here.checkout : path.join(here.checkout, ...here.appDir.split("/"));
+    return Object.freeze({
+      checkout: here.checkout, snapshot: here.checkout, commit: gateCommit, tree: here.tree, appDir: here.appDir, commonDir: here.commonDir,
+      appRoot, checkoutAppRoot: appRoot, stage: gateLane,
+    });
+  }
   const { rkey, snapshot, appDir } = located;
   const readText = readFile ?? ((file) => fs.readFileSync(file, "utf8"));
 

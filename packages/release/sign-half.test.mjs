@@ -1,6 +1,7 @@
 // The two halves: build-app (a gate step) writes the unsigned app; package (outside the gate) signs what the gate stored and seals it
 // with a producer binding. Nothing here compiles or signs.
 import test from "node:test";
+import { assertMacPolicyReceipt } from "./mac-signed-policy.mjs";
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import fs from "node:fs";
@@ -180,6 +181,19 @@ test("the seal made from a stored input binds as producer, producer.files are th
   assert.match(gateAdmissionRefusal({ gateAdmission: record, commit: COMMIT, readStored: (opts) => changed.readStored({ ...opts, repo: os.tmpdir() }), files: manifest.files, manifest }), /changed digest: app\/build-app\/app\/Demo\.app\/Contents\/MacOS\/demo/);
 });
 
+test("a signed app with a nested helper passes its policy check when sign.entitlements is one path (CodeRight, 22 December 2026)", () => tmp((dir) => {
+  const plist = "<plist><dict/></plist>";
+  fs.writeFileSync(path.join(dir, "app.plist"), plist);
+  const app = path.join(dir, "Demo.app"), embed = "Contents/Library/LoginItems/Helper.app";
+  const signed = (file, identifier) => ({ file, identity: "Developer ID", codesign: "strict-valid", timestampPresent: true, after: { sha256: sha(file) },
+    entitlements: { sha256: sha(plist) }, codePolicy: { identifier, architectures: ["arm64"], entitlementsSha256: sha(plist) } });
+  const receipt = { identity: "Developer ID", files: [signed(app, "demo")], nestedCode: [signed(path.join(app, embed), "demo.helper")] };
+  const target = { macPackage: { nativeHelpers: [{ kind: "app", embed, entitlements: "app.plist", info: { bundleId: "demo.helper" } }] },
+    sign: { prePackageFiles: [{ file: app, entitlements: "app.plist" }], entitlements: "app.plist" } };
+  assertMacPolicyReceipt(receipt, target, dir);
+  assert.throws(() => assertMacPolicyReceipt({ ...receipt, nestedCode: [] }, target, dir), /signed code policy for Contents\/Library\/LoginItems\/Helper\.app/);
+  assert.throws(() => assertMacPolicyReceipt(receipt, { ...target, sign: { ...target.sign, entitlements: { "Contents/Other.app": "app.plist" } } }, dir), /signed code policy for Contents\/Other\.app/);
+}));
 test("an empty gate reply gives no admission record: nothing is admitted on the commit alone", () => {
   const { readStored } = storedReply({ workspaces: { app: { not_stored: [], stored: [] } } });
   const stored = readStored({ commit: COMMIT, to: "compile", requireOutputs: false, repo: os.tmpdir() });
@@ -255,4 +269,7 @@ test("release.mjs finishBuildApp and build-release.mjs signOnly wire collectBuil
   const buildReleaseCode = stripComments(fs.readFileSync(path.join(here, "build-release.mjs"), "utf8"));
   assert.match(releaseCode, /\bcollectBuildAppTools\s*\(/, "release.mjs finishBuildApp must call collectBuildAppTools");
   assert.match(buildReleaseCode, /\bresolveSignOnlyTools\s*\(/, "build-release.mjs signOnly must call resolveSignOnlyTools");
+  // CodeRight, 22 December 2026: signed and notarized, then refused, because only the gate's folder had the web files.
+  assert.match(releaseCode, /async function finishBuildApp\([^)]*\) \{\s*assertNoWebBundleMocksInFrontend\("built", \{ required: true \}\)/, "build-app scans the web files it built");
+  assert.match(releaseCode, /"post-package", \{ required: !opts\.dryRun && !signStored \}/, "the sign half does not need them in its checkout");
 });

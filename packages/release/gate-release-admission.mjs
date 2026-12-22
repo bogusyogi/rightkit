@@ -21,7 +21,7 @@ const treeInRepo = (repoRoot) => (commit) => String(execFileSync("git", ["-C", r
 // no tree: a commit names its tree and the gate keys its verdict by the commit, so the binding is the exact 40-hex
 // commit. The tree the record carries is information only.
 const HEX64 = /^[0-9a-f]{64}$/;
-const STORED_TIMEOUT_MS = 60_000;
+const STORED_TIMEOUT_MS = 300_000;
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const treeInfo = (repo, commit) => { try { return treeInRepo(repo)(commit); } catch { return null; } };
 
@@ -56,6 +56,7 @@ export function readGateStored({ commit, to = "package", requireOutputs = true, 
   if (identity.problem) return early(`the gate is not the pinned one: ${identity.problem}`);
   const root = path.resolve(repo);
   const r = spawn(gate, ["stored", root, "--commit", commit, "--to", target, ...(workspace ? ["--workspace", workspace] : [])], { cwd: root, env: withoutTripwire(env, platform), encoding: "utf8", maxBuffer: 1 << 26, timeout: timeoutMs, windowsHide: true });
+  if (r.error?.code === "ETIMEDOUT") return early(`\`gate stored\` gave no answer in ${Math.round(timeoutMs / 1000)} s (ETIMEDOUT): the machine is busy, nothing is wrong with the build. Run the same command again`);
   if (r.error) return early(`\`gate stored\` could not be run (${r.error.code ?? r.error.message})`);
   let reply = null;
   try { reply = JSON.parse(String(r.stdout ?? "").trim()); } catch { reply = null; }

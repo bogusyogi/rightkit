@@ -34,7 +34,7 @@ rightkit-http = { version = "0.4.2", features = ["gzip", "untrusted", "async"], 
 rightkit-license = { version = "0.3.6", features = ["client"], path = "../rightkit-license" }
 rightkit-llm = { version = "0.8.0", path = "../rightkit-llm" }
 rightkit-logs = { version = "0.4.6", features = ["token-hash"], path = "../rightkit-logs" }
-rightkit-roots = { version = "0.3.1", path = "../rightkit-roots" }
+rightkit-roots = { version = "0.3.3", path = "../rightkit-roots" }
 rightkit-sidecar = { version = "0.3.4", path = "../rightkit-sidecar" }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
 dirs = "=7.0.0"

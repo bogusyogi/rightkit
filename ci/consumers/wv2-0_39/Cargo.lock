@@ -3260,7 +3260,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-roots"
-version = "0.3.1"
+version = "0.3.3"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-fs",

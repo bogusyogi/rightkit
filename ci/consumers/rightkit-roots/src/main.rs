@@ -126,6 +126,58 @@ fn main() -> Result<(), Box<dyn Error>> {
     ));
     ok("AppRoot::migrate_from: Migrated, AlreadyMigrated, NothingToMigrate");
 
+    // Startup migration: safe to repeat, safe at the same moment, safe after an interruption.
+    let wait = std::time::Duration::from_secs(30);
+    let launched = scratch.app_root("RkLaunch")?;
+    fs::write(launched.root().join("kept.txt"), b"was here first")?;
+    std::thread::scope(|scope| {
+        let launches: Vec<_> = (0..6)
+            .map(|_| scope.spawn(|| launched.migrate_at_launch(&legacy, "a.txt", wait)))
+            .collect();
+        for launch in launches {
+            launch
+                .join()
+                .expect("a launch does not panic")
+                .expect("a launch is not refused");
+        }
+    });
+    {
+        let _writer = launched.lock_writer()?;
+        assert!(matches!(
+            launched.migrate_at_launch(&legacy, "a.txt", std::time::Duration::ZERO)?,
+            MigrationOutcome::AlreadyMigrated
+        ));
+    }
+    let state = launched.root().join(rightkit_roots::MIGRATION_STATE);
+    let text = fs::read_to_string(&state)?;
+    assert!(text.contains("kept.txt"));
+    // An interrupted copy: the source changed & lost a file since.
+    fs::write(&state, text.replace("\"ready\"", "\"incomplete\""))?;
+    fs::remove_file(launched.root().join(rightkit_roots::MIGRATION_MARKER))?;
+    fs::write(legacy.join("a.txt"), b"alpha two")?;
+    fs::remove_file(legacy.join("sub").join("b.txt"))?;
+    assert_eq!(
+        launched.migration_state(&legacy)?,
+        Some(MigrationState::Incomplete)
+    );
+    assert!(matches!(
+        launched.migrate_at_launch(&legacy, "a.txt", wait)?,
+        MigrationOutcome::Migrated { files: 1, .. }
+    ));
+    assert_eq!(fs::read(launched.root().join("a.txt"))?, b"alpha two");
+    assert!(!launched.root().join("sub").join("b.txt").exists());
+    assert_eq!(
+        fs::read(launched.root().join("kept.txt"))?,
+        b"was here first"
+    );
+    // A root that already holds the store is in use: the old folder is left alone.
+    let used = scratch.app_root("RkUsed")?;
+    fs::write(used.root().join("a.txt"), b"newer")?;
+    assert!(matches!(
+        used.migrate_at_launch(&legacy, "a.txt", wait)?,
+        MigrationOutcome::NothingToMigrate
+    ));
+    assert_eq!(fs::read(used.root().join("a.txt"))?, b"newer");
     // The exclusive lock file.
     let lock_path = scratch.root().join("consumer.lock");
     let held = try_lock_exclusive(&lock_path)?.expect("first lock is taken");
@@ -149,6 +201,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     assert_eq!(folder_id.org, Some(SUITE_DIR_NAME));
     ok("app_dirs and StateDir re-exports");
 
-    println!("OK rightkit-roots 0.3.1 (registry consumer)");
+    println!("OK rightkit-roots 0.3.2 (registry consumer)");
     Ok(())
 }
