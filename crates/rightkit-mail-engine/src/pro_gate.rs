@@ -98,6 +98,18 @@ fn pro_check() -> Result<&'static ProCheck, LicenseError> {
     Ok(CHECK.get_or_init(|| check))
 }
 
+/// Whether this device holds Pro now, with a check that could not finish kept apart from "no Pro",
+/// so a paying user is not told they are on the free plan.
+pub(crate) fn holds_pro() -> Result<bool, String> {
+    use rightkit_license::NativeEntitlementError as Refusal;
+    let unknown = "Could not check your Pro licence. Try again.";
+    match pro_check().map_err(|_| unknown)?.require_pro() {
+        Ok(_) => Ok(true),
+        Err(Refusal::NotEntitled | Refusal::InvalidInput) => Ok(false),
+        Err(Refusal::Source(_) | Refusal::Clock(_) | Refusal::Poisoned) => Err(unknown.to_string()),
+    }
+}
+
 /// Whether this device holds Pro now. Gates the semantic index and the engine's Pro status.
 /// Nothing a renderer can write is an input, and every failure is `false`.
 pub fn is_pro() -> bool {

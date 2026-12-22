@@ -138,14 +138,36 @@ fn remove_account(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> 
     })())
 }
 
-/// Credentials the shell needs to start the interactive flow.
+/// The host's account limit without Pro, when `connected` accounts already reach it.
+fn limit_reached(connected: usize) -> Option<usize> {
+    crate::host::host()
+        .licence
+        .free_accounts
+        .filter(|limit| connected >= *limit)
+}
+
+/// Refuse one more account at the limit without Pro. Accounts already connected keep working over
+/// it. Call it without a database lock: the Pro check can wait on the OS credential store.
+fn admit_account(connected: usize) -> Result<(), String> {
+    match limit_reached(connected) {
+        Some(limit) if !crate::pro_gate::holds_pro()? => Err(format!(
+            "The free plan covers {limit} Google accounts. Pro adds more. To sign in again to an account you already have, use Re-auth in Settings."
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Credentials the shell needs to start the interactive flow. Refuses at the account limit before
+/// the browser opens; `add_complete` decides.
 fn add_begin(ctx: &EngineCtx, _params: Value) -> Result<Value, EngineError> {
-    finish(
+    finish((|| {
+        let rows = ctx.read("add_account_limit", db::list_accounts)?;
+        admit_account(rows.len())?;
         require_creds(ctx, "add_account_creds").map(|(client_id, client_secret)| FlowCreds {
             client_id,
             client_secret,
-        }),
-    )
+        })
+    })())
 }
 
 fn connected(rows: &[db::AccountRow], id: &str) -> bool {
@@ -190,7 +212,12 @@ fn add_complete(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
     let p: AddCompleteParams = parse(ADD_COMPLETE, params)?;
     finish((|| {
         // Read first: a locked or unreadable database stores no token.
-        let existed = connected(&ctx.read("add_account_prep", db::list_accounts)?, &p.email);
+        let rows = ctx.read("add_account_prep", db::list_accounts)?;
+        let existed = connected(&rows, &p.email);
+        if !existed {
+            admit_account(rows.len())?;
+        }
+        let admitted = rows.len();
         let previous = ctx.remote().refresh_token(&p.email);
         ctx.remote()
             .write_refresh_token(&p.email, &p.refresh_token)?;
@@ -199,6 +226,14 @@ fn add_complete(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
             let tx = conn
                 .unchecked_transaction()
                 .map_err(|e| format!("add account: {e}"))?;
+            // Again under the writer: two sign-ins can finish together.
+            let rows = db::list_accounts(&tx)?;
+            if !connected(&rows, &email)
+                && rows.len() > admitted
+                && limit_reached(rows.len()).is_some()
+            {
+                return Err("Another account was just connected. Try again.".to_string());
+            }
             db::upsert_account(&tx, &email)?;
             db::audit(&tx, "oauth", Some(&email), "account connected");
             // Full local search is the default; the job is bounded by Gmail

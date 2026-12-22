@@ -98,6 +98,8 @@ pub enum Revocations {
 pub struct LicencePolicy {
     pub app_key: &'static str,
     pub revocations: Revocations,
+    /// How many accounts can be connected without Pro; `None` is no limit.
+    pub free_accounts: Option<usize>,
 }
 
 /// The build-time Google client. No `Debug`: it holds the secret.
