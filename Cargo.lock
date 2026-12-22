@@ -12103,7 +12103,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-google-apis"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "base64 0.23.1",
  "futures",
@@ -12391,7 +12391,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mail-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dirs",
  "futures",

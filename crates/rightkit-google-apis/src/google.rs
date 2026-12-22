@@ -384,6 +384,11 @@ impl Google {
             .map_err(classify_mint_error)
     }
 
+    /// The same number for every client of one account in this process.
+    pub(crate) fn account_key(&self) -> Option<usize> {
+        self.tokens().ok().map(|held| Arc::as_ptr(&held) as usize)
+    }
+
     /// This account's shared token holder, created on first use.
     fn tokens(&self) -> Result<Arc<AccessTokens>, GoogleError> {
         let (client_id, client_secret, refresh_token) = match &self.grant {

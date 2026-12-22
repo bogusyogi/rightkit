@@ -301,6 +301,15 @@ impl SyncService {
                 continue;
             }
             self.wait_for_lock_budget().await;
+            // The first sync comes first: both spend the same Gmail quota.
+            match repos.service_state.get_history_id(&account.id) {
+                Ok(Some(_)) => {}
+                Ok(None) => continue,
+                Err(e) => {
+                    self.record_repo_error("read history cursor", &e);
+                    continue;
+                }
+            }
             let Some(refresh) = repos.credentials.read_refresh_token(&account.id) else {
                 continue;
             };
@@ -421,9 +430,10 @@ impl SyncService {
             )
             .await;
             crate::write_perf_diag(&format!(
-                "SYNC pass ok={} ms={} peak_fetch={} rate_limit_replies={} retry_after_ms={} \
-                 longest_wait_ms={} total_wait_ms={}",
+                "SYNC pass ok={} full={} ms={} peak_fetch={} rate_limit_replies={} \
+                 retry_after_ms={} longest_wait_ms={} total_wait_ms={}",
                 result.is_ok(),
+                matches!(result, Ok(crate::gmail::SyncWork::Full(_))),
                 started.elapsed().as_millis(),
                 stats.peak_parallel_fetches,
                 stats.rate_limit_replies,

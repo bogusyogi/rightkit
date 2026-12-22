@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.8.1
+- Fix: the accent colour row is `.rk-accent-swatches`. As `.rk-swatches` it restyled the preset swatches of react-shell's `AppearanceMenu` once Settings had loaded, and they drew empty.
+
 ## 0.8.0
 Additive props and a suite restyle; no export removed. Built and screenshotted in Chromium (light) through CodeRight's desktop app.
 
