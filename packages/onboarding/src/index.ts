@@ -91,3 +91,12 @@ export type {
   SettingsLegalReceiptPortOptions,
 } from "./legal-settings.js";
 export { useStepReady } from "./ready-sync.js";
+export { createLegalContract, legalReceiptCurrent } from "./legal-contract.js";
+export type { LegalDocumentLink, ManifestLegalContract } from "./legal-contract.js";
+export { useLegalReceiptGate } from "./legal-gate.js";
+export type {
+  LegalReceiptGate,
+  LegalReceiptGateState,
+  LegalReceiptGateStatus,
+  UseLegalReceiptGateOptions,
+} from "./legal-gate.js";

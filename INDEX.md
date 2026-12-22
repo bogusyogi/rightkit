@@ -304,7 +304,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/media-gen-ui` | npm | 0.2.1 | 0.2.1 | 0.2.1 | ok |  | media-gen-ui | Media-generation UI components (generate form, jobs, gallery, voices, models, recipes and production panels) over a host-supplied engine client. |
 | `@rightkit/media-ui` | npm | 0.3.6 | 0.3.6 | 0.3.6 | ok |  | media-ui | Brand-neutral media player and image viewer/editor for Right Suite apps. |
 | `@rightkit/ml-lab` | private | 0.2.0 | none recorded |  | private | rk-asr-wer, rk-bundle-qualify | ml-lab | Private ASR model tooling: a bake-off adapter contract with ten model adapters, a WER scorer, a bundle-size qualifier, and CoreML conversion and benchmark scripts. |
-| `@rightkit/onboarding` | npm | 0.6.13 | 0.6.13 | 0.6.13 | ok |  | onboarding-ui | First-run onboarding framework: ordered steps, progress, skip/resume, legal gate first, permissions, model download and licence/trial steps. |
+| `@rightkit/onboarding` | npm | 0.6.14 | 0.6.13 | 0.6.14 | staged, not yet published |  | onboarding-ui | First-run onboarding framework: ordered steps, progress, skip/resume, legal gate first, permissions, model download and licence/trial steps. |
 | `@rightkit/outdated` | npm | 0.3.1 | 0.3.1 | 0.3.1 | ok | right-update | dependency-updates | Per-repo dependency updater: check, apply, gate and land for cargo, pnpm, swiftpm and external-tool pins, plus a scheduled run (launchd, Task Scheduler). |
 | `@rightkit/pdf-ui` | npm | 0.3.1 | 0.3.1 | 0.3.1 | ok |  | pdf-ui | Brand-neutral read-only PDF viewer (pdf.js) for Right Suite apps. |
 | `@rightkit/platform-ui` | npm | 0.4.6 | 0.4.6 | 0.4.6 | ok |  | platform-ui | Brand-neutral platform, shortcut, and window-control primitives for Right Suite apps. |

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.14
+
+- Added `createLegalContract(text)`: the agreement from the exact text of a `@rightkit/legal` manifest file, with its acceptance version, the SHA-256 of the file, the document links, the declared document set and `isCurrent(receipt)`. Also `legalReceiptCurrent(receipt, contract)` for any `{ version, documentsHash }`. Additive.
+- Added `useLegalReceiptGate({ port, contract, onError })`: `checking`, `required` or `accepted`, with the accepted date. A missing, historical or malformed receipt and a failed read all keep it closed. Additive.
+
 ## 0.6.13
 
 - F08 (Adrian, 7 December 2026: "speech, push-to-talk and microphone modules move to @rightkit/onboarding/speech. The root re-exports them for one minor, then drops them at the next major."; bogusyogi/rightkit#2099): new subpath export `@rightkit/onboarding/speech` with the recognition check (`useRecognitionCheck`, `createInvokeRecognitionCheckPort`), setup recording (`useSetupRecording`, microphone check and shortcut capture), the microphone meter (`useMicLevel`, `clampMicLevel`, `micMeterActiveBars`, `micMeterBarHeight`) and push-to-talk matching (`platformPttMatcher`, `resolvePttKey`), with their types. The root still exports them, marked `@deprecated`; the next major drops them from the root. Consumers repoint: HeardRight and CodeRight (issues filed in their repositories).
