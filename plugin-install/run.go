@@ -118,6 +118,13 @@ func RunHostOperation(specs []HostSpec, env HostEnv, op string, opts HostOperati
 			result.Status = "failed"
 		}
 	}
+	for _, h := range result.Hosts {
+		for _, f := range h.Stray {
+			if opts.Confirm && f.Blocked {
+				result.Problems = append(result.Problems, h.ID+": "+f.File+": "+f.Detail)
+			}
+		}
+	}
 	removeOld(selected, env, op, opts.Confirm, &result)
 	return result, nil
 }
@@ -281,6 +288,10 @@ func planHost(spec HostSpec, env HostEnv, op string, before HostStatus, covered 
 		}
 	}
 	for _, f := range before.Stray {
+		if f.Blocked {
+			steps = append(steps, HostStep{Host: spec.ID, Kind: "skip", File: f.File, Status: "skipped", Detail: "left in place: " + f.Detail})
+			continue
+		}
 		steps = append(steps, HostStep{Host: spec.ID, Kind: "edit", File: f.File, Status: "planned", Detail: "remove stray state: " + f.Detail})
 	}
 	if missingBinary && before.binaryError != nil {

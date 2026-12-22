@@ -20,7 +20,7 @@ The fields are in `plugin-install/product.go`; the command reads the same names 
 }
 ```
 
-Each product has marketplace names of its own. A harness keeps one folder for a name, so two products under one name would replace each other. A name that is registered for another folder with plugins of others in it is refused, and never removed.
+Each product has marketplace names of its own. A harness keeps one folder for a name, so two products under one name would replace each other. A name that is registered for another folder with plugins of others in it, or from an address, is refused, and never removed.
 
 The payload folder holds:
 
@@ -38,13 +38,13 @@ Keep the payload at one path that stays the same across releases. Claude Code re
 
 Earlier registrations stay when step 3 fails and while the new plugin is switched off in Claude Code. In Codex they also stay until the user has approved every hook of the new plugin, because Codex does not run a plugin's hooks before that. The step then reads `waiting`; run the command again after the approval. Nothing here approves a hook. A hook definition this module cannot read counts as not approved; in `.codex-plugin/plugin.json`, `hooks` is a file or a list of files.
 
-A group that becomes empty in `~/.codex/hooks.json` stays there. Codex keeps approvals by position, and removing the group would cost other programs theirs. For the same reason an old hook that has another program's hook behind it in one group is left and reported.
+A group that becomes empty in `~/.codex/hooks.json` stays there. Codex keeps approvals by position, and removing the group would cost other programs theirs. For the same reason an old hook that has another program's hook behind it in one group is left and reported; so is a hook of the product itself that starts nothing any more (`stray` with `blocked`).
 
 With `removeMarketplace` an old marketplace goes too, unless it offers another plugin or another plugin came from it. Removing a marketplace uninstalls everything that came from it.
 
-One part of `contains` must hold the product's `id`. A command matches when it ends with `suffix` and holds every one of `contains`; case and the kind of slash do not matter. Write enough of the path that no other program matches: `/gate` is also in `/gateway`.
+One part of `contains`, four characters or longer, must hold the product's `id`. A command matches when it ends with `suffix` and holds every one of `contains`; case and the kind of slash do not matter. Write enough of the path that no other program matches: `/gate` is also in `/gateway`.
 
-A hook file that cannot be parsed, for example one with comments, is left alone and reported. `hookLauncher`, for the harnesses that take hooks from a file of theirs, has a file name that holds the `id`.
+A hook file that cannot be parsed, for example one with comments, is left alone and reported: an install then ends as `registered`, an uninstall as `complete` with a line in `problems`. `hookLauncher`, for the harnesses that take hooks from a file of theirs, has a file name that holds the `id`.
 
 ## Command
 

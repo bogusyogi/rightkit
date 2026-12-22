@@ -3,6 +3,7 @@ package plugininstall
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -15,6 +16,8 @@ type StrayFinding struct {
 	Kind   string `json:"kind"`
 	File   string `json:"file"`
 	Detail string `json:"detail"`
+	// Blocked is a leftover that is reported and not taken out, with the reason in Detail.
+	Blocked bool `json:"blocked,omitempty"`
 }
 
 // FindStray scans the files a spec lists and reports removable leftovers.
@@ -41,7 +44,11 @@ func FindStray(spec HostSpec, env HostEnv) []StrayFinding {
 				out = append(out, StrayFinding{Kind: s.Kind, File: path, Detail: d})
 			}
 		case StrayCodexDeadHook:
-			if _, dead, err := withoutHooks(raw, deadCodexHook(env), true); err == nil && dead > 0 {
+			_, dead, err := withoutHooks(raw, deadCodexHook(env), true)
+			if errors.Is(err, errHookBehind) {
+				out = append(out, StrayFinding{Kind: s.Kind, File: path, Detail: err.Error(), Blocked: true})
+			}
+			if err == nil && dead > 0 {
 				out = append(out, StrayFinding{Kind: s.Kind, File: path, Detail: fmt.Sprintf("%d hook(s) start %s from %s/%s, where no release keeps a program", dead, env.Product.DisplayName, filepath.ToSlash(env.Current), env.Product.DeadCodexHooks)})
 			}
 		}
@@ -159,7 +166,7 @@ func RemoveStray(spec HostSpec, env HostEnv) ([]string, error) {
 			next, err = dropPiLegacyEntries(raw, path, env.Current)
 		case StrayCodexDeadHook:
 			var dead int
-			if next, dead, err = withoutHooks(raw, deadCodexHook(env), true); err == nil && dead == 0 {
+			if next, dead, err = withoutHooks(raw, deadCodexHook(env), true); err == nil && dead == 0 || errors.Is(err, errHookBehind) {
 				continue
 			}
 		default:

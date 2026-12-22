@@ -213,7 +213,7 @@ func TestAnOldCodexPluginIsFoundBesideOthers(t *testing.T) {
 	f := newHostFixture(t, "codex")
 	f.env.Product.OldPlugins = []OldPlugin{{Plugin: "legion@right-suite", Harnesses: []string{"codex"}, RemoveMarketplace: true}}
 	config := filepath.Join(f.home, ".codex", "config.toml")
-	const old = "[marketplaces.right-suite]\nsource = '/gone'\n\n[plugins.\"legion@right-suite\"]\nenabled = true\n"
+	old := "[marketplaces.right-suite]\nsource = '" + filepath.Join(t.TempDir(), "gone") + "'\n\n[plugins.\"legion@right-suite\"]\nenabled = true\n"
 	writeFixtureFile(t, config, old)
 	if got := stateOldOf(f, "codex"); len(got) != 2 || got[0].Name != "legion@right-suite" || got[1].Kind != "marketplace" {
 		t.Fatalf("%+v", got)
@@ -325,9 +325,10 @@ func TestAnApprovalThatCannotBeCheckedIsPending(t *testing.T) {
 		t.Errorf("a hook file that cannot be read: %q", got)
 	}
 	f.codexHooks(`{"Stop":[{"hooks":[{"type":"command","command":"a"}]}]}`)
+	writeFixtureFile(t, filepath.Join(f.plugin, "hooks", "hooks.json"), `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"c"}]}]}}`)
 	manifest := filepath.Join(f.plugin, ".codex-plugin", "plugin.json")
 	for hooks, want := range map[string]Approval{
-		`["./core/hooks/codex.json"]`: ApprovalGiven, `["./core/hooks/codex.json","./more.json"]`: ApprovalPending, `{"Stop":[]}`: ApprovalPending,
+		`["./core/hooks/codex.json"]`: ApprovalGiven, `["./core/hooks/codex.json","./more.json"]`: ApprovalPending, `{"Stop":[]}`: ApprovalPending, `null`: ApprovalPending,
 	} {
 		writeFixtureFile(t, filepath.Join(f.plugin, "more.json"), `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"b"}]}]}}`)
 		writeFixtureFile(t, manifest, `{"name":"legion","version":"1.0.1","hooks":`+hooks+`}`)
@@ -367,6 +368,37 @@ func TestAHookFileThatCannotBeReadIsNotCalledClean(t *testing.T) {
 	}
 }
 
+func TestAFileWithoutHooksIsCleanAndUninstallIsNotFailedByOneThatCannotBeRead(t *testing.T) {
+	f, _ := oldClaude(t)
+	f.env.Product.OldPlugins = nil
+	settings := filepath.Join(f.home, ".claude", "settings.json")
+	for _, body := range []string{"", " \n", `{"hooks":null}`, `{}`} {
+		writeFixtureFile(t, settings, body)
+		if got := stateOldOf(f, "claude-code"); len(got) != 0 {
+			t.Errorf("%q: %+v", body, got)
+		}
+	}
+	writeFixtureFile(t, settings, "{ // mine\n}")
+	if res := f.operate(OpUninstall, "claude-code"); res.Status != "complete" || len(res.Problems) != 1 {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestADeadCodexHookInFrontOfAnotherIsReportedAndLeft(t *testing.T) {
+	f := newHostFixture(t, "codex")
+	file := filepath.Join(f.home, ".codex", "hooks.json")
+	dead, _ := json.Marshal(`sh "` + f.current + `/core/hooks/gone" codex stop`)
+	body := `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":` + string(dead) + `},{"type":"command","command":"other"}]}]}}`
+	writeFixtureFile(t, file, body)
+	res := f.operate(OpUninstall, "codex")
+	if got := res.Hosts[0].Stray; len(got) != 1 || !got[0].Blocked || len(res.Problems) != 1 || res.Status != "complete" {
+		t.Fatalf("%+v", res)
+	}
+	if raw, _ := os.ReadFile(file); string(raw) != body {
+		t.Fatalf("the file was changed: %s", raw)
+	}
+}
+
 func TestOldRegistrationsStayWhileTheNewPluginIsSwitchedOff(t *testing.T) {
 	f, _ := oldClaude(t)
 	f.operate(OpInstall, "claude-code")
@@ -397,6 +429,11 @@ func TestAMarketplaceSharedWithOthersIsNeverRemoved(t *testing.T) {
 	}
 	if got := strings.Join(f.runner.joined(), "|"); got != "codex plugin remove legion@legion" {
 		t.Fatalf("ran %q", got)
+	}
+	f.codexConfig("https://example.com/legion.git", "true")
+	f.runner.calls = nil
+	if res := f.operate(OpRefresh, "codex"); res.Status != "failed" || len(f.runner.calls) != 0 || !strings.Contains(res.Steps[0].Detail, "https://example.com") {
+		t.Fatalf("a marketplace from an address was replaced: %+v", res)
 	}
 	config := "[marketplaces.right-suite]\nsource_type = \"git\"\nsource = \"https://example.com/x.git\"\n\n[plugins.\"legion@right-suite\"]\nenabled = true\n"
 	writeFixtureFile(t, filepath.Join(f.home, ".codex", "config.toml"), config)

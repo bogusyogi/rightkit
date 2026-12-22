@@ -100,6 +100,9 @@ func marketplaceConflict(spec HostSpec, env HostEnv) string {
 	if folder == "" || hostSamePath(folder, env.Current) {
 		return ""
 	}
+	if !filepath.IsAbs(folder) {
+		return fmt.Sprintf("the marketplace name %s is registered from %s, and what else comes from there cannot be read here; take it out in %s if %s alone uses it", name, folder, spec.DisplayName, env.Product.DisplayName)
+	}
 	there, err := readMarketplace(folder, spec.Probe.Kind)
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Sprintf("the marketplace name %s belongs to %s, whose plugins cannot be read: %v", name, folder, err)

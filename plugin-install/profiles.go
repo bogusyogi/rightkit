@@ -86,7 +86,7 @@ func RunClaudeProfiles(specs []HostSpec, env HostEnv, op string, confirm bool, d
 		}
 		result, err := RunHostOperation(specs, own, op, HostOperationOptions{Only: []string{"claude-code"}, Confirm: confirm})
 		if err != nil {
-			result = HostOperation{Operation: op, Confirmed: confirm, Status: "failed", Problems: []string{err.Error()}}
+			result = HostOperation{Operation: op, Confirmed: confirm, Status: "failed", Problems: []string{err.Error()}, Steps: []HostStep{}, Hosts: []HostStatus{}}
 		}
 		one.HostOperation = result
 		out = append(out, one)

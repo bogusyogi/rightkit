@@ -30,7 +30,7 @@ const (
 	StateUnreadable  = "unreadable"
 )
 
-// Probe kinds (see hostreg_probe.go) and stray kinds (hostreg_stray.go).
+// Probe kinds (see probe.go) and stray kinds (stray.go).
 const (
 	ProbeClaudePlugins = "claude-plugins"
 	ProbeCodexConfig   = "codex-config"

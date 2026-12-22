@@ -3,6 +3,7 @@ package plugininstall
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -112,7 +113,7 @@ func codexHookKeys(plugin, key string) ([]string, error) {
 		return nil, err
 	}
 	var files []string
-	if len(manifest.Hooks) == 0 {
+	if len(manifest.Hooks) == 0 || string(manifest.Hooks) == "null" {
 		if _, err := os.Stat(hostPath(plugin, "hooks/hooks.json")); os.IsNotExist(err) {
 			return nil, nil
 		}
@@ -184,6 +185,9 @@ func deadCodexHook(env HostEnv) func(string) bool {
 	return func(command string) bool { return strings.Contains(command, old) }
 }
 
+// errHookBehind is a hook that cannot go without moving the one of another program.
+var errHookBehind = errors.New("it has the hook of another program behind it in one group, and Codex keeps approvals by position; take it out by hand")
+
 // withoutHooks takes the matching commands out of a hook file. match is given each
 // command in lower case with forward slashes. Codex keeps its approvals by
 // position (event:group:hook), so with keepPlaces a group left empty stays: without
@@ -192,12 +196,15 @@ func deadCodexHook(env HostEnv) func(string) bool {
 // cannot go without moving that one, and is an error.
 func withoutHooks(raw []byte, match func(string) bool, keepPlaces bool) ([]byte, int, error) {
 	taken := 0
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return raw, 0, nil
+	}
 	root, err := hostParseObject(raw)
 	if err != nil {
 		return nil, 0, err
 	}
 	for i := range root {
-		if root[i].key != "hooks" {
+		if root[i].key != "hooks" || string(root[i].value) == "null" {
 			continue
 		}
 		events, err := hostParseObject(root[i].value)
@@ -229,7 +236,7 @@ func withoutHooks(raw []byte, match func(string) bool, keepPlaces bool) ([]byte,
 							continue
 						}
 						if keepPlaces && len(kept) < n {
-							return nil, 0, fmt.Errorf("a hook of %s has the hook of another program behind it in one group, and Codex keeps approvals by position; take it out by hand", event.key)
+							return nil, 0, fmt.Errorf("an old hook of %s stays: %w", event.key, errHookBehind)
 						}
 						kept = append(kept, hook)
 					}

@@ -73,8 +73,10 @@ func (o OldHook) check(p Product) error {
 	if userHookFiles[o.Harness] == "" {
 		return fmt.Errorf("product %s: old hook: harness %q is not claude-code or codex", p.ID, o.Harness)
 	}
-	if !slices.ContainsFunc(o.Contains, func(part string) bool { return strings.Contains(strings.ToLower(part), p.ID) }) {
-		return fmt.Errorf("product %s: old hook: contains needs a part with %q in it, or the rule would match the hooks of others", p.ID, p.ID)
+	if !slices.ContainsFunc(o.Contains, func(part string) bool {
+		return len(strings.TrimSpace(part)) >= 4 && strings.Contains(strings.ToLower(part), p.ID)
+	}) {
+		return fmt.Errorf("product %s: old hook: contains needs a part of four characters or more with %q in it, or the rule would match the hooks of others", p.ID, p.ID)
 	}
 	return nil
 }
@@ -203,6 +205,7 @@ func marketplaceShared(spec HostSpec, env HostEnv, name string, registered []reg
 // makes the result "registered".
 func removeOld(specs []HostSpec, env HostEnv, op string, confirm bool, result *HostOperation) {
 	var problems []string
+	left := false
 	for i, spec := range specs {
 		st := result.Hosts[i]
 		if len(st.Old) == 0 {
@@ -236,6 +239,11 @@ func removeOld(specs []HostSpec, env HostEnv, op string, confirm bool, result *H
 		}
 		result.Hosts[i] = ProbeHost(spec, env)
 		for _, old := range result.Hosts[i].Old {
+			if old.Kind == "unreadable" {
+				problems = append(problems, spec.ID+": "+old.String())
+				continue
+			}
+			left = true
 			problems = append(problems, fmt.Sprintf("%s: the earlier registration is still there: %s", spec.ID, old))
 		}
 	}
@@ -244,7 +252,9 @@ func removeOld(specs []HostSpec, env HostEnv, op string, confirm bool, result *H
 	}
 	result.Problems = append(result.Problems, problems...)
 	if op == OpUninstall {
-		result.Status = "failed"
+		if left {
+			result.Status = "failed"
+		}
 	} else if result.Status == "complete" {
 		result.Status = "registered"
 	}
