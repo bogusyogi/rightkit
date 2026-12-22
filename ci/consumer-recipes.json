@@ -4544,6 +4544,15 @@
         "README.md": "e8d050cacfd5e0edc252bc9a917fee848cf7488c10f575bb7b14e251350b507d",
         "src/main.rs": "46e5b1d3e21458ce57d0b52d3fb296793eb7a54d3d8b3621827724b414d52300"
       }
+    },
+    "rightkit-mail-tauri": {
+      "pkId": "PK276",
+      "id": "ci/consumers/rightkit-mail-tauri/src/main.rs",
+      "files": {
+        "Cargo.toml": "a7588ea169b56b76beef722f95475d55e221795083f3e5139f397d217a3dd174",
+        "README.md": "701265d583c19820bbffd792d417a1aa59e3418281a76d18d311b95b87509b36",
+        "src/main.rs": "e95a9240c6deabfe6dc5a128aaf2b4ef859eb47a40834605d1cc7ba10b4445ec"
+      }
     }
   }
 }

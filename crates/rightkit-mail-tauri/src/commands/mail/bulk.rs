@@ -1,0 +1,141 @@
+//! Bulk label changes and thread extras. Since engine-split Move 8 every command here
+//! only forwards to the engine (`mail.bulk_action`, `mail.relabel`, `mail.thread_labels`,
+//! `mail.list_aliases`, `mail.snooze_thread`, `mail.unsnooze_thread` in
+//! `engine_api/bulk.rs`; `schedule_send` goes to `drafts.schedule_send`). The bulk handlers keep the guard classes, the remote-first pending-op retry and
+//! the local state changes. `action_spec` and `apply_local_action` live there too.
+use super::*;
+use serde::Deserialize;
+
+#[derive(Clone, Deserialize)]
+pub struct ThreadRef {
+    pub account_id: String,
+    pub thread_id: String,
+}
+
+/// Apply one reversible/safe action to many threads (multi-select bulk ops:
+/// archive / trash / restore / mark read / unread). Selection can span accounts;
+/// each account's messages get a single batchModify so 50 selected threads cost
+/// one remote call per account, not 50. Remote writes are attempted first; on
+/// failure each thread is enqueued in pending_ops for retry, then local state
+/// is updated optimistically so the UI reflects the intent without waiting for
+/// the remote round-trip to succeed.
+#[tauri::command]
+pub async fn bulk_action(
+    engine: State<'_, rightkit_mail_engine::engine::Engine>,
+    refs: Vec<ThreadRef>,
+    action: String,
+) -> Result<(), String> {
+    rightkit_mail_engine::engine::forward(
+        &engine,
+        "mail.bulk_action",
+        serde_json::json!({ "refs": refs_json(&refs), "action": action }),
+    )
+    .await
+    .map(|_| ())
+}
+
+fn refs_json(refs: &[ThreadRef]) -> Vec<serde_json::Value> {
+    refs.iter()
+        .map(|r| serde_json::json!({ "account_id": r.account_id, "thread_id": r.thread_id }))
+        .collect()
+}
+
+/// The labels carried by a thread, for the reader's label chips.
+#[tauri::command]
+pub async fn thread_labels(
+    engine: State<'_, rightkit_mail_engine::engine::Engine>,
+    account_id: String,
+    thread_id: String,
+) -> Result<serde_json::Value, String> {
+    rightkit_mail_engine::engine::forward(
+        &engine,
+        "mail.thread_labels",
+        serde_json::json!({ "account_id": account_id, "thread_id": thread_id }),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn list_aliases(
+    engine: State<'_, rightkit_mail_engine::engine::Engine>,
+    account_id: String,
+) -> Result<serde_json::Value, String> {
+    rightkit_mail_engine::engine::forward(
+        &engine,
+        "mail.list_aliases",
+        serde_json::json!({ "account_id": account_id }),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn snooze_thread(
+    engine: State<'_, rightkit_mail_engine::engine::Engine>,
+    account_id: String,
+    thread_id: String,
+    until_ms: i64,
+) -> Result<(), String> {
+    rightkit_mail_engine::engine::forward(
+        &engine,
+        "mail.snooze_thread",
+        serde_json::json!({ "account_id": account_id, "thread_id": thread_id, "until_ms": until_ms }),
+    )
+    .await
+    .map(|_| ())
+}
+
+#[tauri::command]
+pub async fn unsnooze_thread(
+    engine: State<'_, rightkit_mail_engine::engine::Engine>,
+    account_id: String,
+    thread_id: String,
+) -> Result<(), String> {
+    rightkit_mail_engine::engine::forward(
+        &engine,
+        "mail.unsnooze_thread",
+        serde_json::json!({ "account_id": account_id, "thread_id": thread_id }),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Schedule a message to send at `send_at` (epoch ms). The background scheduler
+/// dispatches it once due **while the app is running**. ReversibleMutation (it's
+/// a deferred send) + a durable outbox row; no network call happens here.
+#[tauri::command]
+pub async fn schedule_send(
+    engine: State<'_, rightkit_mail_engine::engine::Engine>,
+    req: SendReq,
+    send_at: i64,
+) -> Result<(), String> {
+    rightkit_mail_engine::engine::forward(
+        &engine,
+        "drafts.schedule_send",
+        serde_json::json!({ "req": req, "send_at": send_at }),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Apply arbitrary label add/remove to threads — Move to (add label + remove
+/// INBOX) and Label as (add label). Remote batchModify succeeds first, then
+/// local labels are updated. Reversible when it removes INBOX, else Safe.
+#[tauri::command]
+pub async fn relabel(
+    engine: State<'_, rightkit_mail_engine::engine::Engine>,
+    refs: Vec<ThreadRef>,
+    add_labels: Vec<String>,
+    remove_labels: Vec<String>,
+) -> Result<(), String> {
+    rightkit_mail_engine::engine::forward(
+        &engine,
+        "mail.relabel",
+        serde_json::json!({
+            "refs": refs_json(&refs),
+            "add_labels": add_labels,
+            "remove_labels": remove_labels,
+        }),
+    )
+    .await
+    .map(|_| ())
+}

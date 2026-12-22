@@ -12,7 +12,7 @@ Flagged mismatches: 1.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (253)
+## Rust crates (255)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -170,8 +170,10 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-logs` | crates.io | 0.4.6 | 0.4.5 | 0.4.6 | staged, not yet published | structured-logging | Privacy-safe local JSONL logging and diagnostics for Right Suite desktop apps. |
 | `rightkit-mail` | crates.io | 0.1.2 | 0.1.2 | 0.1.2 | ok | mail-client-core | Mail-domain building blocks: Gmail-style search query compiler, SQL predicates and keyset paging, rank fusion, anti-phishing trust heuristics, and remote-image safety checks with a tracker blocklist. |
 | `rightkit-mail-agent-cli` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | mail-agent-cli | Command-line client of a running mail app's agent service: mail verbs, input limits, gate error codes, the pairing-key read and doctor rows. One request, one JSON document. |
+| `rightkit-mail-engine` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | mail-engine | Desktop mail engine without its UI toolkit: the database-owning process, its method table and private IPC, sync, outbox, background jobs and the agent service, over a host-supplied identity. |
 | `rightkit-mail-gateway` | crates.io | 0.2.0 | 0.2.0 | 0.2.0 | ok | mail-gateway | The mail adapter of the agent gateway: mail verbs (search, thread, draft, send with approval, forward, label, archive, move, delete, attachments) and their profiles, approvals and policy, on the rightkit-agent-gateway core. |
 | `rightkit-mail-store` | crates.io | 0.3.0 | 0.2.3 | 0.3.0 | staged, not yet published | mail-store | Mail store over SQLCipher: encrypted open with key candidates and lifetime lock, versioned schema and migration gate with backup, accounts, labels, threads, search adapter, outbox and pending queues, sync apply and the local semantic index. |
+| `rightkit-mail-tauri` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | mail-tauri | Tauri commands for a desktop mail app over rightkit-mail-engine: one invoke handler, the event bridge, approval announcement, image protocol, app-lock commands and quit hand-off. |
 | `rightkit-mcp` | crates.io | 0.10.3 | 0.10.2 | 0.10.3 | staged, not yet published | mcp | Shared MCP client (stdio + streamable HTTP, trust gate, pool, OAuth hook) and server host (stdio + loopback HTTP, per-tool admission) for Right Suite apps. |
 | `rightkit-media-control` | crates.io | 0.1.3 | 0.1.3 | 0.1.3 | ok | media-session-control | Session-owned pause and resume of other media players while a recording runs: explicit pause only for players observed playing, explicit play only for players this session paused (GSMTC on Windows; other platforms through a host-installed backend). |
 | `rightkit-media-fetch` | crates.io | 0.2.1 | 0.2.1 | 0.2.1 | ok | media-fetch | Media fetch: yt-dlp download and 16 kHz mono WAV normalize, playlist expansion, and a pure URL/file job classifier with a shared media-type table. |

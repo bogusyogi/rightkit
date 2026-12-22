@@ -12297,6 +12297,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-mail-engine"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "futures",
+ "getrandom 0.4.3",
+ "image",
+ "rightkit-ai-keys",
+ "rightkit-app-lock",
+ "rightkit-cache",
+ "rightkit-child-process",
+ "rightkit-crash",
+ "rightkit-credentials",
+ "rightkit-crypto",
+ "rightkit-daemon",
+ "rightkit-db",
+ "rightkit-device",
+ "rightkit-fs",
+ "rightkit-google-apis",
+ "rightkit-http",
+ "rightkit-license",
+ "rightkit-llm",
+ "rightkit-logs",
+ "rightkit-mail",
+ "rightkit-mail-gateway",
+ "rightkit-mail-store",
+ "rightkit-roots",
+ "rightkit-sidecar",
+ "rightkit-time",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "rightkit-mail-gateway"
 version = "0.2.0"
 dependencies = [
@@ -12338,6 +12374,26 @@ dependencies = [
  "sqlite-vec",
  "tokio",
  "zerocopy",
+]
+
+[[package]]
+name = "rightkit-mail-tauri"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "rightkit-app-lock",
+ "rightkit-crypto",
+ "rightkit-daemon",
+ "rightkit-fs",
+ "rightkit-google-apis",
+ "rightkit-mail",
+ "rightkit-mail-engine",
+ "rightkit-mail-gateway",
+ "rightkit-mail-store",
+ "rightkit-tauri-shell",
+ "serde",
+ "serde_json",
+ "tauri",
 ]
 
 [[package]]
