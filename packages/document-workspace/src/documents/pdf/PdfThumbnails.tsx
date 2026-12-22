@@ -203,6 +203,24 @@ export function PdfThumbnails({
     };
   }, [cancelThumb, renderThumb]);
 
+  // One stable callback for every slot. An inline ref detaches and re-attaches on each re-render,
+  // which cancelled the drawing in progress; observing the same slot again never restarts it.
+  const attachSlot = useCallback(
+    (el: HTMLDivElement | null) => {
+      if (!el) return;
+      const n = Number(el.dataset.page);
+      slotRefs.current.set(n, el);
+      observerRef.current?.observe(el);
+      return () => {
+        observerRef.current?.unobserve(el);
+        cancelThumb(n);
+        slotRefs.current.delete(n);
+        visibleRef.current.delete(n);
+      };
+    },
+    [cancelThumb],
+  );
+
   // Keep the current page's thumbnail visible as the main view scrolls.
   useEffect(() => {
     const root = rootRef.current;
@@ -232,16 +250,7 @@ export function PdfThumbnails({
         >
           <div
             data-page={n}
-            ref={(el) => {
-              if (el) {
-                slotRefs.current.set(n, el);
-                observerRef.current?.observe(el);
-              } else {
-                cancelThumb(n);
-                slotRefs.current.delete(n);
-                visibleRef.current.delete(n);
-              }
-            }}
+            ref={attachSlot}
             className={`flex items-center justify-center overflow-hidden border bg-white ${n === current ? "border-copper" : "border-line"}`}
             style={{ width: THUMB_W, minHeight: Math.round(THUMB_W * 1.3) }}
           />

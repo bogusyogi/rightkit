@@ -100,8 +100,36 @@ export function AppShell() {
   quitDirtyDocs,
   open,
   openLiveUrl,
-  fullscreenConfirm
+  fullscreenConfirm,
+  split,
+  splitNarrow,
   } = useAppContext();
+  // Side-by-side: both sides are shown unless the window is narrow, when only the active side is.
+  const splitRouter =
+    split.sides && !splitNarrow ? { sides: split.sides, ratio: split.ratio } : null;
+  const splitSideTitle = (path: string): string => {
+    const doc = openDocs.find((d) => d.path === path);
+    return doc ? titleBarTitleFor(doc) : path;
+  };
+  const splitChrome =
+    split.sides && splitRouter
+      ? {
+          ratio: split.ratio,
+          onRatioChange: split.setRatio,
+          left: {
+            title: splitSideTitle(split.sides[0]),
+            active: split.activeSide === 0,
+            onSelect: () => void activate(split.sides?.[0] ?? ""),
+            onClose: () => split.closeSide(0),
+          },
+          right: {
+            title: splitSideTitle(split.sides[1]),
+            active: split.activeSide === 1,
+            onSelect: () => void activate(split.sides?.[1] ?? ""),
+            onClose: () => split.closeSide(1),
+          },
+        }
+      : null;
   return (
     <AppFrame>
       <div
@@ -194,6 +222,7 @@ export function AppShell() {
               openingPath={docs.openingPath}
               restoringSession={restoringSession}
               openDocs={openDocs}
+              splitChrome={splitChrome}
               startPage={{
                 onNew: newDocument,
                 onOpenDialog,
@@ -245,6 +274,8 @@ export function AppShell() {
                 onOpenPath: onOpenPathForRouter,
                 trackMdxGrant: docs.trackMdxGrant,
                 htmlPropsFor,
+                split: splitRouter,
+                onActivatePath: (path: string) => void activate(path),
               }}
               subscribeEdits={subscribeEdits}
               getEditSnapshot={getEditSnapshot}

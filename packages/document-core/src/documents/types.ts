@@ -15,7 +15,7 @@ export type DocFormat =
 // default) + `preview` (Safe) — its source is an in-place drawer, not a mode. Legacy persisted
 // `visual` degrades to interactive via normalizeViewMode(), so it never reaches this type.
 // md/html also override the restored mode on open; other formats ignore view entirely.
-export type ViewMode = "preview" | "source" | "interactive";
+export type ViewMode = "preview" | "source" | "interactive" | "both";
 
 /** Per-document Read/Edit (PDF: "Markup") mode from the Wave 2 shell. Ephemeral — defaults to
  *  "read" on open, never persisted (unlike ViewMode, which saveViewState restores per tab). */
@@ -28,6 +28,7 @@ export function normalizeViewMode(raw: string | null | undefined): ViewMode | un
     case "preview":
     case "source":
     case "interactive":
+    case "both":
       return raw;
     case "visual":
       return "interactive";
@@ -221,8 +222,6 @@ const BINARY_EXTS = new Set([
   "exe",
   "dll",
   "bin",
-  "tif",
-  "tiff",
   "mp3",
   "wav",
   "flac",

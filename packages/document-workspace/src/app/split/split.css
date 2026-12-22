@@ -1,0 +1,84 @@
+/* Side-by-side documents (app/split). The router places each side's pane (splitSideStyle); this sheet
+   styles the chrome drawn over the content plane. Colours come from the shared theme variables only. */
+
+/* Covers the content plane without taking pointer events; only the chrome pieces take them. */
+.vr-split-chrome {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.vr-split-side-bar {
+  position: absolute;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 6px 0 10px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--line);
+  background: var(--chrome);
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--vr-text-xs);
+  pointer-events: auto;
+}
+
+.vr-split-side-bar[data-vr-split-side="active"] {
+  box-shadow: inset 0 2px 0 var(--copper);
+}
+
+.vr-split-side-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.vr-split-side-close {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.vr-split-side-close:hover {
+  background: var(--chrome-hover);
+  color: var(--paper);
+}
+
+.vr-split-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  pointer-events: auto;
+  background: var(--line);
+}
+
+.vr-split-divider:hover,
+.vr-split-divider[data-vr-dragging] {
+  background: var(--copper);
+}
+
+/* Read-only look for the side that is not active: a veil that also takes the first click, which makes
+   that side active before the click is handled. The pane under it is inert. */
+.vr-split-veil {
+  position: absolute;
+  z-index: 2;
+  background: var(--reader-surface);
+  opacity: 0.35;
+  cursor: default;
+}

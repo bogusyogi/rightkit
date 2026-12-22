@@ -87,4 +87,8 @@ bmp	image	image/bmp
 svg	image	image/svg+xml
 ico	image	image/x-icon
 avif	image	image/avif
+tif	image	image/tiff
+tiff	image	image/tiff
+heic	image	image/heic
+heif	image	image/heif
 `;

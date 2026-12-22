@@ -66,12 +66,7 @@ export function useTabChrome({
   );
   // Tab-strip bulk closes: the same Save-All/Discard-All chooser Close All uses, driven by closeMany
   // with the chosen subset. Order = openDocs order so "to the right" means spatial, not sorted.
-  const closeOthers = useCallback(
-    (path: string) => {
-      closeMany(openDocs.filter((d) => d.path !== path).map((d) => d.path));
-    },
-    [closeMany, openDocs],
-  );
+  // "Close other tabs" is built in TabStrip (it keeps pinned tabs), so it is not here.
   const closeToRight = useCallback(
     (path: string) => {
       const at = openDocs.findIndex((d) => d.path === path);
@@ -125,7 +120,6 @@ export function useTabChrome({
       onActivate: (path: string) => void activate(path),
       onRequestClose: requestClose,
       onCloseAll: closeAll,
-      onCloseOthers: closeOthers,
       onCloseRight: closeToRight,
       onClosePaths: closeMany,
       onReorderTabs: reorderTabs,
@@ -151,7 +145,6 @@ export function useTabChrome({
       activate,
       requestClose,
       closeAll,
-      closeOthers,
       closeToRight,
       closeMany,
       reorderTabs,

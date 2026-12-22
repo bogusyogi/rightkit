@@ -47,6 +47,15 @@ mod backend;
 #[cfg(target_os = "macos")]
 mod pdfkit;
 
+// Document operations for the app's PDF commands. They work on bytes and hold no save token.
+#[cfg(feature = "forms")]
+pub mod forms_fill;
+#[cfg(feature = "merge")]
+pub mod pages;
+#[cfg(feature = "redact")]
+pub mod redact_apply;
+pub mod searchable_layer;
+
 use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 use std::marker::PhantomData;

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.8
+
+- Added: TIFF and HEIC/HEIF are listed as image formats.
+- Changed: images up to 200 MB can be read; other formats keep their limit.
+
 ## 0.1.7
 
 - Moves calamine to 0.39. calamine 0.38 carries RUSTSEC-2026-0628 (pulse#839, orthic#19). No API change.

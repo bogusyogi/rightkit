@@ -40,6 +40,7 @@ export interface AppCommandsInput {
   docxMenu: Formats["docxMenu"];
   markdownExport: Formats["markdownExport"];
   handlePrint: Formats["handlePrint"];
+  handleSaveAsPdf: Formats["handleSaveAsPdf"];
   openFromClipboard: ReturnType<typeof useOpenFromClipboard>;
   cycleTab: Tab["cycleTab"];
   jumpToTab: Tab["jumpToTab"];
@@ -81,6 +82,7 @@ export function useAppCommands({
   docxMenu,
   markdownExport,
   handlePrint,
+  handleSaveAsPdf,
   openFromClipboard,
   cycleTab,
   jumpToTab,
@@ -115,6 +117,7 @@ export function useAppCommands({
     onSave: docs.onSave,
     onSaveAs: docs.onSaveAs,
     onPrint: handlePrint,
+    onSaveAsPdf: handleSaveAsPdf,
     docxMenu,
     onChangeView,
     settings,

@@ -5,10 +5,12 @@ import { useRef, useState, type ReactNode } from "react";
 import { IconButton } from "@rightkit/react-shell/react";
 import { Gear } from "@phosphor-icons/react/dist/icons/Gear";
 import { FolderSimple } from "@phosphor-icons/react/dist/icons/FolderSimple";
+import { MagnifyingGlass } from "@phosphor-icons/react/dist/icons/MagnifyingGlass";
 import { BookOpen } from "@phosphor-icons/react/dist/icons/BookOpen";
 import { FileTypeIcon } from "../../documents/FileTypeIcon.js";
 import type { DocFormat } from "@rightkit/document-core/documents/types";
 import { shortcutLabel } from "@rightkit/document-core/platform";
+import { pathFolder } from "./SidebarPathUtils.js";
 import type { SidebarProps } from "../Sidebar.js";
 import { ClockIcon, PanelIcon, PlusIcon } from "./SidebarIcons.js";
 import { NewOpenMenu, RecentsMenu } from "./SidebarMenus.js";
@@ -30,7 +32,11 @@ export function SidebarRail({
   onOpenSettings,
   openPaths,
   setOpen,
-}: SidebarProps & { setOpen: (open: boolean) => void }): ReactNode {
+  onSearchFolder,
+}: SidebarProps & {
+  setOpen: (open: boolean) => void;
+  onSearchFolder: (folder: string | null) => void;
+}): ReactNode {
   const [menu, setMenu] = useState<"new" | "recents" | null>(null);
   const anchorRef = useRef<HTMLElement | null>(null);
   const toggle = (which: "new" | "recents", button: HTMLElement) => {
@@ -53,6 +59,18 @@ export function SidebarRail({
           onClick={() => setOpen(true)}
         >
           <PanelIcon />
+        </RailButton>
+        <RailButton
+          label="Search text in this folder"
+          disabled={!activePath}
+          onClick={() => {
+            const folder = activePath ? pathFolder(activePath) : null;
+            if (!folder) return;
+            onSearchFolder(folder);
+            setOpen(true);
+          }}
+        >
+          <MagnifyingGlass size={16} weight="regular" aria-hidden />
         </RailButton>
         <RailButton label="New document" expanded={menu === "new"} onClick={(button) => toggle("new", button)}>
           <PlusIcon />
@@ -137,17 +155,20 @@ function RailButton({
   onClick,
   expanded,
   current,
+  disabled,
   children,
 }: {
   label: string;
   onClick: (button: HTMLButtonElement) => void;
   expanded?: boolean;
   current?: boolean;
+  disabled?: boolean;
   children: ReactNode;
 }) {
   return (
     <IconButton
       label={label}
+      disabled={disabled}
       onClick={(event) => onClick(event.currentTarget)}
       aria-expanded={expanded}
       aria-current={current ? "page" : undefined}

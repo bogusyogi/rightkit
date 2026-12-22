@@ -17,7 +17,15 @@ pub mod document_io;
 pub mod documents;
 pub mod error;
 pub mod explorer;
+pub mod folder_search;
 pub mod grants;
+pub mod image_commands;
+pub mod image_decode;
+pub mod image_exif;
+#[cfg(target_os = "macos")]
+pub mod image_system_macos;
+#[cfg(windows)]
+pub mod image_system_windows;
 pub mod library;
 pub mod markdown_index;
 pub mod markdown_resources;

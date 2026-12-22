@@ -9,6 +9,7 @@ import { StartPage } from "./shell/StartPage.js";
 import { OpeningProgress } from "./OpeningProgress.js";
 import { BlockDraftProvider } from "@rightkit/document-core/app/BlockDraftContext";
 import { DocumentRouterTable } from "./DocumentRouterTable.js";
+import { SplitLayout } from "./split/SplitLayout.js";
 import type { LoadedDocument } from "@rightkit/document-core/documents/types";
 
 type InspectorProps = ComponentProps<typeof InfoInspector>;
@@ -40,6 +41,8 @@ export type DocumentPaneProps = {
   startPage: ComponentProps<typeof StartPage>;
   blockDrafts: ComponentProps<typeof BlockDraftProvider>["registry"];
   router: RouterProps;
+  /** Side-by-side chrome (headers and divider) over the plane; null when one page is shown. */
+  splitChrome: ComponentProps<typeof SplitLayout> | null;
   subscribeEdits: InspectorProps["subscribeEdits"];
   getEditSnapshot: InspectorProps["getEditSnapshot"];
 };
@@ -120,6 +123,7 @@ export function DocumentPane(p: DocumentPaneProps) {
           React keeps their state (DOM, iframe, scroll), and WebView2 doesn't discard srcdoc
           iframes the way it can on display:none transitions. Only the active pane owns the
           shared scroll ref + wheel/scroll handlers. */}
+            {p.splitChrome && <SplitLayout {...p.splitChrome} />}
             <BlockDraftProvider registry={p.blockDrafts}>
               <DocumentRouterTable {...p.router} />
             </BlockDraftProvider>

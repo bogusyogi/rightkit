@@ -11820,7 +11820,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-docs"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64 0.23.1",
  "calamine",
@@ -11856,12 +11856,13 @@ dependencies = [
 
 [[package]]
 name = "rightkit-document-workspace"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.23.1",
  "dirs",
  "getrandom 0.4.3",
  "libc 0.2.191",
+ "regex",
  "rightkit-app-settings",
  "rightkit-child-process",
  "rightkit-crypto",
@@ -12934,7 +12935,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-pdf"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "block2",
  "fontdb 0.24.0",
@@ -13524,7 +13525,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.16"
+version = "0.8.17"
 dependencies = [
  "block2",
  "libc 0.2.191",

@@ -1,0 +1,31 @@
+/* Focus mode on the rendered Markdown page. Every top-level block (paragraph, heading, list, quote,
+   table, code block, protected block) is dimmed except the one holding the caret. Inside the caret's
+   block, text blocks other than the caret's own are dimmed too, so one list item or table cell stands out.
+   The fade is skipped when Motion is "reduce", or when Motion is "system" and the OS asks for reduced motion. */
+.ProseMirror[data-vr-focus-mode="on"] > * {
+  opacity: 0.4;
+  transition: opacity 150ms ease-out;
+}
+
+.ProseMirror[data-vr-focus-mode="on"] > *:has([data-vr-focus-current]),
+.ProseMirror[data-vr-focus-mode="on"] > [data-vr-focus-current] {
+  opacity: 1;
+}
+
+.ProseMirror[data-vr-focus-mode="on"]
+  > *:has([data-vr-focus-current])
+  :is(p, h1, h2, h3, h4, h5, h6, th, td):not([data-vr-focus-current]) {
+  opacity: 0.4;
+}
+
+:root[data-motion="reduce"] .ProseMirror[data-vr-focus-mode="on"] > *,
+:root[data-motion="reduce"] .ProseMirror[data-vr-focus-mode="on"] > * :is(p, h1, h2, h3, h4, h5, h6, th, td) {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .ProseMirror[data-vr-focus-mode="on"] > *,
+  :root:not([data-motion="full"]) .ProseMirror[data-vr-focus-mode="on"] > * :is(p, h1, h2, h3, h4, h5, h6, th, td) {
+    transition: none !important;
+  }
+}

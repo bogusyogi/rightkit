@@ -350,9 +350,9 @@ export function useDocumentSaver({
         return null;
       }
       const target = requested;
-      const payload = await imageSaver.current?.(output);
-      if (!payload) return null;
       try {
+        const payload = await imageSaver.current?.(output);
+        if (!payload) return null;
         await writeImagePayload(target, payload);
         incDiskWrites(1);
         return await finishSaveAsSwap(doc, target, {
@@ -510,11 +510,11 @@ export function useDocumentSaver({
         // while imageSaver only mirrors the active tab.
         const exportedEdit = getImageEditSnapshot(doc.path)?.edit;
         const reloadsBefore = reloadCount(doc.path);
-        const payload = await (imageSaversRef.current.get(doc.path) ?? imageSaver.current)?.(
-          output,
-        );
-        if (!payload) return null;
         try {
+          const payload = await (imageSaversRef.current.get(doc.path) ?? imageSaver.current)?.(
+            output,
+          );
+          if (!payload) return null;
           if (await changedOnDisk(doc.path)) {
             setConflict?.(doc.path);
             logPerf("save:conflict", startedAt);

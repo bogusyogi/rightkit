@@ -13,6 +13,7 @@ import type { LoadedDocument } from "@rightkit/document-core/documents/types";
 import { KIND_LABEL } from "../Toolbar.js";
 import { copyText, isLocalFileDoc } from "../sidebar/SidebarPathUtils.js";
 import { useEditText } from "../useEditText.js";
+import { ImageInfoSection } from "../../documents/image/ImageInfoSection.js";
 
 // The only surfaces with a live text buffer.
 const COUNT_FORMATS = new Set<LoadedDocument["format"]>(["md", "mdx", "txt", "html", "unknown"]);
@@ -95,6 +96,7 @@ function InfoInspectorImpl({
           {modified ? <InfoRow label="Modified">{modified}</InfoRow> : null}
         </dl>
         </section>
+        {doc.format === "image" ? <ImageInfoSection path={doc.path} size={null} /> : null}
         {doc.format !== "web" && (
           <div className="flex gap-2.5 rounded-xl bg-paper/[0.04] px-3 py-2.5 font-sans text-chrome-sm leading-relaxed text-muted ring-1 ring-inset ring-line">
             <LockSimple

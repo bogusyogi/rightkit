@@ -18,6 +18,7 @@ import "./markdownLiveEditor.css";
 import "./markdownReading.css";
 import "./markdownCodeFence.css";
 import "./markdownMotion.css";
+import { usePaneVisible } from "@rightkit/document-core/app/shell/docBar";
 import { markdownToPmDoc } from "./projection/pmFromMarkdown.js";
 import { pmDocToMarkdown } from "./projection/pmToMarkdown.js";
 import {
@@ -58,6 +59,12 @@ import type { MarkdownTableContext } from "./tables/markdownTableCommands.js";
 import { MarkdownImageNodeView } from "./inlineEditing/MarkdownImageNodeView.js";
 import { CodeFenceNodeView } from "./codeFence/CodeFenceNodeView.js";
 import { codeFenceHighlightPlugin } from "./codeFence/codeFenceHighlight.js";
+import {
+  markdownFocusTypewriterPlugin,
+  readMarkdownFocusTypewriterMode,
+  setMarkdownFocusTypewriterMode,
+  type MarkdownFocusTypewriterMode,
+} from "./focusTypewriter/markdownFocusTypewriter.js";
 import { isImageMime, mimeFromFileName } from "./assets/markdownImage.js";
 import { MarkdownImageDialog } from "./commands/MarkdownImageDialog.js";
 import { MarkdownInsertMenu } from "./insert/MarkdownInsertMenu.js";
@@ -106,6 +113,10 @@ interface Props {
   /** Wave 2 Read mode: the PM view is non-editable and doc-changing transactions are dropped.
    *  Selection, scrolling, and find still work; the Source drawer owns the editable fallback. */
   readOnly?: boolean;
+  /** Focus mode: dim every text block except the caret block. View-only; never changes the text. */
+  focusMode?: boolean;
+  /** Typewriter mode: keep the caret line centred while the caret moves. View-only. */
+  typewriterMode?: boolean;
 }
 
 export interface MarkdownToolbarState {
@@ -198,6 +209,8 @@ export function MarkdownEditor({
   surfaceHidden = false,
   active = true,
   readOnly = false,
+  focusMode = false,
+  typewriterMode = false,
 }: Props) {
   // Core-backed Markdown is always mounted under App's canonical provider.
   const blockDrafts = useOptionalBlockDrafts();
@@ -222,6 +235,7 @@ export function MarkdownEditor({
   const compositionTransactionsRef = useRef<Transaction[]>([]);
   const projectionRevisionRef = useRef(core?.state.revision ?? 0);
   const committingHybridProjectionRef = useRef(false);
+  const shown = usePaneVisible(active);
   // Hidden-surface projection deferral. `surfaceHiddenRef` is read by the core subscriber;
   // `staleProjectionRef` records that core commits arrived while hidden; `deferredSelectionRef`
   // carries the latest surface selection hint (mapped through later commits) to the reveal.
@@ -522,10 +536,27 @@ export function MarkdownEditor({
           keymap(baseKeymap),
           ...markdownTablePlugins(),
           codeFenceHighlightPlugin(),
+          markdownFocusTypewriterPlugin(),
         ],
       }),
     [core],
   );
+
+  // Focus and typewriter modes travel as plugin meta, so a mode change never rebuilds the view.
+  // The ref carries the latest request into a view that is created after the mode was set.
+  const focusTypewriterRef = useRef<MarkdownFocusTypewriterMode>({
+    focus: focusMode,
+    typewriter: typewriterMode,
+  });
+  focusTypewriterRef.current = { focus: focusMode, typewriter: typewriterMode };
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || view.isDestroyed) return;
+    const mode = focusTypewriterRef.current;
+    const current = readMarkdownFocusTypewriterMode(view.state);
+    if (current.focus === mode.focus && current.typewriter === mode.typewriter) return;
+    view.dispatch(setMarkdownFocusTypewriterMode(view.state.tr, mode));
+  }, [focusMode, typewriterMode]);
 
   // Build EditorView before browser paint so a newly activated Markdown tab never exposes an empty host.
   // biome-ignore lint/correctness/useExhaustiveDependencies: hostRef and insertImagesFromFiles are stable refs, core is sufficient
@@ -779,6 +810,9 @@ export function MarkdownEditor({
       },
     });
     viewRef.current = view;
+    const initialMode = focusTypewriterRef.current;
+    if (initialMode.focus || initialMode.typewriter)
+      view.dispatch(setMarkdownFocusTypewriterMode(view.state.tr, initialMode));
     // The new view was projected from the core's current revision.
     staleProjectionRef.current = false;
     if (core) projectionRevisionRef.current = core.state.revision;
@@ -969,13 +1003,13 @@ export function MarkdownEditor({
   // Reveal: re-project a view that went stale while hidden, exactly once and before paint.
   // Declared after the view-creating layout effect so a fresh mount never double-projects.
   useLayoutEffect(() => {
-    const hidden = surfaceHidden || !active;
+    const hidden = surfaceHidden || !shown;
     surfaceHiddenRef.current = hidden;
     if (hidden || !core || !staleProjectionRef.current) return;
     const view = viewRef.current;
     if (!view || view.isDestroyed) return;
     syncFromCore(view, core, deferredSelectionRef.current);
-  }, [active, surfaceHidden, core, syncFromCore]);
+  }, [shown, surfaceHidden, core, syncFromCore]);
 
   // Core-backed inactive surfaces keep their authoritative core mounted but replace their projected
   // document with one empty PM paragraph. This releases large DOM/node-view trees while preserving
@@ -983,7 +1017,7 @@ export function MarkdownEditor({
   useLayoutEffect(() => {
     const view = viewRef.current;
     if (!core || !view || view.isDestroyed) return;
-    if (active && suspendedRef.current) {
+    if (shown && suspendedRef.current) {
       suspendedRef.current = false;
       resourceReleaseRef.current = acquireMarkdownResource(
         "prosemirror",
@@ -992,7 +1026,7 @@ export function MarkdownEditor({
       onEditorReadyRef.current?.(view);
       return;
     }
-    if (active) return;
+    if (shown) return;
     if (suspendedRef.current) return;
     let selectionHint: { anchor: number; head: number } | null = null;
     try {
@@ -1011,7 +1045,7 @@ export function MarkdownEditor({
     emitTableContext(view);
     emitToolbarState(view);
     onEditorReadyRef.current?.(null);
-  }, [active, core, documentPath, emitTableContext, emitToolbarState]);
+  }, [shown, core, documentPath, emitTableContext, emitToolbarState]);
 
   useEffect(() => {
     const view = viewRef.current;

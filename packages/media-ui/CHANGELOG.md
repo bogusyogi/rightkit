@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.7
+
+- Added: the image viewer can show a screen-size picture first and load the full picture on demand. Every save, print and edit uses the full picture or stops with a message.
+- Added: print fitted to the page or at actual size.
+- Fixed: the crop handles, zoom list and colour swatches show keyboard focus.
+
 ## 0.3.6 (unpublished)
 
 - `MaskExportOptions.invert` (and so `MaskPainter`'s `exportPng({ invert: true })` and `exportMaskPng`): the unpainted pixels become the edit region. `@rightkit/media-gen-ui` 0.2.0 paints its masks with `MaskPainter` and deleted its own `MaskBrush`, which had this option (shape review 2026-11-11, `@rightkit/media-ui` row). Additive. Taken on the recommended option, pending the owner's confirmation.

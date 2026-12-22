@@ -1,14 +1,14 @@
 // the host app host for @rightkit/media-ui's image viewer/editor. Reproduces the former local
 // layout: tool panels in-flow above the stage inside the chrome toolbar, and only the capsule
 // docked into App's single document bar (via DocBar, which renders nothing for inactive panes).
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { CaretLeft } from "@phosphor-icons/react/dist/icons/CaretLeft";
 import { CaretRight } from "@phosphor-icons/react/dist/icons/CaretRight";
 import type { ImageSaveFunction, MediaAdapters } from "@rightkit/media-ui";
 import "@rightkit/media-ui/styles.css";
 import { ImageViewer as RightKitImageViewer } from "@rightkit/media-ui/image";
 import type { LoadedDocument } from "@rightkit/document-core/documents/types";
-import { DocBar } from "@rightkit/document-core/app/shell/docBar";
+import { DocBar, usePaneVisible } from "@rightkit/document-core/app/shell/docBar";
 import { BUNDLED_FONTS } from "@rightkit/document-core/settings/fonts";
 import { listSiblingImages, listSystemFonts } from "@rightkit/document-core/state/tauriBridge";
 import { printImageDataUrl } from "@rightkit/document-core/app/documentPrinting";
@@ -17,6 +17,13 @@ import { toast } from "@rightkit/platform-ui/headless";
 import { acquireResource, updateResource, type ResourceKind } from "@rightkit/document-core/app/resourceCensus";
 import { hostAppName } from "../appName.js";
 import { documentEvent } from "@rightkit/document-core/host";
+import { decodeImageView, type ImagePixelSize } from "./image/imageCommands.js";
+import {
+  FULL_DETAIL_EDGE,
+  needsNativeDecode,
+  useImageScreenSource,
+} from "./image/useImageScreenSource.js";
+import { ImageDecodeNotice } from "./image/ImageDecodeNotice.js";
 
 const ADAPTERS: MediaAdapters = {
   icons: {
@@ -72,9 +79,31 @@ interface Props {
 export function ImageViewer({ doc, ...props }: Props) {
   const [panelsHost, setPanelsHost] = useState<HTMLDivElement | null>(null);
   const [capsuleHost, setCapsuleHost] = useState<HTMLDivElement | null>(null);
-  const displaySrc = doc.assetUrl || doc.content;
+  const [imageSize, setImageSize] = useState<ImagePixelSize | null>(null);
+  // Screen-size picture for display; saves, copies, prints and edits use the full-size picture.
+  const shown = usePaneVisible(props.active ?? true);
+  const screen = useImageScreenSource({
+    path: doc.path,
+    active: shown,
+    browserSize: imageSize,
+  });
+  const displaySrc = screen.displaySrc ?? (doc.assetUrl || doc.content);
+  // Formats the webview cannot show, and any picture that was decoded for the screen, need the
+  // native full-size decode; everything else already is full size in the browser.
+  const nativeFull = needsNativeDecode(doc.path) || screen.displaySrc !== null;
+  const loadFullDetail = useMemo(
+    () =>
+      nativeFull
+        ? () => decodeImageView(doc.path, FULL_DETAIL_EDGE).then((view) => view.dataUrl)
+        : undefined,
+    [nativeFull, doc.path],
+  );
   return (
-    <div data-vr-image-host="" className="flex h-full min-h-0 flex-col bg-[var(--desk)]">
+    <div
+      data-vr-image-host=""
+      className="relative flex h-full min-h-0 flex-col bg-[var(--desk)]"
+    >
+      <ImageDecodeNotice error={screen.error} />
       <div className="no-print vr-chrome vr-document-toolbar relative flex flex-shrink-0 flex-col text-chrome-xs text-muted">
         <div ref={setPanelsHost} className="contents" />
         <div className="relative z-30 shrink-0">
@@ -89,6 +118,8 @@ export function ImageViewer({ doc, ...props }: Props) {
         displayName={doc.displayName}
         src={doc.content || displaySrc}
         displaySrc={displaySrc}
+        loadFullDetail={loadFullDetail}
+        onImageSize={setImageSize}
         printEventName={documentEvent("print")}
         toolbarContainer={capsuleHost}
         panelsContainer={panelsHost}

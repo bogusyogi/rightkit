@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- Added: tracked changes and comments panels with accept, reject, reply and resolve; footnotes panel; header and footer editing; reviewer name.
+- Added: find and replace with patterns, and Save as PDF.
+
 ## 0.2.0
 
 - Added: section repair for documents whose section settings are missing or damaged, so they open instead of failing.

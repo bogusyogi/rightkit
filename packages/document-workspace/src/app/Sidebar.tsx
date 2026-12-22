@@ -78,6 +78,9 @@ function SidebarImpl({ mode, setOpen, ...props }: SidebarProps & {
     serialize: String,
   });
   const [mirrorWidth, setMirrorWidth] = useState(SIDEBAR_DEFAULT_WIDTH);
+  // Folder whose text search replaces the explorer tree; null shows the tree. Lives here so the
+  // collapsed rail and the expanded panel share it.
+  const [searchFolder, setSearchFolder] = useState<string | null>(null);
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const sidebarWidth = dragWidth ?? savedWidth ?? mirrorWidth;
 
@@ -159,7 +162,10 @@ function SidebarImpl({ mode, setOpen, ...props }: SidebarProps & {
 
   // Collapsed = the thin rail (narrow/compact windows hide the sidebar entirely).
   if (mode === "hidden") return null;
-  if (mode === "rail") return <SidebarRail {...props} setOpen={setOpen} />;
+  if (mode === "rail")
+    return (
+      <SidebarRail {...props} setOpen={setOpen} onSearchFolder={setSearchFolder} />
+    );
 
   return (
     <SidebarExpandedPanel
@@ -167,6 +173,8 @@ function SidebarImpl({ mode, setOpen, ...props }: SidebarProps & {
       sidebarWidth={sidebarWidth}
       startWidthResize={startWidthResize}
       setOpen={setOpen}
+      searchFolder={searchFolder}
+      onSearchFolder={setSearchFolder}
       SIDEBAR_MIN_WIDTH={SIDEBAR_MIN_WIDTH}
       SIDEBAR_MAX_WIDTH={SIDEBAR_MAX_WIDTH}
     />

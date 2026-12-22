@@ -11,7 +11,7 @@
     "react-dom": "19.3.1",
     "@rightkit/app-update": "0.4.10",
     "@rightkit/doc-render": "0.2.2",
-    "@rightkit/document-core": "0.3.0",
+    "@rightkit/document-core": "0.3.1",
     "@rightkit/license": "0.3.6",
     "@rightkit/logs": "0.1.9",
     "@rightkit/pdf-ui": "0.3.1",

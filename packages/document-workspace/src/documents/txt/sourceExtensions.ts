@@ -37,6 +37,8 @@ import type { MutableRefObject } from "react";
 import type { MarkdownDocumentCore } from "@rightkit/markdown-editor/documents/markdown/core/MarkdownDocumentCore";
 import type { TextMatch } from "@rightkit/document-core/documents/searchUtils";
 import { buildImageEmbed, sourceDiagnostics, type SourceLanguage } from "./sourceFormatting.js";
+import { loadTxtCodeColouring } from "./txtCodeLanguages.js";
+import type { TxtCodeFormat } from "./txtFormats.js";
 
 export const setSearchHighlights = StateEffect.define<{
   matches: TextMatch[];
@@ -158,7 +160,13 @@ export function languageExtension(_language: SourceLanguage): Extension[] {
   return [];
 }
 
-export async function loadLanguageExtension(language: SourceLanguage): Promise<Extension[]> {
+export async function loadLanguageExtension(
+  language: SourceLanguage,
+  codeFormat: TxtCodeFormat | null = null,
+): Promise<Extension[]> {
+  if (language === "plain") {
+    return codeFormat ? loadTxtCodeColouring(codeFormat) : [];
+  }
   if (language === "markdown") {
     const [{ markdown }, { javascript: jsLang }, { LanguageDescription }] = await Promise.all([
       import("@codemirror/lang-markdown"),
@@ -235,8 +243,11 @@ const plainLineSelectGutter = gutter({
   },
 });
 
-export function gutterExtension(language: SourceLanguage): Extension[] {
-  if (language === "plain") return [plainLineSelectGutter];
+export function gutterExtension(
+  language: SourceLanguage,
+  codeFormat: TxtCodeFormat | null = null,
+): Extension[] {
+  if (language === "plain" && !codeFormat) return [plainLineSelectGutter];
   return [
     lineNumbers({ domEventHandlers: { mousedown: selectLineFromGutter } }),
     foldGutter(),

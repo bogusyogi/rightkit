@@ -6406,7 +6406,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-docs"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "calamine",
  "lopdf 0.47.0",
@@ -6708,7 +6708,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-pdf"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "fontdb 0.24.0",
  "getrandom 0.4.3",
@@ -6924,7 +6924,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.16"
+version = "0.8.17"
 dependencies = [
  "block2",
  "libc",

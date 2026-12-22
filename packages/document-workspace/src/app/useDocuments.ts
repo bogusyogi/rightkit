@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type Dispatch,
@@ -41,6 +42,8 @@ import { useSetupRecovery } from "./useSetupRecovery.js";
 import { useDocumentDirty } from "./useDocumentDirty.js";
 import { useDocumentCreation } from "./useDocumentCreation.js";
 import { useDocumentOutputActions } from "./useDocumentOutputActions.js";
+import { pinnedFirst } from "./tabs/tabPinOrder.js";
+import { setTabPinned, useTabPins } from "./tabs/tabPinStore.js";
 
 const EMPTY_PENDING_SAVE_PATHS: ReadonlySet<string> = new Set();
 
@@ -161,6 +164,42 @@ export function useDocuments(deps: {
     if (at !== -1) order.splice(at, 1);
     order.push(activePath);
   }, [activePath]);
+
+  // Pinned tabs (tabs/tabPinStore): kept first in openDocs itself, so the strip, Ctrl+Tab and Ctrl+1..9
+  // all read one order. A pinned tab that closes is unpinned, so reopening it does not come back pinned;
+  // only paths seen open are pruned, so pins saved from the last session wait for their restore.
+  const tabPinList = useTabPins();
+  const tabPinSet = useMemo(() => new Set(tabPinList), [tabPinList]);
+  // Save As (and any other path change of the same tab) keeps the pin: a tab keeps its tabKey while its
+  // path changes, so the pin moves from the old path to the new one.
+  const pathByTabKey = useRef(new Map<string, string>());
+  useEffect(() => {
+    const previous = pathByTabKey.current;
+    const next = new Map<string, string>();
+    for (const doc of openDocs) {
+      if (!doc.tabKey) continue;
+      next.set(doc.tabKey, doc.path);
+      const before = previous.get(doc.tabKey);
+      if (before && before !== doc.path && tabPinSet.has(before)) {
+        setTabPinned(before, false);
+        setTabPinned(doc.path, true);
+      }
+    }
+    pathByTabKey.current = next;
+  }, [openDocs, tabPinSet]);
+  const seenPinnedOpen = useRef(new Set<string>());
+  useEffect(() => {
+    setOpenDocs((prev) => pinnedFirst(prev, tabPinSet));
+  }, [setOpenDocs, tabPinSet, openDocs]);
+  useEffect(() => {
+    const openPaths = new Set(openDocs.map((doc) => doc.path));
+    for (const path of openPaths) if (tabPinSet.has(path)) seenPinnedOpen.current.add(path);
+    for (const path of [...seenPinnedOpen.current]) {
+      if (openPaths.has(path)) continue;
+      seenPinnedOpen.current.delete(path);
+      setTabPinned(path, false);
+    }
+  }, [openDocs, tabPinSet]);
 
   const withTabKey = useCallback(
     <T extends LoadedDocument>(doc: T, existingKey?: string): T => ({
@@ -544,7 +583,7 @@ export function useDocuments(deps: {
     onDocxSaveAs,
   });
 
-  const { onEditImageExternal, onPrint } = useDocumentOutputActions(setError);
+  const { onEditImageExternal, onPrint, onSaveAsPdf } = useDocumentOutputActions(setError);
 
   useDocumentRuntimeEffects({
     openDocs,
@@ -597,6 +636,7 @@ export function useDocuments(deps: {
     onSaveAs: onSaveAsFlushed,
     onDocxSaveAs,
     onPrint,
+    onSaveAsPdf,
     onDocxSave,
     onDocxChange,
     onPdfDirtyChange,

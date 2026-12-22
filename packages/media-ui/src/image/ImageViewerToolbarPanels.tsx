@@ -7,6 +7,7 @@ import {
 import type { ExportResize, ImageAdjustments, TextLayer } from "./imageEdit.js";
 import type { MediaAdapters } from "../adapters.js";
 import { TBtn } from "./toolbar.js";
+import { useFocusRing } from "./imageFocus.js";
 
 type FontLoadState = "idle" | "loading" | "ready" | "failed";
 
@@ -164,6 +165,7 @@ export function TextPanel({
   onDelete: () => void;
 }) {
   const bundledFonts = adapters.bundledFonts ?? [];
+  const swatchRing = useFocusRing();
   const [systemFonts, setSystemFonts] = useState<string[]>(cachedSystemFonts ?? []);
   const [fontState, setFontState] = useState<FontLoadState>(cachedSystemFonts ? "ready" : "idle");
   const selectedFont = selected?.fontFamily ?? DEFAULT_IMAGE_FONT_ID;
@@ -258,15 +260,16 @@ export function TextPanel({
         <span className="rk-iv-dim" aria-hidden="true">color</span>
         <span
           className="rk-iv-swatch"
-          style={{ backgroundColor: selected?.color ?? "#ffffff" }}
-          aria-hidden="true"
+          style={{ backgroundColor: selected?.color ?? "#ffffff", ...swatchRing.style }}
         >
-          <span className="rk-iv-swatch-slash" />
+          <span className="rk-iv-swatch-slash" aria-hidden="true" />
           <input
             type="color"
             value={selected?.color ?? "#ffffff"}
             disabled={!selected}
             onChange={(e) => onPatch({ color: e.target.value })}
+            onFocus={swatchRing.onFocus}
+            onBlur={swatchRing.onBlur}
             aria-label="Text color"
           />
         </span>

@@ -82,8 +82,11 @@ export interface MediaAdapters {
     suggestedName: string,
     sourcePath: string,
   ) => Promise<string | null>;
-  /** Print a rendered PNG data URL; resolve false when printing isn't possible. */
-  printImage?: (dataUrl: string) => Promise<boolean>;
+  /**
+   * Print a rendered PNG data URL; resolve false when printing isn't possible. `cssText` sizes the
+   * picture on the page (fit to page or actual size); omit it for the host's default fit.
+   */
+  printImage?: (dataUrl: string, cssText?: string) => Promise<boolean>;
   /** Resource accounting hook for large decoded images/canvases. */
   acquireResource?: (desc: ResourceRequest) => ResourceHandleResult;
   /** User-facing notification (toast). Defaults to no-op. */

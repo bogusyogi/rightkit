@@ -47,13 +47,16 @@ const LivePreviewPane = lazy(() =>
   import("./web/LivePreviewPane.js").then((m) => ({ default: m.LivePreviewPane })),
 );
 const ImageViewer = lazy(() => import("./ImageDocument.js").then((m) => ({ default: m.ImageViewer })));
-const TextEditor = lazy(() => import("./txt/TxtEditor.js").then((m) => ({ default: m.TextEditor })));
+const TextFileView = lazy(() =>
+  import("./txt/TextFileView.js").then((m) => ({ default: m.TextFileView })),
+);
 
 // The image viewer's React key: the containing folder, so same-folder paging reuses one instance
 // (seamless swap) while a different folder remounts. Falls back to the full path if it has no parent.
 const VIEWER_ROUTE_EVENTS: Record<ViewMode, DiagnosticEvent> = {
   preview: "viewer:route:preview",
   source: "viewer:route:source",
+  both: "viewer:route:both",
   interactive: "viewer:route:interactive",
 };
 
@@ -330,7 +333,7 @@ function DocumentRouterImpl({
     case "txt":
       return (
         <ViewerShell doc={doc}>
-          <TextEditor
+          <TextFileView
             key={doc.path}
             documentPath={doc.path}
             language="plain"
@@ -435,7 +438,8 @@ function DocumentRouterImpl({
                 documentPath={doc.path}
                 subscribeEdits={subscribeEdits}
                 getEditSnapshot={getEditSnapshot}
-                showSource={view === "source"}
+                showSource={view === "source" || view === "both"}
+                sideBySide={view === "both"}
                 onCloseFind={onCloseFind}
                 devMode={devMode}
                 readOnly={readEdit !== "edit"}

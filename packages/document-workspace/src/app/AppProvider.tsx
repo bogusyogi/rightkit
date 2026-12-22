@@ -1,7 +1,11 @@
 import { hostAppName } from "@rightkit/document-core/host";
-import { createContext, useCallback, useContext, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
+import { useSplitView } from "./split/useSplitView.js";
+import { useSplitNarrow } from "./split/useSplitNarrow.js";
+import type { TabStripProps } from "./tabs/TabStrip.js";
 import { capabilitiesFor } from "../documents/capabilities.js";
 import { useReadEdit } from "./useReadEdit.js";
+import { useSearchJumpSource } from "./sidebar/search/useSearchJumpSource.js";
 import { toast } from "@rightkit/platform-ui/headless";
 import type { ViewMode } from "@rightkit/document-core/documents/types";
 import { useAppDocumentCore } from "./useAppDocumentCore.js";
@@ -67,6 +71,7 @@ function useAppState() {
     registerPdfPrint,
     registerMarkdownExport,
     handlePrint,
+    handleSaveAsPdf,
     docContextMenu,
     closeDocContextMenu,
     autoUpdateCheckRan,
@@ -122,11 +127,12 @@ function useAppState() {
   // Raw source is an editing surface, so choosing it from reading starts editing.
   const onChangeView = useCallback(
     (next: ViewMode) => {
-      if (next === "source") beginEdit();
+      if (next === "source" || next === "both") beginEdit();
       return requestViewChange(next);
     },
     [beginEdit, requestViewChange],
   );
+  useSearchJumpSource(activePath, onChangeView);
   const activeTextLike = active ? capabilitiesFor(active.format).canReplace : false;
   // Whole-document copy — shared by the command palette, the bottom-bar button, and the document
   // context menu's "Copy contents". Null for non-text formats (pdf/image/docx binary surfaces).
@@ -185,6 +191,7 @@ function useAppState() {
       docxMenu,
       markdownExport,
       handlePrint,
+      handleSaveAsPdf,
       openFromClipboard,
       cycleTab,
       jumpToTab,
@@ -210,12 +217,30 @@ function useAppState() {
     view,
     onChangeView,
     handlePrint,
+    handleSaveAsPdf,
     docxMenu,
     activeReadEdit,
   });
 
+  // Side-by-side documents. The tab strip gets the open-beside actions; the shell reads the pair and the
+  // narrow-window flag to decide between two sides and one page.
+  const split = useSplitView({ openDocs, activePath, activate });
+  const splitNarrow = useSplitNarrow();
+  const { openBeside, closeSide, sides } = split;
+  const tabStripPropsWithSplit = useMemo<TabStripProps>(
+    () => ({
+      ...tabStripProps,
+      onOpenBeside: openBeside,
+      besideSides: sides,
+      onCloseSplit: (keepPath: string) => closeSide(sides?.[0] === keepPath ? 1 : 0),
+    }),
+    [tabStripProps, openBeside, closeSide, sides],
+  );
+
   const openUrl = () => setOpenUrlDialog(true);
   return {
+    split,
+    splitNarrow,
     dragOver,
     rootDragProps,
     distractionFree,
@@ -253,7 +278,7 @@ function useAppState() {
     isDirty,
     dirtyPaths,
     subscribeDirty,
-    tabStripProps,
+    tabStripProps: tabStripPropsWithSplit,
     view,
     docBarSlot,
     setDocBarSlot,

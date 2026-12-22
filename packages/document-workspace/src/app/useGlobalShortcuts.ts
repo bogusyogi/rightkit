@@ -18,7 +18,7 @@ interface Options {
   docxMenu: DocxMenuApi | null;
   newDocument: () => void;
   onOpenDialog: () => void;
-  onPrint: (doc: LoadedDocument | null) => void;
+  onPrint: (doc: LoadedDocument | null, mode?: "fit" | "actual") => void;
   onSave: (doc: LoadedDocument) => void;
   onSaveAs: (doc: LoadedDocument) => void;
   requestClose: (path: string) => void;
@@ -395,6 +395,17 @@ export function useGlobalShortcuts({
         if (!doc) return;
         if (doc.format === "docx") void latestRef.current.docxMenu?.print();
         else latestRef.current.onPrint(doc);
+      },
+    });
+    // Images print fit to the page with Ctrl/Cmd+P; this prints them at their actual pixel size.
+    bind({
+      id: "print-image-actual",
+      label: "Print image at actual size",
+      chord: "ctrlormeta+alt+p",
+      when: hasActive,
+      run: () => {
+        const doc = latestRef.current.active;
+        if (doc?.format === "image") latestRef.current.onPrint(doc, "actual");
       },
     });
     bind({

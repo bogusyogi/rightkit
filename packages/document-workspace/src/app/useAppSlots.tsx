@@ -15,6 +15,7 @@ export interface AppSlotsInput {
   view: Parameters<typeof DocumentMenus>[0]["view"];
   onChangeView: ReturnType<typeof useViewState>["requestViewChange"];
   handlePrint: Formats["handlePrint"];
+  handleSaveAsPdf: Formats["handleSaveAsPdf"];
   docxMenu: Formats["docxMenu"];
   activeReadEdit: ReadEditMode;
 }
@@ -29,6 +30,7 @@ export function useAppSlots({
   view,
   onChangeView,
   handlePrint,
+  handleSaveAsPdf,
   docxMenu,
   activeReadEdit,
 }: AppSlotsInput) {
@@ -59,6 +61,11 @@ export function useAppSlots({
           }
           onSaveAs={() => onSaveAs(active)}
           onPrint={() => handlePrint(active)}
+          onSaveAsPdf={
+            active.format === "pdf" || active.format === "web" || active.format === "docx"
+              ? undefined
+              : () => handleSaveAsPdf(active)
+          }
           onClose={closeActive}
           onEditImageExternal={editActiveImageExternal}
           onChangeView={onChangeView}
@@ -74,6 +81,7 @@ export function useAppSlots({
       onSave,
       onSaveAs,
       handlePrint,
+      handleSaveAsPdf,
       docs,
       closeActive,
       editActiveImageExternal,
