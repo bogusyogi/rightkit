@@ -141,7 +141,7 @@ Capabilities: 312 (57 with fingerprints, 255 declaration-only). Internal owners 
 | document-io | `rightkit-docs` | advise | fingerprinted | 11 (0 block, 11 advise) | rightkit-docs: published 0.1.8 (crates.io) |
 | document-rendering | `@rightkit/doc-render` | advise | fingerprinted | 1 (0 block, 1 advise) | @rightkit/doc-render: published 0.2.2 (npm) |
 | document-workspace | `rightkit-document-workspace` | none | declaration-only | 0 | rightkit-document-workspace: published 0.3.3 (crates.io) |
-| document-workspace-ui | `@rightkit/document-workspace` | none | declaration-only | 0 | @rightkit/document-workspace: published 0.3.16 (npm) |
+| document-workspace-ui | `@rightkit/document-workspace` | none | declaration-only | 0 | @rightkit/document-workspace: published 0.3.17 (npm) |
 | docx | `rightkit-docs` | none | declaration-only | 0 | rightkit-docs: published 0.1.8 (crates.io) |
 | docx-editor | `@rightkit/docx-editor` | none | declaration-only | 0 | @rightkit/docx-editor: published 0.2.1 (npm) |
 | durable-memory | `rightkit-memory-store` | none | declaration-only | 0 | rightkit-memory-store: published 0.2.5 (crates.io) |
@@ -210,7 +210,7 @@ Capabilities: 312 (57 with fingerprints, 255 declaration-only). Internal owners 
 | media-playback | `rightkit-playback` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-playback: published 0.3.2 (crates.io) |
 | media-production-pipelines | `rightkit-media-pipeline` | none | declaration-only | 0 | rightkit-media-pipeline: published 0.2.2 (crates.io) |
 | media-session-control | `rightkit-media-control` | none | declaration-only | 0 | rightkit-media-control: published 0.1.3 (crates.io) |
-| media-ui | `@rightkit/media-ui` | advise | fingerprinted | 1 (0 block, 1 advise) | @rightkit/media-ui: published 0.3.12 (npm) |
+| media-ui | `@rightkit/media-ui` | advise | fingerprinted | 1 (0 block, 1 advise) | @rightkit/media-ui: published 0.3.13 (npm) |
 | memory | `rightkit-memory` | none | declaration-only | 0 | rightkit-memory: published 0.3.1 (crates.io) |
 | mesh-ffi | `rightkit-mesh-ffi` | none | declaration-only | 0 | rightkit-mesh-ffi: none recorded |
 | ml-lab | `@rightkit/ml-lab` | none | declaration-only | 0 | @rightkit/ml-lab: none recorded |

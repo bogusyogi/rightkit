@@ -28,22 +28,22 @@ export function CropPanel({
 }) {
   return (
     <div className="rk-iv-panel">
-      <span className="rk-iv-dim">aspect</span>
+      <span className="rk-iv-dim">Shape</span>
       <select
         value={ratio ?? "free"}
         onChange={(e) => onRatio(e.target.value === "free" ? null : Number(e.target.value))}
         className="rk-iv-input"
       >
-        <option value="free">free</option>
+        <option value="free">Free</option>
         <option value={1}>1:1</option>
         <option value={4 / 3}>4:3</option>
         <option value={3 / 2}>3:2</option>
         <option value={16 / 9}>16:9</option>
         <option value={9 / 16}>9:16</option>
       </select>
-      <TBtn onRun={onApply} title="Apply crop" label="apply" width={48} />
-      <TBtn onRun={onCancel} title="Cancel crop" label="cancel" width={54} />
-      <TBtn onRun={onClear} title="Clear crop" label="clear" width={48} />
+      <TBtn onRun={onApply} title="Apply crop" label="Apply" width={48} />
+      <TBtn onRun={onCancel} title="Cancel crop" label="Cancel" width={54} />
+      <TBtn onRun={onClear} title="Clear crop" label="Clear" width={48} />
     </div>
   );
 }
@@ -58,49 +58,49 @@ export function AdjustPanel({
   return (
     <div className="rk-iv-panel rk-iv-panel-wrap">
       <Slider
-        label="brightness"
+        label="Brightness"
         value={adjustments.brightness}
         min={0}
         max={200}
         onChange={(v) => onChange("brightness", v)}
       />
       <Slider
-        label="contrast"
+        label="Contrast"
         value={adjustments.contrast}
         min={0}
         max={200}
         onChange={(v) => onChange("contrast", v)}
       />
       <Slider
-        label="saturation"
+        label="Saturation"
         value={adjustments.saturation}
         min={0}
         max={200}
         onChange={(v) => onChange("saturation", v)}
       />
       <Slider
-        label="hue"
+        label="Hue"
         value={adjustments.hue}
         min={-180}
         max={180}
         onChange={(v) => onChange("hue", v)}
       />
       <Slider
-        label="gray"
+        label="Gray"
         value={adjustments.grayscale}
         min={0}
         max={100}
         onChange={(v) => onChange("grayscale", v)}
       />
       <Slider
-        label="sepia"
+        label="Sepia"
         value={adjustments.sepia}
         min={0}
         max={100}
         onChange={(v) => onChange("sepia", v)}
       />
       <Slider
-        label="blur"
+        label="Blur"
         value={adjustments.blur}
         min={0}
         max={8}
@@ -131,10 +131,10 @@ export function ResizePanel({
         }}
         className="rk-iv-input"
       >
-        <option value="original">original</option>
-        <option value="percent">percent</option>
-        <option value="width">width</option>
-        <option value="height">height</option>
+        <option value="original">Original size</option>
+        <option value="percent">Percent</option>
+        <option value="width">Width</option>
+        <option value="height">Height</option>
       </select>
       {resize.mode !== "original" && (
         <input
@@ -146,7 +146,7 @@ export function ResizePanel({
           className="rk-iv-input rk-iv-num"
         />
       )}
-      <span className="rk-iv-dim">applied on Save / Save As</span>
+      <span className="rk-iv-dim">Applied when you save</span>
     </div>
   );
 }
@@ -204,17 +204,17 @@ export function TextPanel({
 
   return (
     <div className="rk-iv-panel rk-iv-panel-wrap">
-      <TBtn onRun={onAdd} title="Add text" label="add" width={38} />
+      <TBtn onRun={onAdd} title="Add text" label="Add" width={38} />
       <input
         value={selected?.text ?? ""}
         disabled={!selected}
         onChange={(e) => onPatch({ text: e.target.value })}
         className="rk-iv-input rk-iv-text"
-        placeholder="select text"
+        placeholder="Select text on the image"
       />
       {bundledFonts.length > 0 && (
         <label className="rk-iv-field">
-          <span className="rk-iv-dim">font</span>
+          <span className="rk-iv-dim">Font</span>
           <select
             value={bundledFontValue}
             disabled={!selected}
@@ -232,7 +232,7 @@ export function TextPanel({
         </label>
       )}
       <label className="rk-iv-field">
-        <span className="rk-iv-dim">system</span>
+        <span className="rk-iv-dim">System</span>
         <select
           value={systemFontValue}
           disabled={!selected || fontState === "loading" || fontState === "failed"}
@@ -257,7 +257,7 @@ export function TextPanel({
         </select>
       </label>
       <label className="rk-iv-field rk-iv-color" title="Text color">
-        <span className="rk-iv-dim" aria-hidden="true">color</span>
+        <span className="rk-iv-dim" aria-hidden="true">Color</span>
         <span
           className="rk-iv-swatch"
           style={{ backgroundColor: selected?.color ?? "#ffffff", ...swatchRing.style }}
@@ -292,14 +292,14 @@ export function TextPanel({
         label="B"
         bold
       />
-      <TBtn disabled={!selected} onRun={onDelete} title="Delete text" label="delete" width={54} />
+      <TBtn disabled={!selected} onRun={onDelete} title="Delete text" label="Delete" width={54} />
     </div>
   );
 }
 
 function systemFontLabel(state: FontLoadState, count: number): string {
-  if (state === "loading") return "loading...";
-  if (state === "failed") return "unavailable";
+  if (state === "loading") return "Loading…";
+  if (state === "failed") return "Unavailable";
   return count > 0 ? "System fonts" : "System";
 }
 

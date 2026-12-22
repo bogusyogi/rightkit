@@ -1056,6 +1056,15 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   width: 34px;
   border-radius: 9999px;
 }
+/* A button with its name beside the icon. */
+:is([data-vr-image-host], .vr-image-capsule) .rk-iv-btn-named {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  width: auto;
+  padding: 0 0.625rem;
+  white-space: nowrap;
+}
 :is([data-vr-image-host], .vr-image-capsule) .rk-iv-btn:hover {
   border-color: var(--line);
   background: none;
@@ -1109,13 +1118,29 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
 }
 [data-vr-image-host] .rk-iv-panel {
   gap: 0.5rem;
-  padding: var(--vr-space-2) var(--vr-space-3);
-  border-top: 1px solid var(--line);
+  padding: var(--vr-space-3) var(--vr-space-4, 1rem);
+  border-bottom: 1px solid var(--line);
   background: var(--panel);
 }
 [data-vr-image-host] .rk-iv-panel-wrap {
   column-gap: 1rem;
   row-gap: 0.5rem;
+}
+/* Sliders line up in columns, so a last short row is not left floating in the middle. */
+[data-vr-image-host] .rk-iv-panel-wrap:has(.rk-iv-slider) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+}
+[data-vr-image-host] .rk-iv-slider {
+  min-width: 0;
+}
+[data-vr-image-host] .rk-iv-slider .rk-iv-range {
+  flex: 1;
+  min-width: 0;
+}
+[data-vr-image-host] .rk-iv-slider-label {
+  width: 5rem;
+  text-align: left;
 }
 [data-vr-image-host] .rk-iv-panel-wrap:has(.rk-iv-text) {
   column-gap: 0.5rem;
@@ -1127,7 +1152,7 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   height: 1.75rem;
   padding: 0 0.5rem;
   border: 1px solid var(--line);
-  border-radius: 0;
+  border-radius: 0.375rem;
   background: var(--ink);
   color: var(--paper);
   font-size: inherit;
@@ -1146,7 +1171,7 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   gap: 0.5rem;
   padding: 0 0.5rem;
   border: 1px solid var(--line);
-  border-radius: 0;
+  border-radius: 0.375rem;
   background: var(--ink);
   color: var(--muted);
 }
