@@ -247,7 +247,7 @@ impl ClaudeHarnessSupervisor {
                         Arc::new(Mutex::new(None))
                     }
                     Err(error) => {
-                        return Err(JobError::supervisor("cli_process_job", error.to_string()))
+                        return Err(JobError::supervisor("cli_process_job", error.to_string()));
                     }
                 }
             };

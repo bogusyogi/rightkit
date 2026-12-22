@@ -63,7 +63,7 @@ pub fn parse_agy_stream_line(
             return Err(DriverHostError::UnknownRequiredEvent {
                 driver: DriverKind::Antigravity,
                 method: unknown.into(),
-            })
+            });
         }
     };
     Ok(Some(NormalizedEvent {

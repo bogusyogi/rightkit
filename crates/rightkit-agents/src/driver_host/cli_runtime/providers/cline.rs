@@ -555,7 +555,9 @@ fn reject_byok_string(
             return Err(CliAdapterError::new(
                 provider_id.clone(),
                 "cline_byok_rejected",
-                format!("{field} contains a forbidden BYOK token ({forbidden}); Cline launches exclusively through the Cline account"),
+                format!(
+                    "{field} contains a forbidden BYOK token ({forbidden}); Cline launches exclusively through the Cline account"
+                ),
             ));
         }
     }

@@ -2,6 +2,11 @@
 
 ## 0.4.0
 
+- rk#2408: `SessionControl::SetEffort` and `SetThinking` change effort and the thinking budget mid-session; `ClaudeExtras::thinking_display` passes `--thinking-display`; `InitializeResponse::model_efforts` and `SessionInit::effort` report what the model supports and what the session runs at.
+- rk#2412: `SessionControl` / `SessionReply`, `ClaudeRootRuntime::control` and `take_control_reply`: settings read, plugin and skill reloads, file rewind (`ClaudeExtras::file_checkpointing`), stop and background tasks, cancel a queued message (`interrupt_cancelling_queued` drops all of them), rename.
+- rk#2415: hooks as host callbacks (`ClaudeRootRuntime::set_hooks`, `hooks_value`, `parse_hook_callback`, `hook_reply_frame`).
+- rk#2417: new module `claude_sessions`: list, info, read, rename and fork of saved Claude Code sessions.
+- rk#2418: `ClaudeExtras` and `ClaudeLaunchExtras` gain `agents`, `agent`, `betas`, `sandbox`, `no_session_persistence`, `task_budget`, `debug` and `debug_file`.
 - rk#2414: `ClaudeExtras::json_schema` and `ClaudeLaunchExtras::json_schema` pass `--json-schema`; `structured_output` is read into `ResultSummary` and `TurnCompletedWithUsage`; `TurnFailureReason::structured_output_retries_exhausted` names the retry failure.
 - rk#2419: tool progress and summaries, subagent and background task reports, notifications, status and compaction detail reach the host as `SessionNotice`s; `tool_progress` and `tool_use_summary` are no longer skipped as housekeeping. `NormalizedEventKind::RateLimit` carries the overage, threshold, scope and credit fields in `details`.
 - rk#2409: `system/api_retry`, `session_writes_lost`, `model_refusal_fallback` and `model_refusal_no_fallback` are typed (`AgentEvent::Notice`, `NormalizedEventKind::Notice`, `HarnessProgressKind::Notice`, `SessionNotice`).

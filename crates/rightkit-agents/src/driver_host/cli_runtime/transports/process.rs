@@ -272,13 +272,13 @@ impl StdioProcessIo {
         {
             BridgeResponse::Pid(pid) => pid.unwrap_or(0),
             BridgeResponse::Error(error) => {
-                return Err(CliRuntimeError::new("cli_process_spawn", error))
+                return Err(CliRuntimeError::new("cli_process_spawn", error));
             }
             _ => {
                 return Err(CliRuntimeError::new(
                     "cli_process_spawn",
                     "bridge protocol failed",
-                ))
+                ));
             }
         };
         let io = AdapterProcessIo {

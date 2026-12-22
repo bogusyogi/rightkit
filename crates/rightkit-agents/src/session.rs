@@ -657,6 +657,9 @@ impl Session {
                 }
             }
         }
+        if matches!(config.backend, Backend::Claude(_)) && config.extras.claude.file_checkpointing {
+            command.env(claude::FILE_CHECKPOINTING_VAR, "true");
+        }
         for (key, value) in &config.env {
             command.env(key, value);
         }
@@ -734,7 +737,7 @@ impl Session {
                         return Err(SessionError::Startup(format!(
                             "no app-server handshake within {:?}",
                             config.startup_timeout
-                        )))
+                        )));
                     }
                 }
             }

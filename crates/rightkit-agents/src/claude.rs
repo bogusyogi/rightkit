@@ -22,6 +22,18 @@ use crate::event::{
     SessionNotice, TaskUsage, UnknownPolicy, UsageCounts,
 };
 
+mod hooks;
+mod session_control;
+
+pub use hooks::{hook_reply_frame, hooks_value, parse_hook_callback, HookCallback, HookMatcher};
+pub use session_control::{
+    interrupt_cancel_queued_frame, parse_session_reply, session_control_frame, RewindOutcome,
+    SessionControl, SessionReply, THINKING_DISPLAYS,
+};
+
+/// Environment variable that turns on file checkpointing, which `rewind_files` needs.
+pub const FILE_CHECKPOINTING_VAR: &str = "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING";
+
 /// Environment name carrying a subscription OAuth token for the Claude CLI.
 pub const OAUTH_TOKEN_VAR: &str = "CLAUDE_CODE_OAUTH_TOKEN";
 
@@ -179,6 +191,29 @@ pub struct ClaudeExtras {
     /// `--json-schema <schema>`: a JSON object the answer must match. It comes back as
     /// `ResultSummary::structured_output`.
     pub json_schema: Option<String>,
+    /// `--thinking-display <mode>`, one of [`THINKING_DISPLAYS`].
+    pub thinking_display: Option<String>,
+    /// Sets [`FILE_CHECKPOINTING_VAR`] on the child (applied by `SessionConfig` and the driver
+    /// host launch, not by [`build_args_with`]).
+    pub file_checkpointing: bool,
+    /// `--agents <json>`: subagents defined by the host, a JSON object keyed by name. A
+    /// `permissionMode` outside [`PERMISSION_MODES`] is refused.
+    pub agents: Option<String>,
+    /// `--agent <name>`: run the main thread as this agent.
+    pub agent: Option<String>,
+    /// `--betas <name>...`.
+    pub betas: Vec<String>,
+    /// Sandbox settings, a JSON object, sent as `--settings {"sandbox": ...}`. Excludes
+    /// `ClaudeOptions::settings_path`.
+    pub sandbox: Option<String>,
+    /// `--no-session-persistence`: the session is not saved, so it cannot be resumed.
+    pub no_session_persistence: bool,
+    /// `--task-budget <tokens>`. Must not be zero.
+    pub task_budget: Option<u64>,
+    /// `--debug`.
+    pub debug: bool,
+    /// `--debug-file <path>`.
+    pub debug_file: Option<String>,
 }
 
 /// The account a Claude launch runs on. Each variant sets one credential variable and removes
@@ -338,6 +373,42 @@ pub fn build_args_with(
         }
     }
 
+    if let Some(display) = &extras.thinking_display {
+        if !THINKING_DISPLAYS.contains(&display.as_str()) {
+            return Err(format!(
+                "thinking display must be one of {}",
+                THINKING_DISPLAYS.join(", ")
+            ));
+        }
+    }
+    if let Some(agents) = &extras.agents {
+        check_agents(agents)?;
+    }
+    if let Some(agent) = &extras.agent {
+        check_id("agent", agent)?;
+    }
+    for beta in &extras.betas {
+        check_id("beta", beta)?;
+    }
+    if let Some(sandbox) = &extras.sandbox {
+        if !serde_json::from_str::<Value>(sandbox).is_ok_and(|sandbox| sandbox.is_object()) {
+            return Err("sandbox must be a JSON object".into());
+        }
+        if options.settings_path.is_some() {
+            return Err("sandbox excludes settings_path".into());
+        }
+    }
+    if extras.task_budget == Some(0) {
+        return Err("task_budget must not be zero".into());
+    }
+    if extras
+        .debug_file
+        .as_deref()
+        .is_some_and(|path| path.trim().is_empty() || path.starts_with('-'))
+    {
+        return Err("debug_file must not be empty or start with '-'".into());
+    }
+
     let mut args: Vec<String> = [
         "--print",
         "--input-format",
@@ -411,6 +482,37 @@ pub fn build_args_with(
     if let Some(tokens) = extras.max_thinking_tokens {
         args.extend(["--max-thinking-tokens".to_string(), tokens.to_string()]);
     }
+    if let Some(display) = &extras.thinking_display {
+        args.extend(["--thinking-display".to_string(), display.clone()]);
+    }
+    if let Some(agents) = &extras.agents {
+        args.extend(["--agents".to_string(), agents.clone()]);
+    }
+    if let Some(agent) = &extras.agent {
+        args.extend(["--agent".to_string(), agent.clone()]);
+    }
+    if !extras.betas.is_empty() {
+        args.push("--betas".into());
+        args.extend(extras.betas.iter().cloned());
+    }
+    if let Some(sandbox) = &extras.sandbox {
+        args.extend([
+            "--settings".to_string(),
+            format!("{{\"sandbox\":{sandbox}}}"),
+        ]);
+    }
+    if extras.no_session_persistence {
+        args.push("--no-session-persistence".into());
+    }
+    if let Some(budget) = extras.task_budget {
+        args.extend(["--task-budget".to_string(), budget.to_string()]);
+    }
+    if extras.debug {
+        args.push("--debug".into());
+    }
+    if let Some(path) = &extras.debug_file {
+        args.extend(["--debug-file".to_string(), path.clone()]);
+    }
     if let Some(sources) = &extras.setting_sources {
         args.extend(["--setting-sources".to_string(), sources.join(",")]);
     }
@@ -430,6 +532,23 @@ pub fn build_args_with(
         args.extend(["--settings".to_string(), path.clone()]);
     }
     Ok(args)
+}
+
+/// The `--agents` value: an object of agent objects, none asking for a refused permission mode.
+fn check_agents(agents: &str) -> Result<(), String> {
+    let parsed = serde_json::from_str::<Value>(agents).ok();
+    let Some(map) = parsed.as_ref().and_then(Value::as_object) else {
+        return Err("agents must be a JSON object".into());
+    };
+    for agent in map.values() {
+        if !agent.is_object() {
+            return Err("each agent must be a JSON object".into());
+        }
+        if let Some(mode) = agent.get("permissionMode") {
+            check_permission_mode(mode.as_str().unwrap_or_default())?;
+        }
+    }
+    Ok(())
 }
 
 /// Shape check for an id or model name placed in argv. The message names the field, never
@@ -1032,7 +1151,7 @@ pub fn try_parse_control_response(value: &Value) -> Result<ControlResponse, Pars
         other => {
             return Err(ParseError(format!(
                 "control_response: unknown subtype {other}"
-            )))
+            )));
         }
     };
     Ok(ControlResponse {
@@ -1063,8 +1182,20 @@ pub struct ClaudeAccountIdentity {
 pub struct InitializeResponse {
     pub account: Option<ClaudeAccountIdentity>,
     pub models: Vec<String>,
+    /// The effort support of each model reported as an object.
+    pub model_efforts: Vec<ModelEffort>,
     /// The slash commands the session offers.
     pub commands: Vec<SlashCommand>,
+}
+
+/// Which effort levels one model takes (`supportsEffort`, `supportedEffortLevels`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModelEffort {
+    /// The model id, as listed in [`InitializeResponse::models`].
+    pub model: String,
+    /// `None` when the CLI did not say.
+    pub supports_effort: Option<bool>,
+    pub supported_levels: Vec<String>,
 }
 
 /// One entry of the `initialize` answer's `commands`.
@@ -1102,6 +1233,19 @@ pub fn parse_initialize_response(payload: &Value) -> InitializeResponse {
                 .collect()
         })
         .unwrap_or_default();
+    let model_efforts = payload
+        .get("models")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            Some(ModelEffort {
+                model: str_field(item, "value")?,
+                supports_effort: item.get("supportsEffort").and_then(Value::as_bool),
+                supported_levels: string_array(item, "supportedEffortLevels"),
+            })
+        })
+        .collect();
     let commands = payload
         .get("commands")
         .and_then(Value::as_array)
@@ -1118,6 +1262,7 @@ pub fn parse_initialize_response(payload: &Value) -> InitializeResponse {
     InitializeResponse {
         account,
         models,
+        model_efforts,
         commands,
     }
 }
@@ -1440,6 +1585,7 @@ impl StreamParser {
                     mcp_servers: mcp_servers(value),
                     claude_code_version: str_field(value, "claude_code_version"),
                     api_key_source: str_field(value, "apiKeySource"),
+                    effort: str_field(value, "effort"),
                 }));
             }
             Some("compact_boundary") => {

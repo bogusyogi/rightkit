@@ -21,6 +21,8 @@ pub mod tasks;
 
 #[cfg(feature = "claude")]
 pub mod claude;
+#[cfg(feature = "claude")]
+pub mod claude_sessions;
 #[cfg(feature = "codex")]
 pub mod codex;
 

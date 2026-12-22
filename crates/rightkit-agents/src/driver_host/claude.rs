@@ -19,7 +19,6 @@ use crate::event::{
     TurnFailureReason, UnknownPolicy,
 };
 use serde_json::Value;
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +80,16 @@ impl ClaudeLaunchOptions {
             continue_session: extras.continue_session,
             plugin_dirs: extras.plugin_dirs.clone(),
             json_schema: extras.json_schema.clone(),
+            thinking_display: extras.thinking_display.clone(),
+            file_checkpointing: extras.file_checkpointing,
+            agents: extras.agents.clone(),
+            agent: extras.agent.clone(),
+            betas: extras.betas.clone(),
+            sandbox: extras.sandbox.clone(),
+            no_session_persistence: extras.no_session_persistence,
+            task_budget: extras.task_budget,
+            debug: extras.debug,
+            debug_file: extras.debug_file.clone(),
             ..rk::ClaudeExtras::default()
         };
         let mut args = rk::build_args_with(&options, &rk_extras)
@@ -95,7 +104,11 @@ impl ClaudeLaunchOptions {
         Ok(LaunchSpec {
             program: self.executable.clone(),
             args,
-            env: BTreeMap::new(),
+            env: extras
+                .file_checkpointing
+                .then(|| (rk::FILE_CHECKPOINTING_VAR.to_string(), "true".to_string()))
+                .into_iter()
+                .collect(),
             env_remove: env_remove_names(),
             cwd: self.cwd.clone(),
         })
@@ -137,6 +150,11 @@ fn env_remove_names() -> std::collections::BTreeSet<String> {
 /// - `continue_session` -> `--continue` (excludes a session or resume id)
 /// - `plugin_dirs` -> `--plugin-dir`, once per entry
 /// - `json_schema` -> `--json-schema`
+/// - `thinking_display` -> `--thinking-display`
+/// - `file_checkpointing` -> the [`rk::FILE_CHECKPOINTING_VAR`] environment variable
+/// - `agents`, `agent`, `betas`, `no_session_persistence`, `task_budget`, `debug`,
+///   `debug_file` -> the flags of the same names
+/// - `sandbox` -> `--settings {"sandbox": ...}`
 ///
 /// `ClaudeRunFlags::apply` also writes `--max-turns`/`--max-budget-usd`; it replaces an existing
 /// value instead of emitting a second flag, so the two can be combined with the run flag winning.
@@ -154,6 +172,16 @@ pub struct ClaudeLaunchExtras {
     pub continue_session: bool,
     pub plugin_dirs: Vec<String>,
     pub json_schema: Option<String>,
+    pub thinking_display: Option<String>,
+    pub file_checkpointing: bool,
+    pub agents: Option<String>,
+    pub agent: Option<String>,
+    pub betas: Vec<String>,
+    pub sandbox: Option<String>,
+    pub no_session_persistence: bool,
+    pub task_budget: Option<u64>,
+    pub debug: bool,
+    pub debug_file: Option<String>,
 }
 
 /// Set `flag value` in argv, replacing the value when the flag is already present.

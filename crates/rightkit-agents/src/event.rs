@@ -47,6 +47,9 @@ pub struct SessionInit {
     /// The credential the session uses (`apiKeySource`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_source: Option<String>,
+    /// The effort level the session runs at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 /// Failure text, usage and per-model usage of one Claude `result` message. Emitted right

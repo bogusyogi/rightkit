@@ -179,7 +179,7 @@ fn normalize_notification(
                 return Err(DriverHostError::UnknownRequiredEvent {
                     driver: DriverKind::Codex,
                     method: format!("turn/completed:{unknown}"),
-                })
+                });
             }
         },
         "turn/interrupted" => NormalizedEventKind::TurnInterrupted,
@@ -269,7 +269,7 @@ fn normalize_notification(
             return Err(DriverHostError::UnknownRequiredEvent {
                 driver: DriverKind::Codex,
                 method: unknown.into(),
-            })
+            });
         }
     };
     Ok(Some(NormalizedEvent {
@@ -432,7 +432,7 @@ fn normalize_started_item(
             return Err(DriverHostError::UnknownRequiredEvent {
                 driver: DriverKind::Codex,
                 method: format!("item/started:{unknown}"),
-            })
+            });
         }
     };
     Ok(Some(NormalizedEvent {
@@ -483,7 +483,7 @@ fn normalize_completed_item(
             return Err(DriverHostError::UnknownRequiredEvent {
                 driver: DriverKind::Codex,
                 method: format!("item/completed:{unknown}"),
-            })
+            });
         }
     };
     Ok(Some(NormalizedEvent {

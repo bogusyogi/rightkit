@@ -304,12 +304,18 @@ pub enum ControlKind {
     SetPermissionMode,
     /// A [`crate::claude::ControlQuery`]; see [`ClaudeRootRuntime::query`].
     Query,
+    /// A [`crate::claude::SessionControl`]; see [`ClaudeRootRuntime::control`].
+    Control,
 }
 
 /// Answers kept for a host that has not taken them yet; the oldest is dropped first.
 const MAX_HELD_ANSWERS: usize = 32;
 
 type QueryAnswer = Result<crate::claude::ControlAnswer, String>;
+type ControlReply = Result<crate::claude::SessionReply, String>;
+
+/// Answers one `hook_callback` with the hook's JSON output.
+pub type HookHandler = Arc<dyn Fn(&crate::claude::HookCallback) -> Value + Send + Sync>;
 
 /// A control request the CLI answered with an error.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -409,6 +415,11 @@ pub struct ClaudeRootRuntime {
     /// Queries written and not yet answered, by `request_id`.
     pending_queries: Mutex<std::collections::HashMap<String, crate::claude::ControlQuery>>,
     answers: Mutex<std::collections::VecDeque<(String, QueryAnswer)>>,
+    pending_session_controls:
+        Mutex<std::collections::HashMap<String, crate::claude::SessionControl>>,
+    replies: Mutex<std::collections::VecDeque<(String, ControlReply)>>,
+    /// The `initialize` hooks value and the host's handler for them.
+    hooks: Mutex<Option<(Value, HookHandler)>>,
     /// The `initialize` request of the running process.
     initialize_request: Mutex<Option<String>>,
     reply_error: Mutex<Option<crate::event::AssistantError>>,
@@ -473,6 +484,9 @@ impl ClaudeRootRuntime {
             control_state: Mutex::new(ControlState::default()),
             pending_queries: Mutex::default(),
             answers: Mutex::default(),
+            pending_session_controls: Mutex::default(),
+            replies: Mutex::default(),
+            hooks: Mutex::new(None),
             initialize_request: Mutex::new(None),
             reply_error: Mutex::new(None),
         });
@@ -609,6 +623,15 @@ impl ClaudeRootRuntime {
     /// Interrupt the in-flight turn with the donor control frame. The
     /// vendor acknowledges through a `TurnInterrupted` result event.
     pub fn interrupt(&self) -> Result<(), HarnessError> {
+        self.interrupt_with(crate::claude::interrupt_frame)
+    }
+
+    /// [`Self::interrupt`] that also drops the queued user messages.
+    pub fn interrupt_cancelling_queued(&self) -> Result<(), HarnessError> {
+        self.interrupt_with(crate::claude::interrupt_cancel_queued_frame)
+    }
+
+    fn interrupt_with(&self, build: fn(&str) -> String) -> Result<(), HarnessError> {
         let status = self.binding_snapshot().status;
         if !matches!(
             status,
@@ -619,7 +642,7 @@ impl ClaudeRootRuntime {
             )));
         }
         let request_id = crate::claude::next_request_id("interrupt");
-        let frame = crate::claude::interrupt_frame(&request_id);
+        let frame = build(&request_id);
         self.write_control(ControlKind::Interrupt, &request_id, frame.trim_end())?;
         {
             let mut steering = self
@@ -678,6 +701,10 @@ impl ClaudeRootRuntime {
             .lock()
             .map_err(|_| HarnessError::InvalidState("control mutex poisoned".to_string()))?
             .clear();
+        self.pending_session_controls
+            .lock()
+            .map_err(|_| HarnessError::InvalidState("control mutex poisoned".to_string()))?
+            .clear();
         if let Ok(mut state) = self.control_state.lock() {
             state.initialize = None;
         }
@@ -707,10 +734,101 @@ impl ClaudeRootRuntime {
             .map_err(|_| HarnessError::InvalidState("control mutex poisoned".to_string()))?;
         send_once(&mut sent, || {
             let request_id = crate::claude::next_request_id("initialize");
-            let frame = crate::claude::initialize_frame(&request_id, None);
+            let hooks = self
+                .hooks
+                .lock()
+                .map_err(|_| HarnessError::InvalidState("hook mutex poisoned".to_string()))?
+                .as_ref()
+                .map(|(value, _)| value.clone());
+            let frame = crate::claude::initialize_frame(&request_id, hooks.as_ref());
             self.write_control(ControlKind::Initialize, &request_id, frame.trim_end())?;
             Ok(request_id)
         })
+    }
+
+    /// Register hooks as host callbacks. Call before [`Self::start`] or [`Self::resume`]: the
+    /// CLI takes them in `initialize`. `handler` runs on the thread that calls
+    /// [`Self::next_event`], and the CLI waits for it.
+    pub fn set_hooks(
+        &self,
+        matchers: &[crate::claude::HookMatcher],
+        handler: HookHandler,
+    ) -> Result<(), HarnessError> {
+        let value = crate::claude::hooks_value(matchers).map_err(HarnessError::InvalidState)?;
+        let sent = self
+            .initialize_request
+            .lock()
+            .map_err(|_| HarnessError::InvalidState("control mutex poisoned".to_string()))?;
+        if sent.is_some() {
+            return Err(HarnessError::InvalidState(
+                "hooks must be set before the session starts".to_string(),
+            ));
+        }
+        *self
+            .hooks
+            .lock()
+            .map_err(|_| HarnessError::InvalidState("hook mutex poisoned".to_string()))? =
+            Some((value, handler));
+        Ok(())
+    }
+
+    /// Answer a `hook_callback` line. `None` when the line is not one or no hooks are set.
+    fn answer_hook(&self, value: &Value) -> Option<String> {
+        let callback = crate::claude::parse_hook_callback(value)?;
+        let handler = self.hooks.lock().ok()?.as_ref()?.1.clone();
+        let output = handler(&callback);
+        Some(
+            crate::claude::hook_reply_frame(&callback.request_id, &output).unwrap_or_else(
+                |reason| crate::claude::control_error_frame(&callback.request_id, &reason),
+            ),
+        )
+    }
+
+    /// Send a typed session control. Its reply is taken with [`Self::take_control_reply`]
+    /// once [`Self::next_event`] has read it.
+    pub fn control(&self, control: crate::claude::SessionControl) -> Result<String, HarnessError> {
+        self.require_live_session("control")?;
+        let request_id = crate::claude::next_request_id("control");
+        let frame = crate::claude::session_control_frame(&request_id, &control)
+            .map_err(HarnessError::InvalidState)?;
+        self.pending_session_controls
+            .lock()
+            .map_err(|_| HarnessError::InvalidState("control mutex poisoned".to_string()))?
+            .insert(request_id.clone(), control);
+        if let Err(error) = self.write_control(ControlKind::Control, &request_id, &frame) {
+            if let Ok(mut pending) = self.pending_session_controls.lock() {
+                pending.remove(&request_id);
+            }
+            return Err(error);
+        }
+        Ok(request_id)
+    }
+
+    /// The reply to a [`Self::control`], once. `None` while it has not arrived.
+    pub fn take_control_reply(&self, request_id: &str) -> Option<ControlReply> {
+        let mut replies = self.replies.lock().ok()?;
+        let at = replies.iter().position(|(id, _)| id == request_id)?;
+        replies.remove(at).map(|(_, reply)| reply)
+    }
+
+    fn finish_control(&self, request_id: &str, outcome: Result<Value, String>) {
+        let control = self
+            .pending_session_controls
+            .lock()
+            .ok()
+            .and_then(|mut pending| pending.remove(request_id));
+        let Some(control) = control else {
+            return;
+        };
+        let reply = outcome.and_then(|payload| {
+            crate::claude::parse_session_reply(&control, &payload).map_err(|error| error.0)
+        });
+        if let Ok(mut replies) = self.replies.lock() {
+            if replies.len() >= MAX_HELD_ANSWERS {
+                replies.pop_front();
+            }
+            replies.push_back((request_id.to_string(), reply));
+        }
     }
 
     /// Send a typed control query. Its answer is taken with [`Self::take_control_answer`]
@@ -838,10 +956,14 @@ impl ClaudeRootRuntime {
                     state.acknowledged.push((response.request_id, kind));
                 }
                 ControlKind::Query => self.finish_query(&response.request_id, Ok(payload)),
+                ControlKind::Control => self.finish_control(&response.request_id, Ok(payload)),
             },
             crate::event::ControlOutcome::Error { message } => {
                 if kind == ControlKind::Query {
                     self.finish_query(&response.request_id, Err(message.clone()));
+                }
+                if kind == ControlKind::Control {
+                    self.finish_control(&response.request_id, Err(message.clone()));
                 }
                 state.rejected.push(ControlRejection {
                     request_id: response.request_id,
@@ -917,6 +1039,10 @@ impl ClaudeRootRuntime {
                         if let Ok(mut error) = self.reply_error.lock() {
                             *error = None;
                         }
+                    }
+                    if let Some(reply) = self.answer_hook(&value) {
+                        io.write_line(&reply)?;
+                        continue;
                     }
                     // A request this harness does not handle still gets its one answer.
                     if let Some((request_id, subtype)) =

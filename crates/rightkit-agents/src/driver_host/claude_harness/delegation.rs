@@ -219,12 +219,12 @@ pub fn enforce_delegation_launch_policy(spec: &CliLaunchSpec) -> Result<(), Laun
         Some(other) => {
             return Err(LaunchPolicyViolation::NativeToolSurfaceEnabled {
                 found: other.to_string(),
-            })
+            });
         }
         None => {
             return Err(LaunchPolicyViolation::NativeToolSurfaceEnabled {
                 found: "<missing --tools flag>".to_string(),
-            })
+            });
         }
     }
 
@@ -234,12 +234,12 @@ pub fn enforce_delegation_launch_policy(spec: &CliLaunchSpec) -> Result<(), Laun
         Some(other) => {
             return Err(LaunchPolicyViolation::AllowedToolsNotPinnedToCoderight {
                 found: other.to_string(),
-            })
+            });
         }
         None => {
             return Err(LaunchPolicyViolation::AllowedToolsNotPinnedToCoderight {
                 found: "<missing --allowedTools flag>".to_string(),
-            })
+            });
         }
     }
 
