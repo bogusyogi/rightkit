@@ -141,6 +141,10 @@ export const COMPILE_STAGE_DEFER = "signing hosts are checked where the build si
 const atCompileStage = (ctx) => ctx.env?.RK_ADMISSION_STAGE === "compile";
 // `right-release package` (the sign half) starts no compiler: it asks for no cargo, no rustc and no sccache.
 const atSignStage = (ctx) => ctx.env?.RK_ADMISSION_STAGE === "sign";
+// `right-release before-compile` asks what a build and a package refuse. What only an upload or the other machine needs is no reason to
+// refuse a compile (ScrapeRight and RightPass: no build at all on a host whose upload token was not readable).
+const UPLOAD_ONLY = "asked by right-release doctor and upload: no build or package needs it";
+const beforeCompile = (ctx) => ctx.env?.RK_ADMISSION_STAGE === "before-compile";
 // `right-release build-app` (the build half) stops before any signing or upload: it reads no distribution credential.
 const atBuildStage = (ctx) => ctx.env?.RK_ADMISSION_STAGE === "build";
 
@@ -179,6 +183,7 @@ const AT_HOST_R2 = {
   run(ctx) {
     if (ctx.config?.distribution?.provider !== "r2-rightapps") return { na: "distribution.provider is not r2-rightapps" };
     if (atCompileStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
+    if (beforeCompile(ctx)) return { notRun: UPLOAD_ONLY };
     if (ctx.mode !== "doctor" && (atSignStage(ctx) || atBuildStage(ctx))) return { notRun: "R2 credentials are checked by doctor and upload" };
     const credentialStore = ctx.credentialStore ?? createCredentialStore({ env: ctx.env, platform: ctx.hostPlatform });
     const options = { env: ctx.env, platform: ctx.hostPlatform, credentialStore };
@@ -198,6 +203,7 @@ const AT_HOST_DELL = {
   run(ctx) {
     const wantsDell = (ctx.hostPlatform === "darwin" && Boolean(ctx.config?.targets?.win)) || ctx.env?.RIGHT_RELEASE_CHECK_DELL === "1";
     if (!wantsDell) return { na: "Windows peer check applies on macOS when targets.win is declared" };
+    if (beforeCompile(ctx)) return { notRun: UPLOAD_ONLY };
     if (ctx.mode !== "doctor") return { notRun: "Dell SSH reachability is probed by right-release doctor and ship" };
     // The host is named by RIGHT_RELEASE_DELL_HOST or RUSTRIGHT_DELL_HOST; unset, the alias `win` is tried and then `dell`.
     const named = [ctx.env?.RIGHT_RELEASE_DELL_HOST, ctx.env?.RUSTRIGHT_DELL_HOST].find(filled);
