@@ -45,8 +45,24 @@ export function indexPath(name) {
   return `${n.slice(0, 2)}/${n.slice(2, 4)}/${n}`;
 }
 
-async function indexEntry(name, version, fetchImpl = fetch) {
-  const res = await fetchImpl(`https://index.crates.io/${indexPath(name)}`, { headers: { "cache-control": "no-cache" } });
+// crates.io answers 429 with the time to try again. Nothing was published then, so the same request is safe to repeat.
+export function rateLimitWaitMs(text, now = Date.now()) {
+  if (!/\b429\b|too many requests/i.test(String(text))) return null;
+  const at = Date.parse(/try again after ([^.]+?GMT)/i.exec(String(text))?.[1] ?? "");
+  return Number.isFinite(at) ? Math.min(Math.max(0, at - now) + 5_000, RATE_LIMIT_MAX_WAIT_MS) : 60_000;
+}
+const RATE_LIMIT_MAX_WAIT_MS = 15 * 60_000;
+const RATE_LIMIT_WAITS = 4;
+
+const askIndex = (name, fetchImpl) => fetchImpl(`https://index.crates.io/${indexPath(name)}`, { headers: { "cache-control": "no-cache" } });
+async function indexEntry(name, version, fetchImpl = fetch, { log = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  let res = null;
+  for (let i = 0; ; i += 1) {
+    res = await askIndex(name, fetchImpl);
+    if (res.status !== 429 || i >= RATE_LIMIT_WAITS) break;
+    log(`publish-local: the crates.io index is rate limited; asking again in 60 s`);
+    await sleep(60_000);
+  }
   if (res.status === 404) return null;
   if (!res.ok) fail(`crates.io index answered ${res.status} for ${name}`);
   for (const line of (await res.text()).split("\n")) {
@@ -72,7 +88,7 @@ export async function publishLocalCargo(argv, { run = (cmd, args, opts) => spawn
   const name = /^name\s*=\s*"([^"]+)"/m.exec(manifest)?.[1];
   const version = /^version\s*=\s*"([^"]+)"/m.exec(manifest)?.[1];
   if (name !== o.crate || !version) fail(`${dir}/Cargo.toml at ${commit} does not declare package ${o.crate} with a version`);
-  if (await indexEntry(name, version, fetchImpl)) fail(`${name} ${version} is already on crates.io; bump the version`);
+  if (await indexEntry(name, version, fetchImpl, { log, sleep })) fail(`${name} ${version} is already on crates.io; bump the version`);
 
   const tree = git(["rev-parse", `${commit}^{tree}`]);
   const stored = readStored({ commit, to: "build", requireOutputs: false, repo: o.repo, workspace: name });
@@ -106,11 +122,18 @@ export async function publishLocalCargo(argv, { run = (cmd, args, opts) => spawn
       if (!token) fail(`the crates.io token could not be read from the Keychain item ${CARGO_KEYCHAIN_SERVICE} within ${KEYCHAIN_READ_MS / 1000} s (${read.error?.code === "ETIMEDOUT" ? "waiting for an access approval: allow /usr/bin/security on that item once in Keychain Access" : "missing or refused"})`);
       Object.assign(publishEnv, { CARGO_REGISTRY_TOKEN: token, CARGO_REGISTRY_GLOBAL_CREDENTIAL_PROVIDERS: "cargo:token" });
     }
-    const pub = run("cargo", ["publish", "--no-verify", "--locked", "--manifest-path", manifestPath, "--target-dir", targetDir], { encoding: "utf8", env: publishEnv, timeout: PUBLISH_CALL_MS });
+    let pub = null;
+    for (let i = 0; ; i += 1) {
+      pub = run("cargo", ["publish", "--no-verify", "--locked", "--manifest-path", manifestPath, "--target-dir", targetDir], { encoding: "utf8", env: publishEnv, timeout: PUBLISH_CALL_MS });
+      const wait = pub.status === 0 || i >= RATE_LIMIT_WAITS ? null : rateLimitWaitMs(pub.stderr);
+      if (wait === null) break;
+      log(`publish-local: crates.io is rate limited; publishing again in ${Math.round(wait / 1000)} s`);
+      await sleep(wait);
+    }
     if (pub.status !== 0) fail(`cargo publish failed${pub.error?.code === "ETIMEDOUT" ? ` (no answer within ${PUBLISH_CALL_MS / 60000} min)` : ""}: ${String(pub.stderr ?? "").trim().split(/\r?\n/).slice(-4).join(" | ")}`);
 
     let entry = null;
-    for (let i = 0; i < 20 && !entry; i += 1) { entry = await indexEntry(name, version, fetchImpl); if (!entry) await sleep(15000); }
+    for (let i = 0; i < 20 && !entry; i += 1) { entry = await indexEntry(name, version, fetchImpl, { log, sleep }); if (!entry) await sleep(15000); }
     if (!entry) fail(`${name} ${version} is not in the crates.io index after 5 minutes`);
     if (entry.cksum !== sha256) fail(`crates.io index checksum ${entry.cksum} != packaged ${sha256} for ${name} ${version}`);
     log(`publish-local: ${name} ${version} published from ${commit.slice(0, 12)}; crates.io checksum ${entry.cksum} matches`);

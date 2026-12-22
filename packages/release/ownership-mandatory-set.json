@@ -77,7 +77,15 @@
           "name": "@rightkit/tauri",
           "ecosystem": "npm",
           "min": "0.2.3",
-          "registryMax": "0.2.3"
+          "registryMax": "0.2.3",
+          "or": [
+            {
+              "name": "@rightkit/tauri-shell",
+              "ecosystem": "npm",
+              "min": "0.1.4",
+              "registryMax": "0.1.4"
+            }
+          ]
         }
       ]
     },
@@ -660,28 +668,6 @@
       "profile": "cli",
       "ownerPending": "A CLI shipped as a DMG or setup.exe updates itself, but @rightkit/app-update is the desktop updater UI; a CLI updater owner is not chosen yet.",
       "pendingOwners": []
-    }
-  ],
-  "carriers": [
-    {
-      "name": "rightkit-mail-engine",
-      "ecosystem": "cargo",
-      "min": "0.1.0",
-      "registryMax": "0.1.0",
-      "carries": [
-        "rightkit-app-settings",
-        "rightkit-child-process",
-        "rightkit-crash",
-        "rightkit-credentials",
-        "rightkit-daemon",
-        "rightkit-device",
-        "rightkit-fs",
-        "rightkit-http",
-        "rightkit-job-queue",
-        "rightkit-license",
-        "rightkit-logs",
-        "rightkit-sidecar"
-      ]
     }
   ],
   "applicabilityRecords": {

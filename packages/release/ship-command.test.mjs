@@ -200,12 +200,13 @@ test("runShip builds through the gate, naming every workspace of the commit", as
     fs.mkdirSync(sealedDir, { recursive: true });
     const manifest = { releaseId, commit: COMMIT, files: [{ name: "Demo.dmg", sha256: SHA("a") }], gateAdmission: { binding: "producer" } };
     fs.writeFileSync(path.join(sealedDir, "release-manifest.json"), JSON.stringify(manifest));
-    const calls = [];
+    const calls = []; const asked = [];
     const result = await runShip({
       platform: "mac", tier: "patch", configPath, noUpload: true,
       deps: {
         repoRoot: dir, commit: COMMIT, config: { app: "demo", version: "1.0.0" }, log: () => {},
-        readGateStored: ({ to }) => (to === "preflight" ? { ok: true, early: false, problems: [], workspaces: ["app", "qa"] } : { ok: false, early: false, problems: ["nothing stored"], workspaces: [] }),
+        readGateStored: () => ({ ok: false, early: false, problems: ["nothing stored"], workspaces: [] }),
+        ask: (cmd, args) => { asked.push(args); return { status: 0, stdout: JSON.stringify({ commit: COMMIT, workspaces: [{ id: "app" }, { id: "qa" }] }) }; },
         verifySealedRelease: () => ({ manifest, sealedDir }),
         gateAdmissionRefusal: () => null,
         locateManagedGate: () => ({ gate: "/gate" }),
@@ -214,12 +215,14 @@ test("runShip builds through the gate, naming every workspace of the commit", as
     });
     assert.deepEqual(result.steps.map((s) => [s.step, s.status]), [
       ["doctor", "passed"],
-      ["preflight", "passed"],
       ["build", "passed"],
       ["package", "skipped"],
       ["upload", "skipped"],
     ]);
     const build = calls.find((call) => call[0] === "/gate" && call[1] === "build");
+    // Gate 0.6.13 refuses a preflight that names nothing, and the build runs its own for what it names.
+    assert.deepEqual(asked, [["preflight", dir, "--commit", COMMIT, "--dry-run", "--json"]]);
+    assert.ok(!calls.some((call) => call[1] === "preflight"));
     assert.deepEqual(build.slice(-4), ["--workspace", "app", "--workspace", "qa"]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

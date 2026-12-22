@@ -1,5 +1,7 @@
 // The same file-only checks run on every gate route, including ci-only.
-import { execFileSync } from "node:child_process";
+import { checkForeignSymbols } from "./foreign-symbols.mjs";
+import { unrunTests } from "./unrun-tests.mjs";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,11 +17,23 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const read = (dir, file) => fs.readFileSync(path.join(dir, file), "utf8");
 const json = (dir, file) => JSON.parse(read(dir, file));
 
+function sourceCheckout(dir) {
+  try { return path.resolve(sourceRelease(dir), "../.."); } catch { return dir; }
+}
+
 export function selectedRange(dir, commit) {
   const git = (rev) => execFileSync("git", ["rev-parse", "--verify", rev], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   if (!/^[0-9a-f]{40}$/.test(commit ?? "") || git("HEAD") !== commit) throw new Error("GATE_COMMIT must match the selected checkout HEAD");
-  try { return { commit, parent: git("HEAD^1^{commit}") }; }
-  catch { throw new Error("preflight requires the selected commit's first parent. Fetch checkout history before starting the gate"); }
+  // Gate 0.6.10 checks a copy that has the source's objects and no remotes, so main is asked of the source checkout there.
+  const main = [dir, sourceCheckout(dir)].map((at) => spawnSync("git", ["rev-parse", "--verify", "-q", "refs/remotes/origin/main"], { cwd: at, encoding: "utf8" }).stdout?.trim()).find(Boolean);
+  const onMain = (rev) => Boolean(main) && spawnSync("git", ["merge-base", "--is-ancestor", rev, main], { cwd: dir, stdio: "ignore" }).status === 0;
+  try {
+    const first = git("HEAD^1^{commit}");
+    let second = null;
+    try { second = git("HEAD^2^{commit}"); } catch { return { commit, parent: first }; }
+    // A merge is compared with main's side of it: main merged into a branch is its second parent, and what main changed is not this branch's change.
+    return { commit, parent: !onMain(first) && onMain(second) ? second : first };
+  } catch { throw new Error("preflight requires the selected commit's first parent. Fetch checkout history before starting the gate"); }
 }
 
 // Reuse the production selector, shard planner and secret scanner without
@@ -60,16 +74,21 @@ export function planCommitted(dir, parent) {
   return { ...counts, scanned: targets.length };
 }
 
-export function managedInputs(dir, env) {
-  if (env.GATE_LANE !== "check") throw new Error("run through the managed gate");
-  const { commit, parent } = selectedRange(dir, env.GATE_COMMIT);
-  // RustRight linkGit gives the isolated copy read-only access to the source
-  // Git objects. Resolve only the installed parser from that checkout.
-  const objects = read(dir, ".git/objects/info/alternates").trim();
+// Gate 0.6.13 runs in the checkout itself. An older Gate runs in a copy that has no installed packages and reads the source
+// checkout's Git objects through one link: the parser is the one installed there.
+export function sourceRelease(dir) {
+  const link = ".git/objects/info/alternates";
+  if (!fs.existsSync(path.join(dir, link))) return path.join(dir, "packages", "release");
+  const objects = read(dir, link).trim();
   if (/[\r\n]/.test(objects) || !path.isAbsolute(objects) || path.basename(objects) !== "objects" || path.basename(path.dirname(objects)) !== ".git") {
     throw new Error("expected the gate copy's source Git object directory");
   }
-  const release = path.resolve(objects, "../../packages/release");
+  return path.resolve(objects, "../../packages/release");
+}
+export function managedInputs(dir, env) {
+  if (env.GATE_LANE !== "check") throw new Error("run through the managed gate");
+  const { commit, parent } = selectedRange(dir, env.GATE_COMMIT);
+  const release = sourceRelease(dir);
   const installed = json(release, "node_modules/smol-toml/package.json");
   const expected = json(root, "packages/release/package.json").dependencies["smol-toml"];
   if (installed.name !== "smol-toml" || installed.version !== expected) {
@@ -102,6 +121,12 @@ async function managed() {
     throw new Error("repository-preflight must be bound to the selected commit");
   }
   process.env.RK_REPOSITORY_NAME = sourceRepositoryName(release);
+  const files = execFileSync("git", ["ls-tree", "-r", "-z", "--name-only", commit], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean);
+  const unlinked = checkForeignSymbols({ root });
+  const problems = [...unrunTests({ root, files, parseToml }), ...(unlinked.problems ?? [])];
+  if (unlinked.notRun) console.log(`preflight: declared system functions not looked up: ${unlinked.notRun}`);
+  for (const problem of problems) console.error(`preflight: ${problem}`);
+  if (problems.length) return 1;
   console.log(`preflight: repository rules on ${commit}, base ${parent}`);
   const code = await main(["--commit", commit], { snapshot: root });
   console.log("preflight: planning Windows and macOS commands and scanning their selected inputs");

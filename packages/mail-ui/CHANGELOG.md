@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Fix: a recipient whose quoted name holds a comma (`"Doe, Jane" <jane@example.com>`) stays one chip, is removed whole and is counted once; a semicolon separates recipients in what is sent too.
+
 ## 0.4.1
 - Fix: a production build no longer carries the browser QA switch. `browserQaEnabled` is written so the bundler drops it, name included; the release check refused every app that shipped 0.4.0.
 

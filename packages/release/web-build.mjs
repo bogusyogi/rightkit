@@ -9,6 +9,7 @@ import { CommandSpecError, loadAppConfig, resolveInvocation, validateStep } from
 import { defaultReleaseConfigFile } from "./release-config.mjs";
 import { doorRefusal } from "./door.mjs";
 import { resolveCommand } from "./command-resolve.mjs";
+import { assertNoWebBundleMocks, frontendBundleDirs } from "./qa-control-scan.mjs";
 import { doorContextFor } from "./source-split.mjs";
 
 export function parseWebBuildArgs(argv) {
@@ -66,7 +67,12 @@ export async function main(argv = process.argv.slice(2), { env = process.env, re
   const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
   if (env.RK_GATE_WEB_BUILT && real(env.RK_GATE_WEB_BUILT) === real(appRoot)) { log(`right-release web-build: skipped; the door already produced the declared web outputs of ${appRoot} for this run`); return 0; }
   const { config } = await loadConfig(opts.config);
-  return runWebBuild(planWebBuild(config), { appRoot, env, dryRun: opts.dryRun, spawnSyncFn, requireDoor, log });
+  const status = runWebBuild(planWebBuild(config), { appRoot, env, dryRun: opts.dryRun, spawnSyncFn, requireDoor, log });
+  // The web files are finished here: a mock in them is refused now, not after the app around them was compiled.
+  const platform = { win32: "win", darwin: "mac" }[process.platform];
+  const dirs = status === 0 && !opts.dryRun ? frontendBundleDirs({ root: appRoot, target: config.targets?.[platform] }).filter((dir) => existsSync(dir)) : [];
+  if (dirs.length) assertNoWebBundleMocks(dirs, "the web build");
+  return status;
 }
 
 if (invokedDirectly(import.meta.url)) {

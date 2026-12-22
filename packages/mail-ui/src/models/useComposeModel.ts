@@ -7,6 +7,7 @@
 import { useRef, useState, type KeyboardEvent } from "react";
 import { colorFor, initialOf } from "../lib/mail.js";
 import { plainToHtml, replaceSignatureBlock } from "../lib/html.js";
+import { splitRecipientList } from "../lib/composeSession.js";
 import { mailLabels } from "../lib/host.js";
 import { useAppStore, composeEditorRef } from "../store/index.js";
 import {
@@ -213,7 +214,7 @@ export function useComposeForm() {
     setCompose((c) => (c ? { ...c, [field]: value } : c));
     setSugIdx(0);
     if (!activeAccount) return;
-    const token = (value.split(/[,;]/).pop() || "").trim();
+    const token = (splitRecipientList(value).pop() || "").trim();
     if (recipientTimer.current) window.clearTimeout(recipientTimer.current);
     if (token.length < 2) {
       setRecipientSug(null);
@@ -237,7 +238,7 @@ export function useComposeForm() {
   function pickRecipient(field: RecipientFieldName, email: string) {
     setCompose((c) => {
       if (!c) return c;
-      const parts = (c[field] as string).split(/[,;]/);
+      const parts = splitRecipientList(c[field] as string);
       parts[parts.length - 1] = email;
       return { ...c, [field]: `${parts.join(", ").trim()}, ` };
     });
@@ -257,7 +258,7 @@ export function useComposeForm() {
         // The group goes to the draft it was picked in, wherever that draft now is.
         const add = (c: ComposeState) => {
           if (c.nonce !== nonce) return c;
-          const parts = (c[field] as string).split(/[,;]/);
+          const parts = splitRecipientList(c[field] as string);
           parts[parts.length - 1] = emails.join(", ");
           return { ...c, [field]: `${parts.join(", ").trim()}, ` };
         };

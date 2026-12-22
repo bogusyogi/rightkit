@@ -101,9 +101,57 @@ features = "driver"
 [workspace.rightkit-vault-workload]
 features = "owner,broker"
 
+# The same for these: preflight refuses a crate whose tests sit behind a feature no step turns on (scripts/ci/unrun-tests.mjs).
+[workspace.rightkit-agent-coding-tools]
+features = "host"
+
+[workspace.rightkit-agent-tools]
+extra_tests = ["cargo test -p rightkit-agent-tools --locked --release --features demo --test demo_cli"]
+
+[workspace.rightkit-agents]
+features = "driver_host"
+
+[workspace.rightkit-android]
+features = "models"
+
+[workspace.rightkit-daemon]
+features = "remote-loopback"
+
+[workspace.rightkit-fs]
+features = "fs"
+
+[workspace.rightkit-hooks]
+features = "agent_hooks-host-env"
+
+[workspace.rightkit-job-queue]
+features = "serve"
+
+[workspace.rightkit-llm]
+features = "agent_providers"
+
+[workspace.rightkit-models]
+features = "rightapps"
+
+[workspace.rightkit-sync]
+features = "transcripts,history-recovery,transcript-host"
+
+[workspace.rightkit-transcript-library]
+features = "store"
+
 # Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
 [workspace.rightkit-overlay-win]
 features = "interactive-desktop"
+
+# Registers a product's plugin with the coding harnesses; Go products import it, others build cmd/right-plugin.
+[workspace.plugin-install-go]
+dir = "plugin-install"
+kind = "go"
+toolchain = "go1.27.5"
+build = [
+  { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -o \"$GATE_TARGET_DIR/bin/\" ./cmd/...", outputs = ["bin/right-plugin{exe}"] },
+  { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -o \"%GATE_TARGET_DIR%\\bin\\\\\" ./cmd/...", outputs = ["bin/right-plugin{exe}"] },
+]
+tests = ["go vet ./...", "go test ./..."]
 
 [workspace.qa-owner-go]
 dir = "qa/go"

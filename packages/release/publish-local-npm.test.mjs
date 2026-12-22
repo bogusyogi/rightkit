@@ -9,18 +9,23 @@ import { assertDistTag, distTagFor, parseArgs, publishLocalNpm, toolCommand } fr
 const SHA = "a".repeat(40);
 const manifest = { name: "@rightkit/ci", version: "9.9.9" };
 
+const GATE_TOML = '[workspace.release-package]\ndir = "packages/release"\n\n[workspace.vault-web]\ndir = "packages/vault-web"\n';
+
 function fakeHost({ packedManifest = manifest } = {}) {
   const calls = [];
-  let published = false; let sha1 = null;
+  let published = false; let sha1 = null; let tag = null;
   const run = (command, args, options = {}) => {
     calls.push({ command, args, env: options.env });
     if (command === "git") {
       if (args[0] === "rev-parse") return { status: 0, stdout: `${SHA}\n` };
+      if (args[0] === "show" && args[1].endsWith(":.gate.toml")) return { status: 0, stdout: GATE_TOML };
       if (args[0] === "show") return { status: 0, stdout: JSON.stringify(manifest) };
       return { status: 0, stdout: "" };
     }
     if (command === "curl") {
       if (!published) return { status: 0, stdout: "{}\n404" };
+      const { version } = packedManifest;
+      if (!args.at(-1).endsWith(`/${version}`) && !args.at(-1).endsWith(`/${manifest.version}`)) return { status: 0, stdout: JSON.stringify({ versions: { [version]: {} }, "dist-tags": { [tag ?? "latest"]: version } }) };
       return { status: 0, stdout: `${JSON.stringify({ version: manifest.version, dist: { shasum: sha1 } })}\n200` };
     }
     if (command === process.execPath) return { status: 0 };
@@ -29,6 +34,7 @@ function fakeHost({ packedManifest = manifest } = {}) {
     if (inner[0] === "npm" && inner[1] === "publish") {
       published = true;
       sha1 = sha1Of(fs.readFileSync(inner[2]));
+      tag = inner.includes("--tag") ? inner[inner.indexOf("--tag") + 1] : null;
       return { status: 0, stdout: "" };
     }
     return { status: 0, stdout: "" };
@@ -80,7 +86,7 @@ const GATE_ARGS = (file) => ["npm", "--package", "@rightkit/release", "--commit"
 const gateHost = () => {
   const gate = { name: "@rightkit/release", version: "9.9.9" };
   const host = fakeHost({ packedManifest: gate });
-  const run = (command, args, options) => (command === "git" && args[0] === "show" ? { status: 0, stdout: JSON.stringify(gate) } : host.run(command, args, options));
+  const run = (command, args, options) => (command === "git" && args[0] === "show" && !args[1].endsWith(".gate.toml") ? { status: 0, stdout: JSON.stringify(gate) } : host.run(command, args, options));
   return { host, run };
 };
 const sha256Of = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
@@ -135,11 +141,25 @@ test("a package other than the gate package still publishes without asking the g
   assert.equal(out.name, "@rightkit/ci");
 });
 
+test("L306: the check before a publish names one workspace, never the whole repository, which the gate refuses", () => {
+  const named = (name) => {
+    const own = { name, version: "9.9.9" };
+    const host = fakeHost({ packedManifest: own });
+    const run = (command, args, options) => (command === "git" && args[0] === "show" && !args[1].endsWith(".gate.toml") ? { status: 0, stdout: JSON.stringify(own) } : host.run(command, args, options));
+    publishLocalNpm(["npm", "--package", name, "--commit", SHA, "--archive", archive()], win(run));
+    const asked = host.calls.filter((c) => c.command === process.execPath && c.args.includes("--to"));
+    assert.equal(asked.length, 1);
+    return asked[0].args.slice(1);
+  };
+  assert.deepEqual(named("@rightkit/vault-web"), ["--to", "check", "--workspace", "vault-web", "--commit", SHA]);
+  assert.deepEqual(named("@rightkit/ci"), ["--to", "check", "--workspace", "release-package", "--commit", SHA], "a package with no workspace of its own");
+});
+
 test("a pre-release publishes only under a named dist-tag that is not latest; the origin/main and gate admission checks are unchanged", () => {
   const rc = { name: "@rightkit/release", version: "0.6.120-rc.1" };
   const rcHost = () => {
     const host = fakeHost({ packedManifest: rc });
-    const run = (command, args, options) => (command === "git" && args[0] === "show" ? { status: 0, stdout: JSON.stringify(rc) } : host.run(command, args, options));
+    const run = (command, args, options) => (command === "git" && args[0] === "show" && !args[1].endsWith(".gate.toml") ? { status: 0, stdout: JSON.stringify(rc) } : host.run(command, args, options));
     return { host, run };
   };
   const argvOf = (host) => host.calls.map((c) => (c.command.endsWith("cmd.exe") ? c.args.slice(3) : [c.command, ...c.args]));

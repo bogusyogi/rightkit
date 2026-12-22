@@ -1,4 +1,5 @@
-import { existsSync, realpathSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { shimMapOfEnv } from "./cargo-target-shim.mjs";
@@ -10,6 +11,15 @@ export const SPLIT_TARGET_PATH_CODE = "RK_SPLIT_TARGET_PATH";
 export const SPLIT_TARGET_UNRESOLVED_CODE = "RK_SPLIT_TARGET_UNRESOLVED";
 export const SPLIT_TARGET_DRIFT_CODE = "RK_SPLIT_TARGET_DRIFT";
 
+// What stands where a split binds its target, and is no ignored build output: a commit that carries files there. A build runs in the checkout
+// itself, and `package` leaves its app in target/, so an ignored folder is what every build after a package finds.
+export function plantedTargets(appRoot, boundTargets, { git = spawnSync } = {}) {
+  return boundTargets.filter((bound) => {
+    try { lstatSync(path.join(appRoot, bound.prefix)); } catch { return false; }
+    const listed = git("git", ["-C", appRoot, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", bound.prefix], { encoding: "utf8", windowsHide: true });
+    return listed.status !== 0 || listed.stdout !== "";
+  }).map((bound) => path.join(appRoot, bound.prefix));
+}
 const DEFAULT_MANIFEST = "src-tauri/Cargo.toml";
 const TOOL_ROOT = path.dirname(fileURLToPath(import.meta.url));
 
