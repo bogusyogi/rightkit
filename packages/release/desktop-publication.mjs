@@ -26,7 +26,7 @@ export function assertDesktopSeal({ config, manifest, releaseId, commit, platfor
 }
 
 // Always check the checkout containing --config, before executing its code.
-// The publisher still verifies the bytes, signing receipts, gate and installed QA.
+// The publisher still verifies the bytes, signing receipts and gate.
 export function desktopPublicationCheckout({ configName, releaseId, platform, tier, cwd = process.cwd() }) {
   if (!["patch", "update"].includes(tier)) throw new Error("--tier patch|update is required");
   if (!/^[A-Za-z0-9][A-Za-z0-9._+-]{0,150}-[a-f0-9]{8}$/.test(releaseId ?? "")) throw new Error("--release <sealed-id> is required");

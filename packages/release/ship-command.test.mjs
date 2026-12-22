@@ -138,7 +138,6 @@ test("runShip runs doctor first, skips steps whose current-commit receipts alrea
         readGateStored: () => storedOk,
         verifySealedRelease: () => ({ manifest: r2Manifest, manifestPath, sealedDir }),
         gateAdmissionRefusal: () => null,
-        admitInstalledQa: () => { throw new Error("missing qa"); },
         run: (_cmd, args) => { called.push(args[1]); return { status: 0 }; },
       },
     });
@@ -146,10 +145,9 @@ test("runShip runs doctor first, skips steps whose current-commit receipts alrea
       ["doctor", "passed"],
       ["build", "skipped"],
       ["package", "skipped"],
-      ["qa", "passed"],
       ["upload", "passed"],
     ]);
-    assert.deepEqual(called, ["doctor", "qa", "publish-update"]);
+    assert.deepEqual(called, ["doctor", "publish-update"]);
     const uploadFile = uploadReceiptPath({ repoRoot: dir, releaseId, platform: "mac" });
     assert.equal(uploadReceiptValid(JSON.parse(fs.readFileSync(uploadFile, "utf8")), { commit, platform: "mac", tier: "patch", files: r2Manifest.files }), true);
 
@@ -179,11 +177,10 @@ test("runShip runs doctor first, skips steps whose current-commit receipts alrea
         readGateStored: () => storedOk,
         verifySealedRelease: () => ({ manifest: ghManifest, manifestPath, sealedDir }),
         gateAdmissionRefusal: () => null,
-        admitInstalledQa: () => { throw new Error("missing qa"); },
         run: (_cmd, args) => { calledGh.push(args[1]); return { status: 0 }; },
       },
     });
-    assert.deepEqual(calledGh, ["doctor", "qa", "upload"]);
+    assert.deepEqual(calledGh, ["doctor", "upload"]);
 
     // Tier mismatch invalidates upload receipt
     writeUploadReceipt(uploadFile, { schema: "rightkit.upload-receipt/1", commit, platform: "mac", tier: "update", status: "passed", files: r2Manifest.files });
@@ -212,7 +209,6 @@ test("runShip builds through the gate, naming every workspace of the commit", as
         verifySealedRelease: () => ({ manifest, sealedDir }),
         gateAdmissionRefusal: () => null,
         locateManagedGate: () => ({ gate: "/gate" }),
-        readQaReceipt: () => null,
         run: (cmd, args) => { calls.push([cmd, ...args]); return { status: 0 }; },
       },
     });
@@ -221,7 +217,6 @@ test("runShip builds through the gate, naming every workspace of the commit", as
       ["preflight", "passed"],
       ["build", "passed"],
       ["package", "skipped"],
-      ["qa", "passed"],
       ["upload", "skipped"],
     ]);
     const build = calls.find((call) => call[0] === "/gate" && call[1] === "build");

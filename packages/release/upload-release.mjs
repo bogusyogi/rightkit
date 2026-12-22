@@ -6,7 +6,7 @@ import { prepareGitHubRelease, publishGitHubRelease } from "./github-release.mjs
 import { defaultReleaseConfigFile } from "./release-config.mjs";
 import { authorizeGitHubUpload, desktopPublicationSource } from "./github-upload-gate.mjs";
 import { recordPublishedVersion } from "./artifact-storage.mjs";
-import { admitInstalledQa, sealedL18Problem } from "./release-qa-audit.mjs";
+import { reportInstalledQa } from "./release-qa-audit.mjs";
 import { retainAfterPublish } from "./publish-retention.mjs";
 import { QA_RECEIPT_RETIRED } from "./step1c.mjs";
 
@@ -62,9 +62,7 @@ repo = authority.repo;
 
 {
   const sealedDigests = [createHash("sha256").update(readFileSync(sealed.manifestPath)).digest("hex"), ...(sealed.manifest.files ?? []).map((item) => item.sha256)];
-  const admitted = admitInstalledQa({ repoRoot, manifest: sealed.manifest, platform, configName: path.relative(process.cwd(), configPath) || configName, releaseConfigSha256: createHash("sha256").update(readFileSync(configPath)).digest("hex") }, { provider: "github-releases", recordResult: !dryRun });
-  const receiptProblem = sealedL18Problem({ verifiedReceipt: admitted.verifiedReceipt, platform, sealedPackageSha256: sealedDigests });
-  if (receiptProblem) fail(`${receiptProblem}; upload of ${releaseId} refused`);
+  reportInstalledQa({ repoRoot, manifest: sealed.manifest, platform, configName: path.relative(process.cwd(), configPath) || configName, releaseConfigSha256: createHash("sha256").update(readFileSync(configPath)).digest("hex"), sealedPackageSha256: sealedDigests }, { provider: "github-releases", recordResult: !dryRun });
 }
 const stateRoot = path.join(repoRoot, ".right-release", "state", releaseId, platformDir);
 const verifiedMarker = path.join(stateRoot, `verified-${tier}-github-releases.json`);

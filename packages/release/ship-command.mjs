@@ -9,8 +9,6 @@ import { locateManagedGate } from "./gate/go-door.mjs";
 import { platformDirOf } from "./platform-dir.mjs";
 import { defaultReleaseConfigFile, importReleaseConfig } from "./release-config.mjs";
 import { assertDesktopSeal, desktopPublisher } from "./desktop-publication.mjs";
-import { admitInstalledQa, sealedL18Problem } from "./release-qa-audit.mjs";
-import { digestBytes } from "./publication-artifacts.mjs";
 import { verifySealedRelease } from "./release-state.mjs";
 import { selectStoredApp } from "./stored-app-input.mjs";
 import { verifyLockfileDigestForSeal } from "./sealed-file-binding.mjs";
@@ -66,7 +64,6 @@ export async function runShip({ platform, tier = null, configPath, dryRun = fals
   const readStored = deps.readGateStored ?? readGateStored;
   const verifySealed = deps.verifySealedRelease ?? verifySealedRelease;
   const checkAdmission = deps.gateAdmissionRefusal ?? gateAdmissionRefusal;
-  const admitQa = deps.admitInstalledQa ?? admitInstalledQa;
   const writeUpload = deps.writeUploadReceipt ?? writeUploadReceipt;
   const locateGate = deps.locateManagedGate ?? locateManagedGate;
   const run = deps.run ?? defaultRun;
@@ -153,26 +150,7 @@ export async function runShip({ platform, tier = null, configPath, dryRun = fals
     if (!dryRun) sealed = verifySealed(sealedDir, { allowTestSeal: noUpload });
   }
 
-  // 4. Installed QA (skip when a verified passing receipt exists for this commit and sealed artifacts).
   if (sealed && !noUpload) assertDesktopSeal({ config, manifest: sealed.manifest, releaseId, commit, platform });
-  let qaReady = false;
-  if (sealed) {
-    try {
-      const admitted = admitQa({
-        repoRoot, manifest: sealed.manifest, platform, configName: resolvedConfig,
-        releaseConfigSha256: digestBytes(readFileSync(resolvedConfig)),
-      }, { provider: config.distribution?.provider, recordResult: false });
-      const sealedDigests = [digestBytes(readFileSync(sealed.manifestPath)), ...sealed.manifest.files.map((file) => file.sha256)];
-      qaReady = admitted.status === "passed" && !sealedL18Problem({ verifiedReceipt: admitted.verifiedReceipt, platform, sealedPackageSha256: sealedDigests });
-    } catch { qaReady = false; }
-  }
-  if (qaReady) {
-    steps.push({ step: "qa", status: "skipped", reason: `installed QA receipt already passed for ${commit.slice(0, 12)}` });
-    log(`[ship] qa: skipped (installed QA receipt already passed for ${commit.slice(0, 12)})`);
-  } else {
-    execStep("qa", process.execPath, [CLI, "qa", "--stage", "installed", "--platform", platform, "--release", releaseId, "--config", resolvedConfig]);
-  }
-
   // A local receipt says what was uploaded previously. Only the provider can
   // establish that the same bytes and manifest are still served now.
   if (noUpload) {

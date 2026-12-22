@@ -2285,6 +2285,17 @@
       ]
     },
     {
+      "package": "rightkit-feedback",
+      "capability": "feedback-transport",
+      "summary": "Shared feedback transport: endpoint configuration, validated message and optional contact, a per-submission id, the diagnostics archive, and the 202 report id, with diagnostic-upload failures reported separately",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: apps call this crate instead of hand-rolling feedback submission, diagnostics upload headers or report-id handling.",
+        "Consent stays with the host: nothing is queued or stored, and diagnostics leave only when the user sends them."
+      ]
+    },
+    {
       "package": "rightkit-ffmpeg",
       "capability": "media-pipelines",
       "summary": "Verified FFmpeg artifact and lifecycle primitives for Right Suite media pipelines.",
@@ -4384,6 +4395,17 @@
       "policyNotes": [
         "Native accessibility, embedded control & global input need separate host/permission qualification.",
         "Fingerprints identify review candidates; published two-host replacement qualification is not recorded."
+      ]
+    },
+    {
+      "package": "rightkit-qa-host",
+      "capability": "qa-dev-entry",
+      "summary": "Dev-only session of an app's private dev entry point: protects the owner's data, admits one agent session, and moves the original data back",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Dev-only: only an app's unpublished <app>-dev crate may depend on it; @rightkit/release refuses a shipped binary that contains it.",
+        "Apps implement QaApp instead of copying the snapshot, guard and restore code. Journeys, data roots and recovery decisions stay in the app."
       ]
     },
     {

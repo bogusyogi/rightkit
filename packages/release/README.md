@@ -490,7 +490,9 @@ Optional `targets.win.requiredFiles` / `targets.mac.requiredFiles`: a non-empty 
 `postSign`: it packs the signed, stapled `.app` and signs the tarball. The default output is `<App>.app.tar.gz`, named after the
 app in `notarize.app`. Declare the file in `updater.artifacts` as before. See `docs/MAC-PACKAGE-RECIPE.md`.
 
-## QA receipts and admission (warn by default, refuse per app)
+## QA receipts
+
+No release, upload or publish depends on a QA receipt (docs/design/SUITE-QA-ARCHITECTURE.md, section 4). A publisher prints whether the installed receipt passed and goes on. The rest of this section describes the older `rightkit-qa` runner, for apps that still use it.
 
 `right-release qa --stage installed --platform mac|win --release <sealed-id>` runs `rightkit-qa` against the installed copy and writes a MAC'd receipt. There is no source stage (GATE-CONTRACT GC-A07): `--stage source` refuses, and the package stage runs no QA. Admission is a per-app policy in `qa-admission-policy.json`:
 
@@ -782,7 +784,7 @@ Run on the native signing host from the clean commit that produced the seal. Use
 right-release upload --config <file> --platform <mac|win> --release <sealed-id> --tier <patch|update> --dry-run
 ```
 
-Remove `--dry-run` to publish. The command checks the stored Gate result, producer binding, sealed bytes, native trust, ownership & installed QA. A missing provider, a mismatch with the sealed provider or a test seal stops publication. `github-releases` requires the configured repository. `--repo` can only repeat it. `r2-rightapps` uses the same publisher as `publish-update`. Host `ship` with a live upload remains refused.
+Remove `--dry-run` to publish. The command checks the stored Gate result, producer binding, sealed bytes, native trust & ownership. It prints the installed QA status, which never stops it. A missing provider, a mismatch with the sealed provider or a test seal stops publication. `github-releases` requires the configured repository. `--repo` can only repeat it. `r2-rightapps` uses the same publisher as `publish-update`. Host `ship` with a live upload remains refused.
 
 R2 preview reads remote state and requires read access. It leaves objects, registration & local publication records untouched. A write snapshots the old bytes, uses conditional writes, verifies object hashes, registers with RightSites & checks the public response for each target. A definite registration rejection restores replaced objects where the previous bytes are available. New objects may remain unregistered. A lost response keeps the operation pending. Retry the same seal, config & tier. A different pending release or changed remote state stops the operation. A previous receipt alone never skips remote checks.
 
