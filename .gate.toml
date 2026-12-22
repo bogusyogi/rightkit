@@ -101,6 +101,10 @@ features = "driver"
 [workspace.rightkit-vault-workload]
 features = "owner,broker"
 
+# Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
+[workspace.rightkit-overlay-win]
+features = "interactive-desktop"
+
 [workspace.qa-owner-go]
 dir = "qa/go"
 kind = "go"

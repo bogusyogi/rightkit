@@ -2358,7 +2358,7 @@
       "pkId": "PK08",
       "id": "ci/consumers/rightkit-tauri-shell/src/main.rs",
       "files": {
-        "Cargo.toml": "69bf5d8e0ed9f941bd25e3a626e5c9b0ccc37650dda9cc9a525986a0d223fe4f",
+        "Cargo.toml": "0310fd1e7ea6c095042c4181f225f33f98670b78d412adc82dcdfc09848090f2",
         "README.md": "94cc0718b25d9863e15d87fb9a50c0ce71bc35774afe6e8aa27510fe0f52dec0",
         "src/main.rs": "35d02bee40dc887bb80672a48205dded59eab40da46995e5ff6cff2f13880f22"
       },
@@ -4592,9 +4592,9 @@
       "pkId": "PK276",
       "id": "ci/consumers/rightkit-mail-tauri/src/main.rs",
       "files": {
-        "Cargo.toml": "a7588ea169b56b76beef722f95475d55e221795083f3e5139f397d217a3dd174",
-        "README.md": "701265d583c19820bbffd792d417a1aa59e3418281a76d18d311b95b87509b36",
-        "src/main.rs": "e95a9240c6deabfe6dc5a128aaf2b4ef859eb47a40834605d1cc7ba10b4445ec"
+        "Cargo.toml": "af415492d2971ac60cf43ba62d2f4b7dfc02a2cfe9a37e6e290d20280f6b970d",
+        "README.md": "8ca3404923754272b80480e0b8b990a07ade4eeedb83db0050cf0fc86e67405f",
+        "src/main.rs": "eb783004d225321c544fd3a8d2167a8eb013d897d686da53f9bf0a2b7bf174aa"
       }
     },
     "rightkit-vault-workload": {

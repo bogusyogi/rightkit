@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.18
+
+- `hub_window` hands the launch to the host's native splash on Windows too; it was limited to macOS. A host without a native splash is unchanged (heardright#349). Additive.
+
 ## 0.8.17
 
 - Added `save_pdf::save_webview_pdf`: writes the window's print layout to a PDF file without a dialog, through AppKit on macOS and WebView2 on Windows. The file is written beside its destination and moved into place only when it is complete.

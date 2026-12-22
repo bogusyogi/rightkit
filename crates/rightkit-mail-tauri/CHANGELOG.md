@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Uses rightkit-tauri-shell 0.8.18.
+
 ## 0.1.0
 - On macOS an address clicked in an email opens the composer, not the default mail program.
 - A `mailto:` link that starts the app is kept until the renderer emits `<mailto_event>-ready`.

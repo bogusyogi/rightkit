@@ -1,6 +1,6 @@
-# rightkit-mail-tauri 0.1.0 registry consumer
+# rightkit-mail-tauri 0.1.1 registry consumer
 
-Standalone consumer, outside the workspace, pinning `rightkit-mail-tauri =0.1.0` exactly. It runs `src/main.rs`, which exits non-zero on the first failed check.
+Standalone consumer, outside the workspace, pinning `rightkit-mail-tauri =0.1.1` exactly. It runs `src/main.rs`, which exits non-zero on the first failed check.
 
 ## What it proves
 
