@@ -234,7 +234,33 @@ try {
     }
     return { patch, feature, relaunchFailureKept: 'ready', relaunchFailureDefault: 'error', refusedInstallRetried: true };
   });
-  assert.equal(result.scenarios.length, 7);
+  await run('native-check-during-install-changes-nothing', async () => {
+    const gates = {}, statuses = [], calls = { check: 0, install: 0, relaunch: 0 };
+    const held = (name, value) => new Promise(resolve => { gates[name] = () => resolve(value); });
+    const client = native.createNativeAutoUpdateClient({
+      check: async () => { calls.check++; return { available: true, eligible: true, kind: 'patch', version: '9.8.7', refusal: 'none', handleId: 'fixture_1', checkedAt: 1, fresh: true }; },
+      onProgress: async () => () => {},
+      download: () => held('download', { handleId: 'fixture_1', state: 'downloaded', message: 'none' }),
+      install: () => { calls.install++; return held('install', { state: 'installing', message: 'none' }); },
+    }, { relaunch: async () => { calls.relaunch++; }, onStatus: status => statuses.push(status.kind) });
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    const busy = { kind: 'error', message: native.UPDATE_MESSAGES.busy };
+    await client.checkOnce();
+    const installing = client.installAvailable();
+    for (const step of ['download', 'install']) {
+      await settle();
+      const before = [...statuses];
+      assert.deepEqual(await client.checkOnce(), busy);
+      assert.deepEqual(statuses, before);
+      gates[step]();
+    }
+    assert.equal((await installing).kind, 'ready');
+    assert.deepEqual(calls, { check: 1, install: 1, relaunch: 1 });
+    assert.equal((await client.checkOnce()).kind, 'available');
+    return { busyDuring: ['download', 'install'], installed: true };
+  });
+
+  assert.equal(result.scenarios.length, 8);
   result.ok = true;
 } catch (error) {
   result.errors.push(failure(error)); process.exitCode = 1;

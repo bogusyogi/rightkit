@@ -284,6 +284,8 @@ export interface NativeAutoUpdateOptions {
 export function createNativeAutoUpdateClient(native: NativeUpdateClient, options: NativeAutoUpdateOptions = {}): AutoUpdateClient {
   let generation = 0;
   let current: PendingUpdate | null = null;
+  /** Downloads and installs under way. The host runs one update operation at a time. */
+  let working = 0;
   const pendingByHandle = new WeakMap<StagedUpdateHandle, PendingUpdate>();
 
   function emit(status: AutoUpdateStatus): AutoUpdateStatus {
@@ -313,6 +315,8 @@ export function createNativeAutoUpdateClient(native: NativeUpdateClient, options
   }
 
   async function checkOnce(): Promise<AutoUpdateStatus> {
+    // Answered without `emit` and without a new generation, so the running operation keeps its status and its update.
+    if (working > 0) return { kind: 'error', message: words('busy') };
     const checkGeneration = ++generation;
     current = null;
     emit({ kind: 'checking' });
@@ -368,10 +372,13 @@ export function createNativeAutoUpdateClient(native: NativeUpdateClient, options
     if (!pending.prepared) {
       let result: UpdateDownloadResult;
       try {
+        working++;
         result = await downloadPending(pending);
       } catch (error) {
         if (generation !== pending.generation) return { ok: false, status: { kind: 'idle' } };
         return { ok: false, status: fail(error) };
+      } finally {
+        working--;
       }
       if (generation !== pending.generation || current !== pending) return { ok: false, status: { kind: 'idle' } };
       if (result.state === 'cancelled') return { ok: false, status: emit({ kind: 'idle' }) };
@@ -407,6 +414,7 @@ export function createNativeAutoUpdateClient(native: NativeUpdateClient, options
     current = null;
     // An install that did not start leaves the update pending, so it can be tried again without a new download.
     const keepPending = (): void => { if (generation === pending.generation) current = pending; };
+    working++;
     try {
       let result: UpdateInstallResult;
       try {
@@ -432,6 +440,8 @@ export function createNativeAutoUpdateClient(native: NativeUpdateClient, options
       return ready;
     } catch (error) {
       return fail(error);
+    } finally {
+      working--;
     }
   }
 

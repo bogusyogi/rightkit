@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.11
+
+- `createNativeAutoUpdateClient`: `checkOnce()` during a download or install answers the busy message and changes nothing. In earlier versions it dropped the running update: the download finished, but the install never started and nothing said so.
+
 ## 0.4.10
 - A refused patch no longer carries `reason: 'pro_required'` (`createNativeAutoUpdateClient` check; `createAutoUpdateClient` install-time recheck). Feature updates are unchanged.
 - `statusAction` answers `null` for an ineligible update without `pro_required`, and `UpdateOverlay` shows no detail for an ineligible update without a reason.
