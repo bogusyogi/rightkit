@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.13
+
+- Toolbar buttons that show their name carry the class `rk-iv-btn-named`, so a host can lay them out in a row.
+- The words in the crop, adjust, resize and text panels are plain and start with a capital.
+
+## 0.3.12
+
+- The size badge gives the exact height of the file when a smaller copy is on screen; it could be one pixel off.
+- An edit too large to save says how large it is and what the limit is.
+
+## 0.3.11
+
+- Added: `sourceSize`, the pixel size of the file when a smaller copy is on screen. The size badge showed the size of the copy (a 50-megapixel photo read 1920 × 1280).
+- Fixed: the size badge follows a quarter turn.
+
 ## 0.3.10
 
 - Added: `imageToolIcons` adapter. A tool with an icon shows it; Crop and Adjust keep their names.

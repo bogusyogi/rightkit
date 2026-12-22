@@ -38,6 +38,7 @@ import {
   actualSizeTransform,
   canPan,
   clampOffset,
+  displaySizeForRotation,
   fitTransform,
   initialImageTransform,
   rotateTransform,
@@ -70,6 +71,8 @@ export interface ImageViewerProps {
   src: string;
   /** Optional display-optimized variant; export/save always renders from `src`. */
   displaySrc?: string;
+  /** Pixel size of the file, when `displaySrc` is a smaller copy. The size badge shows it. */
+  sourceSize?: ImageSize | null;
   active?: boolean;
   /** Called whenever the edit recipe or its history changes. */
   onChange?: () => void;
@@ -125,6 +128,7 @@ export function ImageViewer(props: ImageViewerProps) {
     displayName,
     src,
     displaySrc: displaySrcProp,
+    sourceSize,
     active = true,
     onChange,
     loadFullDetail,
@@ -337,6 +341,18 @@ export function ImageViewer(props: ImageViewerProps) {
     [edit.crop, imageSize],
   );
   const stageSize = activeTool === "crop" && imageSize ? imageSize : displaySize;
+  const badgeSize = useMemo(() => {
+    if (!stageSize || !imageSize) return null;
+    // Each side has its own scale: the copy's sides are rounded to whole pixels.
+    const file = sourceSize ?? imageSize;
+    return displaySizeForRotation(
+      {
+        width: Math.round((stageSize.width * file.width) / imageSize.width),
+        height: Math.round((stageSize.height * file.height) / imageSize.height),
+      },
+      edit.rotation,
+    );
+  }, [edit.rotation, imageSize, sourceSize, stageSize]);
   const selectedLayer = useMemo(
     () => edit.text.find((layer) => layer.id === selectedText) ?? null,
     [edit.text, selectedText],
@@ -838,6 +854,7 @@ export function ImageViewer(props: ImageViewerProps) {
       canRedoEdit={canRedoEdit}
       view={view}
       stageSize={stageSize}
+      badgeSize={badgeSize}
       imageSize={imageSize}
       tool={activeTool}
       readOnly={editLocked}

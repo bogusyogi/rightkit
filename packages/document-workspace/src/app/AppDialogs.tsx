@@ -5,6 +5,7 @@ import {
   CloseAllConfirm,
   HtmlCloseConfirm,
   ConflictReload,
+  FileGone,
   OpenUrlDialog,
   AppErrorNotice,
 } from "@rightkit/document-core/app/chrome";
@@ -60,6 +61,8 @@ export function AppDialogs({
   onQuitSaveAll,
   onCancelConfirmQuit,
   conflict,
+  conflictGone,
+  onSaveConflictAs,
   onReloadConflict,
   onKeepConflict,
   onDismissConflict,
@@ -104,6 +107,9 @@ export function AppDialogs({
   onQuitSaveAll: () => void;
   onCancelConfirmQuit: () => void;
   conflict: string | null;
+  /** The file of `conflict` is no longer at its path. Null while that is being checked. */
+  conflictGone: boolean | null;
+  onSaveConflictAs?: () => void;
   onReloadConflict: (path: string) => void;
   onKeepConflict: () => void;
   onDismissConflict: () => void;
@@ -171,7 +177,14 @@ export function AppDialogs({
           onCancel={onCancelConfirmQuit}
         />
       )}
-      {conflict && (
+      {conflict && conflictGone && (
+        <FileGone
+          name={baseName(conflict)}
+          onKeepEditing={onDismissConflict}
+          onSaveAs={onSaveConflictAs}
+        />
+      )}
+      {conflict && conflictGone === false && (
         <ConflictReload
           name={baseName(conflict)}
           onReload={() => onReloadConflict(conflict)}

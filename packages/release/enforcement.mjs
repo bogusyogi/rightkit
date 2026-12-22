@@ -23,7 +23,7 @@ export const EN_EXCEPTABLE = Object.freeze(["EN1", "EN3", "EN5", "EN6"]);
 
 // `seed_` only counts when it names seeded data (seed_users, seed_data, seed_rows ...); seed_ids, seed_32 and
 // seed_attempts are traversal starts, key material and in-memory loads of real data, not fake data.
-const FAKE = /(?:\bseed_(?:data|rows?|db|database|records?|users?|accounts?|history|items?|entries)\b|\b(?:mock_|fake_|Mock|Fake|Stub|dummy[_ ]?data|fixture))/;
+const FAKE = /(?:\bseed_(?:data|rows?|db|database|records?|users?|accounts?|history|items?|entries)\b|\b(?:mock_|fake_|Mock(?!ups?(?![a-z]))|Fake|Stub|dummy[_ ]?data|fixture))/;
 const ZERO_HIT = /remote-debugging-port|WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS/;
 const SWITCH = /PULSE_QA_|RIGHTKIT_QA_|__RIGHTKIT_QA__|qa-native|test-mode/;
 // ADR-0005 class S8 (owner-session options): RIGHTKIT_QA_HIDDEN and RIGHTKIT_QA_MUTE are the sanctioned launch

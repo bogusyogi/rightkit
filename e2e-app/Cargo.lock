@@ -6336,7 +6336,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-credentials"
-version = "0.5.16"
+version = "0.5.17"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-child-process",
@@ -6708,7 +6708,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-pdf"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "fontdb 0.24.0",
  "getrandom 0.4.3",

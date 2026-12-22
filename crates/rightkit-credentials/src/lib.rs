@@ -51,6 +51,8 @@ pub mod slots;
 pub mod vault_request;
 #[cfg(windows)]
 mod windows;
+#[cfg(all(windows, any(feature = "os-auth", feature = "protected-key")))]
+mod winrt;
 
 pub use backend::{system_backend, Backend, ConditionalDelete, Interaction, UnavailableBackend};
 pub use chunked::{

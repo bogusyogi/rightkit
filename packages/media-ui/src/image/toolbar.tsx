@@ -53,7 +53,7 @@ export function TBtn({
               onRun();
             }
       }
-      className={`rk-iv-btn${round ? " rk-iv-btn-round" : ""}${icon ? " rk-iv-btn-icon" : ""}`}
+      className={`rk-iv-btn${round ? " rk-iv-btn-round" : ""}${icon ? " rk-iv-btn-icon" : ""}${named ? " rk-iv-btn-named" : ""}`}
       style={{
         width: icon ? (named ? undefined : "var(--rk-iv-btn-size, 28px)") : width,
         padding: icon && !named ? 0 : undefined,

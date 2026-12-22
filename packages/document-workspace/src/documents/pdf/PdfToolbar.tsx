@@ -479,6 +479,14 @@ export function PdfToolbar({
             >
               <ArrowClockwise size={14} weight="regular" aria-hidden />
             </button>
+            {!readOnly && (
+              <span
+                className="mx-1 flex-shrink-0 select-none whitespace-nowrap rounded-full border border-line px-2 py-0.5 text-chrome-xs uppercase tracking-wide text-muted-2"
+                title="Editing PDF files is experimental"
+              >
+                Experimental
+              </span>
+            )}
           </DocumentToolbarShell>
         </div>
         {ocrErrorMessage && (

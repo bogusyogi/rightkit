@@ -1,3 +1,4 @@
+import { pmBlockSourceRange } from "../projection/pmBlockSource.js";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import type { EditorView, NodeView } from "prosemirror-view";
 import { NodeSelection } from "prosemirror-state";
@@ -5,6 +6,7 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 import type { MarkdownDocumentCore } from "../core/MarkdownDocumentCore.js";
 import { imageNodeToMarkdown } from "../projection/pmToMarkdown.js";
+import { readRelativeAsset } from "@rightkit/document-core/state/tauriBridge";
 import { isMarkdownRemoteImage, MarkdownRemoteImage } from "../remoteImages.js";
 
 const REMOTE_IMAGE_CONTROL = "[data-vr-remote-image-control]";
@@ -195,10 +197,17 @@ export class MarkdownImageNodeView implements NodeView {
     const source = snapshot.logicalSource;
     const sourceFrom = Number(this.node.attrs.sourceFrom ?? -1);
     const sourceTo = Number(this.node.attrs.sourceTo ?? -1);
-    const from = sourceFrom;
-    const to = sourceTo;
-    // Validate source range; if invalid or node was created in PM (no source), fall back to PM markup edit
-    if (from < 0 || to < from || to > source.length) {
+    // The range attrs date from projection: move them by how far the block has moved since. An image
+    // whose text is no longer there (its own block was edited, or it has no source) is changed in the
+    // editor instead.
+    const doc = this.view.state.doc;
+    const block = doc.childAfter(pos).node;
+    const live = block ? pmBlockSourceRange(doc, block) : null;
+    const moved = live && block ? live.from - Number(block.attrs.sourceFrom ?? -1) : 0;
+    const from = sourceFrom + moved;
+    const to = sourceTo + moved;
+    const raw = this.node.attrs.rawSource as string | undefined;
+    if (sourceFrom < 0 || to < from || !raw || source.slice(from, to) !== raw) {
       const tr = this.view.state.tr.setNodeMarkup(pos, undefined, {
         ...this.node.attrs,
         src: nextSrc,
@@ -210,9 +219,6 @@ export class MarkdownImageNodeView implements NodeView {
       // Also attempt to sync to core via PM->source patch path (commitPmTransactionToCore will handle fallback)
       return null;
     }
-    // Verify rawSource matches current logical slice (defensive against stale mapping)
-    const raw = this.node.attrs.rawSource as string | undefined;
-    if (raw && source.slice(from, to) !== raw) return "Image changed in Source; reopen its editor.";
     const newMarkdown = imageNodeToMarkdown(
       this.node.type.create({
         ...this.node.attrs,
@@ -269,37 +275,29 @@ function ImageInlineView(props: {
   }, [alt, title, src]);
 
   const remote = isMarkdownRemoteImage(src);
-  const [previewSrc, setPreviewSrc] = React.useState(remote ? undefined : src);
+  // Undefined while a local file is being read, null when there is no picture to show.
+  const [previewSrc, setPreviewSrc] = React.useState<string | null | undefined>(undefined);
   React.useEffect(() => {
-    let cancelled = false;
     if (remote) return;
-    setPreviewSrc(src);
-    if (!src || src.startsWith("data:")) {
+    if (!src || src.startsWith("data:") || !props.documentPath) {
+      setPreviewSrc(src || null);
       return;
     }
-    // Local relative path -> try brokered read
-    const documentPath = props.documentPath;
-    if (documentPath) {
-      import("@rightkit/document-core/state/tauriBridge").then(({ readRelativeAsset }) => {
-        void readRelativeAsset(documentPath, src)
-          .then((asset) => {
-            if (!cancelled && asset) setPreviewSrc(`data:${asset.mime};base64,${asset.base64}`);
-          })
-          .catch(() => {});
-      });
-    }
+    let cancelled = false;
+    setPreviewSrc(undefined);
+    void readRelativeAsset(props.documentPath, src).then((asset) => {
+      if (!cancelled) setPreviewSrc(asset ? `data:${asset.mime};base64,${asset.base64}` : null);
+    });
     return () => {
       cancelled = true;
     };
   }, [src, props.documentPath, remote]);
-
   const previewProps = {
     alt,
     title: title ?? undefined,
-    className: "max-h-48 max-w-full rounded border border-line bg-panel object-contain",
+    className: "max-w-full rounded",
     draggable: false,
   };
-
   if (!editing) {
     return React.createElement(
       "span",
@@ -310,13 +308,24 @@ function ImageInlineView(props: {
             source: src,
             documentPath: props.documentPath,
           })
-        : React.createElement("img", {
-            ...previewProps,
-            src: previewSrc,
-            onError: (e) => {
-              (e.target as HTMLImageElement).style.display = "none";
-            },
-          }),
+        : previewSrc === null
+          ? React.createElement(
+              "span",
+              {
+                role: "img",
+                "aria-label": `Picture not found: ${alt || src}`,
+                title: src,
+                className:
+                  "vr-image-missing rounded border border-dashed border-line px-2 py-1 font-sans text-xs text-muted",
+              },
+              `Picture not found: ${alt || src}`,
+            )
+          : previewSrc !== undefined &&
+            React.createElement("img", {
+              ...previewProps,
+              src: previewSrc,
+              onError: () => setPreviewSrc(null),
+            }),
       React.createElement(
         "button",
         {

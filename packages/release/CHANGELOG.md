@@ -1,4 +1,9 @@
 # Changelog
+## 0.6.120-rc.32
+
+- Fixed: the installer step of a Mac package honours `devtools-policy.json` as every other scan does. ViewRight, the one app allowed to inspect the content it opens, was signed and notarized and then refused at the DMG. Every other app is refused as before, and `right-release dmg build` has no option for it.
+- Fixed: the fake-data rule (EN3) no longer reads "Mockup", a design drawing, as mock data (Prana).
+
 ## 0.6.120-rc.31
 - Fixed: `right-release before-compile` runs in a git worktree and at a detached commit. Since rc.28 it asked for the main checkout, which only a build or a release needs (CodeRight).
 - Fixed: `publish-local npm` on Windows unpacks with Windows' own `tar`, as `publish-local cargo` does. From Git Bash it took the shell's `tar`, which cannot read a `C:\` path (HeardRight, "unpacking the commit's tree failed").

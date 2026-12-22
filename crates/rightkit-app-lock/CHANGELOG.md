@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Windows: a second Windows Hello question or prompt no longer ends the process with an access violation. The multithreaded apartment now stays open once used, so the cached class factories stay valid.
+
 ## 0.1.2
 
 - Additive (pulse#774 UL-01): `pin_window::pin_dialog_reporting`, which reports a failed `RegisterClassW` or `CreateWindowExW` (operation name and the Windows error) to a caller-supplied function, so a PIN prompt that never appears leaves a trace. `pin_dialog` is unchanged and reports nothing.

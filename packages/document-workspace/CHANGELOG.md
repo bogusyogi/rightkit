@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.3.19
+
+- While you edit a line of a PDF, its words show at their real size. In files that state the text size as 1 and scale it on the page they were too small to see.
+- A PDF edit that cannot be made is taken back at once with the reason, instead of failing when you save.
+
+## 0.3.18
+
+- When a file with unsaved edits was moved or deleted, the app says so and offers Save as, instead of offering to reload it.
+
+## 0.3.17
+
+- Crop and Adjust show their names beside the icon, not under it.
+- The PDF editing bar is marked Experimental, like the Word one.
+- The image panels have more room, and the sliders line up in columns.
+
+## 0.3.16
+
+- Uses media-ui 0.3.12.
+
+## 0.3.15
+
+- The size shown for a very large image is the size of the file, not of the copy on screen.
+
+## 0.3.14
+
+- Text recognition works on scans with a very large page. The page was always drawn at 300 DPI, so a page larger than about 21 by 21 inches was refused as over 40 million pixels.
+
+## 0.3.13
+
+- An HTML page that froze the app while it was starting opens with scripts off the next time, with a button to turn them on. Before, restoring its tab froze every launch.
+- Uses markdown-editor 0.4.0.
+
 ## 0.3.12
 
 - Fixed: Find no longer calls a valid pattern “Invalid”. It says “Too complex” when a pattern could take too long, and accepts more everyday patterns.

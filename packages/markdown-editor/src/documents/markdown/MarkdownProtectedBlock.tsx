@@ -1,3 +1,4 @@
+import { pmBlockSourceRange } from "./projection/pmBlockSource.js";
 import {
   useEffect,
   useMemo,
@@ -127,8 +128,11 @@ function RenderedProtectedMarkdownBlock({
   renderContext,
   onTaskToggle,
   core,
-  sourceRange,
+  sourceRange: liveRange,
 }: RenderedProtectedMarkdownBlockProps) {
+  // An open block editor works on the range it opened with, and its draft is filed under it.
+  const openRangeRef = useRef<MarkdownSourceRange | null>(null);
+  const sourceRange = openRangeRef.current ?? { from: liveRange.from, to: liveRange.to };
   const showRawSource = mdastType === "html";
   const documentSource = core?.snapshot().logicalSource ?? source;
   const rendered = useMemo(() => {
@@ -191,9 +195,10 @@ function RenderedProtectedMarkdownBlock({
       setEditingOuter(false);
     }
   }, [editingOuter, existingOuterDraft]);
+  openRangeRef.current = editingOuter || editing ? sourceRange : null;
   const openOuterSource = () => {
     if (!core) return;
-    renderContext.onSourceJump?.(sourceRange);
+    renderContext.onSourceJump?.({ from: liveRange.from, to: liveRange.to });
   };
 
   if (editingOuter && core && outerKind) {
@@ -263,8 +268,8 @@ function RenderedProtectedMarkdownBlock({
                       }
                     ).position;
                     renderContext.onSourceJump?.({
-                      from: sourceRange.from + position.start,
-                      to: sourceRange.from + position.end,
+                      from: liveRange.from + position.start,
+                      to: liveRange.from + position.end,
                     });
                   }
                 : undefined
@@ -366,22 +371,23 @@ export class RenderedRawBlockView implements NodeView {
     const rawSource = String(node.attrs.rawSource ?? "");
     this.dom.dataset.vrProtectedBlock = mdastType;
     this.dom.dataset.vrSourceLine = String(node.attrs.sourceLine ?? 1);
-    // Prefer the node's authoritative sourceFrom when available;
-    // avoids indexOf duplicate ambiguity entirely.
-    const explicitFrom = Number(node.attrs.sourceFrom ?? -1);
-    const sourceOffset =
-      this.core && Number.isFinite(explicitFrom) && explicitFrom >= 0
-        ? explicitFrom
-        : this.core
-          ? findSourceOffset(this.core, rawSource)
-          : 0;
-    const explicitTo = Number(node.attrs.sourceTo ?? -1);
+    const { core, view, getPos } = this;
+    // Read when it is used: edits above this block move it without rendering it again.
+    const range = () => {
+      const pos = getPos();
+      const block = typeof pos === "number" ? view.state.doc.nodeAt(pos) : null;
+      const live = block ? pmBlockSourceRange(view.state.doc, block) : null;
+      if (live) return live;
+      const from = core ? findSourceOffset(core, rawSource) : 0;
+      return { from, to: from + rawSource.length };
+    };
     const sourceRange = {
-      from: sourceOffset,
-      to:
-        this.core && Number.isFinite(explicitTo) && explicitTo >= sourceOffset
-          ? explicitTo
-          : sourceOffset + rawSource.length,
+      get from() {
+        return range().from;
+      },
+      get to() {
+        return range().to;
+      },
     };
     const child = (
       <RenderedProtectedMarkdownBlock
