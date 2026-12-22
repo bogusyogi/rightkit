@@ -343,9 +343,13 @@ export function ImageViewer(props: ImageViewerProps) {
   const stageSize = activeTool === "crop" && imageSize ? imageSize : displaySize;
   const badgeSize = useMemo(() => {
     if (!stageSize || !imageSize) return null;
-    const scale = sourceSize ? sourceSize.width / imageSize.width : 1;
+    // Each side has its own scale: the copy's sides are rounded to whole pixels.
+    const file = sourceSize ?? imageSize;
     return displaySizeForRotation(
-      { width: Math.round(stageSize.width * scale), height: Math.round(stageSize.height * scale) },
+      {
+        width: Math.round((stageSize.width * file.width) / imageSize.width),
+        height: Math.round((stageSize.height * file.height) / imageSize.height),
+      },
       edit.rotation,
     );
   }, [edit.rotation, imageSize, sourceSize, stageSize]);

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.12
+
+- The size badge gives the exact height of the file when a smaller copy is on screen; it could be one pixel off.
+- An edit too large to save says how large it is and what the limit is.
+
 ## 0.3.11
 
 - Added: `sourceSize`, the pixel size of the file when a smaller copy is on screen. The size badge showed the size of the copy (a 50-megapixel photo read 1920 × 1280).
