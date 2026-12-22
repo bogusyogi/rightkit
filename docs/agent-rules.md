@@ -9,11 +9,11 @@ RightKit holds the shared packages, crates, QA, licensing, logging, & release to
 
 ## Canonical sources
 - Read `docs/PIPELINE-ARCHITECTURE.md` before changing any check, build, qualification or release path; keep its section 5 green.
-- Read `rightkit/README.md` for package contracts.
+- Read `README.md` for package contracts.
 - Read `docs/APP-BOUNDARY.md` before moving any app code into RightKit or changing any UI package; it is the locked decision on what lives in RightKit and what stays in the app, and it overrides any plan, mapping table, changelog or handoff.
-- Read `docs/RIGHTKIT-SHARED-PACKAGES.md` before package boundaries change.
+- Read the parent workspace's `docs/RIGHTKIT-SHARED-PACKAGES.md` before package boundaries change.
 - Read `docs/RIGHT-SUITE-RELEASE-PIPELINE.md` before release tooling changes.
-- Read `docs/RIGHT-SUITE-UPDATE-TIER-ROUTING.md` before tier changes.
+- Read the parent workspace's `docs/RIGHT-SUITE-UPDATE-TIER-ROUTING.md` before tier changes.
 - Read signing, distribution, & licensing runbooks before publication.
 
 ## Commands
@@ -37,7 +37,7 @@ RightKit holds the shared packages, crates, QA, licensing, logging, & release to
 - Keep add-on adoption bound to version, full manifest SHA-256, immutable URL, and target-qualified aliases.
 - Never run browser login, `az login`, Azure enrollment, or signing setup; use native-host provisioned signers.
 - Upload no unsigned or test artifact.
-- Apply identical qualification requirements across distribution providers; see `../../docs/rules/release-signing.md`.
+- Apply identical qualification requirements across distribution providers; see the parent workspace's `docs/rules/release-signing.md`.
 
 ## Verification
 - Run focused package tests before the release contract suite.
