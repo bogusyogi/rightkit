@@ -1,4 +1,7 @@
 # Changelog
+## 0.6.120-rc.21
+- The ownership data lists the RightKit packages first published on 22 December 2026, among them `rightkit-vault-cli`, `rightkit-vault-engine`, `rightkit-vault-provider`, `rightkit-vault-workload`, `@rightkit/vault-extension-core`, `@rightkit/vault-web`, `rightkit-mail-engine` and `rightkit-mail-tauri`. Admission refused RightPass for using them.
+
 ## 0.6.120-rc.20
 - `build-app` refuses an app whose declared `sidecars` were not put in place by any build step, and names them. CodeRight's Mac app was signed and notarized without its engine.
 
