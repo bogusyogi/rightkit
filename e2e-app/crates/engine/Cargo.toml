@@ -60,7 +60,6 @@ rightkit-ownership = { path = "../../../crates/rightkit-ownership" }
 rightkit-pdf = { path = "../../../crates/rightkit-pdf" }
 rightkit-platform-rules = { path = "../../../crates/rightkit-platform-rules" }
 rightkit-playback = { path = "../../../crates/rightkit-playback" }
-rightkit-qa-driver = { path = "../../../crates/rightkit-qa-driver" }
 rightkit-record = { path = "../../../crates/rightkit-record" }
 rightkit-review = { path = "../../../crates/rightkit-review" }
 rightkit-sandbox = { path = "../../../crates/rightkit-sandbox" }
