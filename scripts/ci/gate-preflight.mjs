@@ -17,10 +17,16 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const read = (dir, file) => fs.readFileSync(path.join(dir, file), "utf8");
 const json = (dir, file) => JSON.parse(read(dir, file));
 
+function sourceCheckout(dir) {
+  try { return path.resolve(sourceRelease(dir), "../.."); } catch { return dir; }
+}
+
 export function selectedRange(dir, commit) {
   const git = (rev) => execFileSync("git", ["rev-parse", "--verify", rev], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   if (!/^[0-9a-f]{40}$/.test(commit ?? "") || git("HEAD") !== commit) throw new Error("GATE_COMMIT must match the selected checkout HEAD");
-  const onMain = (rev) => spawnSync("git", ["merge-base", "--is-ancestor", rev, "refs/remotes/origin/main"], { cwd: dir, stdio: "ignore" }).status === 0;
+  // Gate 0.6.10 checks a copy that has the source's objects and no remotes, so main is asked of the source checkout there.
+  const main = [dir, sourceCheckout(dir)].map((at) => spawnSync("git", ["rev-parse", "--verify", "-q", "refs/remotes/origin/main"], { cwd: at, encoding: "utf8" }).stdout?.trim()).find(Boolean);
+  const onMain = (rev) => Boolean(main) && spawnSync("git", ["merge-base", "--is-ancestor", rev, main], { cwd: dir, stdio: "ignore" }).status === 0;
   try {
     const first = git("HEAD^1^{commit}");
     let second = null;

@@ -38,6 +38,11 @@ test("L254: a merge of main into a branch is compared with main, so what main ch
   git("merge", "-q", "--no-ff", "-m", "main into the branch", "main");
   const merged = git("rev-parse", "HEAD");
   assert.deepEqual(selectedRange(dir, merged), { commit: merged, parent: main });
+  const copy = folder();
+  execFileSync("git", ["init", "-q", copy], { stdio: "ignore" });
+  fs.writeFileSync(path.join(copy, ".git", "objects", "info", "alternates"), `${path.join(dir, ".git", "objects")}\n`);
+  execFileSync("git", ["-C", copy, "update-ref", "--no-deref", "HEAD", merged]);
+  assert.deepEqual(selectedRange(copy, merged), { commit: merged, parent: main }, "the gate's copy, which has no remotes");
   git("checkout", "-q", "main");
   git("merge", "-q", "--no-ff", "-m", "the branch into main", branch);
   const landed = git("rev-parse", "HEAD");
