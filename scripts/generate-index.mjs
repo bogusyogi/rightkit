@@ -591,6 +591,7 @@ function renderCapabilityMap(inventory) {
     "- Tier: `block` when any fingerprint blocks, `advise` when fingerprints only advise, `none` when there are no fingerprints.",
     "- Detection: `fingerprinted` when the owner declares dependency or source fingerprints; `declaration-only` when it declares ownership without a precise fingerprint. A declared dependency alone does not prove integration.",
     "- Published availability: `published` means a registry version is recorded. `staged` means a version is prepared and unverified on the registry.",
+    "- Hosted sync: the `rightkit-sync` `http` feature and `@rightkit/sync-worker` are live and supported (rightkit#967).",
     "",
     `Capabilities: ${byCapability.size} (${fingerprinted} with fingerprints, ${byCapability.size - fingerprinted} declaration-only). Internal owners that are not application capabilities are excluded.`,
     "",

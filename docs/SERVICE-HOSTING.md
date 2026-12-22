@@ -89,6 +89,17 @@ As every ruling does, this one needs its issue in each owning repository and its
 
 Any of the four that fails comes back to Adrian with the evidence before H-3 or H-4 is written.
 
+### Results
+
+Recorded from rightkit#2112. The Prana lead checked by reading only, at Pulse `6b3ed35` and RightKit `16e2950e`, and reports that the owner asked for each failure to be given a fix instead of being returned to him. File and line references: [pulse#835 comment](https://github.com/bogusyogi/pulse/issues/835#issuecomment-7464549483).
+
+1. **Circle state: fails.** It lives in Pulse's private application data. Fix: `<data base>/Orthic Labs/DeviceLink/state`, opened under the circle lock, with a one-time migration that never deletes the old folder in code.
+2. **One device identity: passes on Windows, fails on macOS.** The legacy file-keychain item admits only its creator. Fix, recorded in the issue as the owner's instruction: a shared Keychain access group under the Apple Team ID in the data-protection keychain; Pulse copies the same seed once and CodeRight never mints one.
+3. **Equal rank: passes, with a correction to the wording above.** Rank is read in more places than item 3 names (host election, `obliging_rank`, `should_request_takeover`, `takeover_obliges_yield`, `plan_host`, and display in hello and pong). All compare strictly, so rank 0 everywhere causes no takeover and does not affect another service. Condition: the service's `known_roles` is empty or all 0.
+4. **Relay: admission passes once 1 and 2 hold; push fails.** Admission is by registry membership. Push has no gateway route: the host calls APNs with the `pulse.push` credential and keeps registrations under Pulse's root. Fix: registrations move with the circle state and `pulse.push` joins the access group.
+
+**Open before the fixes to 2 and 4 are built.** An access group for local keychain items conflicts with the owner's ruling on rightkit#884, recorded in rightkit#771: no team-wide, any-app or access-group sharing of local keychain items. This file does not change that ruling; the owner decides.
+
 ## 7. Acceptance
 
 Installed builds, Adrian's real devices and data, no mocks. Each owner assigns the journey its id in its own manifest.

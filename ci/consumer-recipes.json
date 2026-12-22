@@ -2117,7 +2117,7 @@
       "pkId": "PK01",
       "id": "ci/consumers/rightkit-fs/src/main.rs",
       "files": {
-        "Cargo.toml": "243427926e0a99f2cdab93c7f0aeb27f26720f53a9953cd8e168ced12d3202e6",
+        "Cargo.toml": "aa6bfdc710d3ff01978e774924d4eeabbaee7933e181d93290642c2e34e781ab",
         "README.md": "f650550be439700dda9838bf353828c5b81364dd25e5ba4cc9a4fd1158097ea8",
         "src/main.rs": "4de0c0379119ad9c76ded3186f53c0edec88b68134e5944a8caeab0d3694a036"
       }
@@ -2231,7 +2231,7 @@
     "rightkit-motion": {
       "pkId": "PK19",
       "id": "ci/consumers/rightkit-motion/src/main.rs",
-      "dependency": "rightkit-motion = { version = \"=0.4.0\", features = [\"encode\"] }",
+      "dependency": "rightkit-motion = { version = \"=0.4.2\", features = [\"encode\"] }",
       "extraDependencies": [
         "rightkit-ffmpeg = { version = \"=0.3.1\" }",
         "rightkit-transcript = { version = \"=0.4.2\" }"
@@ -2239,7 +2239,7 @@
       "gateEvidence": "ffmpeg is never run; encode-feature build only. Existing ci/asset-gated.json entry for rightkit-motion covers the ffmpeg-using encode_e2e test, which this recipe does not use",
       "consumes": "genright-engine motion_service.rs:219 (pending-adoption comment: not a live call site); motion_encode.rs:157 pick_encoder and :231 build_command (the local copies this crate would replace)",
       "files": {
-        "Cargo.toml": "073f83efe3806d4d12e9813185cc7b94ba768423e0565e16fc56de36f8a31c7e",
+        "Cargo.toml": "ae15b49661c2ec40384882755eb863da5ce30bdff919b0ee060d96a4727a537b",
         "README.md": "60c5967809bf75987e4518f9ad719f78ab4615160ac3c6e40267de0e9240f320",
         "src/main.rs": "d8599ea013304d3d3d4f1ec26b6697159146507c855f23f7d45a3d476000b367"
       },
@@ -2388,14 +2388,14 @@
     "rightkit-oauth": {
       "pkId": "PK06",
       "id": "ci/consumers/rightkit-oauth/src/main.rs",
-      "dependency": "rightkit-oauth = { version = \"=0.10.0\", default-features = false, features = [\"secrets\", \"server\"] }",
+      "dependency": "rightkit-oauth = { version = \"=0.11.2\", default-features = false, features = [\"secrets\", \"server\"] }",
       "extraDependencies": [
         "rightkit-credentials = { version = \"=0.5.16\", default-features = false }",
         "rightkit-http = { version = \"0.3\", default-features = false }"
       ],
       "consumes": "rightkit-daemon-remote/src/remote/oauth.rs::FlowOAuthHandler; PK06-5 existing remote consumer; PK10-3 typed OAuth port is consumer-facing abstraction, not DB ownership",
       "files": {
-        "Cargo.toml": "22684263686f811d833fb2ae63a270cd68498a3f9fdd43881c624cb5e047d077",
+        "Cargo.toml": "146d1d2eb4e388e0edb89c92728b6d775f8c257ea70e205df7a903e3d1d117e8",
         "src/main.rs": "cf445197f627d3b5150e7e4837ec6bb2f209c644cbded7a6cf70382e75dcbf4c"
       },
       "runs": [
@@ -2486,7 +2486,7 @@
     "rightkit-asr": {
       "pkId": "PK18",
       "id": "ci/consumers/rightkit-asr/src/main.rs",
-      "dependency": "rightkit-asr = { version = \"=0.5.1\", default-features = false, features = [\"kws-ffi\"] }",
+      "dependency": "rightkit-asr = { version = \"=0.5.5\", default-features = false, features = [\"kws-ffi\"] }",
       "gateEvidence": "assetless API/transcript compatibility & impossible-model-path refusal; no model download, session or inference; C-ABI null-handle refusal through kws-ffi; does not exercise iOS static linking",
       "consumes": "New PK18 publication qualification supplement, 2026-10-23; transcript 0.4 type identity/source_ms wire, longform word/cue assembly & early model refusal; optional engine features disabled; added after original PK01-PK17 inventory",
       "extraDependencies": [
@@ -2494,7 +2494,7 @@
         "serde_json = \"1\""
       ],
       "files": {
-        "Cargo.toml": "7fa7f73213236e0b3f8071137203bdc5df2a2a57df33e782d7d5a8068218c0c9",
+        "Cargo.toml": "e5e3f3784827714d0b3e155065927c962b0aa51e36c5bcacd883ba2048694118",
         "README.md": "cf794cae74036976d4011253855e117dd4dab31147ac5608ce2b5303bc51fd3d",
         "src/main.rs": "41fbbf4cc53e4e38dd6326c207acf051f7b910572eb57654ed110f23e8f04b23"
       },
@@ -2535,7 +2535,7 @@
     "rightkit-qa": {
       "pkId": "PK14",
       "id": "ci/consumers/rightkit-qa/src/main.rs",
-      "dependency": "rightkit-qa = { version = \"=0.10.30\", features = [\"credential-owner\", \"in-app-shot\"] }",
+      "dependency": "rightkit-qa = { version = \"=0.10.31\", features = [\"credential-owner\", \"in-app-shot\"] }",
       "extraDependencies": [
         "serde_json = \"1\"",
         "linux only: rightkit-control = { version = \"=0.6.11\" }",
@@ -2548,7 +2548,7 @@
       "consumes": "PK14-4 named QA glue consumers per 01-packages.md: MailRight tauri_run.rs:109 QA registration, HeardRight and ScrapeRight journey runners; exercised modules: scenario, config, settings, check, storage, util, os_drop (drop_on, uri_list, fixture_names), owner_launch and owner (OwnerApp::storage), pass_mint and control::token (crates/rightkit-qa/src/lib.rs); rightkit-daemon Client and Suite for the raw owner-door storage order (crates/rightkit-daemon/src/lib.rs); rightkit-control builder and Control::readable_storage_keys (crates/rightkit-control/src/lib.rs)",
       "files": {
         "build.rs": "bb13195871dc367753606877c17d9247afa70c22661309c2b322f9c99e056f57",
-        "Cargo.toml": "b50d1252bd72b59f1e41df87b8b7cfe9b13867b696daf0e4424742e2e2c6dc89",
+        "Cargo.toml": "2c2c6f767830b3121baa3a6747a8ceb2fe7c0950c7477ebe4f070abd8af6c600",
         "README.md": "89b4ba2cd28a522e8b11458509b643a8a3005b5e1a378239d19ca15107bdec3e",
         "src/door.rs": "c85e97248c8611f72664227ad42ff07080cfa3e19b9fc3ac2c3133b6b07d1ead",
         "src/main.rs": "2c0a9f559f60d6d17dd7e0364c656ba5f49d532468dda05b52e2971d30d7f85a",
@@ -2957,7 +2957,7 @@
       "pkId": "PK40",
       "id": "ci/consumers/rightkit-search/src/main.rs",
       "files": {
-        "Cargo.toml": "0b0a71bc8b7ac2106e9b41a6be8895702c0f32a07454969f75588e20ccec52a1",
+        "Cargo.toml": "6c49ddde8d94237b0532092b4049d9d0044bc88348cf397e1fbc6607d526937e",
         "README.md": "0ebdf7d0077620309017a5e663f35d5cdf67a44b1080e62ebccb2428e77a342e",
         "src/main.rs": "4aadf55d19cb48b083d6efa2ee6a6aa5d1c964ae40ead25c4652060218cca4ee"
       },
@@ -3382,7 +3382,7 @@
       "pkId": "PK91",
       "id": "ci/consumers/rightkit-dictation-core/src/main.rs",
       "files": {
-        "Cargo.toml": "60b5bc7f07ed0b43e0d9cabb39b88fd68b2a18333d8394d45b462f8f23d5124b",
+        "Cargo.toml": "78a8f1f16b882e296590955307ea8090b0074c029080331e17156a7e801afb1d",
         "README.md": "d8bafb727a742ad45273efab4a6f466d74b0d6c2c6125212030818ef811f0195",
         "src/main.rs": "6c635537622a8598397ae3b0a963206a4745d9ec4fa0fdbbe0ff5725bbe9c7a9"
       },
@@ -3591,7 +3591,7 @@
       "pkId": "PK114",
       "id": "ci/consumers/rightkit-repo-graph/src/main.rs",
       "files": {
-        "Cargo.toml": "73f30d9b769d8bc1558889d8eb43c7be7f52ef232d21e8c2625ed1909499a0a9",
+        "Cargo.toml": "9d3ce9cee40ceea45e6762da20c7ae861bf2b8fb87443e1d2510ce3bd181d820",
         "README.md": "321eaf58cb9fa06a9aee4fdf1221e2b6cf3c5265da0d5ac1faab77e24fa9f8fd",
         "src/main.rs": "0c90af4d8b554a5d9bb7a3497620241f021889bae3a4389cca7b0b89928fef4c"
       }
@@ -3618,7 +3618,7 @@
       "pkId": "PK117",
       "id": "ci/consumers/rightkit-social-publish/src/main.rs",
       "files": {
-        "Cargo.toml": "9f5a6a3c1e8fc98833bcde95f51cc21d99291ef41a6d09e0a5bfabc558148647",
+        "Cargo.toml": "b5050725c286038a95a4d7d4d859222c9c5b076fdaa7cd0a254b11acb5f2d547",
         "README.md": "d80a288f901eefd9157d30bc836608b1734d4670d0e571bd9d3247d94d40fc34",
         "src/main.rs": "653581d912be3c913364675d6c95b342219e0b2008ecb28a6d5278403d1646d4"
       }
@@ -3810,7 +3810,7 @@
       "pkId": "PK144",
       "id": "ci/consumers/rightkit-dictation-models/src/main.rs",
       "files": {
-        "Cargo.toml": "9920a9a8282fdbf559cafa2d8a105645f1a52e2048b1ad7eb019eba4e7563df4",
+        "Cargo.toml": "02f812c7f78a89627419d89fd0b4832a39e25c48845ffb384864acfd38cf15a2",
         "README.md": "d34a2cdd83beafcdd984ae88a09b0340482df751004919b4d15018d1ecdfc93a",
         "src/main.rs": "2cd8f39cd800105551eb936c6da0ff457d54f95e3c027ec450c22516b2db5691"
       }
@@ -3819,7 +3819,7 @@
       "pkId": "PK145",
       "id": "ci/consumers/rightkit-dictation-runtime/src/main.rs",
       "files": {
-        "Cargo.toml": "6b6f41d2cb750af9aa875bb9b996bb5b5c0c1bc8c03e4a62945eb96fd5730618",
+        "Cargo.toml": "5646f445a110ed4a65ad41659527b143d4602b92b1556c12d3c14111d429cef5",
         "README.md": "5c5d15313087a1644b9180193a9ad68f0277b0445d710e5330ed40833cea7f6b",
         "src/main.rs": "a0034cee9bf7df975f1593bb7e83fc7b60ff0af3547e9391c5de79170179a493"
       },
@@ -4171,7 +4171,7 @@
       "pkId": "PK181",
       "id": "ci/consumers/rightkit-dictation-tauri/src/main.rs",
       "files": {
-        "Cargo.toml": "527dfd258fac6e88a753e64d7e8ebb12322dd763fa7a018aadf96f92f25a6b89",
+        "Cargo.toml": "8bcdb872ed6f5afd5351eb2536806e3884440ab2a2ff05637edcfbc76b0e033f",
         "README.md": "8661cfeda25868fcb2fa8fb45d287871c199938ee460067b6aa73f3bc8c43f8b",
         "src/main.rs": "d08e3088050bd0e411a5c2fcf51e9a911ef55898d84d48016d8e2ed0dc7649d1"
       },
@@ -4271,7 +4271,7 @@
       "pkId": "PK192",
       "id": "ci/consumers/rightkit-clipboard/src/main.rs",
       "files": {
-        "Cargo.toml": "8ccca84af6f3fbba4b77aa28d9b72a38c744c3f184294ed12c4bca72b531bb3d",
+        "Cargo.toml": "08d7520062fca4fd556f398c646196a7aa12b10423dac037fd17f901db972e46",
         "README.md": "4bef9e59717288000fd8c361c517dfd700664d8386a825653e1910dcaf316178",
         "src/main.rs": "07d02a722a95758b351a599804b7a499f826bb357ff5bef4b360c6c8575d8789"
       }
@@ -4550,7 +4550,7 @@
       "pkId": "PK254",
       "id": "ci/consumers/rightkit-dictation-pill/src/main.rs",
       "files": {
-        "Cargo.toml": "465367607fa015bffb4db7401fa526145cb189039ab783898c7504054068d838",
+        "Cargo.toml": "5959fc3eb112fe9effb5510b82cefef1e8c65392eeaf629524b4b2864c82fb42",
         "README.md": "5b0c85deed90eb46194077a55871d9407ba6e18066e5bf97b642784cc2d94511",
         "src/main.rs": "b015d3f1bd808981646567ad1e5b60dcb8ce79218e340b8b34e0d28398d1c4e0"
       }
