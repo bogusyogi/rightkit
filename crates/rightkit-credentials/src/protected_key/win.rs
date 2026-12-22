@@ -50,6 +50,9 @@ fn os(op: &'static str) -> impl Fn(::windows::core::Error) -> ProtectedKeyError 
 /// that dies is `Unavailable`; a wait that expires is `Os` (the operation is abandoned, and no
 /// result of it is used).
 fn on_mta<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    if !crate::winrt::keep_apartment() {
+        return Err(ProtectedKeyError::Unavailable);
+    }
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
         .name("rightkit-protected-key".into())
@@ -263,4 +266,18 @@ pub(super) fn unseal(tag: &str, blob: &[u8], aad: &[u8], _reason: &str) -> Resul
     let key = wrapping_key(&signature, salt, aad)?;
     rightkit_crypto::aead::open(rightkit_crypto::aead::Cipher::Aes256Gcm, &key, aad, sealed)
         .map_err(|_| ProtectedKeyError::BadBlob)
+}
+
+#[cfg(test)]
+mod tests {
+    /// Each question runs on its own thread. The second one used to end the process: the first thread's apartment had
+    /// closed, and the cached factory pointed into an unloaded library. Neither question shows a prompt.
+    #[test]
+    fn asking_again_after_the_first_thread_ended_is_answered() {
+        let first = super::hello_supported();
+        for _ in 0..5 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            assert_eq!(super::hello_supported(), first);
+        }
+    }
 }
