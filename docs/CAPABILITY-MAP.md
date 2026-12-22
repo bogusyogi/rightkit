@@ -51,7 +51,7 @@ Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners 
 | agent-task-journal | `rightkit-agent-task-journal` | none | declaration-only | 0 | rightkit-agent-task-journal: published 0.1.3 (crates.io) |
 | agent-tasks | `rightkit-agent-engine-tasks` | none | declaration-only | 0 | rightkit-agent-engine-tasks: published 0.3.0 (crates.io) |
 | agent-telemetry | `rightkit-agent-telemetry` | none | declaration-only | 0 | rightkit-agent-telemetry: published 0.1.1 (crates.io) |
-| agent-tools | `rightkit-agent-tools` | none | declaration-only | 0 | rightkit-agent-tools: published 0.4.8 (crates.io) |
+| agent-tools | `rightkit-agent-tools` | none | declaration-only | 0 | rightkit-agent-tools: published 0.4.9 (crates.io) |
 | agent-transcript | `rightkit-agent-transcript` | none | declaration-only | 0 | rightkit-agent-transcript: published 0.1.4 (crates.io) |
 | agent-ui-approvals | `@rightkit/agent-ui-approvals` | none | declaration-only | 0 | @rightkit/agent-ui-approvals: published 0.2.2 (npm) |
 | agent-ui-components | `@rightkit/agent-ui-components` | none | declaration-only | 0 | @rightkit/agent-ui-components: published 0.1.2 (npm) |
@@ -105,7 +105,7 @@ Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners 
 | context-protocol | `rightkit-context-protocol` | none | declaration-only | 0 | rightkit-context-protocol: published 0.2.2 (crates.io) |
 | context-provider-sdk | `rightkit-context-provider-sdk` | none | declaration-only | 0 | rightkit-context-provider-sdk: published 0.2.0 (crates.io) |
 | context-runtime | `rightkit-context-runtime` | none | declaration-only | 0 | rightkit-context-runtime: published 0.1.10 (crates.io) |
-| control | `rightkit-control` | none | declaration-only | 0 | rightkit-control: published 0.6.10 (crates.io) |
+| control | `rightkit-control` | none | declaration-only | 0 | rightkit-control: published 0.6.11 (crates.io) |
 | crash-reporting | `rightkit-crash` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-crash: published 0.4.4 (crates.io) |
 | crypto-primitives | `rightkit-crypto` | none | declaration-only | 0 | rightkit-crypto: published 0.1.4 (crates.io) |
 | daemon-remote | `rightkit-daemon-remote` | none | declaration-only | 0 | rightkit-daemon-remote: published 0.1.0 (crates.io) |
