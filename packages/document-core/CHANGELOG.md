@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Changed: `suite-dark` uses darker neutral greys: frame and cards #1f1f1f, page #181818, hover #2c2c2c.
+
 ## 0.3.1
 
 - Changed: `suite-dark` has a lighter frame around a darker page.
