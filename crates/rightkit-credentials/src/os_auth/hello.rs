@@ -57,6 +57,9 @@ fn on_mta_thread<T: Send + 'static>(
     timeout: Duration,
     work: impl FnOnce() -> Result<T, OsAuthError> + Send + 'static,
 ) -> Result<T, OsAuthError> {
+    if !crate::winrt::keep_apartment() {
+        return Err(OsAuthError::Unavailable);
+    }
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
         .name("rightkit-os-auth".into())

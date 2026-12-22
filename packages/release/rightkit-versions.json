@@ -785,7 +785,7 @@
     "rightkit-contrast": "0.1.0",
     "rightkit-control": "0.6.12",
     "rightkit-crash": "0.4.5",
-    "rightkit-credentials": "0.5.16",
+    "rightkit-credentials": "0.5.17",
     "rightkit-crypto": "0.1.4",
     "rightkit-daemon": "0.9.8",
     "rightkit-daemon-remote": "0.1.0",
@@ -1726,7 +1726,8 @@
       "0.5.12",
       "0.5.13",
       "0.5.14",
-      "0.5.15"
+      "0.5.15",
+      "0.5.16"
     ],
     "rightkit-crypto": [
       "0.1.0",
