@@ -188,11 +188,12 @@ public final class ContinuedProcessingRunner<Outcome: Sendable> {
             task.setTaskCompleted(success: false)
             return
         }
-        task.expirationHandler = { @Sendable [weak self, weak task] in
+        let expiring = ExpiringTask(task)
+        task.expirationHandler = { @Sendable [weak self] in
             Task { @MainActor in
                 guard let self else { return }
                 self.trace("continued_processing_expired", [
-                    "identifier": task?.identifier ?? "unknown",
+                    "identifier": expiring.task?.identifier ?? "unknown",
                 ])
                 self.resolve(
                     nil,
@@ -201,7 +202,7 @@ public final class ContinuedProcessingRunner<Outcome: Sendable> {
                     requestToken: token,
                     taskIdentity: taskIdentity
                 )
-                task?.setTaskCompleted(success: false)
+                expiring.task?.setTaskCompleted(success: false)
             }
         }
         task.progress.totalUnitCount = 100
@@ -273,3 +274,15 @@ public final class ContinuedProcessingRunner<Outcome: Sendable> {
         continuation?.resume(returning: outcome)
     }
 }
+
+#if os(iOS) && canImport(BackgroundTasks)
+/// Lets the expiration handler, which runs off the main actor, name its task without retaining it.
+@MainActor
+private final class ExpiringTask {
+    weak var task: BGTask?
+
+    init(_ task: BGTask) {
+        self.task = task
+    }
+}
+#endif
