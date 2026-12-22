@@ -89,6 +89,7 @@ fn config() -> MailHostConfig {
         licence: LicencePolicy {
             app_key: "example",
             revocations: Revocations::NoneDeclared,
+            free_accounts: None,
         },
         google: GoogleClient {
             id: None,
