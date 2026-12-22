@@ -20,7 +20,7 @@
     "@rightkit/agent-ui-settings": "0.1.1",
     "@rightkit/agent-ui-web": "0.1.0",
     "@rightkit/agent-ui-workbench": "0.1.1",
-    "@rightkit/app-update": "0.4.10",
+    "@rightkit/app-update": "0.4.11",
     "@rightkit/ax": "0.3.2",
     "@rightkit/blender-worker": "0.1.1",
     "@rightkit/ci": "0.5.4",
@@ -94,7 +94,8 @@
       "0.4.4",
       "0.4.6",
       "0.4.8",
-      "0.4.9"
+      "0.4.9",
+      "0.4.10"
     ],
     "@rightkit/ax": [
       "0.2.0",
