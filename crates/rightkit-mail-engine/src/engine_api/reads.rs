@@ -11,12 +11,14 @@ use crate::db;
 use crate::runtime::timing::record;
 
 pub(crate) const LIST_THREADS: &str = "mail.list_threads";
+pub(crate) const COUNT_THREADS: &str = "mail.count_threads";
 pub(crate) const LIST_LABELS: &str = "mail.list_labels";
 pub(crate) const UNREAD_COUNTS: &str = "mail.unread_counts";
 pub(crate) const SEARCH_THREADS: &str = "mail.search_threads";
 
 // Timing labels match the repository layer's, so existing timing greps hold.
 const OP_LIST_THREADS: &str = "list_threads";
+const OP_COUNT_THREADS: &str = "count_threads";
 const OP_LIST_LABEL_CATALOG: &str = "list_label_catalog";
 const OP_UNREAD_COUNTS: &str = "unread_counts";
 const OP_SEARCH_THREADS: &str = "search_threads";
@@ -24,6 +26,7 @@ const OP_SEARCH_THREADS: &str = "search_threads";
 pub(super) fn methods() -> Vec<(&'static str, Handler)> {
     vec![
         (LIST_THREADS, list_threads as Handler),
+        (COUNT_THREADS, count_threads as Handler),
         (LIST_LABELS, list_labels as Handler),
         (UNREAD_COUNTS, unread_counts as Handler),
         (SEARCH_THREADS, search_threads as Handler),
@@ -35,16 +38,52 @@ struct ListThreads {
     account_id: Option<String>,
     label: String,
     category: Option<String>,
+    #[serde(default)]
+    unread_only: bool,
+    /// "oldest" or, by default, newest first.
+    #[serde(default)]
+    sort: Option<String>,
+    #[serde(default)]
+    before: Option<db::SearchCursor>,
+    #[serde(default)]
+    limit: Option<usize>,
 }
 
 fn list_threads(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
     let p: ListThreads = parse(LIST_THREADS, params)?;
     let started = Instant::now();
     let rows = ctx.read(OP_LIST_THREADS, |c| {
-        db::list_threads_cat(c, p.account_id.as_deref(), &p.label, p.category.as_deref())
+        db::list_threads_page(
+            c,
+            p.account_id.as_deref(),
+            &p.label,
+            p.category.as_deref(),
+            &db::ListPage {
+                unread_only: p.unread_only,
+                oldest_first: p.sort.as_deref() == Some("oldest"),
+                after: p.before.as_ref(),
+                limit: p.limit,
+            },
+        )
     });
     record(OP_LIST_THREADS, started);
     finish(rows)
+}
+
+fn count_threads(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
+    let p: ListThreads = parse(COUNT_THREADS, params)?;
+    let started = Instant::now();
+    let count = ctx.read(OP_COUNT_THREADS, |c| {
+        db::count_threads(
+            c,
+            p.account_id.as_deref(),
+            &p.label,
+            p.category.as_deref(),
+            p.unread_only,
+        )
+    });
+    record(OP_COUNT_THREADS, started);
+    finish(count)
 }
 
 #[derive(Deserialize)]

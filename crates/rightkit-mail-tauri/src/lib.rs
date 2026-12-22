@@ -68,6 +68,7 @@ mail_commands! {
     commands::add_account,
     commands::reauth_account,
     commands::list_threads,
+    commands::count_threads,
     commands::list_labels,
     commands::get_image_policy,
     commands::set_image_policy,

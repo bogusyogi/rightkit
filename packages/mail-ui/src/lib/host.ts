@@ -29,7 +29,8 @@ export interface ReaderDocumentLook {
 
 export interface MailHostConfig {
   productName: string;
-  events: { syncComplete: string; mailto: string };
+  /** `threadsInvalidated` defaults to "threads-invalidated". */
+  events: { syncComplete: string; mailto: string; threadsInvalidated?: string };
   menuIds: { trayCompose: string; menuCompose: string; menuSettings: string };
   /** Custom URI scheme the host serves cached remote images under. */
   imageScheme: string;

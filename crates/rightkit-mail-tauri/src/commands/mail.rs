@@ -14,17 +14,65 @@ use super::*;
 use rightkit_mail::search::SearchCursor;
 pub use sync_commands::*;
 use tauri::State;
+/// Which page of the list to read; every field is optional.
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadListPage {
+    unread_only: Option<bool>,
+    sort: Option<String>,
+    before: Option<SearchCursor>,
+    limit: Option<usize>,
+}
+
 #[tauri::command]
 pub async fn list_threads(
     engine: State<'_, rightkit_mail_engine::engine::Engine>,
     account_id: Option<String>,
     label: String,
     category: Option<String>,
+    page: Option<ThreadListPage>,
 ) -> Result<serde_json::Value, String> {
+    let page = page.unwrap_or_default();
+    let before = page.before.map(|c| {
+        serde_json::json!({
+            "last_message_at": c.last_message_at,
+            "account_id": c.account_id,
+            "thread_id": c.thread_id,
+        })
+    });
     rightkit_mail_engine::engine::forward(
         &engine,
         "mail.list_threads",
-        serde_json::json!({ "account_id": account_id, "label": label, "category": category }),
+        serde_json::json!({
+            "account_id": account_id,
+            "label": label,
+            "category": category,
+            "unread_only": page.unread_only.unwrap_or(false),
+            "sort": page.sort,
+            "before": before,
+            "limit": page.limit,
+        }),
+    )
+    .await
+}
+/// How many local threads the list scope holds.
+#[tauri::command]
+pub async fn count_threads(
+    engine: State<'_, rightkit_mail_engine::engine::Engine>,
+    account_id: Option<String>,
+    label: String,
+    category: Option<String>,
+    unread_only: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    rightkit_mail_engine::engine::forward(
+        &engine,
+        "mail.count_threads",
+        serde_json::json!({
+            "account_id": account_id,
+            "label": label,
+            "category": category,
+            "unread_only": unread_only.unwrap_or(false),
+        }),
     )
     .await
 }

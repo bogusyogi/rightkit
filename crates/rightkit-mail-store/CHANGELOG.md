@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- Added `db::list_threads_page` / `db::ListPage` (keyset cursor, unread only, sort, limit) and `db::count_threads`; the Snoozed list is now newest first.
 
 - A retry after an interrupted schema upgrade reuses the finished backup of the same version when it still passes the check, and removes the partial backups of dead processes before it checks free space.
 - `db::outbox_begin_send` refuses a failed send that already has `db::MAX_SEND_ATTEMPTS` (5) attempts, so a refused message stops being retried and stays `failed`.
