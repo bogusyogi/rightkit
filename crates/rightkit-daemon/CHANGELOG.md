@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.8 (unreleased)
+
+- Additive. New `subscription` module for long-running event subscriptions. `EventHub<T>` fans typed events out to subscribers without blocking publishers, with an optional first snapshot and an explicit `Overflow`: unbounded, or bounded, where a slow subscriber receives `Received::Lagged` and a fresh snapshot, and events marked required are never dropped. `serve_subscription` is the subscribe method's handler body. `Subscription::spawn` is the reconnecting client, with a backoff, a stop handle and a permanent stop on a refused host identity.
+
 ## 0.9.7
 
 - Additive. `PresenceClient::try_detach` detaches and returns whether the daemon took it: a refused token is `Unauthorized`, another status is `Status`, a failed request is `Transport`. A daemon that is gone (connection refused), a lease the daemon no longer knows (404) and a client never attached are `Ok`. `detach` and `Drop` are unchanged and still drop the result (bogusyogi/coderight#795, #631).
