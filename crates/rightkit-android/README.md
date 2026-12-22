@@ -71,7 +71,7 @@ The bridge sits above them; they never depend on it.
 
 Host-runnable (no JVM): path validation, ABI and triple table, pin-file parsing and drift against `build.gradle.kts` and `TOOLCHAIN.md`, logcat formatting, JNI error and exception-code mapping, "before init" behaviour of the exported functions and the Keystore bridge, the Kotlin/Rust class and code-name agreement. Not run yet.
 
-Kotlin JVM unit tests for the autofill, items, provider and unlock packages are in `android/src/test/kotlin/`. They use JUnit 4 and need a real `org.json` on the test classpath, which `build.gradle.kts` declares. Not run yet.
+Kotlin JVM unit tests for the autofill, items, provider and unlock packages are in `android/src/test/kotlin/`. They use JUnit 4 and need a real `org.json` on the test classpath, which `build.gradle.kts` declares.
 
 ## Unverified
 

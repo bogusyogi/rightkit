@@ -938,7 +938,8 @@ fn a_write_runs_once_for_the_exact_request_the_owner_saw() -> TestResult {
     let again = pending_id(&call("first")?)?;
     assert_eq!(sent(), 1);
     // A request the owner cannot see in full is not approved, even when the window asks for it.
-    let hidden = pending_id(&call("fir\u{200b}st")?)?;
+    // (The connector itself refuses the commonest hidden characters; this one reaches the owner.)
+    let hidden = pending_id(&call("fir\u{200d}st")?)?;
     let list = check(h.owner("vault.agent.approvals", json!({})), "approvals")?;
     let entry = list["approvals"]
         .as_array()

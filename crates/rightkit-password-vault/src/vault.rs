@@ -1463,7 +1463,7 @@ impl Vault {
         let file = self.file.clone();
         let unlocked = self.unlocked.as_ref().map(Unlocked::copy);
         self.write_held = true;
-        let mut held = HeldWrite(self);
+        let held = HeldWrite(self);
         let worked = work(&mut *held.0);
         drop(held);
         let done = worked.and_then(|value| {
