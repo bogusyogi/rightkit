@@ -3,6 +3,7 @@
 // ReaderView drops the prop bag. Handlers are verbatim from App.
 import { useAppStore } from "../store/index.js";
 import { showDialog } from "./dialog.js";
+import { mailHost, mailLabels } from "../lib/host.js";
 import { htmlToText, sanitizeHtml } from "../lib/html.js";
 import {
   muteThread,
@@ -81,7 +82,7 @@ export function useThreadView() {
     muteThread(openThread.account_id, openThread.thread_id)
       .then(() => {
         setOpenLabels((prev) => [...prev.filter((l) => l !== "MUTED"), "MUTED"]);
-        showUndo("Conversation muted", [], "");
+        showUndo(mailLabels().conversationMuted, [], "");
         setOpenThread(null);
         loadThreads();
       })
@@ -93,7 +94,7 @@ export function useThreadView() {
     unmuteThread(openThread.account_id, openThread.thread_id)
       .then(() => {
         setOpenLabels((prev) => prev.filter((l) => l !== "MUTED"));
-        showUndo("Conversation unmuted", [], "");
+        showUndo(mailLabels().conversationUnmuted, [], "");
       })
       .catch((e) => setErr(String(e)));
   }
@@ -106,7 +107,7 @@ export function useThreadView() {
       const lists = taskLists.length ? taskLists : await listTaskLists(openThread.account_id);
       const listId = lists[0]?.id;
       if (!listId) {
-        setErr("No Google Tasks list found for this account.");
+        setErr(mailLabels().tasksListMissing);
         return;
       }
       const notes = `From: ${m.from_name} <${m.from_addr}>\n${m.body
@@ -114,8 +115,8 @@ export function useThreadView() {
         .replace(/\s+/g, " ")
         .trim()
         .slice(0, 300)}`;
-      await createTaskIn(openThread.account_id, listId, openThread.subject || "(no subject)", notes, "");
-      showUndo("Added to Tasks", [], "");
+      await createTaskIn(openThread.account_id, listId, openThread.subject || mailLabels().noSubject, notes, "");
+      showUndo(mailLabels().taskAdded, [], "");
     } catch (e) {
       setErr(String(e));
     }
@@ -139,15 +140,15 @@ export function useThreadView() {
       from && `From: ${from}`,
       snippet,
       `Open in Gmail: ${link}`,
-      `[mailright thread:${openThread.thread_id}${first ? ` msg:${first.message_id}` : ""}]`,
+      `[${mailHost().taskNoteTag} thread:${openThread.thread_id}${first ? ` msg:${first.message_id}` : ""}]`,
     ]
       .filter(Boolean)
       .join("\n");
-    const title = (openThread.subject || "(no subject)").slice(0, 1000);
+    const title = (openThread.subject || mailLabels().noSubject).slice(0, 1000);
     createTask(acct, title, notes)
       .then(() => {
         // TasksView reloads its data on open, so no live refresh needed here.
-        showUndo("Added to Tasks", [], "");
+        showUndo(mailLabels().taskAdded, [], "");
       })
       .catch((e) => setErr(String(e)));
   }
@@ -158,7 +159,7 @@ export function useThreadView() {
     if (
       (await showDialog({
         kind: "confirm",
-        message: `Block ${addr}? Future mail from them will be sent to Trash.`,
+        message: mailLabels().blockSenderConfirm(addr),
       })) !== "ok"
     )
       return;
@@ -169,7 +170,7 @@ export function useThreadView() {
   function filterLikeThis(addr: string) {
     if (!openThread || !addr) return;
     filterSkipInbox(openThread.account_id, addr)
-      .then(() => showUndo(`Future mail from ${addr} will skip the Inbox`, [], ""))
+      .then(() => showUndo(mailLabels().senderSkipsInbox(addr), [], ""))
       .catch((e) => setErr(String(e)));
   }
 
@@ -191,7 +192,7 @@ export function useThreadView() {
       a.filename,
       a.mime_type,
     )
-      .then(() => showUndo(`Saved ${a.filename} to Drive`, [], ""))
+      .then(() => showUndo(mailLabels().savedToDrive(a.filename), [], ""))
       .catch((e) => setErr(String(e)));
   }
 
@@ -227,7 +228,7 @@ export function useThreadView() {
     setMoveFilter("");
     relabel(refs, [labelId], ["INBOX"])
       .then(() => {
-        showUndo("Moved", refs, "unarchive");
+        showUndo(mailLabels().threadMoved, refs, "unarchive");
         setOpenThread(null);
         loadThreads();
       })
@@ -301,7 +302,7 @@ export function useThreadView() {
     snoozeThread(openThread.account_id, openThread.thread_id, untilMs)
       .then(() => {
         setOpenThread(null);
-        showUndo("Snoozed", [], "");
+        showUndo(mailLabels().threadSnoozed, [], "");
         setReloadKey((k) => k + 1);
       })
       .catch((e) => setErr(String(e)));

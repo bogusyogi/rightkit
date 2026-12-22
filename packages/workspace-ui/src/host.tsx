@@ -21,6 +21,8 @@ import type {
   TaskListInfo,
   WorkspaceClient,
 } from "./client.js";
+import type { WorkspaceIconName } from "./icons.js";
+import type { WorkspaceLabels } from "./models/labels.js";
 
 /** The workspace slices of the host's state. */
 export interface WorkspaceFields {
@@ -88,8 +90,20 @@ export type WorkspaceDialog = { kind: "confirm"; message: string } | { kind: "pr
 /** The views a workspace view can ask the host to show. */
 export type WorkspaceView = "calendar" | "contacts" | "drive" | "tasks" | "meet";
 
+/** The host's look and words. */
+export interface WorkspaceLook {
+  /** The host's glyph for a package icon name, used wherever this package's views draw one. */
+  icon: (name: WorkspaceIconName) => ReactNode;
+  /** Avatar colours. */
+  avatarPalette: readonly string[];
+  /** Replaces any string the models produce. */
+  labels?: Partial<WorkspaceLabels>;
+}
+
 export interface WorkspaceHost {
   client: WorkspaceClient;
+  /** The host's icons, avatar colours and words. */
+  look?: WorkspaceLook;
   /** Selector hook over the host's state. */
   useState: <T>(selector: (s: WorkspaceState) => T) => T;
   /** Shows an error to the user. */
@@ -133,6 +147,11 @@ export function useWorkspaceHost(): WorkspaceHost {
   const host = useContext(HostContext);
   if (!host) throw new Error(MISSING_WORKSPACE_HOST_PROVIDER);
   return host;
+}
+
+/** The host's look; undefined with no provider or no `look`. */
+export function useWorkspaceLook(): WorkspaceLook | undefined {
+  return useContext(HostContext)?.look;
 }
 
 /** Selects from the host's workspace state. */

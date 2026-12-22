@@ -1,3 +1,4 @@
+import { mailHost } from "./host.js";
 import { IS_WINDOWS } from "./platform.js";
 
 export const EMPTY_IMG_SRC =
@@ -14,14 +15,22 @@ export const RIGHTKIT_IMG_BASE = IS_WINDOWS
   ? "http://mailright-img.localhost/"
   : "mailright-img://localhost/";
 
+/** The cached-image URL prefix for the host's scheme on this platform. RIGHTKIT_IMG_BASE is the
+ *  unconfigured value of it. */
+export function imageBase(): string {
+  const scheme = mailHost().imageScheme;
+  return IS_WINDOWS ? `http://${scheme}.localhost/` : `${scheme}://localhost/`;
+}
+
 /** True for our local cached-image protocol in either platform URL form. */
 export function isLocalCachedImg(src: string): boolean {
-  return /^mailright-img:/i.test(src) || /^https?:\/\/mailright-img\.localhost\//i.test(src);
+  const scheme = mailHost().imageScheme.replace(/[.+]/g, "\\$&");
+  return new RegExp(`^${scheme}:`, "i").test(src) || new RegExp(`^https?://${scheme}\\.localhost/`, "i").test(src);
 }
 
 /** Resolve a fetched remote-image token into something the renderer can load. */
 export function remoteImageSrc(hash: string): string {
-  return /^data:image\//i.test(hash) ? hash : `${RIGHTKIT_IMG_BASE}${hash}`;
+  return /^data:image\//i.test(hash) ? hash : `${imageBase()}${hash}`;
 }
 
 export type ImageRule = "show" | "block";

@@ -6,6 +6,7 @@ import { useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useAppStore, composeEditorRef } from "../store/index.js";
 import { sanitizeHtml } from "../lib/html.js";
+import { mailLabels } from "../lib/host.js";
 import {
   type SendReq,
   sendEmail,
@@ -99,10 +100,10 @@ export function useSend() {
       // save + resync run in the background; the draft lands in the Drafts list
       // once the resync completes.
       closeCompose();
-      showUndo("Saving draft…", [], "");
+      showUndo(mailLabels().draftSaving, [], "");
       saveDraft(payload, draftId)
         .then(() => {
-          showUndo("Draft saved", [], "");
+          showUndo(mailLabels().draftSaved, [], "");
           // The backend wrote the draft into the local DB, so re-querying shows
           // it in Drafts immediately — no full syncAll (which was the lag).
           setReloadKey((k) => k + 1);
@@ -153,16 +154,16 @@ export function useSend() {
     const req = currentSendReq();
     if (!req) return;
     if (!req.to.trim()) {
-      setErr("Add a recipient before scheduling.");
+      setErr(mailLabels().scheduleNeedsRecipient);
       return;
     }
     if (whenMs <= Date.now()) {
-      setErr("Pick a future time to schedule.");
+      setErr(mailLabels().scheduleNeedsFutureTime);
       return;
     }
     closeCompose();
     scheduleSend(req, whenMs)
-      .then(() => showUndo("Send scheduled", [], ""))
+      .then(() => showUndo(mailLabels().sendScheduled, [], ""))
       .catch((e) => setErr(String(e)));
   }
 
@@ -170,24 +171,24 @@ export function useSend() {
    *  recipient set, or external recipients on a custom-domain account. */
   function presendWarnings(req: SendReq): string[] {
     const w: string[] = [];
-    if (!req.subject.trim()) w.push("This message has no subject.");
+    const labels = mailLabels();
+    if (!req.subject.trim()) w.push(labels.sendWarnNoSubject);
     const bodyText = (req.isHtml ? req.body.replace(/<[^>]+>/g, " ") : req.body).toLowerCase();
     if (/\battach(ed|ment|ments|ing)?\b/.test(bodyText) && (req.attachments?.length ?? 0) === 0)
-      w.push("You mention an attachment, but nothing is attached.");
+      w.push(labels.sendWarnNoAttachment);
     const recips = [req.to, req.cc, req.bcc]
       .join(",")
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
-    if (recips.length > 8) w.push(`This message goes to ${recips.length} recipients.`);
+    if (recips.length > 8) w.push(labels.sendWarnManyRecipients(recips.length));
     const dom = req.accountId.split("@")[1]?.toLowerCase();
     if (dom && dom !== "gmail.com" && dom !== "googlemail.com") {
       const ext = recips.filter((r) => {
         const d = r.split("@")[1]?.toLowerCase();
         return d && d !== dom;
       });
-      if (ext.length)
-        w.push(`Sending outside ${dom} — ${ext.length} external recipient${ext.length > 1 ? "s" : ""}.`);
+      if (ext.length) w.push(labels.sendWarnExternal(dom, ext.length));
     }
     return w;
   }
@@ -197,7 +198,7 @@ export function useSend() {
   function beginSend(archive: boolean) {
     if (!compose) return;
     if (!compose.to.trim()) {
-      setErr("Add a recipient before sending.");
+      setErr(mailLabels().sendNeedsRecipient);
       return;
     }
     const req = currentSendReq();
@@ -248,7 +249,7 @@ export function useSend() {
     setSending(true);
     const work = (async () => {
       await sendEmail(req);
-      showUndo("Message sent", [], "");
+      showUndo(mailLabels().sendDone, [], "");
       // The backend mirrors the sent message locally (fetch_metadata_batch +
       // apply_search_messages, compose_assets.rs) before send_email resolves, so
       // re-querying local data is enough — no full syncAll (which was the lag).

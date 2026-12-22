@@ -4,22 +4,17 @@
 // characters are made visible).
 
 import type { ApprovalThread } from "@rightkit/mail-ui/lib/ipc/agentApprovals";
-import { visibleText } from "@rightkit/mail-ui/lib/visibleText";
-
-function when(ms: number): string {
-  const d = new Date(ms);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleString();
-}
+import { approvalThreadModel } from "../lib/approvalQueue.js";
 
 export function AgentApprovalThread({ thread }: { thread: ApprovalThread }) {
-  const date = when(thread.date);
+  const { subject, from, date, messageCount } = approvalThreadModel(thread);
   return (
     <div aria-label="Conversation to move to Trash">
       <div style={{ marginTop: 6, overflowWrap: "anywhere" }}>
-        <strong>Subject:</strong> {visibleText(thread.subject) || "(no subject)"}
+        <strong>Subject:</strong> {subject}
       </div>
       <div style={{ marginTop: 4, overflowWrap: "anywhere" }}>
-        <strong>From:</strong> {visibleText(thread.sender) || "(unknown sender)"}
+        <strong>From:</strong> {from}
       </div>
       {date && (
         <div style={{ marginTop: 4 }}>
@@ -27,7 +22,7 @@ export function AgentApprovalThread({ thread }: { thread: ApprovalThread }) {
         </div>
       )}
       <div style={{ marginTop: 4 }}>
-        <strong>Messages:</strong> {thread.message_count}
+        <strong>Messages:</strong> {messageCount}
       </div>
     </div>
   );

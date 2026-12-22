@@ -23,3 +23,6 @@ export * from "./views/nav/CalendarNav.js";
 export * from "./views/nav/ContactsNav.js";
 export * from "./views/nav/DriveNav.js";
 export * from "./views/nav/TasksNav.js";
+// The headless models. `FOLDER_MIME` reaches the root by two paths, so it is named once here.
+export * from "./models/index.js";
+export { FOLDER_MIME } from "./lib/driveFiles.js";

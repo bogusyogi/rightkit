@@ -1,5 +1,6 @@
 import { Button, Dialog, Input, Checkbox, Select } from "@rightkit/react-shell/react";
-import { WEEKDAYS } from "../lib/calendarUtils.js";
+import { eventFormModel } from "../lib/calendarLayout.js";
+import { useViewLabels } from "./viewLabels.js";
 import type { EventForm } from "../client.js";
 
 type CalendarEventFormModalProps = {
@@ -17,116 +18,104 @@ export function CalendarEventFormModal({
   checkAvailability,
   submitEvent,
 }: CalendarEventFormModalProps) {
+  const editor = eventFormModel(eventForm, setEventForm, useViewLabels());
   return (
-    <Dialog title={eventForm.id ? "Edit event" : "New event"} width={460} onClose={() => setEventForm(null)}>
+    <Dialog title={editor.title} width={460} onClose={editor.cancel}>
         <div className="ws-form">
           <Input
             className="event-title-input"
             placeholder="Add title"
             autoFocus
             value={eventForm.summary}
-            onChange={(e) => setEventForm({ ...eventForm, summary: e.target.value })}
+            onChange={(e) => editor.update({ summary: e.target.value })}
           />
           <label className="ws-form-row">
             <span>Start</span>
             <Input
-              type={eventForm.allDay ? "date" : "datetime-local"}
-              value={eventForm.allDay ? eventForm.start.slice(0, 10) : eventForm.start}
-              onChange={(e) => setEventForm({ ...eventForm, start: eventForm.allDay ? `${e.target.value}T09:00` : e.target.value })}
+              type={editor.inputType}
+              value={editor.startValue}
+              onChange={(e) => editor.setStart(e.target.value)}
             />
           </label>
           <label className="ws-form-row">
             <span>End</span>
             <Input
-              type={eventForm.allDay ? "date" : "datetime-local"}
-              value={eventForm.allDay ? eventForm.end.slice(0, 10) : eventForm.end}
-              onChange={(e) => setEventForm({ ...eventForm, end: eventForm.allDay ? `${e.target.value}T10:00` : e.target.value })}
+              type={editor.inputType}
+              value={editor.endValue}
+              onChange={(e) => editor.setEnd(e.target.value)}
             />
           </label>
           <div className="label-toggle">
-            <Checkbox label="All day" checked={eventForm.allDay} onChange={(on) => setEventForm({ ...eventForm, allDay: on })} />
+            <Checkbox label="All day" checked={eventForm.allDay} onChange={(on) => editor.update({ allDay: on })} />
           </div>
           <Input
             placeholder="Guests (comma-separated emails)"
             value={eventForm.attendees}
-            onChange={(e) => setEventForm({ ...eventForm, attendees: e.target.value })}
+            onChange={(e) => editor.update({ attendees: e.target.value })}
           />
           <label className="ws-form-row">
             <span>Remind (min before)</span>
-            <Input type="number" style={{ width: 80 }} value={eventForm.reminderMinutes} onChange={(e) => setEventForm({ ...eventForm, reminderMinutes: e.target.value })} />
+            <Input type="number" style={{ width: 80 }} value={eventForm.reminderMinutes} onChange={(e) => editor.update({ reminderMinutes: e.target.value })} />
           </label>
           <div className="label-toggle">
-            <Checkbox label="Add Google Meet video call" checked={eventForm.addMeet} onChange={(on) => setEventForm({ ...eventForm, addMeet: on })} />
+            <Checkbox label="Add Google Meet video call" checked={eventForm.addMeet} onChange={(on) => editor.update({ addMeet: on })} />
           </div>
           <label className="ws-form-row">
             <span>Repeats</span>
             <Select
               label="Repeats"
               value={eventForm.recurrence}
-              options={[
-                { value: "", label: "Does not repeat" },
-                { value: "DAILY", label: "Daily" },
-                { value: "WEEKLY", label: "Weekly" },
-                { value: "MONTHLY", label: "Monthly" },
-                { value: "YEARLY", label: "Yearly" },
-              ]}
-              onChange={(v) => setEventForm({ ...eventForm, recurrence: v })}
+              options={editor.repeatOptions}
+              onChange={(v) => editor.update({ recurrence: v })}
             />
           </label>
-          {eventForm.recurrence === "WEEKLY" && (
+          {editor.showWeekdays && (
             <div className="ws-form-row">
               <span>On</span>
               <div className="byday-row">
-                {WEEKDAYS.map(([code, label]) => {
-                  const on = eventForm.recurByday.includes(code);
-                  return (
-                    <Button variant="ghost"
-                      key={code}
-                      type="button"
-                      className={`chip ${on ? "on" : ""}`}
-                      title={label}
-                      onClick={() => setEventForm({ ...eventForm, recurByday: on ? eventForm.recurByday.filter((d) => d !== code) : [...eventForm.recurByday, code] })}
-                    >
-                      {label[0]}
-                    </Button>
-                  );
-                })}
+                {editor.weekdays.map(({ code, label, on, toggle }) => (
+                  <Button variant="ghost"
+                    key={code}
+                    type="button"
+                    className={`chip ${on ? "on" : ""}`}
+                    title={label}
+                    onClick={toggle}
+                  >
+                    {label[0]}
+                  </Button>
+                ))}
               </div>
             </div>
           )}
-          {eventForm.recurrence && (
+          {editor.showEnds && (
             <div className="ws-form-row">
               <span>Ends</span>
               <Select
                 label="Ends"
                 value={eventForm.recurEnd}
-                options={[
-                  { value: "never", label: "Never" },
-                  { value: "until", label: "On date" },
-                  { value: "count", label: "After…" },
-                ]}
-                onChange={(v) => setEventForm({ ...eventForm, recurEnd: v })}
+                options={editor.endOptions}
+                onChange={(v) => editor.update({ recurEnd: v })}
               />
               {eventForm.recurEnd === "until" && (
-                <Input type="date" min={eventForm.start.slice(0, 10)} value={eventForm.recurUntil} onChange={(e) => setEventForm({ ...eventForm, recurUntil: e.target.value })} />
+                <Input type="date" min={editor.minUntil} value={eventForm.recurUntil} onChange={(e) => editor.update({ recurUntil: e.target.value })} />
               )}
               {eventForm.recurEnd === "count" && (
                 <span className="recur-count">
-                  <Input type="number" min={1} max={999} value={eventForm.recurCount} onChange={(e) => setEventForm({ ...eventForm, recurCount: e.target.value })} />
+                  <Input type="number" min={1} max={999} value={eventForm.recurCount} onChange={(e) => editor.update({ recurCount: e.target.value })} />
                   occurrences
                 </span>
               )}
             </div>
           )}
-          {eventForm.attendees.trim() && (
+          {editor.showAvailability && (
             <div className="ws-form-row">
               <Button variant="ghost" size="sm" onClick={checkAvailability}>Check availability</Button>
               {freeBusyMsg && <span className="hint">{freeBusyMsg}</span>}
             </div>
           )}
           <div className="ws-form-foot">
-            <Button variant="primary" onClick={submitEvent}>{eventForm.id ? "Save" : "Create"}</Button>
-            <Button variant="ghost" size="sm" onClick={() => setEventForm(null)}>Cancel</Button>
+            <Button variant="primary" onClick={submitEvent}>{editor.submitLabel}</Button>
+            <Button variant="ghost" size="sm" onClick={editor.cancel}>Cancel</Button>
           </div>
         </div>
     </Dialog>

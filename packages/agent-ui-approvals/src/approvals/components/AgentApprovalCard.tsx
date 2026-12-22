@@ -7,34 +7,14 @@
 // focused Approve button does. The heading and the Approve button name the
 // action: Send, Forward, Move to Trash or Attach file. An attach card shows the
 // exact path and the size in bytes; the file is read only after Approve.
+// The behaviour is useApprovalCardModel; this file is its packaged markup.
 
-import { useEffect, useId, useRef, useState } from "react";
-import type { KeyboardEvent, ReactNode } from "react";
-import {
-  agentApprovalApprove,
-  agentApprovalCard,
-  agentApprovalDeny,
-  type ApprovalCard,
-  type ApprovalDecision,
-} from "@rightkit/mail-ui/lib/ipc";
-import {
-  approveAriaLabel,
-  approveLabel,
-  decisionMessage,
-  denyAriaLabel,
-  formatCountdown,
-  kindHeading,
-  kindNotice,
-  nothingUnlessApproved,
-  queuePosition,
-  requestSentence,
-  secondsLeft,
-  type QueueAction,
-} from "../lib/approvalQueue.js";
+import { useId } from "react";
+import type { ReactNode } from "react";
 import type { PendingApproval } from "@rightkit/mail-ui/lib/ipc/agentApprovals";
-import { formatBytes } from "@rightkit/settings-ui/core";
-import { bodyStats, displayBody, visibleText } from "@rightkit/mail-ui/lib/visibleText";
 import { Button, ModalShell } from "@rightkit/react-shell/react";
+import type { QueueAction } from "../lib/approvalQueue.js";
+import { useApprovalCardModel } from "../hooks/useApprovalCardModel.js";
 import { AgentApprovalThread } from "./AgentApprovalThread.js";
 
 type Props = {
@@ -44,9 +24,7 @@ type Props = {
   dispatch: (a: QueueAction) => void;
 };
 
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
+const RECIPIENT_LABELS = { to: "To", cc: "Cc", bcc: "Bcc" } as const;
 
 function Recipients({ label, list }: { label: string; list: string[] }) {
   if (list.length === 0) return null;
@@ -58,79 +36,22 @@ function Recipients({ label, list }: { label: string; list: string[] }) {
         style={{ margin: 0, paddingLeft: 18, overflowWrap: "anywhere" }}
       >
         {list.map((r, i) => (
-          <li key={`${i}-${r}`}>{visibleText(r)}</li>
+          <li key={`${i}-${r}`}>{r}</li>
         ))}
       </ul>
     </div>
   );
 }
 
-export function AgentApprovalCard({ queue, now, refresh, dispatch }: Props) {
-  const current = queue[0];
+export function AgentApprovalCard(props: Props) {
+  const model = useApprovalCardModel(props.queue[0]?.id, { approvals: props });
   const titleId = useId();
   const timerId = useId();
-  const denyRef = useRef<HTMLButtonElement>(null);
-  const okRef = useRef<HTMLButtonElement>(null);
-  const [card, setCard] = useState<ApprovalCard | null>(null);
-  const [loadErr, setLoadErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<string | null>(null);
-  const currentId = current?.id;
-
-  // Fetch the content by id each time a different approval comes to the front.
-  useEffect(() => {
-    setCard(null);
-    setLoadErr(null);
-    if (!currentId) return;
-    let live = true;
-    agentApprovalCard(currentId)
-      .then((c) => live && setCard(c))
-      .catch((e) => live && setLoadErr(errorText(e)));
-    return () => {
-      live = false;
-    };
-  }, [currentId]);
-
-  // Focus starts on Deny for every card (and on OK for a result notice).
-  useEffect(() => {
-    (result ? okRef : denyRef).current?.focus();
-  }, [currentId, result, card?.id]);
-
-  const left = current ? secondsLeft(current.expires_at, now) : 0;
-  const finish = async (id: string, d: ApprovalDecision) => {
-    dispatch({ type: "decided", id });
-    const msg = decisionMessage(d, current?.kind ?? "send");
-    if (msg) setResult(msg);
-    await refresh();
-  };
-  const run = async (act: () => Promise<ApprovalDecision>, id: string) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await finish(id, await act());
-    } catch (e) {
-      setResult(errorText(e));
-      await refresh();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  // Never let a stray Enter reach Approve. ModalShell traps Tab and focus.
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) e.preventDefault();
-  };
-
-  // Esc is the safe answer: it dismisses the result notice, or denies the request
-  // (nothing happens unless the user approves). It never approves.
-  const onEscape = () => {
-    if (result) return setResult(null);
-    if (current && !busy) void run(() => agentApprovalDeny(current.id), current.id);
-  };
+  const { result, request } = model;
 
   const shell = (children: ReactNode) => (
     <ModalShell
-      key={result ? "result" : current?.id}
+      key={model.dialogKey}
       label="Agent request"
       role="alertdialog"
       width={560}
@@ -139,10 +60,10 @@ export function AgentApprovalCard({ queue, now, refresh, dispatch }: Props) {
       labelledBy={titleId}
       describedBy={timerId}
       overlayStyle={{ zIndex: 200 }}
-      onClose={onEscape}
+      onClose={model.onEscape}
     >
       <div
-        onKeyDown={onKeyDown}
+        onKeyDown={model.onKeyDown}
         style={{ maxHeight: "85vh", display: "flex", flexDirection: "column" }}
       >
         {children}
@@ -155,10 +76,10 @@ export function AgentApprovalCard({ queue, now, refresh, dispatch }: Props) {
       <>
         <h3 id={titleId}>Agent request</h3>
         <p id={timerId} role="status">
-          {result}
+          {result.message}
         </p>
         <div className="rk-modal__actions">
-          <Button ref={okRef} type="button" variant="primary" onClick={() => setResult(null)}>
+          <Button ref={model.okRef} type="button" variant="primary" onClick={result.dismiss}>
             OK
           </Button>
         </div>
@@ -166,21 +87,13 @@ export function AgentApprovalCard({ queue, now, refresh, dispatch }: Props) {
     );
   }
 
-  if (!current) return null;
-  // Approve and Deny act only on the card that was loaded for this very item.
-  const cardMatches = card?.id === current.id;
-  const kind = current.kind;
-  const notice = kindNotice(kind);
-  const isDelete = kind === "delete";
-  const isAttach = kind === "attach";
-  // A move to Trash needs the conversation on the card; a delete card has no hash.
-  const canApprove =
-    cardMatches &&
-    (!isDelete || Boolean(card?.thread)) &&
-    (!isAttach || Boolean(card?.attach)) &&
-    left > 0 &&
-    !busy;
-  const stats = card && !isDelete && !isAttach ? bodyStats(card.body) : null;
+  if (!request) return null;
+  const { content } = request;
+  const noticeLine = request.notice && (
+    <p role="note" style={{ margin: "10px 0 0" }}>
+      <strong>{request.notice}</strong>
+    </p>
+  );
   const boxStyle = {
     marginTop: 8,
     padding: 10,
@@ -195,104 +108,82 @@ export function AgentApprovalCard({ queue, now, refresh, dispatch }: Props) {
   return shell(
     <>
       <h3 id={titleId}>
-        {kindHeading(kind)}: {visibleText(current.agent_name) || "An agent"}{" "}
-        {requestSentence(kind)}
-        {queuePosition(queue.length) && (
+        {request.action}: {request.agentName}{" "}
+        {request.requestSentence}
+        {request.position && (
           <span className="hint" style={{ marginLeft: 8 }}>
-            {queuePosition(queue.length)}
+            {request.position}
           </span>
         )}
       </h3>
       <p id={timerId} role="timer" style={{ margin: "0 0 8px" }}>
-        Expires in {formatCountdown(left)}. {nothingUnlessApproved(kind)}
+        Expires in {request.countdown}. {request.nothingUnlessApproved}
       </p>
       <div style={{ overflowY: "auto", minHeight: 0 }}>
         <div>
-          <strong>From account:</strong> {visibleText(current.account)}
+          <strong>From account:</strong> {request.account}
         </div>
-        {loadErr && <p role="alert">{loadErr}</p>}
-        {!card && !loadErr && (
-          <p>
-            {isDelete
-              ? "Loading the conversation..."
-              : isAttach
-                ? "Reading the file's size..."
-                : "Loading the draft from Gmail..."}
-          </p>
-        )}
-        {card && isAttach && card.attach && (
+        {request.loadError && <p role="alert">{request.loadError}</p>}
+        {request.loading && <p>{request.loading}</p>}
+        {content?.type === "attach" && (
           <>
             <div style={{ marginTop: 4, overflowWrap: "anywhere" }}>
-              <strong>File:</strong> <code>{visibleText(card.attach.path)}</code>
+              <strong>File:</strong> <code>{content.path}</code>
             </div>
             <div style={{ marginTop: 4 }}>
-              <strong>Size:</strong> {card.attach.size.toLocaleString("en-US")} bytes (
-              {formatBytes(card.attach.size)})
+              <strong>Size:</strong> {content.bytes} bytes (
+              {content.size})
             </div>
-            {notice && (
-              <p role="note" style={{ margin: "10px 0 0" }}>
-                <strong>{notice}</strong>
-              </p>
-            )}
+            {noticeLine}
           </>
         )}
-        {card && isDelete && card.thread && (
+        {content?.type === "thread" && (
           <>
-            <AgentApprovalThread thread={card.thread} />
-            {notice && (
-              <p role="note" style={{ margin: "10px 0 0" }}>
-                <strong>{notice}</strong>
-              </p>
-            )}
+            <AgentApprovalThread
+              thread={{
+                subject: content.subject,
+                sender: content.from,
+                date: content.sentAt,
+                message_count: content.messageCount,
+              }}
+            />
+            {noticeLine}
           </>
         )}
-        {card && !isDelete && !isAttach && (
+        {content?.type === "message" && (
           <>
-            {card.edited_since_created && (
+            {content.editedSinceCreated && (
               <p className="hint">This draft was changed after the agent created it.</p>
             )}
-            {card.reply_to && (
+            {content.replyTo && (
               <div style={{ marginTop: 4, overflowWrap: "anywhere" }}>
-                <strong>Reply-To:</strong> {visibleText(card.reply_to)}
+                <strong>Reply-To:</strong> {content.replyTo}
               </div>
             )}
-            <Recipients label="To" list={card.to} />
-            <Recipients label="Cc" list={card.cc} />
-            <Recipients label="Bcc" list={card.bcc} />
-            {notice && (
-              <p role="note" style={{ margin: "10px 0 0" }}>
-                <strong>{notice}</strong>
-              </p>
-            )}
+            {content.recipients.map((r) => (
+              <Recipients key={r.field} label={RECIPIENT_LABELS[r.field]} list={r.addresses} />
+            ))}
+            {noticeLine}
             <div style={{ marginTop: 6, overflowWrap: "anywhere" }}>
-              <strong>Subject:</strong> {visibleText(card.subject)}
+              <strong>Subject:</strong> {content.subject}
             </div>
-            {card.attachments.length > 0 && (
-              <Recipients
-                label="Attachments"
-                list={card.attachments.map(
-                  (a) => `${a.name || "unnamed"} (${a.mime_type || "unknown type"}, ${formatBytes(a.size)})`,
-                )}
-              />
-            )}
-            {card.html_only && (
+            <Recipients label="Attachments" list={content.attachments} />
+            {content.htmlOnly && (
               <p className="hint">This draft is HTML. Its source is shown as plain text.</p>
             )}
-            {stats && (
-              <p className="hint" style={{ margin: "8px 0 0" }}>
-                Body: {stats.chars} characters, {stats.lines} lines
-              </p>
-            )}
+            <p className="hint" style={{ margin: "8px 0 0" }}>
+              Body: {content.stats.chars} characters, {content.stats.lines} lines
+            </p>
             <pre tabIndex={0} aria-label="Message body" style={boxStyle}>
-              {displayBody(card.body)}
+              {content.body}
             </pre>
-            {card.html_differs && (
+            {content.formattedBody !== null && (
               <>
                 <p className="hint" style={{ margin: "8px 0 0" }}>
                   <strong>Formatted version (what most recipients see)</strong>
                 </p>
                 <pre tabIndex={0} aria-label="Formatted version" style={boxStyle}>
-                  {displayBody(card.html_text)}
+                  {content.formattedBody}
                 </pre>
               </>
             )}
@@ -301,24 +192,22 @@ export function AgentApprovalCard({ queue, now, refresh, dispatch }: Props) {
       </div>
       <div className="rk-modal__actions" style={{ marginTop: 14 }}>
         <Button
-          ref={denyRef}
+          ref={model.denyRef}
           type="button"
           variant="primary"
-          disabled={busy || (!cardMatches && !loadErr)}
-          aria-label={denyAriaLabel(kind, visibleText(current.agent_name))}
-          onClick={() => void run(() => agentApprovalDeny(current.id), current.id)}
+          disabled={!request.canDeny}
+          aria-label={request.denyAriaLabel}
+          onClick={request.deny}
         >
           Deny
         </Button>
         <Button variant="primary"
           type="button"
-          disabled={!canApprove}
-          aria-label={approveAriaLabel(kind, visibleText(current.account))}
-          onClick={() =>
-            card && cardMatches && void run(() => agentApprovalApprove(current.id, card.content_hash), current.id)
-          }
+          disabled={!request.canApprove}
+          aria-label={request.approveAriaLabel}
+          onClick={request.approve}
         >
-          {approveLabel(kind)}
+          {request.action}
         </Button>
       </div>
     </>,

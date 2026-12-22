@@ -3,33 +3,31 @@
 // shared host state.
 import { NavList } from "@rightkit/react-shell/react";
 import { Icon } from "../../icons.js";
-import { useWorkspaceState } from "../../host.js";
+import { useTasksNavModel } from "../../models/tasks.js";
 
 export function TasksNav() {
-  const taskLists = useWorkspaceState((s) => s.taskLists);
-  const taskListId = useWorkspaceState((s) => s.taskListId);
-  const setTaskListId = useWorkspaceState((s) => s.setTaskListId);
+  const nav = useTasksNavModel();
 
   return (
     <div className="appnav">
       <div className="labels-head"><span>Lists</span></div>
-      {taskLists.length === 0 ? (
+      {nav.lists.length === 0 ? (
         <p className="hint nav-hint">No task lists yet.</p>
       ) : (
         <NavList
           label="Task lists"
           groups={[
             {
-              items: taskLists.map((l) => ({
+              items: nav.lists.map((l) => ({
                 id: l.id,
-                label: l.title,
-                ariaLabel: l.title,
+                label: l.label,
+                ariaLabel: l.label,
                 icon: <Icon name="check" size={17} className="f-ic" />,
               })),
             },
           ]}
-          activeId={taskListId ?? ""}
-          onNavigate={setTaskListId}
+          activeId={nav.activeId}
+          onNavigate={nav.select}
           itemProps={(_item, { active }) => ({ className: `nav-shelf${active ? " active" : ""}` })}
         />
       )}

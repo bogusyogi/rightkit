@@ -19,6 +19,7 @@ import { uiActions } from "./actions/ui.js";
 import { composeActions } from "./actions/compose.js";
 import { mailActions } from "./actions/mail.js";
 import { subscribeThemeChoice } from "../lib/theme.js";
+import { markMailStoreInUse } from "../lib/host.js";
 
 export { APP_OF, UNDO_TOAST_MS } from "./types.js";
 export type { AppState, BulkAction, View } from "./types.js";
@@ -47,6 +48,7 @@ const appStore = (): AppStore => {
     if (state.themeChoice !== id) state.setThemeChoice(id);
   });
   store = created;
+  markMailStoreInUse();
   return created;
 };
 

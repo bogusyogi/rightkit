@@ -1,4 +1,5 @@
 import type { AuthStatus } from "./ipc.js";
+import { mailLabels } from "./host.js";
 
 export type AuthBadge = { label: string; level: "pass" | "fail" | "none"; title: string };
 
@@ -10,11 +11,11 @@ export type AuthBadge = { label: string; level: "pass" | "fail" | "none"; title:
  */
 export function authBadge(a: AuthStatus | null): AuthBadge | null {
   if (!a) return null;
-  const title = `SPF ${a.spf} · DKIM ${a.dkim} · DMARC ${a.dmarc}`;
+  const title = mailLabels().authTitle(a.spf, a.dkim, a.dmarc);
   const anyFail = [a.spf, a.dkim, a.dmarc].includes("fail");
   const dmarcPass = a.dmarc === "pass";
   const anyPass = [a.spf, a.dkim].includes("pass");
-  if (anyFail && !dmarcPass) return { label: "Failed auth", level: "fail", title };
-  if (dmarcPass || anyPass) return { label: "Verified", level: "pass", title };
+  if (anyFail && !dmarcPass) return { label: mailLabels().authFailed, level: "fail", title };
+  if (dmarcPass || anyPass) return { label: mailLabels().authVerified, level: "pass", title };
   return null;
 }

@@ -1,6 +1,7 @@
 // Plain-words mapping for the semantic search status (Settings line, search box).
 import type { SemanticState } from "./ipc/semantic.js";
 import { hostAppName } from "../appName.js";
+import { mailLabels } from "./host.js";
 
 export interface SemanticStatusView {
   state: SemanticState;
@@ -14,6 +15,10 @@ const COUNT = new Intl.NumberFormat("en-US");
 
 /** One line for the Settings page. `null` while the first answer is loading. */
 export function semanticStatusText(s: SemanticStatusView | null): string {
+  return mailLabels().semanticStatus(s?.state ?? null, statusText(s));
+}
+
+function statusText(s: SemanticStatusView | null): string {
   if (!s) return "Checking status...";
   switch (s.state) {
     case "off":

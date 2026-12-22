@@ -5,6 +5,7 @@
 // registry, so they cannot drift. Chord vocabulary: "j", "shift+i", "g i"
 // (sequence), "mod+1" (see @rightkit/react-shell shortcuts.ts).
 import { createKeymapStore, createShortcutRegistry, type ShortcutRegistry } from "@rightkit/react-shell";
+import { mailHost, mailLabels } from "./host.js";
 
 export { isTypingTarget } from "@rightkit/react-shell";
 
@@ -94,19 +95,20 @@ export function shortcutDef(
 ) {
   const m = metaById.get(id);
   if (!m) throw new Error(`unknown shortcut id: ${id}`);
-  return { id, chord: m.chord, label: m.label, group: m.group, rebindable: m.rebindable, hidden: m.hidden, run: (e: KeyboardEvent) => (run(e) === false ? false : undefined), ...extra };
+  const labels = mailLabels();
+  return { id, chord: m.chord, label: labels.shortcutTitle(id, m.label), group: labels.shortcutGroup(m.group),rebindable: m.rebindable, hidden: m.hidden, run: (e: KeyboardEvent) => (run(e) === false ? false : undefined), ...extra };
 }
 
-// Same storage key and shape the store's `keymap` slice has always used.
-const keymapStore = createKeymapStore({ storageKey: "mailright.keymap" });
+// Same shape the store's `keymap` slice has always used. Made per call so the host's key applies.
+const keymapStore = () => createKeymapStore({ storageKey: mailHost().storageKeys.keymap });
 
 /** Persisted rebinds as a plain action -> chord map (null/unbound entries dropped). */
 export function loadKeymap(): Record<string, string> {
-  return Object.fromEntries(Object.entries(keymapStore.load()).filter((e): e is [string, string] => typeof e[1] === "string"));
+  return Object.fromEntries(Object.entries(keymapStore().load()).filter((e): e is [string, string] => typeof e[1] === "string"));
 }
 
 export function saveKeymap(keymap: Record<string, string>): void {
-  keymapStore.save(keymap);
+  keymapStore().save(keymap);
 }
 
 let registry: ShortcutRegistry | null = null;

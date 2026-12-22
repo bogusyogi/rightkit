@@ -126,28 +126,12 @@ export function reauthAccount(accountId: string): Promise<Account> {
 }
 
 // --- Local logs (Settings → Diagnostics) ----------------------------------
-// The four log kinds the FE can preview + copy + clear. Resolved against
-// `<data_dir>` on the BE side; a name outside this union is a 400.
+// The log names Settings previews, copies and clears through `createNamedLogs` of @rightkit/logs.
 
 export type LocalLogName = "diagnostics" | "telemetry" | "startup";
 
-export function tailLog(
-  name: LocalLogName,
-  maxBytes: number,
-): Promise<string> {
-  return invoke<string>("tail_log", { name, maxBytes });
-}
-
-export function clearLog(name: LocalLogName): Promise<void> {
-  return invoke<void>("clear_log", { name });
-}
-
 export function dataDirPath(): Promise<string> {
   return invoke<string>("data_dir_path");
-}
-
-export function revealInExplorer(path: string): Promise<void> {
-  return invoke<void>("reveal_in_explorer", { path });
 }
 
 export interface CompactionStatus {

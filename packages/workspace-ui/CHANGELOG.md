@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- Add headless models at `@rightkit/workspace-ui/models` for hosts that draw their own calendar, Drive, tasks, contacts and Meet screens. The packaged views now render over the same models.
+- A local edit supersedes an unanswered load, so an older list no longer replaces a newer change. Switching accounts resets the selected calendar, drops calendars the account lacks and closes open dialogs.
+- Escape the meeting link and code in the invitation text.
+- **Breaking:** `@rightkit/react-shell` and `@rightkit/settings-ui` are peers now, so the host resolves one copy of each.
+
 ## 0.2.1
 
 - The views and navs need `WorkspaceHostProvider` and throw at render without it, although they type-check. The README now says the provider is required, and the thrown error names exactly what is missing: `MISSING_WORKSPACE_HOST_PROVIDER` (new export), "missing <WorkspaceHostProvider host={...}> (exported by @rightkit/workspace-ui)", with the views and navs that need it and MailRight's ready wrapper (`@rightkit/mail-ui` `MailWorkspaceProvider` and wrapped views). No behaviour change otherwise.

@@ -9,22 +9,22 @@
   "dependencies": {
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "@rightkit/app-update": "0.4.9",
+    "@rightkit/app-update": "0.4.11",
     "@rightkit/ci": "0.3.2",
-    "@rightkit/legal": "0.6.3",
+    "@rightkit/legal": "0.6.4",
     "@rightkit/legal-ui": "0.4.2",
     "@rightkit/license": "0.3.6",
-    "@rightkit/logs": "0.1.6",
-    "@rightkit/mail-ui": "0.2.2",
-    "@rightkit/onboarding": "0.6.13",
+    "@rightkit/logs": "0.1.8",
+    "@rightkit/mail-ui": "0.3.0",
+    "@rightkit/onboarding": "0.6.14",
     "@rightkit/outdated": "0.3.1",
     "@rightkit/pdf-ui": "0.3.1",
     "@rightkit/platform-ui": "0.4.6",
-    "@rightkit/react-shell": "0.7.10",
+    "@rightkit/react-shell": "0.9.0",
     "@rightkit/release": "0.6.52",
-    "@rightkit/settings-ui": "0.7.9",
+    "@rightkit/settings-ui": "0.8.0",
     "@rightkit/system-ui": "0.2.2",
     "@rightkit/theme": "0.3.5",
-    "@rightkit/workspace-ui": "0.2.1"
+    "@rightkit/workspace-ui": "0.3.0"
   }
 }

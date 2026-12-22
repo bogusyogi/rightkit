@@ -1,0 +1,147 @@
+// One message in the reader: collapsed or open, sender, details, actions, body, translation, meeting
+// link, blocked trackers and attachments. The host draws it; the body still goes in EmailFrame.
+import { useState, type MouseEvent } from "react";
+import { authBadge } from "../lib/auth.js";
+import { emailDomain } from "../lib/imageTrust.js";
+import { relativeTimeFrom } from "@rightkit/platform-ui";
+import { colorFor, initialOf, findMeetLink } from "../lib/mail.js";
+import { htmlToText, rewriteCids, rewriteRemoteImgs } from "../lib/html.js";
+import { useThreadView } from "../hooks/useThreadView.js";
+import { openExternal, previewAttachment, type AttachmentMeta, type ThreadMessage } from "../lib/ipc.js";
+import { useAppStore } from "../store/index.js";
+import type { AttachmentPreviewPayload } from "./useAttachmentPreview.js";
+
+/** `index` is the message's position in the thread, oldest first. */
+export function useReaderMessage(m: ThreadMessage, index: number) {
+  const expandedMsgs = useAppStore((s) => s.expandedMsgs);
+  const threadMsgs = useAppStore((s) => s.threadMsgs);
+  const openThread = useAppStore((s) => s.openThread);
+  const senderCard = useAppStore((s) => s.senderCard);
+  const detailMsgs = useAppStore((s) => s.detailMsgs);
+  const moreOpenIdx = useAppStore((s) => s.moreOpenIdx);
+  const setMoreOpenIdx = useAppStore((s) => s.setMoreOpenIdx);
+  const openStarred = useAppStore((s) => s.openStarred);
+  const translated = useAppStore((s) => s.translated);
+  const showImages = useAppStore((s) => s.showImages);
+  const inlineMap = useAppStore((s) => s.inlineMap);
+  const remoteImgMap = useAppStore((s) => s.remoteImgMap);
+  const remoteImgBlockedCount = useAppStore((s) => s.remoteImgBlockedCount);
+  const msgAttach = useAppStore((s) => s.msgAttach);
+  const setErr = useAppStore((s) => s.setErr);
+  const openReply = useAppStore((s) => s.openReply);
+  const openForward = useAppStore((s) => s.openForward);
+  const toggleStar = useAppStore((s) => s.toggleStar);
+  const { toggleExpand, toggleDetails, openSenderCard, downloadAtt, saveAttToDrive, clearTranslation } =
+    useThreadView();
+  const [attachmentPreview, setAttachmentPreview] = useState<
+    (AttachmentPreviewPayload & { attachment: AttachmentMeta }) | null
+  >(null);
+
+  function openAttachmentPreview(a: AttachmentMeta) {
+    if (!openThread) return;
+    previewAttachment(openThread.account_id, m.message_id, a.attachment_id, a.filename, a.mime_type)
+      .then((preview) =>
+        setAttachmentPreview({
+          filename: preview.filename,
+          mimeType: preview.mime_type,
+          dataB64: preview.data_b64,
+          attachment: a,
+        }),
+      )
+      .catch((e) => setErr(String(e)));
+  }
+
+  function recipient(): { kind: "me" | "me-and-others" | "to"; to: string } | null {
+    const to = (m.to_addrs || "").trim();
+    if (!to) return null;
+    const acct = openThread?.account_id ?? "";
+    if (acct && to.toLowerCase().includes(acct.toLowerCase())) {
+      return { kind: to.includes(",") ? "me-and-others" : "me", to };
+    }
+    return { kind: "to", to };
+  }
+
+  const open = expandedMsgs.has(index);
+  const collapsible = threadMsgs.length > 1;
+  const translation = translated[m.message_id];
+  const meetUrl = open ? findMeetLink(m.body) : null;
+  return {
+    open,
+    collapsible,
+    unread: m.unread,
+    /** The collapsed row's first words; empty while open. */
+    preview: open ? "" : (m.is_html ? htmlToText(m.body) : m.body).replace(/\s+/g, " ").trim().slice(0, 140),
+    toggle: () => toggleExpand(index),
+    /** For the open message's header: collapses, unless the click was on a control or on `exempt`. */
+    onHeadClick(e: MouseEvent, exempt?: string) {
+      if (!collapsible) return;
+      const controls = ["button,[role=button],a,input,select", exempt].filter(Boolean).join(",");
+      if ((e.target as HTMLElement).closest(controls)) return;
+      toggleExpand(index);
+    },
+    time: relativeTimeFrom(m.internal_date),
+    date: new Date(m.internal_date).toLocaleString(),
+    avatar: {
+      initial: initialOf(m.from_name || m.from_addr),
+      color: colorFor(m.from_addr || m.from_name),
+    },
+    badge: authBadge(m.auth),
+    recipient: recipient(),
+    mailedBy: emailDomain(m.from_addr),
+    details: { open: detailMsgs.has(index), toggle: () => toggleDetails(index) },
+    senderCard: {
+      /** Set while this sender's card is asked for. */
+      shown:
+        senderCard && senderCard.email === m.from_addr
+          ? {
+              loading: senderCard.loading,
+              card: senderCard.card,
+              initial: initialOf(senderCard.card?.display_name || m.from_addr),
+              color: colorFor(m.from_addr),
+            }
+          : null,
+      toggle: () => openSenderCard(m.from_addr),
+    },
+    starred: openStarred,
+    toggleStar,
+    reply: () => openReply(m, false),
+    forward: () => openForward(m),
+    print: () => window.print(),
+    menu: {
+      open: moreOpenIdx === index,
+      toggle: () => setMoreOpenIdx(moreOpenIdx === index ? null : index),
+    },
+    translation: translation
+      ? { text: translation.text, source: translation.source, dismiss: () => clearTranslation(m.message_id) }
+      : null,
+    meeting: meetUrl ? { url: meetUrl, join: () => openExternal(meetUrl).catch((e) => setErr(String(e))) } : null,
+    /** HTML bodies go to EmailFrame with these props; text bodies are plain text. */
+    html:
+      open && m.is_html
+        ? {
+            html: rewriteRemoteImgs(
+              rewriteCids(m.body, inlineMap[m.message_id]),
+              showImages ? remoteImgMap[m.message_id] : undefined,
+            ),
+            loadImages: showImages,
+            findId: m.message_id,
+          }
+        : null,
+    text: m.is_html ? null : m.body,
+    /** Remote images the tracker blocklist stopped; 0 while images are hidden. */
+    blockedTrackers: showImages ? (remoteImgBlockedCount[m.message_id] ?? 0) : 0,
+    attachments: (msgAttach[m.message_id] ?? []).map((a) => ({
+      id: a.attachment_id,
+      filename: a.filename,
+      mimeType: a.mime_type,
+      preview: () => openAttachmentPreview(a),
+      download: () => downloadAtt(m.message_id, a),
+      saveToDrive: () => saveAttToDrive(m.message_id, a),
+    })),
+    attachmentPreview: attachmentPreview && {
+      attachment: attachmentPreview,
+      close: () => setAttachmentPreview(null),
+      download: () => downloadAtt(m.message_id, attachmentPreview.attachment),
+    },
+  };
+}

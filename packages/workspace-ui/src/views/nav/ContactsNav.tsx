@@ -2,22 +2,12 @@
 // and CRUD live in ContactsView for now; Phase 3 lifts those into a shared hook
 // and fills this nav with Create + import/export. Kept minimal so the column
 // reads as intentional rather than empty.
-import { useEffect } from "react";
 import { NavList } from "@rightkit/react-shell/react";
 import { Icon } from "../../icons.js";
-import { useWorkspaceClient, useWorkspaceState } from "../../host.js";
+import { useContactsNavModel } from "../../models/contacts.js";
 
 export function ContactsNav() {
-  const { listContactGroups } = useWorkspaceClient();
-  const activeAccount = useWorkspaceState((s) => s.activeAccount);
-  const contactGroups = useWorkspaceState((s) => s.contactGroups);
-  const setContactGroups = useWorkspaceState((s) => s.setContactGroups);
-
-  useEffect(() => {
-    if (!activeAccount) return;
-    listContactGroups(activeAccount).then(setContactGroups).catch(() => setContactGroups([]));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- setContactGroups is a store setter with unstable identity; tracking it would refetch contact groups on every render instead of only on account change.
-  }, [activeAccount]);
+  const { groups: contactGroups } = useContactsNavModel();
 
   return (
     <div className="appnav">

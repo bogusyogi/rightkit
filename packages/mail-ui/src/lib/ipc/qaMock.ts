@@ -306,8 +306,8 @@ export async function qaInvoke<T = unknown>(
     case "rk_shell_set_tray":
     case "rk_shell_notify":
     case "append_diag":
-    case "clear_log":
-    case "reveal_in_explorer":
+    case "rightkit_logs_clear_named":
+    case "rightkit_logs_reveal":
     case "rk_shell_idle_note":
     case "rk_shell_window":
     case "rk_shell_set_theme":
@@ -315,6 +315,7 @@ export async function qaInvoke<T = unknown>(
     case "bulk_action":
     case "rotate_db_key":
     case "open_external":
+    case "rk_shell_open_external":
     case "send_email":
     case "snooze_thread":
     case "unsnooze_thread":
@@ -351,7 +352,7 @@ export async function qaInvoke<T = unknown>(
     case "gmail_create_label":
       value = { id: "Label_QA", name: String(args?.name ?? "QA"), label_type: "user" };
       break;
-    case "tail_log": {
+    case "rightkit_logs_tail": {
       const name = String(args?.name ?? "diagnostics");
       // Mirror what the BE would write for a session with one perf stall
       // and one IPC error. Lets the QA-mode Diagnostics tab render real-

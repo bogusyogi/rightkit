@@ -1,0 +1,189 @@
+// Sidebar label visibility, forwarding addresses, the vacation responder and Gmail filters.
+import { useAppStore } from "../store/index.js";
+import { createFilterFull, deleteFilter, listFilters, updateVacation } from "../lib/ipc.js";
+import { userLabelsOf } from "../lib/mail.js";
+import { mailLabels } from "../lib/host.js";
+import type { FilterBuilder } from "../store/types.js";
+
+export function useLabelVisibility() {
+  const labels = useAppStore((s) => s.labels);
+  const hiddenLabels = useAppStore((s) => s.hiddenLabels);
+  const toggleLabelHidden = useAppStore((s) => s.toggleLabelHidden);
+  return userLabelsOf(labels).map((l) => ({
+    id: l.id,
+    name: l.name,
+    shown: !hiddenLabels.has(l.id),
+    toggle: () => toggleLabelHidden(l.id),
+  }));
+}
+
+/** The account's verified forwarding addresses (read only), or null with no account. */
+export function useForwardingSettings() {
+  const activeAccount = useAppStore((s) => s.activeAccount);
+  const forwarding = useAppStore((s) => s.forwarding);
+  return activeAccount ? { addresses: forwarding } : null;
+}
+
+// Vacation dates are calendar days: a picked day is local midnight, shown in local time.
+function isoDay(ms: string | null | undefined): string {
+  if (!ms) return "";
+  const d = new Date(Number(ms));
+  const pad = (n: number) => String(n).padStart(2, "0");
+  // Four-digit year, zero-padded: a partly typed year (e.g. 0202) must stay a valid date value.
+  const year = String(d.getFullYear()).padStart(4, "0");
+  return `${year}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function localDayMs(day: string): string {
+  const [y, m, d] = day.split("-").map(Number);
+  // The Date(y, m, d) constructor maps years 0-99 to 1900-1999, so set the year explicitly.
+  const date = new Date(0);
+  date.setFullYear(y, m - 1, d);
+  date.setHours(0, 0, 0, 0);
+  return String(date.getTime());
+}
+
+/** Null until there is an account and its responder has loaded. */
+export function useVacationSettings() {
+  const activeAccount = useAppStore((s) => s.activeAccount);
+  const vacation = useAppStore((s) => s.vacation);
+  const vacationSaving = useAppStore((s) => s.vacationSaving);
+  const setVacation = useAppStore((s) => s.setVacation);
+  const setVacationSaving = useAppStore((s) => s.setVacationSaving);
+  const setErr = useAppStore((s) => s.setErr);
+  const showUndo = useAppStore((s) => s.showUndo);
+
+  if (!activeAccount || !vacation) return null;
+  const account = activeAccount;
+  const current = vacation;
+
+  function save() {
+    if (vacationSaving) return;
+    // Validate before touching the live Gmail auto-reply.
+    if (current.enableAutoReply) {
+      if (!current.responseSubject.trim() && !current.responseBodyPlainText.trim()) {
+        setErr(mailLabels().vacationNeedsText);
+        return;
+      }
+      const start = current.startTime ? Number(current.startTime) : null;
+      const end = current.endTime ? Number(current.endTime) : null;
+      if (start != null && end != null && start > end) {
+        setErr(mailLabels().vacationDatesReversed);
+        return;
+      }
+    }
+    setErr(null);
+    setVacationSaving(true);
+    updateVacation(account, current)
+      .then(() => showUndo(mailLabels().vacationSaved, [], ""))
+      .catch((e) => setErr(String(e)))
+      .finally(() => setVacationSaving(false));
+  }
+
+  return {
+    account,
+    value: current,
+    /** Edit fields; nothing is sent until save. */
+    set: (patch: Partial<typeof current>) => setVacation({ ...current, ...patch }),
+    /** Values for date inputs, "" when unset. */
+    startDay: isoDay(current.startTime),
+    endDay: isoDay(current.endTime),
+    setStartDay: (day: string) => setVacation({ ...current, startTime: day ? localDayMs(day) : null }),
+    setEndDay: (day: string) => setVacation({ ...current, endTime: day ? localDayMs(day) : null }),
+    saving: vacationSaving,
+    save,
+  };
+}
+
+export type FilterAction = { kind: "trash" } | { kind: "skip-inbox" } | { kind: "label"; name: string };
+
+/** The filter builder and the account's filters, or null with no account. */
+export function useFilterSettings() {
+  const activeAccount = useAppStore((s) => s.activeAccount);
+  const fb = useAppStore((s) => s.fb);
+  const setFb = useAppStore((s) => s.setFb);
+  const filters = useAppStore((s) => s.filters);
+  const setFilters = useAppStore((s) => s.setFilters);
+  const labels = useAppStore((s) => s.labels);
+  const setErr = useAppStore((s) => s.setErr);
+  const showUndo = useAppStore((s) => s.showUndo);
+
+  if (!activeAccount) return null;
+  const account = activeAccount;
+  const labelNameOf = (id: string) => labels.find((l) => l.id === id)?.name ?? id;
+
+  async function create() {
+    if (!fb.from.trim() && !fb.to.trim() && !fb.subject.trim() && !fb.query.trim() && !fb.hasAttachment) {
+      setErr(mailLabels().filterNeedsCriterion);
+      return;
+    }
+    const add: string[] = [];
+    const remove: string[] = [];
+    if (fb.skipInbox) remove.push("INBOX");
+    if (fb.markRead) remove.push("UNREAD");
+    if (fb.star) add.push("STARRED");
+    if (fb.trash) add.push("TRASH");
+    if (fb.labelId) add.push(fb.labelId);
+    try {
+      await createFilterFull(
+        account,
+        fb.from.trim(),
+        fb.to.trim(),
+        fb.subject.trim(),
+        fb.query.trim(),
+        fb.hasAttachment,
+        add,
+        remove,
+      );
+      setFb({
+        from: "",
+        to: "",
+        subject: "",
+        query: "",
+        hasAttachment: false,
+        skipInbox: false,
+        markRead: false,
+        star: false,
+        trash: false,
+        labelId: "",
+      });
+      listFilters(account).then(setFilters).catch((e) => setErr(String(e)));
+      showUndo(mailLabels().filterCreated, [], "");
+    } catch (e) {
+      setErr(String(e));
+    }
+  }
+
+  return {
+    form: {
+      value: fb,
+      set: (patch: Partial<FilterBuilder>) => setFb({ ...fb, ...patch }),
+      labels: userLabelsOf(labels).map((l) => ({ id: l.id, name: l.name })),
+      create,
+    },
+    rows: filters.map((f) => {
+      const criterion: { field: "from" | "to" | "subject" | "any"; value: string } = f.from
+        ? { field: "from", value: f.from }
+        : f.to
+          ? { field: "to", value: f.to }
+          : f.subject
+            ? { field: "subject", value: f.subject }
+            : { field: "any", value: "" };
+      const trashes = f.add_labels.includes("TRASH");
+      const actions: FilterAction[] = [
+        ...(trashes ? [{ kind: "trash" as const }] : []),
+        ...(f.remove_labels.includes("INBOX") && !trashes ? [{ kind: "skip-inbox" as const }] : []),
+        ...f.add_labels.filter((l) => l !== "TRASH").map((l) => ({ kind: "label" as const, name: labelNameOf(l) })),
+      ];
+      return {
+        id: f.id,
+        criterion,
+        actions,
+        remove: () =>
+          deleteFilter(account, f.id)
+            .then(() => setFilters((prev) => prev.filter((x) => x.id !== f.id)))
+            .catch((e) => setErr(String(e))),
+      };
+    }),
+  };
+}
