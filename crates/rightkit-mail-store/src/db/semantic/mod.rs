@@ -50,11 +50,8 @@ pub const SETTING_ENABLED: &str = "semantic_enabled";
 /// `needs_reindex` compares against per account.
 pub const SETTING_MODEL_ID: &str = "semantic_embed_model_id";
 
-/// Shipped default model id. The resource layout is produced by
-/// `scripts/fetch-embed-model.mjs`, whose `MODEL_ID` is `embeddinggemma2-q4`
-/// (and `rightkit_embed::EMBEDDINGGEMMA2_MODEL_ID`, which the embedder reports
-/// for that bundle); the older `embeddinggemma-300m-q4` id is never produced
-/// by the build.
+/// Shipped default model id: the shared store's id, and `rightkit_embed::EMBEDDINGGEMMA2_MODEL_ID`,
+/// which the embedder reports for that bundle.
 pub const DEFAULT_MODEL_ID: &str = "embeddinggemma2-q4";
 
 pub fn is_enabled(conn: &Connection) -> bool {
@@ -120,11 +117,20 @@ pub fn shared_embedder(
     // Resolution is cheap and re-run on every call so a model installed after
     // a failed first attempt is picked up without a restart; only the (heavy)
     // load result is cached for the process.
-    let dir = resolve::locate_model(&model_install::default_store(), model_id, resource_base)
-        .map(|(dir, _source)| dir)?;
+    let store = model_install::default_store();
+    let (dir, source) = resolve::locate_model(&store, model_id, resource_base)?;
     resolve::verify_model_files_present(&dir, model_id)?;
     let dylib = resolve::onnxruntime_dylib_path(resource_base)?;
     EMBEDDER
-        .get_or_init(|| FastEmbedder::load(&dir, &dylib).map(Arc::new))
+        .get_or_init(|| {
+            // Another app may have downloaded this copy; say it is in use here too, so that app's
+            // uninstall leaves it.
+            if source == resolve::ModelSource::Installed {
+                if let Err(e) = store.register_app(&model_install::store_app(), model_id) {
+                    eprintln!("[semantic] the shared model could not be marked as in use: {e}");
+                }
+            }
+            FastEmbedder::load(&dir, &dylib).map(Arc::new)
+        })
         .clone()
 }

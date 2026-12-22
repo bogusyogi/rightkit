@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.8
+
+Requires `rightkit-models` =0.7.9, which gives EmbeddingGemma 2 Q4 a download address. Nothing here changes; the exact pin moves so the workspace resolves. Not compiled for Android here.
+
 ## 0.3.7
 
 Requires `rightkit-models` =0.7.8, which adds the public Membrane runtime download and the shared-runtime install (feature `rightapps`, not enabled here). Nothing here changes; the exact pin moves so the workspace resolves. Not compiled for Android here.

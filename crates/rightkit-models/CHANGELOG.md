@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.9
+
+- EmbeddingGemma 2 Q4 (`embedding_gemma_q4_spec`) can be downloaded: its six files have public addresses under the new `EMBEDDINGGEMMA2_Q4_BASE_URL`. Every app shares the one copy in the shared models root. `EMBEDDINGGEMMA2_Q4_INTENDED_ROUTE` was never served and goes in the next breaking release.
+
 ## 0.7.8
 
 Membrane delivery, Route A of Pulse's `membrane-delivery-proposal.md` (orthic#27 P2, P3: one shared copy from R2, and anyone may download it). Feature `rightapps`.
