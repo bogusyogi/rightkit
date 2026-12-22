@@ -25,7 +25,7 @@ public enum DocumentTextExtractor {
                let document = PDFDocument(url: url) {
                 let text = (0..<document.pageCount).compactMap { document.page(at: $0)?.string }.joined(separator: "\n")
                 if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return text }
-                #if canImport(Vision) && canImport(UIKit)
+                #if canImport(Vision) && canImport(UIKit) && !os(watchOS)
                 return try await recognizePDFPages(document)
                 #else
                 throw DocumentTextError.noText
@@ -33,14 +33,14 @@ public enum DocumentTextExtractor {
             }
             #endif
             if let text = try? String(contentsOf: url, encoding: .utf8), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return text }
-            #if canImport(Vision) && canImport(UIKit)
+            #if canImport(Vision) && canImport(UIKit) && !os(watchOS)
             if let image = UIImage(contentsOfFile: url.path) { return try await recognize(image: image) }
             #endif
             throw DocumentTextError.unsupported
         }.value
     }
 
-    #if canImport(Vision) && canImport(UIKit)
+    #if canImport(Vision) && canImport(UIKit) && !os(watchOS)
     private static func recognize(image: UIImage) async throws -> String {
         guard let cgImage = image.cgImage else { throw DocumentTextError.noText }
         return try await withCheckedThrowingContinuation { continuation in
