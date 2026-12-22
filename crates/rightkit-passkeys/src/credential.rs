@@ -8,8 +8,10 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::cbor;
 use crate::error::PasskeyError;
+use crate::extensions::{CredRandom, MAX_LARGE_BLOB_LEN};
 
-/// Version of the stored record this build writes and reads.
+/// Version of the stored record this build writes and reads. The PRF, largeBlob and last-use fields are
+/// optional within version 1: a record without them loads as a credential without those features.
 pub const RECORD_VERSION: u32 = 1;
 /// COSE algorithm identifier for ECDSA with SHA-256 on P-256.
 pub const ALG_ES256: i64 = -7;
@@ -43,8 +45,8 @@ pub enum CounterPolicy {
     Increment,
 }
 
-/// One passkey: everything the vault item stores. The private key is ES256 (P-256), kept as zeroizing
-/// bytes and never exposed by an accessor; it leaves only through [`PasskeyCredential::to_json_bytes`]
+/// One passkey: everything the vault item stores. The private key and the PRF secrets are kept as zeroizing
+/// bytes and never exposed by an accessor; they leave only through [`PasskeyCredential::to_json_bytes`]
 /// (the encrypted vault item, or a reviewed encrypted export).
 #[derive(Clone)]
 pub struct PasskeyCredential {
@@ -60,6 +62,13 @@ pub struct PasskeyCredential {
     pub(crate) discoverable: bool,
     pub(crate) backup_eligible: bool,
     pub(crate) backup_state: bool,
+    /// Unix seconds of the last assertion this credential answered. `None` when never used, or unknown.
+    pub(crate) last_used_at: Option<u64>,
+    /// The PRF secrets, present when the credential was created with `prf`.
+    pub(crate) cred_random: Option<CredRandom>,
+    /// The largeBlob, present when the credential supports largeBlob (empty until written). At most
+    /// [`MAX_LARGE_BLOB_LEN`] bytes.
+    pub(crate) large_blob: Option<Zeroizing<Vec<u8>>>,
     pub(crate) extra: Map<String, Value>,
 }
 
@@ -115,6 +124,18 @@ impl PasskeyCredential {
     /// BS: the credential is backed up now.
     pub fn backup_state(&self) -> bool {
         self.backup_state
+    }
+    /// Unix seconds of the last assertion this credential answered, when known.
+    pub fn last_used_at(&self) -> Option<u64> {
+        self.last_used_at
+    }
+    /// Whether the credential holds PRF secrets, so it can answer `prf` inputs.
+    pub fn prf_enabled(&self) -> bool {
+        self.cred_random.is_some()
+    }
+    /// Whether the credential supports largeBlob. Fixed at creation.
+    pub fn large_blob_supported(&self) -> bool {
+        self.large_blob.is_some()
     }
     /// Fields of the stored record this build does not know, kept so a newer build's data survives a
     /// round trip.
@@ -179,8 +200,19 @@ impl PasskeyCredential {
         }
     }
 
-    pub(crate) fn commit_counter(&mut self, value: u32) {
-        self.sign_count = value;
+    /// Records a successful assertion: the counter, the time of use and, when one was made, the largeBlob
+    /// write. Called only after the signature is made.
+    pub(crate) fn commit_use(
+        &mut self,
+        counter: u32,
+        now_unix: u64,
+        blob: Option<Zeroizing<Vec<u8>>>,
+    ) {
+        self.sign_count = counter;
+        self.last_used_at = Some(now_unix);
+        if let Some(blob) = blob {
+            self.large_blob = Some(blob);
+        }
     }
 
     /// The invariants every credential must hold, on creation and on load.
@@ -202,6 +234,13 @@ impl PasskeyCredential {
         if self.user_name.len() > MAX_TEXT_LEN || self.user_display_name.len() > MAX_TEXT_LEN {
             return Err(PasskeyError::InvalidRecord("user_name"));
         }
+        if self
+            .large_blob
+            .as_ref()
+            .is_some_and(|blob| blob.len() > MAX_LARGE_BLOB_LEN)
+        {
+            return Err(PasskeyError::InvalidRecord("large_blob"));
+        }
         // BS only with BE (WebAuthn: a credential that cannot be backed up is never backed up).
         if self.backup_state && !self.backup_eligible {
             return Err(PasskeyError::InvalidRecord("backup_state"));
@@ -222,8 +261,8 @@ impl PasskeyCredential {
             .map_err(|_| PasskeyError::InvalidRecord("private_key"))
     }
 
-    /// The versioned JSON record for the vault item. The result holds the private key and zeroizes on
-    /// drop; the caller encrypts it into the item and must not log it.
+    /// The versioned JSON record for the vault item. The result holds the private key and the PRF secrets
+    /// and zeroizes on drop; the caller encrypts it into the item and must not log it.
     pub fn to_json_bytes(&self) -> Result<Zeroizing<Vec<u8>>, PasskeyError> {
         let wire = Wire {
             v: RECORD_VERSION,
@@ -240,6 +279,15 @@ impl PasskeyCredential {
             discoverable: self.discoverable,
             backup_eligible: self.backup_eligible,
             backup_state: self.backup_state,
+            last_used_at: self.last_used_at,
+            cred_random: self.cred_random.as_ref().map(|secrets| WireCredRandom {
+                with_uv: Base64UrlUnpadded::encode_string(secrets.with_uv.as_slice()),
+                without_uv: Base64UrlUnpadded::encode_string(secrets.without_uv.as_slice()),
+            }),
+            large_blob: self
+                .large_blob
+                .as_ref()
+                .map(|blob| Base64UrlUnpadded::encode_string(blob.as_slice())),
             extra: self.extra.clone(),
         };
         serde_json::to_vec(&wire)
@@ -249,7 +297,8 @@ impl PasskeyCredential {
 
     /// Reads a record written by [`PasskeyCredential::to_json_bytes`]. A newer version is refused, not
     /// guessed at; unknown fields of this version are kept in [`PasskeyCredential::extra`]. Every
-    /// invariant is checked, including that the private key is a valid P-256 scalar.
+    /// invariant is checked, including that the private key is a valid P-256 scalar. A record written
+    /// before the PRF, largeBlob and last-use fields existed loads with those features absent.
     pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, PasskeyError> {
         #[derive(Deserialize)]
         struct Peek {
@@ -275,6 +324,12 @@ impl PasskeyCredential {
         for (slot, byte) in private_key.iter_mut().zip(key_bytes.iter()) {
             *slot = *byte;
         }
+        let cred_random = wire.cred_random.as_ref().map(decode_secrets).transpose()?;
+        let large_blob = wire
+            .large_blob
+            .as_deref()
+            .map(|text| decode(text, "large_blob").map(Zeroizing::new))
+            .transpose()?;
         let credential = PasskeyCredential {
             credential_id,
             rp_id: std::mem::take(&mut wire.rp_id),
@@ -288,6 +343,9 @@ impl PasskeyCredential {
             discoverable: wire.discoverable,
             backup_eligible: wire.backup_eligible,
             backup_state: wire.backup_state,
+            last_used_at: wire.last_used_at,
+            cred_random,
+            large_blob,
             extra: std::mem::take(&mut wire.extra),
         };
         credential.validate()?;
@@ -297,6 +355,40 @@ impl PasskeyCredential {
 
 fn decode(text: &str, field: &'static str) -> Result<Vec<u8>, PasskeyError> {
     Base64UrlUnpadded::decode_vec(text).map_err(|_| PasskeyError::InvalidRecord(field))
+}
+
+/// Both PRF secrets, each exactly 32 bytes; anything else is refused.
+fn decode_secrets(wire: &WireCredRandom) -> Result<CredRandom, PasskeyError> {
+    Ok(CredRandom {
+        with_uv: decode_key32(&wire.with_uv, "cred_random")?,
+        without_uv: decode_key32(&wire.without_uv, "cred_random")?,
+    })
+}
+
+fn decode_key32(text: &str, field: &'static str) -> Result<Zeroizing<[u8; 32]>, PasskeyError> {
+    let bytes = Zeroizing::new(decode(text, field)?);
+    if bytes.len() != 32 {
+        return Err(PasskeyError::InvalidRecord(field));
+    }
+    let mut out = Zeroizing::new([0u8; 32]);
+    for (slot, byte) in out.iter_mut().zip(bytes.iter()) {
+        *slot = *byte;
+    }
+    Ok(out)
+}
+
+/// The PRF secrets as written: base64url, zeroized on drop.
+#[derive(Serialize, Deserialize)]
+struct WireCredRandom {
+    with_uv: String,
+    without_uv: String,
+}
+
+impl Drop for WireCredRandom {
+    fn drop(&mut self) {
+        self.with_uv.zeroize();
+        self.without_uv.zeroize();
+    }
 }
 
 /// The record as written. Binary fields are base64url without padding (strict: non-canonical encodings
@@ -317,6 +409,12 @@ struct Wire {
     discoverable: bool,
     backup_eligible: bool,
     backup_state: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_used_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cred_random: Option<WireCredRandom>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    large_blob: Option<String>,
     #[serde(flatten)]
     extra: Map<String, Value>,
 }
@@ -324,5 +422,115 @@ struct Wire {
 impl Drop for Wire {
     fn drop(&mut self) {
         self.private_key.zeroize();
+        if let Some(blob) = self.large_blob.as_mut() {
+            blob.zeroize();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::UserProof;
+    use crate::ceremony::tests::{client, creation, NoSuffixes, NOW};
+    use crate::ceremony::create;
+    use crate::extensions::{CreationExtensions, CreationPrf};
+
+    fn enc(bytes: &[u8]) -> String {
+        Base64UrlUnpadded::encode_string(bytes)
+    }
+
+    /// The scalar 1: a valid P-256 private key, small enough to write out.
+    fn scalar_one() -> [u8; 32] {
+        let mut key = [0u8; 32];
+        if let Some(last) = key.last_mut() {
+            *last = 1;
+        }
+        key
+    }
+
+    /// A record in the shape written before the PRF, largeBlob and last-use fields existed.
+    fn v1_record() -> Value {
+        serde_json::json!({
+            "v": 1,
+            "credential_id": enc(&[7u8; 16]),
+            "rp_id": "example.com",
+            "user_handle": enc(&[1u8, 2, 3]),
+            "user_name": "ada@example.com",
+            "user_display_name": "Ada",
+            "algorithm": -7,
+            "private_key": enc(&scalar_one()),
+            "sign_count": 0,
+            "sign_count_policy": "increment",
+            "created_at": NOW,
+            "discoverable": true,
+            "backup_eligible": false,
+            "backup_state": false
+        })
+    }
+
+    #[test]
+    fn record_without_new_fields_still_loads() -> Result<(), Box<dyn std::error::Error>> {
+        let bytes = serde_json::to_vec(&v1_record())?;
+        let loaded = PasskeyCredential::from_json_bytes(&bytes)?;
+        assert!(loaded.rp_id() == "example.com");
+        assert!(loaded.cred_random.is_none());
+        assert!(loaded.large_blob.is_none());
+        assert!(loaded.last_used_at().is_none());
+        assert!(!loaded.prf_enabled());
+        assert!(!loaded.large_blob_supported());
+        // Written back without the new fields, so an old build reads it unchanged.
+        let rewritten: Value = serde_json::from_slice(&loaded.to_json_bytes()?)?;
+        assert!(rewritten.get("cred_random").is_none());
+        assert!(rewritten.get("large_blob").is_none());
+        assert!(rewritten.get("last_used_at").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn prf_secrets_round_trip_and_stay_out_of_debug() -> Result<(), Box<dyn std::error::Error>> {
+        let psl = NoSuffixes;
+        let presence = client(&psl, UserProof::Presence, NOW);
+        let ext = CreationExtensions {
+            prf: Some(CreationPrf::default()),
+            ..Default::default()
+        };
+        let original = create(&creation(ext), &presence, &[])?.credential;
+        let loaded = PasskeyCredential::from_json_bytes(&original.to_json_bytes()?)?;
+        assert!(loaded.cred_random == original.cred_random);
+        assert!(loaded.prf_enabled());
+        let secrets = original.cred_random.as_ref().ok_or("no prf secrets")?;
+        let shown = format!("{loaded:?}");
+        assert!(!shown.contains(&enc(secrets.with_uv.as_slice())));
+        assert!(!shown.contains(&enc(secrets.without_uv.as_slice())));
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_prf_secrets_are_refused_on_load() -> Result<(), Box<dyn std::error::Error>> {
+        let mut short = v1_record();
+        short["cred_random"] = serde_json::json!({
+            "with_uv": enc(&[1u8; 16]),
+            "without_uv": enc(&[2u8; 32]),
+        });
+        assert!(PasskeyCredential::from_json_bytes(&serde_json::to_vec(&short)?).is_err());
+
+        let mut whole = v1_record();
+        whole["cred_random"] = serde_json::json!({
+            "with_uv": enc(&[1u8; 32]),
+            "without_uv": enc(&[2u8; 32]),
+        });
+        assert!(PasskeyCredential::from_json_bytes(&serde_json::to_vec(&whole)?).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_large_blob_is_refused_on_load() -> Result<(), Box<dyn std::error::Error>> {
+        let mut record = v1_record();
+        record["large_blob"] = serde_json::json!(enc(&vec![0u8; MAX_LARGE_BLOB_LEN + 1]));
+        assert!(PasskeyCredential::from_json_bytes(&serde_json::to_vec(&record)?).is_err());
+        record["large_blob"] = serde_json::json!(enc(&vec![0u8; MAX_LARGE_BLOB_LEN]));
+        assert!(PasskeyCredential::from_json_bytes(&serde_json::to_vec(&record)?).is_ok());
+        Ok(())
     }
 }
