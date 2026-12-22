@@ -1020,6 +1020,109 @@ const autostartOwner = perApp(({ app, root }) => {
   return out;
 });
 
+// What the web side asks of the Rust side, for every command and event of the app (shell-handler asks it of the shell's own): a command that is
+// called is registered, its argument names are the ones Rust reads, an app that lists its commands grants each, and an event that is listened for
+// is sent by someone. Each of these compiles on both sides and fails only when a user reaches it. A name that is not written out is not judged.
+const INJECTED = /^(?:&\s*(?:mut\s+)?)?(?:[a-z_]\w*\s*::\s*)*(?:State|AppHandle|Window|Webview|WebviewWindow|CommandScope|GlobalScope|Request|InvokeResolver|Ipc\w*)\b/;
+const camel = (name) => name.replace(/^_+/, "").replace(/_+([a-z0-9])/g, (_, c) => c.toUpperCase());
+const angled = (text) => { let depth = 0; for (let i = 0; i < text.length; i += 1) { if (text[i] === "<") depth += 1; else if (text[i] === ">" && !/[-=]/.test(text[i - 1] ?? "") && --depth === 0) return i + 1; } return -1; };
+// A parameter's type may hold commas: State<'_, T> is one parameter.
+const rustParams = (code, skel, open) => {
+  const parts = [];
+  for (const [s, e] of callArgs(skel, open)) {
+    const last = parts.at(-1); const held = last && skel.slice(...last).replace(/->/g, "  ");
+    if (held && (held.match(/</g) ?? []).length > (held.match(/>/g) ?? []).length) last[1] = e; else parts.push([s, e]);
+  }
+  return parts.map(([s, e]) => code.slice(s, e));
+};
+const SHELL_OWN = /^(?:rk_|rightkit_)/;
+function appCommands(rust) {
+  const registered = new Set(); const fns = new Map(); let site = null;
+  for (const { file, text, code, skel } of rust) {
+    for (const m of skel.matchAll(/\b\w*handler\w*\s*!\s*([[({])/g)) {
+      site ??= { file, line: lineOf(text, m.index) };
+      for (const [s, e] of callArgs(skel, m.index + m[0].length - 1)) for (const name of code.slice(s, e).matchAll(/([A-Za-z_]\w*)\s*(?=$|[,\])}])/g)) registered.add(name[1]);
+    }
+    for (const m of skel.matchAll(/#\s*\[\s*(?:tauri\s*::\s*)?command\b[^\]]*\]\s*(?:#\s*\[[^\]]*\]\s*)*(?:pub(?:\s*\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)/g)) {
+      const open = skel.indexOf("(", m.index + m[0].length);
+      const snake = /rename_all\s*=\s*"snake_case"/.test(code.slice(m.index, m.index + m[0].length));
+      const params = rustParams(code, skel, open).map((part) => /^\s*(?:#\s*\[[^\]]*\]\s*)*(?:mut\s+)?([A-Za-z_]\w*)\s*:\s*([\s\S]+?)\s*$/.exec(part));
+      const known = params.every(Boolean);
+      const takes = params.filter((p) => !INJECTED.test(p[2])).map((p) => ({ name: snake ? p[1] : camel(p[1]), optional: /^(?:std\s*::\s*option\s*::\s*)?Option\s*</.test(p[2]) }));
+      fns.set(m[1], [...(fns.get(m[1]) ?? []), { file, line: lineOf(text, m.index), takes: known ? takes : null }]);
+    }
+  }
+  return { registered, fns, site };
+}
+function objectKeys(code, skel, from, to) {
+  const body = /^\s*\{/.exec(skel.slice(from, to));
+  if (!body) return null;
+  const keys = [];
+  for (const [s, e] of callArgs(skel, from + body[0].length - 1)) {
+    const part = code.slice(s, e).trim();
+    if (!part) continue;
+    const key = /^(?:(['"])([\w$]+)\1|([A-Za-z_$][\w$]*))\s*(?::|$)/.exec(part);
+    if (!key) return null;
+    keys.push(key[2] ?? key[3]);
+  }
+  return keys;
+}
+const tauriContract = perApp(({ app, root }) => {
+  const rust = readRust(root, app);
+  const { registered, fns, site } = appCommands(rust);
+  if (!site) return [];
+  const out = [];
+  const renderer = readRenderer(root, app, /invoke|defineTauriCommands|listen/i);
+  const called = new Map();
+  const call = (name, at, keys) => { if (!/^[a-z_]\w*$/.test(name) || SHELL_OWN.test(name)) return; if (!called.has(name)) called.set(name, []); called.get(name).push({ ...at, keys }); };
+  const sent = new Set(rust.flatMap((f) => [...f.code.matchAll(/"([^"\\\n]+)"/g)].map((m) => m[1])));
+  const heard = new Map();
+  for (const f of renderer) {
+    const at = (index) => ({ file: f.file, line: lineOf(f.text, index) });
+    const hears = /\bimport\b[^;'"]*\blisten\b[^;'"]*\bfrom\b/.test(f.skel) || /\bimport\s*\{[^}]*\blisten\b/.test(f.code);
+    for (const m of f.skel.matchAll(/(?<![\w$])(\w*[iI]nvoke|listen|once|emit|emitTo)\b\s*(?=[<(])/g)) {
+      let open = m.index + m[0].length;
+      if (f.skel[open] === "<") { const end = angled(f.skel.slice(open, open + 4000)); if (end < 0) continue; open += end; while (/\s/.test(f.skel[open] ?? "")) open += 1; }
+      if (f.skel[open] !== "(") continue;
+      const args = callArgs(f.skel, open);
+      const texts = args.map(([s, e]) => /^\s*(['"`])([^'"`$]+)\1\s*$/.exec(f.code.slice(s, e))?.[2]);
+      if (/invoke$/i.test(m[1])) { if (texts[0]) call(texts[0], at(m.index), args[1] ? objectKeys(f.code, f.skel, ...args[1]) : []); }
+      else if (/^emit/.test(m[1])) texts.slice(0, 2).forEach((t) => t && sent.add(t));
+      else if (texts[0] && !texts[0].startsWith("tauri://") && hears) heard.set(texts[0], heard.get(texts[0]) ?? at(m.index));
+    }
+    for (const m of f.skel.matchAll(/\bdefineTauriCommands\b[^({]*\(/g)) {
+      const map = /\bcommands\s*:\s*\{/.exec(f.skel.slice(m.index));
+      if (!map) continue;
+      for (const [s, e] of callArgs(f.skel, m.index + map.index + map[0].length - 1)) {
+        const entry = /^\s*(?:\/\/[^\n]*\n\s*)*(['"]?)(\w+)\1\s*:\s*(?:true|(['"])(\w+)\3)\s*$/.exec(f.code.slice(s, e));
+        if (entry) call(entry[4] ?? entry[2], at(s), null);
+      }
+    }
+  }
+  for (const [name, places] of called) {
+    if (!registered.has(name)) {
+      out.push({ file: places[0].file, subject: `command:${name}`, problem: `${places[0].file}:${places[0].line} calls the command ${name}, which ${site.file}:${site.line} does not register: the call is refused at run time`, fix: `add ${name} to the invoke handler, or delete the call` });
+      continue;
+    }
+    const kinds = fns.get(name) ?? [];
+    if (!kinds.length || kinds.some((k) => !k.takes || k.takes.map((t) => t.name).join() !== kinds[0].takes?.map((t) => t.name).join())) continue; // one body per system may take other arguments
+    const { takes, file, line } = kinds[0];
+    for (const place of places) {
+      if (!place.keys) continue;
+      const missing = takes.filter((t) => !t.optional && !place.keys.includes(t.name)).map((t) => t.name);
+      const unread = place.keys.filter((key) => !takes.some((t) => t.name === key));
+      if (missing.length || unread.length) out.push({ file: place.file, subject: `arguments:${name}:${[...missing, ...unread].join("+")}`, problem: `${place.file}:${place.line} calls ${name}${missing.length ? ` without ${missing.join(", ")}` : ""}${missing.length && unread.length ? " and" : ""}${unread.length ? ` with ${unread.join(", ")}, which it does not read` : ""} (${file}:${line})`, fix: "use the names of the Rust function's parameters, in camelCase unless the command renames them" });
+    }
+  }
+  for (const [name, where] of heard) if (!sent.has(name)) out.push({ file: where.file, subject: `event:${name}`, problem: `${where.file}:${where.line} listens for the event ${name}, which nothing in the app sends`, fix: "use the name the sender uses, or delete the listener" });
+  const build = readText(root, join(app.confDir, "build.rs"));
+  if (build && /AppManifest/.test(build) && /\.\s*commands\s*\(/.test(build)) {
+    const listed = new Set([...build.matchAll(/"([a-z_]\w*)"/g)].map((m) => m[1]));
+    const granted = new Set(app.capabilityFiles.flatMap((file) => [...(readText(root, file) ?? "").matchAll(/"allow-([a-z0-9-]+)"/g)].map((m) => m[1].replace(/-/g, "_"))));
+    for (const name of registered) if (fns.has(name) && !SHELL_OWN.test(name) && !(listed.has(name) && granted.has(name))) out.push({ file: site.file, subject: `permission:${name}`, problem: `${site.file}:${site.line} registers ${name}, which ${listed.has(name) ? "no capability allows" : `${join(app.confDir, "build.rs")} does not list among the app's commands`}: every call of it is refused at run time`, fix: `list ${name} in build.rs and grant allow-${name.replace(/_/g, "-")} to the windows that call it` });
+  }
+  return out;
+});
 export const SHELL_CONTRACT_RULES = Object.freeze([
   { id: "shell-window-hidden", gap: "SC-R1", run: shellWindowHidden },
   { id: "shell-plugin-order", gap: "SC-R2", run: shellPluginOrder },
@@ -1031,4 +1134,5 @@ export const SHELL_CONTRACT_RULES = Object.freeze([
   { id: "shell-lifecycle-external", gap: "SC-R8", run: shellLifecycleExternal },
   { id: "legal-receipt-native", gap: "SC-R9", run: legalReceiptNative },
   { id: "autostart-owner", gap: "SC-R10", run: autostartOwner },
+  { id: "tauri-contract", gap: "SC-R11", run: tauriContract },
 ]);

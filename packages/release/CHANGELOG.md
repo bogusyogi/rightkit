@@ -1,4 +1,7 @@
 # Changelog
+## 0.6.120-rc.29
+- Added: rule `tauri-contract` (SC-R11), asked by `right-release before-compile` and so in every app's preflight. A command the web side calls is registered, the argument names it passes are the ones the Rust function reads, an event it listens for is sent by someone, and an app that lists its commands in `build.rs` lists and allows every one it registers. A name that is not written out is not judged. Under 0.2 s on each of seven apps; it found two CodeRight listeners for events nothing sends.
+
 ## 0.6.120-rc.28
 - Changed: `right-release before-compile` runs the release worker's own checks, with the gates the build runs on the source, instead of a second list of them. Anything the worker learns to refuse is refused in preflight from then on. Measured on six apps: 8 to 10 s each (rc.27: 12 to 16 s).
 - `release.mjs --before-compile` is the doctor with the build's gates and without `artifact-storage`, which stops no build. Registries that give no answer do not refuse: the build asks them again.
