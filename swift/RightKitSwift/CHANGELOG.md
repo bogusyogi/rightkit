@@ -1,5 +1,9 @@
 # RightKitSwift changelog
 
+## Unreleased
+
+- RightKitLLM: `BYOKPolishKeyStore` takes an optional `consentKeyPrefix` and gains `hasCloudConsent(for:)`, `grantCloudConsent(for:)` and `revokeCloudConsent(for:)`. `deleteKey(for:)` also withdraws the provider's permission, so a key added later asks again before any text is sent. Additive; a host without a prefix is unchanged. Written, not compiled.
+
 ## 0.10.0 - 2026-12-19
 
 The first tag since 0.9.7: it carries the untagged 0.9.8 notes below and one breaking change, so the minor moves (pre-1.0).

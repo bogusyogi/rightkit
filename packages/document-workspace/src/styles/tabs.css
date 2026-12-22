@@ -3,7 +3,7 @@
    already map to the CHROME palette (index.css .vr-chrome: --panel = --chrome,
    --panel-2 = --chrome-2, --ink = --chrome-hover, --paper = --chrome-paper,
    --muted = --chrome-muted, --line = --chrome-line; --copper = accent). The ACTIVE tab
-   takes --reader-surface/--reader-text instead so it reads as the top edge of the page.
+   takes --tab-tint/--reader-text: one step off the page, so it stands out from the sheet.
    Visual reference: docs/design/viewright-tabs-explorer.html (.tabbar/.tabs/.tab/.newtab/
    .overview/.pop); the brief's behaviour notes win where they differ. */
 
@@ -123,13 +123,13 @@
 .vr-tab:hover + .vr-tab::before {
   opacity: 0;
 }
-/* The active tab is reader-surface (fuses into the page — the concave corner curves
+/* The active tab is --tab-tint (fuses into the page — the concave corner curves
    are the TabFuseCurves SVG children). Its min-width relaxes so it can still shrink
    on very narrow windows (mockup .tab.active). */
 /* The 1px outline runs across the top and both sides; the curves (TabFuseCurves) carry it
    round the bottom corners. Inset shadow keeps it inside the box. */
 .vr-tab-active {
-  background: var(--reader-surface);
+  background: var(--tab-tint);
   color: var(--reader-text);
   z-index: 36;
   height: 43px;
@@ -218,7 +218,7 @@
   background: var(--ink);
 }
 .vr-tab-active .vr-tab-x:hover {
-  /* The active tab sits on the reader surface, so the hover ring is the reader line. */
+  /* On the tab tint the hover ring is the reader line. */
   background: var(--reader-line);
 }
 .vr-tab:not(.vr-tab-active) .vr-tab-x {

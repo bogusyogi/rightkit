@@ -7,6 +7,8 @@
 - New module `settings_effects`: `SettingsEffects::apply` saves a settings patch, then runs the surfaces of the patched keys and at most one engine restart.
 - `asr_compat_report::run_on_runtime`: the sample check through the runtime, with its log events.
 - `splash::is_stalled` is no longer limited to macOS; the Windows splash uses the same rule.
+- `ModelHost::restart_resident`: a new resident engine on the current settings and model.
+- `hotkey_wiring::on_middle_click`: the Windows middle-click action, with the onboarding control test.
 - Additive.
 
 ## 0.4.2

@@ -138,6 +138,10 @@ features = "transcripts,history-recovery,transcript-host"
 [workspace.rightkit-transcript-library]
 features = "store"
 
+# Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
+[workspace.rightkit-overlay-win]
+features = "interactive-desktop"
+
 [workspace.qa-owner-go]
 dir = "qa/go"
 kind = "go"

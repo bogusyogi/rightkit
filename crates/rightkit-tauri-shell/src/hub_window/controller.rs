@@ -61,7 +61,8 @@ pub struct SplashSpec {
     pub background: [u8; 4],
 }
 
-/// macOS native splash panel hooks (the AppKit view is the host's).
+/// Native splash hooks (the view is the host's): the AppKit panel on macOS, a layered window on
+/// Windows. A host that sets them gets no splash webview on any OS.
 #[derive(Clone, Copy)]
 pub struct NativeSplash {
     /// Shows the native splash; `true` when the view accepted the show.
@@ -395,7 +396,7 @@ impl HubController {
         self.show_route(app, tab)
     }
 
-    /// The one guarded way to raise the native macOS splash. `true` when the view accepted it.
+    /// The one guarded way to raise the native splash. `true` when the view accepted it.
     /// Refuses in a hidden QA run, when the shell's guard does not allow a foreground reveal, and
     /// when the host has no native splash.
     pub fn show_native_splash_guarded(&self, app: &AppHandle<Wry>) -> bool {
@@ -410,7 +411,8 @@ impl HubController {
 
     /// Present the launch splash at `setup`. SETUP ONLY, never at runtime (see the module doc);
     /// `visible` is false when an onboarded user is held at the legal gate: the window is built
-    /// hidden and acceptance only shows it. macOS never builds a window here, only the native panel.
+    /// hidden and acceptance only shows it. With a native splash, and always on macOS, no window is
+    /// built: the native splash is shown when `visible`.
     pub fn splash_build(&self, app: &AppHandle<Wry>, visible: bool) {
         let h = &self.host;
         // A hidden QA launch must never paint on the operator's desktop. The host's handoff gate
@@ -428,7 +430,7 @@ impl HubController {
             }
             return;
         }
-        if cfg!(target_os = "macos") {
+        if self.splash_is_native() {
             if visible && self.foreground_reveal_allowed(app) {
                 let shown = h.native_splash.is_some_and(|native| (native.show)());
                 if !shown {
@@ -467,10 +469,15 @@ impl HubController {
         }
     }
 
+    /// Whether the splash is the host's native view rather than a webview window.
+    fn splash_is_native(&self) -> bool {
+        cfg!(target_os = "macos") || self.host.native_splash.is_some()
+    }
+
     /// Raise the launch splash for an engine boot that setup's splash never covered: the
     /// returning-user-cleared-the-legal-gate path. One-shot through `latch`, and a no-op once
-    /// `launch_finished()` says the splash is already on the pill. SHOW ONLY: the splash was built
-    /// hidden at setup; building here would wedge the event loop.
+    /// `launch_finished()` says the splash is already on the pill. SHOW ONLY: a webview splash was
+    /// built hidden at setup; building one here would wedge the event loop.
     pub fn splash_for_engine_boot(
         &self,
         app: &AppHandle<Wry>,
@@ -485,48 +492,39 @@ impl HubController {
             return;
         }
         let reason = h.legal.reason;
-        if cfg!(target_os = "macos") {
-            if self.show_native_splash_guarded(app) {
+        if self.splash_is_native() {
+            let event = if self.show_native_splash_guarded(app) {
+                "launch_splash_shown"
+            } else {
+                "launch_splash_suppressed"
+            };
+            self.log(
+                event,
+                &format!("reason={reason} phase=engine_boot path=native"),
+            );
+        } else {
+            // A hidden QA run never reveals the splash, on any OS: the host's predicate, not the
+            // shell's, decides. The hub hide below still runs, so the returning-user hand-over holds.
+            let qa = (h.qa_hidden)();
+            // A missing splash is reported, and the hub hand-over below still runs: hiding the hub
+            // does not depend on the splash.
+            if let Some(splash) = app.get_webview_window(h.splash.label) {
+                // The splash is topmost and never takes focus; shown only for a foreground reveal.
+                let shown = !qa
+                    && self.foreground_reveal_allowed(app)
+                    && show_only(app, &splash, h.reveal, "launch_splash", h.sink)
+                        == RevealMode::Foreground;
+                let _ = splash.center();
                 self.log(
                     "launch_splash_shown",
-                    &format!("reason={reason} phase=engine_boot path=native"),
+                    &format!("reason={reason} phase=engine_boot show_ok={shown}"),
                 );
             } else {
                 self.log(
-                    "launch_splash_suppressed",
-                    &format!("reason={reason} phase=engine_boot path=native"),
+                    "launch_splash_missing",
+                    &format!("reason={reason} phase=engine_boot"),
                 );
             }
-            if let Some(hub) = app.get_webview_window(h.label) {
-                if let Err(err) = hub.hide() {
-                    self.log(&self.tag("hide_after_legal_error"), &err.to_string());
-                } else {
-                    self.suspend_rendering(&hub, h.label);
-                }
-            }
-            return;
-        }
-        // A hidden QA run never reveals the splash, on any OS: the host's predicate, not the
-        // shell's, decides. The hub hide below still runs, so the returning-user hand-over holds.
-        let qa = (h.qa_hidden)();
-        // A missing splash is reported, and the hub hand-over below still runs: hiding the hub
-        // does not depend on the splash.
-        if let Some(splash) = app.get_webview_window(h.splash.label) {
-            // The splash is topmost and never takes focus; shown only for a foreground reveal.
-            let shown = !qa
-                && self.foreground_reveal_allowed(app)
-                && show_only(app, &splash, h.reveal, "launch_splash", h.sink)
-                    == RevealMode::Foreground;
-            let _ = splash.center();
-            self.log(
-                "launch_splash_shown",
-                &format!("reason={reason} phase=engine_boot show_ok={shown}"),
-            );
-        } else {
-            self.log(
-                "launch_splash_missing",
-                &format!("reason={reason} phase=engine_boot"),
-            );
         }
 
         // The hub was shown only to present the legal gate; hide it so the splash-to-pill hand-off
