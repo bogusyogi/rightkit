@@ -502,7 +502,7 @@ if (opts.doctor) {
   let notRun = [];
   const admission = await check("admission", ["target"], () => runAdmission({
     root, repoRoot: doctorInvocation.repoRoot, configPath, config, platform: opts.platform, target, tiers: ["files", "host"],
-    env: signOnlyPreflight ? { ...process.env, RK_ADMISSION_STAGE: "sign" } : process.env,
+    env: signOnlyPreflight || opts.beforeCompile ? { ...process.env, RK_ADMISSION_STAGE: opts.beforeCompile ? "before-compile" : "sign" } : process.env,
     mode: "doctor", skipDoctorOwned: true, skipChecks: opts.skipChecks, commit: doctorInvocation.commit,
   }));
   if (admission.ok) {

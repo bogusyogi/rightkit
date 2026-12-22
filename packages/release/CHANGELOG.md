@@ -1,4 +1,9 @@
 # Changelog
+## 0.6.120-rc.30
+- Fixed: `right-release before-compile` no longer asks for the R2 upload token or the other machine. Since rc.28 an app that uploads to R2 could not start a build on a host whose token was not readable (ScrapeRight, RightPass and ViewRight, all refused at `release-root`). Both rows now say NOT RUN there; `right-release doctor` and the upload still ask.
+- Changed: a stored secret that is blank is reported as blank, not as missing.
+- Removed: `qa-web-pairing.mjs`, which nothing imported, and `rightkit-qa-driver`, whose name is now refused as retired.
+
 ## 0.6.120-rc.29
 - Added: rule `tauri-contract` (SC-R11), asked by `right-release before-compile` and so in every app's preflight. A command the web side calls is registered, the argument names it passes are the ones the Rust function reads, an event it listens for is sent by someone, and an app that lists its commands in `build.rs` lists and allows every one it registers. A name that is not written out is not judged. Under 0.2 s on each of seven apps; it found two CodeRight listeners for events nothing sends.
 

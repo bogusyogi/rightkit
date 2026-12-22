@@ -1,6 +1,6 @@
 // One test per failure an app reported against the release tool on 22 December 2026 (ids: RUSTRIGHT-GATE-ARCHITECTURE-SSOT.md section 2).
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -8,6 +8,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { FILES_ROWS } from "./admission-files.mjs";
+import { HOST_ROWS } from "./admission-host.mjs";
 import { describeRegistryError } from "./admission.mjs";
 import { beforeCompile } from "./before-compile.mjs";
 import { assertCommittedCheckoutClean } from "./committed-source.mjs";
@@ -17,6 +18,7 @@ import { checkApp } from "./ownership-mandatory-set.mjs";
 import { DEFAULT_WIN_TIMEOUT_MS } from "./package-recipe-targets.mjs";
 import { ownershipCheck } from "./preflight.mjs";
 import { processGroupCpuSeconds, progressFolders } from "./process-liveness.mjs";
+import { createCredentialStore } from "./protected-credentials.mjs";
 import { provisionModelBundle } from "./provision-model-bundle.mjs";
 import { publishLocalCargo, rateLimitWaitMs } from "./publish-local-cargo.mjs";
 import { installable, publishLocalNpm } from "./publish-local-npm.mjs";
@@ -354,4 +356,23 @@ void listen<number>("note-saved", () => {});
   assert.match(await ask(web('void listen<number>("note-stored", () => {});')), /listens for the event note-stored, which nothing in the app sends/);
   assert.match(await ask({ "src-tauri/capabilities/default.json": "{\"identifier\":\"default\",\"windows\":[\"main\"],\"permissions\":[\"allow-stop\"]}" }), /registers save_note, which no capability allows/);
   assert.equal(await ask(web("const name = pick(); invoke(name, { any: 1 }); invoke(\"save_note\", given);")), "", "what is not written out is not judged");
+});
+
+test("L308: a host that cannot read the upload token still builds; the token is asked for by the upload", () => {
+  const root = checkout({ "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}", "pnpm-lock.yaml": "lockfileVersion: '9.0'\n", "src-tauri/tauri.conf.json": "{\"version\":\"1.0.0\"}",
+    "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.0.0", buildInputs: { include: ["src-tauri", "package.json", "pnpm-lock.yaml"] }, distribution: { provider: "r2-rightapps" }, targets: { mac: { macPackage: {}, updater: { artifacts: ["a.tar.gz"] }, notarize: { app: "Demo.app", file: "Demo.dmg" } } } }) });
+  // A program that answers every read of the keychain with nothing, as a blank entry does.
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), "rk-no-token-")); fs.writeFileSync(path.join(empty, "security"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const env = { ...process.env, PATH: `${empty}${path.delimiter}${process.env.PATH}` };
+  for (const name of Object.keys(env)) if (/TOKEN|CLOUDFLARE/i.test(name)) delete env[name];
+  const ask = (...args) => { const r = spawnSync(process.execPath, [path.join(import.meta.dirname, "release.mjs"), ...args, "--platform", "mac", "--config", path.join(root, "right-release.config.json")], { cwd: root, env, encoding: "utf8" }); return r.stdout + r.stderr; };
+  const before = ask("--before-compile");
+  assert.match(before, /NOT RUN host-r2: /, before);
+  assert.doesNotMatch(before, /Cloudflare API token/, before);
+  assert.match(before, /preflight found/, "the other checks were asked");
+  // The doctor still asks, and says which of the two it found: nothing stored, or a blank entry.
+  const doctor = (readKeychain) => HOST_ROWS.find((row) => row.id === "host-r2").run({ mode: "doctor", env: {}, hostPlatform: "darwin", config: { distribution: { provider: "r2-rightapps" } }, target: {},
+    credentialStore: createCredentialStore({ env: {}, platform: "darwin", readKeychain, readFile: () => undefined }) }).join("\n");
+  assert.match(doctor(() => undefined), /Cloudflare API token is not in the protected credential store/);
+  assert.match(doctor(() => "\n"), /Cloudflare API token is in the protected credential store but blank/);
 });
