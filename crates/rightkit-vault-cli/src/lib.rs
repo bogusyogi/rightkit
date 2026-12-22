@@ -12,9 +12,10 @@
 //! 3. [`owner::ask`] sends one request to the engine and polls until the owner approves,
 //!    denies, or the request expires. It returns the values in the order of the references.
 //! 4. [`run::run`] starts a program with the approved values in the child's environment,
-//!    never its arguments, and returns the exit code. [`template::render`] fills a template
-//!    for an inject, and [`write_private`] writes the result.
-//! 5. [`completions::completions`] returns a shell completion script.
+//!    never its arguments, and returns the exit code.
+//! 5. [`inject::inject`] reads a template, asks once for its references, and returns the
+//!    filled text or writes it owner-only with [`write_private`].
+//! 6. [`completions::completions`] returns a shell completion script.
 //!
 //! Secret values are held in `Zeroizing` strings. Errors and debug output never print them.
 //! Standard `Command` environment copies made before spawn are not zeroed.
@@ -31,6 +32,7 @@
 
 pub mod completions;
 pub mod envfile;
+pub mod inject;
 pub mod owner;
 pub mod reference;
 pub mod run;
@@ -38,14 +40,33 @@ pub mod template;
 
 pub use completions::{completions, Command, Shell};
 pub use envfile::{Entry, EnvError, Profile, Setting};
+pub use inject::{inject, InjectError, Output};
 pub use owner::{ask, Action, Engine, EngineError, OwnerError, Request, POLL_INTERVAL};
 pub use reference::{Reference, ReferenceError};
 pub use run::run;
 pub use template::{plan, render, TemplateError};
 
-use std::fs::OpenOptions;
-use std::io::{self, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::path::Path;
+
+/// The largest file [`read_text`] reads: a template or a profile.
+const MAX_FILE_BYTES: u64 = 1024 * 1024;
+
+/// Reads the UTF-8 text file at `path`, at most 1 MiB. A larger file is an error, not a truncated read.
+pub fn read_text(path: &Path) -> io::Result<String> {
+    let mut text = String::new();
+    File::open(path)?
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_string(&mut text)?;
+    if u64::try_from(text.len()).map_or(true, |length| length > MAX_FILE_BYTES) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "file is larger than the limit",
+        ));
+    }
+    Ok(text)
+}
 
 /// Writes `bytes` to `path` for an inject. The file is owner-only (mode 0600) on unix.
 ///
@@ -88,6 +109,23 @@ mod tests {
             "rightkit-vault-cli-test-{}-{name}",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn read_text_takes_the_limit_and_refuses_one_byte_more() -> TestResult {
+        let path = scratch_path("limit");
+        let limit = usize::try_from(MAX_FILE_BYTES)?;
+        std::fs::write(&path, "a".repeat(limit))?;
+        let at_limit = read_text(&path);
+        std::fs::write(&path, "a".repeat(limit + 1))?;
+        let over = read_text(&path);
+        std::fs::remove_file(&path)?;
+        assert_eq!(at_limit?.len(), limit);
+        assert_eq!(
+            over.err().map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
+        Ok(())
     }
 
     #[test]

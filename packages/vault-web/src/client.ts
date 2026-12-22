@@ -15,9 +15,6 @@ export class VaultCallError extends Error {
 
 export const isLockedError = (e: unknown): boolean => e instanceof VaultCallError && e.code === "locked";
 
-/** The cross-tab message carries the word "lock" and nothing else: no keys, tokens or plaintext. */
-export const LOCK_CHANNEL = "rightpass-lock";
-
 /** Creates the dedicated worker that runs `startVaultWorker`. Called again after a lock. */
 export type WorkerFactory = () => Worker;
 

@@ -202,18 +202,30 @@ export class CiphertextStore {
    */
   beginRecovery(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin, record: string): Promise<void> {
     return this.serial(async () => {
-      check(meta, isVaultMeta, "vault header");
-      check(deviceKeys, isEnvelope, "device keys");
-      check(pin, isSyncPin, "pin");
       check(record, isSyncText, "recovery record");
-      if ((await this.readMetaNow()) !== undefined) throw new StoreError("invalid", "This browser already holds a vault.");
-      await this.backend.write([
-        { op: "put", store: "meta", key: META_KEY, value: meta },
-        { op: "put", store: "sync", key: SYNC_KEYS.deviceKeys, value: deviceKeys },
-        { op: "put", store: "sync", key: SYNC_KEYS.pin, value: pin },
-        { op: "put", store: "sync", key: SYNC_KEYS.recovery, value: record },
-      ]);
+      await this.begin(meta, deviceKeys, pin, [{ op: "put", store: "sync", key: SYNC_KEYS.recovery, value: record }]);
     });
+  }
+
+  /**
+   * Hold the vault a pairing joined: the header, this browser's sealed device keys and the roster pin, in one write. A
+   * sync pass opens from these. Refused when a vault is already held.
+   */
+  beginJoined(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin): Promise<void> {
+    return this.serial(() => this.begin(meta, deviceKeys, pin, []));
+  }
+
+  private async begin(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin, more: readonly StoreOp[]): Promise<void> {
+    check(meta, isVaultMeta, "vault header");
+    check(deviceKeys, isEnvelope, "device keys");
+    check(pin, isSyncPin, "pin");
+    if ((await this.readMetaNow()) !== undefined) throw new StoreError("invalid", "This browser already holds a vault.");
+    await this.backend.write([
+      { op: "put", store: "meta", key: META_KEY, value: meta },
+      { op: "put", store: "sync", key: SYNC_KEYS.deviceKeys, value: deviceKeys },
+      { op: "put", store: "sync", key: SYNC_KEYS.pin, value: pin },
+      ...more,
+    ]);
   }
 
   /**

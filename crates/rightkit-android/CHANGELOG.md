@@ -2,7 +2,8 @@
 
 ## 0.3.8
 
-Requires `rightkit-models` =0.7.9, which gives EmbeddingGemma 2 Q4 a download address. Nothing here changes; the exact pin moves so the workspace resolves. Not compiled for Android here.
+- Requires `rightkit-models` =0.7.9, which gives EmbeddingGemma 2 Q4 a download address.
+- New Kotlin packages for a credential provider, with every name and wording supplied by the app: `autofill` (form parsing, a take-once pending save), `items` (index and search), `provider` (asset links, caller preparation) and `unlock` (a biometric Keystore key around a root key, and the lock controller).
 
 ## 0.3.7
 

@@ -28,6 +28,7 @@ let package = Package(
         .library(name: "RightKitIntents", targets: ["RightKitIntents"]),
         .library(name: "RightKitAppleCredentials", targets: ["RightKitAppleCredentials"]),
         .library(name: "RightKitCredentialProvider", targets: ["RightKitCredentialProvider"]),
+        .library(name: "RightKitVaultProvider", targets: ["RightKitVaultProvider"]),
         .library(name: "RightKitOverlay", targets: ["RightKitOverlay"]),
         .library(name: "RightKitActionChannel", targets: ["RightKitActionChannel"]),
         .library(name: "RightKitMenuBarHelper", targets: ["RightKitMenuBarHelper"]),
@@ -106,6 +107,9 @@ let package = Package(
         .testTarget(name: "RightKitIntentsTests", dependencies: ["RightKitIntents"], path: "swift/RightKitSwift/Tests/RightKitIntentsTests"),
         .target(name: "RightKitAppleCredentials", path: "swift/RightKitSwift/Sources/RightKitAppleCredentials"),
         .target(name: "RightKitCredentialProvider", path: "swift/RightKitSwift/Sources/RightKitCredentialProvider"),
+        // Credential-provider core for the Apple apps (see swift/RightKitSwift/Package.swift; keep the two in step).
+        .target(name: "RightKitVaultProvider", dependencies: ["RightKitCredentials", "RightKitEngineClient"], path: "swift/RightKitSwift/Sources/RightKitVaultProvider", swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitVaultProviderTests", dependencies: ["RightKitVaultProvider"], path: "swift/RightKitSwift/Tests/RightKitVaultProviderTests", swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitAppleCredentialsTests", dependencies: ["RightKitAppleCredentials"], path: "swift/RightKitSwift/Tests/RightKitAppleCredentialsTests"),
         .target(name: "RightKitOverlay", path: "swift/RightKitSwift/Sources/RightKitOverlay"),
         .target(name: "RightKitActionChannel", path: "swift/RightKitSwift/Sources/RightKitActionChannel", linkerSettings: [.linkedFramework("Security", .when(platforms: [.macOS]))]),

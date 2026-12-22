@@ -25,6 +25,9 @@ the engine. The owner approves it in the app window, and the crate polls the ans
   Secrets are never in argv. It stays in the
   terminal's foreground with the standard streams, so it can read the keyboard and Ctrl-C
   reaches it. The cancel flag ends the wait for the owner, not a running program.
+- `inject::inject` reads a template of at most 1 MiB (`read_text`), refuses an existing output
+  file before asking, connects only when the template has a reference, asks the owner once, and
+  returns the filled text or writes it with `write_private`.
 - `completions::completions` returns a bash, zsh, fish or PowerShell script for a
   program name and a short list of commands.
 - `write_private` writes inject output. It creates the file with mode 0600 on unix. On

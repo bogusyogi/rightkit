@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- New `run_host` with `HostProfile` and `ManifestFolder`: the whole host program, so an app's binary is a profile. stdout carries frames only; stderr never holds a request or a secret.
+
 ## 0.1.4
 
 - New `register` module: `install`, `uninstall` and `status` register the host with each browser per user (macOS, Linux, Windows), from the bundled host manifests with only `path` replaced. `Locations::current_user()` gives the real folders. Another program's entry is left alone and reported, unless the program it names is gone; one browser that fails does not stop the others. Writes are atomic and refuse symbolic link targets; a browser without its profile folder is skipped.

@@ -335,9 +335,19 @@ pub fn plan(vault: &Vault, batch: &ImportBatch, options: &CommitOptions) -> Resu
     Ok(plan)
 }
 
-/// Saves `batch` into `vault` as `plan` describes. Each item is saved or reported on its own; a locked vault stops the
-/// whole commit with its error. Running the same batch again saves only what is missing.
+/// Saves `batch` into `vault` as `plan` describes. Each item is saved or reported on its own, and the vault file is
+/// written once at the end: an error means that nothing was saved. Running the same batch again saves only what is
+/// missing.
 pub fn commit(
+    vault: &mut Vault,
+    batch: ImportBatch,
+    options: &CommitOptions,
+    now: u64,
+) -> Result<CommitOutcome> {
+    vault.in_one_write(|vault| commit_items(vault, batch, options, now))
+}
+
+fn commit_items(
     vault: &mut Vault,
     batch: ImportBatch,
     options: &CommitOptions,

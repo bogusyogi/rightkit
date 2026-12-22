@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.12
+
+- New `desktop::quick_fill` (Windows, feature `desktop-context`): the one-at-a-time fill flow over ports that the app supplies: pin the target, match, pick, prove the target again, reveal, type.
+- `FillRefusal` texts for the app's own window and an elevated target no longer name a product.
+
 ## 0.7.11
 
 - macOS `bundle_app` (#2495): when a direct child of the host process has no `launchDate` from `NSRunningApplication`, the start time is read from the kernel's process record for that PID (its birth time) instead of being left empty. A direct child therefore still yields a bundle identity, path and start time, and the checks that compare the start time before and after a read can prove the same process. A PID the kernel does not report keeps the previous behaviour (no start time). Windows and Linux are unchanged.

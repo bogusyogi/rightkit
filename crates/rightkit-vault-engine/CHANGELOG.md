@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- New `agent_ssh`: the SSH side of the agent module, with a hook that wakes the endpoints when pairing changes.
+- New `session`: locks the vault on sleep, screen lock and user switch, and ends the process if a lock fails.
+- Requires `rightkit-password-vault` 0.3.3 (`broker`), `rightkit-vault-import` 0.2.1 and `rightkit-vault-agent` 0.2.1; new dependency `rightkit-power`.
+- Fixed by `rightkit-vault-import` 0.2.1: `vault.import.commit` with 10,000 items outlasted a 30-second answer limit.
+
 ## 0.1.0
 
 - First release. What RightPass kept in its own engine and any vault app needs: `ImportHost` (`vault.import.*`, `vault.export.*`), `HealthHost` (`vault.health.*`), `PasskeyHost` (`vault.passkey.*` for one signed sibling program), `BrowserGuard` (is an agent at work?) and `ssh::SshHost` (one SSH agent endpoint for each paired agent).

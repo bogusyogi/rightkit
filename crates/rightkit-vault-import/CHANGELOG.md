@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- Requires `rightkit-password-vault` 0.3.3.
+- Fixed: `commit::commit` rewrote the whole vault file for every item, so an import of 10,000 items outlasted the engine's 30-second answer limit and stopped partway. It now writes once. An error means that nothing was saved.
+
 ## 0.2.0
 
 - Requires `rightkit-password-vault` 0.3.0.

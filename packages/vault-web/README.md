@@ -9,7 +9,7 @@ the ciphertext-only store. It has no copy, theme, screens or UI; an app supplies
 | Package | `@rightkit/vault-web` |
 | Version | 0.1.0 |
 | Module | ESM, `dist/index.js`, types in `dist/index.d.ts` |
-| Core | `rightkit-vault-wasm` (wasm-bindgen package), ABI 3: `VaultCore`, `VaultSync`, `RecoveryNew` |
+| Core | `rightkit-vault-wasm` (wasm-bindgen package), ABI 4: `VaultCore`, `VaultSync`, `RecoveryNew` |
 | Test | `pnpm run test` (compiles `dist-test/`, then `node --test`) |
 
 ## What it provides
@@ -24,7 +24,9 @@ the ciphertext-only store. It has no copy, theme, screens or UI; an app supplies
   `acknowledge_revision`, `sync.pass`, `recovery.prepare`, `recovery.finish`, `recovery.saved`). The app passes the scope, the bound wasm
   operations and a store backend, and for sync the `syncOrigin` (`https://host`). Each write is persisted before the
   caller hears success; a failed write drops the session so memory and storage never diverge.
-- **Sync and recovery** (`worker.ts`, `sync-fetch.ts`): a browser that is a device of an account runs `sync.pass`. A
+- **Sync and recovery** (`worker.ts`, `sync-fetch.ts`): a browser that is a device of an account runs `sync.pass`. Its
+  result carries the core's `status`, `serverRefused`, true only when the server answered 401 or 403, and `roster`, the
+  signed roster the pass verified or null. The app gives `roster` to `Revocation.reconcilePass`. A
   person who has lost every device restores the vault with the Emergency Kit, the password and a recovery code:
   `recovery.prepare`, then unlock, then `recovery.finish` until it reports `finished`. See "Recovery" below.
 - **`createSyncFetch(origin)`** (`sync-fetch.ts`): the synchronous request the sync core waits on, a synchronous
@@ -39,6 +41,13 @@ the ciphertext-only store. It has no copy, theme, screens or UI; an app supplies
 - **Base64 JSON boundary** (`envelope-json.ts`): `encodeForCore` writes every `Uint8Array` as base64. `decodeDelta` and
   `decodePersisted` decode only the known envelope byte fields, the `bytes` of a revision row in `putRevisions` or
   `revisions`. A key called `bytes` anywhere else stays the text the core wrote.
+- **`parseHttpsOrigins(text)`** (`origins.ts`): the saved-origin list, one https origin per line. It refuses what the vault
+  core refuses for the scheme, the characters, the userinfo and the authority, and a host or port the browser would rewrite.
+  A single refused line refuses the list.
+- **Enrollment** (`enroll/`): `startEnrollWorker` (pairing, recovery sign-in, roster check, passkey record), `EnrollClient`,
+  `bindEnrollWasm` and `createRevocation`. The app passes the database name, relying-party name, sync origin and wording.
+- **`syncRefusal({ status, serverRefused })`** (`types.ts`): `self_revoked`, `server_contradicts_roster`, or the
+  unverified `auth` when the server refused.
 
 ## Offline rule
 
@@ -94,7 +103,8 @@ import * as rp from "rp-wasm";
 startVaultWorker({
   scope: self,
   wasm: bindVaultWasm(async () => { await rp.default(); return rp; }),
-  openBackend: () => openIndexedDb(indexedDB),
+  // The app's own database name, kept for good, and the sentence it shows when another tab blocks the open.
+  openBackend: () => openIndexedDb(indexedDB, { name: "<app database name>", blocked: "<app blocked sentence>" }),
 });
 
 // UI thread
@@ -104,8 +114,8 @@ await client.call("unlock", { password });
 
 ## Not in this package
 
-Pairing (a browser joining as a new device), the passkey (PRF) unlock and the app's own enrollment store stay in the app.
-The worker's `unlock_prf` command is not here, and no stub stands in for it.
+The vault worker's `unlock_prf` command is not here, and no stub stands in for it. Pairing, recovery sign-in, the passkey
+record and the enrollment store are in `src/enroll`.
 
 ## Tests
 

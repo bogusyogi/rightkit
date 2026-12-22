@@ -293,6 +293,86 @@ fn a_refused_write_leaves_the_vault_and_the_file_agreeing() -> Result<()> {
     Ok(())
 }
 
+/// Adds a collection with `count` items in it, in one write, and checks that the file did not change on the way.
+fn add_many(vault: &mut Vault, file: &Path, name: &str, count: u64) -> Result<()> {
+    let on_disk = std::fs::read(file).map_err(io_error)?;
+    vault.in_one_write(|vault| {
+        let collection = vault.add_collection(name)?.id;
+        for i in 0..count {
+            vault.save(
+                login(&collection, &format!("{name} {i}"), "synthetic-secret"),
+                i + 1,
+            )?;
+        }
+        assert!(
+            std::fs::read(file).map_err(io_error)? == on_disk,
+            "the file was written before the work ended"
+        );
+        Ok(())
+    })
+}
+
+#[test]
+fn many_changes_in_one_write_reach_the_file_together_or_not_at_all() -> Result<()> {
+    let scratch = Scratch::new("one-write")?;
+    let file = scratch.path("vault.rkv");
+    let kept = scratch.path("kept.rkv");
+    let (mut vault, kit) = Vault::create(&file, PASSWORD, "Work", KdfParams::minimum())?;
+    add_many(&mut vault, &file, "Imported", 50)?;
+    let before = vault.list()?;
+    let collections = vault.collection_names()?;
+    assert_eq!(before.len(), 50);
+    let on_disk = std::fs::read(&file).map_err(io_error)?;
+    assert_file_agrees(&file, &kit, &on_disk, &before)?;
+
+    // The work fails halfway: nothing it did stays.
+    let failed: Result<()> = vault.in_one_write(|vault| {
+        let collection = vault.add_collection("Halfway")?.id;
+        vault.save(login(&collection, "Halfway", "synthetic-secret"), 90)?;
+        vault.save(login(&collection, "", "synthetic-secret"), 91)?;
+        Ok(())
+    });
+    assert!(matches!(failed, Err(Error::Invalid { .. })));
+    assert!(vault.list()? == before && vault.collection_names()? == collections);
+    assert_file_agrees(&file, &kit, &on_disk, &before)?;
+
+    // The final write fails: the same.
+    block_vault_path(&file, &kept)?;
+    let refused: Result<()> = vault.in_one_write(|vault| {
+        let collection = vault.add_collection("Refused")?.id;
+        vault.save(login(&collection, "Refused", "synthetic-secret"), 95)?;
+        Ok(())
+    });
+    unblock_vault_path(&file, &kept)?;
+    assert!(matches!(refused, Err(Error::Io(_))));
+    assert!(vault.list()? == before && vault.collection_names()? == collections);
+    assert_file_agrees(&file, &kit, &on_disk, &before)?;
+
+    // The vault still works, and a single save writes at once again.
+    let collection = first_collection(&vault)?;
+    vault.save(login(&collection, "After", "synthetic-secret"), 99)?;
+    let mut reopened = Vault::open(&file)?;
+    reopened.unlock(PASSWORD, &kit.secret_key)?;
+    assert_eq!(reopened.list()?.len(), 51);
+    Ok(())
+}
+
+/// Ten thousand saves to a real file. One write each took minutes and outlasted the engine's 30-second answer limit.
+#[test]
+fn ten_thousand_items_reach_a_real_file_within_budget() -> Result<()> {
+    let scratch = Scratch::new("ten-thousand")?;
+    let file = scratch.path("vault.rkv");
+    let (mut vault, kit) = Vault::create(&file, PASSWORD, "Work", KdfParams::minimum())?;
+    let started = Instant::now();
+    add_many(&mut vault, &file, "Imported", 10_000)?;
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(20), "ten thousand took {took:?}");
+    let mut reopened = Vault::open(&file)?;
+    reopened.unlock(PASSWORD, &kit.secret_key)?;
+    assert_eq!(reopened.list()?.len(), 10_000);
+    Ok(())
+}
+
 #[test]
 fn an_oversize_file_is_refused_before_it_is_parsed() -> Result<()> {
     let scratch = Scratch::new("oversize")?;

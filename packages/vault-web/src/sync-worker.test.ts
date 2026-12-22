@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { type CommandMap, type CommandName, type WorkerReply } from "./protocol.js";
 import { MemoryBackend } from "./memory-backend.js";
 import { type SyncFetch } from "./sync-fetch.js";
-import { type StoreOp, StoreError, SYNC_KEYS } from "./store.js";
+import { CiphertextStore, type StoreOp, StoreError, SYNC_KEYS } from "./store.js";
 import { bindVaultWasm, type RecoveryHandle, type VaultCoreHandle, type VaultSyncHandle, type WasmBindings, WASM_ABI_VERSION } from "./wasm.js";
 import { startVaultWorker, type VaultWorkerScope } from "./worker.js";
 import { type Envelope, KDF_RECOMMENDED, type SyncPin, VAULT_FORMAT, type VaultMeta } from "./types.js";
@@ -63,17 +63,22 @@ interface Probe {
   readonly steps: number[];
   readonly recoveries: string[];
   passFails: string | undefined;
+  /** What a pass reports as its verified roster. */
+  roster: unknown;
+  /** The HTTP status of each request a pass makes, in order. `null` is no answer. */
+  answers: (number | null)[];
   finished: boolean;
   missing: number;
 }
 
 function newProbe(): Probe {
-  return { opened: [], steps: [], recoveries: [], passFails: undefined, finished: false, missing: 0 };
+  return { opened: [], steps: [], recoveries: [], passFails: undefined, roster: null, answers: [], finished: false, missing: 0 };
 }
 
 function stepAnswer(state: string, recovery: object = {}): string {
   return JSON.stringify({
     status: { state: "idle" },
+    roster: null,
     state,
     persisted: PERSISTED,
     ...recovery,
@@ -112,10 +117,11 @@ function bindings(probe: Probe): WasmBindings {
       open: (_core, metaJson, keysJson, pinJson, state, origin): VaultSyncHandle => {
         probe.opened.push([metaJson, keysJson, pinJson, state, origin]);
         return {
-          pass: (_core2, _fetch, nowMs) => {
+          pass: (_core2, fetch, nowMs) => {
             probe.steps.push(nowMs);
+            for (let i = 0; i < probe.answers.length; i++) fetch(true, "/v2/device/challenge", null, null);
             if (probe.passFails !== undefined) throw new Error(probe.passFails);
-            return stepAnswer(`STATE-${probe.steps.length}`);
+            return stepAnswer(`STATE-${probe.steps.length}`, { roster: probe.roster });
           },
           finishRecovery: (_core2, _record, acceptMissing, _fetch, nowMs) => {
             probe.steps.push(nowMs);
@@ -160,7 +166,13 @@ function harness(backend: Backend, probe: Probe, configured = true): Harness {
     nowSeconds: () => 1_800_000_000,
     nowMs: () => 1_800_000_000_000,
     syncOrigin: configured ? ORIGIN : undefined,
-    makeSyncFetch: (): SyncFetch => () => null,
+    makeSyncFetch: (): SyncFetch => {
+      let next = 0;
+      return () => {
+        const status = probe.answers[next++] ?? null;
+        return status === null ? null : { status, body: new Uint8Array() };
+      };
+    },
   });
   let seq = 0;
   return {
@@ -205,6 +217,17 @@ test("a recovery stores its records before it returns the entry, and the entry c
   assert.equal(backend.batches.length, 1);
   const stored = JSON.stringify(await backend.getAll("sync")) + JSON.stringify(await backend.getAll("meta"));
   assert.equal(stored.includes(NEW_CODE), false);
+});
+
+test("the records a join stores let a sync pass open", async () => {
+  const backend = new Backend();
+  await new CiphertextStore(backend).beginJoined(META, KEYS, PIN);
+  assert.equal(backend.batches.length, 1);
+  const probe = newProbe();
+  const h = harness(backend, probe);
+  await ok(h, "unlock", { password: PASSWORD });
+  await ok(h, "sync.pass", {});
+  assert.deepEqual(probe.opened, [[JSON.stringify(META), JSON.stringify(KEYS), JSON.stringify(PIN), undefined, ORIGIN]]);
 });
 
 test("a storage failure refuses the recovery: no header is written and no entry comes back", async () => {
@@ -266,7 +289,7 @@ test("a pass stores its state and the vault in one write, and opens the sync fro
   const probe = newProbe();
   const h = await prepared(backend, probe);
   const before = backend.batches.length;
-  assert.deepEqual(await ok(h, "sync.pass", {}), { status: { state: "idle" } });
+  assert.deepEqual(await ok(h, "sync.pass", {}), { status: { state: "idle" }, serverRefused: false, roster: null });
   assert.equal(backend.batches.length, before + 1);
   const last = backend.batches[backend.batches.length - 1] ?? [];
   assert.ok(last.some((op) => op.op === "put" && op.store === "sync" && op.key === SYNC_KEYS.state));
@@ -275,6 +298,39 @@ test("a pass stores its state and the vault in one write, and opens the sync fro
   assert.equal(probe.opened.length, 1);
   assert.equal(probe.opened[0]?.[3], undefined);
   assert.equal(probe.opened[0]?.[4], ORIGIN);
+});
+
+test("a pass hands on the core's roster, and a failed pass hands on none", async () => {
+  const probe = newProbe();
+  const h = await prepared(new Backend(), probe);
+  assert.equal((await ok(h, "sync.pass", {})).roster, null);
+  probe.roster = "[{}]";
+  assert.equal((await ok(h, "sync.pass", {})).roster, "[{}]");
+  probe.passFails = "sync: Sync could not do that now.";
+  assert.equal(await refusedCode(h, "sync.pass", {}), "sync");
+  probe.passFails = undefined;
+  probe.roster = 7;
+  assert.equal(await refusedCode(h, "sync.pass", {}), "internal");
+});
+
+test("no answer, a throttle or a server fault is not the server refusing this device", async () => {
+  const probe = newProbe();
+  const h = await prepared(new Backend(), probe);
+  for (const answers of [[null], [429], [503], [200, null]]) {
+    probe.answers = answers;
+    assert.equal((await ok(h, "sync.pass", {})).serverRefused, false, String(answers));
+  }
+});
+
+test("an answer of 401 or 403 is the server refusing, for that pass only", async () => {
+  const probe = newProbe();
+  const h = await prepared(new Backend(), probe);
+  for (const answers of [[401], [403], [200, 401]]) {
+    probe.answers = answers;
+    assert.equal((await ok(h, "sync.pass", {})).serverRefused, true, String(answers));
+  }
+  probe.answers = [null];
+  assert.equal((await ok(h, "sync.pass", {})).serverRefused, false);
 });
 
 test("a rollback stops further passes until the vault is locked and unlocked", async () => {

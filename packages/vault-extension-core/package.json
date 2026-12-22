@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/vault-extension-core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Pure rules for the RightPass browser extension: frame and origin checks, lockdown state, pending captures, account choice, form classification, card and address fill plans, generation policy and site rules.",
   "license": "MIT OR Apache-2.0",
   "type": "module",

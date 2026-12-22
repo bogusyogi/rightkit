@@ -316,8 +316,15 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     },
 
     async "sync.pass"() {
-      const report = await syncStep(requireCore(), (opened, fetch, now) => opened.pass(fetch, now));
-      return { status: report.status };
+      // The core reports `auth` for an unanswered sign-in too, so only an answer of 401 or 403 counts as the server's refusal.
+      let serverRefused = false;
+      const report = await syncStep(requireCore(), (opened, fetch, now) =>
+        opened.pass((post, path, bearer, body) => {
+          const reply = fetch(post, path, bearer, body);
+          if (reply?.status === 401 || reply?.status === 403) serverRefused = true;
+          return reply;
+        }, now));
+      return { status: report.status, serverRefused, roster: report.roster };
     },
 
     async "recovery.prepare"({ account: recoveredAccount, code, bundle, anchor, kitGeneration, password, kit }) {

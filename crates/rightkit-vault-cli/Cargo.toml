@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-cli"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Library for a vault command-line program: secret references, .env profiles, template rendering, owner-approved reads, runs and injection, and shell completions. Every secret use waits for the vault owner to approve it in the app."

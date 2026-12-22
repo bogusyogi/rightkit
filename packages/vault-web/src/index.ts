@@ -1,6 +1,7 @@
 // @rightkit/vault-web: the browser vault client. The app supplies the wasm bindings, the worker script and the store
-// backend; this package supplies the typed boundary, the ciphertext-only store and the worker's command set. It has no
-// copy, theme or UI.
+// backend; this package supplies the typed boundary, the ciphertext-only store, the worker's command set, the pairing and
+// recovery enrollment, the passkey (PRF) boundary and the auto-lock controller. It has no theme or UI. In the enrollment
+// modules every sentence, database name, relying-party name and origin comes in as a parameter.
 export * from "./types.js";
 export * from "./envelope-json.js";
 export * from "./wasm.js";
@@ -11,3 +12,19 @@ export * from "./protocol.js";
 export * from "./client.js";
 export * from "./worker.js";
 export * from "./sync-fetch.js";
+export * from "./auto-lock.js";
+export * from "./origins.js";
+
+// Enrollment: pairing a browser as a new device, recovery sign-in, the roster pin, the passkey (PRF) record. Named
+// exports, because the enrollment modules share some names with the vault's (`LIMITS`).
+export { ENROLL_ERROR_CODES, EnrollError, isEnrollErrorCode, type EnrollCopy, type EnrollErrorCode } from "./enroll/errors.js";
+export { ENROLL_LIMITS, type PairStep, type RosterState } from "./enroll/types.js";
+export type { EnrollCommandMap, EnrollCommandName, EnrollReply, EnrollReady, EnrollRequest, EnrollStatus, PrfCreateOptions } from "./enroll/protocol.js";
+export { bindEnrollWasm, type EnrollCoreHandle, type EnrollCoreStatic, type EnrollWasm, type EnrollWasmBindings, type PairingHandle, type ProofHandle, type RosterVerdict } from "./enroll/wasm.js";
+export { type EnrollDatabase } from "./enroll/store.js";
+export { normalizeSyncOrigin } from "./enroll/transport.js";
+export { assertPrf, createPrfCredential, webauthnAvailable } from "./enroll/webauthn.js";
+export { EnrollCallError, EnrollClient, type EnrollClientOptions } from "./enroll/client.js";
+export { createRevocation, type Reconciled, type ReconcileReply, type Revocation } from "./enroll/revocation.js";
+export { RECOVERY_FINISH_STEPS, RecoveryAttempt, finishRecovery, type AttemptSteps, type FinishOutcome, type FinishReport, type PreparedEntry } from "./enroll/recovery.js";
+export { startEnrollWorker, type EnrollWorkerDeps, type EnrollWorkerScope } from "./enroll/worker.js";
