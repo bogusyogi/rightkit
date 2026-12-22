@@ -60,6 +60,100 @@ function inlineScriptString(value: string): string {
   );
 }
 
+/** Slows a hidden tab's page. It must run before any page script: a script that has already taken the
+ *  browser's own timers is never slowed. */
+export function activityScript(sessionId: string): string {
+  return `
+(() => {
+  // Inactive-tab policy (reversible): while the tab is inactive or the window hidden, media is muted
+  // (prior muted state restored on activation) and paused (resumed on activation if it was playing),
+  // timeouts and animation frames are deferred until activation, and intervals run at most once per
+  // second. Nothing is destroyed; page state is kept.
+  let inactive = false;
+  const heldMedia = new Set();
+  const mutedMedia = new Map();
+  const deferred = [];
+  const deferredFrames = [];
+  const realTimeout = window.setTimeout.bind(window);
+  const realInterval = window.setInterval.bind(window);
+  const realFrame = window.requestAnimationFrame.bind(window);
+  window.setTimeout = function(fn, delay) {
+    if (typeof fn !== "function") return realTimeout.apply(window, arguments);
+    const args = Array.prototype.slice.call(arguments, 2);
+    const id = realTimeout(() => {
+      if (inactive) deferred.push({ id, run: () => fn.apply(window, args) });
+      else fn.apply(window, args);
+    }, delay);
+    return id;
+  };
+  // A timer or frame the page cancels while it is held back must not run later.
+  const dropHeld = (held, id) => {
+    const at = held.findIndex((entry) => entry.id === id);
+    if (at >= 0) held.splice(at, 1);
+  };
+  const realClearTimeout = window.clearTimeout.bind(window);
+  window.clearTimeout = function(id) { dropHeld(deferred, id); realClearTimeout(id); };
+  const realCancelFrame = window.cancelAnimationFrame.bind(window);
+  window.cancelAnimationFrame = function(id) { dropHeld(deferredFrames, id); realCancelFrame(id); };
+  window.setInterval = function(fn, delay) {
+    if (typeof fn !== "function") return realInterval.apply(window, arguments);
+    const args = Array.prototype.slice.call(arguments, 2);
+    let last = 0;
+    return realInterval(() => {
+      if (inactive) {
+        const now = Date.now();
+        if (now - last < 1000) return;
+        last = now;
+      }
+      fn.apply(window, args);
+    }, delay);
+  };
+  window.requestAnimationFrame = function(cb) {
+    if (typeof cb !== "function") return realFrame(cb);
+    const id = realFrame((t) => {
+      if (inactive) deferredFrames.push({ id, run: cb });
+      else cb(t);
+    });
+    return id;
+  };
+  const muteMedia = (el) => {
+    if (mutedMedia.has(el)) return;
+    mutedMedia.set(el, el.muted);
+    el.muted = true;
+  };
+  const pauseMedia = (el) => {
+    muteMedia(el);
+    if (el.paused || el.ended) return;
+    heldMedia.add(el);
+    el.pause();
+  };
+  document.addEventListener("play", (event) => {
+    if (inactive && event.target && event.target.pause) pauseMedia(event.target);
+  }, true);
+  const setActivity = (active) => {
+    const next = !active;
+    if (next === inactive) return;
+    inactive = next;
+    if (inactive) {
+      document.querySelectorAll("audio,video").forEach(pauseMedia);
+      return;
+    }
+    mutedMedia.forEach((was, el) => { try { el.muted = was; } catch {} });
+    mutedMedia.clear();
+    heldMedia.forEach((el) => { try { const p = el.play(); if (p && p.catch) p.catch(() => {}); } catch {} });
+    heldMedia.clear();
+    deferred.splice(0).forEach((entry) => realTimeout(entry.run, 0));
+    deferredFrames.splice(0).forEach((entry) => realFrame(entry.run));
+  };
+  window.addEventListener("message", (event) => {
+    const data = event.data;
+    if (event.source !== parent || !data || data.sessionId !== ${JSON.stringify(sessionId)}) return;
+    if (data.type === ${JSON.stringify(INTERACTIVE_HTML_ACTIVITY)}) setActivity(data.active === true);
+  });
+})();
+`;
+}
+
 // Injected into the opaque-origin interactive preview iframe; protocol constants are interpolated.
 export function bridgeScript(sessionId: string, pagePath = ""): string {
   return `
@@ -74,7 +168,6 @@ export function bridgeScript(sessionId: string, pagePath = ""): string {
   const linkHoverType = ${JSON.stringify(INTERACTIVE_HTML_LINK_HOVER)};
   const cssType = ${JSON.stringify(INTERACTIVE_HTML_APPLY_CSS)};
   const themeType = ${JSON.stringify(INTERACTIVE_HTML_APPLY_THEME)};
-  const activityType = ${JSON.stringify(INTERACTIVE_HTML_ACTIVITY)};
   const scrollType = ${JSON.stringify(INTERACTIVE_HTML_SCROLL)};
   const scrollTopType = ${JSON.stringify(INTERACTIVE_HTML_SCROLL_TOP)};
   const zoomType = ${JSON.stringify(INTERACTIVE_HTML_ZOOM)};
@@ -113,75 +206,6 @@ export function bridgeScript(sessionId: string, pagePath = ""): string {
     reportSurface();
   });
   window.addEventListener("load", reportSurface);
-  // Inactive-tab policy (reversible): while the tab is inactive or the window hidden, media is muted
-  // (prior muted state restored on activation) and paused (resumed on activation if it was playing),
-  // timeouts and animation frames are deferred until activation, and intervals run at most once per
-  // second. Nothing is destroyed; page state is kept.
-  let inactive = false;
-  const heldMedia = new Set();
-  const mutedMedia = new Map();
-  const deferred = [];
-  const deferredFrames = [];
-  const realTimeout = window.setTimeout.bind(window);
-  const realInterval = window.setInterval.bind(window);
-  const realFrame = window.requestAnimationFrame.bind(window);
-  window.setTimeout = function(fn, delay) {
-    if (typeof fn !== "function") return realTimeout.apply(window, arguments);
-    const args = Array.prototype.slice.call(arguments, 2);
-    return realTimeout(() => {
-      if (inactive) deferred.push(() => fn.apply(window, args));
-      else fn.apply(window, args);
-    }, delay);
-  };
-  window.setInterval = function(fn, delay) {
-    if (typeof fn !== "function") return realInterval.apply(window, arguments);
-    const args = Array.prototype.slice.call(arguments, 2);
-    let last = 0;
-    return realInterval(() => {
-      if (inactive) {
-        const now = Date.now();
-        if (now - last < 1000) return;
-        last = now;
-      }
-      fn.apply(window, args);
-    }, delay);
-  };
-  window.requestAnimationFrame = function(cb) {
-    if (typeof cb !== "function") return realFrame(cb);
-    return realFrame((t) => {
-      if (inactive) deferredFrames.push(cb);
-      else cb(t);
-    });
-  };
-  const muteMedia = (el) => {
-    if (mutedMedia.has(el)) return;
-    mutedMedia.set(el, el.muted);
-    el.muted = true;
-  };
-  const pauseMedia = (el) => {
-    muteMedia(el);
-    if (el.paused || el.ended) return;
-    heldMedia.add(el);
-    el.pause();
-  };
-  document.addEventListener("play", (event) => {
-    if (inactive && event.target && event.target.pause) pauseMedia(event.target);
-  }, true);
-  const setActivity = (active) => {
-    const next = !active;
-    if (next === inactive) return;
-    inactive = next;
-    if (inactive) {
-      document.querySelectorAll("audio,video").forEach(pauseMedia);
-      return;
-    }
-    mutedMedia.forEach((was, el) => { try { el.muted = was; } catch {} });
-    mutedMedia.clear();
-    heldMedia.forEach((el) => { try { const p = el.play(); if (p && p.catch) p.catch(() => {}); } catch {} });
-    heldMedia.clear();
-    deferred.splice(0).forEach((run) => realTimeout(run, 0));
-    deferredFrames.splice(0).forEach((cb) => realFrame(cb));
-  };
   // Element under the last right-click — scrolled back into view after "View source" reflows the page.
   let lastInspectEl = null;
 
@@ -739,9 +763,7 @@ export function bridgeScript(sessionId: string, pagePath = ""): string {
     if (event.source !== parent) return;
     const data = event.data;
     if (!data || data.sessionId !== sessionId) return;
-    if (data.type === activityType) {
-      setActivity(data.active === true);
-    } else if (data.type === cssType && typeof data.css === "string") {
+    if (data.type === cssType && typeof data.css === "string") {
       // Live CSS hot-apply: set the text of one injected <style>. The parent already authors the whole
       // document, so this grants no capability it didn't already have.
       let el = document.getElementById("__vr_live_css__");

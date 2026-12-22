@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.11
+
+- Changed: the tick on the chosen theme is no longer smaller than the rest of the text.
+
 ## 0.3.10
 
 - Fixed: after switching tabs, undoing every change in a PDF, Word file or picture now shows it as saved again. The Save button used to stay.
