@@ -77,9 +77,12 @@ mod window;
 #[cfg(windows)]
 mod win;
 
+pub mod display_color;
 pub mod icons;
 pub mod lease_banner;
+pub mod raster;
 pub mod response_layout;
+pub mod splash;
 
 pub use anim::{Animation, Easing, FrameInfo};
 pub use color::Rgba;
@@ -94,7 +97,7 @@ pub use paint::{
 };
 pub use path::{parse_svg_path, rounded_rect_path, transform as transform_path, PathCmd};
 pub use window::{
-    Backdrop, OverlayConfig, OverlayError, OverlayHandle, OverlayWindow, Painter,
+    present_to, Backdrop, OverlayConfig, OverlayError, OverlayHandle, OverlayWindow, Painter,
     EVENT_CHANNEL_CAPACITY,
 };
 

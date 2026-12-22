@@ -15,6 +15,8 @@ mod error;
 pub mod families;
 #[cfg(feature = "helper")]
 pub mod helper;
+#[cfg(feature = "history-recovery")]
+pub mod history_recovery;
 #[cfg(feature = "http")]
 pub mod http;
 mod ledger;

@@ -183,3 +183,39 @@ pub fn run_sample_check(
         labels,
     ))
 }
+/// [`run_sample_check`] with the engine this process runs. Blocking. Logs
+/// `asr_compatibility_test` with the start and the status, or `asr_compatibility_test_failed`.
+pub fn run_on_runtime(
+    audio_dir: &Path,
+    thresholds: &Thresholds,
+    fallback_profile: &'static str,
+    labels: &CompatLabels,
+    current_profile: impl FnOnce() -> String,
+) -> Result<CompatReport, String> {
+    use crate::telemetry::log_message;
+    log_message("asr_compatibility_test", "started");
+    let result = run_sample_check(
+        audio_dir,
+        thresholds,
+        fallback_profile,
+        labels,
+        current_profile,
+        |path| {
+            let transcript =
+                crate::runtime_lock::runtime_lock_for_commands()?.transcribe_file(path)?;
+            Ok(SampleTranscript {
+                words: transcript
+                    .words
+                    .iter()
+                    .map(|word| (word.start_ms, word.end_ms))
+                    .collect(),
+                text: transcript.text,
+            })
+        },
+    );
+    match &result {
+        Ok(report) => log_message("asr_compatibility_test", report.status),
+        Err(error) => log_message("asr_compatibility_test_failed", error),
+    }
+    result
+}

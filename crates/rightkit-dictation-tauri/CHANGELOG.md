@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.3
+
+- New module `model_host` (moved from HeardRight, heardright#349): `ModelHost` implements the `install_flow` hosts over the runtime lock and the sidecar, and runs the prewarm with its progress; the app gives its settings, paths and wording in `ModelPolicy`.
+- `dictation_control::{copy_last_delivery, clip_rows}`: the engine's copy-last path, and the newest history rows for a clip card.
+- New module `settings_effects`: `SettingsEffects::apply` saves a settings patch, then runs the surfaces of the patched keys and at most one engine restart.
+- `asr_compat_report::run_on_runtime`: the sample check through the runtime, with its log events.
+- `splash::is_stalled` is no longer limited to macOS; the Windows splash uses the same rule.
+- Additive.
+
 ## 0.4.2
 
 - Add `sidecar::wait_for_dictation_idle(budget)`: waits for no dictation to be recording, transcribing or pasting, woken by each state change (`SharedState::set` notifies a condition variable) instead of a poll. `runtime::wait_for_state_lock_free` is the generic form. A host that polled `dictation_idle` on an interval can call it (HeardRight #527). Additive.

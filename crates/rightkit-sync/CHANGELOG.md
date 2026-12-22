@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.6
+
+- New feature and module `history-recovery` (moved from HeardRight, heardright#349): `HistoryRecovery` joins the recovery ledger to rightkit-db's encrypted lifecycle. The app gives its marker file, its clock and, when it syncs, its consent. Additive.
+
 ## 0.4.5
 
 - Document `duty_lease` as retained and authorising nothing that cannot be undone, with the consumer audit for Prana MSH-3 (C17). Documentation only: no item and no merge behaviour changes.

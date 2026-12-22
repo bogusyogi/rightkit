@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.8
+
+- `setup::calibration_capture::Recorder::{active_session, cancel_when_hidden}` (moved from HeardRight, heardright#349): the recorder names the session it is recording and discards it when its window hides, so a host keeps no second copy of the session id. Additive.
+
 ## 0.4.7
 
 - `turn`: add `BargeInDetector`, `BargeInPolicy`, `BargeInDecision` (speech over playback stops the voice, not the task), `FollowUpWindow`, `TurnScore` (time to yield and false interruptions for comparing turn models) and `TurnTracker::silence_ms`. `echo`: add `erle_db` (echo return loss enhancement, for proving the canceller on real microphones). Additive only; no model is loaded and no candidate is run.

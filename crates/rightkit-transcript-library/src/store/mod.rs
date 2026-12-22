@@ -26,6 +26,8 @@ use rightkit_db::rusqlite::OptionalExtension;
 use std::path::Path;
 
 mod connection;
+#[cfg(feature = "managed-store")]
+pub mod encrypted;
 mod legacy_json_migration;
 mod migrations;
 mod queries;
