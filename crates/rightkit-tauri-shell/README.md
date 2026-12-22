@@ -19,7 +19,7 @@ macOS applications locked to Tauri 2.11 must enable `tauri/macos-private-api` in
 | `content-devtools` | off | `tauri/devtools` | Required by `DevToolsPolicy::ContentOnly`. Only an app on the `right-release` allow-list (as defined by release policy) may ship it; see "DevTools policy". Never a default feature. |
 | `host-services` | off | `rightkit-app-settings` 0.3.0 | Shared host services (`src/host/`): settings bridge, write-only API-key slots, legal receipt, and the `HostCallerPolicy` that gates them. Adds the `rightkit_settings_*`, `rightkit_secrets_*`, `rightkit_legal_receipt_*` and `rightkit_preview_*` commands. |
 | `app-update` | off | `rightkit-app-update` 0.1.0 | Boot probation after an update and the allowlisted fetch bridge as host commands (`rightkit_boot_status`, `rightkit_boot_stage`, `rightkit_boot_ok`, `rightkit_boot_begin`, `rightkit_app_update_fetch`), behind `ServiceId::APP_UPDATE` (`HostServicesBuilder::app_update`). Implies `host-services`. |
-| `logs` | off | `rightkit-logs` 0.3.4 | Renderer log commands `rightkit_logs_write`, `rightkit_logs_collect`, `rightkit_logs_clear` (`src/logs_commands.rs`). `LogsConfig::clear_sources` makes clear cover the app's other logs, and `LogsConfig::settings` fills the bundle's `metadata.settings` (see Logs below). |
+| `logs` | off | `rightkit-logs` 0.3.4 | Renderer log commands `rightkit_logs_write`, `rightkit_logs_collect`, `rightkit_logs_clear`, `rightkit_logs_tail`, `rightkit_logs_clear_named`, `rightkit_logs_reveal` (`src/logs_commands.rs`). `LogsConfig::clear_sources` makes clear cover the app's other logs, and `LogsConfig::settings` fills the bundle's `metadata.settings` (see Logs below). |
 | `crash` | off | `rightkit-crash` 0.3.4 (`window-errors`) | `watchdog::crash_capture` and `CrashCaptureOptions`: a stall capture that writes a crash report through `rightkit-crash`. Also `rightkit_crash_window_error`, the renderer error sink (`src/crash_commands.rs`), with or without `host-services` (see Crash below). |
 | `models` | off | implies `host-services`; `rightkit-models` 0.5.0 | Native model store commands `rightkit_models_list`, `_install`, `_cancel`, `_remove` (`src/host/models.rs`). IPC accepts only a declared model id. |
 | `pdf-host` | off | implies `host-services`; `rightkit-pdf` 0.3.3 (`host`) | Native PDF view: seven `rightkit_pdf_*` commands (`src/pdf_host.rs`). PDFKit on macOS; `unsupported` on other platforms. |
@@ -56,6 +56,20 @@ Windows waits on a retained process handle; macOS polls parent PID. After timeou
 `launch_origin::StartupGate::new(login_arg)` defers heavy work for macOS login launches. Call `wait(skip_before_marker, skip_after_marker)` from a background thread. Public policy fields select boot window, polling interval, normalized load threshold, hard ceiling, slow-event threshold, optional restart marker & event sink. Defaults are 60 seconds, 2 seconds, 1.5, 20 seconds & 15 seconds respectively. Both skip callbacks precede load polling; restart marker consumption falls between them. Elsewhere, `wait` returns immediately.
 
 `is_login_launch(args, uptime, login_arg, boot_window)` & `consume_marker(path)` are available everywhere; `seconds_since_boot()` & `normalized_load_average()` are macOS-only. Markers are best-effort startup hints, never authorization. Pass only an app-owned marker path from trusted native code; successful deletion consumes it once. Helper arguments never supply marker paths.
+
+## Start-up order
+
+`boot::begin(options, before_claim, claim)` runs the DevTools process-start guard, applies `BootOptions::webview_profile` (Windows only), runs `before_claim`, then runs `claim`. Call it before the database, any webview and any thread that reads the environment; run a private worker before it. A refused guard returns an error and runs nothing else.
+
+`claim` is the app's own claim call (`instance::arbitrate`, `single_instance_host::claim_or_exit_with` or another), so its service name and failure policy are the app's. `claim_instance: false` (an automation build) skips only the claim. `Boot::claim` holds what the claim returned; keep it for the whole run. `Boot::webview_profile` reports whether the profile was applied, and the app decides if a failure matters.
+
+`begin` does not read launch arguments. The shell plugin delivers the first launch's arguments, so an app using the plugin must not also call `open_url::capture_launch_args`.
+
+The plugin also makes its own instance claim by default. An app that claims through `begin` must set `.single_instance(false)` on the shell builder in every build. Otherwise the second claim can find this process's own claim and exit the app. `claim_instance: false` does not turn the plugin's claim off.
+
+`single_instance_host::claim_or_exit_with` gives its callback the second launch's arguments and folder. They are untrusted input. The callback runs on a service thread, possibly before the claim returns, and the second launch waits for it, so only queue the message. Several launches can arrive during start-up: append each to a bounded app-owned queue and drain it in order once setup has the `AppHandle`. `ForwardedLaunch` keeps only the latest payload. URLs can go straight to `open_url::deliver_second_instance`.
+
+While an older plugin-based copy is running, two new copies started at once can lose one launch's arguments.
 
 ## Platform support
 
@@ -167,6 +181,7 @@ There is no development-build hole and no `dev-inspect` cargo feature: it was re
 - `WindowStateStore` standalone with `restore_with`; `AutostartOptions::{startup_wm_class, config_home, macos_unsupported}`.
 - macOS login item through `SMAppService.mainApp` (macOS 13+): `AutostartOptions::macos_backend(MacosBackend::ServiceManagement)` (default `LaunchAgent`, unchanged). `rk_shell_autostart` then returns `loginItem` (`notRegistered | enabled | requiresApproval | notFound`); on `requiresApproval` (`enabled` is false) call `rk_shell_open_login_items_settings` / `login_item::open_login_items_settings()` to send the user to System Settings > Login Items. Needs a signed `.app` bundle; carries no launch arguments (detect the login launch yourself) and no `LowPriorityIO` (use `login_item::set_background_io`). An existing LaunchAgent plist is removed and replaced at startup; macOS 12 and older, an unbundled executable and a redirected `RIGHTKIT_SHELL_HOME` / `config_home` keep the LaunchAgent. Mac-only behaviour is verified on a Mac.
 - `NotificationRequest.bypassDoNotDisturb`; `rk_shell_capabilities`.
+- `on_close_requested` and `rk_shell_force_close`: an approval belongs to the window that asked, is used once, and is dropped when the close fails or the window is destroyed.
 
 ## Also (0.3.0)
 
@@ -215,10 +230,42 @@ Each profile replaces the module set. `on` / `off` says whether the module is in
   it. For example, `ShellPlugin::builder().shell(..).host_windows().with(Module::WindowState).build()`
   keeps the webview policy and restores window state.
 
+### External links
+
+`rk_shell_open_external` takes `http`, `https` and `mailto` only, at most 4096 bytes, with no space
+(write `%20`) and no control character. To decide which of those leave the app, set a policy:
+
+```rust
+use rightkit_tauri_shell::{ExternalRefusal, Shell};
+
+let shell = Shell::builder("myapp").external_open_policy(|url| {
+    if url.starts_with("https://help.example.test/") {
+        Ok(())
+    } else {
+        Err(ExternalRefusal("this link is not allowed".into()))
+    }
+});
+```
+
+The shell asks it before every link hand-off: the command, navigation and `window.open` sent to the
+system browser (content webviews and the PDF view included) and protocol-consent links. A refusal
+opens nothing. `ShellState::opener` applies the same policy, and `PolicyOpener` puts it around an
+opener of your own. Without a policy every admitted link is opened.
+
+The policy is not asked for what no page or message text chooses: the fixed OS settings pages
+(`rk_shell_open_default_apps`, `rk_shell_open_login_items_settings`, `os_settings::open_pane`),
+revealing a file in Finder or Explorer (`rk_shell_reveal`, `rightkit_logs_reveal`), relaunching the
+app, and what your own code opens with `SystemOpener`, `AllowlistOpener::open_url` or
+`external_link::open_allowed`. An `on_new_window` hook that returns `true` handles the link itself.
+The webview engine's own handling (for example a WebView2 external-protocol prompt from a frame)
+does not pass through the shell.
+
 ### Logs
 
 `logs_commands::install(app, LogsConfig::new(..))` registers the runtime behind `rightkit_logs_write`,
-`rightkit_logs_collect` and `rightkit_logs_clear`; `handler![..]` lists the three commands.
+`rightkit_logs_collect` and `rightkit_logs_clear`; `handler![..]` lists the log commands.
+
+- **Named logs.** `LogsConfig::new(..).with_named_logs([NamedLog::new("diagnostics", path)])` lets the window call `rightkit_logs_tail` (`name`, `maxBytes`), `rightkit_logs_clear_named` (`name`) and `rightkit_logs_reveal` (`name`). Names are resolved natively and no path comes from the window. A tail reads only the end of the file, at most 1 MiB, returns the text as written with a cut character dropped, and is empty for a missing file. A named clear removes the file and its `.1` generation. `rightkit_logs_clear` does not include named logs: add a `ClearSource` for each one it should cover. `createNamedLogs` in `@rightkit/logs` is the client.
 
 - **Clear covers every log the app owns.** `LogsRuntime::clear()` clears the renderer log (`renderer`)
   and then each `LogsConfig::clear_sources` entry in order, and never stops at a failure. It returns a

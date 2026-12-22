@@ -478,7 +478,16 @@ fn select(
                             degraded: None,
                         });
                     }
-                    if !accept_unclean {
+                    // With the recovery slot taken by another key, recovery could only leave this
+                    // pending key where it is, so do not ask for the exclusive guard on every open.
+                    let stuck = !journal_present
+                        && cfg.legacy_staging_accounts.is_empty()
+                        && matches!(
+                            (&pending, ks.read_recovery()),
+                            (Ok(Some(staged)), Ok(Some(held)))
+                                if staged.key != primary && held != primary && held != staged.key
+                        );
+                    if !accept_unclean && !stuck {
                         return Ok(Selection::Recover);
                     }
                     let note = match pending {
@@ -531,6 +540,8 @@ pub(super) fn establish(
     faults: &dyn Faults,
 ) -> Result<Established, LifecycleError> {
     let mut accept_unclean = false;
+    // Why the last reconciliation could not make key storage canonical, for the caller.
+    let mut unreconciled = None;
     for _ in 0..3 {
         let guard = acquire_shared(&cfg.db.path, &cfg.transition)?;
         let mut session = cfg
@@ -550,15 +561,21 @@ pub(super) fn establish(
                     source,
                     writer,
                     guard,
-                    degraded,
+                    degraded: unreconciled.or(degraded),
                 });
             }
             Selection::Recover => {
                 drop(session);
                 drop(guard);
                 let report = recover_with_guard(cfg, faults)?;
-                if let RecoveryOutcome::Blocked(reason) = report.outcome {
-                    return Err(reason.into_error(&cfg.db.effective_path()));
+                match report.outcome {
+                    RecoveryOutcome::Blocked(reason) => {
+                        return Err(reason.into_error(&cfg.db.effective_path()));
+                    }
+                    RecoveryOutcome::Degraded => {
+                        unreconciled = Some(report.pending_cleanup.join("; "));
+                    }
+                    _ => unreconciled = None,
                 }
                 accept_unclean = true;
             }
@@ -831,6 +848,28 @@ fn closed_to_busy(error: DbError) -> LifecycleError {
     }
 }
 
+/// An opened encrypted database that the caller owns, from [`EncryptedStore::open_detached`].
+///
+/// Nothing drains or reopens these connections. Close `writer` (and every other connection the
+/// caller opened with `key`) before dropping `guard`, and drop `guard` before this process asks
+/// for a transition of the same database (rotation, restore, relocation), or that transition
+/// reports `Busy`.
+#[non_exhaustive]
+pub struct DetachedStore {
+    /// The writer connection. Declared first, so it closes before the guard is released.
+    pub writer: Connection,
+    /// The key that opened the file.
+    pub key: Key,
+    /// Where that key came from. Anything but `Primary` means storage was not made canonical.
+    pub source: KeySource,
+    /// The shared guard. Hold it for as long as any connection to the database is open.
+    pub guard: StoreLock,
+    /// `Some(reason)` while key storage is usable but not fully reconciled.
+    pub degraded: Option<String>,
+    /// What the opt-in rebuild did, when it ran.
+    pub rebuilt: Option<RebuildReport>,
+}
+
 /// An encrypted database with its key selection, writer and read pools under one lifecycle.
 ///
 /// Every connection a transition has to drain must come from this store (`with_writer`,
@@ -887,6 +926,29 @@ impl EncryptedStore {
     /// run left half done is settled before anything opens.
     pub fn open(config: EncryptedStoreConfig) -> Result<Self, LifecycleError> {
         Self::open_with_faults(config, &NoFaults)
+    }
+
+    /// [`Self::open`] for a host that holds the connection itself: the same key selection,
+    /// recovery of an unfinished transition and (opt-in) rebuild, returning the writer, the key and
+    /// the shared guard instead of a managed store.
+    pub fn open_detached(config: EncryptedStoreConfig) -> Result<DetachedStore, LifecycleError> {
+        let config = config.checked()?;
+        let (established, rebuilt) = establish_with_rebuild(&config, &NoFaults)?;
+        let Established {
+            key,
+            source,
+            writer,
+            guard,
+            degraded,
+        } = established;
+        Ok(DetachedStore {
+            writer,
+            key,
+            source,
+            guard,
+            degraded,
+            rebuilt,
+        })
     }
 
     /// [`Self::open`] with the deterministic process-death test seam.
@@ -1249,6 +1311,10 @@ impl EncryptedStore {
             .key_store
             .lock_rotation(cfg.transition.acquire_timeout)
             .map_err(|error| key_store_error("rotation lock", error))?;
+        // Before any journal or file change: a read-only store could not recover an interrupted one.
+        session
+            .ensure_writable()
+            .map_err(|error| key_store_error("write", error))?;
         match session.read_primary() {
             Ok(Some(primary)) if primary.as_str() == key.as_str() => {}
             Ok(_) => {
@@ -1286,6 +1352,7 @@ impl EncryptedStore {
             old_root: RootIdentity::capture(&cfg.db.path),
             new_root: Some(RootIdentity::capture(replacement)),
             relocation: None,
+            keys: None,
         };
         transition.write_journal(&journal)?;
         let db = cfg.keyed(key);

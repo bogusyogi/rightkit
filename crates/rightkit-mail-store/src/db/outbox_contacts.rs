@@ -349,6 +349,7 @@ fn status_label(rec: &JobRecord, send_at: Option<i64>) -> &'static str {
         ST_QUEUED if send_at.is_some() => "scheduled",
         ST_QUEUED => "queued",
         ST_SEND_FAILED => "failed",
+        ST_SENDING if super::held_work::is_held_mail(rec) => "held",
         ST_SENDING => "sending",
         COMPLETE => "sent",
         _ => "unknown",
@@ -396,7 +397,14 @@ fn live_outbox(conn: &Connection) -> Result<Vec<(OutboxRow, i64)>, String> {
 /// 'sent' rows are excluded — only actionable items are shown.
 pub fn list_outbox(conn: &Connection) -> Result<Vec<OutboxRow>, String> {
     let mut rows: Vec<OutboxRow> = live_outbox(conn)?.into_iter().map(|(r, _)| r).collect();
-    rows.sort_by_key(|r| std::cmp::Reverse(r.send_at.unwrap_or(r.created_at)));
+    // Held rows go last: they wait for the person, so the cap must never drop a row a drain needs
+    // in their favour.
+    rows.sort_by_key(|r| {
+        (
+            r.status == "held",
+            std::cmp::Reverse(r.send_at.unwrap_or(r.created_at)),
+        )
+    });
     rows.truncate(100);
     Ok(rows)
 }

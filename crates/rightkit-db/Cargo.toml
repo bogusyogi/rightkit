@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-db"
-version = "0.5.12"
+version = "0.5.13"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Correct-by-default SQLite and SQLCipher connection bootstrap for Right Suite apps."
@@ -48,6 +48,12 @@ libsqlite3-sys = { version = "0.39.1", default-features = false, features = ["bu
 cc = { version = "1.2", optional = true }
 # Exact, like libsqlite3-sys's own requirement: the SQLCipher/LibTomCrypt sources are the ones proven in rightkit#1447.
 sqlcipher-src = { version = "=420.0.0", optional = true }
+
+[dev-dependencies]
+# The library leaves the SQLite backend to the application. The test build links SQLCipher itself, so it links on a host with
+# no system SQLite (Windows: `LNK1181 sqlite3.lib`) and compiles the encrypted store everywhere. A path without a version is not
+# published, and dev-dependencies do not reach the library's features.
+rightkit-db = { path = ".", features = ["sqlcipher-libtomcrypt", "statement-cache", "encrypted-lifecycle"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

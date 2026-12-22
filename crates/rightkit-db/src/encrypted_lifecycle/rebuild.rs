@@ -39,7 +39,7 @@
 //! leaves the database's directory, all before any file changes.
 
 use super::error::LifecycleError;
-use super::keystore::{Key, ProtectedKeySession};
+use super::keystore::{Key, PendingRevision, ProtectedKeySession};
 use super::rotate::{make_primary, Faults};
 use super::store::{
     file_present, is_plaintext_sqlite, key_is_usable, key_store_error, scan_candidates,
@@ -366,7 +366,7 @@ pub(super) fn settle_interrupted(
     adopt_legacy_journal(cfg)?;
     let path = cfg.db.effective_path();
     let report = if presence(&with_suffix(&path, QUARANTINE_JOURNAL_SUFFIX))?
-        || presence(&journal_path(&cfg.db.path))?
+        || (presence(&journal_path(&cfg.db.path))? && !leftover_for_reader(cfg, &path)?)
     {
         rebuild(cfg, faults, false)?
     } else {
@@ -374,6 +374,20 @@ pub(super) fn settle_interrupted(
     };
     protect_orphans(cfg)?;
     Ok(report)
+}
+
+/// A rebuild record beside a database, with no quarantine left to finish, seen by a key store that
+/// refuses writes: no file move is owed, so the open goes on to try the primary key and the record
+/// waits for a writable store.
+fn leftover_for_reader(cfg: &EncryptedStoreConfig, path: &Path) -> Result<bool, LifecycleError> {
+    if !presence(path)? {
+        return Ok(false);
+    }
+    let mut session = cfg
+        .key_store
+        .lock_rotation(cfg.transition.acquire_timeout)
+        .map_err(|error| key_store_error("rotation lock", error))?;
+    Ok(session.ensure_writable().is_err())
 }
 
 /// `Ok(true)` when anything, a dangling link included, is at `path`; `Ok(false)` only when the
@@ -447,6 +461,76 @@ fn announce(
 
 // ----- authority and ownership ---------------------------------------------------------------
 
+/// How a rebuild without a usable primary key gets one.
+enum NewPrimary {
+    /// Mint it, after `retain` is in the recovery slot and the `stale` pending key is discarded.
+    Mint {
+        retain: Option<Key>,
+        stale: Option<PendingRevision>,
+    },
+    /// Finish an interrupted rebuild with the key already staged.
+    Staged(Key, PendingRevision),
+}
+
+/// Reads only. A key that only the pending slot (or an unusable primary) holds may be the key of
+/// another file, so it goes to a free recovery slot; without one nothing is changed. An
+/// interrupted rebuild that finds the recovery slot taken makes the staged key primary instead,
+/// which keeps it too.
+fn plan_new_primary(
+    cfg: &EncryptedStoreConfig,
+    ks: &mut dyn ProtectedKeySession,
+    primary: Option<&Key>,
+    resumed: bool,
+) -> Result<NewPrimary, LifecycleError> {
+    let pending = ks
+        .read_pending()
+        .map_err(|error| key_store_error("pending", error))?;
+    let recovery = ks.read_recovery();
+    // An unreadable legacy item is not counted as holding anything.
+    let legacy: Vec<Key> = cfg
+        .legacy_staging_accounts
+        .iter()
+        .filter_map(|alias| ks.read_legacy_staging(alias).ok().flatten())
+        .collect();
+    let mut unheld: Vec<Key> = primary
+        .into_iter()
+        .chain(pending.as_ref().map(|pending| &pending.key))
+        .filter(|key| {
+            !key.is_empty()
+                && !legacy.contains(key)
+                && !matches!(&recovery, Ok(Some(held)) if held == *key)
+        })
+        .cloned()
+        .collect();
+    unheld.dedup();
+    let stale = pending.as_ref().map(|pending| pending.revision.clone());
+    if unheld.is_empty() {
+        return Ok(NewPrimary::Mint {
+            retain: None,
+            stale,
+        });
+    }
+    match recovery {
+        Err(error) => Err(key_store_error("recovery", error)),
+        Ok(None) if unheld.len() == 1 => Ok(NewPrimary::Mint {
+            retain: unheld.pop(),
+            stale,
+        }),
+        Ok(_) => match pending {
+            Some(pending)
+                if resumed
+                    && key_is_usable(&pending.key)
+                    && unheld.as_slice() == std::slice::from_ref(&pending.key) =>
+            {
+                Ok(NewPrimary::Staged(pending.key, pending.revision))
+            }
+            _ => Err(LifecycleError::Precondition(
+                "the rebuild would destroy a stored key that no free recovery slot can keep".into(),
+            )),
+        },
+    }
+}
+
 /// Read the credential authority before any quarantine move runs: take the key store's rotation
 /// lock and read the primary slot. An unreadable key store fails the open with every file kept, so
 /// a move never runs while the credential state is unknown (an empty slot is a known state). The
@@ -459,6 +543,10 @@ fn credential_authority(
         .key_store
         .lock_rotation(cfg.transition.acquire_timeout)
         .map_err(|error| key_store_error("rotation lock", error))?;
+    // Every quarantine and rebuild move comes through here, so a read-only store moves nothing.
+    session
+        .ensure_writable()
+        .map_err(|error| key_store_error("write", error))?;
     let primary = session
         .read_primary()
         .map_err(|error| key_store_error("primary", error))?;
@@ -1200,14 +1288,30 @@ fn rebuild_locked(
             None => return Ok(None),
         }
     };
+    // A usable primary key is reused. Otherwise where the stored keys go is settled before
+    // anything is written.
+    let replacing = match &primary {
+        Some(key) if key_is_usable(key) => None,
+        unusable => Some(plan_new_primary(
+            cfg,
+            ks,
+            unusable.as_ref(),
+            recorded.is_some(),
+        )?),
+    };
     if recorded.is_none() {
         write_journal(&cfg.db.path, reason)?;
     }
     die(RebuildStep::Journaled)?;
 
-    let (key, minted_key) = match primary {
-        Some(key) if key_is_usable(&key) => (key, false),
-        _ => {
+    let (key, minted_key) = match (replacing, primary) {
+        (Some(NewPrimary::Staged(key, revision)), _) => {
+            make_primary(ks, &key, Some(&revision))
+                .map_err(|error| key_store_error("primary", error))?;
+            (key, true)
+        }
+        (None, Some(key)) => (key, false),
+        (replacing, _) => {
             let key = (policy.mint_key)().map_err(|why| {
                 LifecycleError::InvalidConfig(format!("the rebuild key could not be minted: {why}"))
             })?;
@@ -1217,10 +1321,24 @@ fn rebuild_locked(
                 ));
             }
             die(RebuildStep::Minted)?;
-            // A staged key of an old rotation is dead weight beside the new primary.
-            if let Ok(Some(stale)) = ks.read_pending() {
-                ks.discard_pending(&stale.revision)
-                    .map_err(|error| key_store_error("pending", error))?;
+            if let Some(NewPrimary::Mint { retain, stale }) = replacing {
+                if let Some(kept) = retain {
+                    ks.write_recovery(&kept)
+                        .map_err(|error| key_store_error("recovery", error))?;
+                    let read = ks
+                        .read_recovery()
+                        .map_err(|error| key_store_error("recovery", error))?;
+                    if read.as_ref() != Some(&kept) {
+                        return Err(LifecycleError::Precondition(
+                            "the retained key could not be read back from the recovery slot".into(),
+                        ));
+                    }
+                }
+                // Every key it holds is now in another slot.
+                if let Some(revision) = stale {
+                    ks.discard_pending(&revision)
+                        .map_err(|error| key_store_error("pending", error))?;
+                }
             }
             make_primary(ks, &key, None).map_err(|error| key_store_error("primary", error))?;
             (key, true)

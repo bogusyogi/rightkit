@@ -64,6 +64,10 @@ pub enum LifecycleError {
     /// Protected storage holds a different primary key than the one that opens the database.
     #[error("protected storage does not match the key that opens the database: {detail}")]
     KeyStoreMismatch { detail: String },
+    /// A rotation would destroy a different key retained in the recovery slot, which another copy
+    /// of the database may still need. Nothing was changed; see `RotationRequest::drop_retained`.
+    #[error("the recovery slot keeps a different earlier key; rotating would destroy it (pass drop_retained to allow that)")]
+    RetainedKeyConflict,
     #[error("invalid encrypted-store configuration: {0}")]
     InvalidConfig(String),
     /// The requested operation is not allowed in the store's current state.

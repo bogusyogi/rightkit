@@ -3205,6 +3205,17 @@
       ]
     },
     {
+      "package": "rightkit-mail-agent-cli",
+      "capability": "mail-agent-cli",
+      "summary": "Command-line client of a running mail app's agent service: mail verbs, input limits, gate error codes, the pairing-key read and doctor rows; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-mail-gateway",
       "capability": "mail-gateway",
       "summary": "The mail adapter of the agent gateway: mail verbs (search, thread, draft, send with approval, forward, label, archive, move, delete, attachments) and their profiles, approvals and policy, on the rightkit-agent-gateway core.; declaration-only detection (no precise implementation fingerprint)",

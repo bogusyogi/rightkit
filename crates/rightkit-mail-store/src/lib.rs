@@ -1,7 +1,7 @@
 //! `rightkit-mail-store`: the mail store over SQLCipher.
 //!
-//! - [`db`]: opening the encrypted database (key candidates, lifetime lock, migration gate with
-//!   pre-migration backup), the versioned schema, accounts and labels, thread listing and
+//! - [`db`]: opening and rekeying the encrypted database (rightkit-db's key selection and
+//!   recovery, lifetime lock, migration gate with pre-migration backup), the versioned schema, accounts and labels, thread listing and
 //!   search, the outbox and pending-operation queues, recipients, the sync apply path and the
 //!   local semantic index (sqlite-vec plus a shared embedder).
 //! - [`db_schema`] and [`db_schema_v21`]: the schema SQL and version.

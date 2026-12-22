@@ -510,6 +510,28 @@ pub(crate) fn on_menu_event(app: &AppHandle<Wry>, id: &str) {
     }
 }
 
+/// Let the next close request of the window `label` past the close hook. A repeated request leaves
+/// one approval, not two.
+pub(crate) fn approve_close(state: &ShellState, label: &str) {
+    let mut approved = state
+        .close_approved
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if !approved.iter().any(|l| l == label) {
+        approved.push(label.to_owned());
+    }
+}
+
+/// Drop an unused approval: the close failed or its window is gone, so a later window with the same
+/// label must ask the close hook itself.
+pub(crate) fn forget_close_approval(state: &ShellState, label: &str) {
+    state
+        .close_approved
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|l| l != label);
+}
+
 /// Whether the app's close hook (see [`crate::ShellBuilder::on_close_requested`]) keeps the window
 /// open for this close request. A label the app approved with `rk_shell_force_close` closes once,
 /// without asking the hook again.
@@ -628,6 +650,7 @@ pub(crate) fn run_event(app: &AppHandle<Wry>, event: &RunEvent) {
                 );
             }
             WindowEvent::Destroyed => {
+                forget_close_approval(&state, label);
                 crate::windows::release_modal(app, label);
                 #[cfg(feature = "viewer")]
                 crate::content_webview::forget(label);

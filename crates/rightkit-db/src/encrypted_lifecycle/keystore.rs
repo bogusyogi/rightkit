@@ -114,6 +114,14 @@ pub trait ProtectedKeyStore: Send + Sync {
 /// keep subsequent session acquisition and slot access excluded until its worker has settled,
 /// including after this session drops; transient reads cannot prove settlement.
 pub trait ProtectedKeySession: Send {
+    /// Whether this session accepts writes. A read-only store returns `Err` here without touching
+    /// anything: it still serves an open with the primary key, and recovery and rotation are
+    /// refused before the database or any slot is changed. The default answers writable: an
+    /// adapter with a read-only mode must override it.
+    fn ensure_writable(&mut self) -> Result<(), KeyStoreError> {
+        Ok(())
+    }
+
     /// The canonical key that opens the database.
     fn read_primary(&mut self) -> Result<Option<Key>, KeyStoreError>;
 

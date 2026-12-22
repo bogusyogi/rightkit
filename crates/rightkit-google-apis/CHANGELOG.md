@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.6
+- Added `drive::file_size(client_id, client_secret, refresh_token, file_id) -> Result<u64, String>` (additive): the stored size of a binary Drive file, shared drives included, so a caller can refuse an oversized file before downloading it. Google-native files (Docs, Sheets, Slides) have no stored size and return an error.
+- Added `google::hold_writes(on_refused)` and `google::WRITES_HELD` (additive): a one-way process switch. Once set, every request through `Google` other than a GET or the Calendar freeBusy POST (uploads, batch label changes and deletes included) is refused before any network use as `GoogleError::Http { status: 403 }` with `WRITES_HELD` as its body, so a send fails as certainly not sent, never as uncertain. `oauth::run_flow` returns `Err(WRITES_HELD)`. Token refresh is unaffected. Requests a caller makes itself through `google::http_client` are not covered. `on_refused` gets the method and host of each refusal, never a path or content.
+
 ## 0.2.5
 
 - F05 (audit R2 W2-02, bogusyogi/rightkit#2099): the Gmail batch fetch no longer retries before Google's Retry-After. When the advised wait is over `MAX_BACKOFF` (60 s) it returns the `RateLimitedAfter` error with the full wait instead of sleeping a shortened one. Requires rightkit-http 0.4.2, whose `RetryPolicy::delay` no longer shortens a Retry-After.

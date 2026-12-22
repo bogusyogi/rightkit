@@ -81,6 +81,7 @@ mod server;
 mod service;
 mod shutdown;
 pub mod stop;
+pub mod subscription;
 pub mod supervisor;
 mod takeover_watch;
 pub mod ticker;

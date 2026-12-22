@@ -181,7 +181,8 @@ pub fn correct_offscreen(
             };
             d(a).total_cmp(&d(b))
         })
-        .expect("non-empty monitors");
+        .expect("non-empty monitors")
+        .with_work_area();
     // Clamp against the work area (#1022): a window never lands under the taskbar or menu bar.
     let (wx, wy, ww, wh) = (
         target.work_x,
@@ -278,14 +279,21 @@ pub fn fit_to_work_area(
         let mut y = y.clamp(wy, (wy + wh - height).max(wy));
         let bottom = y + height;
         if (wy + wh - bottom).abs() <= fit.recenter_within_px {
-            y = wy + (wh - height) / 2.0;
+            y = (wy + (wh - height) / 2.0).max(wy);
         }
         to = [x, y, width, height];
     }
     if to != from {
-        window
-            .set_size(tauri::LogicalSize::new(to[2], to[3]))
-            .map_err(|e| e.to_string())?;
+        if to[2..] != from[2..] {
+            // `set_size` takes the inner size; the rectangle is the outer one.
+            let (frame_width, frame_height) = crate::window_state::frame_size(&window)?;
+            window
+                .set_size(tauri::LogicalSize::new(
+                    (to[2] - frame_width).max(1.0),
+                    (to[3] - frame_height).max(1.0),
+                ))
+                .map_err(|e| e.to_string())?;
+        }
         window
             .set_position(tauri::LogicalPosition::new(to[0], to[1]))
             .map_err(|e| e.to_string())?;

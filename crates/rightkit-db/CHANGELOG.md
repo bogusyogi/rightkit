@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.13
+
+- The test build links SQLCipher itself, so it links on Windows and compiles the encrypted store.
+- Added (`encrypted-lifecycle`): `EncryptedStore::open_detached(config) -> DetachedStore`, for a host that holds the connection itself. Same key selection, recovery and opt-in rebuild as `open`; returns the writer, key, key source, shared guard, degraded note and rebuild report.
+- Changed (`encrypted-lifecycle`): recovery and rebuild keep every key a file may need. A primary key displaced by the key that opens the file moves to the recovery slot, and a pending key no other slot holds is discarded only when the rotation journal's new-key digest matches it, the journal was written for this very file and its phase shows the key was never applied (else it moves to a free recovery slot or stays pending). The recovery slot is cleared on a journal's word only when it holds that journal's old key. Rotation journals now carry salted digests of both keys; a journal without them (0.5.12 and earlier) keeps every key. An opt-in rebuild that cannot keep a pending key in a free recovery slot fails and changes no key.
+- Changed, breaking for struct literals: `RotationRequest::drop_retained` (`dropping_retained()`). A rotation that would destroy a different retained key ends as `LifecycleError::RetainedKeyConflict`, including a rotation back to the retained key.
+- Added: `ProtectedKeySession::ensure_writable`, which answers writable by default; an adapter with a read-only mode overrides it. A read-only store opens with its primary key; recovery, rotation, quarantine, rebuild, restore and relocation are refused before anything changes.
+
 ## 0.5.12
 
 - F11, conditional part (audit R2 W3, bogusyogi/rightkit#2099): a pooled reader dropped while a transaction is still open is closed instead of parked idle, so the next checkout never inherits a stale snapshot and a held read transaction cannot keep the WAL from checkpointing. The pool opens a fresh reader under the same cap. The legacy `integrity_check_on_open` flag and the read-write reader default are unchanged here (their callers are unknown; W5).
