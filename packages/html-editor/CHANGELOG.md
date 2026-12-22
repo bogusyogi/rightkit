@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- Fixed: on macOS with page scripts off, clicking an image while editing opens it, so it can be replaced. Nothing happened before.
+
 ## 0.3.3
 
 - Fixed: closing a link, image or property prompt with Cancel or Apply left no caret in the text. The caret goes back to the editor now, as it did with Escape.
