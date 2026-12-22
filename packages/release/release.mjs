@@ -59,7 +59,7 @@ import { runConfiguredChecks } from "./release-checks.mjs";
 import { resolveMacosDeveloperIdIdentity } from "./macos-signing-identity.mjs";
 import { DEFAULT_STORAGE_THRESHOLD_BYTES, findInstallerCopyScripts, findLargeRepositorySubdirectories } from "./installer-storage-doctor.mjs";
 import { macosCodesignEnvironment } from "./codesign-environment.mjs";
-import { assertNoQaControl, assertNoWebBundleMocks } from "./qa-control-scan.mjs";
+import { assertNoQaControl, assertNoWebBundleMocks, frontendBundleDirs } from "./qa-control-scan.mjs";
 import { assertReleaseDependencies } from "./release-dependencies.mjs";
 import { assertNoForbiddenBuildFeatures } from "./qa-build-features.mjs";
 import { expandRecipeBuildCommands, windowsTauriBundle } from "./recipe-build.mjs";
@@ -71,7 +71,7 @@ import { runIosPackageRecipe } from "./ios-package-recipe.mjs";
 import { releaseSwitchInputs } from "./ios-build-context.mjs";
 import { productionBuildEnv, productionModeProblems } from "./production-mode.mjs";
 import { evaluatePrebuildGates } from "./prebuild-gates.mjs";
-import { unstagedSidecars } from "./stage-sidecar.mjs";
+import { unstagedSidecars, sidecarsMissingFromApp } from "./stage-sidecar.mjs";
 import { RESUME_REFUSED, STORED_APP_ENV, assertBuildAppInGateStep, buildAppOutDir, bundleTargetDir, collectBuildAppTools, collectPayload, denormalizeTree, isSplitTarget, normalizeTree, readStoredAppReceipt, splitTriples } from "./sign-half.mjs";
 import { declaredWindowsIdentity, storedIdentityDigest } from "./windows-identity-plan.mjs";
 import { inRepoSourcesFor, isInRepoPackageLink } from "./in-repo-app.mjs";
@@ -926,20 +926,10 @@ function assertNoQaControlBinaries(label, files, { requireBinary = false, prePac
   }
 }
 
-function frontendBundleDirs() {
-  if (Array.isArray(target.webBundleScan)) return target.webBundleScan.map((p) => path.resolve(root, p));
-  const confPath = path.join(root, "src-tauri", "tauri.conf.json");
-  if (!existsSync(confPath)) return [];
-  try {
-    const build = JSON.parse(readFileSync(confPath, "utf8")).build ?? {};
-    const dist = build.frontendDist ?? build.distDir;
-    if (typeof dist !== "string" || /^[a-z][a-z0-9+.-]*:\/\//i.test(dist)) return [];
-    return [path.resolve(root, "src-tauri", dist)];
-  } catch (error) { fail(`src-tauri/tauri.conf.json is unreadable, so the frontend bundle cannot be located for the mock scan: ${error.message}`); }
-}
+function frontendDirs() { try { return frontendBundleDirs({ root, target }); } catch (error) { return fail(error.message); } }
 
 function assertNoWebBundleMocksInFrontend(phase, { required }) {
-  const dirs = frontendBundleDirs() ?? [];
+  const dirs = frontendDirs() ?? [];
   const present = dirs.filter((dir) => existsSync(dir));
   if (!required && present.length === 0) return;
   if (dirs.length === 0) return;
@@ -1251,6 +1241,9 @@ async function finishBuildApp({ sidecarPlan, externalPlan }) {
   const triples = splitTriples(opts.platform, config, { macTriple: macPackageTriple, winDefault: WIN_PACKAGE_DEFAULT_TRIPLE });
   const unstaged = triples.flatMap((triple) => unstagedSidecars({ appRoot: root, manifest: config.sidecars, target: triple }));
   if (unstaged.length) fail(`the config declares sidecars that no build step staged, so the app would ship without them: ${unstaged.join(", ")}; set macPackage.stageSidecars, or run \`right-release stage-sidecar\` in winPackage.prepare`);
+  // An assembled app names every file it takes, and its assembly fails on a missing one.
+  const left = config.assembly?.[opts.platform] ? [] : sidecarsMissingFromApp({ platform: opts.platform, payload, manifest: config.sidecars, targets: triples });
+  if (left.length) fail(`the finished ${opts.platform} app does not hold the sidecars its config declares: ${left.join(", ")}; list them in ${opts.platform === "mac" ? "the Tauri bundle's externalBin" : "sign.stageReceipt, so that the installer is made with them"}`);
   const commit = process.env.GATE_COMMIT;
   const document = unsignedAppDocument({
     app: config.app, version: config.version, platform: opts.platform, triples, commit, payload,

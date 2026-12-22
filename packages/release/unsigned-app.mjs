@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { removeDanglingLinks } from "./release-cache-mode.mjs";
 
 export const UNSIGNED_APP_SCHEMA = "rightkit.unsigned-app/1";
 export const UNSIGNED_APP_FILE = "unsigned-app.json";
@@ -121,6 +122,8 @@ export function restoreUnsignedApp({ workDir, document, expected, resolve, fsImp
   for (const entry of document.payload) {
     const from = path.join(workDir, STORE_OUTPUT, ...entry.store.split("/"));
     const to = resolve(entry.restoreTo);
+    const inside = path.normalize(entry.restoreTo);
+    removeDanglingLinks(to, { fs: fsImpl, below: to.endsWith(inside) ? to.slice(0, -inside.length) : path.dirname(to) });
     copyTree(from, to, fsImpl);
     const want = Object.fromEntries(Object.entries(expected).filter(([key]) => key === entry.store || key.startsWith(`${entry.store}/`)).map(([key, value]) => [key === entry.store ? "" : key.slice(entry.store.length + 1), value]));
     const got = treeDigests(to, { fsImpl });

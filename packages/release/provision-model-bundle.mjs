@@ -90,7 +90,9 @@ export async function provisionModelBundle({ id, pins, dest, source }, { appRoot
       let response;
       try {
         if (bundle.source.r2) {
-          credentials ??= await deriveR2S3Credentials(env.CLOUDFLARE_API_TOKEN);
+          if (!env.CLOUDFLARE_API_TOKEN?.trim()) throw new Error("this download is from private storage and needs CLOUDFLARE_API_TOKEN in the environment; nothing was uploaded");
+          try { credentials ??= await deriveR2S3Credentials(env.CLOUDFLARE_API_TOKEN); }
+          catch (error) { throw new Error(`the download's token was not accepted: ${error.message.replace(/^\[PUBLICATION_UPLOAD_FAILED\] /, "")}`); }
           const key = [bundle.source.r2.prefix, bundle.id, pin.path].filter(Boolean).join("/");
           response = await getObject({ bucket: bundle.source.r2.bucket, key, credentials, fetchImpl, ...(offset ? { range: `bytes=${offset}-` } : {}) });
         } else {

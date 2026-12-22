@@ -2,7 +2,7 @@
 import { invokedDirectly } from "./invoked-directly.mjs";
 // right-release windows-identity: builds, version-stamps and signs the sparse identity MSIX a release config declares in windows.identity.
 // The Windows package recipe runs it as its first prepare row, so the Tauri build finds the resource it bundles.
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -18,6 +18,10 @@ const fail = (message) => { throw Object.assign(new Error(message), { code: "RK_
 export function appResvgRenderer(appRoot) {
   const { Resvg } = createRequire(path.join(appRoot, "package.json"))("@resvg/resvg-js");
   return (svg, size) => new Resvg(svg, { background: "rgba(0,0,0,0)", fitTo: { mode: "width", value: size } }).render().asPng();
+}
+
+function writeIfChanged(file, bytes) {
+  if (!existsSync(file) || !readFileSync(file).equals(Buffer.from(bytes))) writeFileSync(file, bytes);
 }
 
 export function buildWindowsIdentity({ plan, appRoot }, deps = {}) {
@@ -37,7 +41,9 @@ export function buildWindowsIdentity({ plan, appRoot }, deps = {}) {
   try {
     rmSync(work, { recursive: true, force: true });
     mkdirSync(path.join(stage, "Assets"), { recursive: true });
-    rmSync(path.join(outDir, "external-assets"), { recursive: true, force: true });
+    // What did not change is left alone: a file written anew makes Tauri compile the app again.
+    const wanted = new Set([...plan.files.map((f) => f.to), ...scaledNames(plan)]);
+    if (existsSync(external)) for (const name of readdirSync(external)) if (!wanted.has(name)) rmSync(path.join(external, name), { recursive: true, force: true });
     mkdirSync(external, { recursive: true });
     const manifestSource = at(plan.manifest);
     if (!existsSync(manifestSource)) fail(`missing manifest ${plan.manifest}`);
@@ -47,7 +53,7 @@ export function buildWindowsIdentity({ plan, appRoot }, deps = {}) {
     for (const f of plan.files) {
       if (!existsSync(at(f.from))) fail(`missing asset ${f.from}`);
       copyFileSync(at(f.from), path.join(stage, "Assets", f.to));
-      copyFileSync(at(f.from), path.join(external, f.to));
+      writeIfChanged(path.join(external, f.to), readFileSync(at(f.from)));
     }
     if (plan.scaled) {
       if (!existsSync(at(plan.scaled.svg))) fail(`missing svg ${plan.scaled.svg}`);
@@ -57,7 +63,7 @@ export function buildWindowsIdentity({ plan, appRoot }, deps = {}) {
         const png = renderer(svg, size);
         const name = plan.scaled.name.replace("{size}", String(size));
         writeFileSync(path.join(stage, "Assets", name), png);
-        writeFileSync(path.join(external, name), png);
+        writeIfChanged(path.join(external, name), png);
       }
     }
     const priConfig = path.join(work, "priconfig.xml");

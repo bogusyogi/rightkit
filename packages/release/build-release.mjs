@@ -31,7 +31,7 @@ import { fileURLToPath } from "node:url";
 import { dirtyBuildInputs, resolveReleaseBuildInputs } from "./release-invocation.mjs";
 import { assertInsideSource, assertReleaseSource, gitRootOf, isSnapshotSource, resolveReleaseSource, sourceRootOf } from "./release-source-identity.mjs";
 import { resolveNativeCargoLayout } from "./native-cargo-layout.mjs";
-import { ArtifactPathError, assertSplitCommandPaths, boundTargetsEvidence, releaseCommandSteps, resolveArtifactPath as resolveSplitArtifactPath, splitArtifactContext } from "./release-artifact-path.mjs";
+import { ArtifactPathError, assertSplitCommandPaths, boundTargetsEvidence, plantedTargets, releaseCommandSteps, resolveArtifactPath as resolveSplitArtifactPath, splitArtifactContext } from "./release-artifact-path.mjs";
 import { devtoolsEvidence, resolveDevtoolsAllowance } from "./devtools-policy.mjs";
 import { commandOutputPortable, releaseEnvironment, resolveReleaseLayout, runBuildStateMachine, verifySealedRelease, watchProgress } from "./release-state.mjs";
 import { acquireCacheLease, acquireSuiteBuildSlot, applyCachePrune, assertWriteVolumeFloors, inspectCache, inspectWriteVolumes, markCacheEntrySuccessful, planCachePrune, readCachePolicy, resolveCacheLayout, resolveSharedCacheIdentity, resolveSharedCacheRoot } from "./cache-policy.mjs";
@@ -49,7 +49,7 @@ import { planIosNativeBuild, planNativeBuild, resolveIosBuildContext } from "./i
 import { packageCommandOptional, requiredBuildExecutables, resolveProjectType } from "./project-type.mjs";
 import { buildPathPrefix, collectReleasePreflight, formatPreflight, preflightFailures } from "./preflight.mjs";
 import { acquireRunHeavySlot, heavyCommandEnvironment, summarizePreBrokerWaits, terminateProcessTree, withLocalHeavySlot } from "./heavy-command.mjs";
-import { processGroupCpuSeconds } from "./process-liveness.mjs";
+import { processGroupCpuSeconds, progressFolders } from "./process-liveness.mjs";
 import { cancelAndReapManagedRequest, firstManagedRequestId, progressClock, releaseProgressLimits } from "./progress-control.mjs";
 import { beginArtifactLease, completeArtifactLease, managedArtifactCandidate, markerPath, materializeArtifacts, readArtifactMarker, retainArtifacts, resolveArtifactDir, resolveManagedRoot } from "./artifact-storage.mjs";
 import { gateAdmissionRecord, producerFilesOf, readGateStored } from "./gate-release-admission.mjs";
@@ -463,7 +463,7 @@ try {
         else if (splitSource) {  }
         else if (cacheMode === "shared" || managedCargoTarget) targetBridge.ensure();
         else {
-          const linked = ensureLegacyTargetLink({ targetLink, cacheTarget, fs: { existsSync, realpathSync, renameSync, symlinkSync } });
+          const linked = ensureLegacyTargetLink({ targetLink, cacheTarget, fs: { existsSync, lstatSync, realpathSync, renameSync, symlinkSync, unlinkSync } });
           if (linked.action === "refused") fail(linked.reason);
           if (linked.action === "moved-aside") console.error(`[right-release] hosted CI: moved existing ${targetLink} aside to ${linked.aside}`);
         }
@@ -491,8 +491,8 @@ try {
               mkdirSync(managedCargoTarget, { recursive: true });
             }
             artifactPaths = resolveSplitArtifacts();
-            const planted = artifactPaths.boundTargets.map((bound) => path.join(appRoot, bound.prefix)).filter((dir) => { try { lstatSync(dir); return true; } catch { return false; } });
-            if (planted.length) throw new Error(`RK_SPLIT_TARGET_PATH: ${planted.join(", ")} exists in the snapshot; a split binds its target outside it and nothing may sit there`);
+            const planted = plantedTargets(appRoot, artifactPaths.boundTargets);
+            if (planted.length) throw new Error(`RK_SPLIT_TARGET_PATH: ${planted.join(", ")} is in the commit or not ignored; a split binds its target outside the checkout`);
             return null;
           } catch (error) {
             if (requestActiveRunStop) void requestActiveRunStop(error.message);
@@ -506,7 +506,7 @@ try {
           [WORKER, "--config", configPath, "--platform", platform, "--no-upload", "--resume", ...(buildApp ? ["--build-app"] : []), ...(resumeFrom ? ["--resume-from", resumeFrom] : []), ...(skipChecks ? ["--skip-checks"] : [])],
           appRoot,
           env,
-          swiftPlan ? swiftPlan.watchDirs : signOnly ? [stateRoot] : [managedCargoTarget ?? env.CARGO_TARGET_DIR, path.join(appRoot, ".cache")].filter(Boolean),
+          swiftPlan ? swiftPlan.watchDirs : signOnly ? [stateRoot] : progressFolders(env, { target: managedCargoTarget, appCache: path.join(appRoot, ".cache") }),
           path.join(stateRoot, "stall-build.log"),
           { livenessOwnerTimeoutMs: target.package?.livenessOwnerTimeoutMs ?? null },
         );

@@ -2123,6 +2123,23 @@ export function unstagedSidecars({ appRoot, manifest, target, env = process.env 
   return planSidecarStaging({ manifest, target, env }).entries.flatMap((entry) => entry.outputs ?? []).filter((file) => !file.includes("<") && !present(file));
 }
 
+/**
+ * The programs a release config declares under `sidecars` that the finished app does not hold: staged is not shipped (CodeRight was
+ * signed and notarized without its engine). A Mac app is opened and searched; a Windows installer is made from the payload, so it must carry them.
+ */
+export function sidecarsMissingFromApp({ platform, payload, manifest, targets, env = process.env }) {
+  if (manifest === undefined) return [];
+  const holds = (dir, name) => nodeFs.readdirSync(dir, { withFileTypes: true }).some((e) => (e.isDirectory() ? holds(path.join(dir, e.name), name) : e.name === name && nodeFs.statSync(path.join(dir, e.name)).size > 0));
+  const apps = payload.filter((entry) => entry.role === "app").map((entry) => path.join(entry.source, "Contents")).filter((dir) => nodeFs.existsSync(dir));
+  return [...new Set(targets.flatMap((target) => planSidecarStaging({ manifest, target, env }).entries
+    .filter((entry) => !entry.skipped && entry.externalBin).flatMap((entry) => entry.outputs)
+    .filter((file) => {
+      const staged = path.posix.basename(file);
+      if (platform === "mac") return apps.length > 0 && !apps.some((dir) => holds(dir, staged.replace(`-${target}`, "")) || holds(dir, staged));
+      return !payload.some((entry) => entry.restoreTo === file || file.startsWith(`${entry.restoreTo}/`));
+    })))];
+}
+
 export async function stageSidecars({ appRoot, manifest, target, cacheRoot, ifStale = false, prebuildOnly = false, deps = {} } = {}) {
   if (typeof appRoot !== "string" || !path.isAbsolute(appRoot)) fail("STAGE_SIDECAR_CONFIG_INVALID", "appRoot must be an absolute path");
   if (cacheRoot !== undefined && (typeof cacheRoot !== "string" || !path.isAbsolute(cacheRoot))) fail("STAGE_SIDECAR_CONFIG_INVALID", "cacheRoot must be an absolute path");

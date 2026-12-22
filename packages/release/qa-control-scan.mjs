@@ -451,6 +451,18 @@ export function scanWebBundle(paths, { requireFiles = false } = {}) {
   return { findings, files };
 }
 
+/** Where a Tauri app's built web files are: the target's webBundleScan, or tauri.conf.json's frontendDist. */
+export function frontendBundleDirs({ root, target = null }) {
+  if (Array.isArray(target?.webBundleScan)) return target.webBundleScan.map((p) => path.resolve(root, p));
+  const confPath = path.join(root, "src-tauri", "tauri.conf.json");
+  if (!existsSync(confPath)) return [];
+  let build;
+  try { build = JSON.parse(readFileSync(confPath, "utf8")).build ?? {}; }
+  catch (error) { throw new Error(`src-tauri/tauri.conf.json is unreadable, so the frontend bundle cannot be located for the mock scan: ${error.message}`); }
+  const dist = build.frontendDist ?? build.distDir;
+  return typeof dist !== "string" || /^[a-z][a-z0-9+.-]*:\/\//i.test(dist) ? [] : [path.resolve(root, "src-tauri", dist)];
+}
+
 export function assertNoWebBundleMocks(paths, label = "release", { requireFiles = false } = {}) {
   const { findings, files } = scanWebBundle(paths, { requireFiles });
   if (findings.length === 0) return { files };

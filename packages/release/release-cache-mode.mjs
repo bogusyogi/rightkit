@@ -1,3 +1,4 @@
+import path from "node:path";
 import { isManagedHost } from "./managed-host-secrets.mjs";
 import { underGateStep } from "./gate-step-env.mjs";
 
@@ -17,8 +18,21 @@ export function resolveReleaseCacheMode({ requested, platform, env = process.env
   return underGateStep(env) ? "legacy" : mode;
 }
 
+/** Removes a link on the way to `file` that points at nothing: a target folder's old link, which made every write below it fail with ENOENT. */
+export function removeDanglingLinks(file, { fs, below = path.dirname(path.resolve(file)) }) {
+  if (!fs.lstatSync || !fs.unlinkSync) return [];
+  const removed = [];
+  for (let at = path.resolve(file); at !== path.dirname(at) && at.startsWith(below); at = path.dirname(at)) {
+    let link = false;
+    try { link = fs.lstatSync(at).isSymbolicLink(); } catch { continue; }
+    if (link && !fs.existsSync(at)) { fs.unlinkSync(at); removed.push(at); }
+  }
+  return removed;
+}
+
 export function ensureLegacyTargetLink({ targetLink, cacheTarget, platform = process.platform, env = process.env, fs, now = () => Date.now() }) {
   const linkType = platform === "win32" ? "junction" : "dir";
+  removeDanglingLinks(targetLink, { fs });
   if (!fs.existsSync(targetLink)) { fs.symlinkSync(cacheTarget, targetLink, linkType); return { action: "linked" }; }
   if (fs.realpathSync(targetLink) === fs.realpathSync(cacheTarget)) return { action: "current" };
   if (env.GITHUB_ACTIONS !== "true" || isManagedHost(env)) {

@@ -37,6 +37,15 @@ export function fetchVersionDocument(run, name, version) {
   return { status, error: `HTTP ${status}` };
 }
 
+/** Whether an install can resolve the version now: npm and pnpm read the package's install list, which npm updates after the version's own page. */
+export function installable(run, name, version, tag) {
+  const r = run("curl", ["-sS", "--max-time", "30", "-H", "accept: application/vnd.npm.install-v1+json", `${REGISTRY}${name.replace("/", "%2f")}`], { encoding: "utf8", maxBuffer: 1 << 26 });
+  try {
+    const list = JSON.parse(String(r.stdout ?? "").replace(/\n\d{3}$/, ""));
+    return Boolean(list?.versions?.[version]) && (!tag || list["dist-tags"]?.[tag] === version);
+  } catch { return false; }
+}
+
 export function checkoutStoreDir(repo, readFile = (f) => fs.readFileSync(f, "utf8")) {
   let text;
   try { text = readFile(path.join(repo, "node_modules", ".modules.yaml")); } catch { fail(`${repo}/node_modules/.modules.yaml is missing: install the checkout once so its pnpm store is known`); }
@@ -184,6 +193,12 @@ export function publishLocalNpm(argv, { run = (cmd, args, opts) => spawnSync(cmd
     }
     if (!shasum) fail(`registry never served ${o.pkg}@${version} after ${verifyTries} tries ${verifyDelaySeconds}s apart (last: ${last}); the publish itself succeeded, so check ${REGISTRY}${o.pkg.replace("/", "%2f")}/${version} before publishing again`);
     if (shasum !== sha1) fail(`registry shasum ${shasum} != packed ${sha1} for ${o.pkg}@${version}`);
+    let ready = false;
+    for (let i = 1; i <= verifyTries && !ready; i += 1) {
+      ready = installable(run, o.pkg, version, distTag);
+      if (!ready && i < verifyTries) { log(`publish-local: installs cannot resolve ${o.pkg}@${version} yet; try ${i}/${verifyTries}`); pause(verifyDelaySeconds); }
+    }
+    if (!ready) fail(`${o.pkg}@${version} is on npm, but installs still cannot resolve it after ${verifyTries} tries: npm's install list is stale. Do not publish it again; wait and check it`);
     log(`publish-local: ${o.pkg}@${version} published${distTag ? ` under dist-tag ${distTag}` : ""} from ${commit.slice(0, 12)}; registry shasum ${shasum} matches`);
     return { name: o.pkg, version, commit, shasum, ...(distTag ? { tag: distTag } : {}) };
   } finally {

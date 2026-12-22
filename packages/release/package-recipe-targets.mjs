@@ -78,7 +78,7 @@ function recipeBuildCommand({ extras, build, env, cleanup, stability, stage, tim
   return { cmd: process.execPath, args: [RECIPE_BUILD, "--plan", JSON.stringify(plan)], env, ...(timeoutMs ? { timeoutMs } : {}) };
 }
 
-const DEFAULT_WIN_TIMEOUT_MS = 20 * 60 * 1000;
+export const DEFAULT_WIN_TIMEOUT_MS = 60 * 60 * 1000; // a cold compile of an app and its engine took over 20 minutes (HeardRight, 22 December 2026)
 const positiveInt = (value) => Number.isInteger(value) && value > 0;
 
 // The shared release cache's target folders are RightKit's own, like the managed roots: a package built
