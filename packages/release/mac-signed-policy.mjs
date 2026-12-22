@@ -85,7 +85,9 @@ export function assertMacPolicyReceipt(receipt, target, root) {
     check(item, helper.embed, { identifier: helper.info?.bundleId, entitlements: helper.entitlements });
     if (helper.universal && !app.codePolicy.architectures.every((arch) => item.codePolicy.architectures.includes(arch))) fail(helper.embed);
   }
-  for (const key of new Set([...Object.keys(sign.identifiers ?? {}), ...Object.keys(sign.entitlements ?? {})])) {
-    if (!/[*?]/.test(key)) check(byPath.get(path.normalize(key)), key, { identifier: sign.identifiers?.[key], entitlements: sign.entitlements?.[key] });
+  // `sign.entitlements` may also be one path, which names no nested code.
+  const entitlements = typeof sign.entitlements === "string" ? {} : sign.entitlements ?? {};
+  for (const key of new Set([...Object.keys(sign.identifiers ?? {}), ...Object.keys(entitlements)])) {
+    if (!/[*?]/.test(key)) check(byPath.get(path.normalize(key)), key, { identifier: sign.identifiers?.[key], entitlements: entitlements[key] });
   }
 }

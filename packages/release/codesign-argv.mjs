@@ -35,7 +35,7 @@ export function parseCodesignArgv(argv, cwd) {
       operation("sign"); if (attached === undefined) i++;
       continue;
     }
-    if (["--force", "--deep", "--strict", "--xml", "--der"].includes(flag) && inline === undefined) { options.push(flag); continue; }
+    if (["--force", "--deep", "--strict", "--all-architectures", "--xml", "--der"].includes(flag) && inline === undefined) { options.push(flag); continue; }
     if (flag === "--timestamp" && (inline === undefined || inline === "none")) { options.push(flag); continue; }
     if (["--options", "--identifier", "--preserve-metadata", "--entitlements", "--requirements"].includes(flag) || arg === "-r-") {
       const parameter = arg === "-r-" ? "-" : value(inline, i);
@@ -54,7 +54,7 @@ export function parseCodesignArgv(argv, cwd) {
   if (!mode || !targets.length || targets.length > 4096) deny();
   const permitted = mode === "sign"
     ? ["--force", "--options", "--timestamp", "--entitlements", "--deep", "--preserve-metadata", "--identifier"]
-    : mode === "verify" ? ["--strict", "--deep"] : ["--entitlements", "--requirements", "--xml", "--der"];
+    : mode === "verify" ? ["--strict", "--deep", "--all-architectures"] : ["--entitlements", "--requirements", "--xml", "--der"];
   if (options.some((flag) => !permitted.includes(flag))) deny();
   if (mode === "display" && inputs.some((input) => ![":-", "-"].includes(input.value))) deny();
   if (mode === "sign" && inputs.some((input) => [":-", "-"].includes(input.value))) deny();
