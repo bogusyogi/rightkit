@@ -11,6 +11,14 @@ import {
 } from "react";
 import { acquireResource, useMediaAdapters, type MediaAdapters } from "../adapters.js";
 import type { ImageSaveFunction } from "./imageSave.js";
+import {
+  FULL_DETAIL_IDLE,
+  FullDetailError,
+  fullDetailMessage,
+  measureImage,
+  type FullDetailState,
+} from "./imageFullDetail.js";
+import { FullDetailBar } from "./FullDetailBar.js";
 import { defaultCrop } from "./cropMath.js";
 import { ImageViewerShell } from "./ImageViewerShell.js";
 import type { ImageTool } from "./ImageViewerToolbar.js";
@@ -41,6 +49,7 @@ import { DEFAULT_IMAGE_FONT_ID } from "./imageFonts.js";
 import { useDecodedImageSwap } from "./useDecodedImageSwap.js";
 import { useImageSiblingPaging } from "./useImageSiblingPaging.js";
 import { getImageEditSnapshot, setImageEditSnapshot } from "./imageEditStore.js";
+import { imagePrintCss, imagePrintModeFromEvent } from "./imagePrint.js";
 
 const CENTER_ZOOM_STEP = 1.2;
 
@@ -56,6 +65,14 @@ export interface ImageViewerProps {
   active?: boolean;
   /** Called whenever the edit recipe or its history changes. */
   onChange?: () => void;
+  /**
+   * Loads the full-size picture on demand (a host that shows a screen-size copy supplies this).
+   * Every save, copy, print and edit waits for it; when it fails those outputs are refused. Omit it
+   * when `src` is already the full-size picture. The host should return the same picture each time.
+   */
+  loadFullDetail?: () => Promise<string>;
+  /** Called with the pixel size of the picture on screen once it has loaded. */
+  onImageSize?: (size: ImageSize) => void;
   /** Register the export function the host's Save / Save As calls. */
   registerSave?: (fn: ImageSaveFunction | null) => void;
   /** Page to a sibling image, replacing this viewer in place. */
@@ -102,6 +119,8 @@ export function ImageViewer(props: ImageViewerProps) {
     displaySrc: displaySrcProp,
     active = true,
     onChange,
+    loadFullDetail,
+    onImageSize,
     registerSave,
     onOpenSibling,
     readOnly = false,
@@ -113,8 +132,85 @@ export function ImageViewer(props: ImageViewerProps) {
     blockExportDuringSwap = false,
   } = props;
   const adapters = useMediaAdapters(props.adapters);
-  const displaySrc = displaySrcProp || src;
+  // The full-size picture. Once loaded it is what the viewer shows and edits, so edit coordinates
+  // always match the pixels that are saved and printed.
+  const [fullState, setFullState] = useState<FullDetailState>(() =>
+    loadFullDetail ? FULL_DETAIL_IDLE : { status: "ready", src: null, message: null },
+  );
+  const fullCacheRef = useRef<{ src: string | null; pending: Promise<string> | null }>({
+    src: null,
+    pending: null,
+  });
+  // Sibling paging replaces the picture in place, and a loader appearing or going changes what is
+  // loadable: drop the previous file's full-size pixels and any load still in flight for it.
+  const generationRef = useRef(0);
+  const hasLoader = loadFullDetail !== undefined;
+  useLayoutEffect(() => {
+    generationRef.current += 1;
+    fullCacheRef.current = { src: null, pending: null };
+    setFullState(
+      hasLoader ? FULL_DETAIL_IDLE : { status: "ready", src: null, message: null },
+    );
+  }, [path, hasLoader]);
+  const displaySrc = fullState.src || displaySrcProp || src;
   const exportSrc = src || displaySrc;
+  // The gate reads the latest props, so its identity stays stable across renders.
+  const gateRef = useRef({ loadFullDetail, exportSrc });
+  gateRef.current = { loadFullDetail, exportSrc };
+  /**
+   * The one gate every output path uses (save, Save As, auto-save, copy, print, edit). Resolves with
+   * the full-size picture; loads it on demand; rejects with a FullDetailError when it cannot.
+   */
+  const ensureFullDetail = useCallback((): Promise<string> => {
+    const { loadFullDetail: load, exportSrc: source } = gateRef.current;
+    if (!load) {
+      return source
+        ? Promise.resolve(source)
+        : Promise.reject(new FullDetailError("There is no picture to work on."));
+    }
+    const cache = fullCacheRef.current;
+    if (cache.src) return Promise.resolve(cache.src);
+    if (cache.pending) return cache.pending;
+    setFullState({ status: "loading", src: null, message: null });
+    const generation = generationRef.current;
+    const pending = load().then(
+      (loaded) => {
+        // A load that finishes after the viewer moved to another file must not write its pixels.
+        if (generation !== generationRef.current) throw new FullDetailError("The picture changed.");
+        if (!loaded) throw new Error("The picture came back empty.");
+        fullCacheRef.current = { src: loaded, pending: null };
+        setFullState({ status: "ready", src: loaded, message: null });
+        return loaded;
+      },
+      (error: unknown) => {
+        if (generation !== generationRef.current) throw new FullDetailError("The picture changed.");
+        fullCacheRef.current = { src: null, pending: null };
+        const message = fullDetailMessage(error);
+        setFullState({ status: "failed", src: null, message });
+        throw new FullDetailError(`The full-size picture could not be loaded. ${message}`);
+      },
+    );
+    fullCacheRef.current = { src: null, pending };
+    return pending;
+  }, []);
+  /**
+   * Runs an output on the full-size picture. A refusal is reported to the user and rethrown, so
+   * the caller writes nothing.
+   */
+  const runOnFullDetail = useCallback(
+    async <T,>(label: string, render: (full: string, space: ImageSize) => Promise<T>): Promise<T> => {
+      try {
+        const full = await ensureFullDetail();
+        const space = await measureImage(full);
+        return await render(full, space);
+      } catch (error) {
+        const text = `${label} stopped. ${fullDetailMessage(error)} Nothing was written.`;
+        adapters.notify?.(text, "error");
+        throw new FullDetailError(text);
+      }
+    },
+    [adapters, ensureFullDetail],
+  );
   const fonts = adapters.bundledFonts ?? [];
   const { defaultFontId, fallbackFontStack, systemFontFallbackStack } = adapters;
   const fontOptions = useMemo(
@@ -126,6 +222,11 @@ export function ImageViewer(props: ImageViewerProps) {
     [defaultFontId, fallbackFontStack, systemFontFallbackStack],
   );
   const [shownSrc, setShownSrc] = useState(displaySrc);
+  // Edit tools unlock only when the full-size picture is the one on screen, so every recorded edit
+  // is in the coordinates of the pixels that are saved.
+  const toolsReady =
+    !loadFullDetail || (fullState.status === "ready" && shownSrc === fullState.src);
+  const editLocked = readOnly || !toolsReady;
   const frameRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{
     pointerId: number;
@@ -137,7 +238,18 @@ export function ImageViewer(props: ImageViewerProps) {
   const textSeqRef = useRef(0);
   const [viewport, setViewport] = useState<ImageSize>({ width: 0, height: 0 });
   const [imageSize, setImageSize] = useState<ImageSize | null>(null);
+  useEffect(() => {
+    if (imageSize) onImageSize?.(imageSize);
+  }, [imageSize, onImageSize]);
   const [view, setView] = useState<ImageTransform>(() => initialImageTransform());
+  // Full-size pixels load when editing starts or the view is zoomed in past the screen picture. A
+  // failure is shown by the status bar; the cache keeps a retry from reloading what succeeded.
+  const zoomed = view.zoom > 1;
+  useEffect(() => {
+    if (!active || !loadFullDetail) return;
+    if (readOnly && !zoomed) return;
+    ensureFullDetail().catch(() => undefined);
+  }, [active, ensureFullDetail, loadFullDetail, readOnly, zoomed]);
   const initialSnapshot = getImageEditSnapshot(path);
   const [edit, setEditState] = useState<ImageEdit>(
     () => initialSnapshot?.edit ?? initialImageEdit(),
@@ -152,7 +264,7 @@ export function ImageViewer(props: ImageViewerProps) {
     [],
   );
   const [tool, setTool] = useState<ImageTool>("view");
-  const activeTool = readOnly ? "view" : tool;
+  const activeTool = editLocked ? "view" : tool;
   const [cropRatio, setCropRatio] = useState<number | null>(null);
   const [cropDraft, setCropDraft] = useState<CropRect | null>(null);
   const [selectedText, setSelectedText] = useState<string | null>(null);
@@ -292,25 +404,31 @@ export function ImageViewer(props: ImageViewerProps) {
   useEffect(() => {
     if (!active || !adapters.printImage) return;
     const onPrint = (event: Event) => {
-      if (!exportSrc || (blockExportDuringSwap && shownSrc !== displaySrc)) return;
+      if (!exportSrc && !loadFullDetail) return;
+      if (blockExportDuringSwap && shownSrc !== displaySrc) return;
       event.preventDefault();
-      void exportImageEdit(exportSrc, edit, "png", fonts, imageSize, fontOptions)
-        .then((payload) => {
+      const printMode = imagePrintModeFromEvent(event);
+      // Printing reads the full-size picture, so "actual size" is the true pixel size.
+      void runOnFullDetail("Printing", async (full, space) => {
+        const payload = await exportImageEdit(full, edit, "png", fonts, space, fontOptions);
+        const dataUrl = await new Promise<string>((resolve, reject) => {
           const blob = new Blob([payload.buffer], { type: payload.mime });
-          return new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(reader.result as string);
-            reader.onerror = () => reject(reader.error);
-            reader.readAsDataURL(blob);
-          });
-        })
-        .then((dataUrl) => adapters.printImage?.(dataUrl))
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result as string);
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(blob);
+        });
+        return { dataUrl, space };
+      })
+        .then(({ dataUrl, space }) => adapters.printImage?.(dataUrl, imagePrintCss(printMode, space)))
         .then((printed) => {
           if (printed) return;
           adapters.logError?.("print:failed");
           adapters.notify?.("Couldn't open print dialog", "error");
         })
-        .catch(() => {
+        .catch((error: unknown) => {
+          // A refusal was already reported with its reason; nothing was printed.
+          if (error instanceof FullDetailError) return;
           adapters.logError?.("print:failed");
           adapters.notify?.("Couldn't open print dialog", "error");
         });
@@ -325,7 +443,8 @@ export function ImageViewer(props: ImageViewerProps) {
     fonts,
     fontOptions,
     printEventName,
-    imageSize,
+    runOnFullDetail,
+    loadFullDetail,
     shownSrc,
     displaySrc,
     blockExportDuringSwap,
@@ -335,21 +454,25 @@ export function ImageViewer(props: ImageViewerProps) {
     if (!registerSave) return;
     // Opt-in: while a new display image is still decoding the recipe belongs to the
     // previous image; exporting then would render the wrong content.
-    if (!exportSrc || (blockExportDuringSwap && shownSrc !== displaySrc)) {
+    if ((!exportSrc && !loadFullDetail) || (blockExportDuringSwap && shownSrc !== displaySrc)) {
       registerSave(null);
       return;
     }
-    const editSpace = imageSize;
-    registerSave((outputExt = "png") => exportImageEdit(exportSrc, edit, outputExt, fonts, editSpace, fontOptions),
+    // Save, Save As and auto-save all come through here; each waits for the full-size picture.
+    registerSave((outputExt = "png") =>
+      runOnFullDetail("Saving", (full, space) =>
+        exportImageEdit(full, edit, outputExt, fonts, space, fontOptions),
+      ),
     );
     return () => registerSave(null);
   }, [
     edit,
     exportSrc,
+    loadFullDetail,
     registerSave,
+    runOnFullDetail,
     fonts,
     fontOptions,
-    imageSize,
     shownSrc,
     displaySrc,
     blockExportDuringSwap,
@@ -488,7 +611,7 @@ export function ImageViewer(props: ImageViewerProps) {
   };
 
   const setActiveTool = (next: ImageTool) => {
-    if (readOnly) return;
+    if (editLocked) return;
     if (next === "crop" && imageSize) {
       setCropDraft(edit.crop ?? defaultCrop(imageSize, cropRatio));
     } else {
@@ -546,11 +669,11 @@ export function ImageViewer(props: ImageViewerProps) {
 
   // Entering read-only mid-edit drops transient tool state — the recipe/undo stack is preserved.
   useEffect(() => {
-    if (!readOnly) return;
+    if (!editLocked) return;
     setTool("view");
     setCropDraft(null);
     setSelectedText(null);
-  }, [readOnly]);
+  }, [editLocked]);
 
   useEffect(() => {
     if (!active) return;
@@ -677,6 +800,13 @@ export function ImageViewer(props: ImageViewerProps) {
     return <div className="rk-iv-empty">No image data.</div>;
 
   return (
+    <>
+    <FullDetailBar
+      state={fullState}
+      onRetry={() => {
+        ensureFullDetail().catch(() => undefined);
+      }}
+    />
     <ImageViewerShell
       displayName={displayName ?? path.split(/[\\/]/).pop() ?? "image"}
       displaySrc={shownSrc || displaySrc}
@@ -695,7 +825,7 @@ export function ImageViewer(props: ImageViewerProps) {
       stageSize={stageSize}
       imageSize={imageSize}
       tool={activeTool}
-      readOnly={readOnly}
+      readOnly={editLocked}
       edit={edit}
       cropDraft={cropDraft}
       cropRatio={cropRatio}
@@ -739,6 +869,7 @@ export function ImageViewer(props: ImageViewerProps) {
       onTextSelect={setSelectedText}
       onTextChange={patchTextLayer}
     />
+    </>
   );
 }
 

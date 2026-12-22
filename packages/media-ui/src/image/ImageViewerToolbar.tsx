@@ -3,6 +3,7 @@ import type { ImageAdjustments, ExportResize, TextLayer } from "./imageEdit.js";
 import type { MediaAdapters } from "../adapters.js";
 import { AdjustPanel, CropPanel, ResizePanel, TextPanel } from "./ImageViewerToolbarPanels.js";
 import { Sep, TBtn } from "./toolbar.js";
+import { useFocusRing } from "./imageFocus.js";
 
 export type ImageTool = "view" | "crop" | "adjust" | "text" | "resize";
 
@@ -389,6 +390,7 @@ function ZoomSelect({
   onZoomPreset: (zoom: number) => void;
 }) {
   const value = zoomPresetValue(zoomLabel);
+  const ring = useFocusRing();
   return (
     <select
       aria-label="Zoom percent"
@@ -396,6 +398,9 @@ function ZoomSelect({
       disabled={disabled}
       value={value}
       onChange={(event) => onZoomPreset(Number(event.target.value))}
+      onFocus={ring.onFocus}
+      onBlur={ring.onBlur}
+      style={ring.style}
       className="rk-iv-input rk-iv-zoom"
     >
       {ZOOM_PRESETS.map((preset) => (

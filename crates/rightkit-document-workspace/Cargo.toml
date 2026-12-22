@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-document-workspace"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Document workspace store: recent files, pinned files and folders, per-document view state and tab session in one SQLite file, with corruption quarantine and path purge."
@@ -16,6 +16,7 @@ path = "src/lib.rs"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 walkdir = { version = "2.5.0" }
+regex = { version = "1.13.1" }
 rightkit-db = { version = "0.5.3", features = ["bundled", "statement-cache"], path = "../rightkit-db" }
 rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "digest"], path = "../rightkit-fs" }
 rightkit-app-settings = { version = "0.4.0", path = "../rightkit-app-settings" }
@@ -32,4 +33,4 @@ dirs = "7.0.0"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Storage_FileSystem"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_System_Com_StructuredStorage"] }

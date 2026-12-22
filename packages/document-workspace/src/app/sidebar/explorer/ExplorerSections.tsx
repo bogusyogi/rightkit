@@ -37,6 +37,8 @@ const RECENT_LIMIT = 5;
 
 export interface ExplorerSectionsProps {
   searchQuery?: string;
+  /** "Search in this folder" from a folder's context menu. */
+  onSearchDir?: (path: string) => void;
   activePath: string | null;
   openPaths: ReadonlySet<string>;
   recents: FileEntry[];
@@ -88,6 +90,7 @@ function Section({
 
 export function ExplorerSections({
   searchQuery = "",
+  onSearchDir,
   activePath,
   openPaths,
   recents,
@@ -197,9 +200,10 @@ export function ExplorerSections({
           : node.kind === "file"
             ? () => activateFile(node.path)
             : undefined,
+        onSearch: isDir && onSearchDir ? () => onSearchDir(node.path) : undefined,
       });
     },
-    [pinnedPaths, tree, activateFile],
+    [pinnedPaths, tree, activateFile, onSearchDir],
   );
 
   const openRecentMenu = useCallback(

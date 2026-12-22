@@ -95,6 +95,10 @@ export function MarkdownWorkspacePanel({
   findMode,
   onRequestFind,
   onRequestReplace,
+  focusMode = false,
+  typewriterMode = false,
+  onToggleFocus,
+  onToggleTypewriter,
 }: {
   core: MarkdownDocumentCore;
   onJumpToRange: (range: { from: number; to: number }) => void;
@@ -128,6 +132,12 @@ export function MarkdownWorkspacePanel({
   findMode?: DocumentSearchMode;
   onRequestFind?: () => void;
   onRequestReplace?: () => void;
+  /** Rendered-page focus mode (view-only). The toggle is hidden when no handler is passed. */
+  focusMode?: boolean;
+  onToggleFocus?: () => void;
+  /** Rendered-page typewriter mode (view-only). The toggle is hidden when no handler is passed. */
+  typewriterMode?: boolean;
+  onToggleTypewriter?: () => void;
 }): ReactNode {
   const effectiveToolbarState = toolbarState ?? {
     headingLevel: null,
@@ -927,6 +937,25 @@ export function MarkdownWorkspacePanel({
                   aria-label="Markdown tools"
                   className="flex shrink-0 items-center gap-0.5 border-l border-line pl-1"
                 >
+                  {/* View aids: they change how the page is shown, never the text, so Read keeps them too. */}
+                  {onToggleFocus && (
+                    <TBtn
+                      label="Focus"
+                      title="Dim all but the current paragraph"
+                      active={focusMode}
+                      onRun={onToggleFocus}
+                      width={58}
+                    />
+                  )}
+                  {onToggleTypewriter && (
+                    <TBtn
+                      label="Typewriter"
+                      title="Keep the caret line centred while typing"
+                      active={typewriterMode}
+                      onRun={onToggleTypewriter}
+                      width={84}
+                    />
+                  )}
                   {!readOnly && (
                     <ToolButton
                       item="insert"

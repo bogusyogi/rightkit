@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- Added `folder_search`: bounded, cancellable text search (plain or pattern) through every readable text file under a folder.
+- Added `image_commands`: TIFF and HEIC decoding through the system decoder, screen-size decoding of very large pictures, and read-only photo details with location as a separate request.
+
 ## 0.3.0
 
 - Changed (breaking): listing a folder grants nothing. `explorer_list_dir` no longer takes `PathGrants`, and every entry carries its bare canonical path.

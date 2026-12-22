@@ -4,6 +4,7 @@ import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
 import type { Node as PMNode } from "prosemirror-model";
 import { findLiteralMatches } from "@rightkit/document-core/documents/searchUtils";
 import type { SearchOptions, SearchResult } from "@rightkit/document-core/documents/types";
+import { expandReplacementTemplate, matchGroups } from "./docxReplaceTemplate.js";
 
 // Find decorations live in a host app-owned ProseMirror plugin appended to the editor's live view.
 // We use the SAME prosemirror-state/view instances the vendored editor uses (pnpm dedupes them),
@@ -30,6 +31,10 @@ interface FlattenedBlock {
 // discarded doc revisions are simply garbage-collected, no manual eviction needed.
 const flattenCache = new WeakMap<PMNode, FlattenedBlock[]>();
 
+function isTrackedDeletion(node: PMNode): boolean {
+  return node.marks.some((mark) => mark.type.name === "deletion");
+}
+
 function flattenTextBlocks(doc: PMNode): FlattenedBlock[] {
   const blocks: FlattenedBlock[] = [];
   doc.descendants((node, pos) => {
@@ -39,7 +44,9 @@ function flattenTextBlocks(doc: PMNode): FlattenedBlock[] {
     // never cover that node, because replacing the match would delete it.
     let block: FlattenedBlock = { str: "", map: [] };
     node.forEach((child, offset) => {
-      if (!child.isText) {
+      // Text inside a tracked deletion is struck through, not kept. Treating it as a boundary stops
+      // find from matching it and replace from rewriting it again on a second pass.
+      if (!child.isText || isTrackedDeletion(child)) {
         blocks.push(block);
         block = { str: "", map: [] };
         return;
@@ -108,6 +115,15 @@ export function createDocxFindController(
   let active = -1;
   let query = "";
   let options: SearchOptions = { matchCase: false, wholeWord: false };
+
+  // The text written over one match. Literal replacement is written as typed. In regex mode the
+  // template's $ tokens are expanded from that match's own text and capture groups.
+  const replacementText = (doc: PMNode, r: Range, template: string): string => {
+    if (!options.regex || !template.includes("$")) return template;
+    const matched = doc.textBetween(r.from, r.to, "");
+    const groups = matchGroups(query, options.matchCase, matched) ?? [matched];
+    return expandReplacementTemplate(template, groups);
+  };
 
   const ensurePlugin = () => {
     if (findKey.get(view.state)) return;
@@ -182,7 +198,8 @@ export function createDocxFindController(
       const r = ranges[active];
       if (r) {
         const marks = view.state.doc.resolve(r.from).marks();
-        const content = replacement ? view.state.schema.text(replacement, marks) : null;
+        const text = replacementText(view.state.doc, r, replacement);
+        const content = text ? view.state.schema.text(text, marks) : null;
         view.dispatch(
           content
             ? view.state.tr.replaceWith(r.from, r.to, content)
@@ -200,8 +217,10 @@ export function createDocxFindController(
         for (let i = all.length - 1; i >= 0; i--) {
           const r = all[i];
           const marks = tr.doc.resolve(r.from).marks();
-          if (replacement)
-            tr = tr.replaceWith(r.from, r.to, view.state.schema.text(replacement, marks));
+          // Read the match from the document as it was before this pass: later matches were
+          // already written, and earlier ones are still untouched at their original positions.
+          const text = replacementText(view.state.doc, r, replacement);
+          if (text) tr = tr.replaceWith(r.from, r.to, view.state.schema.text(text, marks));
           else tr = tr.delete(r.from, r.to);
         }
         view.dispatch(tr);

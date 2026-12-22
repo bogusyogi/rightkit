@@ -14,6 +14,7 @@ import { Copy } from "@phosphor-icons/react/dist/icons/Copy";
 import { ClipboardText } from "@phosphor-icons/react/dist/icons/ClipboardText";
 import { Export } from "@phosphor-icons/react/dist/icons/Export";
 import { FloppyDisk } from "@phosphor-icons/react/dist/icons/FloppyDisk";
+import { FilePdf } from "@phosphor-icons/react/dist/icons/FilePdf";
 import { Printer } from "@phosphor-icons/react/dist/icons/Printer";
 import { Eye } from "@phosphor-icons/react/dist/icons/Eye";
 import { Code } from "@phosphor-icons/react/dist/icons/Code";
@@ -47,6 +48,7 @@ interface PaletteDeps {
   onSave: (doc: LoadedDocument) => undefined | Promise<unknown>;
   onSaveAs: (doc: LoadedDocument) => undefined | Promise<unknown>;
   onPrint: (doc: LoadedDocument | null) => void;
+  onSaveAsPdf: (doc: LoadedDocument | null) => void;
   docxMenu: DocxMenuApi | null;
   onChangeView: (next: ViewMode) => void | Promise<void>;
   settings: Settings;
@@ -88,6 +90,7 @@ export function useCommandPalette(d: PaletteDeps): PaletteItem[] {
     onSave,
     onSaveAs,
     onPrint,
+    onSaveAsPdf,
     docxMenu,
     onChangeView,
     settings,
@@ -253,6 +256,13 @@ export function useCommandPalette(d: PaletteDeps): PaletteItem[] {
           run: () => void onSaveAs(active),
         });
       }
+      if (c.canPrintInApp && active.format !== "pdf")
+        cmds.push({
+          id: "cmd:save-as-pdf",
+          label: "Save as PDF…",
+          icon: ic(FilePdf),
+          run: () => onSaveAsPdf(active),
+        });
       if (c.canPrintInApp)
         cmds.push({
           id: "cmd:print",
@@ -316,6 +326,7 @@ export function useCommandPalette(d: PaletteDeps): PaletteItem[] {
     onSave,
     onSaveAs,
     onPrint,
+    onSaveAsPdf,
     docxMenu,
     onChangeView,
     settings,

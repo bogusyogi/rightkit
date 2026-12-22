@@ -8,6 +8,8 @@ type FormatAction = Parameters<DocxHostToolbarContext["format"]>[0];
 export interface DocxMenuApi {
   save: () => void;
   print: () => void;
+  /** Write the pages to a PDF the user picks. Allowed in Read mode: the document is not changed. */
+  saveAsPdf: () => void;
   pageSetup: () => void;
   format: (action: FormatAction) => void;
   insertTable: (rows: number, cols: number) => void;

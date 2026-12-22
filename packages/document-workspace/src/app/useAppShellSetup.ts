@@ -42,7 +42,8 @@ export function useAppShellSetup({ docs, activePath, setSettingsOpen }: AppShell
     registerPdfPrint,
     registerMarkdownExport,
     handlePrint,
-  } = useFormatApis(docs.onPrint);
+    handleSaveAsPdf,
+  } = useFormatApis(docs.onPrint, docs.onSaveAsPdf);
   const { menu: docContextMenu, close: closeDocContextMenu } = useDocumentContextMenu();
   const autoUpdateCheckRan = useRef(false);
   // Durable interactive-HTML preview scroll, keyed by the html tab's entry path. Lives here (not in
@@ -63,6 +64,7 @@ export function useAppShellSetup({ docs, activePath, setSettingsOpen }: AppShell
     registerPdfPrint,
     registerMarkdownExport,
     handlePrint,
+    handleSaveAsPdf,
     docContextMenu,
     closeDocContextMenu,
     autoUpdateCheckRan,

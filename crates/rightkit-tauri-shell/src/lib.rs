@@ -86,6 +86,7 @@ pub mod print;
 pub mod quit;
 pub mod recovery;
 pub mod relaunch;
+pub mod save_pdf;
 pub mod self_test;
 pub mod shortcut_routing;
 pub mod single_instance_host;

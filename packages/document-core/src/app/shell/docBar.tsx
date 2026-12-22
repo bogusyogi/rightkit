@@ -12,6 +12,15 @@ export const DocBarSlotContext = createContext<HTMLElement | null>(null);
 /** Whether the surrounding document pane is the active one; true outside the router. */
 export const PaneActiveContext = createContext(true);
 
+/** Whether the surrounding pane is on screen. Side by side shows two panes and only one is active;
+ *  null outside the router, where the active flag decides. */
+export const PaneVisibleContext = createContext<boolean | null>(null);
+
+/** A pane that is on screen keeps its drawn content even while another pane is the active one. */
+export function usePaneVisible(active: boolean): boolean {
+  return useContext(PaneVisibleContext) ?? active;
+}
+
 export function DocBar({ children }: { children: ReactNode }) {
   const slot = useContext(DocBarSlotContext);
   const active = useContext(PaneActiveContext);

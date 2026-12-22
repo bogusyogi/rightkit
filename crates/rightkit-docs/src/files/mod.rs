@@ -9,7 +9,10 @@ use serde::Serialize;
 
 const MAX_TEXT_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_BINARY_BYTES: u64 = 150 * 1024 * 1024;
-const MAX_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
+/// Largest image file opened. The pixel count is capped where an image is decoded (the workspace's
+/// image decoder refuses more than 200 million pixels), so a file that passes this size but holds
+/// too many pixels is refused with a plain message at that point.
+const MAX_IMAGE_BYTES: u64 = 200 * 1024 * 1024;
 const MAX_BINARY_BASE64_CHARS: usize = (MAX_BINARY_BYTES as usize).div_ceil(3) * 4;
 const TEXT_BINARY_SNIFF_BYTES: usize = 64 * 1024;
 

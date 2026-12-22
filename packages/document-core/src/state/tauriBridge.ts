@@ -462,6 +462,13 @@ export async function printCurrentWebview(): Promise<boolean> {
   }
 }
 
+/** Writes the current webview, laid out by its print CSS, to `targetPath` as a PDF. The path must
+ *  be one the user picked in {@link saveFileDialog}: the host refuses any other. */
+export async function saveCurrentWebviewAsPdf(targetPath: string): Promise<void> {
+  if (!inTauri()) throw new Error("Saving as PDF needs the desktop app.");
+  await invoke<void>("save_page_as_pdf", { targetPath });
+}
+
 export async function listSystemFonts(): Promise<string[]> {
   if (!inTauri()) return [];
   return invoke<string[]>("list_system_fonts");

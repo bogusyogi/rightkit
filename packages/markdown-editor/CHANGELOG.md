@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- Fixed: a page shown beside another one keeps its content while the other is active.
+- Added: focus and typewriter modes on the page, and scroll linking with the source.
+
 ## 0.3.0
 
 - Changed: tables have ruled rows without a box or vertical lines.

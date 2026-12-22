@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.1
+
+- Fixed: PDF page thumbnails could stay blank after the window redrew.
+- Added: two documents side by side, pinned tabs, tab previews, and search inside every file of a folder.
+- Added for PDF: underline, strikethrough, drawn signature, notes list, presentation, page move/delete/merge/split, form filling, black-out with verification, and searchable scans. The host registers the PDF tool commands.
+- Added for text: colours, line numbers and folding for code and data files, a CSV table, a JSON tree and Follow for logs. Code, data and logs use the fixed-width font.
+- Added for Markdown: page and source side by side with linked scrolling. Save as PDF for Markdown, HTML, text and Word.
+- Added for images: TIFF and HEIC, photo details, very large pictures, and print fitted or at actual size.
+- Changed: the document bar stays on one row while everything fits.
+- Fixed: an image save that cannot be prepared is reported.
+
 ## 0.3.0
 
 - Changed (breaking): files open for reading. One Edit button (Cmd/Ctrl+E, Esc leaves) starts editing and Done ends it; an untitled document opens in editing. `app/useReadEdit` holds the state, and Cmd/Ctrl+E no longer toggles the sidebar (Cmd/Ctrl+\\ does).

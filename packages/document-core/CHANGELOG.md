@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1
+
+- Changed: `suite-dark` has a lighter frame around a darker page.
+- Added: `PaneVisibleContext` and `usePaneVisible`, for a pane that is on screen while another one is active.
+- Added: `savePrintHostAsPdf` and `saveCurrentWebviewAsPdf` write the print layout to a PDF through the host command `save_page_as_pdf`.
+- Added: the `both` view (page and source side by side) and the TIFF and HEIC/HEIF formats.
+- Added: `printImage` takes the page style, so a picture prints fitted or at actual size.
+
 ## 0.3.0
 
 - Changed (breaking): two themes, `suite-light` and `suite-dark`, replace the earlier set, with a green accent by default. Saved ids move to the matching one. The reading column is on by default; settings saved with a retired theme get it once.

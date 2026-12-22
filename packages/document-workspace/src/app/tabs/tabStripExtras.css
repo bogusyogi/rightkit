@@ -1,0 +1,74 @@
+/* Pinned tabs and the tab preview card. Loaded after tabs.css, so the more specific selectors here win.
+   Colours come from the shared theme variables only. */
+
+/* A pinned tab is a narrow slot that shows only the file tile. */
+.vr-tab.vr-tab-pinned {
+  flex: 0 0 40px;
+  width: 40px;
+  min-width: 40px;
+  max-width: 40px;
+  justify-content: center;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+/* Unsaved dot on a pinned tile: drawn over the file tile's lower-right corner. */
+.vr-tab.vr-tab-pinned .vr-tab-pinned-dot {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--copper);
+}
+
+.vr-tab-preview {
+  position: fixed;
+  z-index: 60;
+  width: 264px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--paper);
+  box-shadow: var(--vr-elev-3);
+  font-family: var(--font-sans);
+  font-size: var(--vr-text-xs);
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.vr-tab-preview-title {
+  overflow: hidden;
+  color: var(--paper);
+  font-size: var(--vr-text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.vr-tab-preview-meta {
+  margin-top: 2px;
+  color: var(--muted);
+}
+
+.vr-tab-preview-path {
+  overflow: hidden;
+  margin-top: 4px;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.vr-tab-preview-excerpt {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  color: var(--paper);
+  font-family: var(--font-serif);
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+}

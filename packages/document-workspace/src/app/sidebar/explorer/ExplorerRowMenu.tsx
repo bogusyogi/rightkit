@@ -22,6 +22,8 @@ export interface ExplorerRowMenuState {
   pinned: boolean;
   /** "Open" handler — expand for dirs, open/activate for files. Absent for "other" rows. */
   onOpen?: () => void;
+  /** "Search in this folder" — present for folder rows only. */
+  onSearch?: () => void;
 }
 
 export function ExplorerRowMenu({
@@ -37,9 +39,10 @@ export function ExplorerRowMenu({
 }) {
   // Callbacks (and menu.onOpen) change identity per render; items must not (exitMs treats a new
   // items identity as a re-open), so run() reads the latest through a ref.
-  const cb = useLatest({ onOpen: menu.onOpen, onTogglePin, onTogglePinDir });
+  const cb = useLatest({ onOpen: menu.onOpen, onSearch: menu.onSearch, onTogglePin, onTogglePinDir });
   const { target, name, pinned } = menu;
   const hasOpen = !!menu.onOpen;
+  const hasSearch = !!menu.onSearch;
   const items = useMemo<MenuItem[]>(() => {
     const path = target.kind === "recent" ? target.displayPath : target.path;
     async function togglePin() {
@@ -61,6 +64,9 @@ export function ExplorerRowMenu({
     }
     return [
       ...(hasOpen ? [{ id: "open", label: "Open", run: () => cb.current.onOpen?.() }] : []),
+      ...(hasSearch
+        ? [{ id: "search", label: "Search in this folder", run: () => cb.current.onSearch?.() }]
+        : []),
       {
         id: "reveal",
         label: isMac() ? "Reveal in Finder" : "Reveal in File Explorer",
@@ -87,7 +93,7 @@ export function ExplorerRowMenu({
         run: () => { if (path) return copyText(path); },
       },
     ];
-  }, [cb, hasOpen, target, name, pinned]);
+  }, [cb, hasOpen, hasSearch, target, name, pinned]);
 
   return (
     <ContextMenu

@@ -212,8 +212,11 @@ export async function printIsolatedHtmlMarkup(markup: string): Promise<boolean> 
  *  same URL displays fine on screen), and cloning the transformed pan/zoom stage tree directly also
  *  came up blank in testing (likely a similarly WebKit-print-specific issue with re-styled clones). A
  *  single flat `<img src="data:...">` sidesteps both. */
-export async function printImageDataUrl(dataUrl: string): Promise<boolean> {
+export async function printImageDataUrl(
+  dataUrl: string,
+  cssText = "display:block;width:100%;height:auto;",
+): Promise<boolean> {
   return printHost(async (host) => {
-    await mountPrintImage(host, dataUrl, "display:block;width:100%;height:auto;");
+    await mountPrintImage(host, dataUrl, cssText);
   });
 }

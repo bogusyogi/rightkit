@@ -15,6 +15,7 @@ import type { SearchProvider } from "@rightkit/document-core/documents/types";
 import type { TextMatch } from "@rightkit/document-core/documents/searchUtils";
 import type { SourceLanguage } from "./sourceFormatting.js";
 import type { SourceEditorViewState, SourceLinkPrefix } from "./sourceEditorTypes.js";
+import type { TxtCodeFormat } from "./txtFormats.js";
 import type { MarkdownDocumentCore } from "@rightkit/markdown-editor/documents/markdown/core/MarkdownDocumentCore";
 import { bytesToBase64 } from "@rightkit/document-core/documents/base64";
 import {
@@ -34,7 +35,7 @@ import {
   sourceKeymap,
   sourceWrapExtension,
 } from "./sourceExtensions.js";
-import { sourceHighlightStyle } from "./sourceTheme.js";
+import { codeHighlightStyle, sourceHighlightStyle } from "./sourceTheme.js";
 import { acquireResource } from "@rightkit/document-core/app/resourceCensus";
 import { documentEvent } from "@rightkit/document-core/host";
 
@@ -42,6 +43,8 @@ interface UseCodeMirrorSourceEditorArgs {
   activeRef: MutableRefObject<boolean>;
   allowNextTabFocusRef: MutableRefObject<boolean>;
   autoFocus: boolean;
+  /** Plain-text code and data files: line numbers, folding and colouring. Null for other text. */
+  codeFormat: TxtCodeFormat | null;
   dispatchSearchHighlights: (matches: TextMatch[], activeIndex: number) => void;
   documentPath?: string;
   externalHistory: boolean;
@@ -202,11 +205,13 @@ export function useCodeMirrorSourceEditor(args: UseCodeMirrorSourceEditorArgs) {
       bracketMatching(),
       closeBrackets(),
       completionCompartment.of(completionExtension(args.language)),
-      syntaxHighlighting(sourceHighlightStyle, { fallback: true }),
+      syntaxHighlighting(args.codeFormat ? codeHighlightStyle : sourceHighlightStyle, {
+        fallback: true,
+      }),
       highlightSelectionMatches(),
       searchHighlightField,
       searchHighlightClickExtension,
-      gutterCompartment.of(gutterExtension(args.language)),
+      gutterCompartment.of(gutterExtension(args.language, args.codeFormat)),
       diagnosticsCompartment.of(diagnosticsExtension(args.language, null)),
       themeCompartment.of(args.themeExtension),
       readOnlyCompartment.of(readOnlyExtension(args.readOnly)),
@@ -512,11 +517,11 @@ export function useCodeMirrorSourceEditor(args: UseCodeMirrorSourceEditorArgs) {
   useEffect(() => {
     const view = args.viewRef.current;
     if (!view) return;
-    if (args.language === "plain") {
+    if (args.language === "plain" && !args.codeFormat) {
       view.dispatch({
         effects: [
           languageCompartment.reconfigure(languageExtension(args.language)),
-          gutterCompartment.reconfigure(gutterExtension(args.language)),
+          gutterCompartment.reconfigure(gutterExtension(args.language, null)),
           completionCompartment.reconfigure(completionExtension(args.language)),
           diagnosticsCompartment.reconfigure(diagnosticsExtension(args.language, null)),
         ],
@@ -526,7 +531,7 @@ export function useCodeMirrorSourceEditor(args: UseCodeMirrorSourceEditorArgs) {
     let cancelled = false;
     void (async () => {
       const [langExt, diagExt] = await Promise.all([
-        loadLanguageExtension(args.language),
+        loadLanguageExtension(args.language, args.codeFormat),
         loadDiagnosticsExtension(args.language, args.markdownCore),
       ]);
       if (cancelled || args.viewRef.current !== view) return;
@@ -541,7 +546,7 @@ export function useCodeMirrorSourceEditor(args: UseCodeMirrorSourceEditorArgs) {
       view.dispatch({
         effects: [
           languageCompartment.reconfigure(langExt),
-          gutterCompartment.reconfigure(gutterExtension(args.language)),
+          gutterCompartment.reconfigure(gutterExtension(args.language, args.codeFormat)),
           completionCompartment.reconfigure(combinedCompletion),
           diagnosticsCompartment.reconfigure(diagExt),
         ],
@@ -551,6 +556,7 @@ export function useCodeMirrorSourceEditor(args: UseCodeMirrorSourceEditorArgs) {
       cancelled = true;
     };
   }, [
+    args.codeFormat,
     args.language,
     args.markdownCore,
     args.viewRef,

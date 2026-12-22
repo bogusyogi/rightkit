@@ -1,3 +1,6 @@
+import { printToPdfFile } from "@rightkit/document-core/app/printPipelineShared";
+import { errorMessage } from "@rightkit/document-core/state/errors";
+import { saveFileDialog } from "@rightkit/document-core/state/tauriBridge";
 import { useCallback, useState } from "react";
 import { toast } from "@rightkit/platform-ui/headless";
 import type { DocxMenuApi } from "@rightkit/docx-editor/documents/docx/menuApi";
@@ -9,7 +12,10 @@ import { printHtmlMarkup } from "@rightkit/document-core/app/documentPrinting";
 
 /** Single-active-slot APIs the mounted format panes register (DOCX menu, PDF print, Markdown export)
  * plus the print router that prefers them. Extracted verbatim from App.tsx. */
-export function useFormatApis(onPrint: (doc: LoadedDocument | null) => void) {
+export function useFormatApis(
+  onPrint: (doc: LoadedDocument | null) => void,
+  onSaveAsPdf: (doc: LoadedDocument | null) => void,
+) {
   const [docxMenu, setDocxMenu] = useState<DocxMenuApi | null>(null);
   // The active PDF pane's own print function, using the PDFDocumentProxy it already has loaded/
   // rendering on screen — NOT a fresh fetch of the same <host id>-stream:// URL, which hung
@@ -74,5 +80,44 @@ export function useFormatApis(onPrint: (doc: LoadedDocument | null) => void) {
     },
     [markdownExport, pdfPrint, onPrint],
   );
-  return { docxMenu, setDocxMenu, markdownExport, registerPdfPrint, registerMarkdownExport, handlePrint };
+  // Markdown builds its PDF from the same snapshot it prints; other formats use their print path.
+  const handleSaveAsPdf = useCallback(
+    (doc: LoadedDocument | null) => {
+      if (doc?.format !== "md") {
+        onSaveAsPdf(doc);
+        return;
+      }
+      if (markdownExport?.documentPath !== doc.path) {
+        toast("Markdown renderer is still loading", "info");
+        return;
+      }
+      void (async () => {
+        const name = doc.displayName.replace(/\.[^.]+$/, "") || "Document";
+        const path = await saveFileDialog(`${name}.pdf`, "pdf");
+        if (!path) return;
+        const images = captureDisplayedMarkdownImages(doc.path);
+        await printToPdfFile(async () => {
+          const snapshot = await markdownExport.createSnapshot({
+            remoteImages: "use-displayed",
+            displayedImage: images?.get,
+          });
+          return printHtmlMarkup(snapshot.htmlFragment, images?.isCurrent);
+        }, path);
+        toast("Saved as PDF", "success");
+      })().catch((error: unknown) => {
+        logError("save-as-pdf:failed:md");
+        toast(`Couldn't save as PDF. ${errorMessage(error)}`, "error");
+      });
+    },
+    [markdownExport, onSaveAsPdf],
+  );
+  return {
+    docxMenu,
+    setDocxMenu,
+    markdownExport,
+    registerPdfPrint,
+    registerMarkdownExport,
+    handlePrint,
+    handleSaveAsPdf,
+  };
 }

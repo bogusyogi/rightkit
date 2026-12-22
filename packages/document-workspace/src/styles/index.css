@@ -138,7 +138,7 @@
   --bad-bg: #fdeae6;
   --field: #e8e7e2;
   --tint: #e2f1eb;
-  --pick: #e4e3dd;
+  --pick: #e6e5df;
   --desk: #faf9f5;
   --wordmark-accent: #0066f1;
   --edge: #8b8f88;
@@ -223,10 +223,10 @@
   --warn-bg: #59482c;
   --bad: #ffc6c0;
   --bad-bg: #5e3b39;
-  --field: #454747;
+  --field: #363838;
   --tint: #3b5a50;
   --pick: #565858;
-  --desk: #333535;
+  --desk: #313333;
   --wordmark-accent: #8bb9ff;
   --edge: #8f9490;
 }
@@ -1399,7 +1399,6 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
 /* The bar under the page: one rounded bar holding the format's tools, the view controls and
    Edit/Done. Tools wrap to a second row when the pane is narrow, so none is hidden. */
 [data-vr-dock] {
-  container: vr-dock / inline-size;
   position: relative;
   z-index: 30;
   display: flex;
@@ -1466,17 +1465,14 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
 [data-vr-doc-bar] .vr-capsule-scroll > .w-px {
   margin-inline: 1px;
 }
-/* Too narrow for one row while editing: formatting on top, view and Done below. */
-@container vr-dock (max-width: 1100px) {
-  [data-vr-doc-bar]:has(.vr-capsule-scroll) {
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    row-gap: 4px;
-    border-radius: 22px;
-  }
-  [data-vr-doc-bar]:has(.vr-capsule-scroll) > [data-vr-dock-tools] {
-    flex: 1 1 100%;
-  }
+/* One row while everything fits; otherwise formatting on top, view and Done below. */
+[data-vr-doc-bar]:has(.vr-capsule-scroll) {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 4px;
+}
+[data-vr-doc-bar]:has(.vr-capsule-scroll) > [data-vr-dock-tools] {
+  flex: 1 1 auto;
 }
 /* A web page without a background of its own shows on white, as in a browser. */
 [data-vr-sheet]:has([data-vr-dock="html"]) [data-vr-content-plane] iframe {

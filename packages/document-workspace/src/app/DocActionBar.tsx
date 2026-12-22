@@ -20,6 +20,8 @@ interface Props {
   onSave: () => void;
   onSaveAs: () => void;
   onPrint: () => void;
+  /** Absent for formats that are already a PDF or cannot be laid out for print. */
+  onSaveAsPdf?: () => void;
   onClose: () => void;
   onChangeView: (v: ViewMode) => void;
   onEditImageExternal?: () => void;
@@ -42,6 +44,7 @@ function DocumentMenusImpl({
   onSave,
   onSaveAs,
   onPrint,
+  onSaveAsPdf,
   onClose,
   onChangeView,
   onEditImageExternal,
@@ -54,6 +57,7 @@ function DocumentMenusImpl({
   | "onSave"
   | "onSaveAs"
   | "onPrint"
+  | "onSaveAsPdf"
   | "onClose"
   | "onChangeView"
   | "onEditImageExternal"
@@ -69,6 +73,7 @@ function DocumentMenusImpl({
         onSave={onSave}
         onSaveAs={onSaveAs}
         onPrint={onPrint}
+        onSaveAsPdf={onSaveAsPdf}
         onClose={onClose}
         onChangeView={onChangeView}
         onEditImageExternal={onEditImageExternal}
@@ -86,6 +91,7 @@ function DocumentMenusImpl({
       onSave={onSave}
       onSaveAs={onSaveAs}
       onPrint={onPrint}
+        onSaveAsPdf={onSaveAsPdf}
       onClose={onClose}
       onChangeView={onChangeView}
       onEditImageExternal={onEditImageExternal}
@@ -203,6 +209,8 @@ function NativeDocumentMenus(
     | "onSave"
     | "onSaveAs"
     | "onPrint"
+    | "onSaveAsPdf"
+  | "onSaveAsPdf"
     | "onClose"
     | "onChangeView"
     | "onEditImageExternal"
@@ -309,6 +317,14 @@ function DocxMenus({
               }}
             >
               Print
+            </Item>
+            <Item
+              onRun={() => {
+                api.saveAsPdf();
+                close();
+              }}
+            >
+              Save as PDF…
             </Item>
             <Item
               hint={shortcutLabel("mod+w")}
@@ -461,6 +477,7 @@ function TextMenus({
   onSave,
   onSaveAs,
   onPrint,
+  onSaveAsPdf,
   onClose,
   onChangeView,
   onEditImageExternal,
@@ -471,6 +488,8 @@ function TextMenus({
   onSave: () => void;
   onSaveAs: () => void;
   onPrint: () => void;
+  /** Absent for formats that are already a PDF or cannot be laid out for print. */
+  onSaveAsPdf?: () => void;
   onClose: () => void;
   onChangeView: (v: ViewMode) => void;
   onEditImageExternal?: () => void;
@@ -551,6 +570,16 @@ function TextMenus({
             >
               Print
             </Item>
+            {onSaveAsPdf && (
+              <Item
+                onRun={() => {
+                  onSaveAsPdf();
+                  close();
+                }}
+              >
+                Save as PDF…
+              </Item>
+            )}
             <Item
               hint={shortcutLabel("mod+w")}
               onRun={() => {
@@ -748,6 +777,8 @@ function ViewSwitch({
   if (format !== "md" && format !== "mdx") return null;
   const first = "Page";
   const sourceOpen = view === "source";
+  const bothOn = view === "both";
+  const pageOn = !sourceOpen && !bothOn;
   const seg = (on: boolean) =>
     `vr-press vr-focus h-7 rounded-full px-2.5 ${
       on ? "bg-copper/[0.14] text-copper-hi" : "text-muted-2 hover:bg-ink/40 hover:text-paper"
@@ -756,14 +787,26 @@ function ViewSwitch({
     <div role="group" aria-label="View" className="flex items-center gap-0.5 select-none">
       <button
         type="button"
-        aria-pressed={!sourceOpen}
+        aria-pressed={pageOn}
         aria-label={format === "md" ? "Show live editor" : "Show MDX preview"}
         title={format === "md" ? "Live editor" : "Preview"}
         onClick={() => onChangeView("preview")}
-        className={seg(!sourceOpen)}
+        className={seg(pageOn)}
       >
         {first}
       </button>
+      {format === "md" && (
+        <button
+          type="button"
+          aria-pressed={bothOn}
+          aria-label="Show page and Markdown source side by side"
+          title="Page and source side by side"
+          onClick={() => onChangeView("both")}
+          className={seg(bothOn)}
+        >
+          Both
+        </button>
+      )}
       <button
         type="button"
         aria-pressed={sourceOpen}

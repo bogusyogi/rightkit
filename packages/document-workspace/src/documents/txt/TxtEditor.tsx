@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { EditorView } from "@codemirror/view";
 import type { SearchProvider } from "@rightkit/document-core/documents/types";
 import { useSettings } from "@rightkit/document-core/settings/settings";
@@ -13,10 +13,15 @@ export {
   sourceDiagnostics,
 } from "./sourceFormatting.js";
 import { viewRightTheme } from "./sourceTheme.js";
+import { txtProfileForPath, type TxtCodeFormat } from "./txtFormats.js";
 import { SourceEditorToolbar } from "./SourceEditorToolbar.js";
 import { DocumentToolbarSearch, type DocumentSearchMode } from "@rightkit/document-core/documents/DocumentToolbarFind";
 import { useSourceSearch } from "./useSourceSearch.js";
 import { useTextEditorCommands } from "./useTextEditorCommands.js";
+import {
+  subscribePendingSearchJump,
+  takePendingSearchJump,
+} from "../../app/sidebar/search/pendingSearchJump.js";
 import { useCodeMirrorSourceEditor } from "./useCodeMirrorSourceEditor.js";
 import { printDocumentContent } from "@rightkit/document-core/app/documentPrinting";
 import { logError } from "@rightkit/document-core/state/diagnostics";
@@ -131,7 +136,12 @@ export function TextEditor({
   const [showInvisibles, setShowInvisibles] = useState(false);
   const [goLineOpen, setGoLineOpen] = useState(false);
   const [goLineValue, setGoLineValue] = useState("");
-  const useReadingFont = language === "plain" && !mono;
+  const profile = useMemo(() => txtProfileForPath(documentPath ?? ""), [documentPath]);
+  // Code and data files (by extension) get line numbers, folding and colouring; other plain text keeps
+  // its line-select gutter.
+  const codeFormat: TxtCodeFormat | null = language === "plain" ? profile.code : null;
+  // Prose reads in the document font; code, data and logs line up in the fixed-width one.
+  const useReadingFont = language === "plain" && !mono && !codeFormat && profile.kind !== "log";
   // Memoize the theme so the SAME extension instance flows into both the initial `themeCompartment.of`
   // and the reconfigure effect. Rebuilding it per render churned CodeMirror's StyleModule (each
   // EditorView.theme() mints a new generated class, and the editor could end up tagged with a class
@@ -209,6 +219,7 @@ export function TextEditor({
     documentPath,
     externalHistory: externalHistory || Boolean(coreHistory),
     formatFromEditor,
+    codeFormat,
     hostRef,
     initialViewState,
     language,
@@ -242,6 +253,17 @@ export function TextEditor({
     wrapInline,
     markdownCore: coreHistory,
   });
+
+  // Folder-search jump: consume it once the view exists, on mount or when it is queued while open.
+  const applyPendingSearchJump = useCallback(() => {
+    if (!viewRef.current || !documentPath) return;
+    const jump = takePendingSearchJump(documentPath);
+    if (jump) goToLine(jump.line);
+  }, [documentPath, goToLine, viewRef]);
+  useEffect(() => {
+    applyPendingSearchJump();
+    return subscribePendingSearchJump(applyPendingSearchJump);
+  }, [applyPendingSearchJump]);
 
   // Inactive panes are hidden with `content-visibility: hidden`; when one is shown again CodeMirror
   // re-measures from estimated line heights and lands on the wrong offset. Remember the offset the

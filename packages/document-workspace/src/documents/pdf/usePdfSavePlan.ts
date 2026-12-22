@@ -121,6 +121,9 @@ export function usePdfSavePlan({
   const reloadRequiredRef = useRef(false);
   const reloadPendingNewerEditsRef = useRef(false);
   const preservedUnsavedEditsRef = useRef(false);
+  // Ids of markup commands already written to disk by a successful save. Such a mark is never sent
+  // again, so a second save cannot write it twice even if the session still lists it.
+  const writtenMarkupIdsRef = useRef<Set<string>>(new Set());
   // biome-ignore lint/correctness/useExhaustiveDependencies: refs arrive as stable hook params
   const buildSavePlan = useCallback(async (): Promise<PdfSavePlan> => {
     if (reloadRequiredRef.current) {
@@ -135,11 +138,14 @@ export function usePdfSavePlan({
     const initialAnnotationState = pdfEditor.annotationStateToken();
     const committed = handleCommitDraft(); // §10.1 step 1: commit active valid draft first
     const latestCommands = latestSourceCommands(editSession);
-    const sourceCommands =
+    const allCommands =
       committed && !latestCommands.some((command) => command.id === committed.id)
         ? [...latestCommands, committed]
         : latestCommands;
-    const savedSourceSignature = sourceCommandSignature(sourceCommands);
+    const sourceCommands = allCommands.filter(
+      (command) => !(command.kind === "addMarkup" && writtenMarkupIdsRef.current.has(command.id)),
+    );
+    const savedSourceSignature = sourceCommandSignature(allCommands);
     const savedEditSignature = latestEditSignature(editSession);
     // An annotation-only save (or a save right after Save As, before any page was ever clicked for
     // source editing) never populated sourceShaRef via handlePageClick's inspectPage call — inspect
@@ -248,6 +254,9 @@ export function usePdfSavePlan({
         // them and leave the next annotation save serializing an obsolete base.
         pageGraphsRef.current = new Map();
         pageGraphsGenRef.current++;
+        for (const command of sourceCommands) {
+          if (command.kind === "addMarkup") writtenMarkupIdsRef.current.add(command.id);
+        }
         sourceShaRef.current = result.committedSha256;
         if (newerSourceEdits || !annotationsCheckpointed) {
           reloadRequiredRef.current = true;

@@ -18,7 +18,15 @@ import {
   IconDraw,
   IconHighlight,
   IconImage,
+  IconUnderline,
+  IconStrikethrough,
+  IconSignature,
+  IconNotes,
+  IconPresent,
 } from "./toolbarIcons.js";
+import { PdfMoreToolsMenu } from "./PdfMoreToolsMenu.js";
+import type { PdfSidePanelKind } from "./PdfSidePanel.js";
+import type { PdfMarkupKind } from "./pdfEditModel.js";
 import { DocBar } from "@rightkit/document-core/app/shell/docBar";
 
 // Maps each Stage 1 annotation-editor tool (defined in pdfEditor.ts, kept dependency-free of
@@ -36,6 +44,12 @@ const EDITOR_TOOL_ICON: Partial<Record<PdfEditorMode, ReactNode>> = {
 export function PdfToolbar({
   panel,
   hasOutline,
+  sidePanel = null,
+  onToggleSidePanel,
+  onPresent,
+  onMarkSelection,
+  onOpenSignature,
+  hasFormFields = false,
   current,
   numPages,
   pageDraft,
@@ -74,6 +88,18 @@ export function PdfToolbar({
 }: {
   panel: null | "outline" | "thumbs";
   hasOutline: boolean;
+  /** Right-hand panel currently open, if any. */
+  sidePanel?: PdfSidePanelKind | null;
+  /** Opens (or, when already open, closes) a right-hand panel. */
+  onToggleSidePanel?: (kind: PdfSidePanelKind) => void;
+  /** Starts full-screen presentation of the open document. Available in Read. */
+  onPresent?: () => void;
+  /** Underline or strike the current text selection. Edit only. */
+  onMarkSelection?: (markup: PdfMarkupKind) => void;
+  /** Opens the drawn-signature dialog. Edit only. */
+  onOpenSignature?: () => void;
+  /** Whether the file has fillable form fields; the Fill form item appears only then. */
+  hasFormFields?: boolean;
   current: number;
   numPages: number;
   pageDraft: string | null;
@@ -174,6 +200,29 @@ export function PdfToolbar({
             <span className="flex-shrink-0 whitespace-nowrap font-mono text-muted-2">
               / {numPages || "…"}
             </span>
+            {onToggleSidePanel && (
+              <button
+                type="button"
+                aria-label="Notes and highlights"
+                aria-pressed={sidePanel === "notes"}
+                title="Notes and highlights"
+                className={capsuleBtn(sidePanel === "notes")}
+                onClick={() => onToggleSidePanel("notes")}
+              >
+                <IconNotes />
+              </button>
+            )}
+            {onPresent && (
+              <button
+                type="button"
+                aria-label="Present full screen"
+                title="Present full screen"
+                className={capsuleBtn(false)}
+                onClick={onPresent}
+              >
+                <IconPresent />
+              </button>
+            )}
             {/* Markup group — Edit only; every markup/edit affordance hides in Read. */}
             {!readOnly && (
               <>
@@ -222,6 +271,46 @@ export function PdfToolbar({
                       />
                     )}
                   </>
+                )}
+                {onMarkSelection && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onMarkSelection("underline")}
+                      aria-label="Underline selected text"
+                      title="Underline selected text"
+                      className={capsuleBtn(false)}
+                    >
+                      <IconUnderline />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onMarkSelection("strikeOut")}
+                      aria-label="Strike through selected text"
+                      title="Strike through selected text"
+                      className={capsuleBtn(false)}
+                    >
+                      <IconStrikethrough />
+                    </button>
+                  </>
+                )}
+                {onOpenSignature && (
+                  <button
+                    type="button"
+                    onClick={onOpenSignature}
+                    aria-label="Place a drawn signature"
+                    title="Place a drawn signature (an image of ink, not a certificate)"
+                    className={capsuleBtn(false)}
+                  >
+                    <IconSignature />
+                  </button>
+                )}
+                {onToggleSidePanel && (
+                  <PdfMoreToolsMenu
+                    hasFormFields={!!hasFormFields}
+                    currentPageScanned={!!currentPageScanned}
+                    onOpen={onToggleSidePanel}
+                  />
                 )}
                 {editorDirty && (
                   <span

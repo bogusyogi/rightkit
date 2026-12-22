@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.17
+
+- Added `save_pdf::save_webview_pdf`: writes the window's print layout to a PDF file without a dialog, through AppKit on macOS and WebView2 on Windows. The file is written beside its destination and moved into place only when it is complete.
+
 ## 0.8.16
 
 - `window_state::restoreable_state` clamps a restored window's size and position against the monitor's work area, not the whole monitor, and `restore` leaves room for the window frame. `windows::fit_to_work_area` takes the window frame off before it sets the size, so a fitted window with a title bar no longer grows, and it sets the size only when that changes (rightkit#1022).

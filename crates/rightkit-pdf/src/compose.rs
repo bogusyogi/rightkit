@@ -95,10 +95,10 @@ use crate::inspect::{
     ContentBudget, ReencodeFailure,
 };
 use crate::model::{
-    document_sha256, effective_pdf_edit_commands, ComposedCandidate, GapNumber, GlyphSourceAddress,
-    Matrix, PdfColor, PdfEditCommand, PdfEditError, PdfFontResolver, PdfOcrBackgroundProof,
-    PdfPageGraph, PdfPoint, PdfRect, PdfSourceLocator, PdfSourceSpan, PdfTextAppearance,
-    PdfTextEditState, PdfTextIsland, ResolvedPdfFont, RunItem,
+    document_sha256, effective_pdf_edit_commands, validate_markup, ComposedCandidate, GapNumber,
+    GlyphSourceAddress, Matrix, PdfColor, PdfEditCommand, PdfEditError, PdfFontResolver,
+    PdfMarkupKind, PdfOcrBackgroundProof, PdfPageGraph, PdfPoint, PdfRect, PdfSourceLocator,
+    PdfSourceSpan, PdfTextAppearance, PdfTextEditState, PdfTextIsland, ResolvedPdfFont, RunItem,
 };
 
 /// Slack, in device-space points, when a replacement's measured width is compared with the
@@ -236,6 +236,13 @@ pub fn compose_candidate_on_base(
                 *background_proof,
                 fonts,
             )?,
+            PdfEditCommand::AddMarkup {
+                id,
+                page,
+                markup,
+                quads,
+                color,
+            } => apply_add_markup(&mut doc, id, *page, *markup, quads, *color)?,
         };
         if let Some(block) = block {
             isolated.push((slot, block));
@@ -1352,6 +1359,204 @@ fn apply_add_text(
             ),
         )),
     ))
+}
+
+/// Writes one standard `/Underline` or `/StrikeOut` annotation on `page` and appends it to the
+/// page's `/Annots`. The page's content streams and resources are not touched; the annotation
+/// carries its own appearance stream so readers that ignore `/AP` regeneration still draw it.
+fn apply_add_markup(
+    doc: &mut Document,
+    id: &str,
+    page: u32,
+    markup: PdfMarkupKind,
+    quads: &[f64],
+    color: PdfColor,
+) -> Result<(u32, Option<Isolated>), PdfEditError> {
+    if doc.is_encrypted() {
+        return Err(PdfEditError::EncryptedDocument);
+    }
+    validate_markup(id, quads, &color)?;
+    let page_id = pages_lookup(doc, page)?;
+
+    let boxes: Vec<[f64; 4]> = quads.as_chunks::<8>().0.iter().map(quad_bounds).collect();
+    let mut rect = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    for bounds in &boxes {
+        rect[0] = rect[0].min(bounds[0]);
+        rect[1] = rect[1].min(bounds[1]);
+        rect[2] = rect[2].max(bounds[2]);
+        rect[3] = rect[3].max(bounds[3]);
+    }
+    let rect = [rect[0] - 1.0, rect[1] - 1.0, rect[2] + 1.0, rect[3] + 1.0];
+    let rect_objects: Vec<Object> = rect.iter().map(|value| number_object(*value)).collect();
+
+    let operations = markup_appearance_operations(markup, &boxes, color);
+    let mut content = Content::decode(&[]).map_err(|_| PdfEditError::MalformedContent)?;
+    content.operations = operations;
+    let encoded = content
+        .encode()
+        .map_err(|_| PdfEditError::MalformedContent)?;
+    let appearance_id = doc.add_object(Stream::new(
+        dictionary! {
+            "Type" => Object::Name(b"XObject".to_vec()),
+            "Subtype" => Object::Name(b"Form".to_vec()),
+            "BBox" => Object::Array(rect_objects.clone()),
+            "Resources" => Object::Dictionary(Dictionary::new()),
+        },
+        encoded,
+    ));
+
+    let subtype: &[u8] = match markup {
+        PdfMarkupKind::Underline => b"Underline",
+        PdfMarkupKind::StrikeOut => b"StrikeOut",
+    };
+    let quad_objects: Vec<Object> = quads.iter().map(|value| number_object(*value)).collect();
+    let colour_objects = vec![
+        number_object(color.r),
+        number_object(color.g),
+        number_object(color.b),
+    ];
+    let annotation = dictionary! {
+        "Type" => Object::Name(b"Annot".to_vec()),
+        "Subtype" => Object::Name(subtype.to_vec()),
+        "Rect" => Object::Array(rect_objects),
+        "QuadPoints" => Object::Array(quad_objects),
+        "C" => Object::Array(colour_objects),
+        "CA" => number_object(color.alpha),
+        "F" => Object::Integer(4),
+        "M" => Object::String(pdf_date_now().into_bytes(), StringFormat::Literal),
+        "NM" => Object::String(id.as_bytes().to_vec(), StringFormat::Literal),
+        "AP" => Object::Dictionary(dictionary! {
+            "N" => Object::Reference(appearance_id),
+        }),
+    };
+    let annotation_id = doc.add_object(annotation);
+    append_page_annotation(doc, page_id, annotation_id)?;
+    Ok((page, None))
+}
+
+/// Bounding box `[min x, min y, max x, max y]` of one quad (eight numbers, four corners).
+fn quad_bounds(quad: &[f64; 8]) -> [f64; 4] {
+    let mut bounds = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    for &[x, y] in quad.as_chunks::<2>().0 {
+        bounds[0] = bounds[0].min(x);
+        bounds[1] = bounds[1].min(y);
+        bounds[2] = bounds[2].max(x);
+        bounds[3] = bounds[3].max(y);
+    }
+    bounds
+}
+
+/// Strokes one line per quad: underline along the bottom edge, strikeout through the middle.
+/// Quads are axis-aligned boxes, so text on a rotated page gets a box-aligned line.
+fn markup_appearance_operations(
+    markup: PdfMarkupKind,
+    boxes: &[[f64; 4]],
+    color: PdfColor,
+) -> Vec<Operation> {
+    let mut operations = vec![
+        Operation::new("q", vec![]),
+        Operation::new(
+            "RG",
+            vec![
+                number_object(color.r),
+                number_object(color.g),
+                number_object(color.b),
+            ],
+        ),
+    ];
+    for bounds in boxes {
+        let height = bounds[3] - bounds[1];
+        let width = (height * 0.07).max(0.5);
+        let y = match markup {
+            PdfMarkupKind::Underline => bounds[1] + width,
+            PdfMarkupKind::StrikeOut => (bounds[1] + bounds[3]) / 2.0,
+        };
+        operations.push(Operation::new("w", vec![number_object(width)]));
+        operations.push(Operation::new(
+            "m",
+            vec![number_object(bounds[0]), number_object(y)],
+        ));
+        operations.push(Operation::new(
+            "l",
+            vec![number_object(bounds[2]), number_object(y)],
+        ));
+        operations.push(Operation::new("S", vec![]));
+    }
+    operations.push(Operation::new("Q", vec![]));
+    operations
+}
+
+/// Appends `annotation_id` to the page's `/Annots`, creating the array when the page has none.
+/// An indirect `/Annots` array is copied inline into the page, which keeps the page's other
+/// entries untouched.
+fn append_page_annotation(
+    doc: &mut Document,
+    page_id: ObjectId,
+    annotation_id: ObjectId,
+) -> Result<(), PdfEditError> {
+    let existing = doc
+        .get_dictionary(page_id)
+        .map_err(|_| PdfEditError::MalformedContent)?
+        .get(b"Annots")
+        .ok()
+        .cloned();
+    let mut items = match existing {
+        None => Vec::new(),
+        Some(Object::Array(items)) => items,
+        Some(Object::Reference(array_id)) => match doc.get_object(array_id) {
+            Ok(Object::Array(items)) => items.clone(),
+            _ => return Err(PdfEditError::MalformedContent),
+        },
+        Some(_) => return Err(PdfEditError::MalformedContent),
+    };
+    items.push(Object::Reference(annotation_id));
+    let page = doc
+        .get_object_mut(page_id)
+        .and_then(Object::as_dict_mut)
+        .map_err(|_| PdfEditError::MalformedContent)?;
+    page.set("Annots", Object::Array(items));
+    Ok(())
+}
+
+/// Current time as a PDF date string (`D:YYYYMMDDHHMMSSZ00'00'`, UTC), for `/M`.
+fn pdf_date_now() -> String {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or(0);
+    let days = seconds.div_euclid(86_400);
+    let secs_of_day = seconds.rem_euclid(86_400);
+    // Howard Hinnant's civil-from-days, proleptic Gregorian.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!(
+        "D:{year:04}{month:02}{day:02}{:02}{:02}{:02}Z00'00'",
+        secs_of_day / 3600,
+        (secs_of_day % 3600) / 60,
+        secs_of_day % 60
+    )
 }
 
 /// Covers one OCR line's proven near-uniform background, then appends a fresh Type0 text object.

@@ -126,6 +126,9 @@ struct SaveTokenRecord {
     source_sha256: String,
     candidate_bytes: Vec<u8>,
     created_at: Instant,
+    /// Set by [`PdfSaveTokenStore::restrict_to_new_file`]: the candidate is not a new version of
+    /// its source (a split-out part of it), so it must never replace that source.
+    new_file_only: bool,
 }
 
 #[derive(Default)]
@@ -176,6 +179,7 @@ impl PdfSaveTokenStore {
                 source_sha256: source_sha256.to_string(),
                 candidate_bytes,
                 created_at: Instant::now(),
+                new_file_only: false,
             },
         );
         token
@@ -207,6 +211,28 @@ impl PdfSaveTokenStore {
         inner
             .tokens
             .get(token)
+            .map(|record| record.source_path.clone())
+    }
+
+    /// Marks a staged candidate as a new document: committing it over its own source is refused.
+    /// For a candidate that holds only part of the source, such as split-out pages. Returns
+    /// `false` when the token is unknown.
+    pub fn restrict_to_new_file(&self, token: &str) -> bool {
+        let mut inner = self.inner.lock().expect("token store mutex poisoned");
+        inner
+            .tokens
+            .get_mut(token)
+            .map(|record| record.new_file_only = true)
+            .is_some()
+    }
+
+    /// The source a new-document candidate must not replace; `None` for an ordinary candidate.
+    pub(crate) fn protected_source_of(&self, token: &str) -> Option<String> {
+        let inner = self.inner.lock().expect("token store mutex poisoned");
+        inner
+            .tokens
+            .get(token)
+            .filter(|record| record.new_file_only)
             .map(|record| record.source_path.clone())
     }
 
@@ -443,19 +469,21 @@ pub fn select_compose_base<'a>(
 pub fn expected_text_checks(commands: &[PdfEditCommand]) -> Vec<ExpectedTextCheck> {
     effective_pdf_edit_commands(commands)
         .into_iter()
-        .map(|command| match command {
-            PdfEditCommand::ReplaceSourceText { locator, after, .. } => ExpectedTextCheck {
+        .filter_map(|command| match command {
+            PdfEditCommand::ReplaceSourceText { locator, after, .. } => Some(ExpectedTextCheck {
                 page: locator.page,
                 text: after.text.clone(),
-            },
-            PdfEditCommand::AddText { page, text, .. } => ExpectedTextCheck {
+            }),
+            PdfEditCommand::AddText { page, text, .. } => Some(ExpectedTextCheck {
                 page: *page,
                 text: text.clone(),
-            },
-            PdfEditCommand::CorrectOcrLine { page, text, .. } => ExpectedTextCheck {
+            }),
+            PdfEditCommand::CorrectOcrLine { page, text, .. } => Some(ExpectedTextCheck {
                 page: *page,
                 text: text.clone(),
-            },
+            }),
+            // Markup adds no text, so there is no text to find after composition.
+            PdfEditCommand::AddMarkup { .. } => None,
         })
         .collect()
 }
@@ -512,8 +540,14 @@ where
 {
     let record = store.consume(token)?;
     let target = target_path.unwrap_or_else(|| record.source_path.clone());
+    let targets_source = same_file(&record.source_path, &target);
 
-    if same_file(&record.source_path, &target) {
+    // A new-document candidate (a split) must never replace the file it was cut from. Refused
+    // here so every caller of this function gets the guard, not only `commit.rs`'s commit path.
+    if record.new_file_only && targets_source {
+        return Err(PdfEditError::WriteConflict);
+    }
+    if targets_source {
         let current_bytes = read_current_source_for_recheck(&record.source_path)?;
         let current_sha256 = document_sha256(&current_bytes);
         if current_sha256 != record.source_sha256 {

@@ -505,6 +505,15 @@ where
         return Err(PdfEditError::WriteConflict.into());
     }
 
+    // A candidate that is only part of its source must never replace it, by any name the source
+    // has. A source that cannot be read back is treated as the destination, the safe direction.
+    if let Some(source) = store.protected_source_of(token) {
+        let source = FileIdentity::try_of(Path::new(&source));
+        if source.map_or(true, |source| source.same_file(&identity)) {
+            return Err(PdfEditError::WriteConflict.into());
+        }
+    }
+
     let (_source, bytes, result) = resolve_commit_with(
         store,
         token,
