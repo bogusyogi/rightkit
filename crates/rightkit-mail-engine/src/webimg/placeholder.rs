@@ -30,7 +30,7 @@ pub(super) fn tracker_placeholder_hash() -> Result<String, String> {
     // Not memoized: the entry can be cleared or evicted, and a failed write
     // must be retried.
     let id = image_id(placeholder_key());
-    if cache()?.get(&image_slot(&id)).is_some() {
+    if crate::attach_cache::read_sealed(cache()?, &image_slot(&id)).is_some() {
         return Ok(id);
     }
     let img: ImageBuffer<Rgba<u8>, Vec<u8>> = ImageBuffer::from_pixel(1, 1, Rgba([0, 0, 0, 0]));

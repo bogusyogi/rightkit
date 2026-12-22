@@ -3,6 +3,7 @@
 ## 0.1.0
 - `list_threads` takes an optional `page` (`unreadOnly`, `sort`, `before`, `limit`); new `count_threads` command.
 - Native notifications for new mail and ended snoozes, posted while the webview is suspended; they follow the `notify`, `sound` and `notifyAccounts` preferences and name no sender or subject while locked.
+- `clear_attachment_cache` command, which also clears the image cache; `scan_file` scans only files in the Downloads folder.
 
 - `search_threads` takes an optional `offset` for relevance order.
 - `undo_labels` command; `bulk_action` and `relabel` return the labels they changed.

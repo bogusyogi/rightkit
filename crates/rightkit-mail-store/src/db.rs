@@ -57,6 +57,7 @@ use rightkit_db::encrypted_lifecycle::{
 };
 use rightkit_db::rusqlite::{params, Connection, OptionalExtension};
 use rightkit_db::{CacheProfile, DbOptions, DurabilityProfile, ReadPool, ReadPoolOptions};
+use rightkit_google_apis::attachments::AttachmentMeta;
 use rightkit_google_apis::gmail::{FetchedMessage, LabelInfo};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -75,7 +76,12 @@ pub fn open_default() -> Result<OpenResult, String> {
     let (base, _) = data_dir::data_dir_checked()?;
     rightkit_fs::ensure_private_dir(&base).map_err(|e| format!("create data dir failed: {e}"))?;
     let db_path = base.join(db_file());
-    open_at(db_path)
+    let opened = open_at(db_path);
+    if opened.is_ok() {
+        // Opening the caches removes any plaintext files an earlier version left.
+        let _ = crate::attach_cache::cache_set();
+    }
+    opened
 }
 /// Open (or, only when no file is there, create) the encrypted database at `db_path`.
 ///
@@ -209,6 +215,7 @@ fn finish_open_with(
         .map_err(|e| format!("enable fk: {e}"))?;
     migration_gate::gate_and_migrate(&conn, db_path, key, policy)?;
     ensure_runtime_schema(&conn)?;
+    drop_repeated_attachment_rows(&conn)?;
     let _ = rightkit_db::optimize_on_open(&conn);
     Ok(OpenResult {
         conn,
@@ -533,22 +540,110 @@ fn upsert_messages(
             )
             .map_err(|e| format!("insert body(html): {e}"))?;
         }
-        for a in &m.attachments {
-            conn.execute(
-                "INSERT OR REPLACE INTO attachments
-                   (account_id, message_id, attachment_id, filename, mime_type, size)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    account_id,
-                    m.id,
-                    a.attachment_id,
-                    a.filename,
-                    a.mime_type,
-                    a.size
-                ],
-            )
-            .map_err(|e| format!("insert attachment: {e}"))?;
+        // Gmail issues new attachment ids on every fetch of the same message. The first ones are
+        // kept: a second set would duplicate the rows and orphan the cached bytes.
+        if !m.attachments.is_empty()
+            && list_message_attachments(conn, account_id, &m.id)?.is_empty()
+        {
+            for a in &m.attachments {
+                let row = (&*a.attachment_id, &*a.filename, &*a.mime_type, a.size);
+                insert_attachment(conn, account_id, &m.id, row)?;
+            }
         }
+    }
+    Ok(())
+}
+fn insert_attachment(
+    conn: &Connection,
+    account_id: &str,
+    message_id: &str,
+    (attachment_id, filename, mime_type, size): (&str, &str, &str, i64),
+) -> Result<(), String> {
+    conn.execute(
+        "INSERT OR REPLACE INTO attachments
+           (account_id, message_id, attachment_id, filename, mime_type, size)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            account_id,
+            message_id,
+            attachment_id,
+            filename,
+            mime_type,
+            size
+        ],
+    )
+    .map_err(|e| format!("insert attachment: {e}"))?;
+    Ok(())
+}
+/// Earlier versions stored a message's attachments again under new ids on each fetch. Such rows
+/// cannot be told from two real files with the same name, type and size, so, once, every message
+/// holding a repeat loses its rows and its next listing is fetched and stored again.
+fn drop_repeated_attachment_rows(conn: &Connection) -> Result<(), String> {
+    const DONE: &str = "attachment_rows_repaired";
+    if get_setting(conn, DONE)?.is_some() {
+        return Ok(());
+    }
+    in_txn(conn, || {
+        conn.execute(
+            "DELETE FROM attachments
+              WHERE (account_id, message_id) IN (
+                SELECT account_id, message_id FROM attachments
+                 GROUP BY account_id, message_id, filename, mime_type, size
+                HAVING COUNT(*) > 1)",
+            [],
+        )
+        .map_err(|e| format!("repair attachments: {e}"))?;
+        set_setting(conn, DONE, "1")
+    })
+}
+/// The locally stored attachments of a message.
+pub fn list_message_attachments(
+    conn: &Connection,
+    account_id: &str,
+    message_id: &str,
+) -> Result<Vec<AttachmentMeta>, String> {
+    let failed = |e: rightkit_db::rusqlite::Error| format!("list attachments: {e}");
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT attachment_id, COALESCE(filename, ''), COALESCE(mime_type, ''),
+                    COALESCE(size, 0)
+               FROM attachments
+              WHERE account_id = ?1 AND message_id = ?2
+              ORDER BY rowid",
+        )
+        .map_err(failed)?;
+    let rows = stmt
+        .query_map(params![account_id, message_id], |r| {
+            Ok(AttachmentMeta {
+                attachment_id: r.get(0)?,
+                filename: r.get(1)?,
+                mime_type: r.get(2)?,
+                size: r.get(3)?,
+            })
+        })
+        .map_err(failed)?;
+    rows.collect::<Result<_, _>>().map_err(failed)
+}
+/// Keep a listing fetched from Gmail for a stored message that has none, so it opens offline.
+pub fn save_message_attachments(
+    conn: &Connection,
+    account_id: &str,
+    message_id: &str,
+    attachments: &[AttachmentMeta],
+) -> Result<(), String> {
+    let stored: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE account_id = ?1 AND id = ?2)",
+            params![account_id, message_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| format!("list attachments: {e}"))?;
+    if !stored || !list_message_attachments(conn, account_id, message_id)?.is_empty() {
+        return Ok(());
+    }
+    for a in attachments {
+        let row = (&*a.attachment_id, &*a.filename, &*a.mime_type, a.size);
+        insert_attachment(conn, account_id, message_id, row)?;
     }
     Ok(())
 }

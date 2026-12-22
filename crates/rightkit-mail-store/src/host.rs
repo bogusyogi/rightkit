@@ -52,6 +52,12 @@ pub trait MailStoreHost: Send + Sync {
     fn legacy_staging_accounts(&self) -> Vec<String> {
         Vec::new()
     }
+    /// The key that encrypts the cached attachment and image files, kept by the host in the OS
+    /// credential store and minted there on first use. `Err` keeps cached entries readable only by
+    /// this process.
+    fn cache_key(&self) -> Result<[u8; 32], String> {
+        Err("this host keeps no cache key".to_string())
+    }
     /// The data folder and how it was chosen, or the refusal for a half-set test selection.
     fn data_dir_checked(&self) -> Result<(PathBuf, DirKind), String>;
     /// This build's channel and short commit id.

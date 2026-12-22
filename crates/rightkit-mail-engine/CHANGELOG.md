@@ -3,6 +3,7 @@
 ## 0.1.0
 - `mail.list_threads` pages by cursor with optional `unread_only`, `sort`, `limit`; new `mail.count_threads`.
 - Mail is polled every 15 s while the window is focused (`sync.set_focus`); new unread inbox mail and ended snoozes are events (`NewMail`, `SnoozeDue`); download-all runs in its own loop at 150 messages a minute per account and waits when Gmail asks.
+- Attachment lists and inline images work offline, `mail.clear_attachment_cache` is new, the cache key is kept in the OS credential store and saved files are marked as downloaded on macOS.
 
 - `mail.search_threads` takes an optional `offset` for relevance order.
 - `mail.bulk_action` takes `mute`; it and `mail.relabel` report the labels they changed, and the new `mail.undo_labels` reverses exactly those, offline included; `mail.snooze_thread` and `mail.unsnooze_thread` return the wake time they replaced.

@@ -2,6 +2,7 @@
 
 ## 0.4.0
 - Fix: the thread list pages to the oldest local thread (`list_threads` cursor, unread, sort, limit; new `count_threads` / `countThreads`), then loads older mail from Gmail; `loadThreads(grow)` keeps loaded pages; `threads-invalidated` reloads.
+- Add `clearAttachmentCache`, `usePrivacySettings().attachments.clearCache` and the `attachmentCacheCleared` label.
 
 - Search covers all mail but Spam and Trash by default (`searchHere` narrows), ranks by relevance, reports rejected queries (`searchError`), debounces about 200 ms; `useMeaningReady` no longer polls.
 - `useNewMailPoll` no longer polls or notifies: it follows the shell's `mail-new` event, refreshes counts and chimes only when desktop notifications are off.

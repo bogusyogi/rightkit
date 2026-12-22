@@ -5,6 +5,7 @@ import { useAppStore } from "../store/index.js";
 import {
   archiveProgress,
   cancelDownloadAll,
+  clearAttachmentCache,
   clearImageCache,
   getBlockTrackers,
   getImagePolicy,
@@ -97,6 +98,12 @@ export function usePrivacySettings() {
       clearCache: () =>
         clearImageCache()
           .then((n) => showUndo(mailLabels().imageCacheCleared(n), [], ""))
+          .catch((e) => setErr(String(e))),
+    },
+    attachments: {
+      clearCache: () =>
+        clearAttachmentCache()
+          .then((n) => showUndo(mailLabels().attachmentCacheCleared(n), [], ""))
           .catch((e) => setErr(String(e))),
     },
     trackers: {

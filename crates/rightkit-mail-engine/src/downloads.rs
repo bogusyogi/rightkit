@@ -5,6 +5,6 @@
 use std::path::PathBuf;
 
 /// The user's Downloads folder.
-pub(crate) fn downloads_dir() -> Result<PathBuf, String> {
+pub fn downloads_dir() -> Result<PathBuf, String> {
     dirs::download_dir().ok_or_else(|| "no Downloads directory".to_string())
 }

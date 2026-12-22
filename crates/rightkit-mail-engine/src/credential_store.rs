@@ -11,9 +11,11 @@ use rightkit_credentials::db_adapter::CredentialsKeyStore;
 use rightkit_credentials::{
     create_rotation_lock_dir, Config, Interaction, Namespace, Store, WindowsTarget,
 };
+use rightkit_fs::{FileLock, LockOptions};
 use rightkit_mail_store::host::{KeyStoreError, ProtectedKeyStore};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use crate::host::host;
 
@@ -122,6 +124,31 @@ pub fn delete_named(cred_name: &str) -> Result<(), String> {
         .delete(account(cred_name)?)
         .map(|_| ())
         .map_err(|error| format!("credential delete failed: {error}"))
+}
+
+/// The key of the encrypted attachment and image caches, minted on first use. The mint holds a
+/// lock file and reads again under it, so two processes settle on one stored key.
+pub(crate) fn cache_key() -> Result<[u8; 32], String> {
+    let name = format!("{}content_cache_key", host().credentials.name_prefix);
+    let stored = || -> Result<Option<[u8; 32]>, String> {
+        Ok(read_named_result(&name)?
+            .and_then(|text| rightkit_crypto::base64_decode(&text).ok())
+            .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok()))
+    };
+    if let Some(key) = stored()? {
+        return Ok(key);
+    }
+    create_rotation_lock_dir(locks_dir()).map_err(|e| format!("cache key lock: {e}"))?;
+    let options = LockOptions::wait(Duration::from_secs(10)).labeled("content-cache-key");
+    let _lock = FileLock::acquire(&locks_dir().join("content-cache-key.lock"), &options)
+        .map_err(|e| format!("cache key lock: {e}"))?;
+    if let Some(key) = stored()? {
+        return Ok(key);
+    }
+    let mut fresh = [0u8; 32];
+    rightkit_crypto::random_fill(&mut fresh).map_err(|_| "no random source".to_string())?;
+    write_named(&name, &rightkit_crypto::base64_encode(&fresh))?;
+    stored()?.ok_or_else(|| "cache key was not stored".to_string())
 }
 
 /// The key slots of the encrypted database: the primary key, a change under way and the recovery

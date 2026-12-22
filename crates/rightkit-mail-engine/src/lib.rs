@@ -30,6 +30,7 @@ mod db_compaction;
 mod db_gate;
 mod diag;
 mod downloads;
+pub use downloads::downloads_dir;
 mod engine_api;
 mod fts_rebuild_job;
 pub mod host;

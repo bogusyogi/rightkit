@@ -160,6 +160,19 @@ pub async fn inline_images(
     refresh_token: &str,
     message_id: &str,
 ) -> Result<Vec<InlineImage>, String> {
+    inline_images_reporting(client_id, client_secret, refresh_token, message_id)
+        .await
+        .map(|(images, _)| images)
+}
+
+/// [`inline_images`], also saying whether every referenced image was fetched, so a caller keeps
+/// only a complete answer.
+pub async fn inline_images_reporting(
+    client_id: &str,
+    client_secret: &str,
+    refresh_token: &str,
+    message_id: &str,
+) -> Result<(Vec<InlineImage>, bool), String> {
     #[derive(Deserialize)]
     struct Msg {
         payload: Part,
@@ -185,6 +198,7 @@ pub async fn inline_images(
     walk_inline(&msg.payload, &mut refs);
 
     let mut out = Vec::with_capacity(refs.len());
+    let mut complete = true;
     for r in refs {
         // Prefer inline data; otherwise fetch by attachmentId.
         let bytes = if !r.data.is_empty() {
@@ -195,7 +209,10 @@ pub async fn inline_images(
             );
             match g.get_json::<AttachResp>(&aurl, &[]).await {
                 Ok(resp) => decode_b64url(&resp.data),
-                Err(_) => continue, // best-effort: skip the one that failed
+                Err(_) => {
+                    complete = false;
+                    continue; // best-effort: skip the one that failed
+                }
             }
         } else {
             continue;
@@ -209,5 +226,5 @@ pub async fn inline_images(
             data_b64: rightkit_crypto::base64_encode(&bytes),
         });
     }
-    Ok(out)
+    Ok((out, complete))
 }
