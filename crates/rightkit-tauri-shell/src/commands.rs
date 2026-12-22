@@ -51,9 +51,10 @@ pub(crate) fn guard_command(webview: &Webview<Wry>, command: &str) -> Result<(),
 pub const MAX_EXTERNAL_URL_BYTES: usize = 4096;
 
 /// The URL policy of `rk_shell_open_external` beyond the scheme check in `opener::open_checked`:
-/// bounded, and free of control characters (no embedded newline or NUL reaches the OS handler).
+/// bounded, and free of spaces (any Unicode whitespace) and control characters (no embedded newline
+/// or NUL reaches the OS handler). A space in a real URL is written `%20`.
 pub fn external_url_shape_allowed(url: &str) -> bool {
-    url.len() <= MAX_EXTERNAL_URL_BYTES && !url.chars().any(char::is_control)
+    url.len() <= MAX_EXTERNAL_URL_BYTES && !url.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
 /// Open an `http`, `https` or `mailto` link in the OS handler. This is the one `rk_shell_*` command
@@ -68,7 +69,7 @@ pub fn rk_shell_open_external(
 ) -> Result<(), String> {
     guard_command(&webview, "rk_shell_open_external").map_err(|e| e.to_string())?;
     if !external_url_shape_allowed(&url) {
-        return Err("blocked: the link is too long or holds a control character".into());
+        return Err("blocked: the link is too long or holds a space or control character".into());
     }
     crate::opener::open_checked(state.opener.as_ref(), &url)
 }

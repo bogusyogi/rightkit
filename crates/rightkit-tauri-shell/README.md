@@ -19,7 +19,7 @@ macOS applications locked to Tauri 2.11 must enable `tauri/macos-private-api` in
 | `content-devtools` | off | `tauri/devtools` | Required by `DevToolsPolicy::ContentOnly`. Only an app on the `right-release` allow-list (as defined by release policy) may ship it; see "DevTools policy". Never a default feature. |
 | `host-services` | off | `rightkit-app-settings` 0.3.0 | Shared host services (`src/host/`): settings bridge, write-only API-key slots, legal receipt, and the `HostCallerPolicy` that gates them. Adds the `rightkit_settings_*`, `rightkit_secrets_*`, `rightkit_legal_receipt_*` and `rightkit_preview_*` commands. |
 | `app-update` | off | `rightkit-app-update` 0.1.0 | Boot probation after an update and the allowlisted fetch bridge as host commands (`rightkit_boot_status`, `rightkit_boot_stage`, `rightkit_boot_ok`, `rightkit_boot_begin`, `rightkit_app_update_fetch`), behind `ServiceId::APP_UPDATE` (`HostServicesBuilder::app_update`). Implies `host-services`. |
-| `logs` | off | `rightkit-logs` 0.3.4 | Renderer log commands `rightkit_logs_write`, `rightkit_logs_collect`, `rightkit_logs_clear` (`src/logs_commands.rs`). `LogsConfig::clear_sources` makes clear cover the app's other logs, and `LogsConfig::settings` fills the bundle's `metadata.settings` (see Logs below). |
+| `logs` | off | `rightkit-logs` 0.3.4 | Renderer log commands `rightkit_logs_write`, `rightkit_logs_collect`, `rightkit_logs_clear`, `rightkit_logs_tail`, `rightkit_logs_clear_named`, `rightkit_logs_reveal` (`src/logs_commands.rs`). `LogsConfig::clear_sources` makes clear cover the app's other logs, and `LogsConfig::settings` fills the bundle's `metadata.settings` (see Logs below). |
 | `crash` | off | `rightkit-crash` 0.3.4 (`window-errors`) | `watchdog::crash_capture` and `CrashCaptureOptions`: a stall capture that writes a crash report through `rightkit-crash`. Also `rightkit_crash_window_error`, the renderer error sink (`src/crash_commands.rs`), with or without `host-services` (see Crash below). |
 | `models` | off | implies `host-services`; `rightkit-models` 0.5.0 | Native model store commands `rightkit_models_list`, `_install`, `_cancel`, `_remove` (`src/host/models.rs`). IPC accepts only a declared model id. |
 | `pdf-host` | off | implies `host-services`; `rightkit-pdf` 0.3.3 (`host`) | Native PDF view: seven `rightkit_pdf_*` commands (`src/pdf_host.rs`). PDFKit on macOS; `unsupported` on other platforms. |
@@ -229,10 +229,42 @@ Each profile replaces the module set. `on` / `off` says whether the module is in
   it. For example, `ShellPlugin::builder().shell(..).host_windows().with(Module::WindowState).build()`
   keeps the webview policy and restores window state.
 
+### External links
+
+`rk_shell_open_external` takes `http`, `https` and `mailto` only, at most 4096 bytes, with no space
+(write `%20`) and no control character. To decide which of those leave the app, set a policy:
+
+```rust
+use rightkit_tauri_shell::{ExternalRefusal, Shell};
+
+let shell = Shell::builder("myapp").external_open_policy(|url| {
+    if url.starts_with("https://help.example.test/") {
+        Ok(())
+    } else {
+        Err(ExternalRefusal("this link is not allowed".into()))
+    }
+});
+```
+
+The shell asks it before every link hand-off: the command, navigation and `window.open` sent to the
+system browser (content webviews and the PDF view included) and protocol-consent links. A refusal
+opens nothing. `ShellState::opener` applies the same policy, and `PolicyOpener` puts it around an
+opener of your own. Without a policy every admitted link is opened.
+
+The policy is not asked for what no page or message text chooses: the fixed OS settings pages
+(`rk_shell_open_default_apps`, `rk_shell_open_login_items_settings`, `os_settings::open_pane`),
+revealing a file in Finder or Explorer (`rk_shell_reveal`, `rightkit_logs_reveal`), relaunching the
+app, and what your own code opens with `SystemOpener`, `AllowlistOpener::open_url` or
+`external_link::open_allowed`. An `on_new_window` hook that returns `true` handles the link itself.
+The webview engine's own handling (for example a WebView2 external-protocol prompt from a frame)
+does not pass through the shell.
+
 ### Logs
 
 `logs_commands::install(app, LogsConfig::new(..))` registers the runtime behind `rightkit_logs_write`,
-`rightkit_logs_collect` and `rightkit_logs_clear`; `handler![..]` lists the three commands.
+`rightkit_logs_collect` and `rightkit_logs_clear`; `handler![..]` lists the log commands.
+
+- **Named logs.** `LogsConfig::new(..).with_named_logs([NamedLog::new("diagnostics", path)])` lets the window call `rightkit_logs_tail` (`name`, `maxBytes`), `rightkit_logs_clear_named` (`name`) and `rightkit_logs_reveal` (`name`). Names are resolved natively and no path comes from the window. A tail reads only the end of the file, at most 1 MiB, returns the text as written with a cut character dropped, and is empty for a missing file. A named clear removes the file and its `.1` generation. `rightkit_logs_clear` does not include named logs: add a `ClearSource` for each one it should cover. `createNamedLogs` in `@rightkit/logs` is the client.
 
 - **Clear covers every log the app owns.** `LogsRuntime::clear()` clears the renderer log (`renderer`)
   and then each `LogsConfig::clear_sources` entry in order, and never stops at a failure. It returns a
