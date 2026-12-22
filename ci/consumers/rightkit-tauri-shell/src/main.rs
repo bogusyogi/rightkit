@@ -30,7 +30,7 @@ use rightkit_tauri_shell::opener::open_checked;
 use rightkit_tauri_shell::os_settings::{settings_uri, Os, SettingsPane};
 use rightkit_tauri_shell::preview::{PreviewStore, TOKEN_HEX_LEN};
 use rightkit_tauri_shell::relaunch::{dispatch, relaunch_self, spawn, Protocol};
-use rightkit_tauri_shell::webview2_env::{plan, ProfileEnv, ENV_ADDITIONAL_BROWSER_ARGUMENTS};
+use rightkit_tauri_shell::webview2_env::{env_additional_browser_arguments, plan, ProfileEnv};
 use rightkit_tauri_shell::{ExternalOpener, ExternalRefusal, PolicyOpener};
 
 /// Records what would reach the OS: nothing is launched.
@@ -168,7 +168,7 @@ fn main() {
     let planned = plan(&ProfileEnv::new().arg("--lang=en-GB")).expect("a benign argument plans");
     assert_eq!(
         planned,
-        vec![(ENV_ADDITIONAL_BROWSER_ARGUMENTS, "--lang=en-GB".to_string())]
+        vec![(env_additional_browser_arguments(), "--lang=en-GB".to_string())]
     );
 
     let store = PreviewStore::new([("html", "default-src 'none'; img-src data:")])

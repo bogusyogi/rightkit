@@ -223,7 +223,7 @@ impl From<DevToolsError> for crate::ShellError {
 // a debugging surface, and this crate must not trip its own scan.
 // ---------------------------------------------------------------------------------------------
 
-fn unrev(s: &str) -> String {
+pub(crate) fn unrev(s: &str) -> String {
     s.chars().rev().collect()
 }
 
