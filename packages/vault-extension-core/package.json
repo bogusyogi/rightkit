@@ -1,0 +1,25 @@
+{
+  "name": "@rightkit/vault-extension-core",
+  "version": "0.1.0",
+  "description": "Pure rules for the RightPass browser extension: frame and origin checks, lockdown state, pending captures, account choice, form classification, card and address fill plans, generation policy and site rules.",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
+  "files": ["dist/*.js", "dist/*.d.ts", "README.md", "LICENSE-MIT", "LICENSE-APACHE"],
+  "sideEffects": false,
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^7.0.2"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "tsc -p tsconfig.test.json && node --test dist/test/*.test.js"
+  },
+  "publishConfig": { "registry": "https://registry.npmjs.org", "access": "public" },
+  "repository": { "type": "git", "url": "git+https://github.com/bogusyogi/rightkit.git", "directory": "packages/vault-extension-core" },
+  "packageManager": "pnpm@12.29.0"
+}

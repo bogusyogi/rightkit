@@ -1,0 +1,28 @@
+// Public entry point. Every export here is pure: no chrome.* or browser API is called by this package. The extension app
+// implements the browser side and passes plain values in; the app renders every string it shows.
+
+export * from "./frames.js";
+export * from "./lockdown.js";
+export * from "./pending.js";
+export * from "./pendingSave.js";
+export * from "./secret.js";
+export * from "./accounts.js";
+export * from "./forms.js";
+export {
+  type FormBinding,
+  type FillInput,
+  type PlanStep,
+  type PreviewItem,
+  type FillPlan,
+  type PlanVerdict,
+  type GuardVerdict,
+  checkBinding,
+  guardForm,
+  bindingUnchanged,
+  bindingMatchesTarget,
+  plainText,
+} from "./plan.js";
+export { type CardSelection, type CardLabels, planCardFill } from "./card.js";
+export { type AddressSelection, type AddressLabels, planAddressFill } from "./address.js";
+export * from "./generate.js";
+export * from "./siteRules.js";

@@ -1,0 +1,28 @@
+# Changelog
+
+## 0.1.0 (unpublished)
+
+- First release. The vault client moved out of `web/src` of the RightPass app, behaviour kept: `crypto/{client,protocol,types,wasm,worker}.ts` and `storage/store.ts`, with no copy, theme or UI.
+- `bindVaultWasm(load)`: the wasm operations bound to an app-supplied loader. The package does not import the module. An ABI mismatch is refused.
+- `startVaultWorker(deps)`: the worker's command set, with `acknowledge_revision`. The enrollment, pairing, recovery, passkey unlock and sync transport commands stay in the app.
+- `VaultClient`: the UI-thread handle; the app supplies the worker factory.
+- `CiphertextStore` over a `StoreBackend`: IndexedDB (`openIndexedDb`) in a browser, `MemoryBackend` for tests. Every write is one transaction. A queued revision keeps its row until its operation is acknowledged, and the store refuses a delete of a queued revision.
+- `encodeForCore`, `decodeDelta`, `decodePersisted`: the base64 JSON boundary. Only the known envelope byte fields are decoded.
+- Shape guards in `types.ts` refuse any field a storage record does not name. Offline rule: storage holds sealed bytes and public metadata only.
+- Sync and recovery in the worker, on ABI 3 (`WASM_ABI_VERSION` is now 3; `WasmBindings` adds `VaultSync` and `RecoveryNew`):
+  - `sync.pass`: one pass with the server, refused while another runs (`busy`) and after a rollback until the vault is
+    locked and unlocked (`rollback`). The state and the vault are written in one storage write.
+  - `recovery.prepare`: writes the header, device keys, pin and recovery record, then returns the entry. The new code is not
+    returned here, and is stored only sealed.
+  - `recovery.finish`: repeatable. Returns the new code on every finished call, after a restart too: it is kept sealed in
+    the recovery record. `missingKeys` counts keys that cannot be opened; `acceptMissing` goes on without them.
+  - `recovery.saved`: the person has the new code, so the record is dropped.
+- `createSyncFetch(origin)` (`sync-fetch.ts`): the synchronous XHR the core waits on. Only `/v1/` and `/v2/` paths, answers
+  only from the configured origin, 32 MiB cap, 10 s timeout where allowed, `null` for any failure.
+- Storage: IndexedDB version 2 adds the `sync` store (`syncState`, `deviceKeys`, `pin`, `recoveryRecord`). The upgrade creates
+  only missing stores and keeps every record. `wipe` clears the `sync` store too.
+- `startVaultWorker` deps: `syncOrigin`, `makeSyncFetch` and `nowMs` are optional; without `syncOrigin` the sync and
+  recovery commands refuse.
+- Error codes added to `CoreErrorCode`: `pair_order`, `recovery_invalid`, `bundle_invalid`, `roster_invalid`, `rollback`,
+  `sync`, `busy`.
+- Tests added: `sync-fetch.test.ts`, `sync-store.test.ts`, `sync-worker.test.ts`.

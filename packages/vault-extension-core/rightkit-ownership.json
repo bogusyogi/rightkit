@@ -1,0 +1,15 @@
+{
+  "package": "@rightkit/vault-extension-core",
+  "capabilities": [
+    {
+      "capability": "vault-extension-core",
+      "summary": "Pure browser-extension rules for RightPass: frame and origin checks, lockdown state, pending captures, account choice, form classification, card and address fill plans, generation policy and site rules.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}
