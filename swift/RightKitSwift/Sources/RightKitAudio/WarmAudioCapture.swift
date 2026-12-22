@@ -119,6 +119,31 @@ public enum WarmAudioCaptureRuntimeEvent: Sendable, Equatable {
     case engineConfigurationChanged(generation: UInt64, nextGeneration: UInt64)
 }
 
+extension WarmAudioCaptureRuntimeEvent {
+    /// The event as a diagnostic trace line.
+    public var trace: (name: String, fields: [String: Any]) {
+        switch self {
+        case let .inputOnlyIOConfigured(status, readBeforeStatus, outputEnabledBefore, readAfterStatus, outputEnabledAfter):
+            return ("record_input_only_io_configured", [
+                "requested": true,
+                "status": status,
+                "read_before_status": readBeforeStatus,
+                "output_enabled_before": Int(outputEnabledBefore),
+                "read_after_status": readAfterStatus,
+                "output_enabled_after": Int(outputEnabledAfter),
+                "configured": status == 0 && readAfterStatus == 0 && outputEnabledAfter == 0,
+            ])
+        case let .voiceProcessingConfigured(requested, enabled):
+            return ("record_voice_processing_configured", ["requested": requested, "enabled": enabled])
+        case let .engineConfigurationChanged(generation, nextGeneration):
+            return ("record_engine_configuration_changed", [
+                "generation": generation,
+                "next_generation": nextGeneration,
+            ])
+        }
+    }
+}
+
 /// A kept-warm `AVAudioEngine` microphone tap that converts every buffer to a caller-supplied format and
 /// hands it to a callback on the tap thread.
 ///

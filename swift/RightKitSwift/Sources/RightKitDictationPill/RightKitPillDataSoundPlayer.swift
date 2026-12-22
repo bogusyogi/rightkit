@@ -8,14 +8,20 @@ import Foundation
 /// `outcome=rejected` (the player declined to start) or `outcome=error` (the data did not decode).
 public final class RightKitPillDataSoundPlayer: @unchecked Sendable {
     private let queue: DispatchQueue
-    private let data: Data
+    private let makeData: @Sendable () -> Data
+    private var data: Data?  // queue-confined
     private let log: (@Sendable (String) -> Void)?
     private var player: AVAudioPlayer?
 
     /// `queueLabel` names the serial queue (the host picks it).
-    public init(queueLabel: String, data: Data, log: (@Sendable (String) -> Void)?) {
+    public convenience init(queueLabel: String, data: Data, log: (@Sendable (String) -> Void)?) {
+        self.init(queueLabel: queueLabel, makeData: { data }, log: log)
+    }
+
+    /// `makeData` runs once, on the private queue, at the first `play()` (for synthesized sounds).
+    public init(queueLabel: String, makeData: @escaping @Sendable () -> Data, log: (@Sendable (String) -> Void)?) {
         self.queue = DispatchQueue(label: queueLabel, qos: .userInitiated)
-        self.data = data
+        self.makeData = makeData
         self.log = log
     }
 
@@ -26,6 +32,8 @@ public final class RightKitPillDataSoundPlayer: @unchecked Sendable {
     }
 
     private func playOnQueue() {
+        let data = self.data ?? makeData()
+        self.data = data
         do {
             let player = try AVAudioPlayer(data: data)
             player.prepareToPlay()
