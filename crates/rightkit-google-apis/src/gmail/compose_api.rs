@@ -121,7 +121,8 @@ pub fn send_error_text(error: crate::google::GoogleError) -> String {
 }
 
 /// List `(draft_id, message_id)` pairs so the UI can map a synced DRAFT message
-/// back to its Gmail draft id (for edit + PUT-by-id). Read-only.
+/// back to its Gmail draft id (for edit + PUT-by-id). Every page is read; any page that fails
+/// fails the call, so a shortened list is never returned. Read-only.
 pub async fn list_drafts(
     client_id: &str,
     client_secret: &str,
@@ -143,23 +144,39 @@ pub async fn list_drafts(
     struct Resp {
         #[serde(default)]
         drafts: Vec<Draft>,
+        #[serde(rename = "nextPageToken", default)]
+        next_page_token: Option<String>,
     }
     let g = Google::new(
         client_id.to_string(),
         client_secret.to_string(),
         refresh_token.to_string(),
     );
-    let r: Resp = g
-        .get_json(
-            DRAFTS_ENDPOINT,
-            &[("fields", "drafts(id,message/id)".to_string())],
-        )
-        .await
-        .map_err(String::from)?;
-    Ok(r.drafts
-        .into_iter()
-        .filter_map(|d| d.message.map(|m| (d.id, m.id)))
-        .collect())
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut page_token: Option<String> = None;
+    loop {
+        let mut query = vec![
+            ("fields", "drafts(id,message/id),nextPageToken".to_string()),
+            ("maxResults", "500".to_string()),
+        ];
+        if let Some(t) = &page_token {
+            query.push(("pageToken", t.clone()));
+        }
+        let r: Resp = super::deadline::get_json(&g, "drafts.list", DRAFTS_ENDPOINT, &query)
+            .await
+            .map_err(String::from)?;
+        let got = r.drafts.len();
+        out.extend(
+            r.drafts
+                .into_iter()
+                .filter_map(|d| d.message.map(|m| (d.id, m.id))),
+        );
+        match r.next_page_token {
+            Some(t) if got > 0 && !t.is_empty() => page_token = Some(t),
+            _ => break,
+        }
+    }
+    Ok(out)
 }
 
 /// Fetch a message's full RFC 822 source (`format=raw`), decoded to bytes. Backs

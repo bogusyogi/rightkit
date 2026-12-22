@@ -50,7 +50,8 @@ Sends and label changes left in a carried-over store's queues wait for the perso
   `db::held_list` returns every held send and label change.
 - `db::held_send_again(&mut conn, "message", id)` claims the row and returns it. Send `HeldSend::rfc822` once
   for `HeldSend::account_id`, without `db::outbox_begin_send`, then record `sent`, `failed` or `uncertain` with
-  `db::outbox_update_status` inside `db::outbox_record_outcome`. A `failed` one is retried like any failed send.
+  `db::outbox_update_status` inside `db::outbox_record_outcome`. A `failed` one is retried like any failed send,
+  up to `db::MAX_SEND_ATTEMPTS` attempts.
 - `db::held_send_again(&mut conn, "change", id)` makes the label change due again and returns `None`.
 - `db::held_discard` removes a held row.
 
