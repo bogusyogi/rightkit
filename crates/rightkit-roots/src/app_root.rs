@@ -877,6 +877,19 @@ impl AppRoot {
         }
     }
 
+    /// [`lock_writer`](Self::lock_writer), waiting up to `wait` for another holder to let go.
+    pub fn lock_writer_within(&self, wait: Duration) -> Result<WriterLock, AppRootError> {
+        let deadline = Instant::now() + wait;
+        loop {
+            match self.lock_writer() {
+                Err(AppRootError::WriterBusy(_)) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                outcome => return outcome,
+            }
+        }
+    }
+
     /// Copy the old root `src` into this app root, verify every byte, then commit. Restart-safe:
     /// files land under a temporary name and are renamed only when fully written; a rerun after
     /// any interruption re-copies missing or partial files, accepts files already identical, and

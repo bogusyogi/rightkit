@@ -3380,7 +3380,7 @@
       "pkId": "PK93",
       "id": "ci/consumers/rightkit-document-workspace/src/main.rs",
       "files": {
-        "Cargo.toml": "e3802e8a4a8188efa0ec3ac31c23ee6e6ac5816763656b5108ff0665ee435151",
+        "Cargo.toml": "1bec4fbf5b9fbc2a07f8feb463bd1de55d13bd43c73403674c46be16b12c92bd",
         "README.md": "5ede4146ed109cea16010d109b35430fbd8ca3b34e90e5539d78372f956c7fa8",
         "src/main.rs": "3d2631f7ac19447109b6ee3b58534719431df2d862f6585e0afd180728a65182"
       },
@@ -3952,7 +3952,7 @@
       "pkId": "PK216",
       "id": "ci/consumers/rightkit-roots/src/main.rs",
       "files": {
-        "Cargo.toml": "a779b46e623b95dc2bc7a404a10af62581fafe11938f26c67047a0fbbc98611b",
+        "Cargo.toml": "34f729e28a4e19299a83948d16438c1c877e5e7b6f8661a28cee6d707a40351f",
         "README.md": "12b4b779080f18fb0a861dbb3d9d36024c55a81daf97c37404a97f4e8ea75dd5",
         "src/main.rs": "f03a9ef425aca03316582481fb87b64229d767481cd50f7a40520b9957b5f679"
       }

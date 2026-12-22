@@ -11856,7 +11856,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-document-workspace"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "base64 0.23.1",
  "dirs",
@@ -13311,7 +13311,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-roots"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-fs",
