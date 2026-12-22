@@ -16,6 +16,7 @@ public enum OnDeviceTranscriptPolishError: Error, Equatable, Sendable {
 }
 
 /// Polishes one transcript on the device. Model errors surface as ``OnDeviceModelError``.
+@available(watchOS, unavailable)
 public enum OnDeviceTranscriptPolish {
     public static func checkedInput(_ transcript: String, tokenLimit: Int) throws -> String {
         let input = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
