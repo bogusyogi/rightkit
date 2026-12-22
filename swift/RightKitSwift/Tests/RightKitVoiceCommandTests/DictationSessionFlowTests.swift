@@ -57,7 +57,7 @@ private final class FakeSessionHost: DictationSessionHost {
     func transcribeRetry(_ url: URL, sessionID: String) async -> DictationStopOutcome<Int> { retryOutcome }
 }
 
-private let copy = DictationSessionCopy(
+private let sessionCopy = DictationSessionCopy(
     recording: "recording", storageUnavailable: "storage", modelRequiredStatus: "model",
     modelRequiredNotice: "model-notice", permissionRequired: "permission", permissionDenied: "denied",
     startFailed: { "start:\($0)" }, transcribing: "transcribing", noActiveRecordingToStop: "no-stop",
@@ -83,14 +83,14 @@ final class DictationSessionFlowTests: XCTestCase {
         for (failure, status) in cases {
             let host = FakeSessionHost()
             host.startError = failure
-            await DictationSessionFlow.start(host, copy: copy)
+            await DictationSessionFlow.start(host, copy: sessionCopy)
             XCTAssertFalse(host.isRecording)
             XCTAssertEqual(host.status, status)
         }
         let denied = FakeSessionHost()
         denied.startError = .permissionUndetermined
         denied.permissionGranted = false
-        await DictationSessionFlow.start(denied, copy: copy)
+        await DictationSessionFlow.start(denied, copy: sessionCopy)
         XCTAssertEqual(denied.status, "permission")
         XCTAssertEqual(denied.calls, ["start"])
     }
@@ -104,7 +104,7 @@ final class DictationSessionFlowTests: XCTestCase {
             let host = FakeSessionHost()
             host.isRecording = true
             host.stopError = failure
-            await DictationSessionFlow.toggle(host, copy: copy)
+            await DictationSessionFlow.toggle(host, copy: sessionCopy)
             XCTAssertEqual(host.calls, ["stop:manual"])
             XCTAssertEqual(host.status, status)
             XCTAssertEqual(host.isTranscribing, transcribing)
@@ -113,10 +113,10 @@ final class DictationSessionFlowTests: XCTestCase {
 
     func testCaptureStartedAndCancel() async {
         let host = FakeSessionHost()
-        DictationSessionFlow.captureStarted(host, sessionID: "s", copy: copy)
+        DictationSessionFlow.captureStarted(host, sessionID: "s", copy: sessionCopy)
         XCTAssertTrue(host.isRecording)
         XCTAssertEqual(host.currentSessionID, "s")
-        await DictationSessionFlow.cancel(host, copy: copy)
+        await DictationSessionFlow.cancel(host, copy: sessionCopy)
         XCTAssertEqual(host.calls, ["cancel"])
     }
 
@@ -135,7 +135,7 @@ final class DictationSessionFlowTests: XCTestCase {
             let host = FakeSessionHost()
             host.isRecording = true
             host.isTranscribing = true
-            await DictationSessionFlow.finished(host, outcome: outcome, copy: copy)
+            await DictationSessionFlow.finished(host, outcome: outcome, copy: sessionCopy)
             XCTAssertFalse(host.isRecording)
             XCTAssertFalse(host.isTranscribing)
             XCTAssertEqual(host.status, status)
@@ -149,15 +149,15 @@ final class DictationSessionFlowTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: file) }
         let host = FakeSessionHost()
         host.recovered = file
-        await DictationSessionFlow.recoverInterrupted(host, copy: copy)
+        await DictationSessionFlow.recoverInterrupted(host, copy: sessionCopy)
         XCTAssertEqual(host.latestAudioURL, file)
         host.retryOutcome = .failed(status: "x", sessionID: "r", audioURL: file)
-        await DictationSessionFlow.retry(host, copy: copy)
+        await DictationSessionFlow.retry(host, copy: sessionCopy)
         XCTAssertEqual(host.latestAudioURL, file)
         XCTAssertEqual(host.status, "failed:x")
 
         let empty = FakeSessionHost()
-        await DictationSessionFlow.retry(empty, copy: copy)
+        await DictationSessionFlow.retry(empty, copy: sessionCopy)
         XCTAssertEqual(empty.status, "nothing")
     }
 }
