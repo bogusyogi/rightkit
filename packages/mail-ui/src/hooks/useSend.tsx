@@ -13,6 +13,7 @@ import {
   discard,
   dropLocal,
   editorHasOpened,
+  entryAddress,
   flushLocal,
   freeze,
   gmailDraftIdOf,
@@ -21,6 +22,7 @@ import {
   onComposeEdited,
   onLocalSaveFailed,
   parseLocalDraft,
+  recipientEntries,
   releaseEditor,
   saveGmail,
   saveLocal,
@@ -341,11 +343,7 @@ export function useSend() {
     const bodyText = (req.isHtml ? req.body.replace(/<[^>]+>/g, " ") : req.body).toLowerCase();
     if (/\battach(ed|ment|ments|ing)?\b/.test(bodyText) && (req.attachments?.length ?? 0) === 0)
       w.push(labels.sendWarnNoAttachment);
-    const recips = [req.to, req.cc, req.bcc]
-      .join(",")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const recips = [req.to, req.cc, req.bcc].flatMap(recipientEntries).map(entryAddress);
     if (recips.length > 8) w.push(labels.sendWarnManyRecipients(recips.length));
     const dom = req.accountId.split("@")[1]?.toLowerCase();
     if (dom && dom !== "gmail.com" && dom !== "googlemail.com") {
