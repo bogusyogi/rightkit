@@ -1345,7 +1345,7 @@
           "@rightkit/ci": "0.5.4",
           "@rightkit/doc-render": "0.2.2",
           "@rightkit/document-core": "0.3.7",
-          "@rightkit/docx-editor": "0.2.1",
+          "@rightkit/docx-editor": "0.2.2",
           "@rightkit/html-editor": "0.3.6",
           "@rightkit/legal": "0.6.4",
           "@rightkit/legal-ui": "0.4.2",
@@ -1387,7 +1387,7 @@
       "files": {
         "ci/consumers/npm/document-workspace/README.md": "b42f51dec6c13e377372b9611a5af357e8baa15d9c89e7f7a314107ee49082b8",
         "ci/consumers/npm/document-workspace/consumer.mjs": "15828ba90bbadefb4611d85d0a4a24c5a19f5a4361ad1473bb7859622b227a41",
-        "ci/consumers/npm/document-workspace/package.json": "6b639dd78e6ec076b52347174ca563d560031d958808ca9fdae54d2e674741d0",
+        "ci/consumers/npm/document-workspace/package.json": "b028ec997ee0d4261cb857b8ad36071520bf50f794cdf1c55d8531dd76c996f3",
         "ci/consumers/npm/document-workspace/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }

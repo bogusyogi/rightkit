@@ -28,7 +28,7 @@
     "@rightkit/doc-render": "0.2.2",
     "@rightkit/document-core": "0.3.7",
     "@rightkit/document-workspace": "0.3.20",
-    "@rightkit/docx-editor": "0.2.1",
+    "@rightkit/docx-editor": "0.2.2",
     "@rightkit/hooks": "0.1.2",
     "@rightkit/html-editor": "0.3.6",
     "@rightkit/i18n": "0.2.1",
@@ -170,7 +170,8 @@
     ],
     "@rightkit/docx-editor": [
       "0.1.2",
-      "0.2.0"
+      "0.2.0",
+      "0.2.1"
     ],
     "@rightkit/git": [
       "0.2.1",
@@ -1262,7 +1263,7 @@
       "@rightkit/doc-render": "0.2.2",
       "@rightkit/document-core": "0.3.7",
       "@rightkit/document-workspace": "0.3.20",
-      "@rightkit/docx-editor": "0.2.1",
+      "@rightkit/docx-editor": "0.2.2",
       "@rightkit/git": "0.2.42",
       "@rightkit/hooks": "0.1.2",
       "@rightkit/html-editor": "0.3.6",

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- The zoom control of the document tool bar stays on one row when the bar wraps.
+
 ## 0.2.1
 
 - Added: tracked changes and comments panels with accept, reject, reply and resolve; footnotes panel; header and footer editing; reviewer name.

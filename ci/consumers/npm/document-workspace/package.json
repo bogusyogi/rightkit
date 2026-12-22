@@ -13,7 +13,7 @@
     "@rightkit/ci": "0.5.4",
     "@rightkit/doc-render": "0.2.2",
     "@rightkit/document-core": "0.3.7",
-    "@rightkit/docx-editor": "0.2.1",
+    "@rightkit/docx-editor": "0.2.2",
     "@rightkit/html-editor": "0.3.6",
     "@rightkit/legal": "0.6.4",
     "@rightkit/legal-ui": "0.4.2",
