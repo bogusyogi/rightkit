@@ -7,7 +7,7 @@
 // acceptance version is never reused for different document bytes. The native side
 // (src-tauri/src/commands/legal.rs) embeds the same file and refuses a declaration that differs.
 
-import { sha256HexAsync, type LegalManifest } from "@rightkit/legal/browser";
+import { materialAcceptanceDigestAsync, type LegalManifest } from "@rightkit/legal/browser";
 import { isLegalAccepted, type LegalAcceptanceRecord } from "@rightkit/onboarding";
 export type LegalReceiptDocument = {
   id: string; role: string; title: string; url: string; version?: string; sha256?: string; treatment?: string; material?: boolean;
@@ -17,7 +17,7 @@ export type LegalReceiptDocument = {
 // it. ES module exports are live bindings, so every importer sees the configured values.
 export let LEGAL_MANIFEST: LegalManifest;
 export let REQUIRED_LEGAL_ACCEPTANCE_VERSION: string;
-/** SHA-256 of the manifest file's bytes — the documents hash the native receipt service binds. */
+/** Digest of the material documents — the documents hash the native receipt service binds. */
 export let LEGAL_MANIFEST_SHA256: string;
 /** The acceptance-gate/Settings legal documents, in display order: [title, url]. */
 export let LEGAL_DOCUMENT_LINKS: ReadonlyArray<readonly [string, string]> = [];
@@ -29,15 +29,15 @@ export let LEGAL_DOCUMENT_LINKS: ReadonlyArray<readonly [string, string]> = [];
 export let LEGAL_RECEIPT_DOCUMENTS: LegalReceiptDocument[] = [];
 
 /**
- * The host passes the exact bytes of its legal/legal-manifest.json (a Vite host: `import text from ".../legal-manifest.json?raw"`);
- * the documents hash is the SHA-256 of those bytes, as the native receipt service computes it.
+ * The host passes the text of its legal/legal-manifest.json (a Vite host: `import text from ".../legal-manifest.json?raw"`);
+ * the documents hash covers its material documents, as the native receipt service computes it.
  */
 export async function configureLegalManifest(manifestText: string): Promise<void> {
-  if (typeof manifestText !== "string") throw new TypeError("configureLegalManifest: pass the manifest file's exact text");
+  if (typeof manifestText !== "string") throw new TypeError("configureLegalManifest: pass the manifest file's text");
   const manifest = JSON.parse(manifestText) as LegalManifest;
   LEGAL_MANIFEST = manifest;
   REQUIRED_LEGAL_ACCEPTANCE_VERSION = manifest.acceptanceVersion;
-  LEGAL_MANIFEST_SHA256 = await sha256HexAsync(manifestText);
+  LEGAL_MANIFEST_SHA256 = await materialAcceptanceDigestAsync(manifest);
   LEGAL_DOCUMENT_LINKS = manifest.documents.map((document) => [document.title, document.publicUrl] as const);
   LEGAL_RECEIPT_DOCUMENTS = manifest.documents.map((document) => ({
     id: document.id,

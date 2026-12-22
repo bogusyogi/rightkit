@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.5
+
+- Fix: `LEGAL_MANIFEST_SHA256` covers the material documents, like the native receipt of `rightkit-mail-tauri` 0.2.0. The browser QA receipt matches again. (bogusyogi/mailright#70)
+
 ## 0.4.4
 
 - Fix: the inbox shows its loading rows until the first list has been read, not "add your credentials" or "no mail". (bogusyogi/mailright#70)
