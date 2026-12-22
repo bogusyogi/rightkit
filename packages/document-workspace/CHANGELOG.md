@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.21
+
+- An edited PDF line can grow into the empty space after it, up to the next text on that line or the page margin. Before, any longer text was refused.
+- Clicking PDF text that cannot be read for editing says so. Before, an empty text box opened on top of it.
+
 ## 0.3.20
 
 - Saving an edited PDF line that contains a ligature such as "ﬁ" works. The check after the save compared it letter by letter and refused a good file.

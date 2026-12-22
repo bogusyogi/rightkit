@@ -186,6 +186,26 @@ function islandPdfBounds(island: PdfTextIsland): PdfRect {
   return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }
 
+/** How far text keeps from the page edge and the next words when an edit makes it longer. */
+const EDIT_ROOM_MARGIN_PT = 18;
+
+/** Room an edited line may fill: its own box, and the empty space after it up to the next text on
+ *  that line or the page margin. Only for upright text; anything else keeps its own box. */
+function islandEditRoom(island: PdfTextIsland, graph: PdfPageGraph): PdfRect {
+  const own = islandPdfBounds(island);
+  const [startX, startY, endX, endY] = island.baseline;
+  if (graph.rotation !== 0 || Math.abs(endY - startY) > 0.5 || endX <= startX) return own;
+  const ownRight = own.x + own.width;
+  let right = Math.max(graph.cropBox[0], graph.cropBox[2]) - EDIT_ROOM_MARGIN_PT;
+  for (const other of graph.islands) {
+    if (other === island || other.quads.length === 0) continue;
+    const box = islandPdfBounds(other);
+    const sameLine = box.y < own.y + own.height && box.y + box.height > own.y;
+    if (sameLine && box.x + box.width > ownRight + 0.5) right = Math.min(right, box.x - own.height / 4);
+  }
+  return { ...own, width: Math.max(own.width, right - own.x) };
+}
+
 /** Screen box of a black-out area on this page, in CSS pixels relative to the page slot. */
 function redactCssBox(area: RedactArea, viewport: PageViewport): CssBox {
   const box = pdfRectToViewport(area.rect, viewport);
@@ -555,7 +575,7 @@ export function PdfViewer({
   // ---------------------------------------------------------------------------------------------
 
   const handlePageClick = useCallback(
-    async (page: number, pdfX: number, pdfY: number) => {
+    async (page: number, pdfX: number, pdfY: number, onPageText: boolean) => {
       setOcrCorrectionError(null);
       handleCommitDraft(); // §3.2 "Clicking another page target commits active valid draft"
       let graph = pageGraphsRef.current.get(page);
@@ -606,18 +626,17 @@ export function PdfViewer({
           rect: bounds,
           text: hitEditable.text,
           appearance: hitEditable.appearance,
-          // Conservative default: no expansion beyond the island's own painted box. True available
-          // space (including verified empty neighboring page area, §8) is backend-validated at
-          // Save time regardless — this only affects the live overflow hint, not correctness.
-          availableBounds: bounds,
+          availableBounds: islandEditRoom(hitEditable, graph),
         });
         return;
       }
       const hitUneditable = graph.islands.some(
         (island) => !island.editable && island.quads.some((q) => quadContainsPoint(q, pdfX, pdfY)),
       );
-      if (hitUneditable) {
-        toast("This text can’t be edited. The PDF does not say which letters its font holds, or it mixes styles within the line.", "info");
+      // Text the engine did not list (inside a reused form, say) is still text on the page: a new
+      // box must not open on top of it.
+      if (hitUneditable || onPageText) {
+        toast("This text can’t be edited. The PDF stores it in a way that can’t be changed safely.", "info");
         return; // "Unsupported content remains viewable & unchanged" (§3.2)
       }
       editSession.startAddTextDraft({
@@ -654,7 +673,17 @@ export function PdfViewer({
       const [pdfX, pdfY] = viewport.convertToPdfPoint(e.clientX - rect.left, e.clientY - rect.top);
       e.preventDefault();
       e.stopPropagation();
-      void handlePageClick(page, pdfX, pdfY);
+      const onPageText = Array.from(slot.querySelectorAll(".textLayer span")).some((span) => {
+        if (!span.textContent?.trim() || span.childElementCount > 0) return false;
+        const box = span.getBoundingClientRect();
+        return (
+          e.clientX >= box.left &&
+          e.clientX <= box.right &&
+          e.clientY >= box.top &&
+          e.clientY <= box.bottom
+        );
+      });
+      void handlePageClick(page, pdfX, pdfY, onPageText);
     };
     root.addEventListener("click", onClick, true);
     return () => root.removeEventListener("click", onClick, true);
