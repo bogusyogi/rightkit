@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- **Breaking:** `bulkAction` and `relabel` return the `LabelChange`s made and `undoLabels` reverses them; permanent-delete actions are gone; add `useBulkLabels`, list snooze, mark important and the Forums tab; a bulk action removes rows only when they leave the list, keeps keyboard focus, and Undo restores earlier snooze times.
 - Add `outboxSendAgain` and `sendQueuedAgain` for a send that used up its attempts; `OutboxRow` gains `attempts` and `given_up`.
 - **Breaking:** the screens left the package; the app draws its own over the models. Removed: the inbox, reader, compose and sidebar views, `Icons`, `AccountSwitcher`, `AttachmentPreviewModal`, `AttachmentPdfPreview`, `AttachmentTypeIcon`, `FindBar`, `ComposeEditor`, `RecipientField`, `RecipientSuggestions`, `BuildInfoLine`, `HeldWorkBar`, `HeldWorkDialog` (the `useHeldWork` model stays), `useCompose`, the five wrapped workspace views and all page CSS. `./components/AccountSwitcher` and `./components/Icons` are no longer exported.
 - `MailWorkspaceProvider` takes an optional `AccountSwitcher`; without it the workspace screens show none.

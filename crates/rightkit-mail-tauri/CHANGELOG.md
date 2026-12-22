@@ -2,6 +2,7 @@
 
 ## 0.1.0
 
+- `undo_labels` command; `bulk_action` and `relabel` return the labels they changed.
 - First release: Tauri command wrappers, event bridge, approval announcement, image protocol
   responder, app-lock commands and quit hand-off over `rightkit-mail-engine`.
 - `shell`: start-up order and refusals, the data-move window, data roots and instance holds, mailto

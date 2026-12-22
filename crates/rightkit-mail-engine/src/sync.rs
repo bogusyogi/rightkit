@@ -111,7 +111,13 @@ pub async fn drain_pending_ops(
                 }
             }
             // Look up pre-resolved message ids — no lock needed here.
-            let msg_ids = match op_target(&thread_msg_map, &op.thread_id) {
+            // An op that names its messages applies to those only, not the whole thread.
+            let target = if op.message_ids.is_empty() {
+                op_target(&thread_msg_map, &op.thread_id)
+            } else {
+                OpTarget::Apply(&op.message_ids)
+            };
+            let msg_ids = match target {
                 // The thread could not be read: keep the op for the next pass.
                 OpTarget::Retry => continue,
                 // Thread no longer exists locally; drop the orphaned op.

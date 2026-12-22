@@ -2,6 +2,7 @@
 
 ## 0.1.0
 
+- `mail.bulk_action` takes `mute`; it and `mail.relabel` report the labels they changed, and the new `mail.undo_labels` reverses exactly those, offline included; `mail.snooze_thread` and `mail.unsnooze_thread` return the wake time they replaced.
 - A scheduled send that failed, offline included, is retried by the sync loop once its time has passed; only the quit drain retried it.
 - Each background sync writes one timing line to the performance log: duration, peak parallel fetches, rate-limit replies and waits.
 - First release: the UI-free engine of a desktop mail app behind a host-supplied configuration.

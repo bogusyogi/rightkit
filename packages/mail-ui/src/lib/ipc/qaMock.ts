@@ -312,7 +312,7 @@ export async function qaInvoke<T = unknown>(
     case "rk_shell_window":
     case "rk_shell_set_theme":
     case "finish_quit":
-    case "bulk_action":
+    case "undo_labels":
     case "rotate_db_key":
     case "open_external":
     case "rk_shell_open_external":
@@ -320,7 +320,6 @@ export async function qaInvoke<T = unknown>(
     case "snooze_thread":
     case "unsnooze_thread":
     case "schedule_send":
-    case "relabel":
     case "block_sender":
     case "delete_filter":
     case "filter_skip_inbox":
@@ -347,8 +346,17 @@ export async function qaInvoke<T = unknown>(
     case "set_ai_config":
       value = undefined;
       break;
+    case "bulk_action":
+    case "relabel":
+      value = ((args?.refs ?? []) as { account_id: string; thread_id: string }[]).map((ref) => ({
+        ...ref,
+        label: "QA",
+        added: true,
+        message_ids: ["qa"],
+      }));
+      break;
     case "create_task_list":
-      value = { id: "qa-task-list", title: String(args?.title ?? "QA Tasks") };
+      value ={ id: "qa-task-list", title: String(args?.title ?? "QA Tasks") };
       break;
     case "gmail_create_label":
       value = { id: "Label_QA", name: String(args?.name ?? "QA"), label_type: "user" };

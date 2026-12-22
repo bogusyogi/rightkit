@@ -292,10 +292,26 @@ export interface ThreadRef {
   thread_id: string;
 }
 
+/** One label a change added to (or removed from) some messages of a thread. */
+export interface LabelChange {
+  account_id: string;
+  thread_id: string;
+  label: string;
+  added: boolean;
+  message_ids: string[];
+  pending_op?: string | null;
+}
+
 /** Apply one action to many threads at once: "archive" | "trash" | "untrash" |
- * "unarchive" | "read" | "unread" | "star" | "unstar". Selection may span accounts. */
-export function bulkAction(refs: ThreadRef[], action: string): Promise<void> {
-  return invoke<void>("bulk_action", { refs, action });
+ * "unarchive" | "read" | "unread" | "star" | "unstar" | "mute". Selection may span accounts.
+ * Returns what changed, for `undoLabels`. */
+export function bulkAction(refs: ThreadRef[], action: string): Promise<LabelChange[]> {
+  return invoke<LabelChange[]>("bulk_action", { refs, action });
+}
+
+/** Reverse exactly the changes `bulkAction` or `relabel` returned. */
+export function undoLabels(changes: LabelChange[]): Promise<void> {
+  return invoke<void>("undo_labels", { changes });
 }
 
 /** Permanently delete one or more drafts (Gmail drafts.delete + local DRAFT

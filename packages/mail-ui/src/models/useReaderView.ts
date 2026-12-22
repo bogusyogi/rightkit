@@ -5,7 +5,8 @@ import { useThreadView } from "../hooks/useThreadView.js";
 import { useReaderFindProvider } from "../hooks/useReaderFindProvider.js";
 import { unsubUrl, labelChip } from "../lib/mail.js";
 import { openExternal } from "../lib/ipc.js";
-import { mailLabels } from "../lib/host.js";
+import { parseSnoozeTime } from "../lib/folderActions.js";
+import { snoozeProblem } from "./useBulkLabels.js";
 
 /** Null while no thread is open. */
 export function useReaderView() {
@@ -41,20 +42,12 @@ export function useReaderView() {
   }
 
   function submitSnooze() {
-    if (!customSnoozeAt) {
-      setErr(mailLabels().snoozeNeedsTime);
+    const time = parseSnoozeTime(customSnoozeAt);
+    if ("problem" in time) {
+      setErr(snoozeProblem(time.problem));
       return;
     }
-    const ts = new Date(customSnoozeAt).getTime();
-    if (Number.isNaN(ts)) {
-      setErr(mailLabels().snoozeInvalidTime);
-      return;
-    }
-    if (ts <= Date.now()) {
-      setErr(mailLabels().snoozeNeedsFutureTime);
-      return;
-    }
-    snoozeOpen(ts);
+    snoozeOpen(time.at);
     setCustomSnoozeOpen(false);
   }
 

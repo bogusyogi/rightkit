@@ -2,6 +2,8 @@
 
 ## 0.3.0
 
+- New `db::snoozed_until`; `db::pending_ops_enqueue_messages` queues a label change for named messages only (`PendingOpRow::message_ids`).
+- New `db::thread_label_presence`, `db::set_message_label` and `db::refresh_thread_label`, so a bulk label change can be reversed message by message.
 - A retry after an interrupted schema upgrade reuses the finished backup of the same version when it still passes the check, and removes the partial backups of dead processes before it checks free space.
 - `db::outbox_begin_send` refuses a failed send that already has `db::MAX_SEND_ATTEMPTS` (5) attempts, so a refused message stops being retried and stays `failed`.
 - `db::outbox_update_status` takes a new status, `unsent`: a send that never reached the server is recorded `failed` without counting an attempt.

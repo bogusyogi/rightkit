@@ -9,10 +9,10 @@
 //! UI-free: the Gmail call goes through `modify_labels_if_configured` (`mutations.rs`), which
 //! uses `ctx.remote()`, so tests substitute a fake and never reach the credential store.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::creds::read_creds_from_conn;
@@ -29,6 +29,7 @@ pub(crate) const THREAD_LABELS: &str = "mail.thread_labels";
 pub(crate) const LIST_ALIASES: &str = "mail.list_aliases";
 pub(crate) const SNOOZE_THREAD: &str = "mail.snooze_thread";
 pub(crate) const UNSNOOZE_THREAD: &str = "mail.unsnooze_thread";
+pub(crate) const UNDO_LABELS: &str = "mail.undo_labels";
 
 // Timing labels match the repository layer's, so existing timing greps hold.
 const OP_SNOOZE_THREAD: &str = "snooze_thread";
@@ -36,13 +37,14 @@ const OP_UNSNOOZE_THREAD: &str = "unsnooze_thread";
 
 /// Register every method of this group. One line in `method_table` calls it.
 pub(super) fn register(table: &mut HashMap<&'static str, Handler>) {
-    let methods: [(&'static str, Handler); 6] = [
+    let methods: [(&'static str, Handler); 7] = [
         (BULK_ACTION, bulk_action as Handler),
         (RELABEL, relabel as Handler),
         (THREAD_LABELS, thread_labels as Handler),
         (LIST_ALIASES, list_aliases as Handler),
         (SNOOZE_THREAD, snooze_thread as Handler),
         (UNSNOOZE_THREAD, unsnooze_thread as Handler),
+        (UNDO_LABELS, undo_labels as Handler),
     ];
     super::register_methods(table, methods);
 }
@@ -74,6 +76,8 @@ pub(crate) fn action_spec(
         "unstar" => (SafeMutation, &[], &["STARRED"]),
         "spam" => (ReversibleMutation, &["SPAM"], &["INBOX"]),
         "unspam" => (ReversibleMutation, &["INBOX"], &["SPAM"]),
+        // Gmail has no mute: archive there, and mark MUTED locally (`apply_labels`).
+        "mute" => (ReversibleMutation, &[], &["INBOX"]),
         _ => return None,
     })
 }
@@ -119,8 +123,18 @@ fn apply_labels(
             db::local_drop_label(conn, account_id, thread_id, "TRASH")?;
             db::local_add_label(conn, account_id, thread_id, "INBOX")
         }
-        "read" => db::set_thread_read(conn, account_id, thread_id),
-        "unread" => db::set_thread_unread(conn, account_id, thread_id),
+        "read" => {
+            db::local_drop_label(conn, account_id, thread_id, "UNREAD")?;
+            db::set_thread_read(conn, account_id, thread_id)
+        }
+        "unread" => {
+            db::local_add_label(conn, account_id, thread_id, "UNREAD")?;
+            db::set_thread_unread(conn, account_id, thread_id)
+        }
+        "mute" => {
+            db::local_drop_label(conn, account_id, thread_id, "INBOX")?;
+            db::local_add_label(conn, account_id, thread_id, "MUTED")
+        }
         "star" => {
             db::local_add_label(conn, account_id, thread_id, "STARRED")?;
             db::set_thread_starred(conn, account_id, thread_id, true)
@@ -139,6 +153,54 @@ fn apply_labels(
         }
         _ => Err(format!("unknown bulk action: {action}")),
     }
+}
+
+/// One label a bulk change added to (or removed from) some messages of one thread. Messages
+/// that already had (or lacked) it are left out, so undoing restores exactly the earlier state.
+#[derive(Serialize, Deserialize)]
+struct LabelChange {
+    account_id: String,
+    thread_id: String,
+    label: String,
+    added: bool,
+    message_ids: Vec<String>,
+    /// The queued retry of the change, when Gmail could not be reached.
+    #[serde(default)]
+    pending_op: Option<String>,
+}
+
+/// What applying `add` and `remove` to one thread will change. Call before applying.
+fn label_changes(
+    conn: &rightkit_db::rusqlite::Connection,
+    r: &ThreadRef,
+    add: &[&str],
+    remove: &[&str],
+    pending_op: Option<&String>,
+) -> Result<Vec<LabelChange>, String> {
+    let mut changes = Vec::new();
+    let wanted = add
+        .iter()
+        .map(|l| (*l, true))
+        .chain(remove.iter().map(|l| (*l, false)));
+    for (label, added) in wanted {
+        let message_ids: Vec<String> =
+            db::thread_label_presence(conn, &r.account_id, &r.thread_id, label)?
+                .into_iter()
+                .filter(|(_, has)| *has != added)
+                .map(|(id, _)| id)
+                .collect();
+        if !message_ids.is_empty() {
+            changes.push(LabelChange {
+                account_id: r.account_id.clone(),
+                thread_id: r.thread_id.clone(),
+                label: label.to_string(),
+                added,
+                message_ids,
+                pending_op: pending_op.cloned(),
+            });
+        }
+    }
+    Ok(changes)
 }
 
 /// One account's share of a selection.
@@ -206,11 +268,20 @@ fn bulk_action(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
     finish(bulk(ctx, &p))
 }
 
-fn bulk(ctx: &EngineCtx, p: &BulkParams) -> Result<(), String> {
+fn bulk(ctx: &EngineCtx, p: &BulkParams) -> Result<Vec<LabelChange>, String> {
     let (class, add, remove) =
         action_spec(&p.action).ok_or_else(|| format!("unknown bulk action: {}", p.action))?;
+    // Labels the local change touches beyond what Gmail is told.
+    let mut local_add = add.to_vec();
+    let mut local_remove = remove.to_vec();
+    match p.action.as_str() {
+        "mute" => local_add.push("MUTED"),
+        "trash" => local_remove.push("DRAFT"),
+        _ => {}
+    }
+    let mut changes = Vec::new();
     if p.refs.is_empty() {
-        return Ok(());
+        return Ok(changes);
     }
     guard_each_account(
         ctx,
@@ -228,10 +299,11 @@ fn bulk(ctx: &EngineCtx, p: &BulkParams) -> Result<(), String> {
                 .is_ok();
         let account_refs = &batch.refs;
         ctx.write(|conn| {
-            if !remote_ok {
-                for r in account_refs {
+            for r in account_refs {
+                let mut queued = None;
+                if !remote_ok {
                     let op_id = new_id();
-                    if let Err(e) = db::pending_ops_enqueue(
+                    match db::pending_ops_enqueue(
                         conn,
                         &op_id,
                         &r.account_id,
@@ -240,20 +312,26 @@ fn bulk(ctx: &EngineCtx, p: &BulkParams) -> Result<(), String> {
                         add,
                         remove,
                     ) {
-                        eprintln!(
+                        Ok(()) => queued = Some(op_id),
+                        Err(e) => eprintln!(
                             "[bulk_action({})] failed to enqueue pending_op for thread {}: {e}",
                             p.action, r.thread_id
-                        );
+                        ),
                     }
                 }
-            }
-            for r in account_refs {
+                changes.extend(label_changes(
+                    conn,
+                    r,
+                    &local_add,
+                    &local_remove,
+                    queued.as_ref(),
+                )?);
                 apply_local_action(conn, &p.action, &r.account_id, &r.thread_id)?;
             }
             Ok(())
         })?;
     }
-    Ok(())
+    Ok(changes)
 }
 
 #[derive(Deserialize)]
@@ -271,9 +349,10 @@ fn relabel(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
     finish(relabel_threads(ctx, &p))
 }
 
-fn relabel_threads(ctx: &EngineCtx, p: &RelabelParams) -> Result<(), String> {
+fn relabel_threads(ctx: &EngineCtx, p: &RelabelParams) -> Result<Vec<LabelChange>, String> {
+    let mut changes = Vec::new();
     if p.refs.is_empty() {
-        return Ok(());
+        return Ok(changes);
     }
     let class = if p.remove_labels.iter().any(|l| l == "INBOX") {
         MutationClass::ReversibleMutation
@@ -291,10 +370,11 @@ fn relabel_threads(ctx: &EngineCtx, p: &RelabelParams) -> Result<(), String> {
                 .is_ok();
         let account_refs = &batch.refs;
         ctx.write(|conn| {
-            if !remote_ok {
-                for r in account_refs {
+            for r in account_refs {
+                let mut queued = None;
+                if !remote_ok {
                     let op_id = new_id();
-                    if let Err(e) = db::pending_ops_enqueue(
+                    match db::pending_ops_enqueue(
                         conn,
                         &op_id,
                         &r.account_id,
@@ -303,14 +383,14 @@ fn relabel_threads(ctx: &EngineCtx, p: &RelabelParams) -> Result<(), String> {
                         &add,
                         &remove,
                     ) {
-                        eprintln!(
+                        Ok(()) => queued = Some(op_id),
+                        Err(e) => eprintln!(
                             "[relabel] failed to enqueue pending_op for thread {}: {e}",
                             r.thread_id
-                        );
+                        ),
                     }
                 }
-            }
-            for r in account_refs {
+                changes.extend(label_changes(conn, r, &add, &remove, queued.as_ref())?);
                 for l in &p.add_labels {
                     db::local_add_label(conn, &r.account_id, &r.thread_id, l)?;
                 }
@@ -321,7 +401,113 @@ fn relabel_threads(ctx: &EngineCtx, p: &RelabelParams) -> Result<(), String> {
             Ok(())
         })?;
     }
-    Ok(())
+    Ok(changes)
+}
+
+#[derive(Deserialize)]
+struct UndoParams {
+    changes: Vec<LabelChange>,
+}
+
+/// Reverse what `mail.bulk_action` or `mail.relabel` reported, on exactly those messages.
+fn undo_labels(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
+    let p: UndoParams = parse(UNDO_LABELS, params)?;
+    finish(undo(ctx, &p.changes))
+}
+
+/// (account, labels to add back, labels to take off) and the (thread, message) pairs that need it.
+type UndoGroups<'a> = BTreeMap<(&'a str, Vec<&'a str>, Vec<&'a str>), Vec<(&'a str, &'a str)>>;
+
+/// (account, thread, message) to the labels to add back and to take off.
+type PerMessage<'a> = BTreeMap<(&'a str, &'a str, &'a str), (Vec<&'a str>, Vec<&'a str>)>;
+
+fn undo_groups(changes: &[LabelChange]) -> UndoGroups<'_> {
+    let mut messages = PerMessage::new();
+    for c in changes {
+        // MUTED and DRAFT are local bookkeeping that Gmail does not let a label change touch.
+        if c.label == "MUTED" || c.label == "DRAFT" {
+            continue;
+        }
+        for id in &c.message_ids {
+            let entry = messages
+                .entry((c.account_id.as_str(), c.thread_id.as_str(), id.as_str()))
+                .or_default();
+            if c.added {
+                entry.1.push(c.label.as_str());
+            } else {
+                entry.0.push(c.label.as_str());
+            }
+        }
+    }
+    let mut groups = UndoGroups::new();
+    for ((account, thread, id), (add, remove)) in messages {
+        groups
+            .entry((account, add, remove))
+            .or_default()
+            .push((thread, id));
+    }
+    groups
+}
+
+fn undo(ctx: &EngineCtx, changes: &[LabelChange]) -> Result<(), String> {
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let refs: Vec<ThreadRef> = changes
+        .iter()
+        .map(|c| ThreadRef {
+            account_id: c.account_id.clone(),
+            thread_id: c.thread_id.clone(),
+        })
+        .collect();
+    guard_each_account(ctx, &refs, MutationClass::ReversibleMutation, "undo")?;
+    let creds = ctx.read("undo_labels", |c| Ok(read_creds_from_conn(c)))?;
+    // Retries to queue, one per thread and label difference, each naming its messages.
+    let mut failed: BTreeMap<_, Vec<&str>> = BTreeMap::new();
+    for ((account, add, remove), messages) in undo_groups(changes) {
+        let ids: Vec<String> = messages.iter().map(|(_, id)| (*id).to_string()).collect();
+        if let Err(e) =
+            modify_labels_if_configured(ctx, creds.clone(), account, &ids, &add, &remove)
+        {
+            eprintln!("[undo_labels] Gmail label change failed: {e}");
+            for (thread, id) in &messages {
+                failed
+                    .entry((account, *thread, add.clone(), remove.clone()))
+                    .or_default()
+                    .push(*id);
+            }
+        }
+    }
+    ctx.write(|conn| {
+        // Drop the original retries first, so they cannot redo what is being undone. Outside the
+        // transaction below: the job queue runs its own.
+        for op in changes.iter().filter_map(|c| c.pending_op.as_deref()) {
+            db::pending_ops_remove(conn, op)?;
+        }
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| format!("undo: {e}"))?;
+        for c in changes {
+            for id in &c.message_ids {
+                db::set_message_label(&tx, &c.account_id, id, &c.label, !c.added)?;
+            }
+            db::refresh_thread_label(&tx, &c.account_id, &c.thread_id, &c.label)?;
+        }
+        tx.commit().map_err(|e| format!("undo: {e}"))?;
+        for ((account, thread, add, remove), message_ids) in &failed {
+            let op = db::MessagesOp {
+                action: "undo",
+                thread_id: thread,
+                add_labels: add,
+                rem_labels: remove,
+                message_ids,
+            };
+            if let Err(e) = db::pending_ops_enqueue_messages(conn, &new_id(), account, &op) {
+                eprintln!("[undo_labels] failed to enqueue pending_op for thread {thread}: {e}");
+            }
+        }
+        Ok(())
+    })
 }
 
 /// The labels carried by a thread, for the reader's label chips.
@@ -358,7 +544,12 @@ struct SnoozeParams {
 fn snooze_thread(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
     let p: SnoozeParams = parse(SNOOZE_THREAD, params)?;
     let started = Instant::now();
-    let out = ctx.write(|c| db::snooze_thread(c, &p.account_id, &p.thread_id, p.until_ms));
+    // The earlier wake time comes back, so the change can be undone exactly.
+    let out = ctx.write(|c| {
+        let before = db::snoozed_until(c, &p.account_id, &p.thread_id)?;
+        db::snooze_thread(c, &p.account_id, &p.thread_id, p.until_ms)?;
+        Ok(before)
+    });
     record(OP_SNOOZE_THREAD, started);
     finish(out)
 }
@@ -366,7 +557,11 @@ fn snooze_thread(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
 fn unsnooze_thread(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
     let p: ThreadRef = parse(UNSNOOZE_THREAD, params)?;
     let started = Instant::now();
-    let out = ctx.write(|c| db::unsnooze_thread(c, &p.account_id, &p.thread_id));
+    let out = ctx.write(|c| {
+        let before = db::snoozed_until(c, &p.account_id, &p.thread_id)?;
+        db::unsnooze_thread(c, &p.account_id, &p.thread_id)?;
+        Ok(before)
+    });
     record(OP_UNSNOOZE_THREAD, started);
     finish(out)
 }

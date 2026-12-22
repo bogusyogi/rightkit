@@ -233,6 +233,21 @@ pub fn snooze_thread(
     .map_err(|e| format!("snooze: {e}"))
 }
 
+/// The wake time of a thread's snooze, when it has one.
+pub fn snoozed_until(
+    conn: &Connection,
+    account_id: &str,
+    thread_id: &str,
+) -> Result<Option<i64>, String> {
+    // MAX over no rows is one NULL row.
+    conn.query_row(
+        "SELECT MAX(until_ms) FROM snoozes WHERE account_id = ?1 AND thread_id = ?2",
+        params![account_id, thread_id],
+        |r| r.get(0),
+    )
+    .map_err(|e| format!("snoozed until: {e}"))
+}
+
 /// Wake a thread now (remove its snooze) so it returns to the inbox.
 pub fn unsnooze_thread(conn: &Connection, account_id: &str, thread_id: &str) -> Result<(), String> {
     conn.execute(

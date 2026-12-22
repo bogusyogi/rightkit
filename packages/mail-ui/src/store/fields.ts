@@ -142,6 +142,7 @@ export function createFields(set: StoreSet): Omit<AppState, StoreActionKey> {
     expandedMsgs: new globalThis.Set<number>(),
     detailMsgs: new globalThis.Set<number>(),
     customSnoozeOpen: false,
+    listSnoozeOpen: false,
     customSnoozeAt: "",
     signature: "",
     vacation: null,

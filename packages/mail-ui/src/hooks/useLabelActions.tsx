@@ -83,8 +83,9 @@ export function useLabelActions() {
 
   function dropThreadOnLabel(ref: ThreadRef, labelId: string, labelName: string) {
     relabel([ref], [labelId], [])
-      .then(() => {
-        useAppStore.getState().showUndo(mailLabels().labelAdded(labelName), [ref], `unlabel:${labelId}`);
+      .then((changes) => {
+        // A thread that already had the label changed nothing, so there is nothing to undo.
+        useAppStore.getState().showUndo(mailLabels().labelAdded(labelName), [ref], changes.length ? "revert" : "", changes);
         useAppStore.getState().loadThreads();
       })
       .catch((e) => setErr(String(e)));

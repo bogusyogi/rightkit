@@ -8,6 +8,7 @@ import type {
   Thread,
   ThreadMessage,
   ThreadRef,
+  LabelChange,
   UnreadCounts,
   LabelRow,
   SendAsInfo,
@@ -63,16 +64,6 @@ export type BulkAction =
   | "unstar"
   | "mute";
 
-export const BULK_INVERSE: Partial<Record<BulkAction, string>> = {
-  archive: "unarchive",
-  trash: "untrash",
-  untrash: "trash",
-  spam: "unspam",
-  unspam: "spam",
-  star: "unstar",
-  unstar: "star",
-};
-
 export const BULK_LABEL: Partial<Record<BulkAction, string>> = {
   archive: "Archived",
   trash: "Moved to Trash",
@@ -90,9 +81,12 @@ export type OpenThread = {
 };
 export type UndoState = {
   msg: string;
-  refs: ThreadRef[];
+  /** `until_ms` is the wake time a snooze change replaced, for Undo to restore. */
+  refs: (ThreadRef & { until_ms?: number | null })[];
   action: string;
   at: number;
+  /** When present, undo reverses exactly these label changes. */
+  changes?: LabelChange[];
 };
 export type ComposeState = {
   accountId: string;
@@ -270,6 +264,8 @@ export interface AppFields {
   expandedMsgs: globalThis.Set<number>;
   detailMsgs: globalThis.Set<number>;
   customSnoozeOpen: boolean;
+  /** The list's date picker for snoozing the selected threads. */
+  listSnoozeOpen: boolean;
   customSnoozeAt: string;
   signature: string;
   vacation: Vacation | null;
@@ -323,7 +319,7 @@ export interface AppFields {
 }
 
 export interface AppActions {
-  showUndo: (msg: string, refs: ThreadRef[], action: string) => void;
+  showUndo: (msg: string, refs: ThreadRef[], action: string, changes?: LabelChange[]) => void;
   clearUndo: () => void;
   sigFor: (from: string, accountId?: string) => string;
   loadAliases: (accountId?: string) => void;
@@ -345,8 +341,12 @@ export interface AppActions {
   toggleSelect: (t: Thread) => void;
   toggleSelectAll: () => void;
   runBulk: (action: BulkAction, refs: ThreadRef[]) => Promise<void>;
-  emptyFolderFlow: (label: "TRASH" | "SPAM", count: number) => Promise<void>;
-  deleteForeverFlow: (refs: ThreadRef[]) => Promise<void>;
+  runRelabel: (
+    done: string,
+    groups: { refs: ThreadRef[]; add: string[]; remove: string[] }[],
+  ) => Promise<void>;
+  snoozeRows: (refs: ThreadRef[], untilMs: number) => Promise<void>;
+  unsnoozeRows: (refs: ThreadRef[]) => Promise<void>;
   navTo: (delta: number) => void;
   actOnOpen: (kind: "archive" | "trash" | "spam" | "unread" | "read") => void;
   run: (label: string, fn: () => Promise<unknown>) => Promise<void>;
