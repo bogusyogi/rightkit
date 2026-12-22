@@ -50,7 +50,7 @@ rightkit-sidecar = { version = "0.3.0", path = "../rightkit-sidecar" }
 rightkit-daemon = { version = "0.9.2", path = "../rightkit-daemon" }
 # The suite root (`Suite`, `ENV_SUITE_ROOT`); `valid_service_name` is rightkit-daemon's again.
 rightkit-roots = { version = "0.3.0", path = "../rightkit-roots" }
-rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
+rightkit-child-process = { version = "0.5.9", path = "../rightkit-child-process" }
 # The `ebur128` summary parser, shared with shipped binaries.
 rightkit-ffmpeg = { version = "0.3.5", path = "../rightkit-ffmpeg", default-features = false }
 rightkit-browser = { version = "0.3.7", path = "../rightkit-browser", optional = true }

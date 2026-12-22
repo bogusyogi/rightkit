@@ -1224,14 +1224,23 @@ pub(crate) async fn apply_normalized_driver_event(
     Ok(())
 }
 
-/// The kind of account the user chose for this session (session selection, else project
+/// The kind of Claude account the user chose for this session (session selection, else project
 /// default). `None` when they chose none.
 fn chosen_account_kind(session_id: &str, workspace_root: &str) -> Option<AccountKind> {
     let chosen = AccountStore::default_location()
         .ok()?
         .resolve(Some(session_id), Some(workspace_root))
         .ok()??;
-    account_kind_of(&chosen)
+    claude_account_kind(&chosen)
+}
+
+/// The kind of a `kind/provider/slug` account id. `None` for another provider's account, which
+/// a Claude launch does not use.
+fn claude_account_kind(account_id: &str) -> Option<AccountKind> {
+    if account_id.split('/').nth(1) != Some("claude") {
+        return None;
+    }
+    account_kind_of(account_id)
 }
 
 /// What to tell the user when the credential Claude Code reports (`apiKeySource` of
@@ -1257,7 +1266,13 @@ pub(crate) fn credential_mismatch(chosen: AccountKind, api_key_source: &str) -> 
 
 #[cfg(test)]
 mod credential_tests {
-    use super::{credential_mismatch, AccountKind};
+    use super::{claude_account_kind, credential_mismatch, AccountKind};
+
+    #[test]
+    fn another_providers_account_is_not_a_claude_choice() {
+        assert!(claude_account_kind("api_key/claude/work") == Some(AccountKind::ApiKey));
+        assert!(claude_account_kind("api_key/openai/work").is_none());
+    }
 
     #[test]
     fn only_a_credential_of_the_other_kind_is_reported() {

@@ -233,3 +233,27 @@ fn type_imports_of_missing_names_are_still_reported() {
         "each of the three missing type names is one finding: {text}"
     );
 }
+
+/// An import written with the `.js` extension of its compiled output resolves to the `.ts` source,
+/// so only the `.js` specifier with no source behind it is `module-not-found` (BP002, rightkit#1839).
+#[test]
+fn a_js_specifier_resolves_to_its_typescript_source() {
+    let root = scratch("js-specifier");
+    let state = scratch("js-specifier-state");
+    fs::create_dir_all(root.join("src")).expect("create src");
+    fs::write(root.join("src/core.ts"), "export const one = 1;\n").expect("write core.ts");
+    fs::write(
+        root.join("src/main.ts"),
+        "import { one } from \"./core.js\";\nimport { two } from \"./gone.js\";\n",
+    )
+    .expect("write main.ts");
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-qm", "js specifiers"]);
+    step("build", &root, &state, None);
+    let text = step("findings", &root, &state, Some(1_048_576));
+    assert!(
+        answer(&text).contains(" findings=1 "),
+        "only ./gone.js is missing: {text}"
+    );
+}

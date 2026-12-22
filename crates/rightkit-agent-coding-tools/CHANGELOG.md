@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- `list_mcp_sources` names the `needs-auth` state (#1245).
 - The capability catalog's `apply_patch` description is the tool's own, with its worked example (bogusyogi/coderight#554).
 - Breaking: `cloud_workspace::ExecutionTargetDisclosure` has six new fields (`shell_tools`, `background`, `spend`, `retention`, `deletion`, `credentials`), filled by `disclosure_for` (bogusyogi/coderight#581).
 - With `shell::set_anchor_children_to_parent`, a managed PTY child (an operator terminal) has its process group tied to the host, so it no longer survives a killed daemon (CodeRight cr#500).

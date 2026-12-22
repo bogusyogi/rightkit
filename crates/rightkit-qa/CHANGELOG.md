@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.10.31
+- New `soak` module: `soak::run` samples the running processes the caller names through an idle and an active phase (at least 5 minutes each), fails on a footprint budget or steady growth, lists allocations with `heap -s` and `malloc_history` on macOS, and writes `memory-soak.json` for the evidence bundle (bogusyogi/rightkit#894).
 
 - `rightkit_qa::loudness::parse_ebur128_summary` reads the summary through `rightkit_ffmpeg::ebur128`, so sample peak and true peak are no longer one copied value; a peak ffmpeg did not report is negative infinity. `ebur128_ffmpeg` now asks for both (`peak=sample+true`) (bogusyogi/rightkit#1007).
 - macOS: the `focus` error `window did not become key` now says whether the app is active and the window is visible and can become key; the README states the focus precondition (bogusyogi/rightkit#1876).

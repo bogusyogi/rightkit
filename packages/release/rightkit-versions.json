@@ -757,7 +757,7 @@
     "rightkit-approvals": "0.2.4",
     "rightkit-asr": "0.5.5",
     "rightkit-assist": "0.1.2",
-    "rightkit-audio": "0.4.8",
+    "rightkit-audio": "0.4.9",
     "rightkit-autoedit": "0.2.1",
     "rightkit-automation": "0.7.13",
     "rightkit-autostart": "0.1.1",
@@ -809,7 +809,7 @@
     "rightkit-dictation-command-host": "0.3.8",
     "rightkit-dictation-core": "0.3.13",
     "rightkit-dictation-engine": "0.3.1",
-    "rightkit-dictation-ffi": "0.2.2",
+    "rightkit-dictation-ffi": "0.2.3",
     "rightkit-dictation-inference": "0.2.5",
     "rightkit-dictation-models": "0.3.8",
     "rightkit-dictation-pill": "0.3.4",
@@ -883,7 +883,7 @@
     "rightkit-oauth": "0.11.2",
     "rightkit-ocr": "0.3.0",
     "rightkit-onnx": "0.3.3",
-    "rightkit-overlay": "0.2.4",
+    "rightkit-overlay": "0.2.5",
     "rightkit-overlay-win": "0.1.8",
     "rightkit-owner-approvals": "0.1.5",
     "rightkit-ownership": "0.4.8",
@@ -1571,7 +1571,8 @@
       "0.4.4",
       "0.4.5",
       "0.4.6",
-      "0.4.7"
+      "0.4.7",
+      "0.4.8"
     ],
     "rightkit-autoedit": [
       "0.2.0"
@@ -1873,7 +1874,8 @@
     ],
     "rightkit-dictation-ffi": [
       "0.2.0",
-      "0.2.1"
+      "0.2.1",
+      "0.2.2"
     ],
     "rightkit-dictation-inference": [
       "0.2.3",
@@ -2312,7 +2314,8 @@
       "0.1.1",
       "0.1.2",
       "0.2.0",
-      "0.2.3"
+      "0.2.3",
+      "0.2.4"
     ],
     "rightkit-overlay-win": [
       "0.1.0",

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.9.0
+- #2309: added `model_profile` (bundled, sourced model profiles and `resolve`, which layers safe defaults, family, profile, measured and explicit values under provider and app limits). Additive. Not compiled.
 
 - #1128: the ChatGPT sign-in builds its pasted-code and callback exchange with `rightkit-oauth` (`authorization_request_for`, `exchange_form`), still sent through the host's `FormPoster`; its own request body and token parser are removed. Needs the `rightkit-oauth` release that adds `exchange_form`. Not compiled.
 - **Breaking:** `ProviderHostOptions` gains `forward_malformed_tool_calls` (exhaustive struct literals must add it): a finished streamed reply delivers a call with bad JSON arguments instead of failing (bogusyogi/coderight#756).

@@ -10842,7 +10842,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-audio"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "block2",
  "cpal",
@@ -11630,7 +11630,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-ffi"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "rightkit-asr",
  "rightkit-dictation-core",
@@ -12854,7 +12854,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-overlay"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "serde",
  "windows-sys 0.61.2",

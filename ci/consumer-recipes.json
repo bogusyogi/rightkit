@@ -2278,12 +2278,12 @@
     "rightkit-overlay": {
       "pkId": "PK08",
       "id": "ci/consumers/rightkit-overlay/src/main.rs",
-      "dependency": "rightkit-overlay = { version = \"=0.2.0\" }",
+      "dependency": "rightkit-overlay = { version = \"=0.2.5\" }",
       "extraDependencies": [],
       "gateEvidence": "no assets needed; pure geometry and model only; no windows, no Win32 calls, no timers, no files",
       "consumes": "PK08-4 names HeardRight hub_window.rs:420 (pill/hub) as the OverlayHost consumer (per the plan, not re-read here); rightkit-overlay public items used: OverlayModel::new/apply/hit_test (src/lib.rs:911-945), OverlayEvent (src/lib.rs:30), fills_monitor (src/lib.rs:208), rects_overlap (src/lib.rs:311), covering_window and CoveringCandidate (src/lib.rs:318-353), Rect and WorkArea (src/lib.rs:55,82)",
       "files": {
-        "Cargo.toml": "8a39af0b6b37e9692a1154adbe54a97a73455e673a5546dc65cd096f8d67b410",
+        "Cargo.toml": "e46cdb9ebb2515f96ef169afcf2b8d35513fde92b96cd89053ce08b4fcc2ab90",
         "README.md": "770ff4bb02fbe406da975e7b6799480bbb07090f35fd1debef8dab2d0297d623",
         "src/main.rs": "c8656352b667fb13e79d44fc2e66ab373ea3962c4e8d887ef10246e996f5bb5c"
       },
@@ -2831,7 +2831,7 @@
       "pkId": "PK19",
       "id": "ci/consumers/rightkit-audio/src/main.rs",
       "files": {
-        "Cargo.toml": "c397b606f8fc7a18837f03ef3059baf6b48f4d66716b75faaa394830edbe8c79",
+        "Cargo.toml": "e0ec2922abf544580f820b319dc1581eb1841cbf505f3ea87d86d141aa9024d6",
         "README.md": "df869ff38ab41ec3c708dd21b21dd19c0354f5ce3f0a15e75f65f557b6d23b08",
         "src/main.rs": "3137d2e7bfe3964b09dbda3956476a04a316652ea19a81373778e8b786450c87"
       }
@@ -4162,7 +4162,7 @@
       "pkId": "PK180",
       "id": "ci/consumers/rightkit-dictation-ffi/src/main.rs",
       "files": {
-        "Cargo.toml": "1320f882a66f01beaf0c9a721a4d0ee2542e4e55ccda9e712f74bfd814b5c4c4",
+        "Cargo.toml": "75e4ce1436778ff675a4d279ab3ecdec1c93e60631fb29ea3b0e30836403c200",
         "README.md": "216b8393e88e016cf60928075f8c268ccddcf215e18c4f55d217b0b5c958891a",
         "src/main.rs": "880df659883d834305c277ae09a2a88cb40bcd44d23061c3922d1ade53dbd46b"
       }

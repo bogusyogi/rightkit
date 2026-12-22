@@ -656,14 +656,7 @@ impl OAuthClient {
         redirect_uri: &str,
         verifier: &str,
     ) -> Result<AuthorizationRequest, OAuthError> {
-        let loopback = ["http://127.0.0.1", "http://localhost", "http://[::1]"]
-            .iter()
-            .any(|p| redirect_uri.starts_with(p));
-        if !(redirect_uri.starts_with("https://") || loopback) {
-            return Err(OAuthError::InvalidConfig(
-                "redirect_uri must be https, or http on 127.0.0.1, localhost or [::1]".into(),
-            ));
-        }
+        check_endpoint(redirect_uri, "redirect_uri")?;
         let verifier_ok = (43..=128).contains(&verifier.len())
             && verifier
                 .bytes()

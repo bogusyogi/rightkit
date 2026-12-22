@@ -132,7 +132,10 @@ features = "models"
 features = "remote-loopback"
 
 [workspace.rightkit-fs]
-features = "fs"
+features = "fs,app-dirs"
+
+[workspace.rightkit-audio]
+features = "playback"
 
 [workspace.rightkit-hooks]
 features = "agent_hooks-host-env"

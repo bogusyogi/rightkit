@@ -49,11 +49,7 @@ pub(super) const ENDPOINT_GROUP_12_DESKTOP: [ApiEndpoint; 66] = [
         "Search workspace names or content"
     ),
     endpoint!("GET", "/workspace/artifacts", "List workspace artifacts"),
-    endpoint!(
-        "GET",
-        "/workspace/recent",
-        "List recently opened workspace files"
-    ),
+    endpoint!("GET", "/workspace/recent", "List recently opened projects"),
     endpoint!(
         "GET",
         "/workspace/watch",
