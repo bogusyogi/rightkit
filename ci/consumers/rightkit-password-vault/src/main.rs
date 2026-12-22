@@ -313,6 +313,7 @@ fn generator() {
         upper: false,
         digits: true,
         symbols: false,
+        ..PasswordOptions::default()
     })
     .expect("digits");
     assert!(digits.expose().bytes().all(|b| b.is_ascii_digit()));
@@ -329,7 +330,8 @@ fn generator() {
         lower: false,
         upper: false,
         digits: false,
-        symbols: false
+        symbols: false,
+        ..PasswordOptions::default()
     })
     .is_err());
     assert_eq!(

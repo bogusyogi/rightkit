@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-passkeys"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Platform-neutral passkey authenticator core for Right Suite apps: ES256 (P-256) discoverable credentials, none attestation, exact CTAP2/WebAuthn authenticator data and COSE bytes, origin and relying-party checks through the credential matcher, truthful UP/UV/BE/BS flags, and a versioned stored-credential record."
@@ -12,7 +12,7 @@ categories = ["cryptography", "authentication"]
 include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [dependencies]
-rightkit-password-vault = { version = "0.2.0", path = "../rightkit-password-vault" }
+rightkit-password-vault = { version = "0.3.0", path = "../rightkit-password-vault" }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 sha2 = "0.11"
 getrandom = "0.4"

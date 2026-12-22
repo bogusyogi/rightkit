@@ -15,8 +15,8 @@
 //! head, both heads are kept, [`Vault::conflicts`] lists them and only [`Vault::resolve`] merges them.
 //!
 //! Only heads keep sealed content. When a revision gains a child its key and body are dropped, leaving a stub (id,
-//! parents, epoch, counter, time) so the graph still knows it. This keeps the old guarantee that an overwritten
-//! secret is gone. A host that syncs must therefore export a revision right after writing it
+//! parents, epoch, counter, time) so the graph still knows it. A bounded number of earlier versions is kept inside the
+//! head's own sealed body instead (`history.rs`), until [`Vault::clear_history`]. A host that syncs must therefore export a revision right after writing it
 //! ([`Vault::export_revision`]).
 //!
 //! `delete` writes a tombstone revision (no content) that remembers when it may be purged. A tombstoned item reads
@@ -50,6 +50,15 @@ use crate::keys::{
 use crate::origin::{fills_on, Origin};
 use crate::secret::{hex_encode, random_id, Key, SecretString};
 
+mod history;
+mod meta;
+mod rotation;
+
+use history::{encode_body, remember, PastVersion};
+pub use history::{ItemPatch, TrashedItem, VersionInfo, MAX_VERSIONS, TRASH_RETENTION_SECS};
+pub use meta::{CustomField, FieldKind, ItemMeta, Section};
+pub use rotation::{RootRotation, MAX_LOCAL_RECORD_BYTES};
+
 /// The vault file's format string once it carries revision graphs. `keys::FORMAT` (format 1) stays in every AAD.
 const FILE_FORMAT_V2: &str = "rightkit-password-vault/2";
 /// The format string of an exported revision envelope.
@@ -60,6 +69,10 @@ pub const TOMBSTONE_RETENTION_SECS: u64 = 30 * 24 * 60 * 60;
 const MAX_PARENTS: usize = 16;
 /// Largest serialized revision envelope `RevisionEnvelope::from_bytes` reads.
 const MAX_ENVELOPE_BYTES: usize = 1024 * 1024;
+/// Largest sealed item body before encryption, so its envelope stays under `MAX_ENVELOPE_BYTES` once encoded.
+const MAX_BODY_BYTES: usize = 720 * 1024;
+/// Largest vault file `open` reads and `persist` writes.
+pub const MAX_VAULT_BYTES: usize = 256 * 1024 * 1024;
 /// Stub revisions are compacted when an item holds more than this many revisions.
 const MAX_REVISIONS_PER_ITEM: usize = 256;
 
@@ -74,6 +87,10 @@ pub enum ItemKind {
     Card,
     Note,
     Identity,
+    /// A password with no site or account.
+    Password,
+    /// A record described by its template (`ItemMeta::template`): a bank account, a passport, a server and so on.
+    Record,
 }
 
 /// The sealed body of an item. `extra` keeps fields a newer version wrote, so an older one does not drop them.
@@ -91,8 +108,19 @@ struct Body {
     /// Secret fields by name: `password`, `totp_seed`, `token`, `private_key`, `number`, `note` and so on.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     secrets: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "is_plain")]
+    meta: ItemMeta,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trashed_at: Option<u64>,
+    /// Newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    history: Vec<PastVersion>,
     #[serde(flatten)]
     extra: BTreeMap<String, serde_json::Value>,
+}
+
+fn is_plain(meta: &ItemMeta) -> bool {
+    *meta == ItemMeta::default()
 }
 
 impl Drop for Body {
@@ -110,7 +138,7 @@ struct StoredEpochKey {
     key: Envelope,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct StoredCollection {
     id: String,
     /// The current (newest) key epoch. `key` is that epoch's key.
@@ -128,7 +156,7 @@ fn is_false(value: &bool) -> bool {
 }
 
 /// One revision of an item. A revision that is not a head has no `key` and `body` (a stub); a tombstone never has.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct StoredRevision {
     /// `rev_` and 32 hex digits (random), or the derived id of a migrated format 1 record.
     id: String,
@@ -153,7 +181,7 @@ struct StoredRevision {
     body: Option<Envelope>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct StoredItem {
     id: String,
     collection: String,
@@ -178,7 +206,7 @@ enum ItemRecord {
     Legacy(LegacyItem),
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct VaultFile {
     format: String,
     account: String,
@@ -230,12 +258,14 @@ pub struct ItemSummary {
     pub origins: Vec<String>,
     pub fields: BTreeMap<String, String>,
     pub secret_fields: Vec<String>,
+    pub meta: ItemMeta,
     pub revision: u64,
     pub updated_at: u64,
 }
 
 /// A new item, or new content for an existing one (`id` set). Saving always makes a new revision
-/// under a fresh item key. A secret field left out of an update is removed.
+/// under a fresh item key. A secret field left out of an update is removed; [`Vault::edit`] changes an item without
+/// needing its secrets.
 pub struct ItemDraft {
     pub id: Option<String>,
     pub collection: String,
@@ -245,6 +275,11 @@ pub struct ItemDraft {
     pub origins: Vec<String>,
     pub fields: BTreeMap<String, String>,
     pub secrets: BTreeMap<String, SecretString>,
+    /// `None` keeps what the item has.
+    pub meta: Option<ItemMeta>,
+    /// Keep what this save replaces as an earlier version. `false` for state a program rewrites (a counter, a module's
+    /// own record): it also drops the versions the item has.
+    pub keep_history: bool,
 }
 
 /// One head revision of an item.
@@ -484,6 +519,22 @@ fn collection_name_aad<'a>(account: &'a str, collection: &'a str, epoch: u64) ->
     }
 }
 
+/// Every key of a stored collection. All of them must open under `root`.
+fn open_collection(root: &Key, account: &str, c: &StoredCollection) -> Result<CollectionKeys> {
+    let open_key = |epoch: u64, sealed: &Envelope| {
+        unwrap_key(root, &collection_key_aad(account, &c.id, epoch), sealed)
+            .map_err(|_| Error::UnlockFailed)
+    };
+    let mut keys = BTreeMap::from([(c.epoch, open_key(c.epoch, &c.key)?)]);
+    for old in &c.old_keys {
+        keys.insert(old.epoch, open_key(old.epoch, &old.key)?);
+    }
+    Ok(CollectionKeys {
+        current: c.epoch,
+        keys,
+    })
+}
+
 /// Ids are bound into associated data and written to the file and the wire: keep them short and plain.
 fn valid_id(id: &str) -> bool {
     !id.is_empty()
@@ -710,6 +761,16 @@ fn validate(file: &VaultFile) -> Result<()> {
     Ok(())
 }
 
+/// Where a new revision goes: over the stored one at `existing`, or as a new item.
+struct NextRevision<'a> {
+    existing: Option<usize>,
+    item_id: &'a str,
+    collection: &'a str,
+    parents: Vec<String>,
+    n: u64,
+    now: u64,
+}
+
 impl Vault {
     /// Create a vault file with one collection and return it unlocked, with the Emergency Kit.
     /// Refuses to overwrite an existing file.
@@ -780,7 +841,7 @@ impl Vault {
     /// Read a vault file (format 1 or 2; see the module docs for the migration). The vault is locked until `unlock`.
     /// Opening writes nothing.
     pub fn open(path: &Path) -> Result<Vault> {
-        let bytes = match std::fs::read(path) {
+        let bytes = match read_bounded(path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Error::NotFound),
             Err(e) => return Err(Error::Io(e.kind().to_string())),
@@ -793,6 +854,9 @@ impl Vault {
     /// `open` over the bytes of a vault file (format 1 or 2): parse, migrate, validate the cost. Locked, and in
     /// memory only: `persist` writes nothing.
     pub fn open_from_bytes(bytes: &[u8]) -> Result<Vault> {
+        if bytes.len() > MAX_VAULT_BYTES {
+            return Err(Error::Format("too large"));
+        }
         let raw: RawVaultFile =
             serde_json::from_slice(bytes).map_err(|_| Error::Format("malformed"))?;
         let file = migrate(raw)?;
@@ -854,30 +918,7 @@ impl Vault {
         let account = self.file.account.clone();
         let mut collections = BTreeMap::new();
         for c in &self.file.collections {
-            let mut keys = BTreeMap::new();
-            keys.insert(
-                c.epoch,
-                unwrap_key(&root, &collection_key_aad(&account, &c.id, c.epoch), &c.key)
-                    .map_err(|_| Error::UnlockFailed)?,
-            );
-            for old in &c.old_keys {
-                keys.insert(
-                    old.epoch,
-                    unwrap_key(
-                        &root,
-                        &collection_key_aad(&account, &c.id, old.epoch),
-                        &old.key,
-                    )
-                    .map_err(|_| Error::UnlockFailed)?,
-                );
-            }
-            collections.insert(
-                c.id.clone(),
-                CollectionKeys {
-                    current: c.epoch,
-                    keys,
-                },
-            );
+            collections.insert(c.id.clone(), open_collection(&root, &account, c)?);
         }
         self.unlocked = Some(Unlocked { root, collections });
         Ok(())
@@ -912,22 +953,24 @@ impl Vault {
 
     /// Re-wrap the root key under a new password. The Secret Key, the collections and the items are unchanged.
     pub fn change_password(&mut self, new_password: &str, secret_key: &SecretKey) -> Result<()> {
-        if new_password.chars().count() < 8 {
-            return Err(Error::Invalid {
-                what: "password",
-                reason: "must be at least 8 characters",
-            });
-        }
+        check_password(new_password)?;
         let account = self.file.account.clone();
         let salt = new_salt()?;
         let unlock_key =
             account_unlock_key(new_password, secret_key, &salt, self.file.kdf, &account)?;
         let wrapped = wrap_key(&unlock_key, &root_aad(&account), &self.keys()?.root)?;
-        self.file.root_key = wrapped;
-        self.file.salt = salt;
-        self.persist()
+        let old_key = std::mem::replace(&mut self.file.root_key, wrapped);
+        let old_salt = std::mem::replace(&mut self.file.salt, salt);
+        if let Err(e) = self.persist() {
+            self.file.root_key = old_key;
+            self.file.salt = old_salt;
+            return Err(e);
+        }
+        Ok(())
     }
 
+    /// Adds a collection. A name another collection already has (compared trimmed, without case) answers
+    /// `AlreadyExists`. `adopt_collection` does not refuse one: two devices may name theirs alike, and the ids differ.
     pub fn add_collection(&mut self, name: &str) -> Result<Collection> {
         let name = name.trim();
         if name.is_empty() || name.len() > 120 {
@@ -935,6 +978,13 @@ impl Vault {
                 what: "collection name",
                 reason: "must be 1 to 120 characters",
             });
+        }
+        if self
+            .collection_names()?
+            .iter()
+            .any(|(_, held)| held.to_lowercase() == name.to_lowercase())
+        {
+            return Err(Error::AlreadyExists);
         }
         let id = random_id("col_")?;
         let key = Key::random()?;
@@ -1018,9 +1068,9 @@ impl Vault {
         })
     }
 
-    pub fn collections(&self) -> Result<Vec<Collection>> {
+    /// Every collection's id and name, in file order. Opens no item.
+    pub fn collection_names(&self) -> Result<Vec<(String, String)>> {
         let keys = self.keys()?;
-        let account = &self.file.account;
         self.file
             .collections
             .iter()
@@ -1030,22 +1080,29 @@ impl Vault {
                     .get(&c.id)
                     .ok_or(Error::Authentication)?
                     .key(c.epoch)?;
-                let aad = collection_name_aad(account, &c.id, c.epoch);
+                let aad = collection_name_aad(&self.file.account, &c.id, c.epoch);
                 let name = String::from_utf8(open(key, &aad, &c.name)?.to_vec())
                     .map_err(|_| Error::Authentication)?;
-                let items = self
-                    .file
-                    .items
-                    .iter()
-                    .filter(|i| i.collection == c.id && primary_live(i).is_some())
-                    .count();
-                Ok(Collection {
-                    id: c.id.clone(),
-                    name,
-                    items,
-                })
+                Ok((c.id.clone(), name))
             })
             .collect()
+    }
+
+    /// Every collection with its item count. Items in the trash are not counted.
+    pub fn collections(&self) -> Result<Vec<Collection>> {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for item in self.list()? {
+            *counts.entry(item.collection).or_default() += 1;
+        }
+        Ok(self
+            .collection_names()?
+            .into_iter()
+            .map(|(id, name)| Collection {
+                items: counts.get(&id).copied().unwrap_or(0),
+                id,
+                name,
+            })
+            .collect())
     }
 
     // ---- collection key epochs ----------------------------------------------------------------------------
@@ -1240,17 +1297,22 @@ impl Vault {
 
     // ---- reading ------------------------------------------------------------------------------------------
 
-    /// Every readable item's non-secret view, in file order. A tombstoned item is not listed.
+    /// Every readable item's non-secret view, in file order. A deleted or trashed item is not listed.
     pub fn list(&self) -> Result<Vec<ItemSummary>> {
-        self.file
-            .items
-            .iter()
-            .filter_map(|item| primary_live(item).map(|rev| self.summary_of(item, rev)))
-            .collect()
+        let mut out = Vec::with_capacity(self.file.items.len());
+        for item in &self.file.items {
+            if let Some(revision) = primary_live(item) {
+                let body = self.body(item, revision)?;
+                if body.trashed_at.is_none() {
+                    out.push(summary_from(item, revision, &body));
+                }
+            }
+        }
+        Ok(out)
     }
 
     pub fn get(&self, id: &str) -> Result<ItemSummary> {
-        let (item, revision) = self.visible(id)?;
+        let (item, revision) = self.readable(id)?;
         self.summary_of(item, revision)
     }
 
@@ -1261,7 +1323,7 @@ impl Vault {
 
     /// One secret field of one item. This is the only way a secret leaves the vault.
     pub fn reveal(&self, id: &str, field: &str) -> Result<SecretString> {
-        let (item, revision) = self.visible(id)?;
+        let (item, revision) = self.readable(id)?;
         let mut body = self.body(item, revision)?;
         body.secrets
             .remove(field)
@@ -1362,37 +1424,32 @@ impl Vault {
         for origin in &draft.origins {
             origins.push(Origin::parse(origin)?.to_string());
         }
-        let (item_id, parents, n, extra, existing) = match &draft.id {
+        let (item_id, parents, n, old, existing) = match &draft.id {
             Some(id) => {
                 let at = self.item_at(id)?;
-                let item = self.file.items.get(at).ok_or(Error::Unknown("item"))?;
-                let heads = heads_of(item);
-                let head = *heads.last().ok_or(Error::Unknown("item"))?;
-                if primary_live(item).is_none() {
-                    return Err(Error::Unknown("item"));
-                }
-                if heads.len() > 1 {
+                let (item, head) = self.readable(id)?;
+                if heads_of(item).len() > 1 {
                     return Err(conflict_error());
                 }
-                // Fields a newer version wrote survive an edit made by this one.
-                let extra = self.body(item, head)?.extra.clone();
                 (
                     id.clone(),
                     vec![head.id.clone()],
                     head.n.saturating_add(1),
-                    extra,
+                    Some((head.id.clone(), self.body(item, head)?)),
                     Some(at),
                 )
             }
-            None => (random_id("item_")?, Vec::new(), 1, BTreeMap::new(), None),
+            None => (random_id("item_")?, Vec::new(), 1, None, None),
         };
-        let epoch = self
-            .keys()?
-            .collections
-            .get(&draft.collection)
-            .ok_or(Error::Unknown("collection"))?
-            .current;
-        let body = Body {
+        let meta = match draft.meta {
+            Some(meta) => meta.normalized()?,
+            None => old
+                .as_ref()
+                .map(|(_, b)| b.meta.clone())
+                .unwrap_or_default(),
+        };
+        meta.check_placement(&draft.fields)?;
+        let mut body = Body {
             kind: draft.kind,
             title,
             username: draft
@@ -1406,16 +1463,51 @@ impl Vault {
                 .iter()
                 .map(|(name, value)| (name.clone(), value.expose().to_string()))
                 .collect(),
-            extra,
+            meta,
+            trashed_at: None,
+            history: Vec::new(),
+            // Fields a newer version wrote survive an edit made by this one.
+            extra: old
+                .as_ref()
+                .map(|(_, b)| b.extra.clone())
+                .unwrap_or_default(),
         };
-        let revision_id = random_id("rev_")?;
-        let plaintext =
-            Zeroizing::new(serde_json::to_vec(&body).map_err(|_| Error::Format("item body"))?);
-        let (key, sealed) =
-            self.seal_new(&draft.collection, &item_id, &revision_id, epoch, &plaintext)?;
+        crate::template::derive(body.kind, &mut body.fields, &body.secrets);
+        if let (Some((revision, old)), true) = (&old, draft.keep_history) {
+            remember(&mut body, old, revision, now);
+        }
+        self.push_revision(
+            NextRevision {
+                existing,
+                item_id: &item_id,
+                collection: &draft.collection,
+                parents,
+                n,
+                now,
+            },
+            &mut body,
+        )?;
+        self.get(&item_id)
+    }
+
+    /// Seals `body` as a new revision under the collection's current key and writes the file. If the write fails the
+    /// vault is as it was.
+    fn push_revision(&mut self, next: NextRevision<'_>, body: &mut Body) -> Result<()> {
+        let NextRevision {
+            existing,
+            item_id,
+            collection,
+            parents,
+            n,
+            now,
+        } = next;
+        let epoch = self.collection_epoch(collection)?;
+        let id = random_id("rev_")?;
+        let plaintext = encode_body(body)?;
+        let (key, sealed) = self.seal_new(collection, item_id, &id, epoch, &plaintext)?;
         let revision = StoredRevision {
-            id: revision_id,
-            collection: draft.collection.clone(),
+            id,
+            collection: collection.to_string(),
             parents,
             epoch,
             n,
@@ -1426,21 +1518,38 @@ impl Vault {
             key: Some(key),
             body: Some(sealed),
         };
-        match existing {
+        let previous = match existing {
             Some(at) => {
                 let item = self.file.items.get_mut(at).ok_or(Error::Unknown("item"))?;
-                item.collection = draft.collection.clone();
+                let previous = item.clone();
+                item.collection = collection.to_string();
                 item.revisions.push(revision);
                 prune(item);
+                Some((at, previous))
             }
-            None => self.file.items.push(StoredItem {
-                id: item_id.clone(),
-                collection: draft.collection.clone(),
-                revisions: vec![revision],
-            }),
+            None => {
+                self.file.items.push(StoredItem {
+                    id: item_id.to_string(),
+                    collection: collection.to_string(),
+                    revisions: vec![revision],
+                });
+                None
+            }
+        };
+        if let Err(e) = self.persist() {
+            match previous {
+                Some((at, item)) => {
+                    if let Some(slot) = self.file.items.get_mut(at) {
+                        *slot = item;
+                    }
+                }
+                None => {
+                    self.file.items.pop();
+                }
+            }
+            return Err(e);
         }
-        self.persist()?;
-        self.get(&item_id)
+        Ok(())
     }
 
     /// Delete an item: write a tombstone revision over its head, using the system clock for the retention time.
@@ -1964,19 +2073,12 @@ impl Vault {
     }
 
     fn summary_of(&self, item: &StoredItem, rev: &StoredRevision) -> Result<ItemSummary> {
-        let body = self.body(item, rev)?;
-        Ok(ItemSummary {
-            id: item.id.clone(),
-            collection: item.collection.clone(),
-            kind: body.kind,
-            title: body.title.clone(),
-            username: body.username.clone(),
-            origins: body.origins.clone(),
-            fields: body.fields.clone(),
-            secret_fields: body.secrets.keys().cloned().collect(),
-            revision: rev.n,
-            updated_at: rev.updated_at,
-        })
+        Ok(summary_from(item, rev, &self.body(item, rev)?))
+    }
+
+    /// The key epoch the item's readable revision is sealed under.
+    pub fn primary_live_epoch(&self, id: &str) -> Result<u64> {
+        Ok(self.visible(id)?.1.epoch)
     }
 
     /// Write the file atomically with owner-only permissions. Only sealed data is written. An in-memory vault
@@ -1987,8 +2089,41 @@ impl Vault {
         };
         let bytes =
             serde_json::to_vec_pretty(&self.file).map_err(|_| Error::Format("vault file"))?;
+        if bytes.len() > MAX_VAULT_BYTES {
+            // `open` would refuse it: keep the file that opens.
+            return Err(Error::Invalid {
+                what: "vault",
+                reason: "is too large to store",
+            });
+        }
         write_file(path, &bytes)
     }
+}
+
+fn summary_from(item: &StoredItem, rev: &StoredRevision, body: &Body) -> ItemSummary {
+    ItemSummary {
+        id: item.id.clone(),
+        collection: item.collection.clone(),
+        kind: body.kind,
+        title: body.title.clone(),
+        username: body.username.clone(),
+        origins: body.origins.clone(),
+        fields: body.fields.clone(),
+        secret_fields: body.secrets.keys().cloned().collect(),
+        meta: body.meta.clone(),
+        revision: rev.n,
+        updated_at: rev.updated_at,
+    }
+}
+
+/// Reads at most one byte more than `MAX_VAULT_BYTES`, which `open_from_bytes` then refuses.
+fn read_bounded(path: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_VAULT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 fn check_password(password: &str) -> Result<()> {

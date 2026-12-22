@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Requires `rightkit-password-vault` 0.3.0.
+
 ## 0.1.0
 
 - First release (RightPass W4-03). `Connector` and `SpecConnector`; the `github` connector (`pr.list`, `pr.read`, `pr.create` on `api.github.com`); the `stripe` connector (`invoice.list`, read-only, on `api.stripe.com`); `custom::load_custom` for owner-defined actions declared as data (fixed host, method and path template, typed parameters, one auth header, a response allow-list), validated at load by the same check as the built-in actions.

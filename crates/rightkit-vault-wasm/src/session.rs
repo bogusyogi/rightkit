@@ -387,6 +387,7 @@ pub fn generate_password(options_json: &str) -> Result<Zeroizing<String>> {
         upper: wire.upper.unwrap_or(default.upper),
         digits: wire.digits.unwrap_or(default.digits),
         symbols: wire.symbols.unwrap_or(default.symbols),
+        ..default
     };
     let secret = vault_generate_password(options).map_err(from_vault)?;
     Ok(Zeroizing::new(secret.expose().to_string()))
@@ -861,6 +862,8 @@ impl Core {
             origins,
             fields,
             secrets: secrets.into_secret_strings(),
+            meta: None,
+            keep_history: true,
         };
         let saved = self.vault.save(item_draft, now);
         let item = self.guard(saved)?;

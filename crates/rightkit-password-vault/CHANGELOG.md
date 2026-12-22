@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.0
+
+- **Breaking:** `ItemDraft` has `meta` (`None` keeps the stored details) and `keep_history` (`false` for a program's own state). `ItemSummary` has `meta`. `ItemKind` has `Password` and `Record`. `Error` has `Conflict`.
+- Record details: template, favourite, tags, folder, sections and custom fields.
+- Earlier versions of an item, sealed with it: list, reveal, restore, clear. `Vault::edit` changes part of an item and refuses a stale revision.
+- A recoverable trash. Trashed items are left out of every list, read and search until restored.
+- `rotate_root` replaces the secret key and every collection key and seals every item again.
+- A small record that stays on this device, sealed under the root. No revision carries it, so it does not sync; a backup of the whole file holds it.
+- Collections can be detached from the file and attached again (travel mode).
+- **Breaking:** `PasswordOptions` has `exclude`, a minimum per class, `allowed_symbols` and `avoid_ambiguous`; use `..PasswordOptions::default()`. Passwords are drawn uniformly from those the options allow.
+- `template`: item templates, validation, card and address helpers. `search`: ranked search and filters over the listed items, never over a secret.
+- `passphrase` (EFF large wordlist, CC BY 3.0 US) and usernames; `SitePolicy`; `entropy_bits`; `generated`, the last 50 generated values for 30 days, in this device's record.
+- `hotp` (RFC 4226) and `recovery_codes`: the counter or the used mark is saved before a code leaves. `totp::describe` and `code_at`.
+- `accounts` (several vault files in one folder, defaults for new items), `events` (what the owner did, no names or content) and `travel`.
+- Engine: `vault.edit`, `vault.versions`, `vault.trash`, `vault.search`, `vault.validate`, `vault.hotp`, `vault.recovery_code.*`, `vault.generate.*`, `vault.generated.*`, `vault.events`, `vault.defaults.*`. `VaultCommands::record_event` lets the host add an event.
+- `add_collection` refuses a name already in use. A failed write leaves the open vault as it was.
+
 ## 0.2.4
 
 - Added RFC 6238 TOTP module (`totp`, `TotpCode`) supporting HMAC-SHA1, HMAC-SHA256 and HMAC-SHA512 from raw Base32 or `otpauth://totp/...` URIs with zeroized pads, exposed via `Vault::totp` and `vault.totp` with exact-origin enforcement on `Channel::Extension` (RightPass RP-C21).
