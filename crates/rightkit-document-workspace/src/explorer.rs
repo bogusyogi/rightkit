@@ -459,7 +459,9 @@ pub fn explorer_open_file(
     if matches!(docs.format_of(&path_to_string(&canon)), "unknown" | "other") {
         return Err(WorkspaceError::UnsupportedFormat(path.to_string()));
     }
-    grants.grant_existing_file_path(&canon).map_err(broker_error)
+    grants
+        .grant_existing_file_path(&canon)
+        .map_err(broker_error)
 }
 
 /// Watch a folder for changes; the host's watcher emits the change event carrying the string
