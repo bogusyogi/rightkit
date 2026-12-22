@@ -206,6 +206,17 @@ tombstone's vault id cannot be bound, and a later `Vault::resolve` that merges a
 other devices do not have (their import is `Detached`). Parents, timestamps and the tombstone flag are not in the
 vault's AAD; their authenticity here rests on the signature over the envelope's hash.
 
+## The driver (feature `driver`)
+
+`driver::SyncHost::new(DriverConfig { .. })` is what an engine process runs. Give its `hook` to
+`VaultCommands::with_agent` (it wraps the hook you already have) and serve `host.commands(..)` to the window only:
+`driver::SYNC_METHODS` include pairing, the recovery code and backups, which no other caller may reach. Call
+`changed()` after a write that did not go through those commands. `connect: driver::https()` is the sync worker.
+
+The files keep the formats `<prefix>-sync/1`, `<prefix>-recovery-state/1`, `<prefix>-backup/1` and `<prefix>-away/1`,
+beside the vault file and owner-only. A sync state that is damaged or missing its account stops sync: starting again
+from nothing would drop every rollback and fork protection.
+
 ## Public API
 
 `Roster`, `RosterEntry`, `Action`, `PairingProof`, `DeviceRecord`, `AuthorFault`; `NewDeviceSession`, `ApproverSession`,

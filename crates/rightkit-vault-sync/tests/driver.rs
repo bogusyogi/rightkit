@@ -1,0 +1,538 @@
+//! The driver over real vault command sets and a server in memory that can turn hostile. Nothing leaves the process:
+//! the credential store, the server and the vaults are synthetic and live in a temporary folder.
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use rightkit_credentials::{
+    Backend, Config as StoreConfig, Interaction, Namespace, Result as StoreResult, Secret, Store,
+};
+use rightkit_password_vault::engine::{
+    AgentHook, Caller, CommandSet, JobError, JobResult, SecretKeyStore, Sink, VaultAccess,
+    VaultCommands, VaultHandle,
+};
+use rightkit_password_vault::KdfParams;
+use rightkit_vault_sync::driver::{DriverConfig, SyncHost};
+use rightkit_vault_sync::{
+    chain_link, AppendOutcome, DeviceId, Hash, KeyWrap, OpPage, PushItem, PushOutcome, RefusalCode,
+    RosterEntry, ServerOp, SignedCheckpoint, SyncServer, TransportError, ZERO_HASH,
+};
+use serde_json::{json, Value};
+use zeroize::Zeroizing;
+
+type R<T = ()> = Result<T, String>;
+
+const PASSPHRASE: &str = "made up words for a test";
+
+fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+// ---- a sync server in memory --------------------------------------------------------------------------------------
+
+#[derive(Default, Clone)]
+struct Log {
+    roster: Vec<RosterEntry>,
+    ops: Vec<ServerOp>,
+    links: Vec<Hash>,
+    checkpoints: BTreeMap<DeviceId, SignedCheckpoint>,
+    wraps: Vec<KeyWrap>,
+}
+
+impl Log {
+    fn head(&self) -> u64 {
+        self.ops.len() as u64
+    }
+    fn link_at(&self, seq: u64) -> Hash {
+        let at = usize::try_from(seq).unwrap_or(0);
+        at.checked_sub(1)
+            .and_then(|i| self.links.get(i))
+            .copied()
+            .unwrap_or(ZERO_HASH)
+    }
+}
+
+#[derive(Default, Clone)]
+struct MemServer(Arc<Mutex<Log>>);
+
+type Answer<T> = Result<T, TransportError>;
+
+impl SyncServer for MemServer {
+    fn roster_since(&self, after: u64) -> Answer<Vec<RosterEntry>> {
+        let log = held(&self.0);
+        Ok(log
+            .roster
+            .iter()
+            .filter(|e| e.seq > after)
+            .cloned()
+            .collect())
+    }
+    fn roster_append(&self, entry: &RosterEntry) -> Answer<AppendOutcome> {
+        let mut log = held(&self.0);
+        match log.roster.iter().find(|e| e.seq == entry.seq) {
+            Some(known) if known.hash() == entry.hash() => Ok(AppendOutcome::AlreadyPresent),
+            Some(_) => Ok(AppendOutcome::SeqTaken),
+            None => {
+                log.roster.push(entry.clone());
+                Ok(AppendOutcome::Appended)
+            }
+        }
+    }
+    fn ops_since(&self, cursor: u64, limit: usize, device: &DeviceId) -> Answer<OpPage> {
+        let log = held(&self.0);
+        let from = usize::try_from(cursor.min(log.head())).unwrap_or(0);
+        let ops: Vec<ServerOp> = log.ops.iter().skip(from).take(limit).cloned().collect();
+        Ok(OpPage {
+            more: ((from + ops.len()) as u64) < log.head(),
+            ops,
+            head_seq: log.head(),
+            head_link: log.link_at(log.head()),
+            prev_link: log.link_at(cursor),
+            floor: log.checkpoints.get(device).map_or(0, |c| c.server_seq),
+            account_floor: log
+                .checkpoints
+                .values()
+                .map(|c| c.server_seq)
+                .max()
+                .unwrap_or(0),
+        })
+    }
+    fn ops_push(&self, items: &[PushItem]) -> Answer<Vec<PushOutcome>> {
+        let mut log = held(&self.0);
+        let mut out = Vec::new();
+        for item in items {
+            let id = item.op.compute_id();
+            if let Some(at) = log.ops.iter().position(|s| s.op.compute_id() == id) {
+                let server_seq = at as u64 + 1;
+                out.push(PushOutcome::Duplicate {
+                    server_seq,
+                    link: log.link_at(server_seq),
+                });
+                continue;
+            }
+            if item.seq != log.head() + 1 || item.prev_link != log.link_at(log.head()) {
+                out.push(PushOutcome::Rejected {
+                    permanent: false,
+                    code: RefusalCode::SeqTaken,
+                    reason: "taken".into(),
+                });
+                continue;
+            }
+            let link = chain_link(&item.prev_link, item.seq, &item.op.envelope_hash());
+            log.links.push(link);
+            log.ops.push(ServerOp {
+                server_seq: item.seq,
+                op: item.op.clone(),
+            });
+            out.push(PushOutcome::Accepted {
+                server_seq: item.seq,
+                link,
+            });
+        }
+        Ok(out)
+    }
+    fn checkpoint_put(&self, checkpoint: &SignedCheckpoint) -> Answer<()> {
+        held(&self.0)
+            .checkpoints
+            .insert(checkpoint.device.clone(), checkpoint.clone());
+        Ok(())
+    }
+    fn checkpoints(&self) -> Answer<Vec<SignedCheckpoint>> {
+        Ok(held(&self.0).checkpoints.values().cloned().collect())
+    }
+    fn wraps_put(&self, wraps: &[KeyWrap]) -> Answer<()> {
+        held(&self.0).wraps.extend(wraps.iter().cloned());
+        Ok(())
+    }
+    fn wraps_for(&self, recipient: &DeviceId) -> Answer<Vec<KeyWrap>> {
+        let log = held(&self.0);
+        Ok(log
+            .wraps
+            .iter()
+            .filter(|w| w.recipient == *recipient)
+            .cloned()
+            .collect())
+    }
+}
+
+// ---- a device -----------------------------------------------------------------------------------------------------
+
+#[derive(Default)]
+struct MemKeychain(Mutex<BTreeMap<String, Vec<u8>>>);
+
+impl Backend for MemKeychain {
+    fn name(&self) -> &'static str {
+        "memory"
+    }
+    fn get(&self, _: &Namespace, account: &str, _: Interaction) -> StoreResult<Option<Secret>> {
+        Ok(held(&self.0)
+            .get(account)
+            .map(|v| Secret::from_bytes(v.clone())))
+    }
+    fn exists(&self, _: &Namespace, account: &str, _: Interaction) -> StoreResult<bool> {
+        Ok(held(&self.0).contains_key(account))
+    }
+    fn set(&self, _: &Namespace, account: &str, v: &Secret, _: Interaction) -> StoreResult<()> {
+        held(&self.0).insert(account.into(), v.expose_bytes().to_vec());
+        Ok(())
+    }
+    fn add_if_absent(
+        &self,
+        ns: &Namespace,
+        account: &str,
+        v: &Secret,
+        mode: Interaction,
+    ) -> StoreResult<bool> {
+        if self.exists(ns, account, mode)? {
+            return Ok(false);
+        }
+        self.set(ns, account, v, mode).map(|()| true)
+    }
+    fn delete(&self, _: &Namespace, account: &str, _: Interaction) -> StoreResult<bool> {
+        Ok(held(&self.0).remove(account).is_some())
+    }
+}
+
+#[derive(Default, Clone)]
+struct MemSecretKey(Arc<Mutex<Option<Vec<u8>>>>);
+
+impl SecretKeyStore for MemSecretKey {
+    fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        Ok(held(&self.0).clone().map(Zeroizing::new))
+    }
+    fn save(&self, key: &[u8]) -> Result<(), String> {
+        *held(&self.0) = Some(key.to_vec());
+        Ok(())
+    }
+}
+
+struct NoAgent;
+
+impl AgentHook for NoAgent {
+    fn call(
+        &self,
+        _: &Caller<'_>,
+        method: &str,
+        _: &Value,
+        _: &VaultAccess<'_>,
+    ) -> JobResult<Value> {
+        Err(JobError::new("unknown_method", method))
+    }
+    fn on_lock(&self) {}
+    fn connection_closed(&self, _: u64) {}
+    fn attach_vault(&self, _: VaultHandle) {}
+}
+
+struct Device {
+    folder: PathBuf,
+    commands: Arc<dyn CommandSet>,
+}
+
+impl Device {
+    fn new(name: &str, server: &MemServer) -> R<Device> {
+        let mut tag = [0u8; 8];
+        getrandom::fill(&mut tag).map_err(|e| e.to_string())?;
+        let folder = std::env::temp_dir().join(format!(
+            "rk-vault-sync-{name}-{:016x}",
+            u64::from_le_bytes(tag)
+        ));
+        std::fs::create_dir_all(folder.join("data")).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(folder.join("away")).map_err(|e| e.to_string())?;
+        let namespace = Namespace::new("app.example.sync-test").map_err(|e| e.to_string())?;
+        let keychain = Arc::new(MemKeychain::default());
+        Device::open(
+            folder,
+            Store::open(StoreConfig::new(namespace).backend(keychain)),
+            MemSecretKey::default(),
+            server.clone(),
+        )
+    }
+
+    fn open(folder: PathBuf, store: Store, key: MemSecretKey, server: MemServer) -> R<Device> {
+        let vault_file = folder.join("data").join("personal.rkpv");
+        let host = SyncHost::new(DriverConfig {
+            vault_file: vault_file.clone(),
+            settings_dir: folder.join("data").join("sync"),
+            store,
+            secret_key: Arc::new(key.clone()),
+            format_prefix: "example".into(),
+            notice: |_| {},
+            connect: Arc::new(move |_, _| Ok(Box::new(server.clone()))),
+        });
+        let kdf = KdfParams {
+            memory_kib: 19 * 1024,
+            iterations: 2,
+            lanes: 1,
+        };
+        let vault = VaultCommands::new(vault_file, kdf, Box::new(key))
+            .with_agent(host.hook(Arc::new(NoAgent)));
+        Ok(Device {
+            folder,
+            commands: host.commands(Arc::new(vault)),
+        })
+    }
+
+    fn try_run(&self, method: &str, params: Value) -> JobResult<Value> {
+        let sink: Sink = Arc::new(|_| {});
+        self.commands.call(method, &params, false, &sink)
+    }
+    fn run(&self, method: &str, params: Value) -> R<Value> {
+        self.try_run(method, params)
+            .map_err(|e| format!("{method}: {} {}", e.code, e.message))
+    }
+    /// One full pass, which must succeed.
+    fn sync(&self) -> R<Value> {
+        let status = self.run("vault.sync.now", json!({}))?;
+        if status["code"] == "ok" && status["problem"].is_null() {
+            Ok(status)
+        } else {
+            Err(format!("sync did not finish: {status}"))
+        }
+    }
+    fn first_collection(&self) -> R<String> {
+        let listed = self.run("vault.collections", json!({}))?;
+        text(&listed["collections"][0], "id")
+    }
+    fn save(&self, id: Option<&str>, collection: &str, title: &str) -> R<String> {
+        let mut params = json!({
+            "collection": collection, "kind": "login", "title": title,
+            "origins": [], "fields": {}, "secrets": { "password": "made-up" },
+        });
+        if let Some(id) = id {
+            params["id"] = json!(id);
+        }
+        text(&self.run("vault.save", params)?, "id")
+    }
+    fn titles(&self) -> R<Vec<String>> {
+        let listed = self.run("vault.list", json!({}))?;
+        let mut titles: Vec<String> = listed["items"]
+            .as_array()
+            .ok_or("no items")?
+            .iter()
+            .filter_map(|i| i["title"].as_str().map(str::to_string))
+            .collect();
+        titles.sort();
+        Ok(titles)
+    }
+    fn file(&self, extension: &str) -> PathBuf {
+        self.folder
+            .join("data")
+            .join("personal.rkpv")
+            .with_extension(extension)
+    }
+}
+
+impl Drop for Device {
+    fn drop(&mut self) {
+        self.commands.shutdown();
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+fn text(value: &Value, name: &str) -> R<String> {
+    value[name]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| format!("no `{name}` in {value}"))
+}
+
+fn first_device(server: &MemServer) -> R<Device> {
+    let device = Device::new("first", server)?;
+    device.run("vault.create", json!({ "password": PASSPHRASE }))?;
+    device.run(
+        "vault.sync.configure",
+        json!({ "host": "sync.example.com" }),
+    )?;
+    device.sync()?;
+    Ok(device)
+}
+
+/// Joins a new device by carrying every message by hand.
+fn join(approver: &Device, server: &MemServer) -> R<Device> {
+    let new = Device::new("second", server)?;
+    new.run(
+        "vault.sync.configure",
+        json!({ "host": "sync.example.com" }),
+    )?;
+    let kit = approver.run("vault.recovery.kit", json!({ "reveal": true }))?;
+    let begun = new.run(
+        "vault.sync.join_begin",
+        json!({ "account": kit["account"] }),
+    )?;
+    let here = text(&begun, "session")?;
+    let offered = approver.run(
+        "vault.sync.pair_begin",
+        json!({ "request": begun["request"] }),
+    )?;
+    let there = text(&offered, "session")?;
+    let step = |device: &Device, method: &str, session: &str, name: &str, value: &Value| {
+        let mut params = json!({ "session": session });
+        params[name] = value.clone();
+        device.run(method, params)
+    };
+    let shown = step(
+        &new,
+        "vault.sync.join_offer",
+        &here,
+        "offer",
+        &offered["offer"],
+    )?;
+    let approve = "vault.sync.pair_confirm";
+    let code = step(approver, approve, &there, "reveal", &shown["reveal"])?;
+    assert_eq!(code["code"], shown["code"]);
+    let draft = step(approver, approve, &there, "code", &shown["code"])?;
+    step(
+        &new,
+        "vault.sync.join_confirm",
+        &here,
+        "code",
+        &code["code"],
+    )?;
+    let signed = step(
+        &new,
+        "vault.sync.join_countersign",
+        &here,
+        "draft",
+        &draft["draft"],
+    )?;
+    let done = step(
+        approver,
+        approve,
+        &there,
+        "countersignature",
+        &signed["countersignature"],
+    )?;
+    let mut last = json!({
+        "session": here, "roster": done["bundle"]["roster"],
+        "sealed_bundle": done["bundle"]["sealed"],
+        "password": "not the password", "secret_key_kit": kit["secret_key"],
+    });
+    let wrong = new.try_run("vault.sync.join_finish", last.clone());
+    assert_eq!(
+        wrong.err().map(|e| e.code).as_deref(),
+        Some("unlock_failed")
+    );
+    assert!(!new.file("rkpv").exists());
+    last["password"] = json!(PASSPHRASE);
+    let joined = new.run("vault.sync.join_finish", last)?;
+    assert_eq!(joined["joined"], true);
+    new.sync()?;
+    Ok(new)
+}
+
+#[test]
+fn edits_trash_and_deletes_reach_the_other_device_without_a_conflict() -> R {
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    let collection = first.first_collection()?;
+    let item = first.save(None, &collection, "one")?;
+    first.sync()?;
+    let second = join(&first, &server)?;
+    second.sync()?;
+    assert_eq!(second.titles()?, ["one"]);
+
+    // Changed twice while sync is off: the other device still sees one clean replacement.
+    first.run("vault.sync.configure", json!({}))?;
+    first.save(Some(&item), &collection, "two")?;
+    first.save(Some(&item), &collection, "three")?;
+    first.run(
+        "vault.sync.configure",
+        json!({ "host": "sync.example.com" }),
+    )?;
+    let status = first.sync()?;
+    assert_eq!(status["deferred_exports"], 0);
+    let status = second.sync()?;
+    assert_eq!(second.titles()?, ["three"]);
+    assert_eq!(status["conflicts"], 0);
+
+    // Trash travels as an edit: the item is gone from the list and can be restored on the other device.
+    first.run("vault.trash", json!({ "id": item }))?;
+    first.sync()?;
+    second.sync()?;
+    assert!(second.titles()?.is_empty());
+    second.run("vault.trash.restore", json!({ "id": item }))?;
+    second.sync()?;
+    first.sync()?;
+    assert_eq!(first.titles()?, ["three"]);
+
+    first.run("vault.delete", json!({ "id": item }))?;
+    first.sync()?;
+    second.sync()?;
+    assert!(second.titles()?.is_empty());
+    let trash = second.run("vault.trash.list", json!({}))?;
+    assert!(!trash.to_string().contains(&item));
+    Ok(())
+}
+
+#[test]
+fn a_server_that_goes_back_in_time_stops_sync_until_the_person_acts() -> R {
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    let collection = first.first_collection()?;
+    first.save(None, &collection, "one")?;
+    first.sync()?;
+    let old = held(&server.0).clone();
+    first.save(None, &collection, "two")?;
+    first.sync()?;
+    *held(&server.0) = old;
+    let status = first.run("vault.sync.now", json!({}))?;
+    assert_eq!(status["state"], "halted", "{status}");
+    assert_eq!(status["code"], "rollback");
+    // The finding survives a lock, and the vault itself is untouched.
+    first.run("vault.lock", json!({}))?;
+    first.run("vault.unlock", json!({ "password": PASSPHRASE }))?;
+    let status = first.run("vault.sync.now", json!({}))?;
+    assert_eq!(status["code"], "rollback");
+    assert_eq!(first.titles()?, ["one", "two"]);
+    Ok(())
+}
+
+#[test]
+fn a_collection_away_on_travel_is_not_deleted_and_not_brought_back_by_sync() -> R {
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    let added = first.run("vault.collection.add", json!({ "name": "Private" }))?;
+    let private = text(&added, "id")?;
+    first.save(None, &private, "hidden")?;
+    first.sync()?;
+    let second = join(&first, &server)?;
+    second.sync()?;
+    assert_eq!(second.titles()?, ["hidden"]);
+
+    let away = first.folder.join("away");
+    let go = json!({ "folder": away, "collections": [private] });
+    let left = first.run("vault.travel.leave", go)?;
+    assert_eq!(left["sync_state"], true);
+    assert!(!first.file("rkpv.sync").exists());
+    assert!(first.titles()?.is_empty());
+    let code_after_unlock = |device: &Device| -> R<Value> {
+        device.run("vault.lock", json!({}))?;
+        device.run("vault.unlock", json!({ "password": PASSPHRASE }))?;
+        Ok(device.run("vault.sync.status", json!({}))?["code"].clone())
+    };
+    assert_eq!(code_after_unlock(&first)?, "travel");
+    let refused = first.try_run("vault.sync.now", json!({}));
+    assert_eq!(refused.err().map(|e| e.code).as_deref(), Some("sync_off"));
+
+    second.save(None, &private, "added meanwhile")?;
+    second.sync()?;
+    assert_eq!(second.titles()?, ["added meanwhile", "hidden"]);
+
+    // An empty folder brings nothing back and leaves sync off.
+    let empty = first.folder.join("empty");
+    std::fs::create_dir_all(&empty).map_err(|e| e.to_string())?;
+    let missing = first.try_run("vault.travel.return", json!({ "folder": empty }));
+    assert_eq!(
+        missing.err().map(|e| e.code).as_deref(),
+        Some("sync_state_missing")
+    );
+    assert!(first.file("rkpv.away").exists());
+
+    let back = first.run("vault.travel.return", json!({ "folder": away }))?;
+    assert_eq!(back["returned"], json!([private]));
+    first.sync()?;
+    assert_eq!(first.titles()?, ["added meanwhile", "hidden"]);
+    second.sync()?;
+    assert_eq!(second.titles()?, ["added meanwhile", "hidden"]);
+    Ok(())
+}

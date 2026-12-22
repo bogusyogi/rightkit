@@ -1,4 +1,4 @@
-//! Signed device roster and client sync for the RightPass vault (work orders W3-01 and W3-03).
+//! Signed device roster and client sync for the RightPass vault.
 //!
 //! The server is treated as hostile. It stores and orders signed ciphertext. Every key and every membership
 //! decision is checked on a device the owner controls.
@@ -21,13 +21,17 @@
 //! * [`bridge`]: the one table between the vault's revision ids and the sync log's revisions and operation ids.
 //! * [`client`]: [`SyncClient`], the offline queue, the sync pass and the snapshot a host persists.
 //!
-//! The crate holds no clock and starts no thread: the host passes `now_ms` and calls `sync` on its own tick. It
-//! has not had an independent cryptographic review; see the README before storing anything real.
+//! * [`driver`] (feature `driver`): the host an engine process runs between its vault and the sync worker.
+//!
+//! Without `driver` the crate holds no clock and starts no thread: the host passes `now_ms` and calls `sync` on its
+//! own tick. It has not had an independent cryptographic review; see the README before storing anything real.
 
 pub mod bridge;
 pub mod checkpoint;
 pub mod client;
 mod codec;
+#[cfg(feature = "driver")]
+pub mod driver;
 pub mod enroll;
 pub mod error;
 #[cfg(feature = "http")]

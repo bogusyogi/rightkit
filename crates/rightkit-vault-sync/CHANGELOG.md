@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.3
+
+- Feature `driver`: `driver::SyncHost`, the sync host of an engine process. One thread while the vault is unlocked exports what the window's command set writes, runs passes, imports verified revisions and answers `vault.sync.*`, `vault.recovery.*` and `vault.backup.*`. It has both halves of pairing, by relay or by hand. The app gives it a credential store, the Secret Key store, paths, a format prefix and a server (`DriverConfig`).
+- `vault.travel.leave` and `vault.travel.return` take collections and this device's sync state away together. Sync stays off until both are back, and nothing is deleted on the other devices.
+- An item changed more than once between two passes goes out as one replacement of what the other devices hold. Trash, restore, versions, attachments' records, counters and recovery codes sync as edits.
+- `SyncHost::changed` for writes that do not go through the window's command set (an import, a passkey).
+- Proven by `tests/driver.rs` with two devices, a joining device and a server that rolls back. No independent review.
+
 ## 0.1.2
 
 - Added canonical shared `recovery` module (`generate_code`, `canonicalize`, `RecoveryKeys`) so desktop engines and WASM share one `RPR1` recovery derivation and Ed25519 proof implementation (RightPass RP-C07).
