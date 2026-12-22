@@ -106,6 +106,9 @@ features = "driver"
 features = "owner,broker"
 
 # The same for these: preflight refuses a crate whose tests sit behind a feature no step turns on (scripts/ci/unrun-tests.mjs).
+[workspace.rightkit-mcp]
+features = "agent_mcp,advanced-http"
+
 [workspace.rightkit-agent-coding-tools]
 features = "host"
 

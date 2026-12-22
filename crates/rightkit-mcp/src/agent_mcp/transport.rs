@@ -30,11 +30,16 @@ use std::sync::{Condvar, Mutex};
 /// Same window as `SharedPool`'s reconnect cooldown.
 const CONNECT_RETRY_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// Start of the transport message for a server that refused for want of sign-in; the manager
+/// reports such a source as `needs-auth`.
+pub(crate) const UNAUTHORIZED: &str = "unauthorized";
+
 /// Keep RightKit failures behind the host app's existing public error boundary.
 pub fn map_rightkit_error(error: crate::McpError) -> McpError {
     match error {
         crate::McpError::Cancelled => McpError::Cancelled,
         crate::McpError::Closed => McpError::NotConnected,
+        crate::McpError::Unauthorized => McpError::Transport(UNAUTHORIZED.into()),
         crate::McpError::ToolNotFound(name) => McpError::ToolNotFound(name),
         crate::McpError::Rpc { code, message } => {
             McpError::Transport(serde_json::json!({"code": code, "message": message}).to_string())
@@ -226,11 +231,16 @@ impl ClientAdapter {
             Ok(client) => Arc::new(client),
             Err(error) => {
                 if !matches!(error, McpError::Cancelled) {
+                    // The inner message, so a cached refusal still starts with `UNAUTHORIZED`.
+                    let message = match &error {
+                        McpError::Transport(message) => message.clone(),
+                        other => other.to_string(),
+                    };
                     *self
                         .connect_failure
                         .lock()
                         .unwrap_or_else(|error| error.into_inner()) =
-                        Some((std::time::Instant::now(), error.to_string()));
+                        Some((std::time::Instant::now(), message));
                 }
                 return Err(error);
             }
