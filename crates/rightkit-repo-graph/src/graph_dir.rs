@@ -34,6 +34,8 @@ pub const WORKFLOW_CHECKOUT_MARKER: &str = ".rightkit-workflow-checkout";
 const CONSTRUCTION_LEASE: &str = "construction.lease";
 
 const PRUNE_LEASE_TTL: Duration = Duration::from_secs(10 * 60);
+pub(crate) const PRUNE_LEASE_LABEL: &str = "repo-graph prune";
+const VOLUME_RECORD: &str = "volume.id";
 
 /// What one prune removed.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -163,6 +165,7 @@ pub fn retire_legacy_graph(root: &Path) {
         "graph.db-shm",
         "full-constructions.jsonl",
         "map.html",
+        VOLUME_RECORD,
     ] {
         let _ = std::fs::remove_file(legacy_dir.join(name));
     }
@@ -171,20 +174,27 @@ pub fn retire_legacy_graph(root: &Path) {
 }
 
 /// Remove the derived graphs nobody needs, so the state root does not keep a multi-gigabyte store
-/// per deleted or idle checkout. Only a state directory's `graph` subdirectory is ever removed:
-/// findings baselines stay, and a graph stays whole while its `graph.db` or any
+/// per deleted or idle checkout. Of a graph that stays, `keep` included, only the
+/// `graph.db.replaced-*` stores beside a complete generation are deleted, under the construction
+/// lease and only after `graph.db` is fully checkpointed; one that cannot be read, has a newer
+/// schema, or holds a named snapshot `graph.db` lacks stays. Otherwise
+/// only a state directory's `graph` subdirectory is ever removed: findings baselines stay, and a graph stays whole while its `graph.db` or any
 /// `graph.db.replaced-*` beside it holds a user-named snapshot or cannot be read. A graph is
 /// removed when it is not `keep`, its `graph.db` names a `repoRoot`, nothing in the state directory
-/// was written within the age that applies, and either the root is confirmed absent while its
-/// parent is confirmed present (`min_age`; an unmounted volume or an unreadable path is never taken
-/// for a deleted checkout), or the root holds [`WORKFLOW_CHECKOUT_MARKER`] (`workflow_idle`). The
+/// was written within the age that applies, and either the root is confirmed absent (`min_age`) or the root holds [`WORKFLOW_CHECKOUT_MARKER`] (`workflow_idle`). The
 /// graph is taken only under the construction lease without waiting (a graph being built stays),
 /// re-checked under it, and renamed to a `.pruning-<ms>` sibling before it is deleted, so no
 /// half-deleted store is ever visible at the live path; the lease record goes with the renamed
 /// directory. A state directory left empty by an orphan's prune is removed too, and a `.pruning-*`
 /// left by an interrupted prune is finished once it is older than the prune's lease time (a
-/// younger one may still be another prune's delete in progress). The report lists what was
-/// removed.
+/// younger one may still be another prune's delete in progress). A removal that fails is logged
+/// and tried again by a later prune. The report lists what was removed.
+///
+/// A root is confirmed absent when it is not found and, on Windows and macOS, the volume recorded in
+/// `volume.id` at build time is the volume of its nearest existing ancestor, so a whole deleted tree
+/// counts. With no record (other systems, and every graph built before the record existed) the parent
+/// must exist. A recorded volume that differs or cannot be compared keeps the graph, as does a
+/// stored root holding U+FFFD, which is not the path on disk.
 pub fn prune_orphaned_graphs(
     state: &Path,
     min_age: Duration,
@@ -197,16 +207,17 @@ pub fn prune_orphaned_graphs(
     };
     for entry in entries.flatten() {
         let dir = entry.path();
-        if dir == keep || !dir.is_dir() {
+        if !dir.is_dir() {
             continue;
         }
         finish_interrupted_prunes(&dir, &mut report);
-        let orphaned = is_orphaned(&dir, min_age);
-        if !orphaned && !is_idle_workflow(&dir, workflow_idle) {
+        let orphaned = dir != keep && is_orphaned(&dir, min_age);
+        if !orphaned && (dir == keep || !is_idle_workflow(&dir, workflow_idle)) {
+            sweep_replaced_stores(&dir.join("graph"), &mut report);
             continue;
         }
         let graph = dir.join("graph");
-        let options = rightkit_fs::LeaseOptions::new(PRUNE_LEASE_TTL).label("repo-graph prune");
+        let options = rightkit_fs::LeaseOptions::new(PRUNE_LEASE_TTL).label(PRUNE_LEASE_LABEL);
         let Ok(rightkit_fs::Acquire::Acquired(lease)) =
             rightkit_fs::Lease::try_acquire(&graph.join(CONSTRUCTION_LEASE), &options)
         else {
@@ -221,12 +232,17 @@ pub fn prune_orphaned_graphs(
             continue;
         }
         let doomed = dir.join(format!(".pruning-{}", unix_ms()));
-        if std::fs::rename(&graph, &doomed).is_err() {
+        if let Err(error) = std::fs::rename(&graph, &doomed) {
+            stderr_line!("blueprint store.prune_failed: {}: {error}", graph.display());
             continue;
         }
         std::mem::forget(lease);
         let bytes = directory_bytes(&doomed);
-        if std::fs::remove_dir_all(&doomed).is_err() {
+        if let Err(error) = std::fs::remove_dir_all(&doomed) {
+            stderr_line!(
+                "blueprint store.prune_failed: {}: {error}",
+                doomed.display()
+            );
             continue;
         }
         report.bytes_freed += bytes;
@@ -258,9 +274,12 @@ fn finish_interrupted_prunes(dir: &Path, report: &mut PruneReport) {
             continue;
         }
         let bytes = directory_bytes(&path);
-        if std::fs::remove_dir_all(&path).is_ok() {
-            report.bytes_freed += bytes;
-            report.removed.push(path);
+        match std::fs::remove_dir_all(&path) {
+            Ok(()) => {
+                report.bytes_freed += bytes;
+                report.removed.push(path);
+            }
+            Err(error) => stderr_line!("blueprint store.prune_failed: {}: {error}", path.display()),
         }
     }
 }
@@ -281,13 +300,97 @@ fn is_orphaned(dir: &Path, min_age: Duration) -> bool {
     let Some(root) = stored_repo_root(&db) else {
         return false;
     };
-    let Some(parent) = root.parent() else {
-        return false;
-    };
-    if !matches!(root.try_exists(), Ok(false)) || !matches!(parent.try_exists(), Ok(true)) {
+    is_deleted(&root, &graph)
+        && holds_named_snapshots(&graph) == Some(false)
+        && idle_for(dir, min_age)
+}
+
+fn is_deleted(root: &Path, graph: &Path) -> bool {
+    let not_found = matches!(
+        root.symlink_metadata(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound
+    );
+    if !not_found || root.to_string_lossy().contains('\u{FFFD}') {
         return false;
     }
-    holds_named_snapshots(&graph) == Some(false) && idle_for(dir, min_age)
+    match std::fs::read_to_string(graph.join(VOLUME_RECORD)) {
+        Ok(recorded) => root
+            .ancestors()
+            .skip(1)
+            .find(|path| path.symlink_metadata().is_ok())
+            .and_then(volume_identity)
+            .is_some_and(|current| current == recorded),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            matches!(root.parent().map(Path::try_exists), Some(Ok(true)))
+        }
+        Err(_) => false,
+    }
+}
+
+pub(crate) fn record_volume(root: &Path, graph: &Path) {
+    let record = graph.join(VOLUME_RECORD);
+    let written = match volume_identity(root) {
+        Some(identity) => std::fs::write(&record, identity),
+        None => std::fs::remove_file(&record),
+    };
+    if let Err(error) = written {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            stderr_line!(
+                "blueprint store.volume_record_failed: {}: {error}",
+                record.display()
+            );
+        }
+    }
+}
+
+#[cfg(windows)]
+fn volume_identity(path: &Path) -> Option<String> {
+    rightkit_fs::FileKey::of_path(path)
+        .ok()
+        .filter(|key| key.volume != 0)
+        .map(|key| format!("{:08x}", key.volume))
+}
+
+#[cfg(target_os = "macos")]
+fn volume_identity(path: &Path) -> Option<String> {
+    use std::ffi::OsStr;
+
+    let device = volume_tool(
+        "/usr/bin/stat",
+        &[OsStr::new("-f"), OsStr::new("%Sd"), path.as_os_str()],
+    )?;
+    let info = volume_tool(
+        "/usr/sbin/diskutil",
+        &[
+            OsStr::new("info"),
+            OsStr::new("-plist"),
+            OsStr::new(device.trim()),
+        ],
+    )?;
+    let (_, after) = info.split_once("<key>VolumeUUID</key>")?;
+    let (_, value) = after.split_once("<string>")?;
+    let (uuid, _) = value.split_once("</string>")?;
+    Some(uuid.to_owned())
+}
+
+#[cfg(target_os = "macos")]
+fn volume_tool(program: &str, args: &[&std::ffi::OsStr]) -> Option<String> {
+    use rightkit_child_process::{run_command_capture, CaptureOptions, OwnedCommand};
+
+    let mut command = OwnedCommand::new(program);
+    command.command_mut().args(args);
+    let options = CaptureOptions::new()
+        .stdout_cap(64 * 1024)
+        .stderr_cap(0)
+        .timeout(Duration::from_secs(10));
+    let output = run_command_capture(command, None, &options).ok()?;
+    (!output.timed_out && output.status.success())
+        .then(|| String::from_utf8_lossy(&output.stdout.bytes).into_owned())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn volume_identity(_path: &Path) -> Option<String> {
+    None
 }
 
 fn is_idle_workflow(dir: &Path, workflow_idle: Duration) -> bool {
@@ -316,7 +419,21 @@ fn idle_for(dir: &Path, age: Duration) -> bool {
 /// `graph.db.replaced-<ms>-<n>` when that name was taken) holds a user-named snapshot. `None` when
 /// any of them cannot be read, which callers treat as doubt.
 fn holds_named_snapshots(graph: &Path) -> Option<bool> {
-    let mut stores = vec![graph.join("graph.db")];
+    let mut stores = replaced_stores(graph)?;
+    stores.push(graph.join("graph.db"));
+    let mut holds = false;
+    for store in stores {
+        let connection = crate::store::open_store_read_only(&store).ok()?;
+        let count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM named_snapshot", [], |row| row.get(0))
+            .ok()?;
+        holds |= count > 0;
+    }
+    Some(holds)
+}
+
+fn replaced_stores(graph: &Path) -> Option<Vec<PathBuf>> {
+    let mut stores = Vec::new();
     for entry in std::fs::read_dir(graph).ok()? {
         let entry = entry.ok()?;
         if entry
@@ -333,15 +450,114 @@ fn holds_named_snapshots(graph: &Path) -> Option<bool> {
             stores.push(entry.path());
         }
     }
-    let mut holds = false;
-    for store in stores {
-        let connection = crate::store::open_store_read_only(&store).ok()?;
-        let count: i64 = connection
-            .query_row("SELECT COUNT(*) FROM named_snapshot", [], |row| row.get(0))
-            .ok()?;
-        holds |= count > 0;
+    Some(stores)
+}
+
+fn sweep_replaced_stores(graph: &Path, report: &mut PruneReport) {
+    if replaced_stores(graph).is_none_or(|stores| stores.is_empty()) {
+        return;
     }
-    Some(holds)
+    let options = rightkit_fs::LeaseOptions::new(PRUNE_LEASE_TTL).label(PRUNE_LEASE_LABEL);
+    let Ok(rightkit_fs::Acquire::Acquired(_lease)) =
+        rightkit_fs::Lease::try_acquire(&graph.join(CONSTRUCTION_LEASE), &options)
+    else {
+        return;
+    };
+    remove_replaced_stores(graph, report);
+}
+
+pub(crate) fn remove_replaced_stores(graph: &Path, report: &mut PruneReport) {
+    let Some(replaced) = replaced_stores(graph).filter(|stores| !stores.is_empty()) else {
+        return;
+    };
+    let db = graph.join("graph.db");
+    if !holds_complete_generation(&db) {
+        return;
+    }
+    match crate::store::checkpoint_store(&db) {
+        Ok(true) => {}
+        Ok(false) => {
+            stderr_line!("blueprint store.replaced_kept: {}: busy", db.display());
+            return;
+        }
+        Err(error) => {
+            stderr_line!("blueprint store.replaced_kept: {}: {error}", db.display());
+            return;
+        }
+    }
+    let current = match crate::store::try_read_named_snapshots(&db) {
+        Ok(rows) => rows,
+        Err(error) => {
+            stderr_line!("blueprint store.replaced_kept: {}: {error}", db.display());
+            return;
+        }
+    };
+    for store in replaced {
+        match is_superseded(&store, &current) {
+            Ok(true) => remove_store(&store, report),
+            Ok(false) => {}
+            Err(error) => stderr_line!(
+                "blueprint store.replaced_kept: {}: {error}",
+                store.display()
+            ),
+        }
+    }
+}
+
+fn holds_complete_generation(db: &Path) -> bool {
+    crate::store::open_store_read_only(db)
+        .ok()
+        .and_then(|connection| {
+            crate::store::read_generation_envelope(&connection)
+                .ok()
+                .flatten()
+        })
+        .and_then(|envelope| envelope.manifest)
+        .and_then(|manifest| {
+            manifest
+                .get("complete")
+                .and_then(serde_json::Value::as_bool)
+        })
+        == Some(true)
+}
+
+fn is_superseded(
+    store: &Path,
+    current: &[crate::store::NamedSnapshotRow],
+) -> Result<bool, crate::store::StoreError> {
+    let connection = crate::store::open_store_read_only(store)?;
+    crate::store::current_schema_version(&connection)?;
+    let newer_graph = crate::store::read_generation_envelope(&connection)?
+        .and_then(|envelope| envelope.schema_version)
+        .is_some_and(|version| version > crate::graph::GRAPH_SCHEMA_VERSION);
+    Ok(!newer_graph
+        && crate::store::try_read_named_snapshots(store)?
+            .iter()
+            .all(|row| current.contains(row)))
+}
+
+fn remove_store(store: &Path, report: &mut PruneReport) {
+    for suffix in ["-wal", "-shm", "-journal", ""] {
+        let mut name = store.as_os_str().to_owned();
+        name.push(suffix);
+        let path = PathBuf::from(name);
+        let bytes = std::fs::metadata(&path)
+            .map(|metadata| metadata.len())
+            .unwrap_or_default();
+        match std::fs::remove_file(&path) {
+            Ok(()) => {
+                report.bytes_freed += bytes;
+                if suffix.is_empty() {
+                    report.removed.push(path);
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                stderr_line!("blueprint store.prune_failed: {}: {error}", path.display());
+                return;
+            }
+        }
+    }
 }
 
 fn stored_repo_root(db: &Path) -> Option<PathBuf> {
@@ -367,6 +583,9 @@ fn newest_write(dir: &Path) -> Option<SystemTime> {
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if name.ends_with("-shm") || name.starts_with(CONSTRUCTION_LEASE) {
+                continue;
+            }
+            if name.ends_with("-wal") && metadata.len() == 0 {
                 continue;
             }
             let modified = metadata.modified().ok()?;

@@ -1114,6 +1114,11 @@ fn clear_abandoned_staged_label(db_path: &Path) -> Result<(), BlueprintError> {
     let lease = db_path.with_file_name(CONSTRUCTION_LEASE_FILE);
     match rightkit_fs::Lease::try_acquire(&lease, &construction_lease_options()) {
         Ok(rightkit_fs::Acquire::Acquired(_held)) => clear_staged_label(db_path),
+        Ok(rightkit_fs::Acquire::Held(holder))
+            if holder.label == crate::graph_dir::PRUNE_LEASE_LABEL =>
+        {
+            clear_staged_label(db_path)
+        }
         Ok(rightkit_fs::Acquire::Held(holder)) => Err(construction_in_progress(&holder)),
         Err(error) => Err(lease_failed(error)),
     }
@@ -3485,11 +3490,11 @@ pub(crate) enum VerifiedConstructionReason {
     GraphMissing,
     UnrecoverableCorruption,
     /// The store was written by a newer schema than this build supports. It is
-    /// set aside (never deleted) and rebuilt fresh (#482).
+    /// set aside and rebuilt fresh (#482).
     NewerSchema,
     /// The persisted graph was built by an older graph schema or a different
     /// provider than this build supports. The graph is a rebuildable index, so
-    /// it is set aside (never deleted) and rebuilt fresh (#482).
+    /// it is set aside and rebuilt fresh (#482).
     IncompatibleGeneration,
 }
 
@@ -4313,6 +4318,10 @@ fn finish_build(
             error: None,
         },
     )?;
+    if let Some(graph) = db_path.parent() {
+        crate::graph_dir::record_volume(root, graph);
+        crate::graph_dir::remove_replaced_stores(graph, &mut Default::default());
+    }
     context.check()?;
     // Generated human docs (`docs/` + README pointer) mutate the user's working
     // tree, so they are opt-in (`generateDocs: true`); a default build only
@@ -4499,8 +4508,10 @@ fn write_surface_and_refs(
 
 /// Sets an unusable store aside as `<db>.corrupt-<unix-ms>` (unreadable store) or
 /// `<db>.replaced-<unix-ms>` (newer or incompatible schema, which is never labelled corrupt,
-/// MDP-011/MDP-047) (main file and sidecars; nothing is deleted) and returns where it went. The caller's request
-/// id and the verified reason are recorded in `full-constructions.jsonl`.
+/// MDP-011/MDP-047) (main file and sidecars; nothing is deleted here) and returns where it went. A
+/// `.replaced-*` store is deleted once a later build has published (`finish_build`) unless it cannot
+/// be read or holds a named snapshot the new store lacks. The caller's request id and the verified
+/// reason are recorded in `full-constructions.jsonl`.
 fn quarantine_unusable_store(
     db_path: &Path,
     reason: VerifiedConstructionReason,
@@ -4580,7 +4591,12 @@ fn live_construction_holder(
     db_path: &Path,
 ) -> Result<Option<rightkit_fs::LeaseInfo>, BlueprintError> {
     rightkit_fs::Lease::peek(&db_path.with_file_name(CONSTRUCTION_LEASE_FILE))
-        .map(|record| record.filter(|holder| !holder.staleness().is_stale()))
+        .map(|record| {
+            record.filter(|holder| {
+                holder.label != crate::graph_dir::PRUNE_LEASE_LABEL
+                    && !holder.staleness().is_stale()
+            })
+        })
         .map_err(lease_failed)
 }
 
