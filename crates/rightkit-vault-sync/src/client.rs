@@ -1140,6 +1140,11 @@ impl SyncClient {
         }
         self.st.pending_roster = kept;
         self.st.roster = working;
+        // Keys made for a device whose enrolment was just dropped, or that is revoked by now, go nowhere.
+        let roster = &self.st.roster;
+        self.st
+            .pending_wraps
+            .retain(|wrap| roster.is_active(&wrap.recipient));
         Ok(())
     }
 
@@ -1456,7 +1461,7 @@ impl SyncClient {
                         reason,
                         ..
                     } => {
-                        self.st.ops.remove(id);
+                        self.drop_rejected(id);
                         report.rejected.push((id.clone(), reason));
                         dropped = true;
                         clean = false;
@@ -1491,7 +1496,7 @@ impl SyncClient {
                     break;
                 }
                 for id in orphans {
-                    self.st.ops.remove(&id);
+                    self.drop_rejected(&id);
                     report
                         .rejected
                         .push((id, "its parent was rejected".to_string()));
@@ -1501,6 +1506,14 @@ impl SyncClient {
             round.again = true;
         }
         Ok(round)
+    }
+
+    /// Forgets an operation the server refused for good, its link to the vault's revision included: the revision is not
+    /// synced, and must not count as if it were.
+    fn drop_rejected(&mut self, id: &str) {
+        if let Some(stored) = self.st.ops.remove(id) {
+            self.st.revisions.forget_sync(&stored.op.revision);
+        }
     }
 
     fn exchange_checkpoints(

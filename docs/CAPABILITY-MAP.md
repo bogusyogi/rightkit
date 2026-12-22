@@ -185,16 +185,16 @@ Capabilities: 313 (58 with fingerprints, 255 declaration-only). Internal owners 
 | licensing | `@rightkit/license`, `rightkit-license` | advise | fingerprinted | 6 (0 block, 6 advise) | @rightkit/license: published 0.3.6 (npm); rightkit-license: published 0.3.6 (crates.io) |
 | lifecycle-hooks | `@rightkit/hooks`, `rightkit-hooks` | none | declaration-only | 0 | @rightkit/hooks: published 0.1.2 (npm); rightkit-hooks: published 0.3.1 (crates.io) |
 | lint-rules | `@rightkit/lint` | none | declaration-only | 0 | @rightkit/lint: published 0.2.3 (npm) |
-| llm-providers | `rightkit-llm` | advise | fingerprinted | 6 (0 block, 6 advise) | rightkit-llm: published 0.7.4 (crates.io) |
+| llm-providers | `rightkit-llm` | advise | fingerprinted | 6 (0 block, 6 advise) | rightkit-llm: published 0.8.0 (crates.io) |
 | local-artifact-library | `rightkit-library` | none | declaration-only | 0 | rightkit-library: published 0.3.1 (crates.io) |
 | local-image-generation | `rightkit-local-gen` | none | declaration-only | 0 | rightkit-local-gen: published 0.1.4 (crates.io) |
 | local-services | `rightkit-daemon` | advise | fingerprinted | 3 (0 block, 3 advise) | rightkit-daemon: published 0.9.8 (crates.io) |
 | localization | `@rightkit/i18n` | advise | fingerprinted | 2 (0 block, 2 advise) | @rightkit/i18n: published 0.2.1 (npm) |
 | localization-catalog | `rightkit-catalog` | none | declaration-only | 0 | rightkit-catalog: published 0.1.0 (crates.io) |
 | localization-catalog-rust-runtime | `rightkit-i18n` | none | declaration-only | 0 | rightkit-i18n: published 0.1.0 (crates.io) |
-| mail-agent-cli | `rightkit-mail-agent-cli` | none | declaration-only | 0 | rightkit-mail-agent-cli: staged 0.1.0, not published |
+| mail-agent-cli | `rightkit-mail-agent-cli` | none | declaration-only | 0 | rightkit-mail-agent-cli: published 0.1.0 (crates.io) |
 | mail-client-core | `rightkit-mail` | none | declaration-only | 0 | rightkit-mail: published 0.1.3 (crates.io) |
-| mail-engine | `rightkit-mail-engine` | none | declaration-only | 0 | rightkit-mail-engine: staged 0.1.0, not published |
+| mail-engine | `rightkit-mail-engine` | none | declaration-only | 0 | rightkit-mail-engine: published 0.1.0 (crates.io) |
 | mail-gateway | `rightkit-mail-gateway` | none | declaration-only | 0 | rightkit-mail-gateway: published 0.2.0 (crates.io) |
 | mail-store | `rightkit-mail-store` | none | declaration-only | 0 | rightkit-mail-store: published 0.3.0 (crates.io) |
 | mail-tauri | `rightkit-mail-tauri` | none | declaration-only | 0 | rightkit-mail-tauri: staged 0.1.0, not published |

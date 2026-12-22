@@ -259,6 +259,12 @@ impl Mirror {
         self.counters.roster_refused += report.roster_refused.len();
         self.counters.wraps_refused += report.wraps_refused;
         self.counters.contention = report.roster_contention;
+        if let Some((_, reason)) = report.rejected.first() {
+            self.problem = Some(format!(
+                "the server refused {} change(s), which stay on this device and are tried again: {reason}",
+                report.rejected.len()
+            ));
+        }
         if report.pulled_ops > 0 || report.wraps_accepted > 0 {
             self.import_due = true;
         }
@@ -396,6 +402,15 @@ impl Mirror {
             return;
         }
         let export = if self.diverges(&export) {
+            // The item was saved again since, and that newer revision is queued: it carries this one's change.
+            match self.newest_is_queued(door, &export.item) {
+                Ok(true) => {
+                    self.diverged.remove(&export.vault_revision);
+                    return;
+                }
+                Ok(false) => {}
+                Err(fail) => self.fail(fail),
+            }
             match self.supersede(door, &export) {
                 Ok(Some(newer)) => newer,
                 Ok(None) => export,
@@ -429,6 +444,16 @@ impl Mirror {
             }
             Err(e) => self.defer(export, e.to_string()),
         }
+    }
+
+    /// Is the vault's one live head of `item` queued or synced already?
+    fn newest_is_queued<D: Door>(&self, door: &mut D, item: &str) -> Result<bool, Fail> {
+        let map = self.client.revision_map();
+        door.with(|v| match v.heads(item).as_deref() {
+            Ok([head]) => Ok(!head.tombstone && map.sync_revision(&head.revision).is_some()),
+            Err(VaultError::Locked) => Err(Fail::Locked),
+            _ => Ok(false),
+        })
     }
 
     /// The vault may have replaced the synced revision more than once since: its one head then goes out naming the
@@ -1101,11 +1126,11 @@ mod tests {
             .ok_or("no collection")?
             .id
             .clone();
-        let draft = ItemDraft {
-            id: None,
-            collection,
+        let draft = |id: Option<String>, title: &str| ItemDraft {
+            id,
+            collection: collection.clone(),
             kind: ItemKind::Note,
-            title: "synthetic".into(),
+            title: title.into(),
             username: None,
             origins: Vec::new(),
             fields: Default::default(),
@@ -1113,7 +1138,7 @@ mod tests {
             meta: None,
             keep_history: true,
         };
-        vault.save(draft, 1)?;
+        let saved = vault.save(draft(None, "synthetic"), 1)?;
         let client = SyncClient::create(vault.account(), keys, SyncConfig::default())?;
         let facts = gather(&mut vault, &client, None).map_err(|_| "gather")?;
         let mut mirror = Mirror::new(client, None);
@@ -1125,6 +1150,19 @@ mod tests {
         }
         assert!(mirror.deferred.is_empty() && mirror.problem.is_none());
         assert_eq!(mirror.client.pending_ops().len(), 1);
+
+        // Saved twice before a full check queues the newest: the write in between is reported last.
+        vault.save(draft(Some(saved.id.clone()), "between"), 2)?;
+        let between = gather(&mut vault, &mirror.client, None).map_err(|_| "gather")?;
+        vault.save(draft(Some(saved.id), "newest"), 3)?;
+        mirror.reconcile(&mut vault).map_err(|_| "reconcile")?;
+        assert_eq!(mirror.client.pending_ops().len(), 2);
+        assert_eq!(between.exports.len(), 1);
+        for export in between.exports {
+            mirror.enqueue(&mut vault, export);
+        }
+        assert!(mirror.deferred.is_empty() && mirror.problem.is_none());
+        assert_eq!(mirror.client.pending_ops().len(), 2);
         Ok(())
     }
 }
