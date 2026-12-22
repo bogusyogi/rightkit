@@ -90,13 +90,12 @@ test("reflection: every registered rule is a preflight rule or names the built t
 
 test("one run over a multi-fault repository returns G28, CA-14 and a moved release-tier rule together, with no early exit masking", (t) => {
   const repo = fixture(t);
-  fs.mkdirSync(path.join(repo, ".claude"), { recursive: true });
-  fs.writeFileSync(path.join(repo, ".claude", "settings.json"), JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "node node_modules/@rightkit/release/bin/rightkit-agent-hook.mjs" }] }] } }));
+  fs.writeFileSync(path.join(repo, "pnpm-workspace.yaml"), "packages:\n  - .\ntrustPolicyExclude:\n  - '@rightkit/release@0.6.1'\n");
   git(repo, "add", "-A");
   git(repo, "commit", "-q", "-m", "A later change");
-  const rules = RULES.filter((r) => ["commit-citations", "notice-lock-digest", "rightkit-hooks-retired"].includes(r.id));
+  const rules = RULES.filter((r) => ["commit-citations", "notice-lock-digest", "trust-policy-exclude"].includes(r.id));
   const text = runAppCheck({ repo, mode: "worktree", rules }).lines.join("\n");
-  for (const id of ["commit-citations (G28)", "notice-lock-digest (CA-14)", "rightkit-hooks-retired"]) assert.match(text, new RegExp(id.replace(/[()]/g, "\\$&")), `${id} is in the one report`);
+  for (const id of ["commit-citations (G28)", "notice-lock-digest (CA-14)", "trust-policy-exclude"]) assert.match(text, new RegExp(id.replace(/[()]/g, "\\$&")), `${id} is in the one report`);
 });
 
 test("guardCommand passes the target app into source-switch-inventory (G31) during doctor and package while keeping clean sibling apps unaffected", async (t) => {

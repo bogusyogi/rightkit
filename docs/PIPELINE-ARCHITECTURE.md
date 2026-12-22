@@ -92,7 +92,6 @@ broker enrollment) are reviewed by a person; no tool writes them.
 | `rightkit-gate --to preflight`, `compile`, `ci` or `ci-only` | ①–③ | [Public gate routes](GATE-CONTRACT.md#public-gate-routes) |
 | `rightkit-gate --to dev\|test [--commit <rev>] [-- <args>]` | ①+② | Every non-hosted host: class A of the selected commit's snapshot (never `--worktree`), then `right-release dev\|test` run inside that snapshot under a live door run that carries the source split. On Mac and Dell its Cargo calls are carried through the production snapshot carrier (rightkit#1301); there is no checkout route. |
 | `rightkit-gate stage --platform mac\|win [--tier patch\|update]` | ③→④ | Needs this host's receipt with package and qualify passed on the unchanged sealed set; uploads it and the receipt to the app's draft release `rightkit-staging-<commit>`; with `--tier`, dispatches `publish-app.yml`. |
-| `rightkit-gate install-hook` | all | Installs the agent hook (`.claude/settings.json` → `rightkit-agent-hook`), which denies cargo/tauri/`right-release` builds outside the door on every host. It writes no git hook, and removes the pre-push gate, forwarders and ownership pre-commit hook an earlier release wrote, each only by its own header or marker. |
 | `publish-app.yml` | ④ | Dispatch only; one job in `app-publication`; class A on the commit; staged archive unpacked outside the checkout (links and foreign paths refused); `rightkit-gate --to release --receipt-in` per platform. |
 
 ## 5. Invariants
@@ -169,7 +168,7 @@ Each item closes a gap in section 5; file each as a GitHub issue in its owning r
 
 1. RustRight: install per rustright `docs/using-the-broker.md` "Installing and updating", then pin the gate:
    `buildRules.checkAdmission.trustedGate = { "path": "<non-writable dir>/node_modules/@rightkit/release/bin/rightkit-gate.mjs", "sha256": "<shasum -a 256 | Get-FileHash>" }`.
-2. Each app: pin `@rightkit/release` (exact version), `pnpm install`, then `pnpm exec rightkit-gate install-hook`.
+2. Each app: pin `@rightkit/release` (exact version), `pnpm install`.
 3. Develop: `pnpm exec rightkit-gate --to dev -- --platform mac` (Dell: `win`); compile and test: `pnpm exec rightkit-gate --to compile`.
 4. Release (private apps): qualification and release run through `right-release` (the door has no `--to qualify`; private repositories use `--to preflight` or `--to compile`) on the Mac and
    on the Dell with `--platform win`, then `pnpm exec rightkit-gate stage --platform <p> --tier patch|update` on each.

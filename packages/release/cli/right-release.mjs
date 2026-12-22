@@ -128,15 +128,6 @@ if (first === "--version" || first === "-v") {
   const { runCheck } = await import("../gate/check-args.mjs");
   // The same route as `rightkit-gate check`: one Class A at the door, for the app directory unless --repo names another.
   process.exit(await runCheck(args.slice(1), { cwd: process.cwd(), repo: appDirectory(args, process.cwd()) }));
-} else if (first === "hooks" && args[1] === "install") {
-  const app = args.indexOf("--app");
-  if (app >= 0 && (!args[app + 1] || args[app + 1].startsWith("-"))) {
-    console.error("right-release hooks install: --app needs a directory");
-    process.exit(2);
-  }
-  run("gate/install-hook-command.mjs", ["install-hook"], { cwd: app >= 0 ? path.resolve(args[app + 1]) : process.cwd() });
-} else if (first === "hooks") {
-  run("ownership-hooks.mjs", args.slice(1));
 } else if (first === "cache") {
   run("cache-command.mjs", args.slice(1));
 } else if (first === "disk") {
@@ -378,7 +369,6 @@ Commands:
                                                       --admission is still accepted and does nothing (admission is the default); it cannot be combined with --inspect
   ownership [--app <dir>] [--json]                   Fail on app copies of RightKit-owned capabilities
   ownership --staged [--app <dir>] [--json]          Manual check: scan the staged index for block-tier findings (no git hook runs it)
-  hooks install [--app <dir>]                        Alias of rightkit-gate install-hook: retires the pre-push gate and the pre-commit ownership hook an earlier release wrote; writes no git hook
   ownership enroll [--root] [--name <device>] [--root-fingerprint <sha256>] [--app <dir>]
                                                       Enroll one native key or create a signed-device request
   ownership approve-key <fingerprint|request.json>    Approve one pending device key from an active host

@@ -83,7 +83,7 @@ test("the real 0.6.120 split: static pass, a real gate build using RightKit unsi
   const gateRun = (...args) => spawnSync(gate, args, { cwd: root, encoding: "utf8", env: { ...process.env, ...home }, timeout: GATE_WAIT });
   const cliRun = (cwd, ...args) => spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: "utf8", env: hostEnv, timeout: 30_000 });
 
-  const rules = RULES.filter((r) => ["commit-citations", "notice-lock-digest", "rightkit-hooks-retired", "eol-policy", "file-url", "skip-checks"].includes(r.id));
+  const rules = RULES.filter((r) => ["commit-citations", "notice-lock-digest", "eol-policy", "file-url", "skip-checks"].includes(r.id));
   const statics = runAppCheck({ repo: root, mode: "commit", commit: head, rules });
   assert.equal(statics.exitCode, 0, statics.lines.join("\n"));
   const preflight = gateRun("preflight", ".", "--commit", head);

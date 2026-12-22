@@ -1,4 +1,8 @@
 # Changelog
+## 0.6.120-rc.24
+The last of the RightKit hook code is gone (Adrian, 20 and 22 December 2026). Every checkout on the Mac and the Dell was searched: none registers or calls it.
+- Removed: the `rightkit-agent-hook` command, `rightkit-gate install-hook`, `right-release hooks install`, and the `rightkit-hooks-retired` check. An app that still calls one of them has to drop the call.
+
 ## 0.6.120-rc.23
 Every failure the apps reported on 22 December 2026 has a test (`reported-failures.test.mjs`), and what still failed is fixed.
 - New: `right-release before-compile [--platform mac|win]` answers in seconds what a build refuses from committed files, the registries and ownership, all findings in one report: a version already sealed from another commit, stale pins, packages that need an exception, licence hashes, window permissions, an unpatched Tauri runtime, files bundled under a folder's name, a sidecar block the staging step would refuse (#2087), and switch names in the source. It compiles nothing.

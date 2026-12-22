@@ -32,7 +32,7 @@ export const OWNER_SUBCOMMANDS = Object.freeze(new Set([
   "sign-updater", "sign-mac-files", "sign-candidate", "engine-locate", "stage-sidecar", "init", "pe", "icons", "recipe-build",
   "signing-agent", "create-mac-updater", "mirror-root-artifact", "test", "web-build", "journeys-build", "windows-identity", "license-notices", "toolchain", "github",
   "cargo-target", "qa", "ownership", "ownership-approval", "ownership-report", "ownership-mandatory", "adoption-evidence", "swift-package", "bundle-scan",
-  "check-release-dependencies", "dist-scan", "identity-scan", "apple-profile-create", "ios-credentials", "dev", "doctor", "hooks",
+  "check-release-dependencies", "dist-scan", "identity-scan", "apple-profile-create", "ios-credentials", "dev", "doctor",
   "suite-doctor", "cache", "disk", "install-app", "dmg", "apple", "inventory", "model", "addon", "lsclean", "generate-dmg-background",
   "pipeline",
 ]));
@@ -216,8 +216,8 @@ function admitRuntime(bin, rest, options, label) {
 }
 
 function admitRightKitGate(args, label) {
-  if (args.length === 1 && (args[0] === "install-hook" || args[0] === "--version")) return admit(`rightkit-gate-${args[0].replace(/^--/, "")}`, "owner");
-  return refuse("R1-owner-subcommand", `${label}: only rightkit-gate install-hook (and --version) is an admitted pipeline command; the gate itself is run through the door, never by a release config`);
+  if (args.length === 1 && args[0] === "--version") return admit("rightkit-gate-version", "owner");
+  return refuse("R1-owner-subcommand", `${label}: only rightkit-gate --version is an admitted pipeline command; the gate itself is run through the door, never by a release config`);
 }
 
 function admitRightRelease(args, label) {

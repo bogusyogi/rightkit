@@ -191,7 +191,7 @@ test("the entry sends a door stage to the door, answers --version and --help its
     assert.match(r.stderr, new RegExp(`^rightkit-gate: unsupported stage --to ${stage}; use --to preflight, --to compile, --to ci, or --to ci-only`), stage);
     assert.doesNotMatch(r.stderr, /not installed/, `${stage} is refused before a gate is looked for`);
   }
-  // --version and --help need no gate (install-hook is tested in gate-extraction.test.mjs and scan-steps.test.mjs).
+  // --version and --help need no gate.
   const version = entry(["--version"]);
   assert.equal(version.status, 0, version.stderr);
   assert.equal(version.stdout.trim(), JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);

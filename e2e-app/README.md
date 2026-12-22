@@ -31,16 +31,11 @@ command (`pnpm check`) ships from 0.6.6, and the JSON release config is loaded b
 commands wait for 0.6.14 only for what that release adds (the route probe, and Mac and Dell building the commit's snapshot through the broker carrier): everything the
 template itself runs is in 0.6.13. The pin moves to 0.6.14 in the commit after it is published, and this paragraph is deleted in that commit.
 
-The template commits no git hook: commit and push run no gate and no local hook check (`docs/GATE-CONTRACT.md`). `prepare`
-runs `rightkit-gate install-hook`, which writes no hook; it removes a `.githooks/pre-push`, forwarder or ownership pre-commit hook that an
-earlier release wrote (matched by its own header only, never a foreign hook) and registers the one-door agent hook.
+The template has no git hook: commit and push run no gate and no local hook check (`docs/GATE-CONTRACT.md`).
 
-**Installing inside the RightKit repository.** This directory sits inside RightKit's own git repository, so `prepare`
-(`rightkit-gate install-hook`) acts on the repository at that root, not on the template: it would register the agent hook in RightKit's
-`.claude/settings.json` and edit RightKit's local git hook configuration. Install here with `pnpm install --ignore-scripts`, and never run
-`rightkit-gate install-hook` from this directory. `pnpm check` here likewise checks RightKit's
-committed files, not the template's; `template-contract.test.mjs` runs `rightkit-gate check` on a fresh instance instead. An app copied into its own
-repository installs normally; delete this paragraph there.
+**Installing inside the RightKit repository.** This directory sits inside RightKit's own git repository, so `pnpm check` here checks RightKit's
+committed files, not the template's; `template-contract.test.mjs` runs `rightkit-gate check` on a fresh instance instead. Delete this paragraph in an
+app copied into its own repository.
 
 ## What is in it
 

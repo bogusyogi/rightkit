@@ -464,7 +464,7 @@ export function planDesktopSync(repo) {
     for (const [key, value] of commands) {
       if (typeof value !== "string") { block(file, `scripts.${key} must be a string`); continue; }
       const command = value.trim().replace(/^pnpm\s+exec\s+/, "");
-      if (/^rightkit-(?:host-)?gate (?:install-hook|check|--to(?:=| )(?:check|preflight|test|compile|ci|ci-only))$/.test(command)
+      if (/^rightkit-(?:host-)?gate (?:check|--to(?:=| )(?:check|preflight|test|compile|ci|ci-only))$/.test(command)
         || /^rustright cargo test(?: --manifest-path Cargo\.toml)?$/.test(command)
         || /^rightkit-(?:host-)?gate --to(?:=| )(?:package|qualify|release|dev) --platform (?:mac|win)(?: --tier (?:patch|update))?$/.test(command)
         || /^right-release (?:qa --stage installed|build|upload(?: --config right-release\.config\.(?:mjs|json))?) --platform (?:mac|win)(?: --tier (?:patch|update))?$/.test(command)) {
