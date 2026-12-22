@@ -1338,7 +1338,8 @@
       "surface": [
         ".",
         "./package.json",
-        "./styles.css"
+        "./styles.css",
+        "./theme.css"
       ],
       "closure": {
         "install": {
@@ -1403,6 +1404,7 @@
         ".",
         "./documents/docx/DocxPane",
         "./documents/docx/blankDocx",
+        "./documents/docx/docxExports",
         "./documents/docx/docxToMarkdown",
         "./documents/docx/menuApi",
         "./package.json",
