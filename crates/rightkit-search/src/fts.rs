@@ -79,11 +79,21 @@ fn quote_exact(term: &str) -> Option<String> {
 /// Each term is one exact string (no prefix matching). Blank and punctuation-only terms are
 /// skipped. `None` when no term is left, so the caller can skip the free-text predicate.
 pub fn exact_or_match<S: AsRef<str>>(terms: &[S]) -> Option<String> {
+    exact_match(terms, " OR ")
+}
+
+/// [`exact_or_match`] with the terms joined by `AND`: every term must be present. The same terms
+/// are skipped, and `None` again means no term is left.
+pub fn exact_and_match<S: AsRef<str>>(terms: &[S]) -> Option<String> {
+    exact_match(terms, " AND ")
+}
+
+fn exact_match<S: AsRef<str>>(terms: &[S], joiner: &str) -> Option<String> {
     let quoted: Vec<String> = terms
         .iter()
         .filter_map(|t| quote_exact(t.as_ref()))
         .collect();
-    (!quoted.is_empty()).then(|| quoted.join(" OR "))
+    (!quoted.is_empty()).then(|| quoted.join(joiner))
 }
 
 /// Per-column weights for FTS5's `bm25()`, in the column order of the FTS table. FTS5 ranks a
