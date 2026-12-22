@@ -23,6 +23,6 @@
     "@rightkit/release": "0.6.52",
     "@rightkit/settings-ui": "0.8.0",
     "@rightkit/theme": "0.3.5",
-    "@rightkit/workspace-ui": "0.3.0"
+    "@rightkit/workspace-ui": "0.4.0"
   }
 }

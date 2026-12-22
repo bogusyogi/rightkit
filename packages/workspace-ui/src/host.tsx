@@ -1,10 +1,10 @@
-// The host contract of the workspace views (calendar, contacts, drive, tasks, meet and their navs).
+// The host contract of an app's workspace screens (calendar, contacts, drive, tasks, meet and their navs).
 //
-// The package holds no IPC, no store and no product name. The host supplies, once, above the views:
+// The package holds no IPC, no store and no product name. The host supplies, once, above its screens:
 //  - `client`: every data call (`WorkspaceClient`), over the host's own transport;
 //  - `useState`: a selector hook over the host's state that holds the `WorkspaceState` slices (a zustand store
-//    with these fields and `set*` setters satisfies it directly), so the views and the host's navs share state;
-//  - the host actions the views trigger: errors, notices, dialogs, saved preferences, compose, downloads, view
+//    with these fields and `set*` setters satisfies it directly), so screens and navs share state;
+//  - the host actions the screens trigger: errors, notices, dialogs, saved preferences, compose, downloads, view
 //    switches, and an optional account switcher.
 import { createContext, useContext, type ComponentType, type ReactNode } from "react";
 import type {
@@ -21,7 +21,6 @@ import type {
   TaskListInfo,
   WorkspaceClient,
 } from "./client.js";
-import type { WorkspaceIconName } from "./icons.js";
 import type { WorkspaceLabels } from "./models/labels.js";
 
 /** The workspace slices of the host's state. */
@@ -92,8 +91,8 @@ export type WorkspaceView = "calendar" | "contacts" | "drive" | "tasks" | "meet"
 
 /** The host's look and words. */
 export interface WorkspaceLook {
-  /** The host's glyph for a package icon name, used wherever this package's views draw one. */
-  icon: (name: WorkspaceIconName) => ReactNode;
+  /** The host's glyph for one of its own icon names. */
+  icon?: (name: string) => ReactNode;
   /** Avatar colours. */
   avatarPalette: readonly string[];
   /** Replaces any string the models produce. */
@@ -136,11 +135,10 @@ export function WorkspaceHostProvider({ host, children }: { host: WorkspaceHost;
   return <HostContext.Provider value={host}>{children}</HostContext.Provider>;
 }
 
-/** The message thrown when a view or nav renders with no provider above it. */
+/** The message thrown when a workspace hook runs with no provider above it. */
 export const MISSING_WORKSPACE_HOST_PROVIDER =
-  "@rightkit/workspace-ui: missing <WorkspaceHostProvider host={...}> (exported by @rightkit/workspace-ui). Every workspace view " +
-  "and nav (CalendarView, ContactsView, DriveView, TasksView, MeetView, CalendarNav, ContactsNav, DriveNav, TasksNav) must render " +
-  "inside it. MailRight: use <MailWorkspaceProvider> or the ready views from @rightkit/mail-ui.";
+  "@rightkit/workspace-ui: missing <WorkspaceHostProvider host={...}> (exported by @rightkit/workspace-ui). Every workspace " +
+  "screen and nav must render inside it.";
 
 /** The host from the nearest `WorkspaceHostProvider`; throws `MISSING_WORKSPACE_HOST_PROVIDER` when there is none. */
 export function useWorkspaceHost(): WorkspaceHost {

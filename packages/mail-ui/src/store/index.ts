@@ -12,7 +12,7 @@
 // StoreActionKey + Pick/Omit return types make tsc fail if an action is dropped
 // or duplicated wrong.
 import { create, type StoreApi, type UseBoundStore } from "zustand";
-import type { ComposeEditorHandle } from "../components/ComposeEditor.js";
+import type { ComposeEditorHandle } from "../models/useComposeEditor.js";
 import type { AppState } from "./types.js";
 import { createFields } from "./fields.js";
 import { uiActions } from "./actions/ui.js";

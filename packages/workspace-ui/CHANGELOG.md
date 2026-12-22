@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- **Breaking:** the views, navs, glyphs (`icons`) and `useDrive` left the package; the app draws its own over `./models`. `lucide-react` and `@rightkit/react-shell` are no longer dependencies.
+- **Breaking:** `WorkspaceLook.icon` is optional and takes any name.
+- Export `escapeHtml`.
+
 ## 0.3.0
 
 - Add headless models at `@rightkit/workspace-ui/models` for hosts that draw their own calendar, Drive, tasks, contacts and Meet screens. The packaged views now render over the same models.

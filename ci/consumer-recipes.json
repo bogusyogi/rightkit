@@ -739,7 +739,7 @@
           "@rightkit/legal-ui": "0.4.2",
           "@rightkit/license": "0.3.6",
           "@rightkit/logs": "0.1.8",
-          "@rightkit/mail-ui": "0.3.1",
+          "@rightkit/mail-ui": "0.4.0",
           "@rightkit/onboarding": "0.6.14",
           "@rightkit/outdated": "0.3.1",
           "@rightkit/pdf-ui": "0.3.1",
@@ -748,16 +748,16 @@
           "@rightkit/release": "0.6.52",
           "@rightkit/settings-ui": "0.8.0",
           "@rightkit/theme": "0.3.5",
-          "@rightkit/workspace-ui": "0.3.0"
+          "@rightkit/workspace-ui": "0.4.0"
         },
         "declaredOnly": [
           "@tauri-apps/api"
         ]
       },
       "files": {
-        "ci/consumers/npm/agent-ui-approvals/README.md": "46479af2ab366d1f91496f4dbab9c7deba3fb8129b218adfd882e5b2a26446cd",
-        "ci/consumers/npm/agent-ui-approvals/consumer.mjs": "a525c347d031659822782b0e91f53f97f468a1a65c83d6fca1304bc212b168ab",
-        "ci/consumers/npm/agent-ui-approvals/package.json": "7c5a26681b6e38d31ecfa4e111bbc40564dc803186b8b7d85fc69671e4b213f5",
+        "ci/consumers/npm/agent-ui-approvals/README.md": "af4b0ca26ac4da6c859bdfc75647f9db28915bb9d645344c024c7189da9f5d55",
+        "ci/consumers/npm/agent-ui-approvals/consumer.mjs": "ae7e3b86fd7271a9c66087fdae33ba2e1bbd5b452aa405e7b3e73f4f230c0451",
+        "ci/consumers/npm/agent-ui-approvals/package.json": "8467546aad0f8eb6968361c1d7e289862cc9901e9aff6ecd6e32598ccf3556a7",
         "ci/consumers/npm/agent-ui-approvals/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -1560,8 +1560,6 @@
       "scenarios": 1,
       "surface": [
         ".",
-        "./components/AccountSwitcher",
-        "./components/Icons",
         "./compose-settings",
         "./hooks/dialog",
         "./lib/ipc",
@@ -1594,7 +1592,7 @@
           "@rightkit/release": "0.6.52",
           "@rightkit/settings-ui": "0.8.0",
           "@rightkit/theme": "0.3.5",
-          "@rightkit/workspace-ui": "0.3.0"
+          "@rightkit/workspace-ui": "0.4.0"
         },
         "declaredOnly": [
           "@tanstack/react-virtual",
@@ -1607,14 +1605,13 @@
           "@tiptap/react",
           "@tiptap/starter-kit",
           "dompurify",
-          "tailwindcss",
           "zustand"
         ]
       },
       "files": {
-        "ci/consumers/npm/mail-ui/README.md": "cd4d361cbdae6c78311945d184a25779c9c05e5938aaa72a6bf6719122c8dfd2",
-        "ci/consumers/npm/mail-ui/consumer.mjs": "7f0ef027bb0182bec312a2132549ba993ceefb251747a016024f5873f2e31428",
-        "ci/consumers/npm/mail-ui/package.json": "53d7cb63cf8cd9a2c4154efb2938ba515cf11be1f261f7c1f500bfce9736732a",
+        "ci/consumers/npm/mail-ui/README.md": "da9b407ebe5037e806b2e3b87372784a19fbb1da8dea3873ba059b85329e5b85",
+        "ci/consumers/npm/mail-ui/consumer.mjs": "7c1665f827aa7ad1e8e21cac7d7f85de46b32777be648d4b11bc2d6c32d92236",
+        "ci/consumers/npm/mail-ui/package.json": "b03f03576f6ecab84cc9e49884b513f285ac87020214a28cfa8b83f9b1574f1c",
         "ci/consumers/npm/mail-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -1942,7 +1939,6 @@
         "install": {
           "react": "19.3.1",
           "react-dom": "19.3.1",
-          "lucide-react": "1.66.0",
           "@rightkit/app-update": "0.4.10",
           "@rightkit/license": "0.3.6",
           "@rightkit/logs": "0.1.8",
@@ -1954,9 +1950,9 @@
         "declaredOnly": []
       },
       "files": {
-        "ci/consumers/npm/workspace-ui/README.md": "93abd6c01d96c54a4319c6d1758249d2e41527a097282f3fbcbf1bbe3d1d0fd8",
-        "ci/consumers/npm/workspace-ui/consumer.mjs": "9436877c45f0a90b3ccfd9181b0cf075e30bd1ee5a2d8d24ec76b3e59a68afa1",
-        "ci/consumers/npm/workspace-ui/package.json": "09772df563c9f4e5c7d9864d2bb786e15527d269a938cd13215ff5342d10bd8d",
+        "ci/consumers/npm/workspace-ui/README.md": "7eb0191ae641709e34ba6e723fbae74292cb492944710a9023b9b01f1b7af9d7",
+        "ci/consumers/npm/workspace-ui/consumer.mjs": "d63c3d5f9911c302e1d747a4f5aae3ab12848cd1b2dbd183319297d2f46dcf7c",
+        "ci/consumers/npm/workspace-ui/package.json": "bc3ad22b48baa0aa867fa5a3cdc71ff83d2306c57e0933348a7d46c014d7c3ae",
         "ci/consumers/npm/workspace-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }

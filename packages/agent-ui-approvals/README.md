@@ -1,6 +1,6 @@
 # @rightkit/agent-ui-approvals
 
-Agent approval queue and cards, and agent settings.
+Headless agent approval queue, approval card model and agent settings model. The app draws the screens.
 
 | Item | Value |
 |---|---|
@@ -20,7 +20,7 @@ Agent approval queue and cards, and agent settings.
 
 ## Peer dependencies
 
-`@rightkit/mail-ui`, `@rightkit/platform-ui`, `@rightkit/react-shell`, `@rightkit/settings-ui`, `react`
+`@rightkit/mail-ui`, `@rightkit/platform-ui`, `@rightkit/settings-ui`, `react`
 
 ## Product name
 

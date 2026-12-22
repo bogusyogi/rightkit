@@ -1,7 +1,7 @@
 {
   "name": "@rightkit/agent-ui-approvals",
   "version": "0.3.0",
-  "description": "Agent approval queue and cards, and agent settings.",
+  "description": "Headless agent approval queue, approval card model and agent settings model. Screens belong to the app.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "main": "dist/index.js",
@@ -27,14 +27,12 @@
   "peerDependencies": {
     "@rightkit/mail-ui": ">=0.3.0 <0.5.0",
     "@rightkit/platform-ui": ">=0.4.6 <1",
-    "@rightkit/react-shell": ">=0.8.0 <1",
     "@rightkit/settings-ui": ">=0.7.0 <1",
     "react": ">=18 <21"
   },
   "devDependencies": {
     "@rightkit/mail-ui": "workspace:^",
     "@rightkit/platform-ui": "workspace:^",
-    "@rightkit/react-shell": "workspace:^",
     "@rightkit/settings-ui": "workspace:^",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- **Breaking:** the screens left the package; the app draws its own over the models. Removed: the inbox, reader, compose and sidebar views, `Icons`, `AccountSwitcher`, `AttachmentPreviewModal`, `AttachmentPdfPreview`, `AttachmentTypeIcon`, `FindBar`, `ComposeEditor`, `RecipientField`, `RecipientSuggestions`, `BuildInfoLine`, `HeldWorkBar`, `HeldWorkDialog` (the `useHeldWork` model stays), `useCompose`, the five wrapped workspace views and all page CSS. `./components/AccountSwitcher` and `./components/Icons` are no longer exported.
+- `MailWorkspaceProvider` takes an optional `AccountSwitcher`; without it the workspace screens show none.
+- `styles.css` now only imports the PDF viewer's stylesheet. `tailwindcss` is no longer a dependency.
+- The `@rightkit/workspace-ui` peer is `>=0.4.0`.
+
 ## 0.3.1
 - Fix: `useHeldWork` calls the host only once the lock state is known and unlocked, empties its list on lock and does not show the locked refusal as an error.
 - Fix: no mail or app-switcher shortcut fires while a modal dialog is open. This includes dialogs the host marks `aria-modal`, such as a settings modal or a lock screen.
