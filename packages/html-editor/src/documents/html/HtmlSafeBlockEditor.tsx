@@ -208,7 +208,7 @@ export function HtmlSafeBlockEditor({
     if (doc.getElementById("document-html-inframe-style")) return;
     const style = doc.createElement("style");
     style.id = "document-html-inframe-style";
-    style.textContent = `.ProseMirror{outline:none;white-space:pre-wrap;word-wrap:break-word;min-height:1em}.ProseMirror p{margin:0}`;
+    style.textContent = `.ProseMirror{outline:none;white-space:pre-wrap;word-wrap:break-word;min-height:1em}.ProseMirror p{margin:0}blockquote.ProseMirror>blockquote,pre.ProseMirror>pre{margin:0;padding:0;border:0}`;
     doc.head?.appendChild(style);
     return () => {
       // Do not remove on unmount if document is already replaced; style lives with its document.
@@ -375,7 +375,18 @@ export function HtmlSafeBlockEditor({
     if (isInframe) mount.addEventListener("keydown", onInframeKeyDown);
     view.focus();
     if (preservedState && !preservedState.selection.empty) {
-      view.dispatch(view.state.tr.setSelection(preservedState.selection));
+      // A quote, code or container block is parsed again with another schema, so the old positions
+      // belong to another document. Carry the selection over by its place in the text.
+      const { doc, selection } = preservedState;
+      const kept =
+        doc === view.state.doc
+          ? selection
+          : initialTextSelection(view.state, {
+              kind: "html-text",
+              from: doc.textBetween(0, selection.from).length,
+              to: doc.textBetween(0, selection.to).length,
+            });
+      if (kept) view.dispatch(view.state.tr.setSelection(kept));
     }
     return () => {
       mount.ownerDocument.removeEventListener("selectionchange", onSelectionChange);

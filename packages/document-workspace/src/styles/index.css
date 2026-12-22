@@ -1494,6 +1494,11 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
 [data-vr-doc-bar]:has(.vr-capsule-scroll) > [data-vr-dock-tools] {
   flex: 1 1 auto;
 }
+/* Tools and Done alone (Word): Done stays on the tools' last row instead of taking a row itself. */
+[data-vr-doc-bar]:has(.vr-capsule-scroll):not(:has(> :nth-child(3))) {
+  flex-wrap: nowrap;
+  align-items: flex-end;
+}
 /* A web page without a background of its own shows on white, as in a browser. */
 [data-vr-sheet]:has([data-vr-dock="html"]) [data-vr-content-plane] iframe {
   background: #fff;

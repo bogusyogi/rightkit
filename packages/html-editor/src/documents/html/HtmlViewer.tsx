@@ -486,7 +486,25 @@ export function HtmlViewer({
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
         onRequestFindRef.current?.();
+        return;
       }
+      // Keys pressed in this frame never reach the app window, so Ctrl+S after an edit did nothing
+      // where no native menu carries it (Windows). Text keys stay with the page and block editor.
+      const key = e.key.toLowerCase();
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || key.length !== 1) return;
+      const target = e.target as Element | null;
+      const inEditor = typeof target?.closest === "function" && isInsideBlockEditor(target);
+      if (inEditor ? e.shiftKey || !"swtpno".includes(key) : "acvx".includes(key)) return;
+      const forwarded = new KeyboardEvent("keydown", {
+        key: e.key,
+        code: e.code,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        shiftKey: e.shiftKey,
+        bubbles: true,
+        cancelable: true,
+      });
+      if (!window.dispatchEvent(forwarded)) e.preventDefault();
     };
     const onWheel = (e: WheelEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;

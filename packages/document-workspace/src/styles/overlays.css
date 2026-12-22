@@ -52,3 +52,13 @@
     padding-top: 12vh;
   }
 }
+/* Notices sit above the bar under the page, never on its buttons. */
+.vr-toasts {
+  bottom: 16px;
+}
+body:has([data-vr-dock]) .vr-toasts {
+  bottom: 84px;
+}
+body:has([data-vr-dock] .vr-capsule-scroll) .vr-toasts {
+  bottom: 124px;
+}

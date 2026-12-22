@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+- Fixed: changing a paragraph to a quote, code block or container crashed the page view.
+- Fixed: with scripts off, a block whose id matches a built-in name (`target`, `title`, `images`) can be edited.
+- Fixed: with scripts off, app shortcuts such as Ctrl+S work while the page has focus.
+
 ## 0.3.0
 
 - Fixed: editing one block keeps the rest of the page as it was written. Elements the visual editor cannot edit travel as locked pieces in place, table parts the parser adds are not written back, link addresses the sanitiser drops are restored, and only the characters that changed are replaced. A block that cannot be kept exactly opens in Source.
