@@ -1,22 +1,13 @@
 // A recipient field as chips plus a draft. The value stays one comma-joined string; this is a
 // view of it.
 import { useRef, type KeyboardEvent } from "react";
-
-function parseTokens(raw: string): string[] {
-  return raw
-    .split(/[,;]/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
+import { entryIsClosed, splitRecipientList } from "../lib/composeSession.js";
 
 export function splitRecipients(raw: string): { chips: string[]; draft: string } {
   if (!raw.trim()) return { chips: [], draft: "" };
-  if (/[,;]\s*$/.test(raw)) return { chips: parseTokens(raw), draft: "" };
-  const parts = raw.split(/[,;]/);
-  return {
-    chips: parts.slice(0, -1).map((s) => s.trim()).filter(Boolean),
-    draft: (parts[parts.length - 1] ?? "").trimStart(),
-  };
+  const parts = splitRecipientList(raw);
+  const draft = (parts.pop() ?? "").trimStart();
+  return { chips: parts.map((s) => s.trim()).filter(Boolean), draft };
 }
 
 function joinCommitted(chips: string[]): string {
@@ -36,12 +27,14 @@ export function useRecipientField({ value, onChange, onKeyDown, onBlur }: Recipi
 
   function commit(raw: string) {
     const next = raw.trim();
-    if (!next) return;
+    if (!next || !entryIsClosed(next)) return;
     onChange(joinCommitted([...chips, next]));
   }
 
   function handleKey(e: KeyboardEvent<HTMLInputElement>) {
-    if ((e.key === "," || e.key === ";") && draft.trim()) {
+    // Inside a quoted name the separator is typed text.
+    const ends = entryIsClosed(draft) && entryIsClosed(draft.slice(0, e.currentTarget.selectionStart ?? draft.length));
+    if ((e.key === "," || e.key === ";") && draft.trim() && ends) {
       e.preventDefault();
       commit(draft);
       return;
@@ -79,7 +72,7 @@ export function useRecipientField({ value, onChange, onKeyDown, onBlur }: Recipi
       value: draft,
       onChange: (e: { target: { value: string } }) => {
         const v = e.target.value;
-        if (v.endsWith(",") || v.endsWith(";")) {
+        if (/[,;]$/.test(v) && splitRecipientList(v).pop() === "") {
           commit(v.slice(0, -1));
           return;
         }

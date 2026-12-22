@@ -114,9 +114,9 @@ export function toSendReq(
   return {
     accountId,
     from: alias && alias.name ? `${alias.name} <${alias.email}>` : c.from,
-    to: c.to,
-    cc: c.cc,
-    bcc: c.bcc,
+    to: trimmedParts(c.to).join(", "),
+    cc: trimmedParts(c.cc).join(", "),
+    bcc: trimmedParts(c.bcc).join(", "),
     subject: c.subject,
     body: c.bodyHtml === undefined ? c.body : sanitizeHtml(c.bodyHtml),
     isHtml: c.bodyHtml !== undefined,
@@ -253,10 +253,43 @@ export function parseLocalDraft(text: string): ComposeState | null {
   }
 }
 
-/** The entries of a recipient list. A comma inside a quoted name or angle brackets does not split. */
+/** A recipient list cut at its commas and semicolons, the last part being what is still typed. One
+ *  inside a quoted name or angle brackets does not cut; the engine reads commas the same way. */
+export function splitRecipientList(list: string): string[] {
+  const parts: string[] = [];
+  let quoted = false;
+  let angle = false;
+  let start = 0;
+  for (let i = 0; i < list.length; i += 1) {
+    const ch = list[i];
+    if (quoted && ch === "\\") i += 1;
+    else if (ch === '"') quoted = !quoted;
+    else if (quoted) continue;
+    else if (ch === "<") angle = true;
+    else if (ch === ">") angle = false;
+    else if (!angle && (ch === "," || ch === ";")) {
+      parts.push(list.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(list.slice(start));
+  return parts;
+}
+
+/** Whether `text` ends outside a quoted name and angle brackets. */
+export function entryIsClosed(text: string): boolean {
+  return splitRecipientList(`${text},`).length > splitRecipientList(text).length;
+}
+
+function trimmedParts(list: string): string[] {
+  return splitRecipientList(list)
+    .map((e) => e.trim())
+    .filter(Boolean);
+}
+
+/** The entries of a recipient list. With a quote that never closes, every separator cuts. */
 export function recipientEntries(list: string): string[] {
-  const entries = list.match(/(?:"(?:\\.|[^"\\])*"|<[^>]*>|[^,"<]|["<])+/g) ?? [];
-  return entries.map((e) => e.trim()).filter(Boolean);
+  return entryIsClosed(list) ? trimmedParts(list) : list.split(/[,;]/).map((e) => e.trim()).filter(Boolean);
 }
 
 /** The address of one recipient entry: what its angle brackets hold, else the whole entry. */
@@ -267,8 +300,10 @@ export function entryAddress(entry: string): string {
 /** The first entry of a recipient list that holds no usable address. The engine checks the same
  *  before a send. */
 export function invalidRecipient(list: string): string | null {
-  for (const entry of recipientEntries(list)) {
+  for (const entry of trimmedParts(list)) {
     const address = entryAddress(entry);
+    // An open quote would hide the recipients after it.
+    if (!entryIsClosed(entry)) return entry;
     if (!/^[^\s@<>(),;:"\\[\]]+@[^\s@<>(),;:"\\[\]]+\.[^\s@<>(),;:"\\[\].]+$/.test(address)) return entry;
   }
   return null;

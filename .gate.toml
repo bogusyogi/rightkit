@@ -142,6 +142,17 @@ features = "store"
 [workspace.rightkit-overlay-win]
 features = "interactive-desktop"
 
+# Registers a product's plugin with the coding harnesses; Go products import it, others build cmd/right-plugin.
+[workspace.plugin-install-go]
+dir = "plugin-install"
+kind = "go"
+toolchain = "go1.27.5"
+build = [
+  { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -o \"$GATE_TARGET_DIR/bin/\" ./cmd/...", outputs = ["bin/right-plugin{exe}"] },
+  { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -o \"%GATE_TARGET_DIR%\\bin\\\\\" ./cmd/...", outputs = ["bin/right-plugin{exe}"] },
+]
+tests = ["go vet ./...", "go test ./..."]
+
 [workspace.qa-owner-go]
 dir = "qa/go"
 kind = "go"

@@ -2,6 +2,7 @@
 // link, blocked trackers and attachments. The host draws it; the body still goes in EmailFrame.
 import { useMemo, useState, type MouseEvent } from "react";
 import { authBadge } from "../lib/auth.js";
+import { recipientEntries } from "../lib/composeSession.js";
 import { emailDomain } from "../lib/imageTrust.js";
 import { relativeTimeFrom } from "@rightkit/platform-ui";
 import { colorFor, initialOf, findMeetLink } from "../lib/mail.js";
@@ -56,7 +57,7 @@ export function useReaderMessage(m: ThreadMessage, index: number) {
     if (!to) return null;
     const acct = openThread?.account_id ?? "";
     if (acct && to.toLowerCase().includes(acct.toLowerCase())) {
-      return { kind: to.includes(",") ? "me-and-others" : "me", to };
+      return { kind: recipientEntries(to).length > 1 ? "me-and-others" : "me", to };
     }
     return { kind: "to", to };
   }
