@@ -19,8 +19,9 @@
 //! * [`CrashRoute::Host`]: host services are installed and a `crate::host::CrashHostService` is
 //!   registered. The central caller policy decides who may report and the owner's service redacts and
 //!   rate-limits, exactly as before this module existed. It wins over a sink.
-//! * [`CrashRoute::Sink`]: a [`CrashSink`] is managed ([`install`]). The caller must be an app webview
-//!   ([`crate::caller_gate::require_app_caller`]); the sink then records on a blocking thread.
+//! * [`CrashRoute::Sink`]: a [`CrashSink`] is managed ([`install`]). The caller must pass the sink's
+//!   [`SinkCaller`] rule (by default an app webview, [`crate::caller_gate::require_app_caller`]); the
+//!   sink then records on a blocking thread.
 //! * [`CrashRoute::Unsupported`]: neither. The command answers `unsupported`, never a silent success.
 //!
 //! The renderer is untrusted: `rightkit-crash` bounds, scrubs and rate-limits every report
@@ -31,16 +32,42 @@ use tauri::{AppHandle, Manager, Runtime, Webview, Wry};
 
 use crate::error::ShellError;
 
+/// Which webviews a [`CrashSink`] accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SinkCaller {
+    /// Only an app webview ([`crate::caller_gate::require_app_caller`]).
+    #[default]
+    AppWebview,
+    /// Every webview the capability ACL lets reach the command.
+    AnyWebview,
+}
+
 /// The native recording of renderer errors: the crash configuration (where reports go and what is
 /// redacted) and the rate limit shared by every report of the process.
 pub struct CrashSink {
     config: CrashConfig,
     gate: WindowErrorGate,
+    caller: SinkCaller,
 }
 
 impl CrashSink {
     pub fn new(config: CrashConfig, gate: WindowErrorGate) -> Self {
-        Self { config, gate }
+        Self {
+            config,
+            gate,
+            caller: SinkCaller::default(),
+        }
+    }
+
+    /// Replace the caller rule.
+    pub fn with_caller(mut self, caller: SinkCaller) -> Self {
+        self.caller = caller;
+        self
+    }
+
+    /// The caller rule.
+    pub fn caller(&self) -> SinkCaller {
+        self.caller
     }
 
     /// Replace the rate limit.
@@ -59,7 +86,12 @@ impl CrashSink {
 /// Manage a [`CrashSink`] for the command. `false` when one was already installed (the first one
 /// stays).
 pub fn install<R: Runtime>(app: &AppHandle<R>, config: CrashConfig, gate: WindowErrorGate) -> bool {
-    app.manage(CrashSink::new(config, gate))
+    install_sink(app, CrashSink::new(config, gate))
+}
+
+/// [`install`] with a [`CrashSink`] the host built, for one with its own [`SinkCaller`] rule.
+pub fn install_sink<R: Runtime>(app: &AppHandle<R>, sink: CrashSink) -> bool {
+    app.manage(sink)
 }
 
 /// Which owner takes a renderer error.
@@ -124,7 +156,9 @@ fn crash_service(webview: &Webview<Wry>, action: &str) -> Result<Target, ShellEr
             Err(not_configured())
         }
         CrashRoute::Sink => {
-            crate::caller_gate::require_app_caller(webview)?;
+            if webview.state::<CrashSink>().caller() == SinkCaller::AppWebview {
+                crate::caller_gate::require_app_caller(webview)?;
+            }
             Ok(Target::Sink)
         }
         CrashRoute::Unsupported => Err(not_configured()),
@@ -161,4 +195,22 @@ pub async fn rightkit_crash_window_error(
     })
     .await
     .map_err(|e| ShellError::Other(e.to_string()))
+}
+
+#[cfg(test)]
+mod caller_tests {
+    use super::*;
+
+    #[test]
+    fn a_sink_accepts_only_app_webviews_unless_told_otherwise() {
+        let sink = CrashSink::new(
+            CrashConfig::new("test", "0.0.0", std::env::temp_dir()),
+            WindowErrorGate::default(),
+        );
+        assert_eq!(sink.caller(), SinkCaller::AppWebview);
+        assert_eq!(
+            sink.with_caller(SinkCaller::AnyWebview).caller(),
+            SinkCaller::AnyWebview
+        );
+    }
 }

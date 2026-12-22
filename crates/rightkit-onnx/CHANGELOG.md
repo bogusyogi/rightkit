@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- `configure_bundled_runtime`: points ONNX Runtime at the copy bundled with the app. Moved from HeardRight. (bogusyogi/heardright#349)
+
 ## 0.3.2
 
 - New, additive: `BindSpec::exempt_explicit_from_verification` (default `false`): when `true`, a runtime selected from a `CandidateSource::Explicit` or `ExplicitFile` candidate skips `BindSpec::verification` and reports `VerificationReport::Unverified`; every other source is still verified. Reproduces CutRight's rule (a caller-named path is trusted, the installed bundle must verify).

@@ -71,16 +71,31 @@ pub unsafe extern "C" fn rightkit_dictation_polish(
     input: *const c_char,
     aggressive: bool,
 ) -> *mut c_char {
+    // SAFETY: this function's contract is the callee's.
+    unsafe { polish_with_brand(input, aggressive, BRAND_HOMOPHONES.get()) }
+}
+
+/// [`rightkit_dictation_polish`] with the brand table passed by a Rust host that exports its own
+/// symbol. Release the result with `rightkit_dictation_string_free`.
+///
+/// # Safety
+///
+/// `input` must be null or point to a valid NUL-terminated C string that stays
+/// valid for the duration of the call.
+pub unsafe fn polish_with_brand(
+    input: *const c_char,
+    aggressive: bool,
+    brand: Option<&BrandHomophones<'_>>,
+) -> *mut c_char {
     if input.is_null() {
         return std::ptr::null_mut();
     }
+    // SAFETY: `input` is not null and, by this function's contract, NUL-terminated and valid.
     let Ok(input) = unsafe { CStr::from_ptr(input) }.to_str() else {
         return std::ptr::null_mut();
     };
-    let deterministic = rightkit_text_polish::text_pipeline::deterministic_polish_with_brand(
-        input,
-        BRAND_HOMOPHONES.get(),
-    );
+    let deterministic =
+        rightkit_text_polish::text_pipeline::deterministic_polish_with_brand(input, brand);
     let local = if aggressive {
         capitalize_first_alpha(
             &rightkit_text_polish::text_pipeline::aggressive_speech_cleanup(&deterministic),
@@ -90,6 +105,26 @@ pub unsafe extern "C" fn rightkit_dictation_polish(
     };
     let tightened = rightkit_text_polish::text_pipeline::tighten_domain_spacing(&local);
     let output = rightkit_text_polish::text_pipeline::visual_chunk_transcript(&tightened);
+    CString::new(output).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+/// Removes only measured residue left when confirmed KWS cuts exactly at its onset. Call it only
+/// for a forced KWS onset cut; ordinary text stays byte-for-byte intact. Returns null for null or
+/// non-UTF-8 input, else UTF-8 released with `rightkit_dictation_string_free`.
+///
+/// # Safety
+///
+/// `input` must be null or point to a valid NUL-terminated C string that stays
+/// valid for the duration of the call.
+pub unsafe fn strip_kws_onset_cut_residue(input: *const c_char) -> *mut c_char {
+    if input.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: `input` is not null and, by this function's contract, NUL-terminated and valid.
+    let Ok(input) = unsafe { CStr::from_ptr(input) }.to_str() else {
+        return std::ptr::null_mut();
+    };
+    let output = rightkit_text_polish::text_pipeline::strip_kws_onset_cut_residue(input);
     CString::new(output).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
@@ -417,5 +452,22 @@ pub unsafe extern "C" fn rightkit_dictation_configure_brand_homophones_json(
         0
     } else {
         3
+    }
+}
+
+#[cfg(test)]
+mod host_shim_tests {
+    use super::*;
+
+    #[test]
+    fn host_entry_points_refuse_null_and_return_freeable_strings() {
+        // SAFETY: null and literal C strings meet each contract; each result is freed once.
+        unsafe {
+            assert!(polish_with_brand(std::ptr::null(), false, None).is_null());
+            assert!(strip_kws_onset_cut_residue(std::ptr::null()).is_null());
+            let kept = strip_kws_onset_cut_residue(c"hello world".as_ptr());
+            assert_eq!(CStr::from_ptr(kept).to_bytes(), b"hello world");
+            rightkit_dictation_string_free(kept);
+        }
     }
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.15
+
+- `createLegalReceiptThen` and `quitFromLegalGate`. Moved from HeardRight; additive. (bogusyogi/heardright#349)
+
 ## 0.6.14
 
 - Added `createLegalContract(text)`: the agreement from the exact text of a `@rightkit/legal` manifest file, with its acceptance version, the SHA-256 of the file, the document links, the declared document set and `isCurrent(receipt)`. Also `legalReceiptCurrent(receipt, contract)` for any `{ version, documentsHash }`. Additive.

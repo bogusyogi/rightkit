@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.10
+
+- `model_commands`: `ModelCommands` and `CommandHostSlot`, the model-facing command list and the slot that hosts its service. Moved from HeardRight. (bogusyogi/heardright#349)
+
 ## 0.4.9
 
 - Added to the `right-ctl` CLI: `qa open`, `qa do` and `qa close`, one agent session on an app's private dev entry point (rightkit#2472). The library is unchanged.

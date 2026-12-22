@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.19
+
+- `image_pixels` (feature `image-pixels`), `AnchorMorph`, `HubController::park_idle`, `webview_data_directory_if_creatable`, `SinkCaller::AnyWebview`. Moved from HeardRight. (bogusyogi/heardright#349)
+- `startup_extension`, `run_support`, `single_instance_host::hold`, `host::license_access`, `host::legal_fields` and `host::pro_bridge_wiring`: startup sequencing, licence access, the settings-field legal receipt and the Pro bridge. Moved from HeardRight. (bogusyogi/heardright#349)
+
 ## 0.8.18
 
 - `hub_window` hands the launch to the host's native splash on Windows too; it was limited to macOS. A host without a native splash is unchanged (heardright#349). Additive.

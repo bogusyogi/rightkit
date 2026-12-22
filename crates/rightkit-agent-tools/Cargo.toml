@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-tools"
-version = "0.4.9"
+version = "0.4.10"
 edition = "2021"
 rust-version = "1.98.0"
 description = "One typed tool interface for agents over rightkit-automation, rightkit-browser and each app's engine commands (via rightkit-daemon), plus the `right-ctl <app> <command>` CLI."
@@ -24,10 +24,10 @@ demo = []
 grants-sqlite = ["dep:rightkit-db"]
 
 [dependencies]
-rightkit-logs = { version = "0.4.3", path = "../rightkit-logs", default-features = false }
+rightkit-logs = { version = "0.4.7", path = "../rightkit-logs", default-features = false }
 rightkit-daemon = { version = "0.9.1", path = "../rightkit-daemon" }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
-rightkit-automation = { version = "0.7.0", path = "../rightkit-automation", optional = true }
+rightkit-automation = { version = "0.7.12", path = "../rightkit-automation", optional = true }
 rightkit-browser = { version = "0.3.7", path = "../rightkit-browser", optional = true }
 rightkit-speech-client = { version = "0.5.3", path = "../rightkit-speech-client", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -60,6 +60,13 @@ file = "src/backends/web.rs"
 holds = ["task", "child", "memory"]
 scale = "one tokio multi-thread runtime with 2 worker threads (parked when idle) plus at most one browser session, a Chrome child opened by browser.open; fixed per BrowserTools instance"
 release = "Drop of BrowserTools (BrowserTools::shutdown closes the browser now)"
+
+[[package.metadata.rightkit.resources]]
+api = "CommandHostSlot::serve_in_background"
+file = "src/model_commands.rs"
+holds = ["thread"]
+scale = "one short-lived thread per call that starts the command service and ends; the hosted service lives in the slot"
+release = "the thread ends after startup; dropping the slot releases the service"
 
 [[package.metadata.rightkit.resources]]
 api = "speech_tools"

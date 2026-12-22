@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.4
+
+- `focus_diagnostics`, `pill_looks`, `shell_events`, `onboarding_hotkeys`. Moved from HeardRight. (bogusyogi/heardright#349)
+- `dictation_hotkeys`, `dictation_tray` (feature `tray`) and `forward_drag_drop`: the shortcut set, conflict status, tray actions and dropped files. Moved from HeardRight. (bogusyogi/heardright#349)
+
 ## 0.4.3
 
 - New module `model_host` (moved from HeardRight, heardright#349): `ModelHost` implements the `install_flow` hosts over the runtime lock and the sidecar, and runs the prewarm with its progress; the app gives its settings, paths and wording in `ModelPolicy`.

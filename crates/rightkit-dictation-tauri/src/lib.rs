@@ -18,15 +18,23 @@ pub mod asr_compat;
 pub mod asr_compat_report;
 pub mod capture_folder;
 pub mod command_outcome;
+#[cfg(feature = "tauri")]
+pub mod dictation_hotkeys;
+#[cfg(all(feature = "tray", not(any(target_os = "ios", target_os = "android"))))]
+pub mod dictation_tray;
 pub mod engine_cache;
 pub mod file_transcribe;
 pub mod hotkey_gates;
 pub mod model_update_prompt_events;
 pub mod onboarding_gates;
+pub mod onboarding_hotkeys;
+pub mod pill_looks;
 #[cfg(feature = "tauri")]
 pub mod renderer_events;
 pub mod settings_effects;
 pub mod settings_policy;
+#[cfg(feature = "tauri")]
+pub mod shell_events;
 pub mod vocabulary_commands;
 pub mod whisper_host;
 
@@ -34,6 +42,8 @@ pub mod dictation_control;
 pub mod engine_events;
 pub mod final_delivery;
 pub mod focus_coverage;
+#[cfg(target_os = "macos")]
+pub mod focus_diagnostics;
 pub mod host;
 pub mod hotkey_wiring;
 pub mod lifecycle;

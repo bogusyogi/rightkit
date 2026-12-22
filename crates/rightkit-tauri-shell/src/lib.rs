@@ -54,6 +54,8 @@ pub mod harden;
 pub mod host;
 pub mod hub_window;
 pub mod idle;
+#[cfg(feature = "image-pixels")]
+pub mod image_pixels;
 pub mod install_location;
 pub mod key_slot;
 pub mod launch_handoff;
@@ -86,6 +88,7 @@ pub mod print;
 pub mod quit;
 pub mod recovery;
 pub mod relaunch;
+pub mod run_support;
 pub mod save_pdf;
 pub mod self_test;
 pub mod shortcut_routing;
@@ -95,6 +98,7 @@ pub mod site;
 pub mod startup;
 pub mod startup_cache;
 pub mod startup_error;
+pub mod startup_extension;
 pub mod startup_park;
 #[cfg(feature = "viewer")]
 pub mod stream;
@@ -719,6 +723,15 @@ impl ShellBuilder {
     pub fn webview_data_directory(mut self, path: impl Into<PathBuf>) -> Self {
         self.webview_data_directory = Some(path.into());
         self
+    }
+    /// [`ShellBuilder::webview_data_directory`] after creating the folder. When it cannot be created
+    /// the folder stays unset.
+    pub fn webview_data_directory_if_creatable(self, path: impl Into<PathBuf>) -> Self {
+        let path = path.into();
+        match std::fs::create_dir_all(&path) {
+            Ok(()) => self.webview_data_directory(path),
+            Err(_) => self,
+        }
     }
     /// Show the main window when its webview is ready (default on). Calling this is an explicit
     /// visibility decision: `RIGHTKIT_QA_HIDDEN` no longer overrides it. `--background` still does.

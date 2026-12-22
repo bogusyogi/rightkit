@@ -160,6 +160,34 @@ impl HubController {
         reveal_mode(app, self.host.reveal) == RevealMode::Foreground
     }
 
+    /// Park an idle hub: keep its webview but hide it and suspend rendering. Does nothing before
+    /// onboarding completes. A `blocked` hub needs user action, so it is shown instead.
+    /// `before_hide` runs once parking is decided, with or without a hub window.
+    pub fn park_idle(
+        &self,
+        app: &AppHandle<Wry>,
+        blocked: bool,
+        before_hide: impl FnOnce(),
+    ) -> Result<(), String> {
+        if !(self.host.onboarding_complete)() {
+            return Ok(());
+        }
+        if blocked {
+            self.log(
+                &self.tag("park_blocked"),
+                "hotkey conflict requires user action",
+            );
+            self.show(app);
+            return Ok(());
+        }
+        before_hide();
+        if let Some(win) = app.get_webview_window(self.host.label) {
+            win.hide().map_err(|err| err.to_string())?;
+            self.suspend_rendering(&win, self.host.label);
+            self.log(&self.tag("parked_idle"), "hub webview retained reason=idle");
+        }
+        Ok(())
+    }
     /// The launch flight is over: from now on a hub open can be armed to originate from the pill.
     pub fn mark_launch_done(&self) {
         self.pill_origin.mark_launch_done();

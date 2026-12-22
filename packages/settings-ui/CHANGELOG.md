@@ -1,6 +1,11 @@
 # Changelog
 
+## 0.8.2
+
+- `readSyncPair`, `syncChipState`, `featureChipState` and `backdropDismissProps`. Moved from HeardRight; additive. (bogusyogi/heardright#349)
+
 ## 0.8.1
+
 - Fix: the accent colour row is `.rk-accent-swatches`. As `.rk-swatches` it restyled the preset swatches of react-shell's `AppearanceMenu` once Settings had loaded, and they drew empty.
 
 ## 0.8.0

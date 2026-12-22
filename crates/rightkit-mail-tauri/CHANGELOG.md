@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Uses rightkit-tauri-shell 0.8.19. (bogusyogi/heardright#349)
+
 ## 0.1.1
 
 - Uses rightkit-tauri-shell 0.8.18.

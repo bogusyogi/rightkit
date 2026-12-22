@@ -14,6 +14,7 @@
 )] // intentional: large variants live on cold error paths, a few arg-heavy platform fns, doc-comment style
 
 pub mod host;
+pub mod replay_cli;
 pub use host::{configure_host, EngineHostConfig};
 
 // Canonical path (finding A02; Adrian, 7 December 2026: "one canonical path through

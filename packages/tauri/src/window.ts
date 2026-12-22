@@ -50,3 +50,12 @@ export async function showAndFocusWindow(win: TauriShowableWindow): Promise<void
   if (win.isMinimized && win.unminimize && (await win.isMinimized())) await win.unminimize();
   await win.setFocus();
 }
+
+/** Shows and focuses the window unless `skip` resolves true; a failed `skip` shows it. */
+export async function showWindowUnless(
+  skip: () => Promise<boolean>,
+  getWindow: () => Promise<Parameters<typeof showAndFocusWindow>[0]>,
+): Promise<void> {
+  if (await skip().catch(() => false)) return;
+  await showAndFocusWindow(await getWindow());
+}

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.12
+
+- `Control::text_commands`: registers a list of text commands with one handler. Moved from HeardRight. (bogusyogi/heardright#349)
+
 ## 0.6.11
 
 - Windows: `click`, `pointer`, `drag`, `wheel`, `key` and `type` wait for the page's first paint before sending input (rightkit#2472). WebView2 discards a press sent before that, although the order answered `ok`; mouse moves still arrived, so a control looked hovered but was never pressed. The wait ends at once on a painted page or one older than 1.5 s, and an order that finds no paint within 3 s fails with `control_error` and sends nothing.
