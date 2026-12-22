@@ -1,0 +1,42 @@
+//! One-line summaries of a report for a host's own log. They carry no message text and no stack.
+
+use serde_json::Value;
+
+/// `thread=<t> loc=<l> msg_len=<n>` for a panic report; the message is counted, never copied.
+pub fn panic_log_line(report: &Value) -> String {
+    let field = |name: &str| report.get(name).and_then(|v| v.as_str()).unwrap_or("");
+    format!(
+        "thread={} loc={} msg_len={}",
+        field("thread"),
+        field("location"),
+        field("message").chars().count()
+    )
+}
+
+/// `kind=window_error` or `kind=window_rejection` for a renderer report; any other kind reads as
+/// `window_error`.
+pub fn window_error_log_line(report: &Value) -> String {
+    let kind = match report.get("kind").and_then(|v| v.as_str()) {
+        Some("window_rejection") => "window_rejection",
+        _ => "window_error",
+    };
+    format!("kind={kind}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn lines_carry_no_message_text() {
+        let report =
+            json!({"thread": "main", "location": "a.rs:1", "message": "secret", "kind": "x"});
+        assert_eq!(panic_log_line(&report), "thread=main loc=a.rs:1 msg_len=6");
+        assert_eq!(window_error_log_line(&report), "kind=window_error");
+        assert_eq!(
+            window_error_log_line(&json!({"kind": "window_rejection"})),
+            "kind=window_rejection"
+        );
+    }
+}

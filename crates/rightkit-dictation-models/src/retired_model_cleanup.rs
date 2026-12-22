@@ -499,3 +499,19 @@ pub fn reclaim_retired_unified() -> Option<u64> {
         }
     }
 }
+
+/// The launch-time reclaim of an app at `app_version`: nothing while older installs still need the
+/// shared store's legacy layout, otherwise the superseded TDT model (reported on stderr under
+/// `log_prefix`) and the retired model leftovers.
+pub fn reclaim_after_upgrade(app_version: &str, log_prefix: &str) {
+    if crate::shared::legacy_compatibility_required(app_version) {
+        return;
+    }
+    if let Some(freed) = reclaim_superseded_tdt() {
+        eprintln!(
+            "{log_prefix}: reclaimed {} MB from the superseded TDT model",
+            freed / 1_048_576
+        );
+    }
+    remove_retired_model_leftovers();
+}

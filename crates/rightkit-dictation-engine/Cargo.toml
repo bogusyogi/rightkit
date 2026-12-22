@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-dictation-engine"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Dictation engine: the speech engine sidecar binary and library facade over the dictation runtime, inference, text pipeline and command host, with engine contract tests and fixtures."
@@ -31,14 +31,14 @@ serde_json = { version = "1" }
 anyhow = { version = "1" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-rightkit-automation = { version = "0.7.0", path = "../rightkit-automation", features = ["desktop-context"] }
+rightkit-automation = { version = "0.7.12", path = "../rightkit-automation", features = ["desktop-context"] }
 
 [dev-dependencies]
-rightkit-automation = { version = "0.7.0", path = "../rightkit-automation", features = ["desktop-context"] }
+rightkit-automation = { version = "0.7.12", path = "../rightkit-automation", features = ["desktop-context"] }
 libc = { version = "0.2" }
 rightkit-audio = { version = "0.4.0", default-features = false, features = ["capture"], path = "../rightkit-audio" }
 libloading = { version = "0.9" }
-rightkit-onnx = { version = "0.3.0", default-features = false, features = ["session"], path = "../rightkit-onnx" }
+rightkit-onnx = { version = "0.3.3", default-features = false, features = ["session"], path = "../rightkit-onnx" }
 
 [[example]]
 name = "av_decode_dump"

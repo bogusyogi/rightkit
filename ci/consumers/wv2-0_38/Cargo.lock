@@ -2996,7 +2996,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-crash"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "rightkit-crypto",
  "rightkit-fs",
@@ -3062,7 +3062,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-logs"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -3124,7 +3124,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.18"
+version = "0.8.19"
 dependencies = [
  "block2",
  "libc",

@@ -184,6 +184,13 @@ pub struct PayloadPolicy {
     pub distinct: fn(primary: &str, alternate: &str) -> bool,
 }
 
+impl PayloadPolicy {
+    /// A ready-made `distinct`: the two differ by more than surrounding whitespace.
+    pub fn trimmed_differ(primary: &str, alternate: &str) -> bool {
+        primary.trim() != alternate.trim()
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Sound
 // ---------------------------------------------------------------------------------------------

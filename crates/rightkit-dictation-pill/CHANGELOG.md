@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.3
+
+- `painted_bars`, `hint_catalog`, `hover_button_count`, `splash_reveal`, `PayloadPolicy::trimmed_differ`. Moved from HeardRight. (bogusyogi/heardright#349)
+- `appkit_window::main_thread_window`: the NSWindow only on the main thread. (bogusyogi/heardright#349)
+
 ## 0.3.2
 
 - `clip_flow::{refresh_panel, dismissed_by_view, toggle_card}` and `host_glue::dispatch_route`, moved from HeardRight (heardright#349): resending a native panel its rows from one snapshot, the view's own dismissal, the open-or-close action of the recent card, and opening a route on the main thread with an answer that arrives exactly once. `ClipSource` converts from an `(id, primary, alternate)` row. Additive.

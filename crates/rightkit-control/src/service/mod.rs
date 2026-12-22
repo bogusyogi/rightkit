@@ -104,6 +104,31 @@ impl<R: Runtime> Control<R> {
         self
     }
 
+    /// Register product commands whose one handler takes text arguments: `null` arrives as
+    /// empty, a string as itself, anything else as its JSON. A failure answers `command_failed`
+    /// with `code: message`.
+    pub fn text_commands<F>(mut self, names: &[&'static str], handler: F) -> Self
+    where
+        F: Fn(&str, &str) -> Result<Value, rightkit_daemon::ServiceError> + Send + Sync + 'static,
+    {
+        let handler = std::sync::Arc::new(handler);
+        for &name in names {
+            let handler = handler.clone();
+            self = self.product_command(name, move |_app, args| {
+                let args = match args {
+                    Value::Null => String::new(),
+                    Value::String(text) => text,
+                    other => other.to_string(),
+                };
+                handler(name, &args).map_err(|error| CommandError {
+                    code: "command_failed",
+                    message: format!("{}: {}", error.code, error.message),
+                })
+            });
+        }
+        self
+    }
+
     /// The page `localStorage` keys the owner door's `storage` order may read. Name only keys
     /// whose values are not secret (a settings flag, never a token): the order refuses every
     /// other key, and an app that names none answers every `storage` order with `not_allowed`.

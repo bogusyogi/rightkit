@@ -63,3 +63,14 @@ pub fn sweep_titles(titles: &[&str]) -> usize {
     }
     ctx.changed
 }
+
+/// [`sweep_titles`], logging `overlay_title_noactivate_sweep` when any window changed.
+pub fn sweep_titles_logged(titles: &[&str], log: fn(&str, &str)) {
+    let changed = sweep_titles(titles);
+    if changed > 0 {
+        log(
+            "overlay_title_noactivate_sweep",
+            &format!("changed={} titles={}", changed, titles.join(",")),
+        );
+    }
+}

@@ -136,6 +136,29 @@ impl<M> SplashHandle<M> {
     pub fn invalidate(&self) {
         self.overlay.invalidate();
     }
+
+    /// Runs `work` on a thread of its own, then `apply` on the state under the lock, and repaints
+    /// when `apply` returns `true`. An `Err` means the thread did not start.
+    pub fn spawn_change<T: 'static>(
+        &self,
+        thread_name: &str,
+        work: impl FnOnce() -> T + Send + 'static,
+        apply: impl FnOnce(&mut M, T) -> bool + Send + 'static,
+    ) -> std::io::Result<()>
+    where
+        M: Send + 'static,
+    {
+        let splash = self.clone();
+        std::thread::Builder::new()
+            .name(thread_name.to_string())
+            .spawn(move || {
+                let value = work();
+                if splash.update(|state| apply(state, value)) {
+                    splash.invalidate();
+                }
+            })
+            .map(drop)
+    }
 }
 
 struct Live<M> {

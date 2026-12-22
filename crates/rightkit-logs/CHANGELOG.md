@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.7
+
+- `source_guard`: a build-time check that log calls carry no private text. Moved from HeardRight. (bogusyogi/heardright#349)
+
 ## 0.4.6
 
 - Added `KeyTokenRule` and `redact_key_tokens_with(text, rules, salt)` (feature `token-hash`): per-key rules with values that stay readable (`keep`), ASCII case-insensitive matching of keys and kept values (`ignore_case`), separate ASCII case folding of the hashed value (`fold_value`), values that run to the next whitespace so a comma, semicolon or ampersand never leaves a readable tail (`until_space`), and one token space for the aliases of a rule. `redact_key_tokens` is unchanged.

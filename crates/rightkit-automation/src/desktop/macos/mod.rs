@@ -28,6 +28,7 @@ mod modifiers;
 mod observation;
 mod qos;
 mod window_query;
+mod window_query_log;
 
 pub use clipboard::*;
 pub use focus::*;
@@ -40,3 +41,4 @@ pub use window_query::{
     enable_isolated_window_queries, run_window_query_helper, set_window_query_diagnostic_hook,
     window_metadata,
 };
+pub use window_query_log::log_window_queries_to;

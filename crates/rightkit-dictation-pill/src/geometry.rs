@@ -228,6 +228,19 @@ pub enum HoverSlot {
     BarsTimer,
 }
 
+/// How many of `order` are buttons, for sizing the dock before it is placed.
+pub const fn hover_button_count(order: &[HoverSlot]) -> usize {
+    let mut count = 0;
+    let mut i = 0;
+    while i < order.len() {
+        if matches!(order[i], HoverSlot::Button(_)) {
+            count += 1;
+        }
+        i += 1;
+    }
+    count
+}
+
 /// Where a [`HoverSlot`] landed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HoverPlacement {

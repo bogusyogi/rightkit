@@ -38,6 +38,7 @@ pub use ndarray;
 pub mod agent_ort;
 /// Find, verify, bind and report the installed runtime in one call ([`bind_installed_runtime`]).
 pub mod bind;
+pub mod bundled;
 #[cfg(feature = "session")]
 pub mod environment;
 /// Known-bad ONNX Runtime guard for Apple SME2 hosts (bogusyogi/rightkit#889).

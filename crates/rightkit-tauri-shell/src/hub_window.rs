@@ -47,6 +47,8 @@ use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, Wry};
 pub use crate::lifecycle::{reveal_mode, RevealMode, RevealSource};
 use crate::windows::RevealStyle;
 
+#[cfg(all(windows, feature = "overlay"))]
+pub mod anchor_morph;
 pub mod controller;
 pub mod macos;
 pub mod morph;

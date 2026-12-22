@@ -6120,7 +6120,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "getrandom 0.4.3",
  "object",
@@ -6217,7 +6217,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-automation"
-version = "0.7.12"
+version = "0.7.13"
 dependencies = [
  "windows 0.62.2",
 ]
@@ -6310,7 +6310,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-control"
-version = "0.6.11"
+version = "0.6.12"
 dependencies = [
  "libc",
  "ring",
@@ -6323,7 +6323,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-crash"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "rightkit-crypto",
  "rightkit-fs",
@@ -6562,7 +6562,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-logs"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -6661,7 +6661,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-onnx"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "half",
  "ndarray",
@@ -6924,7 +6924,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.18"
+version = "0.8.19"
 dependencies = [
  "block2",
  "libc",
