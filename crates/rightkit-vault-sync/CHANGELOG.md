@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.5
+
+- Fixed: a recovery code made while another device changed the device list was shown although its device had been dropped from the list, and the older code had stopped working. The code is now enrolled again on the new list, and shown only when the list holds it.
+- A recovery code that replaces one made on another device says so when it fails.
+- Fixed: an item saved twice before a full check could show "a change is waiting" until sync started again.
+- Fixed: a change the server refuses for good counted as synced. It stays unsynced, is tried again, and is named in `problem`.
+- Keys wrapped for a device that is no longer on the list are not sent.
+- Sync, pairing, recovery and backup calls the person starts count as activity for the idle lock. Status calls do not.
+
 ## 0.1.4
 
 - A save that a full check had already queued is no longer held back as a change that "does not follow the synced heads".

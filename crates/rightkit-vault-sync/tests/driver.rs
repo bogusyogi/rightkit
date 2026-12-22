@@ -15,8 +15,8 @@ use rightkit_password_vault::KdfParams;
 use rightkit_vault_sync::driver::{DriverConfig, SyncHost};
 use rightkit_vault_sync::{
     chain_link, AppendOutcome, DeviceId, FileStore, Hash, KeyWrap, OpPage, PushItem, PushOutcome,
-    RefusalCode, RosterEntry, ServerOp, SignedCheckpoint, StoredFile, SyncServer, TransportError,
-    ZERO_HASH,
+    RefusalCode, Roster, RosterEntry, ServerOp, SignedCheckpoint, StoredFile, SyncServer,
+    TransportError, ZERO_HASH,
 };
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
@@ -736,6 +736,47 @@ fn a_code_that_was_not_finished_is_shown_as_stale() -> R {
         first.run("vault.recovery.status", json!({}))?["state"],
         before["state"]
     );
+    Ok(())
+}
+
+/// Two devices make a code, and the second has not seen the first's. The device list must end with the second's code,
+/// and the second must say that an older one is gone.
+#[test]
+fn a_code_made_while_another_device_changes_the_list_is_enrolled() -> R {
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    let second = join(&first, &server)?;
+    let code_devices = || -> R<Vec<DeviceId>> {
+        let log = held(&server.0);
+        let root = log.roster.first().ok_or("no device list")?;
+        let mut roster = Roster::new(&root.account, root.device.clone());
+        for entry in &log.roster {
+            roster.apply(entry).map_err(|e| e.to_string())?;
+        }
+        Ok(roster.recovery_devices())
+    };
+    // The sign-in route has no token, so each setup fails after the device list took the code.
+    assert!(first.try_run("vault.recovery.setup", json!({})).is_err());
+    let firsts = code_devices()?;
+    assert_eq!(firsts.len(), 1);
+    let error = second
+        .try_run("vault.recovery.setup", json!({}))
+        .err()
+        .ok_or("the setup had no way to finish")?;
+    let seconds = code_devices()?;
+    assert_eq!(seconds.len(), 1);
+    assert_ne!(
+        seconds, firsts,
+        "the new code never reached the device list"
+    );
+    assert!(
+        error.message.contains("Any older recovery code"),
+        "{}",
+        error.message
+    );
+    // Every key sent to a code went to one the list knew.
+    first.sync()?;
+    second.sync()?;
     Ok(())
 }
 

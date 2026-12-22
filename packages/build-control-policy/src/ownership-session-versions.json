@@ -877,7 +877,7 @@
     "rightkit-vad": "0.2.0",
     "rightkit-vault": "0.3.0",
     "rightkit-vault-agent": "0.2.0",
-    "rightkit-vault-cli": "0.1.0",
+    "rightkit-vault-cli": "0.1.1",
     "rightkit-vault-connectors": "0.2.0",
     "rightkit-vault-engine": "0.1.0",
     "rightkit-vault-health": "0.2.0",
@@ -886,7 +886,7 @@
     "rightkit-vault-native-host": "0.1.3",
     "rightkit-vault-provider": "0.1.0",
     "rightkit-vault-ssh": "0.2.0",
-    "rightkit-vault-sync": "0.1.4",
+    "rightkit-vault-sync": "0.1.5",
     "rightkit-vault-wasm": "0.1.6",
     "rightkit-vault-workload": "0.1.0",
     "rightkit-video-project": "0.1.4",
@@ -1025,6 +1025,7 @@
       "rightkit-docs": "0.1.7",
       "rightkit-doctor": "0.2.0",
       "rightkit-document-workspace": "0.3.0",
+      "rightkit-email-alias": "0.1.0",
       "rightkit-embed": "0.7.2",
       "rightkit-engine-host": "0.2.2",
       "rightkit-evidence": "0.1.1",
@@ -1058,10 +1059,12 @@
       "rightkit-launcher-win": "0.2.1",
       "rightkit-library": "0.3.1",
       "rightkit-license": "0.3.6",
-      "rightkit-llm": "0.7.4",
+      "rightkit-llm": "0.8.0",
       "rightkit-local-gen": "0.1.4",
       "rightkit-logs": "0.4.6",
       "rightkit-mail": "0.1.3",
+      "rightkit-mail-agent-cli": "0.1.0",
+      "rightkit-mail-engine": "0.1.0",
       "rightkit-mail-gateway": "0.2.0",
       "rightkit-mail-store": "0.3.0",
       "rightkit-mcp": "0.10.2",
@@ -1156,14 +1159,18 @@
       "rightkit-vad": "0.2.0",
       "rightkit-vault": "0.3.0",
       "rightkit-vault-agent": "0.2.0",
+      "rightkit-vault-cli": "0.1.0",
       "rightkit-vault-connectors": "0.2.0",
+      "rightkit-vault-engine": "0.1.0",
       "rightkit-vault-health": "0.2.0",
       "rightkit-vault-import": "0.2.0",
       "rightkit-vault-mcp": "0.1.0",
       "rightkit-vault-native-host": "0.1.3",
+      "rightkit-vault-provider": "0.1.0",
       "rightkit-vault-ssh": "0.2.0",
       "rightkit-vault-sync": "0.1.4",
       "rightkit-vault-wasm": "0.1.6",
+      "rightkit-vault-workload": "0.1.0",
       "rightkit-video-project": "0.1.4",
       "rightkit-voice-commands": "0.1.3",
       "rightkit-watch": "0.4.0",
@@ -1223,6 +1230,8 @@
       "@rightkit/terminal-ui": "0.1.0",
       "@rightkit/theme": "0.3.5",
       "@rightkit/updates": "0.2.5",
+      "@rightkit/vault-extension-core": "0.1.0",
+      "@rightkit/vault-web": "0.1.0",
       "@rightkit/video-ui": "0.2.2",
       "@rightkit/waitlist-worker": "0.1.1",
       "@rightkit/workspace-ui": "0.3.0"
@@ -2539,7 +2548,8 @@
     "rightkit-vault-sync": [
       "0.1.0",
       "0.1.1",
-      "0.1.2"
+      "0.1.2",
+      "0.1.4"
     ],
     "rightkit-vault-wasm": [
       "0.1.0",
@@ -2573,6 +2583,9 @@
       "0.2.3"
     ],
     "rightkit-vault-health": [
+      "0.1.0"
+    ],
+    "rightkit-vault-cli": [
       "0.1.0"
     ]
   }

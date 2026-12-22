@@ -471,7 +471,10 @@ fn issue(host: &Arc<SyncHost>, kind: Issue) -> JobResult<Value> {
     match SyncHost::enroll_code(host, &code) {
         Some(Ok(())) => {}
         // It may have got as far as ending the old code's device: the mark stays, and status says to rotate.
-        Some(Err(error)) => return Err(old_code_note(error, &state, "may have stopped working")),
+        Some(Err((error, older))) => {
+            let older = older || state.registered.is_some();
+            return Err(old_code_note(error, older, "may have stopped working"));
+        }
         None => {
             update(host, &facts.account, |s| {
                 if s.pending == Some(chosen) {
@@ -481,13 +484,8 @@ fn issue(host: &Arc<SyncHost>, kind: Issue) -> JobResult<Value> {
             return Err(host.not_running());
         }
     }
-    let token = token_source(&host.store, &server, &facts.account).map_err(|m| {
-        old_code_note(
-            refuse("key_store", m),
-            &state,
-            "has already stopped working",
-        )
-    })?;
+    let token = token_source(&host.store, &server, &facts.account)
+        .map_err(|m| old_code_note(refuse("key_store", m), true, "has already stopped working"))?;
     match register(&server, &token, &verifier, &facts.header.to_value(), chosen) {
         Ok(accepted) => {
             let saved = update(host, &facts.account, |s| {
@@ -509,7 +507,7 @@ fn issue(host: &Arc<SyncHost>, kind: Issue) -> JobResult<Value> {
             }))
         }
         Err(error) => {
-            let error = old_code_note(error, &state, "has already stopped working");
+            let error = old_code_note(error, true, "has already stopped working");
             // Only an answer that never came leaves the worker's state unknown; a refusal changed nothing.
             if error.code != UNSURE {
                 // Best effort: if the state file cannot be written the pending marker stays and is retried.
@@ -529,11 +527,11 @@ fn issue(host: &Arc<SyncHost>, kind: Issue) -> JobResult<Value> {
     }
 }
 
-/// A replacement that failed after the old code's device was touched says what became of the old code.
-fn old_code_note(mut error: JobError, state: &State, became: &str) -> JobError {
-    if state.registered.is_some() {
+/// A replacement that failed after the device list was touched says what became of an older code, wherever it was made.
+fn old_code_note(mut error: JobError, older: bool, became: &str) -> JobError {
+    if older {
         error.message = format!(
-            "{}. The old recovery code {became}: make a new one",
+            "{}. Any older recovery code {became}: make a new one",
             error.message
         );
     }

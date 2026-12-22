@@ -102,6 +102,18 @@ pub const SYNC_METHODS: &[&str] = &[
     "vault.travel.return",
 ];
 
+/// The part of [`SYNC_METHODS`] a window may ask by itself, on a timer. It does not keep the vault unlocked.
+const WATCHING_METHODS: &[&str] = &[
+    "vault.sync.status",
+    "vault.sync.devices",
+    "vault.recovery.status",
+    "vault.backup.status",
+    "vault.travel.status",
+];
+
+/// How often a recovery code's device is put on the device list again after another device changed the list first.
+const RECOVERY_TRIES: usize = 3;
+
 /// The part of [`SYNC_METHODS`] that is the recovery lifecycle and backup (`recovery`). They run with no sync actor.
 const RECOVERY_METHODS: &[&str] = &[
     "vault.recovery.kit",
@@ -313,7 +325,7 @@ enum Cmd {
     /// Make this code the account's recovery code: its device replaces the one before it.
     Recovery {
         code: Zeroizing<String>,
-        reply: Sender<JobResult<()>>,
+        reply: Sender<Result<(), (JobError, bool)>>,
     },
     /// The vault changed somewhere this driver does not watch.
     Reconcile,
@@ -802,7 +814,10 @@ impl SyncHost {
     }
 
     /// Hands a new recovery code to the actor. `None` when none runs, so nothing was tried.
-    fn enroll_code(host: &Arc<SyncHost>, code: &Zeroizing<String>) -> Option<JobResult<()>> {
+    fn enroll_code(
+        host: &Arc<SyncHost>,
+        code: &Zeroizing<String>,
+    ) -> Option<Result<(), (JobError, bool)>> {
         SyncHost::ensure_started(host);
         let (reply, answer) = mpsc::channel();
         let code = code.clone();
@@ -811,11 +826,12 @@ impl SyncHost {
         }
         Some(match answer.recv_timeout(REPLY_WAIT) {
             Ok(result) => result,
-            Err(RecvTimeoutError::Timeout) => Err(refuse(
-                "sync_busy",
-                "sync is still working; try again in a moment",
+            // It goes on without an answer: assume an older code was replaced.
+            Err(RecvTimeoutError::Timeout) => Err((
+                refuse("sync_busy", "sync is still working; try again in a moment"),
+                true,
             )),
-            Err(RecvTimeoutError::Disconnected) => Err(host.not_running()),
+            Err(RecvTimeoutError::Disconnected) => Err((host.not_running(), true)),
         })
     }
 
@@ -958,7 +974,15 @@ impl CommandSet for SyncCommands {
             if dry_run {
                 return Ok(json!({ "dry_run": true, "method": method }));
             }
-            return SyncHost::window_call(&self.host, method, params);
+            let result = SyncHost::window_call(&self.host, method, params);
+            if !WATCHING_METHODS.contains(&method) {
+                // The window's own command set counts its calls as activity for the idle lock, and never sees this one.
+                // Without it the vault locks in the middle of a pairing.
+                let _listed = self
+                    .inner
+                    .call("vault.collections", &json!({}), false, emit);
+            }
+            return result;
         }
         if dry_run {
             return self.inner.call(method, params, dry_run, emit);
@@ -1762,27 +1786,44 @@ impl Actor {
         Ok(json!({ "revoked": target.as_str(), "rotated_collections": rotated }))
     }
 
-    /// Enrolls the code's device and waits until the server has it: a code that is shown must work.
-    fn recovery_code(&mut self, code: &str) -> JobResult<()> {
+    /// Enrolls the code's device and waits until the server has it: a code that is shown must work. A failure says
+    /// whether the device list held an older code, made here or on another device.
+    fn recovery_code(&mut self, code: &str) -> Result<(), (JobError, bool)> {
+        let mut older = false;
+        self.enroll_recovery_code(code, &mut older)
+            .map_err(|error| (error, older))
+    }
+
+    fn enroll_recovery_code(&mut self, code: &str, older: &mut bool) -> JobResult<()> {
         let root =
             with_vault(&self.handle, |v| Ok(v.export_root_key()?)).map_err(Fail::into_job)?;
         let keys =
             recovery_device_keys(code, root.expose(), &self.account).map_err(sync_refusal)?;
-        let replaced = self.mirror.replace_recovery(&mut self.handle, &keys);
-        self.persist();
-        replaced.map_err(Fail::into_job)?;
-        self.pass(true);
-        if self.mirror.settled() {
-            Ok(())
-        } else {
-            Err(refuse(
-                "sync_first",
-                format!(
-                    "the recovery code was not set: {}. Try again when sync works",
-                    self.mirror.last.message
-                ),
-            ))
+        for _ in 0..RECOVERY_TRIES {
+            *older |= !self.mirror.client.roster().recovery_devices().is_empty();
+            let replaced = self.mirror.replace_recovery(&mut self.handle, &keys);
+            self.persist();
+            replaced.map_err(Fail::into_job)?;
+            self.pass(true);
+            if !self.mirror.settled() {
+                return Err(refuse(
+                    "sync_first",
+                    format!(
+                        "the recovery code was not set: {}. Try again when sync works",
+                        self.mirror.last.message
+                    ),
+                ));
+            }
+            // Another device that changed the list first makes the pass drop this change and still end well.
+            let roster = self.mirror.client.roster();
+            if roster.is_active(keys.id()) && roster.is_recovery(keys.id()) {
+                return Ok(());
+            }
         }
+        Err(refuse(
+            "sync_first",
+            "the recovery code was not set: another device keeps changing the device list. Try again in a moment",
+        ))
     }
 
     // ---- one sync pass ----------------------------------------------------------------------------------------
