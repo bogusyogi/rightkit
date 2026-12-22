@@ -393,9 +393,10 @@ export async function resolveRightKitPins({
         body = (await fullPackument(entry.name)).body;
         value = body?.["dist-tags"]?.latest;
       } else {
-        const response = await client.getJson(`${REGISTRIES.cargoApi}${entry.name}`);
-        body = response.body;
-        value = response.body?.crate?.max_stable_version;
+        // The index names every version and its time. The API answered 429 for 40 crates and refused a compiled app (ViewRight, 22 December 2026).
+        const rows = String((await index(entry.name)).body ?? "").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+        body = { versions: rows.map((row) => ({ num: row.vers, yanked: row.yanked, created_at: row.pubtime })) };
+        value = rows.filter((row) => !row.yanked && EXACT_SEMVER.test(row.vers) && !row.vers.includes("-")).map((row) => row.vers).sort(compareVersions).at(-1);
       }
       if (typeof value !== "string" || !EXACT_SEMVER.test(value)) throw new RightKitRegistryError("registry-outage", `${entry.name} registry answer carries no usable latest version`, { recoverable: true });
       const previous = cache.read("latest", entry.ecosystem, entry.name);

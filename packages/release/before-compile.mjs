@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatAdmission, runAdmission } from "./admission.mjs";
+import { BUILD_REFUSES, runAppCheck } from "./app-check.mjs";
 import { invokedDirectly } from "./invoked-directly.mjs";
 import { preflightOwnershipScope } from "./ownership-scope.mjs";
 import { PREFLIGHT_FAIL, ownershipCheck } from "./preflight.mjs";
@@ -45,6 +46,10 @@ export async function beforeCompile({ cwd = process.cwd(), configName = defaultR
   let scope = null;
   try { scope = preflightOwnershipScope({ repoRoot: sourceRoot, appRoot: root, platform, target: config.targets?.[platform], nativeAssembly: config.nativeAssembly }); }
   catch (error) { problems.push(`ownership: ${error.message}`); }
+  // What build-app itself refuses first, a version already sealed from another commit among it: that came after 239 s of compiling.
+  const rules = runAppCheck({ repo: repoRoot, commit: releaseSource.commit, only: [...BUILD_REFUSES], refuse: BUILD_REFUSES, label: "before-compile" });
+  if (rules.exitCode === 2) problems.push(rules.errText);
+  problems.push(...rules.findings.map((f) => `${f.rule ?? f.id}: ${f.problem} fix: ${f.fix}`));
   const owned = ownership(repoRoot, { scope });
   if (owned.status === PREFLIGHT_FAIL) problems.push(`ownership: ${owned.detail}; ${owned.fix ?? ""}`);
   return { problems, lines: [...formatAdmission(result), ...(unreachable ? [`  the registries gave no answer, so the build asks them: ${unreachable}`] : []), `  ownership: ${owned.detail}`] };

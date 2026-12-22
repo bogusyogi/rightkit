@@ -40,7 +40,7 @@ test("windows-identity reads right-release.config.mjs by default, as a prepare r
   assert.throws(() => parseArgs(["--bogus"]), /unknown windows-identity argument/);
 });
 
-test("the producer stamps the version, packs, round-trips, checks the PRI index and signs; a failure leaves no package", () => {
+test("L269: the producer stamps the version, packs, round-trips, checks the PRI index and signs; a failure leaves no package", () => {
   const { plan, problems } = planWindowsIdentity({ version: "1.2.3", windows: { identity } });
   assert.deepEqual(problems, []);
   assert.equal(plan.msixVersion, "1.2.3.0");
@@ -70,12 +70,16 @@ test("the producer stamps the version, packs, round-trips, checks the PRI index 
   assert.ok(unsignedResult.files.some((f) => f.endsWith("App.Identity.msix")), "and still produces the package");
   assert.ok(calls.some(([, a]) => a === "pack") && calls.some(([, a]) => a === "dump"), "packed and the PRI index was checked");
   assert.ok(fs.existsSync(path.join(appRoot, identity.out, "external-assets/Assets/AppStoreLogo.png")));
+  const asset = path.join(appRoot, identity.out, "external-assets/Assets/AppStoreLogo.png");
+  const longAgo = new Date("2026-01-01T00:00:00Z");
+  fs.utimesSync(asset, longAgo, longAgo);
   const packsBefore = calls.filter(([, a]) => a === "pack").length;
   const signedAgain = [];
   const second = buildWindowsIdentity({ plan: planWindowsIdentity({ version: "1.2.4", windows: { identity } }).plan, appRoot }, { platform: "win32", run, findTool: tool, env: {}, sign: (file) => signedAgain.push(path.basename(file)), log: () => {} });
   assert.equal(second.skipped, null, "an existing package is rebuilt, never reused");
   assert.equal(calls.filter(([, a]) => a === "pack").length, packsBefore + 1, "a second build with a new msixVersion packs again");
   assert.deepEqual(signedAgain, ["App.Identity.msix"], "and signs the new package");
+  assert.equal(fs.statSync(asset).mtimeMs, longAgo.getTime(), "L269: an unchanged file keeps its time, so Tauri does not compile the app again");
   fs.rmSync(path.join(appRoot, identity.out), { recursive: true, force: true });
   const unsigned = () => buildWindowsIdentity({ plan, appRoot }, { platform: "win32", run, findTool: tool, env: {}, sign: () => { throw new Error("signing refused"); }, log: () => {} });
   assert.throws(unsigned, /signing refused/);

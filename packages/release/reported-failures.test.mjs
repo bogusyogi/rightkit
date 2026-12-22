@@ -100,6 +100,15 @@ test("L257 L258 L259: what a build refuses for its pins and packages is refused 
   assert.ok(!silent.problems.some((p) => p.startsWith("rightkit-registry")), "no answer is not a refusal: the build asks again");
 });
 
+test("L291: a version already sealed from another commit is refused before the compile", async () => {
+  const root = checkout({ "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.2.3", targets: { mac: {} } }) });
+  const ask = async () => (await beforeCompile({ cwd: root, configName: "right-release.config.json", platform: "mac", ownership: () => ({ status: "ok", detail: "" }), registry: async () => undefined })).problems.join("\n");
+  assert.doesNotMatch(await ask(), /already sealed/);
+  const other = "a".repeat(40);
+  put(root, { [`.right-release/sealed/demo-1.2.3-aaaaaaaa/mac/release-manifest.json`]: JSON.stringify({ app: "demo", version: "1.2.3", commit: other }) });
+  assert.match(await ask(), /version-already-sealed: .*demo version 1\.2\.3 is already sealed from commit a{40}.*bump the version/s);
+});
+
 test("L262 L264: the licence hash an app compiles, and every hash in its legal manifest, is compared with the files", () => {
   const text = "Terms.\n";
   const manifest = JSON.stringify({ schema: 2, suite: "right-suite-desktop", appKey: "demo", acceptanceVersion: "1", documents: [{ role: "terms", path: "terms.md", sha256: "0".repeat(64), treatment: "agree", material: true }] });
