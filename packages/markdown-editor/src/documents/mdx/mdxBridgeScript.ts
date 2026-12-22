@@ -1,6 +1,7 @@
 // The in-frame MDX runtime lives in mdxRuntimeScript.txt and is injected into the sandboxed iframe.
 // This module owns only the protocol-token substitution that must stay in sync with mdxProtocol.ts.
 
+import { FIND_COMPUTE_SOURCE } from "@rightkit/document-core/documents/findCompute";
 import runtimeScript from "./mdxRuntimeScript.js";
 import {
   MDX_COMPILED,
@@ -37,5 +38,6 @@ export function mdxBridgeScript(sessionId: string): string {
   for (const [token, value] of PROTOCOL_TOKENS) {
     script = script.replace(token, JSON.stringify(value));
   }
-  return script;
+  // Function replacer: the engine source must never be interpreted by String.replace.
+  return script.replace("/*__VR_FIND_COMPUTE__*/", () => FIND_COMPUTE_SOURCE);
 }

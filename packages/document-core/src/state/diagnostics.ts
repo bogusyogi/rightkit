@@ -72,6 +72,7 @@ const DIAGNOSTIC_EVENTS = [
   "mdx:link-blocked",
   "docx:blank-render",
   "update:install-failed",
+  "onboarding:progress-unreadable",
   "pdf:native-edit-transition-failed",
   "pdf:native-reading-failed",
   "pdf:page-render",
@@ -117,6 +118,9 @@ export type DiagnosticEvent = (typeof DIAGNOSTIC_EVENTS)[number];
 // the persisted settings directly (once) to honor the diagnostics toggle. Default ON (absent
 // settings = on).
 const SETTINGS_KEY = "vr.settings.v1";
+// Mirrors settings.tsx DIAGNOSTICS_OFF_KEY: present only when diagnostics were turned off but the
+// start-up copy could not be written. Read first, so it wins over the copy.
+const DIAGNOSTICS_OFF_KEY = "vr.diagnostics.off";
 const TAURI_LISTENER_TEARDOWN_RACE = "listeners[eventId].handlerId";
 
 function isTauri(): boolean {
@@ -134,6 +138,7 @@ function enabledFromSettingsJson(raw: string | null): boolean {
 
 function readEnabledFromSettings(): boolean {
   try {
+    if (localStorage.getItem(DIAGNOSTICS_OFF_KEY) !== null) return false;
     return enabledFromSettingsJson(localStorage.getItem(SETTINGS_KEY));
   } catch {
     return true;
@@ -276,8 +281,8 @@ export function installDiagnostics() {
   });
   // Settings changed in another window (same-window writes don't fire `storage`; App covers those).
   window.addEventListener("storage", (e) => {
-    if (e.key === SETTINGS_KEY || e.key === null) {
-      setDiagnosticsEnabled(enabledFromSettingsJson(e.key === null ? null : e.newValue));
+    if (e.key === SETTINGS_KEY || e.key === DIAGNOSTICS_OFF_KEY || e.key === null) {
+      setDiagnosticsEnabled(readEnabledFromSettings());
     }
   });
   // Registered after the two listeners above so their benign-case stopImmediatePropagation applies.

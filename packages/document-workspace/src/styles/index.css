@@ -104,49 +104,83 @@
   /* Disabled-control foreground: solid muted ink (>=3:1 on panels), never opacity. */
   --vr-disabled-fg: var(--muted);
   --vr-shadow-tooltip: 0 4px 12px rgb(33 28 24 / 0.14);
+  /* Chrome spacing scale (rem, 4px steps at the default root size). */
+  --vr-space-1: 0.25rem;
+  --vr-space-2: 0.5rem;
+  --vr-space-3: 0.75rem;
+  --vr-space-4: 1rem;
+  --vr-space-6: 1.5rem;
+  /* Chrome elevation scale: hairline lift, floating capsule, popover, lifted control, raised panel. */
+  --vr-elev-1: 0 1px 2px rgb(0 0 0 / 0.10);
+  --vr-elev-2: 0 1px 2px rgb(0 0 0 / 0.10), 0 6px 18px rgb(0 0 0 / 0.16);
+  --vr-elev-3: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  --vr-elev-lift: 0 6px 16px rgb(0 0 0 / 0.28);
   --surface: var(--ink);
   --foreground: var(--paper);
-  --ink: #fffdf8;
-  --ink-rgb: 255 253 248;
-  --reader-surface: #fffdf8;
-  --reader-surface-rgb: 255 253 248;
-  --reader-text: #211c18;
-  --reader-text-rgb: 33 28 24;
-  --reader-line: #e2dad1;
+  --ink: #fffefa;
+  --ink-rgb: 255 254 250;
+  /* File kinds, notices & fields: tint and ink (dark values under [data-theme="dark"]). */
+  --kind-md: #e2f1eb;
+  --kind-md-ink: #246f60;
+  --kind-docx: #e6eefb;
+  --kind-docx-ink: #32619e;
+  --kind-pdf: #fdeae6;
+  --kind-pdf-ink: #a8433b;
+  --kind-html: #fbefd9;
+  --kind-html-ink: #8a5a12;
+  --kind-img: #f3e8f4;
+  --kind-img-ink: #7d4482;
+  --kind-data: #ecedea;
+  --kind-data-ink: #59605b;
+  --warn: #8a5a12;
+  --warn-bg: #fbefd9;
+  --bad: #a8433b;
+  --bad-bg: #fdeae6;
+  --field: #e8e7e2;
+  --tint: #e2f1eb;
+  --pick: #e4e3dd;
+  --desk: #faf9f5;
+  --wordmark-accent: #0066f1;
+  --edge: #8b8f88;
+  --reader-surface: #fffefa;
+  --reader-surface-rgb: 255 254 250;
+  --reader-text: #242421;
+  --reader-text-rgb: 36 36 33;
+  --reader-line: #dfded9;
   --panel: #ffffff;
   --panel-rgb: 255 255 255;
-  --panel-2: #f3eee6;
-  --panel-2-rgb: 243 238 230;
-  --paper: #211c18;
-  --paper-rgb: 33 28 24;
-  --muted: #6e665f;
-  --muted-rgb: 110 102 95;
-  --muted-2: #5a544d;
-  --muted-2-rgb: 90 84 77;
-  --line: #e2dad1;
-  --copper: #0c6aa5;
-  --copper-rgb: 12 106 165;
-  --copper-hi: #095785;
-  --copper-hi-rgb: 9 87 133;
-  --accent-2: #0c6aa5;
-  --accent-2-rgb: 12 106 165;
-  --danger: #b3402a;
-  --danger-rgb: 179 64 42;
-  --danger-hi: #d4503a;
-  --danger-hi-rgb: 212 80 58;
-  --chrome: #eae4d9;
-  --chrome-rgb: 234 228 217;
-  --chrome-2: #e0d8cb;
-  --chrome-2-rgb: 224 216 203;
-  --chrome-paper: #211c18;
-  --chrome-paper-rgb: 33 28 24;
-  --chrome-muted: #5e574f;
-  --chrome-muted-rgb: 94 87 79;
-  --chrome-muted-2: #655d56;
-  --chrome-muted-2-rgb: 101 93 86;
-  --chrome-line: #cbc1b2;
-  --chrome-hover: #d8cfc0;
-  --chrome-hover-rgb: 216 207 192;
+  --panel-2: #f2f1ed;
+  --panel-2-rgb: 242 241 237;
+  --paper: #242421;
+  --paper-rgb: 36 36 33;
+  --muted: #5b5d58;
+  --muted-rgb: 91 93 88;
+  --muted-2: #545651;
+  --muted-2-rgb: 84 86 81;
+  --line: #dfded9;
+  --copper: #246f60;
+  --copper-rgb: 36 111 96;
+  --copper-hi: #1b584c;
+  --copper-hi-rgb: 27 88 76;
+  --accent-2: #246f60;
+  --accent-2-rgb: 36 111 96;
+  --danger: #a8433b;
+  --danger-rgb: 168 67 59;
+  --danger-hi: #8f352e;
+  --danger-hi-rgb: 143 53 46;
+  --chrome: #f2f1ed;
+  --chrome-rgb: 242 241 237;
+  --chrome-2: #fffefa;
+  --chrome-2-rgb: 255 254 250;
+  --chrome-paper: #242421;
+  --chrome-paper-rgb: 36 36 33;
+  --chrome-muted: #5b5d58;
+  --chrome-muted-rgb: 91 93 88;
+  --chrome-muted-2: #5b5d58;
+  --chrome-muted-2-rgb: 91 93 88;
+  --chrome-line: #cfcec8;
+  --chrome-hover: #e6e5e1;
+  --chrome-hover-rgb: 230 229 225;
 
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-serif: "Sentient", Georgia, serif;
@@ -166,9 +200,35 @@
 :root {
   --vr-glass-hi: rgb(255 255 255 / 0.6);
 }
+[data-theme="light"] {
+  color-scheme: light;
+}
 [data-theme="dark"] {
+  color-scheme: dark;
   --vr-shadow-tooltip: 0 10px 24px rgb(0 0 0 / 0.28);
   --vr-glass-hi: rgb(255 255 255 / 0.08);
+  --kind-md: #2f4d43;
+  --kind-md-ink: #a9e6d6;
+  --kind-docx: #35486a;
+  --kind-docx-ink: #c2d6ff;
+  --kind-pdf: #5e3b39;
+  --kind-pdf-ink: #ffc6c0;
+  --kind-html: #59482c;
+  --kind-html-ink: #f6d09c;
+  --kind-img: #533c57;
+  --kind-img-ink: #ebc6ef;
+  --kind-data: #565858;
+  --kind-data-ink: #e0e1dd;
+  --warn: #f6d09c;
+  --warn-bg: #59482c;
+  --bad: #ffc6c0;
+  --bad-bg: #5e3b39;
+  --field: #454747;
+  --tint: #3b5a50;
+  --pick: #565858;
+  --desk: #333535;
+  --wordmark-accent: #8bb9ff;
+  --edge: #8f9490;
 }
 
 html, body, #root { height: 100%; margin: 0; overflow: hidden; }
@@ -198,6 +258,14 @@ body {
   box-shadow: 0 0 0 2px var(--copper);
 }
 
+/* Forced colors drop box-shadow, so the focus ring needs a real outline there. */
+@media (forced-colors: active) {
+  :where(button, [role="button"], a[href], input, select, textarea):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
 /* App chrome is a distinct frame around the document surface. This keeps the sidebar,
    titlebar, document action bar, and status bar visually unified without forcing document text to
    use chrome colors. */
@@ -215,27 +283,27 @@ body {
 @property --panel-2 {
   syntax: "<color>";
   inherits: true;
-  initial-value: #f3eee6;
+  initial-value: #f2f1ed;
 }
 @property --ink {
   syntax: "<color>";
   inherits: true;
-  initial-value: #fffdf8;
+  initial-value: #fffefa;
 }
 @property --paper {
   syntax: "<color>";
   inherits: true;
-  initial-value: #211c18;
+  initial-value: #242421;
 }
 @property --muted {
   syntax: "<color>";
   inherits: true;
-  initial-value: #6e665f;
+  initial-value: #5b5d58;
 }
 @property --line {
   syntax: "<color>";
   inherits: true;
-  initial-value: #e2dad1;
+  initial-value: #dfded9;
 }
 
 .vr-chrome {
@@ -348,7 +416,7 @@ body {
 .vr-collapsed-tab-close:focus-visible {
   opacity: 1;
   transform: translateY(-50%) scale(1.05);
-  box-shadow: 0 6px 16px rgb(0 0 0 / 0.28);
+  box-shadow: var(--vr-elev-lift);
 }
 
 .vr-collapsed-tab-close:hover .vr-collapsed-tab-close-glyph,
@@ -356,17 +424,14 @@ body {
   transform: rotate(8deg);
 }
 
-/* Paint the outside of the content curve above the toolbar. SVG antialiases its edge without
-   exposing the reader layer behind a dark toolbar or relying on WKWebView CSS-mask clipping. */
-[data-vr-content-corner] {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 24px;
-  height: 24px;
-  z-index: 35;
-  fill: var(--chrome);
-  pointer-events: none;
+/* The page: one rounded sheet inside the window frame, holding the document, its bar and the Info
+   panel. The active tab joins its top edge. */
+[data-vr-sheet] {
+  margin: 0 8px 8px 0;
+  overflow: clip;
+  border: 1px solid var(--chrome-line);
+  border-radius: 17px;
+  background: var(--reader-surface);
 }
 
 @media print {
@@ -451,9 +516,14 @@ body {
   transition-delay: 0ms;
 }
 
+/* In-app Motion setting (data-motion on the root): "reduce" forces these off, "full" overrides the OS rule below. */
+:root[data-motion="reduce"] .vr-collapsed-tab-close,
+:root[data-motion="reduce"] .vr-icon-tooltip::after {
+  transition: none;
+}
 @media (prefers-reduced-motion: reduce) {
-  .vr-collapsed-tab-close,
-  .vr-icon-tooltip::after {
+  :root:not([data-motion="full"]) .vr-collapsed-tab-close,
+  :root:not([data-motion="full"]) .vr-icon-tooltip::after {
     transition: none;
   }
 }
@@ -571,8 +641,8 @@ body {
   letter-spacing: 0;
 }
 
-.vr-pm-markdown-doc h1 { font-size: 1.5em; line-height: 1.2; }
-.vr-pm-markdown-doc h2 { font-size: 1.25em; line-height: 1.2; }
+.vr-pm-markdown-doc h1 { margin-bottom: 0.35em; font-size: 2.4em; line-height: 1.14; letter-spacing: -0.02em; }
+.vr-pm-markdown-doc h2 { margin-top: 1.5em; font-size: 1.5em; line-height: 1.25; letter-spacing: -0.01em; }
 .vr-pm-markdown-doc h3 { font-size: 1.125em; line-height: 1.3; }
 .vr-pm-markdown-doc h4 { font-size: 1em; line-height: 1.3; }
 .vr-pm-markdown-doc h5,
@@ -608,10 +678,9 @@ body {
 }
 
 .vr-pm-markdown-doc blockquote {
-  margin: 1rem 0;
-  border: 1px solid var(--reader-line);
-  border-radius: 6px;
-  padding: 0.75rem 1rem;
+  margin: 1.25rem 0;
+  border-left: 2px solid var(--copper);
+  padding: 0.1rem 0 0.1rem 1.1rem;
   color: var(--muted);
 }
 
@@ -633,7 +702,9 @@ body {
   margin: 0.25rem 0;
 }
 
-.vr-pm-markdown-doc li > p {
+.vr-pm-markdown-doc li > p,
+.vr-pm-markdown-doc li > div > p,
+.vr-pm-markdown-doc blockquote > p:only-child {
   margin: 0;
 }
 
@@ -659,7 +730,7 @@ body {
 .shiki-host .shiki {
   margin: 0;
   padding: 12px 14px;
-  font-size: 13px;
+  font-size: var(--vr-text-md);
   line-height: 1.6;
   background-color: var(--shiki-light-bg);
 }
@@ -720,8 +791,9 @@ body {
   80% { transform: translateX(3px); }
 }
 .vr-shake { animation: vr-shake 0.34s ease-in-out; }
+:root[data-motion="reduce"] .vr-shake { animation: none; }
 @media (prefers-reduced-motion: reduce) {
-  .vr-shake { animation: none; }
+  :root:not([data-motion="full"]) .vr-shake { animation: none; }
 }
 
 /* Skip-to-content — off-screen until focused, then a copper pill at the top-left. */
@@ -863,7 +935,7 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   padding: 32px 20px 72px;
 }
 [data-vr-density="plain"] .cm-editor .cm-scroller {
-  font-size: 13px;
+  font-size: var(--vr-text-md);
   line-height: 1.58;
 }
 [data-vr-density="plain"] .cm-editor .cm-content {
@@ -938,7 +1010,7 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   width: auto;
   max-width: none;
   margin: 0;
-  padding: 0.25rem;
+  padding: var(--vr-space-1);
   border-width: 0;
   border-style: solid;
   border-color: currentColor;
@@ -1032,7 +1104,7 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
 }
 [data-vr-image-host] .rk-iv-panel {
   gap: 0.5rem;
-  padding: 0.5rem 0.75rem;
+  padding: var(--vr-space-2) var(--vr-space-3);
   border-top: 1px solid var(--line);
   background: var(--panel);
 }
@@ -1100,17 +1172,13 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   font-size: var(--vr-text-xs);
   line-height: 1.5;
   color: var(--muted);
-  box-shadow:
-    0 10px 15px -3px rgb(0 0 0 / 0.1),
-    0 4px 6px -4px rgb(0 0 0 / 0.1);
+  box-shadow: var(--vr-elev-3);
 }
 [data-vr-image-host] .rk-iv-sibling {
   border: 1px solid var(--line);
   background: color-mix(in oklab, var(--panel) 80%, transparent);
   color: var(--muted);
-  box-shadow:
-    0 10px 15px -3px rgb(0 0 0 / 0.1),
-    0 4px 6px -4px rgb(0 0 0 / 0.1);
+  box-shadow: var(--vr-elev-3);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   transition-property: color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, translate, scale, rotate, filter, -webkit-backdrop-filter, backdrop-filter;
@@ -1209,6 +1277,13 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   box-shadow: 0 0 0 2px var(--copper);
 }
 
+@media (forced-colors: active) {
+  .vr-focus:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
 /* Floating capsule — the shared frosted-glass idiom for every floating control: toolbar pill
    groups, the Read/Edit control, floating format/markup/image bars, find capsules, the bottom
    stats pill and toasts; each consumer sets its own height. Panel token at 72% — inside
@@ -1223,8 +1298,7 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   background: var(--panel-2);
   box-shadow:
     inset 0 1px 0 var(--vr-glass-hi),
-    0 1px 2px rgb(0 0 0 / 0.10),
-    0 6px 18px rgb(0 0 0 / 0.16);
+    var(--vr-elev-2);
 }
 
 /* Real glass only where there is content behind it: capsules that genuinely float over the
@@ -1244,12 +1318,11 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
 
 /* Find has one capsule border & one focused field border; inputs inherit that field focus. */
 [data-vr-find-placement] .vr-capsule {
-  box-shadow:
-    0 1px 2px rgb(0 0 0 / 0.10),
-    0 6px 18px rgb(0 0 0 / 0.16);
+  box-shadow: var(--vr-elev-2);
 }
 
 #vr-sidebar-document-search input:focus-visible,
+.vr-pop-modal [role="combobox"]:focus-visible,
 [data-vr-find-placement] input:focus-visible {
   box-shadow: none;
 }
@@ -1321,87 +1394,197 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   border-color: rgb(var(--paper-rgb) / 0.22);
   box-shadow:
     inset 0 1px 0 var(--vr-glass-hi),
-    0 1px 2px rgb(0 0 0 / 0.10);
+    var(--vr-elev-1);
 }
-/* Inside App's single docked document bar the format row is just its capsule: the bar itself
-   supplies the padding and surface. */
+/* The bar under the page: one rounded bar holding the format's tools, the view controls and
+   Edit/Done. Tools wrap to a second row when the pane is narrow, so none is hidden. */
+[data-vr-dock] {
+  container: vr-dock / inline-size;
+  position: relative;
+  z-index: 30;
+  display: flex;
+  flex-shrink: 0;
+  justify-content: center;
+  padding: 8px 14px 14px;
+  background: var(--reader-surface);
+}
+/* Text scrolls under a soft fade; pages, pictures and web previews end at the bar. */
+:is([data-vr-dock="md"], [data-vr-dock="mdx"], [data-vr-dock="txt"])::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 100%;
+  height: 22px;
+  background: linear-gradient(transparent, var(--reader-surface));
+  pointer-events: none;
+}
+[data-vr-doc-bar] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  max-width: 100%;
+  padding: 6px 7px;
+  border: 1px solid var(--chrome-line);
+  border-radius: 25px;
+  background: var(--panel);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.04), 0 7px 25px rgb(0 0 0 / 0.05);
+  font-family: var(--app-font);
+}
+[data-vr-dock-tools] {
+  display: flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  align-items: center;
+}
+[data-vr-dock-tools]:empty {
+  display: none;
+}
 [data-vr-doc-bar] [data-vr-floating-bar] {
+  width: auto;
+  min-width: 0;
   padding-block: 0;
   background: transparent;
-  width: 100%;
-  min-width: 0;
 }
-/* The centre capsule fits its grid column (never overlapping the side capsules) and scrolls its
-   controls inside when the window is narrow. */
+[data-vr-doc-bar] .vr-capsule,
 [data-vr-doc-bar] [data-vr-floating-bar] > .vr-capsule {
   max-width: 100%;
-}
-
-/* Polish pass — one quiet toolbar row: inside the docked bar every capsule loses its own chrome
-   and paints the reader surface (opaque so the bar never lets scrolled content show through).
-   The row's toolbars wrap to extra lines at narrow widths instead of hiding behind a scroll —
-   every tool stays visible (the old three-pill layout hid overflow). */
-[data-vr-doc-bar] .vr-capsule {
   height: auto;
   padding: 0;
   border: 0;
   border-radius: 0;
-  background: var(--reader-surface);
+  background: transparent;
   box-shadow: none;
 }
-[data-vr-doc-bar] [data-vr-floating-bar] > .vr-capsule {
-  width: 100%;
+[data-vr-doc-bar] .vr-capsule-scroll {
+  column-gap: 1px;
+  padding: 0;
 }
-[data-vr-doc-bar] [role="toolbar"] {
+[data-vr-doc-bar] .vr-capsule-scroll button[aria-label]:not([aria-haspopup]),
+[data-vr-doc-bar] [role="toolbar"][aria-label="Markdown tools"] > button {
+  width: 30px;
+}
+[data-vr-doc-bar] .vr-capsule-scroll > .w-px {
+  margin-inline: 1px;
+}
+/* Too narrow for one row while editing: formatting on top, view and Done below. */
+@container vr-dock (max-width: 1100px) {
+  [data-vr-doc-bar]:has(.vr-capsule-scroll) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 4px;
+    border-radius: 22px;
+  }
+  [data-vr-doc-bar]:has(.vr-capsule-scroll) > [data-vr-dock-tools] {
+    flex: 1 1 100%;
+  }
+}
+/* A web page without a background of its own shows on white, as in a browser. */
+[data-vr-sheet]:has([data-vr-dock="html"]) [data-vr-content-plane] iframe {
+  background: #fff;
+}
+[data-vr-doc-bar] > :not([data-vr-dock-tools]) {
+  flex: none;
+}
+[data-vr-doc-bar] [data-vr-dock-tools] button:is([aria-pressed="true"], [aria-checked="true"]) {
+  border-color: transparent;
+  background: var(--pick);
+  color: var(--paper);
+}
+[data-vr-doc-bar] [role="toolbar"],
+[data-vr-doc-bar] .vr-capsule-scroll {
   flex-wrap: wrap;
   row-gap: 0.125rem;
   overflow-x: visible;
 }
-[data-vr-doc-bar] .vr-capsule-scroll {
-  overflow-x: visible;
-  flex-wrap: wrap;
+[data-vr-doc-bar] [role="group"][aria-label="View"] {
+  gap: 1px;
+  padding: 3px;
+  border-radius: 17px;
+  background: var(--field);
+}
+[data-vr-doc-bar] [role="group"][aria-label="View"] > button {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 14px;
+  color: var(--muted-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+[data-vr-doc-bar] [role="group"][aria-label="View"] > button[aria-pressed="true"] {
+  background: var(--reader-surface);
+  color: var(--paper);
+  box-shadow: 0 0 0 1px var(--edge);
+}
+[data-vr-edit-toggle] {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 15px;
+  border: 1px solid var(--edge);
+  border-radius: 17px;
+  color: var(--paper);
+  font-size: 13px;
+  font-weight: 600;
+}
+[data-vr-edit-toggle]:hover {
+  background: var(--field);
+}
+[data-vr-edit-toggle="done"],
+[data-vr-edit-toggle="done"]:hover {
+  border-color: transparent;
+  background: var(--paper);
+  color: var(--ink);
 }
 
-/* Bottom status row — document path, live statistics, save state and the autosave switch docked
-   to the bottom edge of the page, outside the scrolling content. */
-[data-vr-doc-status-bar] {
+/* Title-bar tools: save state, find, info. */
+.vr-title-tool {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: var(--muted-2);
+}
+.vr-title-tool:hover:not(:disabled),
+.vr-title-tool[aria-pressed="true"] {
+  background: var(--chrome-hover);
+  color: var(--paper);
+}
+.vr-title-tool:disabled {
+  opacity: 0.35;
+}
+.vr-saved {
   display: flex;
   align-items: center;
-  gap: 0.875rem;
-  min-height: 30px;
-  padding: 0 0.875rem;
-  border-top: 1px solid color-mix(in srgb, var(--reader-line) 62%, transparent);
-  background: var(--reader-surface);
-  font-size: var(--vr-text-sm);
+  gap: 5px;
+  padding: 0 6px;
   color: var(--muted-2);
-  user-select: none;
+  font-size: 12.5px;
 }
-[data-vr-doc-status-bar] .vr-doc-path {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-mono);
-  font-size: var(--vr-text-xs);
+.vr-saved > svg {
+  color: var(--copper);
 }
-/* Narrow windows: the status row drops the word count first; save state stays visible. */
-@media (max-width: 1100px) {
-  [data-vr-doc-status] [data-vr-stats] {
-    display: none;
+.vr-save {
+  height: 28px;
+  padding: 0 13px;
+  border-radius: 14px;
+  background: var(--chrome-paper);
+  color: var(--chrome-2);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+@media (max-width: 760px) {
+  .vr-saved {
+    font-size: 0;
   }
 }
-@media (max-width: 800px) {
-  [data-vr-doc-bar] {
-    flex-wrap: wrap;
-  }
-  [data-vr-doc-bar] > div:first-child {
-    flex-basis: 100%;
-  }
-  [data-vr-doc-bar] > div:last-child {
-    margin-left: auto;
-  }
-  [data-vr-doc-bar] .vr-capsule {
-    flex-wrap: wrap;
+@media (forced-colors: active) {
+  [data-vr-doc-bar],
+  [data-vr-edit-toggle],
+  .vr-save {
+    border: 1px solid ButtonText;
   }
 }
 /* Inner row of a floating-bar capsule: fills the pill, scrolls its controls horizontally. */
@@ -1443,10 +1626,20 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   display: none;
 }
 
+/* Global reduced-motion reset (splits, panes, outline, tabs and smooth scroll), driven by the in-app
+   Motion setting first: "reduce" always applies it, "full" opts out of the OS rule. */
+:root[data-motion="reduce"] *,
+:root[data-motion="reduce"] *::before,
+:root[data-motion="reduce"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+  transition-duration: 0.01ms !important;
+}
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  :root:not([data-motion="full"]) *,
+  :root:not([data-motion="full"]) *::before,
+  :root:not([data-motion="full"]) *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
@@ -1462,7 +1655,7 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
 
 /* Command palette rows: the shell's label and hint spans take no slot class, so the host app styles them here. */
 [role="dialog"][aria-label="Command palette"] .rk-palette__label {
-  font-size: 14px;
+  font-size: var(--vr-text-base);
   white-space: nowrap;
   text-overflow: ellipsis;
 }

@@ -1,4 +1,15 @@
-import { mountPrintImage, printHost } from "./printPipelineShared.js";
+import DOMPurify from "dompurify";
+import { hostScheme } from "../host.js";
+import { mountPrintImage, printHost, waitForApprovedMarkdownPrintImages } from "./printPipelineShared.js";
+
+/** DOMPurify's default address list plus the schemes a previewed page's own files are served from. */
+function printableUri(): RegExp {
+  const schemes = ["site", "stream", "preview"].map((suffix) => hostScheme(suffix));
+  return new RegExp(
+    `^(?:(?:https?|mailto|tel|blob|${schemes.join("|")}):|[^a-z]|[a-z+.-]+(?:[^a-z+.\\-:]|$))`,
+    "i",
+  );
+}
 
 const DOCUMENT_PRINT_CSS = `
   @page { margin: 0; }
@@ -93,10 +104,15 @@ type PrintDocumentInput = { kind: "plain-text"; text: string };
 /** Print pre-rendered HTML markup (e.g. a cloned DOCX pages element, or an iframe's serialized
  *  document) via the shared print host. The markup renders in the SAME document, so classes from
  *  already-loaded stylesheets (app theme, vendor DOCX CSS) still apply to the cloned nodes. */
-export async function printHtmlMarkup(markup: string): Promise<boolean> {
-  return printHost((host) => {
+export async function printHtmlMarkup(
+  markup: string,
+  isCurrent?: () => boolean,
+): Promise<boolean> {
+  if (isCurrent && !isCurrent()) return false;
+  return printHost(async (host) => {
     host.innerHTML = markup;
-  });
+    if (isCurrent) await waitForApprovedMarkdownPrintImages(host);
+  }, isCurrent);
 }
 
 /** Print plain text from document state instead of the app's live editor tree: TXT uses its full
@@ -123,6 +139,28 @@ export async function printDocumentContent(input: PrintDocumentInput): Promise<b
  * document lets those selectors restyle the app behind macOS's print sheet. A shadow root keeps
  * both the document's authored CSS and print color settings inside this print-only subtree. */
 export async function printIsolatedHtmlMarkup(markup: string): Promise<boolean> {
+  // The markup is a page's live DOM. Page script can leave handlers in it (an <img onerror>), and
+  // innerHTML below would run them with the app's origin, so strip active content first.
+  // Linked stylesheets are kept: a printed page loses its styling without them.
+  const safeMarkup = DOMPurify.sanitize(markup, {
+    WHOLE_DOCUMENT: true,
+    ALLOWED_URI_REGEXP: printableUri(),
+    ADD_TAGS: ["link"],
+    FORBID_TAGS: [
+      "script",
+      "iframe",
+      "frame",
+      "frameset",
+      "object",
+      "embed",
+      "base",
+      "meta",
+      "animate",
+      "set",
+      "animatemotion",
+      "animatetransform",
+    ],
+  });
   return printHost((host) => {
     const pageStyle = document.createElement("style");
     pageStyle.textContent = "@page { margin: 0; }";
@@ -163,7 +201,7 @@ export async function printIsolatedHtmlMarkup(markup: string): Promise<boolean> 
           overflow-wrap: anywhere;
         }
       </style>
-      ${markup}`;
+      ${safeMarkup}`;
   });
 }
 

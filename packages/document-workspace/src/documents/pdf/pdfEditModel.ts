@@ -407,7 +407,8 @@ export interface PdfCommitResult {
   committedPath: string;
   committedSha256: string;
   affectedPages: readonly number[];
-  revision: PdfDocumentRevision;
+  /** Absent when the backend returns no page graph; readers use `committedSha256` instead. */
+  revision?: PdfDocumentRevision;
   /** Disk commit succeeded while newer in-memory edits remain unsaved in active document. */
   preservedUnsavedEdits?: boolean;
 }

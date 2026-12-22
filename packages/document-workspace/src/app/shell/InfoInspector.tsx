@@ -1,7 +1,7 @@
 // Wave 3 Info inspector — a 280px panel docked at the right edge of the content plane. It is a
 // flex SIBLING of the plane (the plane shrinks), so it never overlaps the floating format bar or
 // find bar. Shows only data already on LoadedDocument (path, encoding, fingerprint) or reachable
-// through the live edit subscription the DocStatsPill uses — no backend calls, no invented fields.
+// through the live edit subscription — no backend calls, no invented fields.
 // One global toggle owns it (App.tsx); Escape inside the panel closes it via onClose, which returns
 // focus to the toolbar toggle button.
 import { memo, useRef, type ReactNode } from "react";
@@ -14,7 +14,7 @@ import { KIND_LABEL } from "../Toolbar.js";
 import { copyText, isLocalFileDoc } from "../sidebar/SidebarPathUtils.js";
 import { useEditText } from "../useEditText.js";
 
-// Same formats the DocStatsPill counts — the only surfaces with a live text buffer.
+// The only surfaces with a live text buffer.
 const COUNT_FORMATS = new Set<LoadedDocument["format"]>(["md", "mdx", "txt", "html", "unknown"]);
 
 export const InfoInspector = memo(InfoInspectorImpl);
@@ -56,7 +56,7 @@ function InfoInspectorImpl({
       ref={panelRef}
       id="vr-info-inspector"
       aria-label="Document info"
-      className="no-print vr-glass-panel flex w-[280px] shrink-0 flex-col"
+      className="no-print flex w-[290px] shrink-0 flex-col border-l border-line bg-panel"
     >
       <div className="flex h-11 shrink-0 items-center justify-between pl-4 pr-2">
         <h2 className="font-sans text-chrome-xs font-semibold uppercase tracking-[0.14em] text-muted-2">
@@ -72,7 +72,8 @@ function InfoInspectorImpl({
           <X size={14} weight="regular" aria-hidden />
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+        <section className="mb-2 rounded-xl bg-paper/[0.04] px-3 py-2.5 ring-1 ring-inset ring-line">
         <h3 className="mb-2 font-sans text-chrome-sm font-semibold text-paper">Document</h3>
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2">
           <InfoRow label="Kind">{KIND_LABEL[doc.format] ?? "Document"}</InfoRow>
@@ -93,8 +94,9 @@ function InfoInspectorImpl({
           {size ? <InfoRow label="Size">{size}</InfoRow> : null}
           {modified ? <InfoRow label="Modified">{modified}</InfoRow> : null}
         </dl>
+        </section>
         {doc.format !== "web" && (
-          <div className="mt-4 flex gap-2.5 rounded-xl bg-paper/5 px-3 py-2.5 font-sans text-chrome-sm leading-relaxed text-muted">
+          <div className="flex gap-2.5 rounded-xl bg-paper/[0.04] px-3 py-2.5 font-sans text-chrome-sm leading-relaxed text-muted ring-1 ring-inset ring-line">
             <LockSimple
               size={15}
               weight="regular"
@@ -165,7 +167,7 @@ function LocationRow({ location, web }: { location: string; web: boolean }) {
   );
 }
 
-// Live word/character counts — the same subscription DocStatsPill uses, so the inspector updates
+// Live word/character counts — from the live edit subscription, so the inspector updates
 // per keystroke without re-rendering the App shell.
 function LiveCounts({
   doc,

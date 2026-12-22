@@ -2,7 +2,8 @@
 // Path variants, Reveal in Finder/File Explorer). Rendered from both the collapsed rail and the
 // expanded tab list in Sidebar.tsx. The shell's ContextMenu owns keyboard, dismissal (scrim press,
 // context-menu gesture), focus return and viewport fit; the host app supplies the rows and the look.
-import { useMemo, useRef } from "react";
+import { useLatest } from "@rightkit/platform-ui/headless";
+import { useMemo } from "react";
 import { ContextMenu, type MenuItem } from "@rightkit/react-shell/react";
 import type { LoadedDocument } from "@rightkit/document-core/documents/types";
 import { revealInFileExplorer } from "@rightkit/document-core/state/tauriBridge";
@@ -49,8 +50,7 @@ export function DocumentMenu({
   const pathText = doc.web?.url ?? doc.path;
   // Callbacks change identity every render; items must not (exitMs treats a new items identity as
   // a re-open), so run() reads the latest props through a ref.
-  const cb = useRef({ onActivate, onCloseDoc, onCloseOthers, onCloseRight, onCloseAll, onTogglePin });
-  cb.current = { onActivate, onCloseDoc, onCloseOthers, onCloseRight, onCloseAll, onTogglePin };
+  const cb = useLatest({ onActivate, onCloseDoc, onCloseOthers, onCloseRight, onCloseAll, onTogglePin });
   const hasOthers = !!onCloseOthers;
   const hasRight = !!onCloseRight;
   const docPath = doc.path;

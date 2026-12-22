@@ -1,5 +1,5 @@
 import type { Diagnostic } from "@codemirror/lint";
-import { hostAppName } from "../../appName.js";
+import { hostAppName } from "@rightkit/document-core/host";
 
 export type SourceLanguage = "markdown" | "html" | "plain";
 
@@ -73,7 +73,9 @@ function indentLine(level: number, text: string): string {
 export function formatHtmlSource(source: string): string {
   const tokens = source
     .replace(/\r\n?/g, "\n")
-    .split(/(<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<![^>]*>|<\/?[^>]+>)/g)
+    .split(
+      /(<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<![^>]*>|<(?:pre|textarea|script)(?=[\s>])[\s\S]*?<\/(?:pre|textarea|script)\s*>|<\/?[^>]+>)/gi,
+    )
     .map((token) => token.trim())
     .filter(Boolean);
   const lines: string[] = [];
@@ -81,6 +83,11 @@ export function formatHtmlSource(source: string): string {
 
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
+    // Whole pre/textarea/script elements are one token: their content keeps its exact whitespace.
+    if (/^<(?:pre|textarea|script)(?=[\s>])/i.test(token)) {
+      lines.push(indentLine(level, token));
+      continue;
+    }
     const isTag = token.startsWith("<") && token.endsWith(">");
     if (!isTag) {
       lines.push(indentLine(level, token));
@@ -117,13 +124,37 @@ export function formatHtmlSource(source: string): string {
   return `${lines.join("\n")}\n`;
 }
 
+/**
+ * Markdown keeps trailing spaces that carry meaning: a two-space hard break before a non-blank line,
+ * and anything inside a fenced or indented code block. Other trailing whitespace is removed.
+ */
+function stripTrailingWhitespace(language: SourceLanguage, source: string): string {
+  const lines = source.replace(/\r\n?/g, "\n").split("\n");
+  let fence: string | null = null;
+  return lines
+    .map((line, index) => {
+      if (language !== "markdown") return line.replace(/[ \t]+$/g, "");
+      if (fence) {
+        const close = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+        if (close && close[1][0] === fence[0] && close[1].length >= fence.length) fence = null;
+        return line;
+      }
+      const open = line.match(/^ {0,3}(`{3,}|~{3,})/);
+      if (open) {
+        fence = open[1];
+        return line;
+      }
+      if (/^( {4}|\t)/.test(line)) return line;
+      const next = lines[index + 1];
+      if (/ {2}$/.test(line) && next !== undefined && next.trim() !== "") return line;
+      return line.replace(/[ \t]+$/g, "");
+    })
+    .join("\n");
+}
+
 export function formatSource(language: SourceLanguage, source: string): string {
   if (language === "html") return formatHtmlSource(source);
-  return `${source
-    .replace(/\r\n?/g, "\n")
-    .split("\n")
-    .map((line) => line.replace(/[ \t]+$/g, ""))
-    .join("\n")
+  return `${stripTrailingWhitespace(language, source)
     .replace(/\n*$/g, "")}\n`;
 }
 

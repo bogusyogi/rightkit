@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { printCurrentWebview } from "@rightkit/document-core/state/tauriBridge";
 import { takePrintPreviewPayload } from "@rightkit/document-core/app/nativePrintPreview";
+import { waitForApprovedMarkdownPrintImages } from "@rightkit/document-core/app/printPipelineShared";
 import { hostScheme } from "@rightkit/document-core/host";
 
 export function isPrintPreviewWindow(): boolean {
@@ -32,6 +33,8 @@ function PrintPreviewWindow() {
         document.body.appendChild(host);
         document.body.setAttribute("data-vr-print-active", "");
 
+        if (payload.waitForMarkdownImages) await waitForApprovedMarkdownPrintImages(host);
+        if (disposed) return;
         await currentWindow.show();
         await currentWindow.setFocus();
         await new Promise<void>((resolve) =>

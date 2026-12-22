@@ -3,7 +3,8 @@
 // this hook tells it which `vr-cmd:` items apply to the active document (and which are checked),
 // and runs the matching command when the menu fires `<host id>:menu-command` (`documentEvent`).
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef } from "react";
+import { useLatest } from "@rightkit/platform-ui/headless";
+import { useEffect } from "react";
 import { isMac } from "../../platform.js";
 import { inTauri } from "../../state/tauriBridge.js";
 import { documentEvent } from "../../host.js";
@@ -27,8 +28,7 @@ export function nativeMenuActive(): boolean {
 }
 
 export function useNativeDocumentMenu(commands: NativeMenuCommand[] | null): void {
-  const latest = useRef(commands);
-  latest.current = commands;
+  const latest = useLatest(commands);
 
   useEffect(() => {
     if (!commands) return;

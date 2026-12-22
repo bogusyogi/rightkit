@@ -213,6 +213,17 @@ export function setAttributePlan(
         ),
       );
     }
+  } else if (el.attrs.some((a) => a.name === name)) {
+    // A valueless authored attribute (`<a href>`) has no value range; replace its whole span so
+    // the new value is not added as a dead duplicate after the first one.
+    const whole = el.attrs.find((a) => a.name === name)?.range as HtmlSourceRange;
+    patches.push(
+      patch(
+        whole,
+        source.slice(whole.start, whole.end),
+        `${name}="${escapedValue.replace(/"/g, "&quot;")}"`,
+      ),
+    );
   } else {
     // Insert ` name="value"` right before the start tag's closing `>`.
     const openRaw = source.slice(el.startTag.start, el.startTag.end);
@@ -316,16 +327,31 @@ export function imageReplacePlan(
   const el = locateElement(source, imageRange);
   if (!el || el.tagName !== "img")
     throw new HtmlOperationError("target-unresolved", "Image target does not resolve in source.");
-  if (!el.attrValues.src)
+  const srcRange = el.attrValues.src;
+  if (!srcRange)
     throw new HtmlOperationError("target-unresolved", "Image has no src attribute to replace.");
+  // Escape against the quote actually used (as setAttributePlan does): a quote closes the
+  // attribute early, and a bare ampersand would be read back as a character reference.
+  const quote = source[srcRange.start - 1];
+  const escaped = src.replace(/&/g, "&amp;");
+  const patches: HtmlSourcePatch[] = [];
+  if (quote === '"' || quote === "'") {
+    const value =
+      quote === "'" ? escaped.replace(/'/g, "&#39;") : escaped.replace(/"/g, "&quot;");
+    patches.push(patch(srcRange, source.slice(srcRange.start, srcRange.end), value));
+  } else {
+    const whole = el.attrs.find((a) => a.name === "src")?.range;
+    if (!whole)
+      throw new HtmlOperationError("target-unresolved", "Unquoted src has no resolvable span.");
+    const value = `src="${escaped.replace(/"/g, "&quot;")}"`;
+    patches.push(patch(whole, source.slice(whole.start, whole.end), value));
+  }
   return {
     operation: "imageReplace",
     expectedRevision,
     mutationBoundary: { ...imageRange },
     impactBoundary: { ...imageRange },
-    patches: [
-      patch(el.attrValues.src, source.slice(el.attrValues.src.start, el.attrValues.src.end), src),
-    ],
+    patches,
   };
 }
 
@@ -579,7 +605,7 @@ export function imageInsertPlan(
     );
   if (!el.endTag)
     throw new HtmlOperationError("target-unresolved", "Image container has no authored end tag.");
-  const escaped = src.replace(/"/g, "&quot;");
+  const escaped = src.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
   const insertion = position === "start" ? el.startTag.end : el.endTag.start;
   return {
     operation: "imageInsert",

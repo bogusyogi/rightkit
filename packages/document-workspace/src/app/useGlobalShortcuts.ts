@@ -9,6 +9,10 @@ import { documentEvent } from "@rightkit/document-core/host";
 interface Options {
   active: LoadedDocument | null;
   activeEditable: boolean;
+  /** Switch the active document between reading and editing (Ctrl/Cmd+E). */
+  toggleEdit: () => void;
+  /** Start editing if the active document is being read. */
+  beginEdit: () => void;
   searchProvider: SearchProvider | null;
   canOpenFind?: boolean;
   docxMenu: DocxMenuApi | null;
@@ -38,7 +42,7 @@ interface Options {
   resetZoom: () => void;
   /** Toggle source/text word wrap (Alt+Z). */
   toggleWordWrap: () => void;
-  /** Toggle the sidebar (Ctrl+E / Ctrl+\). */
+  /** Toggle the sidebar (Ctrl+\). */
   toggleSidebar: () => void;
   /** Toggle the tab-overview card grid (Ctrl/Cmd+Shift+A). */
   toggleTabOverview: () => void;
@@ -52,12 +56,14 @@ interface Options {
 
 // Global keyboard map, registered on the RightKit shortcut registry. Modifier shortcuts: Ctrl/Cmd+N new,
 // +O open, +Shift+P palette; +F find, +H replace; +W close; +P print; +S save, +Shift+S save as; +Tab /
-// +Shift+Tab cycle tabs; +1..9 jump to tab; +Shift+T reopen closed; +0 reset zoom; +E toggle sidebar. Bare
+// +Shift+Tab cycle tabs; +1..9 jump to tab; +Shift+T reopen closed; +0 reset zoom; +E read/edit; +\ toggle sidebar. Bare
 // keys (guarded against focused editors): Alt+Z word wrap, ? help overlay. DOCX routes save/print through
 // its bridge.
 export function useGlobalShortcuts({
   active,
   activeEditable,
+  toggleEdit,
+  beginEdit,
   searchProvider,
   canOpenFind,
   docxMenu,
@@ -86,6 +92,8 @@ export function useGlobalShortcuts({
   const latest = {
     active,
     activeEditable,
+    toggleEdit,
+    beginEdit,
     searchProvider,
     canOpenFind,
     docxMenu,
@@ -259,9 +267,18 @@ export function useGlobalShortcuts({
     bind({
       id: "toggle-sidebar",
       label: "Toggle sidebar",
-      chord: ["ctrlormeta+e", "ctrlormeta+\\"],
+      chord: "ctrlormeta+\\",
       run: () => {
         latestRef.current.toggleSidebar();
+      },
+    });
+    bind({
+      id: "toggle-edit",
+      label: "Edit or finish editing",
+      chord: "ctrlormeta+e",
+      when: hasActive,
+      run: () => {
+        latestRef.current.toggleEdit();
       },
     });
     bind({
@@ -349,8 +366,10 @@ export function useGlobalShortcuts({
       ignoreExtraModifiers: true,
       when: hasActive,
       run: () => {
-        const { searchProvider, openFind } = latestRef.current;
-        if (searchProvider?.canReplace) openFind(true);
+        const { active, beginEdit, openFind } = latestRef.current;
+        if (!active || !capabilitiesFor(active.format).canReplace) return;
+        beginEdit();
+        openFind(true);
       },
     });
     // Close the active document (with unsaved-guard) — never let WebView2 close the window.

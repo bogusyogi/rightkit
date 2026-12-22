@@ -2,14 +2,14 @@
 //! per-folder change watches, and OS-level reveal.
 //!
 //! SECURITY MODEL (mirrors `list_sibling_images` in `document_io.rs`): the renderer may
-//! enumerate directory *metadata* freely — names, kinds, sizes, mtimes — but file
-//! *content* only ever flows through a `PathBroker` grant. Listing a folder grants every
-//! *supported* file inside it: opening that row is exactly what the sidebar exists for,
-//! and the grant is scoped to files the user can see and click. Unsupported files come
-//! back as `kind: "other"` with a bare canonical path and NO grant, so they can be
-//! revealed or have their path copied but can never be read by `read_document`. Every
-//! entry is canonicalized and dropped if its real path escapes the listed directory, so
-//! a symlink can never smuggle a grant to a file outside the folder the user opened.
+//! enumerate directory *metadata* freely — names, kinds, sizes, mtimes — and listing grants
+//! NOTHING. File *content* only flows through a `PathGrants` grant, which
+//! [`explorer_open_file`] mints when the user opens a file row. Folders and every file, supported
+//! or not, come back as a bare canonical path. A supported file can be read by `read_document`
+//! only after it has been opened through `explorer_open_file`. Unsupported files are `kind:
+//! "other"` and no explorer command ever grants them, so they can be revealed or have their path
+//! copied but never read. Every entry is canonicalized and dropped if its real path escapes the
+//! listed directory, so a symlink can never point the user at a file outside the folder they opened.
 
 use std::path::{Path, PathBuf};
 
@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use crate::document_io::natural_cmp;
 use crate::documents::DocumentBackend;
-use crate::error::WorkspaceError;
+use crate::error::{broker_error, WorkspaceError};
 use crate::grants::PathGrants;
 use crate::watch::WorkspaceWatcher;
 
@@ -68,8 +68,8 @@ pub struct ExplorerEntry {
     pub modified: Option<i64>,
     /// Byte size for files; null for directories.
     pub size: Option<i64>,
-    /// Dirs: canonical dir path. Supported files: broker-granted canonical path.
-    /// "other" files: bare canonical path with NO grant (see module doc).
+    /// Dirs and files: bare canonical path with NO grant. A supported file must be opened
+    /// through `explorer_open_file` before it can be read (see module doc).
     pub path: String,
 }
 
@@ -330,9 +330,8 @@ fn scan_dir_keeping(
         }
         // Canonical containment: read_dir + canonicalize follow symlinks, so without
         // this check a symlink in the folder pointing elsewhere on disk would surface —
-        // and for supported types, get a broker grant — for a file outside the folder
-        // the user actually listed. Dropped entries never reach `finish_listing`, so
-        // they can never receive a grant.
+        // and, once opened, be readable — for a file outside the folder the user actually
+        // listed. Dropped entries never reach `finish_listing`, so they are never shown.
         let Ok(canon) = std::fs::canonicalize(entry.path()) else {
             continue;
         };
@@ -387,14 +386,11 @@ fn scan_dir_keeping(
     Ok((all, truncated))
 }
 
-/// Turn raw entries into the wire shape. Dirs keep their canonical path; supported
-/// files are broker-granted (a grant race — file deleted between scan and grant — drops
-/// the row); unsupported files report `kind: "other"` with a bare canonical path and
-/// are never granted, per the module's security model.
+/// Turn raw entries into the wire shape. Every entry carries its bare canonical path and no grant;
+/// `kind` is the format for a supported file, `"other"` for anything the backend cannot open.
 fn finish_listing(
     raws: Vec<RawEntry>,
     truncated: bool,
-    grants: &dyn PathGrants,
     docs: &dyn DocumentBackend,
 ) -> ExplorerListing {
     let mut entries = Vec::with_capacity(raws.len());
@@ -407,35 +403,26 @@ fn finish_listing(
                 supported => supported,
             }
         };
-        let path = if raw.is_dir || kind == "other" {
-            path_to_string(&raw.canon)
-        } else {
-            match grants.grant_existing_file_path(&raw.canon) {
-                Ok(granted) => granted,
-                Err(_) => continue,
-            }
-        };
         entries.push(ExplorerEntry {
             name: raw.name,
             kind: kind.to_string(),
             modified: raw.modified,
             size: raw.size,
-            path,
+            path: path_to_string(&raw.canon),
         });
     }
     ExplorerListing { entries, truncated }
 }
 
-/// List one level of a directory for the explorer tree. The directory itself needs no grant (it
-/// is not file content) while the supported files inside are granted so the renderer can open
-/// them (see the module doc for the full model). `keep` is the NAME of one child to list even
-/// past the cap (see `scan_dir_keeping`).
+/// List one level of a directory for the explorer tree. Listing grants nothing: every entry is a
+/// bare canonical path, and a supported file gets its read grant only when the user opens it
+/// through [`explorer_open_file`] (see the module doc). `keep` is the NAME of one child to list
+/// even past the cap (see `scan_dir_keeping`).
 ///
 /// `on_timing` receives the JSON detail record for the listing (entry count, truncation and
 /// duration) so the host can log it.
 pub fn explorer_list_dir(
     app_name: &str,
-    grants: &dyn PathGrants,
     docs: &dyn DocumentBackend,
     dir: &str,
     keep: Option<&str>,
@@ -443,7 +430,7 @@ pub fn explorer_list_dir(
 ) -> Result<ExplorerListing, WorkspaceError> {
     let started = std::time::Instant::now();
     let (raws, truncated) = scan_dir_keeping(app_name, dir, LIST_DIR_CAP, child_name(keep))?;
-    let listing = finish_listing(raws, truncated, grants, docs);
+    let listing = finish_listing(raws, truncated, docs);
     on_timing(
         &serde_json::json!({
             "entries": listing.entries.len(),
@@ -453,6 +440,28 @@ pub fn explorer_list_dir(
         .to_string(),
     );
     Ok(listing)
+}
+
+/// Grant read access to one file the user opened from the explorer and return the granted path,
+/// which is the path every later read uses. Only a regular file of a supported format qualifies;
+/// anything else is refused before a grant is minted. The path is canonicalized first, so the grant
+/// covers the same real file the listing showed.
+pub fn explorer_open_file(
+    app_name: &str,
+    grants: &dyn PathGrants,
+    docs: &dyn DocumentBackend,
+    path: &str,
+) -> Result<String, WorkspaceError> {
+    let canon = std::fs::canonicalize(path).map_err(|e| fs_io_error(app_name, path, e))?;
+    if !canon.is_file() {
+        return Err(WorkspaceError::FileNotFound(format!("not a file: {path}")));
+    }
+    if matches!(docs.format_of(&path_to_string(&canon)), "unknown" | "other") {
+        return Err(WorkspaceError::UnsupportedFormat(path.to_string()));
+    }
+    grants
+        .grant_existing_file_path(&canon)
+        .map_err(broker_error)
 }
 
 /// Watch a folder for changes; the host's watcher emits the change event carrying the string

@@ -5,6 +5,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { IconButton } from "@rightkit/react-shell/react";
 import { Gear } from "@phosphor-icons/react/dist/icons/Gear";
 import { FolderSimple } from "@phosphor-icons/react/dist/icons/FolderSimple";
+import { BookOpen } from "@phosphor-icons/react/dist/icons/BookOpen";
 import { FileTypeIcon } from "../../documents/FileTypeIcon.js";
 import type { DocFormat } from "@rightkit/document-core/documents/types";
 import { shortcutLabel } from "@rightkit/document-core/platform";
@@ -90,7 +91,7 @@ export function SidebarRail({
                   {isDir ? (
                     <FolderSimple size={16} weight="regular" aria-hidden />
                   ) : (
-                    <FileTypeIcon format={pin.format as DocFormat} path={pin.path} size={16} />
+                    <FileTypeIcon format={pin.format as DocFormat} path={pin.path} size={26} />
                   )}
                 </RailButton>
               );
@@ -99,10 +100,13 @@ export function SidebarRail({
         </>
       )}
       <span className="flex-1" />
-      <div className="mb-2 flex shrink-0 flex-col items-center">
+      <div className="mb-2 flex shrink-0 flex-col items-center gap-1">
         <RailButton label="Settings" onClick={onOpenSettings}>
           <Gear size={15} weight="regular" />
         </RailButton>
+        <span aria-hidden="true" className="vr-rail-mark">
+          <BookOpen size={17} weight="regular" />
+        </span>
       </div>
 
       {menu === "new" && (
@@ -149,9 +153,7 @@ function RailButton({
       aria-current={current ? "page" : undefined}
       data-vr-tooltip={label}
       data-vr-tooltip-side="right"
-      className={`vr-icon-tooltip vr-press vr-focus flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-ink/40 hover:text-paper${
-        expanded || current ? " bg-ink/40 text-paper" : ""
-      }`}
+      className="vr-icon-tooltip vr-press vr-focus vr-rail-btn flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] text-muted hover:bg-ink/40 hover:text-paper"
     >
       {children}
     </IconButton>

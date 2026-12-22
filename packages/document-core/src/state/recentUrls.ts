@@ -20,6 +20,11 @@ export function getRecentUrls(): string[] {
   }
 }
 
+/** Throws when storage refuses the removal, so a history purge never reports success with URLs still stored. */
+export function clearRecentUrls(): void {
+  localStorage.removeItem(key());
+}
+
 export function addRecentUrl(url: string): void {
   const u = url.trim();
   if (!u) return;

@@ -29,9 +29,11 @@ import { shortcutLabel, isMac } from "@rightkit/document-core/platform";
 import { LiveTitle } from "../LiveTitle.js";
 import { useTabDirty } from "./useTabDirty.js";
 import { DocumentMenu } from "../sidebar/SidebarDocumentMenu.js";
+import "../../styles/tabs.css";
 import { TabFuseCurves } from "./TabFuseCurves.js";
 import { TabOverview } from "./TabOverview.js";
 import { documentEvent } from "@rightkit/document-core/host";
+import { scrollBehaviorForMotion } from "@rightkit/document-core/state/motion";
 
 /**
  * Everything the strip needs, supplied by the shell (App builds this once so the
@@ -129,6 +131,46 @@ function TabStripImpl({
     null,
   );
   const mac = isMac();
+  // Chrome-style close: a pointer close freezes the surviving tabs at their widths so the
+  // next × lands under the pointer; the widths relax when the pointer leaves the strip or
+  // when the tabs change any other way (keyboard, menu, palette).
+  const skipRelax = useRef(false);
+
+  const freezeTabWidths = useCallback(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const tabs = [...list.querySelectorAll<HTMLElement>("[data-vr-tab]")];
+    const widths = tabs.map((el) => el.getBoundingClientRect().width);
+    const listWidth = list.getBoundingClientRect().width;
+    tabs.forEach((el, i) => {
+      el.style.flex = `0 0 ${widths[i]}px`;
+    });
+    list.style.flex = `0 0 ${listWidth}px`;
+    list.dataset.vrFrozen = "";
+  }, []);
+
+  const relaxTabWidths = useCallback(() => {
+    const list = listRef.current;
+    if (!list || !("vrFrozen" in list.dataset)) return;
+    delete list.dataset.vrFrozen;
+    list.style.flex = "";
+    for (const el of list.querySelectorAll<HTMLElement>("[data-vr-tab]")) el.style.flex = "";
+    syncScrolledEdge(list);
+  }, []);
+
+  const closeWithPointer = useCallback(
+    (path: string) => {
+      freezeTabWidths();
+      skipRelax.current = true;
+      onRequestClose(path);
+    },
+    [freezeTabWidths, onRequestClose],
+  );
+
+  const onStripPointerLeave = useCallback(() => {
+    skipRelax.current = false;
+    relaxTabWidths();
+  }, [relaxTabWidths]);
 
   const tabElFor = useCallback((path: string): HTMLElement | null => {
     const list = listRef.current;
@@ -170,6 +212,15 @@ function TabStripImpl({
       activePath && docs.some((d) => d.path === activePath) ? activePath : docs[0]?.path;
     if (replacement) tabElFor(replacement)?.focus();
   }, [docs, activePath, tabElFor]);
+
+  // Any tab change that was not a pointer close (keyboard, menu, palette) relaxes at once.
+  useEffect(() => {
+    if (skipRelax.current) {
+      skipRelax.current = false;
+      return;
+    }
+    relaxTabWidths();
+  }, [docs, relaxTabWidths]);
 
   // Keep the selected tab in view (activations via Ctrl+Tab / menu / palette too).
   // biome-ignore lint/correctness/useExhaustiveDependencies: docs is the trigger so a reordered active tab re-scrolls into view
@@ -452,6 +503,7 @@ function TabStripImpl({
         onWheel={onWheel}
         onScroll={onScroll}
         onKeyDown={onListKeyDown}
+        onPointerLeave={onStripPointerLeave}
       >
         <div
           role="tablist"
@@ -459,10 +511,12 @@ function TabStripImpl({
           aria-orientation="horizontal"
           className="vr-tabs-list"
         >
-          {docs.map((doc) => (
+          {docs.map((doc, index) => (
             <Tab
               key={doc.tabKey ?? doc.path}
               doc={doc}
+              // The first tab's left curve would sit on the sidebar edge while it is open.
+              leftCurve={!(index === 0 && !sidebarCollapsed)}
               title={titleFor(doc)}
               titleNode={
                 isUntitled(doc.path) ? (
@@ -482,7 +536,7 @@ function TabStripImpl({
               dragging={draggingPath === doc.path}
               dropPosition={dropTarget?.toPath === doc.path ? dropTarget.position : undefined}
               onActivate={onActivate}
-              onRequestClose={onRequestClose}
+              onPointerClose={closeWithPointer}
               onPointerDragStart={beginPointerTabDrag}
               onConsumeSuppressedClick={consumeSuppressedClick}
               onContextMenu={openDocMenu}
@@ -555,8 +609,9 @@ function TabImpl({
   tabbable,
   dragging,
   dropPosition,
+  leftCurve,
   onActivate,
-  onRequestClose,
+  onPointerClose,
   onPointerDragStart,
   onConsumeSuppressedClick,
   onContextMenu,
@@ -573,8 +628,10 @@ function TabImpl({
   tabbable: boolean;
   dragging: boolean;
   dropPosition?: "before" | "after";
+  leftCurve: boolean;
   onActivate: (path: string) => void;
-  onRequestClose: (path: string) => void;
+  /** Close from the pointer (× or middle-click): the strip keeps widths while it lasts. */
+  onPointerClose: (path: string) => void;
   onPointerDragStart: (path: string, event: ReactPointerEvent) => void;
   onConsumeSuppressedClick: (path: string, event: ReactMouseEvent) => boolean;
   onContextMenu: (doc: LoadedDocument, event: ReactMouseEvent) => void;
@@ -609,27 +666,28 @@ function TabImpl({
         // Middle-click closes — anywhere on the tab, including over the ×.
         if (event.button !== 1) return;
         event.preventDefault();
-        onRequestClose(doc.path);
+        onPointerClose(doc.path);
       }}
       onContextMenu={(event) => onContextMenu(doc, event)}
       onFocus={() => onFocused(doc.path)}
       onBlur={(event) => onBlurred(event.relatedTarget)}
     >
-      {active && <TabFuseCurves size={12} />}
+      {active && <TabFuseCurves size={12} left={leftCurve} />}
       <span className="vr-tab-ficon" aria-hidden="true">
-        <FileTypeIcon format={doc.format} path={doc.path} size={16} />
+        <FileTypeIcon format={doc.format} path={doc.path} size={24} />
       </span>
       <span className="vr-tab-name">{titleNode ?? title}</span>
       <span className="vr-tab-dot" data-vr-tab-dirty-indicator={dirty || undefined} />
       <button
         type="button"
         data-vr-tab-action
+        tabIndex={-1}
         className="vr-tab-x vr-press vr-focus"
         aria-label={`Close ${title}`}
         title="Close"
         onClick={(event) => {
           event.stopPropagation();
-          onRequestClose(doc.path);
+          onPointerClose(doc.path);
         }}
       >
         <X size={12} weight="bold" />
@@ -668,5 +726,8 @@ function revealTab(scroller: HTMLElement | null, tab: HTMLElement | null | undef
 /** Page the strip by most of its visible width (the ‹ › buttons shown while tabs overflow). */
 function scrollStrip(el: HTMLElement | null, direction: -1 | 1) {
   if (!el) return;
-  el.scrollBy({ left: direction * Math.max(120, el.clientWidth * 0.7), behavior: "smooth" });
+  el.scrollBy({
+    left: direction * Math.max(120, el.clientWidth * 0.7),
+    behavior: scrollBehaviorForMotion(),
+  });
 }

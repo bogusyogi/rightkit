@@ -28,7 +28,7 @@ export interface ExplorerEntry {
   modified: number | null;
   /** Bytes; null for directories. */
   size: number | null;
-  /** Dirs: canonical dir path. Supported files: broker-granted path (openable via `open`). */
+  /** Dirs and files: canonical path with no grant. Pass a file to `explorerOpenFile` before reading it. */
   path: string;
 }
 
@@ -51,6 +51,14 @@ export async function explorerLocations(): Promise<ExplorerLocation[]> {
 export async function explorerListDir(dir: string, keep?: string): Promise<ExplorerListing> {
   if (!inTauri()) return { entries: [], truncated: false };
   return invoke<ExplorerListing>("explorer_list_dir", keep === undefined ? { dir } : { dir, keep });
+}
+
+/** Grants read access to a listed file the user is opening and returns the granted path that every
+ *  later read uses. Listing grants nothing, so this runs before a file row is opened. Outside Tauri
+ *  there is no broker, so the path is returned unchanged. */
+export async function explorerOpenFile(path: string): Promise<string> {
+  if (!inTauri()) return path;
+  return invoke<string>("explorer_open_file", { path });
 }
 
 export async function explorerWatchDir(dir: string): Promise<void> {

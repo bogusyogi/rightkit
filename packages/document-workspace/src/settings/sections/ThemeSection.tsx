@@ -4,7 +4,6 @@ import {
   ACCENT_PRESETS,
   DEFAULT_DARK,
   DEFAULT_LIGHT,
-  THEMES,
   themeById,
   type AccentPreset,
 } from "@rightkit/document-core/settings/themes";
@@ -12,31 +11,37 @@ import {
 export function ThemeSection() {
   const { settings, update, reset } = useSettings();
   const theme = resolveTheme(settings);
+  const lightPreset = themeById(DEFAULT_LIGHT);
+  const darkPreset = themeById(DEFAULT_DARK);
   const accents = resolveAccentColors(settings);
   const primaryId = activeAccentId(settings.primaryAccentId, accents.primary, theme.mode);
   const secondaryId = activeAccentId(settings.secondaryAccentId, accents.secondary, theme.mode);
 
   return (
     <div className="space-y-3">
-      <ThemeGroup title="Theme" hint="Applies to shell and documents; Auto follows the OS">
+      <ThemeGroup title="Theme" hint="Applies to shell and documents; Match system follows the OS">
         <div className="flex items-center gap-2">
-          <div className="grid min-w-0 flex-1 grid-cols-[repeat(auto-fit,minmax(100px,1fr))] gap-1.5">
+          <div className="grid min-w-0 flex-1 grid-cols-3 gap-2">
             <ThemeSwatch
-              name="Auto"
-              colors={[themeById(DEFAULT_LIGHT).tokens.ink, themeById(DEFAULT_DARK).tokens.ink]}
+              name="Light"
+              colors={[lightPreset.tokens.chrome, lightPreset.tokens.ink, lightPreset.tokens.paper]}
+              selected={settings.themeId === DEFAULT_LIGHT}
+              resolved={settings.themeId === "auto" && theme.id === DEFAULT_LIGHT}
+              onSelect={() => update({ themeId: DEFAULT_LIGHT })}
+            />
+            <ThemeSwatch
+              name="Dark"
+              colors={[darkPreset.tokens.chrome, darkPreset.tokens.ink, darkPreset.tokens.paper]}
+              selected={settings.themeId === DEFAULT_DARK}
+              resolved={settings.themeId === "auto" && theme.id === DEFAULT_DARK}
+              onSelect={() => update({ themeId: DEFAULT_DARK })}
+            />
+            <ThemeSwatch
+              name="Match system"
+              colors={[lightPreset.tokens.paper, darkPreset.tokens.chrome, darkPreset.tokens.paper]}
               selected={settings.themeId === "auto"}
               onSelect={() => update({ themeId: "auto" })}
             />
-            {THEMES.map((preset) => (
-              <ThemeSwatch
-                key={preset.id}
-                name={preset.name}
-                colors={[preset.tokens.chrome, preset.tokens.ink, preset.tokens.paper]}
-                selected={settings.themeId === preset.id}
-                resolved={settings.themeId === "auto" && theme.id === preset.id}
-                onSelect={() => update({ themeId: preset.id })}
-              />
-            ))}
           </div>
           <button
             type="button"
@@ -86,7 +91,7 @@ function ThemeSwatch({
       aria-pressed={selected}
       title={resolved ? `${name} (Auto)` : name}
       onClick={onSelect}
-      className={`vr-press vr-focus relative min-w-0 rounded-md border p-1.5 text-left transition-colors ${
+      className={`vr-press vr-focus relative min-w-0 rounded-xl border p-2 text-left transition-colors ${
         selected ? "border-copper ring-1 ring-copper/35" : "border-line hover:border-muted-2"
       }`}
     >
@@ -115,6 +120,15 @@ function ThemeSwatch({
       >
         {name}
       </span>
+      {selected && (
+        <span
+          aria-hidden
+          data-vr-theme-selected
+          className="absolute right-2 top-2 flex h-4 w-4 items-center justify-center rounded-full bg-copper text-[10px] font-bold leading-none text-ink"
+        >
+          ✓
+        </span>
+      )}
       {resolved && (
         <span
           aria-hidden
