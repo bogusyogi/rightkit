@@ -125,6 +125,46 @@ pub fn on_send_hotkey(shell: &Shell) {
     }
 }
 
+/// The middle-click action for a host whose native hook calls back off the main thread (Windows;
+/// macOS wires its own in the `macos` hooks). During the onboarding control test the click only
+/// lights the card, sent through `on_main` so the hook returns at once; otherwise it toggles
+/// dictation, when `enabled` and dictation shortcuts are allowed.
+pub fn on_middle_click(
+    shell: &Shell,
+    enabled: bool,
+    on_main: impl FnOnce(Box<dyn FnOnce() + Send>) -> Result<(), String>,
+) {
+    if !enabled {
+        return;
+    }
+    let host = host();
+    if host.onboarding_shortcut_test_hotkeys_enabled() {
+        let event_shell = shell.clone();
+        let scheduled = on_main(Box::new(move || {
+            match event_shell.emit_event(ShellEvent::OnboardingMiddleClick) {
+                Ok(()) => telemetry::log_message("onboarding_middle_click", "outcome=delivered"),
+                Err(error) => telemetry::log_message("onboarding_middle_click_error", &error),
+            }
+        }));
+        if let Err(error) = scheduled {
+            telemetry::log_message(
+                "onboarding_middle_click_error",
+                &format!("schedule_failed={error}"),
+            );
+        }
+        return;
+    }
+    if !host.onboarding_dictation_hotkeys_enabled() {
+        return;
+    }
+    if let Err(error) = toggle_dictation_inner(shell) {
+        telemetry::log_message(
+            "middle_mouse_win_toggle_error",
+            crate::dictation_error::error_log_code(&error),
+        );
+    }
+}
+
 /// Register the global hotkeys once. `register` performs the OS registration; `publish_conflict`
 /// receives `None` when the hotkeys are registered and `Some(error)` with the registration error
 /// when they are not (the shell builds and shows its own conflict from it). Returns the
