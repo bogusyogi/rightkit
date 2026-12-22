@@ -70,7 +70,11 @@ fn manifest_from(config: &LegalConfig) -> Result<LegalManifest, HostError> {
         })
         .collect();
     let material = LegalManifest::from_browser_manifest_json(config.manifest_text)?;
-    LegalManifest::new(file.acceptance_version, material.documents_hash(), documents)
+    LegalManifest::new(
+        file.acceptance_version,
+        material.documents_hash(),
+        documents,
+    )
 }
 
 /// The receipt service the host registers: the manifest above over the receipt document. A fresh
