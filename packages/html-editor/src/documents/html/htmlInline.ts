@@ -350,7 +350,7 @@ export async function buildPreviewHtml(
       const src = img.getAttribute("src");
       const readPath = src
         ? isLocalRelative(src)
-          ? src
+          ? src.split(/[?#]/)[0]
           : siteRoot
             ? siteRootRelativeReadPath(src, docPath, siteRoot)
             : null

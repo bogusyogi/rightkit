@@ -389,9 +389,24 @@ export function useHtmlSession({
     if (!c) return;
     setHtmlConfirm(null);
     const active = htmlActivePage[c.entryPath] ?? c.entryPath;
+    // doClose discards every buffer of the session, so close only when nothing else is unsaved.
+    // Checked before the save: this saves only `active`, and the other pages must be clean.
+    const unsavedElsewhere =
+      htmlDirtyPages(c.entryPath).some((p) => p.path !== active) ||
+      (blockDrafts?.snapshotModified(c.entryPath) ?? []).some(
+        (d) => d.identity.pagePath !== active,
+      );
     const ok = await saveHtmlPage(c.entryPath, active);
-    if (c.mode === "close" && ok) doClose(c.entryPath);
-  }, [htmlConfirm, htmlActivePage, saveHtmlPage, doClose, setHtmlConfirm]);
+    if (c.mode === "close" && ok && !unsavedElsewhere) doClose(c.entryPath);
+  }, [
+    htmlConfirm,
+    htmlActivePage,
+    htmlDirtyPages,
+    saveHtmlPage,
+    doClose,
+    setHtmlConfirm,
+    blockDrafts,
+  ]);
 
   const htmlSaveAll = useCallback(async () => {
     const c = htmlConfirm;
@@ -472,6 +487,7 @@ export function useHtmlSession({
   // A reloaded path that isn't an open tab may be a navigated sub-page of an open HTML site session.
   // A dirty buffer raises the conflict chooser; a clean one silently refreshes from disk and rebuilds.
   // No-op when the path belongs to no live session (the caller has already handled open tabs).
+  const htmlReloadGenRef = useRef<Map<string, number>>(new Map());
   const reloadHtmlSubpage = useCallback(
     (path: string) => {
       for (const entryPath in htmlPagesRef.current) {
@@ -489,9 +505,14 @@ export function useHtmlSession({
           // Clean buffer — silently refresh it from disk and rebuild the preview.
           const readOriginal = buf.original;
           const readRevision = buf.revision;
+          const reloadKey = `${entryPath}\u0000${path}`;
+          const reloadGen = (htmlReloadGenRef.current.get(reloadKey) ?? 0) + 1;
+          htmlReloadGenRef.current.set(reloadKey, reloadGen);
           let raced = false;
           void readDocument(path)
             .then((d) => {
+              // A newer reload of this page started during the read: this older result must not apply.
+              if (htmlReloadGenRef.current.get(reloadKey) !== reloadGen) return;
               writeHtmlPages((p) => {
                 const live = p[entryPath]?.[path];
                 if (!live) return p; // closed / navigated away meanwhile

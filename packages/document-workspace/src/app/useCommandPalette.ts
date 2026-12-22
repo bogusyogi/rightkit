@@ -1,5 +1,5 @@
 import { createElement, useMemo, type ComponentType } from "react";
-import { File } from "@phosphor-icons/react/dist/icons/File";
+import { PencilSimple } from "@phosphor-icons/react/dist/icons/PencilSimple";
 import { ClockCounterClockwise } from "@phosphor-icons/react/dist/icons/ClockCounterClockwise";
 import { FilePlus } from "@phosphor-icons/react/dist/icons/FilePlus";
 import { FolderOpen } from "@phosphor-icons/react/dist/icons/FolderOpen";
@@ -17,6 +17,7 @@ import { FloppyDisk } from "@phosphor-icons/react/dist/icons/FloppyDisk";
 import { Printer } from "@phosphor-icons/react/dist/icons/Printer";
 import { Eye } from "@phosphor-icons/react/dist/icons/Eye";
 import { Code } from "@phosphor-icons/react/dist/icons/Code";
+import { FileTypeIcon } from "../documents/FileTypeIcon.js";
 import { capabilitiesFor } from "../documents/capabilities.js";
 import { displayTitle, type LoadedDocument, type ViewMode } from "@rightkit/document-core/documents/types";
 import { BASE_THEME_IDS, themeById } from "@rightkit/document-core/settings/themes";
@@ -35,6 +36,8 @@ interface PaletteDeps {
   recents: FileEntry[];
   active: LoadedDocument | null;
   activeEditable: boolean;
+  editing: boolean;
+  toggleEdit: () => void;
   titleFor: (doc: LoadedDocument) => string;
   activate: (path: string) => void | Promise<void>;
   openRecent: (entry: FileEntry) => undefined | Promise<unknown>;
@@ -74,6 +77,8 @@ export function useCommandPalette(d: PaletteDeps): PaletteItem[] {
     recents,
     active,
     activeEditable,
+    editing,
+    toggleEdit,
     titleFor,
     activate,
     openRecent,
@@ -101,7 +106,7 @@ export function useCommandPalette(d: PaletteDeps): PaletteItem[] {
       id: `tab:${doc.path}`,
       label: titleFor(doc),
       hint: "open tab",
-      icon: ic(File),
+      icon: createElement(FileTypeIcon, { format: doc.format, path: doc.path, size: 24 }),
       run: () => void activate(doc.path),
     }));
     const recentItems: PaletteItem[] = recents.map((r) => ({
@@ -225,6 +230,13 @@ export function useCommandPalette(d: PaletteDeps): PaletteItem[] {
       }
       if (activeEditable) {
         cmds.push({
+          id: "cmd:toggle-edit",
+          label: editing ? "Done editing" : "Edit this document",
+          hint: shortcutLabel("mod+e"),
+          icon: ic(PencilSimple),
+          run: toggleEdit,
+        });
+        cmds.push({
           id: "cmd:save",
           label: "Save",
           hint: shortcutLabel("mod+s"),
@@ -293,6 +305,8 @@ export function useCommandPalette(d: PaletteDeps): PaletteItem[] {
     recents,
     active,
     activeEditable,
+    editing,
+    toggleEdit,
     titleFor,
     activate,
     openRecent,

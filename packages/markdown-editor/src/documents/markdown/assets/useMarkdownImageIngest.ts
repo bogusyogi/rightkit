@@ -1,3 +1,5 @@
+import { toast } from "@rightkit/platform-ui/headless";
+
 /**
  * Image/asset ingest hook for the Markdown hybrid editor.
  *
@@ -20,7 +22,10 @@ import { markdownToPmDoc } from "../projection/pmFromMarkdown.js";
 import { pmDocToMarkdown } from "../projection/pmToMarkdown.js";
 import { assetPayloadBase64, captureLogicalBookmark } from "../projection/pmEditorState.js";
 import { commitPmTransactionToCore } from "../projection/pmProjectionSync.js";
-import { pmSelectionToLogicalRange } from "../projection/pmSelectionBridge.js";
+import {
+  logicalSourceToPmPosition,
+  pmSelectionToLogicalRange,
+} from "../projection/pmSelectionBridge.js";
 import {
   decodeBase64Bytes,
   NativeMarkdownAssetClient,
@@ -34,6 +39,7 @@ import {
   kindForMime,
   mimeFromFileName,
   type MarkdownLogicalBookmark,
+  mapPositionThroughSummaries,
 } from "./markdownImage.js";
 import { smartPaste } from "./smartPaste.js";
 
@@ -86,6 +92,8 @@ export function useMarkdownImageIngest({
         view.state.selection,
         snapshot,
       );
+      // Records commits that land while the images save, so the paste range follows them.
+      const captured = captureLogicalBookmark(core, view);
       const client = new NativeMarkdownAssetClient();
       const saved: string[] = [];
       void (async () => {
@@ -110,20 +118,43 @@ export function useMarkdownImageIngest({
             },
           });
           const pasted = markdownToPmDoc(result.edits[0]?.insert ?? "");
+          // Map the captured range and read the revision with no await in between.
+          const { bookmark } = captured;
+          const start = mapPositionThroughSummaries(
+            bookmark.from,
+            bookmark.summaries,
+            bookmark.from === bookmark.to ? 1 : -1,
+          );
+          const to = mapPositionThroughSummaries(bookmark.to, bookmark.summaries, 1);
+          const current = core.snapshot();
+          // Text typed over the selection meanwhile is newer than the paste, so the paste goes after it.
+          const from =
+            current.logicalSource.slice(start, to) ===
+            snapshot.logicalSource.slice(bookmark.from, bookmark.to)
+              ? start
+              : to;
+          const fromPm = logicalSourceToPmPosition(view.state.doc, from, current);
+          const toPm = logicalSourceToPmPosition(view.state.doc, to, current);
           const after = view.state.apply(
-            view.state.tr.replaceSelection(pasted.slice(0, pasted.content.size)),
+            view.state.tr.replaceRange(fromPm, toPm, pasted.slice(0, pasted.content.size)),
           ).doc;
           commitPmTransactionToCore(core, view.state.doc, after, {
             origin: "hybrid",
             label: "Paste",
             isolateHistory: true,
-            expectedRevision: snapshot.revision,
+            expectedRevision: current.revision,
             fallbackSource: () => pmDocToMarkdown(after),
           });
-          await Promise.all(saved.map((token) => client.commit(token)));
         } catch {
-          await Promise.all(saved.map((token) => client.rollback(token)));
+          // Nothing was applied: release the saved images.
+          await Promise.allSettled(saved.map((token) => client.rollback(token)));
+          toast("Couldn't paste. Try again.", "error");
+          return;
+        } finally {
+          captured.release();
         }
+        // The text is in the document now, so the images it references must stay.
+        await Promise.allSettled(saved.map((token) => client.commit(token)));
       })();
       return true;
     },
@@ -143,6 +174,7 @@ export function useMarkdownImageIngest({
       const captured = bookmarkAndRelease ?? captureLogicalBookmark(core, view);
       let currentDocumentPath = documentPath;
       const client = new NativeMarkdownAssetClient();
+      const failures: string[] = [];
       try {
         for (const file of images) {
           const kind = kindForMime(file.type) ?? mimeFromFileName(file.name);
@@ -163,13 +195,18 @@ export function useMarkdownImageIngest({
               onSaveAsSuccessRef.current?.(newPath);
             },
           });
-          if (!result.ok) throw new Error(result.error ?? "Image insertion failed");
+          // One rejected file must not stop the rest of a multi-image drop.
+          if (!result.ok) {
+            failures.push(file.name);
+            console.error("[MarkdownEditor] image drop/paste failed:", result.error);
+          }
         }
       } catch (e) {
         console.error("[MarkdownEditor] image drop/paste failed:", e);
       } finally {
         captured.release();
       }
+      if (failures.length) toast(`Couldn't add ${failures.join(", ")}`, "error");
     },
     [core, documentPath, onSaveAsSuccessRef],
   );

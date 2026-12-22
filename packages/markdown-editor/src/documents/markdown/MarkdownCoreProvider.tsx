@@ -11,6 +11,7 @@
  * this core; analysis surfaces consume the same context.
  */
 
+import { useLatest } from "@rightkit/platform-ui/headless";
 import {
   createContext,
   useCallback,
@@ -79,8 +80,7 @@ export function MarkdownCoreProvider({
   // external sequence; only writeEdits (reopen/reload/restore/conflict/duplicate) does. A string
   // comparison cannot tell a stale echo from a real external write, so origin is tagged instead:
   // apply external text exactly once per sequence advance, ignore everything else.
-  const apiRef = useRef({ subscribeEdits, getEditSnapshot, getExternalSeq });
-  apiRef.current = { subscribeEdits, getEditSnapshot, getExternalSeq };
+  const apiRef = useLatest({ subscribeEdits, getEditSnapshot, getExternalSeq });
   const appliedSeqRef = useRef<number | null>(null);
   // Set when an external write deleted the edit entry (reload/close); only then may doc.content apply.
   const pendingBaseRef = useRef(false);
@@ -136,23 +136,6 @@ export function MarkdownCoreProvider({
     pendingBaseRef.current = false;
     applyExternal(initialText, "provider", appliedSeqRef.current ?? 0);
   }, [initialText, documentId, applyExternal]);
-
-  useEffect(() => {
-    if (
-      import.meta.env?.VITE_RIGHTKIT_BROWSER_QA !== "1" ||
-      new URLSearchParams(window.location.search).get("qa") !== "1"
-    )
-      return;
-    let cancelled = false;
-    let stop: (() => void) | undefined;
-    void import("./qaCoreObservation.js").then(({ observeQaMarkdownCore }) => {
-      if (!cancelled) stop = observeQaMarkdownCore(documentId, core);
-    });
-    return () => {
-      cancelled = true;
-      stop?.();
-    };
-  }, [core, documentId]);
 
   // Mount-generation ownership: React 19 StrictMode mounts, unmounts,
   // and immediately remounts this provider synchronously (in the same

@@ -9,6 +9,7 @@
 // the other. The shared code (TextEditor, MarkdownSourceToolbar, MarkdownSourceActions, etc.)
 // lives in the markdown/ folder; this file reuses them by import.
 
+import { useLatest } from "@rightkit/platform-ui/headless";
 import { useCloseFindOnSurfaceChange } from "../../app/useCloseFindOnSurfaceChange.js";
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { useEditText } from "../../app/useEditText.js";
@@ -99,8 +100,7 @@ export function MdxSplitPane({
   // the editing surface, and Read never exposes one.
   const drawer = showSource && !readOnly;
   useCloseFindOnSurfaceChange(drawer, !!findMode, onCloseFind);
-  const showSourceRef = useRef(drawer);
-  showSourceRef.current = drawer;
+  const showSourceRef = useLatest(drawer);
   const publish = useCallback(() => {
     registerSearchProvider(
       showSourceRef.current ? sourceProviderRef.current : previewProviderRef.current,
@@ -129,32 +129,34 @@ export function MdxSplitPane({
 
   return (
     <div ref={containerRef} className="flex h-full min-h-0 min-w-0 bg-ink">
-      {/* Preview is ALWAYS mounted (never remounts when the source drawer opens/closes). */}
-      {!(drawer && sourceFullscreen) && (
-        <section className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-          {!drawer && findBar ? (
-            <div className="no-print vr-chrome vr-document-toolbar vr-document-toolbar-search-layout relative shrink-0 border-b border-line bg-panel-2 text-muted">
-              <DocumentToolbarSearch
-                findBar={findBar}
-                activeMode={findMode}
-                onRequestFind={onRequestFind}
-                onRequestReplace={undefined}
-              />
-            </div>
-          ) : null}
-          <div data-document-scroll className="min-h-0 flex-1 overflow-auto">
-            <MdxPreviewFrame
-              source={renderedText}
-              documentPath={documentPath ?? ""}
-              onOpenPath={onOpenPath}
-              registerSearchProvider={registerPreviewProvider}
-              onImportGranted={onImportGranted}
-              active={active}
-              printPreview={!drawer}
+      {/* Preview is ALWAYS mounted (never remounts when the source drawer opens/closes); fullscreen
+          source hides it with CSS, as MarkdownSplitPane does, so the iframe keeps its document. */}
+      <section
+        className={drawer && sourceFullscreen ? "hidden" : "relative flex min-h-0 min-w-0 flex-1 flex-col"}
+        aria-hidden={drawer && sourceFullscreen ? true : undefined}
+      >
+        {!drawer && findBar ? (
+          <div className="no-print vr-chrome vr-document-toolbar vr-document-toolbar-search-layout relative shrink-0 border-b border-line bg-panel-2 text-muted">
+            <DocumentToolbarSearch
+              findBar={findBar}
+              activeMode={findMode}
+              onRequestFind={onRequestFind}
+              onRequestReplace={undefined}
             />
           </div>
-        </section>
-      )}
+        ) : null}
+        <div data-document-scroll className="min-h-0 flex-1 overflow-auto">
+          <MdxPreviewFrame
+            source={renderedText}
+            documentPath={documentPath ?? ""}
+            onOpenPath={onOpenPath}
+            registerSearchProvider={registerPreviewProvider}
+            onImportGranted={onImportGranted}
+            active={active}
+            printPreview={!drawer}
+          />
+        </div>
+      </section>
 
       {drawer && !sourceFullscreen && (
         <div

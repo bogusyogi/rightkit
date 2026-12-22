@@ -15,8 +15,6 @@
  * cache hits are free.
  */
 
-import { hostQaGlobal } from "../host.js";
-
 export interface PerfEventCounters {
   /** Canonical source mutations (core applyCommand or HTML splice). */
   sourceWrites: number;
@@ -43,20 +41,6 @@ const counters: PerfEventCounters = {
   iframeLoads: 0,
   diskWrites: 0,
 };
-
-export function resetPerfCounters(): void {
-  counters.sourceWrites = 0;
-  counters.parseCount = 0;
-  counters.projectionRebuilds = 0;
-  counters.historyEntries = 0;
-  counters.previewGenerations = 0;
-  counters.iframeLoads = 0;
-  counters.diskWrites = 0;
-}
-
-export function getPerfCounters(): Readonly<PerfEventCounters> {
-  return { ...counters };
-}
 
 export function incSourceWrites(delta = 1): void {
   counters.sourceWrites += delta;
@@ -85,47 +69,3 @@ export function incIframeLoads(delta = 1): void {
 export function incDiskWrites(delta = 1): void {
   counters.diskWrites += delta;
 }
-
-// -------------------------------------------------------------------------------------------
-// window.__viewrightQaPerf — QA-only counter readout for scripts/qa-block-edit-counts-e2e.mjs.
-// Same guard as installResourceCensusDevHook (src/app/resourceCensusDev.ts): dev or browser-QA
-// builds only; production has no global.
-// -------------------------------------------------------------------------------------------
-
-/** A named counter family that joins the QA readout. `reset` zeroes cumulative counters only. */
-export interface PerfQaFamily {
-  read(): unknown;
-  reset(): void;
-}
-
-
-const qaFamilies = new Map<string, PerfQaFamily>();
-
-function qaReadoutEnabled(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    (import.meta.env?.DEV || import.meta.env?.VITE_RIGHTKIT_BROWSER_QA === "1")
-  );
-}
-
-function installQaReadout(): void {
-  if (!qaReadoutEnabled()) return;
-  (window as unknown as Record<string, unknown>)[hostQaGlobal("QaPerf")] = {
-    read: () => ({
-      perf: getPerfCounters(),
-      ...Object.fromEntries([...qaFamilies].map(([name, family]) => [name, family.read()])),
-    }),
-    reset: () => {
-      resetPerfCounters();
-      for (const family of qaFamilies.values()) family.reset();
-    },
-  };
-}
-
-/** Adds a named counter family (for example the Markdown resource lifecycle) to the QA readout. */
-export function exposePerfFamilyForQa(name: string, family: PerfQaFamily): void {
-  qaFamilies.set(name, family);
-  installQaReadout();
-}
-
-installQaReadout();

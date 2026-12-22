@@ -26,11 +26,11 @@
     "@rightkit/ci": "0.5.4",
     "@rightkit/config": "0.1.1",
     "@rightkit/doc-render": "0.2.2",
-    "@rightkit/document-core": "0.2.0",
-    "@rightkit/document-workspace": "0.2.1",
-    "@rightkit/docx-editor": "0.1.2",
+    "@rightkit/document-core": "0.3.0",
+    "@rightkit/document-workspace": "0.3.0",
+    "@rightkit/docx-editor": "0.2.0",
     "@rightkit/hooks": "0.1.2",
-    "@rightkit/html-editor": "0.2.0",
+    "@rightkit/html-editor": "0.3.0",
     "@rightkit/i18n": "0.2.1",
     "@rightkit/issues-tracker": "0.1.0",
     "@rightkit/legal": "0.6.4",
@@ -40,7 +40,7 @@
     "@rightkit/lint": "0.2.3",
     "@rightkit/logs": "0.1.9",
     "@rightkit/mail-ui": "0.4.0",
-    "@rightkit/markdown-editor": "0.2.0",
+    "@rightkit/markdown-editor": "0.3.0",
     "@rightkit/media-gen-ui": "0.2.1",
     "@rightkit/media-ui": "0.3.6",
     "@rightkit/onboarding": "0.6.14",
@@ -132,6 +132,15 @@
       "0.2.0",
       "0.2.1"
     ],
+    "@rightkit/document-core": [
+      "0.2.0"
+    ],
+    "@rightkit/document-workspace": [
+      "0.2.1"
+    ],
+    "@rightkit/docx-editor": [
+      "0.1.2"
+    ],
     "@rightkit/git": [
       "0.2.1",
       "0.2.2",
@@ -176,6 +185,9 @@
     "@rightkit/hooks": [
       "0.1.0",
       "0.1.1"
+    ],
+    "@rightkit/html-editor": [
+      "0.2.0"
     ],
     "@rightkit/i18n": [
       "0.1.0",
@@ -233,6 +245,9 @@
       "0.2.2",
       "0.3.0",
       "0.3.1"
+    ],
+    "@rightkit/markdown-editor": [
+      "0.2.0"
     ],
     "@rightkit/media-ui": [
       "0.1.0",
@@ -738,7 +753,7 @@
     "rightkit-disk-cleanup": "0.2.6",
     "rightkit-docs": "0.1.7",
     "rightkit-doctor": "0.2.0",
-    "rightkit-document-workspace": "0.2.1",
+    "rightkit-document-workspace": "0.3.0",
     "rightkit-embed": "0.7.2",
     "rightkit-engine-host": "0.2.2",
     "rightkit-evidence": "0.1.1",
@@ -1097,7 +1112,7 @@
       "rightkit-repo-graph-grammars": "0.1.1",
       "rightkit-research": "0.1.2",
       "rightkit-review": "0.6.1",
-      "rightkit-roots": "0.3.0",
+      "rightkit-roots": "0.3.2",
       "rightkit-sandbox": "0.7.0",
       "rightkit-scheduler": "0.3.2",
       "rightkit-search": "0.4.6",
@@ -1790,7 +1805,8 @@
       "0.1.6"
     ],
     "rightkit-document-workspace": [
-      "0.2.0"
+      "0.2.0",
+      "0.2.1"
     ],
     "rightkit-embed": [
       "0.2.1",

@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 export interface NativePrintPreviewPayload {
   html: string;
   shadowHtml: string | null;
+  waitForMarkdownImages?: boolean;
 }
 
 export function openPrintPreviewWindow(payload: NativePrintPreviewPayload): Promise<boolean> {

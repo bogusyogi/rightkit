@@ -117,7 +117,11 @@ export function useHtmlBlockOps({
     lastBlockCommitSourceRef.current = null;
     if (blockDrafts.hasModifiedDraft(identity)) {
       const result = await blockDrafts.resolve(identity, "manual-save", "done");
-      if (result.outcome !== "done") return null; // commit rejected — source untouched, editor stays
+      if (result.outcome !== "done") {
+        // Commit rejected — source untouched, editor stays. Say why, or the click looks ignored.
+        if (result.outcome === "failed") toast(result.reason, "error");
+        return null;
+      }
     } else {
       blockDrafts.discard(identity);
     }

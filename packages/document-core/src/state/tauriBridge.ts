@@ -6,19 +6,19 @@ import {
   type LoadedDocument,
   type ViewMeta,
 } from "../documents/types.js";
+import { getShell, invoke, nativeShellTransport } from "./shellClient.js";
 import { isTauri } from "@rightkit/platform-ui";
-import { createShell, type AssociationGroupStatus, type Shell } from "@rightkit/tauri-shell";
+import { toast } from "@rightkit/platform-ui/headless";
+import { errorMessage } from "./errors.js";
+import { createShellBackends } from "@rightkit/settings-ui/shell-adapter";
+import type { SettingsBackend } from "@rightkit/settings-ui";
+import type { AssociationGroupStatus, ClipboardItem } from "@rightkit/tauri-shell";
 import { hostHeader, hostScheme } from "../host.js";
 
 /** True when running inside the Tauri webview (vs. plain `vite dev` in a browser). */
 const inTauri = isTauri;
 
-let shell: Shell | null = null;
-/** The one `@rightkit/tauri-shell` client (menu state, window actions, recovery). Native webview only. */
-export function getShell(): Shell {
-  shell ??= createShell();
-  return shell;
-}
+export { getShell, nativeIpc } from "./shellClient.js";
 
 /**
  * Write text to the system clipboard: through the shell's native clipboard in the app, through the
@@ -35,26 +35,6 @@ export async function writeClipboardText(text: string): Promise<void> {
   }
   await navigator.clipboard.writeText(text);
 }
-
-async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<T>(cmd, args);
-}
-
-async function listen<T>(
-  event: string,
-  callback: (event: { payload: T }) => void,
-): Promise<() => void> {
-  const { listen } = await import("@tauri-apps/api/event");
-  return listen<T>(event, callback);
-}
-
-/**
- * The raw IPC pair handed to the shell-owned clients (`createLicenseClient`,
- * `createNativeUpdateClient`). Native code owns the licence record, tokens, device identity and the
- * update Bearer; the webview only sends commands and receives validated display views.
- */
-export const nativeIpc = { invoke, listen };
 
 /** Classified shape every bridge caller can rely on. `code` matches the Rust `HostError`
  *  variant in snake_case (e.g. "broker_denied", "file_not_found"), or "unknown" when the rejection
@@ -209,6 +189,25 @@ export async function readRelativeAsset(
   } catch {
     return null;
   }
+}
+
+export async function setMarkdownRemoteImageOrigin(
+  documentPath: string,
+  session: string,
+  origin: string | null,
+  allowed: boolean,
+): Promise<void> {
+  if (!inTauri()) return;
+  await invoke("set_markdown_image_origin", { documentPath, session, origin, allowed });
+}
+
+export async function fetchMarkdownRemoteImage(
+  documentPath: string,
+  session: string,
+  source: string,
+): Promise<{ mime: string; base64: string } | null> {
+  if (!inTauri()) return null;
+  return invoke("fetch_markdown_image", { documentPath, session, source });
 }
 
 /** Read a same-folder JavaScript file for an explicitly requested interactive local HTML preview.
@@ -406,7 +405,7 @@ export async function openExternal(url: string): Promise<void> {
     window.open(opened, "_blank", "noopener");
     return;
   }
-  await invoke("rk_shell_open_external", { url: opened });
+  await getShell().openExternal(opened);
 }
 
 export async function editImageExternal(path: string): Promise<void> {
@@ -414,31 +413,21 @@ export async function editImageExternal(path: string): Promise<void> {
   await invoke("edit_image_external", { path });
 }
 
-
-/** Token of the interactive HTML preview that currently owns DevTools (the active tab's frame), or
- *  null. Set by the HTML preview frame; DevTools opens exactly that registered document. */
-let inspectableHtmlToken: string | null = null;
-
-export function setInspectableHtmlPreview(token: string | null): void {
-  inspectableHtmlToken = token;
+/** Bind the DevTools action to the frame and registration that requested inspection. The frame
+ *  carries its token in `data-inspector-token`; the action does nothing once that frame is gone. */
+export function htmlDevtoolsAction(frame: HTMLIFrameElement | null): (() => Promise<void>) | undefined {
+  if (!frame?.isConnected || !inTauri()) return;
+  const token = frame.dataset.vrInspectorToken;
+  if (!token) return;
+  return async () => {
+    if (!frame.isConnected || frame.dataset.vrInspectorToken !== token) return;
+    try {
+      await invoke("open_html_devtools", { token });
+    } catch (error) {
+      toast(`Couldn't open HTML DevTools. ${errorMessage(error)}`, "error");
+    }
+  };
 }
-
-/** Clear the DevTools owner, but only if `token` still owns it (a newer frame may have replaced it). */
-export function releaseInspectableHtmlPreview(token: string): void {
-  if (inspectableHtmlToken === token) inspectableHtmlToken = null;
-}
-
-/** Open DevTools for the opened HTML document: the same registered preview loads in a separate
- *  content window that has no IPC, and the shell opens that window's inspector (decision D2). The
- *  main webview is never inspectable. No-op without an active HTML preview or outside Tauri. */
-export async function openDevtools(): Promise<void> {
-  const token = inspectableHtmlToken;
-  if (!token || !inTauri()) return;
-  await invoke("open_html_devtools", { token });
-}
-
-/** No-op: the macOS inspect-accelerator scope command was removed with the shell port (host shell port). */
-export async function setDevtoolsShortcutScope(_enabled: boolean): Promise<void> {}
 
 export async function revealInFileExplorer(path: string): Promise<void> {
   if (!inTauri()) return;
@@ -447,11 +436,7 @@ export async function revealInFileExplorer(path: string): Promise<void> {
 
 /** What the clipboard held when "Open from clipboard" / paste ran. Files win, then a bitmap (written
  *  to a temp `.bmp`), then plain text. Mirrors the Rust `ClipboardContent` enum. */
-export type ClipboardContent =
-  | { kind: "files"; paths: string[] }
-  | { kind: "image"; path: string }
-  | { kind: "text"; text: string }
-  | { kind: "empty" };
+export type ClipboardContent = Exclude<ClipboardItem, { kind: "none" }> | { kind: "empty" };
 
 /** Read the clipboard: copied files (granted paths), a bitmap (granted temp `.bmp`), or plain
  *  text. Returns `{ kind: "empty" }` outside Tauri or when nothing openable is present. */
@@ -459,7 +444,7 @@ export async function readClipboardContent(): Promise<ClipboardContent> {
   if (!inTauri()) return { kind: "empty" };
   try {
     // The shell's typed item: files and images are already broker-granted; `none` is our `empty`.
-    const item = await invoke<ClipboardContent | { kind: "none" }>("rk_shell_clipboard_item");
+    const item = await getShell().clipboard.item();
     return !item || item.kind === "none" ? { kind: "empty" } : item;
   } catch {
     return { kind: "empty" };
@@ -579,48 +564,27 @@ export async function clearSetupRecovery(): Promise<void> {
   await getShell().recovery.clear();
 }
 
-/** Key of the settings document inside the native settings commands (`settings_get` / `settings_set`). */
+/** Key of the settings boot copy in localStorage (`settings.tsx`): the synchronous copy first paint
+ *  reads. It is also the key the older native settings document was stored under; that document is
+ *  no longer reached from the renderer. */
 export const SETTINGS_DOCUMENT_KEY = "vr.settings.v1";
 
-/** Read the durable settings document (the `rightkit-app-settings` file behind `settings_get`).
- *  Resolves null outside Tauri and when nothing has ever been saved. A native failure (refused,
- *  unreadable or corrupt store) rejects, so the caller can show it and refuse to overwrite data it
- *  could not read. */
-export async function loadSettingsDocument(): Promise<SettingsDocumentRead> {
-  if (!inTauri()) return { value: null, revision: 0 };
-  return await invoke<SettingsDocumentRead>("settings_get", {
-    key: SETTINGS_DOCUMENT_KEY,
-    withRevision: true,
-  });
-}
+let settingsBackend: SettingsBackend | null = null;
 
-/** The settings document as the native store holds it: its JSON text (null when empty) and the
- *  committed revision (0 when nothing is stored). */
-export interface SettingsDocumentRead {
-  value: string | null;
-  revision: number;
-}
-
-/** Commit through `settings_set`. With `merge`, `value` is a top-level patch applied inside the
- *  store's write lock (`null` removes a key); otherwise it replaces the document. `expectedRevision`
- *  makes the commit a compare-and-swap against the committed revision: a stale one rejects with a
- *  `write_conflict` and nothing is written. Resolves the committed document and revision, or null
- *  outside Tauri (browser QA keeps only the boot cache). Rejects when the native commit fails. */
-export async function saveSettingsDocument(
-  value: string,
-  options: { expectedRevision?: number; merge?: boolean } = {},
-): Promise<{ value: string; revision: number } | null> {
+/** The settings document over the shell's settings bridge (`rightkit_settings_get`, `_patch`,
+ *  `_subscribe`; main window only): the `SettingsBackend` of `@rightkit/settings-ui`. `patch` is a
+ *  top-level merge (`null` removes a key) and `expectedRevision` makes it a compare-and-swap that
+ *  rejects with `revision_conflict` when stale. Null outside Tauri (browser QA keeps only the boot
+ *  cache). Every call rejects when the native read or commit fails, so the caller can show it and
+ *  refuse to overwrite data it could not read. */
+export function nativeSettingsBackend(): SettingsBackend | null {
   if (!inTauri()) return null;
-  return await invoke<{ value: string; revision: number }>("settings_set", {
-    key: SETTINGS_DOCUMENT_KEY,
-    value,
-    expectedRevision: options.expectedRevision ?? null,
-    merge: options.merge ?? false,
-  });
+  settingsBackend ??= createShellBackends(nativeShellTransport()).settings;
+  return settingsBackend;
 }
 
 /** Generic key read through the native settings table. Only the explorer record (m10-explorer-keys)
- *  uses it; the settings document goes through `loadSettingsDocument`. Null outside Tauri, for an
+ *  uses it; the settings document goes through `nativeSettingsBackend`. Null outside Tauri, for an
  *  unwritten key, or on a bridge failure. */
 export async function getSettingsMirror(key: string): Promise<string | null> {
   if (!inTauri()) return null;
@@ -654,7 +618,7 @@ export function installExternalLinkGuard(): void {
     const href = url == null ? "" : String(url);
     if (href === "" || href === "about:blank") return native(url as string, target, features);
     if (!inTauri()) return native(url as string, target, features);
-    void invoke("rk_shell_open_external", { url: toOpenableUrl(href) }).catch(() => {
+    void openExternal(href).catch(() => {
       // Best-effort guard interception; never make a blocked popup crash the caller.
     });
     return null;

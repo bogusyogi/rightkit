@@ -61,6 +61,7 @@ export function postMdxFindQuery(
     query,
     matchCase: options.matchCase,
     wholeWord: options.wholeWord,
+    regex: options.regex === true,
   });
 }
 

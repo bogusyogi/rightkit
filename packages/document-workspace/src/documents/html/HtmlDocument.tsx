@@ -1,3 +1,4 @@
+import { documentEvent } from "@rightkit/document-core/host";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EditorView } from "@codemirror/view";
 import type { ViewMode } from "@rightkit/document-core/documents/types";
@@ -6,7 +7,7 @@ import { scrollPosIntoView } from "../txt/cmScroll.js";
 import { previewBootHtml } from "@rightkit/html-editor/documents/html/htmlInline";
 import { useSiteRootGrant } from "@rightkit/html-editor/documents/html/useSiteRootGrant";
 import { logEvent } from "@rightkit/document-core/state/diagnostics";
-import { toast } from "@rightkit/platform-ui/headless";
+import { toast, useLatest } from "@rightkit/platform-ui/headless";
 import { useSettings } from "@rightkit/document-core/settings/settings";
 import { viewportWidthPx } from "@rightkit/document-core/documents/previewViewport";
 import { useHtmlNavigation } from "@rightkit/html-editor/documents/html/useHtmlNavigation";
@@ -35,9 +36,8 @@ import { useHtmlInspect } from "@rightkit/html-editor/documents/html/useHtmlInsp
 import { useHtmlBlockDrafts } from "@rightkit/html-editor/documents/html/useHtmlBlockDrafts";
 import { useHtmlRichEditState } from "@rightkit/html-editor/documents/html/useHtmlRichEditState";
 import { useHtmlSrcDocLifecycle } from "@rightkit/html-editor/documents/html/useHtmlSrcDocLifecycle";
-import { initialSourceDrawerOpen, type ViewportMode } from "@rightkit/html-editor/documents/html/htmlDocumentShared";
+import type { ViewportMode } from "@rightkit/html-editor/documents/html/htmlDocumentShared";
 import type { HtmlDocumentProps } from "./HtmlDocumentProps.js";
-import { documentEvent } from "@rightkit/document-core/host";
 
 export type { HtmlDocumentProps } from "./HtmlDocumentProps.js";
 
@@ -116,7 +116,7 @@ export function HtmlDocument({
   const { siteRoot, pickingRoot, chooseRoot: handleChooseSiteRoot } = useSiteRootGrant(entryPath);
   const [nonce, setNonce] = useState(0); // bumped by Reload to force a rebuild
   const [error, setError] = useState<string | null>(null);
-  const [drawerOpen, setDrawerOpen] = useState(initialSourceDrawerOpen);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   // Read mode keeps the source drawer (the editing surface) closed even if its state says open.
   const drawer = drawerOpen && !readOnly;
   // Done used to lift the inline editor the instant it committed, but rebuilding the preview is
@@ -160,8 +160,7 @@ export function HtmlDocument({
   // across live rebuilds within a session.
   const scrollYRef = useRef(initialPreviewScrollY ?? 0);
   // Ref so the bridge message effect can persist scroll without resubscribing on every render.
-  const onPreviewScrollRef = useRef(onPreviewScroll);
-  onPreviewScrollRef.current = onPreviewScroll;
+  const onPreviewScrollRef = useLatest(onPreviewScroll);
 
   // Keep-alive diagnostic: this fires ONCE per real mount. If it fires again for the same tab after a
   // tab switch, the component is being remounted (keep-alive broken) — visible in Settings → Diagnostics.
@@ -475,6 +474,8 @@ export function HtmlDocument({
   // Interactive-preview postMessage bridge + native context-menu Tauri event listeners (View source /
   // Open link in new tab / Open link externally). See HtmlDocumentBridge.tsx.
   useHtmlDocumentBridge({
+    active,
+    allowDevtools: active && mode === "interactive",
     iframeRef,
     sessionId,
     lastContextTargetRef,
@@ -498,7 +499,7 @@ export function HtmlDocument({
 
   const toggleSourceDrawer = useCallback(() => {
     // Read mode: the source drawer is the editing surface — the toggle is hidden in chrome and
-    // any programmatic call (the html-toggle-source event) must also be a no-op.
+    // any programmatic call (html-toggle-source) must also be a no-op.
     if (readOnly) return;
     const identity = { documentPath: entryPath, pagePath: activePath };
     if (blockDrafts.get(identity)) {
@@ -517,7 +518,7 @@ export function HtmlDocument({
     return () => window.removeEventListener(documentEvent("html-toggle-source"), onToggleSource);
   }, [active, toggleSourceDrawer]);
 
-  // Browser-style reload (the html-reload event) + the reload-pending buffer snapshot.
+  // Browser-style reload (html-reload) + the reload-pending buffer snapshot.
   const { doReload } = useHtmlReload({
     active,
     activePath,

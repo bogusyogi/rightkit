@@ -1,6 +1,13 @@
 import { Schema, type Node as PmNode } from "prosemirror-model";
 import type { FragmentSourceMap } from "./sourceMap.js";
-import { projectHtmlForVisual, sanitizeHtmlForVisual } from "./htmlVisualSanitize.js";
+import {
+  decodeIslandRaw,
+  isBlockHtmlTag,
+  isRenderedIsland,
+  noteRenderedIsland,
+  projectHtmlForVisual,
+  sanitizeHtmlForVisual,
+} from "./htmlVisualSanitize.js";
 
 import { hasHtmlTextStyle, htmlTextStyleCss, parseHtmlTextStyle } from "./htmlTextStyle.js";
 
@@ -31,10 +38,11 @@ export const htmlVisualSchema = new Schema({
     paragraph: {
       content: "inline*",
       group: "block",
-      attrs: sourceRangeAttrs(),
-      parseDOM: [{ tag: "p" }],
-      toDOM() {
-        return ["p", 0];
+      // `bare` text sits directly in its list item, quote or div and gets no <p> of its own.
+      attrs: { bare: { default: false }, ...sourceRangeAttrs() },
+      parseDOM: [{ tag: "p[data-vr-bare]", attrs: { bare: true } }, { tag: "p" }],
+      toDOM(node) {
+        return node.attrs.bare ? ["p", { "data-vr-bare": "", style: "margin:0" }, 0] : ["p", 0];
       },
     },
     heading: {
@@ -140,7 +148,8 @@ export const htmlVisualSchema = new Schema({
       code: true,
       defining: true,
       marks: "",
-      attrs: sourceRangeAttrs(),
+      // `plain` is an authored <pre> without a <code> inside.
+      attrs: { plain: { default: false }, ...sourceRangeAttrs() },
       parseDOM: [{ tag: "pre" }],
       toDOM() {
         return ["pre", ["code", 0]];
@@ -173,24 +182,28 @@ export const htmlVisualSchema = new Schema({
         src: { default: "" },
         alt: { default: "" },
         title: { default: "" },
+        // The address of a picture the editor does not load, see `keepTarget`.
+        kept: { default: null },
         ...sourceRangeAttrs(),
       },
       parseDOM: [
         {
-          tag: "img[src]",
+          tag: "img[src], img[data-vr-src]",
           getAttrs(dom: HTMLElement | string) {
             if (typeof dom === "string") return false;
             return {
               src: dom.getAttribute("src") ?? "",
               alt: dom.getAttribute("alt") ?? "",
               title: dom.getAttribute("title") ?? "",
+              kept: dom.getAttribute("data-vr-src"),
             };
           },
         },
       ],
       toDOM(node) {
-        const { src, alt, title } = node.attrs;
+        const { src, alt, title, kept } = node.attrs;
         const attrs: Record<string, string> = {};
+        if (kept) attrs["data-vr-src"] = kept;
         if (src) attrs.src = src;
         if (alt) attrs.alt = alt;
         if (title) attrs.title = title;
@@ -306,13 +319,57 @@ export const htmlVisualSchema = new Schema({
         sourceFrom: { default: -1 },
         sourceTo: { default: -1 },
       },
-      parseDOM: [{ tag: "div[data-vr-raw-island]" }],
+      parseDOM: [
+        {
+          tag: "div[data-vr-raw-island]",
+          getAttrs(dom: HTMLElement | string) {
+            if (typeof dom === "string") return false;
+            const raw = decodeIslandRaw(dom);
+            if (!isRenderedIsland(raw)) return false;
+            return { raw, reason: dom.getAttribute("data-vr-raw-island") ?? "locked" };
+          },
+        },
+      ],
       toDOM(node) {
+        noteRenderedIsland(node.attrs.raw);
         return [
           "div",
-          { "data-vr-raw-island": node.attrs.reason, "data-vr-raw": node.attrs.raw.slice(0, 120) },
+          {
+            "data-vr-raw-island": node.attrs.reason,
+            "data-vr-raw": encodeURIComponent(node.attrs.raw),
+          },
           `Locked: ${node.attrs.reason}`,
         ];
+      },
+    },
+    raw_html_inline: {
+      inline: true,
+      group: "inline",
+      atom: true,
+      attrs: { raw: { default: "" }, reason: { default: "locked" } },
+      parseDOM: [
+        {
+          tag: "span[data-vr-raw-island]",
+          priority: 60,
+          getAttrs(dom: HTMLElement | string) {
+            if (typeof dom === "string") return false;
+            const raw = decodeIslandRaw(dom);
+            if (!isRenderedIsland(raw)) return false;
+            return { raw, reason: dom.getAttribute("data-vr-raw-island") ?? "locked" };
+          },
+        },
+      ],
+      toDOM(node) {
+        noteRenderedIsland(node.attrs.raw);
+        const attrs: Record<string, string> = {
+          "data-vr-raw-island": node.attrs.reason,
+          "data-vr-raw": encodeURIComponent(node.attrs.raw),
+          contenteditable: "false",
+          title: "Edit this part in Source",
+        };
+        const style = LOCKED_WORD_STYLE[String(node.attrs.reason).replace("locked ", "")];
+        if (style) attrs.style = style;
+        return ["span", attrs, lockedWords(node.attrs.raw, node.attrs.reason)];
       },
     },
     text: {
@@ -361,6 +418,7 @@ export const htmlVisualSchema = new Schema({
       attrs: {
         href: { default: "" },
         title: { default: "" },
+        kept: { default: null },
       },
       inclusive: false,
       parseDOM: [
@@ -368,13 +426,18 @@ export const htmlVisualSchema = new Schema({
           tag: "a[href]",
           getAttrs(dom: HTMLElement | string) {
             if (typeof dom === "string") return false;
-            return { href: dom.getAttribute("href") ?? "", title: dom.getAttribute("title") ?? "" };
+            return {
+              href: dom.getAttribute("href") ?? "",
+              title: dom.getAttribute("title") ?? "",
+              kept: dom.getAttribute("data-vr-href"),
+            };
           },
         },
       ],
       toDOM(mark) {
         const attrs: Record<string, string> = { href: mark.attrs.href };
         if (mark.attrs.title) attrs.title = mark.attrs.title;
+        if (mark.attrs.kept) attrs["data-vr-href"] = mark.attrs.kept;
         return ["a", attrs, 0];
       },
     },
@@ -400,6 +463,22 @@ export const htmlVisualSchema = new Schema({
     },
   },
 });
+
+const LOCKED_WORD_STYLE: Record<string, string> = {
+  sub: "vertical-align:sub;font-size:smaller",
+  sup: "vertical-align:super;font-size:smaller",
+};
+
+/** What a locked piece shows inside a sentence: its own words, or its name when it draws something. */
+function lockedWords(raw: string, reason: string): string {
+  if (typeof DOMParser === "undefined") return "";
+  const words = new DOMParser().parseFromString(raw, "text/html").body.textContent ?? "";
+  if (words.trim()) return words;
+  // Anchors, icons and comments take no room on the page, so they take none here.
+  return /^locked (a|b|i|em|strong|span|s|u|code|comment|wbr|script|style|template)$/.test(reason)
+    ? ""
+    : `[${reason.replace("locked ", "")}]`;
+}
 
 function domTextContent(el: Element): string {
   return el.textContent ?? "";
@@ -436,69 +515,51 @@ export function parseHtmlToPm(
       htmlVisualSchema.nodes.paragraph.create(),
     ]);
   }
-  const blocks: PmNode[] = [];
-  for (const child of Array.from(body.childNodes)) {
-    const pmNode = domNodeToPm(child);
-    if (pmNode) {
-      if (Array.isArray(pmNode)) blocks.push(...pmNode);
-      else blocks.push(pmNode);
-    }
-  }
-  if (blocks.length === 0) blocks.push(htmlVisualSchema.nodes.paragraph.create());
+  const blocks = parseBlocks(body);
   return htmlVisualSchema.nodes.doc.create({ revision, sourceFrom: -1, sourceTo: -1 }, blocks);
 }
 
-function domNodeToPm(dom: ChildNode): PmNode | PmNode[] | null {
-  if (dom.nodeType === 3) {
-    // Text
-    const text = (dom as Text).nodeValue ?? "";
-    if (!text.trim()) return null;
-    return htmlVisualSchema.nodes.paragraph.create(null, [htmlVisualSchema.text(text)]);
+const emptyParagraph = () => htmlVisualSchema.nodes.paragraph.create({ bare: true });
+
+function parseInlines(nodes: Iterable<ChildNode>): PmNode[] {
+  return Array.from(nodes).flatMap((node) => domInlineToPm(node) ?? []);
+}
+
+/** Loose text and inline elements between blocks form one paragraph, as they do on the page. */
+function parseBlocks(parent: Element): PmNode[] {
+  const blocks: PmNode[] = [];
+  let run: ChildNode[] = [];
+  const endRun = () => {
+    const inlines = parseInlines(run);
+    run = [];
+    if (inlines.some((node) => !node.isText || node.text?.trim()))
+      blocks.push(htmlVisualSchema.nodes.paragraph.create({ bare: true }, inlines));
+  };
+  for (const child of Array.from(parent.childNodes)) {
+    const el = child.nodeType === 1 ? (child as Element) : null;
+    const lockedPart = el?.hasAttribute("data-vr-raw-island");
+    if (!el || (lockedPart ? el.tagName !== "DIV" : !isBlockHtmlTag(el.tagName.toLowerCase()))) {
+      run.push(child);
+      continue;
+    }
+    endRun();
+    blocks.push(...[domNodeToPm(el) ?? []].flat());
   }
-  if (dom.nodeType === 8) return null; // comment ignored in visual projection (preserved in shell/source but not visual)
-  if (dom.nodeType !== 1) return null;
-  const el = dom as Element;
+  endRun();
+  return blocks.length ? blocks : [emptyParagraph()];
+}
+
+function domNodeToPm(el: Element): PmNode | PmNode[] | null {
   const tag = el.tagName.toLowerCase();
 
   if (el.hasAttribute("data-vr-raw-island")) {
     return htmlVisualSchema.nodes.raw_html_island.create({
-      raw: (() => {
-        const encoded = el.getAttribute("data-vr-raw") ?? "";
-        try {
-          return decodeURIComponent(encoded);
-        } catch {
-          return encoded;
-        }
-      })(),
+      raw: decodeIslandRaw(el),
       reason: el.getAttribute("data-vr-raw-island") ?? "locked",
       sourceFrom: Number(el.getAttribute("data-vr-raw-start") ?? -1),
       sourceTo: Number(el.getAttribute("data-vr-raw-end") ?? -1),
     });
   }
-
-  const parseInlineChildren = (parent: Element): PmNode[] => {
-    const out: PmNode[] = [];
-    for (const c of Array.from(parent.childNodes)) {
-      const n = domInlineToPm(c);
-      if (n) {
-        if (Array.isArray(n)) out.push(...n);
-        else out.push(n);
-      }
-    }
-    return out;
-  };
-
-  const parseBlockChildren = (parent: Element): PmNode[] => {
-    const out: PmNode[] = [];
-    for (const c of Array.from(parent.childNodes)) {
-      const n = domNodeToPm(c);
-      if (n) {
-        if (Array.isArray(n)) out.push(...n);
-        else out.push(n);
-      }
-    }
-    return out;
-  };
 
   switch (tag) {
     case "h1":
@@ -508,117 +569,35 @@ function domNodeToPm(dom: ChildNode): PmNode | PmNode[] | null {
     case "h5":
     case "h6": {
       const level = Number(tag[1]);
-      const inlines = parseInlineChildren(el);
-      return htmlVisualSchema.nodes.heading.create(
-        { level },
-        inlines.length ? inlines : [htmlVisualSchema.text("")],
-      );
+      return htmlVisualSchema.nodes.heading.create({ level }, parseInlines(el.childNodes));
     }
-    case "p": {
-      const inlines = parseInlineChildren(el);
-      return htmlVisualSchema.nodes.paragraph.create(null, inlines.length ? inlines : []);
-    }
-    case "blockquote": {
-      const blocks = parseBlockChildren(el);
-      return htmlVisualSchema.nodes.blockquote.create(
-        null,
-        blocks.length ? blocks : [htmlVisualSchema.nodes.paragraph.create()],
-      );
-    }
-    case "article": {
-      const blocks = parseBlockChildren(el);
-      return htmlVisualSchema.nodes.article.create(
-        null,
-        blocks.length ? blocks : [htmlVisualSchema.nodes.paragraph.create()],
-      );
-    }
-    case "section": {
-      const blocks = parseBlockChildren(el);
-      return htmlVisualSchema.nodes.section.create(
-        null,
-        blocks.length ? blocks : [htmlVisualSchema.nodes.paragraph.create()],
-      );
-    }
-    case "div": {
-      const blocks = parseBlockChildren(el);
-      // div may contain inline content directly (e.g., <div>text</div>) — wrap into paragraph
-      if (blocks.length === 0) {
-        const inlines = parseInlineChildren(el);
-        if (inlines.length) return htmlVisualSchema.nodes.paragraph.create(null, inlines);
-      }
-      return htmlVisualSchema.nodes.html_div.create(
-        null,
-        blocks.length ? blocks : [htmlVisualSchema.nodes.paragraph.create()],
-      );
-    }
-    case "span": {
-      const inlines = parseInlineChildren(el);
-      if (inlines.length === 0) return null;
-      const attrs = parseHtmlTextStyle(el.getAttribute("style"));
-      const styleMark = hasHtmlTextStyle(attrs)
-        ? htmlVisualSchema.marks.textStyle.create(attrs)
-        : null;
-      const styled = styleMark
-        ? inlines.map((node) => (node.isInline ? node.mark([...node.marks, styleMark]) : node))
-        : inlines;
-      const otherAttributes = Array.from(el.attributes).some(
-        (attribute) => attribute.name.toLowerCase() !== "style",
-      );
-      return hasHtmlTextStyle(attrs) && !otherAttributes
-        ? styled
-        : htmlVisualSchema.nodes.html_span.create(null, styled);
-    }
-    case "ul": {
-      const items: PmNode[] = [];
-      for (const c of Array.from(el.children)) {
-        if (c.tagName.toLowerCase() === "li") {
-          const liBlocks = parseBlockChildren(c);
-          // Ensure first child is paragraph
-          if (liBlocks.length === 0) liBlocks.push(htmlVisualSchema.nodes.paragraph.create());
-          items.push(htmlVisualSchema.nodes.list_item.create(null, liBlocks));
-        }
-      }
-      return htmlVisualSchema.nodes.bullet_list.create(
-        null,
-        items.length
-          ? items
-          : [
-              htmlVisualSchema.nodes.list_item.create(null, [
-                htmlVisualSchema.nodes.paragraph.create(),
-              ]),
-            ],
-      );
-    }
+    case "p":
+      return htmlVisualSchema.nodes.paragraph.create(null, parseInlines(el.childNodes));
+    case "blockquote":
+      return htmlVisualSchema.nodes.blockquote.create(null, parseBlocks(el));
+    case "article":
+      return htmlVisualSchema.nodes.article.create(null, parseBlocks(el));
+    case "section":
+      return htmlVisualSchema.nodes.section.create(null, parseBlocks(el));
+    case "div":
+      return htmlVisualSchema.nodes.html_div.create(null, parseBlocks(el));
+    case "ul":
     case "ol": {
-      const startAttr = el.getAttribute("start");
-      const start = startAttr ? parseInt(startAttr, 10) || 1 : 1;
-      const items: PmNode[] = [];
-      for (const c of Array.from(el.children)) {
-        if (c.tagName.toLowerCase() === "li") {
-          const liBlocks = parseBlockChildren(c);
-          if (liBlocks.length === 0) liBlocks.push(htmlVisualSchema.nodes.paragraph.create());
-          items.push(htmlVisualSchema.nodes.list_item.create(null, liBlocks));
-        }
-      }
-      return htmlVisualSchema.nodes.ordered_list.create(
-        { start },
-        items.length
-          ? items
-          : [
-              htmlVisualSchema.nodes.list_item.create(null, [
-                htmlVisualSchema.nodes.paragraph.create(),
-              ]),
-            ],
-      );
+      const items = Array.from(el.children)
+        .filter((child) => child.tagName === "LI")
+        .map((child) => htmlVisualSchema.nodes.list_item.create(null, parseBlocks(child)));
+      if (!items.length)
+        items.push(htmlVisualSchema.nodes.list_item.create(null, [emptyParagraph()]));
+      return tag === "ul"
+        ? htmlVisualSchema.nodes.bullet_list.create(null, items)
+        : htmlVisualSchema.nodes.ordered_list.create(
+            { start: parseInt(el.getAttribute("start") ?? "1", 10) || 1 },
+            items,
+          );
     }
-    case "li": {
+    case "li":
       // Fallback when li encountered outside ul/ol (should not happen). Wrap.
-      const blocks = parseBlockChildren(el);
-      return htmlVisualSchema.nodes.list_item.create(
-        null,
-        blocks.length ? blocks : [htmlVisualSchema.nodes.paragraph.create()],
-      );
-    }
+      return htmlVisualSchema.nodes.list_item.create(null, parseBlocks(el));
     case "pre": {
       // pre may contain code; take textContent
       const text = domTextContent(el);
@@ -626,54 +605,15 @@ function domNodeToPm(dom: ChildNode): PmNode | PmNode[] | null {
       const codeEl = el.querySelector("code");
       const codeText = codeEl ? (codeEl.textContent ?? text) : text;
       return htmlVisualSchema.nodes.code_block.create(
-        null,
+        { plain: !codeEl },
         codeText ? htmlVisualSchema.text(codeText) : [],
-      );
-    }
-    case "code": {
-      // Inline code if inside paragraph, else block? For simplicity, if parent is pre we already handled, else inline.
-      // This domNodeToPm path is for block-level code element not inside inline context.
-      // Treat as inline if we are at block level we convert to paragraph with code mark? Simpler: return inline code mark via parent inline parser.
-      // But for block-level stray <code>, wrap in paragraph.
-      const inlines = parseInlineChildren(el);
-      // If we are being called from block context, we need a block. Return paragraph containing code-inlined text.
-      // Detect if caller expects block: we are inside domNodeToPm block switch; returning a paragraph is okay.
-      // So wrap inlines that carry code mark? Instead use inline conversion.
-      // Simpler: return paragraph with code marks.
-      const withMark = inlines.map((n) =>
-        n.isText ? n.mark([htmlVisualSchema.marks.code.create()]) : n,
-      );
-      return htmlVisualSchema.nodes.paragraph.create(
-        null,
-        withMark.length ? withMark : [htmlVisualSchema.text("")],
       );
     }
     case "hr": {
       return htmlVisualSchema.nodes.horizontal_rule.create();
     }
-    case "br": {
-      return htmlVisualSchema.nodes.hard_break.create();
-    }
     case "table": {
       return parseTableElement(el);
-    }
-    case "img": {
-      const src = el.getAttribute("src") ?? "";
-      const alt = el.getAttribute("alt") ?? "";
-      const title = el.getAttribute("title") ?? "";
-      return htmlVisualSchema.nodes.image.create({ src, alt, title });
-    }
-    case "a": {
-      // Anchor at block level: convert to paragraph with link marks
-      const href = el.getAttribute("href") ?? "";
-      const title = el.getAttribute("title") ?? "";
-      const inlines = parseInlineChildren(el);
-      const linkMark = htmlVisualSchema.marks.link.create({ href, title });
-      const marked = inlines.map((n) => (n.isInline ? n.mark([...n.marks, linkMark]) : n));
-      return htmlVisualSchema.nodes.paragraph.create(
-        null,
-        marked.length ? marked : [htmlVisualSchema.text(href || title || "").mark([linkMark])],
-      );
     }
     case "caption":
     case "thead":
@@ -683,17 +623,11 @@ function domNodeToPm(dom: ChildNode): PmNode | PmNode[] | null {
     case "th":
     case "td": {
       // These should only appear inside table parser; if encountered stray, wrap in paragraph
-      const inlines = parseInlineChildren(el);
-      return htmlVisualSchema.nodes.paragraph.create(null, inlines);
+      return htmlVisualSchema.nodes.paragraph.create(null, parseInlines(el.childNodes));
     }
-    default: {
+    default:
       // Unknown but we already sanitized; fallback to its children
-      const blocks = parseBlockChildren(el);
-      if (blocks.length) return blocks;
-      const inlines = parseInlineChildren(el);
-      if (inlines.length) return htmlVisualSchema.nodes.paragraph.create(null, inlines);
-      return null;
-    }
+      return parseBlocks(el);
   }
 }
 
@@ -706,14 +640,12 @@ function domInlineToPm(dom: ChildNode): PmNode | PmNode[] | null {
   if (dom.nodeType !== 1) return null;
   const el = dom as Element;
   const tag = el.tagName.toLowerCase();
-  const children: PmNode[] = [];
-  for (const c of Array.from(el.childNodes)) {
-    const n = domInlineToPm(c);
-    if (n) {
-      if (Array.isArray(n)) children.push(...n);
-      else children.push(n);
-    }
-  }
+  if (el.hasAttribute("data-vr-raw-island"))
+    return htmlVisualSchema.nodes.raw_html_inline.create({
+      raw: decodeIslandRaw(el),
+      reason: el.getAttribute("data-vr-raw-island") ?? "locked",
+    });
+  const children = parseInlines(el.childNodes);
   switch (tag) {
     case "strong":
     case "b": {
@@ -740,8 +672,8 @@ function domInlineToPm(dom: ChildNode): PmNode | PmNode[] | null {
     case "a": {
       const href = el.getAttribute("href") ?? "";
       const title = el.getAttribute("title") ?? "";
-      const mark = htmlVisualSchema.marks.link.create({ href, title });
-      if (children.length === 0) return htmlVisualSchema.text(href || "").mark([mark]);
+      const kept = el.getAttribute("data-vr-href");
+      const mark = htmlVisualSchema.marks.link.create({ href, title, kept });
       return children.map((n) => (n.isInline ? n.mark([...n.marks, mark]) : n));
     }
     case "span": {
@@ -765,7 +697,8 @@ function domInlineToPm(dom: ChildNode): PmNode | PmNode[] | null {
       const src = el.getAttribute("src") ?? "";
       const alt = el.getAttribute("alt") ?? "";
       const title = el.getAttribute("title") ?? "";
-      return htmlVisualSchema.nodes.image.create({ src, alt, title });
+      const kept = el.getAttribute("data-vr-src");
+      return htmlVisualSchema.nodes.image.create({ src, alt, title, kept });
     }
     case "br": {
       return htmlVisualSchema.nodes.hard_break.create();
@@ -792,15 +725,9 @@ function parseTableElement(tableEl: Element): PmNode {
   const children: PmNode[] = [];
 
   if (captionEl) {
-    const inlines: PmNode[] = [];
-    for (const c of Array.from(captionEl.childNodes)) {
-      const n = domInlineChildrenToPm(c);
-      if (n) {
-        if (Array.isArray(n)) inlines.push(...n);
-        else inlines.push(n);
-      }
-    }
-    children.push(htmlVisualSchema.nodes.table_caption.create(null, inlines));
+    children.push(
+      htmlVisualSchema.nodes.table_caption.create(null, parseInlines(captionEl.childNodes)),
+    );
   }
 
   const buildRows = (container: Element | null, fallbackRows: Element[]): PmNode[] => {
@@ -812,14 +739,7 @@ function parseTableElement(tableEl: Element): PmNode {
       for (const cell of Array.from(tr.children)) {
         const t = cell.tagName.toLowerCase();
         if (t !== "td" && t !== "th") continue;
-        const inlines: PmNode[] = [];
-        for (const c of Array.from(cell.childNodes)) {
-          const n = domInlineChildrenToPm(c);
-          if (n) {
-            if (Array.isArray(n)) inlines.push(...n);
-            else inlines.push(n);
-          }
-        }
+        const inlines = parseInlines(cell.childNodes);
         const colspan = cell.getAttribute("colspan")
           ? Number(cell.getAttribute("colspan")) || 1
           : 1;
@@ -869,79 +789,4 @@ function parseTableElement(tableEl: Element): PmNode {
   }
 
   return htmlVisualSchema.nodes.table.create(null, children);
-}
-
-function domInlineChildrenToPm(node: ChildNode): PmNode | PmNode[] | null {
-  if (node.nodeType === 3) {
-    const t = (node as Text).nodeValue ?? "";
-    if (!t) return null;
-    return htmlVisualSchema.text(t);
-  }
-  if (node.nodeType !== 1) return null;
-  const el = node as Element;
-  const tag = el.tagName.toLowerCase();
-  const inner: PmNode[] = [];
-  for (const c of Array.from(el.childNodes)) {
-    const n = domInlineChildrenToPm(c);
-    if (n) {
-      if (Array.isArray(n)) inner.push(...n);
-      else inner.push(n);
-    }
-  }
-  switch (tag) {
-    case "strong":
-    case "b":
-      return inner.map((n) =>
-        n.isInline ? n.mark([...n.marks, htmlVisualSchema.marks.strong.create()]) : n,
-      );
-    case "em":
-    case "i":
-      return inner.map((n) =>
-        n.isInline ? n.mark([...n.marks, htmlVisualSchema.marks.em.create()]) : n,
-      );
-    case "u":
-      return inner.map((n) =>
-        n.isInline ? n.mark([...n.marks, htmlVisualSchema.marks.underline.create()]) : n,
-      );
-    case "s":
-      return inner.map((n) =>
-        n.isInline ? n.mark([...n.marks, htmlVisualSchema.marks.strike.create()]) : n,
-      );
-    case "code":
-      return inner.map((n) =>
-        n.isInline ? n.mark([...n.marks, htmlVisualSchema.marks.code.create()]) : n,
-      );
-    case "a": {
-      const href = el.getAttribute("href") ?? "";
-      const title = el.getAttribute("title") ?? "";
-      const mark = htmlVisualSchema.marks.link.create({ href, title });
-      if (inner.length === 0) return htmlVisualSchema.text(href).mark([mark]);
-      return inner.map((n) => (n.isInline ? n.mark([...n.marks, mark]) : n));
-    }
-    case "span": {
-      const attrs = parseHtmlTextStyle(el.getAttribute("style"));
-      const styleMark = hasHtmlTextStyle(attrs)
-        ? htmlVisualSchema.marks.textStyle.create(attrs)
-        : null;
-      const styled = styleMark
-        ? inner.map((child) => (child.isInline ? child.mark([...child.marks, styleMark]) : child))
-        : inner;
-      const otherAttributes = Array.from(el.attributes).some(
-        (attribute) => attribute.name.toLowerCase() !== "style",
-      );
-      return hasHtmlTextStyle(attrs) && !otherAttributes
-        ? styled
-        : htmlVisualSchema.nodes.html_span.create(null, styled);
-    }
-    case "img": {
-      const src = el.getAttribute("src") ?? "";
-      const alt = el.getAttribute("alt") ?? "";
-      const title = el.getAttribute("title") ?? "";
-      return htmlVisualSchema.nodes.image.create({ src, alt, title });
-    }
-    case "br":
-      return htmlVisualSchema.nodes.hard_break.create();
-    default:
-      return inner;
-  }
 }

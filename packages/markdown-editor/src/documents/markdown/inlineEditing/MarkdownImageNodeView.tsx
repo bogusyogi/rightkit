@@ -5,6 +5,9 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 import type { MarkdownDocumentCore } from "../core/MarkdownDocumentCore.js";
 import { imageNodeToMarkdown } from "../projection/pmToMarkdown.js";
+import { isMarkdownRemoteImage, MarkdownRemoteImage } from "../remoteImages.js";
+
+const REMOTE_IMAGE_CONTROL = "[data-vr-remote-image-control]";
 
 export interface MarkdownImageNodeViewContext {
   core: MarkdownDocumentCore | null;
@@ -56,6 +59,7 @@ export class MarkdownImageNodeView implements NodeView {
 
     // Click to select atom; double-click or Enter opens editor
     this.dom.addEventListener("click", (e) => {
+      if ((e.target as HTMLElement | null)?.closest(REMOTE_IMAGE_CONTROL)) return;
       e.preventDefault();
       const pos = this.getPos();
       if (typeof pos === "number") {
@@ -65,10 +69,12 @@ export class MarkdownImageNodeView implements NodeView {
       }
     });
     this.dom.addEventListener("dblclick", (e) => {
+      if ((e.target as HTMLElement | null)?.closest(REMOTE_IMAGE_CONTROL)) return;
       e.preventDefault();
       this.openEditor();
     });
     this.dom.addEventListener("keydown", (e) => {
+      if ((e.target as HTMLElement | null)?.closest(REMOTE_IMAGE_CONTROL)) return;
       if (e.key === "Enter") {
         e.preventDefault();
         this.openEditor();
@@ -106,10 +112,8 @@ export class MarkdownImageNodeView implements NodeView {
   }
 
   stopEvent(event: Event): boolean {
-    // Allow events inside the editor popover to be handled by React
     const target = event.target as HTMLElement | null;
-    if (target?.closest?.("[data-vr-image-editor]")) return true;
-    return false;
+    return !!target?.closest?.(`[data-vr-image-editor],${REMOTE_IMAGE_CONTROL}`);
   }
 
   ignoreMutation(): boolean {
@@ -264,11 +268,13 @@ function ImageInlineView(props: {
     setError(null);
   }, [alt, title, src]);
 
-  const [previewSrc, setPreviewSrc] = React.useState(src);
+  const remote = isMarkdownRemoteImage(src);
+  const [previewSrc, setPreviewSrc] = React.useState(remote ? undefined : src);
   React.useEffect(() => {
     let cancelled = false;
+    if (remote) return;
     setPreviewSrc(src);
-    if (!src || /^https?:\/\//i.test(src) || src.startsWith("data:")) {
+    if (!src || src.startsWith("data:")) {
       return;
     }
     // Local relative path -> try brokered read
@@ -285,23 +291,32 @@ function ImageInlineView(props: {
     return () => {
       cancelled = true;
     };
-  }, [src, props.documentPath]);
+  }, [src, props.documentPath, remote]);
+
+  const previewProps = {
+    alt,
+    title: title ?? undefined,
+    className: "max-h-48 max-w-full rounded border border-line bg-panel object-contain",
+    draggable: false,
+  };
 
   if (!editing) {
     return React.createElement(
       "span",
       { className: "vr-image-preview inline-flex items-center gap-1" },
-      React.createElement("img", {
-        src: previewSrc,
-        alt,
-        title: title ?? undefined,
-        className: "max-h-48 max-w-full rounded border border-line bg-panel object-contain",
-        draggable: false,
-        onError: (e) => {
-          // Keep alt text visible on failure
-          (e.target as HTMLImageElement).style.display = "none";
-        },
-      }),
+      remote
+        ? React.createElement(MarkdownRemoteImage, {
+            ...previewProps,
+            source: src,
+            documentPath: props.documentPath,
+          })
+        : React.createElement("img", {
+            ...previewProps,
+            src: previewSrc,
+            onError: (e) => {
+              (e.target as HTMLImageElement).style.display = "none";
+            },
+          }),
       React.createElement(
         "button",
         {

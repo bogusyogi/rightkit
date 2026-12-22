@@ -1,3 +1,6 @@
+import { MARKDOWN_REMOTE_IMAGE_ATTR, markdownRemoteImageUrl } from "../remoteImages.js";
+import type { MarkdownExportRequest } from "./markdownExportTypes.js";
+
 export const MARKDOWN_EXPORT_STYLE_PROPERTIES = [
   "align-items",
   "background-color",
@@ -58,12 +61,14 @@ export interface ExportDomResult {
   warnings: readonly string[];
 }
 
-const isRemote = (src: string) => /^https?:\/\//i.test(src);
 const isAllowedClass = (name: string) => /^(katex|katex-|shiki|language-|mermaid)/.test(name);
 
 export function snapshotMarkdownDom(
   liveArticle: HTMLElement,
-  options: { remoteImages: "preserve" | "omit" },
+  options: {
+    remoteImages: MarkdownExportRequest["remoteImages"];
+    displayedImage?: (source: string) => string | undefined;
+  },
 ): ExportDomResult {
   const clone = liveArticle.cloneNode(true) as HTMLElement;
   const warnings: string[] = [];
@@ -122,14 +127,6 @@ export function snapshotMarkdownDom(
   clone.querySelectorAll("img").forEach((node) => {
     const src = node.getAttribute("src") ?? "";
     if (src.startsWith("data:") || src.startsWith("blob:")) return;
-    if (isRemote(src)) {
-      warnings.push(`Remote image retained: ${src}`);
-      if (options.remoteImages === "preserve") return;
-      const replacement = document.createElement("span");
-      replacement.textContent = `[Image omitted: ${node.getAttribute("alt") || "image"}]`;
-      node.replaceWith(replacement);
-      return;
-    }
     throw new Error(`Markdown export contains unresolved local image: ${src || "<empty>"}`);
   });
 
@@ -146,5 +143,36 @@ export function snapshotMarkdownDom(
   clone.style.padding = "2rem 1.25rem";
   clone.style.animation = "none";
   clone.style.transition = "none";
+
+  // Adopt the clone into a template's inert document before restoring URLs for serialization.
+  const template = document.createElement("template");
+  template.content.append(clone);
+  for (const marker of clone.querySelectorAll(`span[${MARKDOWN_REMOTE_IMAGE_ATTR}]`)) {
+    const source = marker.getAttribute(MARKDOWN_REMOTE_IMAGE_ATTR) ?? "";
+    const alt = marker.getAttribute("data-image-alt") ?? "";
+    marker.removeAttribute(MARKDOWN_REMOTE_IMAGE_ATTR);
+    marker.removeAttribute("data-image-alt");
+    const preserved = options.remoteImages === "preserve" && markdownRemoteImageUrl(source);
+    const imageSource = preserved
+      ? source
+      : options.remoteImages === "use-displayed"
+        ? options.displayedImage?.(source)
+        : undefined;
+    if (imageSource) {
+      const image = clone.ownerDocument.createElement("img");
+      image.setAttribute("alt", alt);
+      for (const attribute of ["style", "title"]) {
+        const value = marker.getAttribute(attribute);
+        if (value !== null) image.setAttribute(attribute, value);
+      }
+      if (!preserved) image.setAttribute("data-vr-print-approved-markdown-image", "");
+      image.setAttribute("src", imageSource);
+      marker.replaceWith(image);
+      if (preserved) warnings.push(`Remote image retained: ${source}`);
+    } else {
+      marker.textContent = `[Image omitted: ${alt || "image"}]`;
+      warnings.push("Remote image omitted");
+    }
+  }
   return { fragment: clone.outerHTML, warnings };
 }

@@ -34,7 +34,12 @@ const MdxSplitPane = lazy(() =>
 const HtmlDocument = lazy(() =>
   import("./html/HtmlDocument.js").then((m) => ({ default: m.HtmlDocument })),
 );
-const DocxPane = lazy(() => import("@rightkit/docx-editor/documents/docx/DocxPane").then((m) => ({ default: m.DocxPane })));
+const DocxPane = lazy(() =>
+  Promise.all([
+    import("@rightkit/docx-editor/documents/docx/DocxPane"),
+    import("@rightkit/docx-editor/styles.css"),
+  ]).then(([m]) => ({ default: m.DocxPane })),
+);
 const PdfViewer = lazy(() =>
   import("./pdf/NativePdfDocument.js").then((m) => ({ default: m.NativePdfDocument })),
 );
@@ -447,6 +452,8 @@ function DocumentRouterImpl({
                 registerMarkdownExport={registerMarkdownExport}
                 scrollContainerRef={markdownScrollRef}
                 onScroll={onMarkdownScroll}
+                restoredSelection={pdfInitialView?.selection}
+                onSelectionChange={(selection) => onPdfViewState?.({ selection })}
                 sourceViewStateRef={sourceViewStateRef}
               />
             </MarkdownCoreProvider>

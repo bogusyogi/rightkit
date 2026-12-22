@@ -1,6 +1,5 @@
 ﻿import {
   useEffect,
-  useRef,
   useState,
   type Dispatch,
   type MutableRefObject,
@@ -15,7 +14,7 @@ import {
   grantKnownFileToken,
 } from "@rightkit/document-core/state/tauriBridge";
 import { clearSession, loadSession, saveSession } from "@rightkit/document-core/state/tauriBridge";
-import { toast } from "@rightkit/platform-ui/headless";
+import { useLatest, toast } from "@rightkit/platform-ui/headless";
 import { readDraft } from "./documentDrafts.js";
 import { scheduleAfterPaintOrDelay } from "@rightkit/document-core/app/deferredMount";
 import { listenForNativeDrops } from "@rightkit/document-core/app/dropCoordination";
@@ -80,26 +79,6 @@ function safelyUnlisten(listener: () => void): void {
   }
 }
 
-// The benchmark autopilots are dev or browser-QA only (same build-time guard as
-// `installResourceCensusDevHook`): in a production build these fold to constants and the
-// autopilot branches are dropped, whatever the build environment carries.
-const AUTOMATION_BUILD =
-  import.meta.env?.DEV || import.meta.env?.VITE_RIGHTKIT_BROWSER_QA === "1";
-
-export function nativeAutomationOwnsSession(): boolean {
-  return (
-    AUTOMATION_BUILD &&
-    (import.meta.env?.VITE_PDF_BENCH_AUTOPILOT === "1" ||
-      import.meta.env?.VITE_RESOURCE_MATRIX_AUTOPILOT === "1")
-  );
-}
-
-function benchmarkInitialOpenPaths(initialOpenPaths: string[]): string[] {
-  if (!AUTOMATION_BUILD || import.meta.env?.VITE_PDF_BENCH_AUTOPILOT !== "1") return initialOpenPaths;
-  const fixturePath = String(import.meta.env?.VITE_PDF_BENCH_FIXTURE_PATH ?? "").trim();
-  return fixturePath ? [...new Set([...initialOpenPaths, fixturePath])] : initialOpenPaths;
-}
-
 interface RuntimeEffectsDeps {
   openDocs: LoadedDocument[];
   activePath: string | null;
@@ -146,8 +125,7 @@ export function useDocumentRuntimeEffects({
 }: RuntimeEffectsDeps) {
   // Latest committed active tab, for the async launch flow: a launched file (or the user) that has
   // already taken activation must not be displaced by the background session restore.
-  const activePathRef = useRef(activePath);
-  activePathRef.current = activePath;
+  const activePathRef = useLatest(activePath);
   // Bumped once when a file-launch finishes hydrating. The launched tabs open BEFORE hydration (so
   // they show first), which means their openDocs/activePath changes were skipped by the guard
   // below; this re-runs the persist effect once so the launched file is saved like it used to be.
@@ -158,9 +136,6 @@ export function useDocumentRuntimeEffects({
   useEffect(() => {
     void launchPersistTick;
     if (!hydrated.current) return;
-    // Native benchmark launchers own their exact fixture set. Restoring or persisting normal user
-    // tabs would contaminate transport/resource measurements & overwrite the user's saved session.
-    if (nativeAutomationOwnsSession()) return;
     const untitledPaths = openDocs.map((d) => d.path).filter(isUntitled);
     localStorage.setItem("vr.session.open", JSON.stringify(untitledPaths));
     localStorage.setItem(
@@ -198,7 +173,7 @@ export function useDocumentRuntimeEffects({
     setRestoringSession(true);
     (async () => {
       try {
-        const restoreFiles = restoreSession && !nativeAutomationOwnsSession();
+        const restoreFiles = restoreSession;
         // The SQLite session read is independent of the listener / initial-path handshake below;
         // start it now so it overlaps those round-trips instead of queueing behind them. The no-op
         // catch only marks the rejection handled until it is awaited in the restore try/catch.
@@ -208,22 +183,24 @@ export function useDocumentRuntimeEffects({
         // ready and drains paths queued by argv/macOS RunEvent::Opened. Once it returns, Rust may
         // emit future paths immediately, so installing this listener afterward would leave a small
         // but real startup window where Finder/second-instance opens disappear.
-        const [un, unNative] = await Promise.all([
+        const [fileListener, dropListener] = await Promise.allSettled([
           onAppEvent("open-file", (path) => handleOpenFileEvent(path, open)),
           listenForNativeDrops(open),
         ]);
-        if (disposed) {
-          un();
-          unNative();
+        if (disposed || fileListener.status === "rejected" || dropListener.status === "rejected") {
+          if (fileListener.status === "fulfilled") fileListener.value();
+          if (dropListener.status === "fulfilled") dropListener.value();
+          if (!disposed && fileListener.status === "rejected") throw fileListener.reason;
+          if (!disposed && dropListener.status === "rejected") throw dropListener.reason;
           return;
         }
-        unOpenFile = un;
-        unNativeDrop = unNative;
+        unOpenFile = fileListener.value;
+        unNativeDrop = dropListener.value;
         // Independent IPC round-trips — fan them out instead of paying two sequential awaits. The
         // recents refresh only feeds the sidebar, so a launched file does not wait for it.
         const libraryRefresh = refreshLibrary();
         libraryRefresh.catch(() => {});
-        const initialOpenPaths = benchmarkInitialOpenPaths(await getInitialOpenPaths());
+        const initialOpenPaths = await getInitialOpenPaths();
 
         for (let i = localStorage.length - 1; i >= 0; i--) {
           const key = localStorage.key(i);

@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/markdown-editor",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Markdown and MDX editor: ProseMirror WYSIWYG, source mode, math, diagrams and properties panel.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -12,7 +12,6 @@
       "import": "./dist/index.js"
     },
     "./styles.css": "./dist/styles.css",
-    "./documents/markdown/markdownReading.css": "./dist/documents/markdown/markdownReading.css",
     "./documents/markdown/MarkdownCoreProvider": {
       "types": "./dist/documents/markdown/MarkdownCoreProvider.d.ts",
       "import": "./dist/documents/markdown/MarkdownCoreProvider.js"
@@ -81,6 +80,7 @@
       "types": "./dist/documents/markdown/markdownDocumentActivity.d.ts",
       "import": "./dist/documents/markdown/markdownDocumentActivity.js"
     },
+    "./documents/markdown/markdownReading.css": "./dist/documents/markdown/markdownReading.css",
     "./documents/markdown/markdownTools": {
       "types": "./dist/documents/markdown/markdownTools.d.ts",
       "import": "./dist/documents/markdown/markdownTools.js"
@@ -96,6 +96,10 @@
     "./documents/markdown/references/markdownCompletion": {
       "types": "./dist/documents/markdown/references/markdownCompletion.d.ts",
       "import": "./dist/documents/markdown/references/markdownCompletion.js"
+    },
+    "./documents/markdown/remoteImages": {
+      "types": "./dist/documents/markdown/remoteImages.d.ts",
+      "import": "./dist/documents/markdown/remoteImages.js"
     },
     "./documents/markdown/tables/markdownTableCommands": {
       "types": "./dist/documents/markdown/tables/markdownTableCommands.d.ts",

@@ -1,14 +1,22 @@
 import * as pdfjs from "pdfjs-dist";
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import {
-  createPdfRangeTransport,
-  pdfDocumentInit,
-  pdfRangeDocumentInit,
-  PDF_RANGE_CHUNK_SIZE,
-} from "@rightkit/pdf-ui";
-import { isPdfBenchEnabled, type PdfBenchLoadMode } from "./pdfBench.js";
+import { createPdfRangeTransport, pdfDocumentInit, pdfRangeDocumentInit } from "@rightkit/pdf-ui";
+import { isTauri } from "@rightkit/platform-ui";
+import { isWindows } from "@rightkit/document-core/platform";
 
-const RANGE_CHUNK_SIZE = PDF_RANGE_CHUNK_SIZE;
+export type PdfLoadMode = "buffer" | "custom-range";
+
+export function defaultPdfLoadMode(): PdfLoadMode {
+  // Mac WKWebView corpus: custom range matched/surpassed full-fetch latency while avoiding the
+  // initial whole-file read on large PDFs. Windows/WebView2 keeps the full-buffer default until a
+  // recorded Windows corpus confirms custom range there. Web previews can use data/blob/http URLs
+  // that do not promise byte-range semantics, so non-Tauri runtimes stay on the portable
+  // full-buffer path.
+  return !isTauri() || isWindows() ? "buffer" : "custom-range";
+}
+
+export { formatPdfRangeHeader, parseContentRangeTotal } from "@rightkit/pdf-ui";
+
 /** Above this size the whole-file buffer fallback is skipped in favour of range loading. */
 export const MAX_BUFFERED_PDF_BYTES = 150 * 1024 * 1024;
 
@@ -25,7 +33,7 @@ export interface PreparedPdfLoading {
 
 interface PreparePdfLoadingArgs {
   readonly url: string;
-  readonly mode: PdfBenchLoadMode;
+  readonly mode: PdfLoadMode;
   readonly signal: AbortSignal;
   readonly wasmUrl: string;
 }
@@ -34,14 +42,11 @@ function commonOptions(wasmUrl: string) {
   return {
     wasmUrl,
     useWorkerFetch: false,
-    // Only the deterministic benchmark pins OffscreenCanvas off. This transport also serves every
-    // ordinary PDF load, and pdf.js's save path REQUIRES OffscreenCanvas to encode Stamp (image)
-    // annotations: with it forced off, `saveDocument()` hands the stamp writer a null image and
-    // throws ("Cannot destructure property 'imageRef'"), so every image-stamp save failed with
-    // "annotations could not be serialized". Let pdf.js detect support in the real app.
-    isOffscreenCanvasSupported: isPdfBenchEnabled()
-      ? false
-      : typeof OffscreenCanvas !== "undefined",
+    // pdf.js's save path REQUIRES OffscreenCanvas to encode Stamp (image) annotations: with it
+    // forced off, `saveDocument()` hands the stamp writer a null image and throws ("Cannot
+    // destructure property 'imageRef'"), so every image-stamp save failed with "annotations could
+    // not be serialized". Let pdf.js detect support in the real app.
+    isOffscreenCanvasSupported: typeof OffscreenCanvas !== "undefined",
     isImageDecoderSupported: false,
   } as const;
 }
@@ -67,6 +72,7 @@ export async function preparePdfLoading({
   if (bufferResponse) {
     const response = bufferResponse;
     const data = new Uint8Array(await response.arrayBuffer());
+    signal.throwIfAborted();
     const task = pdfjs.getDocument(pdfDocumentInit(data, commonOptions(wasmUrl)));
     let disposed = false;
     const dispose = () => {
@@ -78,28 +84,12 @@ export async function preparePdfLoading({
     return { task, promise: task.promise, dispose };
   }
 
-  if (mode === "url-native") {
-    // Deliberately use PDF.js's own Fetch/XHR network stream with default stream/range behavior.
-    const task = pdfjs.getDocument(
-      pdfDocumentInit(url, { rangeChunkSize: RANGE_CHUNK_SIZE, ...commonOptions(wasmUrl) }),
-    );
-    let disposed = false;
-    const dispose = () => {
-      if (disposed) return;
-      disposed = true;
-      void task.destroy();
-    };
-    signal.addEventListener("abort", dispose, { once: true });
-    return { task, promise: task.promise, dispose };
-  }
-
-  // Range loading goes through @rightkit/pdf-ui's transport (the one copy; this file used to carry
-  // its own HostPdfRangeTransport): HEAD or a one-byte probe, then explicit 206-checked ranges.
   const transport = await createPdfRangeTransport(url, { signal });
-  const task = pdfjs.getDocument(pdfRangeDocumentInit(transport, commonOptions(wasmUrl), RANGE_CHUNK_SIZE));
+  signal.throwIfAborted();
+  const task = pdfjs.getDocument(pdfRangeDocumentInit(transport, commonOptions(wasmUrl)));
 
   transport.setFailureHandler((error) => {
-    console.error("[pdf-bench] custom range transport failed", error);
+    console.error("[pdf] custom range transport failed", error);
     void task.destroy();
   });
 

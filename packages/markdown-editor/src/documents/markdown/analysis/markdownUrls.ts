@@ -32,9 +32,18 @@ export function splitMarkdownUrl(rawUrl: string): {
 } {
   const hashIndex = rawUrl.indexOf("#");
   if (hashIndex === -1) {
-    return { pathPart: decodeURIComponent(rawUrl), fragment: null };
+    return { pathPart: decodePathPart(rawUrl), fragment: null };
   }
-  const pathPart = decodeURIComponent(rawUrl.slice(0, hashIndex));
+  const pathPart = decodePathPart(rawUrl.slice(0, hashIndex));
   const fragment = rawUrl.slice(hashIndex + 1);
   return { pathPart, fragment: fragment.length === 0 ? null : fragment };
+}
+
+/** Decodes a path, keeping the raw text when a `%` is not a valid escape (e.g. `100%.png`). */
+function decodePathPart(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
 }

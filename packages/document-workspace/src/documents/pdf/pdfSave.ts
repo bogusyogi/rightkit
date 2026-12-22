@@ -168,6 +168,9 @@ export async function verifyPdfCandidate({
   try {
     doc = await withTimeout(loadingTask.promise, RENDER_TIMEOUT_MS, "pdf.js getDocument timed out");
   } catch (e) {
+    // The finally below only covers the rendering phase, so a failed or timed-out open must dispose
+    // its own loading task here.
+    void loadingTask.destroy().catch(() => undefined);
     throw new PdfCandidateVerificationError(
       e instanceof Error ? e.message : "candidate could not be opened",
     );
