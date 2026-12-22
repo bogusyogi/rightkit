@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use rightkit_password_vault::{ItemKind, Origin, SecretString};
+use rightkit_password_vault::{ItemKind, ItemMeta, Origin, SecretString};
 
 use crate::error::{Error, Result};
 use crate::model::{
@@ -50,6 +50,7 @@ pub(crate) struct Work {
     pub fields: BTreeMap<String, String>,
     pub secrets: BTreeMap<String, SecretString>,
     pub folder: Option<String>,
+    pub meta: ItemMeta,
     pub unmapped: Vec<String>,
     pub flags: Vec<String>,
 }
@@ -81,6 +82,7 @@ impl Work {
             fields: BTreeMap::new(),
             secrets: BTreeMap::new(),
             folder: None,
+            meta: ItemMeta::default(),
             unmapped: Vec::new(),
             flags: Vec::new(),
         }
@@ -333,6 +335,7 @@ impl Collector {
             fields,
             secrets: work.secrets,
             folder: work.folder.filter(|f| !f.is_empty()),
+            meta: work.meta,
         });
         Ok(())
     }
@@ -449,6 +452,7 @@ fn content_key(item: &ImportedItem) -> String {
 
 fn same_content(a: &ImportedItem, b: &ImportedItem) -> bool {
     a.fields == b.fields
+        && a.meta == b.meta
         && a.secrets.len() == b.secrets.len()
         && a.secrets.iter().all(|(name, value)| {
             b.secrets

@@ -154,6 +154,32 @@ fn category_kind(category: &str) -> Option<ItemKind> {
     }
 }
 
+/// An attachment as the archive names it: its file name and size in bytes. The bytes are never read.
+fn attachment_text(value: &Value) -> String {
+    let (name, size) = match value.as_object() {
+        Some(o) => (
+            o.get("fileName")
+                .or_else(|| o.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+            o.get("decryptedSize")
+                .or_else(|| o.get("size"))
+                .and_then(Value::as_u64),
+        ),
+        None => ("", None),
+    };
+    let name: String = name.trim().chars().take(120).collect();
+    let name = if name.is_empty() {
+        "unnamed".to_string()
+    } else {
+        name
+    };
+    match size {
+        Some(bytes) => format!("`{name}`, {bytes} bytes"),
+        None => format!("`{name}`, size not given"),
+    }
+}
+
 fn host_of(url: &str) -> Option<String> {
     let rest = url.trim().strip_prefix("https://")?;
     let host = rest.split(['/', '?', '#', ':']).next()?;
@@ -222,6 +248,7 @@ fn process_item(c: &mut Collector, item: &Value, record: &str, vault_name: &str)
         "" | "active" => {}
         "archived" => {
             work.field("archived", "true");
+            work.meta.tags.push("archived".to_string());
             work.flag("archived_in_source");
         }
         "trashed" | "deleted" => {
@@ -278,10 +305,15 @@ fn process_item(c: &mut Collector, item: &Value, record: &str, vault_name: &str)
         if d.has_data("passwordHistory") {
             work.unmapped("details.passwordHistory");
         }
-        if d.has_data("documentAttributes") {
-            work.unmapped("details.documentAttributes (attachment)");
+        if let Some(document) = d.raw("documentAttributes") {
+            if !is_empty_value(document) {
+                work.unmapped(format!(
+                    "details.documentAttributes (attachment {})",
+                    attachment_text(document)
+                ));
+            }
         }
-        d.skip(&["passwordHistory", "documentAttributes"]);
+        d.skip(&["passwordHistory"]);
         if let Some(fields) = d.arr("loginFields") {
             for (n, entry) in fields.iter().enumerate() {
                 let Some(mut f) = Walk::new(entry) else {
@@ -508,7 +540,7 @@ fn map_field(work: &mut Work, kind: ItemKind, section: &str, f: &mut Walk, prefi
                 }
                 None => work.unmapped(name),
             },
-            "file" => work.unmapped(format!("{prefix} (file attachment `{label}`)")),
+            "file" => work.unmapped(format!("{prefix} (attachment {})", attachment_text(v))),
             _ => work.unmapped(name),
         }
     }
@@ -525,4 +557,39 @@ fn meta_pairs(w: &mut Walk) -> Vec<(String, String)> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_attachment_is_named_with_its_size() -> crate::error::Result<()> {
+        let value = json!({ "fileName": "  passport.pdf  ", "decryptedSize": 2048 });
+        assert_eq!(attachment_text(&value), "`passport.pdf`, 2048 bytes");
+        Ok(())
+    }
+
+    #[test]
+    fn an_attachment_without_a_size_or_name_says_so() -> crate::error::Result<()> {
+        assert_eq!(
+            attachment_text(&json!({ "fileName": "scan.png" })),
+            "`scan.png`, size not given"
+        );
+        assert_eq!(attachment_text(&json!({ "size": 7 })), "`unnamed`, 7 bytes");
+        assert_eq!(
+            attachment_text(&json!("not an object")),
+            "`unnamed`, size not given"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_long_attachment_name_is_cut_to_120_characters() -> crate::error::Result<()> {
+        let long = "n".repeat(300);
+        let text = attachment_text(&json!({ "fileName": long, "size": 1 }));
+        assert_eq!(text, format!("`{}`, 1 bytes", "n".repeat(120)));
+        Ok(())
+    }
 }

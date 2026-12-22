@@ -13566,7 +13566,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-import"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
