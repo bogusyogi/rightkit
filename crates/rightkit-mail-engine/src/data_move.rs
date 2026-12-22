@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rightkit_roots::mode::{roots_with, AppId, AppRoots, Mode, ProcessInput};
-use rightkit_roots::MIGRATION_STATE;
+use rightkit_roots::{AppRoot, MigrationScope, MIGRATION_STATE};
 
 use crate::host::host;
 
@@ -77,6 +77,97 @@ pub fn carried_over_at() -> Result<Option<SystemTime>, String> {
     }
 }
 
+/// Remove the part-file a killed copy left in the new folder, under the writer lock. The shell
+/// calls this before it measures free space.
+pub fn remove_stopped_copy(job: &Move) -> Result<(), String> {
+    AppRoot::for_app(&job.new)
+        .and_then(|root| root.remove_stopped_copy(&job.old_dir))
+        .map_err(|e| format!("The unfinished copy could not be removed: {e}"))
+}
+
+/// What earlier attempts left in the data folder `root`, to end a failure message; empty when
+/// there is nothing. Finished backups are named apart from unfinished copies.
+pub fn leftovers(root: &Path) -> String {
+    let file = host().files.database;
+    let stale = format!("{file}.stale-");
+    let backup = format!("{file}.pre-");
+    let mut unfinished = (Vec::new(), 0);
+    let mut backups = (Vec::new(), 0);
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let list = if name.contains(".rktmp-") || name.starts_with(&stale) {
+            &mut unfinished
+        } else if name.starts_with(&backup) && name.ends_with(".bak") {
+            &mut backups
+        } else {
+            continue;
+        };
+        list.1 += entry.metadata().map_or(0, |m| m.len());
+        list.0.push(name);
+    }
+    [("Unfinished copies", unfinished), ("Backups", backups)]
+        .into_iter()
+        .filter(|(_, (names, _))| !names.is_empty())
+        .map(|(what, (names, total))| {
+            format!(
+                "\n\n{what} in {} use {:.1} GB: {}",
+                root.display(),
+                total as f64 / 1e9,
+                names.join(", ")
+            )
+        })
+        .collect()
+}
+
+/// The notice for [`Start::OldLeft`]: `old_dir` holds the mailbox that was not moved, `new_dir`
+/// the one in use.
+pub fn old_left_notice(old_dir: &Path, new_dir: &Path) -> String {
+    let product = host().identity.product_name;
+    let file = host().files.database;
+    format!(
+        "Your old mailbox was NOT moved, so {product} is not showing the mail in it.\n\n\
+         Old mailbox (not moved):\n{}\n\nMailbox in use now:\n{}\n\n\
+         Nothing was deleted. To use the old mailbox instead: quit {product}; in the folder of \
+         the mailbox in use, move every file whose name begins with {file} into another folder \
+         (do not delete them); then open {product} again and it will move the old mailbox. \
+         Write this down: this message is shown only once.",
+        old_dir.join(file).display(),
+        new_dir.join(file).display()
+    )
+}
+
+/// Whether the unfinished move from `old_dir` records `name` among the files it copies.
+fn in_recorded_move(new: &AppRoots, old_dir: &Path, name: &str) -> Result<bool, String> {
+    let status = AppRoot::for_app(new)
+        .and_then(|root| root.migration_status(old_dir))
+        .map_err(|e| format!("the record of the move cannot be read: {e}"))?;
+    Ok(status.is_some_and(|status| match status.scope() {
+        MigrationScope::All => true,
+        MigrationScope::Roots(roots) => roots.iter().any(|root| root == Path::new(name)),
+        _ => false,
+    }))
+}
+
+/// Refuse a side file in a new folder with no database: SQLite would apply it to whatever database
+/// is put there next. Only a WAL can be part of a move. Nothing is removed.
+fn refuse_stray_side_files(new: &AppRoots, old_dir: &Path, file: &str) -> Result<(), String> {
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let name = format!("{file}{suffix}");
+        let path = new.app_dir.join(&name);
+        if !there(&path)? || (suffix == "-wal" && in_recorded_move(new, old_dir, &name)?) {
+            continue;
+        }
+        return Err(format!(
+            "{} is there without its database and is not part of a move of your mail, so nothing \
+             was opened or copied. Move that file to another folder (do not delete it), then open \
+             {} again.",
+            path.display(),
+            host().identity.product_name
+        ));
+    }
+    Ok(())
+}
+
 /// The start-up rule. `Err` means neither use nor move; the reason is for the person.
 pub fn check() -> Result<Start, String> {
     let Some(previous) = host().identity.previous_app else {
@@ -98,6 +189,9 @@ pub fn check() -> Result<Start, String> {
         } else {
             Start::Prepare
         });
+    }
+    if !new_db {
+        refuse_stray_side_files(&new, &old_dir, file)?;
     }
     let old_db = there(&old_dir.join(file))?;
     // The copy records its state before its first byte: with that and no confirmation, the move is
