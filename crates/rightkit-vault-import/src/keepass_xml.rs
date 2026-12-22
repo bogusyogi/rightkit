@@ -559,8 +559,11 @@ fn entry(
                 work.unmapped(format!("attachment `{key}`"));
             }
             "History" => {
-                if !n.children.is_empty() {
-                    work.unmapped("History (previous versions)");
+                let earlier = n.children.iter().filter(|e| e.name == "Entry").count();
+                if earlier > 0 {
+                    work.unmapped(format!(
+                        "History ({earlier} earlier versions, not imported)"
+                    ));
                 }
             }
             "AutoType" => {
@@ -593,4 +596,55 @@ fn entry(
         return c.reject("login", source_ref(record, ""), "the entry has no Title");
     }
     c.accept(work)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<KeePassFile><Root><Group><Name>Root</Name><Entry>
+<UUID>AAAA</UUID>
+<String><Key>Title</Key><Value>Example</Value></String>
+<String><Key>UserName</Key><Value>ada</Value></String>
+<String><Key>Password</Key><Value ProtectInMemory="True">pw-one-7</Value></String>
+<String><Key>URL</Key><Value>https://example.com</Value></String>
+<String><Key>Recovery</Key><Value ProtectInMemory="True">code-42</Value></String>
+<String><Key>Hint</Key><Value>first pet</Value></String>
+<History>
+<Entry><String><Key>Title</Key><Value>Example</Value></String></Entry>
+<Entry><String><Key>Title</Key><Value>Example</Value></String></Entry>
+</History>
+</Entry></Group></Root></KeePassFile>"#;
+
+    #[test]
+    fn history_is_counted_and_protected_custom_fields_stay_secret() -> Result<()> {
+        let batch = import(XML.as_bytes(), &Limits::default())?;
+        assert_eq!(batch.items.len(), 1);
+        let item = &batch.items[0];
+        assert_eq!(
+            item.secrets.get("custom.Recovery").map(|s| s.expose()),
+            Some("code-42")
+        );
+        assert_eq!(
+            item.fields.get("custom.Hint").map(String::as_str),
+            Some("first pet")
+        );
+        assert!(item.fields.get("custom.Recovery").is_none());
+        assert!(batch.report.unmapped.iter().any(|u| u
+            .fields
+            .iter()
+            .any(|f| f == "History (2 earlier versions, not imported)")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_kdbx_database_is_refused_as_unsupported() -> Result<()> {
+        let kdbx = [0x03, 0xD9, 0xA2, 0x9A, 0x00, 0x00, 0x00, 0x00];
+        assert!(matches!(
+            import(&kdbx, &Limits::default()),
+            Err(Error::Unsupported(_))
+        ));
+        Ok(())
+    }
 }

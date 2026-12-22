@@ -6,11 +6,16 @@
 //! A file this reader cannot place fails with a named record or lists the unplaced keys; it never guesses.
 //! Passkeys carry their private key (that is the point of the format); it is stored as the secret `private_key`.
 
-use rightkit_password_vault::ItemKind;
-use serde_json::Value;
+use std::collections::BTreeMap;
 
-use crate::assemble::{source_ref, Collector, Work};
+use rightkit_password_vault::ItemKind;
+use serde::Serialize;
+use serde_json::Value;
+use zeroize::Zeroizing;
+
+use crate::assemble::{kind_key, source_ref, Collector, Work};
 use crate::error::{Error, Result};
+use crate::export::{json_exact, ExportItem, ExportReport, NotCarried, PlaintextAck};
 use crate::model::{ImportBatch, Limits, SourceFormat};
 use crate::walk::{parse_json, Walk};
 
@@ -496,4 +501,501 @@ fn item_cxf(c: &mut Collector, item: &Value, record: &str, folder: Option<&str>)
         c.accept(work)?;
     }
     Ok(())
+}
+
+// ---- export ----
+
+/// One value: plain text, or a concealed string for a secret. The reader takes `value` and ignores the rest.
+#[derive(Serialize)]
+struct Field<'a> {
+    value: &'a str,
+    #[serde(rename = "fieldType")]
+    field_type: &'static str,
+}
+
+fn field(value: &str, secret: bool) -> Field<'_> {
+    Field {
+        value,
+        field_type: if secret { "concealed-string" } else { "text" },
+    }
+}
+
+/// A labelled field of a `custom-fields` credential.
+#[derive(Serialize)]
+struct Custom<'a> {
+    label: &'a str,
+    value: &'a str,
+    #[serde(rename = "fieldType")]
+    field_type: &'static str,
+}
+
+/// One credential. The type names and keys are the ones the reader above takes.
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+enum Cred<'a> {
+    BasicAuth {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        username: Option<Field<'a>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        password: Option<Field<'a>>,
+    },
+    Totp {
+        secret: Field<'a>,
+    },
+    Note {
+        content: Field<'a>,
+    },
+    CreditCard {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        number: Option<Field<'a>>,
+        #[serde(rename = "verificationNumber", skip_serializing_if = "Option::is_none")]
+        verification_number: Option<Field<'a>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pin: Option<Field<'a>>,
+        #[serde(rename = "fullName", skip_serializing_if = "Option::is_none")]
+        full_name: Option<Field<'a>>,
+        #[serde(rename = "cardType", skip_serializing_if = "Option::is_none")]
+        card_type: Option<Field<'a>>,
+        #[serde(rename = "expiryDate", skip_serializing_if = "Option::is_none")]
+        expiry_date: Option<Field<'a>>,
+        #[serde(rename = "validFrom", skip_serializing_if = "Option::is_none")]
+        valid_from: Option<Field<'a>>,
+    },
+    Passkey {
+        #[serde(rename = "rpId")]
+        rp_id: &'a str,
+        #[serde(rename = "credentialId", skip_serializing_if = "Option::is_none")]
+        credential_id: Option<&'a str>,
+        #[serde(rename = "userHandle", skip_serializing_if = "Option::is_none")]
+        user_handle: Option<&'a str>,
+        #[serde(rename = "userName", skip_serializing_if = "Option::is_none")]
+        user_name: Option<&'a str>,
+        #[serde(rename = "userDisplayName", skip_serializing_if = "Option::is_none")]
+        user_display_name: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        key: Option<&'a str>,
+    },
+    SshKey {
+        #[serde(rename = "privateKey", skip_serializing_if = "Option::is_none")]
+        private_key: Option<Field<'a>>,
+        #[serde(rename = "keyComment", skip_serializing_if = "Option::is_none")]
+        key_comment: Option<&'a str>,
+    },
+    ApiKey {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        key: Option<Field<'a>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        username: Option<&'a str>,
+        #[serde(rename = "keyType", skip_serializing_if = "Option::is_none")]
+        key_type: Option<&'a str>,
+        #[serde(rename = "expiryDate", skip_serializing_if = "Option::is_none")]
+        expiry_date: Option<&'a str>,
+        #[serde(rename = "validFrom", skip_serializing_if = "Option::is_none")]
+        valid_from: Option<&'a str>,
+    },
+    CustomFields {
+        fields: Vec<Custom<'a>>,
+    },
+}
+
+#[derive(Serialize)]
+struct CxfDoc<'a> {
+    version: CxfVersion,
+    #[serde(rename = "exporterDisplayName")]
+    exporter: &'static str,
+    accounts: Vec<CxfAccount<'a>>,
+}
+
+#[derive(Serialize)]
+struct CxfVersion {
+    major: u8,
+    minor: u8,
+}
+
+#[derive(Serialize)]
+struct CxfAccount<'a> {
+    items: Vec<CxfItem<'a>>,
+    collections: Vec<CxfCollection<'a>>,
+}
+
+#[derive(Serialize)]
+struct CxfCollection<'a> {
+    title: &'a str,
+    items: Vec<CxfItem<'a>>,
+}
+
+#[derive(Serialize)]
+struct CxfItem<'a> {
+    id: String,
+    title: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    favorite: Option<bool>,
+    scope: CxfScope<'a>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<&'a str>,
+    credentials: Vec<Cred<'a>>,
+}
+
+#[derive(Serialize)]
+struct CxfScope<'a> {
+    urls: Vec<&'a str>,
+}
+
+/// Writes `items` as a FIDO Credential Exchange document (version 1.0) in a buffer of exactly its size. Each credential
+/// holds the values of its kind. Other fields are labelled custom fields where the format can attach them; where it
+/// cannot, they and the folder are listed in the report. The bytes are plaintext: the caller owns where they go.
+pub fn to_cxf(
+    items: &[ExportItem],
+    _acknowledged: PlaintextAck,
+) -> Result<(Zeroizing<Vec<u8>>, ExportReport)> {
+    let mut report = ExportReport {
+        items: items.len(),
+        versions_left_out: items.iter().map(|i| i.versions_left_out).sum(),
+        not_carried: Vec::new(),
+    };
+    let mut loose = Vec::new();
+    let mut grouped: BTreeMap<&str, Vec<CxfItem<'_>>> = BTreeMap::new();
+    for (n, item) in items.iter().enumerate() {
+        let written = write_item(item, n, &mut report.not_carried);
+        if item.collection.is_empty() {
+            loose.push(written);
+        } else {
+            grouped
+                .entry(item.collection.as_str())
+                .or_default()
+                .push(written);
+        }
+    }
+    let collections = grouped
+        .into_iter()
+        .map(|(title, members)| CxfCollection {
+            title,
+            items: members,
+        })
+        .collect();
+    let doc = CxfDoc {
+        version: CxfVersion { major: 1, minor: 0 },
+        exporter: "RightPass",
+        accounts: vec![CxfAccount {
+            items: loose,
+            collections,
+        }],
+    };
+    let bytes = json_exact(&doc)?;
+    Ok((bytes, report))
+}
+
+fn not_carried(item: &ExportItem, name: &str) -> NotCarried {
+    NotCarried {
+        item: item.title.clone(),
+        field: name.to_string(),
+    }
+}
+
+/// Removes and returns a value, so what is left at the end is what no slot took.
+fn take<'a>(map: &mut BTreeMap<&'a str, &'a str>, key: &str) -> Option<&'a str> {
+    map.remove(key)
+}
+
+/// The label a leftover key is written under: the section label of a custom field, else the key without `custom.`.
+fn custom_label<'a>(key: &'a str, labels: &BTreeMap<String, &'a str>) -> &'a str {
+    if let Some(&label) = labels.get(key) {
+        return label;
+    }
+    match key.strip_prefix("custom.") {
+        Some(bare) if !bare.is_empty() => bare,
+        _ => key,
+    }
+}
+
+fn write_item<'a>(item: &'a ExportItem, n: usize, dropped: &mut Vec<NotCarried>) -> CxfItem<'a> {
+    let meta = &item.meta;
+    let mut fields: BTreeMap<&'a str, &'a str> = item
+        .fields
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    let mut secrets: BTreeMap<&'a str, &'a str> = item
+        .secrets
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.expose()))
+        .collect();
+    let mut username = item.username.as_deref();
+    let mut credentials: Vec<Cred<'a>> = Vec::new();
+    // The reader gives these kinds back as themselves; any other kind comes back as a login.
+    let kind_kept = match item.kind {
+        ItemKind::Login | ItemKind::ApiCredential | ItemKind::SshKey | ItemKind::Card => true,
+        ItemKind::Passkey => item.fields.contains_key("rp_id"),
+        ItemKind::Password | ItemKind::Note | ItemKind::Identity | ItemKind::Record => false,
+    };
+    match item.kind {
+        ItemKind::Login | ItemKind::Password => {
+            let user = username.take();
+            let pass = take(&mut secrets, "password");
+            if user.is_some() || pass.is_some() {
+                credentials.push(Cred::BasicAuth {
+                    username: user.map(|u| field(u, false)),
+                    password: pass.map(|p| field(p, true)),
+                });
+            }
+            if let Some(seed) = take(&mut secrets, "totp_seed") {
+                credentials.push(Cred::Totp {
+                    secret: field(seed, true),
+                });
+            }
+            if let Some(text) = take(&mut secrets, "note") {
+                credentials.push(Cred::Note {
+                    content: field(text, true),
+                });
+            }
+        }
+        ItemKind::Note => {
+            if let Some(text) = take(&mut secrets, "note") {
+                credentials.push(Cred::Note {
+                    content: field(text, true),
+                });
+            }
+        }
+        ItemKind::Card => credentials.push(Cred::CreditCard {
+            number: take(&mut secrets, "number").map(|v| field(v, true)),
+            verification_number: take(&mut secrets, "cvc").map(|v| field(v, true)),
+            pin: take(&mut secrets, "pin").map(|v| field(v, true)),
+            full_name: take(&mut fields, "cardholder").map(|v| field(v, false)),
+            card_type: take(&mut fields, "card_type").map(|v| field(v, false)),
+            expiry_date: take(&mut fields, "expiry").map(|v| field(v, false)),
+            valid_from: take(&mut fields, "valid_from").map(|v| field(v, false)),
+        }),
+        ItemKind::Passkey if fields.contains_key("rp_id") => credentials.push(Cred::Passkey {
+            rp_id: take(&mut fields, "rp_id").unwrap_or_default(),
+            credential_id: take(&mut fields, "credential_id"),
+            user_handle: take(&mut fields, "user_handle"),
+            user_name: take(&mut fields, "user_name"),
+            user_display_name: take(&mut fields, "user_display_name"),
+            key: take(&mut secrets, "private_key"),
+        }),
+        ItemKind::SshKey => credentials.push(Cred::SshKey {
+            private_key: take(&mut secrets, "private_key").map(|v| field(v, true)),
+            key_comment: take(&mut fields, "comment"),
+        }),
+        ItemKind::ApiCredential => credentials.push(Cred::ApiKey {
+            key: take(&mut secrets, "token").map(|v| field(v, true)),
+            username: username.take(),
+            key_type: take(&mut fields, "key_type"),
+            expiry_date: take(&mut fields, "expiry"),
+            valid_from: take(&mut fields, "valid_from"),
+        }),
+        ItemKind::Identity | ItemKind::Record | ItemKind::Passkey => {}
+    }
+    if !kind_kept {
+        dropped.push(not_carried(item, &format!("kind {}", kind_key(item.kind))));
+    }
+
+    let labels: BTreeMap<String, &'a str> = meta
+        .sections
+        .iter()
+        .flat_map(|s| s.fields.iter())
+        .map(|f| (f.value_key(), f.label.as_str()))
+        .collect();
+    let mut custom: Vec<Custom<'a>> = Vec::new();
+    if let Some(user) = username {
+        custom.push(Custom {
+            label: "username",
+            value: user,
+            field_type: "text",
+        });
+    }
+    for (key, value) in fields {
+        custom.push(Custom {
+            label: custom_label(key, &labels),
+            value,
+            field_type: "text",
+        });
+    }
+    for (key, value) in secrets {
+        custom.push(Custom {
+            label: custom_label(key, &labels),
+            value,
+            field_type: "concealed-string",
+        });
+    }
+    // The reader attaches custom fields only to the login-type work of an item. Next to a typed credential they
+    // would become a second item, so they are listed in the report instead.
+    let typed = credentials.iter().any(|c| {
+        matches!(
+            c,
+            Cred::CreditCard { .. }
+                | Cred::Passkey { .. }
+                | Cred::SshKey { .. }
+                | Cred::ApiKey { .. }
+        )
+    });
+    if typed {
+        dropped.extend(custom.iter().map(|c| not_carried(item, c.label)));
+    } else if !custom.is_empty() || credentials.is_empty() {
+        credentials.push(Cred::CustomFields { fields: custom });
+    }
+
+    if meta.folder.is_some() {
+        dropped.push(not_carried(item, "folder"));
+    }
+    if meta.template.is_some() {
+        dropped.push(not_carried(item, "template"));
+    }
+    for section in meta.sections.iter().filter(|s| !s.title.trim().is_empty()) {
+        dropped.push(not_carried(
+            item,
+            &format!("section `{}`", section.title.trim()),
+        ));
+    }
+    for key in meta.other.keys() {
+        dropped.push(not_carried(item, &format!("meta.{key}")));
+    }
+
+    CxfItem {
+        id: format!("rightpass-{}", n + 1),
+        title: item.title.as_str(),
+        favorite: meta.favorite.then_some(true),
+        scope: CxfScope {
+            urls: item.origins.iter().map(String::as_str).collect(),
+        },
+        tags: meta.tags.iter().map(String::as_str).collect(),
+        credentials,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_password_vault::{ItemMeta, SecretString};
+
+    fn item(kind: ItemKind, title: &str) -> ExportItem {
+        ExportItem {
+            collection: String::new(),
+            kind,
+            title: title.to_string(),
+            username: None,
+            origins: Vec::new(),
+            fields: BTreeMap::new(),
+            secrets: BTreeMap::new(),
+            meta: ItemMeta::default(),
+            versions_left_out: 0,
+        }
+    }
+
+    fn write(items: &[ExportItem]) -> Result<(Zeroizing<Vec<u8>>, ExportReport)> {
+        to_cxf(
+            items,
+            PlaintextAck::i_understand_this_writes_every_secret_unencrypted(),
+        )
+    }
+
+    #[test]
+    fn a_login_comes_back_through_the_reader() -> Result<()> {
+        let mut login = item(ItemKind::Login, "Example");
+        login.username = Some("ada".to_string());
+        login.origins = vec!["https://example.com".to_string()];
+        login
+            .secrets
+            .insert("password".to_string(), SecretString::new("pw-one-7".to_string()));
+        login
+            .secrets
+            .insert("note".to_string(), SecretString::new("a note".to_string()));
+        login
+            .fields
+            .insert("custom.pin_hint".to_string(), "first pet".to_string());
+        login.meta.tags = vec!["work".to_string()];
+        login.versions_left_out = 2;
+        let (bytes, report) = write(&[login])?;
+        assert_eq!(report.items, 1);
+        assert_eq!(report.versions_left_out, 2);
+        assert!(report.not_carried.is_empty());
+
+        let batch = crate::import(
+            SourceFormat::CredentialExchangeJson,
+            &bytes,
+            &Limits::default(),
+        )?;
+        assert_eq!(batch.items.len(), 1);
+        let back = &batch.items[0];
+        assert_eq!(back.title, "Example");
+        assert_eq!(back.username.as_deref(), Some("ada"));
+        assert_eq!(back.origins, vec!["https://example.com".to_string()]);
+        assert_eq!(
+            back.secrets.get("password").map(|s| s.expose()),
+            Some("pw-one-7")
+        );
+        assert_eq!(back.secrets.get("note").map(|s| s.expose()), Some("a note"));
+        assert_eq!(
+            back.fields.get("custom.pin_hint").map(String::as_str),
+            Some("first pet")
+        );
+        assert_eq!(back.fields.get("tags").map(String::as_str), Some("work"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_card_keeps_its_number_and_names_what_it_cannot_carry() -> Result<()> {
+        let mut card = item(ItemKind::Card, "Visa");
+        card.secrets.insert(
+            "number".to_string(),
+            SecretString::new("4111 1111 1111 1111".to_string()),
+        );
+        card.secrets.insert(
+            "note".to_string(),
+            SecretString::new("kept at home".to_string()),
+        );
+        card.fields
+            .insert("cardholder".to_string(), "ADA".to_string());
+        card.meta.folder = Some("Travel".to_string());
+        let (bytes, report) = write(&[card])?;
+        assert!(report.not_carried.contains(&NotCarried {
+            item: "Visa".to_string(),
+            field: "note".to_string(),
+        }));
+        assert!(report.not_carried.contains(&NotCarried {
+            item: "Visa".to_string(),
+            field: "folder".to_string(),
+        }));
+
+        let batch = crate::import(
+            SourceFormat::CredentialExchangeJson,
+            &bytes,
+            &Limits::default(),
+        )?;
+        let back = batch.items.iter().find(|i| i.kind == ItemKind::Card);
+        assert_eq!(
+            back.and_then(|c| c.secrets.get("number")).map(|s| s.expose()),
+            Some("4111 1111 1111 1111")
+        );
+        assert_eq!(
+            back.and_then(|c| c.fields.get("cardholder"))
+                .map(String::as_str),
+            Some("ADA")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_identity_with_only_custom_fields_is_written_as_a_readable_item() -> Result<()> {
+        let mut identity = item(ItemKind::Identity, "Passport");
+        identity
+            .fields
+            .insert("custom.number_hint".to_string(), "blue cover".to_string());
+        let (bytes, report) = write(&[identity])?;
+        assert_eq!(
+            report.not_carried,
+            vec![NotCarried {
+                item: "Passport".to_string(),
+                field: "kind identity".to_string(),
+            }]
+        );
+        let batch = crate::import(
+            SourceFormat::CredentialExchangeJson,
+            &bytes,
+            &Limits::default(),
+        )?;
+        assert_eq!(batch.items.len(), 1);
+        assert_eq!(batch.items[0].title, "Passport");
+        Ok(())
+    }
 }
