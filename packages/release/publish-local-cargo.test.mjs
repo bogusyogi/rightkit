@@ -18,6 +18,19 @@ test("a failing gate build, another tree, or another workspace is refused", () =
   assert.match(gateBuildProblems(passing({ workspaces: ["rightkit-llm"] }), { name, commit, tree }).join(), /lists no workspace rightkit-dictation-command-host/);
 });
 
+test("on Windows the commit is unpacked with the system's own tar, and its message is in the refusal", async () => {
+  const called = [];
+  const run = (cmd, args) => {
+    if (cmd !== "git") { called.push(cmd); return { status: 2, stderr: "tar: broken archive\n" }; }
+    if (args[0] === "rev-parse") return { status: 0, stdout: args[1].endsWith("^{tree}") ? tree : commit };
+    if (args[0] === "show") return { status: 0, stdout: `[package]\nname = "${name}"\nversion = "0.3.8"\n` };
+    return { status: 0, stdout: "" };
+  };
+  const options = { run, fetchImpl: async () => ({ status: 404, ok: false }), readStored: () => passing(), log: () => {}, platform: "win32", env: { SystemRoot: "C:\\Windows", Path: "C:\\Program Files\\Git\\usr\\bin" } };
+  await assert.rejects(publishLocalCargo(["--crate", name, "--commit", commit], options), /crate folder failed \(C:\\Windows\\System32\\tar\.exe\): tar: broken archive/);
+  assert.deepEqual(called, ["C:\\Windows\\System32\\tar.exe"]);
+});
+
 test("the retired --compile-report option is refused; --crate and --commit are required", () => {
   assert.throws(() => parseArgs(["--crate", name, "--commit", commit, "--compile-report", "r.json"]), /unknown option --compile-report/);
   assert.throws(() => parseArgs(["--commit", commit]), /--crate/);

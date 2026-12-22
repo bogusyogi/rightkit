@@ -45,7 +45,7 @@ test("only a build that carries the marker is refused", () => withApp(({ write }
 test("the dev entry point is found inside archives, and an unreadable archive is refused", () => withApp(({ tmp, write }) => {
   write("in/App.app/app", true);
   write("ok/App.app/app", false);
-  const tar = (folder, file) => { assert.equal(spawnSync("tar", ["-czf", path.join(tmp, file), "-C", path.join(tmp, folder), "."]).status, 0); return path.join(tmp, file); };
+  const tar = (folder, file) => { assert.equal(spawnSync(process.platform === "win32" ? path.join(process.env.SystemRoot, "System32", "tar.exe") : "tar", ["-czf", path.join(tmp, file), "-C", path.join(tmp, folder), "."]).status, 0); return path.join(tmp, file); };
   assert.throws(() => assertNoPrivateDevEntry([tar("in", "dev.app.tar.gz")], "here"), REFUSED);
   assertNoPrivateDevEntry([tar("ok", "app.tar.gz")], "here");
   assert.throws(() => assertNoPrivateDevEntry([gzipSync(binary(true))], "here"), REFUSED);
@@ -95,6 +95,13 @@ test("macPackage.devEntry builds with the app build's own Cargo inputs, after th
   assert.ok(text.indexOf("tauri") < text.indexOf("app-dev"), "the app is built first");
 }));
 
+test("a sidecar is built with the app build's minimum macOS version, so neither recompiles the other's crates", () => withApp(({ tmp }) => {
+  macApp(tmp, "14.0");
+  const text = stepsOf(expandMacPackageTarget(macTarget({ triple: "aarch64-apple-darwin", stageSidecars: true }), { appRoot: tmp, config: { app: "app", version: "1.0.0" }, env: {} }));
+  const start = text.indexOf("stage-sidecar");
+  const step = text.slice(start, text.indexOf("tauri", start));
+  assert.match(step, /MACOSX_DEPLOYMENT_TARGET[\\":]+14\.0/);
+}));
 test("the minimum macOS version follows Tauri: the macOS config wins and null sets none", () => withApp(({ tmp }) => {
   macApp(tmp, "14.0");
   const expand = () => stepsOf(expandMacPackageTarget(macTarget({ triple: "aarch64-apple-darwin", devEntry: DEV }), { appRoot: tmp, config: { app: "app", version: "1.0.0" }, env: {} }));

@@ -87,3 +87,7 @@ export function releaseArtifactPaths(config) {
   }
   return [...paths];
 }
+
+const GATE_HOME_PRUNE_JOB_HEAD = /^\n  gate-home-prune:\n    needs: \[ci\]\n    if: \$\{\{ needs\.ci\.result == 'success' && github\.ref_name == github\.event\.repository\.default_branch && inputs\.expected_sha == github\.sha \}\}\n    runs-on: ubuntu-[0-9.]+\n    timeout-minutes: \d+\n    permissions:\n      actions: write\n    steps:\n/;
+/** `@rightkit/ci`'s cache cleanup after a green run of the default branch's own tip. It deletes old caches, which takes `actions: write`, and runs no action. */
+export const isGateHomePruneJob = (jobSource) => GATE_HOME_PRUNE_JOB_HEAD.test(jobSource) && !/^\s*-?\s*uses:/m.test(jobSource);

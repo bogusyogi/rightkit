@@ -316,10 +316,14 @@ export function expandMacPackageTarget(target, { appRoot, config = {}, env = pro
     if (wrong) fail(`targets.mac.macPackage.triple is ${triple} but notarize.app is under ${wrong}; the built .app lives in the ${triple} directory`);
   }
   const override = { bundle: { createUpdaterArtifacts: false, macOS: { signingIdentity: null } } };
+  // Tauri exports its merged minimum system version (when it has one) to Cargo. A sidecar or dev entry built without it recompiles
+  // every shared C and Objective-C crate, and the app build then compiles them back.
+  const minimum = tauriMinimumMacos(path.resolve(appRoot, cwd, "src-tauri"));
+  const minimumEnv = minimum === null ? {} : { env: { MACOSX_DEPLOYMENT_TARGET: minimum } };
   const extras = buildExtras(spec, "targets.mac.macPackage", { postBuild: true });
   const sidecars = stageSidecarsSpec(spec.stageSidecars);
   if (sidecars) {
-    extras.prepare = [{ cmd: "right-release", args: ["stage-sidecar", "--target", triple, "--if-stale", ...(sidecars.config ? ["--config", sidecars.config] : [])] }, ...extras.prepare];
+    extras.prepare = [{ cmd: "right-release", args: ["stage-sidecar", "--target", triple, "--if-stale", ...(sidecars.config ? ["--config", sidecars.config] : [])], ...minimumEnv }, ...extras.prepare];
   }
   let helpers;
   if (spec.nativeHelpers !== undefined) {
@@ -340,10 +344,9 @@ export function expandMacPackageTarget(target, { appRoot, config = {}, env = pro
   args.push(...buildCargoArgs(extras));
   if (spec.devEntry !== undefined) {
     if (prebuilt) fail("targets.mac.macPackage.devEntry is built by the Tauri build recipe; a prebuilt app builds its own");
-    // Tauri exports its merged minimum system version (when it has one) and --config to Cargo; both are inputs of the library.
-    const minimum = tauriMinimumMacos(path.resolve(appRoot, cwd, "src-tauri"));
+    // Tauri exports --config to Cargo too; it is an input of the library.
     const devTriple = triple === "universal-apple-darwin" ? (process.arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin") : triple;
-    extras.postBuild.push(...devEntrySteps(spec.devEntry, { label: "targets.mac.macPackage.devEntry", spec, extras, triple: devTriple, cwd, appRoot, target, env: { ...(minimum === null ? {} : { MACOSX_DEPLOYMENT_TARGET: minimum }), TAURI_CONFIG: JSON.stringify(override) } }));
+    extras.postBuild.push(...devEntrySteps(spec.devEntry, { label: "targets.mac.macPackage.devEntry", spec, extras, triple: devTriple, cwd, appRoot, target, env: { ...minimumEnv.env, TAURI_CONFIG: JSON.stringify(override) } }));
   }
   const mapPath = targetRootMapper({ spec, appRoot, cwd, env, resolveTargetRoot, label: "targets.mac.macPackage", deferSplitTarget, ...(managedRoots ? { managedRoots } : {}) });
   const app = mapPath(target.notarize.app);

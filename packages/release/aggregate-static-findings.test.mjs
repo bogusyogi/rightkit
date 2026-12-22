@@ -101,7 +101,7 @@ test("one run over a multi-fault repository returns G28, CA-14 and a moved relea
 
 test("guardCommand passes the target app into source-switch-inventory (G31) during doctor and package while keeping clean sibling apps unaffected", async (t) => {
   const { guardCommand } = await import("./app-check.mjs");
-  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "rk-guard-g31-"));
+  const repo = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "rk-guard-g31-")));
   t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
   git(repo, "init", "-q", "-b", "main");
   const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true }); fs.writeFileSync(path.join(repo, rel), text); };

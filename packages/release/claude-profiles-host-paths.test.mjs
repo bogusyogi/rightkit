@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 import test from "node:test";
 import { realHostPaths, resolveManagedRoots } from "./managed-roots.mjs";
 import { locateManagedGate } from "./gate/go-door.mjs";
@@ -39,7 +40,7 @@ test("an ordinary custom HOME, LOCALAPPDATA or temp fixture is untouched", () =>
   const real = realHostPaths({ env, home: "D:\\fixture", tmp: "D:\\fixture\\Temp", ...winOpts });
   assert.deepEqual([real.redirected, real.home, real.localAppData, real.appData, real.tmpdir], [false, "D:\\fixture", "D:\\fixture\\Local", "D:\\fixture\\Roaming", "D:\\fixture\\Temp"]);
   assert.equal(hostRunnerApprovalsPath({ env: { APPDATA: "D:\\fixture\\Roaming" }, platform: "win32" }).startsWith("D:\\fixture\\Roaming"), true);
-  assert.equal(darwinKeyFile({ HOME: "/tmp/fixture-home" }, { file: "k" }), "/tmp/fixture-home/Library/Application Support/RightKit/k");
+  assert.equal(darwinKeyFile({ HOME: "/tmp/fixture-home" }, { file: "k" }), path.join("/tmp/fixture-home", "Library", "Application Support", "RightKit", "k"));
 });
 
 test("managed roots follow the real profile, not the redirected one", () => {
