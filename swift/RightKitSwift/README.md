@@ -310,7 +310,7 @@ In an XcodeGen `project.yml`:
 packages:
   RightKitSwift:
     url: https://github.com/bogusyogi/rightkit
-    exactVersion: "0.10.0"
+    exactVersion: "0.11.0"
 ```
 
 The URL is the public repository `bogusyogi/rightkit`; its root `Package.swift` exposes the same products as

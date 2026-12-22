@@ -22,6 +22,7 @@ import { installable, publishLocalNpm } from "./publish-local-npm.mjs";
 import { ensureLegacyTargetLink } from "./release-cache-mode.mjs";
 import { plantedTargets } from "./release-artifact-path.mjs";
 import { RightKitRegistryError } from "./rightkit-registry-resolver.mjs";
+import { refreshSignedAppManifests } from "./runtime-manifest-refresh.mjs";
 import { assertCleanSource } from "./source-gate.mjs";
 import { sidecarsMissingFromApp } from "./stage-sidecar.mjs";
 import { restoreUnsignedApp, treeDigests } from "./unsigned-app.mjs";
@@ -280,4 +281,17 @@ test("#2087: a sidecar block the staging step would refuse, and a bundled progra
   assert.match(ask({ sidecars: [{ ...engine, profiles: ["x"] }] }).join(), /profiles/);
   assert.deepEqual(ask({ sidecars: [engine] }), ["src-tauri/tauri.conf.json bundles binaries/stream, which no sidecar of the release config puts in place"]);
   assert.deepEqual(ask({ sidecars: [engine] }, { externalBin: { names: ["stream"] } }), []);
+});
+
+test("#722: signing the DMG leaves the runtime manifests of the stapled app alone; signing the app refreshes them (MailRight)", () => {
+  const manifest = "Contents/Resources/onnx/manifest.json";
+  const stale = JSON.stringify({ files: [{ path: "lib.dylib", sha256: sha("unsigned"), bytes: 8 }] });
+  const root = folder({ [`Demo.app/${manifest}`]: stale, "Demo.app/Contents/Resources/onnx/lib.dylib": "signed bytes", "Demo.dmg": "dmg" });
+  const [app, dmg] = ["Demo.app", "Demo.dmg"].map((name) => ({ file: path.join(root, name), options: [] }));
+  const read = () => fs.readFileSync(path.join(app.file, manifest), "utf8");
+  refreshSignedAppManifests({ phase: "dmg-signing", entries: [dmg], manifests: [manifest] });
+  assert.equal(read(), stale);
+  refreshSignedAppManifests({ phase: "signing", entries: [app], manifests: [manifest] });
+  assert.equal(JSON.parse(read()).files[0].sha256, sha("signed bytes"));
+  assert.throws(() => refreshSignedAppManifests({ phase: "signing", entries: [dmg], manifests: [manifest] }), /needs a \.app entry/);
 });

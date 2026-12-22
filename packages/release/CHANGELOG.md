@@ -1,4 +1,11 @@
 # Changelog
+## 0.6.120-rc.26
+- Changed: `right-release package` and `ship` accept an app the gate reused from an earlier commit (Adrian, 22 December 2026). A commit that changes no input of the app, such as one of test files, no longer stops the package. The gate's reply for the commit being packaged must still list every file with its SHA-256, and the seal names both commits: `commit` and `producer.builtCommit` (CodeRight).
+- Fixed: `right-release check` without `--workspace` says which workspaces to name, and its help lists only what it takes (CodeRight).
+
+## 0.6.120-rc.25
+- Fixed: a Mac app that declares `sign.runtimeManifests` can make its DMG. The manifests are refreshed while the app is signed, not again while the DMG is, which holds no app to refresh and stopped the package after notarizing (MailRight).
+
 ## 0.6.120-rc.24
 The last of the RightKit hook code is gone (Adrian, 20 and 22 December 2026). Every checkout on the Mac and the Dell was searched: none registers or calls it.
 - Removed: the `rightkit-agent-hook` command, `rightkit-gate install-hook`, `right-release hooks install`, and the `rightkit-hooks-retired` check. An app that still calls one of them has to drop the call.

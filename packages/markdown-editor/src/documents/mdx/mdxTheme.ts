@@ -4,6 +4,9 @@
 
 /** Frame custom property -> app theme token it mirrors. */
 export const MDX_THEME_TOKEN_MAP: Readonly<Record<string, string>> = {
+  "--vr-bg": "--reader-surface",
+  // The page's own `color-scheme`: a frame whose scheme differs from the app gets a white backing.
+  "--vr-scheme": "color-scheme",
   "--vr-fg": "--paper",
   "--vr-heading": "--paper",
   "--vr-link": "--copper",

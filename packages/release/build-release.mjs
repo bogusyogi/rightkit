@@ -234,6 +234,7 @@ try {
       verifyLockfileDigestForSeal({ repoRoot, sourceRoot, commit, lockfiles: storedApp.document.lockfiles });
     } catch (error) { fail(error.message); }
     console.error(`[right-release] stored unsigned app verified: ${storedApp.selected.workspace}/${storedApp.selected.step}, ${Object.keys(storedApp.expected).length} file(s) match the gate's SHA-256 map`);
+    if (storedApp.document.commit !== commit) console.error(`[right-release] the app was built at ${storedApp.document.commit}; the gate reused it for ${commit}, whose files change no input of it. The seal names both`);
   }
   // The sign half records the tools the build half recorded; it asks no cargo or rustc for a version.
   const toolVersions = signOnly ? resolveSignOnlyTools({ recorded: storedApp.document.tools, triples: storedApp.document.triples, projectType, toolOutput: commandOutput })
@@ -547,7 +548,7 @@ try {
           ? gateAdmissionRecord({ commit, stored: storedApp.stored, to: "compile", allowEmptyOutputs: true })
           : gateAdmissionRecord({ commit, stored: readGateStored({ commit, repo: repoRoot }) });
         if (signOnly && gateAdmission?.binding !== "producer") fail("the stored unsigned app produced no producer admission record; nothing was sealed");
-        sealRelease({ gateAdmission, lockfiles, repoRoot, configRoot: appRoot, managedCargoTarget, artifactPaths, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields: rightKitResolution ? registryManifestFields(rightKitResolution.snapshot, RELEASE_TOOL_VERSION) : undefined, splitSealSource: splitSource ? { commit: releaseSource.commit, tree: releaseSource.tree, snapshotAppRoot: appRoot, checkoutAppRoot: releaseSource.checkoutAppRoot } : null });
+        sealRelease({ gateAdmission, lockfiles, builtCommit: signOnly ? storedApp.document.commit : undefined, repoRoot, configRoot: appRoot, managedCargoTarget, artifactPaths, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields: rightKitResolution ? registryManifestFields(rightKitResolution.snapshot, RELEASE_TOOL_VERSION) : undefined, splitSealSource: splitSource ? { commit: releaseSource.commit, tree: releaseSource.tree, snapshotAppRoot: appRoot, checkoutAppRoot: releaseSource.checkoutAppRoot } : null });
         verifySealedRelease(sealedDir, { allowTestSeal: true });
         if (cacheMode === "shared") markCacheEntrySuccessful({ layout: sharedLayout });
         checkpoint(stateRoot, "sealed");
@@ -740,7 +741,7 @@ function sqlCipherFeatures(text) {
     .filter((value) => /sqlcipher|openssl/i.test(value));
 }
 
-function sealRelease({ gateAdmission = null, lockfiles, repoRoot = null, configRoot, managedCargoTarget, artifactPaths = null, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields, splitSealSource = null }) {
+function sealRelease({ gateAdmission = null, lockfiles, builtCommit, repoRoot = null, configRoot, managedCargoTarget, artifactPaths = null, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields, splitSealSource = null }) {
   const targetPrefix = "src-tauri/target/";
   const effectiveTargetPrefix = nativeLayout?.targetPrefix ?? targetPrefix;
   const resolveArtifactPath = artifactPaths?.mode === "split" ? (file) => {
@@ -902,7 +903,7 @@ function sealRelease({ gateAdmission = null, lockfiles, repoRoot = null, configR
     signing,
     files,
     final: { files },
-    ...(producerFiles !== null ? { producer: { files: producerFiles, ...(lockfiles ? { lockfiles } : {}) } } : {}),
+    ...(producerFiles !== null ? { producer: { files: producerFiles, ...(lockfiles ? { lockfiles } : {}), ...(builtCommit ? { builtCommit } : {}) } } : {}),
     routes,
     inputs: inputHashes,
     ...(gateAdmission ? { gateAdmission } : {}),

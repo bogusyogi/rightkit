@@ -1329,6 +1329,21 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   box-shadow: none;
 }
 
+/* The PDF password prompt takes its colours from the theme; its own defaults are light only. */
+.rk-pdf-password-backdrop {
+  --rk-pdf-chrome-bg: var(--panel-2);
+  --rk-pdf-ink: var(--paper);
+  --rk-pdf-muted: var(--muted);
+  --rk-pdf-border: var(--line);
+  --rk-pdf-control-border: var(--line);
+  --rk-pdf-accent-bg: var(--panel);
+  --rk-pdf-error: var(--danger);
+}
+.rk-pdf-password input {
+  background: var(--panel);
+  color: var(--paper);
+}
+
 /* Floating-panel glass — the same recipe on the elevated panel-2 token (chrome-2 inside
    .vr-chrome) for the command palette, the Aa + Appearance popovers, menu panels and the Info
    inspector. --vr-glass-rgb picks the tint channel; --vr-glass-solid is the surface the
@@ -1337,7 +1352,7 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   --vr-glass-rgb: var(--panel-2-rgb);
   --vr-glass-solid: var(--panel-2);
   border: 0.5px solid var(--line);
-  background: rgb(var(--vr-glass-rgb) / 0.82);
+  background: rgb(var(--vr-glass-rgb) / 0.95);
   -webkit-backdrop-filter: blur(16px) saturate(1.8);
   backdrop-filter: blur(16px) saturate(1.8);
   box-shadow:

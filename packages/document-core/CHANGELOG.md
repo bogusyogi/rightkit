@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- Fixed: changing the theme after an upgrade keeps the reading column. It went back to the old full width.
+
 ## 0.3.2
 
 - Changed: `suite-dark` uses darker neutral greys: frame and cards #1f1f1f, page #181818, hover #2c2c2c.

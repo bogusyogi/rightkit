@@ -103,6 +103,9 @@ public actor IdentitySyncCoordinator {
     private var lastWrite: Task<Void, Never>?
     /// How many store writes were queued.
     private var writes: UInt64 = 0
+    /// Reads are numbered as they start; a listing read before one already queued is out of date.
+    private var reads: UInt64 = 0
+    private var newestQueued: UInt64 = 0
     nonisolated let generation = IdentityGeneration()
 
     public init(source: IdentitySource, store: IdentityStoreClient, clearPolicy: IdentityClearPolicy = .onSignOutOnly) {
@@ -112,13 +115,21 @@ public actor IdentitySyncCoordinator {
     }
 
     public func handle(_ trigger: IdentitySyncTrigger) async -> IdentitySyncOutcome {
+        await handle(trigger) {}
+    }
+
+    /// `ending` runs with the end of the earlier refreshes, so none of them can put back what it forgets.
+    func handle(_ trigger: IdentitySyncTrigger, ending: @Sendable () -> Void) async -> IdentitySyncOutcome {
         switch IdentitySyncPlan.action(for: trigger, policy: clearPolicy) {
         case .none:
             // A lock that keeps the identities still ends the replaces that started before it.
-            if trigger == .locked { generation.advance() }
+            if trigger == .locked {
+                generation.advance()
+                ending()
+            }
             return .skipped("policy keeps the identities on \(trigger.rawValue)")
         case .clear:
-            return await clear {}
+            return await clear(removing: ending)
         case .replace:
             return await replace(since: generation.current)
         }
@@ -152,6 +163,8 @@ public actor IdentitySyncCoordinator {
 
     private func replace(since ticket: UInt64) async -> IdentitySyncOutcome {
         guard await store.isEnabled() else { return .skipped("extension is switched off") }
+        reads &+= 1
+        let read = reads
         let records: [IdentityRecord]
         do {
             records = try await source.identities()
@@ -160,6 +173,8 @@ public actor IdentitySyncCoordinator {
         }
         // No suspension between this check and joining the write chain, so a later clear is written after this.
         guard generation.current == ticket else { return Self.overtaken }
+        guard read > newestQueued else { return .skipped("overtaken by a newer listing") }
+        newestQueued = read
         let set = Set(records)
         if set == lastApplied { return .unchanged }
         // Unknown until the write lands.

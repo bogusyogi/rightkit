@@ -92,7 +92,8 @@ function buildIframeSrcDoc(sessionId: string): string {
   <meta http-equiv="Content-Security-Policy" content="${csp}" />
   <title>MDX preview</title>
   <style>
-    html,body{margin:0;padding:0;background:transparent;color:var(--vr-fg,#2d2923);font-family:Georgia,serif;font-size:16px;line-height:1.7;}
+    html{color-scheme:var(--vr-scheme,light);}
+    html,body{margin:0;padding:0;background:var(--vr-bg,transparent);color:var(--vr-fg,#2d2923);font-family:Georgia,serif;font-size:16px;line-height:1.7;}
     #root{box-sizing:border-box;width:100%;max-width:96rem;margin:0 auto;padding:2.5rem 3rem;min-height:100vh;}
     h1,h2,h3,h4,h5,h6{margin:1.15em 0 .55em;color:var(--vr-heading,#231f1a);font-weight:760;line-height:1.16;}
     h1{margin-top:0;font-size:2.7rem;} h2{font-size:2rem;} h3{font-size:1.55rem;}

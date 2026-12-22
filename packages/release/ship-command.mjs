@@ -100,7 +100,7 @@ export async function runShip({ platform, tier = null, configPath, dryRun = fals
   if (!stored || stored.early) throw new Error(`ship stopped before build: ${stored?.problems?.join("; ") || "gate stored returned no build report"}`);
   const selected = stored.ok === true ? selectStoredApp(stored, { commit, platform, allowMissing: true }) : null;
   if (selected) {
-    validateUnsignedApp(selected.metadata, { commit, platform, app: config.app, version: config.version });
+    validateUnsignedApp(selected.metadata, { platform, app: config.app, version: config.version });
     verifyLockfileDigestForSeal({ repoRoot, commit, lockfiles: selected.metadata.lockfiles });
     steps.push({ step: "build", status: "skipped", reason: `stored unsigned app already present for ${commit.slice(0, 12)}` });
     log(`[ship] build: skipped (stored unsigned app already present for ${commit.slice(0, 12)})`);

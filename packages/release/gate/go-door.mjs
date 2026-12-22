@@ -25,7 +25,7 @@ const REFUSED_FLAGS = Object.freeze({
   "--worktree": "the gate builds a commit, never a working folder",
 });
 const RETIRED_FLAGS = Object.freeze(["--unit", "--units-file", "--changed", "--base", "--receipt-dir", "--receipt-out", "--platform", "--nonce"]);
-const RETIRED_HINT = "pass --workspace <id> (a workspace id of the repository's gate.json), or nothing for the whole commit";
+const RETIRED_HINT = "pass --workspace <id> (a workspace id of the repository's gate.json), or every one: the gate checks only what is named";
 const VALUE_FLAGS = Object.freeze(["--to", "--repo", "--commit", "--workspace", "--rule-tier"]);
 const SHA = /^[0-9a-f]{40}$/;
 const RUN_ID = /^[A-Za-z0-9._-]+$/;
@@ -189,7 +189,8 @@ function runGate(argv, { cwd = process.cwd(), env = process.env, platform = proc
   if (observed) observed.reply = reply;
   for (const line of summary(reply, legacy)) out(line);
   if (code === 0) out(`rightkit-gate: ${label}: pass (RustRight gate, ${verb})`);
-  else err(`rightkit-gate: ${label}: ${code === 1 ? "the code failed" : "refused or not a pass"} (gate ${verb} exited ${code})`);
+  else if (reply?.error) err(`rightkit-gate: ${label}: ${reply.error}`);
+  if (code !== 0) err(`rightkit-gate: ${label}: ${code === 1 ? "the code failed" : "refused or not a pass"} (gate ${verb} exited ${code})`);
   return code;
 }
 

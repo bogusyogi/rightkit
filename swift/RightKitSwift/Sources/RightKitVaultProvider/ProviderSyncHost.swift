@@ -8,7 +8,8 @@ import Foundation
 // identities, so an identity never names a record the extension cannot yet fill. Removal clears the identities even when a
 // file step fails, and the failure is then thrown. A refresh that started before a lock, a sign-out or an invalidated key
 // sets no session key and writes no identities after it. A copy already being written at that moment is completed; a
-// sign-out then removes it.
+// sign-out then removes it. Await the lock, sign-out or invalidation before the next refresh, and refresh again after a
+// `failed` or an overtaken answer.
 
 @available(iOS 17.0, macOS 14.0, *)
 public final class ProviderSyncHost: @unchecked Sendable {
@@ -70,7 +71,8 @@ public final class ProviderSyncHost: @unchecked Sendable {
     @discardableResult
     public func vaultLocked() async -> IdentitySyncOutcome {
         endSession()
-        return await coordinator.handle(.locked)
+        let keyBox = self.keyBox
+        return await coordinator.handle(.locked) { keyBox.clear() }
     }
 
     /// The account left this device: the copy, the key and every identity go. The identities are cleared even when a file
@@ -94,7 +96,8 @@ public final class ProviderSyncHost: @unchecked Sendable {
     @discardableResult
     public func rootKeyInvalidated() async -> IdentitySyncOutcome {
         endSession()
-        return await coordinator.handle(.rootKeyInvalidated)
+        let keyBox = self.keyBox
+        return await coordinator.handle(.rootKeyInvalidated) { keyBox.clear() }
     }
 
     /// Ends what earlier refreshes may write, then forgets the key.
