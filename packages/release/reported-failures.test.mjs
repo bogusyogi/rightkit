@@ -177,7 +177,7 @@ test("L266: npm publish says published only when an install can resolve the vers
   let published = false;
   const said = [];
   const run = (command, args) => {
-    if (command === "git") return { status: 0, stdout: args[0] === "rev-parse" ? `${"a".repeat(40)}\n` : args[0] === "show" ? JSON.stringify(manifest) : "" };
+    if (command === "git") return { status: 0, stdout: args[0] === "rev-parse" ? `${"a".repeat(40)}\n` : args[0] !== "show" ? "" : args[1].endsWith(".gate.toml") ? "" : JSON.stringify(manifest) };
     if (command === "tar") return { status: 0, stdout: JSON.stringify(manifest) };
     if (command === "curl") return !published ? { status: 0, stdout: "{}\n404" } : args.at(-1).endsWith("/9.9.9") ? { status: 0, stdout: `${JSON.stringify({ version: "9.9.9", dist: { shasum } })}\n200` } : { status: 0, stdout: JSON.stringify({ versions: {}, "dist-tags": {} }) };
     if (args.includes("publish") || command === "npm") published = true;
