@@ -21,6 +21,7 @@ export * from "./hooks/useRemoteImages.js";
 export * from "./hooks/useSearchCoverage.js";
 export * from "./hooks/useSearchRouting.js";
 export * from "./hooks/useSend.js";
+export * from "./hooks/useTextFind.js";
 export * from "./hooks/useThreadView.js";
 export * from "./lib/attachmentPdf.js";
 export * from "./lib/attachmentTypes.js";

@@ -30,17 +30,19 @@ export interface SearchProvider {
   next(): SearchResult;
   prev(): SearchResult;
   close(): void;
+  /** Told the new result when the searched text changes under a query (a message opens or closes). */
+  subscribe?(listener: (result: SearchResult) => void): () => void;
   supportsMatchCase?: boolean;
   supportsWholeWord?: boolean;
 }
 
-/** Per-iframe search surface registered by each EmailFrame; aggregated by the
- *  coordinator. `paint(activeLocalIndex)` highlights this iframe's matches, with
- *  one optionally active (-1 = none active in this iframe). */
+/** Search surface of one message (an EmailFrame or a plain-text body); aggregated by the
+ *  coordinator. `paint(activeLocalIndex)` highlights this surface's matches, with
+ *  one optionally active (-1 = none active here). */
 export interface IframeFind {
-  el(): HTMLIFrameElement | null;
+  el(): HTMLElement | null;
   search(query: string, opts: SearchOptions): number;
-  paint(activeLocalIndex: number): void;
+  paint(activeLocalIndex: number, scroll?: boolean): void;
   clear(): void;
 }
 

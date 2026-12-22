@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- Reader: oldest-first preference, end-of-thread reply actions and paged long threads; find follows opened messages, plain text included (`useTextFind`); bodies are prepared once; a malformed `cid:` no longer throws; `openExternal` writes spaces as %20.
 - Add `outboxSendAgain` and `sendQueuedAgain` for a send that used up its attempts; `OutboxRow` gains `attempts` and `given_up`.
 - **Breaking:** the screens left the package; the app draws its own over the models. Removed: the inbox, reader, compose and sidebar views, `Icons`, `AccountSwitcher`, `AttachmentPreviewModal`, `AttachmentPdfPreview`, `AttachmentTypeIcon`, `FindBar`, `ComposeEditor`, `RecipientField`, `RecipientSuggestions`, `BuildInfoLine`, `HeldWorkBar`, `HeldWorkDialog` (the `useHeldWork` model stays), `useCompose`, the five wrapped workspace views and all page CSS. `./components/AccountSwitcher` and `./components/Icons` are no longer exported.
 - `MailWorkspaceProvider` takes an optional `AccountSwitcher`; without it the workspace screens show none.

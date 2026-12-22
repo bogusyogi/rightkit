@@ -45,11 +45,8 @@ pub async fn open_external(url: String) -> Result<(), String> {
         return Err("refusing to open a non-web URL".into());
     }
     // A space can smuggle extra arguments to shell-backed URL handlers on some platforms
-    // (RA-21); the shell's check covers control characters, not the space.
-    if u.contains(' ') {
-        return Err("refusing to open a URL containing whitespace or control characters".into());
-    }
+    // (RA-21), so none reaches the handler: each is written %20.
     // The system handler spawns a process and can stall: keep it off the command thread.
-    let u = u.to_string();
+    let u = u.replace(' ', "%20");
     run_blocking("open_external", move || SystemOpener.open(&u)).await?
 }

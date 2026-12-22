@@ -132,6 +132,7 @@ export function createFields(set: StoreSet): Omit<AppState, StoreActionKey> {
       labelId: "",
     },
     expandAll: getPref("expandAll"),
+    oldestFirst: getPref("oldestFirst"),
     readingPane: getPref("readingPane"),
     multiInbox: getPref("multiInbox"),
     keymap: loadKeymap(),
