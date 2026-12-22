@@ -1,0 +1,1047 @@
+//! Keeps one unlocked vault and one [`SyncClient`] in line, on whatever thread holds them: a desktop engine's sync thread
+//! (`driver`) or a browser's web worker (`rightkit-vault-wasm`).
+//!
+//! * vault to sync: collections and their key epochs are registered and wrapped, revisions the vault wrote are queued,
+//!   items it deleted become tombstones, and a revocation this device made rotates the collections it owes. A revision
+//!   that does not follow the synced heads is held back, never forced.
+//! * sync to vault: keys that arrived by wrap are adopted, and verified revisions and tombstones are applied in log
+//!   order. What the vault refuses is refused for good; what misses a key waits.
+//! * A rollback, a fork and the end of this device's membership halt it until the person acts.
+//! * The saved state ([`Mirror::save`]) holds the pins and ciphertext, no key. A damaged state is an error, never a
+//!   fresh start: that would forget every rollback protection.
+use std::collections::BTreeSet;
+
+use rightkit_password_vault::{
+    CollectionKeyExport, Error as VaultError, RevisionEnvelope, Vault,
+};
+use serde_json::{json, Value};
+
+use crate::{
+    Config as SyncConfig, DeviceKeys, Error as SyncError, KeyWrap, OpKind, RefusalCode, SignedOp,
+    Snapshot, SyncClient, SyncReport, SyncServer, TransportError,
+};
+
+/// A full reconcile against the vault every this many passes.
+const RECONCILE_EVERY: u32 = 10;
+/// Exports that could not be queued yet. Past this the oldest is dropped (a reconcile exports the head again).
+const MAX_DEFERRED: usize = 512;
+
+/// Reaches the unlocked vault for one step at a time, so a lock is never held across a request.
+pub trait Door {
+    fn with<R>(&mut self, step: impl FnOnce(&mut Vault) -> Result<R, Fail>) -> Result<R, Fail>;
+}
+
+impl Door for Vault {
+    fn with<R>(&mut self, step: impl FnOnce(&mut Vault) -> Result<R, Fail>) -> Result<R, Fail> {
+        step(self)
+    }
+}
+
+/// Why a saved state cannot be used: a code and words.
+pub type LoadError = (String, String);
+
+pub(crate) fn load_error(code: &str, message: impl Into<String>) -> LoadError {
+    (code.to_string(), message.into())
+}
+
+pub struct Mirror {
+    pub(crate) client: SyncClient,
+    /// The name of a collection that never leaves this device.
+    reserved: Option<&'static str>,
+    /// Collections whose key this client has been registered with (and wrapped to the other devices).
+    pub(crate) registered: BTreeSet<String>,
+    pub(crate) halt: Option<Halt>,
+    pub(crate) deferred: Vec<Export>,
+    pub(crate) diverged: BTreeSet<String>,
+    pub(crate) refused_imports: BTreeSet<String>,
+    pub(crate) unsaved: bool,
+    import_due: bool,
+    purge_due: bool,
+    pub(crate) import_waiting: usize,
+    passes: u32,
+    /// The vault locked under a step: nothing more can be done until it is opened again.
+    pub(crate) locked: bool,
+    pub(crate) problem: Option<String>,
+    pub(crate) last: Last,
+    pub(crate) counters: Counters,
+}
+
+impl Mirror {
+    pub fn new(client: SyncClient, reserved: Option<&'static str>) -> Mirror {
+        Mirror {
+            client,
+            reserved,
+            registered: BTreeSet::new(),
+            halt: None,
+            deferred: Vec::new(),
+            diverged: BTreeSet::new(),
+            refused_imports: BTreeSet::new(),
+            unsaved: true,
+            import_due: true,
+            purge_due: false,
+            import_waiting: 0,
+            passes: 0,
+            locked: false,
+            problem: None,
+            last: Last {
+                code: "starting",
+                message: "sync is starting".to_string(),
+                at: None,
+                retry_at: None,
+            },
+            counters: Counters::default(),
+        }
+    }
+
+    /// The state [`Mirror::save`] wrote for this account under the same `format`.
+    pub fn load(
+        bytes: &[u8],
+        format: &str,
+        account: &str,
+        keys: DeviceKeys,
+        reserved: Option<&'static str>,
+    ) -> Result<Mirror, LoadError> {
+        let (client, registered, halt) = load_state(bytes, format, account, keys)?;
+        Ok(Mirror {
+            registered,
+            halt,
+            ..Mirror::new(client, reserved)
+        })
+    }
+
+    pub fn save(&self, format: &str) -> Result<Vec<u8>, String> {
+        encode_state(
+            format,
+            self.client.account(),
+            self.halt.and_then(Halt::persisted),
+            &self.registered,
+            self.client.snapshot(),
+        )
+    }
+
+    pub fn client(&self) -> &SyncClient {
+        &self.client
+    }
+
+    /// May a pass run? After a halt only a person's own try goes on, and only when the halt was the server's claim.
+    pub fn may_pass(&mut self, manual: bool) -> bool {
+        match self.halt {
+            None => true,
+            Some(Halt::ServerContradictsRoster) if manual => {
+                self.halt = None;
+                true
+            }
+            Some(_) => false,
+        }
+    }
+
+    /// One pass: what the vault wrote goes out, what other devices wrote comes in. Read the outcome from `status`.
+    pub fn pass<D: Door>(
+        &mut self,
+        door: &mut D,
+        server: &dyn SyncServer,
+        manual: bool,
+        now_ms: u64,
+    ) {
+        if !self.may_pass(manual) {
+            return;
+        }
+        self.problem = None;
+        self.passes = self.passes.saturating_add(1);
+        if manual || self.passes == 1 || self.passes.is_multiple_of(RECONCILE_EVERY) {
+            if let Err(fail) = self.reconcile(door) {
+                self.fail(fail);
+            }
+        }
+        if !self.locked {
+            if let Err(fail) = self.rotations(door) {
+                self.fail(fail);
+            }
+            self.retry_deferred(door);
+            let now = now_ms / 1000;
+            match self.client.sync(server, now_ms) {
+                Ok(report) => self.accept(report, now),
+                Err(error) => self.refused(&error),
+            }
+            if self.halt.is_none() && (self.import_due || self.purge_due) {
+                if let Err(fail) = self.import_remote(door, now) {
+                    self.fail(fail);
+                }
+            }
+        }
+        self.unsaved = true;
+    }
+
+    /// Did the last pass finish with nothing left to tell the server about the device list?
+    pub fn settled(&self) -> bool {
+        self.last.code == "ok" && self.client.pending_roster_entries().is_empty()
+    }
+
+    /// Takes over the collection keys a recovery code's device holds.
+    pub fn adopt_recovery(
+        &mut self,
+        recovery: &DeviceKeys,
+        wraps: &[KeyWrap],
+    ) -> crate::Result<usize> {
+        self.unsaved = true;
+        self.import_due = true;
+        self.client.adopt_recovery_wraps(recovery, wraps)
+    }
+
+    /// Makes `recovery` the account's one recovery device and rotates what the old one's end owes.
+    pub fn replace_recovery<D: Door>(
+        &mut self,
+        door: &mut D,
+        recovery: &DeviceKeys,
+    ) -> Result<(), Fail> {
+        self.client.enroll_recovery(recovery)?;
+        self.unsaved = true;
+        self.rotations(door).map(|_| ())
+    }
+
+    /// What a window shows of sync, without secrets.
+    pub fn status(&self) -> Value {
+        let state = if self.halt.is_some() {
+            "halted"
+        } else {
+            match self.last.code {
+                "ok" => "idle",
+                "starting" => "starting",
+                "backoff" => "backoff",
+                _ => "error",
+            }
+        };
+        let delete_conflicts = self
+            .client
+            .conflicts()
+            .iter()
+            .filter(|view| view.heads.iter().any(|h| h.kind == OpKind::Delete))
+            .count();
+        json!({
+            "root_device": self.client.roster().root().as_str(),
+            "state": state,
+            "code": self.halt.map_or(self.last.code, Halt::code),
+            "message": self.last.message,
+            "problem": self.problem,
+            "account": self.client.account(),
+            "device_id": self.client.id().as_str(),
+            "member": self.client.is_member(),
+            "last_sync_at": self.last.at,
+            "retry_at": self.last.retry_at,
+            "head_seq": self.client.applied_seq(),
+            "pinned_seq": self.client.pinned_seq(),
+            "pending_ops": self.client.pending_ops().len(),
+            "conflicts": self.client.conflicts().len(),
+            "delete_conflicts": delete_conflicts,
+            "refused_ops": self.client.refused().len(),
+            "rotation_owed": self.client.rotation_demands().len(),
+            "active_devices": self.client.roster().active_ids().len(),
+            "deferred_exports": self.deferred.len(),
+            "diverged_exports": self.diverged.len(),
+            "dropped_exports": self.counters.overflow,
+            "import_waiting": self.import_waiting,
+            "import_refused": self.refused_imports.len(),
+            "rejected_ops": self.counters.rejected,
+            "roster_refused": self.counters.roster_refused,
+            "wraps_refused": self.counters.wraps_refused,
+            "roster_contention": self.counters.contention,
+        })
+    }
+
+    pub(crate) fn fail(&mut self, fail: Fail) {
+        match fail {
+            Fail::Locked => self.locked = true,
+            Fail::Other(message) => self.problem = Some(message),
+        }
+    }
+
+    pub(crate) fn accept(&mut self, report: SyncReport, now: u64) {
+        self.counters.rejected += report.rejected.len();
+        self.counters.roster_refused += report.roster_refused.len();
+        self.counters.wraps_refused += report.wraps_refused;
+        self.counters.contention = report.roster_contention;
+        if report.pulled_ops > 0 || report.wraps_accepted > 0 {
+            self.import_due = true;
+        }
+        if report.purged_items > 0 {
+            self.purge_due = true;
+        }
+        let waiting = report.deferred_until_ms;
+        self.last = Last {
+            code: if waiting.is_some() { "backoff" } else { "ok" },
+            message: if waiting.is_some() {
+                "sync is waiting out a retry delay".to_string()
+            } else {
+                "synced".to_string()
+            },
+            at: if waiting.is_some() {
+                self.last.at
+            } else {
+                Some(now)
+            },
+            retry_at: waiting.map(|ms| ms / 1000),
+        };
+    }
+
+    /// A failed pass. A rollback, a fork and the end of this device's membership stop sync until the person acts: a
+    /// rollback is never retried. A server that contradicts the roster stops automatic passes; only the person's
+    /// `vault.sync.now` tries again.
+    pub(crate) fn refused(&mut self, error: &SyncError) {
+        self.halt = Halt::from_error(error);
+        self.last = Last {
+            code: code_for(error),
+            message: error.to_string(),
+            at: self.last.at,
+            retry_at: None,
+        };
+    }
+
+    pub(crate) fn retry_deferred<D: Door>(&mut self, door: &mut D) {
+        for export in std::mem::take(&mut self.deferred) {
+            self.enqueue(door, export);
+        }
+    }
+
+    /// Brings the client in line with the vault: collections and their key epochs, revisions the engine wrote that
+    /// never reached the queue, and items the vault deleted.
+    pub(crate) fn reconcile<D: Door>(&mut self, door: &mut D) -> Result<(), Fail> {
+        let client = &self.client;
+        let reserved = self.reserved;
+        let facts = door.with(|v| gather(v, client, reserved))?;
+        for collection in &facts.collections {
+            self.sync_collection(collection);
+        }
+        for export in facts.exports {
+            if !self
+                .deferred
+                .iter()
+                .any(|d| d.vault_revision == export.vault_revision)
+            {
+                self.enqueue(door, export);
+            }
+        }
+        for (collection, item) in facts.deleted {
+            self.delete(&collection, &item);
+        }
+        Ok(())
+    }
+
+    /// Registers a collection's keys with the client, or moves the client to the vault's newer epoch.
+    pub(crate) fn sync_collection(&mut self, collection: &CollectionFacts) {
+        self.client
+            .set_collection_name(&collection.id, &collection.name);
+        let first = !self.registered.contains(&collection.id);
+        for key in &collection.keys {
+            let epoch = key.epoch();
+            let have = self.client.key_book().current_epoch(&collection.id);
+            let result: Result<(), SyncError> = if first {
+                if epoch < collection.current {
+                    self.client
+                        .load_collection_key(&collection.id, epoch, key.expose())
+                } else if epoch == collection.current {
+                    match self
+                        .client
+                        .register_collection_at(&collection.id, epoch, key.expose())
+                    {
+                        // `Refused`: the collection is already registered (its key arrived by wrap first).
+                        Ok(_) | Err(SyncError::Refused(_)) => {
+                            self.registered.insert(collection.id.clone());
+                            self.unsaved = true;
+                            Ok(())
+                        }
+                        Err(e) => Err(e),
+                    }
+                } else {
+                    Ok(())
+                }
+            } else {
+                match have {
+                    None => self
+                        .client
+                        .load_collection_key(&collection.id, epoch, key.expose()),
+                    Some(h) if epoch == h.saturating_add(1) && epoch == collection.current => self
+                        .client
+                        .rotate_collection_at(&collection.id, epoch, key.expose())
+                        .map(|_| ()),
+                    Some(h) if epoch > h => {
+                        self.client
+                            .load_collection_key(&collection.id, epoch, key.expose())
+                    }
+                    Some(_) => Ok(()),
+                }
+            };
+            if let Err(e) = result {
+                self.problem = Some(format!("collection keys: {e}"));
+            }
+        }
+    }
+
+    /// Queues a revision the vault wrote. Held back, never forced, when the vault's parents are not the heads this
+    /// client has: queuing it would make a silent last-writer-wins of a fork the vault shows as a conflict.
+    pub fn enqueue<D: Door>(&mut self, door: &mut D, export: Export) {
+        let export = if self.diverges(&export) {
+            match self.supersede(door, &export) {
+                Ok(Some(newer)) => newer,
+                Ok(None) => export,
+                Err(fail) => {
+                    self.fail(fail);
+                    export
+                }
+            }
+        } else {
+            export
+        };
+        if self.diverges(&export) {
+            self.diverged.insert(export.vault_revision.clone());
+            self.defer(
+                export,
+                "the revision does not follow the synced heads".to_string(),
+            );
+            return;
+        }
+        let queued = self.client.put_revision(
+            &export.collection,
+            &export.item,
+            &export.vault_revision,
+            export.epoch,
+            export.bytes.clone(),
+        );
+        match queued {
+            Ok(_) => {
+                self.diverged.remove(&export.vault_revision);
+                self.unsaved = true;
+            }
+            // Bound already: a reconcile and a write raced, and one of them won.
+            Err(SyncError::Refused("that vault revision is already bound")) => {}
+            Err(e) => self.defer(export, e.to_string()),
+        }
+    }
+
+    /// The vault may have replaced the synced revision more than once since: its one head then goes out naming the
+    /// synced heads as its parents. `None` while a synced head has not reached the vault or the vault shows a conflict.
+    pub(crate) fn supersede<D: Door>(&self, door: &mut D, export: &Export) -> Result<Option<Export>, Fail> {
+        let Some(view) = self.client.item(&export.collection, &export.item) else {
+            return Ok(None);
+        };
+        let map = self.client.revision_map();
+        let Some(replaced) = view
+            .heads
+            .iter()
+            .map(|h| map.vault_revision(&h.revision).map(str::to_string))
+            .collect::<Option<Vec<String>>>()
+        else {
+            return Ok(None);
+        };
+        door.with(|v| {
+            match v.heads(&export.item).as_deref() {
+                Ok([head]) if !head.tombstone => {}
+                Err(VaultError::Locked) => return Err(Fail::Locked),
+                _ => return Ok(None),
+            }
+            match v.export_superseding(&export.item, &replaced) {
+                Ok(envelope) => Ok(Some(export_of(&envelope)?)),
+                Err(VaultError::Locked) => Err(Fail::Locked),
+                Err(_) => Ok(None),
+            }
+        })
+    }
+
+    pub(crate) fn defer(&mut self, export: Export, why: String) {
+        self.problem = Some(format!("a change is waiting to be queued: {why}"));
+        if self
+            .deferred
+            .iter()
+            .any(|d| d.vault_revision == export.vault_revision)
+        {
+            return;
+        }
+        if self.deferred.len() >= MAX_DEFERRED {
+            self.deferred.remove(0);
+            self.counters.overflow += 1;
+        }
+        self.deferred.push(export);
+    }
+
+    /// Whether the revision's vault parents, translated to sync revisions, are not exactly the item's sync heads.
+    pub(crate) fn diverges(&self, export: &Export) -> bool {
+        let Some(view) = self.client.item(&export.collection, &export.item) else {
+            return false;
+        };
+        let heads: BTreeSet<&str> = view.heads.iter().map(|h| h.revision.as_str()).collect();
+        match self.client.revision_map().sync_parents(&export.parents) {
+            Some(parents) => {
+                parents
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<BTreeSet<&str>>()
+                    != heads
+            }
+            None => true,
+        }
+    }
+
+    pub fn delete(&mut self, collection: &str, item: &str) {
+        match self.client.delete(collection, item) {
+            Ok(_) => self.unsaved = true,
+            Err(SyncError::UnknownItem | SyncError::ItemTombstoned) => {}
+            Err(e) => self.problem = Some(format!("a delete could not be queued: {e}")),
+        }
+    }
+
+    /// The user resolved a conflict in the vault. The merge goes out naming every sync head as a parent; if the
+    /// client sees no conflict it falls back to an ordinary write (and the divergence guard).
+    pub fn resolve<D: Door>(&mut self, door: &mut D, collection: &str, item: &str, export: Option<Export>) {
+        match export {
+            Some(export) => {
+                let merged = self
+                    .client
+                    .resolve(collection, item, Some(export.bytes.clone()));
+                let bound = match merged {
+                    Ok(receipt) => self.client.bind_remote(
+                        &receipt.revision,
+                        &export.vault_revision,
+                        export.epoch,
+                    ),
+                    Err(e) => Err(e),
+                };
+                match bound {
+                    Ok(()) => self.unsaved = true,
+                    Err(_) => self.enqueue(door, export),
+                }
+            }
+            None => match self.client.resolve(collection, item, None) {
+                Ok(_) => self.unsaved = true,
+                Err(_) => self.delete(collection, item),
+            },
+        }
+    }
+
+    /// The revoker rotates: every collection that owes a new epoch because of a revocation this device made gets
+    /// one in the vault, and the client wraps it to the devices that remain.
+    pub(crate) fn rotations<D: Door>(&mut self, door: &mut D) -> Result<usize, Fail> {
+        let me = self.client.id().clone();
+        let owed: Vec<_> = self
+            .client
+            .rotation_demands()
+            .into_iter()
+            .filter(|d| d.revoked_by == me)
+            .collect();
+        let mut done = 0;
+        for demand in owed {
+            let fresh = door.with(|v| {
+                // Already past the epoch the revoked device holds (a reconcile will load it).
+                match v.collection_epoch(&demand.collection) {
+                    Ok(epoch) if epoch <= demand.from_epoch => {}
+                    Ok(_) | Err(VaultError::Unknown(_)) => return Ok(None),
+                    Err(e) => return Err(e.into()),
+                }
+                let epoch = v.rotate_collection(&demand.collection)?;
+                Ok(Some(v.export_collection_key(&demand.collection, epoch)?))
+            })?;
+            if let Some(key) = fresh {
+                self.client
+                    .rotate_collection_at(&demand.collection, key.epoch(), key.expose())?;
+                self.unsaved = true;
+                done += 1;
+            }
+        }
+        Ok(done)
+    }
+
+    /// Applies what the pass verified: collection keys that arrived by wrap, then every revision and tombstone
+    /// another device wrote, in log order, so a revision's parents are in the vault before it is. A tombstone is
+    /// applied only where it is the item's one head, and only after the sync layer verified it.
+    pub(crate) fn import_remote<D: Door>(&mut self, door: &mut D, now: u64) -> Result<(), Fail> {
+        let client = &self.client;
+        door.with(|v| adopt_keys(v, client, &self.registered))?;
+        let plan = self.plan_import();
+        let purge = self.purge_due;
+        let imported = door.with(|v| apply_incoming(v, &plan, purge, now))?;
+        for (sync_revision, vault_revision, epoch) in &imported.bound {
+            if let Err(e) = self
+                .client
+                .bind_remote(sync_revision, vault_revision, *epoch)
+            {
+                self.problem = Some(format!("a revision could not be bound: {e}"));
+            }
+        }
+        self.refused_imports.extend(imported.refused);
+        self.import_waiting = imported.waiting;
+        self.import_due = imported.waiting > 0;
+        self.purge_due = false;
+        self.unsaved = true;
+        Ok(())
+    }
+
+    pub(crate) fn plan_import(&self) -> Vec<Incoming> {
+        let refused: BTreeSet<String> = self
+            .client
+            .refused()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        let me = self.client.id().clone();
+        let map = self.client.revision_map();
+        let mut plan: Vec<Incoming> = self
+            .client
+            .snapshot()
+            .ops
+            .into_iter()
+            .filter_map(|stored| {
+                let seq = stored.server_seq?;
+                let op = stored.op;
+                if op.device == me
+                    || op.account != self.client.account()
+                    || refused.contains(&op.op_id)
+                    || self.refused_imports.contains(&op.revision)
+                {
+                    return None;
+                }
+                match op.kind {
+                    OpKind::Put if map.vault_revision(&op.revision).is_some() => return None,
+                    OpKind::Delete if !self.is_clean_delete(&op) => return None,
+                    _ => {}
+                }
+                Some(Incoming {
+                    seq,
+                    sync_revision: op.revision,
+                    kind: op.kind,
+                    collection: op.collection,
+                    item: op.item,
+                    epoch: op.key_epoch,
+                    ciphertext: op.ciphertext,
+                })
+            })
+            .collect();
+        plan.sort_by_key(|incoming| incoming.seq);
+        plan
+    }
+
+    /// The tombstone is the item's one head: nothing concurrent with it, so the vault may delete.
+    pub(crate) fn is_clean_delete(&self, op: &SignedOp) -> bool {
+        self.client
+            .item(&op.collection, &op.item)
+            .is_some_and(|view| {
+                view.heads.len() == 1 && view.heads.iter().all(|h| h.revision == op.revision)
+            })
+    }
+}
+
+/// The status code of a sync error. `rollback`, `fork`, `self_revoked` and `server_contradicts_roster` are distinct
+/// on purpose: each needs a different reaction from the person.
+pub(crate) fn code_for(error: &SyncError) -> &'static str {
+    match error {
+        SyncError::Rollback => "rollback",
+        SyncError::Fork => "fork",
+        SyncError::SelfRevoked => "self_revoked",
+        SyncError::ServerContradictsRoster => "server_contradicts_roster",
+        SyncError::NonContiguous | SyncError::CheckpointMismatch => "inconsistent",
+        SyncError::Transport(TransportError::Unavailable { .. }) => "offline",
+        SyncError::Transport(TransportError::Refused {
+            code: RefusalCode::Auth(_),
+            ..
+        }) => "auth",
+        SyncError::Transport(TransportError::Refused { .. })
+        | SyncError::Transport(TransportError::Rejected(_)) => "server_refused",
+        _ => "error",
+    }
+}
+
+/// Why a step could not finish. `Locked` ends the actor: the vault locked under it.
+pub enum Fail {
+    Locked,
+    Other(String),
+}
+
+impl From<VaultError> for Fail {
+    fn from(error: VaultError) -> Fail {
+        match error {
+            VaultError::Locked => Fail::Locked,
+            other => Fail::Other(other.to_string()),
+        }
+    }
+}
+
+impl From<SyncError> for Fail {
+    fn from(error: SyncError) -> Fail {
+        Fail::Other(error.to_string())
+    }
+}
+
+/// One vault revision, exported right after the vault wrote it.
+pub struct Export {
+    pub(crate) collection: String,
+    pub(crate) item: String,
+    pub(crate) vault_revision: String,
+    pub(crate) epoch: u64,
+    /// The vault ids of the revision's parents (`RevisionEnvelope::parents`).
+    pub(crate) parents: Vec<String>,
+    /// `RevisionEnvelope::to_bytes`: ciphertext only.
+    pub(crate) bytes: Vec<u8>,
+}
+
+/// The single live head of `item`, exported. `None` when the item is absent, deleted or in conflict, and (with
+/// `client`) when the head is already bound to a sync revision.
+pub fn export_head(
+    vault: &mut Vault,
+    item: &str,
+    client: Option<&SyncClient>,
+) -> Result<Option<Export>, Fail> {
+    let heads = match vault.heads(item) {
+        Ok(heads) => heads,
+        Err(VaultError::Unknown(_)) => return Ok(None),
+        Err(other) => return Err(other.into()),
+    };
+    let head = match heads.as_slice() {
+        [only] if !only.tombstone => only,
+        _ => return Ok(None),
+    };
+    if client.is_some_and(|c| c.revision_map().sync_revision(&head.revision).is_some()) {
+        return Ok(None);
+    }
+    let envelope = vault.export_revision(item, &head.revision)?;
+    export_of(&envelope).map(Some)
+}
+
+pub(crate) fn export_of(envelope: &RevisionEnvelope) -> Result<Export, Fail> {
+    Ok(Export {
+        collection: envelope.collection().to_string(),
+        item: envelope.item().to_string(),
+        vault_revision: envelope.revision().to_string(),
+        epoch: envelope.epoch(),
+        parents: envelope.parents().to_vec(),
+        bytes: envelope.to_bytes()?,
+    })
+}
+
+/// Why the actor stopped syncing by itself. The first three are never retried, and survive a restart.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Halt {
+    Rollback,
+    Fork,
+    SelfRevoked,
+    ServerContradictsRoster,
+}
+
+impl Halt {
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Halt::Rollback => "rollback",
+            Halt::Fork => "fork",
+            Halt::SelfRevoked => "self_revoked",
+            Halt::ServerContradictsRoster => "server_contradicts_roster",
+        }
+    }
+
+    /// Kept in the state file. A server that contradicts the roster is a claim the next pass re-checks; the
+    /// other three are findings that need the person.
+    pub(crate) fn persisted(self) -> Option<&'static str> {
+        match self {
+            Halt::ServerContradictsRoster => None,
+            other => Some(other.code()),
+        }
+    }
+
+    pub(crate) fn parse(code: &str) -> Option<Halt> {
+        [Halt::Rollback, Halt::Fork, Halt::SelfRevoked]
+            .into_iter()
+            .find(|h| h.code() == code)
+    }
+
+    pub(crate) fn from_error(error: &SyncError) -> Option<Halt> {
+        match error {
+            SyncError::Rollback => Some(Halt::Rollback),
+            SyncError::Fork => Some(Halt::Fork),
+            SyncError::SelfRevoked => Some(Halt::SelfRevoked),
+            SyncError::ServerContradictsRoster => Some(Halt::ServerContradictsRoster),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) struct Last {
+    pub(crate) code: &'static str,
+    pub(crate) message: String,
+    pub(crate) at: Option<u64>,
+    pub(crate) retry_at: Option<u64>,
+}
+
+#[derive(Default)]
+pub(crate) struct Counters {
+    pub(crate) rejected: usize,
+    pub(crate) roster_refused: usize,
+    pub(crate) wraps_refused: usize,
+    pub(crate) contention: bool,
+    pub(crate) overflow: usize,
+}
+
+pub(crate) struct CollectionFacts {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) current: u64,
+    /// Every epoch the vault holds, oldest first.
+    pub(crate) keys: Vec<CollectionKeyExport>,
+}
+
+#[derive(Default)]
+pub(crate) struct Facts {
+    pub(crate) collections: Vec<CollectionFacts>,
+    pub(crate) exports: Vec<Export>,
+    /// Synced items the vault no longer has.
+    pub(crate) deleted: Vec<(String, String)>,
+}
+
+/// A revision or tombstone another device wrote, not yet applied to the vault.
+pub(crate) struct Incoming {
+    pub(crate) seq: u64,
+    pub(crate) sync_revision: String,
+    pub(crate) kind: OpKind,
+    pub(crate) collection: String,
+    pub(crate) item: String,
+    pub(crate) epoch: u64,
+    pub(crate) ciphertext: Vec<u8>,
+}
+
+#[derive(Default)]
+pub(crate) struct Imported {
+    /// (sync revision, vault revision, epoch) to bind.
+    pub(crate) bound: Vec<(String, String, u64)>,
+    /// Sync revisions the vault refused for good.
+    pub(crate) refused: Vec<String>,
+    /// Not importable yet (a key or collection is missing).
+    pub(crate) waiting: usize,
+}
+
+/// The state file's bytes: the client's snapshot, which collections are registered, and any halt.
+pub(crate) fn encode_state(
+    format: &str,
+    account: &str,
+    halt: Option<&str>,
+    registered: &BTreeSet<String>,
+    snapshot: Snapshot,
+) -> Result<Vec<u8>, String> {
+    let snapshot = serde_json::to_value(snapshot)
+        .map_err(|e| format!("the sync state could not be encoded: {e}"))?;
+    let document = json!({
+        "format": format,
+        "account": account,
+        "halt": halt,
+        "registered": registered.iter().collect::<Vec<_>>(),
+        "snapshot": snapshot,
+    });
+    serde_json::to_vec(&document).map_err(|e| format!("the sync state could not be encoded: {e}"))
+}
+
+/// Reads the state file. A file that is damaged, or belongs to another vault account, stops sync: starting again
+/// from nothing would reset every rollback and fork protection the file carries.
+pub(crate) fn load_state(
+    bytes: &[u8],
+    format: &str,
+    account: &str,
+    keys: DeviceKeys,
+) -> Result<(SyncClient, BTreeSet<String>, Option<Halt>), LoadError> {
+    let unreadable = || load_error("state", "the sync state file is not readable");
+    let doc: Value = serde_json::from_slice(bytes).map_err(|_| unreadable())?;
+    if doc.get("format").and_then(Value::as_str) != Some(format) {
+        return Err(unreadable());
+    }
+    if doc.get("account").and_then(Value::as_str) != Some(account) {
+        return Err(load_error(
+            "state",
+            "the sync state belongs to another vault account",
+        ));
+    }
+    let snapshot: Snapshot =
+        serde_json::from_value(doc.get("snapshot").cloned().unwrap_or(Value::Null))
+            .map_err(|_| unreadable())?;
+    let registered: BTreeSet<String> = doc
+        .get("registered")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let halt = doc
+        .get("halt")
+        .and_then(Value::as_str)
+        .and_then(Halt::parse);
+    let client = SyncClient::restore(account, keys, SyncConfig::default(), &snapshot)
+        .map_err(|e| load_error(code_for(&e), e.to_string()))?;
+    Ok((client, registered, halt))
+}
+
+/// Reads what sync needs from the vault in one piece: collections with their keys, unbound heads exported, and the
+/// synced items the vault has deleted. The reserved collection is never synced.
+pub(crate) fn gather(
+    vault: &mut Vault,
+    client: &SyncClient,
+    reserved: Option<&str>,
+) -> Result<Facts, Fail> {
+    let all = vault.collections()?;
+    let agent = all
+        .iter()
+        .find(|c| Some(c.name.as_str()) == reserved)
+        .map(|c| c.id.clone());
+    let mut facts = Facts::default();
+    for collection in all
+        .iter()
+        .filter(|c| agent.as_deref() != Some(c.id.as_str()))
+    {
+        let current = vault.collection_epoch(&collection.id)?;
+        let mut keys = Vec::new();
+        for epoch in vault.collection_epochs(&collection.id)? {
+            keys.push(vault.export_collection_key(&collection.id, epoch)?);
+        }
+        facts.collections.push(CollectionFacts {
+            id: collection.id.clone(),
+            name: collection.name.clone(),
+            current,
+            keys,
+        });
+    }
+    let trashed = vault.trashed()?.into_iter().map(|t| t.summary);
+    for summary in vault.list()?.into_iter().chain(trashed) {
+        if agent.as_deref() == Some(summary.collection.as_str()) {
+            continue;
+        }
+        if let Some(export) = export_head(vault, &summary.id, Some(client))? {
+            facts.exports.push(export);
+        }
+    }
+    for view in client.items() {
+        let Some(head) = view.heads.first() else {
+            continue;
+        };
+        let live_and_bound = view.heads.len() == 1
+            && head.kind == OpKind::Put
+            && client
+                .revision_map()
+                .vault_revision(&head.revision)
+                .is_some();
+        // A collection the vault does not hold is away or not adopted yet: nothing was deleted.
+        if !live_and_bound || !all.iter().any(|c| c.id == view.collection) {
+            continue;
+        }
+        match vault.heads(&view.item) {
+            Err(VaultError::Unknown(_)) => facts
+                .deleted
+                .push((view.collection.clone(), view.item.clone())),
+            Err(VaultError::Locked) => return Err(Fail::Locked),
+            _ => {}
+        }
+    }
+    Ok(facts)
+}
+
+/// A name for a collection that arrived by key distribution: only its id and keys travel, not its name.
+pub(crate) fn placeholder_name(collection: &str) -> String {
+    let short: String = collection
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(12)
+        .collect();
+    format!("Synced vault {short}")
+}
+
+/// Collections and key epochs the client holds that the vault does not: adopt the collection, or import the key.
+pub(crate) fn adopt_keys(
+    vault: &mut Vault,
+    client: &SyncClient,
+    registered: &BTreeSet<String>,
+) -> Result<(), Fail> {
+    let book = client.key_book();
+    for collection in book.collections() {
+        let epochs = book.epochs(&collection);
+        match vault.collection_epochs(&collection) {
+            Ok(have) => {
+                for epoch in epochs.iter().filter(|e| !have.contains(e)) {
+                    if let Some(key) = book.key(&collection, *epoch) {
+                        vault.import_collection_key(&collection, *epoch, key)?;
+                    }
+                }
+            }
+            // This vault had it and it left (travel): it comes back from its file, not from here.
+            Err(VaultError::Unknown(_)) if registered.contains(&collection) => {}
+            Err(VaultError::Unknown(_)) => {
+                let mut ordered = epochs.iter();
+                if let Some(first) = ordered.next() {
+                    if let Some(key) = book.key(&collection, *first) {
+                        let name = book
+                            .collection_name(&collection)
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| placeholder_name(&collection));
+                        vault.adopt_collection(&collection, &name, *first, key)?;
+                    }
+                    for epoch in ordered {
+                        if let Some(key) = book.key(&collection, *epoch) {
+                            vault.import_collection_key(&collection, *epoch, key)?;
+                        }
+                    }
+                }
+            }
+            Err(other) => return Err(other.into()),
+        }
+    }
+    Ok(())
+}
+
+/// Imports the planned revisions and applies the planned tombstones. A revision whose key or collection is missing
+/// waits; one the vault refuses, or whose envelope names another item or epoch than the signed operation, is
+/// refused for good. `purge` also drops the tombstones the sync layer collected.
+pub(crate) fn apply_incoming(
+    vault: &mut Vault,
+    plan: &[Incoming],
+    purge: bool,
+    now: u64,
+) -> Result<Imported, Fail> {
+    let mut done = Imported::default();
+    for incoming in plan {
+        match incoming.kind {
+            OpKind::Put => {
+                let envelope = match RevisionEnvelope::from_bytes(&incoming.ciphertext) {
+                    Ok(envelope) => envelope,
+                    Err(_) => {
+                        done.refused.push(incoming.sync_revision.clone());
+                        continue;
+                    }
+                };
+                let matches_op = envelope.collection() == incoming.collection
+                    && envelope.item() == incoming.item
+                    && envelope.epoch() == incoming.epoch
+                    && !envelope.is_tombstone();
+                if !matches_op {
+                    done.refused.push(incoming.sync_revision.clone());
+                    continue;
+                }
+                match vault.import_revision(&envelope, now) {
+                    Ok(_) => done.bound.push((
+                        incoming.sync_revision.clone(),
+                        envelope.revision().to_string(),
+                        envelope.epoch(),
+                    )),
+                    Err(VaultError::Locked) => return Err(Fail::Locked),
+                    Err(VaultError::Unknown(_)) => done.waiting += 1,
+                    Err(_) => done.refused.push(incoming.sync_revision.clone()),
+                }
+            }
+            OpKind::Delete => match vault.heads(&incoming.item) {
+                Ok(_) => match vault.delete_at(&incoming.item, now) {
+                    Ok(_) => {}
+                    Err(VaultError::Locked) => return Err(Fail::Locked),
+                    Err(_) => done.refused.push(incoming.sync_revision.clone()),
+                },
+                // Not in this vault, or already deleted.
+                Err(VaultError::Unknown(_)) => {}
+                Err(VaultError::Locked) => return Err(Fail::Locked),
+                Err(_) => done.refused.push(incoming.sync_revision.clone()),
+            },
+        }
+    }
+    if purge {
+        vault.purge_tombstones(now)?;
+    }
+    Ok(done)
+}

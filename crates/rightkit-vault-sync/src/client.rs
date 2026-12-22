@@ -1201,7 +1201,22 @@ impl SyncClient {
         }
     }
 
-    fn link_at(&self, seq: u64) -> Hash {
+    pub(crate) fn device_keys(&self) -> &DeviceKeys {
+        &self.keys
+    }
+
+    /// Adopt a wrap addressed to `recipient`, whose keys the caller holds.
+    pub(crate) fn accept_wrap_for(
+        &mut self,
+        recipient: &DeviceKeys,
+        wrap: &KeyWrap,
+    ) -> Result<bool> {
+        self.st
+            .keybook
+            .accept(recipient, &self.st.roster, wrap)
+    }
+
+    pub(crate) fn link_at(&self, seq: u64) -> Hash {
         if seq == 0 {
             return ZERO_HASH;
         }
