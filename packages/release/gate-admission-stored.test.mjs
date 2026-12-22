@@ -238,7 +238,7 @@ test("no gate, or a gate that cannot answer, admits nothing and starts no other 
   const pinned = (answer) => (c, a, o) => (a[0] === "version" ? { status: 0, stdout: `simple-gate 0.6.5 ${GATE_COMMIT}\n`, stderr: "" } : answer(c, a, o));
   const broke = (error, status = null) => admit({ exists: () => true, spawn: pinned(() => ({ error, status, stdout: "", stderr: "" })) });
   refused(broke(Object.assign(new Error("spawn gate ENOENT"), { code: "ENOENT" })), /could not be run \(ENOENT\)/);
-  refused(broke(Object.assign(new Error("spawnSync gate ETIMEDOUT"), { code: "ETIMEDOUT" })), /could not be run \(ETIMEDOUT\)/);
+  refused(broke(Object.assign(new Error("spawnSync gate ETIMEDOUT"), { code: "ETIMEDOUT" })), /gave no answer in \d+ s \(ETIMEDOUT\).*again/);
   refused(admit({ exists: () => true, spawn: pinned(() => ({ status: null, signal: "SIGTERM", stdout: "", stderr: "" })) }), /no JSON document on stdout \(exit null\)/);
   assert.ok(archiveFile && repo);
 }));
