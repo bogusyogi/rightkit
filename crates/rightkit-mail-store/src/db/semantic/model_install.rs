@@ -202,7 +202,8 @@ pub fn availability(store: &Store, model_id: &str, resource_base: Option<&Path>)
 
 /// Install (or resume, or adopt from the bundled resource dir) the model
 /// into `store`. RightKit verifies every file against the pins and activates
-/// atomically; a digest or size mismatch aborts with nothing recorded.
+/// atomically; a digest or size mismatch aborts with nothing recorded. The model is then marked as in
+/// use by this app, so another app's cleanup leaves it.
 pub fn install(
     store: &Store,
     spec: &ModelSpec,
@@ -225,6 +226,6 @@ pub fn install(
     };
     store
         .adopt_then_install(spec, &opts, |f| bundled.map(|d| d.join(&f.path)), sink)
-        .map(|_| ())
+        .and_then(|_| store.register_app(&store_app(), MODEL_ID))
         .map_err(|e| format!("semantic model install failed: {e}"))
 }

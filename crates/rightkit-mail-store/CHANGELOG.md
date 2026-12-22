@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Fix: a finished install marks the search model as in use by this app at once, not when search first loads it, so another app's cleanup cannot remove it in between.
+
 ## 0.3.1
 
 - The search model downloads from its public address in the `rightkit-models` catalog when the host sets none, so a host no longer has to pack it. A copy another app already downloaded to the shared models folder is used as it is, and marked as in use by this app.
