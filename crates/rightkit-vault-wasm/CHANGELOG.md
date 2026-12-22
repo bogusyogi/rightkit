@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.5
+
+- Fixes RP-C03: a head replaced while a queued sync operation still names it is no longer deleted. The core keeps the set of queued revisions (`build_delta` adds on enqueue, `acknowledge` removes) and rebuilds it on `open` and `open_with_prf` from the stored queue.
+- New `VaultCore.acknowledge(revisionId)` (native `Core::acknowledge`): returns `{putCollections, putRevisions, deleteRevisionIds, enqueue, dequeue}` as JSON. It dequeues the operation, and deletes the revision only when it is no longer a head. It refuses a revision that is not queued.
+- `PersistedWire` gains `queue` (optional, so a store written before this version opens with none). A queued revision missing its row refuses the open.
+- `DeltaWire` gains `dequeue`. `abi_version` is 2: a web build that needs `acknowledge` refuses an older core.
+- Tests in `src/session_tests.rs`: save twice and three times before sending, delete after save, acknowledge out of order, reopen between steps, refusals.
+
+## 0.1.4
+
+- Requires `rightkit-password-vault` 0.3.0.
+
 ## 0.1.3
 
 - Fix-forward for 0.1.2 (Reviewer BLOCK 7677763704, patch 7677786309): `RecoveryKeys` keeps its redacted `Debug` impl, and `recovery.rs` rejects ids that `valid_id` rejects (such as `a@b`) before delegating to `rightkit_vault_sync::recovery`, as `session.rs` and `pairing.rs` do. Regression test added.

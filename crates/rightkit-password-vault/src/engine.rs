@@ -23,6 +23,22 @@
 //! | `vault.reveal` | `{id, field}` (the extension adds `url`) | `{value}` |
 //! | `vault.capture` | `{origin, username, password, title, item_id?}` | `{queued: true}` (the browser extension only) |
 //! | `vault.capture.take` | | `{captures: [{id, origin, username, password, title, item_id?, at}]}` (window only; empties the queue) |
+//! | `vault.search` | `{query?: {text, kinds, collection, folder, tags, favorites_only, templates, sort, limit}}` | `{items}` without secrets |
+//! | `vault.validate` | `{kind, meta?, fields?, secrets?}` | `{valid: true}` or the reason |
+//! | `vault.hotp` | `{id, expected_revision}` | `{code, counter, revision}`; the counter is saved first |
+//! | `vault.recovery_code.status` | `{id}` | `{total, left}` |
+//! | `vault.recovery_code.take` | `{id, expected_revision}` | `{value}`; the code is marked used first |
+//! | `vault.recovery_code.replace` | `{id, expected_revision, codes}` | `{total, left}` |
+//! | `vault.generate.passphrase` | `{words?, separator?, capitalize?, number?}` | `{value, entropy_bits}` |
+//! | `vault.generate.username` | `{style?: words\|random}` | `{value}` |
+//! | `vault.generated.keep` | `{kind, value}` | `{id}` |
+//! | `vault.generated.list` |  | `{values: [{id, kind, at, length}]}` |
+//! | `vault.generated.reveal` | `{id}` | `{value}` |
+//! | `vault.generated.forget` | `{id}` | `{forgotten: true}` |
+//! | `vault.generated.clear` |  | `{cleared: true}` |
+//! | `vault.events` |  | `{events}`, newest first |
+//! | `vault.defaults.get` |  | `{collection?, card?, identity?}` |
+//! | `vault.defaults.set` | `{collection?, card?, identity?}` | the same |
 //! | `vault.save` | `{id?, collection, kind, title, username?, origins?, fields?, secrets?}` | summary |
 //! | `vault.delete` | `{id}` | `{deleted}` |
 //! | `vault.generate` | `{length?, lower?, upper?, digits?, symbols?}` | `{value}` |
@@ -60,6 +76,9 @@
 //! parameter. The reserved collection [`AGENT_COLLECTION`] holds the hook's sealed state; the window methods
 //! below neither list, show, edit nor delete it.
 
+mod attachments;
+mod records;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 #[cfg(feature = "protected-unlock")]
@@ -67,10 +86,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub use attachments::attachment_dir;
 pub use rightkit_job_queue::{CommandSet, JobError, JobResult, Sink};
 use serde_json::{json, Map, Value};
 use zeroize::Zeroizing;
 
+use crate::events::{Event, EventKind, Pending};
 use crate::{
     Collection, Error, HeadInfo, ItemDraft, ItemKind, ItemSummary, KdfParams, Origin,
     PasswordOptions, SecretKey, SecretString, Vault,
@@ -149,6 +170,36 @@ pub const METHODS: &[&str] = &[
     "vault.capture",
     "vault.capture.take",
     "vault.save",
+    "vault.edit",
+    "vault.versions",
+    "vault.version.reveal",
+    "vault.version.restore",
+    "vault.versions.clear",
+    "vault.trash",
+    "vault.trash.list",
+    "vault.trash.restore",
+    "vault.trash.purge",
+    "vault.attachments",
+    "vault.attachment.add",
+    "vault.attachment.save",
+    "vault.attachment.remove",
+    "vault.templates",
+    "vault.search",
+    "vault.hotp",
+    "vault.recovery_code.status",
+    "vault.recovery_code.take",
+    "vault.recovery_code.replace",
+    "vault.generated.keep",
+    "vault.generated.list",
+    "vault.generated.reveal",
+    "vault.generated.forget",
+    "vault.generated.clear",
+    "vault.events",
+    "vault.defaults.get",
+    "vault.defaults.set",
+    "vault.validate",
+    "vault.generate.passphrase",
+    "vault.generate.username",
     "vault.delete",
     "vault.generate",
     "vault.conflicts",
@@ -168,6 +219,9 @@ pub const METHODS: &[&str] = &[
     "vault.agent.pair",
     "vault.agent.revoke",
     "vault.agent.receipts",
+    "vault.agent.grants",
+    "vault.agent.halt",
+    "vault.agent.resume",
 ];
 
 /// What the browser extension's host may call, on the channel [`Channel::Extension`] and nowhere else.
@@ -209,7 +263,7 @@ pub const AGENT_METHODS: &[&str] = &[
     "vault.agent.ssh_sign",
 ];
 
-/// Window only: they decide, pair and revoke. Never on the agent endpoint, never on the CLI.
+/// Window only: they decide, pair, revoke, list grants, and stop or allow all agent use. Never on the agent endpoint, never on the CLI.
 pub const AGENT_WINDOW_METHODS: &[&str] = &[
     "vault.agent.approvals",
     "vault.agent.decide",
@@ -217,10 +271,12 @@ pub const AGENT_WINDOW_METHODS: &[&str] = &[
     "vault.agent.pair",
     "vault.agent.revoke",
     "vault.agent.receipts",
+    "vault.agent.grants",
+    "vault.agent.halt",
+    "vault.agent.resume",
 ];
 
-/// The reserved collection that holds the agent module's sealed state items.
-pub const AGENT_COLLECTION: &str = "RightPass Agent Access (managed)";
+pub use crate::vault::AGENT_COLLECTION;
 
 /// The connection id of the window's own stdio channel. No daemon connection has it.
 pub const WINDOW_STDIO_CONN: u64 = u64::MAX;
@@ -352,6 +408,7 @@ pub struct VaultCommands {
     agent: Option<Arc<dyn AgentHook>>,
     /// Taken only while the vault lock is held, never the other way round.
     captures: Mutex<CaptureQueue>,
+    events: Pending,
     #[cfg(feature = "protected-unlock")]
     device_namespace: Option<rightkit_credentials::Namespace>,
     /// One device step (enrol, unlock, unenrol) at a time. Never held with `vault` taken first.
@@ -379,6 +436,7 @@ impl VaultCommands {
             vault: Arc::new(Mutex::new(None)),
             agent: None,
             captures: Mutex::new(CaptureQueue::default()),
+            events: Pending::new(),
             #[cfg(feature = "protected-unlock")]
             device_gate: Mutex::new(()),
             #[cfg(feature = "protected-unlock")]
@@ -419,6 +477,7 @@ fn vault_error(e: Error) -> JobError {
         Error::Format(_) => "vault_format",
         Error::Authentication => "vault_authentication",
         Error::Unknown(_) => "unknown",
+        Error::Conflict => "conflict",
         Error::Random => "random",
         Error::Io(_) => "vault_io",
     };
@@ -456,6 +515,8 @@ fn kind_name(kind: ItemKind) -> &'static str {
         ItemKind::Card => "card",
         ItemKind::Note => "note",
         ItemKind::Identity => "identity",
+        ItemKind::Password => "password",
+        ItemKind::Record => "record",
     }
 }
 
@@ -468,6 +529,8 @@ fn parse_kind(name: &str) -> JobResult<ItemKind> {
         ItemKind::Card,
         ItemKind::Note,
         ItemKind::Identity,
+        ItemKind::Password,
+        ItemKind::Record,
     ]
     .into_iter()
     .find(|k| kind_name(*k) == name)
@@ -486,6 +549,7 @@ fn summary_json(item: &ItemSummary) -> Value {
         "secret_fields": item.secret_fields,
         "revision": item.revision,
         "updated_at": item.updated_at,
+        "meta": item.meta,
     })
 }
 
@@ -507,11 +571,11 @@ fn head_json(head: &HeadInfo) -> Value {
 /// The id of the reserved agent collection, if the vault has one. A locked vault answers `locked`.
 fn agent_collection_id(vault: &Vault) -> JobResult<Option<String>> {
     Ok(vault
-        .collections()
+        .collection_names()
         .map_err(vault_error)?
         .into_iter()
-        .find(|c| c.name == AGENT_COLLECTION)
-        .map(|c| c.id))
+        .find(|(_, name)| name == AGENT_COLLECTION)
+        .map(|(id, _)| id))
 }
 
 /// Whether item `id` is in the reserved collection. An item that cannot be read (absent, locked) is not: the
@@ -693,6 +757,45 @@ impl VaultCommands {
         method: &str,
         params: &Value,
     ) -> JobResult<Value> {
+        let result = self.run_as(caller, method, params);
+        self.observe(method, &result);
+        result
+    }
+
+    /// Keeps an owner event for a command that changes who can open the vault, or whether it is open. An event that
+    /// cannot be written yet waits; it never changes the command's answer.
+    fn observe(&self, method: &str, result: &JobResult<Value>) {
+        let ok = result.is_ok();
+        let kind = match method {
+            "vault.unlock" | "vault.unlock_device" if ok => EventKind::Unlocked,
+            "vault.unlock" | "vault.unlock_device" => EventKind::UnlockFailed,
+            "vault.lock" if ok => EventKind::Locked,
+            "vault.lock" => EventKind::LockFailed,
+            "vault.change_password" => EventKind::PasswordChanged,
+            "vault.trash.purge" => EventKind::TrashPurged,
+            _ => return,
+        };
+        self.record_event(kind, ok, None);
+    }
+
+    /// Adds an owner event from the host: a device, recovery, sign-in, import or export. While the vault is locked it
+    /// waits in memory.
+    pub fn record_event(&self, kind: EventKind, ok: bool, count: Option<u32>) {
+        self.events.record(Event {
+            kind,
+            at: now(),
+            ok,
+            count,
+        });
+        if let Ok(mut slot) = self.vault.lock() {
+            if let Some(vault) = slot.as_mut().filter(|vault| vault.is_unlocked()) {
+                // A failed write leaves the events waiting for the next one.
+                self.events.flush(vault, now()).ok();
+            }
+        }
+    }
+
+    fn run_as(&self, caller: &Caller<'_>, method: &str, params: &Value) -> JobResult<Value> {
         // The channel's own list, checked again here whatever the transport allowed.
         if caller.channel == Channel::Extension && !EXTENSION_METHODS.contains(&method) {
             return Err(forbidden("the extension may not call that method"));
@@ -812,222 +915,246 @@ impl VaultCommands {
                     upper: flag("upper", defaults.upper),
                     digits: flag("digits", defaults.digits),
                     symbols: flag("symbols", defaults.symbols),
+                    exclude: records::optional_text(params, "exclude")?.unwrap_or_default(),
+                    min_lower: records::small(params, "min_lower")?,
+                    min_upper: records::small(params, "min_upper")?,
+                    min_digits: records::small(params, "min_digits")?,
+                    min_symbols: records::small(params, "min_symbols")?,
+                    allowed_symbols: records::optional_text(params, "allowed_symbols")?,
+                    avoid_ambiguous: flag("avoid_ambiguous", defaults.avoid_ambiguous),
                 };
+                let bits = crate::entropy_bits(&options);
                 let password = crate::generate_password(options).map_err(vault_error)?;
-                Ok(json!({ "value": password.expose() }))
+                Ok(json!({ "value": password.expose(), "entropy_bits": bits }))
+            }
+            "vault.generate.passphrase" => records::passphrase(params),
+            "vault.generate.username" => records::username(params),
+            "vault.change_password" => {
+                let vault = slot.as_mut().ok_or_else(|| vault_error(Error::NotFound))?;
+                let key = self
+                    .stored_key()?
+                    .ok_or_else(|| refuse("secret_key_needed", "this device has no Secret Key"))?;
+                vault
+                    .change_password(text(params, "new_password")?, &key)
+                    .map_err(vault_error)?;
+                self.status(&slot)
             }
             _ => {
                 let vault = slot.as_mut().ok_or_else(|| vault_error(Error::NotFound))?;
-                match method {
-                    "vault.change_password" => {
-                        let key = self.stored_key()?.ok_or_else(|| {
-                            refuse("secret_key_needed", "this device has no Secret Key")
-                        })?;
-                        vault
-                            .change_password(text(params, "new_password")?, &key)
-                            .map_err(vault_error)?;
-                        self.status(&slot)
-                    }
-                    "vault.collections" => Ok(
-                        json!({ "collections": vault.collections().map_err(vault_error)?.iter().filter(|c| c.name != AGENT_COLLECTION).map(collection_json).collect::<Vec<_>>() }),
-                    ),
-                    "vault.collection.add" => {
-                        // `add_collection` trims the name, so the reserved name is compared trimmed.
-                        let name = text(params, "name")?;
-                        if name.trim() == AGENT_COLLECTION {
-                            return Err(reserved_collection());
-                        }
-                        Ok(collection_json(
-                            &vault.add_collection(name).map_err(vault_error)?,
-                        ))
-                    }
-                    "vault.list" => {
-                        let hidden = agent_collection_id(vault)?;
-                        Ok(
-                            json!({ "items": vault.list().map_err(vault_error)?.iter().filter(|i| hidden.as_deref() != Some(i.collection.as_str())).map(summary_json).collect::<Vec<_>>() }),
-                        )
-                    }
-                    "vault.get" => {
-                        let item = vault.get(text(params, "id")?).map_err(vault_error)?;
-                        if agent_collection_id(vault)?.as_deref() == Some(item.collection.as_str())
-                        {
-                            return Err(reserved_item());
-                        }
-                        Ok(summary_json(&item))
-                    }
-                    "vault.matches" => {
-                        let hidden = agent_collection_id(vault)?;
-                        Ok(
-                            json!({ "items": vault.matches_for(text(params, "url")?).map_err(vault_error)?.iter().filter(|i| hidden.as_deref() != Some(i.collection.as_str())).map(summary_json).collect::<Vec<_>>() }),
-                        )
-                    }
-                    "vault.reveal" => {
-                        if in_agent_collection(vault, text(params, "id")?)? {
-                            return Err(reserved_item());
-                        }
-                        if caller.channel == Channel::Extension {
-                            check_extension_reveal(
-                                vault,
-                                text(params, "id")?,
-                                text(params, "field")?,
-                                params,
-                            )?;
-                        }
-                        let secret = vault
-                            .reveal(text(params, "id")?, text(params, "field")?)
-                            .map_err(vault_error)?;
-                        Ok(json!({ "value": secret.expose() }))
-                    }
-                    "vault.totp" => {
-                        let id = text(params, "id")?;
-                        if in_agent_collection(vault, id)? {
-                            return Err(reserved_item());
-                        }
-                        if caller.channel == Channel::Extension {
-                            let url = text(params, "url")?;
-                            let matched = vault
-                                .matches_for(url)
-                                .map_err(vault_error)?
-                                .into_iter()
-                                .any(|item| item.id == id && item.kind == ItemKind::Login);
-                            if !matched {
-                                return Err(refuse(
-                                    "origin_mismatch",
-                                    "the item does not match this page origin",
-                                ));
-                            }
-                        }
-                        let totp = vault.totp(id, now()).map_err(vault_error)?;
-                        Ok(json!({
-                            "code": totp.code,
-                            "valid_for_seconds": totp.valid_for_seconds,
-                            "period": totp.period,
-                        }))
-                    }
-                    "vault.capture" => self.queue_capture(vault, params),
-                    "vault.capture.take" => self.take_captures(),
-                    "vault.save" => {
-                        let origins = match params.get("origins") {
-                            None | Some(Value::Null) => Vec::new(),
-                            Some(Value::Array(list)) => list
-                                .iter()
-                                .map(|o| {
-                                    o.as_str()
-                                        .map(str::to_string)
-                                        .ok_or_else(|| refuse("invalid", "`origins` must be text"))
-                                })
-                                .collect::<JobResult<_>>()?,
-                            Some(_) => return Err(refuse("invalid", "`origins` must be a list")),
-                        };
-                        // Neither a save into the reserved collection nor a save over one of its items (which
-                        // would move it) is allowed.
-                        let target = text(params, "collection")?;
-                        if agent_collection_id(vault)?.as_deref() == Some(target) {
-                            return Err(reserved_item());
-                        }
-                        let existing_id = params.get("id").and_then(Value::as_str);
-                        if let Some(existing) = existing_id {
-                            if in_agent_collection(vault, existing)? {
-                                return Err(reserved_item());
-                            }
-                        }
-                        // Compare-and-set guard (RP-C06): reject edits against a stale revision.
-                        if let Some(expected) = params.get("expected_revision") {
-                            let expected = expected.as_u64().ok_or_else(|| {
-                                refuse("invalid", "`expected_revision` must be an integer")
-                            })?;
-                            let id = existing_id.ok_or_else(|| {
-                                refuse("invalid", "`expected_revision` requires `id`")
-                            })?;
-                            let current = vault.get(id).map_err(vault_error)?;
-                            if current.revision != expected {
-                                return Err(refuse(
-                                    "conflict",
-                                    "the item changed since it was loaded; reload before saving",
-                                ));
-                            }
-                        }
-                        let mut secrets: BTreeMap<String, SecretString> =
-                            text_map(params, "secrets")?
-                                .into_iter()
-                                .map(|(k, v)| (k, SecretString::new(v)))
-                                .collect();
-                        // Engine-side secret carry-over (RP-C06): keep untouched secrets without round-tripping
-                        // plaintext through the renderer.
-                        if let Some(keep) = params.get("keep_secrets") {
-                            let list = keep.as_array().ok_or_else(|| {
-                                refuse("invalid", "`keep_secrets` must be a list")
-                            })?;
-                            let id = existing_id
-                                .ok_or_else(|| refuse("invalid", "`keep_secrets` requires `id`"))?;
-                            for entry in list {
-                                let name = entry.as_str().ok_or_else(|| {
-                                    refuse("invalid", "`keep_secrets` values must be text")
-                                })?;
-                                if secrets.contains_key(name) {
-                                    continue;
-                                }
-                                let carried = vault.reveal(id, name).map_err(vault_error)?;
-                                secrets.insert(name.to_string(), carried);
-                            }
-                        }
-                        let draft = ItemDraft {
-                            id: existing_id.map(str::to_string),
-                            collection: target.to_string(),
-                            kind: parse_kind(text(params, "kind")?)?,
-                            title: text(params, "title")?.to_string(),
-                            username: params
-                                .get("username")
-                                .and_then(Value::as_str)
-                                .map(str::to_string),
-                            origins,
-                            fields: text_map(params, "fields")?,
-                            secrets,
-                        };
-                        Ok(summary_json(
-                            &vault.save(draft, now()).map_err(vault_error)?,
-                        ))
-                    }
-                    "vault.delete" => {
-                        if in_agent_collection(vault, text(params, "id")?)? {
-                            return Err(reserved_item());
-                        }
-                        vault.delete(text(params, "id")?).map_err(vault_error)?;
-                        Ok(json!({ "deleted": true }))
-                    }
-                    "vault.conflicts" => {
-                        let hidden = agent_collection_id(vault)?;
-                        let conflicts = vault.conflicts().map_err(vault_error)?;
-                        Ok(json!({
-                            "conflicts": conflicts
-                                .iter()
-                                .filter(|c| hidden.as_deref() != Some(c.collection.as_str()))
-                                .map(|c| json!({
-                                    "id": c.item,
-                                    "collection": c.collection,
-                                    "heads": c.heads.iter().map(head_json).collect::<Vec<_>>(),
-                                }))
-                                .collect::<Vec<_>>()
-                        }))
-                    }
-                    "vault.resolve" => {
-                        let id = text(params, "id")?;
-                        let revision = text(params, "revision")?;
-                        // Judged by the item's collection, which a tombstoned item keeps too.
-                        if let Ok(collection) = vault.collection_of(id) {
-                            if agent_collection_id(vault)?.as_deref() == Some(collection.as_str()) {
-                                return Err(reserved_item());
-                            }
-                        }
-                        let merged = vault.resolve(id, revision, now()).map_err(vault_error)?;
-                        Ok(json!({
-                            "resolved": true,
-                            "item": merged.as_ref().map(summary_json),
-                        }))
-                    }
-                    other => Err(refuse("unknown_method", format!("unknown method: {other}"))),
+                let held = attachments::held(vault, method, params);
+                let answer = self.on_vault(caller, vault, method, params);
+                if answer.is_ok() {
+                    attachments::release(vault, &self.path, &held);
                 }
+                answer
             }
+        }
+    }
+
+    /// The commands on an existing vault, run with its lock held.
+    fn on_vault(
+        &self,
+        caller: &Caller<'_>,
+        vault: &mut Vault,
+        method: &str,
+        params: &Value,
+    ) -> JobResult<Value> {
+        match method {
+            "vault.collections" => Ok(
+                json!({ "collections": vault.collections().map_err(vault_error)?.iter().filter(|c| c.name != AGENT_COLLECTION).map(collection_json).collect::<Vec<_>>() }),
+            ),
+            "vault.collection.add" => {
+                // `add_collection` trims the name, so the reserved name is compared trimmed.
+                let name = text(params, "name")?;
+                if name.trim() == AGENT_COLLECTION {
+                    return Err(reserved_collection());
+                }
+                Ok(collection_json(
+                    &vault.add_collection(name).map_err(vault_error)?,
+                ))
+            }
+            "vault.list" => {
+                let hidden = agent_collection_id(vault)?;
+                Ok(
+                    json!({ "items": vault.list().map_err(vault_error)?.iter().filter(|i| hidden.as_deref() != Some(i.collection.as_str())).map(summary_json).collect::<Vec<_>>() }),
+                )
+            }
+            "vault.get" => {
+                let item = vault.get(text(params, "id")?).map_err(vault_error)?;
+                if agent_collection_id(vault)?.as_deref() == Some(item.collection.as_str()) {
+                    return Err(reserved_item());
+                }
+                Ok(summary_json(&item))
+            }
+            "vault.matches" => {
+                let hidden = agent_collection_id(vault)?;
+                Ok(
+                    json!({ "items": vault.matches_for(text(params, "url")?).map_err(vault_error)?.iter().filter(|i| hidden.as_deref() != Some(i.collection.as_str())).map(summary_json).collect::<Vec<_>>() }),
+                )
+            }
+            "vault.reveal" => {
+                if in_agent_collection(vault, text(params, "id")?)? {
+                    return Err(reserved_item());
+                }
+                if caller.channel == Channel::Extension {
+                    check_extension_reveal(
+                        vault,
+                        text(params, "id")?,
+                        text(params, "field")?,
+                        params,
+                    )?;
+                }
+                let secret = vault
+                    .reveal(text(params, "id")?, text(params, "field")?)
+                    .map_err(vault_error)?;
+                Ok(json!({ "value": secret.expose() }))
+            }
+            "vault.totp" => {
+                let id = text(params, "id")?;
+                if in_agent_collection(vault, id)? {
+                    return Err(reserved_item());
+                }
+                if caller.channel == Channel::Extension {
+                    let url = text(params, "url")?;
+                    let matched = vault
+                        .matches_for(url)
+                        .map_err(vault_error)?
+                        .into_iter()
+                        .any(|item| item.id == id && item.kind == ItemKind::Login);
+                    if !matched {
+                        return Err(refuse(
+                            "origin_mismatch",
+                            "the item does not match this page origin",
+                        ));
+                    }
+                }
+                let totp = vault.totp(id, now()).map_err(vault_error)?;
+                Ok(json!({
+                    "code": totp.code,
+                    "valid_for_seconds": totp.valid_for_seconds,
+                    "period": totp.period,
+                }))
+            }
+            "vault.capture" => self.queue_capture(vault, params),
+            "vault.capture.take" => self.take_captures(),
+            "vault.save" => {
+                let origins = match params.get("origins") {
+                    None | Some(Value::Null) => Vec::new(),
+                    Some(Value::Array(list)) => list
+                        .iter()
+                        .map(|o| {
+                            o.as_str()
+                                .map(str::to_string)
+                                .ok_or_else(|| refuse("invalid", "`origins` must be text"))
+                        })
+                        .collect::<JobResult<_>>()?,
+                    Some(_) => return Err(refuse("invalid", "`origins` must be a list")),
+                };
+                // Neither a save into the reserved collection nor a save over one of its items (which
+                // would move it) is allowed.
+                let target = text(params, "collection")?;
+                if agent_collection_id(vault)?.as_deref() == Some(target) {
+                    return Err(reserved_item());
+                }
+                let existing_id = params.get("id").and_then(Value::as_str);
+                if let Some(existing) = existing_id {
+                    if in_agent_collection(vault, existing)? {
+                        return Err(reserved_item());
+                    }
+                }
+                // An edit made against an older revision is refused.
+                if params.get("expected_revision").is_some() {
+                    let expected = records::expected_revision(params)?;
+                    let id = existing_id
+                        .ok_or_else(|| refuse("invalid", "`expected_revision` requires `id`"))?;
+                    if vault.get(id).map_err(vault_error)?.revision != expected {
+                        return Err(vault_error(Error::Conflict));
+                    }
+                }
+                let mut secrets: BTreeMap<String, SecretString> = text_map(params, "secrets")?
+                    .into_iter()
+                    .map(|(k, v)| (k, SecretString::new(v)))
+                    .collect();
+                // Engine-side secret carry-over (RP-C06): keep untouched secrets without round-tripping
+                // plaintext through the renderer.
+                if let Some(keep) = params.get("keep_secrets") {
+                    let list = keep
+                        .as_array()
+                        .ok_or_else(|| refuse("invalid", "`keep_secrets` must be a list"))?;
+                    let id = existing_id
+                        .ok_or_else(|| refuse("invalid", "`keep_secrets` requires `id`"))?;
+                    for entry in list {
+                        let name = entry.as_str().ok_or_else(|| {
+                            refuse("invalid", "`keep_secrets` values must be text")
+                        })?;
+                        if secrets.contains_key(name) {
+                            continue;
+                        }
+                        let carried = vault.reveal(id, name).map_err(vault_error)?;
+                        secrets.insert(name.to_string(), carried);
+                    }
+                }
+                let draft = ItemDraft {
+                    id: existing_id.map(str::to_string),
+                    collection: target.to_string(),
+                    kind: parse_kind(text(params, "kind")?)?,
+                    title: text(params, "title")?.to_string(),
+                    username: params
+                        .get("username")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    origins,
+                    fields: text_map(params, "fields")?,
+                    secrets,
+                    meta: records::parse_meta(params)?,
+                    keep_history: true,
+                };
+                Ok(summary_json(
+                    &vault.save(draft, now()).map_err(vault_error)?,
+                ))
+            }
+            "vault.delete" => {
+                if in_agent_collection(vault, text(params, "id")?)? {
+                    return Err(reserved_item());
+                }
+                vault.delete(text(params, "id")?).map_err(vault_error)?;
+                Ok(json!({ "deleted": true }))
+            }
+            "vault.conflicts" => {
+                let hidden = agent_collection_id(vault)?;
+                let conflicts = vault.conflicts().map_err(vault_error)?;
+                Ok(json!({
+                    "conflicts": conflicts
+                        .iter()
+                        .filter(|c| hidden.as_deref() != Some(c.collection.as_str()))
+                        .map(|c| json!({
+                            "id": c.item,
+                            "collection": c.collection,
+                            "heads": c.heads.iter().map(head_json).collect::<Vec<_>>(),
+                        }))
+                        .collect::<Vec<_>>()
+                }))
+            }
+            "vault.resolve" => {
+                let id = text(params, "id")?;
+                let revision = text(params, "revision")?;
+                // Judged by the item's collection, which a tombstoned item keeps too.
+                if let Ok(collection) = vault.collection_of(id) {
+                    if agent_collection_id(vault)?.as_deref() == Some(collection.as_str()) {
+                        return Err(reserved_item());
+                    }
+                }
+                let merged = vault.resolve(id, revision, now()).map_err(vault_error)?;
+                Ok(json!({
+                    "resolved": true,
+                    "item": merged.as_ref().map(summary_json),
+                }))
+            }
+            _ if records::METHODS.contains(&method) => records::call(vault, method, params),
+            _ if attachments::METHODS.contains(&method) => {
+                attachments::call(vault, &self.path, method, params)
+            }
+            other => Err(refuse("unknown_method", format!("unknown method: {other}"))),
         }
     }
 }
@@ -1240,6 +1367,61 @@ mod adversarial_tests {
             .unwrap_or_default();
         assert!(!col_id.is_empty());
         (path, cmds, col_id)
+    }
+
+    #[test]
+    fn an_attached_file_is_kept_sealed_until_no_version_refers_to_it(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let (path, cmds, col) = setup_commands("attach");
+        let run = |method: &str, params: Value| {
+            cmds.dispatch(method, &params)
+                .map_err(|e| format!("{method}: {e:?}"))
+        };
+        let folder = path.with_extension("owner");
+        std::fs::create_dir_all(&folder)?;
+        let (source, copy) = (folder.join("scan.pdf"), folder.join("copy.pdf"));
+        std::fs::write(&source, b"made-up scan")?;
+        let item = run(
+            "vault.save",
+            json!({ "collection": col, "kind": "login", "title": "Passport", "secrets": { "password": "made-up" } }),
+        )?;
+        let id = item["id"].clone();
+        let added = run(
+            "vault.attachment.add",
+            json!({ "id": id, "expected_revision": item["revision"], "path": source }),
+        )?;
+        let file = added["attachment"]["id"].clone();
+        let sealed = attachment_dir(&path).join(file.as_str().ok_or("id")?);
+        assert!(!std::fs::read(&sealed)?.windows(7).any(|w| w == b"made-up"));
+
+        let listed = run("vault.attachments", json!({ "id": id }))?;
+        assert_eq!(listed["attachments"][0]["name"], "scan.pdf");
+        assert_eq!(listed["attachments"][0]["stored"], true);
+        let save = json!({ "id": id, "attachment": file, "path": copy });
+        run("vault.attachment.save", save.clone())?;
+        assert_eq!(std::fs::read(&copy)?, b"made-up scan");
+        assert!(
+            run("vault.attachment.save", save).is_err(),
+            "no silent overwrite"
+        );
+        let relative = json!({ "id": id, "attachment": file, "path": "copy.pdf" });
+        assert!(run("vault.attachment.save", relative).is_err());
+
+        let stale = json!({ "id": id, "expected_revision": item["revision"], "path": source });
+        assert!(run("vault.attachment.add", stale).is_err());
+        assert_eq!(std::fs::read_dir(attachment_dir(&path))?.count(), 1);
+
+        let removed =
+            json!({ "id": id, "attachment": file, "expected_revision": added["item"]["revision"] });
+        run("vault.attachment.remove", removed)?;
+        assert!(sealed.is_file(), "an earlier version still refers to it");
+        run("vault.versions.clear", json!({ "id": id }))?;
+        assert!(!sealed.exists());
+
+        std::fs::remove_dir_all(&folder)?;
+        std::fs::remove_dir_all(attachment_dir(&path))?;
+        std::fs::remove_file(&path)?;
+        Ok(())
     }
 
     #[test]

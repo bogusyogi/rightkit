@@ -11,7 +11,8 @@
 use std::sync::Arc;
 
 use rightkit_password_vault::policy::{
-    authorize, Decision, DenyReason, Grant, Operation, Principal, Request as PolicyRequest,
+    authorize, ApprovalMode, Decision, DenyReason, Grant, Operation, Principal,
+    Request as PolicyRequest,
 };
 use rightkit_password_vault::SecretString;
 use serde::{Deserialize, Serialize};
@@ -22,7 +23,7 @@ use crate::params::Params;
 use crate::plan::RequestPlan;
 use crate::shape::RedactedResult;
 use crate::transport::Transport;
-use crate::{github, stripe};
+use crate::{cloudflare, github, gitlab, stripe};
 
 /// Where the broker's one secret comes from. Called only after the policy allowed the call, with
 /// the resource ID the broker resolved from the agent's alias.
@@ -53,6 +54,9 @@ pub struct PolicyContext<'a> {
     pub resource_id: &'a str,
     pub principal: &'a Principal,
     pub grants: &'a [Grant],
+    /// The one request the owner just confirmed, for an action confirmed on each use. The caller
+    /// spends the confirmation before the call.
+    pub confirmed: Option<&'a RequestPlan>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +106,10 @@ pub struct Receipt {
     /// The exact host, empty when the call never got as far as a plan.
     pub target: String,
     pub method: String,
+    /// True when the call changes state at the service (POST, PUT, PATCH or DELETE). Absent in an
+    /// older receipt, where it reads as false.
+    #[serde(default)]
+    pub write: bool,
     /// The canonical path, without query.
     pub path: String,
     /// `None` when the request was refused before it reached the policy.
@@ -130,6 +138,27 @@ pub struct Gateway {
     connectors: Vec<Box<dyn Connector>>,
 }
 
+/// The grants the policy sees for one plan. An action the owner confirms on each use hands every
+/// grant to `authorize` as `FreshEveryUse`, whatever grant is cached, unless `confirmed` is this
+/// same request. Other plans see the grants as they are.
+fn policy_grants(
+    plan: &RequestPlan,
+    grants: &[Grant],
+    confirmed: Option<&RequestPlan>,
+) -> Vec<Grant> {
+    let fresh = plan.owner_confirms_each_use() && !confirmed.is_some_and(|c| c.same_request(plan));
+    grants
+        .iter()
+        .map(|grant| {
+            let mut grant = grant.clone();
+            if fresh {
+                grant.approval_mode = ApprovalMode::FreshEveryUse;
+            }
+            grant
+        })
+        .collect()
+}
+
 fn status_of(e: &ConnectorError) -> ReceiptStatus {
     match e {
         ConnectorError::SecretUnavailable | ConnectorError::SecretUnusable => {
@@ -152,11 +181,13 @@ impl Gateway {
         Gateway::default()
     }
 
-    /// The GitHub and Stripe connectors over one transport.
+    /// The GitHub, Stripe, GitLab and Cloudflare connectors over one transport.
     pub fn standard(transport: Arc<dyn Transport>) -> Result<Self, ConnectorError> {
         let mut gateway = Gateway::new();
         gateway.register(Box::new(github::connector(Arc::clone(&transport))?))?;
-        gateway.register(Box::new(stripe::connector(transport)?))?;
+        gateway.register(Box::new(stripe::connector(Arc::clone(&transport))?))?;
+        gateway.register(Box::new(gitlab::connector(Arc::clone(&transport))?))?;
+        gateway.register(Box::new(cloudflare::connector(transport)?))?;
         Ok(gateway)
     }
 
@@ -211,13 +242,8 @@ impl Gateway {
             Err(e) => return self.refused(call, None, None, e, ctx.now),
         };
 
-        let decision = authorize(
-            ctx.now,
-            &request,
-            ctx.resource_id,
-            ctx.principal,
-            ctx.grants,
-        );
+        let grants = policy_grants(&plan, ctx.grants, ctx.confirmed);
+        let decision = authorize(ctx.now, &request, ctx.resource_id, ctx.principal, &grants);
         let grant_id = match &decision {
             Decision::Allow { grant_id } => grant_id.clone(),
             Decision::ApprovalRequired => {
@@ -320,6 +346,7 @@ impl Gateway {
             method: plan
                 .map(|p| p.method().as_str().to_string())
                 .unwrap_or_default(),
+            write: plan.map(RequestPlan::is_write).unwrap_or(false),
             path: plan.map(|p| p.path().to_string()).unwrap_or_default(),
             decision,
             status,

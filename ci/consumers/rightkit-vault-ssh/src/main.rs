@@ -336,6 +336,7 @@ fn main() {
         confirm_each_use: false,
         expires_at: None,
         allow_forwarded: false,
+        sshsig_namespaces: Vec::new(),
     };
     let confirm = ssh::KeyConstraints {
         confirm_each_use: true,
@@ -857,6 +858,7 @@ fn main() {
         forwarded: false,
         client: ssh::PeerInfo::default(),
         claimed: None,
+        kind: ssh::RequestKind::SessionAuth,
     };
     assert_eq!(
         ssh::SshSigner::sign(&signer, "soon", payload, 0, &ctx).expect_err("expired"),

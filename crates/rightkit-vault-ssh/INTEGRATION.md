@@ -205,8 +205,9 @@ use `session-bind` capable OpenSSH (8.9 or newer; Apple's `ssh` is) for host con
 2. A local client can open a real session to a real pinned host and get a valid bind, so it can obtain signatures for
    that host. The host pin stops other hosts, not a hostile client of the right one; the approval prompt (verified host,
    client executable) and the peer check are what answer that.
-3. Data that does not parse as a user-authentication request (SSHSIG file or git signing) is signed for unconstrained
-   keys and unconfirmed keys. A key with any host or bind constraint refuses it.
+3. An SSHSIG request (git signing, `ssh-keygen -Y sign`) needs the owner's confirmation on every key, unless the key
+   lists its namespace in `KeyConstraints::sshsig_namespaces`. Any other data (`RequestKind::Unknown`) also needs
+   confirmation on every key. A key with any host pin refuses both kinds (`Refusal::KindNotAllowed`).
 4. `session-bind` forwarding detail: any forwarding bind on a connection marks it forwarded for keys that do not allow
    forwarding. OpenSSH's own destination constraints are not implemented.
 5. Approval waits occupy a worker; eight stuck prompts block the endpoint until their deadlines (at most 120 s).

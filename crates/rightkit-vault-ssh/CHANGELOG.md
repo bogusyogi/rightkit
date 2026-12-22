@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0
+
+- SSHSIG (PROTOCOL.sshsig): `parse_signed_data` strictly parses the signed-data preamble that git's SSH signing sends to an agent (refusing trailing bytes, an empty or non-printable namespace, a non-empty reserved field, an unknown hash name and a digest of the wrong length). `sign_message` builds and armors an SSHSIG with `sign_with`, and `verify_message` checks one. Only `sha256` and `sha512` are accepted.
+- Classification: each `SIGN_REQUEST` is `RequestKind::SessionAuth`, `RequestKind::SshSig { namespace }` or `RequestKind::Unknown`, carried on `SignContext::kind` and `ApprovalPrompt::kind`.
+- Policy: an SSHSIG needs the owner's confirmation on every key unless its namespace is listed in the new `KeyConstraints::sshsig_namespaces`; `Unknown` always needs confirmation. A host-pinned key refuses both with the new `Refusal::KindNotAllowed` (code `kind_not_allowed`). `require_session_bind` does not apply to an SSHSIG, which carries no session.
+- `generate_ed25519()` makes an ed25519 key from `getrandom` and returns `GeneratedKey` (public blob, and the seed in the form `sign_with` reads; `Debug` redacts the seed). `public_line(blob, comment)` writes an `authorized_keys` line and refuses a comment with a control character or over 256 bytes.
+- FIDO `sk-` keys stay refused; the decision and its reason are in the README.
+- Unit tests added for the parsers, the policy classes, the classification and a generated key. This supersedes the earlier note that the crate has no unit tests.
+- Dependency: `getrandom` 0.4.
+
 ## 0.1.0
 
 - First release (RightPass W4-06). `serve`: the ssh-agent protocol (draft-miller-ssh-agent) server side over any `Read` and `Write` pair. It answers `REQUEST_IDENTITIES` (only what `SshSigner::identities` returns, filtered to keys this crate can sign), `SIGN_REQUEST` for `ssh-ed25519` and `ecdsa-sha2-nistp256`, and the `session-bind@openssh.com` extension (the host key's signature over the session identifier is verified before the binding is recorded). Every add, remove, remove-all, smartcard, lock, unlock, constrained-add, other extension and unknown request answers `FAILURE` and changes nothing. Messages are bounded (`Limits`): an oversize frame is answered `FAILURE` and the connection ends with an error, unread.

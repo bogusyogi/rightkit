@@ -140,6 +140,15 @@ pub(crate) fn base64_nopad(data: &[u8]) -> String {
     s
 }
 
+/// Standard base64 with `=` padding: the form an armored SSH signature uses.
+pub(crate) fn base64_padded(data: &[u8]) -> String {
+    let mut s = base64_nopad(data);
+    while !s.len().is_multiple_of(4) {
+        s.push('=');
+    }
+    s
+}
+
 /// Standard base64, padded or not, canonical only: a character outside the alphabet, more than two `=`, a length
 /// that no encoder produces and non-zero trailing bits all answer `None`.
 pub(crate) fn base64_decode(text: &str) -> Option<Vec<u8>> {

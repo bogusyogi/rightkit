@@ -1221,6 +1221,7 @@ fn run(
         resource_id: "res-1",
         principal: who,
         grants,
+        confirmed: None,
     };
     gateway.call(request, &ctx, provider)
 }
