@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.15
+
+- The size shown for a very large image is the size of the file, not of the copy on screen.
+
 ## 0.3.14
 
 - Text recognition works on scans with a very large page. The page was always drawn at 300 DPI, so a page larger than about 21 by 21 inches was refused as over 40 million pixels.

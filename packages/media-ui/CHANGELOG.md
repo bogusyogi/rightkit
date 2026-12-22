@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.11
+
+- Added: `sourceSize`, the pixel size of the file when a smaller copy is on screen. The size badge showed the size of the copy (a 50-megapixel photo read 1920 × 1280).
+- Fixed: the size badge follows a quarter turn.
+
 ## 0.3.10
 
 - Added: `imageToolIcons` adapter. A tool with an icon shows it; Crop and Adjust keep their names.

@@ -148,6 +148,7 @@ export function ImageViewer({ doc, ...props }: Props) {
         displayName={doc.displayName}
         src={doc.content || displaySrc}
         displaySrc={displaySrc}
+        sourceSize={screen.sourceSize}
         loadFullDetail={loadFullDetail}
         onImageSize={setImageSize}
         printEventName={documentEvent("print")}

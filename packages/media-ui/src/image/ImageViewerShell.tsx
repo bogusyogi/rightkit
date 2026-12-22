@@ -59,6 +59,7 @@ interface ImageViewerShellProps extends ToolbarHandlers {
   canRedoEdit: boolean;
   view: ImageTransform;
   stageSize: ImageSize | null;
+  badgeSize: ImageSize | null;
   imageSize: ImageSize | null;
   tool: ImageTool;
   readOnly?: boolean;
@@ -101,6 +102,7 @@ export function ImageViewerShell(props: ImageViewerShellProps) {
     canRedoEdit,
     view,
     stageSize,
+    badgeSize,
     imageSize,
     tool,
     readOnly = false,
@@ -195,6 +197,7 @@ export function ImageViewerShell(props: ImageViewerShellProps) {
         panning={panning}
         view={view}
         stageSize={stageSize}
+        badgeSize={badgeSize}
         stageTransform={stageTransform}
         imageSize={imageSize}
         tool={tool}
