@@ -3,6 +3,7 @@
 ## 0.4.0
 
 - **Breaking:** `driveUpload` takes the file as base64, and a file over 45 MB is refused before it is read.
+- `eventSeed` takes an optional `start` for the new-event form.
 - **Breaking:** the views, navs, glyphs (`icons`) and `useDrive` left the package; the app draws its own over `./models`. `lucide-react` and `@rightkit/react-shell` are no longer dependencies.
 - **Breaking:** `WorkspaceLook.icon` is optional and takes any name.
 - Export `escapeHtml`.

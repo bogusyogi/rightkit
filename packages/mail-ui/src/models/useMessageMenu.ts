@@ -115,7 +115,7 @@ export function useMessageMenu(m: ThreadMessage) {
   add("eml", () => downloadEmlOf(m));
   if (incoming) add("important", () => toggleImportant(), { on: openLabels.includes("IMPORTANT") });
   add("tasks", () => addOpenToTasks(m));
-  add("event", () => createEventFromMsg());
+  add("event", () => createEventFromMsg(m));
   if (incoming) {
     for (const p of SNOOZE_PRESETS) add("snooze", () => snoozeOpen(p.at()), { key: p.key, preset: p.preset });
     add("snooze-custom", () => setCustomSnoozeOpen(true));

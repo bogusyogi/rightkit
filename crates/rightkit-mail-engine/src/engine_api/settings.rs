@@ -51,6 +51,7 @@ pub(crate) const LIST_FILTERS: &str = "settings.list_filters";
 pub(crate) const DELETE_FILTER: &str = "settings.delete_filter";
 pub(crate) const FILTER_SKIP_INBOX: &str = "settings.filter_skip_inbox";
 pub(crate) const CREATE_FILTER_FULL: &str = "settings.create_filter_full";
+pub(crate) const REPLACE_FILTER: &str = "settings.replace_filter";
 pub(crate) const GMAIL_CREATE_LABEL: &str = "settings.gmail_create_label";
 pub(crate) const GMAIL_RENAME_LABEL: &str = "settings.gmail_rename_label";
 pub(crate) const GMAIL_DELETE_LABEL: &str = "settings.gmail_delete_label";
@@ -91,6 +92,7 @@ pub(super) fn methods() -> Vec<(&'static str, Handler)> {
         (DELETE_FILTER, delete_filter as Handler),
         (FILTER_SKIP_INBOX, filter_skip_inbox as Handler),
         (CREATE_FILTER_FULL, create_filter_full as Handler),
+        (REPLACE_FILTER, replace_filter as Handler),
         (GMAIL_CREATE_LABEL, gmail_create_label as Handler),
         (GMAIL_RENAME_LABEL, gmail_rename_label as Handler),
         (GMAIL_DELETE_LABEL, gmail_delete_label as Handler),
@@ -416,6 +418,35 @@ fn create_filter_full(ctx: &EngineCtx, params: Value) -> Result<Value, EngineErr
             p.has_attachment,
             &p.add_labels,
             &p.remove_labels,
+        ))
+    })())
+}
+
+req!(FilterReplace { filter_id: String, from: String, to: String, subject: String, query: String, has_attachment: bool, add_labels: Vec<String>, remove_labels: Vec<String> });
+
+fn replace_filter(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
+    let p: FilterReplace = parse(REPLACE_FILTER, params)?;
+    finish((|| {
+        let (cid, secret, refresh) = guard_and_creds(
+            ctx,
+            MutationClass::ReversibleMutation,
+            "replace_filter",
+            &p.account_id,
+        )?;
+        block_on(crate::filters::replace_filter(
+            &cid,
+            &secret,
+            &refresh,
+            &p.filter_id,
+            crate::filters::FilterEdit {
+                from: &p.from,
+                to: &p.to,
+                subject: &p.subject,
+                query: &p.query,
+                has_attachment: p.has_attachment,
+                add_label_ids: &p.add_labels,
+                remove_label_ids: &p.remove_labels,
+            },
         ))
     })())
 }

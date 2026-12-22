@@ -89,6 +89,66 @@ fn walk_parts(p: &Part, out: &mut Vec<AttachmentMeta>) {
     }
 }
 
+/// The mail's calendar part: `text/calendar` first, else a `.ics` file.
+fn find_calendar(p: &Part) -> Option<&Part> {
+    fn first<'a>(p: &'a Part, is: &dyn Fn(&Part) -> bool) -> Option<&'a Part> {
+        if is(p) {
+            return Some(p);
+        }
+        p.parts.iter().find_map(|c| first(c, is))
+    }
+    first(p, &|p| p.mime_type.eq_ignore_ascii_case("text/calendar")).or_else(|| {
+        first(p, &|p| {
+            p.mime_type.eq_ignore_ascii_case("application/ics")
+                || p.filename.to_ascii_lowercase().ends_with(".ics")
+        })
+    })
+}
+
+/// The text of the calendar part of `message_id`, or `None` when there is none or
+/// it is larger than `max_bytes`.
+pub(crate) async fn calendar_text(
+    g: &Google,
+    message_id: &str,
+    max_bytes: usize,
+) -> Result<Option<String>, String> {
+    #[derive(Deserialize)]
+    struct Msg {
+        payload: Part,
+    }
+    #[derive(Deserialize)]
+    struct AttachResp {
+        #[serde(default)]
+        data: String,
+    }
+    let url = format!("https://gmail.googleapis.com/gmail/v1/users/me/messages/{message_id}");
+    let msg: Msg = g
+        .get_json(&url, &[("format", "full".to_string())])
+        .await
+        .map_err(String::from)?;
+    let Some(body) = find_calendar(&msg.payload).and_then(|p| p.body.as_ref()) else {
+        return Ok(None);
+    };
+    if usize::try_from(body.size.unwrap_or(0)).unwrap_or(usize::MAX) > max_bytes {
+        return Ok(None);
+    }
+    let data = match &body.attachment_id {
+        Some(id) if body.data.is_empty() => {
+            let url = format!(
+                "https://gmail.googleapis.com/gmail/v1/users/me/messages/{message_id}/attachments/{id}"
+            );
+            let resp: AttachResp = g.get_json(&url, &[]).await.map_err(String::from)?;
+            resp.data
+        }
+        _ => body.data.clone(),
+    };
+    let bytes = decode_b64url(&data);
+    if bytes.len() > max_bytes {
+        return Ok(None);
+    }
+    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+}
+
 // --- public API ---
 
 /// Return all attachments present in `message_id`, identified by their

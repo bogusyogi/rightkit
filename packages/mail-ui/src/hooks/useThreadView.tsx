@@ -27,6 +27,7 @@ import {
   type ThreadMessage,
   type AttachmentMeta,
 } from "../lib/ipc.js";
+import { loadedInviteStart } from "../models/useMessageInvite.js";
 
 export function useThreadView() {
   const activeAccount = useAppStore((s) => s.activeAccount);
@@ -324,9 +325,11 @@ export function useThreadView() {
   }
 
   /** Jump to the calendar with the new-event form prefilled from a message. */
-  function createEventFromMsg() {
+  function createEventFromMsg(m?: ThreadMessage) {
     if (!openThread) return;
-    setEventSeed({ summary: openThread.subject || "", withMeet: false });
+    // A mail whose invite the reader has read knows its date; the form opens at once either way.
+    const start = m ? loadedInviteStart(openThread.account_id, m.message_id) : undefined;
+    setEventSeed({ summary: openThread.subject || "", withMeet: false, start });
     setView("calendar");
   }
 

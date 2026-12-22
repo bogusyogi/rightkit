@@ -95,6 +95,8 @@ export interface FilterInfo {
   from: string;
   to: string;
   subject: string;
+  query: string;
+  has_attachment: boolean;
   add_labels: string[];
   remove_labels: string[];
 }
@@ -234,6 +236,31 @@ export function createFilterFull(
 ): Promise<void> {
   return invoke<void>("create_filter_full", {
     accountId,
+    from,
+    to,
+    subject,
+    query,
+    hasAttachment,
+    addLabels,
+    removeLabels,
+  });
+}
+
+/** Change a filter: the new one is created first, then the old one is deleted. */
+export function replaceFilter(
+  accountId: string,
+  filterId: string,
+  from: string,
+  to: string,
+  subject: string,
+  query: string,
+  hasAttachment: boolean,
+  addLabels: string[],
+  removeLabels: string[],
+): Promise<void> {
+  return invoke<void>("replace_filter", {
+    accountId,
+    filterId,
     from,
     to,
     subject,

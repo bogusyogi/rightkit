@@ -349,6 +349,8 @@ export async function qaInvoke<T = unknown>(
     case "delete_event":
     case "truncate_event_series":
     case "rsvp_event":
+    case "answer_invite":
+    case "replace_filter":
     case "create_task":
     case "rename_task_list":
     case "delete_task_list":

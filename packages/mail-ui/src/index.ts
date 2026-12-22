@@ -112,6 +112,7 @@ export type { HighlightSegment, ThreadRowOptions } from "./models/useThreadRow.j
 export { useReaderView } from "./models/useReaderView.js";
 export { useReaderToolbar } from "./models/useReaderToolbar.js";
 export { useReaderMessage } from "./models/useReaderMessage.js";
+export { useMessageInvite } from "./models/useMessageInvite.js";
 export { useMessageMenu } from "./models/useMessageMenu.js";
 export type { MessageMenuId, MessageMenuItem, SnoozePreset } from "./models/useMessageMenu.js";
 export {

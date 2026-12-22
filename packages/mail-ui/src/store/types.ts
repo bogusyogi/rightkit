@@ -127,6 +127,8 @@ export type FilterBuilder = {
   star: boolean;
   trash: boolean;
   labelId: string;
+  /** Set while an existing filter is being changed; `keep*` are its actions the form cannot show. */
+  editing?: { account: string; id: string; keepAdd: string[]; keepRemove: string[] };
 };
 export type CtxMenu = {
   x: number;
@@ -326,7 +328,7 @@ export interface AppFields {
   focusIdx: number;
   density: "comfortable" | "compact";
   collapsedLabels: globalThis.Set<string>;
-  eventSeed: { summary: string; withMeet: boolean } | null;
+  eventSeed: { summary: string; withMeet: boolean; start?: number } | null;
 }
 
 export interface AppActions {
