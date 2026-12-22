@@ -200,7 +200,7 @@ Capabilities: 313 (58 with fingerprints, 255 declaration-only). Internal owners 
 | mail-tauri | `rightkit-mail-tauri` | none | declaration-only | 0 | rightkit-mail-tauri: published 0.1.1 (crates.io) |
 | mail-ui | `@rightkit/mail-ui` | none | declaration-only | 0 | @rightkit/mail-ui: published 0.4.2 (npm) |
 | managed-pty | `rightkit-pty` | none | declaration-only | 0 | rightkit-pty: published 0.1.3 (crates.io) |
-| markdown-editor | `@rightkit/markdown-editor` | none | declaration-only | 0 | @rightkit/markdown-editor: published 0.3.2 (npm) |
+| markdown-editor | `@rightkit/markdown-editor` | none | declaration-only | 0 | @rightkit/markdown-editor: published 0.3.3 (npm) |
 | mcp | `rightkit-mcp` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-mcp: published 0.10.2 (crates.io) |
 | media-fetch | `rightkit-media-fetch` | none | declaration-only | 0 | rightkit-media-fetch: published 0.2.1 (crates.io) |
 | media-gen-approvals | `rightkit-media-gen-approvals` | none | declaration-only | 0 | rightkit-media-gen-approvals: published 0.1.2 (crates.io) |
